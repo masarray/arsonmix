@@ -8852,3 +8852,49 @@ test("live same-revision physical source ACK needs exact callback ticket and pin
   assert.equal(stripVM.sourceAckResult(p,{...ack,...bad},"CHANNEL_ID"),"REJECTED");
  assert.equal(stripVM.sourceAckResult({...p,choice:{mode:"PLAYER"}},ack,"CHANNEL_ID"),"REJECTED");
 });
+
+
+test("LIVE-OPS scalar ACK may settle across unrelated graph publication only with exact entity proof",()=>{
+ const base=acceptedFixture();base.workspaceGeneration="19";
+ const id=base.graph.channels[0].id;
+ for(const [operation,payload,apply] of [
+   ["SET_FADER",{valueDb:-12},s=>s.graph.channels[0].controls.faderDb=-12],
+   ["SET_MUTE",{value:true},s=>s.graph.channels[0].controls.mute=true],
+   ["SET_WIRE_GAIN",{edgeId:"9223372036854775808",gainLinear:.25},s=>s.graph.edges[0].gainLinear=.25],
+ ]){
+   const snap=clone(base);if(!snap.graph.capabilities.supportedOps.includes(operation))snap.graph.capabilities.supportedOps.push(operation);
+   if(operation==="SET_WIRE_GAIN")snap.graph.edges[0].primaryOutput=false;
+   for(const mutation of ["survives","effect mismatch","target removed","workspace changed","format changed","edge retargeted"]){
+     if(mutation==="edge retargeted"&&operation!=="SET_WIRE_GAIN")continue;
+     const painted=[],c=protocol.createController({emit(){},onAccepted:(s,p)=>painted.push(p)});
+     assert.equal(c.onSnapshot(snap),true);const req=c.intent(operation,id,payload);assert.equal(req.ok,true);
+     assert.equal(c.onAck({requestId:req.requestId,status:"ACCEPTED",errorCode:"NONE",
+       deviceEpoch:snap.device.epoch,graphRevision:"5",rosterRevision:"7"}),true);
+     const newer=clone(snap);newer.graph.revision="6";newer.graph.rosterRevision="8";
+     if(mutation!=="effect mismatch")apply(newer);
+     if(mutation==="target removed"){newer.graph.channels.shift();newer.graph.edges=[];}
+     if(mutation==="workspace changed")newer.workspaceGeneration="20";
+     if(mutation==="format changed")newer.graph.channels[0].processingFormat="STEREO";
+     if(mutation==="edge retargeted")newer.graph.edges[0].tap="PRE";
+     assert.equal(c.onSnapshot(newer),true,operation+" "+mutation);
+     assert.equal(c.state().pending,null);
+     assert.equal(c.state().lastError==="ACCEPTED_READBACK",mutation==="survives",operation+" "+mutation);
+     if(mutation==="survives")assert.equal(painted.at(-1).requestId,req.requestId);
+   }
+ }
+});
+
+test("LIVE-OPS stable fader gesture lease survives roster revision but not target/workspace replacement",()=>{
+ const base=acceptedFixture();base.workspaceGeneration="19";const id=base.graph.channels[0].id;
+ const identity=s=>stripVM.scalarNativeIdentity({epoch:s.device.epoch,authority:"CHANNEL_ID",channelId:id,
+   hardwareConfiguration:protocol.normalizeSnapshot(s).hardwareConfiguration,rosterRevision:s.graph.rosterRevision,
+   targetLease:protocol.scalarTargetLease(protocol.normalizeSnapshot(s),"SET_FADER",id)});
+ const original=identity(base),edit={...original,parameter:"faderDb",value:-9};
+ const next=clone(base);next.graph.revision="6";next.graph.rosterRevision="8";
+ assert.equal(stripVM.scalarDispatchPlan(edit,{identity:identity(next),ready:true}).kind,"INTENT");
+ assert.equal(stripVM.scalarVisualSettlement(edit,-6,identity(next)),"WAIT");
+ next.workspaceGeneration="20";
+ assert.equal(stripVM.scalarDispatchPlan(edit,{identity:identity(next),ready:true}).kind,"REJECT");
+ next.workspaceGeneration="19";next.graph.channels[0].processingFormat="STEREO";
+ assert.equal(stripVM.scalarDispatchPlan(edit,{identity:identity(next),ready:true}).kind,"REJECT");
+});

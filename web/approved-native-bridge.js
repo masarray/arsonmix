@@ -717,7 +717,7 @@
   }
   function flushWireGains(){
     const state=controller?.state(),current=state?.current;
-    if(state?.pending||!current?.admitted)return;
+    if(nativeScalarRefreshPending||state?.pending||!current?.admitted)return;
     for(const [edgeId,edit] of pendingWireGains){
       pendingWireGains.delete(edgeId);
       const plan=wireVM.gainDispatchPlan(current,edgeId,edit);
@@ -760,7 +760,8 @@
     const edgeId=wireByUiId.get(op.edgeId),source=nativeByUiId.get(op.sourceId);
     if(!admittedParallelWire(op.sourceId,op.edgeId,"SET_WIRE_GAIN"))return false;
     // A physical SEND fader floor is -infinity (zero PCM), NOT -60 dB linear.
-    const edit={source,gain:db<=-60?0:Math.pow(10,db/20),db,identity:current.identity};
+    const edit={source,gain:db<=-60?0:Math.pow(10,db/20),db,identity:current.identity,
+      targetLease:protocol.scalarTargetLease(current,"SET_WIRE_GAIN",source,{edgeId})};
     pendingWireGains.set(edgeId,edit);
     wireGainVisualTargets.set(edgeId,edit);
     queueWireGainFlush();return true;
@@ -768,14 +769,16 @@
   function nativeOutputTargets(t,channels=activeView()?.graph?.channels||[]){
     return stripVM.outputTargets(channels,nativeIdFor(t),displayNameFor);
   }
+  let nativeScalarRefreshPending=false; // one existing subscribe/readback, not polling
   let pendingNativeGainIntent=false;
   const latestInputGainDrafts=new Map();
   let gainDraftFlushScheduled=false;
   function flushLiveInputGains(){
-    if(!controller||controller.state()?.pending||pendingLogical)return;
+    if(nativeScalarRefreshPending||!controller||controller.state()?.pending||pendingLogical)return;
     for(const [key,edit] of latestInputGainDrafts){
       latestInputGainDrafts.delete(key);
-      if(edit.epoch!==String(hardware?.device?.epoch)||
+      if((edit.targetLease&&protocol.scalarTargetLease(controller.state()?.current,edit.operation,edit.id)!==edit.targetLease)||
+         edit.epoch!==String(hardware?.device?.epoch)||
          nativeIdFor(edit.track)!==edit.id||!deviceReady()||
          (edit.operation==="SET_INPUT_GAIN"?!edit.track.nativeGainAvailable:
           wireVM.channelSumLevelPlan(controller.state()?.current,flags.acceptedGraphConnected,edit.id,edit.db).kind!=="READY")) {
@@ -845,7 +848,8 @@
     const id=nativeIdFor(track);
     if(!id||!deviceReady())return false;
     latestInputGainDrafts.set("SET_INPUT_GAIN:"+id,{
-      id,operation:"SET_INPUT_GAIN",track,db,epoch:String(hardware?.device?.epoch)});
+      id,operation:"SET_INPUT_GAIN",track,db,epoch:String(hardware?.device?.epoch),
+      targetLease:protocol.scalarTargetLease(controller?.state()?.current,"SET_INPUT_GAIN",id)});
     if(final&&!controller.state()?.pending)flushLiveInputGains();
     else scheduleLiveInputGainFlush();
     return true;
@@ -865,7 +869,8 @@
     if(!id||!deviceReady()||wireVM.channelSumLevelPlan(controller.state()?.current,
        flags.acceptedGraphConnected,id,db).kind!=="READY")return false;
     latestInputGainDrafts.set("SET_WIRE_SUM_GAIN:"+id,{
-      id,operation:"SET_WIRE_SUM_GAIN",track,db,epoch:String(hardware?.device?.epoch)});
+      id,operation:"SET_WIRE_SUM_GAIN",track,db,epoch:String(hardware?.device?.epoch),
+      targetLease:protocol.scalarTargetLease(controller?.state()?.current,"SET_WIRE_SUM_GAIN",id)});
     if(!controller.state()?.pending)flushLiveInputGains();
     else scheduleLiveInputGainFlush();
     return true;
@@ -1140,9 +1145,15 @@
   function settleWireGainVisuals(next,confirmed){
     for(const [id,edit] of wireGainVisualTargets){
       const edge=next?.graph?.edges?.find(e=>e.edgeId===id&&e.from===edit.source&&e.enabled&&e.primaryOutput===false);
-      if(!next?.admitted||next.identity!==edit.identity||!edge){
+      const sameTarget=edit.targetLease?
+        protocol.scalarTargetLease(next,"SET_WIRE_GAIN",edit.source,{edgeId:id})===edit.targetLease:
+        next?.identity===edit.identity;
+      if(!next?.admitted||!sameTarget||!edge){
         wireGainVisualTargets.delete(id);pendingWireGains.delete(id);continue;
       }
+      // Rebase only the unsent desired value's presentation/dispatch lease.
+      // The actual native request still uses the latest exact revisions.
+      edit.identity=next.identity;
       if(confirmed?.operation==="SET_WIRE_GAIN"&&confirmed.payload.edgeId===id&&
          !pendingWireGains.has(id)&&Math.abs(edge.gainLinear-edit.gain)<0.00001)
         wireGainVisualTargets.delete(id);
@@ -2455,9 +2466,10 @@
     return channelIdScalarReady(parameter,t);
   }
   // G-MV29: use one pure ViewModel projection of the current accepted
-  // physical generation. Route/roster changes retire queued targets even if
-  // epoch, hardware pin mask and local GUI strip number are unchanged.
+  // physical generation. Native ChannelId controls may survive unrelated
+  // roster changes only with a verified stable entity lease; M4/MAIN remain strict.
   const nativeEditIdentity=(t)=>stripVM.scalarNativeIdentity({
+    targetLease:protocol.scalarTargetLease(controller?.state()?.current,"SET_FADER",nativeIdFor(t)),
     logical:!!logicalView,
     epoch:logicalView?"LOGICAL":String(hardware?.device?.epoch),
     authority:logicalView?"LOGICAL":mixerSession()?.authority,
@@ -2494,7 +2506,7 @@
       ready:liveScalarReady(edit.parameter,edit.t),
       logical:!!logicalView,logicalPending:!!pendingLogical,
       m4Owner:edit.t?.kind==="master"||m4ControlIsOwner(),
-      nativePending:!!controller?.state()?.pending
+      nativePending:nativeScalarRefreshPending||!!controller?.state()?.pending
     });
     if(plan.kind==="REJECT")return false;
     if(plan.kind==="WAIT")return null;
@@ -6031,7 +6043,7 @@
     pendingOutputPatch=null;pendingNativeFxPowers.clear();pendingGlobalFx=null;
     pendingBusCreate=null;pendingTrackDelete=null;pendingFxInsert=null;
     pendingFxEditorAck=null; // expire old native HWND on device owner change
-    startupWire=null;activeWireAttempt=null;pendingNativeGainIntent=false;
+    startupWire=null;activeWireAttempt=null;pendingNativeGainIntent=false;nativeScalarRefreshPending=false;
     latestInputGainDrafts.clear();latestLogicalInputGains.clear();latestLogicalSendGains.clear();
     pendingNativeWireRetract=null; // old output/epoch cannot animate a new cable
     pendingWireGains.clear();wireGainVisualTargets.clear();pendingNativeControl.clear();
@@ -6406,6 +6418,14 @@
           }
         }
         onNativeReadback(next,confirmed);
+        if(nativeScalarRefreshPending&&!controller?.state()?.pending){
+          nativeScalarRefreshPending=false;
+          if(next.admitted&&flags.acceptedGraphConnected){
+            if(pendingNativeControl.size)queueLiveControlFlush();
+            if(pendingWireGains.size)queueWireGainFlush();
+            if(latestInputGainDrafts.size)scheduleLiveInputGainFlush();
+          }
+        }
         paintNativePfl(next,true);
         if(confirmed?.operation==="SET_WIRE_GAIN")paintSofGainReadback(next);
         const accepted=controller?.state()?.current;
@@ -6450,7 +6470,10 @@
         if(settledGain){
           pendingNativeGainIntent=false;
           if(state.lastError!=="ACCEPTED_READBACK"){
-            latestInputGainDrafts.clear(); // invalid lease: do not replay
+            // The sent command is gone. Keep other unsent drafts only when
+            // they have their own stable lease; refresh before dispatch.
+            for(const [key,edit] of latestInputGainDrafts)
+              if(!edit.targetLease)latestInputGainDrafts.delete(key);
             reconcileAcceptedInputGainSnapshot(state.current);
           }
         }
@@ -6484,7 +6507,13 @@
           pendingNativeWireRetract=null; // rejected routing must never reel
           activeWireAttempt=null;
           startupWire=null;
-          pendingWireGains.clear();wireGainVisualTargets.clear();
+          nativeScalarRefreshPending=true;
+          for(const [id,edit] of pendingWireGains)
+            if(!edit.targetLease)pendingWireGains.delete(id);
+          for(const [id] of wireGainVisualTargets)
+            if(!pendingWireGains.has(id))wireGainVisualTargets.delete(id);
+          for(const [key,edit] of latestInputGainDrafts)
+            if(!edit.targetLease)latestInputGainDrafts.delete(key);
           if(state.current)paintSofGainReadback(state.current);
           // The controller deliberately freezes current on a rejected ACK.
           // Repaint only an inspector that still says PENDING from that
@@ -6492,9 +6521,9 @@
           if(state.current)
             scope?.rollbackNativeWireInspector?.(nativeWireGainReadback(state.current));
           for(const [key,edit] of pendingNativeControl)
-            if(edit.authority==="CHANNEL_ID")pendingNativeControl.delete(key);
+            if(edit.authority==="CHANNEL_ID"&&!edit.targetLease)pendingNativeControl.delete(key);
           for(const [key,edit] of liveFaderVisualTargets)
-            if(edit.authority==="CHANNEL_ID")liveFaderVisualTargets.delete(key);
+            if(edit.authority==="CHANNEL_ID"&&!pendingNativeControl.has(key))liveFaderVisualTargets.delete(key);
           // A rejected native graph invalidates its old send-time leases.
           // M4 and offline remain readback-owned; next gesture can send now.
           lastNativeControlSent.clear();
@@ -6508,9 +6537,11 @@
             if(!settledGain&&!activeGain&&!scope.wireGainDragging &&
                !document.activeElement?.matches?.(".strip select,.wire-gain,#wireWsGain"))
               scope.render?.();
-            controller.subscribe();
             if(state.current)paintNativeMeters(state.current);
           }
+          // Even during a held drag, get fresh accepted authority for
+          // unrelated unsent controls. No failed request is replayed.
+          controller.subscribe();
         }
       }
     });

@@ -856,7 +856,7 @@
   // M4 host routing generation. Offline .smix has no physical lease.
   // This only describes UI control lifetime; native still owns all PCM.
   function scalarNativeIdentity({logical=false,epoch,authority,channelId=null,
-    hardwareConfiguration,master=false,routingRevision,rosterRevision}={}) {
+    hardwareConfiguration,master=false,routingRevision,rosterRevision,targetLease=null}={}) {
     if(logical)return Object.freeze({epoch:"LOGICAL",authority:"LOGICAL",channelId});
     if(!decimalId(epoch)||!["CHANNEL_ID","M4"].includes(authority)||
        typeof hardwareConfiguration!=="string"||!hardwareConfiguration||
@@ -868,7 +868,8 @@
       return null; // no physical command without its installed generation
     return Object.freeze({epoch,authority,channelId,hardwareConfiguration,
       ...(routeOwned?{routeRevision:routingRevision}:{}),
-      ...(rosterOwned?{rosterRevision}:{} )});
+      ...(rosterOwned?{rosterRevision}:{} ),
+      ...(rosterOwned&&!master&&targetLease?{targetLease}:{})});
   }
 
   // MV-9: pure Channel Strip scalar gesture/readback policy. The only
@@ -881,7 +882,9 @@
       edit.channelId===identity.channelId &&
       edit.hardwareConfiguration===identity.hardwareConfiguration &&
       edit.routeRevision===identity.routeRevision &&
-      edit.rosterRevision===identity.rosterRevision;
+      (edit.targetLease||identity.targetLease?
+        !!edit.targetLease&&edit.targetLease===identity.targetLease:
+        edit.rosterRevision===identity.rosterRevision);
   }
   // Last pointer target is DISPLAY-ONLY until independently installed
   // fader PCM readback matches it; never rewrite a native track model.
@@ -932,6 +935,7 @@
     return {at,epoch:edit.epoch,authority:edit.authority,
       channelId:edit.channelId,
       hardwareConfiguration:edit.hardwareConfiguration,
+      ...(edit.targetLease?{targetLease:edit.targetLease}:{}),
       ...(edit.routeRevision!==undefined?{routeRevision:edit.routeRevision}:{}),
       ...(edit.rosterRevision!==undefined?{rosterRevision:edit.rosterRevision}:{})};
   }

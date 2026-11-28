@@ -564,6 +564,29 @@
   // ACK alone is never physical evidence. Readback must prove that a known
   // control/route actually reached the accepted native graph. No invented UI
   // updates and no optimistic fader/edge commits.
+  // An absolute scalar addresses an entity, not the entire topology. A
+  // revision-independent lease is available only for a verified workspace,
+  // device and surviving channel/edge. Unknown legacy snapshots remain strict.
+  const STABLE_SCALAR_OPS=new Set(["SET_FADER","SET_PAN","SET_MUTE","SET_SOLO",
+    "SET_INPUT_GAIN","SET_WIRE_SUM_GAIN","SET_WIRE_GAIN","SET_SEND_ENABLED"]);
+  function scalarTargetLease(snapshot,operation,id,payload={}){
+    if(!STABLE_SCALAR_OPS.has(operation)||!snapshot?.admitted||snapshot.retained||
+       decimal(snapshot.raw?.workspaceGeneration)===null||
+       !snapshot.graph.capabilities.supportedOps.includes(operation))return null;
+    const ch=snapshot.graph.channels.find(c=>c.id===id);
+    if(!ch)return null;
+    const identity=[snapshot.device.epoch,snapshot.raw.workspaceGeneration,
+      snapshot.raw.mixerSession?.authority??"CHANNEL_ID",snapshot.hardwareConfiguration,
+      snapshot.device.backend,snapshot.device.captureDevice,snapshot.device.playbackDevice,
+      ch.id,ch.role,ch.processingFormat];
+    if(operation==="SET_WIRE_GAIN"||operation==="SET_SEND_ENABLED"){
+      const edges=snapshot.graph.edges.filter(e=>e.edgeId===payload.edgeId);
+      const edge=edges[0];
+      if(edges.length!==1||!edge.enabled||edge.primaryOutput!==false||edge.from!==id)return null;
+      identity.push(edge.edgeId,edge.to,edge.tap);
+    }
+    return JSON.stringify(identity);
+  }
   function readbackProvesIntent(next, pending) {
     // Also exposed as a pure test/helper API. A rejected/unadmitted native
     // snapshot cannot be used to prove an FX or WIRE command.
@@ -1006,9 +1029,16 @@
         const ack=pending.ack;
         if (next.device.epoch !== ack.deviceEpoch) {
           pending=null;lastError="STALE_DEVICE";
-        } else if (next.graph.revision === ack.graphRevision &&
-                   next.graph.rosterRevision === ack.rosterRevision) {
-          if (!readbackProvesIntent(next,pending)) {
+        } else if ((next.graph.revision === ack.graphRevision &&
+                    next.graph.rosterRevision === ack.rosterRevision) ||
+                   (pending.scalarLease!==null &&
+                    cmp(next.graph.revision,ack.graphRevision)>=0 &&
+                    cmp(next.graph.rosterRevision,ack.rosterRevision)>=0 &&
+                    scalarTargetLease(next,pending.operation,pending.targetChannelId,pending.payload)===pending.scalarLease &&
+                    readbackProvesIntent(next,pending))) {
+          if ((pending.scalarLease!==null&&
+               scalarTargetLease(next,pending.operation,pending.targetChannelId,pending.payload)!==pending.scalarLease)||
+              !readbackProvesIntent(next,pending)) {
             pending=null;lastError="ACK_READBACK_EFFECT_MISMATCH";
             subscribe();notify();return false;
           }
@@ -1093,6 +1123,7 @@
         baseRosterRevision:current.graph.rosterRevision,
         operation,targetChannelId,payload};
       pending={requestId,operation,targetChannelId,payload,wireIdentity,fxExpected,
+        scalarLease:scalarTargetLease(current,operation,targetChannelId,payload),
         originalPrimaryOutId:current.graph.channels.find(
           ch=>ch.id===targetChannelId)?.primaryOutId||null,
         deviceEpoch:msg.deviceEpoch,baseGraphRevision:msg.baseGraphRevision,
@@ -1333,7 +1364,7 @@
   }
 
   return Object.freeze({smartPerformanceView,footerHealthFromLive,decimal,cmp,normalizeSnapshot,
-    nativeHardwareConfiguration,selectNativeReadModel,readbackProvesIntent,
+    nativeHardwareConfiguration,selectNativeReadModel,readbackProvesIntent,scalarTargetLease,
     logicalReadbackProves,firstSoundPlan,diagnoseFirstSound,outputHoldPresentation,createController,
     validPresentationName,validPresentationColor,validPresentationIcon,
     operatorMessage,physicalOutputOverview,nativePflView,secondaryMixMode,secondaryMonitorStarter,secondaryOutputSelection,mainMonitorPreference,secondaryOutputView,secondaryOutputRow,secondaryOutputSettlement,monitorTimingView});
