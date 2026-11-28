@@ -89,7 +89,8 @@ def apply_rounded_micro_keys(assets: Path) -> None:
 '''
 
     def glyph(selector, size):
-        # 69% of the 71.3%-diameter cap = 49.197% of the entire disc.
+        # Owner refinement: power viewport is 54.1% of disc (10% larger).
+        # Preserve concentric alignment and the same 3.2-unit SVG stroke.
         # Explicit shared centre, not flex alignment or font-dependent metrics.
         return f'''{selector} > svg.mi-svg{{
  position:absolute;left:50%;top:50%;margin:0;padding:0;
@@ -106,7 +107,7 @@ def apply_rounded_micro_keys(assets: Path) -> None:
     css += f'{rack_key}[aria-pressed="true"]{{{palette("on")}}}\n'
     css += f'{global_key}{{{palette()}color:var(--fx-ink);background:transparent;}}\n'
     css += cap(rack_key, 17)
-    css += glyph(rack_key, 8.36)
+    css += glyph(rack_key, 9.2)
     # Momentary destructive action: neutral socket at rest, red LED only
     # during the existing native button press. Never use aria-pressed or
     # change the hit envelope, click action, or global FX state.
@@ -147,7 +148,7 @@ def apply_rounded_micro_keys(assets: Path) -> None:
     power_mask = svg_url("""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M7 5.5a9 9 0 1 0 10 0M12 2v10" fill="none" stroke="white" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>""")
     new += f'''{editor_key}::before{{
  content:"";display:block;position:absolute;left:50%;top:50%;
- width:11.81px;height:11.81px;margin:0;padding:0;
+ width:12.99px;height:12.99px;margin:0;padding:0;
  transform:translate(-50%,-50%);pointer-events:none;z-index:1;
  background:currentColor;mask:{power_mask} center/contain no-repeat;
 }}

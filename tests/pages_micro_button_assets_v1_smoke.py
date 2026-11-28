@@ -142,8 +142,8 @@ def test_page(browser,url,label):
         glyph=row.locator('[data-util-kind="fx-remove"] svg path').first
         if label=='approved-png':
             assert glyph.get_attribute('d')=='M6 6l12 12M18 6L6 18'
-            for kind, size, path in (('fx-main',8.36,'M7 5.5a9 9 0 1 0 10 0M12 2v10'),
-                                     ('fx-slot',8.36,'M7 5.5a9 9 0 1 0 10 0M12 2v10'),
+            for kind, size, path in (('fx-main',9.2,'M7 5.5a9 9 0 1 0 10 0M12 2v10'),
+                                     ('fx-slot',9.2,'M7 5.5a9 9 0 1 0 10 0M12 2v10'),
                                      ('fx-remove',10,'M6 6l12 12M18 6L6 18')):
                 icon=row.locator('[data-util-kind="'+kind+'"] svg').first
                 actual=icon.evaluate("""e=>{
