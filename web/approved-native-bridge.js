@@ -771,7 +771,7 @@
   }
   let nativeScalarRefreshPending=false; // one existing subscribe/readback, not polling
   let pendingNativeGainIntent=false;
-  const desiredNativeToggles=protocol.createDesiredToggleQueue();
+  const desiredNativeToggles=connected?protocol.createDesiredToggleQueue():null;
   function flushNativeToggles(){
     const state=controller?.state();
     if(nativeScalarRefreshPending||state?.pending||!state?.current?.admitted||

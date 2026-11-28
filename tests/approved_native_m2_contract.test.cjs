@@ -2964,7 +2964,7 @@ test("M3 native-only Pages scope performs real bridge projection, fader intent a
  assert.equal(last.baseGraphRevision,"15");assert.equal(last.payload.valueDb,-25);
  // Clicks during another in-flight command preserve the latest absolute
  // user intent without inventing PCM state or resending the active command.
- newest.graph.capabilities.supportedOps.push("SET_MUTE","SET_SOLO");
+ newest.graph.capabilities.supportedOps=[...new Set([...newest.graph.capabilities.supportedOps,"SET_MUTE","SET_SOLO"])];
  newest.graph.channels[0].controls.mute=false;newest.graph.channels[0].controls.solo=false;
  // Pending fader freezes projection; finish it before admitting the new caps.
  ackGain(last);newest.graph.channels[0].controls.faderDb=-25;
@@ -2984,6 +2984,24 @@ test("M3 native-only Pages scope performs real bridge projection, fader intent a
  const solo=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
  assert.equal(solo.operation,"SET_SOLO");assert.equal(solo.payload.value,true);
  ackGain(solo);newest.graph.channels[0].controls.solo=true;
+ listeners.get("arMixConsoleSnapshot")(newest);flushMicro();
+ assert.equal(hooks.state().pending,null);
+ // A rejected structural transaction must not discard unrelated click
+ // desires, nor dispatch them before authoritative refresh.
+ output.value="CH04 ["+receiver.id+"]";hooks.consumeField({target:output,type:"change"});
+ const failedWire=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(failedWire.operation,"APPLY_WIRE_TRANSACTION");
+ hooks.consumeAction(scope.tracks[0],"mute");
+ assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.requestId,failedWire.requestId);
+ listeners.get("arMixConsoleAck")({requestId:failedWire.requestId,status:"REJECTED",
+   errorCode:"NATIVE_WIRE_TRANSACTION_REJECTED",deviceEpoch:newest.device.epoch,
+   graphRevision:"15",rosterRevision:"15"});
+ flushMicro();
+ assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.requestId,failedWire.requestId);
+ listeners.get("arMixConsoleSnapshot")(newest);flushMicro();
+ const preserved=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(preserved.operation,"SET_MUTE");assert.equal(preserved.payload.value,true);
+ ackGain(preserved);newest.graph.channels[0].controls.mute=true;
  listeners.get("arMixConsoleSnapshot")(newest);flushMicro();
  assert.equal(hooks.state().pending,null);
 });
