@@ -7,7 +7,7 @@ const $=id=>document.getElementById(id);
 const icon=(path,fill=false)=>'<svg viewBox="0 0 24 24" aria-hidden="true" '+(fill?'fill="currentColor"':'fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"')+'>'+path+'</svg>';
 const play=icon('<path d="M6 5Q6 4 7 4.5L18 11Q19.5 12 18 13L7 19.5Q6 20 6 19Z"/>',true);
 const pause=icon('<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>',true);
-const button=(id,label,glyph)=>'<button type="button" id="'+id+'" title="'+label+'" aria-label="'+label+'">'+glyph+'</button>';
+const button=(id,label,glyph)=>'<button type="button" id="'+id+'" aria-description="'+label+'" aria-label="'+label+'">'+glyph+'</button>';
 // One disclosure and one cascade per category. Original command nodes and
 // native listeners are retained; category navigation never emits audio commands.
 function installCompactMenu(more){
@@ -173,7 +173,7 @@ function install(){
      windowAdmitted=true;windowMaximised=state.maximised;
      for(const b of caption.querySelectorAll('button'))b.disabled=false;
      const max=$('ribbonWinMax'),label=windowMaximised?'Restore':'Maximize';
-     if(max.title!==label){max.innerHTML=windowMaximised?restoreGlyph:maxGlyph;max.title=label;max.setAttribute('aria-label',label);}
+     if(max.ariaDescription!==label){max.innerHTML=windowMaximised?restoreGlyph:maxGlyph;max.ariaDescription=label;max.setAttribute('aria-label',label);}
    });
    for(const [id,operation] of [['ribbonWinMin','MINIMISE'],['ribbonWinMax','TOGGLE_MAXIMISE'],['ribbonWinClose','CLOSE']])
      $(id).addEventListener('click',()=>{if(windowAdmitted)windowSend(operation);});
@@ -186,7 +186,7 @@ function install(){
    tabs.addEventListener('dblclick',e=>{if(windowAdmitted&&e.target===tabs)windowSend('TOGGLE_MAXIMISE');});
    windowSend('READY');
  } else {
-   for(const b of caption.querySelectorAll('button'))b.title+=' (desktop application only)';
+   for(const b of caption.querySelectorAll('button'))b.ariaDescription+=' (desktop application only)';
  }
  const player=document.createElement('div');player.className='armix-ribbon-player';player.hidden=true;player.setAttribute('role','group');player.setAttribute('aria-label','Player transport');
  player.innerHTML='<span class="armix-ribbon-track" id="ribbonTrack">No music loaded</span><input type="range" id="ribbonSeek" min="0" max="1000" step="1" value="0" aria-label="Seek through current song"><span class="armix-ribbon-time" id="ribbonTime">00:00 / 00:00</span><div class="armix-ribbon-transport">'+button('ribbonPrevious','Previous',icon('<rect x="4" y="5" width="3" height="14" rx="1"/><path d="M20 5 9 12l11 7z"/>',true))+button('ribbonPlay','Play',play)+button('ribbonNext','Next',icon('<rect x="17" y="5" width="3" height="14" rx="1"/><path d="M4 5l11 7-11 7z"/>',true))+button('ribbonStop','Stop',icon('<rect x="5" y="5" width="14" height="14" rx="2"/>',true))+'</div><div class="armix-ribbon-options">'+button('ribbonLoop','Loop A–B',icon('<path d="m17 3 4 4-4 4m4-4H8a5 5 0 0 0-5 5m4 9-4-4 4-4m-4 4h13a5 5 0 0 0 5-5"/>'))+button('ribbonMode','Playback mode / repeat',icon('<path d="m17 3 4 4-4 4m4-4H8a5 5 0 0 0-5 5m4 9-4-4 4-4m-4 4h13a5 5 0 0 0 5-5"/><path d="M10 12h4"/>'))+button('ribbonQueue','Queue',icon('<path d="M3 5h17M3 10h17M3 15h10m3 0 5 3-5 3z"/>'))+'</div><label class="armix-ribbon-volume">'+icon('<path d="M3 9v6h4l5 4V5L7 9H3zm13 0a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>')+'<input type="range" id="ribbonVolume" min="0" max="100" step="1" value="50" aria-label="Player level before channel FX"></label>';
@@ -235,15 +235,15 @@ function install(){
  }
  const panicShortcut=document.createElement('button');panicShortcut.type='button';panicShortcut.id='ribbonEmergency';panicShortcut.className='tool';panicShortcut.disabled=true;
  panicShortcut.innerHTML=icon('<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/>');
- panicShortcut.title='Emergency stop audio';panicShortcut.setAttribute('aria-label',panicShortcut.title);
+ panicShortcut.ariaDescription='Emergency stop audio';panicShortcut.setAttribute('aria-label',panicShortcut.ariaDescription);
  bar.append(panicShortcut);
  const emergency=()=>more.querySelector('[data-native-emergency-output]');
  function syncEmergency(){
    const action=emergency(),mode=action?.dataset.emergencyMode;
    panicShortcut.hidden=!native||!action;
    panicShortcut.disabled=!action||action.disabled||mode!=='stop';
-   panicShortcut.title=mode==='resume'?'Output stopped · resume from ArSonMix menu':'Emergency stop audio';
-   panicShortcut.setAttribute('aria-label',panicShortcut.title);
+   panicShortcut.ariaDescription=mode==='resume'?'Output stopped · resume from ArSonMix menu':'Emergency stop audio';
+   panicShortcut.setAttribute('aria-label',panicShortcut.ariaDescription);
    panicShortcut.classList.toggle('is-stopped',mode==='resume');
  }
  panicShortcut.addEventListener('click',()=>{const action=emergency();if(action?.dataset.emergencyMode==='stop'&&!action.disabled)action.click();});
@@ -281,14 +281,14 @@ function install(){
  function syncPlayer(){
    if(active!=='player')return;
    const playing=source('playerPlay')?.dataset.playing==='true',p=$('ribbonPlay');
-   if(p.getAttribute('aria-pressed')!==String(playing)){p.innerHTML=playing?pause:play;p.setAttribute('aria-pressed',String(playing));p.title=playing?'Pause':'Play';p.setAttribute('aria-label',p.title);}
+   if(p.getAttribute('aria-pressed')!==String(playing)){p.innerHTML=playing?pause:play;p.setAttribute('aria-pressed',String(playing));p.ariaDescription=playing?'Pause':'Play';p.setAttribute('aria-label',p.ariaDescription);}
    for(const [id,target] of Object.entries(mappings)){const el=source(target);$(id).disabled=!native||!playerReady()||!el||el.disabled;}
    $('ribbonMode').disabled=!native||!playerReady()||!source('playerAutoNext')||source('playerAutoNext').disabled;
    $('ribbonQueue').disabled=!playerReady()||!source('playerQueueView')||source('playerQueueView').disabled;
    $('ribbonAdd').disabled=!native||!source('playerAdd')||source('playerAdd').disabled;
    $('ribbonLoop').setAttribute('aria-pressed',source('playerLoopAB')?.getAttribute('aria-pressed')||'false');
    $('ribbonMode').setAttribute('aria-pressed',source('playerAutoNext')?.getAttribute('aria-pressed')||'false');
-   const title=source('playerNow')?.textContent||'No music loaded';setText($('ribbonTrack'),title);$('ribbonTrack').title=title;
+   const title=source('playerNow')?.textContent||'No music loaded';setText($('ribbonTrack'),title);$('ribbonTrack').ariaDescription=title;
    setText($('ribbonTime'),(source('playerElapsed')?.textContent||'00:00')+' / '+(source('playerDuration')?.textContent||'00:00'));
    controls.forEach(c=>c.sync());
  }

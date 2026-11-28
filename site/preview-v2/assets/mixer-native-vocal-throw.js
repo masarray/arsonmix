@@ -35,18 +35,18 @@ const rotaryArc='<svg class="vt-knob-meter" viewBox="0 0 100 100" aria-hidden="t
 panel.innerHTML=[
  '<header class="vt-face-header"><div class="brand"><span class="brand-mark">ARSON</span><span class="brand-name">VOCAL DELAY</span></div><span class="channel" id="vtChannel"></span>',
  '<label class="vt-preset"><select id="vtPreset" aria-label="Vocal Delay preset"><option value="Concert">Concert</option><option value="Fast">Fast Echo</option><option value="Ballad">Ballad</option><option value="Word">Last Word</option><option value="Custom" disabled>Custom</option></select></label>',
- '<button class="vt-power armix-builtin-fx-power" id="vtPower" data-fx-state="unknown" aria-pressed="false" aria-label="Vocal Delay state unavailable" type="button" disabled>⏻</button><button class="vt-close armix-floating-close armix-builtin-fx-close" id="vtClose" aria-label="Close Vocal Delay" title="Close Vocal Delay" type="button">×</button></header>',
+ '<button class="vt-power armix-builtin-fx-power" id="vtPower" data-fx-state="unknown" aria-pressed="false" aria-label="Vocal Delay state unavailable" type="button" disabled>⏻</button><button class="vt-close armix-floating-close armix-builtin-fx-close" id="vtClose" aria-label="Close Vocal Delay" aria-description="Close Vocal Delay" type="button">×</button></header>',
  '<div class="body vt-hardware"><section class="vt-console" aria-label="Vocal Delay hardware controls">',
  '<div class="vt-instrument"><div class="vt-encoder-bank" id="vtEncodersLeft"></div>',
- '<div class="vt-center"><button id="vtThrow" class="vt-throw-button" type="button" aria-label="Throw captured vocal phrase" title="THROW — send the captured phrase into the echo"><span class="vt-throw-aura" aria-hidden="true"></span></button><span class="vt-throw-engraving" aria-hidden="true">THROW</span></div>',
+ '<div class="vt-center"><button id="vtThrow" class="vt-throw-button" type="button" aria-label="Throw captured vocal phrase" aria-description="THROW — send the captured phrase into the echo"><span class="vt-throw-aura" aria-hidden="true"></span></button><span class="vt-throw-engraving" aria-hidden="true">THROW</span></div>',
  '<div class="vt-encoder-bank" id="vtEncodersRight"></div></div>',
  '<div class="vt-performance"><div class="vt-wet-module vt-encoder" data-key="wet"><span class="vt-encoder-name">MIX</span><button class="vt-encoder-face" id="vtWetDial" role="slider" type="button" aria-label="Echo wet mix" aria-valuemin="0" aria-valuemax="100" aria-valuenow="42" tabindex="0">'+rotaryArc+'<span class="vt-encoder-needle" aria-hidden="true"></span></button><output class="vt-encoder-value" id="vtWetValue">42%</output></div>',
  '<div class="vt-trigger"><div class="vt-mode-buttons" role="group" aria-label="Vocal trigger mode"><button type="button" data-mode="0">MAN</button><button type="button" data-mode="1">AUTO</button><button type="button" data-mode="2">HYBRID</button></div><select id="vtMode" class="vt-virtual-input" tabindex="-1" aria-hidden="true"><option value="0">Manual</option><option value="1">Auto</option><option value="2">Hybrid</option></select></div>',
- '<div class="vt-clock-tap"><div class="vt-tempo"><div class="vt-clock-screen" aria-label="Music tempo display"><div class="vt-lcd-top"><span>TEMPO</span><span id="vtClockLabel">MAN</span></div><div class="vt-lcd-digits"><button type="button" id="vtDisplayBpm" title="Click to set manual BPM" aria-label="Edit manual BPM">120</button><span>BPM</span></div><label class="vt-manual-bpm"><input id="vtBpm" type="number" min="60" max="200" step="1" aria-label="Manual BPM" title="Manual BPM"></label></div></div><button id="vtTap" class="vt-tap-button" type="button"><span>TAP</span><small>BPM</small></button></div></div></section>',
+ '<div class="vt-clock-tap"><div class="vt-tempo"><div class="vt-clock-screen" aria-label="Music tempo display"><div class="vt-lcd-top"><span>TEMPO</span><span id="vtClockLabel">MAN</span></div><div class="vt-lcd-digits"><button type="button" id="vtDisplayBpm" aria-description="Click to set manual BPM" aria-label="Edit manual BPM">120</button><span>BPM</span></div><label class="vt-manual-bpm"><input id="vtBpm" type="number" min="60" max="200" step="1" aria-label="Manual BPM" aria-description="Manual BPM"></label></div></div><button id="vtTap" class="vt-tap-button" type="button"><span>TAP</span><small>BPM</small></button></div></div></section>',
  '<section class="vt-transport" aria-label="Tempo and music source">',
  '<div class="vt-pulse"><span class="vt-small-label">RHYTHM</span><div class="vt-division-buttons" role="group" aria-label="Delay division"><button type="button" data-division="0">1/4</button><button type="button" data-division="1">1/8</button><button type="button" data-division="2">1/8 D</button><button type="button" data-division="3">1/2</button></div><select id="vtDivision" class="vt-virtual-input" tabindex="-1" aria-hidden="true"><option value="0">1/4</option><option value="1">1/8</option><option value="2">1/8 D</option><option value="3">1/2</option></select><input id="vtRepeats" class="vt-virtual-input" type="number" min="1" max="6" step="1" tabindex="-1" aria-hidden="true"><div id="vtBeatRail" class="vt-repeat-leds" aria-label="Echo repeat count"><i></i><i></i><i></i><i></i><i></i><i></i><span id="vtRhythm" class="vt-screen-reader">1/4 · HYBRID</span></div></div>',
  '<div class="vt-music-source"><label for="vtMusicSource" class="vt-small-label">MUSIC</label><select id="vtMusicSource" aria-label="Music tempo source"><option value="0">Manual / TAP</option></select><span id="vtMusicStatus" class="music-status">TAP</span></div></section>',
- '<footer class="vt-status-rail"><span class="vt-device"><i class="dot" id="vtDot"></i><span id="vtStatus">LIVE</span></span><span class="vt-hint" id="vtHint" role="status"></span><span id="vtCount" title="Completed throw cues">0</span></footer></div>'
+ '<footer class="vt-status-rail"><span class="vt-device"><i class="dot" id="vtDot"></i><span id="vtStatus">LIVE</span></span><span class="vt-hint" id="vtHint" role="status"></span><span id="vtCount" aria-description="Completed throw cues">0</span></footer></div>'
 ].join("");
 document.body.append(panel);
 const $=id=>panel.querySelector("#"+id);
@@ -114,15 +114,15 @@ function renderMusicStatus(tempo){
  if(tempo)musicReadback=tempo;
  const label=$("vtMusicStatus"),clock=$("vtClockLabel"),number=$("vtDisplayBpm");
  const fallback=()=>{number.textContent=String(Math.round(accepted.bpm));clock.textContent="MAN";};
- if(tempoPending){label.textContent="CONNECT";label.title="Validating music channel";clock.textContent="CHECK";return;}
- if(musicSource==="0"){label.textContent="TAP";label.title="Manual BPM / TAP";fallback();return;}
- if(!musicReadback?.musicSourceActive){label.textContent="NO SIGNAL";label.title="Music source unavailable · manual BPM fallback";fallback();return;}
- if(!musicReadback.musicLocked){label.textContent="LISTEN";label.title="Listening for beat · manual BPM fallback";fallback();return;}
+ if(tempoPending){label.textContent="CONNECT";label.ariaDescription="Validating music channel";clock.textContent="CHECK";return;}
+ if(musicSource==="0"){label.textContent="TAP";label.ariaDescription="Manual BPM / TAP";fallback();return;}
+ if(!musicReadback?.musicSourceActive){label.textContent="NO SIGNAL";label.ariaDescription="Music source unavailable · manual BPM fallback";fallback();return;}
+ if(!musicReadback.musicLocked){label.textContent="LISTEN";label.ariaDescription="Listening for beat · manual BPM fallback";fallback();return;}
  const confidence=Math.round(Math.max(0,Math.min(1,Number(musicReadback.musicConfidence)||0))*100);
  const beatGrid=musicReadback.musicGridAvailable===true;
  const bpm=Math.round(Number(musicReadback.musicBpm));
  label.textContent=beatGrid?bpm+" · GRID":bpm+" · BPM";
- label.title="Auto tempo "+bpm+" BPM · "+confidence+"% confidence · "+(beatGrid?"beat grid":"BPM only");
+ label.ariaDescription="Auto tempo "+bpm+" BPM · "+confidence+"% confidence · "+(beatGrid?"beat grid":"BPM only");
  clock.textContent=beatGrid?"LOCK":"AUTO";
  number.textContent=String(bpm);
 }
@@ -133,10 +133,10 @@ function syncPower(){
  panel.dataset.fxState=value;
  const btn=$("vtPower");btn.dataset.fxState=value;
  btn.disabled=value==="unknown"||value==="rack-off";
- btn.title=value==="on"?"Active · click to bypass":value==="off"?"Bypassed · click to enable":
+ btn.ariaDescription=value==="on"?"Active · click to bypass":value==="off"?"Bypassed · click to enable":
   value==="rack-off"?"FX rack bypassed":"Native FX unavailable";
  btn.setAttribute("aria-pressed",String(value==="on"));
- btn.setAttribute("aria-label",btn.title);
+ btn.setAttribute("aria-label",btn.ariaDescription);
  // A wheel-driven SET must never toggle the performance disc's grayscale.
  // Only a real trigger waits for its AUDIO ACK. A wheel SET may not dim this disc.
  $("vtThrow").disabled=value!=="on"||pending?.command==="nativeThrowTrigger";

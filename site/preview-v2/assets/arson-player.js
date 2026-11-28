@@ -37,7 +37,7 @@
    const label=art==="still"?"No song loaded":art==="unavailable"?"Music unavailable":"Internal artwork · original cover unavailable";
    for(const [imageId,fallbackId] of [["playerArtwork","playerArtworkFallback"],["playerMiniArtwork","playerMiniArtworkFallback"]]){
      const image=$(imageId),fallback=$(fallbackId);
-     if(fallback.dataset.art!==art){fallback.dataset.art=art;fallback.title=label;fallback.setAttribute("aria-label",label);}
+     if(fallback.dataset.art!==art){fallback.dataset.art=art;fallback.ariaDescription=label;fallback.setAttribute("aria-label",label);}
      if(image.dataset.uri!==accepted){
        image.dataset.uri=accepted;image.hidden=!accepted;fallback.hidden=Boolean(accepted);
        if(accepted)image.src=accepted;else image.removeAttribute?.("src");
@@ -369,7 +369,7 @@
  const actionButton=(label,title,onClick)=>{
    const button=document.createElement("button");
    button.type="button";button.className="ap-row-action";
-   button.textContent=label;button.title=title;
+   button.textContent=label;button.ariaDescription=title;
    button.setAttribute("aria-label",title);
    button.addEventListener("click",onClick);
    return button;
@@ -558,7 +558,7 @@
      choose.dataset.selected=String(song.id===model.selected);
      choose.dataset.current=String(song.id===model.current);
      choose.setAttribute("aria-selected",String(song.id===model.selected));
-     choose.title="Click to prepare NEXT · Double-click to play now";
+     choose.ariaDescription="Click to prepare NEXT · Double-click to play now";
      const index=document.createElement("span");
      index.className="ap-index";
      index.textContent=String(song.id+1).padStart(2,"0");
@@ -593,9 +593,9 @@
      });
      const actions=document.createElement("button");actions.type="button";actions.className="ap-row-menu";
      actions.setAttribute("aria-label","Actions for "+song.title);actions.setAttribute("aria-expanded","false");actions.setAttribute("aria-controls","playerSongMenu");
-     actions.title="Actions for "+song.title;actions.disabled=!native;actions.setAttribute("aria-haspopup","menu");
+     actions.ariaDescription="Actions for "+song.title;actions.disabled=!native;actions.setAttribute("aria-haspopup","menu");
      actions.innerHTML='<svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>';
-     if(global&&activeId<0)choose.title="Double-click to add to active setlist; no playback";
+     if(global&&activeId<0)choose.ariaDescription="Double-click to add to active setlist; no playback";
      const openActions=event=>{if(global&&activeId<0)showContext(actions,song.title,[["Add to active setlist",add,false,song.missing||model.tracks.length>=2000],favoriteCommand(song)],valid,event);else showSongMenu(actions,{...song,id:activeId,autoAfter:model.tracks[activeId]?.autoAfter},revision,setlist,event);};
      actions.addEventListener("click",()=>openActions());
      contextBind(row,openActions);
@@ -670,10 +670,10 @@
      outPoint-inPoint>=Math.max(1.5,
        Math.max(40,Number(model.crossfadeMs)||0)/1000+.35);
    loopBtn.disabled=!native||(!model.loopAB&&(!editable||!loopValid||model.pending>=0));
-   loopBtn.title=model.loopAB?"Disable Loop A–B":"Loop A–B requires saved IN/OUT markers";
+   loopBtn.ariaDescription=model.loopAB?"Disable Loop A–B":"Loop A–B requires saved IN/OUT markers";
    loopBtn.setAttribute("aria-pressed",String(Boolean(model.loopAB)));
    const playing=state==="PLAYING";
-   for(const id of ["playerPlay","playerMiniPlay"]){const button=$(id);if(button.dataset.playing!==String(playing)){button.dataset.playing=String(playing);button.innerHTML=playing?"<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\" fill=\"currentColor\"><rect x=\"6\" y=\"5\" width=\"4\" height=\"14\" rx=\"1\"/><rect x=\"14\" y=\"5\" width=\"4\" height=\"14\" rx=\"1\"/></svg>":"<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\" fill=\"currentColor\"><path d=\"M6 5Q6 4 7 4.5L18 11Q19.5 12 18 13L7 19.5Q6 20 6 19Z\"/></svg>";button.setAttribute("aria-label",playing?"Pause":"Play");button.title=playing?"Pause":"Play";}}
+   for(const id of ["playerPlay","playerMiniPlay"]){const button=$(id);if(button.dataset.playing!==String(playing)){button.dataset.playing=String(playing);button.innerHTML=playing?"<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\" fill=\"currentColor\"><rect x=\"6\" y=\"5\" width=\"4\" height=\"14\" rx=\"1\"/><rect x=\"14\" y=\"5\" width=\"4\" height=\"14\" rx=\"1\"/></svg>":"<svg viewBox=\"0 0 24 24\" aria-hidden=\"true\" fill=\"currentColor\"><path d=\"M6 5Q6 4 7 4.5L18 11Q19.5 12 18 13L7 19.5Q6 20 6 19Z\"/></svg>";button.setAttribute("aria-label",playing?"Pause":"Play");button.ariaDescription=playing?"Pause":"Play";}}
    $("playerPrevious").disabled=!native||model.pending>=0||model.current<=0||Boolean(model.tracks[model.current-1]?.missing);
    $("playerMiniNext").disabled=model.pending>=0;$("playerNext").disabled=model.pending>=0;
    const editingIndex=model.selected>=0?model.selected:model.current;
@@ -685,12 +685,12 @@
    const pitchTarget=$("playerPitchTarget");
    pitchTarget.dataset.next=String(editingNext);
    pitchTarget.textContent="KEY · "+(editingNext?"NEXT":editingIndex>=0?"CURRENT":"NO TRACK")+(chosen?.title?" · "+chosen.title:"");
-   pitchTarget.title=pitchTarget.textContent;
+   pitchTarget.ariaDescription=pitchTarget.textContent;
    const pitchRow=root.querySelector(".ap-pitchtempo");
    if(pitchRow)pitchRow.setAttribute("aria-label",
       "Music pitch and playback speed for "+targetDescription);
-   $("playerKeyValue").title="Key for "+targetDescription;
-   $("playerTempoValue").title="Tempo for "+targetDescription;
+   $("playerKeyValue").ariaDescription="Key for "+targetDescription;
+   $("playerTempoValue").ariaDescription="Tempo for "+targetDescription;
    const key=Number(chosen?.keySemitones??t.requestedKey??0);
    const tempo=Number(chosen?.tempoPercent??t.requestedTempo??100);
    $("playerKeyValue").textContent=(key>0?"+":"")+key+" st";
@@ -701,14 +701,14 @@
    $("playerTempoPlus").disabled=tempo>=120;
    const override=currentSong?.autoAfter??-1;
    const modeLabel=override===0?"Stop · song":override===1&&repeatMode===0?"Continue · song":repeatMode===1?"Repeat one":repeatMode===2?"Repeat all":model.autoNext?"Auto next on":"Stop after song";
-   setText($("playerAutoText"),modeLabel);$("playerAutoNext").title="Playback mode · "+modeLabel;
+   setText($("playerAutoText"),modeLabel);$("playerAutoNext").ariaDescription="Playback mode · "+modeLabel;
    $("playerAutoNext").setAttribute("aria-pressed",String(override===0?false:override===1||model.autoNext||repeatMode!==0));
    $("playerAfterSong").value=String(chosen?.autoAfter??-1);$("playerAfterSong").disabled=!native||!Number.isInteger(chosen?.catalogId)||model.pending>=0;
    setText($("playerAfterSongTarget"),chosen?"After "+chosen.title:"After selected song");
    $("playerFadeMs").value=String(model.crossfadeMs??180);
    const acceptedVolume=Number(t.volumePercent??50);
    if(!volumeDragging&&pendingVolume===null){volume.value=String(acceptedVolume);paintVolume(acceptedVolume);}
-   volume.title="Native source level before channel FX · "+acceptedVolume+"%";
+   volume.ariaDescription="Native source level before channel FX · "+acceptedVolume+"%";
    $("playerTransitionStatus").textContent=t.crossfading?"Crossfading…":
      t.transitionPending?"Preparing NEXT…":"";
    const detail=model.error||t.error||({
@@ -739,7 +739,7 @@
    $("playerAdd").disabled=Boolean(model.libraryBusy);
    const canSwitch=canSwitchSet();
    $("playerSetlistSelect").disabled=!canSwitch;
-   $("playerSetlistSelect").title=canSwitch?"Select setlist":"Stop the current song before switching setlists";
+   $("playerSetlistSelect").ariaDescription=canSwitch?"Select setlist":"Stop the current song before switching setlists";
    $("playerNewSetlist").disabled=!canSwitch;
    renderSetlists();
    $("playerDeleteSetlist").disabled=!canSwitch||model.setlists.length<=1;

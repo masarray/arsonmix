@@ -113,7 +113,7 @@ panel.style.setProperty("--ducker-brushed",`url("${new URL("auto-ducker-brushed-
 const head=dom("header","mx-ducker-head"),target=dom("span","mx-ducker-channel"),preset=dom("select");preset.setAttribute("aria-label","Ducking preset");
 for(const name of ["Custom",...Object.keys(presets)]){const op=dom("option","",name);op.value=name;preset.append(op);}
 const power=button("⏻",()=>{if(current&&context())api()?.consumeAction?.(current.track,"slotPower",{dataset:{slot:String(current.slot)}});});power.classList.add("armix-builtin-fx-power");power.dataset.fxState="unknown";power.disabled=true;power.setAttribute("aria-pressed","false");power.setAttribute("aria-label","Auto Ducker power");
-const close=button("×",hide);close.classList.add("armix-builtin-fx-close");close.title="Close Auto Ducker";close.setAttribute("aria-label","Close Auto Ducker");
+const close=button("×",hide);close.classList.add("armix-builtin-fx-close");close.ariaDescription="Close Auto Ducker";close.setAttribute("aria-label","Close Auto Ducker");
 head.append(dom("span","mx-ducker-brand","ARSONMIX"),dom("strong","","Auto Ducker"),target,preset,power,close);panel.append(head);
 const content=dom("div","mx-ducker-content"),src=dom("div","mx-ducker-box lcd-glass"),srcTitle=dom("div","mx-ducker-title"),srcCount=dom("span","","TRIGGERS · 0"),edit=button("Edit sources",openPicker),sourceList=dom("div","mx-ducker-list");srcTitle.append(srcCount,edit);src.append(srcTitle,sourceList,dom("div","mx-ducker-note","Any selected source above threshold triggers one shared reduction."));
 const grBox=dom("div","mx-ducker-box lcd-glass"),phase=dom("span","mx-ducker-phase","Waiting"),grTitle=dom("div","mx-ducker-title");grTitle.append(dom("span","","GAIN REDUCTION"),phase);
@@ -158,7 +158,7 @@ function sameSettings(a,b){return !!a&&!!b&&Object.keys(defs).every(k=>Math.abs(
 function sameSources(a,b){return a.length===b.length&&a.every(x=>b.includes(x));}
 function valid(s){return !!s&&Object.entries(defs).every(([k,[,lo,hi]])=>Number.isFinite(s[k])&&s[k]>=lo&&s[k]<=hi);}
 for(const [k,[label,lo,hi,step,unit]] of Object.entries(defs)){const wrap=dom("label","mx-ducker-control"),caption=dom("span","",label+" · "+unit),num=dom("input"),range=dom("input");num.type="number";range.type="range";for(const input of [num,range]){input.min=lo;input.max=hi;input.step=step;input.setAttribute("aria-label",label+" "+unit);}caption.textContent=label+" · "+unit;
-num.title=unit;
+num.ariaDescription=unit;
 const dial=dom("span","mx-ducker-dial"),body=dom("span","mx-ducker-body"),pointer=dom("span","mx-ducker-pointer");
 dial.setAttribute("aria-hidden","true");
 const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");
@@ -173,7 +173,7 @@ controls[k]={num,range,pointer,progress,lo,hi};
 function change(input){if(!accepted||!context())return;if(input.value===""||!Number.isFinite(Number(input.value))){putValue(input,String(draft[k]));return;}const value=clamp(Number((lo+Math.round((Number(input.value)-lo)/step)*step).toFixed(8)),lo,hi);if(draft[k]===value){putValue(input,String(value));return;}draft={...draft,[k]:value};dirty=true;num.value=value;range.value=value;paintControls();preset.value="Custom";error="";if(!pending&&Date.now()-lastSend>=65)send();else if(!sendTimer&&!pending)sendTimer=setTimeout(send,Math.max(0,65-(Date.now()-lastSend)));paint();}
 range.addEventListener("input",()=>change(range));num.addEventListener("change",()=>change(num));num.addEventListener("blur",()=>putValue(num,String(draft[k])));
  window.ArMixFxGesture.bindRange(range,{get:()=>draft[k],enabled:()=>!!accepted&&!!context(),onChange:()=>change(range)});
- range.title="Drag or hover + wheel · Shift fine · double-click reset";
+ range.ariaDescription="Drag or hover + wheel · Shift fine · double-click reset";
 let drag=null;
 range.addEventListener("pointerdown",e=>{if(e.button!==0||range.disabled)return;drag={id:e.pointerId,y:e.clientY,start:draft[k],owner:current};range.setPointerCapture(e.pointerId);range.focus();e.preventDefault();});
 range.addEventListener("pointermove",e=>{if(!drag||drag.id!==e.pointerId||drag.owner!==current||!context())return;const raw=drag.start+(drag.y-e.clientY)*(hi-lo)/150*(e.shiftKey ? .1 : 1);range.value=clamp(lo+Math.round((raw-lo)/step)*step,lo,hi);change(range);e.preventDefault();});

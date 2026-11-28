@@ -67,7 +67,7 @@ for(const [value,name] of [["FLAT","Flat"],["VOICE","Vocal Presence"],
  if(value==="CUSTOM")opt.disabled=true;preset.append(opt);
 }
 const save=el("button","mx-geq31-save","Save");
-save.type="button";save.title="Save the accepted native FX settings as a user preset";
+save.type="button";save.ariaDescription="Save the accepted native FX settings as a user preset";
 const flat=el("button","mx-geq31-flat","Flat");flat.type="button";
 const power=el("button","mx-geq31-power armix-builtin-fx-power","⏻");
 power.type="button";power.disabled=true;power.dataset.fxState="unknown";
@@ -94,7 +94,7 @@ sizeControls.setAttribute("aria-label","Graphic EQ editor size");
 const sizeButtons=Object.keys(SIZE_MODES).map(mode=>{
  const button=el("button","mx-geq31-size",mode);
  button.type="button";button.dataset.size=mode;
- button.title="Graphic EQ window · "+Math.round(SIZE_MODES[mode]*100)+"%";
+ button.ariaDescription="Graphic EQ window · "+Math.round(SIZE_MODES[mode]*100)+"%";
  button.setAttribute("aria-label","Graphic EQ size "+Math.round(SIZE_MODES[mode]*100)+"%");
  sizeControls.append(button);return button;
 });
@@ -121,7 +121,7 @@ hz.forEach((f,i)=>{
  range.type="range";range.min="-12";range.max="12";range.step=".1";
  range.value="0";range.setAttribute("aria-label",labels[i]+" Hz band");
  range.setAttribute("aria-valuetext","0.0 dB");
- range.title=labels[i]+" Hz · double-click Flat · wheel · Shift fine";
+ range.ariaDescription=labels[i]+" Hz · double-click Flat · wheel · Shift fine";
  const label=el("div","mx-geq31-freq");
  label.setAttribute("aria-hidden","true");
  const name=el("span","mx-geq31-frequency",f>=1000?String(f/1000):String(f));
@@ -137,7 +137,7 @@ const dial=el("div","mx-geq31-dial");
 dial.setAttribute("role","slider");dial.tabIndex=0;
 dial.setAttribute("aria-label","Output level");dial.setAttribute("aria-valuemin","-24");
 dial.setAttribute("aria-valuemax","6");
-dial.title="Drag vertically; wheel; double-click 0 dB";
+dial.ariaDescription="Drag vertically; wheel; double-click 0 dB";
 const knobImage=el("img","mx-geq31-knob-image");
 knobImage.src="assets/geq31-knob-black.png";
 knobImage.alt="";knobImage.draggable=false;
@@ -174,7 +174,7 @@ const outValue=el("output","mx-geq31-output-value","0.0 dB");
 const levelMeter=el("div","mx-geq31-level-meter");
 levelMeter.setAttribute("role","group");
 levelMeter.setAttribute("aria-label","Stereo native channel PCM peak meters");
-levelMeter.title="Native PCM channel peaks · Left / Right";
+levelMeter.ariaDescription="Native PCM channel peaks · Left / Right";
 const levelRows=["L","R"].map((name,side)=>{
  const row=el("div","mx-geq31-level-row");
  row.dataset.side=side===0?"left":"right";
@@ -346,14 +346,14 @@ function updatePower(){
  power.dataset.fxState=!usable?"unknown":globalOff?"global-off":
    rackOff?"rack-off":slotOff?"off":"on";
  power.setAttribute("aria-pressed",String(usable&&!slotOff&&!blocked));
- power.title=!usable?"DSP instance not accepted":
+ power.ariaDescription=!usable?"DSP instance not accepted":
    globalOff?"Global FX bypass active · use ENABLE GLOBAL FX first":
    rackOff?"FX Rack bypass active · use ENABLE FX RACK first":
    (slotOff?"Enable Graphic EQ":"Bypass Graphic EQ")+
    (demo?" · PREVIEW ONLY (no audio engine)":"");
  gateButton.hidden=!native()||!usable||!blocked;
  gateButton.textContent=globalOff?"ENABLE GLOBAL FX":"ENABLE FX RACK";
- gateButton.title=globalOff?
+ gateButton.ariaDescription=globalOff?
    "Explicitly re-enable Global FX (affects ALL channels)":
    "Explicitly re-enable this channel's FX Rack";
  const bypassed=usable&&(slotOff||blocked);
@@ -384,10 +384,10 @@ function paintChannelMeter(view){
   leds.forEach((led,i)=>led.classList.toggle("is-lit",i<lit));
   if(db===null){
    row.removeAttribute("aria-valuenow");
-   row.title=name+" PCM peak · unavailable";
+   row.ariaDescription=name+" PCM peak · unavailable";
   }else{
    row.setAttribute("aria-valuenow",Math.max(-90,Math.min(6,db)).toFixed(1));
-   row.title=name+" PCM peak · "+db.toFixed(1)+" dBFS";
+   row.ariaDescription=name+" PCM peak · "+db.toFixed(1)+" dBFS";
   }
  }
 }
