@@ -440,7 +440,7 @@ test('physical source validation precedes secondary continuity and requested rec
 
 test('active track retirement attempts channel-local continuity before secondary disarm',()=>{
  const source=main.split('if(action=="routingNativeTrackDelete") {').at(-1).split('auto ack=')[0];
- assert.match(source,/removeNativeInputChannelLive\(ep,rev,roster,target\)/);
+ assert.match(source,/removeNativeInputChannelLive\(ep,rev,roster,target,armix::mixer::RetirementCommitMode::begin\)/);
  assert.match(source,/\},true,\[&\]\{[\s\S]*?removeNativeInputChannel\(ep,rev,roster,target\)/);
  const attempt=engine.split('LiveDryRoutingLab::NativeBusResult removeNativeInputChannelLive(')[1].split('LiveDryRoutingLab::NativeBusResult removeNativeInputChannel(')[0];
  assert.match(attempt,/secondaryOutput_\.captureProducerTicket\(\)==ticket/);
@@ -453,7 +453,7 @@ test('active track retirement attempts channel-local continuity before secondary
 
 test('BUS and FX return removal first attempts proved local retirement',()=>{
  const source=main.split('if(action=="routingNativeBusDelete") {').at(-1).split('auto ack=')[0];
- assert.match(source,/removeNativeBusLive\(ep,rev,roster,role,target\)/);
+ assert.match(source,/removeNativeBusLive\(ep,rev,roster,role,target,armix::mixer::RetirementCommitMode::begin\)/);
  assert.match(source,/\},true,\[&\]\{/);
  const attempt=engine.split('LiveDryRoutingLab::NativeBusResult removeNativeBusLive(')[1].split('// Processing M/ST')[0];
  assert.match(attempt,/secondaryOutput_\.captureProducerTicket\(\)==ticket/);
@@ -493,7 +493,7 @@ test('stopped native WIRE edits do not wait for a fade; active edits retain the 
  const entry=engine.split('LiveDryRoutingLab::NativeBusResult applyNativeWireTransaction(')[1].split('bool setNativeWireGain(')[0];
  assert.match(entry,/const bool stopped=allOutputsDisarmed\(\)&&!wantsMainContinuation\(\)/);
  assert.match(entry,/secondaryOutput_\.captureProducerTicket\(\)==ticket/);
- assert.match(entry,/changes,stopped,valid,wireMode/);
+ assert.match(entry,/changes,stopped,valid,retirementMode/);
  const lab=read('src/LiveDryRoutingLab.h');
  assert.match(lab,/auto published=outputsDisarmed\?nativePublisher_\.commit\([\s\S]*?ep,epoch\(\),true,fx,true/);
  assert.match(lab,/!outputsDisarmed&&\(addition\|\|removal\)/);
@@ -504,18 +504,31 @@ test('approved live WIRE removal defers only pre-publication receipt and sends o
  const host=read('src/Main.cpp');
  const core=read('engine/core/DynamicNativeSessionPublisher.h');
  const lab=read('src/LiveDryRoutingLab.h');
- const begin=host.split('void handleApprovedNativeControl(')[1].split('void serviceDeferredWireControl(')[0];
- const service=host.split('void serviceDeferredWireControl(')[1].split('void finishApprovedNativeControl(')[0];
- const deferred=core.split('else if(wireFading&&wireMode==WireCommitMode::begin)')[1].split('else if(wireFading)')[0];
- assert.match(begin,/pendingWireControl_->request.getProperty\("requestId",\{\}\)\)return/);
- assert.match(begin,/WireCommitMode::begin[\s\S]*?NATIVE_WIRE_RETIREMENT_PENDING[\s\S]*?pendingWireControl_\.emplace[\s\S]*?return;/);
- assert.match(service,/pollDeferredWire\(\)[\s\S]*?Fault::retirementPending\)return/);
- assert.match(service,/receipt.ok\(\)[\s\S]*?WireCommitMode::resume/);
- assert.match(service,/if\(!applied\)engine_\.cancelDeferredWire\(\);[\s\S]*?pendingWireControl_\.reset\(\);[\s\S]*?finishApprovedNativeControl/);
+ const begin=host.split('void handleApprovedNativeControl(')[1].split('void serviceDeferredRetirementControl(')[0];
+ const service=host.split('void serviceDeferredRetirementControl(')[1].split('void finishApprovedNativeControl(')[0];
+ const deferred=core.split('else if(wireFading&&retirementMode==RetirementCommitMode::begin)')[1].split('else if(wireFading)')[0];
+ assert.match(begin,/pendingRetirementControl_->request.getProperty\("requestId",\{\}\)\)return/);
+ assert.match(begin,/RetirementCommitMode::begin[\s\S]*?NATIVE_WIRE_RETIREMENT_PENDING[\s\S]*?pendingRetirementControl_\.emplace[\s\S]*?return;/);
+ assert.match(service,/pollDeferredRetirement\(\)[\s\S]*?Fault::retirementPending\)return/);
+ assert.match(service,/receipt.ok\(\)[\s\S]*?RetirementCommitMode::resume/);
+ assert.match(service,/if\(!applied\)engine_\.cancelDeferredRetirement\(\);[\s\S]*?pendingRetirementControl_\.reset\(\);[\s\S]*?finishApprovedNativeControl/);
  assert.doesNotMatch(deferred,/sleep_for|while\s*\(/);
  assert.match(deferred,/beginWireRetirement\(retired\)[\s\S]*?Fault::retirementPending;return report/);
- assert.match(host,/serviceDeferredWireControl\(\); \/\/ existing 12 Hz CONTROL tick/);
+ assert.match(host,/serviceDeferredRetirementControl\(\); \/\/ existing 12 Hz CONTROL tick/);
  assert.match(lab,/auto roster=nativeAccepted_\.graph\.roster;[\s\S]*?roster\.wireTransaction\(expectedRosterRev,changes\)/);
- assert.match(lab,/wireMode!=WireCommitMode::resume&&!outputsDisarmed/);
- assert.match(core,/void unpublish\(\) noexcept \{\s*cancelDeferredWire\(\)/);
+ assert.match(lab,/retirementMode!=RetirementCommitMode::resume&&!outputsDisarmed/);
+ assert.match(core,/void unpublish\(\) noexcept \{\s*cancelDeferredRetirement\(\)/);
+});
+
+
+test('channel removal uses the same bounded deferred retirement slot with exact audio generation',()=>{
+ const core=read('engine/core/DynamicPreparedMixerBlock.h');
+ const pub=read('engine/core/DynamicNativeSessionPublisher.h');
+ assert.match(core,/retireReceipt.store\(t.retireObserved,std::memory_order_release\)/);
+ assert.match(core,/retireObserved=retirement.retireRequest.load/);
+ assert.match(pub,/if\(fading&&retirementMode==RetirementCommitMode::begin\)/);
+ const host=read('src/Main.cpp');
+ assert.match(host,/if\(pending.deletion\)[\s\S]*?RetirementCommitMode::resume[\s\S]*?\},true\); \/\/ NO gated fallback/);
+ assert.match(host,/pendingRetirementControl_.emplace\(PendingRetirementControl\{args,\{\},PendingDeleteControl/);
+ assert.match(host,/finishNativeDeleteControl\(pending.request/);
 });

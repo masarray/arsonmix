@@ -1605,13 +1605,17 @@ static void verifyActiveTrackRetirementAcrossSinks() {
     assert(timeout.fault==DynamicNativeSessionPublisher::Fault::retirementTimeout);
     assert(p.acceptedRevision()==1);
     render();assert(near(out[0][63],.27f));
-    std::atomic<bool> done{false};
-    DynamicNativeSessionPublisher::CommitResult result;
-    std::thread control([&]{
-        result=p.commit(candidate,next,1,epoch,epoch,false,{},false,false,nullptr,nullptr,
-            false,gone,128);
-        done.store(true,std::memory_order_release);
-    });
+    using Fault=DynamicNativeSessionPublisher::Fault;
+    const auto begin=[&]{return p.commit(candidate,next,1,epoch,epoch,false,{},false,false,nullptr,nullptr,
+        false,gone,128,{},false,false,false,RetirementCommitMode::begin);};
+    assert(begin().fault==Fault::retirementPending);
+    assert(p.pollDeferredRetirement().fault==Fault::retirementPending);
+    render();p.cancelDeferredRetirement();
+    assert(begin().fault==Fault::retirementPending);
+    assert(p.pollDeferredRetirement().fault==Fault::retirementPending); // never accept old receipt
+    p.cancelDeferredRetirement();render();render();
+    assert(near(out[0][63],.27f));
+    assert(begin().fault==Fault::retirementPending);
     bool sawFade=false;float previous=values[0];
     do {
         render();
@@ -1626,9 +1630,13 @@ static void verifyActiveTrackRetirementAcrossSinks() {
             if(contribution>1e-5f&&contribution<values[0]-1e-5f)sawFade=true;
             previous=contribution;
         }
-        std::this_thread::yield();
-    }while(!done.load(std::memory_order_acquire));
-    control.join();assert(result.ok()&&sawFade&&p.acceptedRevision()==2);
+        assert(p.acceptedRevision()==1);
+    }while(p.pollDeferredRetirement().fault==Fault::retirementPending);
+    assert(p.pollDeferredRetirement().ok());
+    const auto result=p.commit(candidate,next,1,epoch,epoch,false,{},false,false,nullptr,nullptr,
+        false,gone,128,{},false,false,false,RetirementCommitMode::resume);
+    assert(result.ok()&&sawFade&&p.acceptedRevision()==2);
+    std::puts("ASYNC_ACTIVE_TRACK_RETIREMENT_PCM_PASS");
     render();
     assert(near(out[0][63],values[2])&&near(out[1][63],values[3]));
     assert(near(out[2][63],values[2]*.25f)&&near(out[3][63],values[3]*.25f));
@@ -1679,12 +1687,9 @@ void verifyLiveParallelBusRetirement() {
         };
         render();render();assert(returnCalls==2&&near(out[0][63],.25f));
         auto next=roster;assert(next.removeBusAndRestoreSources(roster.revision(),gone).ok());
-        std::atomic<bool> done{false};
-        DynamicNativeSessionPublisher::CommitResult result;
-        std::thread control([&]{
-            result=p.commit(next,req,1,epoch,epoch,false,{},false,false,nullptr,nullptr,false,gone,128);
-            done.store(true,std::memory_order_release);
-        });
+        using Fault=DynamicNativeSessionPublisher::Fault;
+        assert(p.commit(next,req,1,epoch,epoch,false,{},false,false,nullptr,nullptr,false,gone,128,
+            {},false,false,false,RetirementCommitMode::begin).fault==Fault::retirementPending);
         float previous=.05f;bool sawFade=false;
         do{
             render();
@@ -1698,9 +1703,12 @@ void verifyLiveParallelBusRetirement() {
                 if(wet>1e-5f&&wet<.05f-1e-5f)sawFade=true;
                 previous=wet;
             }
-            std::this_thread::yield();
-        }while(!done.load(std::memory_order_acquire));
-        control.join();assert(result.ok()&&sawFade&&p.acceptedRevision()==2);
+            assert(p.acceptedRevision()==1);
+        }while(p.pollDeferredRetirement().fault==Fault::retirementPending);
+        assert(p.pollDeferredRetirement().ok());
+        const auto result=p.commit(next,req,1,epoch,epoch,false,{},false,false,nullptr,nullptr,false,gone,128,
+            {},false,false,false,RetirementCommitMode::resume);
+        assert(result.ok()&&sawFade&&p.acceptedRevision()==2);
         render();const int after=returnCalls;render();assert(returnCalls==after);
         assert(near(out[0][63],.2f)&&near(out[2][63],.05f));
         tap.requested=gone;render();assert(tap.state()==DynamicProgrammeTap::State::unavailable);
@@ -1723,6 +1731,7 @@ void verifyLiveParallelBusRetirement() {
         assert(near(out[0][63],original));
     }
     std::puts("LIVE_PARALLEL_BUS_FX_RETIREMENT_PCM_PASS");
+    std::puts("ASYNC_BUS_FX_RETIREMENT_SINGLE_RENDER_PCM_PASS");
 }
 
 // Add a parallel SEND while a surviving fader is mid-ramp.

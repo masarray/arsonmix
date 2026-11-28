@@ -1928,7 +1928,8 @@ public:
                   bool outputsDisarmed=false,
                   const std::function<void()>& beforePublish={},bool connectMain=true,
                   armix::mixer::DynamicChannelFxLeaseBank::Lease wetReturn={},bool dormantAddition=false,
-                  const std::function<bool()>& stillValid={},bool dormantRemoval=false,int liveFadeFrames=0) {
+                  const std::function<bool()>& stillValid={},bool dormantRemoval=false,int liveFadeFrames=0,
+                   armix::mixer::RetirementCommitMode retirementMode=armix::mixer::RetirementCommitMode::synchronous) {
         using namespace armix::mixer;
         NativeBusResult reply{};
         reply.pcmRevision=nativeAccepted_.pcmRevision;
@@ -2025,9 +2026,11 @@ public:
             const auto published=nativePublisher_.commit(
                 next,nativeAccepted_.graph.request,expectedPcmRevision,
                 expectedEpoch,epoch(),outputsDisarmed,std::move(fx),false,false,nullptr,nullptr,
-                false,(dormantRemoval||liveRemoval)?remove:ChannelId{},liveFadeFrames,stillValid,dormantAddition||dormantRemoval);
+                false,(dormantRemoval||liveRemoval)?remove:ChannelId{},liveFadeFrames,stillValid,dormantAddition||dormantRemoval,false,false,retirementMode);
             if(!published.ok()) {
-                reply.error=published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable?
+                reply.error=published.fault==DynamicNativeSessionPublisher::Fault::retirementPending?"NATIVE_CHANNEL_RETIREMENT_PENDING":
+                    published.fault==DynamicNativeSessionPublisher::Fault::retirementCancelled?"NATIVE_CHANNEL_RETIREMENT_CANCELLED":
+                    published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable?
                     (dormantRemoval?"SILENT_REMOVE_CONTINUITY_NOT_VERIFIED":liveRemoval?"ACTIVE_REMOVE_CONTINUITY_NOT_VERIFIED":dormantAddition?"SILENT_BUS_CONTINUITY_NOT_VERIFIED":"NATIVE_PCM_COMMIT_REJECTED"):
                     published.fault==DynamicNativeSessionPublisher::Fault::retirementTimeout?"DELETE_FADE_NOT_CONFIRMED_RETRY_MUTED":
                     dormantAddition?"SILENT_BUS_CONTINUITY_NOT_VERIFIED":"NATIVE_PCM_COMMIT_REJECTED";return reply;
@@ -2324,7 +2327,8 @@ public:
             std::uint64_t expectedPcmRevision,std::uint64_t expectedRosterRevision,
             armix::mixer::ChannelId id,bool outputsDisarmed=false,
             const std::function<void()>& beforePublish={},int liveFadeFrames=0,
-            const std::function<bool()>& stillValid={},bool dormantRemoval=false) {
+            const std::function<bool()>& stillValid={},bool dormantRemoval=false,
+            armix::mixer::RetirementCommitMode retirementMode=armix::mixer::RetirementCommitMode::synchronous) {
         using namespace armix::mixer;
         NativeBusResult reply{};
         reply.pcmRevision=nativeAccepted_.pcmRevision;
@@ -2379,9 +2383,11 @@ public:
             const auto published=nativePublisher_.commit(
                 roster,request,expectedPcmRevision,
                 expectedEpoch,epoch(),outputsDisarmed,std::move(fx),false,false,nullptr,nullptr,
-                false,outputsDisarmed&&!dormantRemoval?ChannelId{}:id,liveFadeFrames,stillValid,dormantRemoval);
+                false,outputsDisarmed&&!dormantRemoval?ChannelId{}:id,liveFadeFrames,stillValid,dormantRemoval,false,false,retirementMode);
             if(!published.ok()){
-                reply.error=published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable?
+                reply.error=published.fault==DynamicNativeSessionPublisher::Fault::retirementPending?"NATIVE_CHANNEL_RETIREMENT_PENDING":
+                    published.fault==DynamicNativeSessionPublisher::Fault::retirementCancelled?"NATIVE_CHANNEL_RETIREMENT_CANCELLED":
+                    published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable?
                     (dormantRemoval?"SILENT_REMOVE_CONTINUITY_NOT_VERIFIED":"DELETE_REQUIRES_MUTED_OUTPUTS_PDC_OR_ROUTING"):
                     published.fault==DynamicNativeSessionPublisher::Fault::retirementTimeout?
                     "DELETE_FADE_NOT_CONFIRMED_RETRY_MUTED":"NATIVE_TRACK_PCM_COMMIT_REJECTED";return reply;
@@ -2883,7 +2889,7 @@ public:
             std::uint64_t expectedRosterRev,
             std::span<const armix::mixer::WireChange> changes,
             bool outputsDisarmed=false,const std::function<bool()>& stillValid={},
-            armix::mixer::WireCommitMode wireMode=armix::mixer::WireCommitMode::synchronous) {
+            armix::mixer::RetirementCommitMode retirementMode=armix::mixer::RetirementCommitMode::synchronous) {
         using namespace armix::mixer;
         NativeBusResult r{};
         r.pcmRevision=nativeAccepted_.pcmRevision;
@@ -2951,12 +2957,12 @@ public:
                 roster,nativeAccepted_.graph.request,expectedPcmRev,
                 ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid,false,true):
                 removal?nativePublisher_.commit(roster,nativeAccepted_.graph.request,expectedPcmRev,
-                    ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid,false,false,true,wireMode):
+                    ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid,false,false,true,retirementMode):
                 nativePublisher_.commit(roster,nativeAccepted_.graph.request,expectedPcmRev,
                 ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid);
             // Preserve legacy aligned routing support when the new schedule
             // or PDC cannot adopt history. Never bypass independent policy.
-            if(wireMode!=WireCommitMode::resume&&!outputsDisarmed&&(addition||removal)&&published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable&&valid())
+            if(retirementMode!=RetirementCommitMode::resume&&!outputsDisarmed&&(addition||removal)&&published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable&&valid())
                 published=nativePublisher_.commit(roster,nativeAccepted_.graph.request,expectedPcmRev,
                     ep,epoch(),false,std::move(fx),true,false,nullptr,nullptr,false,{},0,valid);
             if(!published.ok()){
@@ -2982,8 +2988,8 @@ public:
         }
     }
 
-    auto pollDeferredWire(){return nativePublisher_.pollDeferredWire();}
-    void cancelDeferredWire() noexcept {nativePublisher_.cancelDeferredWire();}
+    auto pollDeferredRetirement(){return nativePublisher_.pollDeferredRetirement();}
+    void cancelDeferredRetirement() noexcept {nativePublisher_.cancelDeferredRetirement();}
 
     // E6: Original migrated CH1-10 AND added dynamic INPUTs are driven
     // by the same installed ChannelId publisher, callback and VST3 lease.

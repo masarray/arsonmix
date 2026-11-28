@@ -88,23 +88,25 @@ public:
 
     // CONTROL only. One transient fade, owned by the existing single writer.
     // The old graph remains accepted until the final publication succeeds.
-    void cancelDeferredWire() noexcept {
-        if(pendingWire_){
-            pendingWire_->graph->cancelWireRetirement(pendingWire_->edges);
-            pendingWire_.reset();
+    void cancelDeferredRetirement() noexcept {
+        if(pendingRetirement_){
+            if(pendingRetirement_->channel.value)pendingRetirement_->graph->cancelRetirement(pendingRetirement_->channel);
+            else pendingRetirement_->graph->cancelWireRetirement(pendingRetirement_->edges);
+            pendingRetirement_.reset();
         }
     }
-    CommitResult pollDeferredWire() {
+    CommitResult pollDeferredRetirement() {
         CommitResult r; r.revision=publisher_.lastRevision();
-        if(!pendingWire_){r.fault=Fault::retirementCancelled;return r;}
-        const auto& p=*pendingWire_;
+        if(!pendingRetirement_){r.fault=Fault::retirementCancelled;return r;}
+        const auto& p=*pendingRetirement_;
         if(!publisher_.controlPrepared(p.epoch,p.revision)||
            (p.valid&&!p.valid())){
-            cancelDeferredWire();r.fault=Fault::retirementCancelled;return r;
+            cancelDeferredRetirement();r.fault=Fault::retirementCancelled;return r;
         }
-        if(p.graph->wireRetirementComplete(p.edges,p.ticket))return r;
+        if(p.channel.value?p.graph->retirementComplete(p.channel):
+                           p.graph->wireRetirementComplete(p.edges,p.ticket))return r;
         if(std::chrono::steady_clock::now()>=p.deadline){
-            cancelDeferredWire();r.fault=Fault::retirementTimeout;return r;
+            cancelDeferredRetirement();r.fault=Fault::retirementTimeout;return r;
         }
         r.fault=Fault::retirementPending;return r;
     }
@@ -128,16 +130,18 @@ public:
                         const InitialExternalPlan* initialExternal=nullptr,
                         bool continuousFx=false,ChannelId retiring={},int fadeFrames=0,
                         const std::function<bool()>& stillValid={},bool dormantRosterEdit=false,bool wireAddition=false,bool wireRemoval=false,
-                        WireCommitMode wireMode=WireCommitMode::synchronous) {
+                        RetirementCommitMode retirementMode=RetirementCommitMode::synchronous) {
         CommitResult report;report.revision=publisher_.lastRevision();
-        if(wireMode==WireCommitMode::resume){
-            report=pollDeferredWire();if(!report.ok())return report;
+        if(retirementMode==RetirementCommitMode::resume){
+            report=pollDeferredRetirement();if(!report.ok())return report;
         }
         struct CancelResume {
             DynamicNativeSessionPublisher* owner;
-            ~CancelResume(){if(owner)owner->cancelDeferredWire();}
-        } cancelResume{wireMode==WireCommitMode::resume?this:nullptr};
-        if(wireMode!=WireCommitMode::synchronous&&(!wireRemoval||allOutputsDisarmed)){
+            ~CancelResume(){if(owner)owner->cancelDeferredRetirement();}
+        } cancelResume{retirementMode==RetirementCommitMode::resume?this:nullptr};
+        const bool channelRemoval=retiring.value&&!dormantRosterEdit&&fadeFrames>0;
+        if(retirementMode!=RetirementCommitMode::synchronous&&
+           (allOutputsDisarmed||wireRemoval==channelRemoval)){
             report.fault=Fault::invalidCandidate;return report;
         }
         if(!fx.valid() ||
@@ -306,12 +310,20 @@ public:
         // Only a validated competing candidate supersedes the pending fade.
         // Rejected graph compilation must not disturb unrelated live audio.
         if(stillValid&&!stillValid()){report.fault=Fault::staleDevice;return report;}
-        if(wireMode!=WireCommitMode::resume)cancelDeferredWire();
+        if(retirementMode!=RetirementCommitMode::resume)cancelDeferredRetirement();
         // Prepare everything BEFORE starting the channel-local ramp. CONTROL
         // waits only for a bounded callback receipt; AUDIO never waits.
         auto* fading=!dormantRosterEdit&&retiring.value&&previous&&previous->graph->channelScheduled(retiring)?
             previous->graph.get():nullptr;
-        if(fading){
+        if(fading&&retirementMode==RetirementCommitMode::begin){
+            PendingRetirement wait{previous->graph,{},stillValid,proposedDeviceEpoch,
+                expectedRevision,0,std::chrono::steady_clock::now()+std::chrono::milliseconds(250),retiring};
+            if(!fading->beginRetirement(retiring,fadeFrames)){
+                report.fault=Fault::continuityUnavailable;return report;
+            }
+            pendingRetirement_.emplace(std::move(wait));
+            report.fault=Fault::retirementPending;return report;
+        }else if(fading&&retirementMode==RetirementCommitMode::synchronous){
             if(!fading->beginRetirement(retiring,fadeFrames)){
                 report.fault=Fault::continuityUnavailable;return report;
             }
@@ -328,20 +340,22 @@ public:
         // persistent SEND targets; cancel only this transient request on failure.
         auto* wireFading=wireRemoval&&!prepared->continuity.retiringEdges.empty()?previous->graph.get():nullptr;
         const auto retired=prepared->continuity.retiringEdges; // CONTROL copy survives rejected publication
-        if(wireMode==WireCommitMode::resume){
-            if(!wireFading||pendingWire_->epoch!=proposedDeviceEpoch||
-               pendingWire_->revision!=expectedRevision||pendingWire_->graph.get()!=wireFading||
-               pendingWire_->edges!=retired){
+        if(retirementMode==RetirementCommitMode::resume){
+            const bool sameTarget=channelRemoval?
+                fading&&pendingRetirement_->channel==retiring&&pendingRetirement_->graph.get()==fading:
+                wireFading&&!pendingRetirement_->channel.value&&pendingRetirement_->graph.get()==wireFading&&pendingRetirement_->edges==retired;
+            if(!sameTarget||pendingRetirement_->epoch!=proposedDeviceEpoch||
+               pendingRetirement_->revision!=expectedRevision){
                 report.fault=Fault::retirementCancelled;return report;
             }
-        }else if(wireFading&&wireMode==WireCommitMode::begin){
+        }else if(wireFading&&retirementMode==RetirementCommitMode::begin){
             // Allocate/copy only before arming the transient fade. The next
             // message-thread service compiles from CURRENT accepted controls.
-            PendingWire wait{previous->graph,retired,stillValid,proposedDeviceEpoch,
+            PendingRetirement wait{previous->graph,retired,stillValid,proposedDeviceEpoch,
                 expectedRevision,0,std::chrono::steady_clock::now()+std::chrono::milliseconds(250)};
             wait.ticket=wireFading->beginWireRetirement(retired);
             if(!wait.ticket){report.fault=Fault::continuityUnavailable;return report;}
-            pendingWire_.emplace(std::move(wait));
+            pendingRetirement_.emplace(std::move(wait));
             report.fault=Fault::retirementPending;return report;
         }else if(wireFading){
             const auto ticket=wireFading->beginWireRetirement(retired);
@@ -356,7 +370,7 @@ public:
             }
         }
         if((stillValid&&!stillValid())||
-           (wireMode==WireCommitMode::resume&&pendingWire_->valid&&!pendingWire_->valid())){
+           (retirementMode==RetirementCommitMode::resume&&pendingRetirement_->valid&&!pendingRetirement_->valid())){
             if(wireFading)wireFading->cancelWireRetirement(retired);
             if(fading)fading->cancelRetirement(retiring);
             report.fault=Fault::staleDevice;return report;
@@ -373,7 +387,7 @@ public:
             case Publisher::Result::applied: {
                 // Do not cancel a committed old-graph fade: an in-flight
                 // callback may still own that revision until its boundary.
-                if(wireMode==WireCommitMode::resume)pendingWire_.reset();
+                if(retirementMode==RetirementCommitMode::resume)pendingRetirement_.reset();
                 continuityEpoch_=proposedDeviceEpoch;
                 independentMonitorPublished_=request.monitorLatencyPolicy==MonitorLatencyPolicy::independent;
                 cueBus_.cancel(false); // new graph revision requires a new explicit listen request
@@ -789,7 +803,7 @@ public:
     }
     void revokePfl() noexcept {pflMonitor_.revokePublished();}
     void unpublish() noexcept {
-        cancelDeferredWire();
+        cancelDeferredRetirement();
         cueBus_.cancel(false);pflMonitor_.cancel();publisher_.unpublish();independentMonitorPublished_=false;continuityEpoch_=0;
     }
     void pollRetirement() noexcept {
@@ -811,14 +825,15 @@ public:
         return publisher_.pendingRetirements(); // CONTROL only
     }
 private:
-    struct PendingWire final {
+    struct PendingRetirement final {
         std::shared_ptr<DynamicPreparedMixerBlock> graph;
         std::vector<std::size_t> edges;
         std::function<bool()> valid;
         std::uint64_t epoch=0,revision=0,ticket=0;
         std::chrono::steady_clock::time_point deadline;
+        ChannelId channel{}; // zero denotes parallel SEND retirement
     };
-    std::optional<PendingWire> pendingWire_; // CONTROL only, at most one
+    std::optional<PendingRetirement> pendingRetirement_; // CONTROL only, at most one
     Publisher publisher_;
     std::uint64_t continuityEpoch_=0; // CONTROL only
     bool independentMonitorPublished_=false; // CONTROL-only accepted-policy fence

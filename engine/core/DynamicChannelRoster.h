@@ -94,8 +94,8 @@ struct ChannelEditResult final {
     bool ok() const noexcept {return fault==ChannelEditFault::none;}
 };
 
-// CONTROL transaction phase; only the production asynchronous WIRE path opts in.
-enum class WireCommitMode : std::uint8_t { synchronous, begin, resume };
+// CONTROL transaction phase for a bounded, deferred local retirement.
+enum class RetirementCommitMode : std::uint8_t { synchronous, begin, resume };
 
 struct WireChange final {
     enum class Kind : std::uint8_t {connect,remove,retarget,routeOnly,setTap};

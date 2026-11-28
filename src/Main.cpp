@@ -1073,7 +1073,7 @@ public:
             juce::Desktop::getInstance().setKioskModeComponent(nullptr,false);
 #endif
         sessionLifecycleShuttingDown_=true;
-        engine_.cancelDeferredWire();pendingWireControl_.reset();
+        engine_.cancelDeferredRetirement();pendingRetirementControl_.reset();
         hotkeys_.detach(); // release global keys before the JUCE HWND disappears
         stopTimer();
 #if defined(_WIN32)
@@ -1397,8 +1397,12 @@ private:
     bool consoleSubscribed_ = false; // Real snapshot subscription; not FAT certification
     juce::StringArray acceptedControlRequests_; // bounded request replay fence
     // At most one deferred topology command; scalar controls remain usable.
-    struct PendingWireControl {juce::var request,command;};
-    std::optional<PendingWireControl> pendingWireControl_;
+    struct PendingDeleteControl {
+        std::uint64_t epoch=0,revision=0,roster=0,channel=0,secondaryGeneration=0;
+        armix::mixer::ChannelRole role=armix::mixer::ChannelRole::input;
+    };
+    struct PendingRetirementControl {juce::var request,command;std::optional<PendingDeleteControl> deletion;};
+    std::optional<PendingRetirementControl> pendingRetirementControl_;
     juce::StringArray acceptedAppearanceRequests_; // identity request replay fence
     bool webViewPeerWarmed_ = false;
     bool webViewStartupNoticeSent_ = false;
@@ -3802,8 +3806,8 @@ private:
     {
         // A duplicate delivery of the still-pending request must not race
         // its one terminal ACK (the browser treats the first ACK as final).
-        if(pendingWireControl_&&request.getProperty("requestId",{})==
-           pendingWireControl_->request.getProperty("requestId",{}))return;
+        if(pendingRetirementControl_&&request.getProperty("requestId",{})==
+           pendingRetirementControl_->request.getProperty("requestId",{}))return;
         if(deviceApply_.busy()) {
             auto ack=std::make_unique<juce::DynamicObject>();
             ack->setProperty("requestId",request.getProperty("requestId",{}));
@@ -3886,13 +3890,13 @@ private:
                 }
             } else {
                 const bool wire=command.getProperty("operation","").toString()=="NATIVE_APPLY_WIRE_TRANSACTION";
-                if(wire&&pendingWireControl_)nativeError="NATIVE_WIRE_TRANSACTION_PENDING";
+                if(wire&&pendingRetirementControl_)nativeError="NATIVE_WIRE_TRANSACTION_PENDING";
                 else {
                     closeEditorsForNativeRackEdit(command);
                     applied=armix::console::executeApprovedNativeControl(engine_,command,&nativeError,
-                        armix::mixer::WireCommitMode::begin);
+                        armix::mixer::RetirementCommitMode::begin);
                     if(!applied&&nativeError=="NATIVE_WIRE_RETIREMENT_PENDING"){
-                        pendingWireControl_.emplace(PendingWireControl{request,command});
+                        pendingRetirementControl_.emplace(PendingRetirementControl{request,command});
                         return; // exactly one terminal ACK, no optimistic readback
                     }
                 }
@@ -3901,27 +3905,60 @@ private:
         finishApprovedNativeControl(request,before,id,replay,translated.error,applied,nativeError);
     }
 
-    void serviceDeferredWireControl(){
-        if(!pendingWireControl_)return;
+    void serviceDeferredRetirementControl(){
+        if(!pendingRetirementControl_)return;
         using Fault=armix::mixer::DynamicNativeSessionPublisher::Fault;
-        if(deviceApply_.busy()||sessionLifecycleShuttingDown_)engine_.cancelDeferredWire();
-        const auto receipt=engine_.pollDeferredWire();
+        if(deviceApply_.busy()||sessionLifecycleShuttingDown_)engine_.cancelDeferredRetirement();
+        const auto receipt=engine_.pollDeferredRetirement();
         if(receipt.fault==Fault::retirementPending)return;
-        auto pending=*pendingWireControl_;
+        auto pending=*pendingRetirementControl_;
+        if(pending.deletion){
+            const auto d=*pending.deletion;
+            LiveDryRoutingLab::NativeBusResult result;
+            result.error=receipt.fault==Fault::retirementTimeout?"NATIVE_CHANNEL_RETIREMENT_TIMEOUT":"NATIVE_CHANNEL_RETIREMENT_CANCELLED";
+            if(receipt.ok()&&d.secondaryGeneration==secondaryRetry_.generation()){
+                result=withNativeTopologyContinuity(d.epoch,d.revision,false,[&]{
+                    const armix::mixer::ChannelId target{d.channel};
+                    return d.role==armix::mixer::ChannelRole::input?
+                        engine_.removeNativeInputChannelLive(d.epoch,d.revision,d.roster,target,armix::mixer::RetirementCommitMode::resume):
+                        engine_.removeNativeBusLive(d.epoch,d.revision,d.roster,d.role,target,armix::mixer::RetirementCommitMode::resume);
+                },true); // NO gated fallback after fade started
+            }
+            if(!result.accepted)engine_.cancelDeferredRetirement();
+            pendingRetirementControl_.reset();
+            finishNativeDeleteControl(pending.request,d.role==armix::mixer::ChannelRole::input,result);
+            return;
+        }
         const auto before=approvedNativeSnapshot();
         juce::String error;
         bool applied=false;
         if(receipt.ok()){
             applied=armix::console::executeApprovedNativeControl(engine_,pending.command,&error,
-                armix::mixer::WireCommitMode::resume);
+                armix::mixer::RetirementCommitMode::resume);
         }else error=receipt.fault==Fault::retirementTimeout?
             "NATIVE_WIRE_FADE_NOT_CONFIRMED":"NATIVE_WIRE_RETIREMENT_CANCELLED";
         // Resume failure is pre-publication; never retry the command or
         // cancel the old fade after successful publication.
-        if(!applied)engine_.cancelDeferredWire();
-        pendingWireControl_.reset();
+        if(!applied)engine_.cancelDeferredRetirement();
+        pendingRetirementControl_.reset();
         finishApprovedNativeControl(pending.request,before,
             pending.request.getProperty("requestId",{}).toString(),false,{},applied,error);
+    }
+
+    void finishNativeDeleteControl(const juce::var& args,bool input,const LiveDryRoutingLab::NativeBusResult& result){
+        const auto rawId=args.getProperty("channelId",{});
+        auto ack=std::make_unique<juce::DynamicObject>();
+        ack->setProperty("requestId",args.getProperty("requestId",{}));
+        ack->setProperty("channelId",rawId);
+        ack->setProperty("ok",result.accepted);
+        ack->setProperty("error",result.error?result.error:"NATIVE_CHANNEL_DELETE_UNKNOWN");
+        ack->setProperty("graphRevision",juce::String(std::to_string(result.pcmRevision)));
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixNativeTrackDeleteAck",juce::var(ack.release()));
+        if(result.accepted&&orbit_.active()&&nativeOrbitChannelId_==rawId.toString())stopOrbit();
+        if(result.accepted)diagnostics_.record(input?"NATIVE_DAW_TRACK_DELETE":"NATIVE_DAW_BUS_DELETE",
+            "Removed one ChannelId with source, wires and FX leases");
+        else emitNotice(juce::String(input?"Delete Audio Track rejected: ":"Delete BUS/AUX rejected: ")+
+            juce::String(result.error?result.error:"native error"),true);
     }
 
     void finishApprovedNativeControl(const juce::var& request,const juce::var& before,
@@ -8100,6 +8137,13 @@ private:
     void onAction (const juce::var& args)
     {
         auto action = args.getProperty ("action", {}).toString();
+        if(pendingRetirementControl_&&pendingRetirementControl_->deletion&&
+           (action=="routingNativeTrackDelete"||action=="routingNativeBusDelete")&&
+           args.getProperty("requestId",{})==pendingRetirementControl_->request.getProperty("requestId",{}))return;
+        if(pendingRetirementControl_&&(action=="secondaryOutputStop"||action=="audioDeviceApply"||
+           action=="audioSetup"||action=="routingDryStop"||
+           (action=="monitor"&&args.getProperty("value",{}).isBool()&&!bool(args.getProperty("value",{})))))
+            engine_.cancelDeferredRetirement();
         if(pendingPhysicalBusPatch_&&(action=="monitor"||action=="secondaryOutputArm"||
            action=="secondaryOutputStop"||action=="audioDeviceApply"||action=="audioSetup"||
            action=="audioDriverPanel") &&
@@ -10591,30 +10635,19 @@ private:
                     acceptedControlRequests_.remove(0);
                 const armix::mixer::ChannelId target{id};
                 const bool silentRemoval=engine_.nativeStripDormant(ep,rev,target);
-                result=withNativeTopologyContinuity(ep,rev,false,[&]{
+                if(pendingRetirementControl_&&!silentRemoval)result.error="NATIVE_RETIREMENT_TRANSACTION_PENDING";
+                else result=withNativeTopologyContinuity(ep,rev,false,[&]{
                     if(silentRemoval)return engine_.removeNativeInputChannel(ep,rev,roster,target,true);
-                    return engine_.removeNativeInputChannelLive(ep,rev,roster,target);
+                    return engine_.removeNativeInputChannelLive(ep,rev,roster,target,armix::mixer::RetirementCommitMode::begin);
                 },true,[&]{
                     return engine_.removeNativeInputChannel(ep,rev,roster,target);
                 });
             }
-            auto ack=std::make_unique<juce::DynamicObject>();
-            ack->setProperty("requestId",request);
-            ack->setProperty("channelId",rawId);
-            ack->setProperty("ok",valid&&result.accepted);
-            ack->setProperty("error",result.error?result.error:"NATIVE_TRACK_DELETE_UNKNOWN");
-            ack->setProperty("graphRevision",
-                juce::String(std::to_string(result.pcmRevision)));
-            if(browser_.loaded)
-                browser_.emitEventIfBrowserIsVisible(
-                    "arMixNativeTrackDeleteAck",juce::var(ack.release()));
-            if(valid&&result.accepted && orbit_.active() &&
-               nativeOrbitChannelId_==rawId.toString())stopOrbit();
-            if(valid&&result.accepted)
-                diagnostics_.record("NATIVE_DAW_TRACK_DELETE",
-                    "Removed one ChannelId with source, wires and FX leases");
-            else emitNotice("Delete Audio Track rejected: "+
-                juce::String(result.error?result.error:"native error"),true);
+            if(valid&&juce::String(result.error?result.error:"")=="NATIVE_CHANNEL_RETIREMENT_PENDING"){
+                pendingRetirementControl_.emplace(PendingRetirementControl{args,{},PendingDeleteControl{ep,rev,roster,id,secondaryRetry_.generation(),armix::mixer::ChannelRole::input}});
+                return;
+            }
+            finishNativeDeleteControl(args,true,result);
             return;
         }
 
@@ -10669,32 +10702,21 @@ private:
                 const armix::mixer::ChannelId target{id};
                 const bool silentRemoval=role==armix::mixer::ChannelRole::group&&
                     engine_.nativeStripDormant(ep,rev,target);
-                result=withNativeTopologyContinuity(ep,rev,false,[&]{
+                if(pendingRetirementControl_&&!silentRemoval)result.error="NATIVE_RETIREMENT_TRANSACTION_PENDING";
+                else result=withNativeTopologyContinuity(ep,rev,false,[&]{
                     if(silentRemoval)return engine_.editNativeBus(ep,rev,roster,role,
                         std::span<const armix::mixer::ChannelId>{},"",1.f,target,true,false,true);
-                    return engine_.removeNativeBusLive(ep,rev,roster,role,target);
+                    return engine_.removeNativeBusLive(ep,rev,roster,role,target,armix::mixer::RetirementCommitMode::begin);
                 },true,[&]{
                     return engine_.editNativeBus(ep,rev,roster,role,
                         std::span<const armix::mixer::ChannelId>{},"",1.f,target);
                 });
             }
-            auto ack=std::make_unique<juce::DynamicObject>();
-            ack->setProperty("requestId",request);
-            ack->setProperty("channelId",rawId);
-            ack->setProperty("ok",valid&&result.accepted);
-            ack->setProperty("error",result.error?result.error:"NATIVE_BUS_DELETE_UNKNOWN");
-            ack->setProperty("graphRevision",
-                juce::String(std::to_string(result.pcmRevision)));
-            if(browser_.loaded)
-                browser_.emitEventIfBrowserIsVisible(
-                    "arMixNativeTrackDeleteAck",juce::var(ack.release()));
-            if(valid&&result.accepted&&orbit_.active()&&
-               nativeOrbitChannelId_==rawId.toString())stopOrbit();
-            if(valid&&result.accepted)
-                diagnostics_.record("NATIVE_DAW_BUS_DELETE",
-                    "Removed accepted GROUP/FX_RETURN and native VST3 lease");
-            else emitNotice("Delete BUS/AUX rejected: "+
-                juce::String(result.error?result.error:"native error"),true);
+            if(valid&&juce::String(result.error?result.error:"")=="NATIVE_CHANNEL_RETIREMENT_PENDING"){
+                pendingRetirementControl_.emplace(PendingRetirementControl{args,{},PendingDeleteControl{ep,rev,roster,id,secondaryRetry_.generation(),role}});
+                return;
+            }
+            finishNativeDeleteControl(args,false,result);
             return;
         }
 
@@ -13093,7 +13115,7 @@ private:
             pendingSecondaryStop_.reset();
             onAction(stop);
         }
-        serviceDeferredWireControl(); // existing 12 Hz CONTROL tick, no audio-thread dispatch
+        serviceDeferredRetirementControl(); // existing 12 Hz CONTROL tick, no audio-thread dispatch
         serviceSecondaryInventory();
         (void)persistSecondaryPreference();
         servicePhysicalLoopback();

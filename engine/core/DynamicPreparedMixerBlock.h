@@ -241,9 +241,9 @@ class DynamicPreparedMixerBlock final {
         std::atomic<float> inputGain{1.f}; // CONTROL writes, AUDIO reads
         std::atomic<float> wireSumGain{1.f};
         // A topology retirement is NOT a persisted MUTE/fader edit.
-        static_assert(std::atomic<int>::is_always_lock_free&&std::atomic<bool>::is_always_lock_free);
-        std::atomic<int> retireFrames{0};
-        std::atomic<bool> retireDone{false};
+        static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
+        std::atomic<std::uint64_t> retireRequest{0},retireReceipt{0};
+        std::uint64_t retireObserved=0; // AUDIO-only request for this block
         float retireGain=1.f,retireGoal=1.f,retireStep=0.f;
         int retireRemaining=0,retireDuration=64,retireDrain=0; // AUDIO only
     };
@@ -845,17 +845,21 @@ public:
         const auto it=controlIndex_.find(id.value);
         if(it==controlIndex_.end()||frames<1||frames>4096)return false;
         auto& t=channelTargets_[it->second];
-        t.retireDone.store(false,std::memory_order_relaxed);
-        t.retireFrames.store(frames,std::memory_order_release);return true;
+        if(t.retireRequest.load(std::memory_order_acquire)||
+           channelRetireSequence_==(std::numeric_limits<std::uint64_t>::max()>>13))return false;
+        const auto ticket=(++channelRetireSequence_<<13)|static_cast<std::uint64_t>(frames);
+        t.retireRequest.store(ticket,std::memory_order_release);return true;
     }
     bool retirementComplete(ChannelId id) const noexcept {
         const auto it=controlIndex_.find(id.value);
-        return it!=controlIndex_.end()&&
-            channelTargets_[it->second].retireDone.load(std::memory_order_acquire);
+        if(it==controlIndex_.end())return false;
+        const auto& t=channelTargets_[it->second];
+        const auto request=t.retireRequest.load(std::memory_order_acquire);
+        return request&&t.retireReceipt.load(std::memory_order_acquire)==request;
     }
     void cancelRetirement(ChannelId id) noexcept {
         const auto it=controlIndex_.find(id.value);
-        if(it!=controlIndex_.end())channelTargets_[it->second].retireFrames.store(0,std::memory_order_release);
+        if(it!=controlIndex_.end())channelTargets_[it->second].retireRequest.store(0,std::memory_order_release);
     }
 
 
@@ -1374,7 +1378,8 @@ public:
             gate.applyStereo(l,r,frames);
             // Fade after FX and before every PRE/POST/physical tap.
             auto& retirement=channelTargets_[i];
-            const int retire=retirement.retireFrames.load(std::memory_order_acquire);
+            retirement.retireObserved=retirement.retireRequest.load(std::memory_order_acquire);
+            const int retire=static_cast<int>(retirement.retireObserved&8191u);
             const float retireGoal=retire>0?0.f:1.f;
             if(retireGoal!=retirement.retireGoal){
                 retirement.retireGoal=retireGoal;
@@ -1596,10 +1601,10 @@ public:
                     sourceAppliedTargets_[i].store(target,std::memory_order_release);
             }
             auto& t=channelTargets_[i];
-            if(t.retireFrames.load(std::memory_order_acquire)>0&&t.retireGain==0.f&&
+            if(t.retireObserved&&t.retireGain==0.f&&
                t.retireRemaining==0&&t.retireDrain==0&&
                (hardwareOutputs||externalTargets_[i].load(std::memory_order_acquire)==noExternal))
-                t.retireDone.store(true,std::memory_order_release);
+                t.retireReceipt.store(t.retireObserved,std::memory_order_release);
         }
         // A dormant descriptor has no scratch slot. Resolve only when
         // explicitly requested and not rendered; no DSP wake or fake PCM.
@@ -1638,7 +1643,7 @@ private:
             if(!target.retireDrain)target.retireReceipt.store(ticket,std::memory_order_release);
         }
     }
-    std::uint64_t wireRetireSequence_=0; // CONTROL only
+    std::uint64_t wireRetireSequence_=0,channelRetireSequence_=0; // CONTROL only
     std::vector<Lane> lanes_;
     std::unordered_map<std::uint64_t,std::size_t> controlIndex_; // CONTROL only
     std::vector<Edge> edges_;

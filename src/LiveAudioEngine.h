@@ -2523,22 +2523,26 @@ public:
     // reroutes or changed PDC must fail the native proof before any fade.
     LiveDryRoutingLab::NativeBusResult removeNativeBusLive(
             std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
-            armix::mixer::ChannelRole role,armix::mixer::ChannelId id) {
-        if(allOutputsDisarmed())return editNativeBus(ep,rev,roster,role,{},"",1.f,id);
+            armix::mixer::ChannelRole role,armix::mixer::ChannelId id,
+            armix::mixer::RetirementCommitMode retirementMode=armix::mixer::RetirementCommitMode::synchronous) {
+        using armix::mixer::RetirementCommitMode;
+        if(allOutputsDisarmed()&&!wantsMainContinuation()&&retirementMode!=RetirementCommitMode::resume)
+            return editNativeBus(ep,rev,roster,role,{},"",1.f,id);
         LiveDryRoutingLab::NativeBusResult fail;
         fail.error="NATIVE_BUS_DEVICE_UNAVAILABLE";
         auto* device=deviceManager_.getCurrentAudioDevice();
         const auto ticket=secondaryOutput_.captureProducerTicket();
-        const auto valid=[&]{
+        const auto valid=[this,device,ticket,ep,rev]{
             return device&&deviceManager_.getCurrentAudioDevice()==device&&device->isOpen()&&
-                dormantAdditionReady(ep,rev)&&secondaryOutput_.captureProducerTicket()==ticket;
+                dormantAdditionReady(ep,rev)&&secondaryOutput_.captureProducerTicket()==ticket&&
+                (!allOutputsDisarmed()||wantsMainContinuation());
         };
         if(!valid())return fail;
         try{
             const auto rate=device->getCurrentSampleRate();
             if(!std::isfinite(rate)||rate<8000.||rate>384000.)return fail;
             return dryRoutingLab_.editNativeBus(ep,rev,roster,role,{},"",1.f,id,
-                false,{},true,{},false,valid,false,static_cast<int>(std::ceil(rate*.008)));
+                false,{},true,{},false,valid,false,static_cast<int>(std::ceil(rate*.008)),retirementMode);
         }catch(...){
             fail.error="NATIVE_BUS_PUBLICATION_EXCEPTION";return fail;
         }
@@ -2948,25 +2952,28 @@ public:
     // never silently replays the edit.
     LiveDryRoutingLab::NativeBusResult removeNativeInputChannelLive(
             std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
-            armix::mixer::ChannelId id) {
+            armix::mixer::ChannelId id,
+            armix::mixer::RetirementCommitMode retirementMode=armix::mixer::RetirementCommitMode::synchronous) {
+        using armix::mixer::RetirementCommitMode;
         LiveDryRoutingLab::NativeBusResult fail;
         // A stopped mixer has no audio receipt to wait for. Preserve the
         // normal immediate stopped edit rather than manufacturing a timeout.
-        if(allOutputsDisarmed())return removeNativeInputChannel(ep,rev,roster,id);
+        if(allOutputsDisarmed()&&!wantsMainContinuation()&&retirementMode!=RetirementCommitMode::resume)
+            return removeNativeInputChannel(ep,rev,roster,id);
         fail.error="NATIVE_TRACK_DEVICE_UNAVAILABLE";
         auto* device=deviceManager_.getCurrentAudioDevice();
         const auto ticket=secondaryOutput_.captureProducerTicket();
-        const auto valid=[&]{
+        const auto valid=[this,device,ticket,ep,rev]{
             return device&&deviceManager_.getCurrentAudioDevice()==device&&device->isOpen()&&
-                dormantAdditionReady(ep,rev)&&
-                secondaryOutput_.captureProducerTicket()==ticket;
+                dormantAdditionReady(ep,rev)&&secondaryOutput_.captureProducerTicket()==ticket&&
+                (!allOutputsDisarmed()||wantsMainContinuation());
         };
         if(!valid())return fail;
         try{
             const auto rate=device->getCurrentSampleRate();
             if(!std::isfinite(rate)||rate<8000.||rate>384000.)return fail;
             return dryRoutingLab_.removeNativeInputChannel(ep,rev,roster,id,false,{},
-                static_cast<int>(std::ceil(rate*.008)),valid);
+                static_cast<int>(std::ceil(rate*.008)),valid,false,retirementMode);
         }catch(...){
             fail.error="NATIVE_TRACK_DELETE_PUBLICATION_EXCEPTION";return fail;
         }
@@ -3176,8 +3183,8 @@ public:
     LiveDryRoutingLab::NativeBusResult applyNativeWireTransaction(
             std::uint64_t ep,std::uint64_t pcmRev,std::uint64_t rosterRev,
             std::span<const armix::mixer::WireChange> changes,
-            armix::mixer::WireCommitMode wireMode=armix::mixer::WireCommitMode::synchronous) {
-        using armix::mixer::WireCommitMode;
+            armix::mixer::RetirementCommitMode retirementMode=armix::mixer::RetirementCommitMode::synchronous) {
+        using armix::mixer::RetirementCommitMode;
         LiveDryRoutingLab::NativeBusResult fail;
         fail.error="NATIVE_WIRE_DEVICE_NOT_READY";
         if(independent_.active()||!attached_||!directFence_.permitted()||
@@ -3195,12 +3202,12 @@ public:
                 dormantAdditionReady(ep,pcmRev)&&secondaryOutput_.captureProducerTicket()==ticket&&
                 stopped==(allOutputsDisarmed()&&!wantsMainContinuation());
         };
-        if(!valid()||(wireMode==WireCommitMode::resume&&stopped))return fail;
+        if(!valid()||(retirementMode==RetirementCommitMode::resume&&stopped))return fail;
         return dryRoutingLab_.applyNativeWireTransaction(
-            ep,pcmRev,rosterRev,changes,stopped,valid,wireMode);
+            ep,pcmRev,rosterRev,changes,stopped,valid,retirementMode);
     }
-    auto pollDeferredWire(){return dryRoutingLab_.pollDeferredWire();}
-    void cancelDeferredWire() noexcept {dryRoutingLab_.cancelDeferredWire();}
+    auto pollDeferredRetirement(){return dryRoutingLab_.pollDeferredRetirement();}
+    void cancelDeferredRetirement() noexcept {dryRoutingLab_.cancelDeferredRetirement();}
     bool setNativeWireGain(std::uint64_t epoch,std::uint64_t rev,
                            std::uint64_t roster,armix::mixer::ChannelId source,
                            std::uint64_t edge,float gain) noexcept {
