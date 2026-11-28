@@ -54,6 +54,23 @@ class CloudflarePagesBuildTest(unittest.TestCase):
         self.assertNotIn('arsonmix.pages.dev', xml)
         self.assertEqual(robots_txt(base).count('Sitemap: ' + base), 1)
 
+    def test_landing_copy_can_change_without_breaking_assembler(self):
+        original = (ROOT / "site/index.html").read_text(encoding="utf-8")
+        title = "<title>ArSonMix — Free and Open-Source Digital Mixer</title>"
+        self.assertEqual(original.count(title), 1)
+        changed = original.replace(title, "<title>ArSonMix — Your next mix</title>")
+        changed = changed.replace('content="ArSonMix is a free and open-source digital mixer for live vocals, karaoke and streaming. Explore WIRE routing, VST3 hosting and built-in 8D audio effects."', 'content="Mix &amp; create with ArSonMix."')
+        rendered = render_landing_metadata(changed, DEFAULT_PUBLIC_URL)
+        self.assertIn("<title>ArSonMix — Your next mix</title>", rendered)
+        self.assertEqual(rendered.count('rel="canonical"'), 1)
+        self.assertIn('"description": "Mix & create with ArSonMix."', rendered)
+        for invalid in (changed.replace("<title>ArSonMix — Your next mix</title>", ""),
+                        changed.replace("</head>", "<title>Duplicate</title></head>"),
+                        changed.replace("</head>", '<link rel="canonical" href="https://example.org/"></head>'),
+                        changed.replace('name="description"', 'name="not-description"')):
+            with self.assertRaises(ValueError):
+                render_landing_metadata(invalid, DEFAULT_PUBLIC_URL)
+
     @staticmethod
     def trusted_snapshot():
         tag = "v0.5.0-alpha.32"
