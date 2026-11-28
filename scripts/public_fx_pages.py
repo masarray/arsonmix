@@ -129,7 +129,7 @@ def page_html(item, public_url):
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#09131b">
+  <meta name="theme-color" content="#0c0d10">
   <meta name="description" content="{description}">
   <link rel="canonical" href="{canonical}">
   <meta property="og:type" content="article">
@@ -140,6 +140,8 @@ def page_html(item, public_url):
   <meta name="twitter:card" content="summary_large_image">
   <title>{title}</title>
   <link rel="icon" href="../../favicon.ico" sizes="any">
+  <link rel="preload" href="../../fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../../site-design.css">
   <link rel="stylesheet" href="../../landing.css">
   <link rel="stylesheet" href="../../fx-detail.css">
   <script type="application/ld+json">{structured}</script>

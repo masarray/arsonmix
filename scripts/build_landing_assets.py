@@ -11,10 +11,19 @@ if not (OUT/"index.html").is_file() or not (OUT/"preview/index.html").is_file():
     raise SystemExit("Build approved Pages GUI before staging marketing assets")
 if OUT == ROOT or OUT == ROOT/"site":
     raise SystemExit("Unsafe landing asset output path")
-for name in ("landing.css","downloads.js","fx-detail.css","showcase.js"):
+for name in ("landing.css","downloads.js","fx-detail.css","showcase.js","site-design.css"):
     source=ROOT/"site"/name
     if not source.is_file(): raise SystemExit("Missing landing asset "+name)
     shutil.copyfile(source,OUT/name)
+# One local, upstream-pinned variable Inter font for public pages only.
+font_source = ROOT/"site/fonts/InterVariable.woff2"
+font_bytes = font_source.read_bytes()
+from hashlib import sha1
+if sha1(b"blob "+str(len(font_bytes)).encode()+b"\0"+font_bytes).hexdigest() != "5a8d3e72ad7ffb62af3b146e1b1f54ab5813a212":
+    raise SystemExit("Inter font provenance mismatch")
+(OUT/"fonts").mkdir(exist_ok=True)
+shutil.copyfile(font_source, OUT/"fonts/InterVariable.woff2")
+shutil.copyfile(ROOT/"web/assets/fonts/OFL-LICENSE-Inter.txt", OUT/"fonts/OFL-LICENSE-Inter.txt")
 # Serve the exact AGPL-3.0 source license locally. Marketing pages do not
 # navigate to GitHub UI, and the distributed license must be byte-identical
 # to the authoritative repository root LICENSE.

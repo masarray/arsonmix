@@ -167,7 +167,7 @@ def page_shell(route, title, summary, body, articles, public_url, article=None):
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0a1016">
+<meta name="theme-color" content="#0c0d10">
 <title>{esc(page_title)}</title>
 <meta name="description" content="{esc(summary)}">
 <link rel="canonical" href="{esc(canonical)}">
@@ -178,6 +178,8 @@ def page_shell(route, title, summary, body, articles, public_url, article=None):
 <meta property="og:image" content="{esc(public_url+'media/'+((article or {}).get('image') or 'console-overview.jpg'))}">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="{root}favicon.ico">
+<link rel="preload" href="{root}fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{root}site-design.css">
 <link rel="stylesheet" href="{root}academy.css">
 <script type="application/ld+json">{structured}</script>
 </head>

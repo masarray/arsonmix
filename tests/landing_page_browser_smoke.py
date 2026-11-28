@@ -72,7 +72,23 @@ def check_reflow(page):
     assert page.locator("#system-requirements").evaluate("el => el.scrollWidth <= el.clientWidth + 2")
 
 
+def check_inter(page):
+    result = page.evaluate("""async () => {
+        const faces = await document.fonts.load("600 16px Inter");
+        await document.fonts.ready;
+        return {loaded:faces.some(f=>f.family==="Inter" && f.status==="loaded"),
+                family:getComputedStyle(document.body).fontFamily,
+                requests:performance.getEntriesByType("resource")
+                    .filter(r=>r.name.endsWith("/fonts/InterVariable.woff2")).length};
+    }""")
+    assert result["loaded"] and result["family"].startswith("Inter"), result
+    assert result["requests"] >= 1, result
+
+
 def browser_check(page):
+    check_inter(page)
+    assert page.locator("#hero-download").evaluate("el => el.getBoundingClientRect().height >= 44")
+    assert page.locator("#hero-download").evaluate("el => parseFloat(getComputedStyle(el).borderRadius) >= 8")
     assert page.title() == "ArSonMix — Free and Open-Source Digital Mixer"
     assert "Windows" not in page.locator(".hero-brand-detail").inner_text()
     assert "Windows" not in page.locator(".availability-note").inner_text()
@@ -239,6 +255,7 @@ def main():
                         reduced_motion="reduce")
                     response = detail.goto(site + "effects/" + slug + "/", wait_until="networkidle")
                     assert response.status == 200, (slug, response.status)
+                    check_inter(detail)
                     assert detail.locator("h1").count() == 1
                     assert detail.locator("link[rel=canonical]").count() == 1
                     assert detail.locator('script[type="application/ld+json"]').count() == 1
@@ -257,6 +274,7 @@ def main():
                 academy_errors = []
                 academy.on("pageerror", lambda error: academy_errors.append(str(error)))
                 assert academy.goto(site+"learn/").status == 200
+                check_inter(academy)
                 assert academy.locator("h1").inner_text() == "ArSonMix Academy"
                 academy.locator("#query").fill("microphone")
                 academy.wait_for_function("document.querySelectorAll('#search-results li').length > 0")
