@@ -54,6 +54,9 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertIn('src="./arsonmix-128.png"', html)
             self.assertIn('src="./brand-512.png"', html)
             self.assertIn("hero-brand-lockup", css)
+            self.assertIn('<script src="./showcase.js" defer></script>', html)
+            self.assertEqual(html.count('id="showcase-viewer"'), 1)
+            self.assertEqual(html.count('data-showcase='), 4)
             self.assertIn('href="./preview/"', html)
             self.assertIn('id="download"', html)
             self.assertIn("media/console-overview.jpg", html)
@@ -162,7 +165,7 @@ class LandingReleaseContract(unittest.TestCase):
                              "Landing should not embed a second, independently rendered GUI")
             for name in ("favicon.ico", "favicon-16x16.png", "favicon-32x32.png",
                          "apple-touch-icon.png", "site.webmanifest", "arsonmix-48.png", "arsonmix-128.png", "brand-512.png",
-                         "landing.css", "downloads.js", "fx-detail.css"):
+                         "landing.css", "downloads.js", "fx-detail.css", "showcase.js"):
                 self.assertTrue((base / name).is_file(), (str(base), name))
             for name in ("console-overview.jpg", "console-routing.jpg", "console-faders.jpg",
                          "fx-editor-8d-sonku.jpg", "fx-editor-vocal-delay.jpg",

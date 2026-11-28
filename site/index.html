@@ -25,6 +25,7 @@
   <link rel="manifest" href="./site.webmanifest">
   <link rel="stylesheet" href="./landing.css">
   <script src="./downloads.js" defer></script>
+  <script src="./showcase.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#content">Skip to content</a>
@@ -49,6 +50,7 @@
   <main id="content">
     <section class="hero wrap" aria-labelledby="hero-title">
       <div class="hero-copy">
+        <div class="hero-heading">
         <div class="hero-brand-lockup">
           <img src="./brand-512.png" width="150" height="150" decoding="async" alt="ArSonMix official app icon: MUTE, SOLO and PFL, stereo meters and silver fader">
           <div class="hero-brand-name">
@@ -58,6 +60,8 @@
           </div>
         </div>
         <h1 id="hero-title">Your live sound.<br><em>Under your control.</em></h1>
+        </div>
+        <div class="hero-description">
         <p class="hero-lead">Bring your voice, music and instruments together. Create your own sound with a lightweight, open-source digital mixer built for karaoke, live vocals and streaming.</p>
         <div class="hero-actions">
           <a class="btn btn-primary" id="hero-download" href="#download" aria-label="Download ArSonMix for your computer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v3h16v-3"/></svg> Download ArSonMix</a>
@@ -70,13 +74,14 @@
           <span>Built-in audio effects</span>
           <span>VST3 plug-in support</span>
         </div>
+        </div>
       </div>
       <div class="hero-visual">
-        <div class="visual-label"><span class="visual-pip" aria-hidden="true"></span> ARSONMIX STUDIO <span>THE MIXER</span></div>
-        <a class="app-shot" href="./media/console-overview.jpg" target="_blank" rel="noopener" aria-label="Open full mixer screenshot">
-          <img src="./media/console-overview.jpg" srcset="./media/console-overview-960.jpg 960w, ./media/console-overview-1440.jpg 1440w, ./media/console-overview.jpg 1920w" sizes="(max-width: 960px) calc(100vw - 36px), (max-width: 1440px) 60vw, 860px" width="1920" height="1032" fetchpriority="high" alt="ArSonMix Windows digital mixer showing channel strips, FX racks, wiring patch points, level meters and silver faders">
+        <div class="visual-label"><span class="visual-pip" aria-hidden="true"></span> ARSONMIX STUDIO <span>THE MIXER · CLICK TO EXPLORE</span></div>
+        <a class="app-shot" href="./media/console-overview.jpg" target="_blank" rel="noopener" data-showcase="overview" aria-label="Open full mixer screenshot">
+          <img src="./media/console-overview.jpg" srcset="./media/console-overview-960.jpg 960w, ./media/console-overview-1440.jpg 1440w, ./media/console-overview.jpg 1920w" sizes="(max-width: 760px) calc(100vw - 52px), (max-width: 1180px) calc(100vw - 84px), 1140px" width="1920" height="1032" fetchpriority="high" alt="ArSonMix Windows digital mixer showing channel strips, FX racks, wiring patch points, level meters and silver faders">
         </a>
-        <div class="visual-foot"><span>ARSONMIX MIXER</span><a href="./preview/">Explore interactive preview <span aria-hidden="true">↗</span></a></div>
+        <div class="visual-foot"><span>REAL MIXER INTERFACE</span><a href="./preview/">Explore interactive preview <span aria-hidden="true">↗</span></a></div>
       </div>
     </section>
 
@@ -94,16 +99,16 @@
         <p>See your levels, effects and audio connections together in one workspace.</p>
       </div>
       <div class="gallery">
-        <a class="gallery-large" href="./media/console-overview.jpg" target="_blank" rel="noopener" aria-label="Open full ArSonMix console screenshot">
+        <a class="gallery-large" href="./media/console-overview.jpg" target="_blank" rel="noopener" data-showcase="overview" aria-label="Open full ArSonMix console screenshot">
           <img src="./media/console-overview.jpg" srcset="./media/console-overview-960.jpg 960w, ./media/console-overview-1440.jpg 1440w, ./media/console-overview.jpg 1920w" sizes="(max-width: 780px) 100vw, 63vw" width="1920" height="1032" loading="lazy" decoding="async" alt="Real ArSonMix Windows digital mixing console showing ten channels, gain knobs, WIRE patch cables and master FX rack">
           <span class="gallery-caption"><b>THE MIXING CONSOLE</b><span>01 / Overview <span aria-hidden="true">↗</span></span></span>
         </a>
         <div class="gallery-pair">
-          <a href="./media/console-routing.jpg" target="_blank" rel="noopener" aria-label="Open detailed WIRE routing screenshot">
+          <a href="./media/console-routing.jpg" target="_blank" rel="noopener" data-showcase="routing" aria-label="Open detailed WIRE routing screenshot">
             <img src="./media/console-routing.jpg" srcset="./media/console-routing-640.jpg 640w, ./media/console-routing.jpg 1196w" sizes="(max-width: 780px) 100vw, 40vw" width="1196" height="389" loading="lazy" decoding="async" alt="ArSonMix WIRE routing and input gain close-up with colorful patch cables and seven channel knobs">
             <span class="gallery-caption"><b>WIRE & INPUT GAIN</b><span>02 / Signal flow <span aria-hidden="true">↗</span></span></span>
           </a>
-          <a href="./media/console-faders.jpg" target="_blank" rel="noopener" aria-label="Open detailed faders and meters screenshot">
+          <a href="./media/console-faders.jpg" target="_blank" rel="noopener" data-showcase="faders" aria-label="Open detailed faders and meters screenshot">
             <img src="./media/console-faders.jpg" width="1060" height="355" loading="lazy" decoding="async" alt="Close-up of ArSonMix stereo meters, level readouts and tactile silver mixer faders">
             <span class="gallery-caption"><b>LEVELS & FADERS</b><span>03 / Hands-on mixing <span aria-hidden="true">↗</span></span></span>
           </a>
@@ -302,6 +307,11 @@
       <div class="closing-actions"><a class="btn btn-primary" href="#download">Download ArSonMix</a><a class="btn btn-outline" href="./preview/">Explore mixer <span aria-hidden="true">↗</span></a></div>
     </section>
   </main>
+  <dialog id="showcase-viewer" class="showcase-viewer" aria-labelledby="showcase-title">
+    <div class="viewer-head"><div><p class="section-kicker">ARSONMIX / INSIDE THE MIXER</p><h2 id="showcase-title">Mixing console</h2></div><button type="button" class="viewer-close" aria-label="Close screenshot viewer" autofocus>×</button></div>
+    <figure class="viewer-frame"><img alt="" id="showcase-image"><figcaption id="showcase-caption" aria-live="polite"></figcaption></figure>
+    <div class="viewer-controls"><button type="button" data-viewer-step="-1" aria-label="Previous screenshot">←</button><span id="showcase-count" aria-live="polite"></span><button type="button" data-viewer-step="1" aria-label="Next screenshot">→</button><a id="showcase-original" target="_blank" rel="noopener">Open original ↗</a></div>
+  </dialog>
   <footer class="site-footer"><div class="wrap footer-inner"><a class="brand mini-brand" href="./"><img src="./arsonmix-128.png" alt="" width="30" height="30"> ArSonMix</a><span>Independent live audio studio project · © 2026</span><div><a href="./preview/">Mixer preview</a><a href="#effects">Built-in FX</a><a href="./learn/">Academy</a><a href="./help/">Help</a><a href="#feedback">Feedback</a><a href="#system-requirements">System requirements</a><a href="#download">Downloads</a><a href="./LICENSE.txt">AGPL-3.0 license</a></div></div></footer>
 </body>
 </html>

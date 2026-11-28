@@ -11,7 +11,7 @@ if not (OUT/"index.html").is_file() or not (OUT/"preview/index.html").is_file():
     raise SystemExit("Build approved Pages GUI before staging marketing assets")
 if OUT == ROOT or OUT == ROOT/"site":
     raise SystemExit("Unsafe landing asset output path")
-for name in ("landing.css","downloads.js","fx-detail.css"):
+for name in ("landing.css","downloads.js","fx-detail.css","showcase.js"):
     source=ROOT/"site"/name
     if not source.is_file(): raise SystemExit("Missing landing asset "+name)
     shutil.copyfile(source,OUT/name)

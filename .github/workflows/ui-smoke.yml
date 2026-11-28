@@ -1218,6 +1218,8 @@ jobs:
           name: arsonmix-gui-current-smoke
           path: |
             landing-v1-*.png
+            landing-hero-*.png
+            academy-*.png
             pages-wire-main-*.png
             pages-v53-fx-rail-*.png
             pages-v51-portrait-meter-*.png

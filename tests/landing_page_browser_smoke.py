@@ -96,6 +96,31 @@ def browser_check(page):
     assert requirements.evaluate("el => document.querySelector('.os-grid').getBoundingClientRect().bottom <= el.getBoundingClientRect().top")
 
     assert page.locator(".app-shot img").count() == 1
+    # A desktop product theatre must reserve substantially more width for the real mixer.
+    if page.viewport_size["width"] >= 1280:
+        assert page.locator(".app-shot").bounding_box()["width"] >= 1000
+    viewer = page.locator("#showcase-viewer")
+    assert not viewer.is_visible()
+    opener = page.locator(".app-shot")
+    opener.click()
+    assert viewer.is_visible()
+    assert page.locator("#showcase-count").inner_text() == "1 / 3"
+    assert page.locator("#showcase-title").inner_text() == "Mixing console"
+    page.locator("#showcase-image").evaluate("img => img.decode()")
+    assert page.locator("#showcase-image").evaluate("img => img.naturalWidth == 1920")
+    page.keyboard.press("ArrowRight")
+    assert page.locator("#showcase-title").inner_text() == "WIRE routing & input gain"
+    viewer.locator('[data-viewer-step="1"]').click()
+    assert page.locator("#showcase-count").inner_text() == "3 / 3"
+    assert viewer.locator('[data-viewer-step="1"]').is_disabled()
+    assert page.locator("#showcase-original").get_attribute("href").endswith("/media/console-faders.jpg")
+    page.keyboard.press("Escape")
+    assert not viewer.is_visible()
+    assert opener.evaluate("el => document.activeElement === el")
+    page.locator('.gallery a[data-showcase="routing"]').click()
+    assert page.locator("#showcase-count").inner_text() == "2 / 3"
+    viewer.locator(".viewer-close").click()
+    assert not viewer.is_visible()
     assert page.locator(".gallery img").count() == 3
     hero_image = page.locator(".app-shot img")
     assert hero_image.get_attribute("srcset").count(" 960w") == 1
@@ -265,6 +290,8 @@ def main():
                 else:
                     assert "Downloads are being prepared" in page.locator("#release-summary").inner_text()
                 assert not errors, errors
+                page.evaluate("window.scrollTo(0,0)")
+                page.screenshot(path="landing-hero-" + label + ".png", animations="disabled")
                 page.screenshot(path="landing-v1-" + label + ".png",
                                 full_page=True, animations="disabled")
                 page.close()
@@ -275,6 +302,8 @@ def main():
                                     java_script_enabled=False)
             nojs.goto(site)
             check_release_navigation(nojs)
+            assert nojs.locator(".app-shot").get_attribute("href") == "./media/console-overview.jpg"
+            assert not nojs.locator("#showcase-viewer").is_visible()
             assert nojs.locator('.journey a[href="./workflows/karaoke/"]').is_visible()
             assert nojs.locator('.learn-bridge a[href="./learn/"]').is_visible()
             verified = nojs.locator(".os-card[data-release-tag]").count()
