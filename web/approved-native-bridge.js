@@ -6463,6 +6463,10 @@
                 "Effect could not be moved. Check the destination rack and try again.":
                 "Effect could not be removed. Try again from its current slot.";
             nativeToast(message);
+            // An unrelated queued scalar must still drain after the FX
+            // rejection's authoritative refresh. Never replay the FX edit.
+            nativeScalarRefreshPending=true;
+            controller.subscribe();
             return; // FX edits never optimistically change the strip model.
           }
         }

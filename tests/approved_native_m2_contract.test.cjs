@@ -2701,7 +2701,7 @@ test("M3 native-only Pages scope performs real bridge projection, fader intent a
  assert.equal(sent[0].name,"arMixGuiReady");
  assert.equal(sent[1].name,"arMixConsoleSubscribe");
  assert.equal(window.__ARMIX_APPROVED_NATIVE_GUI__.acceptedGraphConnected,false);
- const accepted=acceptedFixture();
+ const accepted=acceptedFixture();accepted.workspaceGeneration="19";
  // The native callback, not this browser fixture, selects ChannelId PCM.
  accepted.mixerSession={
    authority:"CHANNEL_ID",deviceEpoch:accepted.device.epoch,
@@ -2824,16 +2824,21 @@ test("M3 native-only Pages scope performs real bridge projection, fader intent a
  pump();
  assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.requestId,firstGain.requestId);
  const ackGain=request=>listeners.get("arMixConsoleAck")({requestId:request.requestId,status:"ACCEPTED",
-   errorCode:"NONE",deviceEpoch:routed.device.epoch,graphRevision:"8",rosterRevision:"8"});
+   errorCode:"NONE",deviceEpoch:routed.device.epoch,graphRevision:request.baseGraphRevision,rosterRevision:request.baseRosterRevision});
  ackGain(firstGain);
  assert.equal(scope.edges[0].levelDb,0,"ACK alone is not PCM gain readback");
  const gained=clone(routed);gained.graph.edges[0].gainLinear=firstGain.payload.gainLinear;
+ // A separate native structural transaction can publish between the gain
+ // ACK and its readback. No WIRE identity changed and the queued last
+ // pointer target must dispatch using the newer exact native revision.
+ gained.graph.revision="9";gained.graph.rosterRevision="9";
  listeners.get("arMixConsoleSnapshot")(gained);
  assert.equal(scope.edges[0].levelDb,-6);
  assert.equal(paints,paintBeforeGain,"scalar WIRE gain cannot rebuild mounted strips");
  pump();
  const latestGain=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
  assert.notEqual(latestGain.requestId,firstGain.requestId);
+ assert.equal(latestGain.baseGraphRevision,"9");assert.equal(latestGain.baseRosterRevision,"9");
  assert.ok(Math.abs(latestGain.payload.gainLinear-Math.pow(10,-12/20))<1e-9);
  ackGain(latestGain);gained.graph.edges[0].gainLinear=latestGain.payload.gainLinear;
  listeners.get("arMixConsoleSnapshot")(gained);
@@ -2854,7 +2859,7 @@ test("M3 native-only Pages scope performs real bridge projection, fader intent a
  assert.equal(scope.edges[0].nativeTap,"POST_FADER");
  listeners.get("arMixConsoleAck")({requestId:tapRequest.requestId,status:"REJECTED",
    errorCode:"NATIVE_WIRE_TRANSACTION_REJECTED",deviceEpoch:gained.device.epoch,
-   graphRevision:"8",rosterRevision:"8"});
+   graphRevision:"9",rosterRevision:"9"});
  assert.equal(window.__ARMIX_NATIVE_M2__.state().pending,null);
  assert.equal(scope.edges[0].nativeTap,"POST_FADER",
    "rejected native tap must restore the last accepted PCM stage");
@@ -2869,8 +2874,8 @@ test("M3 native-only Pages scope performs real bridge projection, fader intent a
  assert.equal(outRequest.payload.changes[0].op,"ROUTE_ONLY");
  assert.equal(outRequest.payload.changes[0].to,receiver.id);
  listeners.get("arMixConsoleAck")({requestId:outRequest.requestId,status:"ACCEPTED",errorCode:"NONE",
-   deviceEpoch:gained.device.epoch,graphRevision:"9",rosterRevision:"9"});
- const primary=clone(gained);primary.graph.revision="9";primary.graph.rosterRevision="9";
+   deviceEpoch:gained.device.epoch,graphRevision:"10",rosterRevision:"10"});
+ const primary=clone(gained);primary.graph.revision="10";primary.graph.rosterRevision="10";
  primary.graph.channels[0].primaryOutId=receiver.id;
  primary.graph.edges[0].primaryOutput=true;primary.graph.edges[0].gainLinear=1;
  listeners.get("arMixConsoleSnapshot")(primary);
@@ -2879,7 +2884,7 @@ test("M3 native-only Pages scope performs real bridge projection, fader intent a
  other.id="9007199254740997";duplicate.graph.channels.splice(2,0,other);
  const reserved=clone(receiver);reserved.id="9007199254740999";reserved.name="NONE";
  duplicate.graph.channels.splice(3,0,reserved);
- duplicate.graph.revision="10";duplicate.graph.rosterRevision="10";
+ duplicate.graph.revision="11";duplicate.graph.rosterRevision="11";
  listeners.get("arMixConsoleSnapshot")(duplicate);
  const choices=hooks.outputChoices(scope.tracks[0]);
  assert.ok(choices.includes("CH04 ["+receiver.id+"]"));
@@ -2890,7 +2895,43 @@ test("M3 native-only Pages scope performs real bridge projection, fader intent a
  output.value="CH04";hooks.consumeField({target:output,type:"change"});
  assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.requestId,outRequest.requestId);
  output.value="CH04 ["+other.id+"]";hooks.consumeField({target:output,type:"change"});
- assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.payload.changes[0].to,other.id);
+ const retarget=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(retarget.payload.changes[0].to,other.id);
+ // Fader release while topology is pending: keep last unsent gesture and
+ // dispatch against accepted graph, not stale send-time roster revision.
+ gesture.value="-18";hooks.consumeField({target:gesture,type:"change"});
+ pump();assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.requestId,retarget.requestId);
+ listeners.get("arMixConsoleAck")({requestId:retarget.requestId,status:"ACCEPTED",errorCode:"NONE",
+   deviceEpoch:duplicate.device.epoch,graphRevision:"12",rosterRevision:"12"});
+ const installed=clone(duplicate);installed.graph.revision="12";installed.graph.rosterRevision="12";
+ installed.graph.channels[0].primaryOutId=other.id;installed.graph.edges[0].to=other.id;
+ listeners.get("arMixConsoleSnapshot")(installed);pump();
+ const fader=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(fader.operation,"SET_FADER");assert.equal(fader.baseGraphRevision,"12");
+ assert.equal(fader.payload.valueDb,-18);
+ listeners.get("arMixConsoleAck")({requestId:fader.requestId,status:"ACCEPTED",errorCode:"NONE",
+   deviceEpoch:installed.device.epoch,graphRevision:"12",rosterRevision:"12"});
+ const moved=clone(installed);moved.graph.revision="13";moved.graph.rosterRevision="13";
+ moved.graph.channels[0].controls.faderDb=-18;
+ listeners.get("arMixConsoleSnapshot")(moved);assert.equal(scope.tracks[0].level,-18);
+ // Failed structural transaction must not discard another queued fader.
+ output.value="CH04 ["+receiver.id+"]";hooks.consumeField({target:output,type:"change"});
+ const failing=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(failing.operation,"APPLY_WIRE_TRANSACTION");
+ gesture.value="-21";hooks.consumeField({target:gesture,type:"change"});
+ listeners.get("arMixConsoleAck")({requestId:failing.requestId,status:"REJECTED",
+   errorCode:"NATIVE_WIRE_TRANSACTION_REJECTED",deviceEpoch:moved.device.epoch,graphRevision:"13",rosterRevision:"13"});
+ pump();assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.requestId,failing.requestId,
+   "must wait for authoritative refresh, never blindly replay");
+ listeners.get("arMixConsoleSnapshot")(moved);pump();
+ const latest=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(latest.operation,"SET_FADER");assert.equal(latest.payload.valueDb,-21);
+ assert.equal(latest.baseGraphRevision,"13");assert.notEqual(latest.requestId,failing.requestId);
+ listeners.get("arMixConsoleAck")({requestId:latest.requestId,status:"ACCEPTED",errorCode:"NONE",
+   deviceEpoch:moved.device.epoch,graphRevision:"13",rosterRevision:"13"});
+ const settled=clone(moved);settled.graph.channels[0].controls.faderDb=-21;
+ listeners.get("arMixConsoleSnapshot")(settled);
+ assert.equal(scope.tracks[0].level,-21);
 });
 
 test("P0 native FX rack and per-slot readback update mounted strip without replacing fader DOM",()=>{

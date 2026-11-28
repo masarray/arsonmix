@@ -850,10 +850,9 @@
     return "BLOCK";
   }
 
-  // G-MV29: one pure revision-scoped scalar identity. M4 gestures belong
-  // to an exact accepted routing generation. ChannelId gestures belong to an
-  // exact roster generation; physical MAIN additionally uses its existing
-  // M4 host routing generation. Offline .smix has no physical lease.
+  // G-MV29: one pure scalar identity. M4/physical MAIN retain exact
+  // routing generation. ChannelId uses a verified target lease when present,
+  // otherwise its exact roster generation. Offline has no physical lease.
   // This only describes UI control lifetime; native still owns all PCM.
   function scalarNativeIdentity({logical=false,epoch,authority,channelId=null,
     hardwareConfiguration,master=false,routingRevision,rosterRevision,targetLease=null}={}) {
