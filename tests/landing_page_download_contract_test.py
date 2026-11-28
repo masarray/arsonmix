@@ -31,7 +31,6 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertLess(html.index('class="os-grid"'), html.index('id="system-requirements"'))
             for phrase in ("Minimum (estimated)", "Recommended", "4 GB", "HDD or SSD",
                            "Download size is shown on the Windows download card",
-                           "Sample rate and buffer size are configurable in Audio Setup",
                            "Sample rate and buffer size are configurable in Audio Setup according to the audio device and driver."):
                 self.assertIn(phrase, block)
                 self.assertIn(phrase, md)

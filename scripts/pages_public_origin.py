@@ -5,6 +5,7 @@ Cloudflare-specific credentials. A custom domain uses / instead of /arsonmix/.
 """
 import json
 import re
+from html import unescape
 from public_fx_pages import FX_SLUGS, FX_PAGES, SCENES
 from urllib.parse import urlsplit
 from xml.sax.saxutils import escape
@@ -34,12 +35,20 @@ def normalize_public_url(value):
 
 
 def render_landing_metadata(html, public_url):
+    # Marketing copy belongs to the landing template, not the assembler.
+    # Require a single title and description without coupling build success
+    # to their wording. Existing canonical/JSON-LD still fails closed.
+    titles = re.findall(r"<title>([^<>]+)</title>", html)
+    descriptions = re.findall(r'<meta name="description" content="([^"]+)">', html)
+    if (len(titles) != 1 or not unescape(titles[0]).strip() or
+            len(descriptions) != 1 or not unescape(descriptions[0]).strip() or
+            re.search(r'<link\b[^>]*\brel=["\']canonical["\']', html, re.I)):
+        raise ValueError("Missing/duplicate landing title, description or canonical metadata")
+    title_tag = "<title>" + titles[0] + "</title>"
     replacements = (
         (OG_IMAGE, '<meta property="og:image" content="' + public_url + 'media/console-overview.jpg">'),
         (OG_URL, '<meta property="og:url" content="' + public_url + '">'),
-        ('  <title>ArSonMix — Free Open Source Digital Mixer for Windows</title>',
-         '  <link rel="canonical" href="' + public_url + '">\n'
-         '  <title>ArSonMix — Free Open Source Digital Mixer for Windows</title>'),
+        (title_tag, '<link rel="canonical" href="' + public_url + '">\n  ' + title_tag),
     )
     for old, new in replacements:
         if html.count(old) != 1:
@@ -55,9 +64,9 @@ def render_landing_metadata(html, public_url):
         "name": "ArSonMix",
         "url": public_url,
         "image": public_url + "media/console-overview.jpg",
-        "description": "Free open-source digital mixer for Windows live vocals, karaoke, streaming and instruments.",
+        "description": unescape(descriptions[0]),
         "applicationCategory": "MultimediaApplication",
-        "operatingSystem": "Windows 10, Windows 11",
+        "operatingSystem": "Windows, Linux, macOS",
         "license": public_url + "LICENSE.txt",
         "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
     }

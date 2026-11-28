@@ -75,11 +75,11 @@ Explore immersive concert spaces and guitar tones in the dedicated effect guides
 
 Explore concert-inspired listening spaces and guitar amplifier controls.
 
-[Explore the built-in FX showcase](https://masarray.github.io/arsonmix/#effects) or [try the official mixer preview](https://masarray.github.io/arsonmix/preview/). Explore the interface in the visual only browser preview, then mix live audio in the desktop app.
+[Explore the built-in FX showcase](https://masarray.github.io/arsonmix/#effects) or [try the official mixer preview](https://masarray.github.io/arsonmix/preview/). Explore the interface in the browser preview (visual only), then mix live audio in the desktop app.
 
 ## System requirements (Windows)
 
-Recommended hardware for the Windows edition.
+Hardware and software requirements for the Windows edition.
 
 Download size is shown on the Windows download card. Allow extra space for installation.
 
