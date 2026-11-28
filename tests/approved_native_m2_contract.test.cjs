@@ -1345,7 +1345,7 @@ test("WIRE inspector controls PRIMARY BUS and PARALLEL MAIN by actual EdgeId, wi
  assert.doesNotMatch(publicHtml,/__ARMIX_NATIVE_M2__/,
   "public approved /preview/ must never own native control authority");
  const html=execFileSync("python3",["-c",
-  "from scripts.build_approved_native_gui import native_html; from pathlib import Path; print(native_html(Path('site/preview-v2/index.html').read_text(encoding='utf-8')))"
+  "from scripts.build_approved_native_gui import native_html; print(native_html())"
  ],{
   encoding:"utf8",maxBuffer:10*1024*1024,
   // Windows runner's default Python stdout is often CP1252. The approved
@@ -2125,8 +2125,8 @@ test("all native strip menus bind true AUX/BUS deletion and persistent Rename, O
  assert.match(menu,/setPointerCapture\(e\.pointerId\)/);
  assert.match(menu,/pointermove/);
  assert.match(menu,/user-select:none/);
- assert.match(menu,/clearTitles\(document\.documentElement\)/);
- assert.match(menu,/attributeFilter:\["title"\]/);
+ assert.doesNotMatch(menu,/clearTitles|attributeFilter:\["title"\]/);
+ assert.match(read("scripts/compose_idle_mixer.py"),/without_mixer_tooltips/);
  assert.ok(bridge.includes('dispatchNativeRosterDelete(track,"REMOVE_BUS")'));
  assert.ok(read("web/approved-channel-strip-view-model.js").includes(
    'action:"routingNativeBusDelete"'));
@@ -8265,7 +8265,7 @@ function profile(source,count=48,visible=12,ticks=120){
  const controls=Array.from({length:visible},(_,i)=>{
    const id=String(i+1);let aria=null,primary=false;
    const label={textContent:""};
-   return {disabled:false,title:"",parentElement:{querySelector:()=>label,classList:{
+   return {disabled:false,title:"",ariaDescription:null,parentElement:{querySelector:()=>label,classList:{
      contains:()=>primary,toggle:(k,v)=>{ops.classToggles++;primary=v}}},
      getAttribute:k=>k==="data-wire-id"?id:k==="aria-label"?aria:null,
      setAttribute:(k,v)=>{ops.ariaWrites++;aria=v}};
@@ -8277,9 +8277,9 @@ function profile(source,count=48,visible=12,ticks=120){
  for(let i=0;i<ticks;i++)paint({graph,retained:false});
  const steady={...ops};
  paint({graph,retained:true});
- const retained=controls.map(c=>[c.disabled,c.title,c.getAttribute("aria-label"),c.parentElement.querySelector().textContent,c.parentElement.classList.contains()]);
+ const retained=controls.map(c=>[c.disabled,c.ariaDescription,c.getAttribute("aria-label"),c.parentElement.querySelector().textContent,c.parentElement.classList.contains()]);
  paint({graph,retained:false});
- const live=controls.map(c=>[c.disabled,c.title,c.getAttribute("aria-label"),c.parentElement.querySelector().textContent,c.parentElement.classList.contains()]);
+ const live=controls.map(c=>[c.disabled,c.ariaDescription,c.getAttribute("aria-label"),c.parentElement.querySelector().textContent,c.parentElement.classList.contains()]);
  return {cold,steady,retained,live};
 }
  const fragment=source.slice(start,end)+"    if (!scope?.displayMeterDbfs)return;\n  }";
@@ -8316,7 +8316,7 @@ function profileExternalProjection(fragment,deviceVM,stripVM){
    const marker={dataset:dataset(),get textContent(){return text},set textContent(v){ops.domWrites++;text=v}};
    return {dataset:dataset(),parentElement:{querySelector:()=>marker},marker,
      get value(){return value},set value(v){ops.domWrites++;value=v},
-     get title(){return title},set title(v){ops.domWrites++;title=v},
+     get ariaDescription(){return title},set ariaDescription(v){ops.domWrites++;title=v},
      replaceChildren(...nodes){ops.domWrites++;options=nodes.map(n=>n.value)},
      hasAttribute(k){return busy},removeAttribute(k){ops.domWrites++;busy=false},
      armBusy(){busy=true},snapshot(){return [value,title,{...this.dataset},text,{...marker.dataset},options,busy]}};
