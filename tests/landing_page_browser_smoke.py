@@ -149,7 +149,12 @@ def browser_check(page):
     assert page.locator("#feedback").count() == 1
     assert page.locator('a[href="#effects"]').count() >= 2
     assert page.locator('a[href="./learn/"]').count() >= 1
-    assert page.locator('a[href="./learn/quick-start/"]').is_visible()
+    assert page.locator('#getting-started a[href="./learn/quick-start/"]').is_visible()
+    assert page.locator('.top-nav a[href="./learn/"]').is_visible()
+    assert page.locator('.top-nav a[href="./help/"]').is_visible()
+    assert page.locator('.journey > a').count() == 4
+    assert page.locator('.learn-bridge-path > a').count() == 4
+    assert page.locator('.learn-bridge a[href="./id/learn/"]').is_visible()
     assert page.locator('a[href="#feedback"]').count() >= 1
     assert page.locator(
         'a[href="https://github.com/masarray/arsonmix/issues/new?template=01_bug_report.yml"]'
@@ -200,6 +205,8 @@ def main():
                     for reflow_width in (320, 360, 768, 960, 1024, 1051, 1180, 1280):
                         page.set_viewport_size({"width": reflow_width, "height": 900})
                         check_reflow(page)
+                        assert page.locator(".top-nav a").count() == 5
+                        assert all(link.is_visible() for link in page.locator(".top-nav a").all())
                     page.set_viewport_size({"width": width, "height": height})
                 for slug, scene_count in (("8d-sonku", 0), ("immersib", 6), ("guitar-fx", 0)):
                     detail = browser.new_page(
@@ -245,6 +252,8 @@ def main():
                 assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
                 assert not academy_errors, academy_errors
                 academy.screenshot(path="academy-"+label+".png",full_page=True,animations="disabled")
+                academy.goto(site+"learn/")
+                academy.screenshot(path="academy-home-"+label+".png",full_page=True,animations="disabled")
                 academy.close()
                 # Both mocked API sources are unavailable; the build-time
                 # verified HTML must retain its approved direct asset links.
@@ -266,6 +275,8 @@ def main():
                                     java_script_enabled=False)
             nojs.goto(site)
             check_release_navigation(nojs)
+            assert nojs.locator('.journey a[href="./workflows/karaoke/"]').is_visible()
+            assert nojs.locator('.learn-bridge a[href="./learn/"]').is_visible()
             verified = nojs.locator(".os-card[data-release-tag]").count()
             assert verified == nojs.locator(".os-card.is-available").count()
             # Unhydrated source HTML intentionally has inert #download

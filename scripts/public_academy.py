@@ -156,7 +156,7 @@ def page_shell(route, title, summary, body, articles, public_url, article=None):
                       "author":{"@type":"Organization","name":"ArSonMix","url":public_url},
                       "publisher":{"@type":"Organization","name":"ArSonMix","url":public_url}})
     structured = json_script({"@context":"https://schema.org","@graph":graph})
-    page_title = title + " | ArSonMix Academy"
+    page_title = title if title.startswith("ArSonMix Academy") else title + " | ArSonMix Academy"
     search_label = "Cari panduan" if id_lang else "Search Academy"
     if article or section != "learn":
         search_link = link(route, prefix+"learn/", search_label)
@@ -266,6 +266,9 @@ def article_page(route, article, articles, public_url):
     body += '<nav aria-label="More lessons"><strong>' + ("Jelajahi" if id_lang else "Explore") + '</strong><ul>'
     category = ("id/" if id_lang else "") + group_of(route) + "/"
     body += "<li>"+link(route,category,"Semua materi" if id_lang else "All lessons in this section")+"</li>"
+    for sibling, lesson in articles.items():
+        if sibling.startswith(category):
+            body += "<li>"+link(route,sibling,lesson["title"],' aria-current="page"' if sibling==route else "")+"</li>"
     body += "<li>"+link(route,"preview/","Mixer preview")+"</li></ul></nav></aside></div>"
     return page_shell(route,title,summary,body,articles,public_url,article)
 
