@@ -13,7 +13,7 @@ class LandingReleaseContract(unittest.TestCase):
         md = readme.split("## System requirements (Windows)", 1)[1].split("\n## ", 1)[0]
         expected = [tuple(cell.strip() for cell in line.strip("|").split("|"))
                     for line in md.splitlines() if line.startswith("| ") and not line.startswith("| ---")]
-        self.assertEqual(len(expected), 10)
+        self.assertEqual(len(expected), 9)
         for base in (ROOT / "site", DIST):
             html = (base / "index.html").read_text("utf-8")
             self.assertEqual(html.count('id="system-requirements"'), 1)
@@ -22,10 +22,17 @@ class LandingReleaseContract(unittest.TestCase):
             actual = [tuple(re.findall(r"<t[hd][^>]*>([^<]*)</t[hd]>", row))
                       for row in re.findall(r"<tr>(.*?)</tr>", block, re.S)]
             self.assertEqual(actual, expected)
+            # Audio setup is device-dependent, not a hardware requirement.
+            self.assertEqual([row[0] for row in actual[1:]], [
+                "CPU", "RAM", "Storage", "Graphics", "Display",
+                "Operating system", "Runtime", "Audio driver"])
+            self.assertNotRegex(block, r"\b\d+(?:\.\d+)?\s*kHz\b")
+            self.assertNotRegex(md, r"\b\d+(?:\.\d+)?\s*kHz\b")
             self.assertLess(html.index('id="system-requirements"'), html.index('class="os-grid"'))
             for phrase in ("Minimum (estimated)", "Recommended", "4 GB", "HDD or SSD",
                            "Download size is shown on the Windows download card",
-                           "Hardware estimates have not yet been validated"):
+                           "Hardware estimates have not yet been validated",
+                           "Sample rate and buffer size are configurable in Audio Setup according to the audio device and driver."):
                 self.assertIn(phrase, block)
                 self.assertIn(phrase, md)
             for obsolete in ("5 GB free", "10 GB free", "i5-8250U", "i5-1235U"):

@@ -78,12 +78,15 @@ def browser_check(page):
     assert page.locator(".os-card").count() == 3
     requirements = page.locator("#system-requirements")
     assert requirements.is_visible()
-    assert requirements.locator("tbody tr").count() == 9
+    assert requirements.locator("tbody tr").count() == 8
     assert "4 GB" in requirements.inner_text() and "8 GB" in requirements.inner_text()
     assert requirements.locator("thead th").all_text_contents() == [
         "Component", "Minimum (estimated)", "Recommended"]
     assert "HDD or SSD" in requirements.inner_text()
     assert "Hardware estimates have not yet been validated" in requirements.inner_text()
+    assert "Sample rate and buffer size are configurable in Audio Setup" in requirements.inner_text()
+    assert "Audio setup" not in requirements.locator("tbody").inner_text()
+    assert "kHz" not in requirements.locator("tbody").inner_text()
     assert "no ssd required" not in page.locator("body").inner_text().lower()
     assert "Compact installer" in page.locator(".availability-note").inner_text()
     assert page.locator('.hero a[href="#system-requirements"]').is_visible()

@@ -87,11 +87,10 @@ Download size is shown on the Windows download card. Allow additional disk space
 | Operating system | Windows 10 (1809+) / 11 x64 | Windows 11 x64 |
 | Runtime | Microsoft Edge WebView2 Runtime | Microsoft Edge WebView2 Runtime |
 | Audio driver | Compatible WASAPI or ASIO | Native ASIO driver preferred |
-| Audio setup | 48 kHz, 256–512 samples | 48 kHz, 128–256 samples |
 
 Minimum guidance is for basic mixing, playback and karaoke. Larger sessions, demanding effects and video streaming may require more CPU and RAM.
 
-Hardware estimates have not yet been validated on low-spec physical PCs. Performance depends on the session, audio driver and buffer size.
+Hardware estimates have not yet been validated on low-spec physical PCs. Performance depends on the session, audio driver and buffer size. Sample rate and buffer size are configurable in Audio Setup according to the audio device and driver.
 
 [View system requirements on the download page](https://masarray.github.io/arsonmix/#system-requirements).
 
