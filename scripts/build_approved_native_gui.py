@@ -17,6 +17,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+# Both CLI execution and importlib-based native source contracts load this file.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from compose_idle_mixer import without_mixer_tooltips
 
 ROOT = Path(__file__).resolve().parents[1]
