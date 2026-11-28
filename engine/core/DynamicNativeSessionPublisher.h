@@ -132,7 +132,7 @@ public:
         CommitResult report;report.revision=publisher_.lastRevision();
         if(wireMode==WireCommitMode::resume){
             report=pollDeferredWire();if(!report.ok())return report;
-        }else cancelDeferredWire(); // a competing topology edit invalidates the old fade
+        }
         struct CancelResume {
             DynamicNativeSessionPublisher* owner;
             ~CancelResume(){if(owner)owner->cancelDeferredWire();}
@@ -303,6 +303,10 @@ public:
             prepared->predecessor=previous->graph;
             prepared->adopted.store(false,std::memory_order_relaxed);
         }
+        // Only a validated competing candidate supersedes the pending fade.
+        // Rejected graph compilation must not disturb unrelated live audio.
+        if(stillValid&&!stillValid()){report.fault=Fault::staleDevice;return report;}
+        if(wireMode!=WireCommitMode::resume)cancelDeferredWire();
         // Prepare everything BEFORE starting the channel-local ramp. CONTROL
         // waits only for a bounded callback receipt; AUDIO never waits.
         auto* fading=!dormantRosterEdit&&retiring.value&&previous&&previous->graph->channelScheduled(retiring)?
@@ -351,7 +355,8 @@ public:
                 report.fault=Fault::retirementTimeout;return report;
             }
         }
-        if(stillValid&&!stillValid()){
+        if((stillValid&&!stillValid())||
+           (wireMode==WireCommitMode::resume&&pendingWire_->valid&&!pendingWire_->valid())){
             if(wireFading)wireFading->cancelWireRetirement(retired);
             if(fading)fading->cancelRetirement(retiring);
             report.fault=Fault::staleDevice;return report;

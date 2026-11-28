@@ -498,3 +498,24 @@ test('stopped native WIRE edits do not wait for a fade; active edits retain the 
  assert.match(lab,/auto published=outputsDisarmed\?nativePublisher_\.commit\([\s\S]*?ep,epoch\(\),true,fx,true/);
  assert.match(lab,/!outputsDisarmed&&\(addition\|\|removal\)/);
 });
+
+
+test('approved live WIRE removal defers only pre-publication receipt and sends one terminal ACK',()=>{
+ const host=read('src/Main.cpp');
+ const core=read('engine/core/DynamicNativeSessionPublisher.h');
+ const lab=read('src/LiveDryRoutingLab.h');
+ const begin=host.split('void handleApprovedNativeControl(')[1].split('void serviceDeferredWireControl(')[0];
+ const service=host.split('void serviceDeferredWireControl(')[1].split('void finishApprovedNativeControl(')[0];
+ const deferred=core.split('else if(wireFading&&wireMode==WireCommitMode::begin)')[1].split('else if(wireFading)')[0];
+ assert.match(begin,/pendingWireControl_->request.getProperty\("requestId",\{\}\)\)return/);
+ assert.match(begin,/WireCommitMode::begin[\s\S]*?NATIVE_WIRE_RETIREMENT_PENDING[\s\S]*?pendingWireControl_\.emplace[\s\S]*?return;/);
+ assert.match(service,/pollDeferredWire\(\)[\s\S]*?Fault::retirementPending\)return/);
+ assert.match(service,/receipt.ok\(\)[\s\S]*?WireCommitMode::resume/);
+ assert.match(service,/if\(!applied\)engine_\.cancelDeferredWire\(\);[\s\S]*?pendingWireControl_\.reset\(\);[\s\S]*?finishApprovedNativeControl/);
+ assert.doesNotMatch(deferred,/sleep_for|while\s*\(/);
+ assert.match(deferred,/beginWireRetirement\(retired\)[\s\S]*?Fault::retirementPending;return report/);
+ assert.match(host,/serviceDeferredWireControl\(\); \/\/ existing 12 Hz CONTROL tick/);
+ assert.match(lab,/auto roster=nativeAccepted_\.graph\.roster;[\s\S]*?roster\.wireTransaction\(expectedRosterRev,changes\)/);
+ assert.match(lab,/wireMode!=WireCommitMode::resume&&!outputsDisarmed/);
+ assert.match(core,/void unpublish\(\) noexcept \{\s*cancelDeferredWire\(\)/);
+});

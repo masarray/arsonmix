@@ -306,9 +306,20 @@ static void verifyWireAdditionWithPdc(){
         false,{},0,[&]{return valid;},false,false,true,WireCommitMode::begin);};
     assert(begin().fault==Fault::retirementPending&&pub.acceptedRevision()==2);
     assert(pub.pollDeferredWire().fault==Fault::retirementPending);
+    // An invalid competing candidate must not cancel the accepted fade.
+    assert(pub.commit(removed,req,1,ep,ep,false,{},true,false,nullptr,nullptr,
+        false,{},0,{},false,false,true).fault==Fault::staleRevision);
+    assert(pub.pollDeferredWire().fault==Fault::retirementPending);
     valid=false;
     assert(pub.pollDeferredWire().fault==Fault::retirementCancelled&&pub.acceptedRevision()==2);
     valid=true;
+    assert(pub.commit(removed,req,2,ep,ep,false,plan,true,false,nullptr,nullptr,
+        false,{},0,{},false,false,true,WireCommitMode::resume).fault==Fault::retirementCancelled);
+    render(64);assert(close(out[2][63],.02f+sample(time-1-7)*.5f));
+    assert(begin().fault==Fault::retirementPending&&pub.acceptedRevision()==2);
+    // Test only: no callback for the deadline. The production service never sleeps.
+    std::this_thread::sleep_for(std::chrono::milliseconds(260));
+    assert(pub.pollDeferredWire().fault==Fault::retirementTimeout&&pub.acceptedRevision()==2);
     render(64);assert(close(out[2][63],.02f+sample(time-1-7)*.5f));
     assert(begin().fault==Fault::retirementPending&&pub.acceptedRevision()==2);
     float previous=.5f;bool sawFade=false;

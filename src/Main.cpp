@@ -3800,6 +3800,10 @@ private:
     // ENGINE callback. This code executes on the JUCE message thread, not RT.
     void handleApprovedNativeControl(const juce::var& request)
     {
+        // A duplicate delivery of the still-pending request must not race
+        // its one terminal ACK (the browser treats the first ACK as final).
+        if(pendingWireControl_&&request.getProperty("requestId",{})==
+           pendingWireControl_->request.getProperty("requestId",{}))return;
         if(deviceApply_.busy()) {
             auto ack=std::make_unique<juce::DynamicObject>();
             ack->setProperty("requestId",request.getProperty("requestId",{}));
@@ -3881,10 +3885,10 @@ private:
                     else nativeError=result.error;
                 }
             } else {
-                closeEditorsForNativeRackEdit(command);
                 const bool wire=command.getProperty("operation","").toString()=="NATIVE_APPLY_WIRE_TRANSACTION";
                 if(wire&&pendingWireControl_)nativeError="NATIVE_WIRE_TRANSACTION_PENDING";
                 else {
+                    closeEditorsForNativeRackEdit(command);
                     applied=armix::console::executeApprovedNativeControl(engine_,command,&nativeError,
                         armix::mixer::WireCommitMode::begin);
                     if(!applied&&nativeError=="NATIVE_WIRE_RETIREMENT_PENDING"){
@@ -3903,7 +3907,7 @@ private:
         if(deviceApply_.busy()||sessionLifecycleShuttingDown_)engine_.cancelDeferredWire();
         const auto receipt=engine_.pollDeferredWire();
         if(receipt.fault==Fault::retirementPending)return;
-        auto pending=std::move(*pendingWireControl_);pendingWireControl_.reset();
+        auto pending=*pendingWireControl_;
         const auto before=approvedNativeSnapshot();
         juce::String error;
         bool applied=false;
@@ -3915,6 +3919,7 @@ private:
         // Resume failure is pre-publication; never retry the command or
         // cancel the old fade after successful publication.
         if(!applied)engine_.cancelDeferredWire();
+        pendingWireControl_.reset();
         finishApprovedNativeControl(pending.request,before,
             pending.request.getProperty("requestId",{}).toString(),false,{},applied,error);
     }
