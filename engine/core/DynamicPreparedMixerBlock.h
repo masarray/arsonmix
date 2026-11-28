@@ -439,6 +439,9 @@ public:
             const auto& edge=edges_[e];
             if(lanes_[edge.destination].id==destination &&
                edge.pre==preFader && !edge.primary) {
+                // A structural fade owns this exact edge until commit/cancel.
+                // Other SENDs remain writable, including those on this source.
+                if(sendTargets_[e].retireRequest.load(std::memory_order_acquire))return false;
                 sendTargets_[e].gain.store(gain,std::memory_order_release);
                 return true;
             }
@@ -455,6 +458,7 @@ public:
             const auto& edge=edges_[e];
             if(lanes_[edge.destination].id==destination&&
                edge.pre==preFader&&!edge.primary){
+                if(sendTargets_[e].retireRequest.load(std::memory_order_acquire))return false;
                 sendTargets_[e].enabled.store(enabled,std::memory_order_release);
                 return true;
             }

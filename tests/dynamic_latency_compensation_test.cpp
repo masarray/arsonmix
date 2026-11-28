@@ -306,6 +306,14 @@ static void verifyWireAdditionWithPdc(){
         false,{},0,[&]{return valid;},false,false,true,RetirementCommitMode::begin);};
     assert(begin().fault==Fault::retirementPending&&pub.acceptedRevision()==2);
     assert(pub.pollDeferredRetirement().fault==Fault::retirementPending);
+    // Pending removal owns only the retiring EdgeId, not the control plane.
+    const auto survivingEdge=next.find(latent)->sends.back().edgeId;
+    assert(!pub.setWireGain(ep,2,dry,unplug.edgeId,.75f));
+    assert(!pub.setWireEnabled(ep,2,dry,unplug.edgeId,false));
+    assert(pub.setChannelMix(ep,2,latent,.5f,0.f));
+    assert(pub.setWireGain(ep,2,latent,survivingEdge,.125f));
+    assert(pub.setWireEnabled(ep,2,latent,survivingEdge,false));
+    assert(pub.pollDeferredRetirement().fault==Fault::retirementPending);
     // An invalid competing candidate must not cancel the accepted fade.
     assert(pub.commit(removed,req,1,ep,ep,false,{},true,false,nullptr,nullptr,
         false,{},0,{},false,false,true).fault==Fault::staleRevision);
@@ -315,7 +323,21 @@ static void verifyWireAdditionWithPdc(){
     valid=true;
     assert(pub.commit(removed,req,2,ep,ep,false,plan,true,false,nullptr,nullptr,
         false,{},0,{},false,false,true,RetirementCommitMode::resume).fault==Fault::retirementCancelled);
-    render(64);assert(close(out[2][63],.02f+sample(time-1-7)*.5f));
+    // Cancellation restores the retiring SEND but does not roll back other controls.
+    render(64);render(17);
+    assert(close(out[0][16],sample(time-1-7)+.04f));
+    assert(close(out[2][16],sample(time-1-7)*.5f));
+    assert(pub.setWireEnabled(ep,2,latent,survivingEdge,true));
+    render(64);render(17);
+    assert(close(out[2][16],.01f+sample(time-1-7)*.5f));
+    // The cancelled edge is writable again; rejected changes did not persist.
+    assert(pub.setWireGain(ep,2,dry,unplug.edgeId,.5f));
+    assert(pub.setWireEnabled(ep,2,dry,unplug.edgeId,true));
+    assert(pub.setChannelMix(ep,2,latent,1.f,0.f));
+    assert(pub.setWireGain(ep,2,latent,survivingEdge,.25f));
+    render(64);render(17);
+    assert(close(out[2][16],.02f+sample(time-1-7)*.5f));
+    std::puts("LIVE_WIRE_RETIREMENT_INDEPENDENT_CONTROLS_CANCEL_PCM_PASS");
     assert(begin().fault==Fault::retirementPending&&pub.acceptedRevision()==2);
     // Test only: no callback for the deadline. The production service never sleeps.
     std::this_thread::sleep_for(std::chrono::milliseconds(260));
