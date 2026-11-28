@@ -102,7 +102,7 @@ public:
                         const armix::device::MultiDeviceInputPlan* qualifiedInputMap=nullptr,
                         const InitialExternalPlan* initialExternal=nullptr,
                         bool continuousFx=false,ChannelId retiring={},int fadeFrames=0,
-                        const std::function<bool()>& stillValid={},bool dormantRosterEdit=false,bool wireAddition=false) {
+                        const std::function<bool()>& stillValid={},bool dormantRosterEdit=false,bool wireAddition=false,bool wireRemoval=false) {
         CommitResult report;report.revision=publisher_.lastRevision();
         if(!fx.valid() ||
            (fx.owner && (fx.deviceEpoch!=proposedDeviceEpoch ||
@@ -132,14 +132,14 @@ public:
                             verifiedInternalFxOnly||initialExternal)){
             report.fault=Fault::invalidCandidate;return report;
         }
-        if(wireAddition&&(!verifiedInternalWireOnly||verifiedInternalFxOnly||continuousFx||
+        if((wireAddition||wireRemoval)&&((wireAddition&&wireRemoval)||!verifiedInternalWireOnly||verifiedInternalFxOnly||continuousFx||
                           retiring.value||fadeFrames||dormantRosterEdit||initialExternal)){
             report.fault=Fault::invalidCandidate;return report;
         }
         const bool verifiedRetirement=retiring.value!=0&&fadeFrames>0&&
             !continuousFx&&!verifiedInternalWireOnly&&!verifiedInternalFxOnly;
         if(!allOutputsDisarmed && !dormantRosterEdit &&
-           ((!verifiedRetirement&&!wireAddition&&(independentMonitorPublished_ ||
+           ((!verifiedRetirement&&!wireAddition&&!wireRemoval&&(independentMonitorPublished_ ||
              request.monitorLatencyPolicy!=MonitorLatencyPolicy::aligned)) ||
             (!verifiedInternalWireOnly && !verifiedInternalFxOnly && !verifiedRetirement))) {
             report.fault=Fault::outputArmed;return report;
@@ -256,12 +256,12 @@ public:
           roster.channels().end(),[](const ChannelStripDefinition& row) {
               return row.role==ChannelRole::monitor;
           });
-        const bool continuous=continuousFx||retiring.value!=0||dormantRosterEdit||wireAddition;
+        const bool continuous=continuousFx||retiring.value!=0||dormantRosterEdit||wireAddition||wireRemoval;
         const auto* previous=continuous?publisher_.controlPrepared(proposedDeviceEpoch,expectedRevision):nullptr;
         if(continuous){
             if(!previous||!previous->adopted.load(std::memory_order_acquire)||
                previous->inputMap||qualifiedInputMap||initialExternal||
-               !prepared->graph->prepareContinuity(*previous->graph,retiring,prepared->continuity,dormantRosterEdit,wireAddition)){
+               !prepared->graph->prepareContinuity(*previous->graph,retiring,prepared->continuity,dormantRosterEdit,wireAddition,wireRemoval)){
                 report.fault=Fault::continuityUnavailable;return report;
             }
             prepared->predecessor=previous->graph;
@@ -284,7 +284,24 @@ public:
                 report.fault=Fault::retirementTimeout;return report;
             }
         }
+        // Candidate already passed every topology/PDC check. Do not touch
+        // persistent SEND targets; cancel only this transient request on failure.
+        auto* wireFading=wireRemoval&&!prepared->continuity.retiringEdges.empty()?previous->graph.get():nullptr;
+        const auto retired=prepared->continuity.retiringEdges; // CONTROL copy survives rejected publication
+        if(wireFading){
+            const auto ticket=wireFading->beginWireRetirement(retired);
+            if(!ticket){report.fault=Fault::continuityUnavailable;return report;}
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(250);
+            while(!wireFading->wireRetirementComplete(retired,ticket)&&
+                  (!stillValid||stillValid())&&std::chrono::steady_clock::now()<deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if(!wireFading->wireRetirementComplete(retired,ticket)||(stillValid&&!stillValid())){
+                wireFading->cancelWireRetirement(retired);
+                report.fault=Fault::retirementTimeout;return report;
+            }
+        }
         if(stillValid&&!stillValid()){
+            if(wireFading)wireFading->cancelWireRetirement(retired);
             if(fading)fading->cancelRetirement(retiring);
             report.fault=Fault::staleDevice;return report;
         }
@@ -292,7 +309,10 @@ public:
         const auto status=continuous?
             publisher_.publishContinuous(std::move(next),expectedRevision,activeDeviceEpoch):
             publisher_.publish(std::move(next),expectedRevision,activeDeviceEpoch);
-        if(status!=Publisher::Result::applied&&fading)fading->cancelRetirement(retiring);
+        if(status!=Publisher::Result::applied){
+            if(fading)fading->cancelRetirement(retiring);
+            if(wireFading)wireFading->cancelWireRetirement(retired);
+        }
         switch(status) {
             case Publisher::Result::applied: {
                 continuityEpoch_=proposedDeviceEpoch;

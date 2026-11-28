@@ -474,3 +474,16 @@ test('parallel WIRE additions attempt state adoption before ordinary publication
  assert.match(core,/wireAddition&&matchedEdges!=survivingEdges/);
  assert.match(publisher,/continuousFx\|\|retiring.value!=0\|\|dormantRosterEdit\|\|wireAddition/);
 });
+
+
+test('parallel WIRE retirement waits for exact edge receipt without changing persisted SEND targets',()=>{
+ const lab=read('src/LiveDryRoutingLab.h');
+ const core=read('engine/core/DynamicPreparedMixerBlock.h');
+ const publisher=read('engine/core/DynamicNativeSessionPublisher.h');
+ assert.match(lab,/w.kind==WireChange::Kind::remove/);
+ assert.match(lab,/NATIVE_WIRE_FADE_NOT_CONFIRMED/);
+ assert.match(core,/retireReceipt.store\(ticket,std::memory_order_release\)/);
+ assert.match(core,/if\(prior.primary\)return false/);
+ assert.match(publisher,/wireFading->wireRetirementComplete\(retired,ticket\)/);
+ assert.match(publisher,/wireFading->cancelWireRetirement\(retired\)/);
+});

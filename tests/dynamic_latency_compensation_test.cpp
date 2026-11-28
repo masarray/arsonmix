@@ -21,7 +21,7 @@
 #else
 #define ARMIX_TEST_NOINLINE
 #endif
-static std::size_t allocations=0;
+static thread_local std::size_t allocations=0;
 ARMIX_TEST_NOINLINE void* operator new(std::size_t n){++allocations;if(auto* p=std::malloc(n?n:1))return p;throw std::bad_alloc();}
 ARMIX_TEST_NOINLINE void* operator new[](std::size_t n){return ::operator new(n);}
 ARMIX_TEST_NOINLINE void operator delete(void* p) noexcept {std::free(p);}
@@ -259,6 +259,61 @@ static void verifyWireAdditionWithPdc(){
         }
     }
     std::puts("LIVE_WIRE_NONZERO_PDC_HISTORY_NO_ALLOC_PASS");
+    auto removed=next;
+    WireChange unplug;unplug.kind=WireChange::Kind::remove;unplug.from=dry;
+    unplug.edgeId=next.find(dry)->sends.back().edgeId;
+    const std::array removals{unplug};
+    assert(removed.wireTransaction(next.revision(),removals).ok());
+    plan.graphRevision=3;
+    // No callback: timeout must preserve accepted routing, not persist MUTE.
+    const auto timedOut=pub.commit(removed,req,2,ep,ep,false,plan,true,false,nullptr,nullptr,
+        false,{},0,{},false,false,true);
+    assert(timedOut.fault==DynamicNativeSessionPublisher::Fault::retirementTimeout&&pub.acceptedRevision()==2);
+    render(64);
+    assert(close(out[2][63],.02f+sample(time-1-7)*.5f));
+    // Primary OUT removal is not a parallel SEND retirement.
+    auto invalid=next;
+    auto primary=unplug;primary.edgeId=next.find(dry)->sends.front().edgeId;
+    assert(invalid.wireTransaction(next.revision(),std::array{primary}).ok());
+    assert(pub.commit(invalid,req,2,ep,ep,false,plan,true,false,nullptr,nullptr,
+        false,{},0,{},false,false,true).fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable);
+    std::atomic<bool> done{false};
+    DynamicNativeSessionPublisher::CommitResult retired;
+    // Allocations are tracked only on AUDIO in the test below: the CONTROL
+    // candidate intentionally allocates while preparing the next graph.
+    std::thread control([&]{
+        retired=pub.commit(removed,req,2,ep,ep,false,plan,true,false,nullptr,nullptr,
+            false,{},0,{},false,false,true);
+        done.store(true,std::memory_order_release);
+    });
+    float previous=.5f;bool sawFade=false;
+    do{
+        const int frames=17;
+        for(int f=0;f<frames;++f){
+            in[0][f]=sample(time+f);in[1][f]=in[0][f]*.5f;
+            in[2][f]=.08f;in[3][f]=.04f;
+        }
+        const auto before=allocations;
+        assert(pub.render(ep,pins,4,out[0].data(),out[1].data(),frames,false,
+            [](ChannelId,float*,float*,int) noexcept{},out[2].data(),out[3].data(),
+            {},{},{},hw,4,{},0,nullptr,nullptr,false,nullptr,0,&tap));
+        assert(allocations==before);
+        for(int f=0;f<frames;++f){
+            const float delayed=sample(time+f-7);
+            const float gain=(out[2][f]-.02f)/delayed;
+            assert(gain>=-3e-5f&&gain<=previous+3e-5f);
+            if(gain>1e-5f&&gain<.5f-1e-5f)sawFade=true;
+            previous=gain;
+            assert(close(out[0][f],delayed+.08f)&&close(out[1][f],delayed*.5f+.04f));
+            assert(close(out[4][f],delayed)&&close(out[5][f],delayed*.5f));
+            assert(close(out[3][f],out[2][f]*.5f));
+            assert(tap.captured()==dry&&close(tap.left()[f],sample(time+f)));
+        }
+        time+=frames;std::this_thread::yield();
+    }while(!done.load(std::memory_order_acquire));
+    control.join();assert(retired.ok()&&sawFade&&pub.acceptedRevision()==3);
+    render(17);assert(close(out[2][16],.02f)&&pub.latencySamples(ep,3)==7);
+    std::puts("LIVE_WIRE_RETIREMENT_NONZERO_PDC_PCM_PASS");
 }
 
 int main(){

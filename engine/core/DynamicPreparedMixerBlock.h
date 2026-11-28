@@ -270,6 +270,10 @@ class DynamicPreparedMixerBlock final {
         std::atomic<float> gain{1.f};
         std::atomic<bool> enabled{true};
         armix::dsp::RealtimeSlew64 applied{};
+        // Transient structural retirement, not a persisted SEND enable edit.
+        std::atomic<std::uint64_t> retireRequest{0},retireReceipt{0};
+        std::uint64_t audioRetireTicket=0;
+        std::size_t retireDrain=0; // AUDIO only, removed edge delay ring
     };
     // O1: immutable lane roster + one lock-free control target per lane.
     // The callback owns the transition state; a physical tap is NOT a WIRE.
@@ -636,14 +640,16 @@ public:
 
     struct ContinuityPlan final {
         std::vector<std::pair<std::size_t,std::size_t>> lanes,edges; // new, old
+        std::vector<std::size_t> retiringEdges; // old indices, CONTROL only
     };
     // CONTROL: only identical surviving topology and PDC are admissible.
     // Inbound wires may be removed with their already faded destination;
     // live SOLO topology and changed PDC still require an explicit stopped edit.
     bool prepareContinuity(const DynamicPreparedMixerBlock& old,ChannelId removed,
-                           ContinuityPlan& plan,bool dormantRosterEdit=false,bool wireAddition=false) {
-        if(wireAddition&&(removed.value||dormantRosterEdit||renderOrder_.size()!=old.renderOrder_.size()))return false;
-        if(wireAddition)for(std::size_t i=0;i<old.lanes_.size();++i)
+                           ContinuityPlan& plan,bool dormantRosterEdit=false,bool wireAddition=false,bool wireRemoval=false) {
+        const bool wireEdit=wireAddition||wireRemoval;
+        if(wireEdit&&(removed.value||dormantRosterEdit||(wireAddition&&wireRemoval)||renderOrder_.size()!=old.renderOrder_.size()))return false;
+        if(wireEdit)for(std::size_t i=0;i<old.lanes_.size();++i)
             if(Word::decode(old.channelTargets_[i].state.load(std::memory_order_acquire)).solo)return false;
         if(capacity_!=old.capacity_||physicalInputs_!=old.physicalInputs_||
            mainMonoAfterFx_!=old.mainMonoAfterFx_||
@@ -691,13 +697,13 @@ public:
             const bool wasScheduled=old.channelScheduled(n.id),nowScheduled=channelScheduled(n.id);
             if(n.role!=o.role||n.format!=o.format||n.monoPan!=o.monoPan||
                n.inputStereo!=o.inputStereo||n.playerDeckId!=o.playerDeckId||
-               (n.inputL>=0)!=(o.inputL>=0)||(wireAddition&&n.enabled!=o.enabled))return false;
+               (n.inputL>=0)!=(o.inputL>=0)||(wireEdit&&n.enabled!=o.enabled))return false;
             // A fresh zero-latency Compressor may activate an unpatched
             // dormant lane. It has no physical/player input or prior history.
             // A downstream lane which becomes dormant has no physical/player
             // source or FX by compiler construction. Its removed contribution
             // has drained before publication; no live processor tail is lost.
-            if(dormantRosterEdit||activeRemoval||wireAddition){
+            if(dormantRosterEdit||activeRemoval||wireEdit){
                 if(wasScheduled!=nowScheduled||n.keyLast-n.keyFirst!=o.keyLast-o.keyFirst)return false;
                 for(std::size_t k=0;k<n.keyLast-n.keyFirst;++k)
                     if(postKeys_[n.keyFirst+k].id!=old.postKeys_[o.keyFirst+k].id)return false;
@@ -720,7 +726,8 @@ public:
             std::size_t survivingEdges=0;
             for(std::size_t k=o.first;k<o.last;++k)
                 if(old.lanes_[old.edges_[k].destination].id!=removed)++survivingEdges;
-            if(wireAddition?n.last-n.first<survivingEdges:n.last-n.first!=survivingEdges)return false;
+            if(wireAddition?n.last-n.first<survivingEdges:
+               wireRemoval?n.last-n.first>survivingEdges:n.last-n.first!=survivingEdges)return false;
             std::size_t matchedEdges=0;
             plan.lanes.emplace_back(i,j);
             externalTargets_[i].store(old.externalTargets_[j].load(std::memory_order_acquire));
@@ -746,8 +753,21 @@ public:
                 plan.edges.emplace_back(e,k);
             }
             if(wireAddition&&matchedEdges!=survivingEdges)return false;
+            if(wireRemoval){
+                if(matchedEdges!=n.last-n.first)return false;
+                for(auto k=o.first;k<o.last;++k){
+                    const auto& prior=old.edges_[k];
+                    const auto retained=std::find_if(edges_.begin()+n.first,edges_.begin()+n.last,
+                        [&](const Edge& x){return x.id==prior.id&&
+                            lanes_[x.destination].id==old.lanes_[prior.destination].id;});
+                    if(retained==edges_.begin()+n.last){
+                        if(prior.primary)return false;
+                        plan.retiringEdges.push_back(k);
+                    }
+                }
+            }
         }
-        if(wireAddition){
+        if(wireEdit){
             // Preserve audible accumulation order only if every new edge
             // respects it. Post-fader key identities were verified above.
             std::vector<std::size_t> position(lanes_.size(),lanes_.size());
@@ -802,6 +822,24 @@ public:
             sendTargets_[i].applied=old.sendTargets_[j].applied;
             edgeDelays_[i].swapHistory(old.edgeDelays_[j]);
         }
+    }
+    // CONTROL owns the request generation. AUDIO acknowledges only after
+    // this exact request's gain reaches zero and its own delay ring drains.
+    std::uint64_t beginWireRetirement(std::span<const std::size_t> edges) noexcept {
+        if(edges.empty()||wireRetireSequence_==std::numeric_limits<std::uint64_t>::max())return 0;
+        for(auto e:edges)if(e>=edges_.size()||edges_[e].primary||
+            sendTargets_[e].retireRequest.load(std::memory_order_acquire))return 0;
+        const auto ticket=++wireRetireSequence_;
+        for(auto e:edges)sendTargets_[e].retireRequest.store(ticket,std::memory_order_release);
+        return ticket;
+    }
+    bool wireRetirementComplete(std::span<const std::size_t> edges,std::uint64_t ticket) const noexcept {
+        if(!ticket)return false;
+        for(auto e:edges)if(sendTargets_[e].retireReceipt.load(std::memory_order_acquire)!=ticket)return false;
+        return true;
+    }
+    void cancelWireRetirement(std::span<const std::size_t> edges) noexcept {
+        for(auto e:edges)sendTargets_[e].retireRequest.store(0,std::memory_order_release);
     }
     bool beginRetirement(ChannelId id,int frames) noexcept {
         const auto it=controlIndex_.find(id.value);
@@ -1363,22 +1401,7 @@ public:
                 const auto& receiver=lanes_[edge.destination];
                 float* const dl=scratch_.data()+receiver.slot*2*block;
                 float* const dr=dl+block;
-                auto& target=sendTargets_[e];
-                const float stored=target.gain.load(std::memory_order_acquire);
-                const float goal=target.enabled.load(std::memory_order_acquire)?stored:0.f;
-                // Coalesced, callback-continuous 64 SAMPLE slew. A 4-frame
-                // ASIO callback advances only 4/64 of the requested change.
-                target.applied.retarget(goal);
-                auto* const edgeDelay=!edgeDelays_.empty() && edgeDelays_[e].active()?
-                    &edgeDelays_[e]:nullptr;
-                if(!edgeDelay)
-                    target.applied.accumulateStereo(l,r,dl,dr,frames,edge.panL,edge.panR);
-                else for(int f=0;f<frames;++f){
-                    const float applied=target.applied.next();
-                    float vl=l[f]*applied*edge.panL,vr=r[f]*applied*edge.panR;
-                    edgeDelay->process(vl,vr);
-                    dl[f]+=vl;dr[f]+=vr;
-                }
+                renderSend(e,l,r,dl,dr,frames);
             }
             auto& controls=channelTargets_[i];
             const auto& goal=blockTargets_[i];
@@ -1424,22 +1447,7 @@ public:
                 const auto& receiver=lanes_[edge.destination];
                 float* const dl=scratch_.data()+receiver.slot*2*block;
                 float* const dr=dl+block;
-                auto& target=sendTargets_[e];
-                const float stored=target.gain.load(std::memory_order_acquire);
-                const float goal=target.enabled.load(std::memory_order_acquire)?stored:0.f;
-                // Coalesced, callback-continuous 64 SAMPLE slew. A 4-frame
-                // ASIO callback advances only 4/64 of the requested change.
-                target.applied.retarget(goal);
-                auto* const edgeDelay=!edgeDelays_.empty() && edgeDelays_[e].active()?
-                    &edgeDelays_[e]:nullptr;
-                if(!edgeDelay)
-                    target.applied.accumulateStereo(l,r,dl,dr,frames,edge.panL,edge.panR);
-                else for(int f=0;f<frames;++f){
-                    const float applied=target.applied.next();
-                    float vl=l[f]*applied*edge.panL,vr=r[f]*applied*edge.panR;
-                    edgeDelay->process(vl,vr);
-                    dl[f]+=vl;dr[f]+=vr;
-                }
+                renderSend(e,l,r,dl,dr,frames);
             }
         }
         // Physical input PCM has been fully staged and processed into
@@ -1604,6 +1612,33 @@ public:
         return true;
     }
 private:
+    // Shared PRE/POST send path. One extra lock-free request read per edge,
+    // never per sample; the normal steady-state slew remains vectorizable.
+    void renderSend(std::size_t e,const float* l,const float* r,float* dl,float* dr,int frames) noexcept {
+        const auto& edge=edges_[e];
+        auto& target=sendTargets_[e];
+        auto* const delay=!edgeDelays_.empty()&&edgeDelays_[e].active()?&edgeDelays_[e]:nullptr;
+        const auto ticket=target.retireRequest.load(std::memory_order_acquire);
+        if(ticket!=target.audioRetireTicket){
+            target.audioRetireTicket=ticket;
+            target.retireDrain=ticket&&delay?delay->samples():0;
+        }
+        const float stored=target.gain.load(std::memory_order_acquire);
+        const float goal=!ticket&&target.enabled.load(std::memory_order_acquire)?stored:0.f;
+        target.applied.retarget(goal);
+        const bool silent=ticket&&target.applied.remaining==0&&target.applied.current==0.f;
+        if(!delay)target.applied.accumulateStereo(l,r,dl,dr,frames,edge.panL,edge.panR);
+        else for(int f=0;f<frames;++f){
+            const float applied=target.applied.next();
+            float vl=l[f]*applied*edge.panL,vr=r[f]*applied*edge.panR;
+            delay->process(vl,vr);dl[f]+=vl;dr[f]+=vr;
+        }
+        if(silent){
+            target.retireDrain-=std::min(target.retireDrain,static_cast<std::size_t>(frames));
+            if(!target.retireDrain)target.retireReceipt.store(ticket,std::memory_order_release);
+        }
+    }
+    std::uint64_t wireRetireSequence_=0; // CONTROL only
     std::vector<Lane> lanes_;
     std::unordered_map<std::uint64_t,std::size_t> controlIndex_; // CONTROL only
     std::vector<Edge> edges_;
