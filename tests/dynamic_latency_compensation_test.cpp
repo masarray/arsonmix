@@ -223,16 +223,19 @@ static void verifyWireAdditionWithPdc(){
     DynamicProgrammeTap tap;tap.requested=dry;
     int time=0;
     const auto sample=[](int n){return .1f+static_cast<float>((n%31+31)%31)*.002f;};
-    const auto render=[&](int frames){
+    const auto render=[&](int frames,DynamicNativeSessionPublisher::CallbackRender* callback=nullptr,
+                          std::uint64_t expectedRevision=0){
         for(int f=0;f<frames;++f){
             in[0][f]=sample(time+f);in[1][f]=in[0][f]*.5f;
             in[2][f]=.08f;in[3][f]=.04f;
         }
         const auto before=allocations;
+        std::uint64_t revision=0;
         assert(pub.render(ep,pins,4,out[0].data(),out[1].data(),frames,false,
             [](ChannelId,float*,float*,int) noexcept{},out[2].data(),out[3].data(),
-            {},{},{},hw,4,{},0,nullptr,nullptr,false,nullptr,0,&tap));
+            {},{},{},hw,4,{},0,&revision,nullptr,false,nullptr,0,&tap,callback));
         assert(allocations==before);
+        if(expectedRevision)assert(revision==expectedRevision);
         time+=frames;
     };
     render(64);render(64);
@@ -240,14 +243,34 @@ static void verifyWireAdditionWithPdc(){
     WireChange connect;connect.from=dry;connect.to=mon;connect.gain=.5f;connect.preFader=true;
     const std::array changes{connect};
     assert(next.wireTransaction(roster.revision(),changes).ok());
-    plan.graphRevision=2;
-    assert(pub.commit(next,req,1,ep,ep,false,plan,true,false,nullptr,nullptr,
-        false,{},0,{},false,true).ok());
+    const auto close=[](float a,float b){return std::abs(a-b)<3e-5f;};
+    // Deterministically interleave CONTROL publication between AUDIO slices.
+    // The old lease must survive even an explicit retirement poll; all sinks
+    // retain old revision PCM until the next outer callback adopts revision 2.
+    {
+        const auto before=allocations;
+        DynamicNativeSessionPublisher::CallbackRender callback(pub);
+        assert(allocations==before);
+        render(5,&callback,1);
+        plan.graphRevision=2;
+        assert(pub.commit(next,req,1,ep,ep,false,plan,true,false,nullptr,nullptr,
+            false,{},0,{},false,true).ok());
+        pub.pollRetirement();assert(pub.pendingRetirements()>0);
+        render(17,&callback,1);
+        for(int f=0;f<17;++f){
+            const auto at=time-17+f;const float delayed=sample(at-7);
+            assert(close(out[0][f],delayed+.08f)&&close(out[1][f],delayed*.5f+.04f));
+            assert(close(out[4][f],delayed)&&close(out[5][f],delayed*.5f));
+            assert(close(out[2][f],.02f)&&close(out[3][f],.01f));
+            assert(tap.captured()==dry&&close(tap.left()[f],sample(at))&&close(tap.right()[f],sample(at)*.5f));
+        }
+    }
+    pub.pollRetirement();assert(pub.pendingRetirements()==0);
     assert(pub.latencySamples(ep,2)==7);
     const int start=time;
-    const auto close=[](float a,float b){return std::abs(a-b)<3e-5f;};
+    std::puts("LIVE_CALLBACK_SLICES_PINNED_REVISION_PCM_PASS");
     for(int frames:{3,5,17,39,16}){
-        render(frames);
+        render(frames,nullptr,2);
         for(int f=0;f<frames;++f){
             const int at=time-frames+f;
             const float delayed=sample(at-7);

@@ -40,6 +40,7 @@
 #include <exception>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <set>
 #include <vector>
@@ -4693,6 +4694,11 @@ public:
         std::uint64_t completedNativeRevision=0;
         std::size_t completedMeterCount=0;
         bool mixedNativeRevisions=false;
+        // Pin native PCM, FX, input map and render permit for the WHOLE
+        // hardware callback, not each processing slice. CONTROL can publish
+        // the successor; AUDIO adopts it at the next callback boundary.
+        std::optional<armix::mixer::DynamicNativeSessionPublisher::CallbackRender> nativeCallback;
+        if(channelIdRender)nativeCallback.emplace(nativePublisher_);
         for(int offset=0;offset<frames;offset+=max) {
             const int n=std::min(max,frames-offset);
             for(int c=0;c<inputCount;++c)
@@ -4722,6 +4728,10 @@ public:
                 const auto noExtraFx=[](armix::mixer::ChannelId,float*,float*,int) noexcept {};
                 std::uint64_t sliceRevision=0;
                 std::size_t sliceMeterCount=0;
+                // A pinned graph is not permission to outlive a revoked device.
+                if(epoch()!=generation||channelIdPcmEpoch_.load(std::memory_order_acquire)!=generation){
+                    renderAudit_.failed(auditPath);silence();return true;
+                }
                 processed=nativePublisher_.render(
                     generation,shifted.data(),inputCount,
                     meterOnly?mutedMain_[0].data():mainL+offset,
@@ -4738,7 +4748,7 @@ public:
                      !splitMain&&!monitorL&&nativePin(native,2)<0&&nativePin(native,3)<0&&
                          (native&nativeDormantMonitorBit)!=0,
                      nullptr,privateCueAllowed&&!masterMuted&&monitorL&&monitorR?native:0,
-                     captureProgramme?programme->slice():nullptr);
+                     captureProgramme?programme->slice():nullptr,&*nativeCallback);
                 if(processed) {
                     if(captureProgramme)
                         programme->append(offset,n,generation,sliceRevision);
@@ -4822,6 +4832,9 @@ public:
                     monitorPeakR=std::max(monitorPeakR,std::abs(mr));
                 }
             }
+        }
+        if(channelIdRender&&(epoch()!=generation||channelIdPcmEpoch_.load(std::memory_order_acquire)!=generation)){
+            renderAudit_.failed(auditPath);silence();return true;
         }
         // All input PCM has been staged/processed by the native graph.
         // Only now silence unselected physical ports; do not clobber an

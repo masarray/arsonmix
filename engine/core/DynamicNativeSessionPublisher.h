@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -347,6 +348,23 @@ public:
         return report;
     }
 
+    // AUDIO-only, stack-owned scope. Reserve the render permit BEFORE the
+    // existing snapshot lease; destruction releases the lease before the permit.
+    // A host that slices a hardware callback must reuse this scope for every
+    // slice. No new graph acquisition or refcount traffic between slices.
+    class CallbackRender final {
+    public:
+        explicit CallbackRender(DynamicNativeSessionPublisher& owner) noexcept
+            : owner_(&owner),permit_(owner.rendering_),lease_(owner.publisher_.acquire(!permit_)) {}
+        CallbackRender(const CallbackRender&)=delete;
+        CallbackRender& operator=(const CallbackRender&)=delete;
+    private:
+        friend class DynamicNativeSessionPublisher;
+        DynamicNativeSessionPublisher* const owner_;
+        armix::rt::RealtimeRenderPermit permit_;
+        Publisher::ReadLease lease_;
+    };
+
     // Sole AUDIO CALLBACK path when connected by DYN1 live migration:
     // no alloc, mutex, wait, refcount, graph sorting or VST creation.
     // Caller-supplied FX owns its native ChannelId-keyed VST instance lease.
@@ -366,7 +384,8 @@ public:
                     std::uint64_t* renderedRevision=nullptr,
                     std::size_t* renderedMeterCount=nullptr,bool allowUnmappedMonitor=false,
                     DynamicPflCapture* pfl=nullptr,std::uint64_t pflRoute=0,
-                    DynamicProgrammeTap* programme=nullptr) noexcept {
+                    DynamicProgrammeTap* programme=nullptr,
+                    CallbackRender* callback=nullptr) noexcept {
         if(pfl)pfl->reset();
         if(programme)programme->reset();
         if(renderedRevision)*renderedRevision=0;
@@ -403,12 +422,12 @@ public:
             clearOutputs();
             return false;
         }
-        // Acquire the single render permit BEFORE taking a snapshot lease:
-        // no older callback can enter after a new callback adopts its history.
-        armix::rt::RealtimeRenderPermit exclusive{rendering_};
-        if(!exclusive){clearOutputs();return false;}
-        auto lease=publisher_.acquire();
-        const auto* snap=lease.get(deviceEpoch);
+        // Standalone callers retain the original one-render/one-lease API.
+        // A sliced hardware callback supplies its already reserved scope.
+        std::optional<CallbackRender> local;
+        if(!callback)callback=&local.emplace(*this);
+        if(callback->owner_!=this||!callback->permit_){clearOutputs();return false;}
+        const auto* snap=callback->lease_.get(deviceEpoch);
         // The source-map lifetime and its PCM DSP graph are protected by
         // this SAME publisher acquire() lease; never acquire them separately.
         // For installed multi-device topology, only explicit per-device
