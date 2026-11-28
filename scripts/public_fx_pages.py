@@ -70,7 +70,7 @@ FX_PAGES = (
          headline="Your guitar tone, in one rig.",
          introduction="Guitar FX Rig brings a visible signal-chain layout into ArSonMix, with gate, overdrive, amplifier and cabinet sections. The Clean Studio screenshot highlights the black-and-copper amplifier controls and selectable factory tone ideas.",
          details=("Review the gate, overdrive, amplifier and cabinet chain in the editor.", "Explore the Clean Studio, Warm Blues, Vintage Crunch and Modern Lead visual tone choices.", "Connect your guitar to a compatible input and start at a low level when trying the effect."),
-         image="fx-editor-guitar-rig-clean-studio.jpg", width=1062, height=672, origin="Windows app screenshot — DSP OFFLINE",
+         image="fx-editor-guitar-rig-clean-studio.jpg", width=1062, height=672, origin="Guitar FX controls — shown with audio processing inactive (DSP OFFLINE and PCM OFFLINE)",
          related=("channel-eq", "compressor")),
 )
 FX_SLUGS = tuple(item["slug"] for item in FX_PAGES)
@@ -116,13 +116,6 @@ def page_html(item, public_url):
                        '<span>' + escape(label) + '</span></a>'
                        for label, file in SCENES
                    ) + '</div></section>')
-    note = ('Windows app screenshot. '
-            'The current release may look different.'
-            if item["slug"] in ("immersib", "guitar-fx") else
-            'Effect interface preview. '
-            'The current release may look different.')
-    if item["slug"] == "guitar-fx":
-        note += ' Audio processing is inactive in this screenshot (DSP OFFLINE and PCM OFFLINE).'
     structured = json.dumps({
         "@context": "https://schema.org", "@type": "BreadcrumbList",
         "itemListElement": [
@@ -181,7 +174,6 @@ def page_html(item, public_url):
       <ol>{details}</ol>
     </section>
     {gallery}
-    <p class="detail-evidence">{escape(note)}</p>
     <section class="detail-more" aria-labelledby="related-effects"><div><span class="detail-kicker">CONTINUE DISCOVERING</span><h2 id="related-effects">More built-in audio effects</h2></div><div class="detail-links">{related}</div></section>
   </main>
   <footer class="detail-footer"><div class="detail-wrap"><span>ArSonMix — Free, open-source Windows digital mixer</span><a href="../../">Home</a><a href="../../#download">Downloads</a><a href="../../LICENSE.txt">AGPL-3.0 license</a></div></footer>

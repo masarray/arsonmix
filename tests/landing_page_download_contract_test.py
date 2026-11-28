@@ -31,7 +31,7 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertLess(html.index('class="os-grid"'), html.index('id="system-requirements"'))
             for phrase in ("Minimum (estimated)", "Recommended", "4 GB", "HDD or SSD",
                            "Download size is shown on the Windows download card",
-                           "These are estimated requirements.",
+                           "Sample rate and buffer size are configurable in Audio Setup",
                            "Sample rate and buffer size are configurable in Audio Setup according to the audio device and driver."):
                 self.assertIn(phrase, block)
                 self.assertIn(phrase, md)
@@ -92,7 +92,7 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertIn('id="getting-started"', html)
             self.assertIn('id="feedback"', html)
             self.assertIn("ArSonMix WIRE routing and input gain close-up", html)
-            self.assertIn("See what each effect does and explore its controls", html)
+            self.assertIn("Discover the sound, controls and creative possibilities", html)
             self.assertIn("issues/new?template=01_bug_report.yml", html)
             self.assertIn("issues/new?template=02_feature_request.yml", html)
             self.assertIn("prefers-reduced-motion", css)
@@ -124,16 +124,16 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertIn("https://api.github.com/repos/masarray/arsonmix/releases?per_page=40", js)
             self.assertIn("Download installer ZIP", js)
             self.assertIn('id="hero-download" href="#download"', html)
-            self.assertIn("Choose a verified platform download", html)
+            self.assertIn("Download ArSonMix for your computer", html)
             self.assertNotIn("heroDownload.href =", js)
             self.assertNotIn("isWindowsVisitor", js)
             self.assertIn("Free to download", html)
             for feature in ("Vocal Delay", "8D-SonKu", "ImmerSIB", "Concert Front Row XL", "Guitar FX", "Harmonice", "WIRE"):
                 self.assertIn(feature, html)
-            self.assertIn("Download the latest Windows release below", html)
-            self.assertIn("currently in early access", html)
-            self.assertIn("Earlier Linux/macOS builds", html)
-            self.assertIn("may not include the latest Windows features", html)
+            self.assertIn("Get ArSonMix for your computer", html)
+            self.assertIn("Windows early access", html)
+            self.assertIn("Earlier Linux and macOS releases", html)
+            self.assertIn("Windows is the primary platform", html)
             self.assertIn("Extract All", html)
             self.assertIn("run the ArSonMix installer inside", html)
             self.assertNotIn("then open Setup.exe", html)
@@ -141,6 +141,9 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertNotIn("P9.9", html)
             self.assertNotIn("controlled Chromium rendering", html)
             self.assertNotIn("installed-release parity", html)
+            self.assertNotIn("you may encounter bugs", html)
+            self.assertNotIn("Screens may differ", html)
+            self.assertIn("Main release platform", html)
             self.assertFalse(bool(re.search(r"Windows alpha\.\d+", html)),
                              "Marketing copy must not hardcode a current alpha version")
             self.assertIn("Extract ZIP, run Setup", js)
@@ -289,7 +292,9 @@ class LandingReleaseContract(unittest.TestCase):
         self.assertIn("DSP OFFLINE", readme)
         self.assertIn("**8D-SonKu**", readme)
         self.assertNotIn("P9.9", readme)
-        self.assertIn("currently in early access", readme)
+        self.assertIn("Windows early access", readme)
+        self.assertNotIn("you may encounter bugs", readme)
+        self.assertNotIn("Screens may differ", readme)
         self.assertIn("Extract All", readme)
         self.assertIn("run the ArSonMix installer inside", readme)
         self.assertNotIn("then open Setup.exe", readme)

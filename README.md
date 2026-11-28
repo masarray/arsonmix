@@ -14,13 +14,13 @@
 </p>
 
 <p align="center"><a href="https://masarray.github.io/arsonmix/"><img src="site/media/console-overview.jpg" alt="Native ArSonMix Windows digital mixer screenshot with 10 channels, live input gain knobs and color-coded WIRE routing" width="1100"></a></p>
-<p align="center"><sub>ArSonMix Windows mixer, shown in an earlier version. Find the current version on the download page.</sub></p>
+<p align="center"><sub>ArSonMix Studio — digital mixing, visual routing and built-in effects.</sub></p>
 
 ## Your mix, your sound
 
 Mix your microphone, music and instruments in one place. Balance volume, add effects, connect channels visually with **WIRE**, and save your mix to use again. Great for karaoke, streaming, live vocals and home studios.
 
-**Get started on Windows 10/11 (64-bit).** **[Download ArSonMix](https://masarray.github.io/arsonmix/#download)** or [explore the mixer online](https://masarray.github.io/arsonmix/preview/). Free to download, no sign-up required. ArSonMix is currently in early access, so you may encounter bugs. Earlier Linux/macOS builds may also be available on the download page, but may not include the latest Windows features.
+**Get started on Windows 10/11 (64-bit).** **[Download ArSonMix](https://masarray.github.io/arsonmix/#download)** or [explore the mixer online](https://masarray.github.io/arsonmix/preview/). Free to download, no sign-up required. **Windows early access** brings you the latest mixer and effects. [Release notes and other platforms](https://github.com/masarray/arsonmix/releases).
 
 
 
@@ -55,7 +55,7 @@ Other tools: **WIRE** shows how your audio is connected; **ArSon Player** plays 
 
 ### Explore the effect controls
 
-Effect interface previews. The installed app may look slightly different.
+Explore the effect controls and find your own sound.
 
 | 8D-SonKu | Vocal Delay |
 |:--:|:--:|
@@ -73,9 +73,9 @@ Explore immersive concert spaces and guitar tones in the dedicated effect guides
 |:--:|:--:|
 | [<img src="site/media/fx-editor-immersib-concert-front-row-xl.jpg" alt="Real Windows ImmerSIB native editor with concert stage and spatial controls" width="460">](https://masarray.github.io/arsonmix/effects/immersib/) | [<img src="site/media/fx-editor-guitar-rig-clean-studio.jpg" alt="Real Windows Guitar FX amplifier editor, Clean Studio, screenshot displays DSP OFFLINE" width="460">](https://masarray.github.io/arsonmix/effects/guitar-fx/) |
 
-Windows app screenshots. Guitar FX is shown with audio processing inactive (**DSP OFFLINE**). Screens may differ from the current release.
+Explore concert-inspired listening spaces and guitar amplifier controls.
 
-[Explore the built-in FX showcase](https://masarray.github.io/arsonmix/#effects) or [try the official mixer preview](https://masarray.github.io/arsonmix/preview/). The browser preview is visual only. Download the Windows app to mix real audio.
+[Explore the built-in FX showcase](https://masarray.github.io/arsonmix/#effects) or [try the official mixer preview](https://masarray.github.io/arsonmix/preview/). Explore the interface in the visual only browser preview, then mix live audio in the desktop app.
 
 ## System requirements (Windows)
 
@@ -96,14 +96,14 @@ Download size is shown on the Windows download card. Allow extra space for insta
 
 Minimum: basic mixing and karaoke. More channels, effects and streaming may need more CPU and RAM.
 
-These are estimated requirements. Performance depends on your mix and audio device. Sample rate and buffer size are configurable in Audio Setup according to the audio device and driver. WASAPI works with compatible Windows sound devices; ASIO is commonly used with audio interfaces.
+Sample rate and buffer size are configurable in Audio Setup according to the audio device and driver. WASAPI works with compatible Windows sound devices; ASIO is commonly used with audio interfaces.
 
 [View system requirements on the download page](https://masarray.github.io/arsonmix/#system-requirements).
 
 <details>
 <summary>Compatibility and release information</summary>
 
-The Windows release is an early-access build for Windows 10/11 x64. A compatible audio driver and Microsoft Edge WebView2 are required; Setup checks for WebView2 if needed. Features and device behavior depend on your setup; see [release notes](https://github.com/masarray/arsonmix/releases). Keep a backup of important `.smix` sessions before updating. Current ASIO operation uses one primary ASIO audio interface.
+Windows is the primary release platform; earlier Linux/macOS builds have their own feature sets. The Windows installer checks for Microsoft Edge WebView2 and installs it if needed. For updates, keep a backup of saved `.smix` sessions. Current ASIO operation uses one primary ASIO audio interface. See [release notes](https://github.com/masarray/arsonmix/releases) for version-specific details.
 
 </details>
 

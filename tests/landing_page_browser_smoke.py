@@ -83,7 +83,7 @@ def browser_check(page):
     assert requirements.locator("thead th").all_text_contents() == [
         "Component", "Minimum (estimated)", "Recommended"]
     assert "HDD or SSD" in requirements.inner_text()
-    assert "These are estimated requirements." in requirements.inner_text()
+    assert "Windows early access" in page.locator(".download-intro").inner_text()
     assert "Sample rate and buffer size are configurable in Audio Setup" in requirements.inner_text()
     assert "Audio setup" not in requirements.locator("tbody").inner_text()
     assert "kHz" not in requirements.locator("tbody").inner_text()
@@ -136,7 +136,9 @@ def browser_check(page):
         editor.scroll_into_view_if_needed()
         editor.evaluate("img => img.decode()")
         assert editor.evaluate("img => img.complete && img.naturalWidth >= 937")
-    assert "DSP OFFLINE" in page.locator("#effects").inner_text()
+    assert "DSP OFFLINE" in page.locator("#fx-native-gallery img").last.get_attribute("alt")
+    assert "DSP OFFLINE" not in page.locator("#effects").inner_text()
+    assert "you may encounter bugs" not in page.locator("#download").inner_text()
     for editor in page.locator("#fx-gallery img").all():
         editor.scroll_into_view_if_needed()
         editor.evaluate("img => img.decode()")
