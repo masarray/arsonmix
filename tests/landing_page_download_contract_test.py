@@ -135,6 +135,8 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertIn("Earlier Linux/macOS builds", html)
             self.assertIn("may not include the latest Windows features", html)
             self.assertIn("Extract All", html)
+            self.assertIn("run the ArSonMix installer inside", html)
+            self.assertNotIn("then open Setup.exe", html)
             self.assertIn("MAIN (your main output)", html)
             self.assertNotIn("P9.9", html)
             self.assertNotIn("controlled Chromium rendering", html)
@@ -238,6 +240,12 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertIn("<h1>", page)
             self.assertIn('rel="canonical"', page)
             self.assertIn('application/ld+json', page)
+            self.assertIn("Try the effect.", page)
+            for internal in ("controlled browser test", "accepted test transport readback",
+                             "installed release parity", "not a hardware test"):
+                self.assertNotIn(internal, page)
+            if slug == "guitar-fx":
+                self.assertIn("DSP OFFLINE and PCM OFFLINE", page)
             self.assertIn('href="../../#download"', page)
             self.assertIn('href="../../preview/"', page)
             self.assertEqual(page.count('<meta name="description"'), 1)
@@ -283,6 +291,8 @@ class LandingReleaseContract(unittest.TestCase):
         self.assertNotIn("P9.9", readme)
         self.assertIn("currently in early access", readme)
         self.assertIn("Extract All", readme)
+        self.assertIn("run the ArSonMix installer inside", readme)
+        self.assertNotIn("then open Setup.exe", readme)
         self.assertLess(readme.index("## From download to your first mix"),
                         readme.index("## Built-in audio effects"))
         for fx in ("8d-sonku", "vocal-delay", "harmonice", "channel-eq",

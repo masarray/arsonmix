@@ -26,7 +26,7 @@ Mix your microphone, music and instruments in one place. Balance volume, add eff
 
 ## From download to your first mix
 
-1. **Get ArSonMix.** [Download the Windows installer ZIP](https://masarray.github.io/arsonmix/#download), right-click the ZIP, choose Extract All, then open Setup.exe.
+1. **Get ArSonMix.** [Download the Windows installer ZIP](https://masarray.github.io/arsonmix/#download), right-click the ZIP, choose Extract All, then run the ArSonMix installer inside.
 2. **Set your sound card.** Open Audio Setup and select your microphone or audio interface and your headphones or speakers. Keep the volume low at first.
 3. **Mix and create.** Add a channel, select its input and route it to MAIN (your main output). Raise the volume slowly, try an effect and save your mix.
 
@@ -73,7 +73,7 @@ Explore immersive concert spaces and guitar tones in the dedicated effect guides
 |:--:|:--:|
 | [<img src="site/media/fx-editor-immersib-concert-front-row-xl.jpg" alt="Real Windows ImmerSIB native editor with concert stage and spatial controls" width="460">](https://masarray.github.io/arsonmix/effects/immersib/) | [<img src="site/media/fx-editor-guitar-rig-clean-studio.jpg" alt="Real Windows Guitar FX amplifier editor, Clean Studio, screenshot displays DSP OFFLINE" width="460">](https://masarray.github.io/arsonmix/effects/guitar-fx/) |
 
-Windows app screenshots from earlier builds. Guitar FX is shown with audio processing inactive (**DSP OFFLINE**).
+Windows app screenshots. Guitar FX is shown with audio processing inactive (**DSP OFFLINE**). Screens may differ from the current release.
 
 [Explore the built-in FX showcase](https://masarray.github.io/arsonmix/#effects) or [try the official mixer preview](https://masarray.github.io/arsonmix/preview/). The browser preview is visual only. Download the Windows app to mix real audio.
 
@@ -96,7 +96,7 @@ Download size is shown on the Windows download card. Allow extra space for insta
 
 Minimum: basic mixing and karaoke. More channels, effects and streaming may need more CPU and RAM.
 
-These are estimated requirements. Performance depends on your mix and audio device. Sample rate and buffer size are configurable in Audio Setup according to the audio device and driver.
+These are estimated requirements. Performance depends on your mix and audio device. Sample rate and buffer size are configurable in Audio Setup according to the audio device and driver. WASAPI works with compatible Windows sound devices; ASIO is commonly used with audio interfaces.
 
 [View system requirements on the download page](https://masarray.github.io/arsonmix/#system-requirements).
 
