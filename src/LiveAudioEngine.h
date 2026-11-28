@@ -3185,8 +3185,17 @@ public:
            handoff_.busy()||
            fxMovePhase_.load(std::memory_order_acquire)!=0)
             return fail;
+        auto* device=deviceManager_.getCurrentAudioDevice();
+        const auto ticket=secondaryOutput_.captureProducerTicket();
+        const bool stopped=allOutputsDisarmed()&&!wantsMainContinuation();
+        const auto valid=[&]{
+            return device&&deviceManager_.getCurrentAudioDevice()==device&&device->isOpen()&&
+                dormantAdditionReady(ep,pcmRev)&&secondaryOutput_.captureProducerTicket()==ticket&&
+                (!stopped||(allOutputsDisarmed()&&!wantsMainContinuation()));
+        };
+        if(!valid())return fail;
         return dryRoutingLab_.applyNativeWireTransaction(
-            ep,pcmRev,rosterRev,changes);
+            ep,pcmRev,rosterRev,changes,stopped,valid);
     }
     bool setNativeWireGain(std::uint64_t epoch,std::uint64_t rev,
                            std::uint64_t roster,armix::mixer::ChannelId source,

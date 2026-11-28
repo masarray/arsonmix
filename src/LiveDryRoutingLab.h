@@ -2880,7 +2880,8 @@ public:
     NativeBusResult applyNativeWireTransaction(
             std::uint64_t ep,std::uint64_t expectedPcmRev,
             std::uint64_t expectedRosterRev,
-            std::span<const armix::mixer::WireChange> changes) {
+            std::span<const armix::mixer::WireChange> changes,
+            bool outputsDisarmed=false,const std::function<bool()>& stillValid={}) {
         using namespace armix::mixer;
         NativeBusResult r{};
         r.pcmRevision=nativeAccepted_.pcmRevision;
@@ -2935,19 +2936,27 @@ public:
                 [](const auto& w){return w.kind==WireChange::Kind::connect;});
             const bool removal=std::all_of(changes.begin(),changes.end(),
                 [](const auto& w){return w.kind==WireChange::Kind::remove;});
-            const auto valid=[&]{return ready()&&ep==epoch()&&nativeTopologyMatches(ep,expectedPcmRev);};
-            auto published=addition?nativePublisher_.commit(
+            const auto valid=[&]{return ready()&&ep==epoch()&&nativeTopologyMatches(ep,expectedPcmRev)&&
+                (!stillValid||stillValid());};
+            if(!valid()){r.error="STALE_NATIVE_WIRE_GRAPH";return r;}
+            // Stopped edits have no audible edge to fade or callback receipt
+            // to wait for. Keep the same physical authorization check at
+            // publication; do not force an artificial retirement timeout.
+            auto published=outputsDisarmed?nativePublisher_.commit(
+                roster,nativeAccepted_.graph.request,expectedPcmRev,
+                ep,epoch(),true,fx,true,false,nullptr,nullptr,false,{},0,valid):
+                addition?nativePublisher_.commit(
                 roster,nativeAccepted_.graph.request,expectedPcmRev,
                 ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid,false,true):
                 removal?nativePublisher_.commit(roster,nativeAccepted_.graph.request,expectedPcmRev,
                     ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid,false,false,true):
                 nativePublisher_.commit(roster,nativeAccepted_.graph.request,expectedPcmRev,
-                ep,epoch(),false,fx,true);
+                ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid);
             // Preserve legacy aligned routing support when the new schedule
             // or PDC cannot adopt history. Never bypass independent policy.
-            if((addition||removal)&&published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable&&valid())
+            if(!outputsDisarmed&&(addition||removal)&&published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable&&valid())
                 published=nativePublisher_.commit(roster,nativeAccepted_.graph.request,expectedPcmRev,
-                    ep,epoch(),false,std::move(fx),true);
+                    ep,epoch(),false,std::move(fx),true,false,nullptr,nullptr,false,{},0,valid);
             if(!published.ok()){
                 r.error=published.graphError.fault==DynamicGraphFault::cycle
                     ?"NATIVE_WIRE_FEEDBACK_CYCLE":published.fault==DynamicNativeSessionPublisher::Fault::retirementTimeout?
