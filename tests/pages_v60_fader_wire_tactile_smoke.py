@@ -47,9 +47,10 @@ def source_contract():
                  "line.style.setProperty('--wire-selected-hue'"):
         assert text in HTML,("missing tactile contract",text)
     assert "elapsed<1600" not in HTML
-    assert "const boost=Math.min(48,Math.max(0,fxBase-125))" in SPLIT
+    assert "const boost=Math.min(12,Math.max(0,fxBase-fxReserve))" in SPLIT
     assert "const fader=Math.max(130,Math.round(half-pan-switches-footer+boost))" in SPLIT
     assert "const fx=fxBase-boost" in SPLIT
+    assert "const fxReserve=150" in SPLIT
     assert "--fader-fixed-h:clamp(" not in FADER
     assert "--v13-fader-h:clamp(198px" not in CHROME
     assert "stroke:transparent!important;" in WIRE
@@ -89,11 +90,11 @@ def exercise(page,width,height):
     a,b,c=layout["fader"],layout["master"],layout["rail"]
     assert all(x and x["h"]>0 for x in (a,b,c)),layout
     assert abs(a["h"]-b["h"])<2 and abs(a["h"]-c["h"])<2,(width,layout)
-    min_height=370 if height>=1000 else (320 if height>=850 else 255)
+    min_height=330 if height>=1000 else (280 if height>=850 else 215)
     assert a["h"]>=min_height,(width,"tall hardware fader lower bound",layout)
     print("V60 geometry",width,height,"fader",a["h"],"CSS token",layout["token"],"flex",layout["flex"])
     assert layout["travel"]["h"]>a["h"]-110,(width,layout)
-    assert layout["fx"]["h"]>=23,(width,"FX cell disappeared",layout)
+    assert layout["fx"]["h"]>=149,(width,"FX cell disappeared",layout)
     assert a["bottom"]<layout["footer"]["bottom"],(width,"fader overlaps footer",layout)
 
     strip=page.locator('#tracks .strip[data-id="1"]')

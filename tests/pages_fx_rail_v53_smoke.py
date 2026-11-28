@@ -41,6 +41,12 @@ def check_geometry(page,width,presentation):
         (width,presentation,"pinned Master has no rack")
  for channel in ('1',):
   root=page.locator(f'#tracks .strip[data-id="{channel}"]')
+  assert root.locator('.fx-section.is-rack-v2 .fx-capacity').count()==1
+  occupied=root.locator('.fxslot-row:not(.is-empty)').first
+  if occupied.count():
+   metrics=occupied.evaluate("""e=>{const s=getComputedStyle(e),n=e.querySelector('.fx-pick'),p=getComputedStyle(n),b=e.getBoundingClientRect();
+    return {h:b.height,font:p.fontSize,ink:p.color,background:s.backgroundImage,title:e.querySelectorAll('[title]').length};}""")
+   assert metrics['h']==28 and metrics['font']=='12px' and metrics['title']==0,(width,presentation,metrics)
   assert root.locator('.fx-grip').count()==0,(width,presentation,"obsolete grip visible")
   for row in root.locator('.fxslot-row').all():
    assert row.get_attribute("draggable") is None,(width,presentation,"native HTML DnD must stay disabled")

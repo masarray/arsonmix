@@ -36,19 +36,14 @@ SPLIT_BOOTSTRAP = """
           identity=height('.rail-cell.identity'),
           route=height('.rail-cell.route'),
           send=height('.rail-cell.send');
-    // V60 one authoritative layout allocator, not an overriding stylesheet.
-    // Favor a taller physical fader by borrowing at most 48px of genuinely
-    // spare FX space. Retain at least 125px for insert controls, and never
-    // change the synchronized source/MASTER/rail mechanical alignment.
-    // The fixed upper rows can exceed the old 680px floor after ribbon /
-    // routing changes. Preserve the existing 125px FX reserve AND a
-    // balanced lower deck by allowing only the necessary vertical scroll.
-    // Reuse this measured rail and existing resize/fold observer; no new reads.
+    // FX Rack V2: reserve four 28px modules, header and gaps.
+    // One rail allocator; never size to plugin count or hover.
+    const fxReserve=150;
     const bothExpanded=!root.classList.contains('collapsed-send')&&!root.classList.contains('collapsed-fx');
-    const minExpanded=bothExpanded?Math.max(680,Math.ceil(2*(identity+route+send+125))):0;
+    const minExpanded=bothExpanded?Math.max(680,Math.ceil(2*(identity+route+send+fxReserve))):0;
     const half=Math.round(Math.max(h,minExpanded)/2);
-    const fxBase=Math.max(125,Math.round(half-identity-route-send));
-    const boost=Math.min(48,Math.max(0,fxBase-125));
+    const fxBase=Math.max(fxReserve,Math.round(half-identity-route-send));
+    const boost=Math.min(12,Math.max(0,fxBase-fxReserve));
     const fader=Math.max(130,Math.round(half-pan-switches-footer+boost));
     const fx=fxBase-boost;
     const signature=fader+':'+fx+':'+minExpanded;
@@ -70,12 +65,12 @@ SPLIT_BOOTSTRAP = """
 """
 
 OPERATOR_CSS = """
-/* V60 physical-fader-priority console, same rail/strip/Master tokens.
+/* FX Rack V2 balanced processing/fader console, same rail/strip/Master tokens.
    At very short heights preserve minimum usable controls and scroll vertically. */
 .console-pane{overflow-y:auto!important;overflow-x:hidden!important}
 .console-body{min-height:610px!important;
   --v13-fader-h:max(130px,calc(50% - var(--pan-h) - var(--switch-h) - var(--footer-h)))!important;
-  --ux-fx-balanced-h:max(125px,calc(50% - var(--identity-h) - var(--route-h) - var(--send-h)));
+  --ux-fx-balanced-h:max(150px,calc(50% - var(--identity-h) - var(--route-h) - var(--send-h)));
 }
 .console-body:not(.collapsed-send):not(.collapsed-fx){min-height:max(680px,var(--ux-expanded-min-h,680px))!important}
 .console-body.collapsed-route{--route-h:23px!important}
