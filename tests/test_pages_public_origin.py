@@ -70,6 +70,7 @@ class PagesPublicOriginTest(unittest.TestCase):
                 self.assertEqual(len(images[base + "effects/immersib/"]), 6)
                 self.assertEqual(len(images[base + "effects/guitar-fx/"]), 1)
                 self.assertEqual(images[base + "preview/"], [])
+                self.assertEqual(images[base + "learn/quick-start/"], [base + "media/console-overview.jpg"])
                 self.assertEqual(len(set(images)), len(pages))
 
     def test_academy_content_and_distribution(self):

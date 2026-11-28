@@ -19,6 +19,7 @@
     }).catch(e => { pending = undefined; throw e; });
     return pending;
   };
+  input.disabled = false;
   input.addEventListener("input", async () => {
     const current = ++revision, words = norm(input.value.trim()).split(/\s+/).filter(Boolean).slice(0,12);
     list.replaceChildren(); list.hidden = true;

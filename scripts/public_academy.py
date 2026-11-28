@@ -21,7 +21,7 @@ ID_SECTIONS = {
     "help": ("Bantuan", "Temukan solusi dengan mengikuti jalur suara."),
 }
 IMAGES = {"console-overview.jpg": (1920, 1032),
-          "console-routing.jpg": None, "console-faders.jpg": None}
+          "console-routing.jpg": (1196, 389), "console-faders.jpg": (1060, 355)}
 KINDS = {"tutorial", "explanation", "reference", "how-to"}
 FX_ROUTES = {"effects/" + x["slug"] + "/" for x in FX_PAGES}
 
@@ -71,6 +71,10 @@ def category_routes(articles):
 def academy_routes():
     articles = load_articles()
     return [*category_routes(articles), "effects/", *articles]
+
+
+def academy_images():
+    return {p: (a["image"],) for p,a in load_articles().items() if a["image"]}
 
 
 def lang_of(route):
@@ -171,7 +175,7 @@ def page_shell(route, title, summary, body, articles, public_url, article=None):
 <meta property="og:title" content="{esc(page_title)}">
 <meta property="og:description" content="{esc(summary)}">
 <meta property="og:url" content="{esc(canonical)}">
-<meta property="og:image" content="{esc(public_url+'media/console-overview.jpg')}">
+<meta property="og:image" content="{esc(public_url+'media/'+((article or {}).get('image') or 'console-overview.jpg'))}">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="{root}favicon.ico">
 <link rel="stylesheet" href="{root}academy.css">
@@ -206,7 +210,7 @@ def category_page(route, articles, public_url):
     if group == "effects":
         title, summary = "Effects library", "Explore ArSonMix built-in effects and their controls."
         body = '<div class="intro"><p class="eyebrow">EFFECTS</p><h1>' + title + '</h1><p>' + summary + '</p></div><ul class="topics">'
-        body += "".join(card(route,"effects/"+f["slug"]+"/",f["name"],f["description"]) for f in FX_PAGES)
+        body += "".join(card(route,"effects/"+f["slug"]+"/",f["title"],f["description"]) for f in FX_PAGES)
         body += "</ul>"
     else:
         title, summary = sections[group]
@@ -218,7 +222,7 @@ def category_page(route, articles, public_url):
         if group == "learn":
             start = prefix + "learn/quick-start/"
             body += '<section class="start"><div><p class="eyebrow">' + ("START HERE" if not id_lang else "MULAI DI SINI") + '</p><h2>' + esc(articles[start]["title"]) + '</h2><p>' + esc(articles[start]["summary"]) + '</p></div>' + link(route,start,"Start learning →" if not id_lang else "Mulai belajar →",' class="primary"') + '</section>'
-            body += '<section class="search" id="academy-search" data-index="' + esc(relative(route,prefix+"academy-search.json")) + '" data-root="' + esc(relative(route,"")) + '"><label for="query">' + ("Search lessons and guides" if not id_lang else "Cari materi dan panduan") + '</label><input type="search" id="query" placeholder="' + ("Try microphone, gain, WIRE, no sound..." if not id_lang else "Coba mikrofon, gain, WIRE...") + '" autocomplete="off"><p id="search-status" role="status" aria-live="polite"></p><ul id="search-results" class="topics" hidden></ul></section><script defer src="' + esc(relative(route,"academy.js")) + '"></script>'
+            body += '<section class="search" id="academy-search" data-index="' + esc(relative(route,prefix+"academy-search.json")) + '" data-root="' + esc(relative(route,"")) + '"><label for="query">' + ("Search lessons and guides" if not id_lang else "Cari materi dan panduan") + '</label><input type="search" id="query" disabled placeholder="' + ("Try microphone, gain, WIRE, no sound..." if not id_lang else "Coba mikrofon, gain, WIRE...") + '" autocomplete="off"><p id="search-status" role="status" aria-live="polite"></p><ul id="search-results" class="topics" hidden></ul></section><script defer src="' + esc(relative(route,"academy.js")) + '"></script>'
             body += '<div class="category-grid">'
             for key,(label,desc) in sections.items():
                 target=prefix+key+"/"
@@ -243,8 +247,16 @@ def article_page(route, article, articles, public_url):
     if article["flow"]:
         body += '<figure class="flow"><ol>' + "".join('<li>'+esc(x)+'</li>' for x in article["flow"]) + '</ol><figcaption>' + ("Ilustrasi konsep jalur sinyal" if id_lang else "Conceptual signal path") + '</figcaption></figure>'
     if article["image"]:
-        src = relative(route,"media/"+article["image"])
-        body += '<figure class="screen"><img src="' + esc(src) + '" alt="' + esc("ArSonMix mixer — "+title) + '" loading="lazy" decoding="async"><figcaption>' + ("Tampilan mixer ArSonMix" if id_lang else "ArSonMix mixer interface") + '</figcaption></figure>'
+        name = article["image"]
+        src = relative(route,"media/"+name)
+        width,height = IMAGES[name]
+        variants = {"console-overview.jpg": (("console-overview-960.jpg",960),("console-overview-1440.jpg",1440)),
+                    "console-routing.jpg": (("console-routing-640.jpg",640),)}.get(name,())
+        srcset = ""
+        if variants:
+            srcset = ' srcset="' + ", ".join(relative(route,"media/"+n)+" "+str(w)+"w"
+                                              for n,w in (*variants,(name,width))) + '" sizes="(max-width: 800px) 94vw, 760px"'
+        body += '<figure class="screen"><img src="' + esc(src) + '"' + srcset + f' width="{width}" height="{height}"' + ' alt="' + esc("ArSonMix mixer — "+title) + '" loading="lazy" decoding="async"><figcaption>' + ("Tampilan mixer ArSonMix" if id_lang else "ArSonMix mixer interface") + '</figcaption></figure>'
     for i,sec in enumerate(article["sections"],1):
         body += '<section id="section-'+str(i)+'"><h2>'+esc(sec["heading"])+'</h2>'
         body += "".join("<p>"+esc(p)+"</p>" for p in sec["paragraphs"])+"</section>"

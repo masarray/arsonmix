@@ -148,7 +148,8 @@ def browser_check(page):
     assert page.locator("#getting-started .step-grid article").count() == 3
     assert page.locator("#feedback").count() == 1
     assert page.locator('a[href="#effects"]').count() >= 2
-    assert page.locator('a[href="#getting-started"]').count() >= 1
+    assert page.locator('a[href="./learn/"]').count() >= 1
+    assert page.locator('a[href="./learn/quick-start/"]').is_visible()
     assert page.locator('a[href="#feedback"]').count() >= 1
     assert page.locator(
         'a[href="https://github.com/masarray/arsonmix/issues/new?template=01_bug_report.yml"]'
