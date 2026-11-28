@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from compose_idle_mixer import without_mixer_tooltips
 
 ROOT = Path(__file__).resolve().parents[1]
 CANONICAL = ROOT / "site" / "preview-v2"
@@ -320,7 +321,8 @@ def native_html(approved: str | None = None) -> str:
     html = original.replace("\r\n", "\n")
     if html.count("</body>") != 1 or ADAPTER_MARKER in html:
         raise ValueError("Approved Pages must have exactly one body and no prior native injection")
-    for before, after in NATIVE_EVENT_HOOKS:
+    for raw_before, raw_after in NATIVE_EVENT_HOOKS:
+        before, after = map(without_mixer_tooltips, (raw_before, raw_after))
         if html.count(before) != 1 or after in html:
             raise ValueError("Native-only M2 control hook anchor drift: " + before[:55])
         html = html.replace(before, after, 1)
@@ -335,7 +337,8 @@ def public_from_native(native: str) -> str:
     if html.count(ADAPTER_MARKER + "\n") != 1:
         raise ValueError("Native adapter marker missing or duplicated")
     html = html.replace(ADAPTER_MARKER + "\n", "", 1)
-    for before, after in reversed(NATIVE_EVENT_HOOKS):
+    for raw_before, raw_after in reversed(NATIVE_EVENT_HOOKS):
+        before, after = map(without_mixer_tooltips, (raw_before, raw_after))
         if html.count(after) != 1:
             raise ValueError("Native-only M2 control hook missing or duplicated")
         html = html.replace(after, before, 1)
@@ -372,7 +375,7 @@ body :is(#mxNativePeq,#mxNativeComp,#mxNativeDucker,#mxNativeGeq31,#mxNativeHarm
 <script defer src="assets/approved-floating-fx-bridge.js"></script>
 </head><body><output id="fxWindowStatus" role="status">Loading owned FX editor…</output>
 <button id="fxWindowAbort" type="button" aria-label="Close unavailable FX editor"
- title="Close FX editor">×</button></body></html>
+ aria-description="Close FX editor">×</button></body></html>
 """
 
 

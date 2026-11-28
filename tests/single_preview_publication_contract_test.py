@@ -9,6 +9,7 @@ from compose_native_peq import apply_native_peq
 from compose_operator_ux import apply_operator_ux
 from compose_clean_ribbon import apply_clean_ribbon
 from compose_rounded_micro_keys import apply_rounded_micro_keys
+from compose_idle_mixer import apply_idle_mixer_policy
 ROOT=Path(__file__).resolve().parents[1]
 DST=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else ROOT/'dist-pages'
 gui=DST/'preview'
@@ -63,6 +64,7 @@ with tempfile.TemporaryDirectory(prefix="armix-operator-contract-") as td:
 # Stage C: the source HTML remains byte-exact, but the 18 deployed CSS files
 # contain only proven cascade winners. Verify every *generated* byte and query
 # hash; never approve an extra stylesheet, different owner or PNG mutation.
+expected=apply_idle_mixer_policy(expected)
 linked=[match.group(2) for match in LINK.finditer(expected)]
 require(len(linked)==18 and len(set(linked))==18,'approved CSS owners changed')
 source_css=[(name, composed_css[name] if name in composed_css else

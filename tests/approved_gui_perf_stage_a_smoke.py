@@ -24,6 +24,23 @@ async def main():
             assert await page.evaluate("typeof window.ArSonMixPerf") == "object"
             assert await page.evaluate("window.ArSonMixPerf.active") is False
             assert await page.evaluate("window.ArSonMixPerf.last") is None
+            assert await page.locator("[title]").count() == 0
+            # Passive WIRE route crossings must not rebuild SVG or emit titles.
+            await page.evaluate("""()=>{const svg=document.getElementById('wireLayer');
+              window.__idleWireMutations=[];
+              window.__idleWireObserver=new MutationObserver(rs=>window.__idleWireMutations.push(...rs.map(r=>r.type)));
+              window.__idleWireObserver.observe(svg,{childList:true,subtree:true,attributes:true});
+              window.__idleTitleMutations=[];
+              window.__idleTitleObserver=new MutationObserver(rs=>window.__idleTitleMutations.push(...rs));
+              window.__idleTitleObserver.observe(document.documentElement,{subtree:true,attributes:true,attributeFilter:['title']});
+            }""")
+            await page.locator('#tracks .strip[data-id="1"] [data-action="wireRoute"]').first.evaluate(
+                """e=>{for(let i=0;i<30;i++){e.dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));
+                 e.dispatchEvent(new PointerEvent('pointerout',{bubbles:true,pointerType:'mouse'}));}}""")
+            assert await page.evaluate("window.__idleWireMutations.length")==0
+            assert await page.evaluate("window.__idleTitleMutations.length")==0
+            await page.evaluate("window.__idleWireObserver.disconnect();window.__idleTitleObserver.disconnect()")
+
             assert await page.locator(".mx-hw-key[data-hw-kind='mute']").count() > 0
             before = await page.locator(".mx-hw-key[data-hw-kind='mute']").first.evaluate(
                 "node => getComputedStyle(node).backgroundImage"

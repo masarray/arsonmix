@@ -138,7 +138,7 @@ def interactions(page):
         receiver.click()
     receiver=page.locator('#tracks .strip[data-id="4"] .wire-node-in')
     assert receiver.is_enabled(),"multi-wire receiving IN unexpectedly disabled"
-    assert "2 incoming" in receiver.get_attribute("title"),receiver.get_attribute("title")
+    assert "2 incoming" in receiver.get_attribute("aria-description"),receiver.get_attribute("aria-description")
     receiver.click()
     assert not page.locator("#wireWorkspace").is_hidden(),"receiver inspector did not open"
     routes=page.locator('#wireWsList [data-ws-inspect]')
