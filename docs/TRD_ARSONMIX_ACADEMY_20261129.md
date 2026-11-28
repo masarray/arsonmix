@@ -1,0 +1,10 @@
+# TRD — Academy M1/M2 integrated delivery
+## Functional contracts
+- Registry: schemaVersion=1, unique normalized slash-terminated routes; section and language recognized; title/summary/sections present; related targets must resolve to registry or real FX route; reciprocal translation references; approved images only; validation before writing.
+- HTML: one H1, semantic nav/main/article, headings and TOC anchors, visible links to previous/next or related lessons, compact responsive layout, focus and skip links, language toggle when translated, visual diagrams labeled conceptually. No fabricated sample files.
+- Search: full text and title/summary, case-insensitive Unicode normalization, AND query tokens, title weighted, stable results. User-initiated fetch per hub, safe DOM text, status count/no results/error, browse remains accessible without JS. No persistent queries.
+- Sitemap: original ten URLs plus each actual Academy route; preserve existing image sitemap. JSON-LD BreadcrumbList and Article for lessons, canonical and OG title/description; hreflang reciprocal only on translated pages. Existing canonical domain unchanged.
+## Tests
+Existing test_pages_public_origin.py asserts registry route output, exact canonical and sitemap, local links/anchors, language pairing, search index coverage, no orphan routes. Existing landing_page_browser_smoke.py exercises entry navigation, search/no result, mobile reflow, translated route and JS-disabled reading. Existing exact-SHA fast/full browser/release checks remain mandatory. No installer or hardware FAT required for website only.
+## Budgets and future
+Target no new landing script, Academy CSS+JS under 24 KB uncompressed, each search index under 100 KB initially, no remote font/media/analytics. Reuse approved images lazy-loaded with dimensions. Do not assert CWV or actual novice task success without measurement. Later implement opt-in educational simulation (not PCM and not second mixer renderer), more localized material and Pagefind if measured scale warrants.

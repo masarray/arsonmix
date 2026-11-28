@@ -10,6 +10,7 @@ from urllib.parse import urljoin
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+from public_academy import academy_routes, load_articles, build_academy
 from pages_public_origin import (DEFAULT_PUBLIC_URL, OG_IMAGE, OG_URL,
                                  normalize_public_url, render_landing_metadata,
                                  sitemap_xml, robots_txt)
@@ -58,7 +59,8 @@ class PagesPublicOriginTest(unittest.TestCase):
                 ns = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9",
                       "image": "http://www.google.com/schemas/sitemap-image/1.1"}
                 pages = root.findall("s:url", ns)
-                self.assertEqual(len(pages), 10)
+                self.assertEqual(len(pages), 10 + len(academy_routes()))
+                self.assertTrue(all(base + route in sitemap_xml(base) for route in academy_routes()))
                 images = {
                     u.find("s:loc", ns).text: [i.text for i in u.findall(
                         "image:image/image:loc", ns)] for u in pages
@@ -68,7 +70,74 @@ class PagesPublicOriginTest(unittest.TestCase):
                 self.assertEqual(len(images[base + "effects/immersib/"]), 6)
                 self.assertEqual(len(images[base + "effects/guitar-fx/"]), 1)
                 self.assertEqual(images[base + "preview/"], [])
+                self.assertEqual(images[base + "learn/quick-start/"], [base + "media/console-overview.jpg"])
                 self.assertEqual(len(set(images)), len(pages))
+
+    def test_academy_content_and_distribution(self):
+        from html.parser import HTMLParser
+        from urllib.parse import urlsplit, unquote
+        from tempfile import TemporaryDirectory
+        from public_academy import FX_ROUTES
+        articles = load_articles()
+        self.assertGreaterEqual(len(articles), 25)
+        self.assertEqual(len(academy_routes()), len(set(academy_routes())))
+        class Scan(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.links = []
+                self.ids = set()
+                self.h1 = 0
+                self.canon = []
+                self.alternate = {}
+            def handle_starttag(self, tag, attrs):
+                a = dict(attrs)
+                if "id" in a:
+                    self.ids.add(a["id"])
+                if tag == "h1":
+                    self.h1 += 1
+                if tag == "a" and "href" in a:
+                    self.links.append(a["href"])
+                if tag == "link" and a.get("rel") == "canonical":
+                    self.canon.append(a["href"])
+                if tag == "link" and a.get("rel") == "alternate":
+                    self.alternate[a["hreflang"]] = a["href"]
+        for base in (DEFAULT_PUBLIC_URL, "https://mix.example.org/"):
+            with TemporaryDirectory() as folder:
+                out = Path(folder)
+                build_academy(out, base)
+                parsed = {}
+                for route in academy_routes():
+                    path = out / route / "index.html"
+                    self.assertTrue(path.is_file(), route)
+                    scan = Scan()
+                    scan.feed(path.read_text("utf-8"))
+                    parsed[route] = scan
+                    self.assertEqual(scan.h1, 1, route)
+                    self.assertEqual(scan.canon, [base + route])
+                    if route in articles and articles[route]["translation"]:
+                        other = articles[route]["translation"]
+                        self.assertEqual(set(scan.alternate.values()), {base+route, base+other})
+                for route, scan in parsed.items():
+                    for href in scan.links:
+                        dest = urlsplit(urljoin(base+route,href))
+                        self.assertTrue(dest.geturl().startswith(base), (route,href))
+                        target = unquote(dest.path[len(urlsplit(base).path):])
+                        self.assertIn(target, set(parsed) | FX_ROUTES | {"","preview/","LICENSE.txt"}, (route,href))
+                        if target in parsed and dest.fragment:
+                            self.assertIn(dest.fragment, parsed[target].ids, (route,href))
+                for prefix in ("","id/"):
+                    index = out / prefix / "academy-search.json"
+                    rows = json.loads(index.read_text("utf-8"))
+                    self.assertLess(index.stat().st_size, 100_000)
+                    expected = {p for p in articles if p.startswith("id/") == bool(prefix)}
+                    if not prefix:
+                        expected |= FX_ROUTES
+                    self.assertEqual({r["path"] for r in rows},expected)
+                    self.assertTrue(all(r["text"] for r in rows))
+                self.assertLess(sum((out/n).stat().st_size for n in ("academy.css","academy.js")),24_000)
+        for route in academy_routes():
+            self.assertTrue((DIST/route/"index.html").is_file(), route)
+        self.assertIn('href="./learn/"',(DIST/"index.html").read_text("utf-8"))
 
     def test_actual_distribution(self):
         base = normalize_public_url(os.environ.get("ARSONMIX_PUBLIC_URL"))
