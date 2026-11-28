@@ -964,7 +964,7 @@
     }
   }
 
-  function createController({emit, onStatus=()=>{}, onAccepted=()=>{}}) {
+  function createController({emit, onStatus=()=>{}, onAccepted=()=>{}, canRebaseScalar=()=>true}) {
     if (typeof emit !== "function") throw Error("Native emitter required");
     let current = null, pending = null, lastRequest = 0, lastError = "NATIVE_NOT_SUBSCRIBED";
     let sessionCounter = 0;
@@ -1016,6 +1016,31 @@
           // same-device ChannelId → M4/UNADMITTED owner switch.
           lastError=physicalStale?"STALE_DEVICE":authorityChanged?"STALE_NATIVE_AUTHORITY":"STALE_WORKSPACE";
         }
+      }
+      if(pending?.rebase){
+        const p=pending, min=p.rebase;
+        // A definite native pre-application rejection, not a lost ACK or
+        // optimistic retry. Wait for an installed graph at least as new as
+        // the rejecting producer; keep the original end-to-end timeout.
+        if(cmp(next.graph.revision,min.graphRevision)<0||
+           cmp(next.graph.rosterRevision,min.rosterRevision)<0)return true;
+        if(scalarTargetLease(next,p.operation,p.targetChannelId,p.payload)!==p.scalarLease||
+           !canRebaseScalar(p)){
+          pending=null;lastError="STALE_NATIVE_CONTROL_REVISION";
+          current=next;onAccepted(next);notify();return true;
+        }
+        p.requestId=session+"-"+(++lastRequest);
+        p.baseGraphRevision=next.graph.revision;
+        p.baseRosterRevision=next.graph.rosterRevision;
+        p.rebase=null;p.rebased=true;
+        lastError="PENDING_NATIVE_ACK";
+        // The old command was rejected, so this snapshot is authoritative
+        // independently of the new command. Keep other controls serialized.
+        current=next;onAccepted(next);
+        emit("arMixConsoleIntent",{requestId:p.requestId,deviceEpoch:p.deviceEpoch,
+          baseGraphRevision:p.baseGraphRevision,baseRosterRevision:p.baseRosterRevision,
+          operation:p.operation,targetChannelId:p.targetChannelId,payload:p.payload});
+        notify();return true;
       }
       if (pending && !pending.ack) {
         // Unsolicited snapshot must never repaint an un-ACKed local edit.
@@ -1123,6 +1148,7 @@
         baseRosterRevision:current.graph.rosterRevision,
         operation,targetChannelId,payload};
       pending={requestId,operation,targetChannelId,payload,wireIdentity,fxExpected,
+        originalRequestId:requestId,rebased:false,rebase:null,
         scalarLease:scalarTargetLease(current,operation,targetChannelId,payload),
         originalPrimaryOutId:current.graph.channels.find(
           ch=>ch.id===targetChannelId)?.primaryOutId||null,
@@ -1136,7 +1162,7 @@
       // lease. A duplicate positive, negative or malformed ACK cannot
       // overwrite its graph revision, demand another subscribe, or reject
       // a command already waiting for independent installed PCM readback.
-      if (pending?.ack) return false;
+      if (pending?.ack||pending?.rebase) return false;
       if (!pending || !fields(raw,["requestId","status","deviceEpoch","graphRevision","rosterRevision","errorCode"]) ||
           typeof raw.requestId !== "string" || raw.requestId !== pending.requestId) return false;
       if ([raw.deviceEpoch,raw.graphRevision,raw.rosterRevision].some(x=>decimal(x)===null)) {
@@ -1147,6 +1173,17 @@
         pending=null;lastError="STALE_DEVICE";subscribe();notify();return false;
       }
       if (raw.status !== "ACCEPTED" || raw.errorCode !== "NONE") {
+        // The translator checks revisions BEFORE executing any mutation.
+        // Only this explicit negative ACK can authorize one bounded rebase.
+        // Do not retry ambiguous, timeout, device, FX or topology failures.
+        if(raw.status==="REJECTED"&&raw.errorCode==="STALE_NATIVE_CONTROL_REVISION"&&
+           pending.scalarLease!==null&&!pending.rebased&&canRebaseScalar(pending)&&
+           cmp(raw.graphRevision,pending.baseGraphRevision)>=0&&
+           cmp(raw.rosterRevision,pending.baseRosterRevision)>=0&&
+           (raw.graphRevision!==pending.baseGraphRevision||raw.rosterRevision!==pending.baseRosterRevision)){
+          pending.rebase={graphRevision:raw.graphRevision,rosterRevision:raw.rosterRevision};
+          lastError="PENDING_SCALAR_REFRESH";notify();subscribe();return true;
+        }
         lastError=typeof raw.errorCode==="string"?raw.errorCode:"NATIVE_REJECTED";
         pending=null;subscribe();notify();return false;
       }
@@ -1162,7 +1199,7 @@
       return true;
     }
     function expire(requestId) {
-      if (!pending || pending.requestId!==requestId) return false;
+      if (!pending || (pending.requestId!==requestId&&pending.originalRequestId!==requestId)) return false;
       pending=null;lastError="NATIVE_ACK_OR_READBACK_TIMEOUT";
       subscribe();notify();return true;
     }

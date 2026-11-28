@@ -2932,6 +2932,36 @@ test("M3 native-only Pages scope performs real bridge projection, fader intent a
  const settled=clone(moved);settled.graph.channels[0].controls.faderDb=-21;
  listeners.get("arMixConsoleSnapshot")(settled);
  assert.equal(scope.tracks[0].level,-21);
+ // Native rejects before mutation because topology has already advanced.
+ // Only a later matching snapshot can authorize one fresh ledger request.
+ gesture.value="-22";hooks.consumeField({target:gesture,type:"change"});
+ const stale=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ listeners.get("arMixConsoleAck")({requestId:stale.requestId,status:"REJECTED",
+   errorCode:"STALE_NATIVE_CONTROL_REVISION",deviceEpoch:settled.device.epoch,graphRevision:"14",rosterRevision:"14"});
+ listeners.get("arMixConsoleSnapshot")(settled);pump();
+ assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.requestId,stale.requestId);
+ const refreshed=clone(settled);refreshed.graph.revision="14";refreshed.graph.rosterRevision="14";
+ listeners.get("arMixConsoleSnapshot")(refreshed);
+ const rebased=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(rebased.baseGraphRevision,"14");assert.notEqual(rebased.requestId,stale.requestId);
+ assert.equal(rebased.payload.valueDb,-22);
+ listeners.get("arMixConsoleAck")({requestId:rebased.requestId,status:"ACCEPTED",errorCode:"NONE",
+   deviceEpoch:refreshed.device.epoch,graphRevision:"14",rosterRevision:"14"});
+ refreshed.graph.channels[0].controls.faderDb=-22;
+ listeners.get("arMixConsoleSnapshot")(refreshed);assert.equal(scope.tracks[0].level,-22);
+ // Latest pointer release supersedes a stale sent request. Never emit the
+ // old target during recovery, even if it could be safely rebased.
+ gesture.value="-23";hooks.consumeField({target:gesture,type:"change"});
+ const superseded=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ gesture.value="-25";hooks.consumeField({target:gesture,type:"change"});
+ const count=sent.filter(x=>x.name==="arMixConsoleIntent").length;
+ listeners.get("arMixConsoleAck")({requestId:superseded.requestId,status:"REJECTED",
+   errorCode:"STALE_NATIVE_CONTROL_REVISION",deviceEpoch:refreshed.device.epoch,graphRevision:"15",rosterRevision:"15"});
+ const newest=clone(refreshed);newest.graph.revision="15";newest.graph.rosterRevision="15";
+ listeners.get("arMixConsoleSnapshot")(newest);pump();
+ const last=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(sent.filter(x=>x.name==="arMixConsoleIntent").length,count+1);
+ assert.equal(last.baseGraphRevision,"15");assert.equal(last.payload.valueDb,-25);
 });
 
 test("P0 native FX rack and per-slot readback update mounted strip without replacing fader DOM",()=>{
@@ -8938,4 +8968,53 @@ test("LIVE-OPS stable fader gesture lease survives roster revision but not targe
  assert.equal(stripVM.scalarDispatchPlan(edit,{identity:identity(next),ready:true}).kind,"REJECT");
  next.workspaceGeneration="19";next.graph.channels[0].processingFormat="STEREO";
  assert.equal(stripVM.scalarDispatchPlan(edit,{identity:identity(next),ready:true}).kind,"REJECT");
+});
+
+
+test("LIVE-OPS explicit stale scalar rejection rebases once against newer installed identity, never on timeout",()=>{
+ const base=acceptedFixture();base.workspaceGeneration="19";const id=base.graph.channels[0].id;
+ const fresh=clone(base);fresh.graph.revision="6";fresh.graph.rosterRevision="8";
+ const make=(canRebaseScalar=()=>true)=>{
+   const sent=[],c=protocol.createController({emit:(event,payload)=>sent.push({event,payload}),canRebaseScalar});
+   assert.equal(c.onSnapshot(base),true);const req=c.intent("SET_FADER",id,{valueDb:-11});
+   const ack={requestId:req.requestId,status:"REJECTED",errorCode:"STALE_NATIVE_CONTROL_REVISION",
+     deviceEpoch:base.device.epoch,graphRevision:"6",rosterRevision:"8"};
+   return {c,sent,req,ack,commands:()=>sent.filter(x=>x.event==="arMixConsoleIntent")};
+ };
+ {
+   const {c,req,ack,commands}=make();assert.equal(c.onAck(ack),true);
+   assert.equal(c.state().lastError,"PENDING_SCALAR_REFRESH");assert.equal(c.onAck(ack),false);
+   c.onSnapshot(base);assert.equal(commands().length,1);
+   c.onSnapshot(fresh);assert.equal(commands().length,2);
+   const retry=commands().at(-1).payload;assert.notEqual(retry.requestId,req.requestId);
+   assert.equal(retry.baseGraphRevision,"6");assert.equal(retry.baseRosterRevision,"8");
+   assert.deepEqual(retry.payload,{valueDb:-11});assert.equal(c.onAck(ack),false);
+   assert.equal(c.onAck({...ack,requestId:retry.requestId,status:"ACCEPTED",errorCode:"NONE"}),true);
+   const installed=clone(fresh);installed.graph.channels[0].controls.faderDb=-11;
+   c.onSnapshot(installed);assert.equal(c.state().lastError,"ACCEPTED_READBACK");assert.equal(c.state().pending,null);
+ }
+ {
+   const {c,ack,commands}=make();c.onAck(ack);c.onSnapshot(fresh);
+   const retry=commands().at(-1).payload;
+   assert.equal(c.onAck({...ack,requestId:retry.requestId,graphRevision:"7",rosterRevision:"9"}),false);
+   const later=clone(fresh);later.graph.revision="7";later.graph.rosterRevision="9";c.onSnapshot(later);
+   assert.equal(commands().length,2);assert.equal(c.state().pending,null);
+ }
+ for(const mutate of [s=>s.workspaceGeneration="20",s=>s.graph.channels[0].processingFormat="STEREO",
+   s=>{s.graph.channels.shift();s.graph.edges=[];}]){
+   const {c,ack,commands}=make();c.onAck(ack);const changed=clone(fresh);mutate(changed);c.onSnapshot(changed);
+   assert.equal(commands().length,1);assert.equal(c.state().pending,null);
+ }
+ {
+   let newer=false;const {c,ack,commands}=make(()=>!newer);c.onAck(ack);newer=true;c.onSnapshot(fresh);
+   assert.equal(commands().length,1);assert.equal(c.state().pending,null);
+ }
+ {
+   const {c,req,ack,commands}=make();c.onAck(ack);c.onSnapshot(fresh);
+   assert.equal(c.expire(req.requestId),true,"original deadline covers rebase");assert.equal(c.state().pending,null);
+   c.onSnapshot(fresh);assert.equal(commands().length,2);
+ }
+ for(const errorCode of ["NATIVE_CALLBACK_LOST","NATIVE_PCM_MUTATION_REJECTED","STALE_GRAPH"]){
+   const {c,ack,commands}=make();assert.equal(c.onAck({...ack,errorCode}),false);c.onSnapshot(fresh);assert.equal(commands().length,1);
+ }
 });

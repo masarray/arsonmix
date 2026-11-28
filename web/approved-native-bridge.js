@@ -6409,6 +6409,18 @@
   if (connected) {
     controller = protocol.createController({
       emit:(name,payload)=>backend.emitEvent(name,payload),
+      // Do not rebase a sent (definitely rejected) scalar if a later
+      // user gesture for the same parameter/target is already queued.
+      canRebaseScalar:p=>{
+        if(p.operation==="SET_WIRE_GAIN")return !pendingWireGains.has(p.payload.edgeId);
+        if(p.operation==="SET_INPUT_GAIN"||p.operation==="SET_WIRE_SUM_GAIN")
+          return !latestInputGainDrafts.has(p.operation+":"+p.targetChannelId);
+        const parameter=p.operation==="SET_FADER"?"faderDb":p.operation==="SET_PAN"?"pan":null;
+        if(!parameter)return true;
+        for(const edit of pendingNativeControl.values())
+          if(edit.parameter===parameter&&edit.channelId===p.targetChannelId)return false;
+        return true;
+      },
       onAccepted:(next,confirmed)=>{
         if(pendingNativeFxPowers.size){
           const hardwareConfiguration=protocol.nativeHardwareConfiguration(next.device);
@@ -6483,7 +6495,8 @@
         }
         if(!state.pending&&state.lastError==="ACCEPTED_READBACK"&&
            latestInputGainDrafts.size) scheduleLiveInputGainFlush();
-        if(state.lastError==="PENDING_NATIVE_ACK"||state.lastError==="PENDING_ACCEPTED_SNAPSHOT")
+        if(state.lastError==="PENDING_NATIVE_ACK"||state.lastError==="PENDING_ACCEPTED_SNAPSHOT"||
+           state.lastError==="PENDING_SCALAR_REFRESH")
           status("NATIVE "+state.lastError+" · awaiting authoritative readback");
         if(!state.pending && state.lastError==="ACCEPTED_READBACK" &&
            pendingNativeControl.size)queueLiveControlFlush();
