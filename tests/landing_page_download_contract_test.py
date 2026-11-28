@@ -144,6 +144,9 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertNotIn("you may encounter bugs", html)
             self.assertNotIn("Screens may differ", html)
             self.assertIn("Main release platform", html)
+            self.assertIn("Free and open-source digital mixer</span>", html)
+            self.assertNotIn("digital mixer for Windows", html)
+            self.assertNotIn("Digital Mixer for Windows", html)
             self.assertFalse(bool(re.search(r"Windows alpha\.\d+", html)),
                              "Marketing copy must not hardcode a current alpha version")
             self.assertIn("Extract ZIP, run Setup", js)
@@ -244,6 +247,8 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertIn('rel="canonical"', page)
             self.assertIn('application/ld+json', page)
             self.assertIn("Try the effect.", page)
+            self.assertIn("ArSonMix — Free and open-source digital mixer", page)
+            self.assertNotIn("digital mixer for Windows", page)
             for internal in ("controlled browser test", "accepted test transport readback",
                              "installed release parity", "not a hardware test"):
                 self.assertNotIn(internal, page)
@@ -292,7 +297,8 @@ class LandingReleaseContract(unittest.TestCase):
         self.assertIn("DSP OFFLINE", readme)
         self.assertIn("**8D-SonKu**", readme)
         self.assertNotIn("P9.9", readme)
-        self.assertIn("Windows early access", readme)
+        self.assertIn("Choose your platform on the download page", readme)
+        self.assertNotIn("digital mixer for Windows", readme)
         self.assertNotIn("you may encounter bugs", readme)
         self.assertNotIn("Screens may differ", readme)
         self.assertIn("Extract All", readme)

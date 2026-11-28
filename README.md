@@ -20,11 +20,11 @@
 
 Mix your microphone, music and instruments in one place. Balance volume, add effects, connect channels visually with **WIRE**, and save your mix to use again. Great for karaoke, streaming, live vocals and home studios.
 
-**Get started on Windows 10/11 (64-bit).** **[Download ArSonMix](https://masarray.github.io/arsonmix/#download)** or [explore the mixer online](https://masarray.github.io/arsonmix/preview/). Free to download, no sign-up required. **Windows early access** brings you the latest mixer and effects. [Release notes and other platforms](https://github.com/masarray/arsonmix/releases).
+**[Download ArSonMix](https://masarray.github.io/arsonmix/#download)** or [explore the mixer online](https://masarray.github.io/arsonmix/preview/). Free to download, no sign-up required. Choose your platform on the download page. [Release notes](https://github.com/masarray/arsonmix/releases).
 
 
 
-## From download to your first mix
+## From download to your first mix (Windows)
 
 1. **Get ArSonMix.** [Download the Windows installer ZIP](https://masarray.github.io/arsonmix/#download), right-click the ZIP, choose Extract All, then run the ArSonMix installer inside.
 2. **Set your sound card.** Open Audio Setup and select your microphone or audio interface and your headphones or speakers. Keep the volume low at first.
@@ -79,7 +79,7 @@ Explore concert-inspired listening spaces and guitar amplifier controls.
 
 ## System requirements (Windows)
 
-ArSonMix is a lightweight digital mixer for Windows.
+Recommended hardware for the Windows edition.
 
 Download size is shown on the Windows download card. Allow extra space for installation.
 
@@ -111,7 +111,7 @@ Windows is the primary release platform; earlier Linux/macOS builds have their o
 
 Tried a mix? We'd love to hear what you created, which FX you enjoyed and what would make the console even easier to use. Suggestions and bug reports both help prioritize the next release.
 
-- [Report a problem](https://github.com/masarray/arsonmix/issues/new?template=01_bug_report.yml) — include the installed version, Windows/audio device and driver, sample rate/buffer if relevant, steps, what you expected, and what happened.
+- [Report a problem](https://github.com/masarray/arsonmix/issues/new?template=01_bug_report.yml) — include the installed version, operating system, audio device and driver, sample rate/buffer if relevant, steps, what you expected, and what happened.
 - [Suggest a feature or workflow improvement](https://github.com/masarray/arsonmix/issues/new?template=02_feature_request.yml) — explain the result you wanted, even if you don't know how to build it.
 - [Browse community issues](https://github.com/masarray/arsonmix/issues) — check existing reports and follow progress.
 

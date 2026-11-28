@@ -73,7 +73,9 @@ def check_reflow(page):
 
 
 def browser_check(page):
-    assert page.title() == "ArSonMix — Free Open Source Digital Mixer for Windows"
+    assert page.title() == "ArSonMix — Free and Open-Source Digital Mixer"
+    assert "Windows" not in page.locator(".hero-brand-detail").inner_text()
+    assert "Windows" not in page.locator(".availability-note").inner_text()
     assert page.locator("h1").count() == 1
     assert page.locator(".os-card").count() == 3
     requirements = page.locator("#system-requirements")

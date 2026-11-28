@@ -10,7 +10,7 @@ import json
 FX_PAGES = (
     dict(slug="8d-sonku", title="8D-SonKu", category="Spatial headphones / 8D audio",
          seo="8D-SonKu 8D Audio Effect | ArSonMix Digital Mixer",
-         description="Explore ArSonMix 8D-SonKu, a built-in 8D audio plugin for headphone spatial effects. See original orbit controls and the free Windows digital mixer.",
+         description="Explore ArSonMix 8D-SonKu, a built-in 8D audio plugin for headphone spatial effects. See original orbit controls and the free digital mixer.",
          headline="Move sound around your headphones.",
          introduction="8D-SonKu is a built-in 8D audio plugin for positioning and moving sound around a headphone listening field. Its editor makes the direction and movement controls visible rather than hiding them inside a preset name.",
          details=("Try the direction and movement controls to position sound around you.", "Use headphones when evaluating spatial placement and movement.", "Adjust levels carefully; spatial effects do not replace routing and output setup."),
@@ -34,7 +34,7 @@ FX_PAGES = (
          related=("vocal-delay", "channel-eq")),
     dict(slug="channel-eq", title="Parametric EQ", category="Tone / frequency shaping",
          seo="Parametric EQ Built-in Effect | ArSonMix Mixer",
-         description="See ArSonMix Parametric EQ: visual frequency response and channel tone controls inside the free open-source digital mixer for Windows.",
+         description="See ArSonMix Parametric EQ: visual frequency response and channel tone controls inside the free and open-source digital mixer.",
          headline="Find the space in every channel.",
          introduction="Parametric EQ provides a visual place to shape a channel's frequency balance. The original editor combines filter controls with a response curve so EQ adjustments are easier to understand.",
          details=("Use the response curve to see which frequencies you are boosting or cutting.", "Make small changes while comparing the dry and processed channel.", "Use EQ alongside channel gain and the mix balance."),
@@ -61,7 +61,7 @@ FX_PAGES = (
          description="Explore ImmerSIB concert halls, cinema, arena and front-row listening scenes in the ArSonMix digital mixer.",
          headline="Explore the sound of a venue.",
          introduction="ImmerSIB presents concert, theater and arena-inspired listening scenes in a dedicated native Windows editor. Its visible controls include stage width, distance, early room, late room, spatial mix and master gain.",
-         details=("Choose a listening scene and compare how it sounds in the Windows app.", "Adjust stage width, distance and room sound to suit your music.", "Start at a comfortable listening level and adjust the effect mix gradually."),
+         details=("Choose a listening scene and compare how it sounds in the desktop app.", "Adjust stage width, distance and room sound to suit your music.", "Start at a comfortable listening level and adjust the effect mix gradually."),
          image="fx-editor-immersib-concert-front-row-xl.jpg", width=937, height=610, origin="Windows app screenshot",
          related=("8d-sonku", "guitar-fx")),
     dict(slug="guitar-fx", title="Guitar FX Rig", category="Guitar / amplifier tone",
@@ -106,7 +106,7 @@ def page_html(item, public_url):
                    '<div class="detail-section-title"><span>LISTENING SCENES</span>'
                    '<h2 id="scenes-title">ImmerSIB listening scenes</h2>'
                    '<p>See six examples of the scene controls. '
-                   'Try the scenes in the Windows app.</p></div>'
+                   'Try the scenes in the desktop app.</p></div>'
                    '<div class="detail-scene-grid">'
                    + "".join(
                        '<a href="../../media/' + file + '" target="_blank" rel="noopener">'
@@ -170,13 +170,13 @@ def page_html(item, public_url):
       </figure>
     </section>
     <section class="detail-guidance" aria-labelledby="detail-guide">
-      <div><span class="detail-kicker">GET STARTED</span><h2 id="detail-guide">Try the effect.</h2><p>Open the Windows app, connect your audio device and add {name} to a channel. Start at a low listening level.</p></div>
+      <div><span class="detail-kicker">GET STARTED</span><h2 id="detail-guide">Try the effect.</h2><p>Open the desktop app, connect your audio device and add {name} to a channel. Start at a low listening level.</p></div>
       <ol>{details}</ol>
     </section>
     {gallery}
     <section class="detail-more" aria-labelledby="related-effects"><div><span class="detail-kicker">CONTINUE DISCOVERING</span><h2 id="related-effects">More built-in audio effects</h2></div><div class="detail-links">{related}</div></section>
   </main>
-  <footer class="detail-footer"><div class="detail-wrap"><span>ArSonMix — Free, open-source Windows digital mixer</span><a href="../../">Home</a><a href="../../#download">Downloads</a><a href="../../LICENSE.txt">AGPL-3.0 license</a></div></footer>
+  <footer class="detail-footer"><div class="detail-wrap"><span>ArSonMix — Free and open-source digital mixer</span><a href="../../">Home</a><a href="../../#download">Downloads</a><a href="../../LICENSE.txt">AGPL-3.0 license</a></div></footer>
 </body>
 </html>
 '''
