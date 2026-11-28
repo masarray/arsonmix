@@ -16,6 +16,15 @@ on:
       - Smart Release/Download Contracts (fast only)
       - ArSonMix security regression
     types: [completed]
+  # Completion notifications are an optimization, not the only recovery path.
+  schedule:
+    - cron: '7,27,47 * * * *'
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: 'Open main-target PR number to reconcile (status only)'
+        required: true
+        type: number
 permissions:
   contents: read
   pull-requests: read
@@ -44,9 +53,14 @@ jobs:
 
   publish-status:
     name: Publish exact-head fail-closed merge status
-    if: ${{ github.event_name == 'pull_request_target' || github.event_name == 'workflow_run' }}
+    if: >-
+      ${{ github.event_name == 'pull_request_target' ||
+          github.event_name == 'workflow_run' ||
+          github.event_name == 'schedule' ||
+          (github.event_name == 'workflow_dispatch' &&
+           github.ref == 'refs/heads/main' && github.actor == github.repository_owner) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -57,9 +71,10 @@ jobs:
           node-version: '22'
       - name: Verify deployed status publisher before using write token
         run: node --test tests/required_pr_merge_gate.test.mjs
-      - name: Refresh one commit status after PR change or scoped CI completion
+      - name: Reconcile exact-head statuses after PR change, CI completion or recovery
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_EVENT_PATH: ${{ github.event_path }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
         run: node scripts/required_pr_merge_gate.mjs
