@@ -220,6 +220,31 @@ def main():
                     assert detail.evaluate(
                         "document.documentElement.scrollWidth - innerWidth") <= 2, slug
                     detail.close()
+                academy = browser.new_page(viewport={"width":width,"height":height})
+                academy_errors = []
+                academy.on("pageerror", lambda error: academy_errors.append(str(error)))
+                assert academy.goto(site+"learn/").status == 200
+                assert academy.locator("h1").inner_text() == "ArSonMix Academy"
+                academy.locator("#query").fill("microphone")
+                academy.wait_for_function("document.querySelectorAll('#search-results li').length > 0")
+                assert "results" in academy.locator("#search-status").inner_text()
+                academy.locator("#query").fill("zzznomatch")
+                academy.wait_for_function("document.querySelector('#search-status').textContent.startsWith('No results')")
+                academy.locator("#query").fill("gain")
+                academy.wait_for_function("document.querySelectorAll('#search-results li').length > 0")
+                assert academy.locator("#search-results a").first.is_visible()
+                assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                academy.locator(".start .primary").click()
+                assert academy.url.endswith("/learn/quick-start/")
+                assert academy.locator("h1").inner_text() == "Your first mix"
+                academy.locator(".language-link").click()
+                assert academy.url.endswith("/id/learn/quick-start/")
+                assert academy.locator("html").get_attribute("lang") == "id"
+                assert academy.locator("h1").inner_text() == "Mix pertama Anda"
+                assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                assert not academy_errors, academy_errors
+                academy.screenshot(path="academy-"+label+".png",full_page=True,animations="disabled")
+                academy.close()
                 # Both mocked API sources are unavailable; the build-time
                 # verified HTML must retain its approved direct asset links.
                 seeded = page.locator(".os-card[data-release-tag]").count()
@@ -252,6 +277,10 @@ def main():
                 if link.get_attribute("href") == "#download":
                     assert link.get_attribute("aria-disabled") == "true"
             assert nojs.locator(".os-state").filter(has_text="NOT PUBLISHED").count() == 0
+            nojs.goto(site+"learn/quick-start/")
+            assert nojs.locator("h1").inner_text() == "Your first mix"
+            assert nojs.locator("article section").count() >= 3
+            assert nojs.locator(".related a").count() >= 3
             nojs.close()
 
             def entry(suffix):

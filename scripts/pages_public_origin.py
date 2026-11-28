@@ -7,6 +7,7 @@ import json
 import re
 from html import unescape
 from public_fx_pages import FX_SLUGS, FX_PAGES, SCENES
+from public_academy import academy_routes
 from urllib.parse import urlsplit
 from xml.sax.saxutils import escape
 
@@ -94,6 +95,7 @@ def sitemap_xml(public_url):
         # The lead concert scene also appears in the 6-scene venue gallery.
         unique_pics = tuple(dict.fromkeys(pics))
         resources.append((public_url + "effects/" + slug + "/", unique_pics))
+    resources.extend((public_url + p, ()) for p in academy_routes())
     lines = ['<?xml version="1.0" encoding="UTF-8"?>',
              '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
              'xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">']

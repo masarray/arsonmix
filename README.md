@@ -7,6 +7,7 @@
 <p align="center">
   <a href="https://masarray.github.io/arsonmix/#download"><strong>Download ArSonMix</strong></a> ·
   <a href="https://masarray.github.io/arsonmix/#system-requirements">System requirements</a> ·
+  <a href="https://masarray.github.io/arsonmix/learn/">Academy</a> ·
   <a href="https://masarray.github.io/arsonmix/preview/">Explore the mixer</a> ·
   <a href="https://masarray.github.io/arsonmix/#effects">Built-in effects</a> ·
   <a href="https://masarray.github.io/arsonmix/#feedback">Share feedback</a> ·
@@ -23,6 +24,10 @@ Mix your microphone, music and instruments in one place. Balance volume, add eff
 **[Download ArSonMix](https://masarray.github.io/arsonmix/#download)** or [explore the mixer online](https://masarray.github.io/arsonmix/preview/). Free to download, no sign-up required. Choose your platform on the download page. [Release notes](https://github.com/masarray/arsonmix/releases).
 
 
+
+## Learn with ArSonMix Academy
+
+New to digital mixing? [Start your first mix](https://masarray.github.io/arsonmix/learn/quick-start/), explore [practical workflows](https://masarray.github.io/arsonmix/workflows/) or find answers in the [help center](https://masarray.github.io/arsonmix/help/). [Panduan Bahasa Indonesia](https://masarray.github.io/arsonmix/id/learn/) is also available.
 
 ## From download to your first mix (Windows)
 
