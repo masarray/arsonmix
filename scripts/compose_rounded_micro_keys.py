@@ -44,7 +44,7 @@ def apply_rounded_micro_keys(assets: Path) -> None:
 
     def palette(state="off"):
         if state == "on":
-            return '--fx-led:#00b6d5;--fx-led-bright:#00c7e6;--fx-led-mid:#078ba5;--fx-led-dim:#164b55;--fx-ink:#00badd;'
+            return '--fx-led:#38f568;--fx-led-bright:#83ff9b;--fx-led-mid:#159f3b;--fx-led-dim:#194b28;--fx-ink:#38f568;'
         if state == "delete":
             return '--fx-led:#e83c48;--fx-led-bright:#ff6971;--fx-led-mid:#a52232;--fx-led-dim:#4c1920;--fx-ink:#ff737b;'
         if state == "rack-off":
@@ -60,7 +60,7 @@ def apply_rounded_micro_keys(assets: Path) -> None:
 }}
 {selector}:active:not(:disabled)::after{{transform:translate(-50%,-50%) scale(.96);}}
 '''
-    # Keep the existing ::before hit envelope and accessible SVG glyph.
+    # Keep the existing ::before hit envelope and newly refined SVG glyph.
     # FX power and remove share the face; phase and format retain their sprites.
     global_key = rack_key.replace('.console-body', '.console-body.global-fx-bypassed')
     css += '\n/* Recessed FX power: original 21x17 hit box, circular 17px face. */\n'
@@ -68,15 +68,15 @@ def apply_rounded_micro_keys(assets: Path) -> None:
     css += f'{rack_key}[aria-pressed="true"]{{{palette("on")}}}\n'
     css += f'{global_key}{{{palette()}color:var(--fx-ink);background:transparent;}}\n'
     css += cap(rack_key, 17)
-    css += f'{rack_key} svg.mi-svg{{width:9px;height:9px;}}\n'
+    css += f'{rack_key} svg.mi-svg{{width:12px;height:12px;}}\n'
     # Momentary destructive action: neutral socket at rest, red LED only
     # during the existing native button press. Never use aria-pressed or
-    # change the SVG path, hit envelope, click action, or global FX state.
+    # change the hit envelope, click action, or global FX state.
     remove_key = '.app .console-body .strip button.mx-util-key[data-util-kind="fx-remove"]'
-    css += f'{remove_key}{{{palette()}--fx-ink:#c3777d;background:transparent;box-shadow:none;isolation:isolate;color:var(--fx-ink);}}\n'
+    css += f'{remove_key}{{{palette()}--fx-ink:#9a8d91;background:transparent;box-shadow:none;isolation:isolate;color:var(--fx-ink);}}\n'
     css += f'{remove_key}:active:not(:disabled){{{palette("delete")}background:transparent;border:0;box-shadow:none;color:var(--fx-ink);}}\n'
     css += cap(remove_key, 17)
-    css += f'{remove_key} svg.mi-svg{{width:10px;height:10px;}}\n'
+    css += f'{remove_key} svg.mi-svg{{width:11px;height:11px;}}\n'
     path.write_text(css, encoding="utf-8")
 
     # Replace only the shared editor power chrome in the composed owner.
@@ -94,8 +94,8 @@ def apply_rounded_micro_keys(assets: Path) -> None:
  height:24px!important;min-height:24px!important;max-height:24px!important;
  position:relative!important;isolation:isolate;opacity:1!important;padding:0!important;
  border:0!important;border-radius:50%!important;background:transparent!important;box-shadow:none!important;
- font-size:13px!important;font-family:"Segoe UI Symbol","DejaVu Sans",sans-serif!important;
- font-weight:400!important;line-height:1!important;letter-spacing:0!important;text-align:center!important;
+ font-size:18px!important;font-family:"Segoe UI Symbol","DejaVu Sans",sans-serif!important;
+ font-weight:700!important;line-height:1!important;letter-spacing:0!important;text-align:center!important;
  filter:none!important;margin:0!important;transition:none!important;text-shadow:none!important;
  {palette()}color:var(--fx-ink)!important;
 }}

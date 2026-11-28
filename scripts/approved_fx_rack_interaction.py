@@ -39,6 +39,17 @@ def apply_fx_rack_interaction(html, assets=None):
     a=html.index(grip_start)
     b=html.index(grip_end,a)
     html=html[:a]+"if(name!=='None')out+='"+html[b:]
+    # Only the deployed rack/slot glyphs change. SVG inherits the button ink;
+    # round 3.2-unit strokes remain readable at the 12px/11px physical size.
+    for icon, path, count in (
+        ("power_settings_new", "M7 5.5a9 9 0 1 0 10 0M12 2v10", 2),
+        ("delete_forever", "M6 6l12 12M18 6L6 18", 1),
+    ):
+        before = 'materialIcon("' + icon + '")'
+        after = """'<svg class="mi-svg" viewBox="0 0 24 24" width="16" height="16" fill="none" focusable="false" aria-hidden="true"><path d="PATH" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>'""".replace("PATH", path)
+        if html.count(before) != count:
+            raise ValueError("FX micro glyph anchor drift: " + icon)
+        html = html.replace(before, after)
     a=html.index("/* FX V53: the focused 16px grip alone owns drag;")
     b=html.index("document.querySelector('.console-body').addEventListener('pointerover'",a)
     html=html[:a]+'''/* Native and Pages share one row-wide pointer gesture (see assembled JS).

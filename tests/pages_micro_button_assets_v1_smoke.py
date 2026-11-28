@@ -100,7 +100,9 @@ def test_page(browser,url,label):
             recessed=label=='approved-png' and kind in ('fx-main','fx-slot','fx-remove')
             if recessed:
                 assert s['bg']=='none' and 'radial-gradient' in s['face'] and s['faceRadius']=='50%',(label,kind,s)
-                assert s['led']==('#00b6d5' if s['pressed']=='true' else '#34393b'),(label,kind,s)
+                assert s['led']==('#38f568' if s['pressed']=='true' else '#34393b'),(label,kind,s)
+                if kind in ('fx-main','fx-slot'):
+                    assert s['color']==('rgb(56, 245, 104)' if s['pressed']=='true' else 'rgb(155, 168, 174)'),(label,kind,s)
             else:
                 assert (FORMAT if kind=='format' else SQUARE) in s['bg'],(label,kind,s)
             assert s['alpha']=='rgba(0, 0, 0, 0)',(label,kind,s)
@@ -116,7 +118,7 @@ def test_page(browser,url,label):
                 assert s['color']=='rgb(22, 62, 43)',(label,width,kind,'active glyph must stay dark')
             if kind=='fx-remove':
                 assert s['pressed'] is None,(label,width,'remove must never latch',s)
-                expected_ink='rgb(195, 119, 125)' if recessed else 'rgb(164, 73, 78)'
+                expected_ink='rgb(154, 141, 145)' if recessed else 'rgb(164, 73, 78)'
                 assert s['color']==expected_ink,(label,width,'delete idle ink',s)
         for kind in ('fx-main','phase','format'):
             loc=row.locator('[data-util-kind="'+kind+'"]').first
@@ -126,7 +128,7 @@ def test_page(browser,url,label):
             on=state(loc)
             assert on['pressed']!=old,(label,kind,on)
             if label=='approved-png' and kind=='fx-main':
-                assert on['led']==('#34393b' if old=='true' else '#00b6d5'),(label,kind,on)
+                assert on['led']==('#34393b' if old=='true' else '#38f568'),(label,kind,on)
             else:
                 assert on['pos'].startswith(('0%' if old=='true' else '100%')+' '),(label,kind,on)
             assert stable(before[kind],on),(label,kind,'ON displaced physical key')
@@ -135,10 +137,22 @@ def test_page(browser,url,label):
             loc.click()
             off=state(row.locator('[data-util-kind="'+kind+'"]').first)
             assert off['pressed']==old and stable(before[kind],off),(label,kind,off)
-        # The live trash icon must match the supplied delete_forever SVG path.
+        # Preserve the historical icon; the deployed micro delete is a bold X.
         trash_path='M9.4,16.5L12,13.9l2.6,2.6L16,15.1l-2.6-2.6L16,9.9L14.6,8.5L12,11.1L9.4,8.5L8,9.9l2.6,2.6L8,15.1l1.4,1.4ZM7,21q-0.82,0-1.41-0.59T5,19V6H4V4H9V3h6V4h5V6H19V19q0,0.82-0.59,1.41T17,21H7ZM17,6H7V19H17V6ZM7,6V19V6Z'
         glyph=row.locator('[data-util-kind="fx-remove"] svg path').first
-        assert glyph.get_attribute('d')==trash_path,(label,width,'delete graphic must be exact supplied SVG')
+        if label=='approved-png':
+            assert glyph.get_attribute('d')=='M6 6l12 12M18 6L6 18'
+            for kind, size, path in (('fx-main',12,'M7 5.5a9 9 0 1 0 10 0M12 2v10'),
+                                     ('fx-slot',12,'M7 5.5a9 9 0 1 0 10 0M12 2v10'),
+                                     ('fx-remove',11,'M6 6l12 12M18 6L6 18')):
+                icon=row.locator('[data-util-kind="'+kind+'"] svg').first
+                actual=icon.evaluate("""e=>{const r=e.getBoundingClientRect(),p=e.querySelector('path'),s=getComputedStyle(p);
+                    return [r.width,r.height,p.getAttribute('d'),s.strokeWidth,s.strokeLinecap,s.fill];}""")
+                assert actual==[size,size,path,'3.2px','round','none'],(width,kind,actual)
+            if width==1680:
+                page.screenshot(path='pages-native-micro-assets-1680.png')
+        else:
+            assert glyph.get_attribute('d')==trash_path,(label,width,'historical trash graphic drift')
         # Remove is NEVER latched. It shows a brief red pressed frame.
         remove=row.locator('[data-util-kind="fx-remove"]').first
         box=remove.bounding_box()
@@ -178,8 +192,6 @@ def test_page(browser,url,label):
             assert 'gradient' in state(toolbar)['bg'],(label,'flexible toolbar material replaced')
         mute=page.locator('#tracks .strip[data-id="1"] [data-hw-kind="mute"]')
         assert mute.count()==1,(label,'approved M/S/P removed')
-        if label=='approved-png' and width==1680:
-            page.screenshot(path='pages-native-micro-assets-1680.png')
         assert not errors,(label,width,errors)
         page.close()
 

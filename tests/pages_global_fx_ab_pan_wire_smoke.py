@@ -134,7 +134,7 @@ def run(page, width, height):
     assert on_face["bg"]=="rgba(70, 183, 137, 0.125)",on_face
     assert on_face["ink"]==on_face["label"]==on_face["glyph"]=="rgb(166, 231, 202)",on_face
     slot_power=page.locator('#tracks .strip[data-id="1"] [data-util-kind="fx-slot"]').first
-    assert slot_power.evaluate("el=>getComputedStyle(el).getPropertyValue('--fx-led').trim()")=="#00b6d5"
+    assert slot_power.evaluate("el=>getComputedStyle(el).getPropertyValue('--fx-led').trim()")=="#38f568"
     toggle.click()
     assert toggle.get_attribute("aria-pressed")=="false"
     assert toggle.get_attribute("data-fx-power-state")=="bypassed"
@@ -165,7 +165,7 @@ def run(page, width, height):
     assert after==ch_before | {"global":"true"},(ch_before,after)
     assert toggle.evaluate("el=>getComputedStyle(el).backgroundColor")==on_face["bg"]
     assert power.evaluate("el=>getComputedStyle(el).color")==on_face["glyph"]
-    assert slot_power.evaluate("el=>getComputedStyle(el).getPropertyValue('--fx-led').trim()")=="#00b6d5"
+    assert slot_power.evaluate("el=>getComputedStyle(el).getPropertyValue('--fx-led').trim()")=="#38f568"
     page.screenshot(path=f"arsonmix-global-fx-{width}-enabled.png")
     # Individual OFF remains OFF across the master A/B roundtrip.
     slot_power.click()

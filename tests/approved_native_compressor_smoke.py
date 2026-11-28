@@ -293,7 +293,7 @@ def main():
             assert power.get_attribute("data-fx-state")=="on"
             assert power.get_attribute("aria-pressed")=="true"
             assert not power.is_disabled()
-            assert "rgb(0, 186, 221)" in power.evaluate("(el)=>getComputedStyle(el).color")
+            assert "rgb(56, 245, 104)" in power.evaluate("(el)=>getComputedStyle(el).color")
             # Scalar bypass readbacks must not rebuild the structural FX rack.
             state["graph"]["channels"][0]["inserts"][0]["bypassed"]=True
             state["mixerSession"]["channels"]=copy.deepcopy(state["graph"]["channels"])
@@ -319,7 +319,7 @@ def main():
                 ?.dataset.fxState==='on'""")
             assert not power.is_disabled()
             page.wait_for_function("""()=>getComputedStyle(
-                document.querySelector('.mx-comp-power')).color==='rgb(0, 186, 221)'""")
+                document.querySelector('.mx-comp-power')).color==='rgb(56, 245, 104)'""")
             assert page.locator(".mx-comp-grvalue").inner_text()=="0.0 dB"
             assert page.locator(".mx-comp-meter-gr").get_attribute("aria-valuenow")=="0.0"
             assert page.locator(".mx-comp-invalue").inner_text()=="−∞"

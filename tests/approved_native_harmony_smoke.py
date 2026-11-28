@@ -355,7 +355,7 @@ def main():
                 assert power.get_attribute("data-fx-state")=="on"
                 assert power.get_attribute("aria-pressed")=="true"
                 assert not power.is_disabled()
-                assert power.evaluate("(el)=>getComputedStyle(el).color")=="rgb(0, 186, 221)"
+                assert power.evaluate("(el)=>getComputedStyle(el).color")=="rgb(56, 245, 104)"
                 page.locator('[data-guide-mode="1"]').click()
                 edit=last_action(page,"nativeHarmonySetSettings")
                 assert edit["settings"]["guideMode"]==1
