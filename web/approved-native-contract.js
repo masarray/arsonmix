@@ -50,6 +50,12 @@
     if(/^FX rack file:|^FX rack request invalid|^FX rack unchanged:|^FX saved; deactivation rejected:/i.test(raw))return raw;
     if(/\bDEVICE_REBIND_REQUIRED\b/.test(raw))
       return "Change not applied · Open Audio I/O and rebind the device";
+    if(raw.includes("NATIVE_CHANNEL_RETIREMENT_TIMEOUT")||raw.includes("NATIVE_WIRE_FADE_NOT_CONFIRMED"))
+      return "Change not applied · Audio transition not confirmed; previous routing retained";
+    if(raw.includes("NATIVE_CHANNEL_RETIREMENT_CANCELLED")||raw.includes("NATIVE_WIRE_RETIREMENT_CANCELLED"))
+      return "Change not applied · Mixer state changed; previous routing retained";
+    if(raw.includes("NATIVE_RETIREMENT_TRANSACTION_PENDING")||raw.includes("NATIVE_WIRE_TRANSACTION_PENDING"))
+      return "Mixer is finishing the previous routing change";
     if(raw.includes("DELETE_REQUIRES_MUTED_OUTPUTS_PDC_OR_ROUTING"))
       return "Delete not applied · Mute outputs before changing this routing";
     if(raw.includes("DELETE_FADE_NOT_CONFIRMED_RETRY_MUTED"))

@@ -8137,6 +8137,10 @@ test("P0-B unsafe live topology requests explain the explicit safe fallback",()=
  assert.equal(protocol.operatorMessage("Delete rejected · DELETE_REQUIRES_MUTED_OUTPUTS_PDC_OR_ROUTING"),
    "Delete not applied · Mute outputs before changing this routing");
  assert.match(protocol.operatorMessage("DELETE_FADE_NOT_CONFIRMED_RETRY_MUTED"),/outputs muted/);
+ assert.match(protocol.operatorMessage("Delete rejected · NATIVE_CHANNEL_RETIREMENT_TIMEOUT"),/previous routing retained/);
+ assert.match(protocol.operatorMessage("NATIVE_CHANNEL_RETIREMENT_CANCELLED"),/previous routing retained/);
+ assert.match(protocol.operatorMessage("NATIVE_WIRE_FADE_NOT_CONFIRMED"),/previous routing retained/);
+ assert.match(protocol.operatorMessage("NATIVE_RETIREMENT_TRANSACTION_PENDING"),/finishing the previous routing change/);
  assert.match(protocol.operatorMessage("COMPRESSOR_INSERT_REQUIRES_STABLE_LIVE_GRAPH"),/not added/);
 });
 

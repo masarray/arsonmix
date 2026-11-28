@@ -1610,9 +1610,14 @@ static void verifyActiveTrackRetirementAcrossSinks() {
         false,gone,128,{},false,false,false,RetirementCommitMode::begin);};
     assert(begin().fault==Fault::retirementPending);
     assert(p.pollDeferredRetirement().fault==Fault::retirementPending);
-    render();p.cancelDeferredRetirement();
+    // Complete an actual prior request and leave its receipt in the audio
+    // slot. A new request must NOT consume it before another callback.
+    render();render();render();
+    assert(p.pollDeferredRetirement().ok());
+    p.cancelDeferredRetirement();
     assert(begin().fault==Fault::retirementPending);
-    assert(p.pollDeferredRetirement().fault==Fault::retirementPending); // never accept old receipt
+    assert(p.pollDeferredRetirement().fault==Fault::retirementPending);
+    std::puts("CHANNEL_RETIREMENT_STALE_GENERATION_REJECTED_PASS");
     p.cancelDeferredRetirement();render();render();
     assert(near(out[0][63],.27f));
     assert(begin().fault==Fault::retirementPending);
@@ -1633,13 +1638,23 @@ static void verifyActiveTrackRetirementAcrossSinks() {
         assert(p.acceptedRevision()==1);
     }while(p.pollDeferredRetirement().fault==Fault::retirementPending);
     assert(p.pollDeferredRetirement().ok());
+    // Simulate a live fader edit on a surviving channel while the retirement
+    // was pending; fresh candidate retains the accepted target and ramp.
+    assert(p.setChannelMix(epoch,1,keep,.5f,0.f));
+    assert(candidate.rememberLiveMix(keep,.5f,0.f));
     const auto result=p.commit(candidate,next,1,epoch,epoch,false,{},false,false,nullptr,nullptr,
         false,gone,128,{},false,false,false,RetirementCommitMode::resume);
     assert(result.ok()&&sawFade&&p.acceptedRevision()==2);
     std::puts("ASYNC_ACTIVE_TRACK_RETIREMENT_PCM_PASS");
     render();
-    assert(near(out[0][63],values[2])&&near(out[1][63],values[3]));
-    assert(near(out[2][63],values[2]*.25f)&&near(out[3][63],values[3]*.25f));
+    for(int f=0;f<64;++f){
+        const float gain=1.f-.5f*static_cast<float>(f+1)/64.f;
+        assert(near(out[0][f],values[2]*gain)&&near(out[1][f],values[3]*gain));
+        assert(near(out[4][f],values[2]*gain)&&near(out[5][f],values[3]*gain));
+        assert(tap.captured()==keep&&near(tap.left()[f],values[2]*gain));
+        assert(near(out[2][f],values[2]*.25f)&&near(out[3][f],values[3]*.25f));
+    }
+    std::puts("ASYNC_CHANNEL_RETIREMENT_LATEST_CONTROLS_PCM_PASS");
     assert(p.appliedExternalOutput(epoch,2,keep)==(std::pair<int,int>{2,3}));
     tap.requested=gone;render();assert(tap.state()==DynamicProgrammeTap::State::unavailable);
     std::puts("ACTIVE_TRACK_RETIREMENT_ALL_SINKS_PCM_PASS");

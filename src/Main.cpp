@@ -8141,8 +8141,11 @@ private:
            (action=="routingNativeTrackDelete"||action=="routingNativeBusDelete")&&
            args.getProperty("requestId",{})==pendingRetirementControl_->request.getProperty("requestId",{}))return;
         if(pendingRetirementControl_&&(action=="secondaryOutputStop"||action=="audioDeviceApply"||
-           action=="audioSetup"||action=="routingDryStop"||
-           (action=="monitor"&&args.getProperty("value",{}).isBool()&&!bool(args.getProperty("value",{})))))
+           action=="audioSetup"||action=="audioDriverPanel"||action=="routingDryStop"||
+           action=="routingDryApply"||action=="routingDryShowRecall"||action=="routingDryShowRecover"||
+           action=="nativeMixerNewLive"||action=="nativeMixerNewOffline"||action=="nativeMixerFileOpen"||
+           action=="nativeMixerOpenArchive"||
+           ((action=="monitor"||action=="secondaryOutputArm")&&args.getProperty("value",{}).isBool()&&!bool(args.getProperty("value",{})))))
             engine_.cancelDeferredRetirement();
         if(pendingPhysicalBusPatch_&&(action=="monitor"||action=="secondaryOutputArm"||
            action=="secondaryOutputStop"||action=="audioDeviceApply"||action=="audioSetup"||
