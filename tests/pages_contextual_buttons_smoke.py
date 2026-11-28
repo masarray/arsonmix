@@ -132,7 +132,10 @@ def main():
                        cwd=ROOT,check=True,capture_output=True,text=True)
         published=published_console(dist)
         assets=published.parent/'assets'
-        assert (assets/OWNER).read_bytes()==(ROOT/'site/preview-v2/assets'/OWNER).read_bytes()
+        # published_console independently verifies every composed CSS byte.
+        compiled=(assets/OWNER).read_text('utf-8')
+        assert 'data:image/svg+xml' in compiled and '--fx-material:' in compiled
+        assert '.armix-builtin-fx-power' in compiled
         assert (assets/SCRIPT).read_bytes()==(ROOT/'site/preview-v2/assets'/SCRIPT).read_bytes()
         png_src=ROOT/'site/preview-buttons/assets'
         png_pub=assets

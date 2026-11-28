@@ -48,9 +48,9 @@ def check(page,path,label):
     phase.click()
     assert page.locator(channel+" button.mx-util-key[data-util-kind='phase']").get_attribute("aria-pressed")==old
     trash=page.locator(channel+" button.mx-util-key[data-util-kind='fx-remove']").first
-    expected="M9.4,16.5L12,13.9l2.6,2.6L16,15.1l-2.6-2.6L16,9.9L14.6,8.5L12,11.1L9.4,8.5L8,9.9l2.6,2.6L8,15.1l1.4,1.4ZM7,21q-0.82,0-1.41-0.59T5,19V6H4V4H9V3h6V4h5V6H19V19q0,0.82-0.59,1.41T17,21H7ZM17,6H7V19H17V6ZM7,6V19V6Z"
+    expected="M6 6l12 12M18 6L6 18"
     assert trash.locator("svg path").get_attribute("d")==expected,(
-        label,"FX remove must use the exact provided delete_forever SVG path")
+        label,"FX remove must use the approved symmetric bold X path")
     assert trash.get_attribute("aria-pressed") is None,(label,"remove must be momentary")
 
     # No dB scale positions or real input values change: only typography and
@@ -123,7 +123,7 @@ def main():
             page=browser.new_page(viewport={"width":1680,"height":900},device_scale_factor=1)
             check(page,published_console(dist),"png")
             browser.close()
-    print("PASS V18: Material delete+phase, 21x17 rounded buttons, calibrated rulers,")
+    print("PASS V18: Bold X delete + original phase, 21x17 rounded buttons, calibrated rulers,")
     print("no ruler overlaps: approved public comfort, original PNG preserved")
 
 if __name__=="__main__":

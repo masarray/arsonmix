@@ -99,7 +99,7 @@ def test_page(browser,url,label):
             s=state(loc)
             recessed=label=='approved-png' and kind in ('fx-main','fx-slot','fx-remove')
             if recessed:
-                assert s['bg']=='none' and 'radial-gradient' in s['face'] and s['faceRadius']=='50%',(label,kind,s)
+                assert s['bg']=='none' and 'data:image/svg+xml' in s['face'] and s['faceRadius']=='50%',(label,kind,s)
                 assert s['led']==('#38f568' if s['pressed']=='true' else '#34393b'),(label,kind,s)
                 if kind in ('fx-main','fx-slot'):
                     assert s['color']==('rgb(56, 245, 104)' if s['pressed']=='true' else 'rgb(155, 168, 174)'),(label,kind,s)
@@ -142,13 +142,25 @@ def test_page(browser,url,label):
         glyph=row.locator('[data-util-kind="fx-remove"] svg path').first
         if label=='approved-png':
             assert glyph.get_attribute('d')=='M6 6l12 12M18 6L6 18'
-            for kind, size, path in (('fx-main',12,'M7 5.5a9 9 0 1 0 10 0M12 2v10'),
-                                     ('fx-slot',12,'M7 5.5a9 9 0 1 0 10 0M12 2v10'),
-                                     ('fx-remove',11,'M6 6l12 12M18 6L6 18')):
+            for kind, size, path in (('fx-main',8.36,'M7 5.5a9 9 0 1 0 10 0M12 2v10'),
+                                     ('fx-slot',8.36,'M7 5.5a9 9 0 1 0 10 0M12 2v10'),
+                                     ('fx-remove',10,'M6 6l12 12M18 6L6 18')):
                 icon=row.locator('[data-util-kind="'+kind+'"] svg').first
-                actual=icon.evaluate("""e=>{const r=e.getBoundingClientRect(),p=e.querySelector('path'),s=getComputedStyle(p);
-                    return [r.width,r.height,p.getAttribute('d'),s.strokeWidth,s.strokeLinecap,s.fill];}""")
-                assert actual==[size,size,path,'3.2px','round','none'],(width,kind,actual)
+                actual=icon.evaluate("""e=>{
+                    const r=e.getBoundingClientRect(),b=e.parentElement.getBoundingClientRect(),
+                      p=e.querySelector('path'),s=getComputedStyle(p),bb=p.getBBox(),
+                      ctm=p.getScreenCTM(),ink=new DOMPoint(bb.x+bb.width/2,bb.y+bb.height/2).matrixTransform(ctm),
+                      face=getComputedStyle(e.parentElement,'::after');
+                    return {w:r.width,h:r.height,path:p.getAttribute('d'),stroke:s.strokeWidth,
+                      cap:s.strokeLinecap,fill:s.fill,
+                      dx:r.x+r.width/2-b.x-b.width/2,dy:r.y+r.height/2-b.y-b.height/2,
+                      inkX:ink.x-b.x-b.width/2,inkY:ink.y-b.y-b.height/2,
+                      face:[face.width,face.height,face.left,face.top,face.transform]};
+                }""")
+                assert abs(actual['w']-size)<.05 and abs(actual['h']-size)<.05,(width,kind,actual)
+                assert (actual['path'],actual['stroke'],actual['cap'],actual['fill'])==(path,'3.2px','round','none'),(width,kind,actual)
+                assert max(abs(actual[k]) for k in ('dx','dy','inkX','inkY'))<=.1,(width,kind,'off-centre SVG/painted path',actual)
+                assert actual['face'][:2]==['17px','17px'] and actual['face'][4]=='matrix(1, 0, 0, 1, -8.5, -8.5)',(width,kind,actual)
             if width==1680:
                 page.screenshot(path='pages-native-micro-assets-1680.png')
         else:
@@ -161,7 +173,7 @@ def test_page(browser,url,label):
         held=state(remove)
         if label=='approved-png':
             assert held['led']=='#e83c48' and held['color']=='rgb(255, 115, 123)',(label,'remove red only while pressed',held)
-            assert held['bg']=='none' and 'rgb(232, 60, 72)' in held['face'],(label,'red recess actually rendered',held)
+            assert held['bg']=='none' and '%23e83c48' in held['face'],(label,'red recess actually rendered',held)
             assert held['pressed'] is None,(label,'remove must never latch',held)
         else:
             assert held['pos'].startswith('100% '),(label,'remove momentary',held)

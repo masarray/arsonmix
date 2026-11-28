@@ -189,6 +189,12 @@ def main():
                 document.querySelector('.mx-peq-global')).color==='rgb(56, 245, 104)'""")
             assert page.locator(".mx-peq-global").get_attribute("aria-pressed")=="true"
             power=page.locator(".mx-peq-global")
+            geometry=power.evaluate("""e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e,'::before'),f=getComputedStyle(e,'::after');
+                return {w:r.width,h:r.height,glyph:[s.width,s.height,s.left,s.top,s.transform],
+                  face:[f.width,f.height,f.left,f.top,f.transform],mask:s.maskImage,font:getComputedStyle(e).fontSize};}""")
+            assert geometry['w']==26 and geometry['h']==24,geometry
+            assert geometry['face']==['24px','24px','13px','12px','matrix(1, 0, 0, 1, -12, -12)'],geometry
+            assert geometry['glyph'][2:4]==['13px','12px'] and 'data:image/svg+xml' in geometry['mask'] and geometry['font']=='0px',geometry
             assert power.evaluate("(el)=>getComputedStyle(el).color")=="rgb(56, 245, 104)"
             # The native EQ Power must reflect accepted insertion bypass and
             # parent rack bypass; do not derive state from optimistic clicks.

@@ -4,6 +4,7 @@ Keep the historical V28 source and original PNG state tiles byte-identical.
 Only deployed control material changes; no event, native or audio state change.
 """
 from pathlib import Path
+from urllib.parse import quote
 
 def apply_rounded_micro_keys(assets: Path) -> None:
     path = assets / "mixer-utility-controls.css"
@@ -34,31 +35,68 @@ def apply_rounded_micro_keys(assets: Path) -> None:
     # Shared recessed face; the button retains its original hit box.
     rack_key = '.app .console-body .strip button.mx-util-key:is([data-util-kind="fx-main"],[data-util-kind="fx-slot"])[aria-pressed]'
     editor_key = 'body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)'
-    face = """radial-gradient(circle closest-side,
-      transparent 0 63%, #292929 64% 70%, #151515 71% 72%,
-      var(--fx-led-dim) 73.5%, var(--fx-led-bright) 77.2%,
-      var(--fx-led) 79.1%, var(--fx-led-mid) 85%,
-      var(--fx-led-dim) 94%, #202426 96%, transparent 97%),
-      radial-gradient(ellipse at 50% 75%,#4d4d4d 0%,#222 65%,#191919 100%) center/64% 64% no-repeat,
-      linear-gradient(180deg,#111,#292929 28%,#686868 62%,#c2c2c2)"""
+    # Approved prototype: one normalized circle, all layers share (50,50).
+    # Outer rim 100%, well 96.2%, raised cap 71.3%, inner face 63.7%.
+    # Static vector material, no filters, external glow or motion.
+    def svg_url(svg):
+        return 'url("data:image/svg+xml,' + quote(svg, safe="") + '")'
+
+    def material(led, bright, mid, dim):
+        return svg_url(f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+        <defs>
+          <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#111"/><stop offset=".28" stop-color="#292929"/>
+            <stop offset=".62" stop-color="#686868"/><stop offset="1" stop-color="#c2c2c2"/>
+          </linearGradient>
+          <radialGradient id="well">
+            <stop offset=".724" stop-color="#212121"/><stop offset=".735" stop-color="{dim}"/>
+            <stop offset=".772" stop-color="{bright}"/><stop offset=".791" stop-color="{led}"/>
+            <stop offset=".85" stop-color="{mid}"/><stop offset=".94" stop-color="{dim}"/>
+            <stop offset=".99" stop-color="#191919"/><stop offset="1" stop-color="#191919"/>
+          </radialGradient>
+          <linearGradient id="cap" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#535353"/><stop offset=".45" stop-color="#363636"/><stop offset="1" stop-color="#171717"/>
+          </linearGradient>
+          <linearGradient id="face" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#191919"/><stop offset=".4" stop-color="#2a2a2a"/><stop offset="1" stop-color="#4d4d4d"/>
+          </linearGradient>
+        </defs>
+        <circle cx="50" cy="50" r="50" fill="url(#rim)"/>
+        <circle cx="50" cy="50" r="48.1" fill="url(#well)"/>
+        <circle cx="50" cy="50" r="35.65" fill="url(#cap)"/>
+        <circle cx="50" cy="50" r="31.8711" fill="url(#face)"/>
+        <path d="M18.129 50 A31.871 31.871 0 0 1 81.871 50" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width=".55"/>
+        </svg>""")
 
     def palette(state="off"):
-        if state == "on":
-            return '--fx-led:#38f568;--fx-led-bright:#83ff9b;--fx-led-mid:#159f3b;--fx-led-dim:#194b28;--fx-ink:#38f568;'
-        if state == "delete":
-            return '--fx-led:#e83c48;--fx-led-bright:#ff6971;--fx-led-mid:#a52232;--fx-led-dim:#4c1920;--fx-ink:#ff737b;'
-        if state == "rack-off":
-            return '--fx-led:#c38b42;--fx-led-bright:#e7b86e;--fx-led-mid:#93602d;--fx-led-dim:#513b27;--fx-ink:#f0c483;'
-        return '--fx-led:#34393b;--fx-led-bright:#42494c;--fx-led-mid:#292e30;--fx-led-dim:#24282a;--fx-ink:#9ba8ae;'
+        colors = {
+            "on": ("#38f568","#83ff9b","#159f3b","#194b28","#38f568"),
+            "delete": ("#e83c48","#ff6971","#a52232","#4c1920","#ff737b"),
+            "rack-off": ("#c38b42","#e7b86e","#93602d","#513b27","#f0c483"),
+            "off": ("#34393b","#42494c","#292e30","#24282a","#9ba8ae"),
+        }
+        led, bright, mid, dim, ink = colors[state]
+        return (f'--fx-led:{led};--fx-led-bright:{bright};--fx-led-mid:{mid};'
+                f'--fx-led-dim:{dim};--fx-ink:{ink};--fx-material:{material(led,bright,mid,dim)};')
 
     def cap(selector, size):
         return f'''{selector}::after{{
  content:"";display:block;position:absolute;pointer-events:none;
- width:{size}px;height:{size}px;left:50%;top:50%;
- transform:translate(-50%,-50%);border-radius:50%;z-index:-1;
- background:{face};
+ width:{size}px;height:{size}px;left:50%;top:50%;margin:0;
+ transform:translate(-50%,-50%);border-radius:50%;z-index:0;
+ background:var(--fx-material) center/100% 100% no-repeat;
 }}
-{selector}:active:not(:disabled)::after{{transform:translate(-50%,-50%) scale(.96);}}
+'''
+
+    def glyph(selector, size):
+        # 69% of the 71.3%-diameter cap = 49.197% of the entire disc.
+        # Explicit shared centre, not flex alignment or font-dependent metrics.
+        return f'''{selector} > svg.mi-svg{{
+ position:absolute;left:50%;top:50%;margin:0;padding:0;
+ width:{size}px;height:{size}px;min-width:0;min-height:0;
+ max-width:none;max-height:none;transform:translate(-50%,-50%);
+ display:block;pointer-events:none;z-index:1;overflow:visible;fill:none;
+}}
 '''
     # Keep the existing ::before hit envelope and newly refined SVG glyph.
     # FX power and remove share the face; phase and format retain their sprites.
@@ -68,7 +106,7 @@ def apply_rounded_micro_keys(assets: Path) -> None:
     css += f'{rack_key}[aria-pressed="true"]{{{palette("on")}}}\n'
     css += f'{global_key}{{{palette()}color:var(--fx-ink);background:transparent;}}\n'
     css += cap(rack_key, 17)
-    css += f'{rack_key} svg.mi-svg{{width:12px;height:12px;}}\n'
+    css += glyph(rack_key, 8.36)
     # Momentary destructive action: neutral socket at rest, red LED only
     # during the existing native button press. Never use aria-pressed or
     # change the hit envelope, click action, or global FX state.
@@ -76,7 +114,7 @@ def apply_rounded_micro_keys(assets: Path) -> None:
     css += f'{remove_key}{{{palette()}--fx-ink:#9a8d91;background:transparent;box-shadow:none;isolation:isolate;color:var(--fx-ink);}}\n'
     css += f'{remove_key}:active:not(:disabled){{{palette("delete")}background:transparent;border:0;box-shadow:none;color:var(--fx-ink);}}\n'
     css += cap(remove_key, 17)
-    css += f'{remove_key} svg.mi-svg{{width:11px;height:11px;}}\n'
+    css += glyph(remove_key, 10.0)
     path.write_text(css, encoding="utf-8")
 
     # Replace only the shared editor power chrome in the composed owner.
@@ -94,7 +132,7 @@ def apply_rounded_micro_keys(assets: Path) -> None:
  height:24px!important;min-height:24px!important;max-height:24px!important;
  position:relative!important;isolation:isolate;opacity:1!important;padding:0!important;
  border:0!important;border-radius:50%!important;background:transparent!important;box-shadow:none!important;
- font-size:18px!important;font-family:"Segoe UI Symbol","DejaVu Sans",sans-serif!important;
+ font-size:0!important;font-family:"Segoe UI Symbol","DejaVu Sans",sans-serif!important;
  font-weight:700!important;line-height:1!important;letter-spacing:0!important;text-align:center!important;
  filter:none!important;margin:0!important;transition:none!important;text-shadow:none!important;
  {palette()}color:var(--fx-ink)!important;
@@ -105,6 +143,15 @@ def apply_rounded_micro_keys(assets: Path) -> None:
 {editor_key}:focus-visible{{outline:2px solid #9cdbe7!important;outline-offset:2px!important;}}
 '''
     new += cap(editor_key, 24)
+    # Keep accessible button text/ARIA, paint the same font-independent SVG.
+    power_mask = svg_url("""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M7 5.5a9 9 0 1 0 10 0M12 2v10" fill="none" stroke="white" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>""")
+    new += f'''{editor_key}::before{{
+ content:"";display:block;position:absolute;left:50%;top:50%;
+ width:11.81px;height:11.81px;margin:0;padding:0;
+ transform:translate(-50%,-50%);pointer-events:none;z-index:1;
+ background:currentColor;mask:{power_mask} center/contain no-repeat;
+}}
+'''
     editor = editor[:start] + new + editor[end:]
     # SonKu's old rectangle-specific exception must not paint a second rim.
     sonku_start = editor.index('body #mxNativeSonKu #skPower:not(')
