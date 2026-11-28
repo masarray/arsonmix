@@ -76,7 +76,8 @@ private:
 public:
     enum class Fault : std::uint8_t {
         none, staleDevice, staleRevision, outputArmed, invalidGraph,
-        retirementFull, invalidCandidate, continuityUnavailable, retirementTimeout
+        retirementFull, invalidCandidate, continuityUnavailable, retirementTimeout,
+        retirementPending, retirementCancelled
     };
     struct CommitResult final {
         Fault fault=Fault::none;
@@ -84,6 +85,29 @@ public:
         std::uint64_t revision=0;
         bool ok() const noexcept {return fault==Fault::none;}
     };
+
+    // CONTROL only. One transient fade, owned by the existing single writer.
+    // The old graph remains accepted until the final publication succeeds.
+    void cancelDeferredWire() noexcept {
+        if(pendingWire_){
+            pendingWire_->graph->cancelWireRetirement(pendingWire_->edges);
+            pendingWire_.reset();
+        }
+    }
+    CommitResult pollDeferredWire() {
+        CommitResult r; r.revision=publisher_.lastRevision();
+        if(!pendingWire_){r.fault=Fault::retirementCancelled;return r;}
+        const auto& p=*pendingWire_;
+        if(!publisher_.controlPrepared(p.epoch,p.revision)||
+           (p.valid&&!p.valid())){
+            cancelDeferredWire();r.fault=Fault::retirementCancelled;return r;
+        }
+        if(p.graph->wireRetirementComplete(p.edges,p.ticket))return r;
+        if(std::chrono::steady_clock::now()>=p.deadline){
+            cancelDeferredWire();r.fault=Fault::retirementTimeout;return r;
+        }
+        r.fault=Fault::retirementPending;return r;
+    }
 
     DynamicNativeSessionPublisher()=default;
     DynamicNativeSessionPublisher(const DynamicNativeSessionPublisher&)=delete;
@@ -103,8 +127,19 @@ public:
                         const armix::device::MultiDeviceInputPlan* qualifiedInputMap=nullptr,
                         const InitialExternalPlan* initialExternal=nullptr,
                         bool continuousFx=false,ChannelId retiring={},int fadeFrames=0,
-                        const std::function<bool()>& stillValid={},bool dormantRosterEdit=false,bool wireAddition=false,bool wireRemoval=false) {
+                        const std::function<bool()>& stillValid={},bool dormantRosterEdit=false,bool wireAddition=false,bool wireRemoval=false,
+                        WireCommitMode wireMode=WireCommitMode::synchronous) {
         CommitResult report;report.revision=publisher_.lastRevision();
+        if(wireMode==WireCommitMode::resume){
+            report=pollDeferredWire();if(!report.ok())return report;
+        }else cancelDeferredWire(); // a competing topology edit invalidates the old fade
+        struct CancelResume {
+            DynamicNativeSessionPublisher* owner;
+            ~CancelResume(){if(owner)owner->cancelDeferredWire();}
+        } cancelResume{wireMode==WireCommitMode::resume?this:nullptr};
+        if(wireMode!=WireCommitMode::synchronous&&(!wireRemoval||allOutputsDisarmed)){
+            report.fault=Fault::invalidCandidate;return report;
+        }
         if(!fx.valid() ||
            (fx.owner && (fx.deviceEpoch!=proposedDeviceEpoch ||
                          fx.graphRevision!=expectedRevision+1))) {
@@ -289,7 +324,22 @@ public:
         // persistent SEND targets; cancel only this transient request on failure.
         auto* wireFading=wireRemoval&&!prepared->continuity.retiringEdges.empty()?previous->graph.get():nullptr;
         const auto retired=prepared->continuity.retiringEdges; // CONTROL copy survives rejected publication
-        if(wireFading){
+        if(wireMode==WireCommitMode::resume){
+            if(!wireFading||pendingWire_->epoch!=proposedDeviceEpoch||
+               pendingWire_->revision!=expectedRevision||pendingWire_->graph.get()!=wireFading||
+               pendingWire_->edges!=retired){
+                report.fault=Fault::retirementCancelled;return report;
+            }
+        }else if(wireFading&&wireMode==WireCommitMode::begin){
+            // Allocate/copy only before arming the transient fade. The next
+            // message-thread service compiles from CURRENT accepted controls.
+            PendingWire wait{previous->graph,retired,stillValid,proposedDeviceEpoch,
+                expectedRevision,0,std::chrono::steady_clock::now()+std::chrono::milliseconds(250)};
+            wait.ticket=wireFading->beginWireRetirement(retired);
+            if(!wait.ticket){report.fault=Fault::continuityUnavailable;return report;}
+            pendingWire_.emplace(std::move(wait));
+            report.fault=Fault::retirementPending;return report;
+        }else if(wireFading){
             const auto ticket=wireFading->beginWireRetirement(retired);
             if(!ticket){report.fault=Fault::continuityUnavailable;return report;}
             const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(250);
@@ -316,6 +366,9 @@ public:
         }
         switch(status) {
             case Publisher::Result::applied: {
+                // Do not cancel a committed old-graph fade: an in-flight
+                // callback may still own that revision until its boundary.
+                if(wireMode==WireCommitMode::resume)pendingWire_.reset();
                 continuityEpoch_=proposedDeviceEpoch;
                 independentMonitorPublished_=request.monitorLatencyPolicy==MonitorLatencyPolicy::independent;
                 cueBus_.cancel(false); // new graph revision requires a new explicit listen request
@@ -731,6 +784,7 @@ public:
     }
     void revokePfl() noexcept {pflMonitor_.revokePublished();}
     void unpublish() noexcept {
+        cancelDeferredWire();
         cueBus_.cancel(false);pflMonitor_.cancel();publisher_.unpublish();independentMonitorPublished_=false;continuityEpoch_=0;
     }
     void pollRetirement() noexcept {
@@ -752,6 +806,14 @@ public:
         return publisher_.pendingRetirements(); // CONTROL only
     }
 private:
+    struct PendingWire final {
+        std::shared_ptr<DynamicPreparedMixerBlock> graph;
+        std::vector<std::size_t> edges;
+        std::function<bool()> valid;
+        std::uint64_t epoch=0,revision=0,ticket=0;
+        std::chrono::steady_clock::time_point deadline;
+    };
+    std::optional<PendingWire> pendingWire_; // CONTROL only, at most one
     Publisher publisher_;
     std::uint64_t continuityEpoch_=0; // CONTROL only
     bool independentMonitorPublished_=false; // CONTROL-only accepted-policy fence

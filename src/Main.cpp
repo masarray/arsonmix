@@ -1073,6 +1073,7 @@ public:
             juce::Desktop::getInstance().setKioskModeComponent(nullptr,false);
 #endif
         sessionLifecycleShuttingDown_=true;
+        engine_.cancelDeferredWire();pendingWireControl_.reset();
         hotkeys_.detach(); // release global keys before the JUCE HWND disappears
         stopTimer();
 #if defined(_WIN32)
@@ -1395,6 +1396,9 @@ private:
     bool initialStateSent_ = false;
     bool consoleSubscribed_ = false; // Real snapshot subscription; not FAT certification
     juce::StringArray acceptedControlRequests_; // bounded request replay fence
+    // At most one deferred topology command; scalar controls remain usable.
+    struct PendingWireControl {juce::var request,command;};
+    std::optional<PendingWireControl> pendingWireControl_;
     juce::StringArray acceptedAppearanceRequests_; // identity request replay fence
     bool webViewPeerWarmed_ = false;
     bool webViewStartupNoticeSent_ = false;
@@ -3878,9 +3882,46 @@ private:
                 }
             } else {
                 closeEditorsForNativeRackEdit(command);
-                applied=armix::console::executeApprovedNativeControl(engine_,command,&nativeError);
+                const bool wire=command.getProperty("operation","").toString()=="NATIVE_APPLY_WIRE_TRANSACTION";
+                if(wire&&pendingWireControl_)nativeError="NATIVE_WIRE_TRANSACTION_PENDING";
+                else {
+                    applied=armix::console::executeApprovedNativeControl(engine_,command,&nativeError,
+                        armix::mixer::WireCommitMode::begin);
+                    if(!applied&&nativeError=="NATIVE_WIRE_RETIREMENT_PENDING"){
+                        pendingWireControl_.emplace(PendingWireControl{request,command});
+                        return; // exactly one terminal ACK, no optimistic readback
+                    }
+                }
             }
         }
+        finishApprovedNativeControl(request,before,id,replay,translated.error,applied,nativeError);
+    }
+
+    void serviceDeferredWireControl(){
+        if(!pendingWireControl_)return;
+        using Fault=armix::mixer::DynamicNativeSessionPublisher::Fault;
+        if(deviceApply_.busy()||sessionLifecycleShuttingDown_)engine_.cancelDeferredWire();
+        const auto receipt=engine_.pollDeferredWire();
+        if(receipt.fault==Fault::retirementPending)return;
+        auto pending=std::move(*pendingWireControl_);pendingWireControl_.reset();
+        const auto before=approvedNativeSnapshot();
+        juce::String error;
+        bool applied=false;
+        if(receipt.ok()){
+            applied=armix::console::executeApprovedNativeControl(engine_,pending.command,&error,
+                armix::mixer::WireCommitMode::resume);
+        }else error=receipt.fault==Fault::retirementTimeout?
+            "NATIVE_WIRE_FADE_NOT_CONFIRMED":"NATIVE_WIRE_RETIREMENT_CANCELLED";
+        // Resume failure is pre-publication; never retry the command or
+        // cancel the old fade after successful publication.
+        if(!applied)engine_.cancelDeferredWire();
+        finishApprovedNativeControl(pending.request,before,
+            pending.request.getProperty("requestId",{}).toString(),false,{},applied,error);
+    }
+
+    void finishApprovedNativeControl(const juce::var& request,const juce::var& before,
+            const juce::String& id,bool replay,const juce::String& translationError,
+            bool applied,const juce::String& nativeError){
         // An engine setter ACK is not independent PCM evidence. Re-read the
         // same physical callback authority after mutation before claiming it
         // was accepted; browser then explicitly requests LATER readback.
@@ -3897,7 +3938,7 @@ private:
         ack->setProperty("status",nativeStillAdmitted?"ACCEPTED":"REJECTED");
         ack->setProperty("errorCode",nativeStillAdmitted?"NONE":
             replay?"DUPLICATE_REQUEST_ID":
-            translated.error.isNotEmpty()?translated.error:
+            translationError.isNotEmpty()?translationError:
             nativeError.isNotEmpty()?nativeError:
             applied?"NATIVE_CALLBACK_LOST":"NATIVE_PCM_MUTATION_REJECTED");
         ack->setProperty("deviceEpoch",device.getProperty("epoch","0"));
@@ -13047,6 +13088,7 @@ private:
             pendingSecondaryStop_.reset();
             onAction(stop);
         }
+        serviceDeferredWireControl(); // existing 12 Hz CONTROL tick, no audio-thread dispatch
         serviceSecondaryInventory();
         (void)persistSecondaryPreference();
         servicePhysicalLoopback();

@@ -3175,7 +3175,9 @@ public:
     }
     LiveDryRoutingLab::NativeBusResult applyNativeWireTransaction(
             std::uint64_t ep,std::uint64_t pcmRev,std::uint64_t rosterRev,
-            std::span<const armix::mixer::WireChange> changes) {
+            std::span<const armix::mixer::WireChange> changes,
+            armix::mixer::WireCommitMode wireMode=armix::mixer::WireCommitMode::synchronous) {
+        using armix::mixer::WireCommitMode;
         LiveDryRoutingLab::NativeBusResult fail;
         fail.error="NATIVE_WIRE_DEVICE_NOT_READY";
         if(independent_.active()||!attached_||!directFence_.permitted()||
@@ -3188,15 +3190,17 @@ public:
         auto* device=deviceManager_.getCurrentAudioDevice();
         const auto ticket=secondaryOutput_.captureProducerTicket();
         const bool stopped=allOutputsDisarmed()&&!wantsMainContinuation();
-        const auto valid=[&]{
+        const auto valid=[this,device,ticket,ep,pcmRev,stopped]{
             return device&&deviceManager_.getCurrentAudioDevice()==device&&device->isOpen()&&
                 dormantAdditionReady(ep,pcmRev)&&secondaryOutput_.captureProducerTicket()==ticket&&
-                (!stopped||(allOutputsDisarmed()&&!wantsMainContinuation()));
+                stopped==(allOutputsDisarmed()&&!wantsMainContinuation());
         };
-        if(!valid())return fail;
+        if(!valid()||(wireMode==WireCommitMode::resume&&stopped))return fail;
         return dryRoutingLab_.applyNativeWireTransaction(
-            ep,pcmRev,rosterRev,changes,stopped,valid);
+            ep,pcmRev,rosterRev,changes,stopped,valid,wireMode);
     }
+    auto pollDeferredWire(){return dryRoutingLab_.pollDeferredWire();}
+    void cancelDeferredWire() noexcept {dryRoutingLab_.cancelDeferredWire();}
     bool setNativeWireGain(std::uint64_t epoch,std::uint64_t rev,
                            std::uint64_t roster,armix::mixer::ChannelId source,
                            std::uint64_t edge,float gain) noexcept {

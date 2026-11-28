@@ -493,7 +493,7 @@ test('stopped native WIRE edits do not wait for a fade; active edits retain the 
  const entry=engine.split('LiveDryRoutingLab::NativeBusResult applyNativeWireTransaction(')[1].split('bool setNativeWireGain(')[0];
  assert.match(entry,/const bool stopped=allOutputsDisarmed\(\)&&!wantsMainContinuation\(\)/);
  assert.match(entry,/secondaryOutput_\.captureProducerTicket\(\)==ticket/);
- assert.match(entry,/changes,stopped,valid/);
+ assert.match(entry,/changes,stopped,valid,wireMode/);
  const lab=read('src/LiveDryRoutingLab.h');
  assert.match(lab,/auto published=outputsDisarmed\?nativePublisher_\.commit\([\s\S]*?ep,epoch\(\),true,fx,true/);
  assert.match(lab,/!outputsDisarmed&&\(addition\|\|removal\)/);

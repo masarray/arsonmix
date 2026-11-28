@@ -2882,7 +2882,8 @@ public:
             std::uint64_t ep,std::uint64_t expectedPcmRev,
             std::uint64_t expectedRosterRev,
             std::span<const armix::mixer::WireChange> changes,
-            bool outputsDisarmed=false,const std::function<bool()>& stillValid={}) {
+            bool outputsDisarmed=false,const std::function<bool()>& stillValid={},
+            armix::mixer::WireCommitMode wireMode=armix::mixer::WireCommitMode::synchronous) {
         using namespace armix::mixer;
         NativeBusResult r{};
         r.pcmRevision=nativeAccepted_.pcmRevision;
@@ -2937,7 +2938,7 @@ public:
                 [](const auto& w){return w.kind==WireChange::Kind::connect;});
             const bool removal=std::all_of(changes.begin(),changes.end(),
                 [](const auto& w){return w.kind==WireChange::Kind::remove;});
-            const auto valid=[&]{return ready()&&ep==epoch()&&nativeTopologyMatches(ep,expectedPcmRev)&&
+            const auto valid=[this,ep,expectedPcmRev,stillValid]{return ready()&&ep==epoch()&&nativeTopologyMatches(ep,expectedPcmRev)&&
                 (!stillValid||stillValid());};
             if(!valid()){r.error="STALE_NATIVE_WIRE_GRAPH";return r;}
             // Stopped edits have no audible edge to fade or callback receipt
@@ -2950,17 +2951,19 @@ public:
                 roster,nativeAccepted_.graph.request,expectedPcmRev,
                 ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid,false,true):
                 removal?nativePublisher_.commit(roster,nativeAccepted_.graph.request,expectedPcmRev,
-                    ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid,false,false,true):
+                    ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid,false,false,true,wireMode):
                 nativePublisher_.commit(roster,nativeAccepted_.graph.request,expectedPcmRev,
                 ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid);
             // Preserve legacy aligned routing support when the new schedule
             // or PDC cannot adopt history. Never bypass independent policy.
-            if(!outputsDisarmed&&(addition||removal)&&published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable&&valid())
+            if(wireMode!=WireCommitMode::resume&&!outputsDisarmed&&(addition||removal)&&published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable&&valid())
                 published=nativePublisher_.commit(roster,nativeAccepted_.graph.request,expectedPcmRev,
                     ep,epoch(),false,std::move(fx),true,false,nullptr,nullptr,false,{},0,valid);
             if(!published.ok()){
                 r.error=published.graphError.fault==DynamicGraphFault::cycle
-                    ?"NATIVE_WIRE_FEEDBACK_CYCLE":published.fault==DynamicNativeSessionPublisher::Fault::retirementTimeout?
+                    ?"NATIVE_WIRE_FEEDBACK_CYCLE":published.fault==DynamicNativeSessionPublisher::Fault::retirementPending?
+                    "NATIVE_WIRE_RETIREMENT_PENDING":published.fault==DynamicNativeSessionPublisher::Fault::retirementCancelled?
+                    "NATIVE_WIRE_RETIREMENT_CANCELLED":published.fault==DynamicNativeSessionPublisher::Fault::retirementTimeout?
                     "NATIVE_WIRE_FADE_NOT_CONFIRMED":"NATIVE_WIRE_PCM_GRAPH_REJECTED";
                 return r;
             }
@@ -2978,6 +2981,9 @@ public:
             r.error="NATIVE_WIRE_PREPARE_FAILED";return r;
         }
     }
+
+    auto pollDeferredWire(){return nativePublisher_.pollDeferredWire();}
+    void cancelDeferredWire() noexcept {nativePublisher_.cancelDeferredWire();}
 
     // E6: Original migrated CH1-10 AND added dynamic INPUTs are driven
     // by the same installed ChannelId publisher, callback and VST3 lease.

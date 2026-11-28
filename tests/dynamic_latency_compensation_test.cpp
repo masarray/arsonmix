@@ -300,15 +300,17 @@ static void verifyWireAdditionWithPdc(){
     assert(invalid.wireTransaction(next.revision(),std::array{primary}).ok());
     assert(pub.commit(invalid,req,2,ep,ep,false,plan,true,false,nullptr,nullptr,
         false,{},0,{},false,false,true).fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable);
-    std::atomic<bool> done{false};
-    DynamicNativeSessionPublisher::CommitResult retired;
-    // Allocations are tracked only on AUDIO in the test below: the CONTROL
-    // candidate intentionally allocates while preparing the next graph.
-    std::thread control([&]{
-        retired=pub.commit(removed,req,2,ep,ep,false,plan,true,false,nullptr,nullptr,
-            false,{},0,{},false,false,true);
-        done.store(true,std::memory_order_release);
-    });
+    using Fault=DynamicNativeSessionPublisher::Fault;
+    bool valid=true;
+    const auto begin=[&]{return pub.commit(removed,req,2,ep,ep,false,plan,true,false,nullptr,nullptr,
+        false,{},0,[&]{return valid;},false,false,true,WireCommitMode::begin);};
+    assert(begin().fault==Fault::retirementPending&&pub.acceptedRevision()==2);
+    assert(pub.pollDeferredWire().fault==Fault::retirementPending);
+    valid=false;
+    assert(pub.pollDeferredWire().fault==Fault::retirementCancelled&&pub.acceptedRevision()==2);
+    valid=true;
+    render(64);assert(close(out[2][63],.02f+sample(time-1-7)*.5f));
+    assert(begin().fault==Fault::retirementPending&&pub.acceptedRevision()==2);
     float previous=.5f;bool sawFade=false;
     do{
         const int frames=17;
@@ -332,10 +334,22 @@ static void verifyWireAdditionWithPdc(){
             assert(close(out[3][f],out[2][f]*.5f));
             assert(tap.captured()==dry&&close(tap.left()[f],sample(time+f)));
         }
-        time+=frames;std::this_thread::yield();
-    }while(!done.load(std::memory_order_acquire));
-    control.join();assert(retired.ok()&&sawFade&&pub.acceptedRevision()==3);
-    render(17);assert(close(out[2][16],.02f)&&pub.latencySamples(ep,3)==7);
+        time+=frames;
+        assert(pub.acceptedRevision()==2);
+    }while(pub.pollDeferredWire().fault==Fault::retirementPending);
+    assert(pub.pollDeferredWire().ok()&&sawFade);
+    // A new scalar edit during the pending interval is carried by a fresh
+    // accepted roster, not the candidate compiled before the fade.
+    assert(pub.setChannelMix(ep,2,latent,.5f,0.f));
+    assert(removed.rememberLiveMix(latent,.5f,0.f));
+    const auto retired=pub.commit(removed,req,2,ep,ep,false,plan,true,false,nullptr,nullptr,
+        false,{},0,[&]{return valid;},false,false,true,WireCommitMode::resume);
+    assert(retired.ok()&&pub.acceptedRevision()==3);
+    assert(pub.pollDeferredWire().fault==Fault::retirementCancelled);
+    render(64,nullptr,3);render(17,nullptr,3);
+    assert(close(out[2][16],.02f)&&pub.latencySamples(ep,3)==7);
+    assert(close(out[0][16],sample(time-1-7)+.04f));
+    std::puts("LIVE_WIRE_ASYNC_RETIREMENT_LATEST_CONTROLS_PCM_PASS");
     std::puts("LIVE_WIRE_RETIREMENT_NONZERO_PDC_PCM_PASS");
 }
 
