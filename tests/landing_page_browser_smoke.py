@@ -83,7 +83,7 @@ def browser_check(page):
     assert requirements.locator("thead th").all_text_contents() == [
         "Component", "Minimum (estimated)", "Recommended"]
     assert "HDD or SSD" in requirements.inner_text()
-    assert "Hardware estimates have not yet been validated" in requirements.inner_text()
+    assert "These are estimated requirements." in requirements.inner_text()
     assert "Sample rate and buffer size are configurable in Audio Setup" in requirements.inner_text()
     assert "Audio setup" not in requirements.locator("tbody").inner_text()
     assert "kHz" not in requirements.locator("tbody").inner_text()
@@ -91,7 +91,7 @@ def browser_check(page):
     assert "Compact installer" in page.locator(".availability-note").inner_text()
     assert page.locator('.hero a[href="#system-requirements"]').is_visible()
     assert requirements.evaluate("el => el.scrollWidth <= el.clientWidth + 2")
-    assert requirements.evaluate("el => el.getBoundingClientRect().bottom <= document.querySelector('.os-grid').getBoundingClientRect().top")
+    assert requirements.evaluate("el => document.querySelector('.os-grid').getBoundingClientRect().bottom <= el.getBoundingClientRect().top")
 
     assert page.locator(".app-shot img").count() == 1
     assert page.locator(".gallery img").count() == 3

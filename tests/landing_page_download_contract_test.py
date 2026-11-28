@@ -28,10 +28,10 @@ class LandingReleaseContract(unittest.TestCase):
                 "Operating system", "Runtime", "Audio driver"])
             self.assertNotRegex(block, r"\b\d+(?:\.\d+)?\s*kHz\b")
             self.assertNotRegex(md, r"\b\d+(?:\.\d+)?\s*kHz\b")
-            self.assertLess(html.index('id="system-requirements"'), html.index('class="os-grid"'))
+            self.assertLess(html.index('class="os-grid"'), html.index('id="system-requirements"'))
             for phrase in ("Minimum (estimated)", "Recommended", "4 GB", "HDD or SSD",
                            "Download size is shown on the Windows download card",
-                           "Hardware estimates have not yet been validated",
+                           "These are estimated requirements.",
                            "Sample rate and buffer size are configurable in Audio Setup according to the audio device and driver."):
                 self.assertIn(phrase, block)
                 self.assertIn(phrase, md)
@@ -92,7 +92,7 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertIn('id="getting-started"', html)
             self.assertIn('id="feedback"', html)
             self.assertIn("ArSonMix WIRE routing and input gain close-up", html)
-            self.assertIn("Browse a dedicated explanation for each built-in audio effect", html)
+            self.assertIn("See what each effect does and explore its controls", html)
             self.assertIn("issues/new?template=01_bug_report.yml", html)
             self.assertIn("issues/new?template=02_feature_request.yml", html)
             self.assertIn("prefers-reduced-motion", css)
@@ -128,13 +128,17 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertNotIn("heroDownload.href =", js)
             self.assertNotIn("isWindowsVisitor", js)
             self.assertIn("Free to download", html)
-            for feature in ("Vocal Delay", "8D-SonKu", "ImmerSIB", "Concert Front Row XL", "P9.9", "Guitar FX", "Harmonice", "WIRE"):
+            for feature in ("Vocal Delay", "8D-SonKu", "ImmerSIB", "Concert Front Row XL", "Guitar FX", "Harmonice", "WIRE"):
                 self.assertIn(feature, html)
-            self.assertIn("latest verified Windows alpha preview", html)
-            self.assertIn("updates automatically after an approved public release", html)
-            self.assertIn("latest verified downloads.", html.lower())
+            self.assertIn("Download the latest Windows release below", html)
+            self.assertIn("currently in early access", html)
             self.assertIn("Earlier Linux/macOS builds", html)
-            self.assertIn("latest verified Windows alpha preview", html)
+            self.assertIn("may not include the latest Windows features", html)
+            self.assertIn("Extract All", html)
+            self.assertIn("MAIN (your main output)", html)
+            self.assertNotIn("P9.9", html)
+            self.assertNotIn("controlled Chromium rendering", html)
+            self.assertNotIn("installed-release parity", html)
             self.assertFalse(bool(re.search(r"Windows alpha\.\d+", html)),
                              "Marketing copy must not hardcode a current alpha version")
             self.assertIn("Extract ZIP, run Setup", js)
@@ -275,7 +279,12 @@ class LandingReleaseContract(unittest.TestCase):
         self.assertIn("site/media/fx-editor-immersib-concert-front-row-xl.jpg", readme)
         self.assertIn("site/media/fx-editor-guitar-rig-clean-studio.jpg", readme)
         self.assertIn("DSP OFFLINE", readme)
-        self.assertIn("8D-SonKu P9.9", readme)
+        self.assertIn("**8D-SonKu**", readme)
+        self.assertNotIn("P9.9", readme)
+        self.assertIn("currently in early access", readme)
+        self.assertIn("Extract All", readme)
+        self.assertLess(readme.index("## From download to your first mix"),
+                        readme.index("## Built-in audio effects"))
         for fx in ("8d-sonku", "vocal-delay", "harmonice", "channel-eq",
                    "compressor", "graphic-eq31", "immersib", "guitar-fx"):
             self.assertIn("https://masarray.github.io/arsonmix/effects/" + fx + "/", readme)

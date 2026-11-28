@@ -14,15 +14,21 @@
 </p>
 
 <p align="center"><a href="https://masarray.github.io/arsonmix/"><img src="site/media/console-overview.jpg" alt="Native ArSonMix Windows digital mixer screenshot with 10 channels, live input gain knobs and color-coded WIRE routing" width="1100"></a></p>
-<p align="center"><sub>Owner-provided ArSonMix Windows mixer screenshot (visible application version v0.5.0-alpha.31; audio device unavailable at capture). The download page lists the separately verified current installer.</sub></p>
+<p align="center"><sub>ArSonMix Windows mixer, shown in an earlier version. Find the current version on the download page.</sub></p>
 
 ## Your mix, your sound
 
-Bring your voice, instruments and music together in a single live digital mixer. Shape your sound, connect channels with **WIRE**, add your favorite effects and save the entire setup as a `.smix` session. Great for karaoke, streaming, live vocals and home studios.
+Mix your microphone, music and instruments in one place. Balance volume, add effects, connect channels visually with **WIRE**, and save your mix to use again. Great for karaoke, streaming, live vocals and home studios.
 
-**Get started on Windows 10/11 (64-bit).** **[Download ArSonMix](https://masarray.github.io/arsonmix/#download)** or [explore the mixer online](https://masarray.github.io/arsonmix/preview/). Free to download, no sign-up required. The download page points to the latest published installer; the [release history and checksums](https://github.com/masarray/arsonmix/releases) also provide portable packages and previous releases for rollback.
+**Get started on Windows 10/11 (64-bit).** **[Download ArSonMix](https://masarray.github.io/arsonmix/#download)** or [explore the mixer online](https://masarray.github.io/arsonmix/preview/). Free to download, no sign-up required. ArSonMix is currently in early access, so you may encounter bugs. Earlier Linux/macOS builds may also be available on the download page, but may not include the latest Windows features.
 
 
+
+## From download to your first mix
+
+1. **Get ArSonMix.** [Download the Windows installer ZIP](https://masarray.github.io/arsonmix/#download), right-click the ZIP, choose Extract All, then open Setup.exe.
+2. **Set your sound card.** Open Audio Setup and select your microphone or audio interface and your headphones or speakers. Keep the volume low at first.
+3. **Mix and create.** Add a channel, select its input and route it to MAIN (your main output). Raise the volume slowly, try an effect and save your mix.
 
 ## See the mixer in action
 
@@ -32,24 +38,24 @@ Bring your voice, instruments and music together in a single live digital mixer.
 
 ## Built-in audio effects — one tool at a time
 
-ArSonMix is a **free, open-source digital mixer for Windows** with visual WIRE signal routing, live channel controls and built-in vocal, spatial, tone and guitar effects. Each audio effect has its own explanatory page with actual editor visuals.
+Shape your voice, music and guitar with eight built-in effects. Each guide explains the controls and what you can do with them.
 
 | Built-in FX | What it does | Explore |
 | --- | --- | --- |
-| **8D-SonKu P9.9** | Headphone-oriented 8D spatial audio: binaural positioning, movement and a visible orbit map. | [8D audio guide](https://masarray.github.io/arsonmix/effects/8d-sonku/) |
-| **Vocal Delay** | Phrase-aware vocal echoes and creative delay throws using timing and THROW controls. | [Vocal Delay guide](https://masarray.github.io/arsonmix/effects/vocal-delay/) |
-| **Harmonice** | Musical-key-aware harmony and doubling tools for fuller live vocals. | [Harmonice guide](https://masarray.github.io/arsonmix/effects/harmonice/) |
-| **Parametric EQ** | Shape individual channel frequencies while viewing the filter response curve. | [Parametric EQ guide](https://masarray.github.io/arsonmix/effects/channel-eq/) |
-| **Compressor** | Shape dynamic levels using the built-in transfer-curve and compression editor. | [Compressor guide](https://masarray.github.io/arsonmix/effects/compressor/) |
-| **Graphic EQ 31** | Fine-tune tone across thirty-one labeled bands in a hardware-style equalizer. | [Graphic EQ 31 guide](https://masarray.github.io/arsonmix/effects/graphic-eq31/) |
-| **ImmerSIB** | Explore concert halls, arenas and theater listening scenes with stage and room controls. | [Six native venue screenshots](https://masarray.github.io/arsonmix/effects/immersib/) |
-| **Guitar FX Rig** | Explore gate, overdrive, amplifier and cabinet stages, plus guitar tone choices. | [Guitar FX guide](https://masarray.github.io/arsonmix/effects/guitar-fx/) |
+| **8D-SonKu** | Make sound move around you when listening on headphones. | [8D audio guide](https://masarray.github.io/arsonmix/effects/8d-sonku/) |
+| **Vocal Delay** | Add timed echoes and creative repeats to your voice. | [Vocal Delay guide](https://masarray.github.io/arsonmix/effects/vocal-delay/) |
+| **Harmonice** | Add harmony voices and double your vocals for a fuller sound. | [Harmonice guide](https://masarray.github.io/arsonmix/effects/harmonice/) |
+| **Parametric EQ** | Adjust bass, mids and treble to shape each channel. | [Parametric EQ guide](https://masarray.github.io/arsonmix/effects/channel-eq/) |
+| **Compressor** | Help balance loud and quiet parts of your performance. | [Compressor guide](https://masarray.github.io/arsonmix/effects/compressor/) |
+| **Graphic EQ 31** | Fine-tune your sound across 31 frequency bands. | [Graphic EQ 31 guide](https://masarray.github.io/arsonmix/effects/graphic-eq31/) |
+| **ImmerSIB** | Give your mix the atmosphere of a concert hall, arena or cinema. | [ImmerSIB guide](https://masarray.github.io/arsonmix/effects/immersib/) |
+| **Guitar FX Rig** | Shape guitar tones with noise gate, overdrive, amp and speaker cabinet controls. | [Guitar FX guide](https://masarray.github.io/arsonmix/effects/guitar-fx/) |
 
-Other console tools: **WIRE routing** connects signals visibly; **ArSon Player** keeps playback near the mixer; **.smix sessions** save your setup; **VST3 hosting** loads compatible external effects (external plug-ins retain their own licenses; the exact FactoryFX inventory, if included, is listed in each verified release).
+Other tools: **WIRE** shows how your audio is connected; **ArSon Player** plays music alongside your mix; **.smix sessions** save your settings; **VST3 support** lets you add compatible audio plug-ins. See the release notes for bundled plug-ins and licensing.
 
-### Original built-in effect editor interfaces
+### Explore the effect controls
 
-These six screenshots use the original approved JUCE WebView editor HTML/CSS/JS captured through a controlled Chromium test. They are not generated marketing mockups or evidence of live audio.
+Effect interface previews. The installed app may look slightly different.
 
 | 8D-SonKu | Vocal Delay |
 |:--:|:--:|
@@ -59,23 +65,23 @@ These six screenshots use the original approved JUCE WebView editor HTML/CSS/JS 
 | **Compressor** | **Graphic EQ 31** |
 | [<img src="site/media/fx-editor-compressor.jpg" alt="ArSonMix Compressor editor with dynamics curve" width="460">](https://masarray.github.io/arsonmix/effects/compressor/) | [<img src="site/media/fx-editor-graphic-eq31.jpg" alt="ArSonMix Graphic EQ with 31 faders" width="460">](https://masarray.github.io/arsonmix/effects/graphic-eq31/) |
 
-### Newer native Windows editor captures
+### ImmerSIB and Guitar FX Rig
 
-ImmerSIB and Guitar FX Rig are shown **after** the original effects. To keep the main website light, it shows one ImmerSIB image; all six scene captures belong to the dedicated ImmerSIB page.
+Explore immersive concert spaces and guitar tones in the dedicated effect guides.
 
 | ImmerSIB — Concert Front Row XL | Guitar FX Rig — Clean Studio |
 |:--:|:--:|
 | [<img src="site/media/fx-editor-immersib-concert-front-row-xl.jpg" alt="Real Windows ImmerSIB native editor with concert stage and spatial controls" width="460">](https://masarray.github.io/arsonmix/effects/immersib/) | [<img src="site/media/fx-editor-guitar-rig-clean-studio.jpg" alt="Real Windows Guitar FX amplifier editor, Clean Studio, screenshot displays DSP OFFLINE" width="460">](https://masarray.github.io/arsonmix/effects/guitar-fx/) |
 
-These are genuine owner-supplied Windows editor screenshots, not a verified DSP/hardware test. The Guitar FX capture visibly reads **DSP OFFLINE**; the exact installed binary used for those screenshots was not independently identified.
+Windows app screenshots from earlier builds. Guitar FX is shown with audio processing inactive (**DSP OFFLINE**).
 
-[Explore the built-in FX showcase](https://masarray.github.io/arsonmix/#effects) or [try the official mixer preview](https://masarray.github.io/arsonmix/preview/). The preview is visual only; native audio and effects require a compatible desktop audio setup.
+[Explore the built-in FX showcase](https://masarray.github.io/arsonmix/#effects) or [try the official mixer preview](https://masarray.github.io/arsonmix/preview/). The browser preview is visual only. Download the Windows app to mix real audio.
 
 ## System requirements (Windows)
 
 ArSonMix is a lightweight digital mixer for Windows.
 
-Download size is shown on the Windows download card. Allow additional disk space for installation and WebView2 if needed.
+Download size is shown on the Windows download card. Allow extra space for installation.
 
 | Component | Minimum (estimated) | Recommended |
 | --- | --- | --- |
@@ -88,22 +94,16 @@ Download size is shown on the Windows download card. Allow additional disk space
 | Runtime | Microsoft Edge WebView2 Runtime | Microsoft Edge WebView2 Runtime |
 | Audio driver | Compatible WASAPI or ASIO | Native ASIO driver preferred |
 
-Minimum guidance is for basic mixing, playback and karaoke. Larger sessions, demanding effects and video streaming may require more CPU and RAM.
+Minimum: basic mixing and karaoke. More channels, effects and streaming may need more CPU and RAM.
 
-Hardware estimates have not yet been validated on low-spec physical PCs. Performance depends on the session, audio driver and buffer size. Sample rate and buffer size are configurable in Audio Setup according to the audio device and driver.
+These are estimated requirements. Performance depends on your mix and audio device. Sample rate and buffer size are configurable in Audio Setup according to the audio device and driver.
 
 [View system requirements on the download page](https://masarray.github.io/arsonmix/#system-requirements).
-
-## From download to your first mix
-
-1. **Get ArSonMix.** [Download the Windows installer ZIP](https://masarray.github.io/arsonmix/#download), extract it and run Setup.
-2. **Set your sound card.** Choose your audio interface and output in Audio Setup. Start with a comfortable monitoring level.
-3. **Mix and create.** Adjust a channel fader, add an effect, route it to MAIN and save your workspace as a `.smix` session.
 
 <details>
 <summary>Compatibility and release information</summary>
 
-The Windows release is an early-access build for Windows 10/11 x64. A compatible audio driver and Windows WebView2 may be required. Features and device behavior depend on your setup; see [release notes](https://github.com/masarray/arsonmix/releases). Keep a backup of important `.smix` sessions before updating. Current audio routing uses one primary ASIO device; independently synchronized dual-vendor ASIO is not advertised as a released feature.
+The Windows release is an early-access build for Windows 10/11 x64. A compatible audio driver and Microsoft Edge WebView2 are required; Setup checks for WebView2 if needed. Features and device behavior depend on your setup; see [release notes](https://github.com/masarray/arsonmix/releases). Keep a backup of important `.smix` sessions before updating. Current ASIO operation uses one primary ASIO audio interface.
 
 </details>
 
@@ -111,7 +111,7 @@ The Windows release is an early-access build for Windows 10/11 x64. A compatible
 
 Tried a mix? We'd love to hear what you created, which FX you enjoyed and what would make the console even easier to use. Suggestions and bug reports both help prioritize the next release.
 
-- [Report a reproducible problem](https://github.com/masarray/arsonmix/issues/new?template=01_bug_report.yml) — include the installed version, Windows/audio device and driver, sample rate/buffer if relevant, steps, what you expected, and what happened.
+- [Report a problem](https://github.com/masarray/arsonmix/issues/new?template=01_bug_report.yml) — include the installed version, Windows/audio device and driver, sample rate/buffer if relevant, steps, what you expected, and what happened.
 - [Suggest a feature or workflow improvement](https://github.com/masarray/arsonmix/issues/new?template=02_feature_request.yml) — explain the result you wanted, even if you don't know how to build it.
 - [Browse community issues](https://github.com/masarray/arsonmix/issues) — check existing reports and follow progress.
 
@@ -123,7 +123,7 @@ ArSonMix is open-source software licensed under **AGPL-3.0-only** for its origin
 
 Third-party plugins and audio drivers retain their own license terms. See [copyright and authorship](COPYRIGHT.md), [official identity and download verification](TRADEMARK.md), and the [third-party inventory](docs/security/ZBSH-02_THIRD_PARTY_INVENTORY.md).
 
-**Security:** please [report suspected vulnerabilities privately](SECURITY.md), not in ordinary public bug reports. Official downloads come from [GitHub Releases](https://github.com/masarray/arsonmix/releases); compare the exact asset SHA-256 with trusted release metadata.
+**Security:** please [report suspected vulnerabilities privately](SECURITY.md), not in ordinary public bug reports. Official downloads come from [GitHub Releases](https://github.com/masarray/arsonmix/releases); checksums are available for advanced download verification.
 
 <details>
 <summary><strong>For developers and contributors</strong></summary>
