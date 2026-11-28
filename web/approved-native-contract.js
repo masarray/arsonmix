@@ -587,6 +587,55 @@
     }
     return JSON.stringify(identity);
   }
+  // Bounded desired state for click toggles. Keep one unsent value per
+  // admitted entity, plus the currently sent value. The GUI model is never
+  // optimistic and an uncertain sent command is never replayed.
+  function createDesiredToggleQueue(){
+    const queued=new Map();
+    let active=null;
+    const key=(operation,id,edgeId)=>JSON.stringify([operation,id,edgeId??null]);
+    function actual(snapshot,operation,id,edgeId){
+      if(operation==="SET_SEND_ENABLED")
+        return snapshot?.graph?.edges.find(e=>e.edgeId===edgeId&&e.from===id)?.sendEnabled;
+      if(operation!=="SET_MUTE"&&operation!=="SET_SOLO")return undefined;
+      return snapshot?.graph?.channels.find(c=>c.id===id)?.controls?.[
+        operation==="SET_MUTE"?"mute":"solo"];
+    }
+    const valid=(snapshot,edit)=>scalarTargetLease(snapshot,edit.operation,
+      edit.targetChannelId,edit.payload)===edit.lease;
+    function prune(snapshot){
+      for(const [k,e] of queued)if(!valid(snapshot,e))queued.delete(k);
+    }
+    function stage(snapshot,operation,targetChannelId,edgeId){
+      const value=actual(snapshot,operation,targetChannelId,edgeId);
+      const lease=scalarTargetLease(snapshot,operation,targetChannelId,{edgeId});
+      if(typeof value!=="boolean"||lease===null)return false;
+      prune(snapshot);
+      const k=key(operation,targetChannelId,edgeId);
+      const previous=queued.get(k)??(active?.key===k?active:null);
+      const desired=!(previous?.lease===lease?previous.desired:value);
+      const payload=operation==="SET_SEND_ENABLED"?{edgeId,enabled:desired}:
+        {value:desired,enabled:desired};
+      queued.set(k,{key:k,operation,targetChannelId,payload,lease,desired});
+      return true;
+    }
+    function take(snapshot){
+      if(active)return null;
+      prune(snapshot);
+      for(const [k,e] of queued){
+        queued.delete(k);
+        if(actual(snapshot,e.operation,e.targetChannelId,e.payload.edgeId)===e.desired)continue;
+        active=e;return e;
+      }
+      return null;
+    }
+    return Object.freeze({stage,take,prune,
+      finish:()=>{active=null;},
+      clear:()=>{queued.clear();active=null;},
+      hasQueued:()=>queued.size!==0,
+      supersedes:p=>queued.has(key(p.operation,p.targetChannelId,p.payload?.edgeId))});
+  }
+
   function readbackProvesIntent(next, pending) {
     // Also exposed as a pure test/helper API. A rejected/unadmitted native
     // snapshot cannot be used to prove an FX or WIRE command.
@@ -1401,7 +1450,7 @@
   }
 
   return Object.freeze({smartPerformanceView,footerHealthFromLive,decimal,cmp,normalizeSnapshot,
-    nativeHardwareConfiguration,selectNativeReadModel,readbackProvesIntent,scalarTargetLease,
+    nativeHardwareConfiguration,selectNativeReadModel,readbackProvesIntent,scalarTargetLease,createDesiredToggleQueue,
     logicalReadbackProves,firstSoundPlan,diagnoseFirstSound,outputHoldPresentation,createController,
     validPresentationName,validPresentationColor,validPresentationIcon,
     operatorMessage,physicalOutputOverview,nativePflView,secondaryMixMode,secondaryMonitorStarter,secondaryOutputSelection,mainMonitorPreference,secondaryOutputView,secondaryOutputRow,secondaryOutputSettlement,monitorTimingView});

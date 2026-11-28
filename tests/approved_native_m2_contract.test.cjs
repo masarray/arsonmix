@@ -2962,6 +2962,30 @@ test("M3 native-only Pages scope performs real bridge projection, fader intent a
  const last=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
  assert.equal(sent.filter(x=>x.name==="arMixConsoleIntent").length,count+1);
  assert.equal(last.baseGraphRevision,"15");assert.equal(last.payload.valueDb,-25);
+ // Clicks during another in-flight command preserve the latest absolute
+ // user intent without inventing PCM state or resending the active command.
+ newest.graph.capabilities.supportedOps.push("SET_MUTE","SET_SOLO");
+ newest.graph.channels[0].controls.mute=false;newest.graph.channels[0].controls.solo=false;
+ // Pending fader freezes projection; finish it before admitting the new caps.
+ ackGain(last);newest.graph.channels[0].controls.faderDb=-25;
+ listeners.get("arMixConsoleSnapshot")(newest);flushMicro();
+ const liveTrack=scope.tracks[0];
+ hooks.consumeAction(liveTrack,"mute"); 
+ const mute=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(mute.operation,"SET_MUTE");assert.equal(mute.payload.value,true);
+ hooks.consumeAction(liveTrack,"mute");hooks.consumeAction(liveTrack,"solo");
+ assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.requestId,mute.requestId);
+ ackGain(mute);newest.graph.channels[0].controls.mute=true;
+ listeners.get("arMixConsoleSnapshot")(newest);flushMicro();
+ const unmute=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(unmute.operation,"SET_MUTE");assert.equal(unmute.payload.value,false);
+ ackGain(unmute);newest.graph.channels[0].controls.mute=false;
+ listeners.get("arMixConsoleSnapshot")(newest);flushMicro();
+ const solo=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(solo.operation,"SET_SOLO");assert.equal(solo.payload.value,true);
+ ackGain(solo);newest.graph.channels[0].controls.solo=true;
+ listeners.get("arMixConsoleSnapshot")(newest);flushMicro();
+ assert.equal(hooks.state().pending,null);
 });
 
 test("P0 native FX rack and per-slot readback update mounted strip without replacing fader DOM",()=>{
@@ -9017,4 +9041,41 @@ test("LIVE-OPS explicit stale scalar rejection rebases once against newer instal
  for(const errorCode of ["NATIVE_CALLBACK_LOST","NATIVE_PCM_MUTATION_REJECTED","STALE_GRAPH"]){
    const {c,ack,commands}=make();assert.equal(c.onAck({...ack,errorCode}),false);c.onSnapshot(fresh);assert.equal(commands().length,1);
  }
+});
+
+
+test("LIVE-OPS desired toggle queue coalesces clicks, fences identity and never retries an uncertain sent value",()=>{
+ const base=acceptedFixture();base.workspaceGeneration="19";
+ const id=base.graph.channels[0].id,edgeId=base.graph.edges[0].edgeId;
+ base.graph.capabilities.supportedOps=[...new Set([...base.graph.capabilities.supportedOps,
+   "SET_MUTE","SET_SOLO","SET_SEND_ENABLED"])];
+ base.graph.channels[0].controls.mute=false;base.graph.channels[0].controls.solo=false;
+ base.graph.edges[0].primaryOutput=false;base.graph.edges[0].sendEnabled=true;
+ const q=protocol.createDesiredToggleQueue(),snap=s=>protocol.normalizeSnapshot(s);
+ assert.equal(q.stage(snap(base),"SET_MUTE",id),true);
+ assert.equal(q.stage(snap(base),"SET_MUTE",id),true);
+ assert.equal(q.take(snap(base)),null,"two unsent clicks cancel");
+ assert.equal(q.stage(snap(base),"SET_MUTE",id),true);
+ const first=q.take(snap(base));assert.equal(first.payload.value,true);
+ assert.equal(q.stage(snap(base),"SET_MUTE",id),true);
+ assert.equal(q.supersedes(first),true);
+ assert.equal(q.stage(snap(base),"SET_SOLO",id),true);
+ assert.equal(q.stage(snap(base),"SET_SEND_ENABLED",id,edgeId),true);
+ assert.equal(q.take(snap(base)),null,"one sent toggle at a time");
+ q.finish();
+ const newer=clone(base);newer.graph.revision="6";newer.graph.rosterRevision="8";
+ newer.graph.channels[0].controls.mute=true;
+ assert.equal(q.take(snap(newer)).payload.value,false,"second click reverses in-flight desire");
+ q.finish();
+ assert.equal(q.take(snap(newer)).operation,"SET_SOLO");q.finish();
+ assert.deepEqual(q.take(snap(newer)).payload,{edgeId,enabled:false});q.finish();
+ assert.equal(q.take(snap(newer)),null,"failed or uncertain sent value is not replayed");
+ assert.equal(q.stage(snap(newer),"SET_SEND_ENABLED",id,edgeId),true);
+ const removed=clone(newer);removed.graph.edges=[];
+ assert.equal(q.take(snap(removed)),null,"removed EdgeId cannot receive queued write");
+ assert.equal(q.stage(snap(newer),"SET_MUTE",id),true);
+ const replaced=clone(newer);replaced.workspaceGeneration="20";
+ assert.equal(q.take(snap(replaced)),null,"workspace change invalidates desired state");
+ assert.equal(q.stage(snap(newer),"SET_SOLO",id),true);
+ q.clear();assert.equal(q.take(snap(newer)),null);
 });

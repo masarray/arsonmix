@@ -771,6 +771,24 @@
   }
   let nativeScalarRefreshPending=false; // one existing subscribe/readback, not polling
   let pendingNativeGainIntent=false;
+  const desiredNativeToggles=protocol.createDesiredToggleQueue();
+  function flushNativeToggles(){
+    const state=controller?.state();
+    if(nativeScalarRefreshPending||state?.pending||!state?.current?.admitted||
+       logicalView||!flags.acceptedGraphConnected)return;
+    const edit=desiredNativeToggles.take(state.current);
+    if(!edit)return;
+    const result=controller.intent(edit.operation,edit.targetChannelId,edit.payload);
+    if(result.ok)window.setTimeout(()=>controller?.expire(result.requestId),8000);
+    else desiredNativeToggles.finish();
+  }
+  function requestNativeToggle(operation,t,edgeId){
+    const snapshot=controller?.state()?.current;
+    if(!flags.acceptedGraphConnected||!desiredNativeToggles.stage(
+        snapshot,operation,nativeIdFor(t),edgeId))return false;
+    flushNativeToggles();
+    return true;
+  }
   const latestInputGainDrafts=new Map();
   let gainDraftFlushScheduled=false;
   function flushLiveInputGains(){
@@ -6044,6 +6062,7 @@
     pendingBusCreate=null;pendingTrackDelete=null;pendingFxInsert=null;
     pendingFxEditorAck=null; // expire old native HWND on device owner change
     startupWire=null;activeWireAttempt=null;pendingNativeGainIntent=false;nativeScalarRefreshPending=false;
+    desiredNativeToggles.clear();
     latestInputGainDrafts.clear();latestLogicalInputGains.clear();latestLogicalSendGains.clear();
     pendingNativeWireRetract=null; // old output/epoch cannot animate a new cable
     pendingWireGains.clear();wireGainVisualTargets.clear();pendingNativeControl.clear();
@@ -6412,6 +6431,7 @@
       // Do not rebase a sent (definitely rejected) scalar if a later
       // user gesture for the same parameter/target is already queued.
       canRebaseScalar:p=>{
+        if(desiredNativeToggles.supersedes(p))return false;
         if(p.operation==="SET_WIRE_GAIN")return !pendingWireGains.has(p.payload.edgeId);
         if(p.operation==="SET_INPUT_GAIN"||p.operation==="SET_WIRE_SUM_GAIN")
           return !latestInputGainDrafts.has(p.operation+":"+p.targetChannelId);
@@ -6438,6 +6458,8 @@
             if(latestInputGainDrafts.size)scheduleLiveInputGainFlush();
           }
         }
+        desiredNativeToggles.prune(next);
+        if(desiredNativeToggles.hasQueued())window.queueMicrotask(flushNativeToggles);
         paintNativePfl(next,true);
         if(confirmed?.operation==="SET_WIRE_GAIN")paintSofGainReadback(next);
         const accepted=controller?.state()?.current;
@@ -6458,6 +6480,7 @@
         inlineFxClip?.syncBypass(activeView());
       },
       onStatus:state=>{
+        if(!state.pending)desiredNativeToggles.finish();
         if(state.pending){
           lastRollbackError=null;
           if(["LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"].includes(state.pending.operation))
@@ -7322,6 +7345,9 @@
       if(action==="sofOn"){
         const edge=selectedNativeSofEdge(t),state=controller?.state();
         if(logicalView){if(edge)logicalIntent("SET_SEND_ENABLED",edge.from,{edgeId:edge.edgeId,enabled:edge.sendEnabled===false});return true;}
+        if(edge&&requestNativeToggle("SET_SEND_ENABLED",t,edge.edgeId))return true;
+        // Legacy snapshots lacking a stable workspace lease retain strict
+        // single-command admission; never queue by a UI ordinal.
         const plan=wireVM.nativeSendTogglePlan(state?.current,{
           sourceId:nativeIdFor(t),edgeId:edge?.edgeId,
           projected:flags.acceptedGraphConnected,pending:!!state?.pending});
@@ -7523,8 +7549,10 @@
       }
       if(action==="cue")return requestNativePfl(t);
       if(action==="mute"||action==="solo"){
-        dispatchControlCommand(action==="mute"?"SET_MUTE":"SET_SOLO",
-          t,{value:!t[action],enabled:!t[action]});
+        const operation=action==="mute"?"SET_MUTE":"SET_SOLO";
+        if(controlCommandRoute(operation,t)==="CHANNEL_ID"&&
+           requestNativeToggle(operation,t))return true;
+        dispatchControlCommand(operation,t,{value:!t[action],enabled:!t[action]});
         return true;
       }
       status("NATIVE: "+action+" is not an accepted ChannelId operation");return true;
