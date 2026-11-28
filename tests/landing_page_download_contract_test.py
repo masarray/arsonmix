@@ -13,7 +13,7 @@ class LandingReleaseContract(unittest.TestCase):
         md = readme.split("## System requirements (Windows)", 1)[1].split("\n## ", 1)[0]
         expected = [tuple(cell.strip() for cell in line.strip("|").split("|"))
                     for line in md.splitlines() if line.startswith("| ") and not line.startswith("| ---")]
-        self.assertEqual(len(expected), 10)
+        self.assertEqual(len(expected), 9)
         for base in (ROOT / "site", DIST):
             html = (base / "index.html").read_text("utf-8")
             self.assertEqual(html.count('id="system-requirements"'), 1)
@@ -22,10 +22,16 @@ class LandingReleaseContract(unittest.TestCase):
             actual = [tuple(re.findall(r"<t[hd][^>]*>([^<]*)</t[hd]>", row))
                       for row in re.findall(r"<tr>(.*?)</tr>", block, re.S)]
             self.assertEqual(actual, expected)
-            self.assertLess(html.index('id="system-requirements"'), html.index('class="os-grid"'))
+            # Audio setup is device-dependent, not a hardware requirement.
+            self.assertEqual([row[0] for row in actual[1:]], [
+                "CPU", "RAM", "Storage", "Graphics", "Display",
+                "Operating system", "Runtime", "Audio driver"])
+            self.assertNotRegex(block, r"\b\d+(?:\.\d+)?\s*kHz\b")
+            self.assertNotRegex(md, r"\b\d+(?:\.\d+)?\s*kHz\b")
+            self.assertLess(html.index('class="os-grid"'), html.index('id="system-requirements"'))
             for phrase in ("Minimum (estimated)", "Recommended", "4 GB", "HDD or SSD",
                            "Download size is shown on the Windows download card",
-                           "Hardware estimates have not yet been validated"):
+                           "Sample rate and buffer size are configurable in Audio Setup according to the audio device and driver."):
                 self.assertIn(phrase, block)
                 self.assertIn(phrase, md)
             for obsolete in ("5 GB free", "10 GB free", "i5-8250U", "i5-1235U"):
@@ -85,7 +91,7 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertIn('id="getting-started"', html)
             self.assertIn('id="feedback"', html)
             self.assertIn("ArSonMix WIRE routing and input gain close-up", html)
-            self.assertIn("Browse a dedicated explanation for each built-in audio effect", html)
+            self.assertIn("Discover the sound, controls and creative possibilities", html)
             self.assertIn("issues/new?template=01_bug_report.yml", html)
             self.assertIn("issues/new?template=02_feature_request.yml", html)
             self.assertIn("prefers-reduced-motion", css)
@@ -117,17 +123,29 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertIn("https://api.github.com/repos/masarray/arsonmix/releases?per_page=40", js)
             self.assertIn("Download installer ZIP", js)
             self.assertIn('id="hero-download" href="#download"', html)
-            self.assertIn("Choose a verified platform download", html)
+            self.assertIn("Download ArSonMix for your computer", html)
             self.assertNotIn("heroDownload.href =", js)
             self.assertNotIn("isWindowsVisitor", js)
             self.assertIn("Free to download", html)
-            for feature in ("Vocal Delay", "8D-SonKu", "ImmerSIB", "Concert Front Row XL", "P9.9", "Guitar FX", "Harmonice", "WIRE"):
+            for feature in ("Vocal Delay", "8D-SonKu", "ImmerSIB", "Concert Front Row XL", "Guitar FX", "Harmonice", "WIRE"):
                 self.assertIn(feature, html)
-            self.assertIn("latest verified Windows alpha preview", html)
-            self.assertIn("updates automatically after an approved public release", html)
-            self.assertIn("latest verified downloads.", html.lower())
-            self.assertIn("Earlier Linux/macOS builds", html)
-            self.assertIn("latest verified Windows alpha preview", html)
+            self.assertIn("Get ArSonMix for your computer", html)
+            self.assertIn("Windows early access", html)
+            self.assertIn("Earlier Linux and macOS releases", html)
+            self.assertIn("Windows is the primary platform", html)
+            self.assertIn("Extract All", html)
+            self.assertIn("run the ArSonMix installer inside", html)
+            self.assertNotIn("then open Setup.exe", html)
+            self.assertIn("MAIN (your main output)", html)
+            self.assertNotIn("P9.9", html)
+            self.assertNotIn("controlled Chromium rendering", html)
+            self.assertNotIn("installed-release parity", html)
+            self.assertNotIn("you may encounter bugs", html)
+            self.assertNotIn("Screens may differ", html)
+            self.assertIn("Main release platform", html)
+            self.assertIn("Free and open-source digital mixer</span>", html)
+            self.assertNotIn("digital mixer for Windows", html)
+            self.assertNotIn("Digital Mixer for Windows", html)
             self.assertFalse(bool(re.search(r"Windows alpha\.\d+", html)),
                              "Marketing copy must not hardcode a current alpha version")
             self.assertIn("Extract ZIP, run Setup", js)
@@ -227,6 +245,14 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertIn("<h1>", page)
             self.assertIn('rel="canonical"', page)
             self.assertIn('application/ld+json', page)
+            self.assertIn("Try the effect.", page)
+            self.assertIn("ArSonMix — Free and open-source digital mixer", page)
+            self.assertNotIn("digital mixer for Windows", page)
+            for internal in ("controlled browser test", "accepted test transport readback",
+                             "installed release parity", "not a hardware test"):
+                self.assertNotIn(internal, page)
+            if slug == "guitar-fx":
+                self.assertIn("DSP OFFLINE and PCM OFFLINE", page)
             self.assertIn('href="../../#download"', page)
             self.assertIn('href="../../preview/"', page)
             self.assertEqual(page.count('<meta name="description"'), 1)
@@ -268,7 +294,17 @@ class LandingReleaseContract(unittest.TestCase):
         self.assertIn("site/media/fx-editor-immersib-concert-front-row-xl.jpg", readme)
         self.assertIn("site/media/fx-editor-guitar-rig-clean-studio.jpg", readme)
         self.assertIn("DSP OFFLINE", readme)
-        self.assertIn("8D-SonKu P9.9", readme)
+        self.assertIn("**8D-SonKu**", readme)
+        self.assertNotIn("P9.9", readme)
+        self.assertIn("Choose your platform on the download page", readme)
+        self.assertNotIn("digital mixer for Windows", readme)
+        self.assertNotIn("you may encounter bugs", readme)
+        self.assertNotIn("Screens may differ", readme)
+        self.assertIn("Extract All", readme)
+        self.assertIn("run the ArSonMix installer inside", readme)
+        self.assertNotIn("then open Setup.exe", readme)
+        self.assertLess(readme.index("## From download to your first mix"),
+                        readme.index("## Built-in audio effects"))
         for fx in ("8d-sonku", "vocal-delay", "harmonice", "channel-eq",
                    "compressor", "graphic-eq31", "immersib", "guitar-fx"):
             self.assertIn("https://masarray.github.io/arsonmix/effects/" + fx + "/", readme)

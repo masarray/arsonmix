@@ -73,22 +73,27 @@ def check_reflow(page):
 
 
 def browser_check(page):
-    assert page.title() == "ArSonMix — Free Open Source Digital Mixer for Windows"
+    assert page.title() == "ArSonMix — Free and Open-Source Digital Mixer"
+    assert "Windows" not in page.locator(".hero-brand-detail").inner_text()
+    assert "Windows" not in page.locator(".availability-note").inner_text()
     assert page.locator("h1").count() == 1
     assert page.locator(".os-card").count() == 3
     requirements = page.locator("#system-requirements")
     assert requirements.is_visible()
-    assert requirements.locator("tbody tr").count() == 9
+    assert requirements.locator("tbody tr").count() == 8
     assert "4 GB" in requirements.inner_text() and "8 GB" in requirements.inner_text()
     assert requirements.locator("thead th").all_text_contents() == [
         "Component", "Minimum (estimated)", "Recommended"]
     assert "HDD or SSD" in requirements.inner_text()
-    assert "Hardware estimates have not yet been validated" in requirements.inner_text()
+    assert "Windows early access" in page.locator(".download-intro").inner_text()
+    assert "Sample rate and buffer size are configurable in Audio Setup" in requirements.inner_text()
+    assert "Audio setup" not in requirements.locator("tbody").inner_text()
+    assert "kHz" not in requirements.locator("tbody").inner_text()
     assert "no ssd required" not in page.locator("body").inner_text().lower()
     assert "Compact installer" in page.locator(".availability-note").inner_text()
     assert page.locator('.hero a[href="#system-requirements"]').is_visible()
     assert requirements.evaluate("el => el.scrollWidth <= el.clientWidth + 2")
-    assert requirements.evaluate("el => el.getBoundingClientRect().bottom <= document.querySelector('.os-grid').getBoundingClientRect().top")
+    assert requirements.evaluate("el => document.querySelector('.os-grid').getBoundingClientRect().bottom <= el.getBoundingClientRect().top")
 
     assert page.locator(".app-shot img").count() == 1
     assert page.locator(".gallery img").count() == 3
@@ -133,7 +138,9 @@ def browser_check(page):
         editor.scroll_into_view_if_needed()
         editor.evaluate("img => img.decode()")
         assert editor.evaluate("img => img.complete && img.naturalWidth >= 937")
-    assert "DSP OFFLINE" in page.locator("#effects").inner_text()
+    assert "DSP OFFLINE" in page.locator("#fx-native-gallery img").last.get_attribute("alt")
+    assert "DSP OFFLINE" not in page.locator("#effects").inner_text()
+    assert "you may encounter bugs" not in page.locator("#download").inner_text()
     for editor in page.locator("#fx-gallery img").all():
         editor.scroll_into_view_if_needed()
         editor.evaluate("img => img.decode()")

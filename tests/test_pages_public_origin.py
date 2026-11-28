@@ -1,5 +1,7 @@
 """Cloudflare / GitHub Pages dual-base contract without another CI lane."""
 import os
+import json
+import re
 from pathlib import Path
 import sys
 import unittest
@@ -40,7 +42,10 @@ class PagesPublicOriginTest(unittest.TestCase):
                 self.assertIn('<meta property="og:url" content="' + base + '">', compiled)
                 self.assertIn('<meta property="og:image" content="' + base + 'media/console-overview.jpg">', compiled)
                 self.assertIn("SoftwareApplication", compiled)
-                self.assertIn("Free Open Source Digital Mixer", compiled)
+                self.assertIn("<title>ArSonMix — Free and Open-Source Digital Mixer</title>", compiled)
+                metadata = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', compiled).group(1))
+                self.assertEqual(metadata["operatingSystem"], "Windows, Linux, macOS")
+                self.assertNotIn("for Windows", metadata["description"])
                 for resource in ("./preview/", "./downloads.js", "./landing.css",
                                  "./release-catalog.json", "./media/console-overview.jpg"):
                     self.assertEqual(urljoin(base, resource), base + resource[2:])
