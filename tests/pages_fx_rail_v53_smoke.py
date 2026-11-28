@@ -34,7 +34,8 @@ def check_geometry(page,width,presentation):
         (width,presentation,"FX header disconnected from processor well",p,w)
  skin=plate.evaluate("""el=>({bg:getComputedStyle(el).backgroundImage,
      border:getComputedStyle(el).borderBottomWidth})""")
- assert skin["bg"]!="none" and skin["border"]=="1px",(width,presentation,skin)
+ assert 'repeating-linear-gradient' in skin['bg'] and skin['border']=='1px',(width,presentation,skin)
+ assert well.evaluate('e=>getComputedStyle(e).backgroundColor')=='rgb(12, 15, 16)',(width,presentation,'black inset well')
  assert page.locator('.section-rail .rail-cell.fx .rail-svg-icon').evaluate(
   "el=>Math.round(el.getBoundingClientRect().width)")==16,(width,presentation,"oversized FX rail icon")
  assert page.locator("#master .strip .fx-section").count()==1, \
@@ -47,6 +48,8 @@ def check_geometry(page,width,presentation):
    metrics=occupied.evaluate("""e=>{const s=getComputedStyle(e),n=e.querySelector('.fx-pick'),p=getComputedStyle(n),b=e.getBoundingClientRect();
     return {h:b.height,font:p.fontSize,ink:p.color,background:s.backgroundImage,title:e.querySelectorAll('[title]').length};}""")
    assert metrics['h']==28 and metrics['font']=='12px' and metrics['title']==0,(width,presentation,metrics)
+   assert 'repeating-linear-gradient' in metrics['background'],(width,presentation,'brushed slot lost',metrics)
+   assert occupied.evaluate('e=>getComputedStyle(e).borderRadius')=='2px',(width,presentation,'machined edge lost')
   assert root.locator('.fx-grip').count()==0,(width,presentation,"obsolete grip visible")
   for row in root.locator('.fxslot-row').all():
    assert row.get_attribute("draggable") is None,(width,presentation,"native HTML DnD must stay disabled")

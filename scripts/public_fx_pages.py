@@ -149,7 +149,7 @@ def page_html(item, public_url):
   <header class="detail-topbar">
     <div class="detail-wrap detail-topbar-content">
       <a class="detail-brand" href="../../" aria-label="ArSonMix home"><img src="../../arsonmix-128.png" width="32" height="32" alt="" aria-hidden="true">Ar<span>Son</span>Mix</a>
-      <nav aria-label="Effect navigation"><a href="../../#effects">All built-in FX</a><a href="../../preview/">Mixer preview</a><a class="detail-cta" href="../../#download">Free download</a></nav>
+      <nav aria-label="Effect navigation"><a href="../../effects/">All built-in FX</a><a href="../../learn/">Academy</a><a href="../../preview/">Mixer preview</a><a class="detail-cta" href="../../#download">Free download</a></nav>
     </div>
   </header>
   <main class="detail-wrap" id="detail-content">

@@ -28,8 +28,8 @@ def check(page,path,label):
     for kind in buttons:
         button=page.locator(channel+" button.mx-util-key[data-util-kind='"+kind+"']").first
         dims=button.bounding_box()
-        assert dims is not None and abs(dims["width"]-21)<.6 and abs(dims["height"]-17)<.6,(
-            label,kind,"approved rounded 21x17 micro key geometry",dims)
+        assert dims is not None and abs(dims["width"]-21)<.6 and abs(dims["height"]-(17 if kind=="phase" else 23))<.6,(
+            label,kind,"approved FX 21x23 / phase 21x17 geometry",dims)
         assert button.evaluate("e=>getComputedStyle(e).borderRadius")=="4px",(label,kind)
         icon=button.locator("svg.mi-svg")
         assert icon.count()==1,(label,kind,"SVG Material icon missing")
@@ -123,7 +123,7 @@ def main():
             page=browser.new_page(viewport={"width":1680,"height":900},device_scale_factor=1)
             check(page,published_console(dist),"png")
             browser.close()
-    print("PASS V18: Bold X delete + original phase, 21x17 rounded buttons, calibrated rulers,")
+    print("PASS V18: Bold X delete + original phase, FX 21x23 / phase 21x17 buttons, calibrated rulers,")
     print("no ruler overlaps: approved public comfort, original PNG preserved")
 
 if __name__=="__main__":

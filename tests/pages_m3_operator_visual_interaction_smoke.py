@@ -101,7 +101,7 @@ def interactions(page):
     lane=placeholder.bounding_box()
     key=power.bounding_box()
     assert lane and key and abs(lane["width"]-21)<.6 and abs(key["width"]-21)<.6, (lane,key)
-    assert abs(lane["height"]-17)<.6 and abs(key["height"]-17)<.6,(lane,key)
+    assert abs(lane["height"]-23)<.6 and abs(key["height"]-23)<.6,(lane,key)
     vacant=empty.locator('.fx-pick').bounding_box()
     installed=occupied.locator('.fx-pick').bounding_box()
     assert abs(vacant['x']-installed['x'])<=1.25,(vacant,installed,lane,key)

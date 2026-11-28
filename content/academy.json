@@ -1,0 +1,1118 @@
+{
+  "schemaVersion": 1,
+  "articles": [
+    {
+      "path": "learn/quick-start/",
+      "title": "Your first mix",
+      "summary": "Connect a microphone and hear your first live mix in ArSonMix.",
+      "kind": "tutorial",
+      "sections": [
+        {
+          "heading": "Prepare your setup",
+          "paragraphs": [
+            "Use the Windows edition from the official download page. Extract the installer ZIP and run the installer. Connect a microphone or audio interface and headphones before opening the mixer. Keep speaker volume low; headphones help avoid feedback."
+          ]
+        },
+        {
+          "heading": "Make one signal work",
+          "paragraphs": [
+            "Open Audio Setup (Studio Audio I/O in newer layouts), choose your actual input and output device and a supported sample rate and buffer. Use + Audio to add an input channel if needed. Select the microphone input pin, and speak into the mic. Watch the input meter; adjust hardware input gain so it does not overload."
+          ]
+        },
+        {
+          "heading": "Hear and save your mix",
+          "paragraphs": [
+            "With the output level low, connect the channel to MAIN using WIRE, check that MAIN is assigned to your listening output, then gradually raise the channel and MAIN faders. Add music only after this works. Save your session using the desktop Save command and keep the .smix file. If the input meter moves but you hear nothing, follow the no-sound guide."
+          ]
+        }
+      ],
+      "related": [
+        "guide/audio-setup/",
+        "help/no-sound/",
+        "workflows/karaoke/"
+      ],
+      "flow": [
+        "Microphone",
+        "Audio channel",
+        "MAIN",
+        "Headphones"
+      ],
+      "image": "console-overview.jpg",
+      "translation": "id/learn/quick-start/"
+    },
+    {
+      "path": "learn/audio-fundamentals/",
+      "title": "How sound flows through a digital mixer",
+      "summary": "Understand inputs, channels, processing, routing and outputs.",
+      "kind": "explanation",
+      "sections": [
+        {
+          "heading": "Think of sound as a pipeline",
+          "paragraphs": [
+            "A microphone converts sound to an electrical signal; an interface or sound card converts it to digital samples. A mixer combines and processes those samples. An output converts them back to sound or sends them to another application."
+          ]
+        },
+        {
+          "heading": "Read the meters",
+          "paragraphs": [
+            "A meter is a checkpoint, not a volume control. A moving input meter confirms signal at that point; a moving output meter confirms signal later in the chain. A silent speaker does not necessarily mean the microphone failed."
+          ]
+        },
+        {
+          "heading": "Follow the route",
+          "paragraphs": [
+            "In ArSonMix, WIRE represents connections between channels and destinations. Think about where audio comes from and where it goes. A channel can be configured before an input becomes active. The exact processing order and available routing depend on the version."
+          ]
+        }
+      ],
+      "related": [
+        "learn/mixing-basics/",
+        "guide/wire-routing/",
+        "help/no-sound/"
+      ],
+      "flow": [
+        "Source",
+        "Input channel",
+        "Processing and routing",
+        "Output"
+      ],
+      "image": "console-routing.jpg",
+      "translation": "id/learn/audio-fundamentals/"
+    },
+    {
+      "path": "learn/mixing-basics/",
+      "title": "Gain, faders and headroom",
+      "summary": "Learn the difference between input gain and channel volume, and avoid clipping.",
+      "kind": "tutorial",
+      "sections": [
+        {
+          "heading": "Set the input first",
+          "paragraphs": [
+            "Input gain sets the signal level near the beginning of the channel. Play or sing at the loudest expected level. If the interface itself clips, reduce its hardware gain; a mixer fader cannot undo clipping that happened earlier."
+          ]
+        },
+        {
+          "heading": "Balance the mix",
+          "paragraphs": [
+            "The channel fader controls how much of that channel reaches the mix. Bring up one source at a time and balance vocals against music. A 0 dB fader position means unity gain, not silence and not necessarily maximum output."
+          ]
+        },
+        {
+          "heading": "Keep headroom",
+          "paragraphs": [
+            "Digital full scale is 0 dBFS. Leave space for louder peaks and for signals adding together. A floating-point mixer can have internal headroom, but a clipped hardware input or final converter cannot be repaired by later volume changes. Compare meters and listen at a comfortable level."
+          ]
+        }
+      ],
+      "related": [
+        "learn/audio-fundamentals/",
+        "guide/channels/",
+        "help/audio-crackling/"
+      ],
+      "flow": [],
+      "image": "console-faders.jpg",
+      "translation": "id/learn/mixing-basics/"
+    },
+    {
+      "path": "learn/signal-routing/",
+      "title": "Understand MAIN, MONITOR, BUS and SEND",
+      "summary": "Learn why audio can follow more than one path.",
+      "kind": "explanation",
+      "sections": [
+        {
+          "heading": "Main and monitor",
+          "paragraphs": [
+            "MAIN is the principal mix destination. A monitor mix is intended for listening or cueing; depending on device assignment it may be heard separately. Distinguish the logical destination from the physical headphone or speaker jack."
+          ]
+        },
+        {
+          "heading": "Groups and effect returns",
+          "paragraphs": [
+            "A bus combines several channels so they can be controlled together. A send forwards some signal to another destination, often a monitor or effect return. Pre-fader sends are useful for independent monitoring; post-fader sends typically follow the channel level."
+          ]
+        },
+        {
+          "heading": "Avoid unintended paths",
+          "paragraphs": [
+            "Keep a clear source-to-destination map. When adding a parallel path, listen for duplicated dry signal or feedback. Never connect an output back into its own input unless you deliberately understand the feedback path. Use the WIRE guide to inspect actual connections."
+          ]
+        }
+      ],
+      "related": [
+        "guide/wire-routing/",
+        "guide/monitoring/",
+        "guide/aux-bus-send/"
+      ],
+      "flow": [
+        "Vocal + music",
+        "BUS or MAIN",
+        "Assigned output"
+      ],
+      "image": null,
+      "translation": null
+    },
+    {
+      "path": "learn/audio-effects/",
+      "title": "Shape your sound with audio effects",
+      "summary": "Understand EQ, compression, ambience and effect bypass.",
+      "kind": "explanation",
+      "sections": [
+        {
+          "heading": "Start with balance",
+          "paragraphs": [
+            "Get the untreated voice or instrument sounding clean before inserting an effect. EQ changes frequency balance; compression controls variations in level. Neither fixes a badly clipped input."
+          ]
+        },
+        {
+          "heading": "Add character",
+          "paragraphs": [
+            "Delay creates repeats, reverb-like spatial effects create a sense of space, and harmony adds related voices. Start with a subtle effect mix. 8D spatial movement is best evaluated on headphones."
+          ]
+        },
+        {
+          "heading": "Compare before and after",
+          "paragraphs": [
+            "Switch an effect off and on at similar perceived loudness. Louder is not automatically better. If a vocal becomes harder to understand, reduce the effect level or remove it. Explore the individual effect guides for controls."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "effects/",
+        "workflows/live-vocals/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": null
+    },
+    {
+      "path": "learn/advanced-mixing/",
+      "title": "Latency, sample rate and buffer size",
+      "summary": "Understand the trade-off between response time and audio stability.",
+      "kind": "explanation",
+      "sections": [
+        {
+          "heading": "What the buffer does",
+          "paragraphs": [
+            "A buffer lets the audio system process samples in blocks. Smaller blocks reduce the time available to process each block; they can improve monitoring response but increase the risk of dropouts. The buffer is not the only source of latency: converters, drivers and effects also contribute."
+          ]
+        },
+        {
+          "heading": "Choose a supported setup",
+          "paragraphs": [
+            "Use the sample rate and buffer sizes reported by your device. There is no universal required 48 kHz setting. When working with another audio application, match rates where appropriate to avoid unnecessary conversion or device conflicts."
+          ]
+        },
+        {
+          "heading": "Make changes deliberately",
+          "paragraphs": [
+            "Start with a stable device configuration. If clicks or gaps occur, try a larger supported buffer and reduce expensive effects. For live vocals listen for delay before lowering the buffer further. Keep your current working configuration recorded."
+          ]
+        }
+      ],
+      "related": [
+        "guide/audio-setup/",
+        "help/audio-latency/",
+        "help/audio-crackling/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": null
+    },
+    {
+      "path": "guide/mixer-interface/",
+      "title": "Find your way around the mixer",
+      "summary": "Identify channel strips, WIRE connections, meters, effects and outputs.",
+      "kind": "reference",
+      "sections": [
+        {
+          "heading": "Channel strip",
+          "paragraphs": [
+            "A channel strip represents one signal path. Its input assignment chooses the source; INPUT GAIN sets level near the input. The rack holds effects and the fader adjusts the channel level. Watch the meter while speaking or playing."
+          ]
+        },
+        {
+          "heading": "Routing and controls",
+          "paragraphs": [
+            "WIRE shows connections between source and destination strips. MAIN is the main mix; MONITOR is a listening destination when assigned. Mute silences the relevant channel path and solo/PFL are listening controls whose exact behavior depends on the selected mode."
+          ]
+        },
+        {
+          "heading": "Explore the controls",
+          "paragraphs": [
+            "Use the browser preview to locate controls without connecting hardware. It is an interface preview; it does not process your microphone or play a native VST3. Do actual listening and device setup in the desktop application."
+          ]
+        }
+      ],
+      "related": [
+        "guide/channels/",
+        "guide/wire-routing/",
+        "learn/quick-start/"
+      ],
+      "flow": [],
+      "image": "console-overview.jpg",
+      "translation": null
+    },
+    {
+      "path": "guide/audio-setup/",
+      "title": "Connect your microphone and speakers",
+      "summary": "Choose audio devices, inputs, outputs and driver settings.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Connect the hardware",
+          "paragraphs": [
+            "Plug the microphone into the correct interface input. For a condenser mic, follow its manufacturer instructions for phantom power; do not enable it indiscriminately. Use the interface headphone or speaker output and keep listening volume low."
+          ]
+        },
+        {
+          "heading": "Choose devices",
+          "paragraphs": [
+            "In the Windows desktop audio setup, select the compatible WASAPI or ASIO driver and the actual hardware. Select the supported sample rate, buffer and input/output pins. Native ASIO usually uses one primary interface in the current Windows release; do not assume arbitrary dual-ASIO support."
+          ]
+        },
+        {
+          "heading": "Check signal before mixing",
+          "paragraphs": [
+            "Speak or play, observe input meters, then route the channel to MAIN and verify its output assignment. Raise the volume gradually. If a device is missing, reconnect it and check its driver and operating-system microphone access. Avoid changing a working device configuration mid-performance."
+          ]
+        }
+      ],
+      "related": [
+        "learn/quick-start/",
+        "help/audio-devices/",
+        "learn/advanced-mixing/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": null
+    },
+    {
+      "path": "guide/channels/",
+      "title": "Work with audio channels",
+      "summary": "Create a channel, set its source and adjust the level.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Add and identify a source",
+          "paragraphs": [
+            "Use + Audio to create a mono or stereo audio channel as appropriate. A single microphone normally needs one mono input; music from a stereo source should retain left and right when available. Give the channel a recognizable name."
+          ]
+        },
+        {
+          "heading": "Control the level",
+          "paragraphs": [
+            "Assign the actual source and check INPUT GAIN and the meter. Balance with the fader. Use pan for stereo placement and mute for deliberate silencing. Check the selected listening mode if solo/PFL changes what you hear."
+          ]
+        },
+        {
+          "heading": "Route and verify",
+          "paragraphs": [
+            "Confirm a WIRE destination and the output assignment. If the channel meter moves but the MAIN meter does not, inspect routing and mute. If you remove a channel, review dependent paths before saving the new session."
+          ]
+        }
+      ],
+      "related": [
+        "guide/wire-routing/",
+        "learn/mixing-basics/",
+        "help/no-sound/"
+      ],
+      "flow": [],
+      "image": "console-faders.jpg",
+      "translation": null
+    },
+    {
+      "path": "guide/wire-routing/",
+      "title": "Connect audio with WIRE",
+      "summary": "Follow a source to its destination and inspect routing.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Start with one connection",
+          "paragraphs": [
+            "Select your audio channel as the source. Use its OUT connection and the destination input or MAIN connection to establish the intended path. Read the actual connection and meter rather than relying on the cable color alone."
+          ]
+        },
+        {
+          "heading": "Use the routing tools",
+          "paragraphs": [
+            "The WIRE Routes navigator and Matrix provide a way to inspect connections beyond the visible channel bank. Choose the source, then inspect its destination. Use the controls available in your installed version."
+          ]
+        },
+        {
+          "heading": "Keep the graph understandable",
+          "paragraphs": [
+            "For a basic mix use a direct MAIN path. If adding a group bus, decide whether MAIN should receive the source directly, the group, or both. Avoid doubling dry sound accidentally. Check the destination meter and output after editing."
+          ]
+        }
+      ],
+      "related": [
+        "learn/signal-routing/",
+        "guide/aux-bus-send/",
+        "help/no-sound/"
+      ],
+      "flow": [
+        "Audio channel OUT",
+        "WIRE",
+        "MAIN",
+        "Physical output"
+      ],
+      "image": "console-routing.jpg",
+      "translation": "id/guide/wire-routing/"
+    },
+    {
+      "path": "guide/aux-bus-send/",
+      "title": "Create groups and sends",
+      "summary": "Understand how to combine sources and send audio to an additional destination.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Plan the destination",
+          "paragraphs": [
+            "A bus is a logical mix destination. For a vocal group, select or create a receiving channel or BUS using the available controls. Route the desired vocal channels to that destination, then route the group to MAIN if intended."
+          ]
+        },
+        {
+          "heading": "Choose a send level",
+          "paragraphs": [
+            "Use the SEND controls associated with the destination WIRE to set the amount sent. A pre-fader tap can keep a monitor independent from the source fader; a post-fader tap follows it. Check the actual tap mode and meters."
+          ]
+        },
+        {
+          "heading": "Avoid double paths",
+          "paragraphs": [
+            "A group and the direct channel may both reach MAIN. Decide whether that is intentional. For a parallel effect return, check how the plugin mixes dry and wet signals. Listen at low level when changing routing and save a working session."
+          ]
+        }
+      ],
+      "related": [
+        "learn/signal-routing/",
+        "guide/wire-routing/",
+        "guide/monitoring/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": null
+    },
+    {
+      "path": "guide/monitoring/",
+      "title": "Listen through headphones or a monitor mix",
+      "summary": "Set a comfortable monitoring path without doubling the signal.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Choose your listening path",
+          "paragraphs": [
+            "Assign an appropriate output in audio setup. Start with headphones at low level. Monitor through either the intended software path or a hardware direct-monitor path; hearing both can cause a doubled or comb-filtered sound."
+          ]
+        },
+        {
+          "heading": "Separate listening and program sound",
+          "paragraphs": [
+            "MAIN and MONITOR are logical destinations. Where your device and installed version support separate outputs, assign them deliberately and verify the corresponding meters. Do not assume independent output pins on every device."
+          ]
+        },
+        {
+          "heading": "Check the result",
+          "paragraphs": [
+            "Speak while playing music and listen for excessive delay, feedback or distortion. If using speakers with a live mic, lower the speaker level or move to headphones. See the latency guide if monitoring feels delayed."
+          ]
+        }
+      ],
+      "related": [
+        "guide/audio-setup/",
+        "help/audio-latency/",
+        "learn/signal-routing/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": null
+    },
+    {
+      "path": "guide/plugin-manager/",
+      "title": "Add built-in effects and VST3 plug-ins",
+      "summary": "Select an effect, compare its sound and manage compatible plugins.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Use a built-in effect",
+          "paragraphs": [
+            "Choose an FX slot on the intended channel, select a built-in effect, and open its editor. Start with small adjustments and check its power/bypass state. Compare the result at similar volume."
+          ]
+        },
+        {
+          "heading": "Add a compatible VST3",
+          "paragraphs": [
+            "Install a plugin from its trusted vendor, then use the desktop Plugin Manager to find or scan it; use manual import where supported. Choose it from the rack browser. Architecture, license and device compatibility depend on the plugin. The browser preview does not load native VST3 audio."
+          ]
+        },
+        {
+          "heading": "Manage the session",
+          "paragraphs": [
+            "Avoid changing many plugins during a live performance. If a plugin is problematic, bypass or remove that instance and check the signal path. Save a copy of the session before changes. See the effect library for individual controls."
+          ]
+        }
+      ],
+      "related": [
+        "effects/",
+        "help/plugin-issues/",
+        "learn/audio-effects/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": null
+    },
+    {
+      "path": "guide/arson-player/",
+      "title": "Play music alongside your mix",
+      "summary": "Use the integrated player as a music source for practice or karaoke.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Choose a music track",
+          "paragraphs": [
+            "Open ArSon Player in the desktop app and select an audio file supported by the installed version. Start playback at low level. The player presents music information such as key and tempo where available."
+          ]
+        },
+        {
+          "heading": "Bring the music into your mix",
+          "paragraphs": [
+            "Check the player's output route and the receiving channel or mix destination. Verify its meter while playback runs. Adjust music level separately from the microphone."
+          ]
+        },
+        {
+          "heading": "Balance and save",
+          "paragraphs": [
+            "Sing over the track and keep the vocal intelligible. Stop playback before changing files if needed. Save your mixer setup and keep the original music file accessible; do not assume a session embeds external media."
+          ]
+        }
+      ],
+      "related": [
+        "workflows/karaoke/",
+        "learn/mixing-basics/",
+        "guide/sessions/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": null
+    },
+    {
+      "path": "guide/sessions/",
+      "title": "Save and reopen a mix",
+      "summary": "Keep your routing, effects and levels organized with sessions.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Create a working baseline",
+          "paragraphs": [
+            "After your microphone and output work, use the desktop session Save command and choose a recognizable file name. ArSonMix sessions use .smix. Keep a separate copy before major routing changes or app updates."
+          ]
+        },
+        {
+          "heading": "Reopen deliberately",
+          "paragraphs": [
+            "Open the saved session in the desktop app. Check the actual audio device, input pins and output assignment before raising the volume. A device or plugin may be unavailable on a different computer."
+          ]
+        },
+        {
+          "heading": "Recover without losing work",
+          "paragraphs": [
+            "If something does not load as expected, keep the original file unchanged and test with a copy. Store plugin presets separately where needed. Check the release notes for version-specific session compatibility."
+          ]
+        }
+      ],
+      "related": [
+        "learn/quick-start/",
+        "help/plugin-issues/",
+        "guide/audio-setup/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": null
+    },
+    {
+      "path": "workflows/karaoke/",
+      "title": "Set up karaoke with a microphone and music",
+      "summary": "Build a simple vocal-and-music mix for singing at home.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Start with two sources",
+          "paragraphs": [
+            "Connect a microphone and headphones, then complete the first mix lesson. Add music through ArSon Player or a supported input source. Keep the voice and music on separate controllable paths if available."
+          ]
+        },
+        {
+          "heading": "Build the mix",
+          "paragraphs": [
+            "Route both sources to MAIN and verify that each can be heard independently. Set the music level, then bring the microphone up until the lyrics are clear. Watch MAIN for overload when the two sources play together."
+          ]
+        },
+        {
+          "heading": "Add vocal character",
+          "paragraphs": [
+            "Try a gentle compressor or vocal delay; add harmony or spatial effects only when useful. Start subtle, compare with bypass, then save a karaoke session. If a mic feeds speakers in the same room, use headphones or reduce feedback risk."
+          ]
+        }
+      ],
+      "related": [
+        "learn/quick-start/",
+        "guide/arson-player/",
+        "effects/vocal-delay/"
+      ],
+      "flow": [
+        "Microphone + music",
+        "Separate channels",
+        "MAIN",
+        "Headphones"
+      ],
+      "image": null,
+      "translation": "id/workflows/karaoke/"
+    },
+    {
+      "path": "workflows/live-vocals/",
+      "title": "Mix live vocals",
+      "summary": "Build a clear vocal sound with gain, EQ, compression and monitoring.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Get a clean source",
+          "paragraphs": [
+            "Place the microphone appropriately, set hardware input gain at performance level and check the input meter. Avoid clipping and use headphones if feedback is likely."
+          ]
+        },
+        {
+          "heading": "Shape the vocal",
+          "paragraphs": [
+            "Start with EQ for unwanted rumble or harshness rather than large boosts. Apply gentle compression if the voice varies greatly. A small amount of delay or ambience can add space without masking words."
+          ]
+        },
+        {
+          "heading": "Keep monitoring responsive",
+          "paragraphs": [
+            "Compare the treated and untreated vocal at similar loudness. If singing feels late, check the buffer and any high-latency plugins. Verify the output and save a session before the performance."
+          ]
+        }
+      ],
+      "related": [
+        "learn/mixing-basics/",
+        "guide/monitoring/",
+        "effects/channel-eq/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": null
+    },
+    {
+      "path": "workflows/obs-streaming/",
+      "title": "Send your mix to OBS Studio",
+      "summary": "Connect an ArSonMix program mix to a compatible streaming input.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Plan the handoff",
+          "paragraphs": [
+            "You need a supported output route from ArSonMix and an input OBS can capture. On Windows, this may be a compatible loopback or virtual audio cable, such as VB-CABLE installed from its vendor. The current release has External Output/WASAPI support; exact device combinations vary."
+          ]
+        },
+        {
+          "heading": "Connect the apps",
+          "paragraphs": [
+            "Choose the intended program mix output in ArSonMix and assign the compatible capture endpoint in OBS as an audio input. For a virtual cable, the sending playback endpoint and receiving recording endpoint belong to the same cable. Keep monitoring on the intended listening device; do not route the OBS monitor back to its own source."
+          ]
+        },
+        {
+          "heading": "Test before going live",
+          "paragraphs": [
+            "Speak and play music, verify both mixers' meters, then make a short local OBS recording. Listen to the recording for missing sources, clipping or doubled audio. Disable duplicate capture of the same microphone or desktop audio in OBS when appropriate."
+          ]
+        }
+      ],
+      "related": [
+        "guide/audio-setup/",
+        "guide/wire-routing/",
+        "help/no-sound/"
+      ],
+      "flow": [
+        "ArSonMix program mix",
+        "Compatible audio output",
+        "OBS audio input",
+        "Recording or stream"
+      ],
+      "image": null,
+      "translation": null
+    },
+    {
+      "path": "workflows/guitar/",
+      "title": "Connect and shape an electric guitar",
+      "summary": "Set up an instrument input and experiment with guitar effects.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Connect the guitar",
+          "paragraphs": [
+            "Use a compatible instrument/Hi-Z input or suitable DI and interface. Select that input on an audio channel. Set gain while playing hard enough to represent your performance."
+          ]
+        },
+        {
+          "heading": "Build a tone",
+          "paragraphs": [
+            "Open Guitar FX Rig and start with a clean tone. Explore gate, overdrive, amplifier and cabinet controls one at a time. Keep output volume low; compare the processed and bypassed sound."
+          ]
+        },
+        {
+          "heading": "Check the playing feel",
+          "paragraphs": [
+            "Listen for latency and verify the output route. If the editor reports that DSP is inactive, confirm that audio is running and the effect is enabled before expecting processed sound. Save the working setup."
+          ]
+        }
+      ],
+      "related": [
+        "effects/guitar-fx/",
+        "help/audio-latency/",
+        "guide/plugin-manager/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": null
+    },
+    {
+      "path": "help/no-sound/",
+      "title": "No sound? Follow the signal",
+      "summary": "Find where audio stops using a simple meter-by-meter check.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Is the input meter moving?",
+          "paragraphs": [
+            "If not, check the microphone connection, hardware gain, input selection and OS microphone permission. Make sure you selected a real device and the intended input pin."
+          ]
+        },
+        {
+          "heading": "Is MAIN receiving audio?",
+          "paragraphs": [
+            "If the channel meter moves but MAIN does not, inspect the WIRE route, channel and destination mute/fader, and any solo or monitoring mode. Temporarily bypass an effect if it could be silencing that channel."
+          ]
+        },
+        {
+          "heading": "Is the output audible?",
+          "paragraphs": [
+            "If MAIN moves but you hear nothing, verify the output device and pins, physical headphone or speaker volume and the operating-system audio settings. Keep volume low while reconnecting. If sound is present locally but not in a stream, check the receiving application's meter."
+          ]
+        }
+      ],
+      "related": [
+        "guide/audio-setup/",
+        "guide/wire-routing/",
+        "workflows/obs-streaming/"
+      ],
+      "flow": [
+        "Input meter",
+        "Channel",
+        "MAIN meter",
+        "Output device"
+      ],
+      "image": null,
+      "translation": "id/help/no-sound/"
+    },
+    {
+      "path": "help/audio-latency/",
+      "title": "Microphone or guitar sounds delayed",
+      "summary": "Reduce monitoring delay without sacrificing stability.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Identify the path",
+          "paragraphs": [
+            "Check whether you are hearing direct hardware monitoring, the ArSonMix output, or another app monitoring the same audio. Turn off unintended duplicate monitoring."
+          ]
+        },
+        {
+          "heading": "Review the driver and buffer",
+          "paragraphs": [
+            "Choose a compatible driver; native ASIO is often useful for low-latency monitoring on supported interfaces. Use a supported buffer size. Try a smaller buffer only if playback remains clean; restore the stable setting if dropouts occur."
+          ]
+        },
+        {
+          "heading": "Isolate effects",
+          "paragraphs": [
+            "Bypass plugins one at a time to find high-latency processing. Check the entire monitoring chain including virtual cables and other applications. A stream may have separate latency from your local monitor."
+          ]
+        }
+      ],
+      "related": [
+        "learn/advanced-mixing/",
+        "guide/monitoring/",
+        "help/audio-crackling/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": null
+    },
+    {
+      "path": "help/audio-crackling/",
+      "title": "Fix crackles, clicks and distorted sound",
+      "summary": "Distinguish input overload from buffer or device problems.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Check for overload",
+          "paragraphs": [
+            "Watch the hardware interface and mixer meters. If the hardware input clips, lower its gain. If the summed output clips, lower contributing levels and MAIN. Clipping is not repaired by increasing the buffer."
+          ]
+        },
+        {
+          "heading": "Check processing load",
+          "paragraphs": [
+            "If meters remain healthy but sound has gaps or clicks, try a larger supported audio buffer. Bypass demanding plugins one at a time and stop unnecessary background workloads. Check that device settings are compatible."
+          ]
+        },
+        {
+          "heading": "Isolate the source",
+          "paragraphs": [
+            "Test a single channel without effects, then add the other sources back gradually. Check cable and USB connections. If the problem persists, save the app version, driver, rate, buffer and reproducible steps for a support report."
+          ]
+        }
+      ],
+      "related": [
+        "learn/mixing-basics/",
+        "learn/advanced-mixing/",
+        "help/audio-devices/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": null
+    },
+    {
+      "path": "help/audio-devices/",
+      "title": "Audio device missing or unavailable",
+      "summary": "Check the driver, device connection and available audio settings.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Check outside the mixer",
+          "paragraphs": [
+            "Confirm the device is powered, connected and visible to the operating system. Check microphone permissions and install the appropriate manufacturer driver if needed."
+          ]
+        },
+        {
+          "heading": "Choose a supported configuration",
+          "paragraphs": [
+            "In audio setup choose the available driver and device. Select a rate, buffer and pins it reports. Other applications may hold an exclusive device; close the conflicting app if appropriate rather than repeatedly changing settings."
+          ]
+        },
+        {
+          "heading": "Restore the working path",
+          "paragraphs": [
+            "After reconnecting, confirm the device selection and output at low volume. Use a simple one-channel session to isolate the issue. If the driver is missing or reports an error, note the device model and driver version."
+          ]
+        }
+      ],
+      "related": [
+        "guide/audio-setup/",
+        "help/no-sound/",
+        "help/audio-latency/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": null
+    },
+    {
+      "path": "help/plugin-issues/",
+      "title": "An effect does not open or sound right",
+      "summary": "Check plugin availability, bypass and the audio signal path.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Check the signal",
+          "paragraphs": [
+            "Confirm the channel and MAIN meters move with effects bypassed. Enable the intended effect and compare. If the slot is empty or the effect is inactive, check that it is actually loaded."
+          ]
+        },
+        {
+          "heading": "Check plugin compatibility",
+          "paragraphs": [
+            "For external VST3, confirm installation and architecture, then check Plugin Manager scan results. Some plugins require their own license or setup. Do not download unofficial replacements for a missing plugin."
+          ]
+        },
+        {
+          "heading": "Isolate and preserve",
+          "paragraphs": [
+            "Try a simple session with only the problem plugin. If it still fails, bypass or remove it and save a separate copy. Report plugin name/version, app version and steps. Keep the original session for recovery."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "guide/sessions/",
+        "help/no-sound/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": null
+    },
+    {
+      "path": "help/glossary/",
+      "title": "Digital mixer glossary",
+      "summary": "Find plain-language meanings for common audio and mixer terms.",
+      "kind": "reference",
+      "sections": [
+        {
+          "heading": "Level and signal",
+          "paragraphs": [
+            "Gain: adjusts signal level. Fader: changes the contribution to a mix. dBFS: digital level relative to full scale. Headroom: room for peaks before a limit. Clipping: signal exceeding a stage's usable range."
+          ]
+        },
+        {
+          "heading": "Routing",
+          "paragraphs": [
+            "Channel: a signal path. MAIN: primary mix destination. BUS: shared destination that combines signals. SEND: a routed copy or contribution to a destination. AUX: auxiliary mix path. MONITOR: listening destination. WIRE: ArSonMix visual routing."
+          ]
+        },
+        {
+          "heading": "Processing and devices",
+          "paragraphs": [
+            "EQ: frequency balance. Compressor: level dynamics control. VST3: plugin format. ASIO/WASAPI: audio driver interfaces used on Windows. Buffer: block of samples processed together. Latency: time between input and output."
+          ]
+        }
+      ],
+      "related": [
+        "learn/audio-fundamentals/",
+        "learn/signal-routing/",
+        "learn/advanced-mixing/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": null
+    },
+    {
+      "path": "id/learn/quick-start/",
+      "title": "Mix pertama Anda",
+      "summary": "Sambungkan mikrofon dan dengarkan mix pertama di ArSonMix.",
+      "kind": "tutorial",
+      "sections": [
+        {
+          "heading": "Siapkan perangkat",
+          "paragraphs": [
+            "Unduh edisi Windows dari halaman resmi. Ekstrak ZIP dan jalankan installer di dalamnya. Sambungkan mikrofon atau audio interface serta headphone. Kecilkan volume perangkat terlebih dahulu."
+          ]
+        },
+        {
+          "heading": "Buat satu jalur suara",
+          "paragraphs": [
+            "Buka Audio Setup (Studio Audio I/O pada layout baru), pilih perangkat input dan output, sample rate serta buffer yang didukung. Gunakan + Audio untuk membuat channel jika perlu. Pilih input mikrofon yang benar, lalu bicara dan perhatikan meter. Atur gain pada interface agar tidak clipping."
+          ]
+        },
+        {
+          "heading": "Dengarkan dan simpan",
+          "paragraphs": [
+            "Hubungkan channel ke MAIN melalui WIRE. Pastikan MAIN menuju output headphone atau speaker yang dipilih. Naikkan fader channel dan MAIN perlahan. Tambahkan musik setelah suara mikrofon berhasil. Simpan pengaturan dengan Save sebagai sesi .smix."
+          ]
+        }
+      ],
+      "related": [
+        "id/help/no-sound/",
+        "id/guide/wire-routing/",
+        "id/workflows/karaoke/"
+      ],
+      "flow": [
+        "Mikrofon",
+        "Channel audio",
+        "MAIN",
+        "Headphone"
+      ],
+      "image": "console-overview.jpg",
+      "translation": "learn/quick-start/"
+    },
+    {
+      "path": "id/learn/audio-fundamentals/",
+      "title": "Cara suara mengalir di mixer digital",
+      "summary": "Pahami input, channel, pemrosesan, routing dan output.",
+      "kind": "explanation",
+      "sections": [
+        {
+          "heading": "Bayangkan jalur pipa suara",
+          "paragraphs": [
+            "Mikrofon mengubah suara menjadi sinyal listrik. Audio interface mengubahnya menjadi data digital. Mixer menggabungkan serta memproses sinyal tersebut; output mengirimkan hasil ke headphone, speaker atau aplikasi lain."
+          ]
+        },
+        {
+          "heading": "Meter adalah titik pemeriksaan",
+          "paragraphs": [
+            "Meter input yang bergerak menunjukkan sinyal sampai ke titik tersebut. Meter MAIN menunjukkan hasil pada jalur utama. Jika speaker tidak berbunyi, cari titik terakhir yang meternya bergerak."
+          ]
+        },
+        {
+          "heading": "Ikuti jalur WIRE",
+          "paragraphs": [
+            "WIRE memperlihatkan koneksi sumber dan tujuan. Satu channel dapat menuju lebih dari satu tujuan sesuai kemampuan rilis dan konfigurasi perangkat. Mulai dengan jalur sederhana sebelum membuat BUS atau SEND."
+          ]
+        }
+      ],
+      "related": [
+        "id/learn/mixing-basics/",
+        "id/guide/wire-routing/",
+        "id/help/no-sound/"
+      ],
+      "flow": [
+        "Sumber",
+        "Channel",
+        "Pemrosesan dan routing",
+        "Output"
+      ],
+      "image": "console-routing.jpg",
+      "translation": "learn/audio-fundamentals/"
+    },
+    {
+      "path": "id/learn/mixing-basics/",
+      "title": "Perbedaan gain dan fader",
+      "summary": "Atur level suara dengan benar dan hindari clipping.",
+      "kind": "tutorial",
+      "sections": [
+        {
+          "heading": "Atur gain lebih dahulu",
+          "paragraphs": [
+            "Gain mengatur level sinyal pada bagian awal channel. Bernyanyi pada level terkeras yang biasa digunakan. Jika indikator interface menunjukkan clipping, turunkan gain perangkat; fader mixer tidak dapat memperbaiki sinyal yang sudah clipping."
+          ]
+        },
+        {
+          "heading": "Seimbangkan dengan fader",
+          "paragraphs": [
+            "Fader mengatur kontribusi channel ke mix. Naikkan satu sumber demi satu. Posisi 0 dB pada fader berarti unity gain, bukan diam dan bukan selalu volume maksimum."
+          ]
+        },
+        {
+          "heading": "Sisakan headroom",
+          "paragraphs": [
+            "Pada skala digital 0 dBFS adalah batas full scale. Sisakan ruang untuk puncak suara dan penjumlahan beberapa channel. Perhatikan meter MAIN saat mikrofon dan musik berbunyi bersama."
+          ]
+        }
+      ],
+      "related": [
+        "id/learn/audio-fundamentals/",
+        "id/workflows/karaoke/",
+        "id/help/no-sound/"
+      ],
+      "flow": [],
+      "image": "console-faders.jpg",
+      "translation": "learn/mixing-basics/"
+    },
+    {
+      "path": "id/guide/wire-routing/",
+      "title": "Menghubungkan audio dengan WIRE",
+      "summary": "Ikuti jalur dari sumber hingga tujuan mixer.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Mulai dari satu channel",
+          "paragraphs": [
+            "Pilih channel audio sebagai sumber. Gunakan koneksi OUT dan tujuan MAIN atau input channel tujuan. Periksa koneksi yang terbentuk dan meter tujuan, bukan hanya warna kabel."
+          ]
+        },
+        {
+          "heading": "Periksa rute",
+          "paragraphs": [
+            "Routes dan Matrix membantu melihat koneksi antarbank channel. Pilih sumber dan periksa tujuan yang sebenarnya. Gunakan kontrol yang tersedia pada versi aplikasi Anda."
+          ]
+        },
+        {
+          "heading": "Hindari jalur ganda",
+          "paragraphs": [
+            "Jika channel masuk ke BUS dan juga langsung ke MAIN, suara bisa terdengar dua kali bila BUS juga menuju MAIN. Tentukan jalur yang diinginkan. Dengarkan pada volume rendah setelah mengubah routing."
+          ]
+        }
+      ],
+      "related": [
+        "id/learn/audio-fundamentals/",
+        "id/help/no-sound/",
+        "id/workflows/karaoke/"
+      ],
+      "flow": [
+        "OUT channel",
+        "WIRE",
+        "MAIN",
+        "Output fisik"
+      ],
+      "image": "console-routing.jpg",
+      "translation": "guide/wire-routing/"
+    },
+    {
+      "path": "id/workflows/karaoke/",
+      "title": "Setting karaoke dengan mikrofon dan musik",
+      "summary": "Buat mix vokal dan musik sederhana untuk bernyanyi.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Siapkan dua sumber",
+          "paragraphs": [
+            "Selesaikan panduan mix pertama agar suara mikrofon terdengar. Putar musik melalui ArSon Player atau input yang didukung. Pisahkan jalur musik dan vokal agar level mudah diatur."
+          ]
+        },
+        {
+          "heading": "Seimbangkan suara",
+          "paragraphs": [
+            "Hubungkan kedua sumber ke MAIN. Dengarkan musik dahulu, lalu naikkan vokal hingga lirik terdengar jelas. Periksa meter MAIN agar penjumlahan suara tidak overload."
+          ]
+        },
+        {
+          "heading": "Tambahkan karakter vokal",
+          "paragraphs": [
+            "Coba Compressor atau Vocal Delay secara halus. Bandingkan suara saat efek aktif dan bypass pada volume yang sebanding. Simpan sesi karaoke. Gunakan headphone jika mikrofon mudah menangkap suara speaker."
+          ]
+        }
+      ],
+      "related": [
+        "id/learn/quick-start/",
+        "id/learn/mixing-basics/",
+        "effects/vocal-delay/"
+      ],
+      "flow": [
+        "Mikrofon + musik",
+        "Channel terpisah",
+        "MAIN",
+        "Headphone"
+      ],
+      "image": null,
+      "translation": "workflows/karaoke/"
+    },
+    {
+      "path": "id/help/no-sound/",
+      "title": "Tidak ada suara? Ikuti jalur sinyal",
+      "summary": "Temukan titik tempat suara berhenti dengan memeriksa meter.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Meter input tidak bergerak",
+          "paragraphs": [
+            "Periksa kabel mikrofon, gain perangkat, izin mikrofon di sistem operasi, serta input pin yang dipilih. Pastikan perangkat audio tersedia."
+          ]
+        },
+        {
+          "heading": "Meter channel bergerak tetapi MAIN diam",
+          "paragraphs": [
+            "Periksa koneksi WIRE, mute, fader serta mode solo atau monitoring. Bypass efek sementara jika dicurigai menghambat sinyal pada channel tersebut."
+          ]
+        },
+        {
+          "heading": "Meter MAIN bergerak tetapi tidak terdengar",
+          "paragraphs": [
+            "Periksa assignment perangkat output dan pin, volume headphone/speaker, dan pengaturan sistem operasi. Kecilkan volume saat mengganti koneksi. Jika suara lokal ada tetapi stream diam, periksa meter aplikasi penerima."
+          ]
+        }
+      ],
+      "related": [
+        "id/learn/quick-start/",
+        "id/guide/wire-routing/",
+        "id/learn/audio-fundamentals/"
+      ],
+      "flow": [
+        "Meter input",
+        "Channel",
+        "Meter MAIN",
+        "Perangkat output"
+      ],
+      "image": null,
+      "translation": "help/no-sound/"
+    }
+  ]
+}

@@ -1,0 +1,291 @@
+"""ArSonMix Academy: one typed content source, static routes, no runtime backend."""
+from pathlib import Path
+import json
+import re
+import shutil
+from html import escape
+from public_fx_pages import FX_PAGES
+
+ROOT = Path(__file__).resolve().parents[1]
+CONTENT = ROOT / "content/academy.json"
+SECTIONS = {
+    "learn": ("Learn mixing", "Learn the essentials of digital audio mixing, from first sound to advanced routing."),
+    "guide": ("User guide", "Find practical instructions for mixer controls, devices, channels and sessions."),
+    "workflows": ("Workflows", "Build a mix for karaoke, live vocals, streaming or guitar."),
+    "help": ("Help center", "Solve common audio problems by following the signal."),
+}
+ID_SECTIONS = {
+    "learn": ("Belajar mixing", "Pelajari dasar mixer digital, mulai dari suara pertama."),
+    "guide": ("Panduan", "Gunakan kontrol dan routing ArSonMix."),
+    "workflows": ("Workflow", "Buat pengaturan audio sesuai kebutuhan."),
+    "help": ("Bantuan", "Temukan solusi dengan mengikuti jalur suara."),
+}
+IMAGES = {"console-overview.jpg": (1920, 1032),
+          "console-routing.jpg": (1196, 389), "console-faders.jpg": (1060, 355)}
+KINDS = {"tutorial", "explanation", "reference", "how-to"}
+FX_ROUTES = {"effects/" + x["slug"] + "/" for x in FX_PAGES}
+
+
+def load_articles(path=CONTENT):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if data.get("schemaVersion") != 1 or not isinstance(data.get("articles"), list):
+        raise ValueError("Invalid Academy schema")
+    articles = {}
+    for a in data["articles"]:
+        route = a["path"]
+        if (not re.fullmatch(r"(?:id/)?(?:learn|guide|workflows|help)/[a-z0-9]+(?:-[a-z0-9]+)*/", route)
+                or route in articles or a["kind"] not in KINDS):
+            raise ValueError("Invalid or duplicate Academy route: " + route)
+        for field in ("title", "summary"):
+            if not isinstance(a[field], str) or not a[field].strip():
+                raise ValueError("Missing article " + field)
+        if not isinstance(a["sections"], list) or len(a["sections"]) < 2:
+            raise ValueError("Incomplete article: " + route)
+        for sec in a["sections"]:
+            if not sec["heading"].strip() or not sec["paragraphs"] or not all(
+                    isinstance(p, str) and p.strip() for p in sec["paragraphs"]):
+                raise ValueError("Empty section: " + route)
+        if a["image"] is not None and a["image"] not in IMAGES:
+            raise ValueError("Unapproved Academy image: " + route)
+        if not isinstance(a["flow"], list) or not all(isinstance(x, str) and x.strip() for x in a["flow"]):
+            raise ValueError("Invalid flow: " + route)
+        articles[route] = a
+    for route, a in articles.items():
+        if not a["related"] or len(set(a["related"])) != len(a["related"]):
+            raise ValueError("Missing or duplicate related links: " + route)
+        for related in a["related"]:
+            if related == route or related not in articles.keys() | FX_ROUTES | {"effects/"}:
+                raise ValueError("Unresolved article link: " + related)
+        other = a["translation"]
+        if other and (other not in articles or articles[other]["translation"] != route
+                      or other.startswith("id/") == route.startswith("id/")):
+            raise ValueError("Non-reciprocal translation: " + route)
+    return articles
+
+
+def category_routes(articles):
+    return [prefix + section + "/" for prefix in ("", "id/") for section in SECTIONS
+            if any(p.startswith(prefix + section + "/") for p in articles)]
+
+
+def academy_routes():
+    articles = load_articles()
+    return [*category_routes(articles), "effects/", *articles]
+
+
+def academy_images():
+    return {p: (a["image"],) for p,a in load_articles().items() if a["image"]}
+
+
+def lang_of(route):
+    return "id" if route.startswith("id/") else "en"
+
+
+def relative(route, target):
+    # Every route is a slash-terminated directory; work on root and project bases.
+    return "../" * len(route.strip("/").split("/")) + (target or "")
+
+
+def esc(value):
+    return escape(str(value), quote=True)
+
+
+def link(route, target, label, attrs=""):
+    return '<a href="' + esc(relative(route, target)) + '"' + attrs + '>' + esc(label) + '</a>'
+
+
+def title_for(target, articles):
+    if target in articles:
+        return articles[target]["title"]
+    if target == "effects/":
+        return "Effects library"
+    for fx in FX_PAGES:
+        if target == "effects/" + fx["slug"] + "/":
+            return fx["title"]
+    raise ValueError("Unknown title: " + target)
+
+
+def group_of(route):
+    return route.removeprefix("id/").split("/")[0]
+
+
+def json_script(data):
+    return json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
+
+
+def page_shell(route, title, summary, body, articles, public_url, article=None):
+    lang = lang_of(route)
+    id_lang = lang == "id"
+    prefix = "id/" if id_lang else ""
+    sections = ID_SECTIONS if id_lang else SECTIONS
+    root = relative(route, "")
+    canonical = public_url + route
+    section = group_of(route)
+    category = prefix + section + "/"
+    routes = set(category_routes(articles))
+    nav = "".join(link(route, prefix + key + "/", label,
+                       ' aria-current="page"' if key == section else "")
+                  for key, (label, _) in sections.items()
+                  if prefix + key + "/" in routes)
+    nav += link(route, "effects/", "Efek" if id_lang else "Effects",
+                ' aria-current="page"' if section == "effects" else "")
+    counterpart = article["translation"] if article else (
+        (route.removeprefix("id/") if id_lang else "id/" + route)
+        if section != "effects" else None)
+    if not article and counterpart not in routes:
+        counterpart = None
+    alternates = ""
+    switch = ""
+    if counterpart:
+        for p in (route, counterpart):
+            alternates += '<link rel="alternate" hreflang="' + lang_of(p) + '" href="' + esc(public_url+p) + '">\n'
+        switch = link(route, counterpart, "English" if id_lang else "Indonesia",
+                      ' class="language-link" lang="' + lang_of(counterpart) + '"')
+    crumbs = [{"@type":"ListItem","position":1,"name":"ArSonMix","item":public_url}]
+    breadcrumb_html = link(route, "", "ArSonMix")
+    if article:
+        cat_title = sections[section][0]
+        crumbs.append({"@type":"ListItem","position":2,"name":cat_title,"item":public_url+category})
+        breadcrumb_html += " / " + link(route, category, cat_title)
+    crumbs.append({"@type":"ListItem","position":len(crumbs)+1,"name":title,"item":canonical})
+    breadcrumb_html += ' / <span aria-current="page">' + esc(title) + '</span>'
+    graph = [{"@type":"BreadcrumbList","itemListElement":crumbs}]
+    if article:
+        graph.append({"@type":"Article","headline":title,"description":summary,
+                      "inLanguage":lang,"mainEntityOfPage":canonical,
+                      "author":{"@type":"Organization","name":"ArSonMix","url":public_url},
+                      "publisher":{"@type":"Organization","name":"ArSonMix","url":public_url}})
+    structured = json_script({"@context":"https://schema.org","@graph":graph})
+    page_title = title + " | ArSonMix Academy"
+    search_label = "Cari panduan" if id_lang else "Search Academy"
+    if article or section != "learn":
+        search_link = link(route, prefix+"learn/", search_label)
+    else:
+        search_link = '<a href="#academy-search">' + search_label + '</a>'
+    return f"""<!doctype html>
+<html lang="{lang}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0a1016">
+<title>{esc(page_title)}</title>
+<meta name="description" content="{esc(summary)}">
+<link rel="canonical" href="{esc(canonical)}">
+{alternates}<meta property="og:type" content="{'article' if article else 'website'}">
+<meta property="og:title" content="{esc(page_title)}">
+<meta property="og:description" content="{esc(summary)}">
+<meta property="og:url" content="{esc(canonical)}">
+<meta property="og:image" content="{esc(public_url+'media/'+((article or {}).get('image') or 'console-overview.jpg'))}">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="{root}favicon.ico">
+<link rel="stylesheet" href="{root}academy.css">
+<script type="application/ld+json">{structured}</script>
+</head>
+<body class="academy">
+<a class="skip" href="#content">{'Lewati ke konten' if id_lang else 'Skip to content'}</a>
+<header class="top"><div class="top-inner">
+<a class="brand" href="{root}"><img src="{root}arsonmix-128.png" alt="" width="30" height="30">ArSonMix <span>Academy</span></a>
+<nav aria-label="{'Navigasi utama' if id_lang else 'Main navigation'}">{nav}</nav>
+<div class="top-actions">{switch}{link(route,"#download","Unduh" if id_lang else "Download",' class="download"')}</div>
+</div></header>
+<main id="content" class="shell">
+<nav class="crumbs" aria-label="Breadcrumb">{breadcrumb_html}</nav>
+{body}
+</main>
+<footer><div class="footer-inner">{link(route,"","ArSonMix")} · {search_link} · {link(route,"preview/","Mixer preview")} · {link(route,"#download","Download")} · {link(route,"LICENSE.txt","AGPL-3.0")}</div></footer>
+</body></html>
+"""
+
+
+def card(route, target, title, summary):
+    return '<li class="topic">' + link(route,target,title) + '<p>' + esc(summary) + '</p></li>'
+
+
+def category_page(route, articles, public_url):
+    lang = lang_of(route)
+    id_lang = lang == "id"
+    prefix = "id/" if id_lang else ""
+    group = group_of(route)
+    sections = ID_SECTIONS if id_lang else SECTIONS
+    if group == "effects":
+        title, summary = "Effects library", "Explore ArSonMix built-in effects and their controls."
+        body = '<div class="intro"><p class="eyebrow">EFFECTS</p><h1>' + title + '</h1><p>' + summary + '</p></div><ul class="topics">'
+        body += "".join(card(route,"effects/"+f["slug"]+"/",f["title"],f["description"]) for f in FX_PAGES)
+        body += "</ul>"
+    else:
+        title, summary = sections[group]
+        if group == "learn":
+            title = "ArSonMix Academy" if not id_lang else "ArSonMix Academy — Bahasa Indonesia"
+            summary = ("From your first sound to a confident mix. Learn audio, practice routing and find answers."
+                       if not id_lang else "Mulai dari suara pertama. Pelajari mixer, routing, dan solusi audio.")
+        body = '<div class="intro"><p class="eyebrow">' + ("LEARN · MIX · CREATE" if not id_lang else "BELAJAR · MIX · BERKREASI") + '</p><h1>' + esc(title) + '</h1><p>' + esc(summary) + '</p></div>'
+        if group == "learn":
+            start = prefix + "learn/quick-start/"
+            body += '<section class="start"><div><p class="eyebrow">' + ("START HERE" if not id_lang else "MULAI DI SINI") + '</p><h2>' + esc(articles[start]["title"]) + '</h2><p>' + esc(articles[start]["summary"]) + '</p></div>' + link(route,start,"Start learning →" if not id_lang else "Mulai belajar →",' class="primary"') + '</section>'
+            body += '<section class="search" id="academy-search" data-index="' + esc(relative(route,prefix+"academy-search.json")) + '" data-root="' + esc(relative(route,"")) + '"><label for="query">' + ("Search lessons and guides" if not id_lang else "Cari materi dan panduan") + '</label><input type="search" id="query" disabled placeholder="' + ("Try microphone, gain, WIRE, no sound..." if not id_lang else "Coba mikrofon, gain, WIRE...") + '" autocomplete="off"><p id="search-status" role="status" aria-live="polite"></p><ul id="search-results" class="topics" hidden></ul></section><script defer src="' + esc(relative(route,"academy.js")) + '"></script>'
+            body += '<div class="category-grid">'
+            for key,(label,desc) in sections.items():
+                target=prefix+key+"/"
+                if key != "learn" and target in category_routes(articles):
+                    body += '<div>' + link(route,target,label) + '<p>' + esc(desc) + '</p></div>'
+            body += '<div>' + link(route,"effects/","Efek" if id_lang else "Effects library") + '<p>' + ("Jelajahi efek bawaan." if id_lang else "Explore built-in sound effects.") + '</p></div></div>'
+        body += '<section><h2>' + ("Materi belajar" if id_lang else "Explore the lessons") + '</h2><ul class="topics">'
+        for target,a in articles.items():
+            if target.startswith(route):
+                body += card(route,target,a["title"],a["summary"])
+        body += '</ul></section>'
+    return page_shell(route,title,summary,body,articles,public_url)
+
+
+def article_page(route, article, articles, public_url):
+    lang = lang_of(route)
+    id_lang = lang == "id"
+    title, summary = article["title"], article["summary"]
+    toc = "".join(f'<li><a href="#section-{i}">{esc(s["heading"])}</a></li>'
+                  for i,s in enumerate(article["sections"],1))
+    body = '<div class="article-layout"><article><div class="intro"><p class="eyebrow">' + esc(article["kind"].replace("-"," ").upper()) + '</p><h1>' + esc(title) + '</h1><p>' + esc(summary) + '</p></div>'
+    if article["flow"]:
+        body += '<figure class="flow"><ol>' + "".join('<li>'+esc(x)+'</li>' for x in article["flow"]) + '</ol><figcaption>' + ("Ilustrasi konsep jalur sinyal" if id_lang else "Conceptual signal path") + '</figcaption></figure>'
+    if article["image"]:
+        name = article["image"]
+        src = relative(route,"media/"+name)
+        width,height = IMAGES[name]
+        variants = {"console-overview.jpg": (("console-overview-960.jpg",960),("console-overview-1440.jpg",1440)),
+                    "console-routing.jpg": (("console-routing-640.jpg",640),)}.get(name,())
+        srcset = ""
+        if variants:
+            srcset = ' srcset="' + ", ".join(relative(route,"media/"+n)+" "+str(w)+"w"
+                                              for n,w in (*variants,(name,width))) + '" sizes="(max-width: 800px) 94vw, 760px"'
+        body += '<figure class="screen"><img src="' + esc(src) + '"' + srcset + f' width="{width}" height="{height}"' + ' alt="' + esc("ArSonMix mixer — "+title) + '" loading="lazy" decoding="async"><figcaption>' + ("Tampilan mixer ArSonMix" if id_lang else "ArSonMix mixer interface") + '</figcaption></figure>'
+    for i,sec in enumerate(article["sections"],1):
+        body += '<section id="section-'+str(i)+'"><h2>'+esc(sec["heading"])+'</h2>'
+        body += "".join("<p>"+esc(p)+"</p>" for p in sec["paragraphs"])+"</section>"
+    body += '<section class="related"><h2>' + ("Materi terkait" if id_lang else "Continue learning") + '</h2><ul>'
+    body += "".join("<li>"+link(route,p,title_for(p,articles))+"</li>" for p in article["related"])
+    body += "</ul></section></article><aside><nav aria-label=\"Table of contents\"><strong>" + ("Pada halaman ini" if id_lang else "On this page") + "</strong><ol>"+toc+"</ol></nav>"
+    body += '<nav aria-label="More lessons"><strong>' + ("Jelajahi" if id_lang else "Explore") + '</strong><ul>'
+    category = ("id/" if id_lang else "") + group_of(route) + "/"
+    body += "<li>"+link(route,category,"Semua materi" if id_lang else "All lessons in this section")+"</li>"
+    body += "<li>"+link(route,"preview/","Mixer preview")+"</li></ul></nav></aside></div>"
+    return page_shell(route,title,summary,body,articles,public_url,article)
+
+
+def build_academy(destination, public_url):
+    articles = load_articles()
+    pages = {p:category_page(p,articles,public_url) for p in category_routes(articles)+["effects/"]}
+    pages.update({p:article_page(p,a,articles,public_url) for p,a in articles.items()})
+    for p, html in pages.items():
+        dest = destination / p / "index.html"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(html,encoding="utf-8")
+    for prefix in ("","id/"):
+        rows = [{"path":p,"title":a["title"],"summary":a["summary"],
+                 "text":" ".join(s["heading"]+" "+" ".join(s["paragraphs"]) for s in a["sections"])}
+                for p,a in articles.items() if lang_of(p)==("id" if prefix else "en")]
+        if not prefix:
+            rows += [{"path":"effects/"+f["slug"]+"/","title":f["title"],"summary":f["description"],
+                      "text":f["introduction"]+" "+" ".join(f["details"])} for f in FX_PAGES]
+        (destination/prefix/"academy-search.json").write_text(
+            json.dumps(rows,ensure_ascii=False,separators=(",",":")),encoding="utf-8")
+    for name in ("academy.css","academy.js"):
+        shutil.copyfile(ROOT/"site"/name,destination/name)

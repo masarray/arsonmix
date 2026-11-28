@@ -8,7 +8,7 @@ def once(source, before, after, label):
     return source.replace(before,after,1)
 
 RACK_V2_CSS = """
-/* FX Rack V2: static modular material; shared GAIN/SOF bay stays intact. */
+/* FX Rack V2.1: owner-approved industrial black brushed; shared GAIN/SOF bay stays intact. */
 .console-body .strip .fx-section{background:var(--v13-insert)!important}
 .console-body:not(.collapsed-fx) .strip .fx-section{overflow:hidden!important}
 .console-body.collapsed-fx .strip .fx-section{padding:0 3px!important}
@@ -22,33 +22,33 @@ RACK_V2_CSS = """
 .console-body .strip .fx-section.is-rack-v2>.subhead{
  flex:0 0 26px!important;height:26px!important;min-height:26px!important;
  display:flex;align-items:center;gap:3px;padding:0 3px 0 6px;
- background:linear-gradient(#39464d,#222c32)!important;
- border:1px solid #536067!important;border-bottom-color:#10171c!important;
- box-shadow:inset 0 1px #ffffff16!important;
+ background:repeating-linear-gradient(0deg,#ffffff07 0 1px,#0000000a 1px 2px,transparent 2px 4px),linear-gradient(#292d30,#202326)!important;
+ border:1px solid #555c60!important;border-top-color:#7b8286!important;border-right-color:#353a3d!important;border-bottom-color:#050708!important;
+ border-radius:2px 2px 0 0;box-shadow:inset 0 1px #7a80854a,inset 1px 0 #ffffff0d!important;
 }
 .console-body.collapsed-fx .strip .fx-section.is-rack-v2>.subhead{
  flex:0 0 23px!important;height:23px!important;min-height:23px!important;
 }
 .console-body .strip .fx-section.is-rack-v2>.subhead .hint{
  flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
- font:600 10px/1 'Segoe UI',Arial,sans-serif!important;letter-spacing:.035em;color:#e1e9ed!important;
+ font:600 10px/1 'Segoe UI',Arial,sans-serif!important;letter-spacing:.065em;color:#dfe3e5!important;
 }
 .console-body .strip .fx-section.is-rack-v2>.subhead .push{flex:1 1 0;min-width:0}
-.fx-capacity{flex:none;color:#9daeb6;font:500 10px/1 'Segoe UI',Arial,sans-serif;font-variant-numeric:tabular-nums}
+.fx-capacity{flex:none;color:#9da5a9;font:500 10px/1 'Segoe UI',Arial,sans-serif;font-variant-numeric:tabular-nums}
 .console-body .strip .fx-section.is-rack-v2>.fxslot-list{
  box-sizing:border-box!important;flex:1 1 0!important;min-height:0!important;min-width:0;
- background:#10171c!important;border:1px solid #536067!important;border-top:0!important;
- border-radius:0 0 3px 3px;box-shadow:none!important;padding:2px;
+ background:#0c0f10!important;border:1px solid #555c60!important;border-right-color:#353a3d!important;border-bottom-color:#06090a!important;border-top:0!important;
+ border-radius:0 0 2px 2px;box-shadow:inset 0 1px #0008,inset 1px 0 #0b0e0f!important;padding:2px;
  overflow-y:auto!important;overflow-x:hidden!important;overscroll-behavior:contain;
- scrollbar-width:thin;scrollbar-color:#52646e #10171c;
+ scrollbar-width:thin;scrollbar-color:#4a5054 #101314;
 }
 .console-body .strip .fx-section.is-rack-v2 .fxslot-row{
  box-sizing:border-box;position:relative;display:flex;align-items:center;
  height:28px!important;min-height:28px!important;flex:0 0 28px!important;
  gap:2px;margin:0 0 2px;padding:0 1px;min-width:0;
- border:1px solid #4b5b62!important;border-radius:3px;
- background:linear-gradient(#35434a,#29363e 48%,#202b32)!important;
- box-shadow:inset 0 1px #ffffff12!important;
+ border:1px solid #484e52!important;border-top-color:#64696d!important;border-left-color:#50565a!important;border-right-color:#282d30!important;border-bottom-color:#090c0d!important;border-radius:2px;
+ background:repeating-linear-gradient(0deg,#ffffff05 0 1px,#0000000a 1px 2px,transparent 2px 4px),linear-gradient(#25292b,#202325)!important;
+ box-shadow:inset 0 1px #ffffff08!important;
 }
 .console-body .strip .fx-section.is-rack-v2 .fxslot-row:last-child{margin-bottom:0}
 .console-body .strip .fx-section.is-rack-v2 .fxslot-row:not(.is-empty){cursor:grab;user-select:none;touch-action:none}
@@ -57,17 +57,18 @@ RACK_V2_CSS = """
  flex:1 1 0;min-width:0;max-width:100%;height:24px!important;
  text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;appearance:none;
  background:transparent!important;border:0;padding:0 1px;cursor:pointer;
- color:#e0e8ec!important;font:500 12px/1.2 'Segoe UI',Arial,sans-serif!important;
+ color:#e0e8ec!important;font:500 12px/1.2 'Segoe UI',Arial,sans-serif!important;letter-spacing:-.15px;
 }
 .console-body .strip .fx-section.is-rack-v2 .fx-pick:focus-visible{outline:1px solid #95d8ea;outline-offset:-1px}
 .console-body .strip .fx-section.is-rack-v2 .fxslot-row:not(.is-empty)[data-fx-effective="false"]{
- background:#252e33!important;border-color:#384349!important;box-shadow:none!important;
+ background:repeating-linear-gradient(0deg,#ffffff04 0 1px,transparent 1px 4px),#171b1d!important;
+ border-top-color:#3a4043!important;border-left-color:#353b3e!important;border-right-color:#24282a!important;border-bottom-color:#080a0b!important;box-shadow:none!important;
 }
-.console-body .strip .fx-section.is-rack-v2 .fxslot-row:not(.is-empty)[data-fx-effective="false"] .fx-pick{color:#9ba8ae!important}
+.console-body .strip .fx-section.is-rack-v2 .fxslot-row:not(.is-empty)[data-fx-effective="false"] .fx-pick{color:#8f989c!important}
 .console-body .strip .fx-section.is-rack-v2 .fxslot-row.is-empty{
- background:#17232a!important;border:1px dashed #40535c!important;box-shadow:none!important;
+ background:#101416!important;border:1px dashed #3b4448!important;box-shadow:none!important;
 }
-.console-body .strip .fx-section.is-rack-v2 .fx-pick.empty{color:#91b0c0!important;font-weight:500!important}
+.console-body .strip .fx-section.is-rack-v2 .fx-pick.empty{color:#9aaeb6!important;font-weight:500!important}
 """
 
 def apply_fx_rack_interaction(html, assets=None):
@@ -115,7 +116,7 @@ def apply_fx_rack_interaction(html, assets=None):
         "'+(name==='None'?'Add FX':'Open '+escapeHtml(name))+' · '+escapeHtml(t.name)+' insert '+(i+1)", "accessible full plugin name")
     html=html[:start]+rack+html[stop:]
     # Only the deployed rack/slot glyphs change. SVG inherits the button ink;
-    # round 3.2-unit strokes remain readable at the 12px/11px physical size.
+    # 3.2-unit strokes and the shared centre are preserved by V2.1 geometry.
     for icon, path, count in (
         ("power_settings_new", "M7 5.5a9 9 0 1 0 10 0M12 2v10", 2),
         ("delete_forever", "M6 6l12 12M18 6L6 18", 1),

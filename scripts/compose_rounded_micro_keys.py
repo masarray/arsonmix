@@ -19,11 +19,11 @@ def apply_rounded_micro_keys(assets: Path) -> None:
         css = css.replace(before, after)
     css = css.replace("V20 true-square metal faces", "Rounded rectangular metal faces")
     # The vacant insert is not a control, but it reserves the exact same
-    # horizontal lane as the instantiated 21x17 FX power key.
+    # horizontal lane and height as the instantiated 21x23 FX power key.
     rack = assets / "mixer-fx-rack.css"
     rack_css = rack.read_text(encoding="utf-8")
     old = "flex:0 0 17px;width:17px;height:17px;min-width:17px;"
-    new = "flex:0 0 21px;width:21px;height:17px;min-width:21px;"
+    new = "flex:0 0 21px;width:21px;height:23px;min-width:21px;"
     if rack_css.count(old) != 1:
         raise ValueError("Rounded micro key FX placeholder anchor drift")
     rack_css = rack_css.replace(old, new, 1).replace(
@@ -32,7 +32,7 @@ def apply_rounded_micro_keys(assets: Path) -> None:
     rack.write_text(rack_css, encoding="utf-8")
 
 
-    # Shared recessed face; the button retains its original hit box.
+    # V2.1: shared recessed face; rack hit target grows vertically only.
     rack_key = '.app .console-body .strip button.mx-util-key:is([data-util-kind="fx-main"],[data-util-kind="fx-slot"])[aria-pressed]'
     editor_key = 'body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)'
     # Approved prototype: one normalized circle, all layers share (50,50).
@@ -99,23 +99,25 @@ def apply_rounded_micro_keys(assets: Path) -> None:
  display:block;pointer-events:none;z-index:1;overflow:visible;fill:none;
 }}
 '''
-    # Keep the existing ::before hit envelope and newly refined SVG glyph.
+    # Preserve the SVG glyph and centre; enlarge only rack hit height.
     # FX power and remove share the face; phase and format retain their sprites.
     global_key = rack_key.replace('.console-body', '.console-body.global-fx-bypassed')
-    css += '\n/* Recessed FX power: original 21x17 hit box, circular 17px face. */\n'
+    css += '\n/* FX Rack V2.1: 21x23 hit box, circular 19px face. */\n'
     css += f'{rack_key}{{{palette()}background:transparent;box-shadow:none;isolation:isolate;color:var(--fx-ink);}}\n'
     css += f'{rack_key}[aria-pressed="true"]{{{palette("on")}}}\n'
     css += f'{global_key}{{{palette()}color:var(--fx-ink);background:transparent;}}\n'
-    css += cap(rack_key, 17)
-    css += glyph(rack_key, 9.2)
+    css += f'{rack_key}{{height:23px!important;min-height:23px!important;max-height:23px!important;}}\n'
+    css += cap(rack_key, 19)
+    css += glyph(rack_key, 10.28)
     # Momentary destructive action: neutral socket at rest, red LED only
     # during the existing native button press. Never use aria-pressed or
-    # change the hit envelope, click action, or global FX state.
+    # change the click action or global FX state.
     remove_key = '.app .console-body .strip button.mx-util-key[data-util-kind="fx-remove"]'
     css += f'{remove_key}{{{palette()}--fx-ink:#9a8d91;background:transparent;box-shadow:none;isolation:isolate;color:var(--fx-ink);}}\n'
     css += f'{remove_key}:active:not(:disabled){{{palette("delete")}background:transparent;border:0;box-shadow:none;color:var(--fx-ink);}}\n'
-    css += cap(remove_key, 17)
-    css += glyph(remove_key, 10.0)
+    css += f'{remove_key}{{height:23px!important;min-height:23px!important;max-height:23px!important;}}\n'
+    css += cap(remove_key, 19)
+    css += glyph(remove_key, 11.18)
     path.write_text(css, encoding="utf-8")
 
     # Replace only the shared editor power chrome in the composed owner.
