@@ -240,10 +240,12 @@ function install(){
  const emergency=()=>more.querySelector('[data-native-emergency-output]');
  function syncEmergency(){
    const action=emergency(),mode=action?.dataset.emergencyMode;
-   panicShortcut.hidden=!native||!action;
-   panicShortcut.disabled=!action||action.disabled||mode!=='stop';
-   panicShortcut.ariaDescription=mode==='resume'?'Output stopped · resume from ArSonMix menu':'Emergency stop audio';
-   panicShortcut.setAttribute('aria-label',panicShortcut.ariaDescription);
+   const hidden=!native||!action,disabled=!action||action.disabled||mode!=='stop';
+   const label=mode==='resume'?'Output stopped · resume from ArSonMix menu':'Emergency stop audio';
+   if(panicShortcut.hidden!==hidden)panicShortcut.hidden=hidden;
+   if(panicShortcut.disabled!==disabled)panicShortcut.disabled=disabled;
+   if(panicShortcut.ariaDescription!==label)panicShortcut.ariaDescription=label;
+   if(panicShortcut.getAttribute('aria-label')!==label)panicShortcut.setAttribute('aria-label',label);
    panicShortcut.classList.toggle('is-stopped',mode==='resume');
  }
  panicShortcut.addEventListener('click',()=>{const action=emergency();if(action?.dataset.emergencyMode==='stop'&&!action.disabled)action.click();});

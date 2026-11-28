@@ -10,7 +10,7 @@ from compose_native_peq import apply_native_peq
 from compose_operator_ux import apply_operator_ux
 from compose_clean_ribbon import apply_clean_ribbon
 from compose_rounded_micro_keys import apply_rounded_micro_keys
-from compose_idle_mixer import apply_idle_mixer_policy
+from compose_idle_mixer import apply_idle_mixer_policy, apply_idle_mixer_chrome
 ROOT=Path(__file__).resolve().parents[1]
 p=argparse.ArgumentParser()
 p.add_argument('--out',default='dist-pages')
@@ -102,6 +102,7 @@ canonical_html=apply_operator_ux(canonical_html,buttons_dest/'assets')
 canonical_html=apply_clean_ribbon(canonical_html,buttons_dest/'assets')
 apply_rounded_micro_keys(buttons_dest/'assets')
 canonical_html=apply_idle_mixer_policy(canonical_html)
+apply_idle_mixer_chrome(buttons_dest/'assets')
 # The shipped UI is composed from inline JS as well as owner assets. Check all
 # inline code BEFORE packaging or deployment: a single unterminated string
 # otherwise leaves an empty mixer despite green source/PNG contract tests.

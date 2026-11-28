@@ -9,7 +9,7 @@ from compose_native_peq import apply_native_peq
 from compose_operator_ux import apply_operator_ux
 from compose_clean_ribbon import apply_clean_ribbon
 from compose_rounded_micro_keys import apply_rounded_micro_keys
-from compose_idle_mixer import apply_idle_mixer_policy
+from compose_idle_mixer import apply_idle_mixer_policy, apply_idle_mixer_chrome
 ROOT=Path(__file__).resolve().parents[1]
 DST=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else ROOT/'dist-pages'
 gui=DST/'preview'
@@ -60,6 +60,7 @@ with tempfile.TemporaryDirectory(prefix="armix-operator-contract-") as td:
     expected=apply_operator_ux(expected,owned)
     expected=apply_clean_ribbon(expected,owned)
     apply_rounded_micro_keys(owned)
+    apply_idle_mixer_chrome(owned)
     composed_css={name:(owned/name).read_text(encoding="utf-8") for name in owners}
 # Stage C: the source HTML remains byte-exact, but the 18 deployed CSS files
 # contain only proven cascade winners. Verify every *generated* byte and query

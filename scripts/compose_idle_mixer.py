@@ -31,4 +31,26 @@ def apply_idle_mixer_policy(html: str) -> str:
     if html.count(old) != 1:
         raise ValueError("Passive WIRE preview anchor drift")
     html = html.replace(old, "", 1)
+    # No owner remains for the passive preview state.
+    if html.count("wireHoverId=null") != 5:
+        raise ValueError("Passive WIRE state anchor drift")
+    html = html.replace(",wireHoverId=null", "").replace("wireHoverId=null;", "")
     return without_mixer_tooltips(html)
+
+def apply_idle_mixer_chrome(assets) -> None:
+    """Remove actual expensive passive-hover rules from the existing owner.
+
+    Never add an override stylesheet; preserve base material, active/selected,
+    keyboard focus, WIRE jack intent and all popup/menu interaction cues.
+    """
+    path = assets / "mixer-chrome-material.css"
+    css = path.read_text(encoding="utf-8")
+    rules = (
+        ".console-body .strip-identity-top:hover{filter:brightness(1.10)!important}",
+        ".console-body .switch-section .switch:hover{border-color:#91a9b3!important;filter:brightness(1.05)!important}",
+    )
+    for rule in rules:
+        if css.count(rule) != 1:
+            raise ValueError("Passive mixer paint anchor drift: " + rule)
+        css = css.replace(rule, "", 1)
+    path.write_text(css, encoding="utf-8")

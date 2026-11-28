@@ -265,7 +265,8 @@ list(APPEND ARMIX_APPROVED_GUI_SOURCE_INPUTS
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/anti-noiz/web/native_entry.mjs"
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build_approved_native_gui.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build_pages.py"
-    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/compose_native_peq.py")
+    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/compose_native_peq.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/compose_idle_mixer.py")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ARMIX_APPROVED_GUI_SOURCE_INPUTS})
 execute_process(
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build_approved_native_gui.py"

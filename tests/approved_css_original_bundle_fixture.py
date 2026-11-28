@@ -18,6 +18,7 @@ from approved_fx_rack_power import apply_authoritative_fx_power
 from compose_native_peq import apply_native_peq
 from compose_clean_ribbon import apply_clean_ribbon
 from compose_rounded_micro_keys import apply_rounded_micro_keys
+from compose_idle_mixer import apply_idle_mixer_chrome
 from compose_operator_ux import apply_operator_ux
 from approved_fx_rack_interaction import apply_fx_rack_interaction
 ORIGINAL_LINK = re.compile(
@@ -54,6 +55,7 @@ def restore_original_css_bundle(bundle: Path) -> None:
     composed = apply_operator_ux(composed, assets)
     composed = apply_clean_ribbon(composed, assets)
     apply_rounded_micro_keys(assets)
+    apply_idle_mixer_chrome(assets)
     # Fail closed before the browser if reconstruction omitted a composer.
     # Regenerate in memory only; leave every unoptimized owner intact for
     # the independent computed-style and exact-pixel differential check.

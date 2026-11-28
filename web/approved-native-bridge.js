@@ -873,10 +873,13 @@
     const admitted=wireVM.sofAvailable(logicalView||next,!!scope?.toggleSof);
     const toggle=document.getElementById("sofToggle"),target=document.getElementById("sofTarget");
     for(const el of [toggle,target])if(el){
-      el.style?.setProperty?.("display",el===toggle||admitted?"":"none","important");
-      el.disabled=!admitted;
-      el.ariaDescription=admitted?"Flip channel faders to selected SEND levels":
-        "Sends on Faders awaits an editable mixer workspace";
+      const display=el===toggle||admitted?"":"none";
+      if(el.style&&(el.style.getPropertyValue("display")!==display||
+          (display&&el.style.getPropertyPriority("display")!=="important")))
+        el.style.setProperty("display",display,"important");
+      if(el.disabled===admitted)el.disabled=!admitted;
+      setFxReadbackAttribute(el,"aria-description",admitted?"Flip channel faders to selected SEND levels":
+        "Sends on Faders awaits an editable mixer workspace");
     }
     if(!admitted&&scope?.sofEnabled)scope.toggleSof(false);
   }
@@ -1863,10 +1866,11 @@
     const button=document.getElementById("addTrack");
     if(!button)return;
     const available=canCreateNativeTrack(next);
-    button.disabled=!available || !!pendingBusCreate ||
+    const disabled=!available || !!pendingBusCreate ||
       !!pendingTrackDelete || !!pendingLogical;
-    button.ariaDescription=available?"Add a stereo audio track routed to MAIN":
-      "Connect a verified audio device in Audio I/O to add tracks";
+    if(button.disabled!==disabled)button.disabled=disabled;
+    setFxReadbackAttribute(button,"aria-description",available?"Add a stereo audio track routed to MAIN":
+      "Connect a verified audio device in Audio I/O to add tracks");
   }
   // Both audio-track and BUS addition retain the structural lease until
   // a strictly newer independently accepted ChannelId roster proves the
@@ -2728,18 +2732,21 @@
   function syncEmergencyOutputControl(d) {
     if(!muteBtn)return;
     const panic=hardware?.raw?.operatorOutputMuted===true;
-    muteBtn.dataset.emergencyMode=panic?"resume":"stop";
+    const mode=panic?"resume":"stop";
+    if(muteBtn.dataset.emergencyMode!==mode)muteBtn.dataset.emergencyMode=mode;
     const label=panic?"Resume after emergency stop":"Emergency stop audio";
     if(muteBtn.textContent!==label)muteBtn.textContent=label;
-    muteBtn.disabled=panic?!deviceReady():d?.outputArmed!==true;
+    const disabled=panic?!deviceReady():d?.outputArmed!==true;
+    if(muteBtn.disabled!==disabled)muteBtn.disabled=disabled;
     if(resumeOutputBtn){
-      resumeOutputBtn.hidden=!panic;
-      resumeOutputBtn.disabled=!deviceReady();
-      resumeOutputBtn.ariaDescription=resumeOutputBtn.disabled?"Verify the device and routing in Audio I/O":
-        "Resume the verified MAIN output";
+      if(resumeOutputBtn.hidden===panic)resumeOutputBtn.hidden=!panic;
+      const resumeDisabled=!deviceReady();
+      if(resumeOutputBtn.disabled!==resumeDisabled)resumeOutputBtn.disabled=resumeDisabled;
+      setFxReadbackAttribute(resumeOutputBtn,"aria-description",resumeDisabled?"Verify the device and routing in Audio I/O":
+        "Resume the verified MAIN output");
     }
-    muteBtn.ariaDescription=panic?"Resume only the verified native route":
-      "Emergency stop · normal device recovery is automatic";
+    setFxReadbackAttribute(muteBtn,"aria-description",panic?"Resume only the verified native route":
+      "Emergency stop · normal device recovery is automatic");
   }
   // Output patching is rendered from physical native readback, never a
   // second routing state. Repainting only on changes avoids 12 Hz DOM churn.
@@ -5068,9 +5075,10 @@
     const values=options.includes(current)?options:[current];
     const sig=JSON.stringify(values);
     if(select.dataset.signature!==sig){select.replaceChildren(...values.map(x=>new Option(x?x+" samples":"—",x)));select.dataset.signature=sig;}
-    select.value=current;
-    select.disabled=!ready||deviceBusy()||matrixBusy()||!!(devicePanel&&!devicePanel.hidden)||values.length<2;
-    select.ariaDescription=deviceBusy()?"Applying buffer…":"Buffer samples · verified driver choices";
+    if(select.value!==current)select.value=current;
+    const disabled=!ready||deviceBusy()||matrixBusy()||!!(devicePanel&&!devicePanel.hidden)||values.length<2;
+    if(select.disabled!==disabled)select.disabled=disabled;
+    setFxReadbackAttribute(select,"aria-description",deviceBusy()?"Applying buffer…":"Buffer samples · verified driver choices");
   }
   function requestRibbonBuffer(value){
     const fresh=deviceVM.setupDraft(deviceInventory);

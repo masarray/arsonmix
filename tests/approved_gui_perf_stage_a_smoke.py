@@ -25,21 +25,30 @@ async def main():
             assert await page.evaluate("window.ArSonMixPerf.active") is False
             assert await page.evaluate("window.ArSonMixPerf.last") is None
             assert await page.locator("[title]").count() == 0
-            # Passive WIRE route crossings must not rebuild SVG or emit titles.
-            await page.evaluate("""()=>{const svg=document.getElementById('wireLayer');
-              window.__idleWireMutations=[];
-              window.__idleWireObserver=new MutationObserver(rs=>window.__idleWireMutations.push(...rs.map(r=>r.type)));
-              window.__idleWireObserver.observe(svg,{childList:true,subtree:true,attributes:true});
-              window.__idleTitleMutations=[];
-              window.__idleTitleObserver=new MutationObserver(rs=>window.__idleTitleMutations.push(...rs));
-              window.__idleTitleObserver.observe(document.documentElement,{subtree:true,attributes:true,attributeFilter:['title']});
+            # The original handler always redrew on a non-source IN crossing.
+            # Observe synchronously in the same browser task to avoid unrelated
+            # ResizeObserver/startup geometry updates contaminating the result.
+            idle = await page.evaluate("""()=>{
+              const svg=document.getElementById('wireLayer');
+              const input=document.querySelector('#tracks .strip[data-id="2"] [data-action="wireRoute"]');
+              if(!svg||!input)return {missing:true};
+              const observer=new MutationObserver(()=>{});
+              observer.observe(svg,{childList:true,subtree:true,attributes:true});
+              const titles=new MutationObserver(()=>{});
+              titles.observe(document.documentElement,{subtree:true,attributes:true,attributeFilter:['title']});
+              for(let i=0;i<30;i++){
+                input.dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));
+                input.dispatchEvent(new PointerEvent('pointerout',{bubbles:true,pointerType:'mouse'}));
+              }
+              const result={wire:observer.takeRecords().length,titles:titles.takeRecords().length};
+              observer.disconnect();titles.disconnect();return result;
             }""")
-            await page.locator('#tracks .strip[data-id="1"] [data-action="wireRoute"]').first.evaluate(
-                """e=>{for(let i=0;i<30;i++){e.dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}));
-                 e.dispatchEvent(new PointerEvent('pointerout',{bubbles:true,pointerType:'mouse'}));}}""")
-            assert await page.evaluate("window.__idleWireMutations.length")==0
-            assert await page.evaluate("window.__idleTitleMutations.length")==0
-            await page.evaluate("window.__idleWireObserver.disconnect();window.__idleTitleObserver.disconnect()")
+            assert idle == {"wire": 0, "titles": 0}, idle
+            identity = page.locator("#tracks .strip[data-id='1'] .strip-identity-top")
+            normal = await identity.evaluate("e=>getComputedStyle(e).filter")
+            await identity.hover()
+            assert normal == "none" and await identity.evaluate("e=>getComputedStyle(e).filter") == normal
+            assert await page.locator("[title]").count() == 0
 
             assert await page.locator(".mx-hw-key[data-hw-kind='mute']").count() > 0
             before = await page.locator(".mx-hw-key[data-hw-kind='mute']").first.evaluate(
