@@ -141,6 +141,48 @@ def main():
             "schema":"arsonmix.hotkey-registry.v1",
             "sessionId":mapping["sessionId"],"entries":[registered]})
 
+        # A dropped ACK must not leave global shortcuts disabled or the
+        # registry permanently locked. Use Chromium virtual time, no sleeps.
+        page.clock.install()
+        page.locator("#armixHotkeyRegisterOpen").click()
+        registry.locator(".hk-row").first.get_by_role("button",name="Edit").click()
+        page.keyboard.press("F10")
+        card.locator("[data-hk-save]").click()
+        assert page.evaluate("""()=>window.__events.filter(e=>
+            e.name==='arMixHotkeyCapture').at(-1).payload.enabled""")==False
+        missing=page.evaluate("""()=>window.__events.filter(e=>
+            e.name==='arMixHotkeyIntent'&&e.payload.operation==='REGISTER').at(-1).payload""")
+        assert missing["mapping"]["vk"]==0x79
+        # Pending save does not consume keyboard input, and blur dismisses
+        # capture without discarding the transaction's confirmation state.
+        page.evaluate("""()=>{window.__hkKeySeen=0;document.addEventListener(
+            'keydown',()=>window.__hkKeySeen++); }""")
+        page.keyboard.press("F9")
+        assert page.evaluate("()=>window.__hkKeySeen")==1
+        page.evaluate("()=>window.dispatchEvent(new Event('blur'))")
+        assert card.is_hidden()
+        assert page.evaluate("""()=>window.__events.filter(e=>
+            e.name==='arMixHotkeyCapture').at(-1).payload.enabled""")==False
+        before=page.evaluate("""()=>window.__events.filter(e=>
+            e.name==='arMixHotkeyIntent'&&e.payload.operation==='REGISTER').length""")
+        page.clock.fast_forward(5100)
+        assert "Confirmation unavailable" in registry.locator("[data-hk-feedback]").inner_text()
+        assert page.evaluate("""()=>window.__events.filter(e=>
+            e.name==='arMixHotkeyIntent'&&e.payload.operation==='REGISTER').length""")==before
+        assert page.evaluate("""()=>window.__events.filter(e=>
+            e.name==='arMixHotkeyIntent').at(-1).payload.operation""")=="LIST"
+        # Host may have committed despite the lost ACK. Fresh authoritative
+        # readback must be visible; no duplicate save or optimistic success.
+        committed={**missing["mapping"],"status":"REGISTERED"}
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1",
+            "sessionId":mapping["sessionId"],"entries":[committed]})
+        assert "F10" in registry.locator(".hk-row").first.inner_text()
+        registry.locator(".hk-row").first.get_by_role("button",name="Edit").click()
+        assert card.is_visible()
+        card.locator("[data-hk-cancel]").click()
+        registry.locator("[data-hk-register-close]").click()
+
         # Last Touched is NEVER fabricated: without a vendor gesture the
         # browser offers a genuine parameter browse fallback.
         row.click(button="right")

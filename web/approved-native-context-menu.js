@@ -297,6 +297,8 @@
     let hotkeyEntries=[],hotkeySession="",hotkeyPending=null,hotkeyEdit=null;
     let hotkeyChord=null,hotkeyTarget=null,dragHotkey=null;
     let hotkeySerial=0;
+    let hotkeyPendingTimer=0;
+    const hotkeyRequestTimeoutMs=5000;
     const nextHotkeyRequest=()=> "hotkey-ui-"+Date.now().toString(36)+"-"+(++hotkeySerial);
     const activeNative=()=>hooks.state?.()?.current;
     function eligibleHotkey(track,operation) {
@@ -446,6 +448,37 @@
     function requestHotkeyList(){
       backend.emitEvent("arMixHotkeyIntent",{operation:"LIST"});
     }
+    // One bounded transaction; a missing bridge ACK/readback never leaves
+    // keyboard capture or the mutation controls permanently locked.
+    function clearHotkeyPending(){
+      clearTimeout(hotkeyPendingTimer);hotkeyPendingTimer=0;hotkeyPending=null;
+    }
+    function unconfirmedHotkey(message){
+      const showRegistry=!hotkeyCard.hidden&&document.hasFocus();
+      clearHotkeyPending();
+      closeHotkeyCapture();
+      hotkeyRegister.querySelector("[data-hk-feedback]").textContent=message;
+      // Never replay an ambiguous mutation. The host may have committed it.
+      if(showRegistry)openHotkeyRegister();
+      else requestHotkeyList();
+    }
+    function submitHotkeyMutation(kind,mapping){
+      if(hotkeyPending)return;
+      const requestId=nextHotkeyRequest();
+      hotkeyPending={kind,requestId,mapping};
+      hotkeyPendingTimer=setTimeout(()=>{
+        if(hotkeyPending?.requestId===requestId)
+          unconfirmedHotkey("Confirmation unavailable · check refreshed shortcuts before retry");
+      },hotkeyRequestTimeoutMs);
+      try{
+        // Release capture immediately, not only after a native reply.
+        setHotkeyCapture(false);
+        backend.emitEvent("arMixHotkeyIntent",kind==="REGISTER"?
+          {operation:kind,requestId,mapping}:{operation:kind,requestId,mappingId:mapping.id});
+      }catch{
+        unconfirmedHotkey("Native connection interrupted · check shortcuts before retry");
+      }
+    }
     function hotkeyLabel(mapping){
       if(mapping.operation==="PANIC_MUTE")return "Emergency Output Mute";
       const name=activeNative()?.graph?.channels?.find(c=>c.id===mapping.channelId)?.name;
@@ -521,9 +554,7 @@
               paramName:mapping.paramName,
               label:title,scope:mapping.scope},mapping);
             else {
-              hotkeyPending={requestId:nextHotkeyRequest(),kind:"DELETE",mapping};
-              backend.emitEvent("arMixHotkeyIntent",{
-                operation:"DELETE",requestId:hotkeyPending.requestId,mappingId:mapping.id});
+              submitHotkeyMutation("DELETE",mapping);
             }
           });
           actions.appendChild(button);
@@ -541,10 +572,10 @@
     }
     function closeHotkeyCapture(){
       hotkeyCard.hidden=true;hotkeyTarget=null;hotkeyEdit=null;hotkeyChord=null;
-      if(!hotkeyPending)setHotkeyCapture(false);
+      setHotkeyCapture(false);
     }
     function openHotkeyCapture(target,editing=null){
-      if(!target)return;
+      if(!target||hotkeyPending)return;
       closeHotkeyCapture();hotkeyTarget={...target};hotkeyEdit=editing;
       hotkeyCard.querySelector("[data-hk-title]").textContent=
         editing?"CHANGE HOTKEY":"ASSIGN HOTKEY";
@@ -575,9 +606,9 @@
       return specialKeys[code]?.[0]??null;
     }
     document.addEventListener("keydown",e=>{
-      if(hotkeyCard.hidden)return;
+      if(hotkeyCard.hidden||hotkeyPending)return;
       e.preventDefault();e.stopImmediatePropagation();
-      if(e.repeat||hotkeyPending)return;
+      if(e.repeat)return;
       // Modifier-only press is normal while composing a chord, not an error.
       if(/^(Control|Alt|Shift|Meta)(Left|Right)$/.test(e.code)||e.key==="AltGraph")return;
       const vk=keyToVk(e.code,e.key),modifiers=(e.altKey?1:0)|
@@ -592,9 +623,8 @@
       }
       hotkeyCard.querySelector("[data-hk-save]").disabled=!hotkeyChord;
     },true);
-    // Do not leave all shortcuts paused after switching to another app
-    // with a capture dialog open. Pending Save retains its native ACK.
-    window.addEventListener("blur",()=>{if(!hotkeyCard.hidden&&!hotkeyPending)closeHotkeyCapture();});
+    // Window blur below always releases capture; a pending mutation retains
+    // only its bounded confirmation state, not the keyboard.
     hotkeyCard.addEventListener("click",e=>{
       if(e.target.closest("[data-hk-cancel]"))return closeHotkeyCapture();
       if(!e.target.closest("[data-hk-save]")||!hotkeyTarget||!hotkeyChord||
@@ -611,11 +641,9 @@
           {catalogId:hotkeyTarget.catalogId,paramId:hotkeyTarget.paramId,
            paramName:hotkeyTarget.paramName}:{})
       };
-      hotkeyPending={kind:"REGISTER",requestId:nextHotkeyRequest(),mapping};
       $("armixHkError").textContent="Registering and saving in native host…";
       hotkeyCard.querySelector("[data-hk-save]").disabled=true;
-      backend.emitEvent("arMixHotkeyIntent",{
-        operation:"REGISTER",requestId:hotkeyPending.requestId,mapping});
+      submitHotkeyMutation("REGISTER",mapping);
     });
     hotkeyRegister.addEventListener("click",e=>{
       if(e.target.closest("[data-hk-register-close]")){
@@ -641,7 +669,7 @@
           hotkeyRegister.querySelector("[data-hk-feedback]").textContent=
             state.errorCode||"Native registration rejected";
           hotkeyCard.querySelector("[data-hk-save]").disabled=!hotkeyChord;
-          hotkeyPending=null;
+          clearHotkeyPending();
           if(!hotkeyCard.hidden){
             if(document.hasFocus())setHotkeyCapture(true);
             else closeHotkeyCapture();
@@ -664,10 +692,11 @@
             found.catalogId===p.mapping.catalogId&&
             found.paramId===p.mapping.paramId));
         if(confirmed){
-          hotkeyPending=null;if(p.kind==="REGISTER")closeHotkeyCapture();
+          clearHotkeyPending();
+          if(p.kind==="REGISTER")closeHotkeyCapture();
+          hotkeyRegister.querySelector("[data-hk-feedback]").textContent="";
         }else{
-          hotkeyPending=null;
-          $("armixHkError").textContent="Native readback mismatch; refresh before retry";
+          unconfirmedHotkey("Native readback mismatch · check refreshed shortcuts before retry");
         }
       }
       paintHotkeyRegister();
@@ -777,9 +806,7 @@
          const existing=hotkeyEntries.find(m=>sameHotkeyTarget(m,selected));
          dismissMenu();
          if(existing&&!hotkeyPending){
-           hotkeyPending={requestId:nextHotkeyRequest(),kind:"DELETE",mapping:existing};
-           backend.emitEvent("arMixHotkeyIntent",{operation:"DELETE",
-             requestId:hotkeyPending.requestId,mappingId:existing.id});
+           submitHotkeyMutation("DELETE",existing);
          }
          return;
        }
@@ -872,7 +899,7 @@
     },true);
     window.addEventListener("blur",()=>{
       dismissMenu();
-      if(!hotkeyCard.hidden && !hotkeyPending)closeHotkeyCapture();
+      if(!hotkeyCard.hidden)closeHotkeyCapture();
     });
     window.addEventListener("resize",dismissMenu);
     document.addEventListener("scroll",dismissMenu,true);
