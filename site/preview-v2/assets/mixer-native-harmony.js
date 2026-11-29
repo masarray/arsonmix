@@ -17,7 +17,7 @@ root.innerHTML=`
    <span class="mx-harm-logo" aria-hidden="true">◈</span>
    <span class="mx-harm-brand">Harmonice</span>
    <span class="mx-harm-channel" id="mxHChannel"></span>
-   <select id="mxHPreset" aria-label="Harmonice preset" title="Preset">
+   <select id="mxHPreset" aria-label="Harmonice preset" aria-description="Preset">
     <option value="custom">Custom</option>
     <option value="doubleLight">Double Light</option><option value="doubleWide">Double Wide</option>
     <option value="duo">Natural Duo</option><option value="trio">Soft Trio</option>
@@ -26,11 +26,11 @@ root.innerHTML=`
     <option value="popChorus">Pop Chorus</option><option value="gospelEnsemble">Gospel Ensemble</option>
    </select>
    <button type="button" id="mxHSaveAs" class="mx-harm-preset-tool"
-     title="Save As · My Presets" aria-label="Save As user preset" disabled>＋ Save As</button>
+     aria-description="Save As · My Presets" aria-label="Save As user preset" disabled>＋ Save As</button>
    <button type="button" id="mxHManage" class="mx-harm-preset-tool"
-     aria-label="Manage selected user preset" title="Manage My Preset" disabled>···</button>
-   <button type="button" class="mx-harm-power" id="mxHPower" aria-label="Harmonice state unavailable" aria-pressed="false" data-fx-state="unknown" title="FX STATE UNAVAILABLE" disabled>⏻</button>
-   <button type="button" class="mx-harm-close" id="mxHClose" aria-label="Close Harmonice" title="Close Harmonice"></button>
+     aria-label="Manage selected user preset" aria-description="Manage My Preset" disabled>···</button>
+   <button type="button" class="mx-harm-power" id="mxHPower" aria-label="Harmonice state unavailable" aria-pressed="false" data-fx-state="unknown" aria-description="FX STATE UNAVAILABLE" disabled>⏻</button>
+   <button type="button" class="mx-harm-close" id="mxHClose" aria-label="Close Harmonice" aria-description="Close Harmonice"></button>
   </header>
   <div id="mxHPresetMenu" class="mx-harm-preset-menu" hidden aria-label="My Presets actions">
    <button type="button" id="mxHSaveExisting">Save / Overwrite…</button>
@@ -115,7 +115,7 @@ const sliderDefs=[["color","COLOR",0,100,.1],["space","SPACE",0,100,.1],
                   ["wet","WET",0,100,.1],["gainDb","GAIN",-24,12,.1]];
 for(const [key,label,min,max,step] of sliderDefs){
  const box=document.createElement("label");box.className="mx-harm-slider";
- box.innerHTML=`<span class="mx-harm-dial-face" aria-hidden="true"><i class="mx-harm-dial-pointer"></i></span><span class="mx-harm-dial-label">${label}</span><output data-out="${key}"></output><input data-field="${key}" type="range" min="${min}" max="${max}" step="${step}" aria-label="${label}" title="Drag or hover + wheel · Shift for fine control · Arrow keys">`;
+ box.innerHTML=`<span class="mx-harm-dial-face" aria-hidden="true"><i class="mx-harm-dial-pointer"></i></span><span class="mx-harm-dial-label">${label}</span><output data-out="${key}"></output><input data-field="${key}" type="range" min="${min}" max="${max}" step="${step}" aria-label="${label}" aria-description="Drag or hover + wheel · Shift for fine control · Arrow keys">`;
  el("mxHSliders").append(box);
 }
 const fresh=()=>({key:0,scale:0,voices:3,voiceMode:0,correction:false,
@@ -278,11 +278,11 @@ function syncPower(){
  power.dataset.fxState=fxState;
  power.disabled=fxState==="unknown"||fxState==="rack-off";
  power.setAttribute("aria-pressed",String(fxState==="on"));
- power.title=fxState==="on"?"HARMONY ON · click to bypass":
+ power.ariaDescription=fxState==="on"?"HARMONY ON · click to bypass":
   fxState==="off"?"HARMONY BYPASSED · click to enable":
   fxState==="rack-off"?"FX RACK BYPASSED · enable rack first":
   "HARMONY STATE UNAVAILABLE";
- power.setAttribute("aria-label",power.title);
+ power.setAttribute("aria-label",power.ariaDescription);
 }
 function paint(){
  const v=latest||pending?.settings||
