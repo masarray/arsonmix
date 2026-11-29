@@ -45,25 +45,29 @@ def check_geometry(page,width,presentation):
   material=strip.evaluate("""e=>{
    const read=(n,p=null)=>{const s=getComputedStyle(n,p);
     return {grain:s.backgroundImage.includes('data:image/png;base64,'),
-     image:s.backgroundImage==='none',color:s.backgroundColor,shadow:s.boxShadow};};
+     image:s.backgroundImage==='none',gradient:s.backgroundImage.includes('linear-gradient'),color:s.backgroundColor,shadow:s.boxShadow,pointer:s.pointerEvents,z:s.zIndex,content:s.content};};
    return {body:read(e),...Object.fromEntries(
     ['route-section','pan-section','send-section','switch-section','fader-section',
      'fader-workspace','fader-box','fader-head','meter-box','bottom-section']
      .map(k=>[k,read(e.querySelector('.'+k))])),
-    cavity:read(e.querySelector('.fader-box'),'::before')};
+    cavity:read(e.querySelector('.fader-box'),'::before'),glass:read(e.querySelector('.meter-box'),'::after')};
   }""")
   for k in ('body','switch-section','fader-section'):
    assert material[k]['grain'],(width,presentation,k,material[k])
-  for k in ('route-section','pan-section','send-section','bottom-section','fader-workspace','fader-box'):
+  for k in ('route-section','pan-section','send-section','bottom-section','fader-workspace'):
    assert material[k]['image'] and material[k]['color']=='rgba(0, 0, 0, 0)',(width,presentation,k,material[k])
-  for k in ('fader-head','meter-box','cavity'):
-   assert material[k]['color'] in ('rgb(23, 26, 28)','rgb(25, 28, 30)') and 'inset' in material[k]['shadow'],(width,presentation,k,material[k])
+  assert material['fader-box']['color']=='rgb(40, 43, 45)',(width,presentation,material['fader-box'])
+  assert material['cavity']['grain'] and 'inset' in material['cavity']['shadow'],(width,presentation,material['cavity'])
+  assert material['fader-head']['color']=='rgb(23, 26, 28)' and 'inset' in material['fader-head']['shadow'],(width,presentation,material['fader-head'])
+  assert material['meter-box']['color']=='rgb(9, 12, 14)' and 'inset' in material['meter-box']['shadow'],(width,presentation,material['meter-box'])
+  assert material['glass']['gradient'] and not material['glass']['grain'] and material['glass']['pointer']=='none' and material['glass']['z']=='5' and material['glass']['content']!='none',(width,presentation,material['glass'])
   if not page.locator('.console-body').evaluate("e=>e.classList.contains('collapsed-send')"):
    for k in ('.wire-deck','.wire-tray'):
     if strip.locator(k).count()==0 and strip!=root: continue # MAIN may have no patch tray
     assert strip.locator(k).first.evaluate("e=>getComputedStyle(e).backgroundImage.includes('data:image/png;base64,')"),(width,presentation,k,'legacy WIRE paint')
- for selector in ('.section-rail','.window-title.armix-ribbon-nav','#armix-ribbon-commands'):
-  assert page.locator(selector).first.evaluate("e=>getComputedStyle(e).backgroundImage.includes('data:image/png;base64,')"),(width,presentation,selector,'legacy shell paint')
+ assert page.locator('.section-rail').first.evaluate("e=>getComputedStyle(e).backgroundImage.includes('data:image/png;base64,')"),(width,presentation,'rail material')
+ for selector in ('.window-title.armix-ribbon-nav','#armix-ribbon-commands'):
+  assert page.locator(selector).first.evaluate("""e=>{const s=getComputedStyle(e);return s.backgroundImage.includes('linear-gradient')&&!s.backgroundImage.includes('data:image/png;base64,')&&s.backgroundColor==='rgb(9, 12, 14)';}"""),(width,presentation,selector,'optical black glass')
  assert page.locator("#master .strip .fx-section").count()==1, \
         (width,presentation,"pinned Master has no rack")
  for channel in ('1',):

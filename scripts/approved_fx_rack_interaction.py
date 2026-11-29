@@ -15,17 +15,17 @@ RACK_V2_CSS = """
 .console-body.collapsed-fx .strip .fxslot-list,.console-body.narrow .strip .fxslot-list{display:none!important}
 .console-body .strip .fx-section>.subhead{
  box-sizing:border-box!important;
- background:var(--armix-panel)!important;background-size:256px 128px,100% 100%!important;
- border:1px solid #62676a!important;border-bottom-color:#181b1d!important;
+ background:var(--armix-panel)!important;background-size:100% 100%,256px 128px,100% 100%!important;
+ border:1px solid #484d50!important;border-bottom-color:#181b1d!important;
  border-radius:2px 2px 0 0;box-shadow:var(--armix-relief)!important;
 }
 .console-body .strip .fx-section.is-rack-v2>.subhead{
  flex:0 0 26px!important;height:26px!important;min-height:26px!important;
  display:flex;align-items:center;gap:3px;padding:0 3px 0 6px;
- background:var(--armix-grain),linear-gradient(#363a3d,#2e3235)!important;
- background-size:256px 128px,100% 100%!important;
- border:1px solid #555c60!important;border-top-color:#8b9093!important;border-left-color:#666b6e!important;border-right-color:#222628!important;border-bottom-color:#080a0b!important;
- border-radius:2px 2px 0 0;box-shadow:inset 0 1px #c4c8cc39!important;
+ background:var(--armix-panel)!important;
+ background-size:100% 100%,256px 128px,100% 100%!important;
+ border:1px solid #555c60!important;border-top-color:#64696c!important;border-left-color:#666b6e!important;border-right-color:#222628!important;border-bottom-color:#080a0b!important;
+ border-radius:2px 2px 0 0;box-shadow:inset 0 1px #c4c8cc1a!important;
 }
 .console-body.collapsed-fx .strip .fx-section.is-rack-v2>.subhead{
  flex:0 0 23px!important;height:23px!important;min-height:23px!important;
@@ -38,9 +38,9 @@ RACK_V2_CSS = """
 .fx-capacity{flex:none;color:#9da5a9;font:500 10px/1 'Segoe UI',Arial,sans-serif;font-variant-numeric:tabular-nums}
 .console-body .strip .fx-section.is-rack-v2>.fxslot-list{
  box-sizing:border-box!important;flex:1 1 0!important;min-height:0!important;min-width:0;
- background:linear-gradient(#111416bf,#111416bf),var(--armix-grain),#111416!important;
+ background:linear-gradient(#111416e0,#111416e0),var(--armix-grain),#111416!important;
  background-size:100% 100%,256px 128px!important;
- border:1px solid #232729!important;border-right-color:#62676a!important;border-bottom-color:#62676a!important;border-top:0!important;
+ border:1px solid #232729!important;border-right-color:#484d50!important;border-bottom-color:#484d50!important;border-top:0!important;
  border-radius:0 0 2px 2px;box-shadow:var(--armix-inset)!important;padding:2px;
  overflow-y:auto!important;overflow-x:hidden!important;overscroll-behavior:contain;
  scrollbar-width:thin;scrollbar-color:#4a5054 #101314;
@@ -49,9 +49,9 @@ RACK_V2_CSS = """
  box-sizing:border-box;position:relative;display:flex;align-items:center;
  height:28px!important;min-height:28px!important;flex:0 0 28px!important;
  gap:2px;margin:0 0 2px;padding:0 1px;min-width:0;
- border:1px solid #484e52!important;border-top-color:#6c7174!important;border-left-color:#54595c!important;border-right-color:#24282a!important;border-bottom-color:#080a0b!important;border-radius:2px;
- background:var(--armix-grain),linear-gradient(#373b3e,#303437)!important;
- background-size:256px 128px,100% 100%!important;
+ border:1px solid #484e52!important;border-top-color:#555a5d!important;border-left-color:#54595c!important;border-right-color:#24282a!important;border-bottom-color:#080a0b!important;border-radius:2px;
+ background:var(--armix-chassis)!important;
+ background-size:100% 100%,256px 128px,100% 100%!important;
  box-shadow:inset 0 1px #ffffff12!important;
 }
 .console-body .strip .fx-section.is-rack-v2 .fxslot-row:last-child{margin-bottom:0}
@@ -65,7 +65,7 @@ RACK_V2_CSS = """
 }
 .console-body .strip .fx-section.is-rack-v2 .fx-pick:focus-visible{outline:1px solid #95d8ea;outline-offset:-1px}
 .console-body .strip .fx-section.is-rack-v2 .fxslot-row:not(.is-empty)[data-fx-effective="false"]{
- background:linear-gradient(#20242699,#20242699),var(--armix-grain),#202426!important;
+ background:linear-gradient(#202426d9,#202426d9),var(--armix-grain),#202426!important;
  background-size:100% 100%,256px 128px!important;
  border-top-color:#42484b!important;border-left-color:#393e41!important;border-right-color:#24282a!important;border-bottom-color:#080a0b!important;box-shadow:none!important;
 }
