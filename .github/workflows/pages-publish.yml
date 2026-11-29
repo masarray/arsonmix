@@ -15,6 +15,8 @@ on:
       - 'scripts/build_pages.py'
       - 'scripts/build_release_catalog.py'
       - 'scripts/build_cloudflare_pages.py'
+      - 'scripts/promote_approved_gui.py'
+      - 'config/approved_gui_promotion.json'
       - 'tests/test_cloudflare_pages_build.py'
       - 'tests/test_release_catalog.py'
       - 'tests/landing_page_download_contract_test.py'
@@ -176,6 +178,12 @@ jobs:
           python -m pip install playwright
           python -m playwright install --with-deps chromium
           python tests/landing_page_browser_smoke.py
+      - name: Promote exact Chromium-qualified static GUI (no Windows)
+        if: ${{ steps.guard.outputs.fresh == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ARSONMIX_PUBLIC_URL: ${{ steps.pages.outputs.base_url }}
+        run: python scripts/promote_approved_gui.py --out dist-pages --main-sha "$(git rev-parse HEAD)" --branch main
       - name: Upload site bundle
         if: ${{ steps.guard.outputs.fresh == 'true' }}
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
