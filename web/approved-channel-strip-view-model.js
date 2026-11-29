@@ -91,9 +91,15 @@
     if(!pending)return "NONE";
     if(epoch && epoch!==pending.epoch)return "STALE";
     if(pending.acked!==true)return "PENDING";
-    if(((state==="LIVE"||state==="MUTED")&&row&&
+    if(((state==="LIVE"||state==="MUTED"||state==="ASSIGNED_SILENT")&&row&&
         row.physicalLeft===pending.left&&row.physicalRight===pending.right)||
        (pending.left===-1&&!row))return "CONFIRMED";
+    // Native status PENDING is emitted only for a verified installed
+    // control target whose AUDIO receipt is not yet observed. A muted or
+    // unscheduled pipeline must not keep the operator's transaction locked.
+    if(state==="PENDING"&&row?.status==="PENDING"&&
+       row.physicalLeft===pending.left&&row.physicalRight===pending.right)
+      return "ASSIGNED";
     return "PENDING";
   }
 
@@ -174,7 +180,6 @@
     if(!channel||!["INPUT","GROUP","FX_RETURN"].includes(channel.role))
       return unavailable;
     if((typeof graph.revision==="string"&&graph.revision!==revision)||
-       hardware.raw.physicalBusOutputObserved===false||
        hardware.raw.logicalOutputRegistry?.references?.some(r=>r.channelId===channelId))
       return unavailable;
     const matches=Array.isArray(choices)?
@@ -183,6 +188,9 @@
     const pair=matches[0],left=pair.left,right=pair.right;
     const none=left===-1&&right===-1;
     if(!none){
+      if(hardware.raw.physicalBusPatchPending===true||
+         (hardware.raw.physicalBusPatchPending===undefined&&
+          hardware.raw.physicalBusOutputObserved===false))return unavailable;
       if(!Number.isSafeInteger(left)||left<0||left%2!==0||
          !Number.isSafeInteger(right)||right!==left+1||
          !Array.isArray(d.enabledOutputs)||
@@ -523,7 +531,7 @@
   // G-MV23: ONE pure accepted-source comparator reused by the normal
   // correlated ACK/readback settlement and the queue's no-op optimization.
   // No GUI label, ACK payload, or pending request may prove installed PCM.
-  function installedSourceMatches(authority,choice,source) {
+  function installedSourceMatches(authority,choice,source,requireReceipt=true) {
     if(!choice||!["NONE","MONO","STEREO","PLAYER"].includes(choice.mode))
       return false;
     if(authority==="CHANNEL_ID"){
@@ -533,6 +541,12 @@
           source?.sourceFormat==="PLAYER"&&source?.playerDeckId==="1";
       if(!source||source.bindingState==="NEEDS_REMAP"||
          source.portId!=="in:"+choice.left)return false;
+      // Native intent is visible before the crossfade receipt. A queued
+      // repeat after timeout cannot be dropped as installed until both
+      // generations agree. Legacy snapshots without this field still work.
+      if(source.requestedSwitchTicket!==undefined&&
+         (!positiveCounter(source.requestedSwitchTicket)||
+          (requireReceipt&&source.requestedSwitchTicket!==source.appliedSwitchTicket)))return false;
       if(choice.mode==="MONO")
         return source.sourceFormat==="MONO"&&source.portIdRight===undefined;
       return source.sourceFormat==="STEREO"&&
@@ -653,11 +667,17 @@
 
   function sourceAckResult(pending,ack,authority) {
     if(!pending||ack?.requestId!==pending.requestId)return "IGNORE";
-    if(authority==="CHANNEL_ID")
-      return ack?.ok===true && ack?.channelId===pending.id &&
-        decimalId(pending.beforeRevision) && decimalId(ack.graphRevision) &&
-        BigInt(ack.graphRevision)>BigInt(pending.beforeRevision)?
-          "ACKED":"REJECTED";
+    if(authority==="CHANNEL_ID") {
+      if(ack?.ok!==true||ack.channelId!==pending.id||
+         !decimalId(pending.beforeRevision)||!decimalId(ack.graphRevision))return "REJECTED";
+      if(ack.sourceSwitchTicket!==undefined)
+        return decimalId(ack.sourceSwitchTicket)&&ack.sourceSwitchTicket!=="0"&&
+          BigInt(ack.sourceSwitchTicket)<=0xffffffffn&&
+          ack.graphRevision===pending.beforeRevision&&
+          ["MONO","STEREO"].includes(pending.choice?.mode)?"ACKED":"REJECTED";
+      return BigInt(ack.graphRevision)>BigInt(pending.beforeRevision)?
+        "ACKED":"REJECTED";
+    }
     if(authority!=="M4")return "REJECTED";
     const next=ack?.state||{},row=next.acceptedRoute?.channels?.[pending.channel];
     return ack?.ok===true&&next.ready===true&&
@@ -681,7 +701,9 @@
     if(verdict!=="ACKED")return {kind:"REJECTED",pending:null};
     const ackRevision=authority==="CHANNEL_ID"?
       ack.graphRevision:String(ack.state.revision);
-    return {kind:"ACKED",pending:{...pending,acked:true,ackRevision}};
+    const sourceSwitchTicket=authority==="CHANNEL_ID"?ack.sourceSwitchTicket:undefined;
+    return {kind:"ACKED",pending:{...pending,acked:true,ackRevision,
+      ...(sourceSwitchTicket!==undefined?{sourceSwitchTicket}:{})}};
   }
 
   // MV-7: ACK is only a correlated native acceptance, never proof of PCM.
@@ -700,6 +722,22 @@
     const channel=rows.find(row=>row?.id===pending.id);
     if(!channel||channel.role!=="INPUT")return "STALE";
     if(pending.acked!==true)return "PENDING_ACK";
+    if(pending.sourceSwitchTicket!==undefined) {
+      if(!decimalId(pending.sourceSwitchTicket)||pending.sourceSwitchTicket==="0"||
+         BigInt(pending.sourceSwitchTicket)>0xffffffffn||
+         pending.ackRevision!==pending.beforeRevision)return "PENDING";
+      if(next.graph.revision!==pending.ackRevision)return "STALE";
+      if(channel.source?.appliedSwitchTicket===pending.sourceSwitchTicket&&
+         installedSourceMatches("CHANNEL_ID",pending.choice,channel.source))
+        return "CONFIRMED";
+      // ACK + independent exact target generation is accepted CONTROL,
+      // not a completed audio crossfade. Do not hold every matrix/source
+      // transaction hostage to a muted/stalled callback.
+      if(channel.source?.requestedSwitchTicket===pending.sourceSwitchTicket&&
+         installedSourceMatches("CHANNEL_ID",pending.choice,channel.source,false))
+        return "ASSIGNED";
+      return "PENDING";
+    }
     if(!decimalId(pending.beforeRevision)||
        !decimalId(pending.ackRevision)||
        !decimalId(next.graph.revision)||
@@ -768,8 +806,8 @@
   function sourceQueueTimeoutDecision({authority,pending,requestId,snapshot}={}) {
     if((authority!=="CHANNEL_ID"&&authority!=="M4")||
        !pending||pending.requestId!==requestId)return "IGNORE";
-    return sourceQueueReadback({authority,pending,snapshot})==="CONFIRMED"?
-      "SETTLE":"REFRESH";
+    const verdict=sourceQueueReadback({authority,pending,snapshot});
+    return verdict==="CONFIRMED"||verdict==="ASSIGNED"?"SETTLE":"REFRESH";
   }
 
   // G-MV26: one native-authority gate for physical MAIN gain and mute.
@@ -827,13 +865,12 @@
     return "BLOCK";
   }
 
-  // G-MV29: one pure revision-scoped scalar identity. M4 gestures belong
-  // to an exact accepted routing generation. ChannelId gestures belong to an
-  // exact roster generation; physical MAIN additionally uses its existing
-  // M4 host routing generation. Offline .smix has no physical lease.
+  // G-MV29: one pure scalar identity. M4/physical MAIN retain exact
+  // routing generation. ChannelId uses a verified target lease when present,
+  // otherwise its exact roster generation. Offline has no physical lease.
   // This only describes UI control lifetime; native still owns all PCM.
   function scalarNativeIdentity({logical=false,epoch,authority,channelId=null,
-    hardwareConfiguration,master=false,routingRevision,rosterRevision}={}) {
+    hardwareConfiguration,master=false,routingRevision,rosterRevision,targetLease=null}={}) {
     if(logical)return Object.freeze({epoch:"LOGICAL",authority:"LOGICAL",channelId});
     if(!decimalId(epoch)||!["CHANNEL_ID","M4"].includes(authority)||
        typeof hardwareConfiguration!=="string"||!hardwareConfiguration||
@@ -845,7 +882,8 @@
       return null; // no physical command without its installed generation
     return Object.freeze({epoch,authority,channelId,hardwareConfiguration,
       ...(routeOwned?{routeRevision:routingRevision}:{}),
-      ...(rosterOwned?{rosterRevision}:{} )});
+      ...(rosterOwned?{rosterRevision}:{} ),
+      ...(rosterOwned&&!master&&targetLease?{targetLease}:{})});
   }
 
   // MV-9: pure Channel Strip scalar gesture/readback policy. The only
@@ -858,7 +896,9 @@
       edit.channelId===identity.channelId &&
       edit.hardwareConfiguration===identity.hardwareConfiguration &&
       edit.routeRevision===identity.routeRevision &&
-      edit.rosterRevision===identity.rosterRevision;
+      (edit.targetLease||identity.targetLease?
+        !!edit.targetLease&&edit.targetLease===identity.targetLease:
+        edit.rosterRevision===identity.rosterRevision);
   }
   // Last pointer target is DISPLAY-ONLY until independently installed
   // fader PCM readback matches it; never rewrite a native track model.
@@ -909,6 +949,7 @@
     return {at,epoch:edit.epoch,authority:edit.authority,
       channelId:edit.channelId,
       hardwareConfiguration:edit.hardwareConfiguration,
+      ...(edit.targetLease?{targetLease:edit.targetLease}:{}),
       ...(edit.routeRevision!==undefined?{routeRevision:edit.routeRevision}:{}),
       ...(edit.rosterRevision!==undefined?{rosterRevision:edit.rosterRevision}:{})};
   }

@@ -6,6 +6,7 @@
 #include "NativeMusicTempoMonitor.h"
 #include "NativeBeatFrameContext.h"
 #include "NativeFxCueBus.h"
+#include "NativePflMonitor.h"
 #include "RealtimeRoutePublisher.h"
 #include "RealtimeRenderPermit.h"
 #include <algorithm>
@@ -16,6 +17,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <type_traits>
 #include <utility>
@@ -74,7 +76,8 @@ private:
 public:
     enum class Fault : std::uint8_t {
         none, staleDevice, staleRevision, outputArmed, invalidGraph,
-        retirementFull, invalidCandidate, continuityUnavailable, retirementTimeout
+        retirementFull, invalidCandidate, continuityUnavailable, retirementTimeout,
+        retirementPending, retirementCancelled
     };
     struct CommitResult final {
         Fault fault=Fault::none;
@@ -82,6 +85,31 @@ public:
         std::uint64_t revision=0;
         bool ok() const noexcept {return fault==Fault::none;}
     };
+
+    // CONTROL only. One transient fade, owned by the existing single writer.
+    // The old graph remains accepted until the final publication succeeds.
+    void cancelDeferredRetirement() noexcept {
+        if(pendingRetirement_){
+            if(pendingRetirement_->channel.value)pendingRetirement_->graph->cancelRetirement(pendingRetirement_->channel);
+            else pendingRetirement_->graph->cancelWireRetirement(pendingRetirement_->edges);
+            pendingRetirement_.reset();
+        }
+    }
+    CommitResult pollDeferredRetirement() {
+        CommitResult r; r.revision=publisher_.lastRevision();
+        if(!pendingRetirement_){r.fault=Fault::retirementCancelled;return r;}
+        const auto& p=*pendingRetirement_;
+        if(!publisher_.controlPrepared(p.epoch,p.revision)||
+           (p.valid&&!p.valid())){
+            cancelDeferredRetirement();r.fault=Fault::retirementCancelled;return r;
+        }
+        if(p.channel.value?p.graph->retirementComplete(p.channel):
+                           p.graph->wireRetirementComplete(p.edges,p.ticket))return r;
+        if(std::chrono::steady_clock::now()>=p.deadline){
+            cancelDeferredRetirement();r.fault=Fault::retirementTimeout;return r;
+        }
+        r.fault=Fault::retirementPending;return r;
+    }
 
     DynamicNativeSessionPublisher()=default;
     DynamicNativeSessionPublisher(const DynamicNativeSessionPublisher&)=delete;
@@ -101,8 +129,35 @@ public:
                         const armix::device::MultiDeviceInputPlan* qualifiedInputMap=nullptr,
                         const InitialExternalPlan* initialExternal=nullptr,
                         bool continuousFx=false,ChannelId retiring={},int fadeFrames=0,
-                        const std::function<bool()>& stillValid={}) {
+                        const std::function<bool()>& stillValid={},bool dormantRosterEdit=false,bool wireAddition=false,bool wireRemoval=false,
+                        RetirementCommitMode retirementMode=RetirementCommitMode::synchronous,
+                        const std::function<bool()>& beforePublish={},
+                        int sameEpochExternalCount=0) {
         CommitResult report;report.revision=publisher_.lastRevision();
+        if(retirementMode==RetirementCommitMode::resume){
+            report=pollDeferredRetirement();if(!report.ok())return report;
+        }
+        struct CancelResume {
+            DynamicNativeSessionPublisher* owner;
+            ~CancelResume(){if(owner)owner->cancelDeferredRetirement();}
+        } cancelResume{retirementMode==RetirementCommitMode::resume?this:nullptr};
+        // A physical gate is only valid for the existing gated, non-retiring
+        // path. Live continuity/fade transactions own their own boundary.
+        if(beforePublish&&(!allOutputsDisarmed||retirementMode!=RetirementCommitMode::synchronous||
+           continuousFx||retiring.value||fadeFrames||dormantRosterEdit||wireAddition||wireRemoval)){
+            report.fault=Fault::invalidCandidate;return report;
+        }
+        // Opt-in only for an unchanged, caller-verified physical sink map.
+        // Explicit restore/remap plans and same-epoch carry are mutually exclusive.
+        if(sameEpochExternalCount!=0&&(initialExternal||qualifiedInputMap||
+           sameEpochExternalCount<2||sameEpochExternalCount>256)){
+            report.fault=Fault::invalidCandidate;return report;
+        }
+        const bool channelRemoval=retiring.value&&!dormantRosterEdit&&fadeFrames>0;
+        if(retirementMode!=RetirementCommitMode::synchronous&&
+           (allOutputsDisarmed||wireRemoval==channelRemoval)){
+            report.fault=Fault::invalidCandidate;return report;
+        }
         if(!fx.valid() ||
            (fx.owner && (fx.deviceEpoch!=proposedDeviceEpoch ||
                          fx.graphRevision!=expectedRevision+1))) {
@@ -123,14 +178,24 @@ public:
         if(verifiedInternalFxOnly && !fx.owner) {
             report.fault=Fault::invalidCandidate;return report;
         }
-        // A monitor timing-domain change cannot be hidden in the existing
-        // live WIRE/FX exceptions. While independent monitoring is active,
-        // even rebuilding the same policy requires an explicit disarm:
-        // fan-in changes can otherwise change the singer's delay mid-note.
-        if(!allOutputsDisarmed &&
-           (independentMonitorPublished_ ||
-            request.monitorLatencyPolicy!=MonitorLatencyPolicy::aligned ||
-            (!verifiedInternalWireOnly && !verifiedInternalFxOnly && !retiring.value))) {
+        // A monitor timing-domain change cannot be hidden in live WIRE/FX.
+        // A track retirement is different: prepareContinuity proves the
+        // same surviving schedule, key topology, delay history and policy
+        // BEFORE starting a channel-local fade. No general live exception.
+        if(dormantRosterEdit&&(fadeFrames!=0||continuousFx||verifiedInternalWireOnly||
+                            verifiedInternalFxOnly||initialExternal)){
+            report.fault=Fault::invalidCandidate;return report;
+        }
+        if((wireAddition||wireRemoval)&&((wireAddition&&wireRemoval)||!verifiedInternalWireOnly||verifiedInternalFxOnly||continuousFx||
+                          retiring.value||fadeFrames||dormantRosterEdit||initialExternal)){
+            report.fault=Fault::invalidCandidate;return report;
+        }
+        const bool verifiedRetirement=retiring.value!=0&&fadeFrames>0&&
+            !continuousFx&&!verifiedInternalWireOnly&&!verifiedInternalFxOnly;
+        if(!allOutputsDisarmed && !dormantRosterEdit &&
+           ((!verifiedRetirement&&!wireAddition&&!wireRemoval&&(independentMonitorPublished_ ||
+             request.monitorLatencyPolicy!=MonitorLatencyPolicy::aligned)) ||
+            (!verifiedInternalWireOnly && !verifiedInternalFxOnly && !verifiedRetirement))) {
             report.fault=Fault::outputArmed;return report;
         }
         // CONTROL: validate every physical source against ONE actual
@@ -224,10 +289,9 @@ public:
                     report.fault=Fault::invalidCandidate;return report;
                 }
                 pairByPin[l]=pairByPin[r]=pair; // exact ordered sharing only
-                // An intentionally unpatched lane has no render scratch.
-                // Its durable intent stays pending in the CONTROL owner.
-                if(prepared->graph->channelScheduled(target.channel)&&
-                   !prepared->graph->setExternalOutput(target.channel,l,r,initialExternal->outputCount)){
+                // A dormant strip retains a verified destination in its
+                // existing target slot; it still owns no PCM scratch.
+                if(!prepared->graph->setExternalOutput(target.channel,l,r,initialExternal->outputCount)){
                     report.fault=Fault::invalidCandidate;return report;
                 }
             }
@@ -246,22 +310,48 @@ public:
           roster.channels().end(),[](const ChannelStripDefinition& row) {
               return row.role==ChannelRole::monitor;
           });
-        const bool continuous=continuousFx||retiring.value!=0;
-        const auto* previous=continuous?publisher_.controlPrepared(proposedDeviceEpoch,expectedRevision):nullptr;
+        const bool continuous=continuousFx||retiring.value!=0||dormantRosterEdit||wireAddition||wireRemoval;
+        const auto* previous=(continuous||sameEpochExternalCount)?
+            publisher_.controlPrepared(proposedDeviceEpoch,expectedRevision):nullptr;
+        // Copy only installed CONTROL targets from the exact predecessor.
+        // No saved pin inference, no APPLIED receipt, no callback allocation.
+        // Continuous adoption still owns the delay/ramp history transfer.
+        if(sameEpochExternalCount){
+            if(!previous||previous->inputMap){report.fault=Fault::staleDevice;return report;}
+            for(const auto& row:roster.channels()){
+                const auto [left,right]=previous->graph->externalOutput(row.id);
+                if(left<0&&right<0)continue;
+                if(!prepared->graph->setExternalOutput(row.id,left,right,sameEpochExternalCount)){
+                    report.fault=Fault::invalidCandidate;return report;
+                }
+            }
+        }
         if(continuous){
             if(!previous||!previous->adopted.load(std::memory_order_acquire)||
                previous->inputMap||qualifiedInputMap||initialExternal||
-               !prepared->graph->prepareContinuity(*previous->graph,retiring,prepared->continuity)){
+               !prepared->graph->prepareContinuity(*previous->graph,retiring,prepared->continuity,dormantRosterEdit,wireAddition,wireRemoval)){
                 report.fault=Fault::continuityUnavailable;return report;
             }
             prepared->predecessor=previous->graph;
             prepared->adopted.store(false,std::memory_order_relaxed);
         }
+        // Only a validated competing candidate supersedes the pending fade.
+        // Rejected graph compilation must not disturb unrelated live audio.
+        if(stillValid&&!stillValid()){report.fault=Fault::staleDevice;return report;}
+        if(retirementMode!=RetirementCommitMode::resume&&!beforePublish)cancelDeferredRetirement();
         // Prepare everything BEFORE starting the channel-local ramp. CONTROL
         // waits only for a bounded callback receipt; AUDIO never waits.
-        auto* fading=retiring.value&&previous&&previous->graph->channelScheduled(retiring)?
+        auto* fading=!dormantRosterEdit&&retiring.value&&previous&&previous->graph->channelScheduled(retiring)?
             previous->graph.get():nullptr;
-        if(fading){
+        if(fading&&retirementMode==RetirementCommitMode::begin){
+            PendingRetirement wait{previous->graph,{},stillValid,proposedDeviceEpoch,
+                expectedRevision,0,std::chrono::steady_clock::now()+std::chrono::milliseconds(250),retiring};
+            if(!fading->beginRetirement(retiring,fadeFrames)){
+                report.fault=Fault::continuityUnavailable;return report;
+            }
+            pendingRetirement_.emplace(std::move(wait));
+            report.fault=Fault::retirementPending;return report;
+        }else if(fading&&retirementMode==RetirementCommitMode::synchronous){
             if(!fading->beginRetirement(retiring,fadeFrames)){
                 report.fault=Fault::continuityUnavailable;return report;
             }
@@ -274,20 +364,67 @@ public:
                 report.fault=Fault::retirementTimeout;return report;
             }
         }
-        if(stillValid&&!stillValid()){
+        // Candidate already passed every topology/PDC check. Do not touch
+        // persistent SEND targets; cancel only this transient request on failure.
+        auto* wireFading=wireRemoval&&!prepared->continuity.retiringEdges.empty()?previous->graph.get():nullptr;
+        const auto retired=prepared->continuity.retiringEdges; // CONTROL copy survives rejected publication
+        if(retirementMode==RetirementCommitMode::resume){
+            const bool sameTarget=channelRemoval?
+                fading&&pendingRetirement_->channel==retiring&&pendingRetirement_->graph.get()==fading:
+                wireFading&&!pendingRetirement_->channel.value&&pendingRetirement_->graph.get()==wireFading&&pendingRetirement_->edges==retired;
+            if(!sameTarget||pendingRetirement_->epoch!=proposedDeviceEpoch||
+               pendingRetirement_->revision!=expectedRevision){
+                report.fault=Fault::retirementCancelled;return report;
+            }
+        }else if(wireFading&&retirementMode==RetirementCommitMode::begin){
+            // Allocate/copy only before arming the transient fade. The next
+            // message-thread service compiles from CURRENT accepted controls.
+            PendingRetirement wait{previous->graph,retired,stillValid,proposedDeviceEpoch,
+                expectedRevision,0,std::chrono::steady_clock::now()+std::chrono::milliseconds(250)};
+            wait.ticket=wireFading->beginWireRetirement(retired);
+            if(!wait.ticket){report.fault=Fault::continuityUnavailable;return report;}
+            pendingRetirement_.emplace(std::move(wait));
+            report.fault=Fault::retirementPending;return report;
+        }else if(wireFading){
+            const auto ticket=wireFading->beginWireRetirement(retired);
+            if(!ticket){report.fault=Fault::continuityUnavailable;return report;}
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(250);
+            while(!wireFading->wireRetirementComplete(retired,ticket)&&
+                  (!stillValid||stillValid())&&std::chrono::steady_clock::now()<deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if(!wireFading->wireRetirementComplete(retired,ticket)||(stillValid&&!stillValid())){
+                wireFading->cancelWireRetirement(retired);
+                report.fault=Fault::retirementTimeout;return report;
+            }
+        }
+        if((stillValid&&!stillValid())||
+           (retirementMode==RetirementCommitMode::resume&&pendingRetirement_->valid&&!pendingRetirement_->valid())){
+            if(wireFading)wireFading->cancelWireRetirement(retired);
             if(fading)fading->cancelRetirement(retiring);
             report.fault=Fault::staleDevice;return report;
         }
         next->prepared=std::move(prepared);
+        // All graph compilation, PDC allocation and final identity checks
+        // have passed. Gate physical output only at the publication edge.
+        // CONTROL only; never called for a rejected candidate or RT render.
+        if(beforePublish&&!beforePublish()){report.fault=Fault::staleDevice;return report;}
+        if(beforePublish)cancelDeferredRetirement(); // accepted gate may now supersede the old fade
         const auto status=continuous?
             publisher_.publishContinuous(std::move(next),expectedRevision,activeDeviceEpoch):
             publisher_.publish(std::move(next),expectedRevision,activeDeviceEpoch);
-        if(status!=Publisher::Result::applied&&fading)fading->cancelRetirement(retiring);
+        if(status!=Publisher::Result::applied){
+            if(fading)fading->cancelRetirement(retiring);
+            if(wireFading)wireFading->cancelWireRetirement(retired);
+        }
         switch(status) {
             case Publisher::Result::applied: {
+                // Do not cancel a committed old-graph fade: an in-flight
+                // callback may still own that revision until its boundary.
+                if(retirementMode==RetirementCommitMode::resume)pendingRetirement_.reset();
                 continuityEpoch_=proposedDeviceEpoch;
                 independentMonitorPublished_=request.monitorLatencyPolicy==MonitorLatencyPolicy::independent;
                 cueBus_.cancel(false); // new graph revision requires a new explicit listen request
+                pflMonitor_.cancel();
                 const auto source=musicTempo_.selectedSource();
                 if(source.value) {
                     const auto* published=publisher_.controlPrepared(
@@ -316,6 +453,23 @@ public:
         return report;
     }
 
+    // AUDIO-only, stack-owned scope. Reserve the render permit BEFORE the
+    // existing snapshot lease; destruction releases the lease before the permit.
+    // A host that slices a hardware callback must reuse this scope for every
+    // slice. No new graph acquisition or refcount traffic between slices.
+    class CallbackRender final {
+    public:
+        explicit CallbackRender(DynamicNativeSessionPublisher& owner) noexcept
+            : owner_(&owner),permit_(owner.rendering_),lease_(owner.publisher_.acquire(!permit_)) {}
+        CallbackRender(const CallbackRender&)=delete;
+        CallbackRender& operator=(const CallbackRender&)=delete;
+    private:
+        friend class DynamicNativeSessionPublisher;
+        DynamicNativeSessionPublisher* const owner_;
+        armix::rt::RealtimeRenderPermit permit_;
+        Publisher::ReadLease lease_;
+    };
+
     // Sole AUDIO CALLBACK path when connected by DYN1 live migration:
     // no alloc, mutex, wait, refcount, graph sorting or VST creation.
     // Caller-supplied FX owns its native ChannelId-keyed VST instance lease.
@@ -333,13 +487,19 @@ public:
                 std::span<const armix::device::MultiDeviceInputPlan::CaptureBlock>
                     qualifiedCaptureBlocks={},std::uint64_t cueRoute=0,
                     std::uint64_t* renderedRevision=nullptr,
-                    std::size_t* renderedMeterCount=nullptr,bool allowUnmappedMonitor=false) noexcept {
+                    std::size_t* renderedMeterCount=nullptr,bool allowUnmappedMonitor=false,
+                    DynamicPflCapture* pfl=nullptr,std::uint64_t pflRoute=0,
+                    DynamicProgrammeTap* programme=nullptr,
+                    CallbackRender* callback=nullptr) noexcept {
+        if(pfl)pfl->reset();
+        if(programme)programme->reset();
         if(renderedRevision)*renderedRevision=0;
         if(renderedMeterCount)*renderedMeterCount=0;
         static_assert(std::is_nothrow_invocable_v<Fx,ChannelId,float*,float*,int>,
                       "Realtime VST dispatch must be noexcept");
         const auto clearOutputs=[&]() noexcept {
             cueBus_.revokePublished(); // failed/muted callback may not rearm a previous cue
+            pflMonitor_.revokePublished();
             // A rejected/stale/muted native render must silence *every*
             // ASIO destination, not only MAIN/MONITOR. Otherwise a previous
             // external tap can remain in a driver-provided output buffer.
@@ -367,12 +527,12 @@ public:
             clearOutputs();
             return false;
         }
-        // Acquire the single render permit BEFORE taking a snapshot lease:
-        // no older callback can enter after a new callback adopts its history.
-        armix::rt::RealtimeRenderPermit exclusive{rendering_};
-        if(!exclusive){clearOutputs();return false;}
-        auto lease=publisher_.acquire();
-        const auto* snap=lease.get(deviceEpoch);
+        // Standalone callers retain the original one-render/one-lease API.
+        // A sliced hardware callback supplies its already reserved scope.
+        std::optional<CallbackRender> local;
+        if(!callback)callback=&local.emplace(*this);
+        if(callback->owner_!=this||!callback->permit_){clearOutputs();return false;}
+        const auto* snap=callback->lease_.get(deviceEpoch);
         // The source-map lifetime and its PCM DSP graph are protected by
         // this SAME publisher acquire() lease; never acquire them separately.
         // For installed multi-device topology, only explicit per-device
@@ -416,6 +576,8 @@ public:
         auto* cueFrame=cueBus_.begin(deviceEpoch,snap->graphRevision,
             snap->prepared->monitor&&monitorL&&monitorR?cueRoute:0,frames);
         FxCueScope cueScope{cueFrame};
+        auto* nativePfl=pflMonitor_.begin(deviceEpoch,snap->graphRevision,
+            !pfl&&snap->prepared->monitor&&monitorL&&monitorR&&!cueBus_.hasPublishedRequest()?pflRoute:0,frames);
         // Prepared FX takes precedence over the legacy external callback.
         // NEVER invoke both: that would double-compress or double-reverb.
         // Snapshot ownership pins the M4 instance throughout this callback;
@@ -438,8 +600,10 @@ public:
         const bool ok=snap->prepared->graph->process(
              physical,physicalCount,mainL,mainR,frames,
              dispatch,monitorL,monitorR,channelPeaksL,channelPeaksR,playerPcm,
-              hardwareOutputs,hardwareOutputCount,allowUnmappedMonitor);
+              hardwareOutputs,hardwareOutputCount,allowUnmappedMonitor,pfl?pfl:nativePfl,programme);
         cueBus_.finish(ok,monitorL,monitorR,frames);
+        // Never layer two private auditions into one physical monitor.
+        pflMonitor_.finish(ok&&!cueBus_.hasPublishedRequest(),monitorL,monitorR,frames);
         if(!ok) {
             // A rejected physical callback (including aliased independent
             // amplifier buffers) emits silence, not a stale LIVE snapshot.
@@ -496,6 +660,13 @@ public:
         return p?p->graph->externalOutput(id):std::pair<int,int>{-1,-1};
     }
 
+    // CONTROL only: distinguish configured silence from a scheduled tap
+    // awaiting the audio callback. Never synthesize an APPLIED receipt.
+    bool externalOutputDormant(std::uint64_t epoch,std::uint64_t revision,
+                               ChannelId id) const noexcept {
+        const auto* p=publisher_.controlPrepared(epoch,revision);
+        return p&&p->graph->contains(id)&&!p->graph->channelScheduled(id);
+    }
     std::pair<int,int> appliedExternalOutput(std::uint64_t epoch,
                 std::uint64_t revision,ChannelId id) const noexcept {
         const auto* p=publisher_.controlPrepared(epoch,revision);
@@ -505,8 +676,25 @@ public:
     // M3C realtime parameters on the accepted ChannelId graph ONLY.
     // Caller must propagate the real device epoch and native ACK revision.
     // Rejected/stale edits leave the last accepted PCM unchanged.
+    bool canSwitchPhysicalSource(std::uint64_t epoch,std::uint64_t revision,
+                                 ChannelId id,int inputL,int inputR,bool stereo) const noexcept {
+        const auto* p=publisher_.controlPrepared(epoch,revision);
+        return p&&!p->inputMap&&p->graph->channelScheduled(id)&&
+            p->graph->canSwitchPhysicalSource(id,inputL,inputR,stereo);
+    }
+    std::uint64_t requestedPhysicalSourceTicket(std::uint64_t epoch,std::uint64_t revision,
+                                                ChannelId id) const noexcept {
+        const auto* p=publisher_.controlPrepared(epoch,revision);
+        return p&&!p->inputMap?p->graph->requestedPhysicalSourceTicket(id):0;
+    }
+    std::uint64_t appliedPhysicalSourceTicket(std::uint64_t epoch,std::uint64_t revision,
+                                              ChannelId id) const noexcept {
+        const auto* p=publisher_.controlPrepared(epoch,revision);
+        return p&&!p->inputMap?p->graph->appliedPhysicalSourceTicket(id):0;
+    }
     bool setPhysicalSource(std::uint64_t epoch,std::uint64_t revision,
-                           ChannelId id,int inputL,int inputR,bool stereo) noexcept {
+                           ChannelId id,int inputL,int inputR,bool stereo,
+                           std::uint64_t* ticket=nullptr) noexcept {
         return publisher_.updateActiveControl(epoch,revision,
             [&](Prepared& active) noexcept {
                 // An installed qualified virtual namespace must never accept
@@ -514,7 +702,7 @@ public:
                 // and physical pin attestation. Recompile/publish the full
                 // detached map+graph on CONTROL instead.
                 if(active.inputMap)return false;
-                return active.graph->setPhysicalSource(id,inputL,inputR,stereo);
+                return active.graph->setPhysicalSource(id,inputL,inputR,stereo,ticket);
             });
     }
     bool setChannelMix(std::uint64_t epoch,std::uint64_t revision,
@@ -628,8 +816,28 @@ public:
         return p?p->graph->latencyPlanSummary():DynamicPreparedMixerBlock::LatencyPlanSummary{};
     }
     NativeFxCueBus& cueControl() noexcept {return cueBus_;} // CONTROL only
+    bool pflEligible(std::uint64_t epoch,std::uint64_t revision,ChannelId id) const noexcept {
+        const auto* p=publisher_.controlPrepared(epoch,revision);
+        if(!p||!p->monitor||!id.value)return false;
+        const auto* row=p->routing.find(id);
+        return row&&(row->role==ChannelRole::input||row->role==ChannelRole::group||
+                    row->role==ChannelRole::fxReturn)&&p->graph->channelScheduled(id);
+    }
+    bool pflAvailable(std::uint64_t epoch,std::uint64_t revision) const noexcept {
+        const auto* p=publisher_.controlPrepared(epoch,revision);
+        return p&&p->monitor&&!cueBus_.hasPublishedRequest();
+    }
+    bool selectPfl(std::uint64_t epoch,std::uint64_t revision,std::uint64_t route,ChannelId id) noexcept {
+        if(!route||!pflAvailable(epoch,revision)||(id.value&&!pflEligible(epoch,revision,id)))return false;
+        return pflMonitor_.select({epoch,revision,route,id});
+    }
+    NativePflMonitor::State pflState(std::uint64_t epoch,std::uint64_t revision,std::uint64_t route) const noexcept {
+        return pflMonitor_.state(epoch,revision,route);
+    }
+    void revokePfl() noexcept {pflMonitor_.revokePublished();}
     void unpublish() noexcept {
-        cueBus_.cancel(false);publisher_.unpublish();independentMonitorPublished_=false;continuityEpoch_=0;
+        cancelDeferredRetirement();
+        cueBus_.cancel(false);pflMonitor_.cancel();publisher_.unpublish();independentMonitorPublished_=false;continuityEpoch_=0;
     }
     void pollRetirement() noexcept {
         publisher_.pollRetirement();
@@ -650,11 +858,21 @@ public:
         return publisher_.pendingRetirements(); // CONTROL only
     }
 private:
+    struct PendingRetirement final {
+        std::shared_ptr<DynamicPreparedMixerBlock> graph;
+        std::vector<std::size_t> edges;
+        std::function<bool()> valid;
+        std::uint64_t epoch=0,revision=0,ticket=0;
+        std::chrono::steady_clock::time_point deadline;
+        ChannelId channel{}; // zero denotes parallel SEND retirement
+    };
+    std::optional<PendingRetirement> pendingRetirement_; // CONTROL only, at most one
     Publisher publisher_;
     std::uint64_t continuityEpoch_=0; // CONTROL only
     bool independentMonitorPublished_=false; // CONTROL-only accepted-policy fence
     NativeMusicTempoMonitor musicTempo_{};
     NativeFxCueBus cueBus_{};
+    NativePflMonitor pflMonitor_{};
     std::atomic_flag rendering_=ATOMIC_FLAG_INIT;
 };
 } // namespace armix::mixer

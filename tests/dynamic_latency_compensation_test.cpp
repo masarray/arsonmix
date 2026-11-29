@@ -21,7 +21,7 @@
 #else
 #define ARMIX_TEST_NOINLINE
 #endif
-static std::size_t allocations=0;
+static thread_local std::size_t allocations=0;
 ARMIX_TEST_NOINLINE void* operator new(std::size_t n){++allocations;if(auto* p=std::malloc(n?n:1))return p;throw std::bad_alloc();}
 ARMIX_TEST_NOINLINE void* operator new[](std::size_t n){return ::operator new(n);}
 ARMIX_TEST_NOINLINE void operator delete(void* p) noexcept {std::free(p);}
@@ -183,7 +183,211 @@ static void verifyLiveDuckerCausalTiming(){
     std::puts("PASS: live causal post-fader Ducker, 1408-sample source latency, stable PDC and cycle rollback");
 }
 
+// Real nonzero PDC history must survive a live added SEND; the first
+// callback after adoption may neither allocate nor clear unaffected delay rings.
+static void verifyWireAdditionWithPdc(){
+    constexpr std::uint64_t ep=43;
+    DynamicChannelRoster roster;
+    auto add=[](int pos,ChannelRole role,const char* name){
+        ChannelEdit e;e.kind=ChannelEdit::Kind::add;e.position=pos;e.role=role;
+        e.format=ProcessingFormat::stereo;e.text=name;return e;
+    };
+    const std::array creates{add(0,ChannelRole::input,"DRY"),
+        add(1,ChannelRole::input,"LATENT"),add(2,ChannelRole::main,"MAIN"),
+        add(3,ChannelRole::monitor,"MON")};
+    const auto made=roster.edit(0,creates);assert(made.ok());
+    const auto dry=made.createdIds[0],latent=made.createdIds[1],
+        main=made.createdIds[2],mon=made.createdIds[3];
+    auto route=[](ChannelId from,ChannelId to,bool primary,float gain){
+        ChannelEdit e;e.kind=primary?ChannelEdit::Kind::setPrimaryOutput:ChannelEdit::Kind::addSendReference;
+        e.id=from;e.target=to;e.value=gain;e.preFader=!primary;return e;
+    };
+    const std::array links{route(dry,main,true,1.f),route(latent,main,true,1.f),route(latent,mon,false,.25f)};
+    assert(roster.edit(1,links).ok());
+    DynamicGraphRequest req;req.physicalInputs=4;req.maxFrames=64;
+    req.sources={{dry,0,1,true},{latent,2,3,true}};
+    req.monitorLatencyPolicy=MonitorLatencyPolicy::independent;
+    auto effects=std::make_shared<Effects>();effects->a=latent;assert(effects->delayA.prepare(7));
+    DynamicNativeSessionPublisher::FxPlan plan;
+    plan.owner=effects;plan.context=effects.get();plan.deviceEpoch=ep;plan.graphRevision=1;
+    plan.render=+[](void* p,ChannelId id,float* l,float* r,int n) noexcept {static_cast<Effects*>(p)->render(id,l,r,n);};
+    plan.latency=+[](void* p,ChannelId id) noexcept{return static_cast<Effects*>(p)->latency(id);};
+    DynamicNativeSessionPublisher pub;
+    assert(pub.commit(roster,req,0,ep,ep,true,plan).ok());
+    assert(pub.latencySamples(ep,1)==7);
+    assert(pub.setExternalOutput(ep,1,dry,2,3,4));
+    std::array<std::array<float,64>,4> in{};
+    std::array<std::array<float,64>,6> out{};
+    const float* pins[]{in[0].data(),in[1].data(),in[2].data(),in[3].data()};
+    float* hw[]{out[0].data(),out[1].data(),out[4].data(),out[5].data()};
+    DynamicProgrammeTap tap;tap.requested=dry;
+    int time=0;
+    const auto sample=[](int n){return .1f+static_cast<float>((n%31+31)%31)*.002f;};
+    const auto render=[&](int frames,DynamicNativeSessionPublisher::CallbackRender* callback=nullptr,
+                          std::uint64_t expectedRevision=0){
+        for(int f=0;f<frames;++f){
+            in[0][f]=sample(time+f);in[1][f]=in[0][f]*.5f;
+            in[2][f]=.08f;in[3][f]=.04f;
+        }
+        const auto before=allocations;
+        std::uint64_t revision=0;
+        assert(pub.render(ep,pins,4,out[0].data(),out[1].data(),frames,false,
+            [](ChannelId,float*,float*,int) noexcept{},out[2].data(),out[3].data(),
+            {},{},{},hw,4,{},0,&revision,nullptr,false,nullptr,0,&tap,callback));
+        assert(allocations==before);
+        if(expectedRevision)assert(revision==expectedRevision);
+        time+=frames;
+    };
+    render(64);render(64);
+    auto next=roster;
+    WireChange connect;connect.from=dry;connect.to=mon;connect.gain=.5f;connect.preFader=true;
+    const std::array changes{connect};
+    assert(next.wireTransaction(roster.revision(),changes).ok());
+    const auto close=[](float a,float b){return std::abs(a-b)<3e-5f;};
+    // Deterministically interleave CONTROL publication between AUDIO slices.
+    // The old lease must survive even an explicit retirement poll; all sinks
+    // retain old revision PCM until the next outer callback adopts revision 2.
+    {
+        const auto before=allocations;
+        DynamicNativeSessionPublisher::CallbackRender callback(pub);
+        assert(allocations==before);
+        render(5,&callback,1);
+        plan.graphRevision=2;
+        assert(pub.commit(next,req,1,ep,ep,false,plan,true,false,nullptr,nullptr,
+            false,{},0,{},false,true).ok());
+        pub.pollRetirement();assert(pub.pendingRetirements()>0);
+        render(17,&callback,1);
+        for(int f=0;f<17;++f){
+            const auto at=time-17+f;const float delayed=sample(at-7);
+            assert(close(out[0][f],delayed+.08f)&&close(out[1][f],delayed*.5f+.04f));
+            assert(close(out[4][f],delayed)&&close(out[5][f],delayed*.5f));
+            assert(close(out[2][f],.02f)&&close(out[3][f],.01f));
+            assert(tap.captured()==dry&&close(tap.left()[f],sample(at))&&close(tap.right()[f],sample(at)*.5f));
+        }
+    }
+    pub.pollRetirement();assert(pub.pendingRetirements()==0);
+    assert(pub.latencySamples(ep,2)==7);
+    const int start=time;
+    std::puts("LIVE_CALLBACK_SLICES_PINNED_REVISION_PCM_PASS");
+    for(int frames:{3,5,17,39,16}){
+        render(frames,nullptr,2);
+        for(int f=0;f<frames;++f){
+            const int at=time-frames+f;
+            const float delayed=sample(at-7);
+            const float gain=.5f*static_cast<float>(std::clamp(at-start-7+1,0,64))/64.f;
+            assert(close(out[0][f],delayed+.08f)&&close(out[1][f],delayed*.5f+.04f));
+            assert(close(out[4][f],delayed)&&close(out[5][f],delayed*.5f));
+            assert(close(out[2][f],.02f+delayed*gain)&&close(out[3][f],.01f+delayed*gain*.5f));
+            assert(tap.captured()==dry&&close(tap.left()[f],sample(at))&&close(tap.right()[f],sample(at)*.5f));
+        }
+    }
+    std::puts("LIVE_WIRE_NONZERO_PDC_HISTORY_NO_ALLOC_PASS");
+    auto removed=next;
+    WireChange unplug;unplug.kind=WireChange::Kind::remove;unplug.from=dry;
+    unplug.edgeId=next.find(dry)->sends.back().edgeId;
+    const std::array removals{unplug};
+    assert(removed.wireTransaction(next.revision(),removals).ok());
+    plan.graphRevision=3;
+    // No callback: timeout must preserve accepted routing, not persist MUTE.
+    const auto timedOut=pub.commit(removed,req,2,ep,ep,false,plan,true,false,nullptr,nullptr,
+        false,{},0,{},false,false,true);
+    assert(timedOut.fault==DynamicNativeSessionPublisher::Fault::retirementTimeout&&pub.acceptedRevision()==2);
+    render(64);
+    assert(close(out[2][63],.02f+sample(time-1-7)*.5f));
+    // Primary OUT removal is not a parallel SEND retirement.
+    auto invalid=next;
+    auto primary=unplug;primary.edgeId=next.find(dry)->sends.front().edgeId;
+    assert(invalid.wireTransaction(next.revision(),std::array{primary}).ok());
+    assert(pub.commit(invalid,req,2,ep,ep,false,plan,true,false,nullptr,nullptr,
+        false,{},0,{},false,false,true).fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable);
+    using Fault=DynamicNativeSessionPublisher::Fault;
+    bool valid=true;
+    const auto begin=[&]{return pub.commit(removed,req,2,ep,ep,false,plan,true,false,nullptr,nullptr,
+        false,{},0,[&]{return valid;},false,false,true,RetirementCommitMode::begin);};
+    assert(begin().fault==Fault::retirementPending&&pub.acceptedRevision()==2);
+    assert(pub.pollDeferredRetirement().fault==Fault::retirementPending);
+    // Pending removal owns only the retiring EdgeId, not the control plane.
+    const auto survivingEdge=next.find(latent)->sends.back().edgeId;
+    assert(!pub.setWireGain(ep,2,dry,unplug.edgeId,.75f));
+    assert(!pub.setWireEnabled(ep,2,dry,unplug.edgeId,false));
+    assert(pub.setChannelMix(ep,2,latent,.5f,0.f));
+    assert(pub.setWireGain(ep,2,latent,survivingEdge,.125f));
+    assert(pub.setWireEnabled(ep,2,latent,survivingEdge,false));
+    assert(pub.pollDeferredRetirement().fault==Fault::retirementPending);
+    // An invalid competing candidate must not cancel the accepted fade.
+    assert(pub.commit(removed,req,1,ep,ep,false,{},true,false,nullptr,nullptr,
+        false,{},0,{},false,false,true).fault==Fault::staleRevision);
+    assert(pub.pollDeferredRetirement().fault==Fault::retirementPending);
+    valid=false;
+    assert(pub.pollDeferredRetirement().fault==Fault::retirementCancelled&&pub.acceptedRevision()==2);
+    valid=true;
+    assert(pub.commit(removed,req,2,ep,ep,false,plan,true,false,nullptr,nullptr,
+        false,{},0,{},false,false,true,RetirementCommitMode::resume).fault==Fault::retirementCancelled);
+    // Cancellation restores the retiring SEND but does not roll back other controls.
+    render(64);render(17);
+    assert(close(out[0][16],sample(time-1-7)+.04f));
+    assert(close(out[2][16],sample(time-1-7)*.5f));
+    assert(pub.setWireEnabled(ep,2,latent,survivingEdge,true));
+    render(64);render(17);
+    assert(close(out[2][16],.01f+sample(time-1-7)*.5f));
+    // The cancelled edge is writable again; rejected changes did not persist.
+    assert(pub.setWireGain(ep,2,dry,unplug.edgeId,.5f));
+    assert(pub.setWireEnabled(ep,2,dry,unplug.edgeId,true));
+    assert(pub.setChannelMix(ep,2,latent,1.f,0.f));
+    assert(pub.setWireGain(ep,2,latent,survivingEdge,.25f));
+    render(64);render(17);
+    assert(close(out[2][16],.02f+sample(time-1-7)*.5f));
+    std::puts("LIVE_WIRE_RETIREMENT_INDEPENDENT_CONTROLS_CANCEL_PCM_PASS");
+    assert(begin().fault==Fault::retirementPending&&pub.acceptedRevision()==2);
+    // Test only: no callback for the deadline. The production service never sleeps.
+    std::this_thread::sleep_for(std::chrono::milliseconds(260));
+    assert(pub.pollDeferredRetirement().fault==Fault::retirementTimeout&&pub.acceptedRevision()==2);
+    render(64);assert(close(out[2][63],.02f+sample(time-1-7)*.5f));
+    assert(begin().fault==Fault::retirementPending&&pub.acceptedRevision()==2);
+    float previous=.5f;bool sawFade=false;
+    do{
+        const int frames=17;
+        for(int f=0;f<frames;++f){
+            in[0][f]=sample(time+f);in[1][f]=in[0][f]*.5f;
+            in[2][f]=.08f;in[3][f]=.04f;
+        }
+        const auto before=allocations;
+        assert(pub.render(ep,pins,4,out[0].data(),out[1].data(),frames,false,
+            [](ChannelId,float*,float*,int) noexcept{},out[2].data(),out[3].data(),
+            {},{},{},hw,4,{},0,nullptr,nullptr,false,nullptr,0,&tap));
+        assert(allocations==before);
+        for(int f=0;f<frames;++f){
+            const float delayed=sample(time+f-7);
+            const float gain=(out[2][f]-.02f)/delayed;
+            assert(gain>=-3e-5f&&gain<=previous+3e-5f);
+            if(gain>1e-5f&&gain<.5f-1e-5f)sawFade=true;
+            previous=gain;
+            assert(close(out[0][f],delayed+.08f)&&close(out[1][f],delayed*.5f+.04f));
+            assert(close(out[4][f],delayed)&&close(out[5][f],delayed*.5f));
+            assert(close(out[3][f],out[2][f]*.5f));
+            assert(tap.captured()==dry&&close(tap.left()[f],sample(time+f)));
+        }
+        time+=frames;
+        assert(pub.acceptedRevision()==2);
+    }while(pub.pollDeferredRetirement().fault==Fault::retirementPending);
+    assert(pub.pollDeferredRetirement().ok()&&sawFade);
+    // A new scalar edit during the pending interval is carried by a fresh
+    // accepted roster, not the candidate compiled before the fade.
+    assert(pub.setChannelMix(ep,2,latent,.5f,0.f));
+    assert(removed.rememberLiveMix(latent,.5f,0.f));
+    const auto retired=pub.commit(removed,req,2,ep,ep,false,plan,true,false,nullptr,nullptr,
+        false,{},0,[&]{return valid;},false,false,true,RetirementCommitMode::resume);
+    assert(retired.ok()&&pub.acceptedRevision()==3);
+    assert(pub.pollDeferredRetirement().fault==Fault::retirementCancelled);
+    render(64,nullptr,3);render(17,nullptr,3);
+    assert(close(out[2][16],.02f)&&pub.latencySamples(ep,3)==7);
+    assert(close(out[0][16],sample(time-1-7)+.04f));
+    std::puts("LIVE_WIRE_ASYNC_RETIREMENT_LATEST_CONTROLS_PCM_PASS");
+    std::puts("LIVE_WIRE_RETIREMENT_NONZERO_PDC_PCM_PASS");
+}
+
 int main(){
+    verifyWireAdditionWithPdc();
     verifyExactHistoryAndSend();
     verifyLiveDuckerCausalTiming();
     {

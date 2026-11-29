@@ -40,6 +40,7 @@
 #include <exception>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <set>
 #include <vector>
@@ -1269,6 +1270,7 @@ public:
             &globalFxBypassed_);
         if(!applied.ok() || generation!=epoch() || m4Revision!=revision())
             return false; // selected M4 PCM owns the safe fallback
+        programmeWorkspace_.fetch_add(1,std::memory_order_release);
         nativeControlDirty_=false; // fresh accepted legacy/native control baseline
         installNativeHardware(generation,nativeAccepted_.hardware,
                               nativeAccepted_.graph.request.maxFrames);
@@ -1296,6 +1298,7 @@ public:
         armix::mixer::ChannelId created{};
         std::uint64_t pcmRevision=0,rosterRevision=0;
         const char* error="NATIVE_GRAPH_NOT_READY";
+        std::uint64_t sourceTicket=0;
     };
     // A real VST3 instance is prepared in LiveAudioEngine on CONTROL before
     // this call. ChannelId roster, actual processor lease and the one PCM
@@ -1378,7 +1381,8 @@ public:
             const auto published=nativePublisher_.commit(
                 next,nativeAccepted_.graph.request,expectedPcmRevision,
                 expectedEpoch,epoch(),explicitlyDisarmed,std::move(fx),false,true,nullptr,nullptr,
-                catalogId=="armix.builtin.channel-compressor.v1"&&!explicitlyDisarmed);
+                catalogId=="armix.builtin.channel-compressor.v1"&&!explicitlyDisarmed,{},0,{},false,false,false,
+                RetirementCommitMode::synchronous,{},sameEpochExternalCount(expectedEpoch));
             if(!published.ok()) {
                 out.error=published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable?
                     "COMPRESSOR_INSERT_REQUIRES_STABLE_LIVE_GRAPH":"NATIVE_VST3_PCM_COMMIT_REJECTED";return out;
@@ -1455,7 +1459,8 @@ public:
                 static_cast<DynamicChannelFxLeaseBank*>(p)->collectPostFaderSidechains(routes);
             };
             const auto committed=nativePublisher_.commit(roster,nativeAccepted_.graph.request,
-                revision,ep,epoch(),true,std::move(fx));
+                revision,ep,epoch(),true,std::move(fx),false,false,nullptr,nullptr,false,{},0,{},false,false,false,
+                RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
             if(!committed.ok()){out.error="DMX_CONVERSION_PCM_REJECTED";return out;}
             nativeAccepted_.graph.roster=std::move(roster);nativeAccepted_.fxOwners=std::move(owner);
             nativeAccepted_.pcmRevision=committed.revision;reapplyExternalOutputsSameEpoch();
@@ -1493,7 +1498,8 @@ public:
                 static_cast<DynamicChannelFxLeaseBank*>(p)->collectPostFaderSidechains(routes);
             };
             const auto committed=nativePublisher_.commit(roster,nativeAccepted_.graph.request,
-                revision,ep,epoch(),false,std::move(fx),false,true);
+                revision,ep,epoch(),false,std::move(fx),false,true,nullptr,nullptr,false,{},0,{},false,false,false,
+                RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
             if(!committed.ok()){reply.error="NATIVE_FX_RACK_PCM_COMMIT_REJECTED";return reply;}
             nativeAccepted_.graph.roster=std::move(roster);nativeAccepted_.fxOwners=std::move(owner);
             nativeAccepted_.pcmRevision=committed.revision;
@@ -1546,7 +1552,7 @@ public:
             };
             const auto result=nativePublisher_.commit(nativeAccepted_.graph.roster,
                 nativeAccepted_.graph.request,revision,ep,epoch(),false,std::move(plan),false,true,
-                nullptr,nullptr,true);
+                nullptr,nullptr,true,{},0,{},false,false,false,RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
             if(!result.ok()){
                 reply.error=result.graphError.fault==DynamicGraphFault::cycle?
                     "AUTO_DUCKER_ROUTING_CYCLE":
@@ -1674,7 +1680,8 @@ public:
                 static_cast<DynamicChannelFxLeaseBank*>(p)->collectPostFaderSidechains(routes);
             };
             const auto committed=nativePublisher_.commit(roster,nativeAccepted_.graph.request,
-                rev,ep,epoch(),outputsDisarmed,std::move(fx));
+                rev,ep,epoch(),outputsDisarmed,std::move(fx),false,false,nullptr,nullptr,false,{},0,{},false,false,false,
+                RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
             if(!committed.ok()){reply.error="FX_RACK_PCM_COMMIT_REJECTED";return reply;}
             nativeAccepted_.graph.roster=std::move(roster);nativeAccepted_.fxOwners=std::move(owner);
             nativeAccepted_.pcmRevision=committed.revision;
@@ -1874,6 +1881,47 @@ public:
             nativeFrames(p)<=armix::mixer::NativeFxCueBus::capacity?p:0;
     }
     armix::mixer::NativeFxCueBus& deEzzerCueControl() noexcept {return nativePublisher_.cueControl();}
+    // PFL owns neither a WIRE nor a second render. Both a four-pin physical
+    // MAIN/MONITOR pair and a two-pin split (logical MAIN to Windows) have
+    // a distinct physical MONITOR sink. Require callback-observed mapping.
+    std::uint64_t nativePflRoute(std::uint64_t ep,std::uint64_t rev) const noexcept {
+        if(!ready()||!channelIdPhysicalPcmActive()||
+           !nativeAccepted_.matches(nativePublisher_,ep,rev)||!nativeBusOutputObserved()||
+           !nativePublisher_.pflAvailable(ep,rev))return 0;
+        const auto p=nativeHardware_.load(std::memory_order_acquire);
+        const int ml=nativePin(p,2),mr=nativePin(p,3),l=nativePin(p,0),r=nativePin(p,1);
+        const bool split=nativeAccepted_.hardware.secondaryMain()&&l<0&&r<0;
+        const bool separate=l>=0&&r>=0&&l!=r&&ml!=l&&ml!=r&&mr!=l&&mr!=r;
+        return ml>=0&&mr>=0&&ml!=mr&&(split||separate)&&nativeFrames(p)>0&&
+            nativeFrames(p)<=armix::mixer::DynamicPflCapture::capacity?p:0;
+    }
+    void revokePfl() noexcept {nativePublisher_.revokePfl();}
+    bool selectPfl(std::uint64_t ep,std::uint64_t rev,armix::mixer::ChannelId id,bool enable) noexcept {
+        const auto route=nativePflRoute(ep,rev);
+        if(!route||!nativePublisher_.pflEligible(ep,rev,id))return false;
+        const auto state=nativePublisher_.pflState(ep,rev,route);
+        // A delayed OFF for one strip cannot cancel another strip's cue.
+        if(!enable&&state.requested!=id)return false;
+        return nativePublisher_.selectPfl(ep,rev,route,enable?id:armix::mixer::ChannelId{});
+    }
+    juce::var nativePflSnapshot() {
+        const auto ep=epoch(),rev=nativeAccepted_.pcmRevision;
+        const auto route=nativePflRoute(ep,rev);
+        if(!route){revokePfl();return {};}
+        auto out=std::make_unique<juce::DynamicObject>();
+        const auto state=nativePublisher_.pflState(ep,rev,route);
+        const auto id=[](std::uint64_t v){return v?juce::String(std::to_string(v)):juce::String{};};
+        out->setProperty("deviceEpoch",id(ep));out->setProperty("graphRevision",id(rev));
+        out->setProperty("requested",id(state.requested.value));
+        out->setProperty("applied",id(state.applied.value));
+        out->setProperty("settled",state.settled);
+        juce::Array<juce::var> eligible;
+        for(const auto& row:nativeAccepted_.graph.roster.channels())
+            if(nativePublisher_.pflEligible(ep,rev,row.id))eligible.add(id(row.id.value));
+        out->setProperty("eligible",juce::var(eligible));
+        out->setProperty("available",true);
+        return juce::var(out.release());
+    }
     NativeBusResult editNativeBus(std::uint64_t expectedEpoch,
                   std::uint64_t expectedPcmRevision,
                   std::uint64_t expectedRosterRevision,
@@ -1882,8 +1930,10 @@ public:
                   const std::string& name,float sendGain,
                   armix::mixer::ChannelId remove={},
                   bool outputsDisarmed=false,
-                  const std::function<void()>& beforePublish={},bool connectMain=true,
-                  armix::mixer::DynamicChannelFxLeaseBank::Lease wetReturn={}) {
+                  const std::function<bool()>& beforePublish={},bool connectMain=true,
+                  armix::mixer::DynamicChannelFxLeaseBank::Lease wetReturn={},bool dormantAddition=false,
+                  const std::function<bool()>& stillValid={},bool dormantRemoval=false,int liveFadeFrames=0,
+                   armix::mixer::RetirementCommitMode retirementMode=armix::mixer::RetirementCommitMode::synchronous) {
         using namespace armix::mixer;
         NativeBusResult reply{};
         reply.pcmRevision=nativeAccepted_.pcmRevision;
@@ -1894,7 +1944,19 @@ public:
            expectedPcmRevision!=nativeAccepted_.pcmRevision ||
            expectedRosterRevision!=nativeAccepted_.graph.roster.revision())
             return reply;
-        if(!outputsDisarmed) {
+        if(dormantAddition&&(remove.value||role!=ChannelRole::group||!selection.empty()||wetReturn)){
+            reply.error="INVALID_DORMANT_BUS_ADDITION";return reply;
+        }
+        if(dormantRemoval&&(!remove.value||dormantAddition||role!=ChannelRole::group||!selection.empty()||wetReturn)){
+            reply.error="INVALID_DORMANT_BUS_REMOVAL";return reply;
+        }
+        const bool liveRemoval=liveFadeFrames>0;
+        if(liveRemoval&&(!remove.value||outputsDisarmed||dormantAddition||dormantRemoval||
+            !selection.empty()||wetReturn||!stillValid||
+            (role!=ChannelRole::group&&role!=ChannelRole::fxReturn))){
+            reply.error="INVALID_LIVE_BUS_REMOVAL";return reply;
+        }
+        if(!outputsDisarmed&&!dormantAddition&&!dormantRemoval&&!liveRemoval) {
             reply.error="OUTPUT_MUST_BE_DISARMED";return reply;
         }
         // Require a prepared, independently owned wet-only processor.
@@ -1964,12 +2026,17 @@ public:
             fx.graphRevision=expectedPcmRevision+1;
             // Keep old PCM running throughout candidate validation/FX lease
             // reuse, and briefly gate hardware only at native publication.
-            if(beforePublish)beforePublish();
             const auto published=nativePublisher_.commit(
                 next,nativeAccepted_.graph.request,expectedPcmRevision,
-                expectedEpoch,epoch(),true,std::move(fx));
+                expectedEpoch,epoch(),outputsDisarmed,std::move(fx),false,false,nullptr,nullptr,
+                false,(dormantRemoval||liveRemoval)?remove:ChannelId{},liveFadeFrames,stillValid,dormantAddition||dormantRemoval,false,false,retirementMode,beforePublish,sameEpochExternalCount(expectedEpoch));
             if(!published.ok()) {
-                reply.error="NATIVE_PCM_COMMIT_REJECTED";return reply;
+                reply.error=published.fault==DynamicNativeSessionPublisher::Fault::retirementPending?"NATIVE_CHANNEL_RETIREMENT_PENDING":
+                    published.fault==DynamicNativeSessionPublisher::Fault::retirementCancelled?"NATIVE_CHANNEL_RETIREMENT_CANCELLED":
+                    published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable?
+                    (dormantRemoval?"SILENT_REMOVE_CONTINUITY_NOT_VERIFIED":liveRemoval?"ACTIVE_REMOVE_CONTINUITY_NOT_VERIFIED":dormantAddition?"SILENT_BUS_CONTINUITY_NOT_VERIFIED":"NATIVE_PCM_COMMIT_REJECTED"):
+                    published.fault==DynamicNativeSessionPublisher::Fault::retirementTimeout?"DELETE_FADE_NOT_CONFIRMED_RETRY_MUTED":
+                    dormantAddition?"SILENT_BUS_CONTINUITY_NOT_VERIFIED":"NATIVE_PCM_COMMIT_REJECTED";return reply;
             }
             nativeAccepted_.graph.roster=std::move(next);
             nativeAccepted_.fxOwners=std::move(owner);
@@ -2001,7 +2068,7 @@ public:
             std::uint64_t expectedEpoch,std::uint64_t expectedPcmRevision,
             std::uint64_t expectedRosterRevision,armix::mixer::ChannelId channel,
             armix::mixer::ProcessingFormat format,bool outputsDisarmed=false,
-            const std::function<void()>& beforePublish={}) {
+            const std::function<bool()>& beforePublish={}) {
         using namespace armix::mixer;
         NativeBusResult reply{};
         reply.pcmRevision=nativeAccepted_.pcmRevision;
@@ -2063,10 +2130,10 @@ public:
             };
             fx.deviceEpoch=expectedEpoch;
             fx.graphRevision=expectedPcmRevision+1;
-            if(beforePublish)beforePublish(); // no hardware mute during prepare
             const auto published=nativePublisher_.commit(
                 roster,nativeAccepted_.graph.request,expectedPcmRevision,
-                expectedEpoch,epoch(),true,std::move(fx));
+                expectedEpoch,epoch(),true,std::move(fx),false,false,nullptr,nullptr,
+                false,{},0,{},false,false,false,RetirementCommitMode::synchronous,beforePublish,sameEpochExternalCount(expectedEpoch));
             if(!published.ok()) {
                 reply.error="NATIVE_PROCESSING_PCM_COMMIT_REJECTED";return reply;
             }
@@ -2130,7 +2197,7 @@ public:
     // additional audio device or external hardware input patch.
     NativeBusResult ensureNativePlayerA(bool outputsDisarmed,
             bool trustedExistingMain,
-            const std::function<void()>& beforePublish={}) {
+            const std::function<bool()>& beforePublish={}) {
         return createNativeInputChannel(epoch(),nativeAccepted_.pcmRevision,
             nativeAccepted_.graph.roster.revision(),"MUSIC",
             armix::mixer::ProcessingFormat::stereo,
@@ -2144,8 +2211,9 @@ public:
             std::uint64_t expectedPcmRevision,std::uint64_t expectedRosterRevision,
             const std::string& name,armix::mixer::ProcessingFormat format,
             bool outputsDisarmed=false,
-            const std::function<void()>& beforePublish={},
-            std::uint64_t playerDeckId=0,bool trustedExistingMain=false) {
+            const std::function<bool()>& beforePublish={},
+            std::uint64_t playerDeckId=0,bool trustedExistingMain=false,
+            bool dormantAddition=false,const std::function<bool()>& stillValid={}) {
         using namespace armix::mixer;
         NativeBusResult reply{};
         reply.pcmRevision=nativeAccepted_.pcmRevision;
@@ -2153,7 +2221,8 @@ public:
         // Adding a purely internal music source and its owned MAIN wire
         // changes no physical device pins. The host MUST attest the same
         // already-authorized MAIN and matching epoch before taking this path.
-        if(!outputsDisarmed && !(playerDeckId && trustedExistingMain)) {
+        if(dormantAddition&&playerDeckId){reply.error="INVALID_DORMANT_TRACK_ADDITION";return reply;}
+        if(!outputsDisarmed && !dormantAddition && !(playerDeckId && trustedExistingMain)) {
             reply.error="OUTPUT_MUST_BE_DISARMED";return reply;
         }
         if(!channelIdPhysicalPcmActive()||!ready()||
@@ -2229,13 +2298,13 @@ public:
             };
             fx.deviceEpoch=expectedEpoch;
             fx.graphRevision=expectedPcmRevision+1;
-            if(beforePublish)beforePublish();
             const auto published=nativePublisher_.commit(
                 roster,request,expectedPcmRevision,
                 expectedEpoch,epoch(),outputsDisarmed,std::move(fx),
-                playerDeckId!=0 && trustedExistingMain);
+                playerDeckId!=0 && trustedExistingMain,false,nullptr,nullptr,
+                false,{},0,stillValid,dormantAddition,false,false,RetirementCommitMode::synchronous,beforePublish,sameEpochExternalCount(expectedEpoch));
             if(!published.ok()) {
-                reply.error="CHANNEL_PCM_COMMIT_REJECTED";return reply;
+                reply.error=dormantAddition?"SILENT_TRACK_CONTINUITY_NOT_VERIFIED":"CHANNEL_PCM_COMMIT_REJECTED";return reply;
             }
             nativeAccepted_.graph.roster=std::move(roster);
             nativeAccepted_.graph.request=std::move(request);
@@ -2259,13 +2328,14 @@ public:
     NativeBusResult removeNativeInputChannel(std::uint64_t expectedEpoch,
             std::uint64_t expectedPcmRevision,std::uint64_t expectedRosterRevision,
             armix::mixer::ChannelId id,bool outputsDisarmed=false,
-            const std::function<void()>& beforePublish={},int liveFadeFrames=0,
-            const std::function<bool()>& stillValid={}) {
+            const std::function<bool()>& beforePublish={},int liveFadeFrames=0,
+            const std::function<bool()>& stillValid={},bool dormantRemoval=false,
+            armix::mixer::RetirementCommitMode retirementMode=armix::mixer::RetirementCommitMode::synchronous) {
         using namespace armix::mixer;
         NativeBusResult reply{};
         reply.pcmRevision=nativeAccepted_.pcmRevision;
         reply.rosterRevision=nativeAccepted_.graph.roster.revision();
-        if(!outputsDisarmed&&liveFadeFrames<=0){reply.error="OUTPUT_MUST_BE_DISARMED";return reply;}
+        if(!outputsDisarmed&&!dormantRemoval&&liveFadeFrames<=0){reply.error="OUTPUT_MUST_BE_DISARMED";return reply;}
         if(!channelIdPhysicalPcmActive()||!ready()||
            expectedEpoch!=epoch()||nativeAccepted_.deviceEpoch!=expectedEpoch||
            !nativeAccepted_.fxOwners||
@@ -2311,14 +2381,15 @@ public:
             };
             fx.deviceEpoch=expectedEpoch;
             fx.graphRevision=expectedPcmRevision+1;
-            if(beforePublish)beforePublish();
             const auto published=nativePublisher_.commit(
                 roster,request,expectedPcmRevision,
                 expectedEpoch,epoch(),outputsDisarmed,std::move(fx),false,false,nullptr,nullptr,
-                false,outputsDisarmed?ChannelId{}:id,liveFadeFrames,stillValid);
+                false,outputsDisarmed&&!dormantRemoval?ChannelId{}:id,liveFadeFrames,stillValid,dormantRemoval,false,false,retirementMode,beforePublish,sameEpochExternalCount(expectedEpoch));
             if(!published.ok()){
-                reply.error=published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable?
-                    "DELETE_REQUIRES_MUTED_OUTPUTS_PDC_OR_ROUTING":
+                reply.error=published.fault==DynamicNativeSessionPublisher::Fault::retirementPending?"NATIVE_CHANNEL_RETIREMENT_PENDING":
+                    published.fault==DynamicNativeSessionPublisher::Fault::retirementCancelled?"NATIVE_CHANNEL_RETIREMENT_CANCELLED":
+                    published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable?
+                    (dormantRemoval?"SILENT_REMOVE_CONTINUITY_NOT_VERIFIED":"DELETE_REQUIRES_MUTED_OUTPUTS_PDC_OR_ROUTING"):
                     published.fault==DynamicNativeSessionPublisher::Fault::retirementTimeout?
                     "DELETE_FADE_NOT_CONFIRMED_RETRY_MUTED":"NATIVE_TRACK_PCM_COMMIT_REJECTED";return reply;
             }
@@ -2342,6 +2413,71 @@ public:
         }
     }
 
+    // CONTROL-only input patch identity and sparse pin resolution. This
+    // is the same accepted roster/physical registry used by publication;
+    // never build an entire UI snapshot just to validate one channel.
+    std::optional<std::pair<int,int>> nativeInputPatchPins(
+            std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
+            armix::mixer::ChannelId id,int left,int right,bool stereo,
+            bool player=false) const noexcept {
+        using namespace armix::mixer;
+        if(!nativeTopologyMatches(ep,rev)||roster!=nativeAccepted_.graph.roster.revision()||
+           !registryValid_.load(std::memory_order_acquire))return {};
+        const auto* row=nativeAccepted_.graph.roster.find(id);
+        if(!row||row->role!=ChannelRole::input)return {};
+        if(player)return stereo&&left==-1&&right==-1?
+            std::optional<std::pair<int,int>>{{-1,-1}}:std::nullopt;
+        if(!stereo&&left==-1&&right==-1)return std::pair<int,int>{-1,-1};
+        if(left<0||(stereo?(right<0||left==right):right!=-1))return {};
+        int l=-1,r=-1;
+        const int count=portCount_.load(std::memory_order_acquire);
+        for(int i=0;i<count;++i){
+            const int pin=enabledPorts_[i].load(std::memory_order_relaxed);
+            if(pin==left)l=i;
+            if(pin==right)r=i;
+        }
+        if(l<0||(stereo&&(r<0||l==r))||ep!=epoch()||
+           !registryValid_.load(std::memory_order_acquire))return {};
+        return std::pair<int,int>{l,stereo?r:-1};
+    }
+
+    // Same-format physical-to-physical source retarget: no new graph,
+    // owner, clock, VST3 preparation or output authorization.
+    std::optional<std::pair<int,int>> livePhysicalSourceCandidate(
+            std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
+            armix::mixer::ChannelId id,int left,int right,bool stereo) const noexcept {
+        using namespace armix::mixer;
+        const auto pins=nativeInputPatchPins(ep,rev,roster,id,left,right,stereo);
+        if(!pins||pins->first<0)return {};
+        const auto& sources=nativeAccepted_.graph.request.sources;
+        const auto found=std::find_if(sources.begin(),sources.end(),[id](const auto& p){return p.id==id;});
+        if(found==sources.end()||found->kind!=DynamicSourceKind::physical||
+           found->stereo!=stereo)return {};
+        if(!nativePublisher_.canSwitchPhysicalSource(ep,rev,id,pins->first,pins->second,stereo))return {};
+        return pins;
+    }
+    NativeBusResult switchNativePhysicalSource(
+            std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
+            armix::mixer::ChannelId id,int left,int right,bool stereo) noexcept {
+        NativeBusResult reply;reply.pcmRevision=rev;reply.rosterRevision=roster;
+        reply.error="NATIVE_LIVE_SOURCE_NOT_VERIFIED";
+        const auto pins=livePhysicalSourceCandidate(ep,rev,roster,id,left,right,stereo);
+        if(!pins)return reply;
+        auto& sources=nativeAccepted_.graph.request.sources;
+        const auto found=std::find_if(sources.begin(),sources.end(),[id](const auto& p){return p.id==id;});
+        if(found==sources.end()||!nativePublisher_.setPhysicalSource(ep,rev,id,
+            pins->first,pins->second,stereo,&reply.sourceTicket))return reply;
+        if(found->inputL!=pins->first||found->inputR!=pins->second)
+            nativeAccepted_.graph.roster.rememberLiveSourceChange();
+        found->inputL=pins->first;found->inputR=pins->second;
+        std::erase_if(waitingAsioInputs_,[id](const auto& pin){return pin.id==id;});
+        if(logicalInputs_.assignedPort(id.value)){
+            (void)logicalInputs_.assign(id.value,0);++logicalInputRevision_;
+        }
+        nativeStructureLive_=true;nativeControlDirty_=true;
+        reply.accepted=true;reply.error="";return reply;
+    }
+
     // Wire a verified physical capture pin to a dynamically CREATED input.
     // M4-owned CH1–10 keep the original device/VST continuity contract.
     // Prepared topology + lease revision is published once; never patch an
@@ -2350,7 +2486,7 @@ public:
             std::uint64_t expectedPcmRevision,std::uint64_t expectedRosterRevision,
             armix::mixer::ChannelId channel,int physicalLeft,
             int physicalRight,bool stereo,bool outputsDisarmed=false,
-            const std::function<void()>& beforePublish={},
+            const std::function<bool()>& beforePublish={},
             bool musicPlayer=false) {
         using namespace armix::mixer;
         NativeBusResult reply{};
@@ -2375,18 +2511,10 @@ public:
         }
         const bool disconnect=!musicPlayer&&!stereo&&
             physicalLeft==-1&&physicalRight==-1;
-        int l=-1,r=-1;
-        if(!disconnect && !musicPlayer){
-            for(int i=0;i<portCount_.load(std::memory_order_acquire);++i){
-                const int physical=enabledPorts_[i].load(std::memory_order_relaxed);
-                if(physical==physicalLeft)l=i;
-                if(physical==physicalRight)r=i;
-            }
-            if(l<0||(stereo&&(r<0||r==l))||
-               (!stereo&&physicalRight!=-1)){
-                reply.error="INPUT_NOT_IN_VERIFIED_HARDWARE_MASK";return reply;
-            }
-        }
+        const auto pins=nativeInputPatchPins(expectedEpoch,expectedPcmRevision,
+            expectedRosterRevision,channel,physicalLeft,physicalRight,stereo,musicPlayer);
+        if(!pins){reply.error="INPUT_NOT_IN_VERIFIED_HARDWARE_MASK";return reply;}
+        const auto [l,r]=*pins;
         try {
             auto request=nativeAccepted_.graph.request;
             auto& inputs=request.sources;
@@ -2428,10 +2556,10 @@ public:
                 static_cast<DynamicChannelFxLeaseBank*>(p)->collectPostFaderSidechains(routes);
             };
             fx.deviceEpoch=expectedEpoch;fx.graphRevision=expectedPcmRevision+1;
-            if(beforePublish)beforePublish(); // late PCM publication gate
             const auto published=nativePublisher_.commit(
                 nativeAccepted_.graph.roster,request,expectedPcmRevision,
-                expectedEpoch,epoch(),true,std::move(fx));
+                expectedEpoch,epoch(),true,std::move(fx),false,false,nullptr,nullptr,
+                false,{},0,{},false,false,false,RetirementCommitMode::synchronous,beforePublish,sameEpochExternalCount(expectedEpoch));
             if(!published.ok()) {
                 reply.error="NATIVE_INPUT_PCM_COMMIT_REJECTED";return reply;
             }
@@ -2462,7 +2590,7 @@ public:
             armix::session::LogicalInputProjection::Edit edit,
             const armix::session::HardwareBinding& binding,
             const armix::device::JuceActivePortSnapshot& pins,
-            const std::function<void()>& beforePublish={}) {
+            const std::function<bool()>& beforePublish={}) {
         using namespace armix::mixer;
         using P=armix::session::LogicalInputProjection;
         using R=armix::device::LogicalInputRegistry;
@@ -2524,9 +2652,9 @@ public:
                 fx.sidechains=+[](void* p,std::vector<DynamicSidechainDependency>& routes){
                     static_cast<DynamicChannelFxLeaseBank*>(p)->collectPostFaderSidechains(routes);
                 };
-                if(beforePublish)beforePublish();
                 const auto published=nativePublisher_.commit(nativeAccepted_.graph.roster,candidate.request,
-                    rev,ep,epoch(),true,std::move(fx));
+                    rev,ep,epoch(),true,std::move(fx),false,false,nullptr,nullptr,
+                    false,{},0,{},false,false,false,RetirementCommitMode::synchronous,beforePublish,sameEpochExternalCount(ep));
                 if(!published.ok()){reply.error="LOGICAL_INPUT_PCM_COMMIT_REJECTED";return reply;}
                 nativeAccepted_.graph.request=std::move(candidate.request);
                 waitingAsioInputs_=std::move(candidate.waitingAsioInputs);
@@ -2725,7 +2853,8 @@ public:
             fx.deviceEpoch=ep;fx.graphRevision=expectedPcmRev+1;
             const auto published=nativePublisher_.commit(
                  roster,nativeAccepted_.graph.request,expectedPcmRev,
-                 ep,epoch(),true,std::move(fx));
+                 ep,epoch(),true,std::move(fx),false,false,nullptr,nullptr,false,{},0,{},false,false,false,
+                 RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
             if(!published.ok()){
                 r.error="NATIVE_WIRE_PCM_GRAPH_REJECTED";return r;
             }
@@ -2772,7 +2901,9 @@ public:
     NativeBusResult applyNativeWireTransaction(
             std::uint64_t ep,std::uint64_t expectedPcmRev,
             std::uint64_t expectedRosterRev,
-            std::span<const armix::mixer::WireChange> changes) {
+            std::span<const armix::mixer::WireChange> changes,
+            bool outputsDisarmed=false,const std::function<bool()>& stillValid={},
+            armix::mixer::RetirementCommitMode retirementMode=armix::mixer::RetirementCommitMode::synchronous) {
         using namespace armix::mixer;
         NativeBusResult r{};
         r.pcmRevision=nativeAccepted_.pcmRevision;
@@ -2821,12 +2952,43 @@ public:
             };
             fx.deviceEpoch=ep;
             fx.graphRevision=expectedPcmRev+1;
-            const auto published=nativePublisher_.commit(
+            // New parallel SENDs may inherit existing PCM history. Other
+            // edits retain their established publication policy.
+            const bool addition=std::all_of(changes.begin(),changes.end(),
+                [](const auto& w){return w.kind==WireChange::Kind::connect;});
+            const bool removal=std::all_of(changes.begin(),changes.end(),
+                [](const auto& w){return w.kind==WireChange::Kind::remove;});
+            const auto valid=[this,ep,expectedPcmRev,stillValid]{return ready()&&ep==epoch()&&nativeTopologyMatches(ep,expectedPcmRev)&&
+                (!stillValid||stillValid());};
+            if(!valid()){r.error="STALE_NATIVE_WIRE_GRAPH";return r;}
+            // Stopped edits have no audible edge to fade or callback receipt
+            // to wait for. Keep the same physical authorization check at
+            // publication; do not force an artificial retirement timeout.
+            auto published=outputsDisarmed?nativePublisher_.commit(
                 roster,nativeAccepted_.graph.request,expectedPcmRev,
-                ep,epoch(),false,std::move(fx),true);
+                ep,epoch(),true,fx,true,false,nullptr,nullptr,false,{},0,valid,false,false,false,
+                RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep)):
+                addition?nativePublisher_.commit(
+                roster,nativeAccepted_.graph.request,expectedPcmRev,
+                ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid,false,true,false,
+                RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep)):
+                removal?nativePublisher_.commit(roster,nativeAccepted_.graph.request,expectedPcmRev,
+                    ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid,false,false,true,retirementMode,{},sameEpochExternalCount(ep)):
+                nativePublisher_.commit(roster,nativeAccepted_.graph.request,expectedPcmRev,
+                ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid,false,false,false,
+                RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
+            // Preserve legacy aligned routing support when the new schedule
+            // or PDC cannot adopt history. Never bypass independent policy.
+            if(retirementMode!=RetirementCommitMode::resume&&!outputsDisarmed&&(addition||removal)&&published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable&&valid())
+                published=nativePublisher_.commit(roster,nativeAccepted_.graph.request,expectedPcmRev,
+                    ep,epoch(),false,std::move(fx),true,false,nullptr,nullptr,false,{},0,valid,false,false,false,
+                    RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
             if(!published.ok()){
                 r.error=published.graphError.fault==DynamicGraphFault::cycle
-                    ?"NATIVE_WIRE_FEEDBACK_CYCLE":"NATIVE_WIRE_PCM_GRAPH_REJECTED";
+                    ?"NATIVE_WIRE_FEEDBACK_CYCLE":published.fault==DynamicNativeSessionPublisher::Fault::retirementPending?
+                    "NATIVE_WIRE_RETIREMENT_PENDING":published.fault==DynamicNativeSessionPublisher::Fault::retirementCancelled?
+                    "NATIVE_WIRE_RETIREMENT_CANCELLED":published.fault==DynamicNativeSessionPublisher::Fault::retirementTimeout?
+                    "NATIVE_WIRE_FADE_NOT_CONFIRMED":"NATIVE_WIRE_PCM_GRAPH_REJECTED";
                 return r;
             }
             nativeAccepted_.graph.roster=std::move(roster);
@@ -2843,6 +3005,9 @@ public:
             r.error="NATIVE_WIRE_PREPARE_FAILED";return r;
         }
     }
+
+    auto pollDeferredRetirement(){return nativePublisher_.pollDeferredRetirement();}
+    void cancelDeferredRetirement() noexcept {nativePublisher_.cancelDeferredRetirement();}
 
     // E6: Original migrated CH1-10 AND added dynamic INPUTs are driven
     // by the same installed ChannelId publisher, callback and VST3 lease.
@@ -3274,12 +3439,16 @@ public:
     juce::String setExternalOutput(
             armix::mixer::ChannelId channel,std::uint64_t expectedEpoch,
             std::uint64_t expectedRevision,int physicalLeft,int physicalRight,
-            bool confirmed,const armix::device::JuceActivePortSnapshot& pins) {
+            bool confirmed,const armix::device::JuceActivePortSnapshot* pins) {
         using namespace armix::mixer;
+        const bool none=physicalLeft==-1 && physicalRight==-1;
         if(!channelIdPhysicalPcmActive() || !ready() ||
-           !nativeAccepted_.matches(nativePublisher_,expectedEpoch,expectedRevision) ||
-           !matchesSessionDevice(pins) || pins.epoch!=expectedEpoch ||
-           pins.typeName!="ASIO")
+           !nativeAccepted_.matches(nativePublisher_,expectedEpoch,expectedRevision))
+            return "EXTERNAL OUT: stale ASIO device, epoch or PCM revision";
+        // Only adding/retargeting a physical destination requires a fresh
+        // driver inventory. Removing one can never energize new pins->
+        if(!none&&(!pins||!matchesSessionDevice(*pins)||pins->epoch!=expectedEpoch||
+                   pins->typeName!="ASIO"))
             return "EXTERNAL OUT: stale ASIO device, epoch or PCM revision";
         const auto* row=nativeAccepted_.graph.roster.find(channel);
         if(!row || (row->role!=ChannelRole::input &&
@@ -3288,20 +3457,19 @@ public:
             return "EXTERNAL OUT: select a live INPUT, GROUP or FX RETURN";
         if(logicalOutputs_.assignedPort(channel.value))
             return "EXTERNAL OUT: channel owns a logical output; edit its logical reference";
-        const bool none=physicalLeft==-1 && physicalRight==-1;
         int left=-1,right=-1;
         armix::session::StoredExternalOutput candidate;
         candidate.channel=channel;
         if(!none) {
             if(physicalLeft<0 || physicalLeft%2!=0 ||
                physicalRight!=physicalLeft+1 ||
-               physicalRight>=pins.outputNames.size() ||
-               armix::device::uniqueNamedPin(pins.outputNames,pins.outputNames[physicalLeft])!=physicalLeft ||
-               armix::device::uniqueNamedPin(pins.outputNames,pins.outputNames[physicalRight])!=physicalRight)
+               physicalRight>=pins->outputNames.size() ||
+               armix::device::uniqueNamedPin(pins->outputNames,pins->outputNames[physicalLeft])!=physicalLeft ||
+               armix::device::uniqueNamedPin(pins->outputNames,pins->outputNames[physicalRight])!=physicalRight)
                 return "EXTERNAL OUT: invalid or unnamed stereo physical pins";
-            for(int i=0;i<pins.outputCount;++i) {
-                if(pins.outputPhysicalPort(i)==physicalLeft)left=i;
-                if(pins.outputPhysicalPort(i)==physicalRight)right=i;
+            for(int i=0;i<pins->outputCount;++i) {
+                if(pins->outputPhysicalPort(i)==physicalLeft)left=i;
+                if(pins->outputPhysicalPort(i)==physicalRight)right=i;
             }
             if(left<0 || right<0 || left==right)
                 return "EXTERNAL OUT: selected pair is not active in the ASIO mask";
@@ -3314,13 +3482,13 @@ public:
                 return "EXTERNAL OUT: this stereo pair belongs to MONITOR";
             // New amplifier pins must be confirmed by the operator, even
             // when a UI dropdown was populated from a real device snapshot.
-            if(logicalOutputPairReserved(pins.deviceName,physicalLeft,physicalRight))
+            if(logicalOutputPairReserved(pins->deviceName,physicalLeft,physicalRight))
                 return "EXTERNAL OUT: physical pair reserved by logical output";
             if(!confirmed)return "EXTERNAL OUT: confirm the exact physical pair";
             candidate.left=physicalLeft;candidate.right=physicalRight;
-            candidate.leftName=pins.outputNames[physicalLeft];
-            candidate.rightName=pins.outputNames[physicalRight];
-            candidate.playbackDevice=pins.deviceName; // confirmed provenance
+            candidate.leftName=pins->outputNames[physicalLeft];
+            candidate.rightName=pins->outputNames[physicalRight];
+            candidate.playbackDevice=pins->deviceName; // confirmed provenance
         } else if(physicalLeft!=-1 || physicalRight!=-1)
             return "EXTERNAL OUT: malformed NONE pair";
         auto amended=externalOutputAssignments_; // CONTROL only; may allocate
@@ -3333,18 +3501,26 @@ public:
             externalOutputVerified_:std::vector<std::uint64_t>{};
         std::erase(verified,channel.value);
         if(!none)verified.push_back(channel.value);
+        const auto outputCount=none?nativeAccepted_.hardware.activeOutputChannels:pins->outputCount;
         if(!nativePublisher_.setExternalOutput(expectedEpoch,expectedRevision,
-                channel,left,right,pins.outputCount))
+                channel,left,right,outputCount))
             return "EXTERNAL OUT: native graph rejected; previous sound retained";
         externalOutputAssignments_=std::move(amended);
         externalOutputVerified_=std::move(verified);
         externalOutputEpoch_=expectedEpoch;
+        // A destination is authored session content even before any source.
+        nativeControlDirty_=true;
         return {};
     }
 
     // The accepted graph can be rebuilt for a WIRE/FX edit in the SAME
     // verified epoch. Reinstall only existing known pins: never auto-arm
     // stale destinations after a device restart or a different ASIO device.
+    int sameEpochExternalCount(std::uint64_t ep) const noexcept {
+        if(ep!=epoch()||ep!=nativeAccepted_.deviceEpoch||ep!=externalOutputEpoch_||
+           externalOutputVerified_.empty())return 0;
+        return nativeAccepted_.hardware.activeOutputChannels;
+    }
     void reapplyExternalOutputsSameEpoch() noexcept {
         // Prune orphan references without erasing the named output port.
         for(std::size_t i=logicalOutputs_.references().size();i>0;--i){
@@ -3583,7 +3759,8 @@ public:
             if(!matchesSessionDevice(pins)||!nativeAccepted_.matches(nativePublisher_,ep,rev))
                 return "MONITOR timing: device changed";
             const auto committed=nativePublisher_.commit(nativeAccepted_.graph.roster,request,
-                rev,ep,epoch(),true,std::move(fx));
+                rev,ep,epoch(),true,std::move(fx),false,false,nullptr,nullptr,false,{},0,{},false,false,false,
+                RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
             if(!committed.ok())return "MONITOR timing: PCM publication rejected";
             nativeAccepted_.graph.request=std::move(request);
             nativeAccepted_.fxOwners=std::move(owner);
@@ -3770,6 +3947,7 @@ public:
             if(!published.ok())
                 return "Native ChannelId PCM rejected persisted topology: "+
                     juce::String(static_cast<int>(published.fault));
+            programmeWorkspace_.fetch_add(1,std::memory_order_release);
             nativeAccepted_.graph.roster=std::move(document.roster);
             nativeAccepted_.graph.request=std::move(document.request);
             nativeAccepted_.graph.ids=document.legacyIds;
@@ -3905,7 +4083,9 @@ public:
                 if(ref.role==R::Role::external){
                     const auto target=nativePublisher_.externalOutput(nativeAccepted_.deviceEpoch,nativeAccepted_.pcmRevision,{ref.channel});
                     const auto applied=nativePublisher_.appliedExternalOutput(nativeAccepted_.deviceEpoch,nativeAccepted_.pcmRevision,{ref.channel});
-                    if(target.first>=0)status=target==applied?"RESOLVED":"PENDING";
+                    if(target.first>=0)status=(target==applied||
+                        nativePublisher_.externalOutputDormant(nativeAccepted_.deviceEpoch,
+                            nativeAccepted_.pcmRevision,{ref.channel}))?"RESOLVED":"PENDING";
                 }else status=nativeBusOutputObserved()?"RESOLVED":"PENDING";
                 row->setProperty("state",status);outputRefs.add(juce::var(row.release()));
             }
@@ -4041,6 +4221,16 @@ public:
                         juce::String(std::to_string(source.deckId)));
                 } else physical->setProperty(
                     "sourceFormat",source.stereo?"STEREO":"MONO");
+                if(!retained&&source.kind==armix::mixer::DynamicSourceKind::physical) {
+                    const auto requested=nativePublisher_.requestedPhysicalSourceTicket(
+                        nativeAccepted_.deviceEpoch,nativeAccepted_.pcmRevision,ch.id);
+                    if(requested)physical->setProperty("requestedSwitchTicket",
+                        juce::String(std::to_string(requested)));
+                    const auto ticket=nativePublisher_.appliedPhysicalSourceTicket(
+                        nativeAccepted_.deviceEpoch,nativeAccepted_.pcmRevision,ch.id);
+                    if(ticket)physical->setProperty("appliedSwitchTicket",
+                        juce::String(std::to_string(ticket)));
+                }
                 row->setProperty("source",juce::var(physical.release()));
                 break;
             }
@@ -4108,6 +4298,24 @@ public:
         return ready()&&channelIdPhysicalPcmActive()&&
             nativeAccepted_.matches(nativePublisher_,ep,rev);
     }
+    // CONTROL only: source binding follows a stable ChannelId within one
+    // workspace, not the current graph revision or a strip ordinal.
+    std::uint64_t programmeWorkspace() const noexcept {
+        return programmeWorkspace_.load(std::memory_order_acquire);
+    }
+    bool programmeSourceEligible(armix::mixer::ChannelId id) const noexcept {
+        if(!channelIdPhysicalPcmActive()||nativeAccepted_.hardware.secondaryMain())return false;
+        const auto* row=nativeAccepted_.graph.roster.find(id);
+        return row&&armix::mixer::DynamicProgrammeTap::eligible(row->role);
+    }
+    bool programmeSourceRequestMatches(std::uint64_t ep,std::uint64_t rev,
+            std::uint64_t roster,armix::mixer::ChannelId id) const noexcept {
+        return nativeTopologyMatches(ep,rev)&&nativeAccepted_.graph.roster.revision()==roster&&
+            (!id.value||programmeSourceEligible(id));
+    }
+    bool nativeStripDormant(std::uint64_t ep,std::uint64_t rev,armix::mixer::ChannelId id) const noexcept {
+        return nativeTopologyMatches(ep,rev)&&nativePublisher_.externalOutputDormant(ep,rev,id);
+    }
     std::uint64_t sessionLiveControlRevision() const noexcept {
         return nativeAccepted_.graph.roster.liveStateRevision();
     }
@@ -4139,6 +4347,7 @@ public:
     }
 
     void disable() noexcept {
+        programmeWorkspace_.fetch_add(1,std::memory_order_release);
         channelIdPcmEpoch_.store(0,std::memory_order_release);
         nativeMeterEpoch_.store(0,std::memory_order_release);
         nativeStructureLive_=false;
@@ -4173,6 +4382,11 @@ public:
     void poll() noexcept {
         publisher_.pollRetirement();
         nativePublisher_.pollRetirement();
+        // A completed physical bus change is terminal. Do not resurrect
+        // its old transaction when an unrelated graph revision later
+        // invalidates meter evidence, or when the device has changed.
+        if(busPatchEpoch_&&(busPatchEpoch_!=epoch()||nativeBusOutputObserved()))
+            busPatchEpoch_=0;
     } // message thread only, reclaim both graph generations
     bool active() const noexcept {return enabled_.load(std::memory_order_acquire);}
     float peakLeft() const noexcept {return peakL_.load(std::memory_order_relaxed);}
@@ -4343,7 +4557,9 @@ public:
                  std::span<const armix::mixer::DynamicPlayerPcmBlock> playerPcm={},
                  bool mainOnlyMuted=false,
                  const NativeOutputLease* outputLease=nullptr,bool privateCueAllowed=false,
-                 std::array<float*,2>* secondaryMainTap=nullptr) noexcept {
+                 std::array<float*,2>* secondaryMainTap=nullptr,
+                 armix::mixer::DynamicProgrammeBlock* programme=nullptr) noexcept {
+        if(programme)programme->reset();
         if(secondaryMainTap)*secondaryMainTap={{nullptr,nullptr}};
         if(actualOutputPair)*actualOutputPair={{-1,-1}};
         if(actualMonitorPair)*actualMonitorPair={{-1,-1}};
@@ -4375,6 +4591,14 @@ public:
         // erase aliased JUCE/driver input PCM before the CH strips consume it.
         // Every failed/unpatched/MUTED route still uses this fail-silent gate.
         const auto silence=[&]() noexcept {
+            // Revoke callback-local receipts too, not just driver samples.
+            // A rejected native render must not appear as an applied pair
+            // or let the secondary producer consume a partial MAIN block.
+            if(actualOutputPair)*actualOutputPair={{-1,-1}};
+            if(actualMonitorPair)*actualMonitorPair={{-1,-1}};
+            if(secondaryMainTap)*secondaryMainTap={{nullptr,nullptr}};
+            if(programme)programme->reset();
+            nativePublisher_.revokePfl();
             nativeMeterEpoch_.store(0,std::memory_order_release);
             if(!outputs)return;
             for(int c=0;c<outputCount;++c)
@@ -4495,6 +4719,10 @@ public:
             topologyFault_.store(true,std::memory_order_release);
             silence();return true;
         }
+        // Optional programme capture follows the same native render and
+        // only publishes a whole callback from one device/graph generation.
+        const bool captureProgramme=programme&&channelIdRender&&!masterMuted&&
+            programme->begin(generation,frames);
         // One attempt per outer JUCE callback; a 64/256/1024-frame chunk
         // loop still owns exactly ONE native or compatibility DSP pass.
         const auto auditPath=channelIdRender?
@@ -4511,6 +4739,11 @@ public:
         std::uint64_t completedNativeRevision=0;
         std::size_t completedMeterCount=0;
         bool mixedNativeRevisions=false;
+        // Pin native PCM, FX, input map and render permit for the WHOLE
+        // hardware callback, not each processing slice. CONTROL can publish
+        // the successor; AUDIO adopts it at the next callback boundary.
+        std::optional<armix::mixer::DynamicNativeSessionPublisher::CallbackRender> nativeCallback;
+        if(channelIdRender)nativeCallback.emplace(nativePublisher_);
         for(int offset=0;offset<frames;offset+=max) {
             const int n=std::min(max,frames-offset);
             for(int c=0;c<inputCount;++c)
@@ -4540,6 +4773,10 @@ public:
                 const auto noExtraFx=[](armix::mixer::ChannelId,float*,float*,int) noexcept {};
                 std::uint64_t sliceRevision=0;
                 std::size_t sliceMeterCount=0;
+                // A pinned graph is not permission to outlive a revoked device.
+                if(epoch()!=generation||channelIdPcmEpoch_.load(std::memory_order_acquire)!=generation){
+                    renderAudit_.failed(auditPath);silence();return true;
+                }
                 processed=nativePublisher_.render(
                     generation,shifted.data(),inputCount,
                     meterOnly?mutedMain_[0].data():mainL+offset,
@@ -4554,8 +4791,12 @@ public:
                      privateCueAllowed&&!splitMain&&!masterMuted&&monitorL&&monitorR?native:0,
                      &sliceRevision,&sliceMeterCount,
                      !splitMain&&!monitorL&&nativePin(native,2)<0&&nativePin(native,3)<0&&
-                         (native&nativeDormantMonitorBit)!=0);
+                         (native&nativeDormantMonitorBit)!=0,
+                     nullptr,privateCueAllowed&&!masterMuted&&monitorL&&monitorR?native:0,
+                     captureProgramme?programme->slice():nullptr,&*nativeCallback);
                 if(processed) {
+                    if(captureProgramme)
+                        programme->append(offset,n,generation,sliceRevision);
                     if(completedNativeRevision&&(completedNativeRevision!=sliceRevision||
                        completedMeterCount!=sliceMeterCount))mixedNativeRevisions=true;
                     completedNativeRevision=sliceRevision;completedMeterCount=sliceMeterCount;
@@ -4612,6 +4853,7 @@ public:
                     r=fadeFromR_+(r-fadeFromR_)*busRamp;
                     --fadeRemaining_;
                 }
+                if(captureProgramme)programme->scale(offset+i,busRamp);
                 // Mute only MAIN: BUS/EXTERNAL PCM remains live post-FX.
                 if(channelIdRender) {
                     const float mainGain=mainOnlyMuteSlew_.next(mainOnlyMuted);
@@ -4635,6 +4877,9 @@ public:
                     monitorPeakR=std::max(monitorPeakR,std::abs(mr));
                 }
             }
+        }
+        if(channelIdRender&&(epoch()!=generation||channelIdPcmEpoch_.load(std::memory_order_acquire)!=generation)){
+            renderAudit_.failed(auditPath);silence();return true;
         }
         // All input PCM has been staged/processed by the native graph.
         // Only now silence unselected physical ports; do not clobber an
@@ -4669,6 +4914,10 @@ public:
         // Only completed PCM may escape. The tap is callback-local and
         // never survives a rejected render, epoch, or muted meter pass.
         if(splitMain&&!masterMuted&&secondaryMainTap)*secondaryMainTap={{mainL,mainR}};
+        if(captureProgramme){
+            if(mixedNativeRevisions||!channelIdPhysicalPcmActive())programme->reset();
+            else programme->finish(epoch());
+        }
         renderAudit_.completed(auditPath);
         return true;
     }
@@ -4834,6 +5083,9 @@ public:
         out->setProperty("mainOutputs",juce::var(liveMain));
         out->setProperty("monitorOutputs",juce::var(liveMonitor));
         out->setProperty("busOutputObserved",nativePcm&&nativeBusOutputObserved());
+        // Actual outstanding bus mutation, not absence of an AUDIO receipt
+        // while MAIN is muted or the graph has no scheduled signal.
+        out->setProperty("busPatchPending",nativeBusPatchAwaitingCallback());
         out->setProperty("monitorSends",juce::var(liveMonitorSends));
         juce::Array<juce::var> external;
         for(const auto& patch:externalOutputAssignments_) {
@@ -4847,16 +5099,18 @@ public:
                 nativeAccepted_.deviceEpoch,nativeAccepted_.pcmRevision,patch.channel);
             const auto applied=nativePublisher_.appliedExternalOutput(
                 nativeAccepted_.deviceEpoch,nativeAccepted_.pcmRevision,patch.channel);
-            const bool installed=nativePcm && externalOutputEpoch_==epoch() &&
+            const bool verified=nativePcm && externalOutputEpoch_==epoch() &&
                 live.first>=0 && live.second>=0 &&
-                applied==live &&
                 live.first<callbackOutputCount_.load(std::memory_order_acquire) &&
                 live.second<callbackOutputCount_.load(std::memory_order_acquire) &&
                 enabledOutputPorts_[live.first].load(std::memory_order_relaxed)==patch.left &&
                 enabledOutputPorts_[live.second].load(std::memory_order_relaxed)==patch.right;
-            row->setProperty("status",installed?"LIVE":
-                (nativePcm && externalOutputEpoch_==epoch() && live.first>=0 &&
-                 live.second>=0)?"PENDING":"NEEDS_REMAP");
+            const bool silent=verified&&nativePublisher_.externalOutputDormant(
+                nativeAccepted_.deviceEpoch,nativeAccepted_.pcmRevision,patch.channel);
+            // A verified assignment on an unscheduled strip is complete,
+            // but never represents callback-observed PCM or a live signal.
+            row->setProperty("status",silent?"ASSIGNED_SILENT":
+                verified?(applied==live?"LIVE":"PENDING"):"NEEDS_REMAP");
             external.add(juce::var(row.release()));
         }
         out->setProperty("externalOutputs",juce::var(external));
@@ -4892,6 +5146,7 @@ private:
     void installNativeHardware(std::uint64_t generation,
             const armix::mixer::VerifiedNativeOutputs& hw,int frames) noexcept {
         nativePublisher_.cueControl().cancel(false); // never retain audition across output rebinding
+        nativePublisher_.revokePfl();
         const auto dormant=nativeAccepted_.graph.ids.monitor.value&&!hw.monitorEnabled&&
             !hw.secondaryMain()?nativeDormantMonitorBit:std::uint64_t{0};
         nativeHardware_.store(dormant | (static_cast<std::uint64_t>(frames)<<36) |
@@ -4907,6 +5162,7 @@ private:
     static constexpr int mutedMeterFrames=512;
     std::array<std::array<float,mutedMeterFrames>,2> mutedMain_{},mutedMonitor_{};
     std::array<std::array<float,Block::hardFrameLimit>,2> secondaryMainPcm_{};
+    std::atomic<std::uint64_t> programmeWorkspace_{1};
     std::atomic_flag rendering_=ATOMIC_FLAG_INIT; // one AUDIO producer
     armix::rt::ProductionRenderAudit renderAudit_; // per-process, RT-only writers
     Publisher publisher_;

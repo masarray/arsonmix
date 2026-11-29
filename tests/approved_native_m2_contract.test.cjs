@@ -273,7 +273,7 @@ test("MV-7 native SOURCE requires ACKed graph revision AND independently install
  assert.match(bridge,/stripVM\.sourceQueueRequestLease\(\{/);
  assert.match(stripVM.sourceQueueAckTransition.toString(),/ack\.graphRevision/,
     "exact native ACK graph revision is retained in the immutable VM lease");
- assert.match(bridge,/settleSourceReadback\("CHANNEL_ID",next\)/);
+ assert.match(bridge,/settleSourceReadback\("CHANNEL_ID",next,false\)/);
  assert.doesNotMatch(model,/backend\.emitEvent|document\.|window\.setTimeout/,
   "Channel Strip readback remains pure; bridge holds one transient source queue");
 });
@@ -303,6 +303,12 @@ test("G-MV23 ChannelId SOURCE queue skips an already installed choice after time
  assert.deepEqual(check(),{kind:"SKIP_INSTALLED",key:id},
    "native source already installed after first in-flight patch: do not send twice");
  assert.equal(q.size,1,"pure VM must not mutate the bridge-owned pending queue");
+ const retryView=(requested,applied)=>({...installed,graph:{...installed.graph,channels:[{
+   id,role:"INPUT",source:{sourceFormat:"MONO",portId:"in:0",
+     requestedSwitchTicket:requested,appliedSwitchTicket:applied}}]}});
+ assert.equal(check(retryView("2",undefined)).kind,"SEND","requested pin is not a completed crossfade");
+ assert.equal(check(retryView("2","1")).kind,"SEND","stale receipt cannot skip a retry");
+ assert.equal(check(retryView("2","2")).kind,"SKIP_INSTALLED","exact receipt is a true no-op");
  assert.deepEqual(check(installed,hardware,queued,{requestId:"source-native-7"}),
    {kind:"IDLE"},"never skip while a source request is still in flight");
  const firstRejected={...installed,graph:{...installed.graph,revision:"71",
@@ -817,8 +823,8 @@ test("MV-15 one SOURCE settlement policy is pure and preserves both PCM formats"
  assert.equal((bridge.match(/stripVM\.sourceQueueReadback\(/g)||[]).length,1);
  assert.doesNotMatch(bridge,/function settleNativeSourceReadback\(/);
  assert.doesNotMatch(bridge,/function settleM4SourceReadback\(/);
- assert.match(bridge,/settleSourceReadback\("CHANNEL_ID",next\)/);
- assert.match(bridge,/settleSourceReadback\("M4",next\)/);
+ assert.match(bridge,/settleSourceReadback\("CHANNEL_ID",next,false\)/);
+ assert.match(bridge,/settleSourceReadback\("M4",next,false\)/);
  assert.match(bridge,/settleSourceReadback\(authority,controller\?\.state\(\)\?\.current\)/,
    "one source ACK handler can verify either previously installed PCM snapshot");
  assert.match(bridge,/handleSourceAck\("CHANNEL_ID",ack\)/);
@@ -984,7 +990,7 @@ test("MV-13 M4 input ACK cannot free source queue until independently accepted P
    "in-place M4 ACK mutation must be removed from the native bridge");
  assert.match(bridge,/stripVM\.sourceQueueAckTransition\(\{authority,pending,ack\}\)/);
  assert.match(bridge,/stripVM\.sourceQueueReadback\(\{authority,pending,snapshot:next\}\)/);
- assert.match(bridge,/settleSourceReadback\("M4",next\)/);
+ assert.match(bridge,/settleSourceReadback\("M4",next,false\)/);
  assert.equal((bridge.match(/arMixSourceSwitchAck/g)||[]).length,1,
    "one physical M4 ACK owner, no new transport/controller");
  assert.doesNotMatch(stripVM.m4SourceReadbackSettlement.toString(),
@@ -1684,7 +1690,7 @@ test("First Sound evidence maps sparse physical pins to actual callback ordinals
   const muted=protocol.diagnoseFirstSound(protocol.normalizeSnapshot(g0),2);
   assert.match(muted.nextAction,/Output recovering automatically/);
   assert.doesNotMatch(muted.nextAction,/ARM output|Resume after emergency stop/);
-  g0.operatorOutputMuted=true;
+  g0.operatorOutputMuted=true;g0.outputHoldReason="OPERATOR_STOP";
   const panic=protocol.diagnoseFirstSound(protocol.normalizeSnapshot(g0),2);
   assert.match(panic.nextAction,/Emergency stop active; use More > Resume after emergency stop/);
   assert.doesNotMatch(panic.nextAction,/recovering automatically/);
@@ -1819,7 +1825,7 @@ test("Native FX GUI routes through ChannelId PCM with no operator MONITOR ritual
  assert.match(main,/engine_\.installNativeVst3\(/);
  assert.match(contract,/if \(operation === "LOAD_INSERT"\)/);
  assert.match(contract,/ch\.inserts\[payload\.slot\]\?\.catalogId===payload\.catalogId/);
- assert.match(lab,/epoch\(\),false,std::move\(fx\),false,true\)/);
+ assert.match(lab,/epoch\(\),false,std::move\(fx\),false,true,nullptr,nullptr,false,\{\},0,\{\},false,false,false,\s*RetirementCommitMode::synchronous,\{\},sameEpochExternalCount\(ep\)\)/);
  assert.match(pub,/verifiedInternalFxOnly/);
  for(const [start,end] of [
    ["installNativeBuiltInFx(","bool selectNativeMusicTempoSource("],
@@ -2018,9 +2024,12 @@ test("P0 MAIN remains enabled through verified STEREO -> NONE -> STEREO edits",(
  const host=read("src/Main.cpp");
  const bridge=read("web/approved-native-bridge.js");
  const guard=read("src/NativeTopologyEditSafety.h");
- // First ARM remains strict, including inactive hardware and known VB-Cable loops.
- assert.match(engine,/juce::String liveOutputArmFault\(\)\s*\{\s*return liveOutputArmFault\(true\);\s*\}/,
-   "manual MONITOR always uses strict source verification");
+ // Explicit ARM of the verified ChannelId graph is independent of capture.
+ // Legacy M4 and all actual device/output/feedback fences stay strict.
+ assert.match(engine,/juce::String liveOutputArmFault\(\)\s*\{\s*return liveOutputArmFault\(!dryRoutingLab_\.channelIdPhysicalPcmActive\(\)\);\s*\}/,
+   "explicit ARM of accepted native SOURCE NONE graph must be allowed");
+ assert.match(engine,/device->getActiveOutputChannels\(\)\.countNumberOfSetBits\(\)<2/);
+ assert.match(engine,/if\(dryRoutingLab_\.nativeBusPatchAwaitingCallback\(\)\)/);
  assert.match(engine,/juce::String liveOutputArmFault\(bool requirePhysicalSource\)/,
    "previously-authorized silent MAIN may resume without a physical IN");
  assert.match(engine,/if \(!physicalSource && requirePhysicalSource\)/);
@@ -2072,16 +2081,19 @@ test("native right-click track deletion and vendor-specific Orbit are graph-auth
  assert.match(menu,/e\.preventDefault\(\)/);
  assert.match(menu,/\.strip-identity-top/);
  assert.match(menu,/\.fxslot-row:not\(\.is-empty\)/);
- assert.doesNotMatch(menu,/Confirm Delete Track/);
- assert.match(menu,/if\(track\?\.kind==="audio"\)\{\s*dismissMenu\(\);hooks\.requestDeleteTrack\(track\);return;/);
- assert.match(menu,/Confirm Delete AUX/);
+ assert.doesNotMatch(menu,/Confirm Delete (Track|AUX|BUS)|data-menu="confirm"/);
+ assert.match(menu,/dismissMenu\(\);deleteStrip\(track\);return;/);
+ assert.match(menu,/function deleteStrip\(track\)/);
+ assert.match(menu,/if\(e\.key==="Delete"\)/);
+ assert.match(menu,/if\(selected\.length!==1\)return;/);
+ assert.match(menu,/if\(deleteStrip\(selected\[0\]\)\)/);
  assert.match(bridge,/newProject\.addEventListener\("click",\(\)=>newSessionButtons\[0\]\.click\(\)\)/);
  assert.match(bridge,/if\(value==="__armix_settings__"\)\{openAdditionalOutput\(\);return;\}/);
  assert.doesNotMatch(bridge,/nativeExtraOutput|nativeFirstSound/);
  assert.match(bridge,/if\(page==="routing"\)mountInlineAdditionalOutput\(\)/);
  assert.match(bridge,/host\.append\(extraControls\)/);
  assert.doesNotMatch(bridge,/__arMixOpenAdditionalOutput/);
- assert.match(menu,/requestDeleteTrack\(track\)/);
+ assert.match(menu,/hooks\.requestDeleteStrip\?\.\(track\)/);
  assert.match(menu,/hooks\.orbitTarget\(track,slot\)/);
  assert.ok(bridge.includes('stripVM.rosterMutationPlan('));
  assert.ok(read("web/approved-channel-strip-view-model.js").includes(
@@ -2107,6 +2119,19 @@ test("native right-click track deletion and vendor-specific Orbit are graph-auth
  assert.match(installer,/approved-native-context-menu\.js/);
 });
 
+test("single explicit delete uses the same native gate for every removable strip",()=>{
+ const menu=read("web/approved-native-context-menu.js");
+ const body=menu.match(/function deleteStrip\(track\)\{[\s\S]*?\n    \}/)?.[0];
+ assert.ok(body);
+ const calls=[];let ready=true;
+ const hooks={canDeleteStrip:()=>ready,requestDeleteStrip:t=>{calls.push(t.id);return true;}};
+ const remove=new (require("node:vm").Script)(body+";deleteStrip").runInNewContext({hooks});
+ for(const [id,kind] of ["audio","fx","bus"].entries())assert.equal(remove({id,kind}),true);
+ assert.equal(remove({id:3,kind:"master"}),false);
+ assert.equal(remove(null),false);
+ ready=false;assert.equal(remove({id:4,kind:"audio"}),false);
+ assert.deepEqual(calls,[0,1,2]);
+});
 test("all native strip menus bind true AUX/BUS deletion and persistent Rename, Orbit anchors and moves",()=>{
  const menu=read("web/approved-native-context-menu.js");
  const bridge=read("web/approved-native-bridge.js");
@@ -2676,7 +2701,7 @@ test("M3 native-only Pages scope performs real bridge projection, fader intent a
  assert.equal(sent[0].name,"arMixGuiReady");
  assert.equal(sent[1].name,"arMixConsoleSubscribe");
  assert.equal(window.__ARMIX_APPROVED_NATIVE_GUI__.acceptedGraphConnected,false);
- const accepted=acceptedFixture();
+ const accepted=acceptedFixture();accepted.workspaceGeneration="19";
  // The native callback, not this browser fixture, selects ChannelId PCM.
  accepted.mixerSession={
    authority:"CHANNEL_ID",deviceEpoch:accepted.device.epoch,
@@ -2799,16 +2824,21 @@ test("M3 native-only Pages scope performs real bridge projection, fader intent a
  pump();
  assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.requestId,firstGain.requestId);
  const ackGain=request=>listeners.get("arMixConsoleAck")({requestId:request.requestId,status:"ACCEPTED",
-   errorCode:"NONE",deviceEpoch:routed.device.epoch,graphRevision:"8",rosterRevision:"8"});
+   errorCode:"NONE",deviceEpoch:routed.device.epoch,graphRevision:request.baseGraphRevision,rosterRevision:request.baseRosterRevision});
  ackGain(firstGain);
  assert.equal(scope.edges[0].levelDb,0,"ACK alone is not PCM gain readback");
  const gained=clone(routed);gained.graph.edges[0].gainLinear=firstGain.payload.gainLinear;
+ // A separate native structural transaction can publish between the gain
+ // ACK and its readback. No WIRE identity changed and the queued last
+ // pointer target must dispatch using the newer exact native revision.
+ gained.graph.revision="9";gained.graph.rosterRevision="9";
  listeners.get("arMixConsoleSnapshot")(gained);
  assert.equal(scope.edges[0].levelDb,-6);
  assert.equal(paints,paintBeforeGain,"scalar WIRE gain cannot rebuild mounted strips");
  pump();
  const latestGain=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
  assert.notEqual(latestGain.requestId,firstGain.requestId);
+ assert.equal(latestGain.baseGraphRevision,"9");assert.equal(latestGain.baseRosterRevision,"9");
  assert.ok(Math.abs(latestGain.payload.gainLinear-Math.pow(10,-12/20))<1e-9);
  ackGain(latestGain);gained.graph.edges[0].gainLinear=latestGain.payload.gainLinear;
  listeners.get("arMixConsoleSnapshot")(gained);
@@ -2829,7 +2859,7 @@ test("M3 native-only Pages scope performs real bridge projection, fader intent a
  assert.equal(scope.edges[0].nativeTap,"POST_FADER");
  listeners.get("arMixConsoleAck")({requestId:tapRequest.requestId,status:"REJECTED",
    errorCode:"NATIVE_WIRE_TRANSACTION_REJECTED",deviceEpoch:gained.device.epoch,
-   graphRevision:"8",rosterRevision:"8"});
+   graphRevision:"9",rosterRevision:"9"});
  assert.equal(window.__ARMIX_NATIVE_M2__.state().pending,null);
  assert.equal(scope.edges[0].nativeTap,"POST_FADER",
    "rejected native tap must restore the last accepted PCM stage");
@@ -2844,8 +2874,8 @@ test("M3 native-only Pages scope performs real bridge projection, fader intent a
  assert.equal(outRequest.payload.changes[0].op,"ROUTE_ONLY");
  assert.equal(outRequest.payload.changes[0].to,receiver.id);
  listeners.get("arMixConsoleAck")({requestId:outRequest.requestId,status:"ACCEPTED",errorCode:"NONE",
-   deviceEpoch:gained.device.epoch,graphRevision:"9",rosterRevision:"9"});
- const primary=clone(gained);primary.graph.revision="9";primary.graph.rosterRevision="9";
+   deviceEpoch:gained.device.epoch,graphRevision:"10",rosterRevision:"10"});
+ const primary=clone(gained);primary.graph.revision="10";primary.graph.rosterRevision="10";
  primary.graph.channels[0].primaryOutId=receiver.id;
  primary.graph.edges[0].primaryOutput=true;primary.graph.edges[0].gainLinear=1;
  listeners.get("arMixConsoleSnapshot")(primary);
@@ -2854,7 +2884,7 @@ test("M3 native-only Pages scope performs real bridge projection, fader intent a
  other.id="9007199254740997";duplicate.graph.channels.splice(2,0,other);
  const reserved=clone(receiver);reserved.id="9007199254740999";reserved.name="NONE";
  duplicate.graph.channels.splice(3,0,reserved);
- duplicate.graph.revision="10";duplicate.graph.rosterRevision="10";
+ duplicate.graph.revision="11";duplicate.graph.rosterRevision="11";
  listeners.get("arMixConsoleSnapshot")(duplicate);
  const choices=hooks.outputChoices(scope.tracks[0]);
  assert.ok(choices.includes("CH04 ["+receiver.id+"]"));
@@ -2865,7 +2895,171 @@ test("M3 native-only Pages scope performs real bridge projection, fader intent a
  output.value="CH04";hooks.consumeField({target:output,type:"change"});
  assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.requestId,outRequest.requestId);
  output.value="CH04 ["+other.id+"]";hooks.consumeField({target:output,type:"change"});
- assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.payload.changes[0].to,other.id);
+ const retarget=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(retarget.payload.changes[0].to,other.id);
+ // Fader release while topology is pending: keep last unsent gesture and
+ // dispatch against accepted graph, not stale send-time roster revision.
+ gesture.value="-18";hooks.consumeField({target:gesture,type:"change"});
+ pump();assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.requestId,retarget.requestId);
+ listeners.get("arMixConsoleAck")({requestId:retarget.requestId,status:"ACCEPTED",errorCode:"NONE",
+   deviceEpoch:duplicate.device.epoch,graphRevision:"12",rosterRevision:"12"});
+ const installed=clone(duplicate);installed.graph.revision="12";installed.graph.rosterRevision="12";
+ installed.graph.channels[0].primaryOutId=other.id;installed.graph.edges[0].to=other.id;
+ listeners.get("arMixConsoleSnapshot")(installed);pump();
+ const fader=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(fader.operation,"SET_FADER");assert.equal(fader.baseGraphRevision,"12");
+ assert.equal(fader.payload.valueDb,-18);
+ listeners.get("arMixConsoleAck")({requestId:fader.requestId,status:"ACCEPTED",errorCode:"NONE",
+   deviceEpoch:installed.device.epoch,graphRevision:"12",rosterRevision:"12"});
+ const moved=clone(installed);moved.graph.revision="13";moved.graph.rosterRevision="13";
+ moved.graph.channels[0].controls.faderDb=-18;
+ listeners.get("arMixConsoleSnapshot")(moved);assert.equal(scope.tracks[0].level,-18);
+ // Failed structural transaction must not discard another queued fader.
+ output.value="CH04 ["+receiver.id+"]";hooks.consumeField({target:output,type:"change"});
+ const failing=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(failing.operation,"APPLY_WIRE_TRANSACTION");
+ gesture.value="-21";hooks.consumeField({target:gesture,type:"change"});
+ listeners.get("arMixConsoleAck")({requestId:failing.requestId,status:"REJECTED",
+   errorCode:"NATIVE_WIRE_TRANSACTION_REJECTED",deviceEpoch:moved.device.epoch,graphRevision:"13",rosterRevision:"13"});
+ pump();assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.requestId,failing.requestId,
+   "must wait for authoritative refresh, never blindly replay");
+ listeners.get("arMixConsoleSnapshot")(moved);pump();
+ const latest=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(latest.operation,"SET_FADER");assert.equal(latest.payload.valueDb,-21);
+ assert.equal(latest.baseGraphRevision,"13");assert.notEqual(latest.requestId,failing.requestId);
+ listeners.get("arMixConsoleAck")({requestId:latest.requestId,status:"ACCEPTED",errorCode:"NONE",
+   deviceEpoch:moved.device.epoch,graphRevision:"13",rosterRevision:"13"});
+ const settled=clone(moved);settled.graph.channels[0].controls.faderDb=-21;
+ listeners.get("arMixConsoleSnapshot")(settled);
+ assert.equal(scope.tracks[0].level,-21);
+ // Native rejects before mutation because topology has already advanced.
+ // Only a later matching snapshot can authorize one fresh ledger request.
+ gesture.value="-22";hooks.consumeField({target:gesture,type:"change"});
+ const stale=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ listeners.get("arMixConsoleAck")({requestId:stale.requestId,status:"REJECTED",
+   errorCode:"STALE_NATIVE_CONTROL_REVISION",deviceEpoch:settled.device.epoch,graphRevision:"14",rosterRevision:"14"});
+ listeners.get("arMixConsoleSnapshot")(settled);pump();
+ assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.requestId,stale.requestId);
+ const refreshed=clone(settled);refreshed.graph.revision="14";refreshed.graph.rosterRevision="14";
+ listeners.get("arMixConsoleSnapshot")(refreshed);
+ const rebased=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(rebased.baseGraphRevision,"14");assert.notEqual(rebased.requestId,stale.requestId);
+ assert.equal(rebased.payload.valueDb,-22);
+ listeners.get("arMixConsoleAck")({requestId:rebased.requestId,status:"ACCEPTED",errorCode:"NONE",
+   deviceEpoch:refreshed.device.epoch,graphRevision:"14",rosterRevision:"14"});
+ refreshed.graph.channels[0].controls.faderDb=-22;
+ listeners.get("arMixConsoleSnapshot")(refreshed);assert.equal(scope.tracks[0].level,-22);
+ // Latest pointer release supersedes a stale sent request. Never emit the
+ // old target during recovery, even if it could be safely rebased.
+ gesture.value="-23";hooks.consumeField({target:gesture,type:"change"});
+ const superseded=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ gesture.value="-25";hooks.consumeField({target:gesture,type:"change"});
+ const count=sent.filter(x=>x.name==="arMixConsoleIntent").length;
+ listeners.get("arMixConsoleAck")({requestId:superseded.requestId,status:"REJECTED",
+   errorCode:"STALE_NATIVE_CONTROL_REVISION",deviceEpoch:refreshed.device.epoch,graphRevision:"15",rosterRevision:"15"});
+ const newest=clone(refreshed);newest.graph.revision="15";newest.graph.rosterRevision="15";
+ listeners.get("arMixConsoleSnapshot")(newest);pump();
+ const last=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(sent.filter(x=>x.name==="arMixConsoleIntent").length,count+1);
+ assert.equal(last.baseGraphRevision,"15");assert.equal(last.payload.valueDb,-25);
+ // Clicks during another in-flight command preserve the latest absolute
+ // user intent without inventing PCM state or resending the active command.
+ newest.graph.capabilities.supportedOps=[...new Set([...newest.graph.capabilities.supportedOps,"SET_MUTE","SET_SOLO"])];
+ newest.graph.channels[0].controls.mute=false;newest.graph.channels[0].controls.solo=false;
+ // Pending fader freezes projection; finish it before admitting the new caps.
+ ackGain(last);newest.graph.channels[0].controls.faderDb=-25;
+ listeners.get("arMixConsoleSnapshot")(newest);flushMicro();
+ const liveTrack=scope.tracks[0];
+ hooks.consumeAction(liveTrack,"mute"); 
+ const mute=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(mute.operation,"SET_MUTE");assert.equal(mute.payload.value,true);
+ hooks.consumeAction(liveTrack,"mute");hooks.consumeAction(liveTrack,"solo");
+ assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.requestId,mute.requestId);
+ ackGain(mute);newest.graph.channels[0].controls.mute=true;
+ listeners.get("arMixConsoleSnapshot")(newest);flushMicro();
+ const unmute=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(unmute.operation,"SET_MUTE");assert.equal(unmute.payload.value,false);
+ ackGain(unmute);newest.graph.channels[0].controls.mute=false;
+ listeners.get("arMixConsoleSnapshot")(newest);flushMicro();
+ const solo=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(solo.operation,"SET_SOLO");assert.equal(solo.payload.value,true);
+ ackGain(solo);newest.graph.channels[0].controls.solo=true;
+ listeners.get("arMixConsoleSnapshot")(newest);flushMicro();
+ assert.equal(hooks.state().pending,null);
+ // A rejected structural transaction must not discard unrelated click
+ // desires, nor dispatch them before authoritative refresh.
+ output.value="CH04 ["+receiver.id+"]";hooks.consumeField({target:output,type:"change"});
+ const failedWire=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(failedWire.operation,"APPLY_WIRE_TRANSACTION");
+ hooks.consumeAction(scope.tracks[0],"mute");
+ assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.requestId,failedWire.requestId);
+ listeners.get("arMixConsoleAck")({requestId:failedWire.requestId,status:"REJECTED",
+   errorCode:"NATIVE_WIRE_TRANSACTION_REJECTED",deviceEpoch:newest.device.epoch,
+   graphRevision:"15",rosterRevision:"15"});
+ flushMicro();
+ assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.requestId,failedWire.requestId);
+ listeners.get("arMixConsoleSnapshot")(newest);flushMicro();
+ const preserved=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(preserved.operation,"SET_MUTE");assert.equal(preserved.payload.value,true);
+ ackGain(preserved);newest.graph.channels[0].controls.mute=true;
+ listeners.get("arMixConsoleSnapshot")(newest);flushMicro();
+ assert.equal(hooks.state().pending,null);
+ // Real bridge: the WIRE removal stays pending while a fader, MUTE and
+ // surviving SEND gain make progress via their own ACK/readback.
+ const live=clone(newest);live.graph.revision="16";live.graph.rosterRevision="16";
+ const source=live.graph.channels[0].id;
+ const retiringId="9223372036854775811",survivingId="9223372036854775812";
+ live.graph.edges.push(
+   {edgeId:retiringId,from:source,to:receiver.id,enabled:true,primaryOutput:false,
+     sendEnabled:true,signalKind:"AUDIO",tap:"POST_FADER",gainLinear:1},
+   {edgeId:survivingId,from:source,to:live.graph.mainChannelId,enabled:true,primaryOutput:false,
+     sendEnabled:true,signalKind:"AUDIO",tap:"PRE_FADER",gainLinear:1});
+ listeners.get("arMixConsoleSnapshot")(live);flushMicro();
+ const retiringUi=scope.edges.find(e=>e.destId===receiverUi&&e.kind==="send").id;
+ const survivingUi=scope.edges.find(e=>e.destId===scope.master.id&&e.kind==="send").id;
+ hooks.consumeWire([{type:"REMOVE",sourceId:sourceUi,edgeId:retiringUi}]);
+ const removal=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(removal.operation,"APPLY_WIRE_TRANSACTION");
+ assert.equal(removal.payload.changes[0].edgeId,retiringId);
+ gesture.value="-30";hooks.consumeField({target:gesture,type:"change"});
+ const independent=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(independent.operation,"SET_FADER");
+ assert.equal(hooks.state().primaryPending.requestId,removal.requestId);
+ assert.equal(hooks.state().independentPending.requestId,independent.requestId);
+ hooks.consumeAction(scope.tracks[0],"mute");
+ ackGain(independent);live.graph.channels[0].controls.faderDb=-30;
+ listeners.get("arMixConsoleSnapshot")(live);flushMicro();
+ const independentMute=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(independentMute.operation,"SET_MUTE");
+ assert.equal(independentMute.payload.value,false);
+ ackGain(independentMute);live.graph.channels[0].controls.mute=false;
+ listeners.get("arMixConsoleSnapshot")(live);flushMicro();
+ hooks.consumeWire([{type:"GAIN",sourceId:sourceUi,edgeId:retiringUi,levelDb:-6}]);
+ hooks.consumeWire([{type:"GAIN",sourceId:sourceUi,edgeId:survivingUi,levelDb:-6}]);
+ pump();
+ const independentGain=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(independentGain.operation,"SET_WIRE_GAIN");
+ assert.equal(independentGain.payload.edgeId,survivingId,"dependent edge cannot block surviving SEND");
+ hooks.consumeWire([{type:"GAIN",sourceId:sourceUi,edgeId:survivingUi,levelDb:0}]);
+ pump();assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.requestId,independentGain.requestId);
+ ackGain(independentGain);live.graph.edges.find(e=>e.edgeId===survivingId).gainLinear=independentGain.payload.gainLinear;
+ listeners.get("arMixConsoleSnapshot")(live);pump();
+ const restoredGain=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(restoredGain.operation,"SET_WIRE_GAIN");
+ assert.equal(restoredGain.payload.edgeId,survivingId);assert.equal(restoredGain.payload.gainLinear,1);
+ ackGain(restoredGain);live.graph.edges.find(e=>e.edgeId===survivingId).gainLinear=1;
+ listeners.get("arMixConsoleSnapshot")(live);pump();
+ assert.equal(hooks.state().pending.requestId,removal.requestId);
+ listeners.get("arMixConsoleAck")({requestId:removal.requestId,status:"ACCEPTED",errorCode:"NONE",
+   deviceEpoch:live.device.epoch,graphRevision:"17",rosterRevision:"17"});
+ const done=clone(live);done.graph.revision="17";done.graph.rosterRevision="17";
+ done.graph.edges=done.graph.edges.filter(e=>e.edgeId!==retiringId);
+ listeners.get("arMixConsoleSnapshot")(done);pump();flushMicro();
+ assert.equal(hooks.state().pending,null);
+ assert.equal(scope.tracks[0].level,-30);
+ assert.equal(scope.edges.some(e=>e.id===retiringUi),false);
+ assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.requestId,restoredGain.requestId,
+   "removed EdgeId never receives a queued scalar after commit");
 });
 
 test("P0 native FX rack and per-slot readback update mounted strip without replacing fader DOM",()=>{
@@ -3599,7 +3793,7 @@ test("native Windows operator can explicitly patch first physical input, arm and
  const main=read("src/Main.cpp");
  const engine=read("src/LiveAudioEngine.h");
  assert.match(js,/AUDIO \/ SAFETY/);
- assert.match(js,/function openNativeAudioIO\(trigger=null\)/);
+ assert.match(js,/function openNativeAudioIO\(trigger=null,startup=false\)/);
  assert.match(js,/action:"audioDeviceInventory"/);
  assert.match(read("web/approved-device-view-model.js"),/action:"audioDeviceApply"/);
  assert.match(js,/backend\.emitEvent\("arMixAction",begun\.request\)/);
@@ -3958,8 +4152,10 @@ test("O2 SOURCE ONLY confirmed ASIO EXTERNAL OUT auto-arms without a second Moni
  const control=native.slice(start,end);
  assert.match(control,/error=engine_\.setPhysicalExternalOutput/);
  assert.match(control,/if\(left>=0 && !operatorOutputMuted_ && !engine_\.isMonitorEnabled\(\)\)\s*requestAutomaticMain\(false\)/);
- assert.match(control,/emitApprovedNativeSnapshot\(\); \/\/ callback readback proves LIVE/);
- assert.match(native,/operatorOutputMuted_=!arm; \/\/ an explicit user control/);
+ assert.match(control,/engine_\.nativeTopologyMatches\(/);
+ assert.doesNotMatch(control,/engine_\.status\(\)|emitApprovedNativeSnapshot\(\)/);
+ assert.match(native,/approvedNativeSnapshot\(state\)/);
+ assert.match(native,/setOutputHoldReason\(arm\?nullptr:"OPERATOR_STOP"\); \/\/ explicit user control/);
  assert.match(native,/if\(operatorOutputMuted_\)\{autoMainEpoch_=0;return;\}/);
  assert.match(native,/autoMainRequiresInput_ &&\s*!engine_\.hasVerifiedExternalOutputIntent\(\)/);
  assert.match(engine,/bool hasVerifiedExternalOutputIntent\(\) const noexcept/);
@@ -4168,6 +4364,9 @@ test("MVVM external readback needs verified pair and output-arm, never ACK-only 
     {...installed,physicalLeft:6,physicalRight:7},choices);
   assert.equal(invalid.state,"NEEDS_REMAP");
   assert.match(invalid.value,/Needs Remap/);
+  const silent=deviceVM.externalPresentation(snapshot,{...installed,status:"ASSIGNED_SILENT"},choices);
+  assert.equal(silent.state,"ASSIGNED_SILENT");assert.equal(silent.marker,"SILENT");
+  assert.equal(silent.value,choices[1].label);
   assert.equal(deviceVM.externalPresentation(snapshot,null,choices).state,"NONE");
   assert.equal(deviceVM.externalPresentation(null,installed).state,"NEEDS_REMAP");
 });
@@ -4516,11 +4715,11 @@ test("GUI-1 Channel Strip input and PRIMARY OUT require installed native readbac
   assert.equal(invalid.input,"None");
 });
 
-test("MV-5 EXTERNAL OUT preflight preserves exact native channel identity and warns on shared ASIO pins",()=>{
+test("MV-5 EXTERNAL OUT preflight preserves exact native channel identity and works with no input assigned",()=>{
  const id="9007199254740993",other="9007199254741000";
  const native={admitted:true,retained:false,device:{epoch:"31"},
-  graph:{channels:[{id,role:"INPUT"}]}};
- const hardware={device:{epoch:"31",backend:"ASIO",enabledOutputs:[2,3,4,5],
+  graph:{channels:[{id,role:"INPUT",source:null}]}};
+ const hardware={device:{epoch:"31",backend:"ASIO",enabledInputs:[],enabledOutputs:[2,3,4,5],
   outputEndpoints:[2,3,4,5].map(port=>({port,active:true}))},
   raw:{externalRevision:"9",physicalMainOutputs:[0,1],physicalMonitorOutputs:[],
    externalOutputs:[{channelId:other,physicalLeft:2,physicalRight:3}]}};
@@ -4608,6 +4807,8 @@ test("GUI-1 external OUT pending waits for matching ACK and later readback",()=>
   assert.equal(stripVM.externalPending(ack,"18","LIVE",row),"STALE",
     "new device epoch invalidates pending output");
   assert.equal(stripVM.externalPending(ack,"19","MUTED",row),"CONFIRMED");
+  assert.equal(stripVM.externalPending(p,"19","ASSIGNED_SILENT",row),"PENDING");
+  assert.equal(stripVM.externalPending(ack,"19","ASSIGNED_SILENT",row),"CONFIRMED");
   assert.equal(stripVM.externalPending(ack,"19","LIVE",null),"PENDING");
   assert.equal(stripVM.externalPending({...ack,left:-1,right:-1},
     "19","NONE",null),"CONFIRMED","remove requires observed absent row");
@@ -5102,7 +5303,7 @@ test("MV-9B bridge uses only accepted native snapshots for global FX, fences M4 
    "globalPowerSettlement","m4SlotPowerAckResult","m4SlotPowerSettlement"])
    assert.match(bridge,new RegExp("fxRackVM\\."+name+"\\("));
  assert.match(bridge,/const current=controller\?\.state\(\)\?\.current;\s*const button=document\.getElementById\?\.\("globalFxToggle"\)/);
- assert.match(bridge,/onAccepted:\(next,confirmed\)=>\{[\s\S]*?onNativeReadback\(next,confirmed\);/);
+ assert.match(bridge,/onAccepted:\(next,confirmed,independentConfirmed\)=>\{[\s\S]*?onNativeReadback\(next,confirmed\);/);
  assert.match(bridge,/fxRackVM\.nativeEditorAckResult\(pendingFxEditorAck,null,accepted,/);
  assert.match(bridge,/if\(fresh\)p\.lease=fresh;/);
  assert.match(bridge,/pendingFxEditorAck=null;\s*nativeToast\("FX editor unavailable · accepted instance changed"\);/);
@@ -5878,6 +6079,14 @@ test("G-MV31 pure WIRE PRE/POST plans bind exact send identities, never PRIMARY/
    "two SENDs require explicit identity, not a guessed first match");
  assert.equal(wireVM.channelTapEdge(two,{sourceId:src,selectedEdgeId:otherId}).edgeId,otherId);
  assert.equal(wireVM.channelTapEdge(two,{sourceId:src,selectedEdgeId:"invalid"}),null);
+ const offline={logical:true,readOnly:false,admitted:false,retained:true,
+   graph:{...graph,capabilities:{supportedOps:["SET_SEND_TAP"]}}};
+ assert.equal(wireVM.channelTapEdge(offline,{sourceId:src}).edgeId,id);
+ assert.equal(wireVM.channelTapEdge(offline,{sourceId:src,selectedEdgeId:primaryId}),null);
+ assert.equal(wireVM.channelTapEdge({...offline,readOnly:true},{sourceId:src}),null);
+ assert.equal(wireVM.channelTapEdge({...offline,graph:{...offline.graph,capabilities:{supportedOps:[]}}},{sourceId:src}),null);
+ const bridge=read("web/approved-native-bridge.js");
+ assert.match(bridge,/if\(action==="tapMode"\|\|action==="sofTap"\)\{\s*const current=activeView\(\)/);
  for(const [edgeId,target,extra,state] of [
    [primaryId,"PRE_FADER",{},snap],
    [id,"NO_TAP",{},snap],
@@ -7070,6 +7279,11 @@ test("P0 WIRE LVL uses independent incoming sum scalar regardless of selected wi
     {...snapshot,graph:{...graph,edges:[]}}
   ])assert.equal(wireVM.channelSumLevelPlan(bad,true,"8",-12).kind,"UNAVAILABLE");
   assert.equal(wireVM.channelSumLevelPlan(snapshot,true,"7",3).kind,"UNAVAILABLE");
+  const offline={logical:true,readOnly:false,admitted:false,retained:true,graph};
+  assert.deepEqual(wireVM.channelSumLevelPlan(offline,true,"8",-12),
+    {kind:"READY",source:"8",levelDb:-12,wireCount:2});
+  assert.equal(wireVM.channelSumLevelPlan({...offline,readOnly:true},true,"8",-12).kind,"UNAVAILABLE");
+  assert.equal(wireVM.channelSumLevelPlan(offline,false,"8",-12).kind,"UNAVAILABLE");
   const bridge=read("web/approved-native-bridge.js");
   assert.match(bridge,/field==="wireChannelLevel"/);
   assert.match(bridge,/requestLiveWireSumGain\(t,db,event.type==="change"\)/);
@@ -7084,7 +7298,8 @@ test("P0 input GAIN sends bounded latest native intents during pointermove",()=>
   assert.match(bridge,/latestInputGainDrafts=new Map\(\)/);
   assert.match(bridge,/requestLiveInputGain\(t,n,false\)/);
   assert.match(bridge,/requestLiveInputGain\(t,n,true\)/);
-  assert.match(bridge,/controller\.state\(\)\?\.pending\|\|pendingLogical/);
+  assert.match(bridge,/if\(nativeScalarRefreshPending\|\|!controller\|\|pendingLogical\)return/);
+  assert.match(bridge,/if\(!controller\.canDispatchScalar\(edit.operation,edit.id,\{valueDb:edit.db\}\)\)continue/);
   assert.match(bridge,/latestInputGainDrafts\.clear\(\)/);
   assert.match(bridge,/__ARMIX_NATIVE_GAIN_CANCEL__/);
   const host=read("src/Main.cpp");
@@ -7093,6 +7308,28 @@ test("P0 input GAIN sends bounded latest native intents during pointermove",()=>
 });
 
 
+test("P0 startup Audio I/O presentation is one-shot, native-owned and non-mutating",()=>{
+ const vm=read("web/approved-device-view-model.js");
+ const m={exports:{}};
+ new Function("module",vm)(m);
+ const decide=m.exports.startupAudioSetupDecision;
+ assert.equal(decide({startupAudioSetupRequired:true}),true);
+ for(const state of [{presented:true},{busy:true},{blocked:true}])
+   assert.equal(decide({startupAudioSetupRequired:true},state),false);
+ for(const live of [null,{}, {startupAudioSetupRequired:false},{startupAudioSetupRequired:"true"}])
+   assert.equal(decide(live),false);
+ const host=read("src/Main.cpp"),bridge=read("web/approved-native-bridge.js");
+ assert.match(host,/startupAudioSetupMissingProfile_=!saved/);
+ assert.match(host,/startupAudioSetupFailed_=startupError_\.isNotEmpty\(\)/);
+ assert.match(host,/!startupAudioSetupPresented_&&mixerSessionStartupInspected_/);
+ assert.match(host,/setProperty\("startupAudioSetupRequired",setupNeeded\)/);
+ assert.match(host,/withEventListener \("arMixAudioSetupPresented"/);
+ assert.match(bridge,/maybePresentStartupAudioSetup\(live\)/);
+ const handler=bridge.slice(bridge.indexOf("function maybePresentStartupAudioSetup"),bridge.indexOf("function closeNativeAudioIO"));
+ assert.match(handler,/openNativeAudioIO\(null,true\)/);
+ assert.doesNotMatch(handler,/emitEvent|sendDeviceApply|monitor\(/);
+ assert.match(bridge,/backend.emitEvent\("arMixAudioSetupPresented",\{\}\)/);
+});
 test("P0 Audio I/O help reacts to explicit failed operator intent without auto-ARM",()=>{
  const bridge=read("web/approved-native-bridge.js");
  assert.match(bridge,/function recommendAudioRepair\(context\)/);
@@ -7155,7 +7392,8 @@ test("P0 native receiver LVL re-admits only after projected device recovery",()=
  assert.match(bridge,/flags\.productionCallbackLive=next\.productLive;flags\.acceptedGraphConnected=true;\s*syncReceiverSumLevelAdmission\(next\)/);
  assert.match(bridge,/if\s*\(transientPlan\.discardRetained\)/);
  assert.match(bridge,/syncReceiverSumLevelAdmission\(next\);\s*stopDemo\(\)/);
- assert.match(bridge,/channelSumLevelPlan\(next,flags\.acceptedGraphConnected,/);
+ assert.match(bridge,/channelSumLevelPlan\(next,next\?\.logical===true\|\|flags\.acceptedGraphConnected,/);
+ assert.match(bridge,/syncReceiverSumLevelAdmission\(staged\)/);
  assert.match(cold,/['"]CREATE_CHANNEL['"], ['"]SET_FADER['"], ['"]SET_WIRE_SUM_GAIN['"]/);
  assert.match(cold,/\.wire-gain'\)\.is_disabled\(\)/);
  assert.match(cold,/\.wire-gain'\)\.is_enabled\(\)/);
@@ -7264,6 +7502,60 @@ test("P2 offline GAIN coalesces released values until durable ACK and exact read
  assert.equal(scope.tracks[0].trim,0);
 });
 
+test("P0 detached mixer has an explicit workspace-only edit without FX target or PCM authority",()=>{
+ const src=read("web/approved-native-bridge.js"),host=read("src/Main.cpp");
+ const start=src.indexOf("  function requestRetainedWorkspace(");
+ const fn=src.slice(start,src.indexOf("  const logicalClientToken",start));
+ const sent=[],timers=[];
+ const ctx={logicalView:null,pendingRetainedEditor:null,retainedEditorSerial:0,protocol,
+   controller:{state:()=>({current:{retained:true,device:{epoch:"31"},graph:{revision:"9"}}}),subscribe(){}},
+   syncOfflineEditButton(){},status(){},nativeToast(){},
+   backend:{emitEvent:(name,payload)=>sent.push({name,payload})},
+   window:{setTimeout:fn=>timers.push(fn)}};
+ const request=require("node:vm").runInNewContext(fn+";requestRetainedWorkspace",ctx);
+ assert.equal(request(),true);assert.equal(request(),false);
+ assert.equal(sent.length,1);assert.equal(sent[0].payload.workspaceOnly,true);
+ assert.equal(sent[0].payload.deviceEpoch,"31");assert.equal(sent[0].payload.graphRevision,"9");
+ for(const key of ["channelId","slot","instanceId"])assert.equal(Object.hasOwn(sent[0].payload,key),false);
+ timers[0]();assert.equal(ctx.pendingRetainedEditor,null);assert.equal(request(),true);
+ assert.match(host,/const bool identity=targetValid&&/);
+ assert.match(host,/bool sameInsert=workspaceOnly&&identity/);
+ assert.match(host,/graph.getProperty\("bindingState",""\).toString\(\)=="NEEDS_REMAP"/);
+ assert.match(host,/startRetainedWorkspaceCapture\(epoch,revision,request.getProperty/);
+ assert.match(src,/offlineEditButton.addEventListener\("click",requestRetainedWorkspace\)/);
+ assert.match(src,/if\(held.workspaceOnly\)\{\s*pendingRetainedEditor=null;/);
+});
+test("P0 offline fader preview never enters a durable transaction on snapshot drain",()=>{
+ const src=read("web/approved-native-bridge.js");
+ const start=src.indexOf("  function streamFaderControl(");
+ const fn=src.slice(start,src.indexOf("  // A queued ChannelId target",start));
+ const queue=new Map(),visuals=new Map(),writes=[];
+ const ctx={logicalView:{},pendingNativeControl:queue,liveFaderVisualTargets:visuals,
+   lastNativeControlSent:new Map(),liveScalarReady:()=>true,controlKey:(p,t)=>p+":"+t.id,
+   performance:{now:()=>0},nativeEditIdentity:t=>({channelId:t.id,authority:"LOGICAL"}),
+   stripVM,flushLiveScalars:()=>{for(const [k,v] of queue){writes.push(v.value);queue.delete(k);}},
+   queueLiveControlFlush:()=>{throw Error("offline should not use live timer");}};
+ const f=require("node:vm").runInNewContext(fn+";streamFaderControl",ctx);
+ const track={id:"8"};
+ for(const value of [-20,-15,-10]){assert.equal(f("faderDb",track,value,false),true);ctx.flushLiveScalars();}
+ assert.deepEqual(writes,[]);assert.equal(visuals.get("faderDb:8").value,-10);
+ assert.equal(f("faderDb",track,-8,true),true);assert.deepEqual(writes,[-8]);
+ assert.match(src,/function resetUnconfirmedLogicalControls\(\)\{[\s\S]*?pendingNativeControl\.clear\(\);liveFaderVisualTargets\.clear\(\)/);
+});
+test("P0 output hold reasons distinguish emergency from safe project/recovery holds",()=>{
+ assert.equal(protocol.outputHoldPresentation({operatorOutputMuted:false,outputHoldReason:"OPERATOR_STOP"}),null);
+ const panic=protocol.outputHoldPresentation({operatorOutputMuted:true,outputHoldReason:"OPERATOR_STOP"});
+ assert.match(panic.warning,/EMERGENCY STOP/);
+ for(const reason of ["NEW_SESSION","IO_RESET","SESSION_ARCHIVED","SAVED_MUTED","CHECKPOINT_RECOVERY","BUS_REMAP_FAILED","FX_PLAYBACK_UNVERIFIED",undefined,"__proto__"]){
+   const hold=protocol.outputHoldPresentation({operatorOutputMuted:true,outputHoldReason:reason});
+   assert.equal(hold.button,"Resume audio output");
+   assert.doesNotMatch(hold.warning,/EMERGENCY STOP/i);
+ }
+ const host=read("src/Main.cpp");
+ assert.match(host,/setProperty\("outputHoldReason",outputHoldReason_\)/);
+ assert.equal((host.match(/operatorOutputMuted_\s*=/g)||[]).length,2,
+   "Every native hold transition must update reason through its single owner");
+});
 test("P0 automatic MAIN recovery: no header mute toggle, explicit emergency stop is separate",()=>{
  const bridge=read("web/approved-native-bridge.js"),native=read("src/Main.cpp");
  assert.doesNotMatch(bridge,/dataset\.nativeMonitor|data-native-monitor|toolbar\.insertBefore\(monitor/);
@@ -7271,8 +7563,10 @@ test("P0 automatic MAIN recovery: no header mute toggle, explicit emergency stop
  assert.match(bridge,/audioDiagnosticTools\.append\(hardwareNote,inspect,tone,mark,report,advanced\)/);
  assert.match(bridge,/querySelector\("\.armix-audio-diagnostics"\)\.append\(audioDiagnosticTools\)/);
  assert.doesNotMatch(bridge,/menu\.append\([^;]*(?:hardwareNote|healthTitle|tone,mark,report|advanced)/);
- assert.match(bridge,/Resume after emergency stop/);
- assert.match(bridge,/EMERGENCY STOP · MORE → RESUME/);
+ const p=read("web/approved-native-contract.js");
+ assert.match(p,/Resume after emergency stop/);
+ assert.match(p,/EMERGENCY STOP · MORE → RESUME/);
+ assert.match(bridge,/protocol\.outputHoldPresentation/);
  const start=native.indexOf("void serviceAutomaticMain()"),end=native.indexOf("void requestAutomaticMain",start);
  const control=native.slice(start,end);
  assert.match(control,/if\(operatorOutputMuted_\)\{autoMainEpoch_=0;return;\}/);
@@ -7339,7 +7633,7 @@ test("P0 native busy guard and all physical presentations produce explicit recei
  assert.match(m,/if\(deviceApply_\.busy\(\) && action!="audioDeviceApply" && !outputIntent\)\{/);
  const monitor=m.split('else if (action == "monitor" && value.isBool())')[1].split('else if (action == "dryTest"')[0];
  assert.match(monitor,/if \(arm && deviceApply_\.busy\(\)\)/);
- assert.match(monitor,/operatorOutputMuted_=!arm/);
+ assert.match(monitor,/setOutputHoldReason\(arm\?nullptr:"OPERATOR_STOP"\)/);
  assert.match(monitor,/arMixAudioArmAck/);
  assert.match(m,/emitRoutingFxEditorReceipt\(args,false,true,"FX editor unavailable: Audio I\/O is applying"\)/);
  assert.match(m,/opened=shownWindow->presentationConfirmed\(\)/);
@@ -7930,7 +8224,7 @@ test("U5 ordinary topology edits share one secondary continuity owner, no duplic
  assert.match(h,/acceptedRevision==beforeControlRevision&&engine_\.nativeTopologyMatches\(ep,rev\)/);
  assert.match(h,/engine_\.secondarySourceMatches/);
  assert.match(h,/pendingSecondaryStop_/);
- assert.equal((n.match(/result=withNativeTopologyContinuity\(ep,rev,/g)||[]).length,5);
+ assert.equal((n.match(/result=withNativeTopologyContinuity\(ep,rev,/g)||[]).length,6);
  for(const action of ["routingNativeBusCreate","routingNativeTrackDelete","routingNativeBusDelete"]){
    const start=n.lastIndexOf('if(action=="'+action+'"');
    assert.ok(start>=0);assert.match(n.slice(start,start+8500),/withNativeTopologyContinuity/);
@@ -8015,6 +8309,10 @@ test("P0-B unsafe live topology requests explain the explicit safe fallback",()=
  assert.equal(protocol.operatorMessage("Delete rejected · DELETE_REQUIRES_MUTED_OUTPUTS_PDC_OR_ROUTING"),
    "Delete not applied · Mute outputs before changing this routing");
  assert.match(protocol.operatorMessage("DELETE_FADE_NOT_CONFIRMED_RETRY_MUTED"),/outputs muted/);
+ assert.match(protocol.operatorMessage("Delete rejected · NATIVE_CHANNEL_RETIREMENT_TIMEOUT"),/previous routing retained/);
+ assert.match(protocol.operatorMessage("NATIVE_CHANNEL_RETIREMENT_CANCELLED"),/previous routing retained/);
+ assert.match(protocol.operatorMessage("NATIVE_WIRE_FADE_NOT_CONFIRMED"),/previous routing retained/);
+ assert.match(protocol.operatorMessage("NATIVE_RETIREMENT_TRANSACTION_PENDING"),/finishing the previous routing change/);
  assert.match(protocol.operatorMessage("COMPRESSOR_INSERT_REQUIRES_STABLE_LIVE_GRAPH"),/not added/);
 });
 
@@ -8306,7 +8604,7 @@ function profileExternalProjection(fragment,deviceVM,stripVM){
  const idFor=t=>String(9007199254740993n+BigInt(t.id));
  const rows=tracks.map((t,i)=>({get channelId(){ops.rowIdReads++;return idFor(t)},
    physicalLeft:i%2?6:4,physicalRight:i%2?7:5,status:"LIVE"}));
- const next={device:{epoch:"17",backend:"ASIO",outputArmed:true,
+ const next={admitted:true,retained:false,device:{epoch:"17",backend:"ASIO",outputArmed:true,
    enabledOutputs:[0,1,2,3,4,5,6,7],outputEndpoints:Array.from({length:8},(_,i)=>({port:i,label:"Pin "+i,active:true}))},
    raw:{externalOutputs:rows,physicalMainOutputs:[0,1],physicalMonitorOutputs:[2,3]},
    graph:{channels:tracks.map(t=>({id:idFor(t),name:"CH "+t.id}))}};
@@ -8605,4 +8903,471 @@ test("Catalog transaction rejection is terminal, retryable and preserves real sc
  handle({reported:true,active:false,found:0,issues:false});
  assert.equal(el.textContent,"Scan finished · 0 found");
  state.open();assert.equal(calls.length,3); // legitimate zero-result scan remains terminal
+});
+
+
+test("Offline WIRE shares native translation, compacts a draft SEND and keeps canonical taps",()=>{
+ const ids=new Map([[1,"9007199254740993"],[2,"9007199254740994"],[3,"9007199254740995"]]);
+ const edges=new Map([[41,"9007199254741000"]]);
+ const connect={type:"CONNECT",sourceId:1,destId:2,mode:"send"};
+ const gain={type:"GAIN",sourceId:1,edgeId:99,levelDb:-12};
+ const translate=ops=>wireVM.logicalWireTransaction(ops,ids,edges,3);
+ assert.deepEqual(translate([connect,gain]),wireVM.nativeTransaction([{...connect,levelDb:-12}],ids,edges));
+ assert.equal(translate([connect,{...gain,edgeId:41}]).ok,false);
+ assert.equal(translate([connect,{...gain,sourceId:2}]).ok,false);
+ assert.equal(translate([{...connect,levelDb:NaN}]).ok,false);
+ assert.equal(translate([{...connect,levelDb:"-12"}]).ok,false);
+ assert.equal(translate([{...connect,edgeId:99}]).ok,false);
+ assert.equal(translate([{...connect,destId:999}]).ok,false);
+ assert.equal(translate([null]).ok,false);
+ assert.equal(translate([{...connect,destId:3,mode:"postFader"}]).changes[0].op,"ROUTE_ONLY");
+ assert.equal(translate([{...connect,destId:3}]).changes[0].op,"CONNECT");
+ assert.equal(translate([{...connect,mode:"routeOnly",levelDb:-12}]).changes[0].gainLinear,1);
+ const edge={edgeId:"9007199254741000",from:ids.get(1),to:ids.get(2),enabled:true,
+   primaryOutput:false,tap:"SPLIT_PRE",tapStage:"PRE_FADER"};
+ const offline={logical:true,readOnly:false,graph:{mainChannelId:ids.get(3),edges:[edge],
+   capabilities:{supportedOps:["SET_SEND_TAP"]}}};
+ assert.equal(wireVM.channelTapEdge(offline,{sourceId:ids.get(1)}),edge);
+ assert.equal(wireVM.channelTapEdge({...offline,readOnly:true},{sourceId:ids.get(1)}),null);
+ assert.equal(wireVM.channelTapEdge({...offline,graph:{...offline.graph,edges:[{...edge,tapStage:"PRE_FX"}]}},{sourceId:ids.get(1)}),null);
+ const source=read("web/approved-native-bridge.js");
+ const start=source.indexOf("consumeWire(ops,retries=0)");
+ const end=source.indexOf("// The inspector's legacy MODE gesture",start);
+ assert.ok(start>=0&&end>start);
+ const body=source.slice(start,end);
+ assert.match(body,/wireVM\.logicalWireTransaction\(ops,nativeByUiId,wireByUiId,scope\?\.master\?\.id\)/);
+ assert.match(body,/logicalIntent\("WIRE_TRANSACTION",source,\{changes\}\)/);
+ assert.doesNotMatch(body,/Math\.pow\(/);
+});
+
+
+test("Split MAIN can return to verified ASIO after Windows STOP or endpoint loss, without stream ARM",()=>{
+ const s={admitted:true,device:{backend:"ASIO",epoch:"17",enabledOutputs:[4,5]},
+   hardwareConfiguration:"hw",graph:{revision:"19",rosterRevision:"23"},
+   raw:{physicalBusOutputObserved:true,secondaryMainOnly:true,physicalMainOutputs:[],physicalMonitorOutputs:[4,5],externalOutputs:[]}};
+ const off={secondaryOutputReady:false,secondaryOutputArmed:false,secondaryOutputName:"",
+   dryRoutingLab:{secondaryMainOnly:true,dmxDeviceEpoch:"17"}};
+ const mode=protocol.secondaryMixMode(s,off);
+ assert.equal(mode.available,true);
+ assert.equal(mode.value.enabled,false);
+ assert.match(mode.reason,/Windows output stays off/);
+ assert.equal(protocol.secondaryMixMode(s,{...off,secondaryOutputFault:true}).available,true);
+ assert.equal(protocol.secondaryMixMode(s,{...off,secondaryOutputRecovering:true}).available,false);
+ const same={...s,raw:{...s.raw,secondaryMainOnly:false,physicalMainOutputs:[4,5],physicalMonitorOutputs:[]}};
+ assert.equal(protocol.secondaryMixMode(same,{...off,dryRoutingLab:{secondaryMainOnly:false}}).available,false);
+ assert.equal(protocol.secondaryMixMode({...s,raw:{...s.raw,physicalBusOutputObserved:false}},off).available,false);
+ assert.equal(protocol.secondaryMixMode({...s,raw:{...s.raw,externalOutputs:[{}]}},off).available,false);
+ const p={action:"secondaryOutputSplit",acked:true,statusSerial:8,epoch:"17",config:"hw",
+   endpoint:"",pair:[4,5],value:mode.value,ackRevision:"20",resumeSecondary:false};
+ const applied={...same,graph:{...same.graph,revision:"20"}};
+ const live={...off,dryRoutingLab:{secondaryMainOnly:false,dmxDeviceEpoch:"17",
+   nativeBus:{graphRevision:"20"},busOutputObserved:true}};
+ const settle=(q=p,h=applied,l=live,serial=9)=>protocol.secondaryOutputSettlement(q,h,l,serial);
+ assert.equal(settle(),"SETTLED");
+ assert.equal(settle({...p,acked:false}),"WAIT");
+ assert.equal(settle(p,applied,live,8),"WAIT");
+ assert.equal(settle({...p,resumeSecondary:undefined}),"WAIT");
+ assert.equal(settle({...p,resumeSecondary:true}),"WAIT");
+ assert.equal(settle(p,applied,{...live,secondaryOutputArmed:true}),"WAIT");
+ assert.equal(settle(p,applied,{...live,secondaryOutputRecovering:true}),"WAIT");
+ assert.equal(settle(p,{...applied,raw:{...applied.raw,physicalMainOutputs:[5,4]}}),"WAIT");
+ assert.equal(settle(p,{...applied,device:{...applied.device,epoch:"18"}}),"STALE");
+ assert.equal(settle(p,{...applied,graph:{revision:"21"}}),"STALE");
+ assert.equal(settle(p,applied,{...live,dryRoutingLab:{...live.dryRoutingLab,busOutputObserved:false}}),"WAIT");
+ assert.equal(settle({...p,value:{...p.value,enabled:true}}),"WAIT");
+ const native=read("src/Main.cpp"),bridge=read("web/approved-native-bridge.js");
+ const section=native.slice(native.indexOf('if(action=="secondaryOutputSplit"){'),native.indexOf('if(action=="secondaryOutputEnable" || action=="secondaryOutputConnect"'));
+ assert.match(section,/resumeSecondary=intent\.has_value\(\)/);
+ assert.match(section,/\(bool\(enable\)&&!intent\)/);
+ assert.match(section,/\(engine_\.secondaryArmed\(\)&&!intent\)/);
+ assert.match(section,/if\(intent\)pendingVendorStream_=PendingVendorStream/);
+ assert.match(section,/if\(resumeHardware\)requestAutomaticMain\(false\)/);
+ assert.match(section,/ack->setProperty\("resumeSecondary",resumeSecondary\)/);
+ assert.match(bridge,/extraPending\.resumeSecondary=ack\.resumeSecondary/);
+});
+
+
+test("PFL readback requires verified independent MONITOR pair and exact native callback receipt",()=>{
+ const p={available:true,deviceEpoch:"17",graphRevision:"19",eligible:["3"],requested:"3",applied:"3",settled:true};
+ const s={admitted:true,device:{epoch:"17",outputArmed:true,enabledOutputs:[0,1,2,3]},
+   graph:{revision:"19",channels:[{id:"3",role:"INPUT"},{id:"5",role:"MAIN"},{id:"8",role:"MONITOR"}]},
+   raw:{workspaceGeneration:"0",physicalBusOutputObserved:true,physicalMainOutputs:[0,1],physicalMonitorOutputs:[2,3],nativePfl:p}};
+ const view=(raw=s.raw,device=s.device)=>protocol.nativePflView({...s,raw,device});
+ assert.equal(view().applied,"3");
+ assert.equal(view({...s.raw,nativePfl:{...p,settled:false,applied:""}}).settled,false);
+ assert.equal(view({...s.raw,nativePfl:{...p,settled:false}}).available,false);
+ assert.equal(view({...s.raw,nativePfl:{...p,graphRevision:"18"}}).available,false);
+ assert.equal(view({...s.raw,physicalMonitorOutputs:[0,1]}).available,false);
+ assert.equal(view({...s.raw,physicalBusOutputObserved:false}).available,false);
+ assert.equal(view({...s.raw,nativePfl:{...p,eligible:["8"],requested:"8",applied:"8"}}).available,false);
+ assert.equal(view(s.raw,{...s.device,outputArmed:false}).available,false);
+ assert.equal(view({...s.raw,secondaryMainOnly:true,physicalMainOutputs:[],physicalMonitorOutputs:[0,1]},
+   {...s.device,enabledOutputs:[0,1]}).applied,"3");
+ assert.equal(protocol.nativePflView({...s,retained:true}).available,false);
+});
+
+test("live same-revision physical source ACK needs exact callback ticket and pins",()=>{
+ const p={requestId:"source-native-99",id:"9",epoch:"8",beforeRevision:"7",
+  choice:{label:"Mic B",mode:"MONO",left:2,right:-1},acked:false};
+ const ack={requestId:p.requestId,channelId:p.id,ok:true,graphRevision:"7",sourceSwitchTicket:"2"};
+ const accepted=stripVM.sourceQueueAckTransition({authority:"CHANNEL_ID",pending:p,ack});
+ assert.equal(accepted.kind,"ACKED");
+ const view={admitted:true,retained:false,device:{epoch:"8"},graph:{revision:"7",channels:[
+  {id:"9",role:"INPUT",source:{portId:"in:2",sourceFormat:"MONO"}}]}};
+ const settle=()=>stripVM.sourceReadbackSettlement(accepted.pending,view);
+ assert.equal(settle(),"PENDING");
+ view.graph.channels[0].source.appliedSwitchTicket="1";assert.equal(settle(),"PENDING");
+ view.graph.channels[0].source.requestedSwitchTicket="2";
+ assert.equal(settle(),"ASSIGNED","exact requested target releases CONTROL, never proves PCM");
+ assert.equal(stripVM.sourceQueueTimeoutDecision({authority:"CHANNEL_ID",pending:accepted.pending,
+   requestId:p.requestId,snapshot:view}),"SETTLE");
+ assert.equal(stripVM.sourceReadbackSettlement(p,view),"PENDING_ACK");
+ view.graph.channels[0].source.requestedSwitchTicket="3";assert.equal(settle(),"PENDING");
+ view.graph.channels[0].source.requestedSwitchTicket="2";
+ view.graph.channels[0].source.appliedSwitchTicket="2";assert.equal(settle(),"CONFIRMED");
+ view.graph.channels[0].source.portId="in:3";assert.equal(settle(),"PENDING");
+ view.graph.channels[0].source.portId="in:2";view.graph.revision="8";assert.equal(settle(),"STALE");
+ for(const bad of [{sourceSwitchTicket:"0"},{sourceSwitchTicket:"4294967296"},{graphRevision:"8"}])
+  assert.equal(stripVM.sourceAckResult(p,{...ack,...bad},"CHANNEL_ID"),"REJECTED");
+ assert.equal(stripVM.sourceAckResult({...p,choice:{mode:"PLAYER"}},ack,"CHANNEL_ID"),"REJECTED");
+});
+
+
+test("LIVE-OPS scalar ACK may settle across unrelated graph publication only with exact entity proof",()=>{
+ const base=acceptedFixture();base.workspaceGeneration="19";
+ const id=base.graph.channels[0].id;
+ for(const [operation,payload,apply] of [
+   ["SET_FADER",{valueDb:-12},s=>s.graph.channels[0].controls.faderDb=-12],
+   ["SET_MUTE",{value:true},s=>s.graph.channels[0].controls.mute=true],
+   ["SET_WIRE_GAIN",{edgeId:"9223372036854775808",gainLinear:.25},s=>s.graph.edges[0].gainLinear=.25],
+ ]){
+   const snap=clone(base);if(!snap.graph.capabilities.supportedOps.includes(operation))snap.graph.capabilities.supportedOps.push(operation);
+   if(operation==="SET_WIRE_GAIN")snap.graph.edges[0].primaryOutput=false;
+   for(const mutation of ["survives","effect mismatch","target removed","workspace changed","format changed","edge retargeted"]){
+     if(mutation==="edge retargeted"&&operation!=="SET_WIRE_GAIN")continue;
+     const painted=[],c=protocol.createController({emit(){},onAccepted:(s,p)=>painted.push(p)});
+     assert.equal(c.onSnapshot(snap),true);const req=c.intent(operation,id,payload);assert.equal(req.ok,true);
+     assert.equal(c.onAck({requestId:req.requestId,status:"ACCEPTED",errorCode:"NONE",
+       deviceEpoch:snap.device.epoch,graphRevision:"5",rosterRevision:"7"}),true);
+     const newer=clone(snap);newer.graph.revision="6";newer.graph.rosterRevision="8";
+     if(mutation!=="effect mismatch")apply(newer);
+     if(mutation==="target removed"){newer.graph.channels.shift();newer.graph.edges=[];}
+     if(mutation==="workspace changed")newer.workspaceGeneration="20";
+     if(mutation==="format changed")newer.graph.channels[0].processingFormat="STEREO";
+     if(mutation==="edge retargeted")newer.graph.edges[0].tap="PRE";
+     assert.equal(c.onSnapshot(newer),true,operation+" "+mutation);
+     assert.equal(c.state().pending,null);
+     assert.equal(c.state().lastError==="ACCEPTED_READBACK",mutation==="survives",operation+" "+mutation);
+     if(mutation==="survives")assert.equal(painted.at(-1).requestId,req.requestId);
+   }
+ }
+});
+
+test("LIVE-OPS stable fader gesture lease survives roster revision but not target/workspace replacement",()=>{
+ const base=acceptedFixture();base.workspaceGeneration="19";const id=base.graph.channels[0].id;
+ const identity=s=>stripVM.scalarNativeIdentity({epoch:s.device.epoch,authority:"CHANNEL_ID",channelId:id,
+   hardwareConfiguration:protocol.normalizeSnapshot(s).hardwareConfiguration,rosterRevision:s.graph.rosterRevision,
+   targetLease:protocol.scalarTargetLease(protocol.normalizeSnapshot(s),"SET_FADER",id)});
+ const original=identity(base),edit={...original,parameter:"faderDb",value:-9};
+ const next=clone(base);next.graph.revision="6";next.graph.rosterRevision="8";
+ assert.equal(stripVM.scalarDispatchPlan(edit,{identity:identity(next),ready:true}).kind,"INTENT");
+ assert.equal(stripVM.scalarVisualSettlement(edit,-6,identity(next)),"WAIT");
+ next.workspaceGeneration="20";
+ assert.equal(stripVM.scalarDispatchPlan(edit,{identity:identity(next),ready:true}).kind,"REJECT");
+ next.workspaceGeneration="19";next.graph.channels[0].processingFormat="STEREO";
+ assert.equal(stripVM.scalarDispatchPlan(edit,{identity:identity(next),ready:true}).kind,"REJECT");
+});
+
+
+test("LIVE-OPS explicit stale scalar rejection rebases once against newer installed identity, never on timeout",()=>{
+ const base=acceptedFixture();base.workspaceGeneration="19";const id=base.graph.channels[0].id;
+ const fresh=clone(base);fresh.graph.revision="6";fresh.graph.rosterRevision="8";
+ const make=(canRebaseScalar=()=>true)=>{
+   const sent=[],c=protocol.createController({emit:(event,payload)=>sent.push({event,payload}),canRebaseScalar});
+   assert.equal(c.onSnapshot(base),true);const req=c.intent("SET_FADER",id,{valueDb:-11});
+   const ack={requestId:req.requestId,status:"REJECTED",errorCode:"STALE_NATIVE_CONTROL_REVISION",
+     deviceEpoch:base.device.epoch,graphRevision:"6",rosterRevision:"8"};
+   return {c,sent,req,ack,commands:()=>sent.filter(x=>x.event==="arMixConsoleIntent")};
+ };
+ {
+   const {c,req,ack,commands}=make();assert.equal(c.onAck(ack),true);
+   assert.equal(c.state().lastError,"PENDING_SCALAR_REFRESH");assert.equal(c.onAck(ack),false);
+   c.onSnapshot(base);assert.equal(commands().length,1);
+   c.onSnapshot(fresh);assert.equal(commands().length,2);
+   const retry=commands().at(-1).payload;assert.notEqual(retry.requestId,req.requestId);
+   assert.equal(retry.baseGraphRevision,"6");assert.equal(retry.baseRosterRevision,"8");
+   assert.deepEqual(retry.payload,{valueDb:-11});assert.equal(c.onAck(ack),false);
+   assert.equal(c.onAck({...ack,requestId:retry.requestId,status:"ACCEPTED",errorCode:"NONE"}),true);
+   const installed=clone(fresh);installed.graph.channels[0].controls.faderDb=-11;
+   c.onSnapshot(installed);assert.equal(c.state().lastError,"ACCEPTED_READBACK");assert.equal(c.state().pending,null);
+ }
+ {
+   const {c,ack,commands}=make();c.onAck(ack);c.onSnapshot(fresh);
+   const retry=commands().at(-1).payload;
+   assert.equal(c.onAck({...ack,requestId:retry.requestId,graphRevision:"7",rosterRevision:"9"}),false);
+   const later=clone(fresh);later.graph.revision="7";later.graph.rosterRevision="9";c.onSnapshot(later);
+   assert.equal(commands().length,2);assert.equal(c.state().pending,null);
+ }
+ for(const mutate of [s=>s.workspaceGeneration="20",s=>s.graph.channels[0].processingFormat="STEREO",
+   s=>{s.graph.channels.shift();s.graph.edges=[];}]){
+   const {c,ack,commands}=make();c.onAck(ack);const changed=clone(fresh);mutate(changed);c.onSnapshot(changed);
+   assert.equal(commands().length,1);assert.equal(c.state().pending,null);
+ }
+ {
+   let newer=false;const {c,ack,commands}=make(()=>!newer);c.onAck(ack);newer=true;c.onSnapshot(fresh);
+   assert.equal(commands().length,1);assert.equal(c.state().pending,null);
+ }
+ {
+   const {c,req,ack,commands}=make();c.onAck(ack);c.onSnapshot(fresh);
+   assert.equal(c.expire(req.requestId),true,"original deadline covers rebase");assert.equal(c.state().pending,null);
+   c.onSnapshot(fresh);assert.equal(commands().length,2);
+ }
+ for(const errorCode of ["NATIVE_CALLBACK_LOST","NATIVE_PCM_MUTATION_REJECTED","STALE_GRAPH"]){
+   const {c,ack,commands}=make();assert.equal(c.onAck({...ack,errorCode}),false);c.onSnapshot(fresh);assert.equal(commands().length,1);
+ }
+});
+
+
+test("LIVE-OPS desired toggle queue coalesces clicks, fences identity and never retries an uncertain sent value",()=>{
+ const base=acceptedFixture();base.workspaceGeneration="19";
+ const id=base.graph.channels[0].id,edgeId=base.graph.edges[0].edgeId;
+ base.graph.capabilities.supportedOps=[...new Set([...base.graph.capabilities.supportedOps,
+   "SET_MUTE","SET_SOLO","SET_SEND_ENABLED"])];
+ base.graph.channels[0].controls.mute=false;base.graph.channels[0].controls.solo=false;
+ base.graph.edges[0].primaryOutput=false;base.graph.edges[0].sendEnabled=true;
+ const q=protocol.createDesiredToggleQueue(),snap=s=>protocol.normalizeSnapshot(s);
+ assert.equal(q.stage(snap(base),"SET_MUTE",id),true);
+ assert.equal(q.stage(snap(base),"SET_MUTE",id),true);
+ assert.equal(q.take(snap(base)),null,"two unsent clicks cancel");
+ assert.equal(q.stage(snap(base),"SET_MUTE",id),true);
+ const first=q.take(snap(base));assert.equal(first.payload.value,true);
+ assert.equal(q.stage(snap(base),"SET_MUTE",id),true);
+ assert.equal(q.supersedes(first),true);
+ assert.equal(q.stage(snap(base),"SET_SOLO",id),true);
+ assert.equal(q.stage(snap(base),"SET_SEND_ENABLED",id,edgeId),true);
+ assert.equal(q.take(snap(base)),null,"one sent toggle at a time");
+ q.finish();
+ const newer=clone(base);newer.graph.revision="6";newer.graph.rosterRevision="8";
+ newer.graph.channels[0].controls.mute=true;
+ assert.equal(q.take(snap(newer)).payload.value,false,"second click reverses in-flight desire");
+ q.finish();
+ assert.equal(q.take(snap(newer)).operation,"SET_SOLO");q.finish();
+ assert.deepEqual(q.take(snap(newer)).payload,{edgeId,enabled:false});q.finish();
+ assert.equal(q.take(snap(newer)),null,"failed or uncertain sent value is not replayed");
+ assert.equal(q.stage(snap(newer),"SET_SEND_ENABLED",id,edgeId),true);
+ const removed=clone(newer);removed.graph.edges=[];
+ assert.equal(q.take(snap(removed)),null,"removed EdgeId cannot receive queued write");
+ assert.equal(q.stage(snap(newer),"SET_MUTE",id),true);
+ const replaced=clone(newer);replaced.workspaceGeneration="20";
+ assert.equal(q.take(snap(replaced)),null,"workspace change invalidates desired state");
+ assert.equal(q.stage(snap(newer),"SET_SOLO",id),true);
+ q.clear();assert.equal(q.take(snap(newer)),null);
+});
+
+
+test("LIVE-OPS parallel retirement admits independent scalars with distinct receipts and strict dependency fences",()=>{
+ const base=acceptedFixture();base.workspaceGeneration="19";
+ const id=base.graph.channels[0].id,edgeId=base.graph.edges[0].edgeId;
+ base.graph.edges[0].primaryOutput=false;base.graph.edges[0].sendEnabled=true;
+ delete base.graph.channels[0].primaryOutId;
+ base.graph.capabilities.supportedOps.push("SET_WIRE_GAIN","SET_SEND_ENABLED");
+ const after=clone(base);after.graph.revision="6";after.graph.rosterRevision="8";after.graph.edges=[];
+ const make=()=>{
+   const sent=[],confirmed=[],settled=[];
+   const c=protocol.createController({emit:(name,payload)=>sent.push({name,payload}),
+     onAccepted:(s,p,q)=>{if(p)confirmed.push(p.requestId);if(q)confirmed.push(q.requestId);},
+     onIndependentSettled:(p,error)=>settled.push([p.requestId,error])});
+   c.onSnapshot(base);
+   const wire=c.intent("APPLY_WIRE_TRANSACTION",id,{changes:[{op:"REMOVE",from:id,edgeId}]});
+   assert.equal(wire.ok,true);
+   const ack=(req,graph="5",roster="7",errorCode="NONE")=>c.onAck({
+     requestId:req.requestId,status:errorCode==="NONE"?"ACCEPTED":"REJECTED",
+     errorCode,deviceEpoch:base.device.epoch,graphRevision:graph,rosterRevision:roster});
+   const fader=(valueDb=-12)=>c.intent("SET_FADER",id,{valueDb});
+   return {c,sent,confirmed,settled,wire,ack,fader};
+ };
+ {
+   const {c,wire,ack,fader,confirmed,settled}=make();
+   assert.equal(c.canDispatchScalar("SET_WIRE_GAIN",id,{edgeId}),false);
+   assert.equal(c.canDispatchScalar("SET_SEND_ENABLED",id,{edgeId}),false);
+   const scalar=fader();assert.equal(scalar.ok,true);
+   assert.notEqual(scalar.requestId,wire.requestId);
+   assert.equal(c.state().primaryPending.requestId,wire.requestId);
+   assert.equal(c.state().independentPending.requestId,scalar.requestId);
+   assert.equal(c.canDispatchScalar("SET_FADER",id),false);
+   const changed=clone(base);changed.graph.channels[0].controls.faderDb=-12;
+   c.onSnapshot(changed);assert.equal(c.state().current.graph.channels[0].controls.faderDb,-6);
+   ack(scalar);c.onSnapshot(changed);
+   assert.deepEqual(confirmed,[scalar.requestId]);
+   assert.deepEqual(settled,[[scalar.requestId,"ACCEPTED_READBACK"]]);
+   assert.equal(c.state().pending.requestId,wire.requestId);
+   const second=fader(-18);assert.equal(second.ok,true);
+   ack(wire,"6","8");ack(second);
+   const installed=clone(after);installed.graph.channels[0].controls.faderDb=-18;
+   c.onSnapshot(installed);
+   assert.equal(c.state().pending,null);
+   assert.deepEqual(confirmed,[scalar.requestId,wire.requestId,second.requestId]);
+ }
+ {
+   const {c,wire,ack,fader,settled}=make(),scalar=fader();
+   ack(wire,"5","7","NATIVE_WIRE_RETIREMENT_CANCELLED");
+   assert.equal(c.state().independentPending.requestId,scalar.requestId);
+   ack(scalar);const changed=clone(base);changed.graph.channels[0].controls.faderDb=-12;
+   c.onSnapshot(changed);
+   assert.deepEqual(settled,[[scalar.requestId,"ACCEPTED_READBACK"]]);
+   assert.equal(c.state().pending,null);
+ }
+ {
+   const {c,wire,ack,fader,sent,settled}=make(),scalar=fader();
+   assert.equal(c.expire(scalar.requestId),true);
+   assert.equal(c.state().pending.requestId,wire.requestId);
+   assert.equal(c.canDispatchScalar("SET_FADER",id),false);
+   c.onSnapshot(base);
+   assert.equal(c.canDispatchScalar("SET_FADER",id),true);
+   assert.equal(sent.filter(x=>x.name==="arMixConsoleIntent").length,2);
+   assert.deepEqual(settled,[[scalar.requestId,"NATIVE_ACK_OR_READBACK_TIMEOUT"]]);
+   assert.equal(ack(scalar),false);
+ }
+ {
+   const {c,wire,ack,fader,confirmed,sent}=make(),scalar=fader();
+   // Stale scalar ACK is definite pre-mutation rejection. Do not rebase
+   // across an unconfirmed structural publication.
+   ack(scalar,"6","8","STALE_NATIVE_CONTROL_REVISION");
+   c.onSnapshot(after);assert.equal(sent.filter(x=>x.name==="arMixConsoleIntent").length,2);
+   ack(wire,"6","8");c.onSnapshot(after);
+   assert.deepEqual(confirmed,[wire.requestId]);
+   const retry=sent.filter(x=>x.name==="arMixConsoleIntent").at(-1).payload;
+   assert.notEqual(retry.requestId,scalar.requestId);assert.equal(retry.baseGraphRevision,"6");
+   ack(retry,"6","8");const installed=clone(after);installed.graph.channels[0].controls.faderDb=-12;
+   c.onSnapshot(installed);assert.equal(c.state().pending,null);
+ }
+ {
+   const {c,wire,ack,fader,settled}=make(),scalar=fader();
+   ack(wire,"6","8");c.onSnapshot(after);
+   assert.equal(c.state().independentPending.requestId,scalar.requestId);
+   const replaced=clone(after);replaced.workspaceGeneration="20";
+   c.onSnapshot(replaced);assert.equal(c.state().pending,null);
+   assert.deepEqual(settled,[[scalar.requestId,"STALE_SCALAR_TARGET"]]);
+ }
+});
+
+test("FIELD EXT assignment settles control without waiting for audible PCM; clear works while MAIN muted",()=>{
+ const id="9007199254740993",epoch="31",revision="9";
+ const native={admitted:true,retained:false,device:{epoch},graph:{revision,channels:[{id,role:"INPUT",source:null}]}};
+ const hardware={...native,device:{epoch,backend:"ASIO",outputArmed:false,enabledOutputs:[0,1,2,3,4,5],
+  outputEndpoints:[0,1,2,3,4,5].map(port=>({port,label:"pin "+port,active:true}))},
+  raw:{externalRevision:revision,physicalMainOutputs:[0,1],physicalMonitorOutputs:[],
+   physicalBusOutputObserved:false,physicalBusPatchPending:false,
+   externalOutputs:[{channelId:id,physicalLeft:2,physicalRight:3,status:"PENDING"}]}};
+ const row=hardware.raw.externalOutputs[0],pending={epoch,left:2,right:3,acked:false};
+ const projected=deviceVM.externalPresentation(hardware,row);
+ assert.equal(projected.state,"PENDING","no false audible PCM");
+ assert.equal(stripVM.externalPending(pending,epoch,projected.state,row),"PENDING");
+ assert.equal(stripVM.externalPending({...pending,acked:true},epoch,projected.state,row),"ASSIGNED");
+ assert.equal(stripVM.externalPending({...pending,acked:true},epoch,projected.state,{...row,physicalRight:5}),"PENDING");
+ assert.equal(stripVM.externalPending({...pending,acked:true},"32",projected.state,row),"STALE");
+ const choices=deviceVM.outputChoices(hardware);
+ const args={native,hardware,channelId:id,selectedLabel:"None",currentLabel:projected.value,choices};
+ const clear=stripVM.externalOutputPlan(args);
+ assert.deepEqual([clear.kind,clear.left,clear.right,clear.requiresConfirmation],["READY",-1,-1,false]);
+ const busWaiting={...hardware,raw:{...hardware.raw,physicalBusPatchPending:true}};
+ assert.equal(stripVM.externalOutputPlan({...args,hardware:busWaiting}).kind,"READY","removing a sink never claims a new pin");
+ assert.equal(stripVM.externalOutputPlan({...args,hardware:busWaiting,selectedLabel:choices[2].label}).kind,"UNAVAILABLE","new physical assignment still requires bus safety");
+ const engine=read("src/LiveAudioEngine.h"),lab=read("src/LiveDryRoutingLab.h");
+ assert.match(engine,/if\(\(physicalLeft!=-1\|\|physicalRight!=-1\)&&dryRoutingLab_\.nativeBusPatchAwaitingCallback\(\)\)/);
+ assert.match(lab,/if\(busPatchEpoch_&&\(busPatchEpoch_!=epoch\(\)\|\|nativeBusOutputObserved\(\)\)\)\s*busPatchEpoch_=0;/);
+ const route=engine.slice(engine.indexOf("juce::String setPhysicalExternalOutput("),engine.indexOf("// Direct compact OUT"));
+ assert.ok(route.indexOf("confirmed,nullptr")<route.indexOf("JuceActivePortSnapshot::capture("));
+ assert.match(lab,/const auto outputCount=none\?nativeAccepted_\.hardware\.activeOutputChannels:pins->outputCount/);
+ assert.equal(stripVM.externalPending({epoch,left:-1,right:-1,acked:true},epoch,"PENDING",row),"PENDING");
+ assert.equal(stripVM.externalPending({epoch,left:-1,right:-1,acked:true},epoch,"NONE",null),"CONFIRMED");
+ const bridge=read("web/approved-native-bridge.js");
+ assert.match(bridge,/matrixBusy\(true\)\|\|!!namedPatchPending\|\|pendingExternal\.has\(row.id\)/);
+ assert.match(bridge,/updateHardwarePanel\(next,false\)/);
+ assert.match(bridge,/result==="CONFIRMED"\|\|result==="ASSIGNED"/);
+});
+
+test("FIELD native INPUT patch preflight resolves sparse pins from the accepted roster without UI serialization",()=>{
+ const main=read("src/Main.cpp"),lab=read("src/LiveDryRoutingLab.h"),engine=read("src/LiveAudioEngine.h");
+ const start=main.lastIndexOf('if(action=="routingNativeSourcePatch"){');
+ const handler=main.slice(start,main.indexOf('if(action=="routingNativeBusCreate"',start));
+ assert.doesNotMatch(handler,/approvedNativeSnapshot\(|engine_\.status\(/);
+ assert.ok(handler.indexOf("engine_.nativeInputPatchAdmitted(")<handler.indexOf("withNativeTopologyContinuity("));
+ const helper=lab.slice(lab.indexOf("nativeInputPatchPins("),lab.indexOf("// Same-format physical-to-physical source retarget"));
+ assert.match(helper,/nativeTopologyMatches\(ep,rev\)/);
+ assert.match(helper,/roster!=nativeAccepted_\.graph\.roster\.revision\(\)/);
+ assert.match(helper,/row->role!=ChannelRole::input/);
+ assert.match(helper,/enabledPorts_\[i\]\.load/);
+ assert.match(helper,/ep!=epoch\(\)/);
+ assert.match(engine,/dryRoutingLab_\.nativeInputPatchPins\(/);
+ assert.match(lab,/const auto pins=nativeInputPatchPins\(expectedEpoch,expectedPcmRevision,/);
+ assert.match(lab,/const auto pins=nativeInputPatchPins\(ep,rev,roster,id,left,right,stereo\)/);
+});
+test("FIELD matrix creates custom stereo controls only for eligible input rows and dirties changed marks only",()=>{
+ const s=read("web/approved-native-bridge.js");
+ const matrix=s.slice(s.indexOf("function paintRouteMatrix("),s.indexOf("function paintPhysicalOutputs("));
+ assert.match(matrix,/const canCustom=side==="input"&&row.editable&&model.pins.length>1/);
+ assert.match(matrix,/const customLeft=canCustom\?customSelect\("L"\):null/);
+ assert.match(matrix,/customRight=canCustom\?customSelect\("R"\):null/);
+ assert.match(matrix,/if\(button.textContent!==label\)button.textContent=label/);
+ assert.match(matrix,/if\(button.dataset.mark!==\(mark\|\|""\)\)/);
+ assert.match(matrix,/if\(button.dataset.draft!==draft\)/);
+});
+
+test("FIELD source switch control receipt does not wait on a silent callback and matrix stays truthful",()=>{
+ const id="9",epoch="8",choice={label:"Mic B",mode:"MONO",left:2,right:-1};
+ const pending={requestId:"source-native-9",id,epoch,choice,beforeRevision:"7",ackRevision:"7",sourceSwitchTicket:"2",acked:true};
+ const src={sourceFormat:"MONO",portId:"in:2",requestedSwitchTicket:"2",appliedSwitchTicket:"1"};
+ const view={admitted:true,retained:false,device:{epoch,backend:"ASIO",enabledInputs:[2],
+  inputEndpoints:[{port:2,label:"Mic B",active:true}]},hardwareConfiguration:"lease",
+  graph:{revision:"7",rosterRevision:"7",channels:[{id,role:"INPUT",name:"Mic",processingFormat:"MONO",source:src}]},
+  raw:{mixerSession:{authority:"CHANNEL_ID",deviceEpoch:epoch}}};
+ assert.equal(stripVM.sourceReadbackSettlement(pending,view),"ASSIGNED");
+ const model=deviceVM.patchMatrix(view,"input");
+ assert.equal(model.rows[0].pending,true);
+ assert.equal(model.rows[0].state,"Awaiting callback");
+ assert.equal(stripVM.sourceReadbackSettlement({...pending,acked:false},view),"PENDING_ACK");
+ assert.equal(stripVM.sourceReadbackSettlement(pending,{...view,device:{...view.device,epoch:"9"}}),"STALE");
+ src.portId="in:3";assert.equal(stripVM.sourceReadbackSettlement(pending,view),"PENDING");
+ src.portId="in:2";src.requestedSwitchTicket="3";assert.equal(stripVM.sourceReadbackSettlement(pending,view),"PENDING");
+ src.requestedSwitchTicket="2";src.appliedSwitchTicket="2";
+ assert.equal(stripVM.sourceReadbackSettlement(pending,view),"CONFIRMED");
+ assert.equal(deviceVM.patchMatrix(view,"input").rows[0].pending,undefined);
+});
+
+test("integrated emergency output readback preserves hold attribution without steady DOM writes",()=>{
+ const bridge=read("web/approved-native-bridge.js");
+ const start=bridge.indexOf("  function syncEmergencyOutputControl(d) {");
+ const end=bridge.indexOf("  // Output patching is rendered",start);
+ assert.ok(start>=0&&end>start);
+ let writes=0,hold=null,ready=true;
+ function control(){
+  const attrs=new Map(),data={};
+  const raw={disabled:false,hidden:false,textContent:"",
+   dataset:new Proxy(data,{set(o,k,v){writes++;o[k]=v;return true;}}),
+   getAttribute:k=>attrs.get(k)??null,setAttribute(k,v){writes++;attrs.set(k,v);}};
+  return new Proxy(raw,{set(o,k,v){writes++;o[k]=v;return true;}});
+ }
+ const mute=control(),resume=control(),hardware={raw:{}};
+ const protocol={outputHoldPresentation:()=>hold};
+ const sync=new Function("muteBtn","resumeOutputBtn","hardware","protocol","deviceReady","setFxReadbackAttribute",
+   bridge.slice(start,end)+"\nreturn syncEmergencyOutputControl;")(mute,resume,hardware,protocol,()=>ready,
+    (el,key,value)=>{if(el.getAttribute(key)!==value)el.setAttribute(key,value);});
+ sync({outputArmed:true});
+ assert.equal(mute.dataset.emergencyMode,"stop");
+ assert.equal(mute.disabled,false);assert.equal(resume.hidden,true);
+ writes=0;for(let i=0;i<120;i++)sync({outputArmed:true});
+ assert.equal(writes,0);
+ hold={button:"Resume MAIN",action:"Restore verified output after device recovery"};
+ sync({outputArmed:false});
+ assert.equal(mute.dataset.emergencyMode,"resume");
+ assert.equal(mute.textContent,hold.button);assert.equal(mute.getAttribute("aria-description"),hold.action);
+ assert.equal(resume.hidden,false);assert.equal(resume.disabled,false);
+ writes=0;for(let i=0;i<120;i++)sync({outputArmed:false});
+ assert.equal(writes,0);
+ ready=false;sync({outputArmed:false});
+ assert.equal(mute.disabled,true);assert.equal(resume.disabled,true);
+ assert.equal(resume.getAttribute("aria-description"),"Verify the device and routing in Audio I/O");
+ hold=null;sync({outputArmed:false});
+ assert.equal(mute.dataset.emergencyMode,"stop");assert.equal(resume.hidden,true);
 });

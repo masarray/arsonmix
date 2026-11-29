@@ -388,13 +388,15 @@ def verify_external_output(page, out):
     actions=page.evaluate("()=>window.__outActions.filter(x=>x.action==='routingExternalOutput')")
     assert len(actions)==2,actions
     accepted=actions[-1]
+    assert first.get_attribute("aria-busy")=="true"
     emit(page,"arMixExternalOutputAck",{"requestId":accepted["requestId"],"ok":True})
-    # ACK is NOT yet a callback-applied LIVE patch.
+    assert first.get_attribute("aria-busy")=="true","ACK without readback cannot settle"
+    # ACK + exact CONTROL target settles the edit, not audible PCM.
     state["externalOutputs"]=[{"channelId":SOURCE,"physicalLeft":4,"physicalRight":5,
                                "status":"PENDING"}]
     emit(page,"arMixConsoleSnapshot",state)
     assert first.get_attribute("data-status")=="PENDING"
-    assert first.get_attribute("aria-busy")=="true"
+    assert first.get_attribute("aria-busy") is None,"callback pending must not lock accepted assignment"
     state["externalOutputs"][0]["status"]="LIVE"
     emit(page,"arMixConsoleSnapshot",state)
     assert first.get_attribute("data-status")=="LIVE"
