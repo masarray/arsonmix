@@ -231,7 +231,8 @@
    Green ON, neutral insert bypass, amber rack bypass, grey unavailable.
    FX state is assigned exclusively from accepted DSP graph readback. */
 :is(.app,body) :is(#identityClose,#pluginClose,#fastClose,#wireConfigClose,#wireWsClose,#routeChoiceClose,#playerClose,[data-audio-close],[data-io-close],[data-send-close],[data-source-close],.arRouteClose,.armix-floating-close,.mx-peq-close,.mx-comp-close,.mx-harm-close,.armix-builtin-fx-close),
-body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power){display:inline-flex!important;align-items:center!important;justify-content:center!important;position:relative!important;box-sizing:border-box!important;flex:0 0 24px!important;width:24px!important;min-width:24px!important;max-width:24px!important;height:24px!important;min-height:24px!important;max-height:24px!important;padding:0!important;margin:0!important;margin-inline-start:auto!important;justify-self:end!important;font-size:0!important;line-height:1!important;filter:none!important;color:var(--armix-floating-close-ink)!important;cursor:pointer!important;border:1px solid #607d8c!important;border-radius:4px!important;background:var(--armix-floating-close-face)!important;box-shadow:inset 0 1px #ffffff22,0 1px 2px #06131f75!important;transform:none!important;text-shadow:none!important;transition:background-color .10s,border-color .10s,color .10s!important}
+body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power){display:inline-flex!important;align-items:center!important;justify-content:center!important;position:relative!important;box-sizing:border-box!important;flex:0 0 24px!important;width:24px!important;min-width:24px!important;max-width:24px!important;height:24px!important;min-height:24px!important;max-height:24px!important;padding:0!important;margin:0!important;justify-self:end!important;font-size:0!important;line-height:1!important;filter:none!important;color:var(--armix-floating-close-ink)!important;cursor:pointer!important;border:1px solid #607d8c!important;border-radius:4px!important;background:var(--armix-floating-close-face)!important;box-shadow:inset 0 1px #ffffff22,0 1px 2px #06131f75!important;transform:none!important;text-shadow:none!important;transition:background-color .10s,border-color .10s,color .10s!important}
+:is(.app,body) :is(#identityClose,#pluginClose,#fastClose,#wireConfigClose,#wireWsClose,#routeChoiceClose,#playerClose,[data-audio-close],[data-io-close],[data-send-close],[data-source-close],.arRouteClose,.armix-floating-close,.mx-peq-close,.mx-comp-close,.mx-harm-close,.armix-builtin-fx-close):not(.armix-fx-caption-pair > *){margin-inline-start:auto!important}
 :is(.app,body) :is(#identityClose,#pluginClose,#fastClose,#wireConfigClose,#wireWsClose,#routeChoiceClose,#playerClose,[data-audio-close],[data-io-close],[data-send-close],[data-source-close],.arRouteClose,.armix-floating-close,.mx-peq-close,.mx-comp-close,.mx-harm-close,.armix-builtin-fx-close) svg{display:none!important}
 :is(.app,body) :is(#identityClose,#pluginClose,#fastClose,#wireConfigClose,#wireWsClose,#routeChoiceClose,#playerClose,[data-audio-close],[data-io-close],[data-send-close],[data-source-close],.arRouteClose,.armix-floating-close,.mx-peq-close,.mx-comp-close,.mx-harm-close,.armix-builtin-fx-close)::before{content:none!important;display:none!important}
 /* Keep the SVG centered in every state, including WIRE's legacy pressed lip. */
@@ -246,6 +247,19 @@ body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power){d
 :is(.app,body) :is(#identityClose,#pluginClose,#fastClose,#wireConfigClose,#wireWsClose,#routeChoiceClose,#playerClose,[data-audio-close],[data-io-close],[data-send-close],[data-source-close],.arRouteClose,.armix-floating-close,.mx-peq-close,.mx-comp-close,.mx-harm-close,.armix-builtin-fx-close):hover:not(:disabled){color:#fff!important;border-color:#b27078!important;background:linear-gradient(#633840,#48292f)!important}
 :is(.app,body) :is(#identityClose,#pluginClose,#fastClose,#wireConfigClose,#wireWsClose,#routeChoiceClose,#playerClose,[data-audio-close],[data-io-close],[data-send-close],[data-source-close],.arRouteClose,.armix-floating-close,.mx-peq-close,.mx-comp-close,.mx-harm-close,.armix-builtin-fx-close):active:not(:disabled){color:#fff!important;border-color:#ee8b93!important;background:linear-gradient(#ef3e50,#c52d40)!important;box-shadow:inset 0 2px 4px #4c0c1790,0 0 0 1px #ef698069!important;transition:none!important}
 :is(.app,body) :is(#identityClose,#pluginClose,#fastClose,#wireConfigClose,#wireWsClose,#routeChoiceClose,#playerClose,[data-audio-close],[data-io-close],[data-send-close],[data-source-close],.arRouteClose,.armix-floating-close,.mx-peq-close,.mx-comp-close,.mx-harm-close,.armix-builtin-fx-close):focus-visible{outline:2px solid #a2dce9!important;outline-offset:2px!important}
+/* Fixed caption pair: one right-aligned, non-wrapping 52px group.
+   Do not distribute free space between Power and Close. */
+body .armix-fx-caption-pair{
+ display:inline-flex!important;align-items:center!important;justify-content:flex-end!important;
+ flex:0 0 52px!important;width:52px!important;min-width:52px!important;
+ gap:4px!important;margin-inline-start:auto!important;
+}
+body .armix-fx-caption-pair > :is(.armix-builtin-fx-power,.armix-builtin-fx-close){
+ flex:0 0 24px!important;width:24px!important;min-width:24px!important;max-width:24px!important;
+ height:24px!important;min-height:24px!important;max-height:24px!important;
+ margin:0!important;box-sizing:border-box!important;border-radius:4px!important;
+ align-self:center!important;
+}
 /* Built-in editor Power is a caption key, not a circular mixer-rack key.
    Share the Close face geometry; only semantic colors and icon differ.
    Keep the existing data-fx-state/ARIA and accepted native readback contract. */
@@ -271,7 +285,9 @@ body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)::
  border:0!important;border-radius:0!important;transform:none!important;
  box-shadow:none!important;pointer-events:none!important;
  background:currentColor!important;
- mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8.5 6.4a7 7 0 1 0 7 0M12 4.5v7' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / 22px 22px no-repeat!important;
+ /* Owner SVG: 20-unit ink bounds vs Close's 14 units. 15.4/22 = 14/20;
+    normalize visible icon footprint, without altering either path. */
+ mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='white' d='M12%2C22q-2.07%2C0-3.9-0.79q-1.82-0.79-3.17-2.14Q3.58%2C17.73%202.79%2C15.9T2%2C12Q2%2C9.9%202.79%2C8.09T4.93%2C4.93l1.4%2C1.4q-1.1%2C1.1-1.71%2C2.55T4%2C12q0%2C3.35%202.33%2C5.68T12%2C20t5.68-2.32T20%2C12q0-1.68-0.61-3.13T17.68%2C6.32l1.4-1.4q1.35%2C1.35%202.14%2C3.16T22%2C12q0%2C2.07-0.79%2C3.9t-2.14%2C3.17q-1.35%2C1.35-3.17%2C2.14T12%2C22Zm-1-9V2h2V13H11Z'/%3E%3C/svg%3E") center / 15.4px 15.4px no-repeat!important;
 }
 /* ArSon Player: compact stage-first drawer inside the ONE approved mixer GUI. */
 #playerToggle{min-width:86px;letter-spacing:.01em}

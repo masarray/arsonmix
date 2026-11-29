@@ -147,8 +147,8 @@ root.innerHTML=[
  '<option value="deep">VENUE · MEGA SPACE</option>',
  '<option value="orbit">LIVE ORBIT · SOUND SYSTEM</option></select>',
  '<span id="skChannel" class="sk-channel"></span>',
- '<button type="button" id="skPower" class="armix-builtin-fx-power" data-fx-state="unknown" aria-label="SonKu FX state unavailable" aria-pressed="false" disabled>⏻</button>',
- '<button type="button" id="skClose" class="sk-close armix-builtin-fx-close armix-floating-close" aria-label="Close 8D-SonKu">×</button></header>',
+ '<span class="armix-fx-caption-pair"><button type="button" id="skPower" class="armix-builtin-fx-power" data-fx-state="unknown" aria-label="SonKu FX state unavailable" aria-pressed="false" disabled>⏻</button>',
+ '<button type="button" id="skClose" class="sk-close armix-builtin-fx-close armix-floating-close" aria-label="Close 8D-SonKu">×</button></span></header>',
  '<div class="sk-content"><div class="sk-stage">',
  '<div class="sk-lcd"><svg id="skMap" viewBox="0 0 400 330" role="group" aria-label="Top-rear listener with two depth-aware draggable binaural speakers">',
 
@@ -796,16 +796,23 @@ backend()?.addEventListener?.("arMixBuiltinSonKuSnapshot",r=>{
  }
  render();
 });
-let windowGesture=null;
+let windowGesture=null,windowParked=false;
 const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
+// Match GEQ31's partial off-screen parking; only retain a recoverable grip.
+// A newly opened responsive preview still fits, and native inline clipping
+// remains owned by the existing native workspace controller.
+function placeWindow(x,y,parked=windowParked){
+ const r=root.getBoundingClientRect(),h=root.querySelector(".sk-head").getBoundingClientRect();
+ const gripX=Math.min(130,r.width,innerWidth),gripY=Math.min(24,h.height,innerHeight);
+ root.style.left=clamp(x,parked?Math.min(0,gripX-r.width):0,Math.max(0,innerWidth-(parked?gripX:r.width)))+"px";
+ root.style.top=clamp(y,parked?Math.min(0,gripY-h.height):0,Math.max(0,innerHeight-(parked?gripY:r.height)))+"px";
+ root.style.transform="none";
+}
 function constrainWindow(){
  if(root.hidden||window.__ARMIX_NATIVE_INLINE_FX_CLIP__)return;
  const r=root.getBoundingClientRect();
  if(!r.width||!r.height)return;
- const x=clamp(r.left,0,Math.max(0,innerWidth-r.width));
- const y=clamp(r.top,0,Math.max(0,innerHeight-r.height));
- if(x===r.left && y===r.top)return;
- root.style.left=x+"px";root.style.top=y+"px";root.style.transform="none";
+ placeWindow(r.left,r.top);
 }
 const head=root.querySelector(".sk-head");
 head.addEventListener("pointerdown",e=>{
@@ -816,10 +823,8 @@ head.addEventListener("pointerdown",e=>{
 });
 head.addEventListener("pointermove",e=>{
  if(!windowGesture||windowGesture.id!==e.pointerId)return;
- const r=root.getBoundingClientRect();
- root.style.left=clamp(e.clientX-windowGesture.dx,0,Math.max(0,innerWidth-r.width))+"px";
- root.style.top=clamp(e.clientY-windowGesture.dy,0,Math.max(0,innerHeight-r.height))+"px";
- root.style.transform="none";
+ windowParked=true;
+ placeWindow(e.clientX-windowGesture.dx,e.clientY-windowGesture.dy);
  e.preventDefault();
 });
 const stopWindowDrag=e=>{
@@ -829,6 +834,14 @@ const stopWindowDrag=e=>{
 };
 head.addEventListener("pointerup",stopWindowDrag);
 head.addEventListener("pointercancel",stopWindowDrag);
+head.addEventListener("lostpointercapture",stopWindowDrag);
+head.addEventListener("dblclick",e=>{
+ if(e.target.closest("button,select,input,a"))return;
+ if(window.__ARMIX_NATIVE_INLINE_FX_CLIP__)return;
+ const r=root.getBoundingClientRect();
+ windowParked=false;placeWindow((innerWidth-r.width)/2,(innerHeight-r.height)/2);
+ e.preventDefault();
+});
 window.addEventListener("resize",constrainWindow);
 $("skPower").addEventListener("click",()=>{
  if(!current || $("skPower").disabled)return;
@@ -1046,7 +1059,7 @@ const api={
   $("skChannel").textContent=String(track.name)+" · FX "+(slot+1);
   root.dataset.fxTrackId=String(track.id);root.dataset.fxSlot=String(slot);
   root.hidden=false;
-  constrainWindow();syncPower();
+  windowParked=false;constrainWindow();syncPower();
   hint(native()?"READING ACCEPTED DSP":"BROWSER VISUAL ONLY · NO AUDIO");
   if(native())requestSnapshot();
   if(clock!==null)clearInterval(clock);

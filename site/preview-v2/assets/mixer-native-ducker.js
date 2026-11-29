@@ -114,7 +114,8 @@ const head=dom("header","mx-ducker-head"),target=dom("span","mx-ducker-channel")
 for(const name of ["Custom",...Object.keys(presets)]){const op=dom("option","",name);op.value=name;preset.append(op);}
 const power=button("⏻",()=>{if(current&&context())api()?.consumeAction?.(current.track,"slotPower",{dataset:{slot:String(current.slot)}});});power.classList.add("armix-builtin-fx-power");power.dataset.fxState="unknown";power.disabled=true;power.setAttribute("aria-pressed","false");power.setAttribute("aria-label","Auto Ducker power");
 const close=button("×",hide);close.classList.add("armix-builtin-fx-close");close.ariaDescription="Close Auto Ducker";close.setAttribute("aria-label","Close Auto Ducker");
-head.append(dom("span","mx-ducker-brand","ARSONMIX"),dom("strong","","Auto Ducker"),target,preset,power,close);panel.append(head);
+const caption=document.createElement("span");caption.className="armix-fx-caption-pair";caption.append(power,close);
+head.append(dom("span","mx-ducker-brand","ARSONMIX"),dom("strong","","Auto Ducker"),target,preset,caption);panel.append(head);
 const content=dom("div","mx-ducker-content"),src=dom("div","mx-ducker-box lcd-glass"),srcTitle=dom("div","mx-ducker-title"),srcCount=dom("span","","TRIGGERS · 0"),edit=button("Edit sources",openPicker),sourceList=dom("div","mx-ducker-list");srcTitle.append(srcCount,edit);src.append(srcTitle,sourceList,dom("div","mx-ducker-note","Any selected source above threshold triggers one shared reduction."));
 const grBox=dom("div","mx-ducker-box lcd-glass"),phase=dom("span","mx-ducker-phase","Waiting"),grTitle=dom("div","mx-ducker-title");grTitle.append(dom("span","","GAIN REDUCTION"),phase);
 const meterObserver=new ResizeObserver(entries=>{

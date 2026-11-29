@@ -98,7 +98,8 @@ const sizeButtons=Object.keys(SIZE_MODES).map(mode=>{
  button.setAttribute("aria-label","Graphic EQ size "+Math.round(SIZE_MODES[mode]*100)+"%");
  sizeControls.append(button);return button;
 });
-header.append(title,meta,channel,preset,save,flat,sizeControls,gateButton,power,close);
+const caption=document.createElement("span");caption.className="armix-fx-caption-pair";caption.append(power,close);
+header.append(title,meta,channel,preset,save,flat,sizeControls,gateButton,caption);
 // Exact v13 author geometry: each fader is a cropped 40 x 229 original SVG,
  // not a CSS-imitation rail/THUMB. DSP ownership remains in native C++.
 const body=el("div","mx-geq31-body");

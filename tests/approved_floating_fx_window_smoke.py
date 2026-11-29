@@ -211,14 +211,25 @@ def main():
                                 'borderRadius','borderTopColor','borderTopWidth','backgroundImage',
                                 'boxShadow','color','fontSize','lineHeight','filter','opacity'];
                               const read=el=>Object.fromEntries(props.map(k=>[k,getComputedStyle(el)[k]]));
+                              const p=power.getBoundingClientRect(),c=close.getBoundingClientRect();
+                              if(power.parentElement!==close.parentElement||
+                                 !power.parentElement.classList.contains('armix-fx-caption-pair')||
+                                 Math.abs(c.x-p.right-4)>.5||Math.abs(p.y-c.y)>.5||
+                                 [p,c].some(r=>Math.abs(r.width-24)>.5||Math.abs(r.height-24)>.5))
+                                throw Error('FX caption pair geometry mismatch '+JSON.stringify({p,c}));
                               const before=power.dataset.fxState,disabled=power.disabled;
                               const result={close:read(close),icon:getComputedStyle(close,'::after').backgroundImage,
-                                mask:getComputedStyle(power,'::after').maskImage};
+                                mask:getComputedStyle(power,'::after').maskImage,
+                                maskSize:getComputedStyle(power,'::after').maskSize,
+                                iconSize:getComputedStyle(close,'::after').backgroundSize};
                               const geometry=['width','height','minWidth','maxWidth','minHeight','maxHeight','borderRadius','borderTopWidth'];
                               for(const k of geometry)if(getComputedStyle(power)[k]!==getComputedStyle(close)[k])
                                 throw Error('FX caption geometry mismatch: '+k);
                               if(result.close.width!=='24px'||result.close.height!=='24px'||result.close.borderRadius!=='4px'||
-                                 result.mask==='none'||result.icon==='none')throw Error('FX caption face mismatch');
+                                 !decodeURIComponent(result.mask).includes('M12,22q-2.07,0-3.9-0.79')||
+                                 !decodeURIComponent(result.icon).includes('M6.4,19L5,17.6')||
+                                 result.maskSize!=='15.4px 15.4px'||result.iconSize!=='22px 22px')
+                                throw Error('FX caption face mismatch');
                               for(const state of ['on','off','rack-off','unknown']){
                                 power.dataset.fxState=state;power.disabled=['rack-off','unknown'].includes(state);
                                 result[state]={...read(power),fontFamily:getComputedStyle(power).fontFamily,

@@ -122,7 +122,7 @@ def exercise(browser,out,width,height):
     assert editor.locator("#skMap .sk-src").count()==2
     # Modeless native editor must be movable just like EQ and Compressor.
     # Drag only the non-interactive brand area; never start drags on Power
-    # or Presets, and clamp movement to the current viewport.
+    # or Presets. Native inline clipping is separately owned by the host.
     head=editor.locator(".sk-head")
     before_box=editor.bounding_box()
     assert before_box
@@ -898,6 +898,25 @@ def exercise_browser_layout(browser,out):
         {id:22,name:'VISUAL PREVIEW',slotBypass:[false]},0)""")
     editor=page.locator("#mxNativeSonKu")
     editor.wait_for(state="visible")
+    page.set_viewport_size({"width":1280,"height":800})
+    head=editor.locator(".sk-head")
+    before=editor.bounding_box()
+    h=head.bounding_box()
+    page.mouse.move(h["x"]+20,h["y"]+h["height"]/2)
+    page.mouse.down()
+    page.mouse.move(1277,797,steps=12)
+    page.mouse.up()
+    parked=editor.bounding_box()
+    assert parked["x"]+parked["width"]>1280+20,parked
+    assert parked["y"]+parked["height"]>800+20,parked
+    assert abs(parked["width"]-before["width"])<1,(before,parked)
+    assert page.evaluate("()=>scrollX===0&&scrollY===0")
+    page.screenshot(path="arsonmix-sonku-editor-browser-edge-parked.png")
+    h=head.bounding_box()
+    page.mouse.dblclick(h["x"]+12,min(795,h["y"]+10))
+    restored=editor.bounding_box()
+    assert restored["x"]>=0 and restored["x"]+restored["width"]<=1281,restored
+    assert restored["y"]>=0 and restored["y"]+restored["height"]<=801,restored
     for viewport in ({"width":680,"height":740},{"width":390,"height":740}):
         page.set_viewport_size(viewport)
         page.wait_for_timeout(100)

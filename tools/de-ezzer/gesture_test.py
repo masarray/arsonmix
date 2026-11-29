@@ -109,6 +109,8 @@ with sync_playwright() as pw:
     assert page.locator('[data-power]').bounding_box()['width'] == 24
     assert page.locator('[data-close]').bounding_box()['width'] == 24
     assert page.locator('[data-power]').bounding_box()['height'] == page.locator('[data-close]').bounding_box()['height'] == 24
+    p=page.locator('[data-power]').bounding_box();c=page.locator('[data-close]').bounding_box()
+    assert abs(c['x']-p['x']-p['width']-4)<.5 and abs(c['y']-p['y'])<.5,(p,c)
     assert page.locator('[data-power]').evaluate("e=>getComputedStyle(e).borderRadius") == page.locator('[data-close]').evaluate("e=>getComputedStyle(e).borderRadius") == "4px"
     assert page.locator('.knobs output').first.evaluate('(e)=>getComputedStyle(e,"::after").pointerEvents') == 'none'
     box = dial.bounding_box(); x=box['x']+box['width']/2; y=box['y']+box['height']/2

@@ -82,7 +82,8 @@ close.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" wid
  power.setAttribute("aria-label","EQ state unavailable");
  close.ariaDescription="Close EQ";close.setAttribute("aria-label","Close EQ");
  power.classList.add("armix-builtin-fx-power");close.classList.add("armix-builtin-fx-close");
-head.append(brand,channel,presetSelect,power,close);
+const caption=document.createElement("span");caption.className="armix-fx-caption-pair";caption.append(power,close);
+head.append(brand,channel,presetSelect,caption);
 const body=dom("div","mx-peq-body"),graph=dom("div","mx-peq-graph");
 const svg=document.createElementNS(NS,"svg");svg.setAttribute("viewBox","0 0 676 330");
 svg.setAttribute("preserveAspectRatio","none");svg.setAttribute("role","group");

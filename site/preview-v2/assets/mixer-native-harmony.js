@@ -29,8 +29,8 @@ root.innerHTML=`
      aria-description="Save As · My Presets" aria-label="Save As user preset" disabled>＋ Save As</button>
    <button type="button" id="mxHManage" class="mx-harm-preset-tool"
      aria-label="Manage selected user preset" aria-description="Manage My Preset" disabled>···</button>
-   <button type="button" class="mx-harm-power" id="mxHPower" aria-label="Harmonice state unavailable" aria-pressed="false" data-fx-state="unknown" aria-description="FX STATE UNAVAILABLE" disabled>⏻</button>
-   <button type="button" class="mx-harm-close" id="mxHClose" aria-label="Close Harmonice" aria-description="Close Harmonice"></button>
+   <span class="armix-fx-caption-pair"><button type="button" class="mx-harm-power armix-builtin-fx-power" id="mxHPower" aria-label="Harmonice state unavailable" aria-pressed="false" data-fx-state="unknown" aria-description="FX STATE UNAVAILABLE" disabled>⏻</button>
+   <button type="button" class="mx-harm-close armix-builtin-fx-close" id="mxHClose" aria-label="Close Harmonice" aria-description="Close Harmonice"></button></span>
   </header>
   <div id="mxHPresetMenu" class="mx-harm-preset-menu" hidden aria-label="My Presets actions">
    <button type="button" id="mxHSaveExisting">Save / Overwrite…</button>

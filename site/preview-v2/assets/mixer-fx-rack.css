@@ -1365,15 +1365,7 @@
    accepted ON is green, bypassed OFF red, rack-off amber, unavailable grey.
    Never paint a local pale-grey OFF face over the shared FX state chrome. */
 .mx-geq31-head .mx-geq31-power:disabled{opacity:.55}
-/* Shared Close chrome owns margin-inline-start:auto!important with ID-level
-   specificity. Override THAT logical margin, not the weaker physical
-   margin-left shorthand. This gives the channel auto-margin all remaining
-   space and shifts preset, Save, Flat, S/M/L and Power together while the
-   Close stays at the far right. Optical offsets are calibrated against the
-   31st (20kHz) 40px fader at both 1430 and 1680 viewports. */
-#mxNativeGeq31 .mx-geq31-head .mx-geq31-close{
- margin-inline-start:clamp(87px,calc(100vw - 1343px),102px)!important;
-}
+/* The shared FX caption pair owns Power/Close adjacency. */
 .mx-geq31-head .mx-geq31-close{
  width:24px;min-width:24px;color:#f4f8fa;font-size:20px;
  background:linear-gradient(#3e5866,#293e4b);border-color:#607d8c;
@@ -1547,8 +1539,7 @@
  .mx-geq31-body{padding-right:22px}
 }
 @media(max-width:980px){
- /* Narrow viewports cannot reserve the 1430px Power-to-Close spacer. */
- #mxNativeGeq31 .mx-geq31-head .mx-geq31-close{margin-inline-start:auto!important}
+ 
  .mx-geq31-meta,.mx-geq31-channel{display:none}
  .mx-geq31-head{gap:6px;padding:0 8px}
  .mx-geq31-head select{max-width:122px;flex-basis:122px}

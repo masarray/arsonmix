@@ -98,6 +98,7 @@ def assert_full_composition(root):
     assert abs(g["power"]["y"]-g["close"]["y"])<=1,g
     assert all(abs(x["h"]-24)<=1 for x in g["controls"][:2]),g
     assert abs(g["power"]["w"]-24)<=1 and abs(g["close"]["w"]-24)<=1,g
+    assert abs(g["close"]["x"]-g["power"]["right"]-4)<.5,g
     assert all(abs(x["h"]-30)<=1 for x in g["controls"][2:]),g
     assert max(x["y"] for x in g["legend"])-min(x["y"] for x in g["legend"])<=1,g
     assert g["status"]["h"]==24 and not g["overflow"],g
