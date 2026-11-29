@@ -236,11 +236,12 @@ def assert_bank_arrows(page, *, pixels=False, expected_disabled=None):
       return ['bankPrev','bankNext'].map(id=>{
         const e=document.getElementById(id),svg=e.querySelector('svg'),p=svg.querySelector('path');
         const a=e.getBoundingClientRect(),b=svg.getBoundingClientRect(),g=p.getBBox();
-        const s=getComputedStyle(e),v=getComputedStyle(svg),ink=getComputedStyle(p);
+        const s=getComputedStyle(e),v=getComputedStyle(svg),ink=getComputedStyle(p),face=getComputedStyle(e,'::after');
         return {id,disabled:e.disabled,w:a.width,h:a.height,x:a.x,y:a.y,
           dx:b.x+b.width/2-a.x-a.width/2,dy:b.y+b.height/2-a.y-a.height/2,
           svgW:b.width,svgH:b.height,path:g.width+'x'+g.height,d:p.getAttribute('d'),
-          bg:s.backgroundColor,border:s.borderTopColor,stroke:ink.stroke,fill:ink.fill,
+          bg:face.backgroundColor,border:face.borderTopColor,stroke:ink.stroke,fill:ink.fill,
+          surfaceY:parseFloat(face.top),surfacePointer:face.pointerEvents,
           opacity:s.opacity,svgOpacity:v.opacity,pathOpacity:ink.opacity,strokeWidth:ink.strokeWidth};
       });
     }""")
@@ -253,6 +254,7 @@ def assert_bank_arrows(page, *, pixels=False, expected_disabled=None):
     for i,a in enumerate(data):
         assert a["w"]==a["h"]==28 and a["svgW"]==a["svgH"]==18,a
         assert abs(a["dx"])<=.5 and abs(a["dy"])<=.5,a
+        assert a["surfaceY"]==-1 and a["surfacePointer"]=="none",a
         assert a["path"]=="7x14" and a["d"]==["M15 5L8 12l7 7","M9 5l7 7-7 7"][i],a
         assert a["fill"]=="none" and a["strokeWidth"]=="2.5px",a
         assert a["opacity"]==a["svgOpacity"]==a["pathOpacity"]=="1",a
@@ -277,6 +279,35 @@ def assert_bank_arrows(page, *, pixels=False, expected_disabled=None):
     for key in ("bg","border","stroke","opacity","w","h"):
         assert data[0][key]==data[1][key],(key,data)
     assert abs(data[0]["y"]-data[1]["y"])<=.5,data
+    # Real pointer press on both chevrons, including the single-bank case.
+    # Check actual glyph bounds and rear face position, not just CSS tokens.
+    for a in data:
+        key=page.locator("#"+a["id"])
+        before=key.bounding_box()
+        def travel():
+            return key.evaluate("""e=>{
+                const a=e.getBoundingClientRect(),b=e.querySelector('svg').getBoundingClientRect();
+                const f=getComputedStyle(e,'::after');
+                return {dy:b.y+b.height/2-a.y-a.height/2,dx:b.x+b.width/2-a.x-a.width/2,
+                        top:parseFloat(f.top),height:parseFloat(f.height),shadow:f.boxShadow,
+                        active:e.matches(':active')};
+            }""")
+        key.hover()
+        hover=travel()
+        page.mouse.down()
+        pressed=travel()
+        delta=0 if a["disabled"] else 2
+        assert abs(pressed["dy"]-hover["dy"]-delta)<.51,(a,hover,pressed)
+        assert pressed["top"]-hover["top"]==delta,(a,hover,pressed)
+        assert pressed["height"]==hover["height"] and abs(pressed["dx"]-hover["dx"])<.51,(a,hover,pressed)
+        assert key.bounding_box()==before,(a,"bank press moved hitbox")
+        if not a["disabled"]:
+            assert pressed["active"] and pressed["shadow"]!=hover["shadow"],(a,hover,pressed)
+        # Cancel gesture, then ensure both face and glyph restore exactly.
+        page.mouse.move(10,100)
+        page.mouse.up()
+        released=travel()
+        assert abs(released["dy"])<=.5 and released["top"]==-1 and key.bounding_box()==before,(a,released)
 
 
 def verify_bank_navigation(page, width):
