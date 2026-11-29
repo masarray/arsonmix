@@ -12653,7 +12653,11 @@ private:
         offlineAutoNextVerifyMs_=now+750;
         auto mode=MixerBindingMode::exact;
         if(device->getTypeName()=="ASIO") {
-            if(!engine_.authorizeRetainedAsioRestart() || engine_.asioRestartPinCorrection())return;
+            if(!engine_.authorizeRetainedAsioRestart())return;
+            // A suggested mask correction describes the OLD retained graph,
+            // not the edited workspace. Restore verifies the actual active
+            // pins and MAIN; unavailable capture stays dormant. Changing
+            // driver masks still requires explicit Audio I/O Apply.
             mode=MixerBindingMode::verifiedAsioRestart;
         } else if(!engine_.verifiedRetainedWasapiReturn())return;
         // Consume one attempt per exact epoch/workspace revision, not per tick.

@@ -351,6 +351,18 @@ test('retained ASIO pin correction never blocks verified MAIN reattach or reopen
  assert.match(reattach,/dryRoutingLab_\.rebindRetainedAsioSession/);
 });
 
+test('offline edited mixer recovery uses verified active pins rather than stale retained mask suggestions',()=>{
+ const recovery=main.split('void serviceRetainedOfflineRecovery()')[1].split('void serviceAsioMixerRestart()')[0];
+ assert.match(recovery,/if\(!engine_\.authorizeRetainedAsioRestart\(\)\)return;/);
+ assert.doesNotMatch(recovery,/asioRestartPinCorrection\(|openSelectedAudioDevice\(|driverTransaction\(/);
+ assert.match(recovery,/mode=MixerBindingMode::verifiedAsioRestart/);
+ assert.match(recovery,/finishAudioSetupAndRecoverMixer\(mode,true\)/);
+ const restore=main.split('bool finishAudioSetupAndRecoverMixer(')[1].split('const bool bound=engine_.finishManualAudioSetup')[0];
+ assert.match(restore,/auto doc=logicalMixer_\.workspace\(\)\.document\(\)/);
+ assert.match(restore,/engine_\.restoreNativeMixerSession\(std::move\(doc\),states,false,nullptr,bindingMode\)/);
+ assert.match(restore,/if\(resume && !operatorOutputMuted_\)requestAutomaticMain\(false\)/);
+});
+
 test('silent track and standalone AUX creation keep both output gates and existing secondary recovery lease',()=>{
  const wrapper=main.split('LiveDryRoutingLab::NativeBusResult withNativeTopologyContinuity(')[1].split('struct PendingPhysicalBusPatch')[0];
  const silent=wrapper.split('if(silentAddition){')[1].split('return result;')[0];

@@ -582,6 +582,43 @@ static void nativeDeviceRecovery() {
     assert(mixer.channelIdPhysicalPcmActive() && mixer.waitingAsioInputCount()==1);
     process(false);
     assert(outL.back()==0.f && outR.back()==0.f);
+    // The newer offline document must also restore without enabling the
+    // dormant capture pins. Preserve its edited fader, WIRE and FX state.
+    MixerSessionDocument offlineDocument;
+    std::vector<BinaryState> offlineStates;
+    assert(mixer.captureNativeMixerSession(offlineDocument,offlineStates).isEmpty());
+    offlineDocument.binding=noCapture;
+    mixer.deviceStopped();
+    NativeLogicalMixerWorkspace offline;
+    assert(offline.load(std::move(offlineDocument),std::move(offlineStates)));
+    juce::var edit(new juce::DynamicObject());
+    edit.getDynamicObject()->setProperty("workspaceToken",offline.workspaceToken());
+    edit.getDynamicObject()->setProperty("baseRevision",juce::String(std::to_string(offline.revision())));
+    edit.getDynamicObject()->setProperty("operation","SET_FADER");
+    edit.getDynamicObject()->setProperty("channelId","1");
+    edit.getDynamicObject()->setProperty("value",-3.0);
+    assert(offline.apply(edit).accepted);
+    auto edited=offline.document();
+    const float editedFader=edited.roster.find({1})->faderLinear;
+    assert(std::abs(editedFader-std::pow(10.f,-3.f/20.f))<1.e-6f);
+    assert(edited.roster.find({1})->sends[1].edgeId==101);
+    assert(edited.inserts.size()==1 && edited.inserts[0].catalogId==eqId);
+    mixer.prepareDevice(&device);
+    const auto activePair=MixerDeviceBindingPolicy::proposedOutputs(
+        edited,noCapture,2,BindingMode::verifiedAsioRestart);
+    assert(MixerDeviceBindingPolicy::apply(edited,noCapture,activePair,0,
+        BindingMode::verifiedAsioRestart).isEmpty());
+    assert(restore(edited,offline.states(),true).isEmpty());
+    assert(mixer.channelIdPhysicalPcmActive() && mixer.waitingAsioInputCount()==1);
+    assert(device.inputMask.isZero());
+    process(false);
+    assert(outL.back()==0.f && outR.back()==0.f);
+    MixerSessionDocument installed;
+    std::vector<BinaryState> installedStates;
+    assert(mixer.captureNativeMixerSession(installed,installedStates).isEmpty());
+    assert(installed.roster.find({1})->faderLinear==editedFader);
+    assert(installed.roster.find({1})->sends[1].edgeId==101);
+    assert(installed.inserts.size()==1 && installed.inserts[0].catalogId==eqId);
     device.inputMask.setRange(1,2,true);
     reattachAsio(noCapture,reenumerated);
     assert(mixer.waitingAsioInputCount()==0);
