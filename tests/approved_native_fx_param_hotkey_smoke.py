@@ -122,6 +122,25 @@ def main():
             "sessionId":mapping["sessionId"],"entries":[registered]})
         assert card.is_hidden()
 
+        # A restored session may share the global PANIC chord. Show the
+        # native precedence without restoring visual hover tooltips.
+        shadowed={**registered,"status":"SHADOWED_BY_PANIC"}
+        panic={"id":"panic","scope":"APP","sessionId":"","channelId":"",
+               "operation":"PANIC_MUTE","vk":mapping["vk"],
+               "modifiers":mapping["modifiers"],"status":"REGISTERED"}
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1",
+            "sessionId":mapping["sessionId"],"entries":[shadowed,panic]})
+        registry=page.locator("#armixHotkeyRegister")
+        status=registry.locator(".hk-status").filter(has_text="PANIC priority")
+        assert status.count()==1
+        assert status.get_attribute("title") is None
+        assert "global emergency shortcut" in status.get_attribute("aria-description")
+        assert registry.locator("[title]").count()==0
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1",
+            "sessionId":mapping["sessionId"],"entries":[registered]})
+
         # Last Touched is NEVER fabricated: without a vendor gesture the
         # browser offers a genuine parameter browse fallback.
         row.click(button="right")

@@ -504,7 +504,7 @@
           if(index===3){
             cell.className="hk-status";
             if(mapping.status==="SHADOWED_BY_PANIC")
-              cell.title="Saved shortcut is paused while the global emergency shortcut uses the same key.";
+              cell.setAttribute("aria-description","Saved shortcut is paused while the global emergency shortcut uses the same key.");
           }
           row.appendChild(cell);
         }
