@@ -2022,11 +2022,10 @@ public:
             fx.graphRevision=expectedPcmRevision+1;
             // Keep old PCM running throughout candidate validation/FX lease
             // reuse, and briefly gate hardware only at native publication.
-            if(beforePublish)beforePublish();
             const auto published=nativePublisher_.commit(
                 next,nativeAccepted_.graph.request,expectedPcmRevision,
                 expectedEpoch,epoch(),outputsDisarmed,std::move(fx),false,false,nullptr,nullptr,
-                false,(dormantRemoval||liveRemoval)?remove:ChannelId{},liveFadeFrames,stillValid,dormantAddition||dormantRemoval,false,false,retirementMode);
+                false,(dormantRemoval||liveRemoval)?remove:ChannelId{},liveFadeFrames,stillValid,dormantAddition||dormantRemoval,false,false,retirementMode,beforePublish);
             if(!published.ok()) {
                 reply.error=published.fault==DynamicNativeSessionPublisher::Fault::retirementPending?"NATIVE_CHANNEL_RETIREMENT_PENDING":
                     published.fault==DynamicNativeSessionPublisher::Fault::retirementCancelled?"NATIVE_CHANNEL_RETIREMENT_CANCELLED":
@@ -2127,10 +2126,10 @@ public:
             };
             fx.deviceEpoch=expectedEpoch;
             fx.graphRevision=expectedPcmRevision+1;
-            if(beforePublish)beforePublish(); // no hardware mute during prepare
             const auto published=nativePublisher_.commit(
                 roster,nativeAccepted_.graph.request,expectedPcmRevision,
-                expectedEpoch,epoch(),true,std::move(fx));
+                expectedEpoch,epoch(),true,std::move(fx),false,false,nullptr,nullptr,
+                false,{},0,{},false,false,false,RetirementCommitMode::synchronous,beforePublish);
             if(!published.ok()) {
                 reply.error="NATIVE_PROCESSING_PCM_COMMIT_REJECTED";return reply;
             }
@@ -2295,12 +2294,11 @@ public:
             };
             fx.deviceEpoch=expectedEpoch;
             fx.graphRevision=expectedPcmRevision+1;
-            if(beforePublish)beforePublish();
             const auto published=nativePublisher_.commit(
                 roster,request,expectedPcmRevision,
                 expectedEpoch,epoch(),outputsDisarmed,std::move(fx),
                 playerDeckId!=0 && trustedExistingMain,false,nullptr,nullptr,
-                false,{},0,stillValid,dormantAddition);
+                false,{},0,stillValid,dormantAddition,false,false,RetirementCommitMode::synchronous,beforePublish);
             if(!published.ok()) {
                 reply.error=dormantAddition?"SILENT_TRACK_CONTINUITY_NOT_VERIFIED":"CHANNEL_PCM_COMMIT_REJECTED";return reply;
             }
@@ -2379,11 +2377,10 @@ public:
             };
             fx.deviceEpoch=expectedEpoch;
             fx.graphRevision=expectedPcmRevision+1;
-            if(beforePublish)beforePublish();
             const auto published=nativePublisher_.commit(
                 roster,request,expectedPcmRevision,
                 expectedEpoch,epoch(),outputsDisarmed,std::move(fx),false,false,nullptr,nullptr,
-                false,outputsDisarmed&&!dormantRemoval?ChannelId{}:id,liveFadeFrames,stillValid,dormantRemoval,false,false,retirementMode);
+                false,outputsDisarmed&&!dormantRemoval?ChannelId{}:id,liveFadeFrames,stillValid,dormantRemoval,false,false,retirementMode,beforePublish);
             if(!published.ok()){
                 reply.error=published.fault==DynamicNativeSessionPublisher::Fault::retirementPending?"NATIVE_CHANNEL_RETIREMENT_PENDING":
                     published.fault==DynamicNativeSessionPublisher::Fault::retirementCancelled?"NATIVE_CHANNEL_RETIREMENT_CANCELLED":
@@ -2555,10 +2552,10 @@ public:
                 static_cast<DynamicChannelFxLeaseBank*>(p)->collectPostFaderSidechains(routes);
             };
             fx.deviceEpoch=expectedEpoch;fx.graphRevision=expectedPcmRevision+1;
-            if(beforePublish)beforePublish(); // late PCM publication gate
             const auto published=nativePublisher_.commit(
                 nativeAccepted_.graph.roster,request,expectedPcmRevision,
-                expectedEpoch,epoch(),true,std::move(fx));
+                expectedEpoch,epoch(),true,std::move(fx),false,false,nullptr,nullptr,
+                false,{},0,{},false,false,false,RetirementCommitMode::synchronous,beforePublish);
             if(!published.ok()) {
                 reply.error="NATIVE_INPUT_PCM_COMMIT_REJECTED";return reply;
             }
@@ -2651,9 +2648,9 @@ public:
                 fx.sidechains=+[](void* p,std::vector<DynamicSidechainDependency>& routes){
                     static_cast<DynamicChannelFxLeaseBank*>(p)->collectPostFaderSidechains(routes);
                 };
-                if(beforePublish)beforePublish();
                 const auto published=nativePublisher_.commit(nativeAccepted_.graph.roster,candidate.request,
-                    rev,ep,epoch(),true,std::move(fx));
+                    rev,ep,epoch(),true,std::move(fx),false,false,nullptr,nullptr,
+                    false,{},0,{},false,false,false,RetirementCommitMode::synchronous,beforePublish);
                 if(!published.ok()){reply.error="LOGICAL_INPUT_PCM_COMMIT_REJECTED";return reply;}
                 nativeAccepted_.graph.request=std::move(candidate.request);
                 waitingAsioInputs_=std::move(candidate.waitingAsioInputs);

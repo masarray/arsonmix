@@ -1819,7 +1819,47 @@ void verifyLiveWireAdditionContinuity(){
     std::puts("LIVE_WIRE_ADDITION_CONTINUITY_PCM_PASS");
 }
 
+// Candidate preparation must never close output for a rejected edit.
+// Verify the actual publisher, not a mock of its gate ordering.
+static void verifyLateTopologyPublicationGate() {
+    constexpr std::uint64_t epoch=9650;
+    DynamicChannelRoster roster;
+    const std::array<ChannelEdit,2> create{
+        add(0,ChannelRole::input,"VOICE"),
+        add(1,ChannelRole::main,"MAIN",ProcessingFormat::stereo)};
+    auto made=roster.edit(0,create);assert(made.ok());
+    const auto voice=made.createdIds[0],main=made.createdIds[1];
+    const std::array<ChannelEdit,1> links{output(voice,main)};
+    assert(roster.edit(1,links).ok());
+    DynamicGraphRequest req;req.physicalInputs=1;req.maxFrames=64;
+    req.sources={{voice,0,-1,false}};
+    DynamicNativeSessionPublisher p;
+    assert(p.commit(roster,req,0,epoch,epoch,true).ok());
+    int gates=0;
+    const auto gate=[&]{++gates;};
+    const auto commit=[&](const DynamicGraphRequest& candidate,std::uint64_t rev,
+                          std::uint64_t active,bool gated=true,
+                          const std::function<bool()>& valid={}){
+        return p.commit(roster,candidate,rev,epoch,active,gated,{},false,false,
+            nullptr,nullptr,false,{},0,valid,false,false,false,
+            RetirementCommitMode::synchronous,gate);
+    };
+    auto invalid=req;invalid.sources[0].inputL=10;
+    assert(!commit(invalid,1,epoch).ok()&&gates==0);
+    assert(!commit(req,0,epoch).ok()&&gates==0);
+    assert(!commit(req,1,epoch+1).ok()&&gates==0);
+    assert(!commit(req,1,epoch,false).ok()&&gates==0);
+    assert(!commit(req,1,epoch,true,[]{return false;}).ok()&&gates==0);
+    int checks=0;
+    assert(!commit(req,1,epoch,true,[&]{return ++checks==1;}).ok()&&gates==0);
+    assert(commit(req,1,epoch).ok()&&gates==1);
+    assert(!commit(req,1,epoch).ok()&&gates==1);
+    assert(commit(req,2,epoch).ok()&&gates==2);
+    std::puts("LATE_TOPOLOGY_PUBLICATION_GATE_PASS");
+}
+
 int main() {
+    verifyLateTopologyPublicationGate();
     verifyLiveWireAdditionContinuity();
     verifyLiveParallelBusRetirement();
     verifyActiveTrackRetirementAcrossSinks();

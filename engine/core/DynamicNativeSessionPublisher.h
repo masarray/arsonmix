@@ -130,7 +130,8 @@ public:
                         const InitialExternalPlan* initialExternal=nullptr,
                         bool continuousFx=false,ChannelId retiring={},int fadeFrames=0,
                         const std::function<bool()>& stillValid={},bool dormantRosterEdit=false,bool wireAddition=false,bool wireRemoval=false,
-                        RetirementCommitMode retirementMode=RetirementCommitMode::synchronous) {
+                        RetirementCommitMode retirementMode=RetirementCommitMode::synchronous,
+                        const std::function<void()>& beforePublish={}) {
         CommitResult report;report.revision=publisher_.lastRevision();
         if(retirementMode==RetirementCommitMode::resume){
             report=pollDeferredRetirement();if(!report.ok())return report;
@@ -139,6 +140,11 @@ public:
             DynamicNativeSessionPublisher* owner;
             ~CancelResume(){if(owner)owner->cancelDeferredRetirement();}
         } cancelResume{retirementMode==RetirementCommitMode::resume?this:nullptr};
+        // A physical gate is only valid for the existing gated, non-retiring
+        // path. Live continuity/fade transactions own their own boundary.
+        if(beforePublish&&(!allOutputsDisarmed||retirementMode!=RetirementCommitMode::synchronous)){
+            report.fault=Fault::invalidCandidate;return report;
+        }
         const bool channelRemoval=retiring.value&&!dormantRosterEdit&&fadeFrames>0;
         if(retirementMode!=RetirementCommitMode::synchronous&&
            (allOutputsDisarmed||wireRemoval==channelRemoval)){
@@ -376,6 +382,10 @@ public:
             report.fault=Fault::staleDevice;return report;
         }
         next->prepared=std::move(prepared);
+        // All graph compilation, PDC allocation and final identity checks
+        // have passed. Gate physical output only at the publication edge.
+        // CONTROL only; never called for a rejected candidate or RT render.
+        if(beforePublish)beforePublish();
         const auto status=continuous?
             publisher_.publishContinuous(std::move(next),expectedRevision,activeDeviceEpoch):
             publisher_.publish(std::move(next),expectedRevision,activeDeviceEpoch);
