@@ -28,9 +28,18 @@ def check(page,path,label):
     for kind in buttons:
         button=page.locator(channel+" button.mx-util-key[data-util-kind='"+kind+"']").first
         dims=button.bounding_box()
-        assert dims is not None and abs(dims["width"]-21)<.6 and abs(dims["height"]-(17 if kind=="phase" else 23))<.6,(
-            label,kind,"approved FX 21x23 / phase 21x17 geometry",dims)
-        assert button.evaluate("e=>getComputedStyle(e).borderRadius")=="4px",(label,kind)
+        # V2.6 approved composer supersedes historical V18 hit boxes:
+        # rack power/remove 24px square with circular material; polarity
+        # is a separate 20px square metal key, not a circular rack button.
+        size=20 if kind=="phase" else 24
+        assert dims is not None and abs(dims["width"]-size)<.6 and abs(dims["height"]-size)<.6,(
+            label,kind,"approved FX 24x24 / phase 20x20 geometry",dims)
+        if kind=="phase":
+            assert button.evaluate("e=>getComputedStyle(e).borderRadius")=="2px",(label,kind)
+        else:
+            face=button.evaluate("""e=>{const s=getComputedStyle(e,'::after');
+                return {width:s.width,height:s.height,radius:s.borderRadius,material:s.backgroundImage};}""")
+            assert face["width"]==face["height"]=="22px" and face["radius"]=="50%" and "radialGradient" in face["material"],(label,kind,"approved circular face",face)
         icon=button.locator("svg.mi-svg")
         assert icon.count()==1,(label,kind,"SVG Material icon missing")
         assert icon.get_attribute("viewBox")=="0 0 24 24"
@@ -123,7 +132,7 @@ def main():
             page=browser.new_page(viewport={"width":1680,"height":900},device_scale_factor=1)
             check(page,published_console(dist),"png")
             browser.close()
-    print("PASS V18: Bold X delete + original phase, FX 21x23 / phase 21x17 buttons, calibrated rulers,")
+    print("PASS V18: Bold X delete + original phase, FX 24x24 / phase 20x20 buttons, calibrated rulers,")
     print("no ruler overlaps: approved public comfort, original PNG preserved")
 
 if __name__=="__main__":
