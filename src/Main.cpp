@@ -3128,7 +3128,7 @@ private:
                 if(session&&!Planner::sessionExpectationMatches(supplied,mixerSessionId_))
                     error="HOTKEY_SESSION_CHANGED";
                 else {
-                    plan=Planner::planRegistration(
+                    plan=armix::hotkey::NativeHotkeyCommandPlan::planRegistration(
                         supplied,session?approvedNativeSnapshot():juce::var{},sessionId);
                     error=plan.error;
                 }
