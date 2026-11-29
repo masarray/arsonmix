@@ -99,6 +99,48 @@ def assert_menu_color_role(page, workflow, opened):
     assert (state["closedGlyph"]!="none")== (not opened),state
     return state
 
+def assert_command_glass(page, width):
+    # Check actual composited CSS for visible mixer commands, including the
+    # formerly transparent SOF/Plugins. No mocked toggle or synthetic click.
+    page.mouse.move(10,100)
+    selector=".command-bar.armix-ribbon > button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):visible"
+    controls=page.locator(selector)
+    assert controls.count()>=3,(width,controls.count())
+    ids=controls.evaluate_all("nodes=>nodes.map(e=>e.id)")
+    assert "sofToggle" in ids and "pluginsButton" in ids,(width,ids)
+    for ident in ids:
+        if not ident:
+            continue
+        key=page.locator("#"+ident)
+        def paint():
+            return key.evaluate("""e=>{
+                const s=getComputedStyle(e);
+                return {face:s.backgroundImage,base:s.backgroundColor,
+                    shadow:s.boxShadow,ink:s.color,radius:s.borderRadius,
+                    h:e.getBoundingClientRect().height,
+                    filter:s.backdropFilter,disabled:e.disabled};
+            }""")
+        rest=paint()
+        assert "radial-gradient" in rest["face"] and rest["face"].count("gradient(")>=3,(width,ident,rest)
+        assert rest["shadow"]!="none" and rest["filter"]=="none",(width,ident,rest)
+        assert rest["h"] in (27,30) and float(rest["radius"].split("px")[0])>=13,(width,ident,rest)
+        if rest["disabled"]:
+            continue
+        # Native browser readback of the three material states.
+        before=key.bounding_box()
+        key.hover()
+        page.wait_for_function("""([id,shadow])=>getComputedStyle(document.getElementById(id)).boxShadow!==shadow""",arg=[ident,rest["shadow"]])
+        hover=paint()
+        page.mouse.down()
+        page.wait_for_function("""([id,shadow])=>document.getElementById(id).matches(':active')&&getComputedStyle(document.getElementById(id)).boxShadow!==shadow""",arg=[ident,hover["shadow"]])
+        assert key.bounding_box()==before,(width,ident,"glass interaction reflow")
+        page.mouse.move(10,100)
+        page.mouse.up()
+        page.wait_for_function("""([id,shadow])=>getComputedStyle(document.getElementById(id)).boxShadow===shadow""",arg=[ident,rest["shadow"]])
+    if width==1366:
+        page.screenshot(path="operator-ux-toolbar-liquid-glass-1366.png",clip={"x":0,"y":34,"width":width,"height":42})
+
+
 def assert_bank_arrows(page, *, pixels=False, expected_disabled=None):
     """Validate actual CSS cascade and painted vector, including disabled state."""
     page.mouse.move(10, 100)
@@ -368,6 +410,7 @@ def main():
             ids=[x["id"] for x in visible]
             assert ids.index("bankPrev")<ids.index("bankSelect")<ids.index("bankNext")<ids.index("viewFilter")<ids.index("addTrack")<ids.index("pluginsButton"),(width,ids)
             assert_bank_arrows(page,pixels=True)
+            assert_command_glass(page,width)
             assert not page.locator("#playerToggle").is_visible()
             segment=page.locator(".strip-view-switch")
             assert segment.is_visible()
