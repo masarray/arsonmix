@@ -361,8 +361,8 @@ def main():
                 assert academy.url.endswith("#fx-factory")
                 academy.locator('.guide-jump a[href="#fx-library"]').click()
                 assert academy.url.endswith("#fx-library")
-                assert academy.locator(".conceptual-art").count() == 8
-                assert academy.locator(".fx-manual-grid img").count() == 9
+                assert academy.locator(".conceptual-art").count() == 7
+                assert academy.locator(".fx-manual-grid img").count() == 10
                 assert academy.locator(".factory-group .visual-lesson").count() == 3
                 assert academy.locator(".fx-library-group").count() == 6
                 academy.locator('.fx-manual-grid a[href$="guide/fx-auto-ducker/"]').click()
@@ -385,22 +385,34 @@ def main():
                 for lab_route,reading,expected,selector,value,changed in (
                         ("learn/mixing-basics/","out","-15 dBFS","#lab-gain","12","-9 dBFS"),
                         ("guide/fx-compressor/","gr","9 dB","#lab-ratio","2","6 dB"),
-                        ("guide/fx-channel-eq/","center","-6 dB","#lab-gain","6","6 dB")):
+                        ("guide/fx-channel-eq/","center","-6 dB","#lab-gain","6","6 dB"),
+                        ("guide/fx-anti-noiz/","out","-50 dBFS","#lab-ratio","3","-60 dBFS"),
+                        ("guide/fx-auto-ducker/","out","-21 dBFS","#lab-depth","6","-18 dBFS"),
+                        ("guide/fx-reverb-sis/","level","-30 dB","#lab-rt","4","-15 dB"),
+                        ("guide/fx-vocal-delay/","ms","500 ms","#lab-bpm","60","1000 ms"),
+                        ("guide/channels/","left","50 %","#lab-pan","100","0 %"),
+                        ("learn/audio-fundamentals/","out","-6 dBFS","#lab-phase","180","-90 dBFS"),
+                        ("help/audio-latency/","ms","2.7 ms","#lab-rate","64000","2 ms"),
+                        ("guide/sends-on-faders/","post","-36 dBFS","#lab-fader","0","-24 dBFS")):
                     academy.goto(site+lab_route)
                     assert academy.locator(".lab-interactive").is_visible()
                     output = academy.locator('[data-reading="'+reading+'"]')
                     assert output.inner_text() == expected, (lab_route, output.inner_text())
-                    initial = academy.locator(".lab-curve").get_attribute("d")
+                    initial = academy.locator(".lab-curve").get_attribute("d") + str(academy.locator(".lab-point").get_attribute("cx")) + str(academy.locator(".lab-point").get_attribute("cy"))
                     academy.locator(selector).fill(value)
                     assert output.inner_text() == changed
-                    assert academy.locator(".lab-curve").get_attribute("d") != initial
+                    assert academy.locator(".lab-curve").get_attribute("d") + str(academy.locator(".lab-point").get_attribute("cx")) + str(academy.locator(".lab-point").get_attribute("cy")) != initial
                     academy.locator(".lab-reset").click()
                     assert output.inner_text() == expected
-                    assert academy.locator("#practice .practice-steps li").count() == 3
+                    assert academy.locator("#practice .practice-steps li").count() >= 3
+                    assert academy.locator(".practice-download a[download]").count() == 1
+                    if lab_route in ("guide/fx-compressor/","guide/fx-anti-noiz/","guide/fx-vocal-delay/"):
+                        assert academy.locator("audio[controls][preload=none]").count() == 2
+                        assert academy.locator("audio[autoplay]").count() == 0
                     assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
                     assert not academy_errors, academy_errors
                     academy.locator("#learning-lab").scroll_into_view_if_needed()
-                    academy.locator("#learning-lab").screenshot(path="academy-lab-"+reading+"-"+label+".png",animations="disabled")
+                    academy.locator("#learning-lab").screenshot(path="academy-lab-"+lab_route.strip("/").split("/")[-1]+"-"+label+".png",animations="disabled")
                 academy.close()
                 # Both mocked API sources are unavailable; the build-time
                 # verified HTML must retain its approved direct asset links.

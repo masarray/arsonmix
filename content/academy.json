@@ -93,7 +93,17 @@
         "Output"
       ],
       "image": "console-routing.jpg",
-      "translation": "id/learn/audio-fundamentals/"
+      "translation": "id/learn/audio-fundamentals/",
+      "lab": "sum",
+      "practice": {
+        "steps": [
+          "Use a single dry source.",
+          "Compare one route with a duplicated dry path at low level.",
+          "Remove the unintended duplicate."
+        ],
+        "check": "Change depends on correlation and phase.",
+        "troubleshoot": "Inspect WIRE rather than raising gain."
+      }
     },
     {
       "path": "learn/mixing-basics/",
@@ -414,7 +424,17 @@
       ],
       "flow": [],
       "image": "console-faders.jpg",
-      "translation": "id/guide/channels/"
+      "translation": "id/guide/channels/",
+      "lab": "pan",
+      "practice": {
+        "steps": [
+          "Use a single mono source at low level.",
+          "Move pan left, center and right.",
+          "Check both actual output channels."
+        ],
+        "check": "The stereo destination follows pan.",
+        "troubleshoot": "Check output pair and duplicate monitoring."
+      }
     },
     {
       "path": "guide/wire-routing/",
@@ -1060,7 +1080,17 @@
         "Headphones"
       ],
       "image": null,
-      "translation": "id/help/audio-latency/"
+      "translation": "id/help/audio-latency/",
+      "lab": "latency",
+      "practice": {
+        "steps": [
+          "Record current driver, rate and buffer.",
+          "Choose another supported buffer while not live.",
+          "Compare dry listening and stability."
+        ],
+        "check": "Lower buffer increases deadline pressure.",
+        "troubleshoot": "Restore working setup if crackling occurs."
+      }
     },
     {
       "path": "help/audio-crackling/",
@@ -1320,7 +1350,17 @@
         "Output"
       ],
       "image": "console-routing.jpg",
-      "translation": "learn/audio-fundamentals/"
+      "translation": "learn/audio-fundamentals/",
+      "lab": "sum",
+      "practice": {
+        "steps": [
+          "Gunakan satu sumber dry.",
+          "Bandingkan satu route dengan dry ganda pada level rendah.",
+          "Hapus duplikasi tidak sengaja."
+        ],
+        "check": "Perubahan bergantung korelasi dan fase.",
+        "troubleshoot": "Periksa WIRE alih-alih menaikkan gain."
+      }
     },
     {
       "path": "id/learn/mixing-basics/",
@@ -1841,7 +1881,8 @@
         ],
         "check": "Echo complements the phrase without covering the next words.",
         "troubleshoot": "If repeats build up, lower feedback and wet contribution before increasing vocal level."
-      }
+      },
+      "lab": "delay"
     },
     {
       "path": "id/guide/fx-vocal-delay/",
@@ -1958,7 +1999,8 @@
         ],
         "check": "Echo melengkapi frasa tanpa menutupi kata berikutnya.",
         "troubleshoot": "Jika repeat menumpuk, turunkan feedback dan kontribusi wet sebelum menaikkan level vokal."
-      }
+      },
+      "lab": "delay"
     },
     {
       "path": "guide/fx-harmonice/",
@@ -3179,7 +3221,17 @@
       ],
       "flow": [],
       "image": "console-faders.jpg",
-      "translation": "guide/channels/"
+      "translation": "guide/channels/",
+      "lab": "pan",
+      "practice": {
+        "steps": [
+          "Gunakan sumber mono pada level rendah.",
+          "Geser pan kiri, tengah dan kanan.",
+          "Periksa kedua output aktual."
+        ],
+        "check": "Tujuan stereo mengikuti pan.",
+        "troubleshoot": "Cek pair output dan monitoring ganda."
+      }
     },
     {
       "path": "id/guide/aux-bus-send/",
@@ -3645,7 +3697,17 @@
         "Headphone"
       ],
       "image": null,
-      "translation": "help/audio-latency/"
+      "translation": "help/audio-latency/",
+      "lab": "latency",
+      "practice": {
+        "steps": [
+          "Catat driver, rate dan buffer.",
+          "Pilih buffer didukung lain saat tidak live.",
+          "Bandingkan monitoring dry dan stabilitas."
+        ],
+        "check": "Buffer lebih rendah meningkatkan tekanan deadline.",
+        "troubleshoot": "Kembalikan setup yang bekerja jika crackle."
+      }
     },
     {
       "path": "id/help/audio-crackling/",
@@ -4305,7 +4367,17 @@
         "Select the intended destination, not MAIN MIX.",
         "Set the selected edge level and tap.",
         "Check the target meter and return to MAIN MIX."
-      ]
+      ],
+      "lab": "send",
+      "practice": {
+        "steps": [
+          "Select a supported BUS send in SOF.",
+          "Compare PRE and POST with source fader lowered.",
+          "Return to MAIN MIX and verify the balance."
+        ],
+        "check": "PRE is independent of source fader; POST follows it.",
+        "troubleshoot": "Check target, ON, tap and accepted route."
+      }
     },
     {
       "path": "id/guide/sends-on-faders/",
@@ -4363,7 +4435,17 @@
         "Pilih tujuan yang dimaksud, bukan MAIN MIX.",
         "Atur level dan tap edge terpilih.",
         "Cek meter target lalu kembali ke MAIN MIX."
-      ]
+      ],
+      "lab": "send",
+      "practice": {
+        "steps": [
+          "Pilih send BUS didukung dalam SOF.",
+          "Bandingkan PRE dan POST ketika fader sumber diturunkan.",
+          "Kembali MAIN MIX dan verifikasi balance."
+        ],
+        "check": "PRE independen dari fader sumber; POST mengikutinya.",
+        "troubleshoot": "Cek target, ON, tap dan route diterima."
+      }
     },
     {
       "path": "learn/fx-chain/",
@@ -4561,7 +4643,8 @@
         ],
         "check": "The voice has space while words remain clear.",
         "troubleshoot": "If the tail masks the next word, reduce time or mix first."
-      }
+      },
+      "lab": "reverb"
     },
     {
       "path": "id/guide/fx-reverb-sis/",
@@ -4653,7 +4736,8 @@
         ],
         "check": "Vokal memiliki ruang sementara kata tetap jelas.",
         "troubleshoot": "Jika ekor menutupi kata berikutnya, kurangi time atau mix dahulu."
-      }
+      },
+      "lab": "reverb"
     },
     {
       "path": "guide/fx-anti-noiz/",
@@ -4745,7 +4829,8 @@
         ],
         "check": "Idle noise is reduced without cutting wanted speech.",
         "troubleshoot": "If syllables disappear, lower gate threshold or reduction; never leave Noise Only on a live feed."
-      }
+      },
+      "lab": "gate"
     },
     {
       "path": "id/guide/fx-anti-noiz/",
@@ -4837,7 +4922,8 @@
         ],
         "check": "Noise idle berkurang tanpa memotong ucapan yang diinginkan.",
         "troubleshoot": "Jika suku kata hilang, turunkan threshold gate atau reduksi; jangan biarkan Noise Only pada feed live."
-      }
+      },
+      "lab": "gate"
     },
     {
       "path": "guide/fx-de-ezzer/",
@@ -5092,7 +5178,8 @@
         ],
         "check": "Music drops during speech and returns smoothly without moving its fader.",
         "troubleshoot": "If music never drops, verify trigger membership and readback before lowering threshold."
-      }
+      },
+      "lab": "ducker"
     },
     {
       "path": "id/guide/fx-auto-ducker/",
@@ -5179,7 +5266,8 @@
         ],
         "check": "Musik turun saat bicara dan kembali halus tanpa menggeser fader.",
         "troubleshoot": "Jika musik tidak pernah turun, verifikasi keanggotaan trigger dan readback sebelum menurunkan threshold."
-      }
+      },
+      "lab": "ducker"
     },
     {
       "path": "guide/fx-reverb-sis-return/",
@@ -5845,7 +5933,7 @@
         "Wet + dry",
         "Output"
       ],
-      "image": null,
+      "image": "factory-arsonverb-v1.0.1.png",
       "translation": "id/guide/factory-arson-verb/",
       "controls": [
         {
@@ -5925,7 +6013,7 @@
         "Wet + dry",
         "Output"
       ],
-      "image": null,
+      "image": "factory-arsonverb-v1.0.1.png",
       "translation": "guide/factory-arson-verb/",
       "controls": [
         {

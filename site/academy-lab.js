@@ -49,6 +49,36 @@
       for(let i=0;i<=160;i++){const f=20*Math.pow(1000,i/160);pts.push([xf(f),yf(bell(f,v.freq,v.gain,v.q))])}
       ref=[[x0,yf(0)],[x1,yf(0)]];p=[xf(v.freq),yf(v.gain)];
       put("center",bell(v.freq,v.freq,v.gain,v.q),"dB");put("octave",bell(v.freq*2,v.freq,v.gain,v.q),"dB");
+    }else if(mode==="gate" || mode==="ducker"){
+      const xf=n=>linear(n,-60,0,x0,x1),yf=n=>linear(n,-210,0,y1,y0);
+      const fn=mode==="gate"?n=>n<v.threshold?v.threshold+(n-v.threshold)*v.ratio:n:n=>-12-(n>=v.threshold?v.depth:0);
+      chart([-60,-45,-30,-15,0].map(n=>[n,String(n)]),[-200,-150,-100,-50,0],"Input / key dBFS","dBFS",xf,yf);
+      const n=mode==="gate"?v.input:v.key;
+      pts=mode==="gate"?[[-60,fn(-60)],[v.threshold,fn(v.threshold)],[0,fn(0)]]:[[-60,-12],[v.threshold,-12],[v.threshold,fn(v.threshold)],[0,fn(0)]];
+      pts=pts.map(([x,y])=>[xf(x),yf(y)]);ref=[[xf(-60),yf(mode==="gate"?-60:-12)],[xf(0),yf(mode==="gate"?0:-12)]];
+      p=[xf(n),yf(fn(n))];put("out",fn(n),"dBFS");put("gr",(mode==="gate"?n:-12)-fn(n),"dB");
+    }else if(mode==="reverb"){
+      const xf=n=>linear(n,0,4,x0,x1),yf=n=>linear(n,-90,0,y1,y0),fn=t=>Math.max(-90,-60*t/v.rt);
+      chart([0,1,2,3,4].map(n=>[n,String(n)]),[-90,-60,-30,0],"s","dB",xf,yf);
+      pts=Array.from({length:81},(_,i)=>[xf(i/20),yf(fn(i/20))]);ref=[[x0,yf(-60)],[x1,yf(-60)]];p=[xf(v.time),yf(fn(v.time))];put("level",fn(v.time),"dB");put("rt",v.rt,"s");
+    }else if(mode==="delay"){
+      const period=60/v.bpm,xf=n=>linear(n,0,4,x0,x1),yf=n=>linear(n,-90,0,y1,y0),f=v.feedback/100;
+      chart([0,1,2,3,4].map(n=>[n,String(n)]),[-90,-60,-30,0],"s","dB",xf,yf);
+      for(let n=1;n*period<=4;n++){let x=xf(n*period),y=yf(Math.max(-90,n===1?0:20*(n-1)*Math.log10(Math.max(f,.0000001))));pts.push([x,y1],[x,y],[x,y1])}
+      ref=[[x0,y1],[x1,y1]];p=[xf(period),yf(0)];put("ms",period*1000,"ms");put("repeat",Math.max(-90,20*Math.log10(Math.max(f,.0000001))),"dB");
+    }else if(mode==="pan"){
+      const xf=n=>linear(n,-100,100,x0,x1),yf=n=>linear(n,0,100,y1,y0),left=n=>100*Math.cos((n+100)*Math.PI/400)**2;
+      chart([[-100,"L"],[0,"C"],[100,"R"]],[0,25,50,75,100],"","%",xf,yf);
+      pts=Array.from({length:101},(_,i)=>[xf(i*2-100),yf(left(i*2-100))]);ref=Array.from({length:101},(_,i)=>[xf(i*2-100),yf(100-left(i*2-100))]);p=[xf(v.pan),yf(left(v.pan))];put("left",left(v.pan),"%");put("right",100-left(v.pan),"%");
+    }else if(mode==="sum"){
+      const xf=n=>linear(n,0,180,x0,x1),yf=n=>linear(n,-90,0,y1,y0),fn=n=>Math.max(-90,-12+20*Math.log10(Math.max(2*Math.cos(n*Math.PI/360),1e-7)));
+      chart([0,45,90,135,180].map(n=>[n,String(n)]),[-90,-60,-30,0],"°","dBFS",xf,yf);pts=Array.from({length:181},(_,i)=>[xf(i),yf(fn(i))]);ref=[[x0,yf(-12)],[x1,yf(-12)]];p=[xf(v.phase),yf(fn(v.phase))];put("out",fn(v.phase),"dBFS");
+    }else if(mode==="latency"){
+      const xf=n=>linear(n,0,1024,x0,x1),yf=n=>linear(n,0,32,y1,y0),fn=n=>1000*n/v.rate;
+      chart([0,256,512,768,1024].map(n=>[n,String(n)]),[0,8,16,24,32],"samples","ms",xf,yf);pts=[[xf(0),yf(0)],[xf(1024),yf(fn(1024))]];ref=[[xf(0),yf(0)],[xf(1024),yf(1024*1000/48000)]];p=[xf(v.samples),yf(fn(v.samples))];put("ms",fn(v.samples),"ms");
+    }else if(mode==="send"){
+      const xf=n=>linear(n,-36,6,x0,x1),yf=n=>linear(n,-90,0,y1,y0),pre=-18+v.send;
+      chart([-36,-24,-12,0,6].map(n=>[n,String(n)]),[-90,-60,-30,0],"fader dB","dBFS",xf,yf);pts=[[xf(-36),yf(pre-36)],[xf(6),yf(pre+6)]];ref=[[x0,yf(pre)],[x1,yf(pre)]];p=[xf(v.fader),yf(pre+v.fader)];put("pre",pre,"dBFS");put("post",pre+v.fader,"dBFS");
     }else return;
     curve.setAttribute("d",path(pts));reference.setAttribute("d",path(ref));point.setAttribute("cx",p[0]);point.setAttribute("cy",p[1]);
   }

@@ -88,7 +88,7 @@ class PagesPublicOriginTest(unittest.TestCase):
                 self.assertGreaterEqual(len(articles[prefix+route]["sections"]), 4)
             self.assertEqual(articles[prefix+"guide/factory-arson-comp/"]["image"], "factory-arsoncomp-full.png")
         self.assertGreaterEqual(sum(bool(a.get("practice")) for a in articles.values()), 54)
-        self.assertEqual(sum(bool(a.get("lab")) for a in articles.values()), 6)
+        self.assertEqual(sum(bool(a.get("lab")) for a in articles.values()), 22)
         for route,a in articles.items():
             if a.get("practice"):
                 self.assertEqual(len(a["practice"]["steps"]), len(articles[a["translation"]]["practice"]["steps"]))
@@ -217,7 +217,7 @@ class PagesPublicOriginTest(unittest.TestCase):
                         dest = urlsplit(urljoin(base+route,href))
                         self.assertTrue(dest.geturl().startswith(base), (route,href))
                         target = unquote(dest.path[len(urlsplit(base).path):])
-                        self.assertIn(target, set(parsed) | FX_ROUTES | {"","preview/","LICENSE.txt"} | {"media/"+name for name in IMAGES}, (route,href))
+                        self.assertIn(target, set(parsed) | FX_ROUTES | {"","preview/","LICENSE.txt"} | {"media/"+name for name in IMAGES} | {p+"practice.txt" for p,a in articles.items() if a.get("practice")} | {"academy-media/"+k+"-"+s+".wav" for k in ("compression","expansion","echo") for s in ("dry","wet")}, (route,href))
                         if target in parsed and dest.fragment:
                             self.assertIn(dest.fragment, parsed[target].ids, (route,href))
                 for prefix in ("","id/"):
@@ -236,7 +236,13 @@ class PagesPublicOriginTest(unittest.TestCase):
                             for check in articles[row["path"]].get("flow_checks", []):
                                 self.assertIn(check, row["text"])
                 self.assertLess(sum((out/n).stat().st_size for n in ("academy.css","academy.js")),28_000)
-                self.assertLess(sum((out/n).stat().st_size for n in ("academy-practice.css","academy-lab.js")),12_000)
+                self.assertLess(sum((out/n).stat().st_size for n in ("academy-practice.css","academy-lab.js")),18_000)
+                import wave
+                for key in ("compression","expansion","echo"):
+                    for side in ("dry","wet"):
+                        with wave.open(str(out/"academy-media"/(key+"-"+side+".wav"))) as f:
+                            self.assertEqual((f.getnchannels(),f.getframerate(),f.getnframes()),(1,24000,72000))
+                    self.assertNotEqual((out/"academy-media"/(key+"-dry.wav")).read_bytes(),(out/"academy-media"/(key+"-wet.wav")).read_bytes())
         for route in academy_routes():
             self.assertTrue((DIST/route/"index.html").is_file(), route)
         self.assertIn('href="./learn/"',(DIST/"index.html").read_text("utf-8"))

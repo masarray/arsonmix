@@ -173,3 +173,10 @@ if (sha1(b"blob "+str(len(factory_bytes)).encode()+b"\0"+factory_bytes).hexdiges
         factory_bytes[:8] != b"\x89PNG\r\n\x1a\n"):
     raise SystemExit("ArSonComp upstream documentation capture provenance mismatch")
 shutil.copyfile(factory_capture, target_media / factory_capture.name)
+
+# Upstream documented v1.0.1 GUI, not an installed ArSonMix capture.
+verb_capture = source_media / "factory-arsonverb-v1.0.1.png"
+verb_bytes = verb_capture.read_bytes()
+if sha1(b"blob "+str(len(verb_bytes)).encode()+b"\0"+verb_bytes).hexdigest() != "34469e93150cc29affd4648f0e8668c55c753cdb":
+    raise SystemExit("ArSonVerb documentation capture provenance mismatch")
+shutil.copyfile(verb_capture,target_media/verb_capture.name)

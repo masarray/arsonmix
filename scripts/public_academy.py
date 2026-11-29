@@ -24,6 +24,7 @@ IMAGES = {"console-overview.jpg": (1920, 1032),
           "console-routing.jpg": (1196, 389), "console-faders.jpg": (1060, 355)}
 IMAGES.update({f["image"]: (f["width"], f["height"]) for f in FX_PAGES})
 IMAGES["factory-arsoncomp-full.png"] = (612, 580)
+IMAGES["factory-arsonverb-v1.0.1.png"] = (1180, 545)
 ANNOTATIONS = {"console-overview.jpg":[[11,28,"INPUT GAIN","GAIN input"],[32,40,"WIRE","WIRE"],[15,72,"FADER","FADER"],[95,66,"MAIN","MAIN"]],"console-routing.jpg":[[23,24,"INPUT GAIN","GAIN input"],[35,55,"WIRE","WIRE"],[61,82,"PAN / MUTE / SOLO","PAN / MUTE / SOLO"]],"console-faders.jpg":[[23,13,"MUTE / SOLO / PFL","MUTE / SOLO / PFL"],[37,19,"LEVEL READOUT","BACAAN LEVEL"],[39,48,"FADER","FADER"],[48,65,"METER","METER"]],"fx-editor-compressor.jpg":[[5,28,"RATIO","RATIO"],[5,56,"THRESHOLD","THRESHOLD"],[42,46,"TRANSFER CURVE","KURVA TRANSFER"],[61,42,"IN / OUT / GR","IN / OUT / GR"],[74,35,"GAIN","GAIN"],[88,35,"MIX","MIX"],[74,61,"ATTACK","ATTACK"],[88,61,"RELEASE","RELEASE"],[5,82,"KNEE","KNEE"]]}
 KINDS = {"tutorial", "explanation", "reference", "how-to"}
 FX_ROUTES = {"effects/" + x["slug"] + "/" for x in FX_PAGES}
@@ -172,7 +173,7 @@ def load_articles(path=CONTENT):
                 or not all(isinstance(x,str) and x.strip() for x in practice["steps"])
                 or not all(isinstance(practice[k],str) and practice[k].strip() for k in ("check","troubleshoot"))):
             raise ValueError("Invalid practice: " + route)
-        if a.get("lab") is not None and (a["lab"] not in {"gain","compressor","eq"} or not practice):
+        if a.get("lab") is not None and (a["lab"] not in LABS or not practice):
             raise ValueError("Invalid learning lab: " + route)
         controls = a.get("controls", [])
         if not isinstance(controls, list) or any(
@@ -490,6 +491,8 @@ def screen_figure(route, article, id_lang):
         caption = ("Editor THROW lama; continuous Vocal Delay v2 berbeda." if id_lang else "Legacy THROW editor; continuous Vocal Delay v2 has different controls.") + " " + caption
     if name == "factory-arsoncomp-full.png":
         caption = ("Screenshot dokumentasi ArSonComp upstream v0.2.0; bukan capture host ArSonMix terpasang." if id_lang else "Upstream ArSonComp v0.2.0 documentation capture; not a capture of the installed ArSonMix host.")
+    if name == "factory-arsonverb-v1.0.1.png":
+        caption = ("Screenshot dokumentasi ArSonVerb v1.0.1 upstream; bukan capture host terpasang." if id_lang else "Upstream ArSonVerb v1.0.1 documentation screenshot; not installed-host capture.")
     points = ANNOTATIONS.get(name, [])
     # SVG overlay has a stable viewBox and no inline CSS (compatible with static CSP).
     markers = ''
@@ -540,6 +543,11 @@ def category_page(route, articles, public_url):
             body += '<div>' + link(route,"effects/","Efek" if id_lang else "Effects library") + '<p>' + ("Jelajahi efek bawaan." if id_lang else "Explore built-in sound effects.") + '</p></div></div>'
         if group == "learn":
             body += path_catalog(route,articles,prefix)
+            body += '<section id="labs"><div class="academy-heading"><h2>'+("Lab interaktif" if id_lang else "Interactive audio labs")+'</h2><p>'+("Uji konsep dengan slider dan contoh audio." if id_lang else "Explore audio concepts with sliders and listening examples.")+'</p></div><ul class="topics">'
+            for target, lesson in articles.items():
+                if target.startswith("id/")==id_lang and lesson.get("lab"):
+                    body += card(route,target,LABS[lesson["lab"]]["id" if id_lang else "en"][0],lesson["title"])
+            body += '</ul></section>'
             body += visual_path(route,articles,prefix)
         if group == "guide":
             body += '<p class="guide-jump"><a href="#mixer-guide">'+("Kontrol mixer" if id_lang else "Mixer controls")+'</a> · <a href="#fx-library">'+("Semua manual FX" if id_lang else "All FX manuals")+'</a></p>'
@@ -586,6 +594,380 @@ LABS = {
 }
 
 
+LABS.update({
+  "gate": {
+    "en": [
+      "Downward expander",
+      "Static downward expansion below threshold, not Anti Noiz spectral processing.",
+      "−40 dBFS input, −30 dBFS threshold, 2:1 → −50 dBFS."
+    ],
+    "id": [
+      "Downward expander",
+      "Ekspansi statis di bawah threshold, bukan pemrosesan spektral Anti Noiz.",
+      "Input −40 dBFS, threshold −30 dBFS, 2:1 → −50 dBFS."
+    ],
+    "fields": [
+      [
+        "input",
+        "Input",
+        "Input",
+        -60,
+        0,
+        1,
+        -40,
+        "dBFS"
+      ],
+      [
+        "threshold",
+        "Threshold",
+        "Threshold",
+        -50,
+        -10,
+        1,
+        -30,
+        "dBFS"
+      ],
+      [
+        "ratio",
+        "Expansion",
+        "Ekspansi",
+        1,
+        4,
+        0.5,
+        2,
+        ":1"
+      ]
+    ],
+    "readouts": [
+      [
+        "out",
+        "Output",
+        "Output"
+      ],
+      [
+        "gr",
+        "Attenuation",
+        "Atenuasi"
+      ]
+    ]
+  },
+  "ducker": {
+    "en": [
+      "Sidechain attenuation",
+      "Ideal key above threshold reduces the target by a fixed depth; timing and detection omitted.",
+      "Key −18 dBFS, threshold −30 dBFS, target −12 dBFS, depth 9 dB → −21 dBFS."
+    ],
+    "id": [
+      "Atenuasi sidechain",
+      "Key ideal di atas threshold mengurangi target sebesar depth; tanpa timing dan detection.",
+      "Key −18 dBFS, threshold −30 dBFS, target −12 dBFS, depth 9 dB → −21 dBFS."
+    ],
+    "fields": [
+      [
+        "key",
+        "Key level",
+        "Level key",
+        -60,
+        0,
+        1,
+        -18,
+        "dBFS"
+      ],
+      [
+        "threshold",
+        "Threshold",
+        "Threshold",
+        -50,
+        -10,
+        1,
+        -30,
+        "dBFS"
+      ],
+      [
+        "depth",
+        "Depth",
+        "Depth",
+        0,
+        24,
+        1,
+        9,
+        "dB"
+      ]
+    ],
+    "readouts": [
+      [
+        "out",
+        "Target (dry −12 dBFS)",
+        "Target (dry −12 dBFS)"
+      ],
+      [
+        "gr",
+        "Reduction",
+        "Reduksi"
+      ]
+    ]
+  },
+  "reverb": {
+    "en": [
+      "Reverb decay",
+      "Ideal exponential amplitude envelope; RT60 is time to lose 60 dB, not a product algorithm.",
+      "RT60 2 s → −30 dB at 1 s."
+    ],
+    "id": [
+      "Decay reverb",
+      "Envelope amplitudo eksponensial ideal; RT60 waktu turun 60 dB, bukan algoritma produk.",
+      "RT60 2 s → −30 dB pada 1 s."
+    ],
+    "fields": [
+      [
+        "rt",
+        "RT60",
+        "RT60",
+        0.5,
+        4,
+        0.5,
+        2,
+        "s"
+      ],
+      [
+        "time",
+        "Observation",
+        "Observasi",
+        0,
+        4,
+        0.1,
+        1,
+        "s"
+      ]
+    ],
+    "readouts": [
+      [
+        "level",
+        "Tail level (floor −90)",
+        "Level tail (floor −90)"
+      ],
+      [
+        "rt",
+        "RT60",
+        "RT60"
+      ]
+    ]
+  },
+  "delay": {
+    "en": [
+      "Tempo and echoes",
+      "Ideal quarter-note delay with amplitude feedback; no filtering or ducking.",
+      "120 BPM → 500 ms; 50% feedback loses about 6 dB per repeat."
+    ],
+    "id": [
+      "Tempo dan echo",
+      "Delay not seperempat ideal dengan feedback amplitudo; tanpa filter atau ducking.",
+      "120 BPM → 500 ms; feedback 50% turun sekitar 6 dB setiap repeat."
+    ],
+    "fields": [
+      [
+        "bpm",
+        "Tempo",
+        "Tempo",
+        60,
+        180,
+        1,
+        120,
+        "BPM"
+      ],
+      [
+        "feedback",
+        "Feedback",
+        "Feedback",
+        0,
+        90,
+        5,
+        50,
+        "%"
+      ]
+    ],
+    "readouts": [
+      [
+        "ms",
+        "Quarter note",
+        "Not seperempat"
+      ],
+      [
+        "repeat",
+        "Next echo (floor −90)",
+        "Echo berikutnya (floor −90)"
+      ]
+    ]
+  },
+  "pan": {
+    "en": [
+      "Constant-power pan",
+      "Ideal equal-power mono panning, not the exact mixer pan law.",
+      "Center: each side receives 50% of power, about −3 dB."
+    ],
+    "id": [
+      "Pan constant-power",
+      "Pan mono equal-power ideal, bukan hukum pan aktual mixer.",
+      "Center: tiap sisi mendapat 50% daya, sekitar −3 dB."
+    ],
+    "fields": [
+      [
+        "pan",
+        "Pan (−100 L / +100 R)",
+        "Pan (−100 L / +100 R)",
+        -100,
+        100,
+        1,
+        0,
+        "%"
+      ]
+    ],
+    "readouts": [
+      [
+        "left",
+        "Left power",
+        "Daya kiri"
+      ],
+      [
+        "right",
+        "Right power",
+        "Daya kanan"
+      ]
+    ]
+  },
+  "sum": {
+    "en": [
+      "Signal summing",
+      "Two equal-frequency, equal-amplitude coherent tones; real music is more complex.",
+      "Two −12 dBFS tones in phase yield about −6 dBFS; opposite phase cancels ideally."
+    ],
+    "id": [
+      "Penjumlahan sinyal",
+      "Dua tone koheren dengan frekuensi dan amplitudo sama; musik nyata lebih kompleks.",
+      "Dua tone −12 dBFS sefase menghasilkan sekitar −6 dBFS; fase berlawanan membatalkan ideal."
+    ],
+    "fields": [
+      [
+        "phase",
+        "Phase offset",
+        "Offset fase",
+        0,
+        180,
+        1,
+        0,
+        "°"
+      ]
+    ],
+    "readouts": [
+      [
+        "out",
+        "Combined peak (floor −90)",
+        "Peak gabungan (floor −90)"
+      ]
+    ]
+  },
+  "latency": {
+    "en": [
+      "Buffer time",
+      "Samples / sample rate is one buffer duration, not measured round-trip latency.",
+      "128 samples at 48 kHz = 2.67 ms per buffer."
+    ],
+    "id": [
+      "Waktu buffer",
+      "Sampel / sample rate adalah durasi satu buffer, bukan round-trip terukur.",
+      "128 sampel pada 48 kHz = 2,67 ms per buffer."
+    ],
+    "fields": [
+      [
+        "samples",
+        "Buffer samples",
+        "Sampel buffer",
+        64,
+        1024,
+        64,
+        128,
+        "samples"
+      ],
+      [
+        "rate",
+        "Sample rate",
+        "Sample rate",
+        32000,
+        96000,
+        8000,
+        48000,
+        "Hz"
+      ]
+    ],
+    "readouts": [
+      [
+        "ms",
+        "One buffer",
+        "Satu buffer"
+      ]
+    ]
+  },
+  "send": {
+    "en": [
+      "PRE / POST send",
+      "Compare ideal post-insert pre-fader and post-fader levels; route assumed enabled.",
+      "Source −18 dBFS, send −6 dB, fader −12 dB: PRE −24, POST −36 dBFS."
+    ],
+    "id": [
+      "Send PRE / POST",
+      "Bandingkan level post-insert pre-fader dan post-fader; route diasumsikan ON.",
+      "Sumber −18 dBFS, send −6 dB, fader −12 dB: PRE −24, POST −36 dBFS."
+    ],
+    "fields": [
+      [
+        "fader",
+        "Source fader",
+        "Fader sumber",
+        -36,
+        6,
+        1,
+        -12,
+        "dB"
+      ],
+      [
+        "send",
+        "Send gain",
+        "Gain send",
+        -36,
+        0,
+        1,
+        -6,
+        "dB"
+      ]
+    ],
+    "readouts": [
+      [
+        "pre",
+        "PRE",
+        "PRE"
+      ],
+      [
+        "post",
+        "POST",
+        "POST"
+      ]
+    ]
+  }
+})
+
+DEMO_ROUTES = {"guide/fx-compressor/":"compression","guide/fx-anti-noiz/":"expansion","guide/fx-vocal-delay/":"echo"}
+
+def demo_block(route, id_lang):
+    key = DEMO_ROUTES[route.removeprefix("id/")]
+    title = "Dengar perbedaannya" if id_lang else "Hear the difference"
+    note = ("Audio sintetis dengan model sederhana, bukan output DSP ArSonMix. Mulai dengan volume rendah. Tidak ada autoplay." if id_lang else "Synthetic audio through a simple teaching model, not ArSonMix DSP output. Start at low listening volume. No autoplay.")
+    body = '<section class="practice-block audio-demo" id="audio-demo"><h2>'+title+'</h2><p>'+note+'</p>'
+    for side, en, indo in (("dry","Before","Sebelum"),("wet","After","Sesudah")):
+        target = "academy-media/"+key+"-"+side+".wav"
+        body += '<div><h3>'+ (indo if id_lang else en)+'</h3><audio controls preload="none" src="'+esc(relative(route,target))+'" aria-label="'+(indo if id_lang else en)+'"></audio><p>'+link(route,target,"Unduh WAV" if id_lang else "Download WAV",' download')+'</p></div>'
+    return body+"</section>"
+
+
 def lab_block(key, id_lang):
     model = LABS[key]
     title, explanation, example = model["id" if id_lang else "en"]
@@ -611,6 +993,8 @@ def article_page(route, article, articles, public_url):
         toc += '<li><a href="#control-reference">' + ("Referensi kontrol" if id_lang else "Control reference") + '</a></li>'
     if article.get("lab"):
         toc += '<li><a href="#learning-lab">'+("Lab konsep" if id_lang else "Concept lab")+'</a></li>'
+    if route.removeprefix("id/") in DEMO_ROUTES:
+        toc += '<li><a href="#audio-demo">'+("Demo audio" if id_lang else "Audio demonstration")+'</a></li>'
     if article.get("practice"):
         toc += '<li><a href="#practice">'+("Latihan praktis" if id_lang else "Practical exercise")+'</a></li>'
     body = '<div class="article-layout"><article><div class="intro"><p class="eyebrow">' + esc(article["kind"].replace("-"," ").upper()) + '</p><h1>' + esc(title) + '</h1><p>' + esc(summary) + '</p></div>'
@@ -644,8 +1028,11 @@ def article_page(route, article, articles, public_url):
         body += "".join('<div><dt>'+esc(c["label"])+'</dt><dd>'+esc(c["meaning"])+'</dd></div>' for c in article["controls"]) + '</dl></section>'
     if article.get("lab"):
         body += lab_block(article["lab"], id_lang)
+    if route.removeprefix("id/") in DEMO_ROUTES:
+        body += demo_block(route,id_lang)
     if article.get("practice"):
         body += practice_block(article, id_lang)
+        body += '<p class="practice-download">'+link(route,route+"practice.txt","Unduh langkah latihan (.txt)" if id_lang else "Download practice steps (.txt)",' download')+'</p>'
     if position:
         body += lesson_navigation(route,articles,id_lang,position)
     body += '<section class="related"><h2>' + ("Materi terkait" if id_lang else "Related reading") + '</h2><ul>'
@@ -682,6 +1069,12 @@ def build_academy(destination, public_url):
         dest = destination / p / "index.html"
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(html,encoding="utf-8")
+        if p in articles and articles[p].get("practice"):
+            a = articles[p]
+            q = a["practice"]
+            (dest.parent/"practice.txt").write_text(a["title"]+"\n\n"+"\n".join(str(i)+". "+x for i,x in enumerate(q["steps"],1))+"\n\n"+q["check"]+"\n"+q["troubleshoot"]+"\n",encoding="utf-8")
+    from academy_audio_examples import build_audio
+    build_audio(destination/"academy-media")
     for prefix in ("","id/"):
         rows = [{"path":p,"title":a["title"],"summary":a["summary"],
                  "text":" ".join(s["heading"]+" "+" ".join(s["paragraphs"]) for s in a["sections"]) + " " + " ".join(c["label"]+" "+c["meaning"] for c in a.get("controls", [])) + " " + " ".join(a["flow"] + a.get("flow_checks", [])) + " " + " ".join(b["label"]+" "+" ".join(b["stages"]) for b in a.get("branches", [])) + " " + " ".join(a.get("practice", {}).get("steps", [])) + " " + a.get("practice", {}).get("check", "") + " " + a.get("practice", {}).get("troubleshoot", "")}
