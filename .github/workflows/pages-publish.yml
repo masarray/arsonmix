@@ -15,6 +15,8 @@ on:
       - 'scripts/build_pages.py'
       - 'scripts/build_release_catalog.py'
       - 'scripts/build_cloudflare_pages.py'
+      - 'scripts/promote_approved_gui.py'
+      - 'config/approved_gui_promotion.json'
       - 'tests/test_cloudflare_pages_build.py'
       - 'tests/test_release_catalog.py'
       - 'tests/landing_page_download_contract_test.py'
@@ -94,7 +96,7 @@ jobs:
             fi
             while IFS= read -r path; do
               case "$path" in
-                README.md|docs/releases/*.md|docs/CLOUDFLARE_PAGES_BUILD.md|site/index.html|site/googlec34c43149eef6100.html|site/landing.css|site/downloads.js|site/media/*|scripts/build_landing_assets.py|scripts/build_release_catalog.py|scripts/build_cloudflare_pages.py|scripts/capture_landing_screenshots.py|tests/test_cloudflare_pages_build.py|tests/landing_page_*|tests/downloads_runtime_contract.test.mjs|tests/test_release_catalog.py|.github/workflows/pages-publish.yml|.github/workflows/alpha-preview-publish.yml|tests/release_ci_dispatch_contract.test.mjs)
+                README.md|docs/releases/*.md|docs/CLOUDFLARE_PAGES_BUILD.md|site/index.html|site/googlec34c43149eef6100.html|site/landing.css|site/downloads.js|site/media/*|scripts/build_landing_assets.py|scripts/build_release_catalog.py|scripts/build_cloudflare_pages.py|scripts/promote_approved_gui.py|config/approved_gui_promotion.json|scripts/tests/test_approved_gui_promotion.py|tests/ci_workflow_efficiency_test.mjs|scripts/capture_landing_screenshots.py|tests/test_cloudflare_pages_build.py|tests/landing_page_*|tests/downloads_runtime_contract.test.mjs|tests/test_release_catalog.py|.github/workflows/pages-publish.yml|.github/workflows/alpha-preview-publish.yml|tests/release_ci_dispatch_contract.test.mjs)
                   ;;
                 *)
                   echo "fresh=false" >> "$GITHUB_OUTPUT"
@@ -176,6 +178,12 @@ jobs:
           python -m pip install playwright
           python -m playwright install --with-deps chromium
           python tests/landing_page_browser_smoke.py
+      - name: Promote exact Chromium-qualified static GUI (no Windows)
+        if: ${{ steps.guard.outputs.fresh == 'true' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ARSONMIX_PUBLIC_URL: ${{ steps.pages.outputs.base_url }}
+        run: python scripts/promote_approved_gui.py --out dist-pages --main-sha "$(git rev-parse HEAD)" --branch main
       - name: Upload site bundle
         if: ${{ steps.guard.outputs.fresh == 'true' }}
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3

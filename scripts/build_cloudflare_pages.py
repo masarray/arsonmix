@@ -207,6 +207,9 @@ def main():
     run_stage(env, "scripts/build_pages.py", "--out", str(OUT),
               "--sha", sha, "--branch", branch)
     stage_and_validate(OUT, env, branch)
+    if branch == "main" and sha != "local":
+        run_stage(env, "scripts/promote_approved_gui.py", "--out", str(OUT),
+                  "--main-sha", sha, "--branch", branch)
     print("ARSONMIX_CLOUDFLARE_READY dist-pages", flush=True)
 
 
