@@ -17,7 +17,7 @@ function Classify-StartupEvidence([string]$evidence, [string]$osSupport,
     if (-not $exePresent) {
         return [pscustomobject]@{
             Code='HOST_EXE_MISSING'
-            Action='Use Start Menu > Repair ArSonMix or reinstall the verified x64 setup. Keep Studio/.smix data.'
+            Action='Use Start Menu > ArSonMix Support > Repair ArSonMix or reinstall the verified x64 setup. Keep Studio/.smix data.'
         }
     }
     # An error mentioning VCRUNTIME is not proof that the statically linked
@@ -43,7 +43,7 @@ function Classify-StartupEvidence([string]$evidence, [string]$osSupport,
     if ($evidence -match '(?i)WEBVIEW_STARTUP_FAILED|WEBVIEW_GUI_READY_TIMEOUT|WEBVIEW_AWAITING_GUI_READY') {
         return [pscustomobject]@{
             Code='WEBVIEW2_OR_PROFILE_STARTUP_FAILURE'
-            Action='Check WebView2 Evergreen status and Windows profile folder permissions. Try Start ArSonMix with Recovery Profile; keep .smix.'
+            Action='Check WebView2 Evergreen status and Windows profile folder permissions. Use Repair WebView2 if needed. If the problem persists, contact support for targeted browser-profile recovery; keep .smix.'
         }
     }
     if (-not $webViewHealthy -or $installerState -eq 'NEEDS_ATTENTION') {
@@ -122,7 +122,7 @@ $lines = @(
 if ($exe) {
     $lines += "Executable SHA256: $((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash)"
 } else {
-    $lines += 'Executable missing. Try Repair ArSonMix from the Start menu.'
+    $lines += 'Executable missing. Try Repair ArSonMix under ArSonMix Support in the Start menu.'
 }
 # Evergreen WebView2 Runtime registration is per-machine or per-user.
 $webViewKey = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
