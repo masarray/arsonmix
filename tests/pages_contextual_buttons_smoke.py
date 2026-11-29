@@ -98,12 +98,16 @@ def check_page(browser,path,label):
     back=css_for(master)
     assert back['pressed']=='true' and back['background']==on['background'],(label,back)
     assert (back['w'],back['h'])==(on['w'],on['h']),label
-    # Micro controls are rendered dynamically; the cap MUST fit their old
-    # 15-17px geometry and latch only through their own aria-pressed.
+    # The approved V2.6 input controls now use 20x20 square metal caps.
+    # Keep an exact geometry contract; do not restore the historical PNG size.
     micro=page.locator('#tracks .strip[data-id="1"] button.mx-util-key[data-util-kind="format"]')
     micro.wait_for()
     m=css_for(micro)
-    assert m['h']<=18 and m['w']<=36,(label,'micro grew into full-size key',m)
+    assert (m['w'],m['h'])==(20,20),(label,'input format cap geometry drift',m)
+    assert 'linear-gradient' in m['background'] and 'inset' in m['shadow'],(label,m)
+    rack=page.locator('#tracks .strip[data-id="1"] button.mx-util-key[data-util-kind="fx-main"]')
+    face=rack.evaluate("""e=>getComputedStyle(e,'::after').backgroundImage""")
+    assert 'data:image/svg+xml' in face and 'radialGradient' in face,(label,'FX rack recessed face missing',face)
     # Physical routing source and destination must remain outside style owner.
     assert page.locator('#tracks .strip[data-id="1"] .wire-node-out').count()==1
     assert page.locator('#tracks .strip[data-id="1"] .wire-node-in').count()==1
@@ -134,8 +138,12 @@ def main():
         assets=published.parent/'assets'
         # published_console independently verifies every composed CSS byte.
         compiled=(assets/OWNER).read_text('utf-8')
-        assert 'data:image/svg+xml' in compiled and '--fx-material:' in compiled
-        assert '.armix-builtin-fx-power' in compiled
+        # Caption controls and circular rack controls deliberately have
+        # different owners. The V2.6 composer adds rack material only to utility CSS.
+        utility=(assets/'mixer-utility-controls.css').read_text('utf-8')
+        assert 'data:image/svg+xml' in compiled and '.armix-builtin-fx-power' in compiled
+        assert 'data:image/svg+xml' in utility and '--fx-material:' in utility
+        assert '--fx-material:' not in compiled, 'rack material leaked into editor caption owner'
         assert (assets/SCRIPT).read_bytes()==(ROOT/'site/preview-v2/assets'/SCRIPT).read_bytes()
         png_src=ROOT/'site/preview-buttons/assets'
         png_pub=assets
