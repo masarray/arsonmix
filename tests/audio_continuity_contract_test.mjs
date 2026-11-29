@@ -357,6 +357,10 @@ test('secondary PCM uses a render-start generation and reset waits for SC reader
  const render=engine.indexOf('const bool routed=dryRoutingLab_.process(',start);
  const publish=engine.indexOf('secondaryOutput_.publish(secondaryTicket,nativeMain[0],nativeMain[1],samples)',render);
  assert.ok(start>=0&&render>start&&publish>render);
+ const arm=device.split('bool arm(bool requested) {')[1].split('void disarm()')[0];
+ assert.match(arm,/if\(!requested\) \{disarm\(\);return true;\}/);
+ assert.ok(arm.indexOf('if(!ready() || faulted())return false;')<arm.indexOf('if(captureProducerTicket())return true;'));
+ assert.ok(arm.indexOf('if(captureProducerTicket())return true;')<arm.indexOf('admission_.beginRearm()'));
  assert.match(device,/const auto ticket=admission_\.beginRearm\(\)/);
  assert.match(device,/while\(publishers_\.load\(\)!=0 \|\| consumers_\.load\(\)!=0\)/);
  assert.match(device,/publishers_\.fetch_add\(1\);\s*if\(ticketValid\(ticket\)\)/);
