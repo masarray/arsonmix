@@ -72,7 +72,8 @@ def assert_key(page, selector):
     page.mouse.up()
 
 def wait_balanced(page):
-    page.wait_for_function("""() => {
+    try:
+        page.wait_for_function("""() => {
       const root=document.querySelector('.console-body'),strip=document.querySelector('#tracks .strip');
       const pan=strip?.querySelector('.pan-section'),footer=strip?.querySelector('.bottom-section');
       if(!root||!pan||!footer)return false;
@@ -82,6 +83,9 @@ def wait_balanced(page):
       return Number.isFinite(parseFloat(root.style.getPropertyValue('--v13-fader-h'))) &&
         lower>=upper-2 && lower-upper<=100;
     }""",timeout=4000)
+    except Exception:
+        print("UX_BALANCE_FAILURE",json.dumps(metrics(page),sort_keys=True),flush=True)
+        raise
 
 def inspect_page(page, width, height, scale, label):
     page.goto((Path(label)).as_uri())
