@@ -473,11 +473,12 @@ public:
     }
     // Only the caller that successfully reattached the retained document
     // may retoken this parked intent. Never silently fall back to MAIN.
-    bool retokenReattachedSecondaryIntent(SecondaryResumeIntent& intent) {
-        if(!secondarySourceMatches(intent)||!secondaryProgrammeSourceValid()||
+    bool retokenReattachedSecondaryIntent(SecondaryResumeIntent& intent,std::uint64_t epoch) {
+        if(epoch!=dryRoutingLabEpoch()||!directRouteAuthorized()||!hasBoundMixerRoute()||
+           !secondarySourceMatches(intent)||!secondaryProgrammeSourceValid()||
            intent.source!=secondaryProgrammeSource_.load(std::memory_order_acquire))return false;
         intent.workspace=dryRoutingLab_.programmeWorkspace();
-        return true;
+        return epoch==dryRoutingLabEpoch();
     }
     // CONTROL preflight: the currently admitted native PCM revision and
     // physical mapping must have been observed by a completed callback.

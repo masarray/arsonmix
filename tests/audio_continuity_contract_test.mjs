@@ -641,6 +641,7 @@ test('delayed STREAM recovery cannot bypass the initial native PCM readback gate
   const gate=stage.indexOf('!engine_.verifiedMainPlaybackObserved()');
   assert.ok(gate>=0&&gate<stage.indexOf('engine_.restoreSecondaryOutput(intent)'));
   assert.match(stage,/!engine_\.secondaryResumeReady\(\)/);
+  assert.match(stage,/directCallbackStalled_/);
   assert.match(stage,/engine_\.outputArmRevision\(\)!=revision/);
   assert.match(stage,/generation!=secondaryRetry_\.generation\(\)/);
  }
@@ -703,7 +704,12 @@ test('spontaneous ASIO epoch loss parks STREAM only for the exact retained works
  assert.ok(recovery.indexOf('auto stream=retainedSecondaryContinuity()')<recovery.indexOf('engine_.reattachRetainedAsioMixer()'));
  assert.ok(recovery.indexOf('engine_.reattachRetainedAsioMixer()')<recovery.indexOf('engine_.retokenReattachedSecondaryIntent'));
  assert.match(recovery,/streamGeneration==secondaryRetry_\.generation\(\)&&!pendingSecondaryStop_/);
- assert.match(recovery,/stream->epoch=engine_\.dryRoutingLabEpoch\(\)/);
+ assert.match(recovery,/retokenReattachedSecondaryIntent\(stream->intent,epoch\)/);
+ assert.match(recovery,/stream->epoch=epoch/);
+ const retoken=engine.split('bool retokenReattachedSecondaryIntent(')[1].split('bool verifiedMainPlaybackObserved()')[0];
+ assert.match(retoken,/epoch!=dryRoutingLabEpoch\(\)/);
+ assert.match(retoken,/!directRouteAuthorized\(\)\|\|!hasBoundMixerRoute\(\)/);
+ assert.match(retoken,/return epoch==dryRoutingLabEpoch\(\)/);
  assert.doesNotMatch(recovery,/restoreSecondaryOutput\(|enableSecondaryOutput\(/);
  const retry=main.split('void serviceSecondaryContinuity()')[1].split('void serviceVendorStreamRecovery()')[0];
  assert.ok(retry.indexOf('if(retainedSecondaryContinuity())')<retry.indexOf('cancelSecondaryContinuity();',retry.indexOf('if(!secondaryContinuity_)return;')));

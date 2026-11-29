@@ -5263,7 +5263,7 @@ private:
         const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
         secondaryRetry_.fault(now);
         if(!secondaryRetry_.due(now)||deviceApply_.busy()||mixerSessionWorker_.busy()||
-           !engine_.secondaryResumeReady()||!engine_.verifiedMainPlaybackObserved()||
+           directCallbackStalled_||!engine_.secondaryResumeReady()||!engine_.verifiedMainPlaybackObserved()||
            (secondaryContinuity_->waitForMain&&!engine_.isMonitorEnabled()))return; // same PCM gate as vendor handoff
         auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::asioRecovery);
         if(!lease)return;
@@ -5323,8 +5323,8 @@ private:
             secondaryRetry_.fault(static_cast<std::uint64_t>(monotonicMilliseconds()));
             return;
         }
-        if(deviceApply_.busy()||mixerSessionWorker_.busy()||!engine_.secondaryResumeReady()||
-           !engine_.verifiedMainPlaybackObserved()||
+        if(deviceApply_.busy()||mixerSessionWorker_.busy()||directCallbackStalled_||
+           !engine_.secondaryResumeReady()||!engine_.verifiedMainPlaybackObserved()||
            (p.waitForMain&&!engine_.isMonitorEnabled()))return;
         auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::asioRecovery);
         if(!lease)return;
@@ -12882,11 +12882,11 @@ private:
             requestAutomaticMain(false);
         if(engine_.isMonitorEnabled())mixerSessionStatus_="RESTORED_MONITORING";
         if(stream&&streamGeneration==secondaryRetry_.generation()&&!pendingSecondaryStop_&&
-           engine_.retokenReattachedSecondaryIntent(stream->intent)) {
+           engine_.retokenReattachedSecondaryIntent(stream->intent,epoch)) {
             pendingVendorStream_.reset();
             // Use the existing readback-gated retry; no vendor open in
             // the reattach transaction and no old PCM producer ticket.
-            stream->epoch=engine_.dryRoutingLabEpoch();
+            stream->epoch=epoch; // never retoken to a later, unverified device generation
             stream->revision=engine_.outputArmRevision();
             stream->waitForMain=stream->waitForMain||
                 (engine_.wantsMainContinuation()&&!operatorOutputMuted_);
