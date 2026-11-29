@@ -812,6 +812,22 @@ test("Bus remap choices preserve masks and reservations, allow live drafts, requ
  assert.equal(vm.patchMatrix({...snap,device:{...d,outputArmed:true}},"output").rows[0].editable,true);
 });
 
+test("Dormant logical MONITOR keeps its alias and leaves verified MAIN editable",()=>{
+ const d={epoch:"41",backend:"ASIO",enabledOutputs:[0,1,2,3],
+   outputEndpoints:[0,1,2,3].map(port=>({port,active:true,label:"Out "+port}))};
+ const raw={physicalBusPatchSupported:true,physicalBusOutputObserved:true,
+   physicalMainOutputs:[0,1],physicalMonitorOutputs:[],externalOutputs:[],
+   mixerSession:{authority:"CHANNEL_ID",deviceEpoch:"41"},
+   logicalOutputRegistry:{ports:[{id:"91",name:"Singer phones",bound:true,playback:"Old ASIO"}],
+     references:[{channelId:"17",portId:"91",role:"MONITOR",state:"NEEDS_REMAP"}]}};
+ const snap={device:d,raw,admitted:true,hardwareConfiguration:"exact",graph:{channels:[]}};
+ const rows=vm.patchMatrix(snap,"output").rows;
+ assert.equal(rows[0].editable,true);
+ assert.equal(rows[1].state,"Singer phones · Needs remap");
+ assert.deepEqual(rows[1].pair,[]);
+ assert.equal(rows[1].editable,false);
+});
+
 // #861 successor: proposed Windows capture pins are not installed pins.
 test("capture recovery preserves exact endpoint, rate, output mask and explicit Apply",()=>{
   const f=fixture(),a={...f.active,backend:"Windows Audio",captureDevice:"Microphone",playbackDevice:"Speakers",enabledInputs:[],inputNames:["Left","Right"]};

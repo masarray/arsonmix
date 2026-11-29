@@ -2223,6 +2223,31 @@ static void verifyDmxSplitNativePcm(){
     assert(Codec::decode(Codec::encode(dormantAlias),roundTrip));
     assert(roundTrip.logicalOutputs.find(91)->binding->device.playback=="Other ASIO");
     assert(monitorEdge(roundTrip).edgeId==originalEdge.edgeId);
+    {
+        // Restore the persisted dormant alias into a real native render
+        // graph and observe PCM and status, not just projection success.
+        FixtureDevice freshDevice(true);
+        freshDevice.outputMask.clear();freshDevice.outputMask.setRange(0,2,true);
+        LiveDryRoutingLab fresh;fresh.prepareDevice(&freshDevice);
+        armix::device::JuceActivePortSnapshot freshPins;
+        armix::device::JuceActivePortSnapshot::Fault freshFault{};
+        assert(armix::device::JuceActivePortSnapshot::capture(
+            &freshDevice,fresh.epoch(),freshPins,freshFault));
+        juce::AudioPluginFormatManager freshFormats;
+        std::shared_ptr<DynamicChannelFxLeaseBank> freshBank;
+        assert(NativeMixerSessionFxRestore::prepare(roundTrip,blobs,freshFormats,48000.,480,
+            freshPins.epoch,fresh.nativeGraphRevisionForRestore(),freshBank).isEmpty());
+        assert(fresh.restoreNativeMixerSession(roundTrip,std::move(freshBank),freshPins,true).isEmpty());
+        std::array<float,480> left{},right{};
+        float* mainOut[]={left.data(),right.data()};
+        for(int i=0;i<3;++i)
+            assert(fresh.process(in,2,mainOut,2,480,1.f,false,nullptr,nullptr,false,nullptr,nullptr,true));
+        assert(left.back()>.01f&&right.back()>.01f);
+        const auto state=fresh.nativeBusStatus();
+        const auto refs=state.getProperty("logicalOutputRegistry",{}).getProperty("references",{});
+        assert(refs.isArray()&&refs.getArray()->size()==1);
+        assert((*refs.getArray())[0].getProperty("state","").toString()=="NEEDS_REMAP");
+    }
     const auto retainedEdge=monitorEdge(dormant);
     assert(retainedEdge.edgeId==originalEdge.edgeId&&retainedEdge.gain==originalEdge.gain&&
         retainedEdge.preFader==originalEdge.preFader&&retainedEdge.enabled==originalEdge.enabled);
