@@ -582,7 +582,10 @@
         "guide/fx-de-ezzer/",
         "guide/fx-auto-ducker/",
         "guide/fx-reverb-sis-return/",
-        "guide/fx-vocal-delay-return/"
+        "guide/fx-vocal-delay-return/",
+        "guide/factory-arson-eq/",
+        "guide/factory-arson-comp/",
+        "guide/factory-arson-verb/"
       ],
       "flow": [
         "Source",
@@ -2959,7 +2962,10 @@
         "id/guide/fx-de-ezzer/",
         "id/guide/fx-auto-ducker/",
         "id/guide/fx-reverb-sis-return/",
-        "id/guide/fx-vocal-delay-return/"
+        "id/guide/fx-vocal-delay-return/",
+        "id/guide/factory-arson-eq/",
+        "id/guide/factory-arson-comp/",
+        "id/guide/factory-arson-verb/"
       ],
       "flow": [
         "Sumber",
@@ -4944,6 +4950,422 @@
         {
           "label": "Bypass",
           "meaning": "Silence yang diharapkan pada jalur wet khusus."
+        }
+      ]
+    },
+    {
+      "path": "guide/factory-arson-eq/",
+      "title": "How to use ArSonEQ",
+      "summary": "Parametric VST3 EQ with graph and contextual controls. · v0.1.0",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Open the factory VST3",
+          "paragraphs": [
+            "Choose ArSonEQ from the factory/VST3 catalog if bundled in the installed release; otherwise use the verified vendor package. It is not the native Parametric EQ."
+          ]
+        },
+        {
+          "heading": "Create and shape a band",
+          "paragraphs": [
+            "In the Windows graph editor, double-click empty canvas to add a bell, select a node to open its controls, drag frequency/gain and use wheel for Q or slope. Double-click existing node or Delete selected band to remove."
+          ]
+        },
+        {
+          "heading": "Choose the route",
+          "paragraphs": [
+            "Select Stereo, L/R or Mid/Side only when appropriate. Start with small cuts; compare at matched loudness. The reviewed version uses minimum-phase processing."
+          ]
+        },
+        {
+          "heading": "Verify and save",
+          "paragraphs": [
+            "Use BANDS or numeric controls for precision; check clipping and output. If WebView2 is unavailable the native editor may look different. Save the session and verify recall."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/fx-chain/",
+        "guide/fx-channel-eq/"
+      ],
+      "flow": [
+        "Input",
+        "EQ bands",
+        "Output"
+      ],
+      "image": null,
+      "translation": "id/guide/factory-arson-eq/",
+      "controls": [
+        {
+          "label": "Graph node / BANDS",
+          "meaning": "Select a filter or browse active bands."
+        },
+        {
+          "label": "Frequency / Gain",
+          "meaning": "Choose affected frequency and amount."
+        },
+        {
+          "label": "Q / Slope",
+          "meaning": "Bandwidth or applicable filter slope."
+        },
+        {
+          "label": "Stereo / L / R / Mid / Side",
+          "meaning": "Choose the processing route."
+        },
+        {
+          "label": "Bypass / Delete",
+          "meaning": "Compare or remove a selected filter."
+        }
+      ]
+    },
+    {
+      "path": "id/guide/factory-arson-eq/",
+      "title": "Cara menggunakan ArSonEQ",
+      "summary": "EQ VST3 parametrik dengan grafik dan kontrol kontekstual. · v0.1.0",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Buka VST3 factory",
+          "paragraphs": [
+            "Pilih ArSonEQ dari katalog factory/VST3 jika tersedia dalam rilis terpasang; jika tidak, gunakan paket vendor terverifikasi. Ini bukan Parametric EQ native."
+          ]
+        },
+        {
+          "heading": "Buat dan bentuk band",
+          "paragraphs": [
+            "Di editor grafik Windows, klik ganda area kosong untuk menambah bell, pilih node untuk membuka kontrol, drag frequency/gain dan gunakan wheel untuk Q atau slope. Klik ganda node atau Delete band terpilih untuk menghapus."
+          ]
+        },
+        {
+          "heading": "Pilih route",
+          "paragraphs": [
+            "Pilih Stereo, L/R atau Mid/Side hanya jika sesuai. Mulai cut kecil; bandingkan loudness setara. Versi yang ditinjau menggunakan pemrosesan minimum-phase."
+          ]
+        },
+        {
+          "heading": "Verifikasi dan simpan",
+          "paragraphs": [
+            "Gunakan BANDS atau kontrol numerik untuk presisi; cek clipping dan output. Jika WebView2 tidak tersedia editor native dapat berbeda. Simpan session dan verifikasi recall."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/plugin-manager/",
+        "id/learn/fx-chain/",
+        "id/guide/fx-channel-eq/"
+      ],
+      "flow": [
+        "Input",
+        "Band EQ",
+        "Output"
+      ],
+      "image": null,
+      "translation": "guide/factory-arson-eq/",
+      "controls": [
+        {
+          "label": "Graph node / BANDS",
+          "meaning": "Pilih filter atau jelajahi band aktif."
+        },
+        {
+          "label": "Frequency / Gain",
+          "meaning": "Pilih frekuensi terdampak serta jumlah."
+        },
+        {
+          "label": "Q / Slope",
+          "meaning": "Bandwidth atau slope filter yang sesuai."
+        },
+        {
+          "label": "Stereo / L / R / Mid / Side",
+          "meaning": "Pilih route pemrosesan."
+        },
+        {
+          "label": "Bypass / Delete",
+          "meaning": "Bandingkan atau hapus filter terpilih."
+        }
+      ]
+    },
+    {
+      "path": "guide/factory-arson-comp/",
+      "title": "How to use ArSonComp",
+      "summary": "VST3 compressor with flexible dynamics and detector controls. · v0.2.0",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Start with Clean",
+          "paragraphs": [
+            "Choose ArSonComp from the factory/VST3 catalog when available. Select Clean, start around 2:1 and lower Threshold while watching gain reduction. Roughly 3–6 dB on vocal peaks is a starting point, not a requirement."
+          ]
+        },
+        {
+          "heading": "Shape dynamics",
+          "paragraphs": [
+            "Use attack, hold and release to preserve natural phrasing; adjust knee and range for transition and maximum reduction. Compare Clean, Feedback and Smooth at similar level."
+          ]
+        },
+        {
+          "heading": "Check the detector",
+          "paragraphs": [
+            "Peak/RMS and detector HP/LP affect detection. External sidechain needs a host-supported route; do not assume the ArSonMix VST3 host exposes every sidechain connection. Avoid Listen SC on audience paths."
+          ]
+        },
+        {
+          "heading": "Match level and save",
+          "paragraphs": [
+            "Use Makeup and Mix for level and parallel compression; compare bypass. Save the session and verify recall. Full/MINI layouts may differ."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/fx-chain/",
+        "guide/fx-compressor/"
+      ],
+      "flow": [
+        "Input",
+        "Dynamics detector",
+        "Compression",
+        "Output"
+      ],
+      "image": null,
+      "translation": "id/guide/factory-arson-comp/",
+      "controls": [
+        {
+          "label": "Threshold / Ratio / Knee",
+          "meaning": "Control onset, strength and transition."
+        },
+        {
+          "label": "Attack / Hold / Release",
+          "meaning": "Control timing."
+        },
+        {
+          "label": "Range / Input / Makeup",
+          "meaning": "Limit attenuation and balance levels."
+        },
+        {
+          "label": "Mix / stereo Link",
+          "meaning": "Blend and stereo detector linking."
+        },
+        {
+          "label": "Peak / RMS / HP / LP",
+          "meaning": "Detector choices and filters."
+        },
+        {
+          "label": "GR / IN / OUT",
+          "meaning": "Check actual reduction and headroom."
+        }
+      ]
+    },
+    {
+      "path": "id/guide/factory-arson-comp/",
+      "title": "Cara menggunakan ArSonComp",
+      "summary": "Compressor VST3 dengan kontrol dinamika dan detector fleksibel. · v0.2.0",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Mulai dengan Clean",
+          "paragraphs": [
+            "Pilih ArSonComp dari katalog factory/VST3 jika tersedia. Pilih Clean, mulai sekitar 2:1 dan turunkan Threshold sambil mengamati gain reduction. Sekitar 3–6 dB pada peak vokal adalah titik awal, bukan syarat."
+          ]
+        },
+        {
+          "heading": "Bentuk dinamika",
+          "paragraphs": [
+            "Gunakan attack, hold dan release untuk menjaga frasa alami; atur knee dan range untuk transisi dan reduksi maksimum. Bandingkan Clean, Feedback dan Smooth pada level serupa."
+          ]
+        },
+        {
+          "heading": "Cek detector",
+          "paragraphs": [
+            "Peak/RMS dan HP/LP detector memengaruhi deteksi. External sidechain membutuhkan route yang didukung host; jangan mengasumsikan host VST3 ArSonMix menyediakan semua koneksi sidechain. Hindari Listen SC pada jalur audiens."
+          ]
+        },
+        {
+          "heading": "Samakan level dan simpan",
+          "paragraphs": [
+            "Gunakan Makeup dan Mix untuk level dan parallel compression; bandingkan bypass. Simpan session dan verifikasi recall. Layout Full/MINI dapat berbeda."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/plugin-manager/",
+        "id/learn/fx-chain/",
+        "id/guide/fx-compressor/"
+      ],
+      "flow": [
+        "Input",
+        "Detector dinamika",
+        "Kompresi",
+        "Output"
+      ],
+      "image": null,
+      "translation": "guide/factory-arson-comp/",
+      "controls": [
+        {
+          "label": "Threshold / Ratio / Knee",
+          "meaning": "Atur onset, kekuatan dan transisi."
+        },
+        {
+          "label": "Attack / Hold / Release",
+          "meaning": "Atur timing."
+        },
+        {
+          "label": "Range / Input / Makeup",
+          "meaning": "Batasi atenuasi dan seimbangkan level."
+        },
+        {
+          "label": "Mix / stereo Link",
+          "meaning": "Blend dan linking detector stereo."
+        },
+        {
+          "label": "Peak / RMS / HP / LP",
+          "meaning": "Pilihan dan filter detector."
+        },
+        {
+          "label": "GR / IN / OUT",
+          "meaning": "Cek reduksi aktual dan headroom."
+        }
+      ]
+    },
+    {
+      "path": "guide/factory-arson-verb/",
+      "title": "How to use ArSonVerb",
+      "summary": "Algorithmic VST3 reverb for musical space. · v1.0.1",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Choose a starting sound",
+          "paragraphs": [
+            "Select ArSonVerb in the factory/VST3 catalog when installed. Start with a factory preset and modest wet contribution. Classic, Plate, Chamber and Hall are the documented algorithm families."
+          ]
+        },
+        {
+          "heading": "Set room and timing",
+          "paragraphs": [
+            "Adjust pre-delay and decay to leave room for the next word or musical note. Diffusion and size affect the character. Compare in context, not just on solo."
+          ]
+        },
+        {
+          "heading": "Shape the wet tail",
+          "paragraphs": [
+            "Damping and wet low/high cuts can reduce buildup; modulation changes movement and width changes stereo spread. Use ducking to keep the active voice clear where needed."
+          ]
+        },
+        {
+          "heading": "Use safely",
+          "paragraphs": [
+            "Compare bypass at matched loudness. If using a parallel bus, ensure it is wet-only and does not duplicate dry sound; do not assume the host automatically sets it. Save and verify recall."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/fx-chain/",
+        "guide/fx-reverb-sis/"
+      ],
+      "flow": [
+        "Input",
+        "Pre-delay / room",
+        "Wet + dry",
+        "Output"
+      ],
+      "image": null,
+      "translation": "id/guide/factory-arson-verb/",
+      "controls": [
+        {
+          "label": "Algorithm / preset",
+          "meaning": "Choose a room character."
+        },
+        {
+          "label": "Pre-delay / decay",
+          "meaning": "Onset spacing and tail duration."
+        },
+        {
+          "label": "Size / diffusion",
+          "meaning": "Space and reflection density."
+        },
+        {
+          "label": "Damping / low cut / high cut",
+          "meaning": "Shape wet spectrum."
+        },
+        {
+          "label": "Mod depth / rate / width",
+          "meaning": "Movement and stereo image."
+        },
+        {
+          "label": "Mix / ducking",
+          "meaning": "Wet balance and source-sensitive wet attenuation."
+        }
+      ]
+    },
+    {
+      "path": "id/guide/factory-arson-verb/",
+      "title": "Cara menggunakan ArSonVerb",
+      "summary": "Reverb VST3 algoritmik untuk ruang musikal. · v1.0.1",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Pilih karakter awal",
+          "paragraphs": [
+            "Pilih ArSonVerb di katalog factory/VST3 jika terpasang. Mulai preset factory dan kontribusi wet kecil. Classic, Plate, Chamber dan Hall adalah keluarga algoritma terdokumentasi."
+          ]
+        },
+        {
+          "heading": "Atur ruang dan timing",
+          "paragraphs": [
+            "Atur pre-delay dan decay agar ada ruang untuk kata atau nada berikutnya. Diffusion dan size memengaruhi karakter. Bandingkan dalam konteks, bukan hanya solo."
+          ]
+        },
+        {
+          "heading": "Bentuk ekor wet",
+          "paragraphs": [
+            "Damping dan low/high cut wet dapat mengurangi buildup; modulasi mengubah gerak dan width mengubah lebar stereo. Gunakan ducking untuk menjaga vokal aktif jika perlu."
+          ]
+        },
+        {
+          "heading": "Gunakan dengan aman",
+          "paragraphs": [
+            "Bandingkan bypass pada loudness setara. Jika memakai bus paralel, pastikan wet-only dan tidak menggandakan dry; jangan mengasumsikan host otomatis mengaturnya. Simpan dan verifikasi recall."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/plugin-manager/",
+        "id/learn/fx-chain/",
+        "id/guide/fx-reverb-sis/"
+      ],
+      "flow": [
+        "Input",
+        "Pre-delay / ruang",
+        "Wet + dry",
+        "Output"
+      ],
+      "image": null,
+      "translation": "guide/factory-arson-verb/",
+      "controls": [
+        {
+          "label": "Algorithm / preset",
+          "meaning": "Pilih karakter ruang."
+        },
+        {
+          "label": "Pre-delay / decay",
+          "meaning": "Jarak onset dan durasi ekor."
+        },
+        {
+          "label": "Size / diffusion",
+          "meaning": "Ruang dan kerapatan refleksi."
+        },
+        {
+          "label": "Damping / low cut / high cut",
+          "meaning": "Bentuk spektrum wet."
+        },
+        {
+          "label": "Mod depth / rate / width",
+          "meaning": "Gerak dan image stereo."
+        },
+        {
+          "label": "Mix / ducking",
+          "meaning": "Balance wet dan atenuasi wet mengikuti sumber."
         }
       ]
     }

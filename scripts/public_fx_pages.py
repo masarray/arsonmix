@@ -22,7 +22,7 @@ FX_PAGES = (
          headline="Make every phrase leave a trace.",
          introduction="Vocal Delay adds echo and delay options for moments when a vocal phrase deserves more room. The built-in editor shows timing controls and a dedicated THROW action that makes the effect easy to identify in the FX workflow.",
          details=("Start with a quiet echo. Try THROW to add a repeat to a phrase.", "Use delay sparingly to keep spoken words and vocals intelligible.", "Manage effect power and level through the mixer FX workflow."),
-         image="fx-editor-vocal-delay.jpg", width=778, height=546, origin="Effect interface preview",
+         image="fx-editor-vocal-delay.jpg", width=778, height=546, origin="Legacy THROW editor preview; continuous Vocal Delay v2 has different controls",
          related=("harmonice", "compressor")),
     dict(slug="harmonice", title="Harmonice", category="Voice / harmony & doubling",
          seo="Harmonice Vocal Harmony Effect | ArSonMix",

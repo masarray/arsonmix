@@ -30,6 +30,7 @@ FX_ROUTES = {"effects/" + x["slug"] + "/" for x in FX_PAGES}
 NATIVE_FX_GUIDES = {"ChannelEqProcessor::catalogIdentity":"channel-eq","GraphicEq31Processor::catalogIdentity":"graphic-eq31","ChannelCompressorProcessor::catalogIdentity":"compressor","AutoDuckerProcessor::catalogIdentity":"auto-ducker","AntiNoizProcessor::catalogIdentity":"anti-noiz","ChannelHarmonyProcessor::catalogIdentity":"harmonice","VocalThrowProcessor::catalogIdentity":"vocal-delay","vocal_delay::JuceVocalDelayProcessor::catalogIdentity":"vocal-delay","vocal_delay::JuceVocalDelayProcessor::wetReturnIdentity":"vocal-delay-return","VocalReverbProcessor::catalogIdentity":"reverb-sis","VocalReverbProcessor::wetReturnIdentity":"reverb-sis-return","SonKuSpatialProcessor::catalogIdentity":"8d-sonku","ImerSipP92Processor::catalogIdentity":"immersib","GuitarRigProcessor::catalogIdentity":"guitar-fx","DeEzzerProcessor::catalogIdentity":"de-ezzer"}
 FX_GUIDE_GROUPS = [["Tone & dynamics","Tone & dinamika",["channel-eq","graphic-eq31","compressor","auto-ducker"]],["Voice & restoration","Vokal & restorasi",["harmonice","anti-noiz","de-ezzer"]],["Space & timing","Ruang & timing",["reverb-sis","vocal-delay","8d-sonku","immersib"]],["Guitar","Gitar",["guitar-fx"]],["Shared FX returns","FX return bersama",["reverb-sis-return","vocal-delay-return"]]]
 FX_GUIDE_SLUGS = set(NATIVE_FX_GUIDES.values())
+FACTORY_GUIDES = ["arson-eq","arson-comp","arson-verb"]
 
 
 
@@ -92,6 +93,11 @@ def load_articles(path=CONTENT):
         for prefix in ("", "id/"):
             if prefix+"guide/fx-"+slug+"/" not in articles:
                 raise ValueError("Missing native FX guide: " + slug)
+    for slug in FACTORY_GUIDES:
+        for prefix in ("", "id/"):
+            route = prefix+"guide/factory-"+slug+"/"
+            if route not in articles or not articles[route].get("controls") or not articles[route]["flow"]:
+                raise ValueError("Missing FactoryFX guide: " + route)
     return articles
 
 
@@ -275,11 +281,16 @@ def editor_library(route, articles, prefix):
             else:
                 # No fabricated editor capture: compact conceptual signal preview.
                 body += ('<a class="visual-lesson" href="'+esc(relative(route,target))+'"><div class="lesson-art conceptual-art"><span class="concept-label">'+
-                         ("DIAGRAM KONSEP" if id_lang else "CONCEPT DIAGRAM")+'</span>'+flow_row(a["flow"] if len(a["flow"]) <= 3 else [a["flow"][0], a["flow"][1], a["flow"][-1]])+
+                         ("DIAGRAM KONSEP" if id_lang else "CONCEPT DIAGRAM")+'</span>'+flow_row(a["flow"])+
                          '</div><div class="lesson-copy"><h4>'+esc(a["title"])+'</h4><p>'+esc(a["summary"])+
                          '</p><span class="lesson-arrow" aria-hidden="true">→</span></div></a>')
         body += '</div></section>'
-    return body
+    body += '<section class="fx-library-group factory-group"><h3>'+("FactoryFX · VST3 terpisah" if id_lang else "FactoryFX · separate VST3 modules")+'</h3><p class="fx-library-note">'+("Mengikuti paket rilis yang dipasang; bukan processor native." if id_lang else "Availability depends on the installed release package; these are not native processors.")+'</p><div class="visual-grid fx-manual-grid">'
+    for slug in FACTORY_GUIDES:
+        target = prefix+"guide/factory-"+slug+"/"
+        a = articles[target]
+        body += ('<a class="visual-lesson" href="'+esc(relative(route,target))+'"><div class="lesson-art conceptual-art"><span class="concept-label">FACTORY VST3 · '+("DIAGRAM KONSEP" if id_lang else "CONCEPT DIAGRAM")+'</span>'+flow_row(a["flow"])+'</div><div class="lesson-copy"><h4>'+esc(a["title"])+'</h4><p>'+esc(a["summary"])+'</p><span class="lesson-arrow" aria-hidden="true">→</span></div></a>')
+    return body+'</div></section>'
 
 
 def flow_row(stages):
@@ -333,7 +344,7 @@ def category_page(route, articles, public_url):
         body = '<div class="intro"><p class="eyebrow">EFFECTS</p><h1>' + title + '</h1><p>' + summary + '</p></div><ul class="topics">'
         body += "".join(card(route,"effects/"+f["slug"]+"/",f["title"],f["description"]) for f in FX_PAGES)
         body += "</ul>"
-        body += '<section class="visual-path"><div class="academy-heading"><h2>Complete native FX user guides</h2></div>'+editor_library(route,articles,"")+'</section>'
+        body += '<section class="visual-path"><div class="academy-heading"><h2>Complete FX user guides</h2></div>'+editor_library(route,articles,"")+'</section>'
     else:
         title, summary = sections[group]
         if group == "learn":
@@ -357,7 +368,7 @@ def category_page(route, articles, public_url):
             body += '<section class="visual-path"><div class="academy-heading"><div><p class="eyebrow">FX</p><h2>'+("Manual plugin" if id_lang else "Plugin manuals")+'</h2></div></div>'+editor_library(route,articles,prefix)+'</section>'
         body += '<section><h2>' + ("Materi belajar" if id_lang else "Explore the lessons") + '</h2><ul class="topics">'
         for target,a in articles.items():
-            if target.startswith(route) and not (group == "guide" and target.startswith(prefix+"guide/fx-")):
+            if target.startswith(route) and not (group == "guide" and target.startswith((prefix+"guide/fx-", prefix+"guide/factory-"))):
                 body += card(route,target,a["title"],a["summary"])
         body += '</ul></section>'
     return page_shell(route,title,summary,body,articles,public_url)
@@ -403,7 +414,7 @@ def article_page(route, article, articles, public_url):
     body += "<li>"+link(route,category,"Semua materi" if id_lang else "All lessons in this section")+"</li>"
     for sibling, lesson in articles.items():
         if sibling.startswith(category) and (group_of(route) != "guide" or
-                sibling.startswith(category+"fx-") == route.startswith(category+"fx-")):
+                sibling.startswith((category+"fx-", category+"factory-")) == route.startswith((category+"fx-", category+"factory-"))):
             body += "<li>"+link(route,sibling,lesson["title"],' aria-current="page"' if sibling==route else "")+"</li>"
     body += "<li>"+link(route,"preview/","Mixer preview")+"</li></ul></nav></aside></div>"
     return page_shell(route,title,summary,body,articles,public_url,article)

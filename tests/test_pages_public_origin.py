@@ -77,9 +77,16 @@ class PagesPublicOriginTest(unittest.TestCase):
         from html.parser import HTMLParser
         from urllib.parse import urlsplit, unquote
         from tempfile import TemporaryDirectory
-        from public_academy import FX_ROUTES, IMAGES, ANNOTATIONS, NATIVE_FX_GUIDES, FX_GUIDE_SLUGS
+        from public_academy import FX_ROUTES, IMAGES, ANNOTATIONS, NATIVE_FX_GUIDES, FX_GUIDE_SLUGS, FACTORY_GUIDES
         articles = load_articles()
-        self.assertGreaterEqual(len(articles), 90)
+        self.assertGreaterEqual(len(articles), 96)
+        manifest = json.loads((ROOT / "config/factoryfx-approved-releases.json").read_text("utf-8"))
+        self.assertEqual(set(FACTORY_GUIDES), {p["productId"] for p in manifest["plugins"]})
+        for slug in FACTORY_GUIDES:
+            for prefix in ("", "id/"):
+                guide = articles[prefix+"guide/factory-"+slug+"/"]
+                self.assertGreaterEqual(len(guide["controls"]), 5)
+                self.assertGreaterEqual(len(guide["sections"]), 4)
         import re
         registry = (ROOT / "src/NativeBuiltInFx.h").read_text("utf-8")
         self.assertEqual(set(re.findall(r"NativeBuiltInFx\{([\w:]+),", registry)), set(NATIVE_FX_GUIDES))
@@ -157,7 +164,7 @@ class PagesPublicOriginTest(unittest.TestCase):
                     if route in ("learn/", "id/learn/"):
                         self.assertEqual(html.count('class="visual-lesson"'), 3)
                     if route in ("guide/", "id/guide/"):
-                        self.assertEqual(html.count('class="visual-lesson"'), 14)
+                        self.assertEqual(html.count('class="visual-lesson"'), 17)
                     parsed[route] = scan
                     self.assertEqual(scan.h1, 1, route)
                     self.assertEqual(scan.canon, [base + route])
