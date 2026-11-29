@@ -158,18 +158,23 @@ def assert_command_glass(page, width):
             import re
             assert state["face"].count("linear-gradient(")==2,(width,ident,state)
             assert "radial-gradient" not in state["face"],(width,ident,state)
-            assert state["stopCount"]==2 and state["span"]<=.06,(width,ident,"cloudy face",state)
+            assert state["stopCount"]==2 and state["span"]<=.001,(width,ident,"non-planar face",state)
             assert state["textShadow"]=="none",(width,ident,state)
             if not state["disabled"]:
                 assert state["contrast"]>=4.5,(width,ident,"low text contrast",state)
             assert state["shadow"]!="none" and state["backdrop"]==state["filter"]=="none",(width,ident,state)
             assert state["animation"]=="none" and all(float(v.strip().removesuffix("s"))==0 for v in state["transition"].split(",")),(width,ident,state)
+            outer_y=[]
             for shadow in re.sub(r"(?:rgba?|color)\([^)]*\)","",state["shadow"]).split(","):
                 lengths=re.findall(r"-?\d+(?:\.\d+)?px",shadow)
                 assert len(lengths)>=3 and float(lengths[2][:-2])==0,(width,ident,state)
+                if "inset" not in shadow:
+                    outer_y.append(float(lengths[1][:-2]))
+            return max(outer_y,default=0)
         rest=paint()
-        assert_lightweight(rest)
-        assert rest["h"] in (27,30) and float(rest["radius"].split("px")[0])>=13,(width,ident,rest)
+        depth=assert_lightweight(rest)
+        assert rest["h"] in (27,30) and rest["radius"]=="6px",(width,ident,rest)
+        assert depth==(1 if rest["disabled"] else 3),(width,ident,"slab depth",rest)
         if rest["disabled"]:
             continue
         # Native browser readback of the three material states.
@@ -177,12 +182,12 @@ def assert_command_glass(page, width):
         key.hover()
         page.wait_for_function("""([id,shadow])=>getComputedStyle(document.getElementById(id)).boxShadow!==shadow""",arg=[ident,rest["shadow"]])
         hover=paint()
-        assert_lightweight(hover)
+        assert assert_lightweight(hover)==3,(width,ident,"hover depth",hover)
         assert hover["face"]!=rest["face"],(width,ident,"no optical hover feedback")
         page.mouse.down()
         page.wait_for_function("""([id,shadow])=>document.getElementById(id).matches(':active')&&getComputedStyle(document.getElementById(id)).boxShadow!==shadow""",arg=[ident,hover["shadow"]])
         pressed=paint()
-        assert_lightweight(pressed)
+        assert assert_lightweight(pressed)==1,(width,ident,"pressed depth",pressed)
         assert pressed["face"]!=hover["face"],(width,ident,"no optical pressed feedback")
         assert key.bounding_box()==before,(width,ident,"glass interaction reflow")
         page.mouse.move(10,100)
