@@ -186,7 +186,7 @@ shutil.copyfile(verb_capture,target_media/verb_capture.name)
 academy_capture_manifest = source_media / "academy-editor-provenance.json"
 for rec in json.loads(academy_capture_manifest.read_text("utf-8"))["images"]:
     name = rec["file"]
-    if not re.fullmatch(r"academy-editor-[a-z-]+\.jpg", name):
+    if not re.fullmatch(r"academy-editor-[a-z0-9-]+\.jpg", name):
         raise SystemExit("Invalid Academy editor filename")
     data = (source_media/name).read_bytes()
     if len(data) != rec["bytes"] or sha256(data).hexdigest() != rec["sha256"] or data[:3] != b"\xff\xd8\xff":

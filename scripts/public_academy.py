@@ -447,6 +447,8 @@ CONCEPT_PATHS = {
 
 def fx_row(route, target, a, slug, id_lang):
     if a["image"]:
+        if slug in ("reverb-sis-return","vocal-delay-return"):
+            a = {**a,"summary":a["summary"]+(" · Referensi editor insert" if id_lang else " · Insert editor reference")}
         return visual_card(route,target,a,a["image"],heading="h4")
     glyph = '<svg viewBox="0 0 100 52" aria-hidden="true"><path d="M5 43 H95" class="concept-axis"/><path d="'+CONCEPT_PATHS[slug]+'"/></svg>'
     return ('<a class="visual-lesson" href="'+esc(relative(route,target))+'"><div class="lesson-art conceptual-art">'+glyph+
@@ -504,6 +506,8 @@ def screen_figure(route, article, id_lang):
             caption += (" Status CHECK EDIT adalah skenario uji." if id_lang else " CHECK EDIT is a test scenario.")
     if name in ("academy-editor-reverb-sis.jpg","academy-editor-vocal-delay-v2.jpg"):
         caption = ("Capture historis editor JUCE asli dari tes Windows; bukan screenshot host terpasang atau bukti PCM." if id_lang else "Historical actual JUCE editor snapshot from a Windows test; not an installed-host screenshot or PCM evidence.")
+    if route.removeprefix("id/") in ("guide/fx-reverb-sis-return/","guide/fx-vocal-delay-return/"):
+        caption = ("Referensi visual editor insert terkait, bukan capture mode Return. Return wet-only; gunakan panduan routing di bawah." if id_lang else "Visual reference from the related insert editor, not a Return-mode capture. Return is wet-only; follow the routing guidance below.")
     points = ANNOTATIONS.get(name, [])
     # SVG overlay has a stable viewBox and no inline CSS (compatible with static CSP).
     markers = ''

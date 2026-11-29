@@ -5311,7 +5311,7 @@
         "Reverb-Sis Return (wet only)",
         "MAIN"
       ],
-      "image": null,
+      "image": "academy-editor-reverb-sis.jpg",
       "translation": "id/guide/fx-reverb-sis-return/",
       "controls": [
         {
@@ -5387,7 +5387,7 @@
         "Reverb-Sis Return (wet only)",
         "MAIN"
       ],
-      "image": null,
+      "image": "academy-editor-reverb-sis.jpg",
       "translation": "guide/fx-reverb-sis-return/",
       "controls": [
         {
@@ -5463,7 +5463,7 @@
         "Vocal Delay Return",
         "MAIN"
       ],
-      "image": null,
+      "image": "academy-editor-vocal-delay-v2.jpg",
       "translation": "id/guide/fx-vocal-delay-return/",
       "controls": [
         {
@@ -5543,7 +5543,7 @@
         "Vocal Delay Return",
         "MAIN"
       ],
-      "image": null,
+      "image": "academy-editor-vocal-delay-v2.jpg",
       "translation": "guide/fx-vocal-delay-return/",
       "controls": [
         {

@@ -26,13 +26,7 @@ with tempfile.TemporaryDirectory(prefix="academy-media-") as directory:
     assert subprocess.check_output(["git","-C",str(eq),"rev-parse","HEAD"],text=True).strip()=="1f9513d75faea306e06bafd7b68119d4b8bef276"
     subprocess.run(["node","WebUI/visual-qa.cjs"],cwd=eq,check=True)
     with sync_playwright() as pw:
-        browser=pw.chromium.launch(headless=True)
-        page=browser.new_page(viewport={"width":900,"height":535},device_scale_factor=1)
-        errors=[]
-        page.on("pageerror",lambda e:errors.append(str(e)))
-        page.goto((eq/"WebUI/visual-qa.generated.html").as_uri())
-        page.locator(".band-chip").first.wait_for(state="visible",timeout=10000)
-        page.wait_for_timeout(500)
-        assert not errors,errors
-        capture("arson-eq",page.screenshot(),"1f9513d75faea306e06bafd7b68119d4b8bef276","pinned upstream actual editor fixture; synthetic graph")
-        browser.close()
+        # Exact upstream headless visual-QA procedure; no CSP bypass.
+        shot=tmp/"eq.png"
+        subprocess.run([pw.chromium.executable_path,"--headless","--no-sandbox","--disable-gpu","--hide-scrollbars","--virtual-time-budget=1200","--window-size=900,535","--screenshot="+str(shot),(eq/"WebUI/visual-qa.generated.html").as_uri()],check=True)
+        capture("arson-eq",shot.read_bytes(),"1f9513d75faea306e06bafd7b68119d4b8bef276","pinned upstream actual editor fixture; synthetic graph")

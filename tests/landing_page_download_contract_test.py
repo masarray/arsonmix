@@ -308,7 +308,7 @@ class LandingReleaseContract(unittest.TestCase):
         self.assertIn("ImmerSIB", readme)
         self.assertIn("site/media/fx-editor-harmonice.jpg", readme)
         self.assertIn("site/media/fx-editor-8d-sonku.jpg", readme)
-        self.assertIn("site/media/fx-editor-vocal-delay.jpg", readme)
+        self.assertIn("site/media/academy-editor-vocal-delay-v2.jpg", readme)
         self.assertIn("site/media/fx-editor-immersib-concert-front-row-xl.jpg", readme)
         self.assertIn("site/media/fx-editor-guitar-rig-clean-studio.jpg", readme)
         self.assertIn("DSP OFFLINE", readme)
