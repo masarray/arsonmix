@@ -64,7 +64,7 @@ public:
                        (m.vk>=0x21&&m.vk<=0x28) ||
                        (m.vk>=0xba&&m.vk<=0xc0) ||
                        (m.vk>=0xdb&&m.vk<=0xdf) || m.vk==0xe2 ||
-                       m.vk==0x08||m.vk==0x09||m.vk==0x0d||m.vk==0x13||
+                       m.vk==0x08||m.vk==0x09||m.vk==0x0c||m.vk==0x0d||m.vk==0x13||
                        m.vk==0x14||m.vk==0x1b||m.vk==0x20||m.vk==0x2c||
                        m.vk==0x2d||m.vk==0x2e||m.vk==0x90||m.vk==0x91;
         const bool chord=(m.modifiers&~15)==0; // optional Alt/Ctrl/Shift/Win

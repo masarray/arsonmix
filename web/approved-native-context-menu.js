@@ -468,6 +468,7 @@
       PrintScreen:[44,"Print Screen"],Insert:[45,"Insert"],Delete:[46,"Delete"],
       NumpadMultiply:[106,"Num *"],NumpadAdd:[107,"Num +"],NumpadSubtract:[109,"Num −"],
       NumpadDecimal:[110,"Num ."],NumpadDivide:[111,"Num /"],
+      NumpadClear:[12,"Clear"],
       NumLock:[144,"Num Lock"],ScrollLock:[145,"Scroll Lock"],
       Semicolon:[186,";"],Equal:[187,"="],Comma:[188,","],Minus:[189,"-"],
       Period:[190,"."],Slash:[191,"/"],Backquote:[192,"`"],
@@ -555,7 +556,15 @@
     function keyToVk(code,key){
       if(/^Key[A-Z]$/.test(code))return /^[a-z]$/i.test(key)?key.toUpperCase().charCodeAt(0):code.charCodeAt(3);
       if(/^Digit[0-9]$/.test(code))return code.charCodeAt(5);
-      if(/^Numpad[0-9]$/.test(code))return 0x60+Number(code.slice(6));
+      // Num Lock off sends navigation VKs, not VK_NUMPADn. Match what
+      // GetAsyncKeyState observes rather than merely the physical location.
+      if(/^Numpad[0-9]$/.test(code)||code==="NumpadDecimal"){
+        const navigation={End:35,ArrowDown:40,PageDown:34,ArrowLeft:37,
+          Clear:12,ArrowRight:39,Home:36,ArrowUp:38,PageUp:33,Insert:45,Delete:46};
+        if(Object.prototype.hasOwnProperty.call(navigation,key))return navigation[key];
+        if(code==="NumpadDecimal")return 110;
+        return 0x60+Number(code.slice(6));
+      }
       if(/^F([1-9]|1[0-9]|2[0-4])$/.test(code))return 0x6f+Number(code.slice(1));
       return specialKeys[code]?.[0]??null;
     }

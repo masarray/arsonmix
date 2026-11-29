@@ -80,13 +80,23 @@ def main():
         assert "Stereo Mode" in card.locator("#armixHkTarget").inner_text()
         # OBS-style plain F12, numpad, ordinary keys and Shift-only chords
         # are captured without a compulsory Ctrl/Alt modifier.
-        for key,label in [("F12","F12"),("Numpad1","Num 1"),("a","A"),
+        for key,label in [("F12","F12"),("Numpad1","End"),("a","A"),
                           ("Shift+F5","Shift + F5"),("Space","Space"),("Escape","Esc"),
                           ("Enter","Enter")]:
             page.keyboard.press(key)
             assert card.is_visible()
             assert card.locator("#armixHkChord").inner_text()==label
             assert card.locator("[data-hk-save]").is_enabled()
+        # Chromium's Playwright Numpad1 defaults to navigation/NumLock off.
+        # Inject the corresponding NumLock-on DOM key representation through
+        # Chromium's input protocol to verify the separate VK_NUMPAD1 path.
+        cdp=page.context.new_cdp_session(page)
+        cdp.send("Input.dispatchKeyEvent",{"type":"keyDown","key":"1",
+            "code":"Numpad1","windowsVirtualKeyCode":97,"location":3})
+        cdp.send("Input.dispatchKeyEvent",{"type":"keyUp","key":"1",
+            "code":"Numpad1","windowsVirtualKeyCode":97,"location":3})
+        assert card.locator("#armixHkChord").inner_text()=="Num 1"
+        cdp.detach()
         page.keyboard.press("F12")
         card.locator("[data-hk-save]").click()
         reg=page.evaluate("""()=>window.__events.filter(e=>
