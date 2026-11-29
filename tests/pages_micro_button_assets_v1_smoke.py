@@ -124,6 +124,7 @@ def test_page(browser,url,label):
             polarity=row.locator('.route-top [data-util-kind="phase"]')
             assert polarity.count()==1 and polarity.get_attribute('aria-label')=='Phase invert (reverse polarity)'
             assert polarity.locator('svg circle').count()==1 and polarity.locator('svg path').get_attribute('d')=='M5 20L19 4'
+            assert polarity.locator('svg circle').evaluate("e=>getComputedStyle(e).fill")=='none'
             assert row.locator('.route-top .route-indicator').count()==0
         for kind in ('fx-main','phase','format'):
             loc=row.locator('[data-util-kind="'+kind+'"]').first
