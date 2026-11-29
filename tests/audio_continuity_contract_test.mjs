@@ -106,9 +106,12 @@ test('automatic checkpoints cannot overwrite saved MAIN and device binding durin
 
 test('bounded retry + callback watchdog cannot spin in realtime PCM',()=>{
   assert.match(policy,/30000ull/);
-  assert.match(main,/callbackWatchTickMs_/);
-  assert.match(main,/now-callbackProgressMs_>=3500/);
-  assert.match(main,/now-callbackWatchTickMs_>1500/);
+  assert.match(main,/CallbackProgressWatch callbackProgressWatch_/);
+  assert.match(policy,/now-progressMs_>=3500/);
+  assert.match(policy,/now-tickMs_>1500/);
+  const watch=policy.split('class CallbackProgressWatch final')[1].split('// A device epoch is disposable')[0];
+  assert.match(watch,/else if\(!stalled_\)/);
+  assert.doesNotMatch(watch,/\b(?:while|for)\s*\(/);
   assert.match(main,/AudioContinuityRetry wasapiRecovery_/);
   assert.match(cmake,/P0DisplayIdlePreservesAudioAndDeviceRecoveryIntent/);
 });
