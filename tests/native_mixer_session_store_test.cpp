@@ -3301,9 +3301,39 @@ int main(){
     lostCapture.inputMask="0";
     auto unboundCapture=genericAsio;
     assert(!unboundCapture.request.sources.empty());
+    // The vendor driver is still open with verified MAIN. Loss of capture
+    // must silence only the unavailable source, not reject the mixer.
     assert(MixerDeviceBindingPolicy::apply(unboundCapture,lostCapture,vendorMain,0,
-        BindingMode::verifiedAsioRestart).isNotEmpty());
-    assert(Codec::encode(unboundCapture)==Codec::encode(genericAsio));
+        BindingMode::verifiedAsioRestart).isEmpty());
+    assert(unboundCapture.request.sources.empty()&&unboundCapture.waitingAsioInputs.size()==1);
+    assert(unboundCapture.outputs.valid()&&unboundCapture.roster.revision()==genericAsio.roster.revision());
+    MixerSessionDocument vendorWaiting;
+    assert(Codec::decode(Codec::encode(unboundCapture),vendorWaiting));
+    assert(vendorWaiting.waitingAsioInputs[0].leftName==genericAsio.binding.inputNames[0]);
+    auto half=genericAsio.binding;half.inputMask="1";
+    assert(MixerDeviceBindingPolicy::apply(vendorWaiting,half,vendorMain,1,
+        BindingMode::verifiedAsioRestart).isEmpty());
+    assert(vendorWaiting.request.sources.empty()&&vendorWaiting.waitingAsioInputs.size()==1);
+    auto returned=genericAsio.binding;
+    returned.inputNames={"VB-Audio Point 2","VB-Audio Point 1"};
+    assert(MixerDeviceBindingPolicy::apply(vendorWaiting,returned,vendorMain,2,
+        BindingMode::verifiedAsioRestart).isEmpty());
+    assert(vendorWaiting.waitingAsioInputs.empty()&&vendorWaiting.request.sources.size()==1);
+    assert(vendorWaiting.request.sources[0].inputL==1&&vendorWaiting.request.sources[0].inputR==0);
+    auto unnamed=genericAsio;unnamed.binding.inputNames.clear();
+    auto missing=unnamed.binding;missing.inputMask="0";
+    assert(MixerDeviceBindingPolicy::apply(unnamed,missing,vendorMain,0,
+        BindingMode::verifiedAsioRestart).isEmpty());
+    assert(unnamed.waitingAsioInputs.size()==1);
+    assert(MixerDeviceBindingPolicy::apply(unnamed,genericAsio.binding,vendorMain,2,
+        BindingMode::verifiedAsioRestart).isEmpty());
+    assert(unnamed.request.sources.empty()&&unnamed.waitingAsioInputs.size()==1);
+    auto differentDriver=unboundCapture;auto other=genericAsio.binding;
+    other.capture=other.playback="Replacement vendor";
+    other.outputNames={"Output 1","Output 2"};
+    assert(MixerDeviceBindingPolicy::apply(differentDriver,other,vendorMain,2,
+        BindingMode::verifiedDeviceApply).isEmpty());
+    assert(differentDriver.request.sources.empty()&&differentDriver.waitingAsioInputs.empty());
     auto exact=d;
     assert(MixerDeviceBindingPolicy::apply(exact,d.binding,d.outputs,2,BindingMode::exact)
            .isEmpty());

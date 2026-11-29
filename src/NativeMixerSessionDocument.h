@@ -514,9 +514,11 @@ struct MixerDeviceBindingPolicy final {
         }
 
         auto& sources=document.request.sources;
-        if(isAsio4All(saved) && isAsio4All(live) && saved.playback==live.playback) {
-            // Binding playback is independent of capture. Keep the user's
-            // patch by physical identity until the selected input returns.
+        if(saved.backend=="ASIO" && live.backend=="ASIO" &&
+           saved.capture==live.capture && saved.playback==live.playback) {
+            // Capture availability is independent of verified playback for
+            // every ASIO driver, not only ASIO4ALL. Missing physical inputs
+            // remain silent with their durable intent until they return.
             auto desired=std::move(document.waitingAsioInputs);
             desired.reserve(desired.size()+sources.size());
             std::vector<DynamicSourcePatch> virtualSources;
@@ -529,20 +531,27 @@ struct MixerDeviceBindingPolicy final {
                 }
                 const auto left=physicalAt(oldPins,source.inputL);
                 const auto right=physicalAt(oldPins,source.inputR);
-                desired.push_back({source.id,left,right,
-                    saved.inputNames[left],saved.inputNames[right]});
+                // An unnamed legacy pin can be retained as intent, but
+                // must never auto-reconnect by ordinal after disappearance.
+                // Preserve existing ordinal mapping only if the inventory
+                // and enabled mask did not change in this transaction.
+                const auto leftName=saved.inputNames[left],rightName=saved.inputNames[right];
+                if(oldPins==newPins && saved.inputNames==live.inputNames) {
+                    virtualSources.push_back(source);
+                    continue;
+                }
+                desired.push_back({source.id,left,right,leftName,rightName});
             }
             sources=std::move(virtualSources);
             document.waitingAsioInputs.clear();
             for(auto& source:desired) {
                 const auto* channel=document.roster.find(source.id);
                 if(!channel || channel->role!=ChannelRole::input)continue;
-                const auto resolve=[&](int previous,const juce::String& label) {
-                    const auto pin=label.isEmpty()?previous:uniquePin(live.inputNames,label);
-                    return callbackAt(newPins,pin);
+                const auto resolve=[&](const juce::String& label) {
+                    return callbackAt(newPins,uniquePin(live.inputNames,label));
                 };
-                const auto left=resolve(source.left,source.leftName);
-                const auto right=resolve(source.right,source.rightName);
+                const auto left=resolve(source.leftName);
+                const auto right=resolve(source.rightName);
                 const bool stereo=source.right>=0;
                 if(left>=0 && (!stereo || (right>=0 && left!=right)))
                     sources.push_back({source.id,left,right,stereo});
@@ -569,8 +578,6 @@ struct MixerDeviceBindingPolicy final {
                         source.inputR=remapPin(oldPins,newPins,saved.inputNames,live.inputNames,source.inputR,false);
                     if(source.inputL>=0 && (!source.stereo || source.inputR>=0))mapped.push_back(source);
                 }
-                if(mode==Mode::verifiedAsioRestart && mapped.size()!=sources.size())
-                    return "NEEDS_REMAP: saved capture pins unavailable on the active ASIO driver";
                 sources=std::move(mapped);
             }
         }
@@ -1181,7 +1188,8 @@ public:
             const auto waiting=get(root,"waitingAsioInputs");
             const auto* entries=waiting.getArray();
             if(!entries || entries->size()>channels->size() ||
-               !MixerDeviceBindingPolicy::isAsio4All(doc.binding))return false;
+               doc.binding.backend!="ASIO"||doc.binding.capture.isEmpty()||
+               doc.binding.capture!=doc.binding.playback)return false;
             for(const auto& entry:*entries) {
                 WaitingAsioInput pin;
                 if(!parseDecimal(get(entry,"id"),pin.id.value) ||
