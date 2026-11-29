@@ -36,9 +36,9 @@ SPLIT_BOOTSTRAP = """
           identity=height('.rail-cell.identity'),
           route=height('.rail-cell.route'),
           send=height('.rail-cell.send');
-    // FX Rack V2: reserve four 28px modules, header and gaps.
+    // FX Rack V2.6: 30px header + four 30px modules + gaps/padding.
     // One rail allocator; never size to plugin count or hover.
-    const fxReserve=150;
+    const fxReserve=164;
     const bothExpanded=!root.classList.contains('collapsed-send')&&!root.classList.contains('collapsed-fx');
     const minExpanded=bothExpanded?Math.max(680,Math.ceil(2*(identity+route+send+fxReserve))):0;
     const half=Math.round(Math.max(h,minExpanded)/2);
@@ -73,16 +73,18 @@ SATIN_CHASSIS_CSS = """
  --armix-metal:#303336;--armix-edge-light:#575c60;--armix-edge-dark:#17191b;
  --armix-chassis:linear-gradient(180deg,#35383bc7 0%,#2e3134cf 40%,#282b2ed9 100%),var(--armix-grain),#303336;
  --armix-panel:linear-gradient(180deg,#303336c7,#272a2dd9),var(--armix-grain),#292c2f;
- --armix-fader-deck:linear-gradient(180deg,#34373ac7,#292c2fd9),var(--armix-grain),#2d3033;
+ --armix-fader-deck:linear-gradient(180deg,#232629e0,#292c2fd9 14%,#292c2fd9 90%,#26292cdd),var(--armix-grain),#282b2e;
  --armix-fader-pocket:linear-gradient(90deg,#232629db,#303336b8 34%,#292c2fca 78%,#202326db),var(--armix-grain),#282b2d;
  --armix-glass:#090c0e;
  /* V2.5 polished glass: separate reflection by aspect ratio, plus optical
     bevel and recessed seat. All layers are static; dark metal stays V2.4. */
- --armix-glass-reflection:linear-gradient(158deg,#f5faff40 0%,#c8e1f52b 16%,#8fa8bd19 30%,#ffffff20 31%,transparent 32%,transparent 100%);
- --armix-glass-ribbon-reflection:linear-gradient(180deg,#f0f6ff32 0%,#c6d8e51f 15%,#aebfce12 42%,#ffffff15 44%,transparent 45%);
- --armix-glass-panel:linear-gradient(180deg,#192126 0%,#101519 43%,#050709 45%,#0c1013 100%),#090c0e;
+ --armix-glass-reflection:linear-gradient(180deg,#f4f8ff4d 0px,#d9e5ed14 1px,transparent 3px);
+ --armix-glass-ribbon-reflection:linear-gradient(180deg,transparent 0%,#e0edff12 25%,#e0edff08 55%,transparent 100%);
+ --armix-glass-panel:linear-gradient(180deg,#101519,#090c0e 75%,#0c0f11),#090c0e;
  --armix-glass-bevel:inset 0 1px #f0f5ff88,inset 1px 0 #d7eaff44,inset -1px 0 #050608e6,inset 0 -1px #96aec44d,inset 0 0 0 2px #b7ccdf19;
  --armix-glass-seat:inset 1px 2px 2px #000e,inset -1px -1px #757d8355;
+ --armix-meter-lens-edge:inset 0 1px #dce4ea38,inset 1px 0 #dce4ea22,inset -1px -1px #0009;
+ --armix-fader-seat:inset 0 3px 4px -1px #060708e6,inset 2px 0 3px -1px #090b0cd9,inset -1px -1px #72777b3b;
  --armix-recess:#171a1c;
  --armix-relief:inset 0 1px #ffffff12,inset 0 -1px #101214;
  --armix-inset:inset 1px 1px #050607d9,inset -1px -1px #62676b66;
@@ -145,8 +147,9 @@ SATIN_CHASSIS_CSS = """
 .app .console-body article.strip .fader-section{
  background:var(--armix-fader-deck)!important;
  background-size:100% 100%,256px 128px,100% 100%!important;
- border-top-color:#575c6066!important;
- box-shadow:var(--armix-relief)!important;
+ border-top-color:#101214!important;
+ border-bottom-color:#4c5053!important;
+ box-shadow:var(--armix-fader-seat)!important;
 }
 /* The workspace is flush; the physical 32px pocket is recessed metal,
    not glass or a black tile. The existing ::after owns the 5px lit aperture. */
@@ -172,16 +175,16 @@ SATIN_CHASSIS_CSS = """
 }
 .app .console-body article.strip .meter-box{
  background:var(--armix-glass)!important;
- border-color:#41474b!important;
- box-shadow:var(--armix-glass-seat)!important;
+ border-color:#252a2d!important;
+ box-shadow:inset 1px 2px 2px #000e,inset -1px -1px #4f55584d!important;
 }
-/* One non-interactive optical layer covers both LEDs and the ruler.
-   No changes to LED segmentation, clip-path, peak hold or meter geometry. */
+/* V2.6 optical lens: polished perimeter only. No diagonal reflection or
+   translucent veil over the active LED/scale field. Preserve calibration. */
 .app .console-body article.strip .meter-box::after{
  content:""!important;position:absolute;inset:1px;z-index:5;
  border-radius:inherit;pointer-events:none;
- background:var(--armix-glass-reflection),linear-gradient(90deg,#f0f8ff32 0 1px,#b3d3ed12 2px,transparent 5px,transparent calc(100% - 4px),#9ab8d319 calc(100% - 2px),#d9edff44 calc(100% - 1px),transparent 100%)!important;
- box-shadow:var(--armix-glass-bevel)!important;
+ background:var(--armix-glass-reflection) top/100% 3px no-repeat!important;
+ box-shadow:var(--armix-meter-lens-edge)!important;
 }
 .app .console-body article.strip .gain-tick span{color:#eff1f2}
 .app .console-body article.strip .gain-tick.major::before{background:#a0a7aa}
@@ -214,7 +217,7 @@ OPERATOR_CSS = """
 .console-pane{overflow-y:auto!important;overflow-x:hidden!important}
 .console-body{min-height:610px!important;
   --v13-fader-h:max(130px,calc(50% - var(--pan-h) - var(--switch-h) - var(--footer-h)))!important;
-  --ux-fx-balanced-h:max(150px,calc(50% - var(--identity-h) - var(--route-h) - var(--send-h)));
+  --ux-fx-balanced-h:max(164px,calc(50% - var(--identity-h) - var(--route-h) - var(--send-h)));
 }
 .console-body:not(.collapsed-send):not(.collapsed-fx){min-height:max(680px,var(--ux-expanded-min-h,680px))!important}
 .console-body.collapsed-route{--route-h:23px!important}

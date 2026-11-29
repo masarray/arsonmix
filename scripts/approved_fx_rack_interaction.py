@@ -8,7 +8,7 @@ def once(source, before, after, label):
     return source.replace(before,after,1)
 
 RACK_V2_CSS = """
-/* FX Rack V2.3: machined plate and inset bay from the same chassis material family. */
+/* FX Rack V2.6: taller machined plates, readable compact controls. */
 .console-body .strip .fx-section{background:var(--v13-insert)!important}
 .console-body:not(.collapsed-fx) .strip .fx-section{overflow:hidden!important}
 .console-body.collapsed-fx .strip .fx-section{padding:0 3px!important}
@@ -20,7 +20,7 @@ RACK_V2_CSS = """
  border-radius:2px 2px 0 0;box-shadow:var(--armix-relief)!important;
 }
 .console-body .strip .fx-section.is-rack-v2>.subhead{
- flex:0 0 26px!important;height:26px!important;min-height:26px!important;
+ flex:0 0 30px!important;height:30px!important;min-height:30px!important;
  display:flex;align-items:center;gap:3px;padding:0 3px 0 6px;
  background:var(--armix-panel)!important;
  background-size:100% 100%,256px 128px,100% 100%!important;
@@ -47,7 +47,7 @@ RACK_V2_CSS = """
 }
 .console-body .strip .fx-section.is-rack-v2 .fxslot-row{
  box-sizing:border-box;position:relative;display:flex;align-items:center;
- height:28px!important;min-height:28px!important;flex:0 0 28px!important;
+ height:30px!important;min-height:30px!important;flex:0 0 30px!important;
  gap:2px;margin:0 0 2px;padding:0 1px;min-width:0;
  border:1px solid #484e52!important;border-top-color:#555a5d!important;border-left-color:#54595c!important;border-right-color:#24282a!important;border-bottom-color:#080a0b!important;border-radius:2px;
  background:var(--armix-chassis)!important;

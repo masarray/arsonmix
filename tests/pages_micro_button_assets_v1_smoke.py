@@ -108,8 +108,8 @@ def test_page(browser,url,label):
             assert s['alpha']=='rgba(0, 0, 0, 0)',(label,kind,s)
             assert s['transform']=='none' and s['duration']=='0s',(label,kind,s)
             assert s['shadow']=='none',(label,kind,s)
-            assert s['h']==(15 if kind=='format' else 23 if recessed else 17),(label,kind,s)
-            assert s['w']==(25 if kind=='format' else (21 if label=='approved-png' else 17)),(label,kind,s)
+            assert s['h']==(15 if kind=='format' else 24 if recessed else 17),(label,kind,s)
+            assert s['w']==(25 if kind=='format' else (24 if recessed else 21 if label=='approved-png' else 17)),(label,kind,s)
             assert s['radius']==('4px' if label=='approved-png' else '0px'),(label,kind,s)
             if not recessed:
                 assert s['pos'].startswith(('100%' if s['pressed']=='true' else '0%')+' '),(label,kind,s)
@@ -118,7 +118,7 @@ def test_page(browser,url,label):
                 assert s['color']=='rgb(22, 62, 43)',(label,width,kind,'active glyph must stay dark')
             if kind=='fx-remove':
                 assert s['pressed'] is None,(label,width,'remove must never latch',s)
-                expected_ink='rgb(154, 141, 145)' if recessed else 'rgb(164, 73, 78)'
+                expected_ink='rgb(193, 184, 187)' if recessed else 'rgb(164, 73, 78)'
                 assert s['color']==expected_ink,(label,width,'delete idle ink',s)
         for kind in ('fx-main','phase','format'):
             loc=row.locator('[data-util-kind="'+kind+'"]').first
@@ -142,9 +142,9 @@ def test_page(browser,url,label):
         glyph=row.locator('[data-util-kind="fx-remove"] svg path').first
         if label=='approved-png':
             assert glyph.get_attribute('d')=='M6 6l12 12M18 6L6 18'
-            for kind, size, path in (('fx-main',10.28,'M7 5.5a9 9 0 1 0 10 0M12 2v10'),
-                                     ('fx-slot',10.28,'M7 5.5a9 9 0 1 0 10 0M12 2v10'),
-                                     ('fx-remove',11.18,'M6 6l12 12M18 6L6 18')):
+            for kind, size, path in (('fx-main',13.5,'M7 5.5a9 9 0 1 0 10 0M12 2v10'),
+                                     ('fx-slot',13.5,'M7 5.5a9 9 0 1 0 10 0M12 2v10'),
+                                     ('fx-remove',14,'M6 6l12 12M18 6L6 18')):
                 icon=row.locator('[data-util-kind="'+kind+'"] svg').first
                 actual=icon.evaluate("""e=>{
                     const r=e.getBoundingClientRect(),b=e.parentElement.getBoundingClientRect(),
@@ -160,7 +160,7 @@ def test_page(browser,url,label):
                 assert abs(actual['w']-size)<.05 and abs(actual['h']-size)<.05,(width,kind,actual)
                 assert (actual['path'],actual['stroke'],actual['cap'],actual['fill'])==(path,'3.2px','round','none'),(width,kind,actual)
                 assert max(abs(actual[k]) for k in ('dx','dy','inkX','inkY'))<=.1,(width,kind,'off-centre SVG/painted path',actual)
-                assert actual['face'][:2]==['19px','19px'] and actual['face'][4]=='matrix(1, 0, 0, 1, -9.5, -9.5)',(width,kind,actual)
+                assert actual['face'][:2]==['22px','22px'] and actual['face'][4]=='matrix(1, 0, 0, 1, -11, -11)',(width,kind,actual)
             if width==1680:
                 page.screenshot(path='pages-native-micro-assets-1680.png')
         else:
