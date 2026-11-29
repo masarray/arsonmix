@@ -1,9 +1,9 @@
 /* Owner-approved Clean Ribbon V6: only header presentation, never strip hardware. */
 /* One geometry for menu cap and overlapping tabs; cyan rail is separate. */
-html .app:has(>.armix-ribbon-nav){--armix-tab-height:32px;--armix-tab-rail:2px}
-html .app .window-title.armix-ribbon-nav,html.armix-native-desktop .app > .window-title.armix-ribbon-nav{display:flex!important;height:40px!important;min-height:40px!important;flex:0 0 40px!important;gap:0!important;padding:5px 8px 0 137px!important;background:#101519!important;border:1px solid #41474b!important;border-bottom:var(--armix-tab-rail) solid transparent!important;background-image:linear-gradient(to top,transparent 0 1px,#2fa9c8 1px 2px,transparent 2px)!important;background-origin:border-box!important;background-clip:border-box!important;border-radius:5px 5px 0 0!important;box-shadow:inset 0 1px #a7b2ba24!important;overflow:hidden!important}
+html .app:has(>.armix-ribbon-nav){--armix-tab-height:38px;--armix-tab-rail:2px}
+html .app .window-title.armix-ribbon-nav,html.armix-native-desktop .app > .window-title.armix-ribbon-nav{display:flex!important;height:40px!important;min-height:40px!important;flex:0 0 40px!important;gap:0!important;margin:0!important;padding:0 0 0 129px!important;background:#101519!important;border:0!important;border-bottom:var(--armix-tab-rail) solid transparent!important;background-image:linear-gradient(to top,transparent 0 1px,#2fa9c8 1px 2px,transparent 2px)!important;background-origin:border-box!important;background-clip:border-box!important;border-radius:0!important;box-shadow:inset 0 1px #a7b2ba24!important;overflow:hidden!important}
 html .app .window-title.armix-ribbon-nav>.logo,html .app .window-title.armix-ribbon-nav>.file-name,html .app .window-title.armix-ribbon-nav>#trackCount{display:none!important}
-.armix-ribbon-tabs{display:flex;align-items:stretch;flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;padding-left:0;background:transparent;border-radius:4px 4px 0 0}
+.armix-ribbon-tabs{display:flex;align-items:stretch;flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;padding-left:0;background:transparent;border-radius:0}
 .armix-ribbon-tabs::-webkit-scrollbar{display:none}
 .armix-ribbon-tab{isolation:isolate;position:relative;border:0;background:none;color:#e0edf3;font:400 12px/1 "Segoe UI",Arial,sans-serif;flex:0 0 126px;height:var(--armix-tab-height);min-height:var(--armix-tab-height);max-height:var(--armix-tab-height);box-sizing:border-box;margin-left:-22px;padding:0 20px 0 6px;cursor:pointer;--tab-top:#303438;--tab-mid:#1e2225;--tab-bottom:#121517;display:flex;align-items:center;justify-content:center;box-shadow:none;text-shadow:none}
 .armix-ribbon-tab:first-of-type{margin-left:0}
@@ -16,7 +16,7 @@ html .app #armix-ribbon-commands.command-bar.armix-ribbon{height:42px!important;
 /* Optical cover sits above the controls, not just behind them. Keep existing
    popup stacking and click/drag hit testing; no backdrop/filter or animation. */
 html .app #armix-ribbon-commands.command-bar.armix-ribbon::after{content:""!important;position:absolute;inset:1px 1px 3px;z-index:1;border-radius:inherit;pointer-events:none!important;background:var(--armix-glass-ribbon-reflection)!important;box-shadow:inset 1px 0 #d7eaff22,inset -1px 0 #05060899!important;}
-html .app #armix-ribbon-commands.armix-ribbon>#moreTools{position:absolute!important;left:8px!important;top:calc(-1 * (var(--armix-tab-height) + var(--armix-tab-rail)))!important;width:151px!important;height:var(--armix-tab-height)!important;min-height:var(--armix-tab-height)!important;max-height:var(--armix-tab-height)!important;box-sizing:border-box;min-width:0!important;margin:0!important;z-index:8!important}
+html .app #armix-ribbon-commands.armix-ribbon>#moreTools{position:absolute!important;left:-1px!important;top:calc(-1 * (var(--armix-tab-height) + var(--armix-tab-rail)))!important;width:151px!important;height:var(--armix-tab-height)!important;min-height:var(--armix-tab-height)!important;max-height:var(--armix-tab-height)!important;box-sizing:border-box;min-width:0!important;margin:0!important;z-index:8!important}
 html .app #armix-ribbon-commands.armix-ribbon>#moreTools>summary.tool{height:var(--armix-tab-height)!important;min-height:var(--armix-tab-height)!important;max-height:var(--armix-tab-height)!important;box-sizing:border-box!important;margin:0!important;transform:none!important;text-shadow:none!important;min-width:151px!important;width:151px!important;max-width:151px!important;border:0!important;border-radius:0!important;box-shadow:none!important;background:transparent!important;position:relative;isolation:isolate;--tab-top:#59483b;--tab-mid:#423329;--tab-bottom:#30251f;color:#fff7ef!important;font:400 12px "Segoe UI",Arial,sans-serif!important;justify-content:flex-start!important;gap:9px!important;padding:0 12px!important;list-style:none}
 html .app #armix-ribbon-commands.armix-ribbon>#moreTools>summary.tool::before,html .app #armix-ribbon-commands.armix-ribbon>#moreTools>summary.tool::after{content:none!important}
 /* Application menu is a disclosure, not a selected workflow. Burnished copper
@@ -242,7 +242,7 @@ html .app #armix-ribbon-commands.armix-ribbon #mixContext{margin-left:auto!impor
 
 /* Golden local V6 spacing, shared quick navigation and stop-only safety shortcut. */
 .armix-ribbon-tab{letter-spacing:0!important;text-transform:none!important}
-.armix-ribbon-nav-tools{display:flex;align-items:center;justify-content:flex-end;flex:none;gap:8px;padding:0 6px 0 10px;background:transparent;font:400 10px "Segoe UI",Arial,sans-serif;color:#9bb6c2;letter-spacing:0}
+.armix-ribbon-nav-tools{display:flex;align-items:center;justify-content:flex-end;flex:none;gap:8px;padding:0 0 0 10px;background:transparent;font:400 10px "Segoe UI",Arial,sans-serif;color:#9bb6c2;letter-spacing:0}
 .armix-ribbon-nav-status{display:flex;align-items:center;gap:6px;white-space:nowrap}
 .armix-ribbon-nav-status::before{content:"";width:6px;height:6px;border-radius:50%;background:#7594a2}
 .armix-ribbon-nav-status.is-playing::before{background:#6fba9d}
@@ -264,12 +264,12 @@ html .app #armix-ribbon-commands.armix-ribbon>[data-ribbon-audio-summary]{displa
 .armix-ribbon-audio-value[data-audio-value=output]{min-width:80px;max-width:200px}
 html .app #armix-ribbon-commands.armix-ribbon>[data-ribbon-audio-summary][data-ribbon-hidden=true]{display:none!important}
 html .app #armix-ribbon-commands .armix-ribbon-scene button{letter-spacing:0!important;text-transform:none!important}
-@media(max-width:1100px){.armix-ribbon-nav-status{display:none}.armix-ribbon-nav-tools{padding-inline:4px}.armix-ribbon-audio-value[data-audio-value=output]{max-width:130px}}
+@media(max-width:1100px){.armix-ribbon-nav-status{display:none}.armix-ribbon-nav-tools{padding-inline:4px 0}.armix-ribbon-audio-value[data-audio-value=output]{max-width:130px}}
 @media(max-width:650px){html .app #armix-ribbon-commands.armix-ribbon>[data-ribbon-audio-summary]{overflow-x:auto;scrollbar-width:thin}.armix-ribbon-audio-label,.armix-ribbon-audio-value{flex:none}}
 
-/* V6 approved local right-hand cluster: 34 x 32px, 13px thin glyphs.
+/* Edge-to-edge right-hand cluster: 34 x 38px, 13px thin glyphs.
    No separate web titlebar and no simulated desktop actions. */
-.armix-ribbon-window-controls{display:flex;align-items:stretch;flex:none;position:relative;z-index:10;padding-left:4px;border-left:1px solid #405561;background:transparent;box-sizing:border-box}
+.armix-ribbon-window-controls{display:flex;align-items:stretch;flex:none;position:relative;z-index:10;padding-left:0;border-left:1px solid #405561;background:transparent;box-sizing:border-box}
 .armix-ribbon-window-controls button{display:grid;place-items:center;width:34px;height:var(--armix-tab-height);min-width:0;padding:0;border:0;border-radius:0;background:transparent;color:#c3d5df;transition:background .1s ease;cursor:pointer}
 .armix-ribbon-window-controls button svg{width:13px;height:13px;stroke-width:1.5;pointer-events:none}
 .armix-ribbon-window-controls button:hover:enabled{background:#405866;color:#fff}
@@ -295,7 +295,7 @@ html .app #armix-ribbon-commands.armix-ribbon>#mixContext::before{content:"";dis
  }
  html:not(.armix-native-desktop) .app #armix-ribbon-commands.command-bar.armix-ribbon::-webkit-scrollbar{display:none}
  html:not(.armix-native-desktop) .app #armix-ribbon-commands.armix-ribbon>#moreTools{
-   position:fixed!important;top:5px!important;left:8px!important;
+   position:fixed!important;top:0!important;left:0!important;
  }
  html:not(.armix-native-desktop) .app #armix-ribbon-commands.armix-ribbon>#moreTools>.more-tools-panel{
    position:fixed!important;top:40px!important;left:8px!important;right:auto!important;

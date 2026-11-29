@@ -304,7 +304,11 @@ html body :is(.armix-stream-dialog .armix-stream-controls,.armix-audio-dialog .a
 OPERATOR_CSS = """
 /* FX Rack V2 balanced processing/fader console, same rail/strip/Master tokens.
    At very short heights preserve minimum usable controls and scroll vertically. */
-.console-pane{overflow-y:auto!important;overflow-x:hidden!important}
+/* Use the complete mixer width on Windows classic-scrollbar and overlay
+   scrollbar platforms. Keep genuine vertical scrolling for short windows:
+   wheel, touch, keyboard focus and scrollIntoView still work. */
+.console-pane{overflow-y:auto!important;overflow-x:hidden!important;scrollbar-width:none}
+.console-pane::-webkit-scrollbar{width:0;height:0}
 .console-body{min-height:610px!important;
   --v13-fader-h:max(130px,calc(50% - var(--pan-h) - var(--switch-h) - var(--footer-h)))!important;
   --ux-fx-balanced-h:max(164px,calc(50% - var(--identity-h) - var(--route-h) - var(--send-h)));
@@ -740,12 +744,12 @@ function openChannelIdentity(t,anchor){""",
     chrome, removed = re.subn(r"\.plugin-footer button,\s*", "", chrome)
     if removed != 14:
         raise ValueError("Plugin Manager hardware key selector inventory drift")
-    # V2.11: compact nameplate and shared footer budget; retain the original
+    # Edge-to-edge: reclaim unused nameplate space within the existing 44px budget; retain the original
     # rail/strip/MAIN sizing contract and measured allocator.
     chrome = once(chrome, "--identity-h:25px!important;--footer-h:48px!important;",
         "--identity-h:25px!important;--footer-h:44px!important;", "compact footer budget")
     chrome = once(chrome, "height:33px!important;min-height:33px!important;flex:0 0 33px!important;",
-        "height:30px!important;min-height:30px!important;flex:0 0 30px!important;", "compact footer nameplate")
+        "height:auto!important;min-height:0!important;flex:1 1 0!important;", "full-height footer nameplate")
     # Replace the former dark-blue plate recipe in its existing owner.
     # Keep later hardware key, selection and WIRE rules intact; the final
     # material block follows them so the whole surface uses one grain.
