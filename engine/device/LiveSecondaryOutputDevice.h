@@ -145,7 +145,11 @@ public:
     bool arm(bool requested) {
         if(!requested) {disarm();return true;}
         if(!ready() || faulted())return false;
-        // Explicit re-arm is a new PCM generation, not merely a bool. Old
+        // ARM is a desired state, not a reset request. Repeated ARM on a
+        // healthy authorized endpoint preserves the producer ticket, FIFO
+        // history and ASRC phase. A real STOP/fault/source change revokes it.
+        if(captureProducerTicket())return true;
+        // A genuine re-arm is a new PCM generation, not merely a bool. Old
         // primary DSP blocks and consumer callbacks cannot enter the reset ring.
         const auto ticket=admission_.beginRearm();
         ready_.store(false,std::memory_order_release);

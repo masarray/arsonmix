@@ -99,8 +99,22 @@ def audit_geometry(page, title):
                 if(s.boxShadow!=='none'||s.borderLeftColor!=='rgba(0, 0, 0, 0)'||s.borderRightColor!=='rgb(29, 32, 35)'||
                    (!strip.classList.contains('selected')&&(a.boxShadow!=='none'||a.backgroundColor!=='rgba(0, 0, 0, 0)')))
                     problems.push('non-coplanar channel seam '+strip.dataset.id);
-                if(strip.classList.contains('selected')&&a.borderTopWidth!=='2px')
-                    problems.push('selected channel rim missing');
+                if(strip.classList.contains('selected')){
+                    // Final owner (mixer-wire-dots.css) intentionally uses a
+                    // 1px, 58% optical rim over the assembled console.
+                    const expected=document.createElement('span');
+                    expected.style.color='var(--ch,#7ed5e4)';
+                    strip.append(expected);
+                    const color=getComputedStyle(expected).color;
+                    expected.remove();
+                    if(a.content==='none'||a.pointerEvents!=='none'||a.position!=='absolute'||
+                       Number(a.zIndex)<60||a.opacity!=='0.58'||
+                       !['Top','Right','Bottom','Left'].every(side=>
+                           a['border'+side+'Width']==='1px'&&a['border'+side+'Style']==='solid'&&
+                           a['border'+side+'Color']===color))
+                        problems.push('selected channel rim missing '+strip.dataset.id+
+                            ' width='+a.borderTopWidth+' opacity='+a.opacity+' color='+a.borderTopColor);
+                }
             }
         }else if(!getComputedStyle(strips[0]).boxShadow.includes('inset'))
             problems.push('missing historical metallic strip edge');
