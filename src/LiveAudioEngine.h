@@ -455,6 +455,11 @@ public:
         if(!secondaryOutput_.armed()||!d||secondaryOutput_.endpointId().empty())return {};
         return SecondaryResumeIntent{secondaryOutput_.name(),d->getName(),secondaryOutput_.endpointId()};
     }
+    // CONTROL preflight: the currently admitted native PCM revision and
+    // physical mapping must have been observed by a completed callback.
+    bool verifiedMainPlaybackObserved() const noexcept {
+        return !dryRoutingLab_.channelIdPhysicalPcmActive()||dryRoutingLab_.nativeBusOutputObserved();
+    }
     bool secondaryResumeReady() const noexcept {
         return directFence_.permitted()&&dryRoutingLab_.hasExplicitRoute()&&dryRoutingLab_.ready()&&
             !dryRoutingLab_.nativeBusPatchAwaitingCallback()&&!handoff_.busy()&&

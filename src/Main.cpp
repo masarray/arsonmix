@@ -4520,6 +4520,7 @@ private:
         if(nativeShowBusy_||studioBackupBusy_||
            (engine_.secondaryArmed()&&!continuing)||
            !engine_.secondaryResumeReady()||
+           !engine_.verifiedMainPlaybackObserved()||
            engine_.diagnosticRoute()!=armix::diagnostics::Route::normal)return;
         const auto revision=engine_.outputArmRevision();
         if(autoMainCheckedRevision_==revision)return;
@@ -4638,7 +4639,7 @@ private:
         }
 
         const bool previousMixerBound=engine_.hasBoundMixerRoute();
-        const bool previousMonitor=engine_.isMonitorEnabled();
+        const bool previousMonitor=engine_.wantsMainContinuation()&&!operatorOutputMuted_;
         const auto streamIntent=engine_.captureSecondaryResumeIntent();
         const auto streamGeneration=secondaryRetry_.generation();
         // Apply is itself consent to the requested device transaction. Pause
@@ -5295,6 +5296,7 @@ private:
             return;
         }
         if(deviceApply_.busy()||mixerSessionWorker_.busy()||!engine_.secondaryResumeReady()||
+           !engine_.verifiedMainPlaybackObserved()||
            (p.waitForMain&&!engine_.isMonitorEnabled()))return;
         auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::asioRecovery);
         if(!lease)return;
@@ -7113,6 +7115,24 @@ private:
            engine_.hasRuntimeFxFault()){
             if(job.committed){
                 if(!engine_.allOutputsDisarmed()){
+                    // A late callback receipt is not an operator STOP. Keep
+                    // the installed revision, gate outputs and let the same
+                    // verified MAIN/secondary continuation service resume.
+                    if(engine_.nativeTopologyMatches(job.epoch,job.revision)&&
+                       !engine_.hasRuntimeFxFault()) {
+                        const bool resume=engine_.wantsMainContinuation()&&!operatorOutputMuted_;
+                        const auto stream=engine_.captureSecondaryResumeIntent();
+                        engine_.setOutputMuted(true);
+                        engine_.disarmSecondaryOutput();
+                        if(resume)requestAutomaticMain(false);
+                        if(stream)pendingVendorStream_=PendingVendorStream{*stream,
+                            job.epoch,engine_.outputArmRevision(),
+                            static_cast<std::uint64_t>(monotonicMilliseconds())+5000,resume};
+                        engine_.finishPhysicalBusPatchFade(resume||stream.has_value());
+                        diagnostics_.record("MAIN_RECOVERY_PENDING","Rack callback receipt delayed; installed graph retained");
+                        emitApprovedNativeSnapshot();
+                        return finishRackTransition("Rack installed; waiting for verified playback recovery.");
+                    }
                     setOutputHoldReason("FX_PLAYBACK_UNVERIFIED");
                     autoMainEpoch_=0;
                     cancelSecondaryContinuity();

@@ -223,7 +223,7 @@ test('ASIO vendor panel preserves operator desire and only resumes the same veri
  assert.match(p,/engine_\.beginManualAudioSetup\(true\)/);
  assert.match(p,/returned->getName\(\)==driverName/);
  assert.match(p,/sameDriver && finishAudioSetupAndRecoverMixer\(\)/);
- assert.match(p,/resume&&!operatorOutputMuted_&&!panelError\)requestAutomaticMain\(false\)/);
+ assert.match(p,/resume&&!operatorOutputMuted_&&engine_\.wantsMainContinuation\(\)\)requestAutomaticMain\(false\)/);
  assert.match(p,/ASIO_PANEL_BEGIN/);
  assert.doesNotMatch(p,/setOutputHoldReason|operatorOutputMuted_\s*=|setMonitorEnabled\(true\)/);
  const restore=main.split('juce::String restoreSavedMixerSession(')[1].split('juce::String saveMixerSession(')[0];
@@ -611,6 +611,8 @@ test('verified MAIN authorization survives temporary publication mute but not ST
  assert.match(a,/engine_\.mayResumeVerifiedMainEpoch\(mainAuthorizedEpoch_,operatorOutputMuted_\)/);
  assert.match(a,/if\(autoMainEpoch_==0 && continuing && !engine_\.isMonitorEnabled\(\)\)/);
  assert.match(a,/!engine_\.secondaryResumeReady\(\)/);
+ assert.match(a,/!engine_\.verifiedMainPlaybackObserved\(\)/);
+ assert.match(engine,/return !dryRoutingLab_\.channelIdPhysicalPcmActive\(\)\|\|dryRoutingLab_\.nativeBusOutputObserved\(\)/);
  assert.match(a,/!engine_\.wantsMainContinuation\(\)/);
  assert.match(a,/engine_\.setMonitorEnabled\(true\);\s*mainAuthorizedEpoch_=engine_\.dryRoutingLabEpoch\(\)/);
  assert.match(main,/if\(reason!=nullptr\)mainAuthorizedEpoch_=0/);
@@ -618,4 +620,16 @@ test('verified MAIN authorization survives temporary publication mute but not ST
  const d=main.split('if(action=="secondaryOutputSplit")')[1].split('if(action=="secondaryOutputEnable"')[0];
  assert.match(d,/engine_\.setOutputMuted\(true\);\s*engine_\.disarmSecondaryOutput\(\)/);
  assert.doesNotMatch(d,/setMonitorEnabled\(false\)/);
+});
+
+test('late committed rack callback waits for exact native readback without clearing RUNNING',()=>{
+ const s=main.split('void serviceRackTransition()')[1].split('void runRackFileOperation(')[0];
+ const late=s.slice(s.indexOf('if(engine_.nativeTopologyMatches(job.epoch,job.revision)&&'),s.indexOf('setOutputHoldReason("FX_PLAYBACK_UNVERIFIED")'));
+ assert.match(late,/!engine_\.hasRuntimeFxFault\(\)/);
+ assert.match(late,/engine_\.setOutputMuted\(true\)/);
+ assert.match(late,/if\(resume\)requestAutomaticMain\(false\)/);
+ assert.match(late,/engine_\.finishPhysicalBusPatchFade\(resume\|\|stream.has_value\(\)\)/);
+ assert.doesNotMatch(late,/setMonitorEnabled\(false\)|setOutputHoldReason/);
+ const vendor=main.split('void serviceVendorStreamRecovery()')[1].split('void ')[0];
+ assert.match(vendor,/!engine_\.verifiedMainPlaybackObserved\(\)/);
 });

@@ -2396,7 +2396,7 @@ test("P0 same-VB-Cable feedback is blocked before native MAIN arm",()=>{
  assert.match(engine,/MONITOR OFF: VB-Cable capture\/playback self-loop/);
  assert.match(bridge,/const virtualCableFeedbackPair=/);
  const native=read("src/Main.cpp");
- assert.match(native,/const bool requireInput=autoMainRequiresInput_ &&\s*!engine_\.hasVerifiedExternalOutputIntent\(\)/);
+ assert.match(native,/const bool requireInput=autoMainRequiresInput_ &&\s*!engine_\.wantsMainContinuation\(\) &&\s*!engine_\.hasVerifiedExternalOutputIntent\(\)/);
   assert.ok(native.includes("const auto fault=engine_.liveOutputArmFault(requireInput);"));
   assert.ok(native.includes("protectKnownFeedbackLoop(fault);"));
  assert.match(native,/autoMainEpoch_!=engine_\.dryRoutingLabEpoch\(\)/);
@@ -4157,7 +4157,7 @@ test("O2 SOURCE ONLY confirmed ASIO EXTERNAL OUT auto-arms without a second Moni
  assert.match(native,/approvedNativeSnapshot\(state\)/);
  assert.match(native,/setOutputHoldReason\(arm\?nullptr:"OPERATOR_STOP"\); \/\/ explicit user control/);
  assert.match(native,/if\(operatorOutputMuted_\)\{autoMainEpoch_=0;return;\}/);
- assert.match(native,/autoMainRequiresInput_ &&\s*!engine_\.hasVerifiedExternalOutputIntent\(\)/);
+ assert.match(native,/autoMainRequiresInput_ &&\s*!engine_\.wantsMainContinuation\(\) &&\s*!engine_\.hasVerifiedExternalOutputIntent\(\)/);
  assert.match(engine,/bool hasVerifiedExternalOutputIntent\(\) const noexcept/);
  assert.match(routing,/externalOutputEpoch_!=epoch\(\)/);
  assert.match(routing,/externalOutputVerified_\.empty\(\)/);
@@ -8981,7 +8981,7 @@ test("Split MAIN can return to verified ASIO after Windows STOP or endpoint loss
  assert.match(section,/\(bool\(enable\)&&!intent\)/);
  assert.match(section,/\(engine_\.secondaryArmed\(\)&&!intent\)/);
  assert.match(section,/if\(intent\)pendingVendorStream_=PendingVendorStream/);
- assert.match(section,/if\(resumeHardware\)requestAutomaticMain\(false\)/);
+ assert.match(section,/if\(resumeHardware&&engine_\.wantsMainContinuation\(\)&&!operatorOutputMuted_\)\s*requestAutomaticMain\(false\)/);
  assert.match(section,/ack->setProperty\("resumeSecondary",resumeSecondary\)/);
  assert.match(bridge,/extraPending\.resumeSecondary=ack\.resumeSecondary/);
 });
