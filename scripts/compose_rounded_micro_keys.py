@@ -68,7 +68,14 @@ def apply_rounded_micro_keys(assets: Path) -> None:
         <path d="M18.129 50 A31.871 31.871 0 0 1 81.871 50" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width=".55"/>
         </svg>""")
 
-    def palette(state="off"):
+    def rack_material(led):
+        # Small circles need a wide solid emission band, not subpixel stops.
+        return svg_url(f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22">
+        <circle cx="11" cy="11" r="10.5" fill="#202326" stroke="#6b7074" stroke-width="1"/>
+        <circle cx="11" cy="11" r="8.2" fill="#141719" stroke="{led}" stroke-width="2"/>
+        </svg>""")
+
+    def palette(state="off", rack=False):
         colors = {
             "on": ("#38f568","#83ff9b","#159f3b","#194b28","#38f568"),
             "delete": ("#e83c48","#ff6971","#a52232","#4c1920","#ff737b"),
@@ -77,7 +84,7 @@ def apply_rounded_micro_keys(assets: Path) -> None:
         }
         led, bright, mid, dim, ink = colors[state]
         return (f'--fx-led:{led};--fx-led-bright:{bright};--fx-led-mid:{mid};'
-                f'--fx-led-dim:{dim};--fx-ink:{ink};--fx-material:{material(led,bright,mid,dim)};')
+                f'--fx-led-dim:{dim};--fx-ink:{ink};--fx-material:{rack_material(led) if rack else material(led,bright,mid,dim)};')
 
     def cap(selector, size):
         return f'''{selector}::after{{
@@ -103,9 +110,9 @@ def apply_rounded_micro_keys(assets: Path) -> None:
     # FX power and remove share the face; phase and format retain their sprites.
     global_key = rack_key.replace('.console-body', '.console-body.global-fx-bypassed')
     css += '\n/* FX Rack V2.6: 24x24 hit box, circular 22px face. */\n'
-    css += f'{rack_key}{{{palette()}background:transparent;box-shadow:none;isolation:isolate;color:var(--fx-ink);}}\n'
-    css += f'{rack_key}[aria-pressed="true"]{{{palette("on")}}}\n'
-    css += f'{global_key}{{{palette()}color:var(--fx-ink);background:transparent;}}\n'
+    css += f'{rack_key}{{{palette(rack=True)}background:transparent;box-shadow:none;isolation:isolate;color:var(--fx-ink);}}\n'
+    css += f'{rack_key}[aria-pressed="true"]{{{palette("on", rack=True)}}}\n'
+    css += f'{global_key}{{{palette(rack=True)}color:var(--fx-ink);background:transparent;}}\n'
     css += f'{rack_key}{{width:24px!important;min-width:24px!important;max-width:24px!important;height:24px!important;min-height:24px!important;max-height:24px!important;}}\n'
     css += cap(rack_key, 22)
     css += glyph(rack_key, 13.5)
@@ -118,8 +125,8 @@ def apply_rounded_micro_keys(assets: Path) -> None:
     # during the existing native button press. Never use aria-pressed or
     # change the click action or global FX state.
     remove_key = '.app .console-body .strip button.mx-util-key[data-util-kind="fx-remove"]'
-    css += f'{remove_key}{{{palette()}--fx-ink:#c1b8bb;background:transparent;box-shadow:none;isolation:isolate;color:var(--fx-ink);}}\n'
-    css += f'{remove_key}:active:not(:disabled){{{palette("delete")}background:transparent;border:0;box-shadow:none;color:var(--fx-ink);}}\n'
+    css += f'{remove_key}{{{palette(rack=True)}--fx-ink:#c1b8bb;background:transparent;box-shadow:none;isolation:isolate;color:var(--fx-ink);}}\n'
+    css += f'{remove_key}:active:not(:disabled){{{palette("delete", rack=True)}background:transparent;border:0;box-shadow:none;color:var(--fx-ink);}}\n'
     css += f'{remove_key}{{width:24px!important;min-width:24px!important;max-width:24px!important;height:24px!important;min-height:24px!important;max-height:24px!important;}}\n'
     css += cap(remove_key, 22)
     css += glyph(remove_key, 14)
