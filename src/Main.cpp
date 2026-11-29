@@ -5216,6 +5216,24 @@ private:
             if(afterFade&&!attempted)engine_.finishPhysicalBusPatchFade(true);
             emitPhysicalBusOutputAck(args,error);
     }
+    // No new recovery owner: park the existing endpoint intent until the
+    // retained ASIO document is positively reattached. Never carry a stale
+    // lease across an arbitrary Show, device selection or offline edit.
+    std::optional<SecondaryContinuity> retainedSecondaryContinuity() {
+        if(nativeShowBusy_||studioBackupBusy_||retainedOfflineFxActive_||
+           pendingRetainedFxCapture_||pendingSecondaryStop_||
+           vendorSafeRecoveryActive()||engine_.hasRuntimeFxFault())return {};
+        if(pendingVendorStream_) {
+            const auto& p=*pendingVendorStream_;
+            if(engine_.retainedSecondaryIntentMatches(p.intent,p.epoch))
+                return SecondaryContinuity{p.intent,p.epoch,p.revision,p.waitForMain};
+            return {};
+        }
+        if(secondaryContinuity_&&engine_.retainedSecondaryIntentMatches(
+                secondaryContinuity_->intent,secondaryContinuity_->epoch))
+            return secondaryContinuity_;
+        return {};
+    }
     void serviceSecondaryContinuity() {
         if(pendingVendorStream_||deviceApply_.busy())return; // existing transaction owns recovery
         const auto epoch=engine_.dryRoutingLabEpoch(),revision=engine_.outputArmRevision();
@@ -5231,6 +5249,10 @@ private:
             return;
         }
         if(!secondaryContinuity_)return;
+        if(retainedSecondaryContinuity()) {
+            secondaryRetry_.fault(static_cast<std::uint64_t>(monotonicMilliseconds()));
+            return; // no endpoint open until fresh verified PCM publication
+        }
         if(secondaryContinuity_->epoch!=epoch||secondaryContinuity_->revision!=revision||
            nativeShowBusy_||studioBackupBusy_||retainedOfflineFxActive_||
            pendingRetainedFxCapture_||engine_.hasRuntimeFxFault()||
@@ -5278,6 +5300,12 @@ private:
     }
     void serviceVendorStreamRecovery() {
         if(!pendingVendorStream_)return;
+        if(auto parked=retainedSecondaryContinuity()) {
+            secondaryContinuity_=std::move(*parked);
+            pendingVendorStream_.reset();
+            secondaryRetry_.fault(static_cast<std::uint64_t>(monotonicMilliseconds()));
+            return;
+        }
         const auto& p=*pendingVendorStream_;
         if(engine_.dryRoutingLabEpoch()!=p.epoch||
            engine_.outputArmRevision()!=p.revision||nativeShowBusy_||studioBackupBusy_||
@@ -12830,6 +12858,8 @@ private:
                 "Reattach verified active pins without reopening; inactive pins need Audio I/O Apply");
         // Automatic recovery must not serialize and instantiate an entire
         // retained VST3 graph on a GUI timer. Reuse exact same-format leases.
+        auto stream=retainedSecondaryContinuity();
+        const auto streamGeneration=secondaryRetry_.generation();
         const auto error=engine_.reattachRetainedAsioMixer()?juce::String{}:
             juce::String("Retained mixer needs verified Audio I/O Apply");
         if(error.isNotEmpty()) {
@@ -12851,6 +12881,19 @@ private:
         if((previousMain || engine_.wantsMainContinuation()) && !operatorOutputMuted_)
             requestAutomaticMain(false);
         if(engine_.isMonitorEnabled())mixerSessionStatus_="RESTORED_MONITORING";
+        if(stream&&streamGeneration==secondaryRetry_.generation()&&!pendingSecondaryStop_&&
+           engine_.retokenReattachedSecondaryIntent(stream->intent)) {
+            pendingVendorStream_.reset();
+            // Use the existing readback-gated retry; no vendor open in
+            // the reattach transaction and no old PCM producer ticket.
+            stream->epoch=engine_.dryRoutingLabEpoch();
+            stream->revision=engine_.outputArmRevision();
+            stream->waitForMain=stream->waitForMain||
+                (engine_.wantsMainContinuation()&&!operatorOutputMuted_);
+            secondaryContinuity_=std::move(*stream);
+            secondaryRetry_.fault(static_cast<std::uint64_t>(monotonicMilliseconds()));
+            diagnostics_.record("SECONDARY_ASIO_REBIND_PENDING","Retained source and endpoint; waiting for PCM readback");
+        }
         diagnostics_.record("ASIO_REATTACHED","Verified driver and current MAIN pair");
         emitApprovedNativeSnapshot();
     }

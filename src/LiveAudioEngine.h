@@ -449,11 +449,35 @@ public:
     struct SecondaryResumeIntent {
         juce::String name,driver;
         std::wstring endpointId;
+        std::uint64_t workspace=0,source=0;
     };
     std::optional<SecondaryResumeIntent> captureSecondaryResumeIntent() {
         auto* d=deviceManager_.getCurrentAudioDevice();
-        if(!secondaryOutput_.armed()||!d||secondaryOutput_.endpointId().empty())return {};
-        return SecondaryResumeIntent{secondaryOutput_.name(),d->getName(),secondaryOutput_.endpointId()};
+        if(!secondaryOutput_.armed()||!d||secondaryOutput_.endpointId().empty()||
+           !secondaryProgrammeSourceValid())return {};
+        return SecondaryResumeIntent{secondaryOutput_.name(),d->getName(),secondaryOutput_.endpointId(),
+            dryRoutingLab_.programmeWorkspace(),secondaryProgrammeSource_.load(std::memory_order_acquire)};
+    }
+    // CONTROL only, also safe while the device object is absent. The old
+    // accepted ASIO identity is checked again by reattachRetainedAsioMixer().
+    bool retainedSecondaryIntentMatches(const SecondaryResumeIntent& intent,
+                                        std::uint64_t capturedEpoch) const noexcept {
+        return secondaryOutput_.faulted() && !secondaryOutput_.armed() &&
+            hasRetainedNativeSession() && acceptedMixerBinding_ &&
+            acceptedMixerBinding_->backend=="ASIO" &&
+            acceptedMixerBinding_->playback==intent.driver &&
+            asioPinnedRegistration_.valid() && !intent.endpointId.empty() &&
+            armix::device::mayCarrySecondaryAcrossDeviceEpoch(capturedEpoch,retainedNativeEpoch(),
+                dryRoutingLabEpoch(),intent.workspace,dryRoutingLab_.programmeWorkspace(),
+                intent.source,secondaryProgrammeSource_.load(std::memory_order_acquire));
+    }
+    // Only the caller that successfully reattached the retained document
+    // may retoken this parked intent. Never silently fall back to MAIN.
+    bool retokenReattachedSecondaryIntent(SecondaryResumeIntent& intent) {
+        if(!secondarySourceMatches(intent)||!secondaryProgrammeSourceValid()||
+           intent.source!=secondaryProgrammeSource_.load(std::memory_order_acquire))return false;
+        intent.workspace=dryRoutingLab_.programmeWorkspace();
+        return true;
     }
     // CONTROL preflight: the currently admitted native PCM revision and
     // physical mapping must have been observed by a completed callback.
@@ -749,6 +773,12 @@ public:
            !hasRetainedNativeSession() || !allOutputsDisarmed() ||
            !directFence_.permitted() || handoff_.busy() ||
            !sameRetainedAsioDriver())return false;
+        const auto oldEpoch=retainedNativeEpoch();
+        const auto oldWorkspace=dryRoutingLab_.programmeWorkspace();
+        const auto programme=secondaryProgrammeSource_.load(std::memory_order_acquire);
+        const bool keepProgramme=programme!=0 &&
+            secondaryProgrammeEpoch_.load(std::memory_order_acquire)==oldEpoch &&
+            secondaryProgrammeWorkspace_.load(std::memory_order_acquire)==oldWorkspace;
         armix::session::MixerSessionDocument document;
         if(!dryRoutingLab_.describeRetainedAsioSession(document))return false;
         document.binding=*acceptedMixerBinding_;
@@ -761,6 +791,14 @@ public:
            !dryRoutingLab_.rebindRetainedAsioSession(std::move(document),inspected.pins,
                                                     inspected.live.frames))return false;
         acceptedMixerBinding_=std::move(inspected.live);
+        // Same retained document and stable ChannelId only. Full restores
+        // still invalidate programme selection; a deleted/ineligible source
+        // stays invalid instead of redirecting the broadcast to MAIN.
+        if(keepProgramme && dryRoutingLab_.programmeSourceEligible(armix::mixer::ChannelId{programme})) {
+            secondaryProgrammeEpoch_.store(inspected.pins.epoch,std::memory_order_release);
+            secondaryProgrammeWorkspace_.store(dryRoutingLab_.programmeWorkspace(),std::memory_order_release);
+            secondaryProgrammeAppliedTicket_.store(0,std::memory_order_release);
+        }
         if(resetIndependent)setMonitorEnabled(false); // explicit re-arm after changed timing domain
         return true;
     }

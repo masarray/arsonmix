@@ -61,6 +61,20 @@ private:
     std::atomic<bool> desired_{false}, interrupted_{false};
 };
 
+// A device epoch is disposable; the accepted mixer workspace and selected
+// programme are not. This proof grants only permission to carry intent,
+// never a producer ticket or permission to open a different driver.
+constexpr bool mayCarrySecondaryAcrossDeviceEpoch(
+        std::uint64_t capturedEpoch, std::uint64_t retainedEpoch,
+        std::uint64_t liveEpoch, std::uint64_t capturedWorkspace,
+        std::uint64_t liveWorkspace, std::uint64_t capturedSource,
+        std::uint64_t selectedSource) noexcept {
+    return capturedEpoch!=0 && retainedEpoch==capturedEpoch &&
+        liveEpoch!=0 && liveEpoch!=capturedEpoch &&
+        capturedWorkspace!=0 && capturedWorkspace==liveWorkspace &&
+        capturedSource==selectedSource;
+}
+
 // Secondary output authorization is captured BEFORE a primary render, not
 // when its PCM eventually arrives at the independent sink. One CONTROL
 // writer prepares/authorizes; callback/device faults may revoke concurrently.

@@ -685,3 +685,27 @@ test('fenced callbacks publish liveness without PCM or bypassing endpoint author
  assert.match(offline,/engine_\.directCallbackCount\(\)/);
  assert.match(offline,/!engine_\.verifiedRetainedWasapiReturn\(\)/);
 });
+
+test('spontaneous ASIO epoch loss parks STREAM only for the exact retained workspace/source and rekeys after verified reattach',()=>{
+ const proof=engine.split('bool retainedSecondaryIntentMatches(')[1].split('bool retokenReattachedSecondaryIntent(')[0];
+ assert.match(proof,/secondaryOutput_\.faulted\(\).*?!secondaryOutput_\.armed\(\)/s);
+ assert.match(proof,/acceptedMixerBinding_->playback==intent.driver/);
+ assert.match(proof,/mayCarrySecondaryAcrossDeviceEpoch\(capturedEpoch,retainedNativeEpoch\(\)/);
+ const reattach=engine.split('bool reattachRetainedAsioMixer()')[1].split('bool hasPristineSilentMixerAwaitingAsio()')[0];
+ assert.match(reattach,/secondaryProgrammeWorkspace_\.load\(std::memory_order_acquire\)==oldWorkspace/);
+ assert.ok(reattach.indexOf('rebindRetainedAsioSession')<reattach.indexOf('secondaryProgrammeEpoch_.store'));
+ assert.match(reattach,/keepProgramme && dryRoutingLab_\.programmeSourceEligible/);
+ const parked=main.split('std::optional<SecondaryContinuity> retainedSecondaryContinuity()')[1].split('void serviceSecondaryContinuity()')[0];
+ assert.match(parked,/pendingSecondaryStop_/);
+ assert.match(parked,/retainedOfflineFxActive_/);
+ assert.match(parked,/engine_\.retainedSecondaryIntentMatches\(p.intent,p.epoch\)/);
+ const recovery=main.split('void serviceAsioMixerRestart()')[1].split('// Load only the previously committed device XML')[0];
+ assert.ok(recovery.indexOf('auto stream=retainedSecondaryContinuity()')<recovery.indexOf('engine_.reattachRetainedAsioMixer()'));
+ assert.ok(recovery.indexOf('engine_.reattachRetainedAsioMixer()')<recovery.indexOf('engine_.retokenReattachedSecondaryIntent'));
+ assert.match(recovery,/streamGeneration==secondaryRetry_\.generation\(\)&&!pendingSecondaryStop_/);
+ assert.match(recovery,/stream->epoch=engine_\.dryRoutingLabEpoch\(\)/);
+ assert.doesNotMatch(recovery,/restoreSecondaryOutput\(|enableSecondaryOutput\(/);
+ const retry=main.split('void serviceSecondaryContinuity()')[1].split('void serviceVendorStreamRecovery()')[0];
+ assert.ok(retry.indexOf('if(retainedSecondaryContinuity())')<retry.indexOf('cancelSecondaryContinuity();',retry.indexOf('if(!secondaryContinuity_)return;')));
+ assert.match(retry,/!engine_\.verifiedMainPlaybackObserved\(\)/);
+});

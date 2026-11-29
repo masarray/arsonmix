@@ -83,6 +83,18 @@ int main() {
     output.operatorRequested(false);
     assert(!output.mayResumeVerifiedEpoch(18,18,false));
 
+    // STOP/START may advance the device epoch more than once. Only a
+    // retained owner, unchanged workspace and exact selected source carry intent.
+    static_assert(mayCarrySecondaryAcrossDeviceEpoch(17,17,19,3,3,42,42));
+    static_assert(mayCarrySecondaryAcrossDeviceEpoch(17,17,19,3,3,0,0));
+    static_assert(!mayCarrySecondaryAcrossDeviceEpoch(17,17,17,3,3,42,42));
+    static_assert(!mayCarrySecondaryAcrossDeviceEpoch(17,18,19,3,3,42,42));
+    static_assert(!mayCarrySecondaryAcrossDeviceEpoch(17,17,19,3,4,42,42));
+    static_assert(!mayCarrySecondaryAcrossDeviceEpoch(17,17,19,3,3,42,0));
+    static_assert(!mayCarrySecondaryAcrossDeviceEpoch(17,17,19,3,3,0,42));
+    static_assert(!mayCarrySecondaryAcrossDeviceEpoch(0,0,19,3,3,42,42));
+    static_assert(!mayCarrySecondaryAcrossDeviceEpoch(17,17,19,0,0,42,42));
+
     // Capture before render; disarm/re-arm during the render is a hard
     // session boundary even when the same WASAPI name/rate is selected.
     SecondaryOutputGeneration sink;
