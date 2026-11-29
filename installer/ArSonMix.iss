@@ -46,8 +46,9 @@ CloseApplications=no
 RestartApplications=no
 ; The vendor can queue driver files for the next boot. Setup still opens ArSonMix.
 RestartIfNeededByRun=no
-; Clean only the exact legacy top-level documents installed by <= alpha.24.
+; Clean only explicitly retired installer-owned paths (documents and links).
 ; No wildcards, recursion, Studio data, shows, presets or third-party dirs.
+; Per-user Start Menu only; do not touch other accounts, pinned links or Desktop.
 ; Inno processes [InstallDelete] before [Files], including in-place upgrades.
 [InstallDelete]
 Type: files; Name: "{app}\LICENSE"
@@ -57,6 +58,12 @@ Type: files; Name: "{app}\LICENSE-SIGNALSMITH-LINEAR.txt"
 Type: files; Name: "{app}\OFL-LICENSE-Inter.txt"
 Type: files; Name: "{app}\THIRD_PARTY_8D_SONKU_HRTF.md"
 Type: files; Name: "{app}\README.md"
+; Retire the old flat Start Menu entries on clean install, update and repair.
+Type: files; Name: "{autoprograms}\Start ArSonMix with Recovery Profile.lnk"
+Type: files; Name: "{autoprograms}\Archive ArSonMix Mixer Session.lnk"
+Type: files; Name: "{autoprograms}\Repair ArSonMix.lnk"
+Type: files; Name: "{autoprograms}\Diagnose ArSonMix Startup.lnk"
+Type: files; Name: "{autoprograms}\Install optional VB-CABLE (Administrator approval required).lnk"
 [Files]
 ; The vendor standard cable ZIP is kept AS IS, with mandatory attribution.
 ; Do not redistribute extra A+B / C+D driver packages.
@@ -91,16 +98,16 @@ Source: "..\web\assets\fonts\OFL-LICENSE-Inter.txt"; Flags: dontcopy
 Source: "{#SourceRoot}\FactoryFX\*"; DestDir: "{app}\FactoryFX"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 [Icons]
 Name: "{autoprograms}\ArSonMix"; Filename: "{app}\ArSonMix.exe"; WorkingDir: "{app}"
+; Keep a single normal launcher; group non-destructive support actions separately.
+; Emergency session archive and alternate browser profile remain support-only CLI.
 ; User-facing fallback when the main EXE cannot even open. The helper
 ; authenticates the published current release and repairs in place.
-Name: "{autoprograms}\Repair ArSonMix"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\ArSonMixAutoUpdate.ps1"" -RecoveryMode"; WorkingDir: "{app}"
-Name: "{autoprograms}\Diagnose ArSonMix Startup"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\ArSonMixStartupDiagnostics.ps1"" -ShowReport"; WorkingDir: "{app}"
-Name: "{autoprograms}\Start ArSonMix with Recovery Profile"; Filename: "{app}\ArSonMix.exe"; Parameters: "--safe-webview-profile"; WorkingDir: "{app}"
-Name: "{autoprograms}\Archive ArSonMix Mixer Session"; Filename: "{app}\ArSonMix.exe"; Parameters: "--archive-mixer-session"; WorkingDir: "{app}"
+Name: "{autoprograms}\ArSonMix Support\Repair ArSonMix"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\ArSonMixAutoUpdate.ps1"" -RecoveryMode"; WorkingDir: "{app}"
+Name: "{autoprograms}\ArSonMix Support\Diagnose ArSonMix Startup"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File ""{app}\ArSonMixStartupDiagnostics.ps1"" -ShowReport"; WorkingDir: "{app}"
 ; VB-CABLE is optional. Its signed vendor setup requires an Administrator
 ; approval and an explicit Install Driver click. Offer a discoverable action
 ; instead of blocking installation or launching driver UI without consent.
-Name: "{autoprograms}\Install optional VB-CABLE (Administrator approval required)"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\ThirdParty\VB-Audio\ArSonMixVBCableInstall.ps1"" -Archive ""{app}\ThirdParty\VB-Audio\VBCABLE_Driver_Pack45.zip"" -ExpectedSha256 ""{#VBCableSha256}"""; WorkingDir: "{app}"
+Name: "{autoprograms}\ArSonMix Support\Install optional VB-CABLE (Administrator approval required)"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\ThirdParty\VB-Audio\ArSonMixVBCableInstall.ps1"" -Archive ""{app}\ThirdParty\VB-Audio\VBCABLE_Driver_Pack45.zip"" -ExpectedSha256 ""{#VBCableSha256}"""; WorkingDir: "{app}"
 ; Do not create a second copy of an already running mixer. Restart Manager
 ; preflight closes the prior verified app before [Files]; [Run] launches exactly
 ; one new executable only after a successful interactive install/update.

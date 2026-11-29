@@ -287,7 +287,7 @@ void showWebViewStartupError (const juce::String& detail)
     showRecoveryNotice("Mixer interface unavailable",
         "The offline mixer needs Microsoft Edge WebView2 Runtime.\n\n"+detail+
         "\n\nChoose Repair WebView2 to open the official Microsoft download. "
-        "You can also use Start ArSonMix with Recovery Profile or the --safe-webview-profile option.\n"
+        "If the problem persists, open Diagnose ArSonMix Startup under ArSonMix Support in the Start menu.\n"
         "Diagnostic: %LOCALAPPDATA%\\ArSonMix\\diagnostics\\startup-failure.txt",
         "Repair WebView2","Close",[](bool accepted){
             if(accepted)juce::URL("https://developer.microsoft.com/en-us/microsoft-edge/webview2/")
