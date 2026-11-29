@@ -53,6 +53,8 @@ def check_geometry(page,width,presentation):
      .map(k=>[k,read(e.querySelector('.'+k))])),
     cavity:read(e.querySelector('.fader-box'),'::before'),glass:read(e.querySelector('.meter-box'),'::after')};
   }""")
+  assert material['body']['shadow']=='none',(width,presentation,'coplanar channel body',material['body'])
+  assert strip.evaluate("""e=>{const s=getComputedStyle(e),a=getComputedStyle(e,'::after');return s.borderLeftColor==='rgba(0, 0, 0, 0)'&&s.borderRightColor==='rgb(65, 69, 72)'&&(e.classList.contains('selected')||a.boxShadow==='none'&&a.backgroundColor==='rgba(0, 0, 0, 0)');}"""),(width,presentation,'single neutral seam')
   for k in ('body','switch-section','fader-section'):
    assert material[k]['grain'] and material[k]['size'].split(', ')[1]=='256px 128px',(width,presentation,k,material[k])
   for k in ('route-section','pan-section','send-section','bottom-section','fader-workspace'):

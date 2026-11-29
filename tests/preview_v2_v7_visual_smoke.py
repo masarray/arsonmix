@@ -93,8 +93,17 @@ def audit_geometry(page, title):
               ' shadow='+before.boxShadow);
         if(Math.abs(parseFloat(getComputedStyle(well,'::after').width)-5)>.7)
             problems.push('original 5px fader tail aperture missing');
-        if(!getComputedStyle(strips[0]).boxShadow.includes('inset'))
-            problems.push('missing metallic strip edge');
+        if(published){
+            for(const strip of [...strips,m].filter(Boolean)){
+                const s=getComputedStyle(strip),a=getComputedStyle(strip,'::after');
+                if(s.boxShadow!=='none'||s.borderLeftColor!=='rgba(0, 0, 0, 0)'||
+                   (!strip.classList.contains('selected')&&(a.boxShadow!=='none'||a.backgroundColor!=='rgba(0, 0, 0, 0)')))
+                    problems.push('non-coplanar channel seam '+strip.dataset.id);
+                if(strip.classList.contains('selected')&&a.borderTopWidth!=='2px')
+                    problems.push('selected channel rim missing');
+            }
+        }else if(!getComputedStyle(strips[0]).boxShadow.includes('inset'))
+            problems.push('missing historical metallic strip edge');
         for(const [name, selector] of Object.entries(cells)){
             const cell=rail.querySelector(name==='identity'?'.rail-cell.identity':'.rail-cell.'+name);
             const panel=strips[0].querySelector(selector);

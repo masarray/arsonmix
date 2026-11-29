@@ -39,8 +39,10 @@ SPLIT_BOOTSTRAP = """
     // FX Rack V2.6: 30px header + four 30px modules + gaps/padding.
     // One rail allocator; never size to plugin count or hover.
     const fxReserve=164;
-    const bothExpanded=!root.classList.contains('collapsed-send')&&!root.classList.contains('collapsed-fx');
-    const minExpanded=bothExpanded?Math.max(680,Math.ceil(2*(identity+route+send+fxReserve))):0;
+    // Open FX needs its four-slot minimum even with WIRE folded.
+    // Otherwise short Windows-scaled viewports starve the fader half.
+    const fxExpanded=!root.classList.contains('collapsed-fx');
+    const minExpanded=fxExpanded?Math.max(root.classList.contains('collapsed-send')?610:680,Math.ceil(2*(identity+route+send+fxReserve))):0;
     const half=Math.round(Math.max(h,minExpanded)/2);
     const fxBase=Math.max(fxReserve,Math.round(half-identity-route-send));
     const boost=Math.min(12,Math.max(0,fxBase-fxReserve));
@@ -96,19 +98,19 @@ SATIN_CHASSIS_CSS = """
  --v13-send:#2d3033;--v13-lower:#2d3033;--v13-edge:#575c60;
 }
 .app .console-pane,.app .console-body,.app .tracks-viewport{background:#24272a!important}
-.app .console-body article.strip:is(.audio,.bus,.fx,.master){
- background:var(--armix-chassis)!important;
- background-size:100% 100%,256px 128px,100% 100%!important;
- border-right-color:var(--armix-edge-dark)!important;
- box-shadow:inset 1px 0 #575c6055,inset -1px 0 #17191b!important;
-}
+/* V2.10 continuous coplanar metal: one neutral seam on the right,
+   no vertical bevel or dark left band. Retain geometry, selected rim
+   and drag/drop marker from their existing owners. */
+.app .console-body article.strip:is(.audio,.bus,.fx,.master),
 .app .console-body article.strip:is(.audio,.bus,.fx,.master).selected{
  background:var(--armix-chassis)!important;
  background-size:100% 100%,256px 128px,100% 100%!important;
- box-shadow:inset 1px 0 #575c6055,inset -1px 0 #17191b!important;
+ border-left-color:transparent!important;
+ border-right-color:#414548!important;
+ box-shadow:none!important;
 }
 .app .console-body article.strip:not(.selected)::after{
- background:#17191b;box-shadow:-1px 0 #575c6033;
+ background:transparent!important;box-shadow:none!important;
 }
 /* Flush zones expose the SAME underlying continuous grain. The key socket,
    WIRE fold and fader shell had stronger, competing owners in V2.2. */
@@ -152,6 +154,14 @@ SATIN_CHASSIS_CSS = """
  background-size:100% 100%,256px 128px,100% 100%!important;
  box-shadow:inset 0 1px #777c8055,inset 0 -1px #0b0d0f,0 2px 2px #0009!important;
  border-color:#53585c!important;border-bottom-color:#101214!important;
+}
+/* Shallow gain control pocket. Knob and LED arc retain their own
+   artwork/relief, hit area and existing interaction logic. */
+.app .console-body article.strip .gain-view-body{
+ background:var(--armix-panel)!important;
+ background-size:100% 100%,256px 128px,100% 100%!important;
+ box-shadow:inset 0 2px 3px -1px #080a0bb3,inset 1px 0 #10121499,inset -1px -1px #777c8038!important;
+ border-radius:2px;
 }
 .app .console-body article.strip .fader-section{
  background:var(--armix-fader-deck)!important;
@@ -248,6 +258,7 @@ OPERATOR_CSS = """
   --v13-fader-h:max(130px,calc(50% - var(--pan-h) - var(--switch-h) - var(--footer-h)))!important;
   --ux-fx-balanced-h:max(164px,calc(50% - var(--identity-h) - var(--route-h) - var(--send-h)));
 }
+.console-body:not(.collapsed-fx){min-height:max(610px,var(--ux-expanded-min-h,610px))!important}
 .console-body:not(.collapsed-send):not(.collapsed-fx){min-height:max(680px,var(--ux-expanded-min-h,680px))!important}
 .console-body:not(.collapsed-route){--route-h:108px!important}
 .console-body.collapsed-route{--route-h:23px!important}

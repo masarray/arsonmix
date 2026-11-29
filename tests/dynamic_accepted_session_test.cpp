@@ -1753,7 +1753,29 @@ void verifyLiveParallelBusRetirement() {
         assert(rejected.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable&&q.acceptedRevision()==1);
         assert(q.render(epoch,pins,2,out[0].data(),out[1].data(),64,false,fx,out[2].data(),out[3].data()));
         assert(near(out[0][63],original));
+        // The ordinary fallback is a fresh candidate, not another fade.
+        // A declined physical gate preserves the exact old graph; an
+        // accepted one atomically installs the restored primary OUT and EXT.
+        assert(q.setExternalOutput(epoch,1,src,2,3,4));
+        int gates=0;
+        const auto fallback=[&](bool admit){
+            return q.commit(changed,exReq,1,epoch,epoch,true,{},false,false,nullptr,nullptr,
+                false,{},0,{},false,false,false,RetirementCommitMode::synchronous,
+                [&]{++gates;return admit;},4);
+        };
+        assert(!fallback(false).ok()&&gates==1&&q.acceptedRevision()==1);
+        assert(q.pollDeferredRetirement().fault!=Fault::retirementPending);
+        assert(q.render(epoch,pins,2,out[0].data(),out[1].data(),64,false,fx,
+            out[2].data(),out[3].data(),{},{},{},hw,4));
+        assert(near(out[0][63],original)&&near(out[4][63],.2f));
+        assert(fallback(true).ok()&&gates==2&&q.acceptedRevision()==2);
+        assert((q.externalOutput(epoch,2,src)==std::pair<int,int>{2,3}));
+        assert(q.render(epoch,pins,2,out[0].data(),out[1].data(),64,false,fx,
+            out[2].data(),out[3].data(),{},{},{},hw,4));
+        assert(near(out[0][63],.2f)&&near(out[1][63],.1f));
+        assert(near(out[4][63],.2f)&&near(out[5][63],.1f));
     }
+    std::puts("EXCLUSIVE_BUS_LATE_GATED_FALLBACK_PCM_PASS");
     std::puts("LIVE_PARALLEL_BUS_FX_RETIREMENT_PCM_PASS");
     std::puts("ASYNC_BUS_FX_RETIREMENT_SINGLE_RENDER_PCM_PASS");
 }
