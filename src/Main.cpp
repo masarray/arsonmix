@@ -5241,8 +5241,8 @@ private:
         const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
         secondaryRetry_.fault(now);
         if(!secondaryRetry_.due(now)||deviceApply_.busy()||mixerSessionWorker_.busy()||
-           !engine_.secondaryResumeReady()||
-           (secondaryContinuity_->waitForMain&&!engine_.isMonitorEnabled()))return;
+           !engine_.secondaryResumeReady()||!engine_.verifiedMainPlaybackObserved()||
+           (secondaryContinuity_->waitForMain&&!engine_.isMonitorEnabled()))return; // same PCM gate as vendor handoff
         auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::asioRecovery);
         if(!lease)return;
         const auto intent=secondaryContinuity_->intent;

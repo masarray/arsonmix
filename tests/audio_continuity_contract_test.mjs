@@ -634,6 +634,20 @@ test('late committed rack callback waits for exact native readback without clear
  assert.match(vendor,/!engine_\.verifiedMainPlaybackObserved\(\)/);
 });
 
+test('delayed STREAM recovery cannot bypass the initial native PCM readback gate',()=>{
+ const retry=main.split('void serviceSecondaryContinuity()')[1].split('void serviceVendorStreamRecovery()')[0];
+ const initial=main.split('void serviceVendorStreamRecovery()')[1].split('void showAsioControlPanel(')[0];
+ for(const stage of [retry,initial]) {
+  const gate=stage.indexOf('!engine_.verifiedMainPlaybackObserved()');
+  assert.ok(gate>=0&&gate<stage.indexOf('engine_.restoreSecondaryOutput(intent)'));
+  assert.match(stage,/!engine_\.secondaryResumeReady\(\)/);
+  assert.match(stage,/engine_\.outputArmRevision\(\)!=revision/);
+  assert.match(stage,/generation!=secondaryRetry_\.generation\(\)/);
+ }
+ assert.match(initial,/secondaryContinuity_=SecondaryContinuity\{p.intent,p.epoch,p.revision,p.waitForMain\}/);
+ assert.match(retry,/secondaryContinuity_->waitForMain&&!engine_\.isMonitorEnabled\(\)/);
+});
+
 test('retained WASAPI exact original endpoint can recover after an intermediate fallback fence',()=>{
  const inspect=engine.split('std::optional<WasapiBinding> inspectWasapiBinding(')[1].split('bool authorizeRetainedWasapiReturn()')[0];
  assert.match(inspect,/bool requireAuthorized=true/);

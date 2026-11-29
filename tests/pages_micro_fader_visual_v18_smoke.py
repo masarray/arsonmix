@@ -42,16 +42,21 @@ def check(page,path,label):
             assert face["width"]==face["height"]=="22px" and face["radius"]=="50%" and "radialGradient" in face["material"],(label,kind,"approved circular face",face)
         icon=button.locator("svg.mi-svg")
         assert icon.count()==1,(label,kind,"SVG Material icon missing")
-        assert icon.get_attribute("viewBox")=="0 0 24 24"
+        expected_viewbox="0 0 16 16" if kind=="phase" else "0 0 24 24"
+        assert icon.get_attribute("viewBox")==expected_viewbox,(label,kind,"SVG viewBox",icon.get_attribute("viewBox"))
     phase=page.locator(channel+" button.mx-util-key[data-util-kind='phase']")
-    icon_path=phase.locator("svg path").get_attribute("d")
-    assert icon_path.startswith("M6.99 11L3 15"),(label,"wrong Material swap_horiz icon")
+    # V2.7 composer replaces swap_horiz with the approved two-path Ø symbol.
+    def phase_paths():
+        return phase.locator("svg path").evaluate_all("paths=>paths.map(p=>p.getAttribute('d'))")
+    icon_path=phase_paths()
+    assert icon_path==["M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2Zm0 1.8a4.2 4.2 0 1 1 0 8.4 4.2 4.2 0 0 1 0-8.4Z",
+                       "M3 14 12 1l1.5 1L4.5 15Z"],(label,"wrong approved polarity icon",icon_path)
     old=phase.get_attribute("aria-pressed")
     b0=phase.bounding_box()
     page.locator(channel+" button.mx-util-key[data-util-kind='phase']").click()
     phase=page.locator(channel+" button.mx-util-key[data-util-kind='phase']")
     assert phase.get_attribute("aria-pressed")!=old,(label,"phase did not toggle")
-    assert phase.locator("svg path").get_attribute("d")==icon_path,(
+    assert phase_paths()==icon_path,(
         label,"phase ON/OFF must retain identical icon geometry")
     assert same_box(b0,phase.bounding_box()),(label,"phase toggled with layout movement")
     phase.click()
@@ -132,7 +137,7 @@ def main():
             page=browser.new_page(viewport={"width":1680,"height":900},device_scale_factor=1)
             check(page,published_console(dist),"png")
             browser.close()
-    print("PASS V18: Bold X delete + original phase, FX 24x24 / phase 20x20 buttons, calibrated rulers,")
+    print("PASS V18: Bold X delete + approved polarity, FX 24x24 / phase 20x20 buttons, calibrated rulers,")
     print("no ruler overlaps: approved public comfort, original PNG preserved")
 
 if __name__=="__main__":
