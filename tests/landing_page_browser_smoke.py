@@ -291,6 +291,17 @@ def main():
                 academy.locator(".start .primary").click()
                 assert academy.url.endswith("/learn/quick-start/")
                 assert academy.locator("h1").inner_text() == "Your first mix"
+                assert academy.locator(".lesson-nav a[rel=next]").get_attribute("href").endswith("learn/audio-fundamentals/")
+                assert academy.locator(".lesson-nav a[rel=prev]").get_attribute("href").endswith("guide/audio-setup/")
+                academy.locator(".search-disclosure summary").click()
+                academy.locator("#query").fill("output matrix")
+                academy.wait_for_function("document.querySelectorAll('#search-results li').length > 0")
+                assert academy.locator("#search-results a").first.get_attribute("href").endswith("guide/output-matrix/")
+                academy.locator("#query").press("Enter")
+                assert academy.locator("#search-results a").first.evaluate("e => e === document.activeElement")
+                academy.locator("#query").focus()
+                academy.locator("#query").press("Escape")
+                assert not academy.locator("#query").is_visible()
                 checkpoint = academy.locator(".flow-lab details").first
                 assert checkpoint.count() == 1 and not checkpoint.locator("p").is_visible()
                 checkpoint.locator("summary").focus()
@@ -311,11 +322,28 @@ def main():
                 assert academy.url.endswith("/id/learn/quick-start/")
                 assert academy.locator("html").get_attribute("lang") == "id"
                 assert academy.locator("h1").inner_text() == "Mix pertama Anda"
+                academy.locator(".search-disclosure summary").click()
+                academy.locator("#query").fill("output matrix")
+                academy.wait_for_function("document.querySelectorAll('#search-results li').length > 0")
+                assert academy.locator("#search-results a").first.get_attribute("href").endswith("id/guide/output-matrix/")
+                academy.locator("#query").press("Escape")
                 assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
                 assert not academy_errors, academy_errors
                 academy.screenshot(path="academy-"+label+".png",full_page=True,animations="disabled")
                 academy.goto(site+"learn/")
+                assert academy.locator(".path-item").count() == 6
+                academy.locator("#path-first-mix summary").click()
+                assert academy.locator("#path-first-mix ol li").count() == 6
+                assert academy.locator("#path-first-mix ol li").first.is_visible()
+                academy.locator("#path-first-mix summary").click()
+                for shot in academy.locator(".start-visual img,.visual-lesson img").all():
+                    shot.scroll_into_view_if_needed()
+                    assert shot.evaluate("el=>el.decode().then(()=>el.naturalWidth>0)")
+                academy.evaluate("window.scrollTo(0,0)")
                 academy.screenshot(path="academy-home-"+label+".png",full_page=True,animations="disabled")
+                academy.goto(site+"learn/#path-routing")
+                assert academy.locator("#path-routing").evaluate("e=>e.open")
+                assert academy.locator("#path-routing li").count() == 7
                 academy.goto(site+"id/workflows/tiktok-live/")
                 assert academy.locator(".flow-lab details").count() == 4
                 assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
@@ -416,7 +444,15 @@ def main():
             assert nojs.locator(".lab-example").is_visible()
             assert not nojs.locator(".lab-interactive").is_visible()
             assert nojs.locator("#practice").is_visible()
+            nojs.goto(site+"learn/")
+            nojs.locator("#path-first-mix summary").click()
+            assert nojs.locator("#path-first-mix ol li").first.is_visible()
+            nojs.locator("#path-first-mix ol li").first.locator("a").click()
+            assert nojs.url.endswith("/guide/installation/")
+            assert nojs.locator(".lesson-nav a[rel=next]").is_visible()
             nojs.goto(site+"learn/quick-start/")
+            nojs.locator(".search-disclosure summary").click()
+            assert nojs.locator(".search noscript a").is_visible()
             assert nojs.locator(".screen-zoom").get_attribute("href").endswith("media/console-overview.jpg")
             nojs.locator(".flow-lab summary").first.click()
             assert nojs.locator(".flow-lab details").first.locator("p").is_visible()

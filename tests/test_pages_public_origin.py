@@ -77,9 +77,12 @@ class PagesPublicOriginTest(unittest.TestCase):
         from html.parser import HTMLParser
         from urllib.parse import urlsplit, unquote
         from tempfile import TemporaryDirectory
-        from public_academy import FX_ROUTES, IMAGES, ANNOTATIONS, NATIVE_FX_GUIDES, FX_GUIDE_SLUGS, FACTORY_GUIDES
+        from public_academy import FX_ROUTES, IMAGES, ANNOTATIONS, NATIVE_FX_GUIDES, FX_GUIDE_SLUGS, FACTORY_GUIDES, LEARNING_PATHS, lesson_position
         articles = load_articles()
         self.assertGreaterEqual(len(articles), 104)
+        self.assertEqual(len(LEARNING_PATHS), 6)
+        self.assertEqual(sum(len(p[-1]) for p in LEARNING_PATHS), 38)
+        self.assertEqual(sum(lesson_position(p) is not None for p in articles), 76)
         for prefix in ("", "id/"):
             for route in ("guide/installation/", "guide/output-matrix/", "guide/external-output/", "help/routing-diagnostics/"):
                 self.assertGreaterEqual(len(articles[prefix+route]["sections"]), 4)
@@ -172,8 +175,19 @@ class PagesPublicOriginTest(unittest.TestCase):
                             self.assertIn('class="screen-legend"', html)
                     if route in articles and articles[route].get("branches"):
                         self.assertEqual(html.count('class="signal-branch"'), 2)
+                    self.assertEqual(html.count('id="academy-search"'), 1)
+                    self.assertEqual(html.count('id="query"'), 1)
+                    self.assertIn('data-index=', html)
                     if route in ("learn/", "id/learn/"):
                         self.assertEqual(html.count('class="visual-lesson"'), 3)
+                        self.assertEqual(html.count('class="path-item"'), 6)
+                    elif route in articles:
+                        self.assertIn('class="mobile-toc"', html)
+                        position = lesson_position(route)
+                        if position:
+                            self.assertIn('class="lesson-nav"', html)
+                            self.assertEqual('rel="next"' in html, position[-1]+1 < len(position[-2]))
+                            self.assertEqual('rel="prev"' in html, position[-1] > 0)
                     if route in ("guide/", "id/guide/", "effects/"):
                         self.assertEqual(html.count('class="visual-lesson"'), 17)
                         self.assertIn('class="fx-jump"', html)
@@ -221,7 +235,7 @@ class PagesPublicOriginTest(unittest.TestCase):
                                 self.assertIn(control["label"], row["text"])
                             for check in articles[row["path"]].get("flow_checks", []):
                                 self.assertIn(check, row["text"])
-                self.assertLess(sum((out/n).stat().st_size for n in ("academy.css","academy.js")),24_000)
+                self.assertLess(sum((out/n).stat().st_size for n in ("academy.css","academy.js")),28_000)
                 self.assertLess(sum((out/n).stat().st_size for n in ("academy-practice.css","academy-lab.js")),12_000)
         for route in academy_routes():
             self.assertTrue((DIST/route/"index.html").is_file(), route)

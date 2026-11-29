@@ -33,6 +33,103 @@ FX_GUIDE_GROUPS = [["Tone & dynamics","Tone & dinamika",["channel-eq","graphic-e
 FX_GUIDE_SLUGS = set(NATIVE_FX_GUIDES.values())
 FACTORY_GUIDES = ["arson-eq","arson-comp","arson-verb"]
 
+# Curated sequences, not tracked completion.
+LEARNING_PATHS = [
+  [
+    "first-mix",
+    "Your first mix",
+    "Mix pertama",
+    "Install and get a balanced signal.",
+    "Instal dan dapatkan sinyal seimbang.",
+    [
+      "guide/installation/",
+      "guide/audio-setup/",
+      "learn/quick-start/",
+      "learn/audio-fundamentals/",
+      "guide/channels/",
+      "learn/mixing-basics/"
+    ]
+  ],
+  [
+    "routing",
+    "Routing & monitoring",
+    "Routing & monitoring",
+    "Understand buses, sends and physical destinations.",
+    "Pahami bus, send dan tujuan fisik.",
+    [
+      "learn/signal-routing/",
+      "guide/wire-routing/",
+      "guide/aux-bus-send/",
+      "guide/sends-on-faders/",
+      "guide/output-matrix/",
+      "guide/monitoring/",
+      "learn/advanced-mixing/"
+    ]
+  ],
+  [
+    "vocals",
+    "Vocals & effects",
+    "Vokal & efek",
+    "Build a practical vocal chain.",
+    "Bangun chain vokal praktis.",
+    [
+      "learn/audio-effects/",
+      "guide/plugin-manager/",
+      "learn/fx-chain/",
+      "guide/fx-channel-eq/",
+      "guide/fx-compressor/",
+      "guide/fx-de-ezzer/",
+      "guide/fx-reverb-sis/",
+      "workflows/live-vocals/"
+    ]
+  ],
+  [
+    "streaming",
+    "Stream & record",
+    "Streaming & rekaman",
+    "Prepare program, receiver and latency-aware setup.",
+    "Siapkan program, penerima dan setup sadar latency.",
+    [
+      "guide/external-output/",
+      "workflows/obs-streaming/",
+      "workflows/tiktok-live/",
+      "workflows/low-latency-streaming/",
+      "workflows/mix-minus/",
+      "workflows/podcast/"
+    ]
+  ],
+  [
+    "performance",
+    "Play & perform",
+    "Bermain & tampil",
+    "Prepare backing tracks, guitar tone and sessions.",
+    "Siapkan backing track, tone gitar dan session.",
+    [
+      "guide/arson-player/",
+      "workflows/karaoke/",
+      "guide/fx-guitar-fx/",
+      "workflows/guitar/",
+      "guide/sessions/"
+    ]
+  ],
+  [
+    "troubleshoot",
+    "Find and fix problems",
+    "Cari dan atasi masalah",
+    "Isolate the failing checkpoint.",
+    "Isolasi checkpoint yang gagal.",
+    [
+      "help/no-sound/",
+      "help/routing-diagnostics/",
+      "help/audio-devices/",
+      "help/audio-latency/",
+      "help/audio-crackling/",
+      "help/plugin-issues/"
+    ]
+  ]
+]
+
+
 
 
 def load_articles(path=CONTENT):
@@ -107,6 +204,15 @@ def load_articles(path=CONTENT):
             route = prefix+"guide/factory-"+slug+"/"
             if route not in articles or not articles[route].get("controls") or not articles[route]["flow"]:
                 raise ValueError("Missing FactoryFX guide: " + route)
+    seen_steps = set()
+    for key, en, indo, desc, desc_id, steps in LEARNING_PATHS:
+        if len(steps)<2 or seen_steps.intersection(steps) or len(set(steps))!=len(steps):
+            raise ValueError("Overlapping or incomplete learning path: "+key)
+        seen_steps.update(steps)
+        for step in steps:
+            for prefix in ("","id/"):
+                if prefix+step not in articles:
+                    raise ValueError("Missing learning path lesson: "+prefix+step)
     return articles
 
 
@@ -160,6 +266,46 @@ def json_script(data):
     return json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
 
 
+def search_box(route, prefix, compact=False):
+    id_lang = bool(prefix)
+    label = "Cari materi dan panduan" if id_lang else "Search lessons and guides"
+    inner = '<div class="search" data-index="'+esc(relative(route,prefix+"academy-search.json"))+'" data-root="'+esc(relative(route,""))+'"><label for="query">'+label+'</label><input type="search" id="query" disabled maxlength="160" placeholder="'+("Coba gain, WIRE, output, mikrofon..." if id_lang else "Try gain, WIRE, output, microphone...")+'" autocomplete="off" aria-describedby="search-status"><p id="search-status" role="status" aria-live="polite"></p><ul id="search-results" class="topics" hidden></ul><noscript><p>'+("Pencarian perlu JavaScript. " if id_lang else "Search needs JavaScript. ")+link(route,prefix+"learn/", "Indeks Academy" if id_lang else "Browse Academy index")+'</p></noscript></div>'
+    if compact:
+        return '<details class="search-disclosure" id="academy-search"><summary>'+("Cari di Academy" if id_lang else "Search Academy")+'</summary>'+inner+'</details>'
+    return '<section id="academy-search" aria-label="'+label+'">'+inner+'</section>'
+
+
+def path_catalog(route, articles, prefix):
+    id_lang = bool(prefix)
+    body = '<section class="path-catalog" id="learning-paths"><div class="academy-heading"><h2>'+("Pilih tujuan belajar" if id_lang else "Choose your learning path")+'</h2><p>'+("Ikuti urutan atau buka materi yang dibutuhkan." if id_lang else "Follow a sequence or jump to the lesson you need.")+'</p></div><div class="path-grid">'
+    for i,(key,en,indo,desc,desc_id,steps) in enumerate(LEARNING_PATHS,1):
+        body += '<details class="path-item" id="path-'+key+'"><summary><span class="path-number">'+str(i).zfill(2)+'</span><span><strong>'+esc(indo if id_lang else en)+'</strong><small>'+str(len(steps))+(" materi" if id_lang else " lessons")+'</small></span></summary><p>'+esc(desc_id if id_lang else desc)+'</p><ol>'
+        body += "".join("<li>"+link(route,prefix+step,articles[prefix+step]["title"])+"</li>" for step in steps)
+        body += "</ol></details>"
+    return body+"</div></section>"
+
+
+def lesson_position(route):
+    plain = route.removeprefix("id/")
+    for key,en,indo,desc,desc_id,steps in LEARNING_PATHS:
+        if plain in steps:
+            return key,en,indo,steps,steps.index(plain)
+    return None
+
+
+def lesson_navigation(route, articles, id_lang, position):
+    prefix = "id/" if id_lang else ""
+    key,en,indo,steps,i = position
+    body = '<nav class="lesson-nav" aria-label="'+("Urutan belajar" if id_lang else "Learning sequence")+'"><a class="sequence-label" href="'+esc(relative(route,prefix+"learn/"))+'#path-'+key+'">'+esc(indo if id_lang else en)+' · '+str(i+1)+' / '+str(len(steps))+'</a><div>'
+    if i:
+        body += '<a rel="prev" href="'+esc(relative(route,prefix+steps[i-1]))+'"><small>'+("← Sebelumnya" if id_lang else "← Previous lesson")+'</small><strong>'+esc(articles[prefix+steps[i-1]]["title"])+'</strong></a>'
+    if i+1 < len(steps):
+        body += '<a rel="next" href="'+esc(relative(route,prefix+steps[i+1]))+'"><small>'+("Berikutnya →" if id_lang else "Next lesson →")+'</small><strong>'+esc(articles[prefix+steps[i+1]]["title"])+'</strong></a>'
+    else:
+        body += '<a href="'+esc(relative(route,prefix+"learn/"))+'#learning-paths"><small>'+("Akhir jalur" if id_lang else "End of this path")+'</small><strong>'+("Pilih jalur lain →" if id_lang else "Explore another path →")+'</strong></a>'
+    return body+"</div></nav>"
+
+
 def page_shell(route, title, summary, body, articles, public_url, article=None):
     lang = lang_of(route)
     id_lang = lang == "id"
@@ -205,10 +351,8 @@ def page_shell(route, title, summary, body, articles, public_url, article=None):
     structured = json_script({"@context":"https://schema.org","@graph":graph})
     page_title = title if title.startswith("ArSonMix Academy") else title + " | ArSonMix Academy"
     search_label = "Cari panduan" if id_lang else "Search Academy"
-    if article or section != "learn":
-        search_link = link(route, prefix+"learn/", search_label)
-    else:
-        search_link = '<a href="#academy-search">' + search_label + '</a>'
+    search_link = '<a href="#academy-search">' + search_label + '</a>'
+    compact_search = search_box(route,prefix,compact=True) if article or section != "learn" else ""
     practice_assets = ""
     if article and article.get("practice"):
         practice_assets = '<link rel="stylesheet" href="'+root+'academy-practice.css">\n'
@@ -245,7 +389,7 @@ def page_shell(route, title, summary, body, articles, public_url, article=None):
 </div></header>
 <main id="content" class="shell">
 <nav class="crumbs" aria-label="Breadcrumb">{breadcrumb_html}</nav>
-{body}
+{compact_search}{body}
 </main>
 <footer><div class="footer-inner">{link(route,"","ArSonMix")} · {search_link} · {link(route,"preview/","Mixer preview")} · {link(route,"#download","Download")} · {link(route,"LICENSE.txt","AGPL-3.0")}</div></footer>
 </body></html>
@@ -387,7 +531,7 @@ def category_page(route, articles, public_url):
         if group == "learn":
             start = prefix + "learn/quick-start/"
             body += '<section class="start"><div class="start-copy"><p class="eyebrow">' + ("START HERE" if not id_lang else "MULAI DI SINI") + '</p><h2>' + esc(articles[start]["title"]) + '</h2><p>' + esc(articles[start]["summary"]) + '</p>' + link(route,start,"Start learning →" if not id_lang else "Mulai belajar →",' class="primary"') + '</div><div class="start-visual"><img src="' + esc(relative(route,"media/console-overview-960.jpg")) + '" width="960" height="516" alt="" loading="lazy" decoding="async"></div></section>'
-            body += '<section class="search" id="academy-search" data-index="' + esc(relative(route,prefix+"academy-search.json")) + '" data-root="' + esc(relative(route,"")) + '"><label for="query">' + ("Search lessons and guides" if not id_lang else "Cari materi dan panduan") + '</label><input type="search" id="query" disabled placeholder="' + ("Try microphone, gain, WIRE, no sound..." if not id_lang else "Coba mikrofon, gain, WIRE...") + '" autocomplete="off"><p id="search-status" role="status" aria-live="polite"></p><ul id="search-results" class="topics" hidden></ul></section>'
+            body += search_box(route,prefix)
             body += '<div class="category-grid">'
             for key,(label,desc) in sections.items():
                 target=prefix+key+"/"
@@ -395,6 +539,7 @@ def category_page(route, articles, public_url):
                     body += '<div>' + link(route,target,label) + '<p>' + esc(desc) + '</p></div>'
             body += '<div>' + link(route,"effects/","Efek" if id_lang else "Effects library") + '<p>' + ("Jelajahi efek bawaan." if id_lang else "Explore built-in sound effects.") + '</p></div></div>'
         if group == "learn":
+            body += path_catalog(route,articles,prefix)
             body += visual_path(route,articles,prefix)
         if group == "guide":
             body += '<p class="guide-jump"><a href="#mixer-guide">'+("Kontrol mixer" if id_lang else "Mixer controls")+'</a> · <a href="#fx-library">'+("Semua manual FX" if id_lang else "All FX manuals")+'</a></p>'
@@ -469,6 +614,11 @@ def article_page(route, article, articles, public_url):
     if article.get("practice"):
         toc += '<li><a href="#practice">'+("Latihan praktis" if id_lang else "Practical exercise")+'</a></li>'
     body = '<div class="article-layout"><article><div class="intro"><p class="eyebrow">' + esc(article["kind"].replace("-"," ").upper()) + '</p><h1>' + esc(title) + '</h1><p>' + esc(summary) + '</p></div>'
+    position = lesson_position(route)
+    if position:
+        key,en,indo,steps,i = position
+        body += '<p class="sequence-top">'+link(route,("id/" if id_lang else "")+"learn/#path-"+key,indo if id_lang else en)+' · '+str(i+1)+' / '+str(len(steps))+'</p>'
+    body += '<details class="mobile-toc"><summary>'+("Pada halaman ini" if id_lang else "On this page")+'</summary><ol>'+toc+'</ol></details>'
     if article.get("flow_checks"):
         label = "Telusuri jalur sinyal" if id_lang else "Explore the signal path"
         instruction = ("Buka setiap tahap untuk memeriksa jalur. Ini diagram pembelajaran, bukan meter audio live." if id_lang else
@@ -496,13 +646,23 @@ def article_page(route, article, articles, public_url):
         body += lab_block(article["lab"], id_lang)
     if article.get("practice"):
         body += practice_block(article, id_lang)
-    body += '<section class="related"><h2>' + ("Materi terkait" if id_lang else "Continue learning") + '</h2><ul>'
+    if position:
+        body += lesson_navigation(route,articles,id_lang,position)
+    body += '<section class="related"><h2>' + ("Materi terkait" if id_lang else "Related reading") + '</h2><ul>'
     related = article["related"]
     if route.removeprefix("id/") == "guide/plugin-manager/":
         related = [p for p in related if not p.removeprefix("id/").startswith(("guide/fx-","guide/factory-"))]
         body += "<li>"+link(route,("id/" if id_lang else "")+"guide/", "Semua manual FX" if id_lang else "All FX manuals")+"</li>"
-    body += "".join("<li>"+link(route,p,title_for(p,articles))+"</li>" for p in related)
-    body += "</ul></section></article><aside><nav aria-label=\"Table of contents\"><strong>" + ("Pada halaman ini" if id_lang else "On this page") + "</strong><ol>"+toc+"</ol></nav>"
+    if position:
+        key,en,indo,steps,i = position
+        prefix = "id/" if id_lang else ""
+        adjacent = {prefix+steps[n] for n in (i-1,i+1) if 0 <= n < len(steps)}
+        related = [p for p in related if p not in adjacent]
+    body += "".join("<li>"+link(route,p,title_for(p,articles))+"</li>" for p in related[:4])
+    body += "</ul>"
+    if len(related)>4:
+        body += '<details class="more-reading"><summary>'+("Materi lainnya" if id_lang else "More related reading")+'</summary><ul>'+ "".join("<li>"+link(route,p,title_for(p,articles))+"</li>" for p in related[4:])+"</ul></details>"
+    body += "</section></article><aside><nav aria-label=\"Table of contents\"><strong>" + ("Pada halaman ini" if id_lang else "On this page") + "</strong><ol>"+toc+"</ol></nav>"
     body += '<nav aria-label="More lessons"><strong>' + ("Jelajahi" if id_lang else "Explore") + '</strong><ul>'
     category = ("id/" if id_lang else "") + group_of(route) + "/"
     body += "<li>"+link(route,category,"Semua materi" if id_lang else "All lessons in this section")+"</li>"
