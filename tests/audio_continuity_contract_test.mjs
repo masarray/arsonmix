@@ -799,3 +799,25 @@ test('a newly committed offline FX state can recover after a prior failed auto-b
  assert.match(offline,/mixerSessionWorker_\.busy\(\)/);
  assert.match(offline,/now-retainedOfflineLastActivityMs_<1500/);
 });
+
+
+test('interrupted automatic device open cannot replay hardware or VST3 restore on next startup',()=>{
+ const start=main.split('if (!audioEngineStarted_)')[1].split('// Factory entries are published')[0];
+ assert.ok(start.indexOf('if(armStartupDeviceOpen())')<start.indexOf('engine_.start (saved.get())'));
+ assert.ok(start.indexOf('engine_.start (saved.get())')<start.indexOf('completeStartupDeviceOpen()'));
+ assert.match(start,/engine_\.start\(nullptr,false,true\)/);
+ const host=engine.split('juce::String start (')[1].split('bool savedAsioStartupRetryAvailable()')[0];
+ assert.ok(host.indexOf('deviceManager_.addAudioCallback (this)')<host.indexOf('if(deferPhysicalOpen)return'));
+ assert.ok(host.indexOf('if(deferPhysicalOpen)return')<host.indexOf('deviceManager_.initialise'));
+ const startup=main.split('mixerSessionStartupInspected_=true;').at(-1);
+ assert.ok(startup.indexOf('if(startupDeviceQuarantined_&&!engine_.directRouteAuthorized())')<startup.indexOf('restoreSavedMixerSession('));
+ const retry=main.split('void serviceStartupAsioRetry()')[1].split('void rememberSavedWasapiProfile(')[0];
+ assert.ok(retry.indexOf('if(!armStartupDeviceOpen())')<retry.indexOf('engine_.start(&settings,true)'));
+ assert.ok(retry.indexOf('engine_.start(&settings,true)')<retry.indexOf('completeStartupDeviceOpen()'));
+ const wasapi=main.split('void serviceWasapiDeviceContinuity()')[1].split('void protectKnownFeedbackLoop(')[0];
+ assert.ok(wasapi.indexOf('if(coldOpen&&!armStartupDeviceOpen())')<wasapi.indexOf('engine_.beginManualAudioSetup(true)'));
+ assert.match(wasapi,/if\(coldOpen\)completeStartupDeviceOpen\(\)/);
+ const save=main.split('void persistApprovedAudioSettings(')[1].split('void timerCallback() override')[0];
+ assert.ok(save.indexOf('replaceWithText(text)')<save.indexOf('startupDeviceGuard_.complete()'));
+ assert.match(save,/if\(startupDeviceRecoveryClearing_\)/);
+});

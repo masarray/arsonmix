@@ -164,7 +164,8 @@ public:
                                     : deviceManager_.getCurrentAudioDevice();
     }
 
-    juce::String start (const juce::XmlElement* savedSettings = nullptr,bool retrySavedAsio=false)
+    juce::String start (const juce::XmlElement* savedSettings = nullptr,bool retrySavedAsio=false,
+                        bool deferPhysicalOpen=false)
     {
         if(!retrySavedAsio)startupAsioRetryIdentity_.reset();
         else if(!startupAsioRetryIdentity_||!attached_||directRouteAuthorized()||
@@ -187,6 +188,9 @@ public:
             deviceManager_.addAudioCallback (this);
             attached_ = true;
         }
+        // Recovery launch attaches the one callback for later explicit
+        // Audio I/O Apply, but does not initialise ANY physical device.
+        if(deferPhysicalOpen)return "Previous automatic audio device open was interrupted; choose Audio I/O";
         const bool savedRoute = savedSettings != nullptr
             && savedSettings->hasTagName ("DEVICESETUP");
         const auto expectedBackend = savedRoute

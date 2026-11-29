@@ -1220,6 +1220,8 @@ private:
     bool mixerSessionStartupInspected_=false;
     std::unique_ptr<juce::XmlElement> pendingStartupAsioSettings_;
     bool pendingStartupWasapi_=false;
+    armix::startup::StartupDeviceOpenGuard startupDeviceGuard_{machineSettingsDirectory()};
+    bool startupDeviceQuarantined_=false, startupDeviceRecoveryClearing_=false;
     armix::device::AudioContinuityRetry startupAsioRetry_;
     bool sessionLifecycleShuttingDown_=false;
     bool mixerSessionRecoveryPending_=false;
@@ -4671,6 +4673,7 @@ private:
                 return send(false,"NEEDS_REMAP",
                     "Cannot reuse mixer pins. Endpoint, pin layout or FX format is incompatible.");
             deviceSettingsDirty_=true;
+            if(startupDeviceQuarantined_)startupDeviceRecoveryClearing_=true;
             directRestore_.cancel();
             diagnostics_.record("CUSTOM_AUDIO_REMAP_ACCEPTED",typeName);
             requestAutomaticMain();
@@ -4747,6 +4750,7 @@ private:
         case Apply::Outcome::accepted:
             startupError_.clear();
             deviceSettingsDirty_=true;
+            if(startupDeviceQuarantined_)startupDeviceRecoveryClearing_=true;
             directRestore_.cancel();
             asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
             // New explicit selection supersedes any old automatic reopen.
@@ -12987,6 +12991,18 @@ private:
 
     // Load only the previously committed device XML, even when hardware
     // is absent at cold start. A JUCE default is never an approved profile.
+    bool armStartupDeviceOpen() {
+        if(startupDeviceGuard_.arm())return true;
+        startupDeviceQuarantined_=true;
+        startupError_="Previous automatic audio device open was interrupted or its recovery journal is unavailable. Choose Audio I/O; saved mixer is preserved.";
+        diagnostics_.record("STARTUP_DEVICE_OPEN_BLOCKED",startupError_);
+        return false;
+    }
+    void completeStartupDeviceOpen() {
+        if(!startupDeviceGuard_.complete())
+            diagnostics_.record("STARTUP_DEVICE_JOURNAL_IO","Cannot clear completed automatic device open journal");
+    }
+
     void cancelStartupAsioRetry() noexcept {
         pendingStartupAsioSettings_.reset();
         startupAsioRetry_.cancel();
@@ -13009,7 +13025,13 @@ private:
         const auto generation=startupAsioRetry_.generation();
         // Keep a local copy across any nested vendor message-loop callback.
         const auto settings=*pendingStartupAsioSettings_;
+        if(!armStartupDeviceOpen()) {
+            cancelStartupAsioRetry();
+            emitNotice(startupError_,true);
+            return;
+        }
         const auto error=engine_.start(&settings,true);
+        completeStartupDeviceOpen();
         if(generation!=startupAsioRetry_.generation()) {
             // No output was armed. Never let a superseded cold start resume.
             engine_.beginManualAudioSetup();
@@ -13209,6 +13231,14 @@ private:
         // render owner exits; an absent/idle callback can still auto-reopen.
         if(automaticDriverLifecycleBlocked())return;
         const auto wanted=*verifiedWasapiSetup_;
+        const bool coldOpen=pendingStartupWasapi_;
+        if(coldOpen&&!armStartupDeviceOpen()) {
+            pendingStartupWasapi_=false;
+            verifiedWasapiSetup_.reset();
+            wasapiRecovery_.cancel();
+            emitNotice(startupError_,true);
+            return;
+        }
         engine_.beginManualAudioSetup(true);
         auto error=openSelectedAudioDevice("Windows Audio",wanted,
             !device || !device->isOpen() || directCallbackStalled_);
@@ -13231,6 +13261,7 @@ private:
             } else if(!finishAudioSetupAndRecoverMixer())
                 error="WASAPI reopened, but retained native mixer binding is not ready";
         }
+        if(coldOpen)completeStartupDeviceOpen();
         if(error.isEmpty()) {
             if(pendingStartupWasapi_) {
                 pendingStartupWasapi_=false;
@@ -13315,6 +13346,17 @@ private:
                     return; // keep dirty and retain the prior verified file
                 }
                 lastAudioXml_=text;
+            }
+            // Do not clear an interrupted startup merely because a new
+            // device opened: the next launch must use the saved verified
+            // profile, not replay the old one after a failed disk write.
+            if(startupDeviceRecoveryClearing_) {
+                if(!startupDeviceGuard_.complete()) {
+                    deviceSettingsRetryAt_=now+5000;
+                    return;
+                }
+                startupDeviceRecoveryClearing_=false;
+                startupDeviceQuarantined_=false;
             }
             deviceSettingsDirty_ = false;
             deviceSettingsRetryAt_=0;
@@ -13430,8 +13472,19 @@ private:
                 machineSettingsDirectory().getChildFile ("audio-devices.xml"));
             startupAudioSetupMissingProfile_=!saved||!saved->hasTagName("DEVICESETUP")||
                 saved->getStringAttribute("deviceType").isEmpty();
-            rememberSavedWasapiProfile(saved.get());
-            startupError_ = engine_.start (saved.get());
+            auto opening=deviceApply_.tryBegin(
+                armix::device::NativeDeviceApplyCoordinator::Purpose::asioRecovery);
+            if(!opening){audioEngineStarted_=false;return;}
+            if(armStartupDeviceOpen()) {
+                rememberSavedWasapiProfile(saved.get());
+                startupError_ = engine_.start (saved.get());
+                completeStartupDeviceOpen();
+            } else {
+                // No default, no vendor restore and no profile mutation on
+                // a recovery launch. Explicit Apply uses the attached callback.
+                (void)engine_.start(nullptr,false,true);
+                emitNotice(startupError_,true);
+            }
             startupAudioSetupFailed_=startupError_.isNotEmpty();
             engine_.devices().addChangeListener (this);
             if(saved&&startupError_.isNotEmpty()&&engine_.savedAsioStartupRetryAvailable()&&
@@ -13444,7 +13497,7 @@ private:
             // opens only the pinned pair, then the normal guarded startup
             // path owns the single checkpoint restore.
             pendingStartupWasapi_=saved&&startupError_.isNotEmpty()&&
-                verifiedWasapiSetup_.has_value()&&!vendorSafeRecoveryActive();
+                verifiedWasapiSetup_.has_value()&&!vendorSafeRecoveryActive()&&!startupDeviceQuarantined_;
             diagnostics_.record ("STARTUP",
                 startupError_.isEmpty() ? "Audio device initialized" : startupError_);
             // Only pristine Windows first runs are candidates. Saved sessions,
@@ -13463,7 +13516,11 @@ private:
            !deviceApply_.busy()&&!mixerSessionWorker_.busy()&&!logicalVendorEditor_&&
            !nativeShowBusy_&&!studioBackupBusy_&&!engine_.isGraphSwitchPending()) {
             mixerSessionStartupInspected_=true;
-            if(armix::session::NativeMixerSessionStore(settingsDirectory()).exists()){
+            if(startupDeviceQuarantined_&&!engine_.directRouteAuthorized()) {
+                mixerSessionRecoveryPending_=armix::session::NativeMixerSessionStore(settingsDirectory()).exists();
+                mixerSessionStatus_="STARTUP_DEVICE_SAFE_RECOVERY";
+                mixerSessionError_=startupError_;
+            } else if(armix::session::NativeMixerSessionStore(settingsDirectory()).exists()){
                 mixerSessionRecoveryPending_=true;
                 auto guard=std::make_unique<armix::startup::Vst3RestoreCrashGuard>(settingsDirectory());
                 // A crash in vendor DLL code bypasses C++ exception handling.

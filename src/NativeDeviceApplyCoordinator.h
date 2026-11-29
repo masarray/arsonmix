@@ -350,7 +350,7 @@ public:
           const juce::String& backend,
           const juce::AudioDeviceManager::AudioDeviceSetup& setup,
           bool resetDefaults,const RecordPhase& record) {
-        if(manager.getCurrentAudioDeviceType()==backend&&!resetDefaults) {
+        if(manager.getCurrentAudioDeviceType()==backend&&!resetDefaults&&manager.getCurrentAudioDevice()) {
             if(auto* device=manager.getCurrentAudioDevice();device&&!device->isOpen())
                 manager.closeAudioDevice();
             return manager.setAudioDeviceSetup(setup,true);
