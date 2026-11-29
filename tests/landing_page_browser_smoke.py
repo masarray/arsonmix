@@ -167,6 +167,7 @@ def browser_check(page):
     gallery = page.locator("#fx-gallery .fx-gallery-card")
     assert gallery.count() == 6
     assert page.locator("#fx-gallery img").count() == 6
+    assert page.locator('.fx-explore-bar a[href="./effects/#fx-library"]').is_visible()
     native_hero = page.locator("#fx-native-gallery .fx-gallery-card")
     assert native_hero.count() == 2
     assert page.locator("#fx-native-scenes").count() == 0
@@ -323,6 +324,15 @@ def main():
                 academy.screenshot(path="academy-workflow-"+label+".png",full_page=True,animations="disabled")
                 academy.goto(site+"guide/")
                 assert academy.locator(".fx-manual-grid .visual-lesson").count() == 17
+                assert academy.locator(".fx-jump a").count() == 6
+                assert academy.evaluate("document.querySelector('#mixer-guide').offsetTop < document.querySelector('#fx-library').offsetTop")
+                for shot in academy.locator(".fx-manual-grid img").all():
+                    shot.scroll_into_view_if_needed()
+                    assert shot.evaluate("el => el.decode().then(()=>el.complete && el.naturalWidth>0)")
+                academy.locator('.fx-jump a[href="#fx-factory"]').click()
+                assert academy.url.endswith("#fx-factory")
+                academy.locator('.guide-jump a[href="#fx-library"]').click()
+                assert academy.url.endswith("#fx-library")
                 assert academy.locator(".conceptual-art").count() == 9
                 assert academy.locator(".factory-group .visual-lesson").count() == 3
                 assert academy.locator(".fx-library-group").count() == 6

@@ -163,8 +163,12 @@ class PagesPublicOriginTest(unittest.TestCase):
                         self.assertEqual(html.count('class="signal-branch"'), 2)
                     if route in ("learn/", "id/learn/"):
                         self.assertEqual(html.count('class="visual-lesson"'), 3)
-                    if route in ("guide/", "id/guide/"):
+                    if route in ("guide/", "id/guide/", "effects/"):
                         self.assertEqual(html.count('class="visual-lesson"'), 17)
+                        self.assertIn('class="fx-jump"', html)
+                        self.assertIn('id="fx-factory"', html)
+                    if route in ("guide/", "id/guide/"):
+                        self.assertLess(html.index('id="mixer-guide"'), html.index('id="fx-library"'))
                     parsed[route] = scan
                     self.assertEqual(scan.h1, 1, route)
                     self.assertEqual(scan.canon, [base + route])

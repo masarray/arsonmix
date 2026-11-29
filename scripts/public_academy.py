@@ -242,7 +242,7 @@ def card(route, target, title, summary):
     return '<li class="topic">' + link(route,target,title) + '<p>' + esc(summary) + '</p></li>'
 
 
-def visual_card(route, target, article, name, number=None):
+def visual_card(route, target, article, name, number=None, heading="h3"):
     width, height = IMAGES[name]
     thumb = {"console-overview.jpg": "console-overview-960.jpg",
              "console-routing.jpg": "console-routing-640.jpg"}.get(name, name)
@@ -251,7 +251,7 @@ def visual_card(route, target, article, name, number=None):
             esc(relative(route,"media/"+thumb))+'" width="'+str(width)+'" height="'+str(height)+
             '" alt="" loading="lazy" decoding="async"></div><div class="lesson-copy">'+
             ('<span class="lesson-index">'+esc(number)+'</span>' if number else '')+
-            '<h3>'+esc(article["title"])+'</h3><p>'+esc(article["summary"])+'</p><span class="lesson-arrow" aria-hidden="true">→</span></div></a>')
+            '<'+heading+'>'+esc(article["title"])+'</'+heading+'><p>'+esc(article["summary"])+'</p><span class="lesson-arrow" aria-hidden="true">→</span></div></a>')
 
 
 def visual_path(route, articles, prefix):
@@ -271,13 +271,15 @@ def visual_path(route, articles, prefix):
 def editor_library(route, articles, prefix):
     id_lang = bool(prefix)
     body = '<div class="fx-library-note">'+("Native FX: pilih berdasarkan tujuan. FX Return memerlukan routing yang didukung; ketersediaan mengikuti versi." if id_lang else "Native FX: choose by purpose. FX returns require supported routing; availability depends on version.")+'</div>'
-    for en, indo, slugs in FX_GUIDE_GROUPS:
-        body += '<section class="fx-library-group"><h3>'+esc(indo if id_lang else en)+'</h3><div class="visual-grid fx-manual-grid">'
+    body += '<nav class="fx-jump" aria-label="'+("Kategori FX" if id_lang else "FX categories")+'">'+''.join(
+        '<a href="#fx-group-'+str(i)+'">'+esc(indo if id_lang else en)+'</a>' for i,(en,indo,_) in enumerate(FX_GUIDE_GROUPS,1)) + '<a href="#fx-factory">FactoryFX</a></nav>'
+    for i, (en, indo, slugs) in enumerate(FX_GUIDE_GROUPS,1):
+        body += '<section class="fx-library-group" id="fx-group-'+str(i)+'"><h3>'+esc(indo if id_lang else en)+'</h3><div class="visual-grid fx-manual-grid">'
         for slug in slugs:
             target = prefix+"guide/fx-"+slug+"/"
             a = articles[target]
             if a["image"]:
-                body += visual_card(route,target,a,a["image"])
+                body += visual_card(route,target,a,a["image"],heading="h4")
             else:
                 # No fabricated editor capture: compact conceptual signal preview.
                 body += ('<a class="visual-lesson" href="'+esc(relative(route,target))+'"><div class="lesson-art conceptual-art"><span class="concept-label">'+
@@ -285,7 +287,7 @@ def editor_library(route, articles, prefix):
                          '</div><div class="lesson-copy"><h4>'+esc(a["title"])+'</h4><p>'+esc(a["summary"])+
                          '</p><span class="lesson-arrow" aria-hidden="true">→</span></div></a>')
         body += '</div></section>'
-    body += '<section class="fx-library-group factory-group"><h3>'+("FactoryFX · VST3 terpisah" if id_lang else "FactoryFX · separate VST3 modules")+'</h3><p class="fx-library-note">'+("Mengikuti paket rilis yang dipasang; bukan processor native." if id_lang else "Availability depends on the installed release package; these are not native processors.")+'</p><div class="visual-grid fx-manual-grid">'
+    body += '<section class="fx-library-group factory-group" id="fx-factory"><h3>'+("FactoryFX · VST3 terpisah" if id_lang else "FactoryFX · separate VST3 modules")+'</h3><p class="fx-library-note">'+("Mengikuti paket rilis yang dipasang; bukan processor native." if id_lang else "Availability depends on the installed release package; these are not native processors.")+'</p><div class="visual-grid fx-manual-grid">'
     for slug in FACTORY_GUIDES:
         target = prefix+"guide/factory-"+slug+"/"
         a = articles[target]
@@ -341,10 +343,11 @@ def category_page(route, articles, public_url):
     sections = ID_SECTIONS if id_lang else SECTIONS
     if group == "effects":
         title, summary = "Effects library", "Explore ArSonMix built-in effects and their controls."
-        body = '<div class="intro"><p class="eyebrow">EFFECTS</p><h1>' + title + '</h1><p>' + summary + '</p></div><ul class="topics">'
+        body = '<div class="intro"><p class="eyebrow">EFFECTS</p><h1>' + title + '</h1><p>' + summary + '</p></div>'
+        body += '<section class="visual-path" id="fx-library"><div class="academy-heading"><h2>Complete FX user guides</h2></div>'+editor_library(route,articles,"")+'</section>'
+        body += '<section><h2>Featured editor details</h2><ul class="topics">'
         body += "".join(card(route,"effects/"+f["slug"]+"/",f["title"],f["description"]) for f in FX_PAGES)
-        body += "</ul>"
-        body += '<section class="visual-path"><div class="academy-heading"><h2>Complete FX user guides</h2></div>'+editor_library(route,articles,"")+'</section>'
+        body += "</ul></section>"
     else:
         title, summary = sections[group]
         if group == "learn":
@@ -365,12 +368,14 @@ def category_page(route, articles, public_url):
         if group == "learn":
             body += visual_path(route,articles,prefix)
         if group == "guide":
-            body += '<section class="visual-path"><div class="academy-heading"><div><p class="eyebrow">FX</p><h2>'+("Manual plugin" if id_lang else "Plugin manuals")+'</h2></div></div>'+editor_library(route,articles,prefix)+'</section>'
-        body += '<section><h2>' + ("Materi belajar" if id_lang else "Explore the lessons") + '</h2><ul class="topics">'
+            body += '<p class="guide-jump"><a href="#mixer-guide">'+("Kontrol mixer" if id_lang else "Mixer controls")+'</a> · <a href="#fx-library">'+("Semua manual FX" if id_lang else "All FX manuals")+'</a></p>'
+        body += '<section'+(' id="mixer-guide"' if group == "guide" else '')+'><h2>' + (("Kontrol mixer" if id_lang else "Mixer controls") if group == "guide" else ("Materi belajar" if id_lang else "Explore the lessons")) + '</h2><ul class="topics">'
         for target,a in articles.items():
             if target.startswith(route) and not (group == "guide" and target.startswith((prefix+"guide/fx-", prefix+"guide/factory-"))):
                 body += card(route,target,a["title"],a["summary"])
         body += '</ul></section>'
+        if group == "guide":
+            body += '<section class="visual-path" id="fx-library"><div class="academy-heading"><div><p class="eyebrow">FX</p><h2>'+("Manual plugin" if id_lang else "Plugin manuals")+'</h2></div></div>'+editor_library(route,articles,prefix)+'</section>'
     return page_shell(route,title,summary,body,articles,public_url)
 
 
