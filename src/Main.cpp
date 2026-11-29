@@ -5064,9 +5064,17 @@ private:
         result.error="Audio configuration is finishing";
         auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::secondaryOutput);
         if(!lease||mixerSessionWorker_.busy()||pendingRetainedFxCapture_||
-           retainedOfflineFxActive_||pendingSecondaryStop_||engine_.hasRuntimeFxFault()||
+           retainedOfflineFxActive_||pendingSecondaryStop_||
            nativeShowBusy_||studioBackupBusy_||ep!=engine_.dryRoutingLabEpoch()||
            !engine_.nativeTopologyMatches(ep,rev))return result;
+        // A caught FX exception is already isolated on its exact render
+        // owner. Permit continuity-proven local edits, including retirement
+        // of the failed channel, without muting healthy MAIN/STREAM.
+        // Do not turn a failed local proof into a global gated transaction.
+        if(!silentAddition&&engine_.hasRuntimeFxFault()) {
+            result.error="Remove or replace the faulted FX before a gated route change";
+            return result;
+        }
         const auto beforeControlRevision=engine_.outputArmRevision();
         if(silentAddition){
             // Carry the same authorized endpoint lease, never issue a new
@@ -5094,7 +5102,7 @@ private:
                 reason=="DELETE_REQUIRES_MUTED_OUTPUTS_PDC_OR_ROUTING"||
                 reason=="ACTIVE_REMOVE_CONTINUITY_NOT_VERIFIED";
             if(result.accepted||!lateEdit||!continuityRejected||
-               engine_.dryRoutingLabEpoch()!=ep||
+               engine_.hasRuntimeFxFault()||engine_.dryRoutingLabEpoch()!=ep||
                engine_.outputArmRevision()!=beforeControlRevision||
                !engine_.nativeTopologyMatches(ep,rev))return result;
         }
@@ -5114,6 +5122,7 @@ private:
         bool gated=false;
         const auto gate=[&]{
             if(gated||generation!=secondaryRetry_.generation()||pendingSecondaryStop_||
+               engine_.hasRuntimeFxFault()||
                ep!=engine_.dryRoutingLabEpoch()||engine_.outputArmRevision()!=beforeControlRevision||
                !engine_.nativeTopologyMatches(ep,rev))return false;
             if(engine_.secondaryArmed()){

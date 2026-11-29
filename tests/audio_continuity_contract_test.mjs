@@ -821,3 +821,16 @@ test('interrupted automatic device open cannot replay hardware or VST3 restore o
  assert.ok(save.indexOf('replaceWithText(text)')<save.indexOf('startupDeviceGuard_.complete()'));
  assert.match(save,/if\(startupDeviceRecoveryClearing_\)/);
 });
+
+
+test('a locally muted FX fault cannot block continuity-proven channel retirement or trigger a global mute fallback',()=>{
+ const wrapper=main.split('LiveDryRoutingLab::NativeBusResult withNativeTopologyContinuity(')[1].split('struct PendingPhysicalBusPatch')[0];
+ const preflight=wrapper.split('if(!silentAddition&&engine_.hasRuntimeFxFault())')[0];
+ assert.doesNotMatch(preflight,/hasRuntimeFxFault\(\)/);
+ assert.ok(wrapper.indexOf('if(!silentAddition&&engine_.hasRuntimeFxFault())')<wrapper.indexOf('if(silentAddition){'));
+ assert.match(wrapper,/if\(result.accepted\|\|!lateEdit\|\|!continuityRejected\|\|\s*engine_\.hasRuntimeFxFault\(\)/);
+ const gate=wrapper.split('const auto gate=[&]{')[1].split('result=lateEdit(gate)')[0];
+ assert.ok(gate.indexOf('engine_.hasRuntimeFxFault()')<gate.indexOf('cancelSecondaryContinuity()'));
+ const deferred=main.split('void serviceDeferredRetirementControl()')[1].split('void finishNativeDeleteControl(')[0];
+ assert.match(deferred,/removeNativeInputChannelLive[\s\S]*?\},true\);/);
+});
