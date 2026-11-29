@@ -106,8 +106,10 @@ with sync_playwright() as pw:
           peer.remove();return result;
         }""", state)
     assert chrome_parity('off')
-    assert page.locator('[data-power]').bounding_box()['width'] == 26
+    assert page.locator('[data-power]').bounding_box()['width'] == 24
     assert page.locator('[data-close]').bounding_box()['width'] == 24
+    assert page.locator('[data-power]').bounding_box()['height'] == page.locator('[data-close]').bounding_box()['height'] == 24
+    assert page.locator('[data-power]').evaluate("e=>getComputedStyle(e).borderRadius") == page.locator('[data-close]').evaluate("e=>getComputedStyle(e).borderRadius") == "4px"
     assert page.locator('.knobs output').first.evaluate('(e)=>getComputedStyle(e,"::after").pointerEvents') == 'none'
     box = dial.bounding_box(); x=box['x']+box['width']/2; y=box['y']+box['height']/2
     page.mouse.move(x,y);page.mouse.down();page.mouse.move(x,y-32)

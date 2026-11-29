@@ -204,32 +204,37 @@ def main():
                                   ?.payload.width>=1428""")
                             # Exact shared chrome: compare actual rendered CSS and
                             # physical hit boxes, not class names or a mockup.
-                            if catalog in ("armix.builtin.channel-eq.v1",
-                                "armix.builtin.graphic-eq31.v1","armix.builtin.auto-ducker.v1"):
-                                chrome=root.evaluate("""root=>{
-                                  const power=root.querySelector('.armix-builtin-fx-power');
-                                  const close=root.querySelector('.armix-builtin-fx-close');
-                                  const props=['width','height','minWidth','maxWidth','minHeight','maxHeight',
-                                    'borderRadius','borderTopColor','borderTopWidth','backgroundImage',
-                                    'boxShadow','color','fontSize','lineHeight','filter','opacity'];
-                                  const read=el=>Object.fromEntries(props.map(k=>[k,getComputedStyle(el)[k]]));
-                                  const before=power.dataset.fxState,disabled=power.disabled;
-                                  const result={close:read(close),icon:getComputedStyle(close,'::after').backgroundImage};
-                                  for(const state of ['on','off','rack-off','unknown']){
-                                    power.dataset.fxState=state;power.disabled=['rack-off','unknown'].includes(state);
-                                    result[state]={...read(power),fontFamily:getComputedStyle(power).fontFamily,
-                                      fontWeight:getComputedStyle(power).fontWeight};
-                                  }
-                                  power.dataset.fxState=before;power.disabled=disabled;
-                                  return result;
-                                }""")
-                                if chrome_reference is None: chrome_reference=chrome
-                                else: assert chrome==chrome_reference,(catalog,chrome,chrome_reference)
-                                if "auto-ducker" in catalog:
-                                    assert root.locator(".armix-builtin-fx-power").get_attribute("data-fx-state")=="on"
-                                    root.locator(".armix-builtin-fx-power").click()
-                                    assert root.locator(".armix-builtin-fx-power").get_attribute("data-fx-state")=="on"
-                                    root.screenshot(path=str(ROOT/"auto-ducker-native-owned.png"))
+                            chrome=root.evaluate("""root=>{
+                              const power=root.querySelector('.armix-builtin-fx-power');
+                              const close=root.querySelector('.armix-builtin-fx-close');
+                              const props=['width','height','minWidth','maxWidth','minHeight','maxHeight',
+                                'borderRadius','borderTopColor','borderTopWidth','backgroundImage',
+                                'boxShadow','color','fontSize','lineHeight','filter','opacity'];
+                              const read=el=>Object.fromEntries(props.map(k=>[k,getComputedStyle(el)[k]]));
+                              const before=power.dataset.fxState,disabled=power.disabled;
+                              const result={close:read(close),icon:getComputedStyle(close,'::after').backgroundImage,
+                                mask:getComputedStyle(power,'::after').maskImage};
+                              const geometry=['width','height','minWidth','maxWidth','minHeight','maxHeight','borderRadius','borderTopWidth'];
+                              for(const k of geometry)if(getComputedStyle(power)[k]!==getComputedStyle(close)[k])
+                                throw Error('FX caption geometry mismatch: '+k);
+                              if(result.close.width!=='24px'||result.close.height!=='24px'||result.close.borderRadius!=='4px'||
+                                 result.mask==='none'||result.icon==='none')throw Error('FX caption face mismatch');
+                              for(const state of ['on','off','rack-off','unknown']){
+                                power.dataset.fxState=state;power.disabled=['rack-off','unknown'].includes(state);
+                                result[state]={...read(power),fontFamily:getComputedStyle(power).fontFamily,
+                                  fontWeight:getComputedStyle(power).fontWeight};
+                              }
+                              power.dataset.fxState=before;power.disabled=disabled;
+                              return result;
+                            }""")
+                            assert len({chrome[k]["color"] for k in ("on","off","rack-off","unknown")})==4,catalog
+                            if chrome_reference is None: chrome_reference=chrome
+                            else: assert chrome==chrome_reference,(catalog,chrome,chrome_reference)
+                            if "auto-ducker" in catalog:
+                                assert root.locator(".armix-builtin-fx-power").get_attribute("data-fx-state")=="on"
+                                root.locator(".armix-builtin-fx-power").click()
+                                assert root.locator(".armix-builtin-fx-power").get_attribute("data-fx-state")=="on"
+                                root.screenshot(path=str(ROOT/"auto-ducker-native-owned.png"))
                             # A popup has no independent PCM. Power goes to
                             # exactly the native ChannelId/slot/instance and
                             # requires later ACK/readback to change appearance.

@@ -34,7 +34,6 @@ def apply_rounded_micro_keys(assets: Path) -> None:
 
     # V2.1: shared recessed face; rack hit target grows vertically only.
     rack_key = '.app .console-body .strip button.mx-util-key:is([data-util-kind="fx-main"],[data-util-kind="fx-slot"])[aria-pressed]'
-    editor_key = 'body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)'
     # Approved prototype: one normalized circle, all layers share (50,50).
     # Outer rim 100%, well 96.2%, raised cap 71.3%, inner face 63.7%.
     # Static vector material, no filters, external glow or motion.
@@ -148,44 +147,5 @@ def apply_rounded_micro_keys(assets: Path) -> None:
     css += glyph(remove_key, 14)
     path.write_text(css, encoding="utf-8")
 
-    # Replace only the shared editor power chrome in the composed owner.
-    # Keep accepted state, rack gate, unavailable state and hit dimensions.
-    context = assets / "mixer-contextual-buttons.css"
-    editor = context.read_text(encoding="utf-8")
-    start = editor.index(editor_key + '{')
-    end = editor.index('\n', editor.index(editor_key + ':focus-visible', start))
-    old = editor[start:end]
-    if old.count('[data-fx-state=') != 4:
-        raise ValueError("Built-in FX power chrome anchor drift")
-    new = f'''{editor_key}{{
- display:inline-flex!important;align-items:center!important;justify-content:center!important;
- box-sizing:border-box!important;flex:0 0 26px!important;width:26px!important;min-width:26px!important;max-width:26px!important;
- height:24px!important;min-height:24px!important;max-height:24px!important;
- position:relative!important;isolation:isolate;opacity:1!important;padding:0!important;
- border:0!important;border-radius:50%!important;background:transparent!important;box-shadow:none!important;
- font-size:0!important;font-family:"Segoe UI Symbol","DejaVu Sans",sans-serif!important;
- font-weight:700!important;line-height:1!important;letter-spacing:0!important;text-align:center!important;
- filter:none!important;margin:0!important;transition:none!important;text-shadow:none!important;
- {palette()}color:var(--fx-ink)!important;
-}}
-{editor_key}[data-fx-state="on"]{{{palette("on")}}}
-{editor_key}[data-fx-state="rack-off"]{{{palette("rack-off")}cursor:not-allowed!important;}}
-{editor_key}[data-fx-state="unknown"]{{--fx-ink:#647078;cursor:not-allowed!important;}}
-{editor_key}:focus-visible{{outline:2px solid #9cdbe7!important;outline-offset:2px!important;}}
-'''
-    new += cap(editor_key, 24)
-    # Keep accessible button text/ARIA, paint the same font-independent SVG.
-    power_mask = svg_url("""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M7 5.5a9 9 0 1 0 10 0M12 2v10" fill="none" stroke="white" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>""")
-    new += f'''{editor_key}::before{{
- content:"";display:block;position:absolute;left:50%;top:50%;
- width:12.99px;height:12.99px;margin:0;padding:0;
- transform:translate(-50%,-50%);pointer-events:none;z-index:1;
- background:currentColor;mask:{power_mask} center/contain no-repeat;
-}}
-'''
-    editor = editor[:start] + new + editor[end:]
-    # SonKu's old rectangle-specific exception must not paint a second rim.
-    sonku_start = editor.index('body #mxNativeSonKu #skPower:not(')
-    sonku_end = editor.index('}', sonku_start) + 1
-    editor = editor[:sonku_start] + editor[sonku_end:]
-    context.write_text(editor, encoding="utf-8")
+    # Built-in editor caption chrome is owned solely by mixer-contextual-buttons.css.
+    # Never apply the circular rack face to editor Power or Close.
