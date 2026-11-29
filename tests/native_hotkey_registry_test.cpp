@@ -179,6 +179,63 @@ int main() {
     }
 #endif
 
+#if defined(_WIN32)
+    // An inactive session can have the same chord as a newly registered
+    // global PANIC. Opening/importing/reloading must not dispatch both, and
+    // must not discard the session shortcut or block the workspace.
+    {
+        const auto home=temp.getChildFile("panic-priority");
+        auto sessionMute=mute;sessionMute.vk=panic.vk;sessionMute.modifiers=panic.modifiers;
+        const auto window=::CreateWindowExW(0,L"STATIC",L"ArSonMixPanicPriority",
+            WS_POPUP,0,0,1,1,nullptr,nullptr,::GetModuleHandleW(nullptr),nullptr);
+        assert(window!=nullptr);
+        {
+            Registry registry(home);registry.attach(window);
+            assert(registry.activateSession(session).isEmpty());
+            assert(registry.upsert(sessionMute).isEmpty());
+            assert(registry.activateSession("other-session").isEmpty());
+            assert(registry.upsert(panic).isEmpty());
+            assert(registry.activateSession(session).isEmpty());
+            auto check=[&](const juce::String& expected){
+                std::vector<juce::String> fired;
+                registry.setHandler([&](const Mapping& m){fired.push_back(m.id);});
+                bool down=false;
+                auto reader=[&](int vk){return vk==panic.vk&&down;};
+                registry.pollKeys(panic.modifiers,reader);
+                down=true;registry.pollKeys(panic.modifiers,reader);
+                assert(fired.size()==1&&fired.front()==expected);
+                registry.setHandler({});
+            };
+            auto rows=registry.snapshot().getProperty("entries",{});
+            assert(rows.getArray()->size()==2);
+            assert(rows.getArray()->getReference(0).getProperty("status","").toString()=="SHADOWED_BY_PANIC");
+            check(panic.id);
+            const std::vector<Mapping> imported{sessionMute};
+            assert(registry.activateSession(session,&imported).isEmpty());
+            check(panic.id);
+            assert(registry.sessionEntries().size()==1);
+        }
+        {
+            Registry registry(home);registry.attach(window);
+            assert(registry.activateSession(session).isEmpty());
+            std::vector<juce::String> fired;
+            registry.setHandler([&](const Mapping& m){fired.push_back(m.id);});
+            bool down=false;
+            auto reader=[&](int vk){return vk==panic.vk&&down;};
+            registry.pollKeys(panic.modifiers,reader);
+            down=true;registry.pollKeys(panic.modifiers,reader);
+            assert(fired.size()==1&&fired.back()==panic.id);
+            assert(registry.remove(panic.id).isEmpty());
+            registry.pollKeys(panic.modifiers,reader); // held when reactivated
+            assert(fired.size()==1);
+            down=false;registry.pollKeys(panic.modifiers,reader);
+            down=true;registry.pollKeys(panic.modifiers,reader);
+            assert(fired.size()==2&&fired.back()==sessionMute.id);
+        }
+        ::DestroyWindow(window);
+    }
+#endif
+
     // MV-13: native command construction is independent of ConsoleWindow,
     // registered chords and any extra audio/graph owner.
     using Planner=armix::hotkey::NativeHotkeyCommandPlan;

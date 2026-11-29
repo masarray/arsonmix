@@ -497,9 +497,15 @@
         const title=hotkeyLabel(mapping),chord=shortcutLabel(mapping.vk,mapping.modifiers);
         if(!(title+" "+chord+" "+mapping.scope).toLowerCase().includes(filter))continue;
         const row=document.createElement("div");row.className="hk-row";
-        for(const value of [chord,title,mapping.scope,mapping.status||"UNAVAILABLE"]){
+        const mappingStatus=mapping.status==="SHADOWED_BY_PANIC"?"PANIC priority":
+          mapping.status||"UNAVAILABLE";
+        for(const [index,value] of [chord,title,mapping.scope,mappingStatus].entries()){
           const cell=document.createElement("span");cell.textContent=value;
-          if(value===mapping.status)cell.className="hk-status";
+          if(index===3){
+            cell.className="hk-status";
+            if(mapping.status==="SHADOWED_BY_PANIC")
+              cell.title="Saved shortcut is paused while the global emergency shortcut uses the same key.";
+          }
           row.appendChild(cell);
         }
         const actions=document.createElement("span");actions.className="hk-actions";

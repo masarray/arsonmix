@@ -209,6 +209,7 @@ public:
             auto row=encode(m);
             row.getDynamicObject()->setProperty("status",
                 registered(m.id)?"REGISTERED":
+                shadowedByPanic(m)?"SHADOWED_BY_PANIC":
 #if defined(_WIN32)
                 "UNAVAILABLE");
 #else
@@ -321,6 +322,15 @@ private:
         return m.scope=="APP" ||
                (m.scope=="SESSION" && m.sessionId==activeSession_);
     }
+    // A global emergency chord can collide with an inactive session when
+    // that session is opened/imported. Keep both durable mappings, but give
+    // PANIC exclusive precedence inside this app. No OS reservation.
+    bool shadowedByPanic(const Mapping& m) const {
+        return m.scope=="SESSION" && std::any_of(entries_.begin(),entries_.end(),
+            [&m](const Mapping& other){return other.scope=="APP" &&
+                other.operation=="PANIC_MUTE" && other.vk==m.vk &&
+                other.modifiers==m.modifiers;});
+    }
     bool registered(const juce::String& id) const {
         return std::any_of(registrations_.begin(),registrations_.end(),
             [this,&id](const Registration& reg){return entries_[reg.index].id==id;});
@@ -329,7 +339,8 @@ private:
         ++generation_;
         registrations_.clear();
         if(!attached()||capturing_)return;
-        for(std::size_t i=0;i<entries_.size();++i)if(active(entries_[i]))
+        for(std::size_t i=0;i<entries_.size();++i)
+            if(active(entries_[i])&&!shadowedByPanic(entries_[i]))
             registrations_.push_back({i,{}});
     }
     bool save(const std::vector<Mapping>& entries) const {
