@@ -1,0 +1,7 @@
+/* Shared public website system; never imported by the mixer. */
+@font-face{font-family:Inter;src:url("./fonts/InterVariable.woff2") format("woff2");font-style:normal;font-weight:100 900;font-display:swap}
+:root{color-scheme:dark;font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;font-optical-sizing:auto;--bg:#0c0d10;--panel:#15171c;--panel2:#1d2027;--text:#f3f4f6;--muted:#b4b7c1;--soft:#969ba7;--line:#2c2f37;--cyan:#91e2de;--mint:#73d9af;--accent:#f0f3f4;--accent-ink:#14171b;--accent-hover:#fff;--control-bg:#ffffff08;--control-border:#ffffff21;--control-hover:#ffffff11;--r-control:9px;--r-panel:16px;--r-stage:20px;--ease:cubic-bezier(.2,.7,.2,1);--motion:180ms;--shadow-control:0 1px 2px #0002,0 1px 0 #fff1 inset;font-synthesis:none}
+:where(button,input,select,textarea){font:inherit}
+:where(a,button,input,summary):focus-visible{outline:2px solid var(--cyan);outline-offset:4px}
+:where(.btn,.header-cta,.os-download,.primary,.download,.detail-cta,.viewer-close,.viewer-controls button,.detail-related){touch-action:manipulation}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation:none!important;transition:none!important}}

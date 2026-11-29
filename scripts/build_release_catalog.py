@@ -201,6 +201,9 @@ def hydrate_landing_file(path, verified):
     landing = Path(path)
     landing.write_text(hydrate_landing(landing.read_text(encoding="utf-8"), verified),
                        encoding="utf-8")
+    if (landing.parent / "id/index.html").is_file():
+        from public_locale import publish_home_locale
+        publish_home_locale(landing.parent)
 
 
 

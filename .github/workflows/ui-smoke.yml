@@ -147,10 +147,10 @@ jobs:
           node tests/wire_main_native_handoff_contract.test.cjs
           node --test tests/approved_gain_native_readback_contract.test.cjs
           node --test tests/live_routing_ui_contract_test.mjs
-      - name: Verify single published /preview/ source offline
+      - name: Verify single published /preview/ and Cloudflare deployment contracts offline
         run: |
           python scripts/build_pages.py --out dist-pages --sha "${{ github.event_name == 'workflow_dispatch' && inputs.expected_sha != '' && inputs.expected_sha || github.sha }}" --branch main
-          python tests/single_preview_publication_contract_test.py dist-pages
+          python tests/pages_deployment_preflight.py dist-pages
       - name: Block incomplete product release only when preparing product review
         if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && startsWith(github.head_ref, 'integration/product-') }}
         run: node scripts/check_console_puzzle.mjs --release
@@ -1218,6 +1218,8 @@ jobs:
           name: arsonmix-gui-current-smoke
           path: |
             landing-v1-*.png
+            landing-hero-*.png
+            academy-*.png
             pages-wire-main-*.png
             pages-v53-fx-rail-*.png
             pages-v51-portrait-meter-*.png

@@ -54,6 +54,16 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertIn('src="./arsonmix-128.png"', html)
             self.assertIn('src="./brand-512.png"', html)
             self.assertIn("hero-brand-lockup", css)
+            self.assertIn('href="./site-design.css"', html)
+            self.assertIn('href="./fonts/InterVariable.woff2" as="font"', html)
+            design = (base/"site-design.css").read_text("utf-8")
+            self.assertIn("font-family:Inter", design)
+            self.assertIn("font-weight:100 900", design)
+            self.assertIn("font-display:swap", design)
+            self.assertEqual((base/"fonts/InterVariable.woff2").read_bytes()[:4], b"wOF2")
+            self.assertIn('<script src="./showcase.js" defer></script>', html)
+            self.assertEqual(html.count('id="showcase-viewer"'), 1)
+            self.assertEqual(html.count('data-showcase='), 3)
             self.assertIn('href="./preview/"', html)
             self.assertIn('id="download"', html)
             self.assertIn("media/console-overview.jpg", html)
@@ -62,7 +72,7 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertIn('id="effects"', html)
             self.assertIn('id="fx-gallery"', html)
             for editor in ("8d-sonku","vocal-delay","harmonice","channel-eq","compressor","graphic-eq31"):
-                self.assertIn("media/fx-editor-" + editor + ".jpg", html)
+                self.assertIn("media/academy-editor-vocal-delay-v2.jpg" if editor == "vocal-delay" else "media/fx-editor-" + editor + ".jpg", html)
             native_screens = (
                 "fx-editor-immersib-front-row-power.jpg",
                 "fx-editor-immersib-symphonic-palace.jpg",
@@ -88,10 +98,18 @@ class LandingReleaseContract(unittest.TestCase):
             for slug in fx_slugs:
                 self.assertIn('href="./effects/' + slug + '/"', html)
             self.assertEqual(html.count('class="fx-kind"'), len(fx_slugs))
+            self.assertEqual(html.count('class="fx-benefit"'), len(fx_slugs))
+            self.assertEqual(html.count('src="./media/fx-editor-8d-sonku.jpg"'), 1)
+            self.assertEqual(html.count('src="./media/console-overview.jpg"'), 1)
             self.assertIn('id="getting-started"', html)
             self.assertIn('id="feedback"', html)
             self.assertIn("ArSonMix WIRE routing and input gain close-up", html)
-            self.assertIn("Discover the sound, controls and creative possibilities", html)
+            # Assert discovery functionality, not the wording of marketing copy.
+            # The complete library must be discoverable without JS.
+            self.assertRegex(html, r'href=["\']\./effects/(?:#fx-library)?["\']')
+            library = DIST / "effects/index.html"
+            self.assertTrue(library.is_file())
+            self.assertIn('id="fx-library"', library.read_text("utf-8"))
             self.assertIn("issues/new?template=01_bug_report.yml", html)
             self.assertIn("issues/new?template=02_feature_request.yml", html)
             self.assertIn("prefers-reduced-motion", css)
@@ -162,7 +180,7 @@ class LandingReleaseContract(unittest.TestCase):
                              "Landing should not embed a second, independently rendered GUI")
             for name in ("favicon.ico", "favicon-16x16.png", "favicon-32x32.png",
                          "apple-touch-icon.png", "site.webmanifest", "arsonmix-48.png", "arsonmix-128.png", "brand-512.png",
-                         "landing.css", "downloads.js", "fx-detail.css"):
+                         "landing.css", "downloads.js", "fx-detail.css", "showcase.js", "site-design.css"):
                 self.assertTrue((base / name).is_file(), (str(base), name))
             for name in ("console-overview.jpg", "console-routing.jpg", "console-faders.jpg",
                          "fx-editor-8d-sonku.jpg", "fx-editor-vocal-delay.jpg",
@@ -290,7 +308,7 @@ class LandingReleaseContract(unittest.TestCase):
         self.assertIn("ImmerSIB", readme)
         self.assertIn("site/media/fx-editor-harmonice.jpg", readme)
         self.assertIn("site/media/fx-editor-8d-sonku.jpg", readme)
-        self.assertIn("site/media/fx-editor-vocal-delay.jpg", readme)
+        self.assertIn("site/media/academy-editor-vocal-delay-v2.jpg", readme)
         self.assertIn("site/media/fx-editor-immersib-concert-front-row-xl.jpg", readme)
         self.assertIn("site/media/fx-editor-guitar-rig-clean-studio.jpg", readme)
         self.assertIn("DSP OFFLINE", readme)

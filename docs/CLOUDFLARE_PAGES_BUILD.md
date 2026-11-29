@@ -127,3 +127,7 @@ must be actual JPEG bytes (not the landing HTML fallback) on both sites. Both
 `release-catalog.json` snapshots must agree on the official Windows tag,
 SHA-256 and URL. A green GitHub Pages deployment does not automatically prove
 Cloudflare production is current; the Cloudflare GitHub check is separate.
+
+## Deployment preflight (P0, 2026-11-29)
+
+PR fast UI now executes the same post-assembly staging and validation function as Cloudflare, in an isolated temporary distribution with existing synthetic release fixtures. It checks all three hydrated OS cards, source and built download contracts, public routes, Academy assets, and the single approved preview; tests never write fixtures into the deployable distribution. Production still uses the live verified release catalog and the previously approved network-only fallback, failing closed on invalid/unavailable data. Cloudflare logs identify each stage using `ARSONMIX_BUILD_STAGE`. Marketing copy must not be pinned in a deployment contract when an equivalent functional link/route can be checked. If the Cloudflare check is red, inspect the stage in its dashboard before declaring the deployment repaired; GitHub offline preflight is not a successful remote publish.

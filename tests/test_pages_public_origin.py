@@ -59,7 +59,7 @@ class PagesPublicOriginTest(unittest.TestCase):
                 ns = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9",
                       "image": "http://www.google.com/schemas/sitemap-image/1.1"}
                 pages = root.findall("s:url", ns)
-                self.assertEqual(len(pages), 10 + len(academy_routes()))
+                self.assertEqual(len(pages), 19 + len(academy_routes()))
                 self.assertTrue(all(base + route in sitemap_xml(base) for route in academy_routes()))
                 images = {
                     u.find("s:loc", ns).text: [i.text for i in u.findall(
@@ -77,10 +77,57 @@ class PagesPublicOriginTest(unittest.TestCase):
         from html.parser import HTMLParser
         from urllib.parse import urlsplit, unquote
         from tempfile import TemporaryDirectory
-        from public_academy import FX_ROUTES
+        from public_academy import FX_ROUTES, IMAGES, ANNOTATIONS, NATIVE_FX_GUIDES, FX_GUIDE_SLUGS, FACTORY_GUIDES, LEARNING_PATHS, lesson_position
         articles = load_articles()
-        self.assertGreaterEqual(len(articles), 25)
+        self.assertGreaterEqual(len(articles), 104)
+        self.assertEqual(len(LEARNING_PATHS), 6)
+        self.assertEqual(sum(len(p[-1]) for p in LEARNING_PATHS), 38)
+        self.assertEqual(sum(lesson_position(p) is not None for p in articles), 76)
+        for prefix in ("", "id/"):
+            for route in ("guide/installation/", "guide/output-matrix/", "guide/external-output/", "help/routing-diagnostics/"):
+                self.assertGreaterEqual(len(articles[prefix+route]["sections"]), 4)
+            self.assertEqual(articles[prefix+"guide/factory-arson-comp/"]["image"], "factory-arsoncomp-full.png")
+        self.assertGreaterEqual(sum(bool(a.get("practice")) for a in articles.values()), 54)
+        self.assertEqual(sum(bool(a.get("lab")) for a in articles.values()), 22)
+        for route,a in articles.items():
+            if a.get("practice"):
+                self.assertEqual(len(a["practice"]["steps"]), len(articles[a["translation"]]["practice"]["steps"]))
+            if a.get("lab"):
+                self.assertEqual(a["lab"], articles[a["translation"]]["lab"])
+        manifest = json.loads((ROOT / "config/factoryfx-approved-releases.json").read_text("utf-8"))
+        self.assertEqual(set(FACTORY_GUIDES), {p["productId"] for p in manifest["plugins"]})
+        for slug in FACTORY_GUIDES:
+            for prefix in ("", "id/"):
+                guide = articles[prefix+"guide/factory-"+slug+"/"]
+                self.assertGreaterEqual(len(guide["controls"]), 5)
+                self.assertGreaterEqual(len(guide["sections"]), 4)
+                self.assertTrue(guide["image"], "Missing FactoryFX visual reference")
+        import re
+        registry = (ROOT / "src/NativeBuiltInFx.h").read_text("utf-8")
+        self.assertEqual(set(re.findall(r"NativeBuiltInFx\{([\w:]+),", registry)), set(NATIVE_FX_GUIDES))
+        self.assertEqual(len(FX_GUIDE_SLUGS), 14)
+        for slug in FX_GUIDE_SLUGS:
+            for prefix in ("", "id/"):
+                guide = articles[prefix+"guide/fx-"+slug+"/"]
+                self.assertGreaterEqual(len(guide["sections"]), 4)
+                self.assertGreaterEqual(len(guide["controls"]), 5)
+                self.assertTrue(guide["image"], "Missing editor visual reference: "+prefix+slug)
+        self.assertGreaterEqual(sum(bool(a.get('flow_checks')) for a in articles.values()), 14)
+        self.assertTrue(all(a['translation'] for a in articles.values()))
+        for effect_route in FX_ROUTES:
+            slug = effect_route.strip("/").split("/")[-1]
+            for prefix in ("", "id/"):
+                route = prefix + "guide/fx-" + slug + "/"
+                self.assertIn(route, articles)
+                self.assertGreaterEqual(len(articles[route]["sections"]), 4)
+                self.assertIn(effect_route, articles[route]["related"])
+                self.assertGreaterEqual(len(articles[route]["controls"]), 5)
+                self.assertTrue(articles[route]["image"])
+                other = articles[articles[route]["translation"]]
+                self.assertEqual([c["label"] for c in articles[route]["controls"]],
+                                 [c["label"] for c in other["controls"]])
         self.assertEqual(len(academy_routes()), len(set(academy_routes())))
+        self.assertTrue(all(a["image"] or a["flow"] or a.get("branches") or a["path"].endswith("/glossary/") for a in articles.values()))
         class Scan(HTMLParser):
             def __init__(self):
                 super().__init__()
@@ -110,7 +157,56 @@ class PagesPublicOriginTest(unittest.TestCase):
                     path = out / route / "index.html"
                     self.assertTrue(path.is_file(), route)
                     scan = Scan()
-                    scan.feed(path.read_text("utf-8"))
+                    html = path.read_text("utf-8")
+                    scan.feed(html)
+                    if route in articles and articles[route].get("controls"):
+                        self.assertIn('id="control-reference"', html)
+                        self.assertIn('href="#control-reference"', html)
+                        from html import escape
+                        for control in articles[route]["controls"]:
+                            self.assertIn(escape(control["label"]), html)
+                    if route in articles and articles[route].get("flow_checks"):
+                        self.assertIn('class="flow-lab"', html)
+                        self.assertEqual(html.count("<details>"), len(articles[route]["flow_checks"]))
+                    if route in articles and articles[route]["image"]:
+                        self.assertIn('class="screen-zoom"', html)
+                        self.assertIn("media/" + articles[route]["image"], html)
+                        if articles[route]["image"] in ANNOTATIONS:
+                            self.assertIn('class="screen-markers"', html)
+                            self.assertIn('class="screen-legend"', html)
+                    if route in articles and articles[route].get("branches"):
+                        self.assertEqual(html.count('class="signal-branch"'), 2)
+                    self.assertEqual(html.count('id="academy-search"'), 1)
+                    self.assertEqual(html.count('id="query"'), 1)
+                    self.assertIn('data-index=', html)
+                    if route in ("learn/", "id/learn/"):
+                        self.assertEqual(html.count('class="visual-lesson"'), 3)
+                        self.assertEqual(html.count('class="path-item"'), 6)
+                    elif route in articles:
+                        self.assertIn('class="mobile-toc"', html)
+                        position = lesson_position(route)
+                        if position:
+                            self.assertIn('class="lesson-nav"', html)
+                            self.assertEqual('rel="next"' in html, position[-1]+1 < len(position[-2]))
+                            self.assertEqual('rel="prev"' in html, position[-1] > 0)
+                    if route in ("guide/", "id/guide/", "effects/", "id/effects/"):
+                        self.assertEqual(html.count('class="visual-lesson"'), 17)
+                        self.assertIn('class="fx-jump"', html)
+                        self.assertIn('id="fx-factory"', html)
+                    if route in ("guide/", "id/guide/"):
+                        self.assertLess(html.index('id="mixer-guide"'), html.index('id="fx-library"'))
+                    if route in articles and articles[route].get("practice"):
+                        self.assertIn('id="practice"', html)
+                        self.assertIn('href="#practice"', html)
+                        self.assertIn("academy-practice.css", html)
+                    else:
+                        self.assertNotIn("academy-practice.css", html)
+                    if route in articles and articles[route].get("lab"):
+                        self.assertIn('id="learning-lab"', html)
+                        self.assertIn('class="lab-interactive" hidden', html)
+                        self.assertIn("academy-lab.js", html)
+                    else:
+                        self.assertNotIn("academy-lab.js", html)
                     parsed[route] = scan
                     self.assertEqual(scan.h1, 1, route)
                     self.assertEqual(scan.canon, [base + route])
@@ -119,10 +215,13 @@ class PagesPublicOriginTest(unittest.TestCase):
                         self.assertEqual(set(scan.alternate.values()), {base+route, base+other})
                 for route, scan in parsed.items():
                     for href in scan.links:
+                        if href == "https://www.youtube.com/watch?v=mFzR9xBzuao":
+                            self.assertIn(route, ("learn/","id/learn/"))
+                            continue
                         dest = urlsplit(urljoin(base+route,href))
                         self.assertTrue(dest.geturl().startswith(base), (route,href))
                         target = unquote(dest.path[len(urlsplit(base).path):])
-                        self.assertIn(target, set(parsed) | FX_ROUTES | {"","preview/","LICENSE.txt"}, (route,href))
+                        self.assertIn(target, set(parsed) | FX_ROUTES | {"id/"+p for p in FX_ROUTES} | {"","id/","preview/","LICENSE.txt"} | {"media/"+name for name in IMAGES} | {p+"practice.txt" for p,a in articles.items() if a.get("practice")} | {"academy-media/"+k+"-"+s+".wav" for k in ("compression","expansion","echo") for s in ("dry","wet")}, (route,href))
                         if target in parsed and dest.fragment:
                             self.assertIn(dest.fragment, parsed[target].ids, (route,href))
                 for prefix in ("","id/"):
@@ -130,11 +229,23 @@ class PagesPublicOriginTest(unittest.TestCase):
                     rows = json.loads(index.read_text("utf-8"))
                     self.assertLess(index.stat().st_size, 100_000)
                     expected = {p for p in articles if p.startswith("id/") == bool(prefix)}
-                    if not prefix:
-                        expected |= FX_ROUTES
+                    expected |= {prefix+p for p in FX_ROUTES}
                     self.assertEqual({r["path"] for r in rows},expected)
                     self.assertTrue(all(r["text"] for r in rows))
-                self.assertLess(sum((out/n).stat().st_size for n in ("academy.css","academy.js")),24_000)
+                    for row in rows:
+                        if row["path"] in articles:
+                            for control in articles[row["path"]].get("controls", []):
+                                self.assertIn(control["label"], row["text"])
+                            for check in articles[row["path"]].get("flow_checks", []):
+                                self.assertIn(check, row["text"])
+                self.assertLess(sum((out/n).stat().st_size for n in ("academy.css","academy.js")),28_000)
+                self.assertLess(sum((out/n).stat().st_size for n in ("academy-practice.css","academy-lab.js")),18_000)
+                import wave
+                for key in ("compression","expansion","echo"):
+                    for side in ("dry","wet"):
+                        with wave.open(str(out/"academy-media"/(key+"-"+side+".wav"))) as f:
+                            self.assertEqual((f.getnchannels(),f.getframerate(),f.getnframes()),(1,24000,72000))
+                    self.assertNotEqual((out/"academy-media"/(key+"-dry.wav")).read_bytes(),(out/"academy-media"/(key+"-wet.wav")).read_bytes())
         for route in academy_routes():
             self.assertTrue((DIST/route/"index.html").is_file(), route)
         self.assertIn('href="./learn/"',(DIST/"index.html").read_text("utf-8"))
@@ -148,6 +259,20 @@ class PagesPublicOriginTest(unittest.TestCase):
         self.assertIn('<meta property="og:image" content="' + base + 'media/console-overview.jpg">', html)
         self.assertEqual((DIST / "sitemap.xml").read_text(encoding="utf-8"), sitemap_xml(base))
         self.assertEqual((DIST / "robots.txt").read_text(encoding="utf-8"), robots_txt(base))
+        localized = (DIST / "id/index.html").read_text("utf-8")
+        self.assertIn('<html lang="id">', localized)
+        self.assertIn('href="../?lang=en"', localized)
+        self.assertIn('src="../downloads.js"', localized)
+        self.assertIn('href="./learn/"', localized)
+        self.assertIn('rel="canonical" href="' + base + 'id/">', localized)
+        self.assertTrue((DIST / "locale.js").is_file())
+        for slug in ("8d-sonku", "vocal-delay", "harmonice", "channel-eq", "compressor", "graphic-eq31", "immersib", "guitar-fx"):
+            route = "id/effects/" + slug + "/"
+            detail = (DIST / route / "index.html").read_text("utf-8")
+            self.assertIn('<html lang="id">', detail)
+            self.assertIn('rel="canonical" href="' + base + route + '">', detail)
+            self.assertIn('href="../../../effects/' + slug + '/"', detail)
+            self.assertIn('href="../../guide/fx-' + slug + '/"', detail)
         self.assertTrue((DIST / "preview/index.html").is_file())
         self.assertTrue((DIST / "effects/immersib/index.html").is_file())
         self.assertTrue((DIST / "effects/guitar-fx/index.html").is_file())
