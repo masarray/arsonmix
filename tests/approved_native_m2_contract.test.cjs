@@ -9017,6 +9017,13 @@ test("live same-revision physical source ACK needs exact callback ticket and pin
  const settle=()=>stripVM.sourceReadbackSettlement(accepted.pending,view);
  assert.equal(settle(),"PENDING");
  view.graph.channels[0].source.appliedSwitchTicket="1";assert.equal(settle(),"PENDING");
+ view.graph.channels[0].source.requestedSwitchTicket="2";
+ assert.equal(settle(),"ASSIGNED","exact requested target releases CONTROL, never proves PCM");
+ assert.equal(stripVM.sourceQueueTimeoutDecision({authority:"CHANNEL_ID",pending:accepted.pending,
+   requestId:p.requestId,snapshot:view}),"SETTLE");
+ assert.equal(stripVM.sourceReadbackSettlement(p,view),"PENDING_ACK");
+ view.graph.channels[0].source.requestedSwitchTicket="3";assert.equal(settle(),"PENDING");
+ view.graph.channels[0].source.requestedSwitchTicket="2";
  view.graph.channels[0].source.appliedSwitchTicket="2";assert.equal(settle(),"CONFIRMED");
  view.graph.channels[0].source.portId="in:3";assert.equal(settle(),"PENDING");
  view.graph.channels[0].source.portId="in:2";view.graph.revision="8";assert.equal(settle(),"STALE");
@@ -9305,4 +9312,25 @@ test("FIELD matrix creates custom stereo controls only for eligible input rows a
  assert.match(matrix,/if\(button.textContent!==label\)button.textContent=label/);
  assert.match(matrix,/if\(button.dataset.mark!==\(mark\|\|""\)\)/);
  assert.match(matrix,/if\(button.dataset.draft!==draft\)/);
+});
+
+test("FIELD source switch control receipt does not wait on a silent callback and matrix stays truthful",()=>{
+ const id="9",epoch="8",choice={label:"Mic B",mode:"MONO",left:2,right:-1};
+ const pending={requestId:"source-native-9",id,epoch,choice,beforeRevision:"7",ackRevision:"7",sourceSwitchTicket:"2",acked:true};
+ const src={sourceFormat:"MONO",portId:"in:2",requestedSwitchTicket:"2",appliedSwitchTicket:"1"};
+ const view={admitted:true,retained:false,device:{epoch,backend:"ASIO",enabledInputs:[2],
+  inputEndpoints:[{port:2,label:"Mic B",active:true}]},hardwareConfiguration:"lease",
+  graph:{revision:"7",rosterRevision:"7",channels:[{id,role:"INPUT",name:"Mic",processingFormat:"MONO",source:src}]},
+  raw:{mixerSession:{authority:"CHANNEL_ID",deviceEpoch:epoch}}};
+ assert.equal(stripVM.sourceReadbackSettlement(pending,view),"ASSIGNED");
+ const model=deviceVM.patchMatrix(view,"input");
+ assert.equal(model.rows[0].pending,true);
+ assert.equal(model.rows[0].state,"Awaiting callback");
+ assert.equal(stripVM.sourceReadbackSettlement({...pending,acked:false},view),"PENDING_ACK");
+ assert.equal(stripVM.sourceReadbackSettlement(pending,{...view,device:{...view.device,epoch:"9"}}),"STALE");
+ src.portId="in:3";assert.equal(stripVM.sourceReadbackSettlement(pending,view),"PENDING");
+ src.portId="in:2";src.requestedSwitchTicket="3";assert.equal(stripVM.sourceReadbackSettlement(pending,view),"PENDING");
+ src.requestedSwitchTicket="2";src.appliedSwitchTicket="2";
+ assert.equal(stripVM.sourceReadbackSettlement(pending,view),"CONFIRMED");
+ assert.equal(deviceVM.patchMatrix(view,"input").rows[0].pending,undefined);
 });

@@ -1799,15 +1799,16 @@
   // MV-15: one UI settlement owner after strict per-authority native PCM
   // verification. A late ACK can check an already independently published
   // snapshot without waiting for another audio callback.
-  function settleSourceReadback(authority,next) {
+  function settleSourceReadback(authority,next,repaint=true) {
     const channelIdOwner=authority==="CHANNEL_ID";
     const pending=channelIdOwner?activeNativeSource:nativeUiSourcePending;
     const verdict=stripVM.sourceQueueReadback({authority,pending,snapshot:next});
-    if(verdict!=="CONFIRMED"&&verdict!=="STALE")return verdict;
+    if(verdict!=="CONFIRMED"&&verdict!=="ASSIGNED"&&verdict!=="STALE")return verdict;
     if(channelIdOwner){
       activeNativeSource=null;
       status(verdict==="CONFIRMED"?
         "Input "+pending.choice.label+" · native PCM readback verified":
+        verdict==="ASSIGNED"?"Input "+pending.choice.label+" · assigned, awaiting callback":
         "SOURCE changed or disconnected · accepted input refreshed");
       if(pendingNativeSources.size)window.queueMicrotask(dispatchNativeSource);
     }else{
@@ -1820,7 +1821,7 @@
       if(verdict==="CONFIRMED"&&pendingSourceQueue.size)
         window.queueMicrotask(dispatchQueuedSource);
     }
-    paintPhysicalOutputs(hardware);
+    if(repaint)paintPhysicalOutputs(hardware);
     return verdict;
   }
   // MV-16: one lease owner handles both SOURCE ACK formats, but neither
@@ -6179,8 +6180,8 @@
     // The MV-18 external-output repaint must stay after the same fence.
     paintExternalReadback(next);
     appearanceFromNative(next);
-    settleSourceReadback("CHANNEL_ID",next);
-    settleSourceReadback("M4",next);
+    settleSourceReadback("CHANNEL_ID",next,false);
+    settleSourceReadback("M4",next,false);
     settleBusOutput(next);
     settleMonitorTiming(next);
     settleLogicalIo(next);

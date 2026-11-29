@@ -187,12 +187,15 @@
         const logical=snapshot.raw?.logicalInputRegistry;
         const ref=logical?.references?.find?.(r=>r.channelId===ch.id);
         const port=logical?.ports?.find?.(p=>p.id===ref?.portId);
+        const awaiting=Boolean(choice&&src?.requestedSwitchTicket&&
+          src.requestedSwitchTicket!==src.appliedSwitchTicket);
         const state=port?port.name+(ref.state==="NEEDS_REMAP"?" · Needs remap":""):
           src?.bindingState==="NEEDS_REMAP"?"Needs remap":
-          src?.sourceFormat==="PLAYER"?"Music Player":choice?"":"Other source";
+          awaiting?"Awaiting callback":src?.sourceFormat==="PLAYER"?"Music Player":choice?"":"Other source";
         rows.push({id:ch.id,name:ch.name,editable:true,
           format:ch.processingFormat,selected:choice?.label||null,
-          cells:choice?map(choice.left,choice.right,choice.mode==="MONO"):map(-1,-1),state});
+          cells:choice?map(choice.left,choice.right,choice.mode==="MONO"):map(-1,-1),state,
+          ...(awaiting?{pending:true}:{})});
       }else{
         const src=snapshot.raw.externalOutputs?.find?.(p=>p.channelId===ch.id);
         const choice=src?installedChoices.find(x=>x.left===src.physicalLeft&&x.right===src.physicalRight):choices[0];

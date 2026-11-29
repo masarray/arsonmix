@@ -531,7 +531,7 @@
   // G-MV23: ONE pure accepted-source comparator reused by the normal
   // correlated ACK/readback settlement and the queue's no-op optimization.
   // No GUI label, ACK payload, or pending request may prove installed PCM.
-  function installedSourceMatches(authority,choice,source) {
+  function installedSourceMatches(authority,choice,source,requireReceipt=true) {
     if(!choice||!["NONE","MONO","STEREO","PLAYER"].includes(choice.mode))
       return false;
     if(authority==="CHANNEL_ID"){
@@ -546,7 +546,7 @@
       // generations agree. Legacy snapshots without this field still work.
       if(source.requestedSwitchTicket!==undefined&&
          (!positiveCounter(source.requestedSwitchTicket)||
-          source.requestedSwitchTicket!==source.appliedSwitchTicket))return false;
+          (requireReceipt&&source.requestedSwitchTicket!==source.appliedSwitchTicket)))return false;
       if(choice.mode==="MONO")
         return source.sourceFormat==="MONO"&&source.portIdRight===undefined;
       return source.sourceFormat==="STEREO"&&
@@ -727,9 +727,16 @@
          BigInt(pending.sourceSwitchTicket)>0xffffffffn||
          pending.ackRevision!==pending.beforeRevision)return "PENDING";
       if(next.graph.revision!==pending.ackRevision)return "STALE";
-      return channel.source?.appliedSwitchTicket===pending.sourceSwitchTicket&&
-        installedSourceMatches("CHANNEL_ID",pending.choice,channel.source)?
-        "CONFIRMED":"PENDING";
+      if(channel.source?.appliedSwitchTicket===pending.sourceSwitchTicket&&
+         installedSourceMatches("CHANNEL_ID",pending.choice,channel.source))
+        return "CONFIRMED";
+      // ACK + independent exact target generation is accepted CONTROL,
+      // not a completed audio crossfade. Do not hold every matrix/source
+      // transaction hostage to a muted/stalled callback.
+      if(channel.source?.requestedSwitchTicket===pending.sourceSwitchTicket&&
+         installedSourceMatches("CHANNEL_ID",pending.choice,channel.source,false))
+        return "ASSIGNED";
+      return "PENDING";
     }
     if(!decimalId(pending.beforeRevision)||
        !decimalId(pending.ackRevision)||
@@ -799,8 +806,8 @@
   function sourceQueueTimeoutDecision({authority,pending,requestId,snapshot}={}) {
     if((authority!=="CHANNEL_ID"&&authority!=="M4")||
        !pending||pending.requestId!==requestId)return "IGNORE";
-    return sourceQueueReadback({authority,pending,snapshot})==="CONFIRMED"?
-      "SETTLE":"REFRESH";
+    const verdict=sourceQueueReadback({authority,pending,snapshot});
+    return verdict==="CONFIRMED"||verdict==="ASSIGNED"?"SETTLE":"REFRESH";
   }
 
   // G-MV26: one native-authority gate for physical MAIN gain and mute.

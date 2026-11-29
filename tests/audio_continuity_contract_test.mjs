@@ -430,7 +430,14 @@ test('custom secondary programme preserves generation, whole callback, and indep
 test('physical source validation precedes secondary continuity and requested receipt is explicit',()=>{
  const source=main.split('if(action=="routingNativeSourcePatch"){').at(-1).split('if(action=="routingNativeBusCreate"')[0];
  assert.ok(source.indexOf('const bool validPins=')>=0&&source.indexOf('validPins&&')<source.indexOf('withNativeTopologyContinuity('));
- assert.match(source,/verifiedPin\(left\)&&verifiedPin\(right\)/);
+ assert.ok(source.indexOf('engine_.nativeInputPatchAdmitted(')>=0&&
+   source.indexOf('engine_.nativeInputPatchAdmitted(')<source.indexOf('withNativeTopologyContinuity('));
+ assert.doesNotMatch(source,/approvedNativeSnapshot\(|engine_\.status\(/);
+ const resolved=read('src/LiveDryRoutingLab.h').split('nativeInputPatchPins(')[1].split('// Same-format physical-to-physical')[0];
+ assert.match(resolved,/nativeTopologyMatches\(ep,rev\)/);
+ assert.match(resolved,/if\(pin==left\)l=i/);
+ assert.match(resolved,/if\(pin==right\)r=i/);
+ assert.match(resolved,/if\(l<0\|\|\(stereo&&\(r<0\|\|l==r\)\)/);
  const core=read('engine/core/DynamicPreparedMixerBlock.h');
  const lab=read('src/LiveDryRoutingLab.h');
  assert.match(core,/if\(ticket\)\*ticket=previous>>32/);
