@@ -22,6 +22,7 @@ ID_SECTIONS = {
 }
 IMAGES = {"console-overview.jpg": (1920, 1032),
           "console-routing.jpg": (1196, 389), "console-faders.jpg": (1060, 355)}
+IMAGES.update({f["image"]: (f["width"], f["height"]) for f in FX_PAGES})
 KINDS = {"tutorial", "explanation", "reference", "how-to"}
 FX_ROUTES = {"effects/" + x["slug"] + "/" for x in FX_PAGES}
 
@@ -49,6 +50,16 @@ def load_articles(path=CONTENT):
             raise ValueError("Unapproved Academy image: " + route)
         if not isinstance(a["flow"], list) or not all(isinstance(x, str) and x.strip() for x in a["flow"]):
             raise ValueError("Invalid flow: " + route)
+        controls = a.get("controls", [])
+        if not isinstance(controls, list) or any(
+                not isinstance(c, dict) or set(c) != {"label", "meaning"} or
+                any(not isinstance(v, str) or not v.strip() for v in c.values())
+                for c in controls):
+            raise ValueError("Invalid control reference: " + route)
+        if len({c["label"] for c in controls}) != len(controls):
+            raise ValueError("Duplicate control label: " + route)
+        if route.removeprefix("id/").startswith("guide/fx-") and (not controls or not a["image"]):
+            raise ValueError("Incomplete FX reference: " + route)
         articles[route] = a
     for route, a in articles.items():
         if not a["related"] or len(set(a["related"])) != len(a["related"]):
@@ -245,6 +256,8 @@ def article_page(route, article, articles, public_url):
     title, summary = article["title"], article["summary"]
     toc = "".join(f'<li><a href="#section-{i}">{esc(s["heading"])}</a></li>'
                   for i,s in enumerate(article["sections"],1))
+    if article.get("controls"):
+        toc += '<li><a href="#control-reference">' + ("Referensi kontrol" if id_lang else "Control reference") + '</a></li>'
     body = '<div class="article-layout"><article><div class="intro"><p class="eyebrow">' + esc(article["kind"].replace("-"," ").upper()) + '</p><h1>' + esc(title) + '</h1><p>' + esc(summary) + '</p></div>'
     if article["flow"]:
         body += '<figure class="flow"><ol>' + "".join('<li>'+esc(x)+'</li>' for x in article["flow"]) + '</ol><figcaption>' + ("Ilustrasi konsep jalur sinyal" if id_lang else "Conceptual signal path") + '</figcaption></figure>'
@@ -258,10 +271,18 @@ def article_page(route, article, articles, public_url):
         if variants:
             srcset = ' srcset="' + ", ".join(relative(route,"media/"+n)+" "+str(w)+"w"
                                               for n,w in (*variants,(name,width))) + '" sizes="(max-width: 800px) 94vw, 760px"'
-        body += '<figure class="screen"><img src="' + esc(src) + '"' + srcset + f' width="{width}" height="{height}"' + ' alt="' + esc("ArSonMix mixer — "+title) + '" loading="lazy" decoding="async"><figcaption>' + ("Tampilan mixer ArSonMix" if id_lang else "ArSonMix mixer interface") + '</figcaption></figure>'
+        is_fx = name in {f["image"] for f in FX_PAGES}
+        caption = ("Cuplikan editor — tampilan dapat berbeda menurut versi; bukan bukti audio aktif." if id_lang else
+                   "Editor capture — appearance may vary by version; not evidence of active audio.") if is_fx else (
+                   "Tampilan mixer ArSonMix" if id_lang else "ArSonMix mixer interface")
+        body += '<figure class="screen"><img src="' + esc(src) + '"' + srcset + f' width="{width}" height="{height}"' + ' alt="' + esc("ArSonMix — "+title) + '" loading="lazy" decoding="async"><figcaption>' + esc(caption) + '</figcaption></figure>'
     for i,sec in enumerate(article["sections"],1):
         body += '<section id="section-'+str(i)+'"><h2>'+esc(sec["heading"])+'</h2>'
         body += "".join("<p>"+esc(p)+"</p>" for p in sec["paragraphs"])+"</section>"
+    if article.get("controls"):
+        body += '<section id="control-reference" class="control-reference"><h2>' + ("Referensi kontrol" if id_lang else "Control reference") + '</h2>'
+        body += '<p>' + ("Nama kontrol mengikuti editor; rentang yang dicantumkan mengikuti sumber yang ditinjau. Versi lain dapat berbeda." if id_lang else "Labels follow the reviewed editor; stated ranges are source-based. Other versions may differ.") + '</p><dl>'
+        body += "".join('<div><dt>'+esc(c["label"])+'</dt><dd>'+esc(c["meaning"])+'</dd></div>' for c in article["controls"]) + '</dl></section>'
     body += '<section class="related"><h2>' + ("Materi terkait" if id_lang else "Continue learning") + '</h2><ul>'
     body += "".join("<li>"+link(route,p,title_for(p,articles))+"</li>" for p in article["related"])
     body += "</ul></section></article><aside><nav aria-label=\"Table of contents\"><strong>" + ("Pada halaman ini" if id_lang else "On this page") + "</strong><ol>"+toc+"</ol></nav>"
@@ -285,7 +306,7 @@ def build_academy(destination, public_url):
         dest.write_text(html,encoding="utf-8")
     for prefix in ("","id/"):
         rows = [{"path":p,"title":a["title"],"summary":a["summary"],
-                 "text":" ".join(s["heading"]+" "+" ".join(s["paragraphs"]) for s in a["sections"])}
+                 "text":" ".join(s["heading"]+" "+" ".join(s["paragraphs"]) for s in a["sections"]) + " " + " ".join(c["label"]+" "+c["meaning"] for c in a.get("controls", []))}
                 for p,a in articles.items() if lang_of(p)==("id" if prefix else "en")]
         if not prefix:
             rows += [{"path":"effects/"+f["slug"]+"/","title":f["title"],"summary":f["description"],

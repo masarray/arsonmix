@@ -251,7 +251,41 @@
       ],
       "flow": [],
       "image": "console-overview.jpg",
-      "translation": "id/guide/mixer-interface/"
+      "translation": "id/guide/mixer-interface/",
+      "controls": [
+        {
+          "label": "INPUT / source",
+          "meaning": "Choose the physical or logical source; verify the input meter."
+        },
+        {
+          "label": "GAIN",
+          "meaning": "Set input trim before mixing. Drag deliberately; a click alone does not seek. Unity is 0 dB."
+        },
+        {
+          "label": "FX RACK",
+          "meaning": "Switch from GAIN to the shared rack view; inspect insert order and power state."
+        },
+        {
+          "label": "PAN",
+          "meaning": "Place the channel in the stereo mix; compare both sides of the output."
+        },
+        {
+          "label": "FADER",
+          "meaning": "Adjust the channel contribution, not hardware input gain."
+        },
+        {
+          "label": "MUTE / SOLO / PFL",
+          "meaning": "Mute or audition according to the selected listening mode; verify the intended destination."
+        },
+        {
+          "label": "WIRE",
+          "meaning": "Inspect source-to-destination connections; check the receiving meter."
+        },
+        {
+          "label": "MAIN / MONITOR",
+          "meaning": "Verify each logical destination and its physical output assignment."
+        }
+      ]
     },
     {
       "path": "guide/audio-setup/",
@@ -358,7 +392,29 @@
         "Physical output"
       ],
       "image": "console-routing.jpg",
-      "translation": "id/guide/wire-routing/"
+      "translation": "id/guide/wire-routing/",
+      "controls": [
+        {
+          "label": "OUT → IN",
+          "meaning": "Connect the selected source to the intended destination; verify the resulting edge."
+        },
+        {
+          "label": "WIRE Routes / Matrix",
+          "meaning": "Inspect actual connections beyond the visible channel bank."
+        },
+        {
+          "label": "SEND level / ON",
+          "meaning": "Adjust the selected edge contribution; switching a send off does not mean deleting the wire."
+        },
+        {
+          "label": "PRE / POST",
+          "meaning": "PRE_FADER is post-insert but before the source fader; POST follows the source fader. Verify the selected edge."
+        },
+        {
+          "label": "SOF (Sends on Faders)",
+          "meaning": "Select a destination and adjust sends to it; return to MAIN MIX to edit normal mix levels."
+        }
+      ]
     },
     {
       "path": "guide/aux-bus-send/",
@@ -474,7 +530,33 @@
       ],
       "flow": [],
       "image": null,
-      "translation": "id/guide/plugin-manager/"
+      "translation": "id/guide/plugin-manager/",
+      "controls": [
+        {
+          "label": "Empty FX slot",
+          "meaning": "Open the effect picker and choose a compatible insert for this channel."
+        },
+        {
+          "label": "Filled slot / editor",
+          "meaning": "Open the loaded instance editor; verify the intended channel and effect."
+        },
+        {
+          "label": "Slot power",
+          "meaning": "Bypass or enable the individual insert; compare at matched loudness."
+        },
+        {
+          "label": "Rack bypass",
+          "meaning": "Bypass the entire rack without intentionally changing each insert's saved power state."
+        },
+        {
+          "label": "Reorder / remove",
+          "meaning": "Change the insert sequence deliberately; check output level and save a session copy before removal."
+        },
+        {
+          "label": "Plugin Manager / VST3",
+          "meaning": "Scan or import trusted compatible VST3 files in the desktop app. Browser preview cannot run native VST3."
+        }
+      ]
     },
     {
       "path": "guide/arson-player/",
@@ -1048,7 +1130,29 @@
         "Output fisik"
       ],
       "image": "console-routing.jpg",
-      "translation": "guide/wire-routing/"
+      "translation": "guide/wire-routing/",
+      "controls": [
+        {
+          "label": "OUT → IN",
+          "meaning": "Hubungkan sumber terpilih ke tujuan; verifikasi edge yang terbentuk."
+        },
+        {
+          "label": "WIRE Routes / Matrix",
+          "meaning": "Periksa koneksi aktual di luar bank channel yang terlihat."
+        },
+        {
+          "label": "SEND level / ON",
+          "meaning": "Atur kontribusi edge terpilih; mematikan send bukan menghapus wire."
+        },
+        {
+          "label": "PRE / POST",
+          "meaning": "PRE_FADER adalah setelah insert tetapi sebelum fader sumber; POST mengikuti fader. Verifikasi edge terpilih."
+        },
+        {
+          "label": "SOF (Sends on Faders)",
+          "meaning": "Pilih tujuan dan atur send ke tujuan tersebut; kembali ke MAIN MIX untuk level mix biasa."
+        }
+      ]
     },
     {
       "path": "id/workflows/karaoke/",
@@ -1166,8 +1270,46 @@
         "help/plugin-issues/"
       ],
       "flow": [],
-      "image": null,
-      "translation": "id/guide/fx-8d-sonku/"
+      "image": "fx-editor-8d-sonku.jpg",
+      "translation": "id/guide/fx-8d-sonku/",
+      "controls": [
+        {
+          "label": "Map / L–R sources",
+          "meaning": "Move virtual sources on the binaural map and listen for the resulting position."
+        },
+        {
+          "label": "ORBIT",
+          "meaning": "Toggle orbit movement; compare stationary placement before using motion."
+        },
+        {
+          "label": "REVOLUTION · 0.5–30 s",
+          "meaning": "Duration of one revolution; smaller values mean faster motion."
+        },
+        {
+          "label": "SPREAD · 0–180°",
+          "meaning": "Changes angular separation of the virtual stereo sources."
+        },
+        {
+          "label": "HEAD YAW · −180–180°",
+          "meaning": "Turn the virtual listener; compare centered and turned positions."
+        },
+        {
+          "label": "DISTANCE · 1.6–10 m",
+          "meaning": "Changes virtual source distance; judge perceived depth by listening."
+        },
+        {
+          "label": "REFLECTIONS / REVERB · 0–100%",
+          "meaning": "Control early wall reflections and ambience respectively."
+        },
+        {
+          "label": "OUTPUT GAIN · −24–+12 dB",
+          "meaning": "Match output level and keep peaks within headroom."
+        },
+        {
+          "label": "Preset / room size",
+          "meaning": "Choose a ready-to-use scene or room setting, then adjust individual controls."
+        }
+      ]
     },
     {
       "path": "id/guide/fx-8d-sonku/",
@@ -1207,8 +1349,46 @@
         "id/help/plugin-issues/"
       ],
       "flow": [],
-      "image": null,
-      "translation": "guide/fx-8d-sonku/"
+      "image": "fx-editor-8d-sonku.jpg",
+      "translation": "guide/fx-8d-sonku/",
+      "controls": [
+        {
+          "label": "Map / L–R sources",
+          "meaning": "Geser sumber virtual pada peta binaural dan dengarkan posisi hasilnya."
+        },
+        {
+          "label": "ORBIT",
+          "meaning": "Alihkan gerakan orbit; bandingkan posisi diam sebelum memakai gerak."
+        },
+        {
+          "label": "REVOLUTION · 0.5–30 s",
+          "meaning": "Durasi satu putaran; nilai kecil berarti gerak lebih cepat."
+        },
+        {
+          "label": "SPREAD · 0–180°",
+          "meaning": "Mengubah pemisahan sudut sumber stereo virtual."
+        },
+        {
+          "label": "HEAD YAW · −180–180°",
+          "meaning": "Putar pendengar virtual; bandingkan posisi tengah dan menoleh."
+        },
+        {
+          "label": "DISTANCE · 1.6–10 m",
+          "meaning": "Mengubah jarak sumber virtual; nilai kedalaman melalui pendengaran."
+        },
+        {
+          "label": "REFLECTIONS / REVERB · 0–100%",
+          "meaning": "Atur refleksi awal dinding dan ambience secara terpisah."
+        },
+        {
+          "label": "OUTPUT GAIN · −24–+12 dB",
+          "meaning": "Samakan level output dan jaga headroom."
+        },
+        {
+          "label": "Preset / room size",
+          "meaning": "Pilih scene siap pakai atau ukuran ruangan, lalu atur kontrol individual."
+        }
+      ]
     },
     {
       "path": "guide/fx-vocal-delay/",
@@ -1248,8 +1428,42 @@
         "help/plugin-issues/"
       ],
       "flow": [],
-      "image": null,
-      "translation": "id/guide/fx-vocal-delay/"
+      "image": "fx-editor-vocal-delay.jpg",
+      "translation": "id/guide/fx-vocal-delay/",
+      "controls": [
+        {
+          "label": "CAPTURE / END / GATE",
+          "meaning": "Define phrase capture duration, silence/end timing and detection threshold; test short phrases first."
+        },
+        {
+          "label": "THROW",
+          "meaning": "Send a captured vocal phrase into the echo; listen between lines."
+        },
+        {
+          "label": "MAN / AUTO / HYBRID",
+          "meaning": "Choose manual, automatic or combined trigger mode; verify the result before live use."
+        },
+        {
+          "label": "TEMPO / TAP / MUSIC",
+          "meaning": "Set BPM manually or tap; choose a music tempo source if supported by the installed build."
+        },
+        {
+          "label": "RHYTHM · 1/4, 1/8, 1/8 D, 1/2",
+          "meaning": "Select beat division; dotted eighth is 1/8 D."
+        },
+        {
+          "label": "REPEATS",
+          "meaning": "Controls repeat count; use fewer repeats for intelligibility."
+        },
+        {
+          "label": "DUCK",
+          "meaning": "Reduce echo contribution around active vocals; adjust by ear."
+        },
+        {
+          "label": "MIX · 0–100%",
+          "meaning": "Controls echo wet contribution; keep the original vocal intelligible."
+        }
+      ]
     },
     {
       "path": "id/guide/fx-vocal-delay/",
@@ -1289,8 +1503,42 @@
         "id/help/plugin-issues/"
       ],
       "flow": [],
-      "image": null,
-      "translation": "guide/fx-vocal-delay/"
+      "image": "fx-editor-vocal-delay.jpg",
+      "translation": "guide/fx-vocal-delay/",
+      "controls": [
+        {
+          "label": "CAPTURE / END / GATE",
+          "meaning": "Tentukan durasi capture, timing akhir/jeda dan threshold deteksi; uji frasa pendek dahulu."
+        },
+        {
+          "label": "THROW",
+          "meaning": "Kirim frasa vokal yang ditangkap ke echo; dengarkan sela baris."
+        },
+        {
+          "label": "MAN / AUTO / HYBRID",
+          "meaning": "Pilih mode trigger manual, otomatis atau gabungan; verifikasi sebelum live."
+        },
+        {
+          "label": "TEMPO / TAP / MUSIC",
+          "meaning": "Atur BPM manual atau tap; pilih sumber tempo musik jika didukung build."
+        },
+        {
+          "label": "RHYTHM · 1/4, 1/8, 1/8 D, 1/2",
+          "meaning": "Pilih pembagian ketukan; dotted eighth adalah 1/8 D."
+        },
+        {
+          "label": "REPEATS",
+          "meaning": "Mengatur jumlah pengulangan; gunakan lebih sedikit agar jelas."
+        },
+        {
+          "label": "DUCK",
+          "meaning": "Kurangi kontribusi echo di sekitar vokal aktif; atur dengan pendengaran."
+        },
+        {
+          "label": "MIX · 0–100%",
+          "meaning": "Mengatur kontribusi wet echo; jaga vokal asli tetap jelas."
+        }
+      ]
     },
     {
       "path": "guide/fx-harmonice/",
@@ -1330,8 +1578,46 @@
         "help/plugin-issues/"
       ],
       "flow": [],
-      "image": null,
-      "translation": "id/guide/fx-harmonice/"
+      "image": "fx-editor-harmonice.jpg",
+      "translation": "id/guide/fx-harmonice/",
+      "controls": [
+        {
+          "label": "HARMONY / DOUBLER",
+          "meaning": "Choose pitched harmony or unison doubling; they are different musical roles."
+        },
+        {
+          "label": "2 / 3 / 4 / 5",
+          "meaning": "Select harmony voice count where enabled; keep the lead clear."
+        },
+        {
+          "label": "Manual / Music",
+          "meaning": "Select manual key or music-based detection; verify the effective key."
+        },
+        {
+          "label": "Key wheel / scale",
+          "meaning": "Set root and major/minor for manual harmony; wrong key can create wrong notes."
+        },
+        {
+          "label": "PITCH TUNE",
+          "meaning": "Enable or disable lead pitch correction; assess its effect separately from harmony."
+        },
+        {
+          "label": "COLOR / SPACE · 0–100%",
+          "meaning": "Shape character and spatial contribution; adjust separately while listening."
+        },
+        {
+          "label": "WET · 0–100%",
+          "meaning": "Controls processed harmony contribution; start modestly."
+        },
+        {
+          "label": "GAIN · −24–+12 dB",
+          "meaning": "Output gain; compare levels and preserve headroom."
+        },
+        {
+          "label": "Preset / Save As",
+          "meaning": "Choose a factory or saved preset; Save As stores a separate user preset when enabled."
+        }
+      ]
     },
     {
       "path": "id/guide/fx-harmonice/",
@@ -1371,8 +1657,46 @@
         "id/help/plugin-issues/"
       ],
       "flow": [],
-      "image": null,
-      "translation": "guide/fx-harmonice/"
+      "image": "fx-editor-harmonice.jpg",
+      "translation": "guide/fx-harmonice/",
+      "controls": [
+        {
+          "label": "HARMONY / DOUBLER",
+          "meaning": "Pilih harmony bernada atau doubling unison; fungsi musikalnya berbeda."
+        },
+        {
+          "label": "2 / 3 / 4 / 5",
+          "meaning": "Pilih jumlah suara harmony saat tersedia; jaga lead tetap jelas."
+        },
+        {
+          "label": "Manual / Music",
+          "meaning": "Pilih key manual atau deteksi berbasis musik; verifikasi key efektif."
+        },
+        {
+          "label": "Key wheel / scale",
+          "meaning": "Atur root dan major/minor untuk harmony manual; key salah dapat menghasilkan nada salah."
+        },
+        {
+          "label": "PITCH TUNE",
+          "meaning": "Aktifkan atau nonaktifkan koreksi pitch lead; nilai efeknya terpisah dari harmony."
+        },
+        {
+          "label": "COLOR / SPACE · 0–100%",
+          "meaning": "Bentuk karakter dan kontribusi ruang; atur terpisah sambil mendengar."
+        },
+        {
+          "label": "WET · 0–100%",
+          "meaning": "Mengatur kontribusi harmony terproses; mulai tipis."
+        },
+        {
+          "label": "GAIN · −24–+12 dB",
+          "meaning": "Gain output; bandingkan level dan jaga headroom."
+        },
+        {
+          "label": "Preset / Save As",
+          "meaning": "Pilih preset pabrik atau tersimpan; Save As menyimpan preset pengguna terpisah saat tersedia."
+        }
+      ]
     },
     {
       "path": "guide/fx-channel-eq/",
@@ -1412,8 +1736,34 @@
         "help/plugin-issues/"
       ],
       "flow": [],
-      "image": null,
-      "translation": "id/guide/fx-channel-eq/"
+      "image": "fx-editor-channel-eq.jpg",
+      "translation": "id/guide/fx-channel-eq/",
+      "controls": [
+        {
+          "label": "HPF / LPF",
+          "meaning": "High-pass removes low frequencies; low-pass removes high frequencies. Select the filter before editing."
+        },
+        {
+          "label": "LOW SHELF / HIGH SHELF",
+          "meaning": "Adjust a broad low or high frequency region."
+        },
+        {
+          "label": "BELL 1–4",
+          "meaning": "Four bell bands for targeted boosts or cuts."
+        },
+        {
+          "label": "FREQ",
+          "meaning": "Sets the selected band's frequency; graph nodes also indicate frequency."
+        },
+        {
+          "label": "GAIN",
+          "meaning": "Boosts or cuts applicable bands; avoid unnecessary increases in peak level."
+        },
+        {
+          "label": "Q / SLOPE",
+          "meaning": "Q shapes bandwidth; the editor exposes slope for applicable pass filters."
+        }
+      ]
     },
     {
       "path": "id/guide/fx-channel-eq/",
@@ -1453,8 +1803,34 @@
         "id/help/plugin-issues/"
       ],
       "flow": [],
-      "image": null,
-      "translation": "guide/fx-channel-eq/"
+      "image": "fx-editor-channel-eq.jpg",
+      "translation": "guide/fx-channel-eq/",
+      "controls": [
+        {
+          "label": "HPF / LPF",
+          "meaning": "High-pass membuang frekuensi rendah; low-pass membuang frekuensi tinggi. Pilih filter sebelum edit."
+        },
+        {
+          "label": "LOW SHELF / HIGH SHELF",
+          "meaning": "Atur wilayah frekuensi rendah atau tinggi secara luas."
+        },
+        {
+          "label": "BELL 1–4",
+          "meaning": "Empat band bell untuk boost atau cut terarah."
+        },
+        {
+          "label": "FREQ",
+          "meaning": "Menetapkan frekuensi band terpilih; node grafik juga menunjukkan frekuensi."
+        },
+        {
+          "label": "GAIN",
+          "meaning": "Boost atau cut band yang mendukung; hindari kenaikan peak berlebihan."
+        },
+        {
+          "label": "Q / SLOPE",
+          "meaning": "Q membentuk bandwidth; editor menampilkan slope pada pass filter yang mendukung."
+        }
+      ]
     },
     {
       "path": "guide/fx-compressor/",
@@ -1494,8 +1870,42 @@
         "help/plugin-issues/"
       ],
       "flow": [],
-      "image": null,
-      "translation": "id/guide/fx-compressor/"
+      "image": "fx-editor-compressor.jpg",
+      "translation": "id/guide/fx-compressor/",
+      "controls": [
+        {
+          "label": "THRESHOLD · −60–0 dB",
+          "meaning": "Level where gain reduction begins around the knee."
+        },
+        {
+          "label": "RATIO · 1:1–20:1",
+          "meaning": "Higher values restrain above-threshold dynamics more strongly."
+        },
+        {
+          "label": "ATTACK · 0.1–100 ms",
+          "meaning": "Controls how quickly gain reduction responds to peaks."
+        },
+        {
+          "label": "RELEASE · 10–2000 ms",
+          "meaning": "Controls recovery after the signal falls."
+        },
+        {
+          "label": "KNEE · 0–24 dB",
+          "meaning": "Softens the transition into compression; zero is hard knee."
+        },
+        {
+          "label": "GAIN · −12–+24 dB",
+          "meaning": "Make-up level; adjust to match bypass loudness."
+        },
+        {
+          "label": "MIX · 0–100%",
+          "meaning": "Blend untreated and compressed sound for parallel compression."
+        },
+        {
+          "label": "IN / OUT / GR",
+          "meaning": "Input, output and gain-reduction indicators; check clipping and actual reduction."
+        }
+      ]
     },
     {
       "path": "id/guide/fx-compressor/",
@@ -1535,8 +1945,42 @@
         "id/help/plugin-issues/"
       ],
       "flow": [],
-      "image": null,
-      "translation": "guide/fx-compressor/"
+      "image": "fx-editor-compressor.jpg",
+      "translation": "guide/fx-compressor/",
+      "controls": [
+        {
+          "label": "THRESHOLD · −60–0 dB",
+          "meaning": "Level awal reduksi gain di sekitar knee."
+        },
+        {
+          "label": "RATIO · 1:1–20:1",
+          "meaning": "Nilai tinggi menahan dinamika di atas threshold lebih kuat."
+        },
+        {
+          "label": "ATTACK · 0.1–100 ms",
+          "meaning": "Mengatur kecepatan respons reduksi gain terhadap puncak."
+        },
+        {
+          "label": "RELEASE · 10–2000 ms",
+          "meaning": "Mengatur pemulihan setelah sinyal turun."
+        },
+        {
+          "label": "KNEE · 0–24 dB",
+          "meaning": "Memperhalus transisi kompresi; nol adalah hard knee."
+        },
+        {
+          "label": "GAIN · −12–+24 dB",
+          "meaning": "Level make-up; sesuaikan agar loudness setara bypass."
+        },
+        {
+          "label": "MIX · 0–100%",
+          "meaning": "Campurkan suara asli dan terkompresi untuk parallel compression."
+        },
+        {
+          "label": "IN / OUT / GR",
+          "meaning": "Indikator input, output dan reduksi gain; cek clipping serta reduksi aktual."
+        }
+      ]
     },
     {
       "path": "guide/fx-graphic-eq31/",
@@ -1576,8 +2020,30 @@
         "help/plugin-issues/"
       ],
       "flow": [],
-      "image": null,
-      "translation": "id/guide/fx-graphic-eq31/"
+      "image": "fx-editor-graphic-eq31.jpg",
+      "translation": "id/guide/fx-graphic-eq31/",
+      "controls": [
+        {
+          "label": "31 sliders · 20 Hz–20 kHz",
+          "meaning": "Adjust fixed bands, from sub-bass through treble. Begin at neutral and make small changes."
+        },
+        {
+          "label": "OUTPUT",
+          "meaning": "Adjust output gain to compensate for tonal changes; watch clipping."
+        },
+        {
+          "label": "L / R meters",
+          "meaning": "Observe left and right signal levels; they do not measure room response."
+        },
+        {
+          "label": "S / M / L",
+          "meaning": "Editor display size (50%, 75%, 100%); not EQ strength."
+        },
+        {
+          "label": "Power / bypass",
+          "meaning": "Compare the active equalizer and bypass at similar perceived level."
+        }
+      ]
     },
     {
       "path": "id/guide/fx-graphic-eq31/",
@@ -1617,8 +2083,30 @@
         "id/help/plugin-issues/"
       ],
       "flow": [],
-      "image": null,
-      "translation": "guide/fx-graphic-eq31/"
+      "image": "fx-editor-graphic-eq31.jpg",
+      "translation": "guide/fx-graphic-eq31/",
+      "controls": [
+        {
+          "label": "31 sliders · 20 Hz–20 kHz",
+          "meaning": "Atur band tetap dari sub-bass hingga treble. Mulai netral dan ubah sedikit."
+        },
+        {
+          "label": "OUTPUT",
+          "meaning": "Atur gain output untuk mengimbangi perubahan tone; amati clipping."
+        },
+        {
+          "label": "L / R meters",
+          "meaning": "Amati level sinyal kiri dan kanan; bukan pengukuran respons ruangan."
+        },
+        {
+          "label": "S / M / L",
+          "meaning": "Ukuran tampilan editor (50%, 75%, 100%); bukan kekuatan EQ."
+        },
+        {
+          "label": "Power / bypass",
+          "meaning": "Bandingkan equalizer aktif dan bypass pada level yang serupa."
+        }
+      ]
     },
     {
       "path": "guide/fx-immersib/",
@@ -1658,8 +2146,34 @@
         "help/plugin-issues/"
       ],
       "flow": [],
-      "image": null,
-      "translation": "id/guide/fx-immersib/"
+      "image": "fx-editor-immersib-concert-front-row-xl.jpg",
+      "translation": "id/guide/fx-immersib/",
+      "controls": [
+        {
+          "label": "Scene",
+          "meaning": "Choose from the six documented venue scenes; compare one at a time."
+        },
+        {
+          "label": "Stage width",
+          "meaning": "Adjust perceived stage width, not hardware speaker position."
+        },
+        {
+          "label": "Distance",
+          "meaning": "Adjust perceived placement relative to the virtual stage."
+        },
+        {
+          "label": "Early room / late room",
+          "meaning": "Balance initial room cues and later room contribution."
+        },
+        {
+          "label": "Spatial mix",
+          "meaning": "Adjust the spatial effect contribution; reduce if clarity suffers."
+        },
+        {
+          "label": "Master gain",
+          "meaning": "Match output loudness and verify peak headroom."
+        }
+      ]
     },
     {
       "path": "id/guide/fx-immersib/",
@@ -1699,8 +2213,34 @@
         "id/help/plugin-issues/"
       ],
       "flow": [],
-      "image": null,
-      "translation": "guide/fx-immersib/"
+      "image": "fx-editor-immersib-concert-front-row-xl.jpg",
+      "translation": "guide/fx-immersib/",
+      "controls": [
+        {
+          "label": "Scene",
+          "meaning": "Pilih dari enam scene venue terdokumentasi; bandingkan satu per satu."
+        },
+        {
+          "label": "Stage width",
+          "meaning": "Atur kesan lebar panggung, bukan posisi speaker fisik."
+        },
+        {
+          "label": "Distance",
+          "meaning": "Atur kesan posisi relatif terhadap panggung virtual."
+        },
+        {
+          "label": "Early room / late room",
+          "meaning": "Seimbangkan petunjuk ruang awal dan kontribusi ruang lanjut."
+        },
+        {
+          "label": "Spatial mix",
+          "meaning": "Atur kontribusi efek spasial; kurangi jika kejelasan terganggu."
+        },
+        {
+          "label": "Master gain",
+          "meaning": "Samakan loudness output dan verifikasi headroom peak."
+        }
+      ]
     },
     {
       "path": "guide/fx-guitar-fx/",
@@ -1740,8 +2280,34 @@
         "help/plugin-issues/"
       ],
       "flow": [],
-      "image": null,
-      "translation": "id/guide/fx-guitar-fx/"
+      "image": "fx-editor-guitar-rig-clean-studio.jpg",
+      "translation": "id/guide/fx-guitar-fx/",
+      "controls": [
+        {
+          "label": "GATE · THRESHOLD / HOLD / RELEASE",
+          "meaning": "Control opening threshold, hold and closing behavior; avoid cutting sustained notes."
+        },
+        {
+          "label": "OVERDRIVE · DRIVE",
+          "meaning": "Add saturation; increase gradually and match output loudness."
+        },
+        {
+          "label": "AMP · GAIN / TONE / MASTER",
+          "meaning": "Shape amplifier drive, tonal balance and level respectively."
+        },
+        {
+          "label": "CAB",
+          "meaning": "Speaker-like tonal shaping; do not assume measured cabinet IR support."
+        },
+        {
+          "label": "Factory tone",
+          "meaning": "Start with a clean tone, then compare available presets at equal level."
+        },
+        {
+          "label": "DSP / PCM status",
+          "meaning": "If offline, confirm the native desktop engine and active insert before expecting processed sound."
+        }
+      ]
     },
     {
       "path": "id/guide/fx-guitar-fx/",
@@ -1781,8 +2347,34 @@
         "id/help/plugin-issues/"
       ],
       "flow": [],
-      "image": null,
-      "translation": "guide/fx-guitar-fx/"
+      "image": "fx-editor-guitar-rig-clean-studio.jpg",
+      "translation": "guide/fx-guitar-fx/",
+      "controls": [
+        {
+          "label": "GATE · THRESHOLD / HOLD / RELEASE",
+          "meaning": "Atur threshold buka, hold dan penutupan; hindari memotong sustain."
+        },
+        {
+          "label": "OVERDRIVE · DRIVE",
+          "meaning": "Tambahkan saturasi; naikkan perlahan dan samakan loudness output."
+        },
+        {
+          "label": "AMP · GAIN / TONE / MASTER",
+          "meaning": "Bentuk drive amplifier, keseimbangan tone dan level secara terpisah."
+        },
+        {
+          "label": "CAB",
+          "meaning": "Pembentukan tone seperti speaker; jangan mengasumsikan dukungan IR kabinet terukur."
+        },
+        {
+          "label": "Factory tone",
+          "meaning": "Mulai tone clean lalu bandingkan preset tersedia pada level setara."
+        },
+        {
+          "label": "DSP / PCM status",
+          "meaning": "Jika offline, pastikan engine desktop native dan insert aktif sebelum mengharapkan suara terproses."
+        }
+      ]
     },
     {
       "path": "id/learn/signal-routing/",
@@ -1922,7 +2514,41 @@
       ],
       "flow": [],
       "image": "console-overview.jpg",
-      "translation": "guide/mixer-interface/"
+      "translation": "guide/mixer-interface/",
+      "controls": [
+        {
+          "label": "INPUT / source",
+          "meaning": "Pilih sumber fisik atau logis; verifikasi meter input."
+        },
+        {
+          "label": "GAIN",
+          "meaning": "Atur trim sebelum mixing. Drag dengan sengaja; klik saja tidak mengubah posisi. Unity adalah 0 dB."
+        },
+        {
+          "label": "FX RACK",
+          "meaning": "Beralih dari GAIN ke tampilan rack; periksa urutan insert dan power."
+        },
+        {
+          "label": "PAN",
+          "meaning": "Atur posisi channel pada mix stereo; periksa kedua sisi output."
+        },
+        {
+          "label": "FADER",
+          "meaning": "Atur kontribusi channel, bukan gain input hardware."
+        },
+        {
+          "label": "MUTE / SOLO / PFL",
+          "meaning": "Bisukan atau dengarkan sesuai mode; verifikasi tujuan yang diinginkan."
+        },
+        {
+          "label": "WIRE",
+          "meaning": "Periksa koneksi sumber ke tujuan; cek meter penerima."
+        },
+        {
+          "label": "MAIN / MONITOR",
+          "meaning": "Verifikasi tujuan logis serta penetapan output fisik."
+        }
+      ]
     },
     {
       "path": "id/guide/audio-setup/",
@@ -2106,7 +2732,33 @@
       ],
       "flow": [],
       "image": null,
-      "translation": "guide/plugin-manager/"
+      "translation": "guide/plugin-manager/",
+      "controls": [
+        {
+          "label": "Empty FX slot",
+          "meaning": "Buka pemilih efek dan pilih insert kompatibel untuk channel."
+        },
+        {
+          "label": "Filled slot / editor",
+          "meaning": "Buka editor instance yang dimuat; periksa channel dan efek yang dimaksud."
+        },
+        {
+          "label": "Slot power",
+          "meaning": "Bypass atau aktifkan insert individual; bandingkan pada loudness setara."
+        },
+        {
+          "label": "Rack bypass",
+          "meaning": "Bypass seluruh rack tanpa sengaja mengubah status power tiap insert."
+        },
+        {
+          "label": "Reorder / remove",
+          "meaning": "Ubah urutan insert dengan sengaja; cek output dan simpan salinan session sebelum menghapus."
+        },
+        {
+          "label": "Plugin Manager / VST3",
+          "meaning": "Scan atau impor VST3 kompatibel tepercaya di desktop. Preview browser tidak menjalankan VST3 native."
+        }
+      ]
     },
     {
       "path": "id/guide/arson-player/",

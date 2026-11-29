@@ -88,6 +88,11 @@ class PagesPublicOriginTest(unittest.TestCase):
                 self.assertIn(route, articles)
                 self.assertGreaterEqual(len(articles[route]["sections"]), 4)
                 self.assertIn(effect_route, articles[route]["related"])
+                self.assertGreaterEqual(len(articles[route]["controls"]), 5)
+                self.assertTrue(articles[route]["image"])
+                other = articles[articles[route]["translation"]]
+                self.assertEqual([c["label"] for c in articles[route]["controls"]],
+                                 [c["label"] for c in other["controls"]])
         self.assertEqual(len(academy_routes()), len(set(academy_routes())))
         class Scan(HTMLParser):
             def __init__(self):
@@ -118,7 +123,14 @@ class PagesPublicOriginTest(unittest.TestCase):
                     path = out / route / "index.html"
                     self.assertTrue(path.is_file(), route)
                     scan = Scan()
-                    scan.feed(path.read_text("utf-8"))
+                    html = path.read_text("utf-8")
+                    scan.feed(html)
+                    if route in articles and articles[route].get("controls"):
+                        self.assertIn('id="control-reference"', html)
+                        self.assertIn('href="#control-reference"', html)
+                        from html import escape
+                        for control in articles[route]["controls"]:
+                            self.assertIn(escape(control["label"]), html)
                     parsed[route] = scan
                     self.assertEqual(scan.h1, 1, route)
                     self.assertEqual(scan.canon, [base + route])
@@ -142,6 +154,10 @@ class PagesPublicOriginTest(unittest.TestCase):
                         expected |= FX_ROUTES
                     self.assertEqual({r["path"] for r in rows},expected)
                     self.assertTrue(all(r["text"] for r in rows))
+                    for row in rows:
+                        if row["path"] in articles:
+                            for control in articles[row["path"]].get("controls", []):
+                                self.assertIn(control["label"], row["text"])
                 self.assertLess(sum((out/n).stat().st_size for n in ("academy.css","academy.js")),24_000)
         for route in academy_routes():
             self.assertTrue((DIST/route/"index.html").is_file(), route)
