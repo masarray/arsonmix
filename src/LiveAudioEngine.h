@@ -2252,6 +2252,7 @@ public:
                 publishing=true;
                 if(monitoring)
                     topologyPublicationMute_.store(true,std::memory_order_release);
+                return true;
             });
         if(publishing)topologyPublicationMute_.store(false,std::memory_order_release);
         if(!result.accepted) {
@@ -2454,7 +2455,8 @@ public:
            armix::mixer::ChannelRole role,
            std::span<const armix::mixer::ChannelId> selected,
            const std::string& name,float gain,
-           armix::mixer::ChannelId remove={},bool connectMain=true,bool silentAddition=false,bool silentRemoval=false) {
+           armix::mixer::ChannelId remove={},bool connectMain=true,bool silentAddition=false,bool silentRemoval=false,
+           const std::function<bool()>& lateSecondaryGate={}) {
         LiveDryRoutingLab::NativeBusResult rejected;
         rejected.error="NATIVE_BUS_DEVICE_UNAVAILABLE";
         if(silentRemoval&&!allOutputsDisarmed()){
@@ -2471,7 +2473,7 @@ public:
                 selected,name,gain,{},false,{},connectMain,{},true,
                 [&]{return dormantAdditionReady(epoch,pcmRevision);});
         }
-        if(independent_.active() || !attached_ || secondaryOutput_.armed() ||
+        if(independent_.active() || !attached_ || (secondaryOutput_.armed()&&!lateSecondaryGate) ||
            !directFence_.permitted() ||
            routeReconfiguring_.load(std::memory_order_acquire) ||
            diagnosticRoute_.load(std::memory_order_acquire)!=
@@ -2500,11 +2502,15 @@ public:
             const auto result=dryRoutingLab_.editNativeBus(
                 epoch,pcmRevision,rosterRevision,role,selected,
                 name,gain,remove,true,[&] {
+                    if(!nativeTopologyMatches(epoch,pcmRevision)||
+                       (lateSecondaryGate&&(!dormantAdditionReady(epoch,pcmRevision)||!lateSecondaryGate()))||
+                       secondaryOutput_.armed())return false;
                     publishing=true;
-                    // User must not have to toggle MONITOR for an ordinary
-                    // Add BUS. A late output gate covers only publication.
+                    // The old graph and secondary endpoint remain active
+                    // until the prepared candidate reaches publication.
                     if(wasMonitoring)topologyPublicationMute_.store(
                         true,std::memory_order_release);
+                    return true;
                 },connectMain,std::move(wetReturn));
             if(publishing) {
                 if(wasMonitoring &&
@@ -2577,6 +2583,7 @@ public:
                     publishing=true;
                     if(wasMonitoring)topologyPublicationMute_.store(
                         true,std::memory_order_release);
+                    return true;
                 });
             if(publishing) {
                 if(wasMonitoring &&
@@ -3054,13 +3061,14 @@ public:
     LiveDryRoutingLab::NativeBusResult patchNativeInputSource(
             std::uint64_t epoch,std::uint64_t pcmRevision,
             std::uint64_t rosterRevision,armix::mixer::ChannelId channel,
-            int left,int right,bool stereo,bool musicPlayer=false) {
+            int left,int right,bool stereo,bool musicPlayer=false,
+            const std::function<bool()>& lateSecondaryGate={}) {
         return editNativeInputTopology(epoch,"NATIVE_SOURCE_DEVICE_UNAVAILABLE",
             "NATIVE_SOURCE_PUBLICATION_EXCEPTION",[&](const auto& beforePublish){
                 return dryRoutingLab_.patchNativeInputSource(
                     epoch,pcmRevision,rosterRevision,channel,left,right,stereo,
                     true,beforePublish,musicPlayer);
-            });
+            },lateSecondaryGate);
     }
     std::uint64_t logicalInputRevision() const noexcept {return dryRoutingLab_.logicalInputRevision();}
     std::uint64_t logicalOutputRevision() const noexcept {return dryRoutingLab_.logicalOutputRevision();}
@@ -3129,11 +3137,11 @@ public:
     template<class Edit>
     LiveDryRoutingLab::NativeBusResult editNativeInputTopology(
             std::uint64_t epoch,const char* unavailable,const char* exception,
-            Edit&& edit) {
+            Edit&& edit,const std::function<bool()>& lateSecondaryGate={}) {
         LiveDryRoutingLab::NativeBusResult fail;
         fail.error=unavailable;
         if(independent_.active()||!attached_||!directFence_.permitted()||
-           secondaryOutput_.armed()||
+           (secondaryOutput_.armed()&&!lateSecondaryGate)||
            routeReconfiguring_.load(std::memory_order_acquire)||
            diagnosticRoute_.load(std::memory_order_acquire)!=
                armix::diagnostics::Route::normal ||
@@ -3143,9 +3151,15 @@ public:
         bool publishing=false;
         try{
             const auto result=edit([&]{
+                if(epoch!=dryRoutingLab_.epoch()||!attached_||!directFence_.permitted()||
+                   independent_.active()||routeReconfiguring_.load(std::memory_order_acquire)||
+                   diagnosticRoute_.load(std::memory_order_acquire)!=armix::diagnostics::Route::normal||
+                   handoff_.busy()||fxMovePhase_.load(std::memory_order_acquire)!=0||
+                   (lateSecondaryGate&&!lateSecondaryGate())||secondaryOutput_.armed())return false;
                 publishing=true;
                 if(wasMonitoring)topologyPublicationMute_.store(
                     true,std::memory_order_release);
+                return true;
             });
             if(publishing){
                 if(wasMonitoring &&

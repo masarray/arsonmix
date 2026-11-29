@@ -131,7 +131,7 @@ public:
                         bool continuousFx=false,ChannelId retiring={},int fadeFrames=0,
                         const std::function<bool()>& stillValid={},bool dormantRosterEdit=false,bool wireAddition=false,bool wireRemoval=false,
                         RetirementCommitMode retirementMode=RetirementCommitMode::synchronous,
-                        const std::function<void()>& beforePublish={},
+                        const std::function<bool()>& beforePublish={},
                         int sameEpochExternalCount=0) {
         CommitResult report;report.revision=publisher_.lastRevision();
         if(retirementMode==RetirementCommitMode::resume){
@@ -406,7 +406,7 @@ public:
         // All graph compilation, PDC allocation and final identity checks
         // have passed. Gate physical output only at the publication edge.
         // CONTROL only; never called for a rejected candidate or RT render.
-        if(beforePublish)beforePublish();
+        if(beforePublish&&!beforePublish()){report.fault=Fault::staleDevice;return report;}
         const auto status=continuous?
             publisher_.publishContinuous(std::move(next),expectedRevision,activeDeviceEpoch):
             publisher_.publish(std::move(next),expectedRevision,activeDeviceEpoch);

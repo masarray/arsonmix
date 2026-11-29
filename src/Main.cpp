@@ -4986,7 +4986,8 @@ private:
     LiveDryRoutingLab::NativeBusResult withNativeTopologyContinuity(
             std::uint64_t ep,std::uint64_t rev,bool startOnSuccess,Edit&& edit,
             bool silentAddition=false,
-            const std::function<LiveDryRoutingLab::NativeBusResult()>& gatedFallback={}) {
+            const std::function<LiveDryRoutingLab::NativeBusResult()>& gatedFallback={},
+            const std::function<LiveDryRoutingLab::NativeBusResult(const std::function<bool()>&)>& lateEdit={}) {
         LiveDryRoutingLab::NativeBusResult result;
         result.error="Audio configuration is finishing";
         auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::secondaryOutput);
@@ -5035,13 +5036,36 @@ private:
             result.error="Disconnect additional output before editing this non-ASIO route";
             return result;
         }
-        pendingVendorStream_.reset();
-        cancelSecondaryContinuity();
-        const auto generation=secondaryRetry_.generation();
+        auto generation=secondaryRetry_.generation();
         const bool hardwareWanted=!operatorOutputMuted_&&
             (engine_.isMonitorEnabled()||engine_.wantsMainContinuation());
-        if(stream)engine_.disarmSecondaryOutput();
-        result=gatedFallback?gatedFallback():edit();
+        bool gated=false;
+        const auto gate=[&]{
+            if(gated||generation!=secondaryRetry_.generation()||pendingSecondaryStop_||
+               ep!=engine_.dryRoutingLabEpoch()||engine_.outputArmRevision()!=beforeControlRevision||
+               !engine_.nativeTopologyMatches(ep,rev))return false;
+            if(engine_.secondaryArmed()){
+                const auto current=engine_.captureSecondaryResumeIntent();
+                if(!stream||!current||current->endpointId!=stream->endpointId||
+                   current->name!=stream->name||current->driver!=stream->driver||
+                   !engine_.secondarySourceMatches(*stream))return false;
+            }
+            pendingVendorStream_.reset();
+            cancelSecondaryContinuity();
+            generation=secondaryRetry_.generation();
+            if(stream)engine_.disarmSecondaryOutput();
+            gated=true;
+            return true;
+        };
+        if(lateEdit){
+            result=lateEdit(gate);
+            // A rejected preparation never changes the active endpoint or
+            // the existing recovery intent. Do not manufacture a restart.
+            if(!gated)return result;
+        }else{
+            if(!gate())return result;
+            result=gatedFallback?gatedFallback():edit();
+        }
         const auto acceptedRevision=engine_.outputArmRevision();
         if(generation==secondaryRetry_.generation()&&!pendingSecondaryStop_&&
            engine_.dryRoutingLabEpoch()==ep&&(result.accepted||
@@ -10433,7 +10457,10 @@ private:
                         ep,rev,roster,target,left,right,mode=="STEREO");
                     return engine_.patchNativeInputSource(ep,rev,roster,target,left,right,
                         mode=="STEREO"||player,player);
-                },liveSwitch);
+                },liveSwitch,{},[&](const auto& gate){
+                    return engine_.patchNativeInputSource(ep,rev,roster,target,left,right,
+                        mode=="STEREO"||player,player,gate);
+                });
             }
             auto ack=std::make_unique<juce::DynamicObject>();
             ack->setProperty("requestId",request);
@@ -10557,7 +10584,12 @@ private:
                                 wet?armix::mixer::ChannelRole::fxReturn:armix::mixer::ChannelRole::group,
                                 std::span<const armix::mixer::ChannelId>{selection},
                                 name.toStdString(),1.f,{},purpose!="AUX",silentAddition);
-                        },silentAddition);
+                        },silentAddition,{},[&](const auto& gate){
+                            return engine_.editNativeBus(ep,rev,roster,
+                                wet?armix::mixer::ChannelRole::fxReturn:armix::mixer::ChannelRole::group,
+                                std::span<const armix::mixer::ChannelId>{selection},
+                                name.toStdString(),1.f,{},purpose!="AUX",false,false,gate);
+                        });
                     }
                 }
             }

@@ -1930,7 +1930,7 @@ public:
                   const std::string& name,float sendGain,
                   armix::mixer::ChannelId remove={},
                   bool outputsDisarmed=false,
-                  const std::function<void()>& beforePublish={},bool connectMain=true,
+                  const std::function<bool()>& beforePublish={},bool connectMain=true,
                   armix::mixer::DynamicChannelFxLeaseBank::Lease wetReturn={},bool dormantAddition=false,
                   const std::function<bool()>& stillValid={},bool dormantRemoval=false,int liveFadeFrames=0,
                    armix::mixer::RetirementCommitMode retirementMode=armix::mixer::RetirementCommitMode::synchronous) {
@@ -2068,7 +2068,7 @@ public:
             std::uint64_t expectedEpoch,std::uint64_t expectedPcmRevision,
             std::uint64_t expectedRosterRevision,armix::mixer::ChannelId channel,
             armix::mixer::ProcessingFormat format,bool outputsDisarmed=false,
-            const std::function<void()>& beforePublish={}) {
+            const std::function<bool()>& beforePublish={}) {
         using namespace armix::mixer;
         NativeBusResult reply{};
         reply.pcmRevision=nativeAccepted_.pcmRevision;
@@ -2197,7 +2197,7 @@ public:
     // additional audio device or external hardware input patch.
     NativeBusResult ensureNativePlayerA(bool outputsDisarmed,
             bool trustedExistingMain,
-            const std::function<void()>& beforePublish={}) {
+            const std::function<bool()>& beforePublish={}) {
         return createNativeInputChannel(epoch(),nativeAccepted_.pcmRevision,
             nativeAccepted_.graph.roster.revision(),"MUSIC",
             armix::mixer::ProcessingFormat::stereo,
@@ -2211,7 +2211,7 @@ public:
             std::uint64_t expectedPcmRevision,std::uint64_t expectedRosterRevision,
             const std::string& name,armix::mixer::ProcessingFormat format,
             bool outputsDisarmed=false,
-            const std::function<void()>& beforePublish={},
+            const std::function<bool()>& beforePublish={},
             std::uint64_t playerDeckId=0,bool trustedExistingMain=false,
             bool dormantAddition=false,const std::function<bool()>& stillValid={}) {
         using namespace armix::mixer;
@@ -2328,7 +2328,7 @@ public:
     NativeBusResult removeNativeInputChannel(std::uint64_t expectedEpoch,
             std::uint64_t expectedPcmRevision,std::uint64_t expectedRosterRevision,
             armix::mixer::ChannelId id,bool outputsDisarmed=false,
-            const std::function<void()>& beforePublish={},int liveFadeFrames=0,
+            const std::function<bool()>& beforePublish={},int liveFadeFrames=0,
             const std::function<bool()>& stillValid={},bool dormantRemoval=false,
             armix::mixer::RetirementCommitMode retirementMode=armix::mixer::RetirementCommitMode::synchronous) {
         using namespace armix::mixer;
@@ -2486,7 +2486,7 @@ public:
             std::uint64_t expectedPcmRevision,std::uint64_t expectedRosterRevision,
             armix::mixer::ChannelId channel,int physicalLeft,
             int physicalRight,bool stereo,bool outputsDisarmed=false,
-            const std::function<void()>& beforePublish={},
+            const std::function<bool()>& beforePublish={},
             bool musicPlayer=false) {
         using namespace armix::mixer;
         NativeBusResult reply{};
@@ -2590,7 +2590,7 @@ public:
             armix::session::LogicalInputProjection::Edit edit,
             const armix::session::HardwareBinding& binding,
             const armix::device::JuceActivePortSnapshot& pins,
-            const std::function<void()>& beforePublish={}) {
+            const std::function<bool()>& beforePublish={}) {
         using namespace armix::mixer;
         using P=armix::session::LogicalInputProjection;
         using R=armix::device::LogicalInputRegistry;

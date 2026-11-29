@@ -1836,7 +1836,7 @@ static void verifyLateTopologyPublicationGate() {
     DynamicNativeSessionPublisher p;
     assert(p.commit(roster,req,0,epoch,epoch,true).ok());
     int gates=0;
-    const auto gate=[&]{++gates;};
+    const auto gate=[&]{++gates;return true;};
     const auto commit=[&](const DynamicGraphRequest& candidate,std::uint64_t rev,
                           std::uint64_t active,bool gated=true,
                           const std::function<bool()>& valid={}){
@@ -1852,6 +1852,11 @@ static void verifyLateTopologyPublicationGate() {
     assert(!commit(req,1,epoch,true,[]{return false;}).ok()&&gates==0);
     int checks=0;
     assert(!commit(req,1,epoch,true,[&]{return ++checks==1;}).ok()&&gates==0);
+    int rejectedGates=0;
+    const auto reject=[&]{++rejectedGates;return false;};
+    assert(!p.commit(roster,req,1,epoch,epoch,true,{},false,false,nullptr,nullptr,
+        false,{},0,{},false,false,false,RetirementCommitMode::synchronous,reject).ok());
+    assert(rejectedGates==1&&p.acceptedRevision()==1);
     assert(commit(req,1,epoch).ok()&&gates==1);
     assert(!commit(req,1,epoch).ok()&&gates==1);
     assert(commit(req,2,epoch).ok()&&gates==2);
