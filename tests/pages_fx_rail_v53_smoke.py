@@ -38,13 +38,31 @@ def check_geometry(page,width,presentation):
  assert well.evaluate('e=>getComputedStyle(e).backgroundColor')=='rgb(17, 20, 22)',(width,presentation,'black inset well')
  assert page.locator('.section-rail .rail-cell.fx .rail-svg-icon').evaluate(
   "el=>Math.round(el.getBoundingClientRect().width)")==16,(width,presentation,"oversized FX rail icon")
- # Real assembled chassis and fader material, including selected channel and MAIN.
- for selector in ('#tracks .strip[data-id="1"]','#master .strip',
-                  '#tracks .strip[data-id="1"] .pan-section',
-                  '#tracks .strip[data-id="1"] .fader-workspace',
-                  '#tracks .strip[data-id="1"] .fader-box'):
-  material=page.locator(selector).first.evaluate("e=>getComputedStyle(e).backgroundImage")
-  assert 'data:image/png;base64,' in material,(width,presentation,selector,material[:120])
+ # Actual computed cascade, not just presence of a grain declaration.
+ # Every flush face shares the strip's underlying material; mounted zones
+ # have their own material. Keep instrument recess and cap independent.
+ for strip in (root,page.locator('#master .strip')):
+  material=strip.evaluate("""e=>{
+   const read=(n,p=null)=>{const s=getComputedStyle(n,p);
+    return {grain:s.backgroundImage.includes('data:image/png;base64,'),
+     image:s.backgroundImage==='none',color:s.backgroundColor,shadow:s.boxShadow};};
+   return {body:read(e),...Object.fromEntries(
+    ['route-section','pan-section','send-section','switch-section','fader-section',
+     'fader-workspace','fader-box','fader-head','meter-box','bottom-section']
+     .map(k=>[k,read(e.querySelector('.'+k))])),
+    cavity:read(e.querySelector('.fader-box'),'::before')};
+  }""")
+  for k in ('body','switch-section','fader-section'):
+   assert material[k]['grain'],(width,presentation,k,material[k])
+  for k in ('route-section','pan-section','send-section','bottom-section','fader-workspace','fader-box'):
+   assert material[k]['image'] and material[k]['color']=='rgba(0, 0, 0, 0)',(width,presentation,k,material[k])
+  for k in ('fader-head','meter-box','cavity'):
+   assert material[k]['color'] in ('rgb(23, 26, 28)','rgb(25, 28, 30)') and 'inset' in material[k]['shadow'],(width,presentation,k,material[k])
+  if not page.locator('.console-body').evaluate("e=>e.classList.contains('collapsed-send')"):
+   for k in ('.wire-deck','.wire-tray'):
+    assert strip.locator(k).first.evaluate("e=>getComputedStyle(e).backgroundImage.includes('data:image/png;base64,')"),(width,presentation,k,'legacy WIRE paint')
+ for selector in ('.section-rail','.window-title.armix-ribbon-nav','#armix-ribbon-commands'):
+  assert page.locator(selector).first.evaluate("e=>getComputedStyle(e).backgroundImage.includes('data:image/png;base64,')"),(width,presentation,selector,'legacy shell paint')
  assert page.locator("#master .strip .fx-section").count()==1, \
         (width,presentation,"pinned Master has no rack")
  for channel in ('1',):

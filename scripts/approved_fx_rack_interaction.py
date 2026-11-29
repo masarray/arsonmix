@@ -8,16 +8,16 @@ def once(source, before, after, label):
     return source.replace(before,after,1)
 
 RACK_V2_CSS = """
-/* FX Rack V2.2: owner-approved B Satin Gunmetal. Reuse chassis grain. */
+/* FX Rack V2.3: machined plate and inset bay from the same chassis material family. */
 .console-body .strip .fx-section{background:var(--v13-insert)!important}
 .console-body:not(.collapsed-fx) .strip .fx-section{overflow:hidden!important}
 .console-body.collapsed-fx .strip .fx-section{padding:0 3px!important}
 .console-body.collapsed-fx .strip .fxslot-list,.console-body.narrow .strip .fxslot-list{display:none!important}
 .console-body .strip .fx-section>.subhead{
  box-sizing:border-box!important;
- background:linear-gradient(180deg,#30434c,#273b46 48%,#1c303b)!important;
- border:1px solid #405b69!important;border-bottom-color:#0b1a22!important;
- border-radius:2px 2px 0 0;box-shadow:inset 0 1px #7895a535,inset 0 -1px #07141a!important;
+ background:var(--armix-panel)!important;background-size:256px 128px,100% 100%!important;
+ border:1px solid #62676a!important;border-bottom-color:#181b1d!important;
+ border-radius:2px 2px 0 0;box-shadow:var(--armix-relief)!important;
 }
 .console-body .strip .fx-section.is-rack-v2>.subhead{
  flex:0 0 26px!important;height:26px!important;min-height:26px!important;
@@ -38,8 +38,10 @@ RACK_V2_CSS = """
 .fx-capacity{flex:none;color:#9da5a9;font:500 10px/1 'Segoe UI',Arial,sans-serif;font-variant-numeric:tabular-nums}
 .console-body .strip .fx-section.is-rack-v2>.fxslot-list{
  box-sizing:border-box!important;flex:1 1 0!important;min-height:0!important;min-width:0;
- background:#111416!important;border:1px solid #555c60!important;border-right-color:#353a3d!important;border-bottom-color:#06090a!important;border-top:0!important;
- border-radius:0 0 2px 2px;box-shadow:inset 0 1px #0008,inset 1px 0 #0b0e0f!important;padding:2px;
+ background:linear-gradient(#111416bf,#111416bf),var(--armix-grain),#111416!important;
+ background-size:100% 100%,256px 128px!important;
+ border:1px solid #232729!important;border-right-color:#62676a!important;border-bottom-color:#62676a!important;border-top:0!important;
+ border-radius:0 0 2px 2px;box-shadow:var(--armix-inset)!important;padding:2px;
  overflow-y:auto!important;overflow-x:hidden!important;overscroll-behavior:contain;
  scrollbar-width:thin;scrollbar-color:#4a5054 #101314;
 }
@@ -63,12 +65,13 @@ RACK_V2_CSS = """
 }
 .console-body .strip .fx-section.is-rack-v2 .fx-pick:focus-visible{outline:1px solid #95d8ea;outline-offset:-1px}
 .console-body .strip .fx-section.is-rack-v2 .fxslot-row:not(.is-empty)[data-fx-effective="false"]{
- background:#202426!important;
+ background:linear-gradient(#20242699,#20242699),var(--armix-grain),#202426!important;
+ background-size:100% 100%,256px 128px!important;
  border-top-color:#42484b!important;border-left-color:#393e41!important;border-right-color:#24282a!important;border-bottom-color:#080a0b!important;box-shadow:none!important;
 }
 .console-body .strip .fx-section.is-rack-v2 .fxslot-row:not(.is-empty)[data-fx-effective="false"] .fx-pick{color:#a2aaae!important}
 .console-body .strip .fx-section.is-rack-v2 .fxslot-row.is-empty{
- background:#131719!important;border:1px dashed #4b5154!important;box-shadow:none!important;
+ background:#1b1e20!important;border:1px dashed #555a5d!important;box-shadow:none!important;
 }
 .console-body .strip .fx-section.is-rack-v2 .fx-pick.empty{color:#9aaeb6!important;font-weight:500!important}
 """

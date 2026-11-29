@@ -1,18 +1,18 @@
 /* Owner-approved Clean Ribbon V6: only header presentation, never strip hardware. */
 /* One geometry for menu cap and overlapping tabs; cyan rail is separate. */
 html .app:has(>.armix-ribbon-nav){--armix-tab-height:32px;--armix-tab-rail:2px}
-html .app .window-title.armix-ribbon-nav,html.armix-native-desktop .app > .window-title.armix-ribbon-nav{display:flex!important;height:40px!important;min-height:40px!important;flex:0 0 40px!important;gap:0!important;padding:5px 8px 0 137px!important;background:linear-gradient(#374d5e,#233541)!important;border:1px solid #59717e!important;border-bottom:var(--armix-tab-rail) solid #2fa9c8!important;border-radius:5px 5px 0 0!important;box-shadow:none!important;overflow:hidden!important}
+html .app .window-title.armix-ribbon-nav,html.armix-native-desktop .app > .window-title.armix-ribbon-nav{display:flex!important;height:40px!important;min-height:40px!important;flex:0 0 40px!important;gap:0!important;padding:5px 8px 0 137px!important;background:var(--armix-panel)!important;background-size:256px 128px,100% 100%!important;border:1px solid #666b6e!important;border-bottom:var(--armix-tab-rail) solid #2fa9c8!important;border-radius:5px 5px 0 0!important;box-shadow:none!important;overflow:hidden!important}
 html .app .window-title.armix-ribbon-nav>.logo,html .app .window-title.armix-ribbon-nav>.file-name,html .app .window-title.armix-ribbon-nav>#trackCount{display:none!important}
-.armix-ribbon-tabs{display:flex;align-items:stretch;flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;padding-left:0;background:#1b2b35;border-radius:4px 4px 0 0}
+.armix-ribbon-tabs{display:flex;align-items:stretch;flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;padding-left:0;background:#303437;border-radius:4px 4px 0 0}
 .armix-ribbon-tabs::-webkit-scrollbar{display:none}
-.armix-ribbon-tab{isolation:isolate;position:relative;border:0;background:none;color:#e0edf3;font:400 12px/1 "Segoe UI",Arial,sans-serif;flex:0 0 126px;height:var(--armix-tab-height);min-height:var(--armix-tab-height);max-height:var(--armix-tab-height);box-sizing:border-box;margin-left:-22px;padding:0 20px 0 6px;cursor:pointer;--tab-top:#516471;--tab-mid:#344651;--tab-bottom:#25343f;display:flex;align-items:center;justify-content:center;box-shadow:none;text-shadow:none}
+.armix-ribbon-tab{isolation:isolate;position:relative;border:0;background:none;color:#e0edf3;font:400 12px/1 "Segoe UI",Arial,sans-serif;flex:0 0 126px;height:var(--armix-tab-height);min-height:var(--armix-tab-height);max-height:var(--armix-tab-height);box-sizing:border-box;margin-left:-22px;padding:0 20px 0 6px;cursor:pointer;--tab-top:#575b5e;--tab-mid:#404447;--tab-bottom:#2e3235;display:flex;align-items:center;justify-content:center;box-shadow:none;text-shadow:none}
 .armix-ribbon-tab:first-of-type{margin-left:0}
 .armix-ribbon-tab svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:-1;overflow:visible;filter:drop-shadow(-1px 1px 1px #0005)}
-.armix-ribbon-tab path{stroke:#657580;stroke-width:.5;vector-effect:non-scaling-stroke}
-.armix-ribbon-tab:hover:not([aria-selected=true]){--tab-top:#627988;--tab-mid:#425867;--tab-bottom:#314550}
+.armix-ribbon-tab path{stroke:#777c7f;stroke-width:.5;vector-effect:non-scaling-stroke}
+.armix-ribbon-tab:hover:not([aria-selected=true]){--tab-top:#666a6d;--tab-mid:#4c5053;--tab-bottom:#393d40}
 .armix-ribbon-tab[aria-selected=true]{--tab-top:#36b8da;--tab-mid:#20a1c3;--tab-bottom:#087f9f;color:#071b24!important;text-shadow:none!important}
 .armix-ribbon-tab:focus-visible{outline:1px solid #a8e9ff;outline-offset:-4px}
-html .app #armix-ribbon-commands.command-bar.armix-ribbon{height:42px!important;min-height:42px!important;max-height:42px!important;flex:0 0 42px!important;gap:8px!important;padding:0 8px 2px!important;background:linear-gradient(#233541,#14232e)!important;border:1px solid #59717e!important;border-top:0!important;border-radius:0 0 5px 5px!important;box-shadow:none!important;overflow:visible!important}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon{height:42px!important;min-height:42px!important;max-height:42px!important;flex:0 0 42px!important;gap:8px!important;padding:0 8px 2px!important;background:var(--armix-panel)!important;background-size:256px 128px,100% 100%!important;border:1px solid #666b6e!important;border-top:0!important;border-radius:0 0 5px 5px!important;box-shadow:none!important;overflow:visible!important}
 html .app #armix-ribbon-commands.armix-ribbon>#moreTools{position:absolute!important;left:8px!important;top:calc(-1 * (var(--armix-tab-height) + var(--armix-tab-rail)))!important;width:151px!important;height:var(--armix-tab-height)!important;min-height:var(--armix-tab-height)!important;max-height:var(--armix-tab-height)!important;box-sizing:border-box;min-width:0!important;margin:0!important;z-index:8!important}
 html .app #armix-ribbon-commands.armix-ribbon>#moreTools>summary.tool{height:var(--armix-tab-height)!important;min-height:var(--armix-tab-height)!important;max-height:var(--armix-tab-height)!important;box-sizing:border-box!important;margin:0!important;transform:none!important;text-shadow:none!important;min-width:151px!important;width:151px!important;max-width:151px!important;border:0!important;border-radius:0!important;box-shadow:none!important;background:transparent!important;position:relative;isolation:isolate;--tab-top:#59483b;--tab-mid:#423329;--tab-bottom:#30251f;color:#fff7ef!important;font:400 12px "Segoe UI",Arial,sans-serif!important;justify-content:flex-start!important;gap:9px!important;padding:0 12px!important;list-style:none}
 html .app #armix-ribbon-commands.armix-ribbon>#moreTools>summary.tool::before,html .app #armix-ribbon-commands.armix-ribbon>#moreTools>summary.tool::after{content:none!important}
@@ -238,9 +238,9 @@ html .app #armix-ribbon-commands.armix-ribbon #mixContext{margin-left:auto!impor
 @media(max-width:1200px){html .app #armix-ribbon-commands.armix-ribbon[data-ribbon-tab=mixer] :is(.strip-view-switch,#sofToggle,#addTrack)::after{display:none!important}html .app #armix-ribbon-commands.command-bar>button.tool:not(.bank-arrow){padding-inline:7px!important}}
 
 /* Golden local V6 spacing, shared quick navigation and stop-only safety shortcut. */
-html .app .window-title.armix-ribbon-nav{background:linear-gradient(#374d5e,#233541 94%)!important}
+html .app .window-title.armix-ribbon-nav{background:var(--armix-panel)!important;background-size:256px 128px,100% 100%!important}
 .armix-ribbon-tab{letter-spacing:0!important;text-transform:none!important}
-.armix-ribbon-nav-tools{display:flex;align-items:center;justify-content:flex-end;flex:none;gap:8px;padding:0 6px 0 10px;background:#1b2b35;font:400 10px "Segoe UI",Arial,sans-serif;color:#9bb6c2;letter-spacing:0}
+.armix-ribbon-nav-tools{display:flex;align-items:center;justify-content:flex-end;flex:none;gap:8px;padding:0 6px 0 10px;background:#303437;font:400 10px "Segoe UI",Arial,sans-serif;color:#9bb6c2;letter-spacing:0}
 .armix-ribbon-nav-status{display:flex;align-items:center;gap:6px;white-space:nowrap}
 .armix-ribbon-nav-status::before{content:"";width:6px;height:6px;border-radius:50%;background:#7594a2}
 .armix-ribbon-nav-status.is-playing::before{background:#6fba9d}
@@ -267,7 +267,7 @@ html .app #armix-ribbon-commands .armix-ribbon-scene button{letter-spacing:0!imp
 
 /* V6 approved local right-hand cluster: 34 x 32px, 13px thin glyphs.
    No separate web titlebar and no simulated desktop actions. */
-.armix-ribbon-window-controls{display:flex;align-items:stretch;flex:none;position:relative;z-index:10;padding-left:4px;border-left:1px solid #405561;background:#1b2b35;box-sizing:border-box}
+.armix-ribbon-window-controls{display:flex;align-items:stretch;flex:none;position:relative;z-index:10;padding-left:4px;border-left:1px solid #405561;background:#303437;box-sizing:border-box}
 .armix-ribbon-window-controls button{display:grid;place-items:center;width:34px;height:var(--armix-tab-height);min-width:0;padding:0;border:0;border-radius:0;background:transparent;color:#c3d5df;transition:background .1s ease;cursor:pointer}
 .armix-ribbon-window-controls button svg{width:13px;height:13px;stroke-width:1.5;pointer-events:none}
 .armix-ribbon-window-controls button:hover:enabled{background:#405866;color:#fff}
