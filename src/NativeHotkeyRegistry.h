@@ -59,7 +59,8 @@ public:
     static bool valid(const Mapping& m) {
         const bool key=(m.vk>=0x30&&m.vk<=0x39) ||
                        (m.vk>=0x41&&m.vk<=0x5a) ||
-                       (m.vk>=0x60&&m.vk<=0x87) || // numpad, F1–F24
+                       (m.vk>=0x60&&m.vk<=0x6f) || // numpad
+                       (m.vk>=0x70&&m.vk<=0x87) || // F1–F24
                        (m.vk>=0x21&&m.vk<=0x28) ||
                        (m.vk>=0xba&&m.vk<=0xc0) ||
                        (m.vk>=0xdb&&m.vk<=0xdf) || m.vk==0xe2 ||

@@ -627,7 +627,10 @@
             state.errorCode||"Native registration rejected";
           hotkeyCard.querySelector("[data-hk-save]").disabled=!hotkeyChord;
           hotkeyPending=null;
-          if(!hotkeyCard.hidden)setHotkeyCapture(true);
+          if(!hotkeyCard.hidden){
+            if(document.hasFocus())setHotkeyCapture(true);
+            else closeHotkeyCapture();
+          }
         }else{
           hotkeyPending.acked=true;
           requestHotkeyList(); // independent native readback, not optimistic DOM

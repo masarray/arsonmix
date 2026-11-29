@@ -125,7 +125,19 @@ int main() {
         held=false;registry.pollKeys(6,key);
         held=true;registry.pollKeys(6,key);
         assert(firedCount==2);
+        // Two independent registries can observe the same key without
+        // contention; no exclusive registration or synthetic key event.
+        Registry other(temp.getChildFile("other-app"));
+        other.activateSession(session);
+        other.attach(window);
+        assert(other.upsert(mute).isEmpty());
+        int otherCount=0;
+        other.setHandler([&](const Mapping& fired){assert(fired.id=="m5");++otherCount;});
+        held=false;registry.pollKeys(6,key);other.pollKeys(6,key);
+        held=true;registry.pollKeys(6,key);other.pollKeys(6,key);
+        assert(firedCount==3&&otherCount==1);
         registry.setHandler({});
+        other.detach();
         assert(registry.upsert(panic).isEmpty());
         assert(registry.upsert(rack).isEmpty());
         assert(registry.upsert(slot).isEmpty());

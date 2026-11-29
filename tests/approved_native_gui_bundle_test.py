@@ -133,7 +133,7 @@ class ApprovedNativeGuiBundleTests(unittest.TestCase):
             self.assertIn("Please press Hotkey", context_menu)
             self.assertIn("hotkey-add", context_menu)
             # Native-only right-click for channel/rack/slot Power is real
-            # RegisterHotKey input, not fake demo power or a WebView click.
+            # Non-exclusive native input, not fake demo power or a WebView click.
             self.assertIn("nativeFxHotkeyTarget", context_menu)
             self.assertIn("SET_FX_RACK_BYPASS", context_menu)
             self.assertIn("SET_FX_SLOT_BYPASS", context_menu)
@@ -172,7 +172,14 @@ class ApprovedNativeGuiBundleTests(unittest.TestCase):
             self.assertIn("fireNativeHotkey", native_host)
             self.assertIn("handleApprovedNativeControl(plan.request)", native_host)
             self.assertIn("onAction(plan.request)", native_host)
-            self.assertIn("WM_HOTKEY", (ROOT / "src/NativeHotkeyRegistry.h").read_text("utf-8"))
+            hotkey_registry = (ROOT / "src/NativeHotkeyRegistry.h").read_text("utf-8")
+            self.assertIn("::GetAsyncKeyState(vk)&0x8000", hotkey_registry)
+            self.assertNotIn("::RegisterHotKey(", hotkey_registry)
+            self.assertNotIn("::SetWindowsHookEx", hotkey_registry)
+            self.assertIn("registry.poll()", native_host)
+            self.assertIn("startTimer(10)", native_host)
+            self.assertIn("modifiers==m.modifiers", hotkey_registry)
+            self.assertIn("PressEdge", hotkey_registry)
             self.assertNotIn("approved-native-context-menu.js", approved)
             self.assertIn("arMixGuiReady", (out / "assets/approved-native-bridge.js").read_text("utf-8"))
             self.assertIn("nativeBridgeAttached:true",
