@@ -1,5 +1,4 @@
-"""Import two public product GUI images from existing scoped JUCE test artifacts
-and render the pinned ArSonEQ upstream visual fixture. No native build or PCM.
+"""Render the pinned ArSonEQ upstream visual fixture. No native build or PCM.
 All binary logs are public product screenshots, not secret/user data.
 """
 import base64, hashlib, io, json, os, subprocess, sys, tempfile, zipfile
@@ -23,16 +22,6 @@ def capture(slug, data, source, mode):
 
 with tempfile.TemporaryDirectory(prefix="academy-media-") as directory:
     tmp=Path(directory)
-    for artifact,filename,slug,sha in (
-        (14887556932,"ArSonMix_Vocal_Reverb_Native_MIX_100.png","reverb-sis","be4fe3a40dada73e0c92e8ab93c465ca563afe4e"),
-        (15116869327,"vocal-delay-singer.png","vocal-delay-v2","9fa6c49f4ec296228ee1533ead5bfdd44dd2e1e8")):
-        archive=tmp/(str(artifact)+".zip")
-        with archive.open("wb") as f:
-            subprocess.run(["gh","api","repos/masarray/arsonmix/actions/artifacts/"+str(artifact)+"/zip"],stdout=f,check=True)
-        with zipfile.ZipFile(archive) as z:
-            matches=[n for n in z.namelist() if Path(n).name==filename]
-            assert len(matches)==1
-            capture(slug,z.read(matches[0]),sha,"actual JUCE component test snapshot; historical source")
     eq=ROOT/"academy-upstream-eq"
     assert subprocess.check_output(["git","-C",str(eq),"rev-parse","HEAD"],text=True).strip()=="1f9513d75faea306e06bafd7b68119d4b8bef276"
     subprocess.run(["node","WebUI/visual-qa.cjs"],cwd=eq,check=True)
@@ -42,7 +31,7 @@ with tempfile.TemporaryDirectory(prefix="academy-media-") as directory:
         errors=[]
         page.on("pageerror",lambda e:errors.append(str(e)))
         page.goto((eq/"WebUI/visual-qa.generated.html").as_uri())
-        page.wait_for_function("document.querySelectorAll('.band-chip').length>0")
+        page.locator(".band-chip").first.wait_for(state="visible",timeout=10000)
         page.wait_for_timeout(500)
         assert not errors,errors
         capture("arson-eq",page.screenshot(),"1f9513d75faea306e06bafd7b68119d4b8bef276","pinned upstream actual editor fixture; synthetic graph")

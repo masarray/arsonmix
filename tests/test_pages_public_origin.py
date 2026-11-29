@@ -214,6 +214,9 @@ class PagesPublicOriginTest(unittest.TestCase):
                         self.assertEqual(set(scan.alternate.values()), {base+route, base+other})
                 for route, scan in parsed.items():
                     for href in scan.links:
+                        if href == "https://www.youtube.com/watch?v=mFzR9xBzuao":
+                            self.assertIn(route, ("learn/","id/learn/"))
+                            continue
                         dest = urlsplit(urljoin(base+route,href))
                         self.assertTrue(dest.geturl().startswith(base), (route,href))
                         target = unquote(dest.path[len(urlsplit(base).path):])

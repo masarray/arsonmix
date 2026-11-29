@@ -25,6 +25,8 @@ IMAGES = {"console-overview.jpg": (1920, 1032),
 IMAGES.update({f["image"]: (f["width"], f["height"]) for f in FX_PAGES})
 IMAGES["factory-arsoncomp-full.png"] = (612, 580)
 IMAGES["factory-arsonverb-v1.0.1.png"] = (1180, 545)
+IMAGES["academy-editor-reverb-sis.jpg"] = (1120, 430)
+IMAGES["academy-editor-vocal-delay-v2.jpg"] = (1240, 600)
 IMAGES["academy-editor-anti-noiz.jpg"] = (572, 737)
 IMAGES["academy-editor-auto-ducker.jpg"] = (720, 409)
 IMAGES["academy-editor-de-ezzer.jpg"] = (640, 531)
@@ -500,6 +502,8 @@ def screen_figure(route, article, id_lang):
         caption = ("Editor ArSonMix aktual dari Chromium QA dengan data fixture; bukan screenshot Windows atau bukti audio aktif." if id_lang else "Actual ArSonMix editor rendered in Chromium QA with fixture data; not a Windows screenshot or active audio evidence.")
         if name == "academy-editor-auto-ducker.jpg":
             caption += (" Status CHECK EDIT adalah skenario uji." if id_lang else " CHECK EDIT is a test scenario.")
+    if name in ("academy-editor-reverb-sis.jpg","academy-editor-vocal-delay-v2.jpg"):
+        caption = ("Capture historis editor JUCE asli dari tes Windows; bukan screenshot host terpasang atau bukti PCM." if id_lang else "Historical actual JUCE editor snapshot from a Windows test; not an installed-host screenshot or PCM evidence.")
     points = ANNOTATIONS.get(name, [])
     # SVG overlay has a stable viewBox and no inline CSS (compatible with static CSP).
     markers = ''
@@ -541,6 +545,7 @@ def category_page(route, articles, public_url):
         if group == "learn":
             start = prefix + "learn/quick-start/"
             body += '<section class="start"><div class="start-copy"><p class="eyebrow">' + ("START HERE" if not id_lang else "MULAI DI SINI") + '</p><h2>' + esc(articles[start]["title"]) + '</h2><p>' + esc(articles[start]["summary"]) + '</p>' + link(route,start,"Start learning →" if not id_lang else "Mulai belajar →",' class="primary"') + '</div><div class="start-visual"><img src="' + esc(relative(route,"media/console-overview-960.jpg")) + '" width="960" height="516" alt="" loading="lazy" decoding="async"></div></section>'
+            body += '<section class="guide-jump" aria-label="'+("Video pengenalan" if id_lang else "Video introduction")+'"><a href="https://www.youtube.com/watch?v=mFzR9xBzuao" rel="noopener noreferrer">'+("Lihat pengenalan ArSonMix di YouTube" if id_lang else "Watch the ArSonMix introduction on YouTube")+'</a> · '+("Video versi awal; tampilan dapat berbeda." if id_lang else "Earlier version; interface may differ.")+'</section>'
             body += search_box(route,prefix)
             body += '<div class="category-grid">'
             for key,(label,desc) in sections.items():

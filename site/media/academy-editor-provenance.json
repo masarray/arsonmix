@@ -48,6 +48,36 @@
       "gitBlob": "8c56cb5bb2e482eca6210568e013f3ba0390b2d2",
       "actualWindowsScreenshot": false,
       "audioOrHardwareVerifiedByImage": false
+    },
+    {
+      "slug": "reverb-sis",
+      "width": 1120,
+      "height": 430,
+      "sha256": "005122e520278aa5d30f4cf72af809b7850c1c18b92137b770a4f2f44f820bd0",
+      "bytes": 59115,
+      "sourceCommit": "be4fe3a40dada73e0c92e8ab93c465ca563afe4e",
+      "mode": "actual JUCE component test snapshot; historical source",
+      "file": "academy-editor-reverb-sis.jpg",
+      "sourceArtifact": 14887556932,
+      "importRun": 46225275225,
+      "gitBlob": "6970afc5d8b963b419c6da38cbeb6ece93cc1574",
+      "actualWindowsScreenshot": false,
+      "audioOrHardwareVerifiedByImage": false
+    },
+    {
+      "slug": "vocal-delay-v2",
+      "width": 1240,
+      "height": 600,
+      "sha256": "9dcb9dcceab9bd5bcc7bfc62a0c5182fb8090fb6da3c0fdd5457360a73a97d04",
+      "bytes": 96136,
+      "sourceCommit": "9fa6c49f4ec296228ee1533ead5bfdd44dd2e1e8",
+      "mode": "actual JUCE component test snapshot; historical source",
+      "file": "academy-editor-vocal-delay-v2.jpg",
+      "sourceArtifact": 15116869327,
+      "importRun": 46225275225,
+      "gitBlob": "45c9b52dc70a2ba1c9754b9cb38eca30be72fcf0",
+      "actualWindowsScreenshot": false,
+      "audioOrHardwareVerifiedByImage": false
     }
   ]
 }
