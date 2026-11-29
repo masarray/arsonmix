@@ -353,7 +353,7 @@ test('retained ASIO pin correction never blocks verified MAIN reattach or reopen
  assert.match(correction,/ASIO_PIN_CORRECTION_DEFERRED/);
  assert.doesNotMatch(correction,/return;|bindFailed\(|openSelectedAudioDevice\(|driverTransaction\(/);
  assert.match(recovery,/if\(retained && \(missingDevice \|\| directCallbackStalled_\)\)return/);
- const reattach=engine.split('bool reattachRetainedAsioMixer()')[1].split('bool hasPristineSilentMixerAwaitingAsio()')[0];
+ const reattach=engine.split('bool reattachRetainedAsioMixer(')[1].split('bool hasPristineSilentMixerAwaitingAsio()')[0];
  assert.match(reattach,/Policy::apply\(document,inspected.live,inspected.outputs,inspected.callbackInputs,mode\).isNotEmpty\(\)/);
  assert.match(reattach,/dryRoutingLab_\.rebindRetainedAsioSession/);
 });
@@ -698,7 +698,7 @@ test('spontaneous ASIO epoch loss parks STREAM only for the exact retained works
  assert.match(proof,/secondaryOutput_\.faulted\(\).*?!secondaryOutput_\.armed\(\)/s);
  assert.match(proof,/acceptedMixerBinding_->playback==intent.driver/);
  assert.match(proof,/mayCarrySecondaryAcrossDeviceEpoch\(capturedEpoch,retainedNativeEpoch\(\)/);
- const reattach=engine.split('bool reattachRetainedAsioMixer()')[1].split('bool hasPristineSilentMixerAwaitingAsio()')[0];
+ const reattach=engine.split('bool reattachRetainedAsioMixer(')[1].split('bool hasPristineSilentMixerAwaitingAsio()')[0];
  assert.match(reattach,/secondaryProgrammeWorkspace_\.load\(std::memory_order_acquire\)==oldWorkspace/);
  assert.ok(reattach.indexOf('rebindRetainedAsioSession')<reattach.indexOf('secondaryProgrammeEpoch_.store'));
  assert.match(reattach,/keepProgramme && dryRoutingLab_\.programmeSourceEligible/);
@@ -833,4 +833,32 @@ test('a locally muted FX fault cannot block continuity-proven channel retirement
  assert.ok(gate.indexOf('engine_.hasRuntimeFxFault()')<gate.indexOf('cancelSecondaryContinuity()'));
  const deferred=main.split('void serviceDeferredRetirementControl()')[1].split('void finishNativeDeleteControl(')[0];
  assert.match(deferred,/removeNativeInputChannelLive[\s\S]*?\},true\);/);
+});
+
+
+test('explicit MAIN remap reuses the same-format retained ASIO processor owners before full restore',()=>{
+ const finish=engine.split('bool finishManualAudioSetup(')[1].split('bool stageRetainedWasapiPortMapping()')[0];
+ assert.match(finish,/mode==Mode::verifiedMainPinApply\?\s*mode:Mode::verifiedAsioRestart/);
+ assert.match(finish,/reattachRetainedAsioMixer\(retainedMode\)/);
+ const reattach=engine.split('bool reattachRetainedAsioMixer(')[1].split('bool hasPristineSilentMixerAwaitingAsio()')[0];
+ assert.match(reattach,/mode!=Policy::Mode::verifiedAsioRestart\s*&&\s*mode!=Policy::Mode::verifiedMainPinApply/);
+ assert.match(reattach,/sameRetainedAsioDriver\(\)/);
+ assert.match(reattach,/inspected.live.rate!=document.binding.rate/);
+ assert.match(reattach,/rebindRetainedAsioSession\(std::move\(document\)/);
+ assert.doesNotMatch(reattach,/captureNativeMixerSession\(|NativeMixerSessionFxRestore::prepare/);
+ const outer=main.split('bool finishAudioSetupAndRecoverMixer(')[1].split('std::uint64_t asioRecoveryEpoch_')[0];
+ assert.ok(outer.indexOf('engine_.finishManualAudioSetup(bindingMode)')<outer.indexOf('restoreSavedMixerSession(false,bindingMode)'));
+ assert.match(outer,/finishManualAudioSetup\(bindingMode,true\)/);
+});
+
+test('explicit device operations cannot synchronously stop a confirmed stalled callback',()=>{
+ const apply=main.split('void applyCustomAudioDevice(')[1].split('const auto oldGeneration=')[0];
+ assert.match(apply,/if\(automaticDriverLifecycleBlocked\(\)\)/);
+ assert.match(apply,/RECOVERY_REQUIRED/);
+ assert.doesNotMatch(apply,/currentDeviceSnapshot\(\)/);
+ const panel=main.split('void showAsioControlPanel(')[1].split('const bool sameDriver=')[0];
+ assert.ok(panel.indexOf('if(automaticDriverLifecycleBlocked())')<panel.indexOf('currentDeviceSnapshot()'));
+ const afterModal=panel.split('device->showControlPanel()')[1];
+ assert.ok(afterModal.indexOf('if(automaticDriverLifecycleBlocked())')<afterModal.indexOf('manager.closeAudioDevice()'));
+ assert.match(main,/const bool scanSafe=engine_.allOutputsDisarmed\(\)\s*&& !automaticDriverLifecycleBlocked\(\)/);
 });

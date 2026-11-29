@@ -4104,6 +4104,7 @@ private:
     void emitDeviceInventory(bool explicitRescan)
     {
         const bool scanSafe=engine_.allOutputsDisarmed()
+            && !automaticDriverLifecycleBlocked()
             && !engine_.independentClockActive()
             && !engine_.hasTemporaryDiagnosticDevice()
             && !engine_.isGraphSwitchPending()
@@ -4624,6 +4625,19 @@ private:
             ack->setProperty("state","BUSY");
             ack->setProperty("error","Audio I/O is already applying a device change.");
             browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",juce::var(ack.release()));
+            return;
+        }
+        // Do not turn a confirmed held render into a second GUI/driver
+        // deadlock. This rejection needs no synchronous driver readback.
+        // A stalled but already-returned/absent callback remains eligible.
+        if(automaticDriverLifecycleBlocked()) {
+            auto ack=std::make_unique<juce::DynamicObject>();
+            ack->setProperty("requestId",id);
+            ack->setProperty("ok",false);
+            ack->setProperty("state","RECOVERY_REQUIRED");
+            ack->setProperty("error","Audio callback has not returned. Mixer retained; retry after it recovers or restart the application.");
+            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
+                "arMixAudioDeviceApplyAck",juce::var(ack.release()));
             return;
         }
         auto applying=deviceApply_.tryBegin(
@@ -5420,6 +5434,8 @@ private:
     }
     void showAsioControlPanel(const juce::var& args)
     {
+        if(automaticDriverLifecycleBlocked())
+            return emitNotice("Audio callback has not returned. Driver panel deferred; mixer retained.",true);
         const auto active=currentDeviceSnapshot();
         auto& manager=engine_.devices();
         auto* device=manager.getCurrentAudioDevice();
@@ -5449,6 +5465,12 @@ private:
             // JUCE's own selector uses this driver API and restarts when it
             // requests a refresh. Never instantiate a second ASIO driver.
             const bool refresh=device->showControlPanel();
+            // A nested vendor modal loop can observe a new callback stall.
+            // Recheck before close/restart, not merely before opening it.
+            if(automaticDriverLifecycleBlocked()) {
+                diagnostics_.record("ASIO_PANEL_RECOVERY_DEFERRED","Callback still holds render owner");
+                return emitNotice("ASIO panel returned, but audio callback is still stalled. Mixer retained.",true);
+            }
             if(refresh && manager.getCurrentAudioDevice()==device){
                 manager.closeAudioDevice();
                 manager.restartLastAudioDevice();
@@ -12077,6 +12099,8 @@ private:
         if (action == "smartClock")
         {
             if (!value.isBool()) return emitNotice ("Invalid smart clock command", true);
+            if(automaticDriverLifecycleBlocked())
+                return emitNotice("Audio callback has not returned. Clock change deferred; mixer retained.",true);
             // Close third-party editors before device/processor preparation.
             stopOrbit();
             closeAllPluginEditors();
@@ -12215,6 +12239,11 @@ private:
             else if (selected == "CAPTURE_ONLY") route = Route::captureOnly;
             else if (selected == "DRY_THROUGH") route = Route::dryThrough;
             else if (selected != "NORMAL") return emitNotice ("Unsupported diagnostic mode", true);
+            // The direct tone STOP is an atomic gate operation, not a
+            // driver lifecycle change. Keep that safety action available.
+            if(automaticDriverLifecycleBlocked() &&
+               !(route==Route::normal && engine_.diagnosticRoute()==Route::mainOutputTone))
+                return emitNotice("Audio callback has not returned. Device test deferred; mixer retained.",true);
             const auto error = engine_.setDiagnosticRoute (route);
             if (error.isNotEmpty())
             {
@@ -12685,7 +12714,7 @@ private:
             const bool resume=doc.resumeMain.value_or(false);
             const auto id=doc.id;
             if(verifiedReturn ? !engine_.directRouteAuthorized() :
-                               !engine_.finishManualAudioSetup(false,true)) {
+                               !engine_.finishManualAudioSetup(bindingMode,true)) {
                 mixerSessionError_="Audio device verification failed; offline edits retained";
                 return false;
             }
@@ -12708,7 +12737,7 @@ private:
             if(resume && !operatorOutputMuted_)requestAutomaticMain(false);
             return true;
         }
-        const bool bound=engine_.finishManualAudioSetup(bindingMode!=MixerBindingMode::verifiedMainPinApply);
+        const bool bound=engine_.finishManualAudioSetup(bindingMode);
         if(!engine_.directRouteAuthorized()) {
             engine_.setOutputMuted(true);
             mixerSessionError_="No verified stereo playback device; audio remains gated";

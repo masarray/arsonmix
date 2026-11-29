@@ -661,7 +661,10 @@ public:
         // device-binding operation, not an implicit CLEAR MIXER command.
         // The JUCE selector may change the driver before its window closes.
     }
-    bool finishManualAudioSetup(bool reuseAsioBinding=true,bool deferRetainedRebind=false) {
+    bool finishManualAudioSetup(
+            armix::session::MixerDeviceBindingPolicy::Mode mode=
+                armix::session::MixerDeviceBindingPolicy::Mode::verifiedAsioRestart,
+            bool deferRetainedRebind=false) {
         if(!approveDirectRoute())return false;
         // Pending offline edits own the document. Verify the physical edge
         // only; the caller must publish that exact newer graph before MAIN.
@@ -674,8 +677,14 @@ public:
                 return true; // no-op dialog: keep the exact FX/WIRE/PCM graph
             case Decision::createFirstSilentMixer:
                 return startUnpatchedProductionSession().isEmpty();
-            case Decision::retainUnboundMixer:
-                return (reuseAsioBinding && reattachRetainedAsioMixer()) || rebindRetainedWasapiSession();
+            case Decision::retainUnboundMixer: {
+                using Mode=armix::session::MixerDeviceBindingPolicy::Mode;
+                // Explicit MAIN selection still uses the existing same-format
+                // retained FX owners. Only the mapping policy changes.
+                const auto retainedMode=mode==Mode::verifiedMainPinApply?
+                    mode:Mode::verifiedAsioRestart;
+                return reattachRetainedAsioMixer(retainedMode) || rebindRetainedWasapiSession();
+            }
             case Decision::rejectedDevice:
                 return false;
         }
@@ -794,8 +803,12 @@ public:
         setup.useDefaultOutputChannels=false;
         return setup;
     }
-    bool reattachRetainedAsioMixer() {
+    bool reattachRetainedAsioMixer(
+            armix::session::MixerDeviceBindingPolicy::Mode mode=
+                armix::session::MixerDeviceBindingPolicy::Mode::verifiedAsioRestart) {
         using Policy=armix::session::MixerDeviceBindingPolicy;
+        if(mode!=Policy::Mode::verifiedAsioRestart &&
+           mode!=Policy::Mode::verifiedMainPinApply)return false;
         if(!acceptedMixerBinding_ || acceptedMixerBinding_->backend!="ASIO" ||
            !hasRetainedNativeSession() || !allOutputsDisarmed() ||
            !directFence_.permitted() || handoff_.busy() ||
@@ -811,7 +824,6 @@ public:
         document.binding=*acceptedMixerBinding_;
         const bool resetIndependent=document.request.monitorLatencyPolicy==armix::mixer::MonitorLatencyPolicy::independent;
         MixerBindingInspection inspected;
-        constexpr auto mode=Policy::Mode::verifiedAsioRestart;
         if(inspectNativeMixerSessionBinding(document,inspected,mode).isNotEmpty() ||
            inspected.live.rate!=document.binding.rate ||
            Policy::apply(document,inspected.live,inspected.outputs,inspected.callbackInputs,mode).isNotEmpty() ||

@@ -548,16 +548,16 @@ static void nativeDeviceRecovery() {
     assert(outL.back()==0.f && outR.back()==0.f);
     process(false);
     assert(outL.back()>.02f && outR.back()>outL.back()+.01f);
-    const auto reattachAsio=[&](const HardwareBinding& previous,const HardwareBinding& live) {
+    const auto reattachAsio=[&](const HardwareBinding& previous,const HardwareBinding& live,
+                                BindingMode mode=BindingMode::verifiedAsioRestart) {
         mixer.deviceStopped();
         mixer.prepareDevice(&device);
         MixerSessionDocument draft;
         assert(mixer.describeRetainedAsioSession(draft));
         draft.binding=previous;
-        const auto pair=MixerDeviceBindingPolicy::proposedOutputs(draft,live,2,
-            BindingMode::verifiedAsioRestart);
+        const auto pair=MixerDeviceBindingPolicy::proposedOutputs(draft,live,2,mode);
         assert(MixerDeviceBindingPolicy::apply(draft,live,pair,
-            device.inputMask.countNumberOfSetBits(),BindingMode::verifiedAsioRestart).isEmpty());
+            device.inputMask.countNumberOfSetBits(),mode).isEmpty());
         armix::device::JuceActivePortSnapshot pins;
         armix::device::JuceActivePortSnapshot::Fault fault;
         assert(armix::device::JuceActivePortSnapshot::capture(&device,mixer.epoch(),pins,fault));
@@ -624,6 +624,29 @@ static void nativeDeviceRecovery() {
     assert(mixer.waitingAsioInputCount()==0);
     process(false);
     assert(outL.back()>.02f && outR.back()>outL.back()+.01f);
+    // Same-format explicit MAIN remap retains the actual processor instance,
+    // not just its saved catalog ID. Unknown label must not trigger vendor
+    // reconstruction. This exercises the same retained publication path.
+    MixerSessionDocument preMain;
+    std::vector<BinaryState> preMainStates;
+    assert(mixer.captureNativeMixerSession(preMain,preMainStates).isEmpty());
+    const auto oldFxId=preMain.inserts.front().instanceId;
+    const auto oldNames=device.outputNames;
+    auto generic=reenumerated;
+    generic.outputNames={"Other playback","HD Audio output 1","HD Audio output 2"};
+    device.outputNames=generic.outputNames;
+    reattachAsio(reenumerated,generic,BindingMode::verifiedMainPinApply);
+    assert(mixer.channelIdPhysicalPcmActive());
+    process(false);
+    assert(outL.back()>.02f && outR.back()>.02f);
+    MixerSessionDocument postMain;
+    std::vector<BinaryState> postMainStates;
+    assert(mixer.captureNativeMixerSession(postMain,postMainStates).isEmpty());
+    assert(!oldFxId.isEmpty()&&postMain.inserts.size()==1&&
+           postMain.inserts.front().instanceId==oldFxId);
+    assert(postMain.roster.find({1})->faderLinear==preMain.roster.find({1})->faderLinear);
+    assert(postMain.roster.find({1})->sends[1].edgeId==101);
+    device.outputNames=oldNames;
     device.inputMask.clearBit(2);device.inputMask.setBit(0);
     device.outputMask=device.inputMask;
 
