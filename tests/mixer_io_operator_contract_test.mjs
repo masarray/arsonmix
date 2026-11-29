@@ -234,7 +234,14 @@ test('explicit device Apply restores the authored mixer after driver readback an
  const apply=main.slice(main.indexOf('void applyCustomAudioDevice('),main.indexOf('// A Windows native Explorer picker'));
  const owner=read('src/NativeDeviceApplyCoordinator.h');
  assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode\)/);
- assert.match(apply,/mode!=MixerBindingMode::exact && !previousMixerBound &&\s*engine_\.directRouteAuthorized\(\)/);
+ assert.match(apply,/Apply::retainDeviceForRemap\(mode,engine_\.directRouteAuthorized\(\),\s*engine_\.hasRetainedUnboundMixer\(\) \|\| mixerSessionRecoveryPending_,\s*previousMixerBound,mixerSessionError_\)/);
+ assert.match(owner,/if\(mode==BindingMode::exact \|\| !authorized \|\| !retained\)return false/);
+ assert.match(owner,/error=="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins"/);
+ const remap=apply.split('case Apply::Outcome::needsRemap:')[1].split('case Apply::Outcome::accepted:')[0];
+ assert.match(remap,/directRestore_\.cancel\(\)/);
+ assert.match(remap,/verifiedWasapiSetup_\.reset\(\)/);
+ assert.match(remap,/wasapiRecovery_\.cancel\(\)/);
+ assert.doesNotMatch(remap,/requestAutomaticMain\(|deviceSettingsDirty_=true/);
  assert.doesNotMatch(apply,/getCurrentAudioDevice\(|closeAudioDevice\(|inspectRollback\(/);
  assert.match(owner,/explicitPairStillIdentified\?BindingMode::verifiedMainPinApply/);
  assert.match(owner,/output.getArray\(\)->size\(\)!=2/);
