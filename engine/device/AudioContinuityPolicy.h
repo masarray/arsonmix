@@ -111,6 +111,18 @@ constexpr bool mayCarrySecondaryAcrossDeviceEpoch(
         capturedSource==selectedSource;
 }
 
+// The captured offline workspace owns monotonically allocated ChannelIds.
+// A committed edit advances its revision but does not change that identity.
+// A different workspace, removed source, or changed retained owner must not
+// carry the old broadcast authorization. Source 0 is the MAIN programme.
+constexpr bool mayCarryOfflineSecondaryProgramme(
+        bool sameWorkspace,std::uint64_t capturedEpoch,
+        std::uint64_t retainedEpoch,std::uint64_t source,
+        bool sourceEligible) noexcept {
+    return sameWorkspace && capturedEpoch!=0 && capturedEpoch==retainedEpoch &&
+        (source==0 || sourceEligible);
+}
+
 // Secondary output authorization is captured BEFORE a primary render, not
 // when its PCM eventually arrives at the independent sink. One CONTROL
 // writer prepares/authorizes; callback/device faults may revoke concurrently.

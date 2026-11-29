@@ -3272,7 +3272,6 @@ private:
             retainedOfflineFxActive_=true;
             if(parked) {
                 parked->offlineWorkspace=logicalMixer_.workspace().workspaceToken();
-                parked->offlineRevision=logicalMixer_.workspace().revision();
                 pendingVendorStream_.reset();
                 secondaryContinuity_=std::move(*parked);
                 secondaryRetry_.fault(static_cast<std::uint64_t>(monotonicMilliseconds()));
@@ -5029,10 +5028,9 @@ private:
         LiveAudioEngine::SecondaryResumeIntent intent;
         std::uint64_t epoch,revision;
         bool waitForMain=false;
-        // Only the unchanged, durably captured logical document may carry
-        // prior STREAM permission through an automatic offline handoff.
+        // The captured logical workspace identity (not its edit revision)
+        // owns the parked STREAM authorization until verified PCM returns.
         juce::String offlineWorkspace;
-        std::uint64_t offlineRevision=0;
     };
     std::optional<SecondaryContinuity> secondaryContinuity_;
     armix::device::AudioContinuityRetry secondaryRetry_;
@@ -5260,17 +5258,22 @@ private:
             emitPhysicalBusOutputAck(args,error);
     }
     // No new recovery owner: park the existing endpoint intent until the
-    // retained ASIO document is positively reattached. Never carry a stale
-    // lease across an arbitrary Show, device selection or offline edit.
+    // retained ASIO document is positively reattached. Ordinary committed
+    // edits in that workspace retain the same programme authorization.
     std::optional<SecondaryContinuity> retainedSecondaryContinuity() {
         if(nativeShowBusy_||studioBackupBusy_||pendingSecondaryStop_||
            vendorSafeRecoveryActive()||engine_.hasRuntimeFxFault())return {};
         if(retainedOfflineFxActive_) {
-            if(!secondaryContinuity_||!logicalMixer_.loaded()||
-               secondaryContinuity_->offlineWorkspace.isEmpty()||
-               secondaryContinuity_->offlineWorkspace!=logicalMixer_.workspace().workspaceToken()||
-               secondaryContinuity_->offlineRevision!=logicalMixer_.workspace().revision()||
-               secondaryContinuity_->epoch!=retainedOfflineOwnerEpoch_)return {};
+            if(!secondaryContinuity_||!logicalMixer_.loaded()||logicalMixer_.readOnly())return {};
+            const auto& parked=*secondaryContinuity_;
+            const auto& workspace=logicalMixer_.workspace();
+            const auto* source=workspace.document().roster.find(
+                armix::mixer::ChannelId{parked.intent.source});
+            if(!armix::device::mayCarryOfflineSecondaryProgramme(
+                    parked.offlineWorkspace.isNotEmpty()&&
+                        parked.offlineWorkspace==workspace.workspaceToken(),
+                    parked.epoch,retainedOfflineOwnerEpoch_,parked.intent.source,
+                    source&&armix::mixer::DynamicProgrammeTap::eligible(source->role)))return {};
         }
         if(pendingVendorStream_) {
             const auto& p=*pendingVendorStream_;
@@ -12806,12 +12809,11 @@ private:
                 stream->epoch=epoch;
                 stream->revision=engine_.outputArmRevision();
                 stream->offlineWorkspace.clear();
-                stream->offlineRevision=0;
                 stream->waitForMain=stream->waitForMain||
                     (engine_.wantsMainContinuation()&&!operatorOutputMuted_);
                 secondaryContinuity_=std::move(*stream);
                 secondaryRetry_.fault(static_cast<std::uint64_t>(monotonicMilliseconds()));
-                diagnostics_.record("SECONDARY_OFFLINE_REBIND_PENDING","Unchanged captured workspace; waiting for PCM readback");
+                diagnostics_.record("SECONDARY_OFFLINE_REBIND_PENDING","Same captured workspace and programme; waiting for PCM readback");
             }
             diagnostics_.record("OFFLINE_AUTO_REBIND_ACCEPTED","Verified original callback; latest mixer restored");
         } else {

@@ -480,8 +480,8 @@ public:
         intent.workspace=dryRoutingLab_.programmeWorkspace();
         return epoch==dryRoutingLabEpoch();
     }
-    // Called only after a verified restore of the exact unchanged captured
-    // offline workspace. The old custom source token is not a new ARM.
+    // Called only after a verified restore of the same captured offline
+    // workspace and surviving programme. The old source token is not a new ARM.
     bool retokenOfflineSecondaryIntent(SecondaryResumeIntent& intent,
                                       std::uint64_t oldEpoch,std::uint64_t epoch) {
         if(epoch!=dryRoutingLabEpoch()||!directRouteAuthorized()||!hasBoundMixerRoute()||

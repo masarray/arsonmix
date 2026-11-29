@@ -722,15 +722,19 @@ test('spontaneous ASIO epoch loss parks STREAM only for the exact retained works
  assert.match(retry,/!engine_\.verifiedMainPlaybackObserved\(\)/);
 });
 
-test('unchanged durable offline capture retains STREAM intent, edited or replaced workspace does not',()=>{
+test('same durable offline workspace retains STREAM through edits, but replacement or deleted source cannot',()=>{
  const capture=main.split('void finishRetainedWorkspaceCapture(')[1].split('void openRetainedFxOffline(')[0];
  assert.ok(capture.indexOf('retainedSecondaryContinuity()')<capture.indexOf('retainedOfflineFxActive_=true'));
  assert.match(capture,/parked->offlineWorkspace=logicalMixer_\.workspace\(\)\.workspaceToken\(\)/);
- assert.match(capture,/parked->offlineRevision=logicalMixer_\.workspace\(\)\.revision\(\)/);
+ assert.doesNotMatch(capture,/parked->offlineRevision/);
  const parked=main.split('std::optional<SecondaryContinuity> retainedSecondaryContinuity()')[1].split('void serviceSecondaryContinuity()')[0];
- assert.match(parked,/secondaryContinuity_->offlineWorkspace!=logicalMixer_\.workspace\(\)\.workspaceToken\(\)/);
- assert.match(parked,/secondaryContinuity_->offlineRevision!=logicalMixer_\.workspace\(\)\.revision\(\)/);
- assert.match(parked,/secondaryContinuity_->epoch!=retainedOfflineOwnerEpoch_/);
+ assert.match(parked,/parked\.offlineWorkspace==workspace\.workspaceToken\(\)/);
+ assert.match(parked,/parked\.epoch,retainedOfflineOwnerEpoch_,parked\.intent\.source/);
+ assert.match(parked,/workspace\.document\(\)\.roster\.find/);
+ assert.match(parked,/source&&armix::mixer::DynamicProgrammeTap::eligible\(source->role\)/);
+ assert.doesNotMatch(parked,/offlineRevision|workspace\.revision\(\)/);
+ assert.match(policy,/sameWorkspace && capturedEpoch!=0 && capturedEpoch==retainedEpoch/);
+ assert.match(policy,/source==0 \|\| sourceEligible/);
  const offline=main.split('void serviceRetainedOfflineRecovery()')[1].split('void serviceAsioMixerRestart()')[0];
  assert.ok(offline.indexOf('auto stream=retainedSecondaryContinuity()')<offline.indexOf('finishAudioSetupAndRecoverMixer(mode,true)'));
  assert.ok(offline.indexOf('finishAudioSetupAndRecoverMixer(mode,true)')<offline.indexOf('retokenOfflineSecondaryIntent'));
