@@ -5,6 +5,10 @@ import sys
 import shutil
 import tempfile
 import unittest
+import base64
+import hashlib
+import re
+import struct
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
@@ -32,6 +36,13 @@ class OperatorConsoleTests(unittest.TestCase):
             self.assertIn('id="densitySelect" class="density-select" hidden',compiled)
             self.assertEqual(compiled.count(CLOSE_ICON),6)
             self.assertIn("FX Rack V2 balanced processing/fader console",chrome)
+            # Normative approved prototype bytes, not a lookalike gradient.
+            grain=re.findall(r'data:image/png;base64,([A-Za-z0-9+/=]+)',chrome)
+            matched=[base64.b64decode(x) for x in grain if hashlib.sha256(base64.b64decode(x)).hexdigest()=="f9513d386547cd662c01e4f6041f95423bef7c41bbfc91929ae1a85ca8a210d2"]
+            self.assertEqual(len(matched),1)
+            self.assertEqual(struct.unpack(">II",matched[0][16:24]),(256,128))
+            self.assertIn("--armix-chassis:var(--armix-grain)",chrome)
+            self.assertIn("#4a4e51",chrome)
             self.assertIn("position:fixed;z-index:115;left:8px",chrome)
             self.assertIn("max-height:calc(100dvh - 16px);overflow-y:auto",chrome)
             self.assertEqual(compiled.count('id="channelIdentity"'),1)

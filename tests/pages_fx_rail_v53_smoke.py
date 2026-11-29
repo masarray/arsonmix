@@ -34,10 +34,17 @@ def check_geometry(page,width,presentation):
         (width,presentation,"FX header disconnected from processor well",p,w)
  skin=plate.evaluate("""el=>({bg:getComputedStyle(el).backgroundImage,
      border:getComputedStyle(el).borderBottomWidth})""")
- assert 'repeating-linear-gradient' in skin['bg'] and skin['border']=='1px',(width,presentation,skin)
- assert well.evaluate('e=>getComputedStyle(e).backgroundColor')=='rgb(12, 15, 16)',(width,presentation,'black inset well')
+ assert 'data:image/png;base64,' in skin['bg'] and skin['border']=='1px',(width,presentation,'missing approved grain',skin['bg'][:120])
+ assert well.evaluate('e=>getComputedStyle(e).backgroundColor')=='rgb(17, 20, 22)',(width,presentation,'black inset well')
  assert page.locator('.section-rail .rail-cell.fx .rail-svg-icon').evaluate(
   "el=>Math.round(el.getBoundingClientRect().width)")==16,(width,presentation,"oversized FX rail icon")
+ # Real assembled chassis and fader material, including selected channel and MAIN.
+ for selector in ('#tracks .strip[data-id="1"]','#master .strip',
+                  '#tracks .strip[data-id="1"] .pan-section',
+                  '#tracks .strip[data-id="1"] .fader-workspace',
+                  '#tracks .strip[data-id="1"] .fader-box'):
+  material=page.locator(selector).first.evaluate("e=>getComputedStyle(e).backgroundImage")
+  assert 'data:image/png;base64,' in material,(width,presentation,selector,material[:120])
  assert page.locator("#master .strip .fx-section").count()==1, \
         (width,presentation,"pinned Master has no rack")
  for channel in ('1',):
@@ -48,7 +55,7 @@ def check_geometry(page,width,presentation):
    metrics=occupied.evaluate("""e=>{const s=getComputedStyle(e),n=e.querySelector('.fx-pick'),p=getComputedStyle(n),b=e.getBoundingClientRect();
     return {h:b.height,font:p.fontSize,ink:p.color,background:s.backgroundImage,title:e.querySelectorAll('[title]').length};}""")
    assert metrics['h']==28 and metrics['font']=='12px' and metrics['title']==0,(width,presentation,metrics)
-   assert 'repeating-linear-gradient' in metrics['background'],(width,presentation,'brushed slot lost',metrics)
+   assert 'data:image/png;base64,' in metrics['background'],(width,presentation,'brushed slot lost',metrics['background'][:120])
    assert occupied.evaluate('e=>getComputedStyle(e).borderRadius')=='2px',(width,presentation,'machined edge lost')
   assert root.locator('.fx-grip').count()==0,(width,presentation,"obsolete grip visible")
   for row in root.locator('.fxslot-row').all():

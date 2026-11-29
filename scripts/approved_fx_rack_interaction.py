@@ -8,7 +8,7 @@ def once(source, before, after, label):
     return source.replace(before,after,1)
 
 RACK_V2_CSS = """
-/* FX Rack V2.1: owner-approved industrial black brushed; shared GAIN/SOF bay stays intact. */
+/* FX Rack V2.2: owner-approved B Satin Gunmetal. Reuse chassis grain. */
 .console-body .strip .fx-section{background:var(--v13-insert)!important}
 .console-body:not(.collapsed-fx) .strip .fx-section{overflow:hidden!important}
 .console-body.collapsed-fx .strip .fx-section{padding:0 3px!important}
@@ -22,9 +22,10 @@ RACK_V2_CSS = """
 .console-body .strip .fx-section.is-rack-v2>.subhead{
  flex:0 0 26px!important;height:26px!important;min-height:26px!important;
  display:flex;align-items:center;gap:3px;padding:0 3px 0 6px;
- background:repeating-linear-gradient(0deg,#ffffff07 0 1px,#0000000a 1px 2px,transparent 2px 4px),linear-gradient(#292d30,#202326)!important;
- border:1px solid #555c60!important;border-top-color:#7b8286!important;border-right-color:#353a3d!important;border-bottom-color:#050708!important;
- border-radius:2px 2px 0 0;box-shadow:inset 0 1px #7a80854a,inset 1px 0 #ffffff0d!important;
+ background:var(--armix-grain),linear-gradient(#363a3d,#2e3235)!important;
+ background-size:256px 128px,100% 100%!important;
+ border:1px solid #555c60!important;border-top-color:#8b9093!important;border-left-color:#666b6e!important;border-right-color:#222628!important;border-bottom-color:#080a0b!important;
+ border-radius:2px 2px 0 0;box-shadow:inset 0 1px #c4c8cc39!important;
 }
 .console-body.collapsed-fx .strip .fx-section.is-rack-v2>.subhead{
  flex:0 0 23px!important;height:23px!important;min-height:23px!important;
@@ -37,7 +38,7 @@ RACK_V2_CSS = """
 .fx-capacity{flex:none;color:#9da5a9;font:500 10px/1 'Segoe UI',Arial,sans-serif;font-variant-numeric:tabular-nums}
 .console-body .strip .fx-section.is-rack-v2>.fxslot-list{
  box-sizing:border-box!important;flex:1 1 0!important;min-height:0!important;min-width:0;
- background:#0c0f10!important;border:1px solid #555c60!important;border-right-color:#353a3d!important;border-bottom-color:#06090a!important;border-top:0!important;
+ background:#111416!important;border:1px solid #555c60!important;border-right-color:#353a3d!important;border-bottom-color:#06090a!important;border-top:0!important;
  border-radius:0 0 2px 2px;box-shadow:inset 0 1px #0008,inset 1px 0 #0b0e0f!important;padding:2px;
  overflow-y:auto!important;overflow-x:hidden!important;overscroll-behavior:contain;
  scrollbar-width:thin;scrollbar-color:#4a5054 #101314;
@@ -46,9 +47,10 @@ RACK_V2_CSS = """
  box-sizing:border-box;position:relative;display:flex;align-items:center;
  height:28px!important;min-height:28px!important;flex:0 0 28px!important;
  gap:2px;margin:0 0 2px;padding:0 1px;min-width:0;
- border:1px solid #484e52!important;border-top-color:#64696d!important;border-left-color:#50565a!important;border-right-color:#282d30!important;border-bottom-color:#090c0d!important;border-radius:2px;
- background:repeating-linear-gradient(0deg,#ffffff05 0 1px,#0000000a 1px 2px,transparent 2px 4px),linear-gradient(#25292b,#202325)!important;
- box-shadow:inset 0 1px #ffffff08!important;
+ border:1px solid #484e52!important;border-top-color:#6c7174!important;border-left-color:#54595c!important;border-right-color:#24282a!important;border-bottom-color:#080a0b!important;border-radius:2px;
+ background:var(--armix-grain),linear-gradient(#373b3e,#303437)!important;
+ background-size:256px 128px,100% 100%!important;
+ box-shadow:inset 0 1px #ffffff12!important;
 }
 .console-body .strip .fx-section.is-rack-v2 .fxslot-row:last-child{margin-bottom:0}
 .console-body .strip .fx-section.is-rack-v2 .fxslot-row:not(.is-empty){cursor:grab;user-select:none;touch-action:none}
@@ -61,12 +63,12 @@ RACK_V2_CSS = """
 }
 .console-body .strip .fx-section.is-rack-v2 .fx-pick:focus-visible{outline:1px solid #95d8ea;outline-offset:-1px}
 .console-body .strip .fx-section.is-rack-v2 .fxslot-row:not(.is-empty)[data-fx-effective="false"]{
- background:repeating-linear-gradient(0deg,#ffffff04 0 1px,transparent 1px 4px),#171b1d!important;
- border-top-color:#3a4043!important;border-left-color:#353b3e!important;border-right-color:#24282a!important;border-bottom-color:#080a0b!important;box-shadow:none!important;
+ background:#202426!important;
+ border-top-color:#42484b!important;border-left-color:#393e41!important;border-right-color:#24282a!important;border-bottom-color:#080a0b!important;box-shadow:none!important;
 }
-.console-body .strip .fx-section.is-rack-v2 .fxslot-row:not(.is-empty)[data-fx-effective="false"] .fx-pick{color:#8f989c!important}
+.console-body .strip .fx-section.is-rack-v2 .fxslot-row:not(.is-empty)[data-fx-effective="false"] .fx-pick{color:#a2aaae!important}
 .console-body .strip .fx-section.is-rack-v2 .fxslot-row.is-empty{
- background:#101416!important;border:1px dashed #3b4448!important;box-shadow:none!important;
+ background:#131719!important;border:1px dashed #4b5154!important;box-shadow:none!important;
 }
 .console-body .strip .fx-section.is-rack-v2 .fx-pick.empty{color:#9aaeb6!important;font-weight:500!important}
 """
