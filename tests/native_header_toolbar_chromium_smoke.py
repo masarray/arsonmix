@@ -165,15 +165,21 @@ def assert_command_glass(page, width):
             assert state["shadow"]!="none" and state["backdrop"]==state["filter"]=="none",(width,ident,state)
             assert state["animation"]=="none" and all(float(v.strip().removesuffix("s"))==0 for v in state["transition"].split(",")),(width,ident,state)
             outer_y=[]
-            for shadow in re.sub(r"(?:rgba?|color)\([^)]*\)","",state["shadow"]).split(","):
+            shadows=re.sub(r"(?:rgba?|color)\([^)]*\)","",state["shadow"]).split(",")
+            assert len(shadows)<=5,(width,ident,"shadow layer budget",state)
+            for shadow in shadows:
                 lengths=re.findall(r"-?\d+(?:\.\d+)?px",shadow)
                 assert len(lengths)>=3 and float(lengths[2][:-2])==0,(width,ident,state)
                 if "inset" not in shadow:
                     outer_y.append(float(lengths[1][:-2]))
-            return max(outer_y,default=0)
+            depth=max(outer_y,default=0)
+            if depth==3:
+                assert sorted(outer_y)==[1,2,3],(width,ident,"missing layered sidewall",state)
+                assert sum("inset" in shadow for shadow in shadows)==2,(width,ident,"missing crystal seal",state)
+            return depth
         rest=paint()
         depth=assert_lightweight(rest)
-        assert rest["h"] in (27,30) and rest["radius"]=="6px",(width,ident,rest)
+        assert rest["h"] in (27,30) and rest["radius"]=="15px",(width,ident,"rounded crystal silhouette",rest)
         assert depth==(1 if rest["disabled"] else 3),(width,ident,"slab depth",rest)
         if rest["disabled"]:
             continue

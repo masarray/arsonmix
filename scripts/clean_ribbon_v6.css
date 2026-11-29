@@ -312,42 +312,44 @@ html .app #armix-ribbon-commands.armix-ribbon>#mixContext::before{content:"";dis
 
 html .app #armix-ribbon-commands [data-ribbon-audio-summary] select[data-audio-value=buffer]{background:#172d38;color:#e0edf3;border:1px solid #577686;border-radius:3px;font:inherit;padding:2px 5px;max-width:115px;min-width:76px}
 
-/* Flat Crystal Slab: perfectly planar face, machined corners and a raised
-   2px glass sidewall plus 1px contact edge. Press compresses the optical
-   sidewall, never moves the hitbox. Two gradients, zero blur or animation. */
+/* Rounded Flat Crystal: capsule silhouette, planar face and polished rim.
+   Two nested edge treatments (directional outer rim, hard inner seal) and
+   a 2px glass sidewall plus 1px contact edge. No front film, blur or motion.
+   Press compresses the sidewall without moving the interactive box. */
 html .app #armix-ribbon-commands.command-bar.armix-ribbon{
  --ribbon-glass-coat:linear-gradient(180deg,#c3e8fa0b,#040c140d);
  --ribbon-glass-hover-coat:linear-gradient(180deg,#d2f0ff16,#a4d6ec06);
  --ribbon-glass-press-coat:linear-gradient(180deg,#040d1838,#79b8d10d);
- --ribbon-glass-rim:linear-gradient(150deg,#e5f5fc 0%,#a1bcc9 18%,#45606f 48%,#5d7d90 78%,#b9d9e8 100%);
+ --ribbon-glass-rim:linear-gradient(155deg,#f0fbff 0%,#b2cbd8 17%,#658695 32%,#3d5867 54%,#6b8c9d 77%,#c6e4ef 100%);
  --ribbon-glass-shadow:inset 0 1px #e2f4ff30,0 1px #668492,0 2px #344c5b,0 3px #05090d;
  --ribbon-glass-press-shadow:inset 0 1px #07141ccc,0 1px #344c5b;
 }
 html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency),
 html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button{
  --glass-fill:#172a34;--glass-ink:#f4faff;--glass-rim:var(--ribbon-glass-rim);
- --glass-plane:var(--glass-fill);--glass-side:#668492;--glass-side-dark:#344c5b;
+ --glass-plane:var(--glass-fill);--glass-side:#7899a9;--glass-side-dark:#344c5b;
+ --glass-seal:#9ab9cb25;--glass-edge-light:#e8f8ff60;
  --glass-face:linear-gradient(var(--glass-plane),var(--glass-plane));
- --glass-shadow:inset 0 1px #e2f4ff30,0 1px var(--glass-side),0 2px var(--glass-side-dark),0 3px #05090d;
+ --glass-shadow:inset 0 1px var(--glass-edge-light),inset 0 0 0 1px var(--glass-seal),0 1px var(--glass-side),0 2px var(--glass-side-dark),0 3px #05090d;
  /* Identical opaque face stops form one planar surface. The exposed rim
     and hard offset shadows draw the sidewall outside the face. */
  background:var(--glass-face) padding-box,var(--glass-rim) border-box!important;
  background-color:var(--glass-fill)!important;
- border:1px solid transparent!important;border-radius:6px!important;
+ border:1px solid transparent!important;border-radius:15px!important;
  color:var(--glass-ink)!important;text-shadow:none!important;box-shadow:var(--glass-shadow)!important;
  filter:none!important;backdrop-filter:none!important;animation:none!important;transition:none!important;
  cursor:pointer;
 }
 html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):is(.active,[aria-pressed=true],[aria-expanded=true]),
-html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:is(.active,[aria-pressed=true],[aria-expanded=true]){--glass-fill:#153c49;--glass-rim:linear-gradient(150deg,#c2f6ff,#63bbcf 45%,#307487 72%,#86d8e5);--glass-ink:#e9fcff;--glass-side:#4f9cae;--glass-side-dark:#275664;}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:is(.active,[aria-pressed=true],[aria-expanded=true]){--glass-fill:#153c49;--glass-rim:linear-gradient(150deg,#c2f6ff,#63bbcf 45%,#307487 72%,#86d8e5);--glass-ink:#e9fcff;--glass-side:#65adbf;--glass-side-dark:#275664;--glass-seal:#96d9e52b;--glass-edge-light:#d5f9ff70;}
 
 html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):is(#addTrack,#ribbonMainMix,#playerToggle){--glass-fill:#1d3340;--glass-rim:linear-gradient(155deg,#bedfe9,#628fa2 48%,#345c6e 72%,#80b3c3)}
-html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency)#globalFxToggle[aria-pressed=true]{--glass-fill:#193c2f;--glass-rim:linear-gradient(155deg,#c0ecd3,#69a98b 45%,#335e4b 72%,#83bba0);--glass-ink:#e2fbed;--glass-side:#55977a;--glass-side-dark:#2d5544}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency)#globalFxToggle[aria-pressed=true]{--glass-fill:#193c2f;--glass-rim:linear-gradient(155deg,#c0ecd3,#69a98b 45%,#335e4b 72%,#83bba0);--glass-ink:#e2fbed;--glass-side:#6eaa90;--glass-side-dark:#2d5544;--glass-seal:#b8eed12b;--glass-edge-light:#daf8e870}
 html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):hover:not(:disabled),
-html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:hover:not(:disabled){--glass-plane:color-mix(in srgb,var(--glass-fill),#b8e2f6 10%);--glass-shadow:inset 0 1px #e2f8ff7a,0 1px var(--glass-side),0 2px var(--glass-side-dark),0 3px #05090d;--glass-ink:#fff;}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:hover:not(:disabled){--glass-plane:color-mix(in srgb,var(--glass-fill),#b8e2f6 7%);--glass-edge-light:#f4fcffb0;--glass-shadow:inset 0 1px var(--glass-edge-light),inset 0 0 0 1px var(--glass-seal),0 1px color-mix(in srgb,var(--glass-side),#e0f6ff 25%),0 2px var(--glass-side-dark),0 3px #05090d;--glass-ink:#fff;}
 
 html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):active:not(:disabled),
-html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:active:not(:disabled){--glass-plane:color-mix(in srgb,var(--glass-fill),#040d18 24%);--glass-shadow:inset 0 1px #07141ccc,0 1px var(--glass-side-dark);--glass-ink:#fff;}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:active:not(:disabled){--glass-plane:color-mix(in srgb,var(--glass-fill),#040d18 24%);--glass-shadow:inset 0 1px #07141ccc,inset 0 0 0 1px var(--glass-seal),0 1px var(--glass-side-dark);--glass-ink:#fff;}
 
 html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):focus-visible,
 html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:focus-visible{outline:2px solid #9de6f3!important;outline-offset:-3px!important;}
