@@ -226,9 +226,9 @@ def main():
                               for(const k of geometry)if(getComputedStyle(power)[k]!==getComputedStyle(close)[k])
                                 throw Error('FX caption geometry mismatch: '+k);
                               if(result.close.width!=='24px'||result.close.height!=='24px'||result.close.borderRadius!=='4px'||
-                                 !decodeURIComponent(result.mask).includes('M12,22q-2.07,0-3.9-0.79')||
+                                 !decodeURIComponent(result.mask).includes('M8.5 6.4a7 7 0 1 0 7 0M12 4.5v7')||
                                  !decodeURIComponent(result.icon).includes('M6.4,19L5,17.6')||
-                                 result.maskSize!=='15.4px 15.4px'||result.iconSize!=='22px 22px')
+                                 result.maskSize!=='22px 22px'||result.iconSize!=='22px 22px')
                                 throw Error('FX caption face mismatch');
                               for(const state of ['on','off','rack-off','unknown']){
                                 power.dataset.fxState=state;power.disabled=['rack-off','unknown'].includes(state);
