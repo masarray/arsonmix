@@ -4475,6 +4475,9 @@ private:
     // One-shot on a verified setup or startup, including the first input
     // patch. A later device epoch or a user MUTE cancels the pending arm.
     std::uint64_t autoMainEpoch_=0;
+    // Last successfully authorized normal MAIN epoch. A temporary gate
+    // closure is not a new device selection and does not consume this lease.
+    std::uint64_t mainAuthorizedEpoch_=0;
     bool autoMainRequiresInput_=true;
     // Operator's explicit OUTPUT MUTE must survive later input/FX/EXT edits.
     // This control-thread intent is NOT a new callback gate or device lock.
@@ -4484,6 +4487,7 @@ private:
     juce::String outputHoldReason_="NONE";
     void setOutputHoldReason(const char* reason) {
         operatorOutputMuted_=reason!=nullptr;
+        if(reason!=nullptr)mainAuthorizedEpoch_=0;
         outputHoldReason_=reason!=nullptr?reason:"NONE";
     }
     std::optional<std::uint64_t> autoMainCheckedRevision_;
@@ -4493,20 +4497,29 @@ private:
         if(pendingRetainedFxCapture_ || retainedOfflineFxActive_)return; // never arm stale retained PCM
         if(mixerSessionRecoveryPending_)return; // saved session has not been restored
         if(operatorOutputMuted_){autoMainEpoch_=0;return;} // explicit emergency stop
-        // Only an explicit, verified CONTROL transaction may schedule MAIN
-        // recovery. A generic desired flag cannot prove output-pair continuity.
+        // A verified device transaction may schedule first sound/rebind.
+        // A previously authorized epoch may also recover a temporary mute;
+        // desired RUNNING alone never authorizes a different physical epoch.
         if(deviceApply_.busy() ||
            nativeShowBusy_ || studioBackupBusy_ || mixerSessionWorker_.busy() ||
            directCallbackStalled_ || engine_.hasPendingDirectRestore() ||
            engine_.diagnosticRoute()!=armix::diagnostics::Route::normal)return;
-        if(autoMainEpoch_==0)return; // no unscheduled rearm
+        const bool continuing=engine_.mayResumeVerifiedMainEpoch(mainAuthorizedEpoch_,operatorOutputMuted_);
+        if(autoMainEpoch_==0 && continuing && !engine_.isMonitorEnabled()) {
+            autoMainEpoch_=mainAuthorizedEpoch_;
+            autoMainRequiresInput_=false;
+            autoMainCheckedRevision_.reset();
+        }
+        if(autoMainEpoch_==0)return;
         if(!engine_.directRouteAuthorized() || engine_.hasRetainedUnboundMixer())return;
         if(autoMainEpoch_!=engine_.dryRoutingLabEpoch() ||
            engine_.isMonitorEnabled()) {
             autoMainEpoch_=0;
             return;
         }
-        if(nativeShowBusy_||studioBackupBusy_||engine_.secondaryArmed()||
+        if(nativeShowBusy_||studioBackupBusy_||
+           (engine_.secondaryArmed()&&!continuing)||
+           !engine_.secondaryResumeReady()||
            engine_.diagnosticRoute()!=armix::diagnostics::Route::normal)return;
         const auto revision=engine_.outputArmRevision();
         if(autoMainCheckedRevision_==revision)return;
@@ -4518,6 +4531,7 @@ private:
         // route. Requiring a microphone as well would strand it at MONITOR OFF.
         // Only same-epoch, driver-verified pins qualify (not stale .smix text).
         const bool requireInput=autoMainRequiresInput_ &&
+            !engine_.wantsMainContinuation() &&
             !engine_.hasVerifiedExternalOutputIntent();
         const auto fault=engine_.liveOutputArmFault(requireInput);
         if(fault.isNotEmpty()) {
@@ -4526,6 +4540,7 @@ private:
         }
         autoMainCheckedRevision_=revision;
         engine_.setMonitorEnabled(true);
+        mainAuthorizedEpoch_=engine_.dryRoutingLabEpoch();
         autoMainEpoch_=0;
         diagnostics_.record("MAIN_AUTO_ENABLED",requireInput?"Verified device, input and MAIN output":
             "Verified device and authorized MAIN output; capture not required");
@@ -4697,7 +4712,7 @@ private:
             wasapiRecovery_.cancel();
             diagnostics_.record("CUSTOM_AUDIO_APPLY_OK",
                 typeName+" | "+juce::String(static_cast<int>(monotonicMilliseconds()-start))+" ms");
-            requestAutomaticMain();
+            requestAutomaticMain(!previousMonitor);
             resumeStream(false);
             send(true,engine_.isMonitorEnabled()?"ACCEPTED_LIVE":"ACCEPTED_MUTED",{});
             break;
@@ -5165,33 +5180,36 @@ private:
                     return emitPhysicalBusOutputAck(args,"BUS OUTPUT: output transition busy");
                 }
                 attempted=true;
-                const bool resumeMain=engine_.isMonitorEnabled()&&!operatorOutputMuted_;
+                const bool resumeMain=engine_.wantsMainContinuation()&&!operatorOutputMuted_;
+                const auto previousRevision=engine_.outputArmRevision();
+                const auto previousEpoch=engine_.dryRoutingLabEpoch();
                 const auto stream=engine_.captureSecondaryResumeIntent();
                 // Temporary control transaction, not an operator emergency stop.
                 // Existing physical output lease fences a callback using the old pair.
                 autoMainEpoch_=0;
                 cancelSecondaryContinuity();
-                engine_.setMonitorEnabled(false);
+                engine_.setOutputMuted(true);
                 engine_.disarmSecondaryOutput();
                 error=engine_.patchPhysicalBusOutput(
                     armix::console::nativeSessionTokenValue(ep),armix::console::nativeSessionTokenValue(rv),
                     bus=="MONITOR",{static_cast<int>(oldL),static_cast<int>(oldR)},
                     {static_cast<int>(left),static_cast<int>(right)},leftName.toString(),rightName.toString());
-                if(afterFade)engine_.finishPhysicalBusPatchFade(error.isEmpty()&&(resumeMain||stream.has_value()));
-                if(error.isEmpty()) {
-                    if(resumeMain&&!operatorOutputMuted_) {
-                        // Restore desire immediately, not the physical gate:
-                        // a session checkpoint must not save transient STOP.
-                        engine_.retainMainIntentAfterBusPatch();
+                // Rejection before publication leaves the old verified route.
+                // Never turn that transaction failure into an operator STOP.
+                const bool routeAccepted=engine_.dryRoutingLabEpoch()==previousEpoch &&
+                    (error.isEmpty()||engine_.outputArmRevision()==previousRevision);
+                if(afterFade)engine_.finishPhysicalBusPatchFade(routeAccepted&&(resumeMain||stream.has_value()));
+                if(routeAccepted) {
+                    if(resumeMain&&!operatorOutputMuted_&&engine_.wantsMainContinuation())
                         requestAutomaticMain(false);
-                    }
                     if(stream)pendingVendorStream_=PendingVendorStream{*stream,
                         engine_.dryRoutingLabEpoch(),engine_.outputArmRevision(),
                         static_cast<std::uint64_t>(monotonicMilliseconds())+5000,resumeMain};
                 } else if(resumeMain||stream) {
-                    // Failure stays safely muted; never guess a destination.
-                    setOutputHoldReason("BUS_REMAP_FAILED");
-                    diagnostics_.record("OUTPUT_MUTE","ON | bus remap rejected");
+                    // Unknown post-publication authority: invalidate the old
+                    // epoch lease, retain RUNNING intent for verified rebind.
+                    mainAuthorizedEpoch_=0;
+                    diagnostics_.record("MAIN_RECOVERY_PENDING","Bus remap authority changed; awaiting verified binding");
                 }
             }
             if(afterFade&&!attempted)engine_.finishPhysicalBusPatchFade(true);
@@ -5346,7 +5364,7 @@ private:
         const bool recovered=sameDriver && finishAudioSetupAndRecoverMixer();
         if(recovered){
             deviceSettingsDirty_=true;startupError_.clear();
-            if(resume&&!operatorOutputMuted_&&!panelError)requestAutomaticMain(false);
+            if(resume&&!operatorOutputMuted_&&engine_.wantsMainContinuation())requestAutomaticMain(false);
             if(streamIntent&&!panelError&&streamGeneration==secondaryRetry_.generation()&&!pendingSecondaryStop_)
                 pendingVendorStream_=PendingVendorStream{*streamIntent,engine_.dryRoutingLabEpoch(),
                     engine_.outputArmRevision(),static_cast<std::uint64_t>(monotonicMilliseconds()+5000),resume};
@@ -6816,7 +6834,7 @@ private:
             if(mayResume() && engine_.liveOutputArmFault(false).isEmpty() && mayResume())
                 engine_.setOutputMuted(false); // restore only the still-valid operator intent
             else if(monitoring && !operatorOutputMuted_ && engine_.wantsMainContinuation())
-                emitNotice("MAIN remains muted after session capture. Check Audio I/O before Resume.",true);
+                diagnostics_.record("MAIN_RECOVERY_PENDING","Session capture ended; waiting for verified MAIN continuation");
         }
         if(error.isNotEmpty())return error;
         // The periodic autosave caller passes false because speakers must
@@ -11792,16 +11810,17 @@ private:
                         "Wait for the verified ASIO route before restoring MAIN";
                 else {
                     autoMainEpoch_=0;
-                    engine_.setMonitorEnabled(false);
+                    engine_.setOutputMuted(true);
                     engine_.disarmSecondaryOutput();
-                    error=engine_.patchDmxSplitOutput(ep,rev,roster,bool(enable),true);
+                    error=engine_.patchDmxSplitOutput(ep,rev,roster,bool(enable),true,resumeHardware);
                     const auto acceptedRevision=engine_.outputArmRevision();
                     if(generation==secondaryRetry_.generation()&&!pendingSecondaryStop_&&
                        engine_.dryRoutingLabEpoch()==ep&&
                        (error.isEmpty()||acceptedRevision==rev)) {
                         // On rejection restore the prior verified route; on
                         // success wait for callback mapping before restoring.
-                        if(resumeHardware)requestAutomaticMain(false);
+                        if(resumeHardware&&engine_.wantsMainContinuation()&&!operatorOutputMuted_)
+                            requestAutomaticMain(false);
                         if(intent)pendingVendorStream_=PendingVendorStream{*intent,ep,acceptedRevision,
                             static_cast<std::uint64_t>(monotonicMilliseconds()+5000),
                             resumeHardware};
@@ -12489,6 +12508,8 @@ private:
                 autoMainEpoch_=0;
                 if(!arm)engine_.cancelAsioResetMonitorIntent();
                 engine_.setMonitorEnabled(arm);
+                if(arm && engine_.diagnosticRoute()==armix::diagnostics::Route::normal)
+                    mainAuthorizedEpoch_=engine_.dryRoutingLabEpoch();
                 diagnostics_.record("OUTPUT_MUTE",arm?"OFF":"ON");
             }
             if (browser_.loaded) {

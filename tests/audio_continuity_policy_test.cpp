@@ -47,6 +47,20 @@ int main() {
     output.operatorRequested(true);
     assert(output.mayResumeTemporaryMute(true,true,false));
 
+    // A successful MAIN arm survives same-epoch publication/capture mute.
+    assert(output.mayResumeVerifiedEpoch(17,17,false));
+    assert(!output.mayResumeVerifiedEpoch(0,17,false));
+    assert(!output.mayResumeVerifiedEpoch(17,18,false));
+    assert(!output.mayResumeVerifiedEpoch(17,17,true));
+    output.deviceInterrupted();
+    assert(!output.mayResumeVerifiedEpoch(17,17,false));
+    output.operatorRequested(false);
+    assert(!output.mayResumeVerifiedEpoch(17,17,false));
+    output.deviceRecovered();
+    assert(!output.mayResumeVerifiedEpoch(17,17,false));
+    output.operatorRequested(true);
+    assert(output.mayResumeVerifiedEpoch(18,18,false));
+
     // Capture before render; disarm/re-arm during the render is a hard
     // session boundary even when the same WASAPI name/rate is selected.
     SecondaryOutputGeneration sink;

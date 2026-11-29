@@ -45,6 +45,14 @@ public:
     }
     // CONTROL-only temporary capture mute: a later operator STOP always wins,
     // even when the driver and routing revision did not change.
+    // A previously armed epoch is an authorization lease, not a new START.
+    // Driver STOP/START needs the separate verified device-rebind path.
+    bool mayResumeVerifiedEpoch(std::uint64_t authorizedEpoch,
+                                std::uint64_t currentEpoch,
+                                bool operatorMuted) const noexcept {
+        return authorizedEpoch!=0 && authorizedEpoch==currentEpoch &&
+            !operatorMuted && desired() && !interrupted();
+    }
     bool mayResumeTemporaryMute(bool wasArmed, bool sameRoute,
                                 bool operatorMuted) const noexcept {
         return wasArmed && sameRoute && !operatorMuted && desired() && !interrupted();

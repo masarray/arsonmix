@@ -244,14 +244,15 @@ test('nested device transaction permits explicit STOP but rejects ARM with nativ
 
 test('smart bus remap uses native temporary stop and verified continuation, not an operator latch on success',()=>{
  const p=main.split('void handlePhysicalBusOutput(')[1].split('void serviceSecondaryContinuity()')[0];
- assert.match(p,/const bool resumeMain=engine_\.isMonitorEnabled\(\)&&!operatorOutputMuted_/);
+ assert.match(p,/const bool resumeMain=engine_\.wantsMainContinuation\(\)&&!operatorOutputMuted_/);
  assert.match(p,/engine_\.captureSecondaryResumeIntent\(\)/);
- assert.ok(p.indexOf('engine_.setMonitorEnabled(false)')<p.indexOf('engine_.patchPhysicalBusOutput('));
+ assert.ok(p.indexOf('engine_.setOutputMuted(true)')<p.indexOf('engine_.patchPhysicalBusOutput('));
+ assert.doesNotMatch(p,/setMonitorEnabled\(false\)|setOutputHoldReason\("BUS_REMAP_FAILED"\)/);
  assert.ok(p.indexOf('engine_.disarmSecondaryOutput()')<p.indexOf('engine_.patchPhysicalBusOutput('));
- assert.match(p,/if\(resumeMain&&!operatorOutputMuted_\) \{[\s\S]*?engine_\.retainMainIntentAfterBusPatch\(\);\s*requestAutomaticMain\(false\)/);
- assert.match(engine,/void retainMainIntentAfterBusPatch\(\) noexcept \{mainOutputIntent_\.operatorRequested\(true\);\}/);
+ assert.match(p,/if\(resumeMain&&!operatorOutputMuted_&&engine_\.wantsMainContinuation\(\)\)\s*requestAutomaticMain\(false\)/);
+ assert.match(p,/error.isEmpty\(\)\|\|engine_\.outputArmRevision\(\)==previousRevision/);
  assert.match(p,/if\(stream\)pendingVendorStream_=PendingVendorStream/);
- assert.match(p,/setOutputHoldReason\("BUS_REMAP_FAILED"\);\s*diagnostics_\.record\("OUTPUT_MUTE","ON \| bus remap rejected"\)/);
+ assert.match(p,/mainAuthorizedEpoch_=0;\s*diagnostics_\.record\("MAIN_RECOVERY_PENDING"/);
  const panic=main.split('if(mapping.operation=="PANIC_MUTE")')[1].split('// Existing control-thread guards')[0];
  assert.match(panic,/pendingVendorStream_\.reset\(\)/);
  assert.match(panic,/cancelStartupSecondaryPreparation\(\)/);
@@ -603,4 +604,18 @@ test('gated deletion fallback never waits for a second retirement and logical in
  assert.match(logical,/withNativeTopologyContinuity\(ep,rev,false,[\s\S]*?std::move\(edit\),gate\)/);
  const lab=read('src/LiveDryRoutingLab.h').split('NativeBusResult editNativeLogicalInput(')[1].split('std::uint64_t logicalInputRevision()')[0];
  assert.match(lab,/if\(graphChanged\)\{[\s\S]*?beforePublish,sameEpochExternalCount\(ep\)/);
+});
+
+test('verified MAIN authorization survives temporary publication mute but not STOP or new device epoch',()=>{
+ const a=main.split('void serviceAutomaticMain()')[1].split('void requestAutomaticMain')[0];
+ assert.match(a,/engine_\.mayResumeVerifiedMainEpoch\(mainAuthorizedEpoch_,operatorOutputMuted_\)/);
+ assert.match(a,/if\(autoMainEpoch_==0 && continuing && !engine_\.isMonitorEnabled\(\)\)/);
+ assert.match(a,/!engine_\.secondaryResumeReady\(\)/);
+ assert.match(a,/!engine_\.wantsMainContinuation\(\)/);
+ assert.match(a,/engine_\.setMonitorEnabled\(true\);\s*mainAuthorizedEpoch_=engine_\.dryRoutingLabEpoch\(\)/);
+ assert.match(main,/if\(reason!=nullptr\)mainAuthorizedEpoch_=0/);
+ assert.match(policy,/authorizedEpoch!=0 && authorizedEpoch==currentEpoch &&\s*!operatorMuted && desired\(\) && !interrupted\(\)/);
+ const d=main.split('if(action=="secondaryOutputSplit")')[1].split('if(action=="secondaryOutputEnable"')[0];
+ assert.match(d,/engine_\.setOutputMuted\(true\);\s*engine_\.disarmSecondaryOutput\(\)/);
+ assert.doesNotMatch(d,/setMonitorEnabled\(false\)/);
 });

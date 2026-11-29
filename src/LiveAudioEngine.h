@@ -568,6 +568,9 @@ public:
     }
     bool isMonitorEnabled() const noexcept { return monitor_.load(std::memory_order_acquire); }
     bool wantsMainContinuation() const noexcept { return mainOutputIntent_.desired(); }
+    bool mayResumeVerifiedMainEpoch(std::uint64_t authorizedEpoch,bool operatorMuted) const noexcept {
+        return mainOutputIntent_.mayResumeVerifiedEpoch(authorizedEpoch,dryRoutingLabEpoch(),operatorMuted);
+    }
     bool mayResumeCapturedMain(bool wasArmed,std::uint64_t epoch,
                                std::uint64_t revision,bool operatorMuted) const noexcept {
         return mainOutputIntent_.mayResumeTemporaryMute(wasArmed,
@@ -1692,8 +1695,8 @@ public:
     // single ASIO/ChannelId PCM callback. Hardware pin masks and labels
     // are read atomically with the current device lifecycle generation.
     juce::String patchDmxSplitOutput(std::uint64_t ep,std::uint64_t rev,
-            std::uint64_t rosterRev,bool enable,bool seedStarter=false) {
-        if(!allOutputsDisarmed()||wantsMainContinuation()||independent_.active()||
+            std::uint64_t rosterRev,bool enable,bool seedStarter=false,bool continuingMain=false) {
+        if(!allOutputsDisarmed()||(!continuingMain&&wantsMainContinuation())||independent_.active()||
            !attached_||!directFence_.permitted()||handoff_.busy()||
            savedDirectSetup_||savedLiveSetup_||
            routeReconfiguring_.load(std::memory_order_acquire)||
@@ -1725,14 +1728,12 @@ public:
     }
     bool physicalBusPatchFadeReady() const noexcept {return busPatchEnvelope_.ready();}
     void finishPhysicalBusPatchFade(bool resume) noexcept {busPatchEnvelope_.finish(resume);}
-    // CONTROL: preserve the existing MAIN desire across temporary routing
-    // silence. The verified automatic arm path alone may open its PCM gate.
-    void retainMainIntentAfterBusPatch() noexcept {mainOutputIntent_.operatorRequested(true);}
-
     juce::String patchPhysicalBusOutput(std::uint64_t ep,std::uint64_t rev,
             bool monitor,std::array<int,2> previous,std::array<int,2> wanted,
             const juce::String& leftName,const juce::String& rightName) {
-        if(!allOutputsDisarmed()||wantsMainContinuation()||independent_.active()||
+        // This CONTROL-only transaction already owns the physical gate.
+        // Desired RUNNING must not be cleared to authorize a silent patch.
+        if(!allOutputsDisarmed()||independent_.active()||
            !attached_||!directFence_.permitted()||handoff_.busy()||
            savedDirectSetup_||savedLiveSetup_||
            routeReconfiguring_.load(std::memory_order_acquire)||
