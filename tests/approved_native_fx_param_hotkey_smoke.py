@@ -187,7 +187,18 @@ def main():
         assert "F10" in registry.locator(".hk-row").first.inner_text()
         registry.locator(".hk-row").first.get_by_role("button",name="Edit").click()
         assert card.is_visible()
-        card.locator("[data-hk-cancel]").click()
+        # Native focus revocation dismisses capture even if the WebView
+        # did not receive a blur. A new session projection also revokes it.
+        emit(page,"arMixHotkeyCaptureRevoked",None)
+        assert card.is_hidden()
+        registry.locator(".hk-row").first.get_by_role("button",name="Edit").click()
+        assert card.is_visible()
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1","sessionId":"another-session","entries":[]})
+        assert card.is_hidden()
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1",
+            "sessionId":mapping["sessionId"],"entries":[committed]})
         registry.locator("[data-hk-register-close]").click()
 
         # Last Touched is NEVER fabricated: without a vendor gesture the

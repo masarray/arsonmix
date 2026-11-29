@@ -755,8 +755,12 @@ public:
                       toggleOperatorFullscreen();
               })
               .withEventListener ("arMixHotkeyCapture", [this] (juce::var args) {
-                  hotkeys_.setCaptureMode(args.getProperty("enabled",false)==juce::var(true));
+                  const bool requested=args.getProperty("enabled",false)==juce::var(true);
+                  const bool eligible=requested&&browser_.isShowing()&&hotkeys_.captureWindowForeground();
+                  hotkeys_.setCaptureMode(eligible);
                   hotkeyPollTimer_.sync();
+                  if(requested&&!eligible)
+                      browser_.emitEventIfBrowserIsVisible("arMixHotkeyCaptureRevoked",juce::var());
               })
               .withEventListener ("arMixFxParameterHotkeyInspect", [this] (juce::var args) {
                   inspectFxParameterHotkey(args);
@@ -3119,9 +3123,15 @@ private:
                 const bool session=supplied.getProperty("scope","").toString()=="SESSION";
                 const auto sessionId=session && mixerSessionId_.isEmpty()
                     ? juce::Uuid().toDashedString().toLowerCase() : mixerSessionId_;
-                auto plan=armix::hotkey::NativeHotkeyCommandPlan::planRegistration(
-                    supplied,session?approvedNativeSnapshot():juce::var{},sessionId);
-                error=plan.error;
+                using Planner=armix::hotkey::NativeHotkeyCommandPlan;
+                Planner::Registration plan;
+                if(session&&!Planner::sessionExpectationMatches(supplied,mixerSessionId_))
+                    error="HOTKEY_SESSION_CHANGED";
+                else {
+                    plan=Planner::planRegistration(
+                        supplied,session?approvedNativeSnapshot():juce::var{},sessionId);
+                    error=plan.error;
+                }
                 if(error.isEmpty() && session) {
                     if(mixerSessionId_.isEmpty())mixerSessionId_=sessionId;
                     if(hotkeys_.activeSession()!=mixerSessionId_)
@@ -13304,12 +13314,18 @@ private:
 #if defined(_WIN32)
         // A startup splash can delay HWND creation; attach once the real JUCE
         // peer exists. Never install a low-level keyboard hook.
-        if (!updaterProbeMode_)
+        if (!updaterProbeMode_) {
+            const bool wasCapturing=hotkeys_.captureMode();
             if(auto* peer=getPeer()) {
                 hotkeys_.attach(peer->getNativeHandle());
-                hotkeyPollTimer_.sync();
                 attachAudioPowerNotifications(peer->getNativeHandle());
-            }
+            } else if(hotkeys_.attached())hotkeys_.detach();
+            if(hotkeys_.captureMode())
+                hotkeys_.reconcileCaptureFocus(browser_.isShowing()&&hotkeys_.captureWindowForeground());
+            hotkeyPollTimer_.sync();
+            if(wasCapturing&&!hotkeys_.captureMode()&&browser_.loaded)
+                browser_.emitEventIfBrowserIsVisible("arMixHotkeyCaptureRevoked",juce::var());
+        }
 #endif
         servicePendingPhysicalBusPatch();
         serviceRackTransition();

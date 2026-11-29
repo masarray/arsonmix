@@ -120,7 +120,13 @@ int main() {
         held=true;registry.pollKeys(6,key);registry.pollKeys(6,key);
         assert(firedCount==1);
         registry.setCaptureMode(true);registry.pollKeys(6,key);
-        registry.setCaptureMode(false);registry.pollKeys(6,key);
+        assert(registry.captureMode()&&!registry.hasActiveBindings());
+        assert(!registry.reconcileCaptureFocus(true));
+        assert(registry.captureMode());
+        assert(registry.reconcileCaptureFocus(false)); // lost WebView blur
+        assert(!registry.captureMode()&&registry.hasActiveBindings());
+        assert(!registry.reconcileCaptureFocus(false));
+        registry.pollKeys(6,key);
         assert(firedCount==1); // held on capture completion
         held=false;registry.pollKeys(6,key);
         held=true;registry.pollKeys(6,key);
@@ -308,6 +314,8 @@ int main() {
     assert(Planner::planRegistration(forged,accepted,"").error==
            "HOTKEY_SESSION_CHANGED");
     forged.getDynamicObject()->setProperty("sessionId","");
+    assert(!Planner::sessionExpectationMatches(forged,session));
+    assert(Planner::sessionExpectationMatches(forged,""));
     assert(Planner::planRegistration(forged,accepted,session).error.isEmpty());
     assert(Planner::planRegistration(forged,accepted,"").error==
            "INVALID_HOTKEY_MAPPING");

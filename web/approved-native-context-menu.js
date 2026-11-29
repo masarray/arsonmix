@@ -578,7 +578,9 @@
     }
     function openHotkeyCapture(target,editing=null){
       if(!target||hotkeyPending)return;
-      closeHotkeyCapture();hotkeyTarget={...target};hotkeyEdit=editing;
+      closeHotkeyCapture();
+      hotkeyTarget={...target,sessionId:target.scope==="SESSION"?hotkeySession:""};
+      hotkeyEdit=editing;
       hotkeyCard.querySelector("[data-hk-title]").textContent=
         editing?"CHANGE HOTKEY":"ASSIGN HOTKEY";
       hotkeyChord=editing?{vk:editing.vk,modifiers:editing.modifiers}:null;
@@ -625,6 +627,17 @@
       }
       hotkeyCard.querySelector("[data-hk-save]").disabled=!hotkeyChord;
     },true);
+    // Native focus revocation also works if WebView missed its blur event.
+    // Returning to the window never silently reacquires old capture authority.
+    backend.addEventListener("arMixHotkeyCaptureRevoked",()=>{
+      if(!hotkeyCard.hidden&&!hotkeyPending)closeHotkeyCapture();
+    });
+    window.addEventListener("focus",()=>{
+      if(!hotkeyCard.hidden&&!hotkeyPending)closeHotkeyCapture();
+    });
+    document.addEventListener("visibilitychange",()=>{
+      if(document.hidden&&!hotkeyCard.hidden)closeHotkeyCapture();
+    });
     // Window blur below always releases capture; a pending mutation retains
     // only its bounded confirmation state, not the keyboard.
     hotkeyCard.addEventListener("click",e=>{
@@ -633,7 +646,7 @@
          hotkeyPending)return;
       const mapping={
         id:hotkeyEdit?.id||"hk-"+Date.now().toString(36)+"-"+(++hotkeySerial),
-        scope:hotkeyTarget.scope,sessionId:hotkeyTarget.scope==="APP"?"":hotkeySession,
+        scope:hotkeyTarget.scope,sessionId:hotkeyTarget.sessionId,
         channelId:hotkeyTarget.channelId||"",operation:hotkeyTarget.operation,
         vk:hotkeyChord.vk,modifiers:hotkeyChord.modifiers,
         ...((hotkeyTarget.operation==="SET_FX_SLOT_BYPASS"||
@@ -669,6 +682,12 @@
       }
       hotkeySession=String(state.sessionId||"");
       hotkeyEntries=state.entries;
+      if(!hotkeyPending&&!hotkeyCard.hidden&&hotkeyTarget?.scope==="SESSION"&&
+         hotkeyTarget.sessionId!==hotkeySession){
+        closeHotkeyCapture();
+        hotkeyRegister.querySelector("[data-hk-feedback]").textContent=
+          "Mixer session changed · choose the shortcut in the current mixer";
+      }
       if(hotkeyPending&&state.requestId===hotkeyPending.requestId){
         if(state.status!=="ACCEPTED"){
           $("armixHkError").textContent=state.errorCode==="HOTKEY_ALREADY_MAPPED"?

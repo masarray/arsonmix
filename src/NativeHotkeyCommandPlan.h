@@ -80,6 +80,14 @@ public:
         return {};
     }
 
+    // Compare before allocating a first-session ID. An empty expectation
+    // must not retarget a stale request to an already existing workspace.
+    static bool sessionExpectationMatches(const juce::var& supplied,
+                                          const juce::String& currentSessionId) {
+        const auto expected=supplied.getProperty("sessionId",{});
+        return expected.isString()&&expected.toString()==currentSessionId;
+    }
+
     // Pure admission and normalized registry mapping: one boundary for
     // WebView inputs. Never touches OS chords, device, PCM or persistence.
     struct Registration final {Mapping mapping; juce::String error;};
