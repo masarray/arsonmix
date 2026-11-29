@@ -351,7 +351,10 @@ def main():
                 }""")
                 assert closeSkin["w"]==closeSkin["h"]=="24px",closeSkin
                 assert closeSkin["glyph"]=="0px" and "M6.4,19L5,17.6" in closeSkin["icon"],closeSkin
-                assert power.evaluate("(el)=>getComputedStyle(el).width")=="26px"
+                assert power.evaluate("(el)=>getComputedStyle(el).width")=="24px"
+                p=power.bounding_box();c=close.bounding_box()
+                assert p and c and abs(p["height"]-24)<.5 and abs(c["height"]-24)<.5
+                assert abs(c["x"]-p["x"]-p["width"]-4)<.5 and abs(c["y"]-p["y"])<.5,(p,c)
                 assert power.get_attribute("data-fx-state")=="on"
                 assert power.get_attribute("aria-pressed")=="true"
                 assert not power.is_disabled()
