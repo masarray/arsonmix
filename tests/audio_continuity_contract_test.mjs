@@ -256,6 +256,9 @@ test('smart bus remap uses native temporary stop and verified continuation, not 
  const panic=main.split('if(mapping.operation=="PANIC_MUTE")')[1].split('// Existing control-thread guards')[0];
  assert.match(panic,/pendingVendorStream_\.reset\(\)/);
  assert.match(panic,/cancelStartupSecondaryPreparation\(\)/);
+ assert.match(panic,/engine_\.disarmSecondaryOutput\(\)/);
+ assert.ok(panic.indexOf('engine_.disarmSecondaryOutput()')<panic.indexOf('rememberSecondaryPreference('));
+ assert.match(panic,/secondaryPreference_->prepare,false/);
 });
 
 test('physical bus remap waits for AUDIO fade receipt with bounded CONTROL lease',()=>{
@@ -714,4 +717,25 @@ test('spontaneous ASIO epoch loss parks STREAM only for the exact retained works
  const retry=main.split('void serviceSecondaryContinuity()')[1].split('void serviceVendorStreamRecovery()')[0];
  assert.ok(retry.indexOf('if(retainedSecondaryContinuity())')<retry.indexOf('cancelSecondaryContinuity();',retry.indexOf('if(!secondaryContinuity_)return;')));
  assert.match(retry,/!engine_\.verifiedMainPlaybackObserved\(\)/);
+});
+
+test('unchanged durable offline capture retains STREAM intent, edited or replaced workspace does not',()=>{
+ const capture=main.split('void finishRetainedWorkspaceCapture(')[1].split('void openRetainedFxOffline(')[0];
+ assert.ok(capture.indexOf('retainedSecondaryContinuity()')<capture.indexOf('retainedOfflineFxActive_=true'));
+ assert.match(capture,/parked->offlineWorkspace=logicalMixer_\.workspace\(\)\.workspaceToken\(\)/);
+ assert.match(capture,/parked->offlineRevision=logicalMixer_\.workspace\(\)\.revision\(\)/);
+ const parked=main.split('std::optional<SecondaryContinuity> retainedSecondaryContinuity()')[1].split('void serviceSecondaryContinuity()')[0];
+ assert.match(parked,/secondaryContinuity_->offlineWorkspace!=logicalMixer_\.workspace\(\)\.workspaceToken\(\)/);
+ assert.match(parked,/secondaryContinuity_->offlineRevision!=logicalMixer_\.workspace\(\)\.revision\(\)/);
+ assert.match(parked,/secondaryContinuity_->epoch!=retainedOfflineOwnerEpoch_/);
+ const offline=main.split('void serviceRetainedOfflineRecovery()')[1].split('void serviceAsioMixerRestart()')[0];
+ assert.ok(offline.indexOf('auto stream=retainedSecondaryContinuity()')<offline.indexOf('finishAudioSetupAndRecoverMixer(mode,true)'));
+ assert.ok(offline.indexOf('finishAudioSetupAndRecoverMixer(mode,true)')<offline.indexOf('retokenOfflineSecondaryIntent'));
+ assert.match(offline,/streamGeneration==secondaryRetry_\.generation\(\)&&!pendingSecondaryStop_/);
+ assert.doesNotMatch(offline,/restoreSecondaryOutput\(|enableSecondaryOutput\(/);
+ const retoken=engine.split('bool retokenOfflineSecondaryIntent(')[1].split('bool verifiedMainPlaybackObserved()')[0];
+ assert.match(retoken,/!sameRetainedAsioDriver\(\)/);
+ assert.match(retoken,/secondaryProgrammeWorkspace_\.load\(std::memory_order_acquire\)!=intent.workspace/);
+ assert.match(retoken,/!dryRoutingLab_\.programmeSourceEligible/);
+ assert.match(retoken,/return retokenReattachedSecondaryIntent\(intent,epoch\)/);
 });

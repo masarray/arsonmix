@@ -480,6 +480,23 @@ public:
         intent.workspace=dryRoutingLab_.programmeWorkspace();
         return epoch==dryRoutingLabEpoch();
     }
+    // Called only after a verified restore of the exact unchanged captured
+    // offline workspace. The old custom source token is not a new ARM.
+    bool retokenOfflineSecondaryIntent(SecondaryResumeIntent& intent,
+                                      std::uint64_t oldEpoch,std::uint64_t epoch) {
+        if(epoch!=dryRoutingLabEpoch()||!directRouteAuthorized()||!hasBoundMixerRoute()||
+           !sameRetainedAsioDriver()||!secondarySourceMatches(intent)||
+           intent.source!=secondaryProgrammeSource_.load(std::memory_order_acquire))return false;
+        if(intent.source) {
+            if(secondaryProgrammeEpoch_.load(std::memory_order_acquire)!=oldEpoch||
+               secondaryProgrammeWorkspace_.load(std::memory_order_acquire)!=intent.workspace||
+               !dryRoutingLab_.programmeSourceEligible(armix::mixer::ChannelId{intent.source}))return false;
+            secondaryProgrammeEpoch_.store(epoch,std::memory_order_release);
+            secondaryProgrammeWorkspace_.store(dryRoutingLab_.programmeWorkspace(),std::memory_order_release);
+            secondaryProgrammeAppliedTicket_.store(0,std::memory_order_release);
+        }
+        return retokenReattachedSecondaryIntent(intent,epoch);
+    }
     // CONTROL preflight: the currently admitted native PCM revision and
     // physical mapping must have been observed by a completed callback.
     bool verifiedMainPlaybackObserved() const noexcept {

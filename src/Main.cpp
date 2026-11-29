@@ -3132,10 +3132,17 @@ private:
             cancelSecondaryContinuity();
             cancelStartupSecondaryPreparation();
             engine_.setMonitorEnabled(false);
+            engine_.disarmSecondaryOutput(); // PANIC, unlike ordinary monitor mute, stops every sink
             cancelPendingPhysicalBusPatch("BUS OUTPUT: emergency stop");
             cancelPendingFxRackTransition("Cancelled by emergency stop");
             engine_.cancelAsioResetMonitorIntent();
             autoMainEpoch_=0;
+            // Persist the disarmed preference without forgetting the exact
+            // destination. Silence is already enforced; storage is best effort.
+            loadSecondaryPreference();
+            if(secondaryPreference_&&secondaryPreference_->autoResume)
+                (void)rememberSecondaryPreference(secondaryPreference_->name,secondaryPreference_->id,
+                    secondaryPreference_->prepare,false);
             diagnostics_.record("OUTPUT_MUTE","ON | PANIC_MUTE hotkey");
             emitApprovedNativeSnapshot();
             return;
@@ -3237,6 +3244,14 @@ private:
         const auto requestId=pending.requestId;
         const auto elapsed=monotonicMilliseconds()-pending.startedMs;
         if(error.isEmpty()) {
+            auto parked=retainedSecondaryContinuity();
+            if(parked) {
+                parked->offlineWorkspace=logicalMixer_.workspace().workspaceToken();
+                parked->offlineRevision=logicalMixer_.workspace().revision();
+                pendingVendorStream_.reset();
+                secondaryContinuity_=std::move(*parked);
+                secondaryRetry_.fault(static_cast<std::uint64_t>(monotonicMilliseconds()));
+            }
             retainedOfflineFxActive_=true;
             retainedOfflineEpoch_=pending.epoch;
             retainedOfflineRevision_=pending.revision;
@@ -4990,6 +5005,10 @@ private:
         LiveAudioEngine::SecondaryResumeIntent intent;
         std::uint64_t epoch,revision;
         bool waitForMain=false;
+        // Only the unchanged, durably captured logical document may carry
+        // prior STREAM permission through an automatic offline handoff.
+        juce::String offlineWorkspace;
+        std::uint64_t offlineRevision=0;
     };
     std::optional<SecondaryContinuity> secondaryContinuity_;
     armix::device::AudioContinuityRetry secondaryRetry_;
@@ -5220,9 +5239,15 @@ private:
     // retained ASIO document is positively reattached. Never carry a stale
     // lease across an arbitrary Show, device selection or offline edit.
     std::optional<SecondaryContinuity> retainedSecondaryContinuity() {
-        if(nativeShowBusy_||studioBackupBusy_||retainedOfflineFxActive_||
-           pendingRetainedFxCapture_||pendingSecondaryStop_||
+        if(nativeShowBusy_||studioBackupBusy_||pendingSecondaryStop_||
            vendorSafeRecoveryActive()||engine_.hasRuntimeFxFault())return {};
+        if(retainedOfflineFxActive_) {
+            if(!secondaryContinuity_||!logicalMixer_.loaded()||
+               secondaryContinuity_->offlineWorkspace.isEmpty()||
+               secondaryContinuity_->offlineWorkspace!=logicalMixer_.workspace().workspaceToken()||
+               secondaryContinuity_->offlineRevision!=logicalMixer_.workspace().revision()||
+               secondaryContinuity_->epoch!=retainedOfflineOwnerEpoch_)return {};
+        }
         if(pendingVendorStream_) {
             const auto& p=*pendingVendorStream_;
             if(engine_.retainedSecondaryIntentMatches(p.intent,p.epoch))
@@ -8372,8 +8397,11 @@ private:
         if(action=="nativeMixerNewLive"||action=="nativeMixerNewOffline"||
            action=="nativeMixerFileOpen"||action=="nativeMixerOpenArchive"||
            action=="routingDryStop"||action=="routingDryApply"||
-           action=="routingDryShowRecall"||action=="routingDryShowRecover")
+           action=="routingDryShowRecall"||action=="routingDryShowRecover") {
+            pendingVendorStream_.reset();
+            cancelSecondaryContinuity();
             cancelStartupSecondaryPreparation();
+        }
         if(deviceApply_.busy()&&action=="secondaryOutputStop") {
             // STOP supersedes even an in-flight vendor open. Close the PCM
             // gate now; defer native object destruction until lease release.
@@ -12732,6 +12760,8 @@ private:
         // Consume one attempt per exact epoch/workspace revision, not per tick.
         offlineAutoAttemptEpoch_=epoch;offlineAutoAttemptRevision_=revision;
         offlineAutoAttemptWorkspace_=token;
+        auto stream=retainedSecondaryContinuity();
+        const auto streamGeneration=secondaryRetry_.generation();
         const auto started=monotonicMilliseconds();
         const bool restored=finishAudioSetupAndRecoverMixer(mode,true);
         diagnostics_.record("OFFLINE_AUTO_REBIND_MS",
@@ -12739,6 +12769,20 @@ private:
         if(restored) {
             asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
             wasapiRecovery_.recovered();
+            if(stream&&mode==MixerBindingMode::verifiedAsioRestart&&
+               streamGeneration==secondaryRetry_.generation()&&!pendingSecondaryStop_&&
+               engine_.retokenOfflineSecondaryIntent(stream->intent,stream->epoch,epoch)) {
+                pendingVendorStream_.reset();
+                stream->epoch=epoch;
+                stream->revision=engine_.outputArmRevision();
+                stream->offlineWorkspace.clear();
+                stream->offlineRevision=0;
+                stream->waitForMain=stream->waitForMain||
+                    (engine_.wantsMainContinuation()&&!operatorOutputMuted_);
+                secondaryContinuity_=std::move(*stream);
+                secondaryRetry_.fault(static_cast<std::uint64_t>(monotonicMilliseconds()));
+                diagnostics_.record("SECONDARY_OFFLINE_REBIND_PENDING","Unchanged captured workspace; waiting for PCM readback");
+            }
             diagnostics_.record("OFFLINE_AUTO_REBIND_ACCEPTED","Verified original callback; latest mixer restored");
         } else {
             diagnostics_.record("OFFLINE_AUTO_REBIND_DEFERRED",mixerSessionError_);
