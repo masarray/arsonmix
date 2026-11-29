@@ -74,7 +74,8 @@ def assert_menu_color_role(page, workflow, opened):
         openGlyph:getComputedStyle(summary.querySelector('.armix-menu-icon-open')).display};
     }""")
     assert state["open"]==opened and state["selected"]==["ribbon-tab-"+workflow],state
-    assert state["tabColors"]==["rgb(54, 184, 218)","rgb(32, 161, 195)","rgb(8, 127, 159)"],state
+    # Approved Satin Gunmetal ribbon joins the active tab to the cyan rail.
+    assert state["tabColors"]==["rgb(54, 184, 218)","rgb(32, 161, 195)","rgb(47, 169, 200)"],state
     assert state["menuColors"]!=state["tabColors"],state
     def rgb(color):
         return [int(v) for v in color.removeprefix("rgb(").removesuffix(")").split(",")]

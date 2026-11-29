@@ -380,10 +380,17 @@ static void nativeDeviceRecovery() {
         const auto roster=static_cast<std::uint64_t>(
             native.getProperty("rosterRevision",{}).toString().getLargeIntValue());
         int publications=0;
-        const auto publish=[&]{++publications;};
+        const auto publish=[&]() -> bool {++publications;return true;};
         assert(!fresh.createNativeInputChannel(epoch,graph+1,roster,"Stale",
             ProcessingFormat::stereo,true,publish).accepted);
         assert(publications==0);
+        // A control-plane veto must not install a new channel or advance PCM/roster.
+        int vetoes=0;
+        const auto veto=[&]() -> bool {++vetoes;return false;};
+        const auto rejected=fresh.createNativeInputChannel(epoch,graph,roster,"Track 11",
+            ProcessingFormat::stereo,true,veto);
+        assert(!rejected.accepted && vetoes==1 && publications==0);
+        assert(rejected.pcmRevision==graph && rejected.rosterRevision==roster);
         const auto added=fresh.createNativeInputChannel(epoch,graph,roster,"Track 11",
             ProcessingFormat::stereo,true,publish);
         assert(added.accepted && added.pcmRevision==graph+1 && publications==1);
@@ -1984,7 +1991,7 @@ static void verifyLogicalInputNativePcm(){
     assert(parseDecimal(state.getProperty("graphRevision",{}),revision));
     assert(parseDecimal(state.getProperty("rosterRevision",{}),roster));
     int publications=0;
-    const auto publish=[&]{++publications;};
+    const auto publish=[&]() -> bool {++publications;return true;};
     P::Edit edit;edit.port=port;edit.operation=P::Operation::rename;edit.name="Studio Vocal";
     const auto logical=mixer.logicalInputRevision();
     auto changed=mixer.editNativeLogicalInput(pins.epoch,revision,roster,logical,edit,d.binding,pins,publish);
@@ -1993,6 +2000,14 @@ static void verifyLogicalInputNativePcm(){
     edit.operation=P::Operation::bind;edit.binding={identity,1,-1,"Capture R",""};
     assert(!mixer.editNativeLogicalInput(pins.epoch,revision,roster,logical,edit,d.binding,pins,publish).accepted);
     assert(publications==0);
+    // Reject a prepared physical remap without publishing new PCM or metadata.
+    int vetoes=0;
+    const auto veto=[&]() -> bool {++vetoes;return false;};
+    const auto rejected=mixer.editNativeLogicalInput(pins.epoch,revision,roster,logical+1,edit,d.binding,pins,veto);
+    assert(!rejected.accepted && vetoes==1 && publications==0);
+    assert(rejected.pcmRevision==revision && mixer.logicalInputRevision()==logical+1);
+    render();
+    assert(outL.back()>.01f&&outR.back()>.01f);
     changed=mixer.editNativeLogicalInput(pins.epoch,revision,roster,logical+1,edit,d.binding,pins,publish);
     assert(changed.accepted&&changed.pcmRevision==revision+1&&publications==1);
     render();
