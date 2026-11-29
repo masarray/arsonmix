@@ -5469,8 +5469,12 @@
           deviceState.mainRemapGeneration===inventory.active?.deviceGeneration)){
         delete devicePanel.dataset.openPinsAfterInventory;
         // Fresh native inventory, never ACK.active, supplies selectable pins.
-        if(deviceVM.setupRoutingReady(deviceInventory,deviceChoice,deviceState))
+        if(deviceVM.setupRoutingReady(deviceInventory,deviceChoice,deviceState)){
+          // Consume the navigation request once. Subsequent inventory refreshes
+          // must not pull an operator out of another Audio I/O tab.
+          deviceState={...deviceState,mainRemapGeneration:null};
           selectAudioSetupPage("pins");
+        }
       }
       if(devicePanel&&!devicePanel.hidden&&!loopbackPending)requestLoopback(false);
     });

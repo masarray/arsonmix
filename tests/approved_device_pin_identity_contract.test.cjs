@@ -121,7 +121,7 @@ test("G-MV21 NEEDS_REMAP native inventory refresh restores reuse-pins recovery",
  const state=vm.setupAck(begin.state,{requestId:"needs-remap",
    ok:false,state:"NEEDS_REMAP",error:"NEEDS_REMAP: Confirm physical pins",
    canReusePins:true,active:newActive});
- assert.equal(state.phase,"REJECTED");
+ assert.equal(state.phase,"NEEDS_REMAP");
  assert.equal(state.remapGeneration,42);
  assert.equal(vm.setupPresentation(f.inventory,f.draft,state).canReusePins,false,
    "stale old endpoint generation cannot authorize a remap");
@@ -857,6 +857,7 @@ test("P0 unknown ASIO4ALL MAIN remains a connected-device mapping operation",()=
   const state=vm.setupAck(begun.state,{requestId:"hd-discovery",ok:false,state:"NEEDS_REMAP",
     error:"NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins",
     canReusePins:false,active});
+  assert.equal(state.phase,"NEEDS_REMAP");
   assert.equal(state.mainRemapGeneration,42);
   assert.match(state.message,/Device connected.*MAIN needs mapping/);
   assert.equal(state.pending,null);

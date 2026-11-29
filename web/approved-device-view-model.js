@@ -669,7 +669,8 @@
       ack.error==="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins"&&
       active?.open===true&&active?.authorized===true&&
       Number.isSafeInteger(active.deviceGeneration);
-    return {phase:ack.state==="RECOVERY_REQUIRED"?"RECOVERY_REQUIRED":"REJECTED",
+    return {phase:ack.state==="RECOVERY_REQUIRED"?"RECOVERY_REQUIRED":
+      ack.state==="NEEDS_REMAP"?"NEEDS_REMAP":"REJECTED",
       pending:null,remapGeneration:remap,
       ...(needsMain?{mainRemapGeneration:active.deviceGeneration}:{}),
       message:needsMain?
