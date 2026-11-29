@@ -77,6 +77,26 @@ static void checkRecoveryPlan(const MixerSessionDocument& session) {
     assert(plan.restoreAllowed && plan.replacePristineStartup && plan.resumeMain);
     assert(plan.bindingMode==BindingMode::exact);
 
+    // A modern named vendor checkpoint uses the same recovery policy at
+    // cold startup as a hot device restart. Legacy unnamed stays exact.
+    doc.binding.inputNames={"Mic L","Mic R"};
+    doc.binding.outputNames={"Main L","Main R"};
+    plan=Recovery::plan(doc,context);
+    assert(plan.bindingMode==BindingMode::verifiedAsioRestart && plan.resumeMain);
+    auto captureLost=doc.binding;captureLost.inputMask="0";
+    auto recovered=doc;
+    const auto pair=MixerDeviceBindingPolicy::proposedOutputs(recovered,captureLost,2,plan.bindingMode);
+    assert(pair.valid());
+    assert(MixerDeviceBindingPolicy::apply(recovered,captureLost,pair,0,plan.bindingMode).isEmpty());
+    assert(recovered.request.sources.empty()&&recovered.waitingAsioInputs.size()==1);
+    assert(recovered.roster.revision()==doc.roster.revision());
+    auto wrongDriver=captureLost;wrongDriver.capture=wrongDriver.playback="Other ASIO";
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(doc,wrongDriver,2,plan.bindingMode).valid());
+    auto wrongOutput=captureLost;wrongOutput.outputNames={"VC L","VC R"};
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(doc,wrongOutput,2,plan.bindingMode).valid());
+    context.startupOnSavedDevice=false;
+    assert(Recovery::plan(doc,context).bindingMode==BindingMode::exact);
+    context.startupOnSavedDevice=true;
     doc.binding.playback="ASIO4ALL v2";
     plan=Recovery::plan(doc,context);
     assert(plan.bindingMode==BindingMode::verifiedAsioRestart && plan.resumeMain);

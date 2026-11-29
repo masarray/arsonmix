@@ -190,8 +190,14 @@ public:
 
     static Plan plan(const MixerSessionDocument& doc, const Context& context) {
         auto mode=context.bindingMode;
+        // Cold startup and hot restart share the same capture-loss policy.
+        // A vendor ASIO checkpoint with a named output inventory can recover
+        // against the verified selected driver without requiring old inputs.
+        // Unnamed legacy vendor checkpoints retain exact-only admission.
         if(mode==BindingMode::exact && context.startupOnSavedDevice &&
-           MixerDeviceBindingPolicy::isAsio4All(doc.binding))
+           doc.binding.backend=="ASIO" &&
+           (MixerDeviceBindingPolicy::isAsio4All(doc.binding) ||
+            !doc.binding.outputNames.isEmpty()))
             mode=BindingMode::verifiedAsioRestart;
 
         const bool recoveringAfterDeviceApply=mode!=BindingMode::exact &&

@@ -64,8 +64,17 @@ def run() -> None:
                     rail = page.locator(".section-rail .rail-cell.route").bounding_box()
                     assert route and rail and abs(route["height"] - rail["height"]) <= 1, (
                         "Route rail/strip height must match", width, route, rail)
-                    assert abs(route["height"] - 94) <= 1, (
-                        "Route must reserve same third row as native", width, route)
+                    # V2.13 approved operator composer reserves 108px for
+                    # three routing fields. Check geometry, not an obsolete
+                    # pre-Satin 94px design. Rail alignment above stays strict.
+                    assert abs(route["height"] - 108) <= 1, (
+                        "Route must reserve approved three-row height", width, route)
+                    fields = first.locator(".route-section .route-field")
+                    assert fields.count() >= 3, (width, fields.count())
+                    field_boxes = [fields.nth(i).bounding_box() for i in range(fields.count())]
+                    assert all(b and b["y"] >= route["y"] - 1 and
+                               b["y"] + b["height"] <= route["y"] + route["height"] + 1
+                               for b in field_boxes), (width, route, field_boxes)
                     assert page.locator("#master .external-out-field").count() == 0
                     gain = page.locator("#gainView")
                     fx = page.locator("#fxView")

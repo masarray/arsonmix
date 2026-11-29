@@ -6667,6 +6667,7 @@ private:
         // admission. A saved affirmative MAIN intent is different: PLAYER,
         // internal WIRE and dormant SOURCE NONE do not need a capture pin.
         const bool savedMainRequested=doc.resumeMain.value_or(false);
+        const bool legacyAggregate=armix::session::MixerDeviceBindingPolicy::isAsio4All(doc.binding);
         error=engine_.restoreNativeMixerSession(std::move(doc),states,
             plan.replacePristineStartup,nullptr,plan.bindingMode);
         if(error.isNotEmpty()) {
@@ -6686,7 +6687,8 @@ private:
                 "ON | previous checkpoint recovery":"ON | saved explicit MAIN mute");
         }
         if(plan.resumeMain)
-            requestAutomaticMain(!savedMainRequested && plan.bindingMode!=MixerBindingMode::verifiedAsioRestart);
+            requestAutomaticMain(!savedMainRequested &&
+                !(legacyAggregate&&plan.bindingMode==MixerBindingMode::verifiedAsioRestart));
         mixerSessionStatus_=engine_.isMonitorEnabled()?"RESTORED_MONITORING":"RESTORED_MUTED";
         mixerSessionError_.clear();
         diagnostics_.record("DYNAMIC_MIXER_RESTORED",mixerSessionStatus_);
