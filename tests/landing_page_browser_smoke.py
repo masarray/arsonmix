@@ -345,6 +345,25 @@ def main():
                 academy.goto(site+"workflows/mix-minus/")
                 assert academy.locator(".signal-branch").count() == 2
                 assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                for lab_route,reading,expected,selector,value,changed in (
+                        ("learn/mixing-basics/","out","-15 dBFS","#lab-gain","12","-9 dBFS"),
+                        ("guide/fx-compressor/","gr","9 dB","#lab-ratio","2","6 dB"),
+                        ("guide/fx-channel-eq/","center","-6 dB","#lab-gain","6","6 dB")):
+                    academy.goto(site+lab_route)
+                    assert academy.locator(".lab-interactive").is_visible()
+                    output = academy.locator('[data-reading="'+reading+'"]')
+                    assert output.inner_text() == expected, (lab_route, output.inner_text())
+                    initial = academy.locator(".lab-curve").get_attribute("d")
+                    academy.locator(selector).fill(value)
+                    assert output.inner_text() == changed
+                    assert academy.locator(".lab-curve").get_attribute("d") != initial
+                    academy.locator(".lab-reset").click()
+                    assert output.inner_text() == expected
+                    assert academy.locator("#practice .practice-steps li").count() == 3
+                    assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                    assert not academy_errors, academy_errors
+                    academy.locator("#learning-lab").scroll_into_view_if_needed()
+                    academy.locator("#learning-lab").screenshot(path="academy-lab-"+reading+"-"+label+".png",animations="disabled")
                 academy.close()
                 # Both mocked API sources are unavailable; the build-time
                 # verified HTML must retain its approved direct asset links.
@@ -384,6 +403,10 @@ def main():
                 if link.get_attribute("href") == "#download":
                     assert link.get_attribute("aria-disabled") == "true"
             assert nojs.locator(".os-state").filter(has_text="NOT PUBLISHED").count() == 0
+            nojs.goto(site+"guide/fx-compressor/")
+            assert nojs.locator(".lab-example").is_visible()
+            assert not nojs.locator(".lab-interactive").is_visible()
+            assert nojs.locator("#practice").is_visible()
             nojs.goto(site+"learn/quick-start/")
             assert nojs.locator(".screen-zoom").get_attribute("href").endswith("media/console-overview.jpg")
             nojs.locator(".flow-lab summary").first.click()

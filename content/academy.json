@@ -44,7 +44,16 @@
         "Verify the channel meter and unmuted path.",
         "Verify WIRE from the channel and MAIN meter.",
         "Check physical output assignment, then raise volume gradually."
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Create one microphone channel with no effects, verify the selected physical pin.",
+          "Speak normally and confirm the channel meter; connect it to MAIN.",
+          "Check MAIN output pins and raise headphone volume slowly."
+        ],
+        "check": "Your voice is audible without another source or a duplicate path.",
+        "troubleshoot": "If the first meter is silent, fix the input before changing WIRE or output gain."
+      }
     },
     {
       "path": "learn/audio-fundamentals/",
@@ -121,7 +130,17 @@
         "MAIN"
       ],
       "image": "console-faders.jpg",
-      "translation": "id/learn/mixing-basics/"
+      "translation": "id/learn/mixing-basics/",
+      "practice": {
+        "steps": [
+          "Sing the loudest phrase you expect to perform; set hardware gain below clipping.",
+          "Keep the input unchanged and move only the channel fader; compare channel and MAIN meters.",
+          "Bring in music, leaving several dB of peak headroom on the final output."
+        ],
+        "check": "Balance changes without overloading the source; a peak around −12 to −6 dBFS is a useful soundcheck starting point, not a fixed target.",
+        "troubleshoot": "If distortion remains after lowering the fader, check hardware input clipping and insert levels first."
+      },
+      "lab": "gain"
     },
     {
       "path": "learn/signal-routing/",
@@ -343,7 +362,16 @@
         "Output device / pin"
       ],
       "image": null,
-      "translation": "id/guide/audio-setup/"
+      "translation": "id/guide/audio-setup/",
+      "practice": {
+        "steps": [
+          "Connect the interface and select a supported driver and matching input/output pins.",
+          "Start at a supported sample rate and a conservative buffer; check both meters with effects bypassed.",
+          "Change only one device or buffer setting at a time, then repeat the same phrase."
+        ],
+        "check": "The intended input and output work, with no obvious dropouts during this short local check.",
+        "troubleshoot": "If a device cannot open, check its driver, sample rate and competing applications; do not force unsupported dual ASIO."
+      }
     },
     {
       "path": "guide/channels/",
@@ -444,7 +472,16 @@
         "Inspect the selected source-to-destination connection.",
         "Watch the receiving meter; inspect mute and routing if silent.",
         "Confirm device and output pins before raising volume."
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Identify a live source channel and its intended MAIN destination.",
+          "Inspect the WIRE and receiving meter with listening level low.",
+          "Remove an unintended parallel route only after saving a copy; compare the output."
+        ],
+        "check": "One intended dry path reaches MAIN; a muted or disconnected destination behaves as expected.",
+        "troubleshoot": "If MAIN is silent, verify the source meter and actual connection before raising gain."
+      }
     },
     {
       "path": "guide/aux-bus-send/",
@@ -659,7 +696,16 @@
         "Listening output"
       ],
       "image": null,
-      "translation": "id/guide/arson-player/"
+      "translation": "id/guide/arson-player/",
+      "practice": {
+        "steps": [
+          "Play a familiar local audio file in ArSon Player with the microphone muted.",
+          "Follow the player route to its receiving meter and MAIN.",
+          "Unmute the microphone and balance the two sources; save the setup and keep the media file."
+        ],
+        "check": "Music can be adjusted independently from the vocal.",
+        "troubleshoot": "If playback progresses but no output is heard, inspect its assigned route and receiving meter."
+      }
     },
     {
       "path": "guide/sessions/",
@@ -697,7 +743,16 @@
         "Reopen and verify"
       ],
       "image": null,
-      "translation": "id/guide/sessions/"
+      "translation": "id/guide/sessions/",
+      "practice": {
+        "steps": [
+          "Save a known working mix under a new .smix name.",
+          "With outputs low, reopen that copy and inspect device/pins, WIRE, FX and faders.",
+          "Play the same source and confirm the intended meters and listening path."
+        ],
+        "check": "The important settings are recalled and external devices/media are available.",
+        "troubleshoot": "Keep the original session untouched if any device, plugin or path differs."
+      }
     },
     {
       "path": "workflows/karaoke/",
@@ -736,7 +791,16 @@
         "Headphones"
       ],
       "image": null,
-      "translation": "id/workflows/karaoke/"
+      "translation": "id/workflows/karaoke/",
+      "practice": {
+        "steps": [
+          "Verify the dry microphone and backing track independently.",
+          "Balance vocals above the backing, then add a small amount of reverb or delay.",
+          "Record a brief test through a compatible recorder, and compare it with your local monitor."
+        ],
+        "check": "Lyrics stay intelligible and the backing does not mask the vocal.",
+        "troubleshoot": "If echo obscures words, reduce wet level or feedback before increasing vocal gain."
+      }
     },
     {
       "path": "workflows/live-vocals/",
@@ -823,7 +887,16 @@
         "Verify the assigned output; for VB-CABLE select CABLE Input on playback side.",
         "Select matching capture endpoint; avoid duplicate mic capture.",
         "Record locally, listen and check clipping before streaming."
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Verify the program mix and separate local listening path.",
+          "Choose the compatible receiving endpoint in OBS and avoid a second capture of the same mic.",
+          "Record a short local clip, then listen back for duplication, clipping and delay."
+        ],
+        "check": "The OBS meter and recording contain the intended mix without duplicate capture.",
+        "troubleshoot": "If local sound works but OBS is silent, check the endpoint pair and OBS source before changing MAIN."
+      }
     },
     {
       "path": "workflows/guitar/",
@@ -901,7 +974,16 @@
         "Output device"
       ],
       "image": null,
-      "translation": "id/help/no-sound/"
+      "translation": "id/help/no-sound/",
+      "practice": {
+        "steps": [
+          "Disconnect audience feeds or keep listening level low before testing.",
+          "Speak into the mic and identify the first silent checkpoint: input, channel, MAIN or physical output.",
+          "Correct that checkpoint alone and repeat the same test."
+        ],
+        "check": "You can identify the first location where signal stops, even if the final device still needs attention.",
+        "troubleshoot": "Never raise every gain at once; a restored route may suddenly produce loud audio."
+      }
     },
     {
       "path": "help/audio-latency/",
@@ -979,7 +1061,16 @@
         "Output"
       ],
       "image": null,
-      "translation": "id/help/audio-crackling/"
+      "translation": "id/help/audio-crackling/",
+      "practice": {
+        "steps": [
+          "Test one dry channel with a supported sample rate and conservative buffer.",
+          "Repeat with a larger supported buffer, leaving all other settings unchanged.",
+          "Re-enable inserts individually and note which change reproduces the symptom."
+        ],
+        "check": "The test isolates a likely configuration or processing dependency, not a proven driver defect.",
+        "troubleshoot": "If the dry path still crackles, check hardware gain, driver, connection and other audio software."
+      }
     },
     {
       "path": "help/audio-devices/",
@@ -1136,7 +1227,16 @@
         "Verifikasi meter channel dan jalur tidak mute.",
         "Verifikasi WIRE dari channel dan meter MAIN.",
         "Periksa output fisik, lalu naikkan volume perlahan."
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Buat satu channel mikrofon tanpa efek, verifikasi pin fisik terpilih.",
+          "Bicara normal dan pastikan meter channel bergerak; hubungkan ke MAIN.",
+          "Cek pin output MAIN lalu naikkan volume headphone perlahan."
+        ],
+        "check": "Vokal terdengar tanpa sumber lain atau jalur ganda.",
+        "troubleshoot": "Jika meter pertama diam, perbaiki input sebelum mengubah WIRE atau gain output."
+      }
     },
     {
       "path": "id/learn/audio-fundamentals/",
@@ -1213,7 +1313,17 @@
         "MAIN"
       ],
       "image": "console-faders.jpg",
-      "translation": "learn/mixing-basics/"
+      "translation": "learn/mixing-basics/",
+      "practice": {
+        "steps": [
+          "Nyanyikan frasa terkeras yang akan dibawakan; atur gain hardware di bawah clipping.",
+          "Pertahankan input dan geser hanya fader channel; bandingkan meter channel dan MAIN.",
+          "Masukkan musik, sisakan beberapa dB headroom peak pada output akhir."
+        ],
+        "check": "Balance berubah tanpa overload sumber; peak sekitar −12 hingga −6 dBFS merupakan titik awal soundcheck, bukan target wajib.",
+        "troubleshoot": "Jika distorsi tetap ada setelah fader diturunkan, cek clipping input hardware dan level insert dahulu."
+      },
+      "lab": "gain"
     },
     {
       "path": "id/guide/wire-routing/",
@@ -1280,7 +1390,16 @@
         "Periksa koneksi sumber ke tujuan yang dipilih.",
         "Amati meter penerima; cek mute dan routing jika diam.",
         "Pastikan perangkat dan pin output sebelum menaikkan volume."
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Identifikasi channel sumber live dan tujuan MAIN.",
+          "Periksa WIRE dan meter penerima pada level dengar rendah.",
+          "Hapus jalur paralel yang tidak diinginkan hanya setelah menyimpan salinan; bandingkan output."
+        ],
+        "check": "Satu jalur dry yang dimaksud mencapai MAIN; tujuan mute atau terputus berperilaku sesuai harapan.",
+        "troubleshoot": "Jika MAIN diam, verifikasi meter sumber dan koneksi aktual sebelum menaikkan gain."
+      }
     },
     {
       "path": "id/workflows/karaoke/",
@@ -1319,7 +1438,16 @@
         "Headphone"
       ],
       "image": null,
-      "translation": "workflows/karaoke/"
+      "translation": "workflows/karaoke/",
+      "practice": {
+        "steps": [
+          "Verifikasi mikrofon dry dan backing track secara independen.",
+          "Seimbangkan vokal di atas backing, lalu tambahkan reverb atau delay sedikit.",
+          "Rekam tes singkat melalui recorder kompatibel dan bandingkan dengan monitor lokal."
+        ],
+        "check": "Lirik tetap jelas dan backing tidak menutupi vokal.",
+        "troubleshoot": "Jika echo menutupi kata, kurangi wet level atau feedback sebelum menaikkan gain vokal."
+      }
     },
     {
       "path": "id/help/no-sound/",
@@ -1358,7 +1486,16 @@
         "Perangkat output"
       ],
       "image": null,
-      "translation": "help/no-sound/"
+      "translation": "help/no-sound/",
+      "practice": {
+        "steps": [
+          "Putus feed audiens atau jaga level dengar rendah sebelum tes.",
+          "Bicara ke mikrofon dan identifikasi checkpoint pertama yang diam: input, channel, MAIN atau output fisik.",
+          "Perbaiki hanya checkpoint itu lalu ulangi tes yang sama."
+        ],
+        "check": "Anda dapat mengidentifikasi lokasi pertama sinyal berhenti, meski device akhir masih perlu perhatian.",
+        "troubleshoot": "Jangan menaikkan seluruh gain sekaligus; route yang pulih dapat mendadak menghasilkan suara keras."
+      }
     },
     {
       "path": "guide/fx-8d-sonku/",
@@ -1437,7 +1574,16 @@
           "label": "Preset / room size",
           "meaning": "Choose a ready-to-use scene or room setting, then adjust individual controls."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Use headphones at comfortable volume and a familiar stereo track.",
+          "Compare a stationary source with slow ORBIT and modest room contribution.",
+          "Change one of spread, distance or head yaw and compare the perceived position."
+        ],
+        "check": "Spatial motion is noticeable without excessive level or distracting ambience.",
+        "troubleshoot": "If the effect feels exaggerated or uncomfortable, slow or stop orbit and reduce reflections."
+      }
     },
     {
       "path": "id/guide/fx-8d-sonku/",
@@ -1516,7 +1662,16 @@
           "label": "Preset / room size",
           "meaning": "Pilih scene siap pakai atau ukuran ruangan, lalu atur kontrol individual."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Gunakan headphone pada volume nyaman dan track stereo yang dikenal.",
+          "Bandingkan sumber diam dengan ORBIT lambat dan kontribusi ruang kecil.",
+          "Ubah salah satu spread, distance atau head yaw dan bandingkan posisi yang terasa."
+        ],
+        "check": "Gerak spasial terasa tanpa level berlebihan atau ambience mengganggu.",
+        "troubleshoot": "Jika efek terasa berlebihan atau tidak nyaman, perlambat/hentikan orbit dan kurangi refleksi."
+      }
     },
     {
       "path": "guide/fx-vocal-delay/",
@@ -1624,7 +1779,16 @@
           "label": "Legacy · MIX · 0–100%",
           "meaning": "Controls echo wet contribution; keep the original vocal intelligible."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Choose the installed editor version and start with a low echo level.",
+          "In v2, choose TIME or a musical division and listen to repeats; in the legacy editor, test THROW on a short phrase.",
+          "Leave space between lines; reduce feedback or repeat count and compare bypass."
+        ],
+        "check": "Echo complements the phrase without covering the next words.",
+        "troubleshoot": "If repeats build up, lower feedback and wet contribution before increasing vocal level."
+      }
     },
     {
       "path": "id/guide/fx-vocal-delay/",
@@ -1732,7 +1896,16 @@
           "label": "Legacy · MIX · 0–100%",
           "meaning": "Mengatur kontribusi wet echo; jaga vokal asli tetap jelas."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Kenali versi editor terpasang dan mulai level echo rendah.",
+          "Di v2, pilih TIME atau pembagian musikal lalu dengarkan repeat; pada editor lama, uji THROW pada frasa pendek.",
+          "Sisakan jarak antarbaris; kurangi feedback atau repeat count dan bandingkan bypass."
+        ],
+        "check": "Echo melengkapi frasa tanpa menutupi kata berikutnya.",
+        "troubleshoot": "Jika repeat menumpuk, turunkan feedback dan kontribusi wet sebelum menaikkan level vokal."
+      }
     },
     {
       "path": "guide/fx-harmonice/",
@@ -1811,7 +1984,16 @@
           "label": "Preset / Save As",
           "meaning": "Choose a factory or saved preset; Save As stores a separate user preset when enabled."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Choose a song with a known key; set manual key and scale.",
+          "Start with a low wet harmony level and compare harmony versus doubler.",
+          "Sing a sustained note and a moving phrase; verify the harmony follows the music."
+        ],
+        "check": "Supporting voices enrich rather than obscure the lead.",
+        "troubleshoot": "If harmony notes clash, verify key/scale and source before raising WET."
+      }
     },
     {
       "path": "id/guide/fx-harmonice/",
@@ -1890,7 +2072,16 @@
           "label": "Preset / Save As",
           "meaning": "Pilih preset pabrik atau tersimpan; Save As menyimpan preset pengguna terpisah saat tersedia."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Pilih lagu dengan key diketahui; atur key manual dan scale.",
+          "Mulai level wet harmony rendah dan bandingkan harmony dengan doubler.",
+          "Nyanyikan nada panjang dan frasa bergerak; verifikasi harmony sesuai musik."
+        ],
+        "check": "Suara pendukung memperkaya tanpa menutupi lead.",
+        "troubleshoot": "Jika nada harmony bentrok, verifikasi key/scale dan sumber sebelum menaikkan WET."
+      }
     },
     {
       "path": "guide/fx-channel-eq/",
@@ -1957,7 +2148,17 @@
           "label": "Q / SLOPE",
           "meaning": "Q shapes bandwidth; the editor exposes slope for applicable pass filters."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Use a familiar dry vocal and start with every band neutral.",
+          "Try a broad bell cut of 2–3 dB around an audible muddy region; vary frequency and Q gently.",
+          "Compare bypass at similar loudness and check MAIN peaks."
+        ],
+        "check": "The problem tone is reduced without removing useful vocal body.",
+        "troubleshoot": "If the sound becomes thin or hollow, reduce the cut or remove that band."
+      },
+      "lab": "eq"
     },
     {
       "path": "id/guide/fx-channel-eq/",
@@ -2024,7 +2225,17 @@
           "label": "Q / SLOPE",
           "meaning": "Q membentuk bandwidth; editor menampilkan slope pada pass filter yang mendukung."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Gunakan vokal dry yang dikenal dan mulai seluruh band netral.",
+          "Coba bell cut lebar 2–3 dB di wilayah muddy yang terdengar; ubah frekuensi dan Q perlahan.",
+          "Bandingkan bypass pada loudness serupa dan cek peak MAIN."
+        ],
+        "check": "Tone bermasalah berkurang tanpa menghilangkan body vokal.",
+        "troubleshoot": "Jika suara tipis atau hollow, kurangi cut atau hapus band itu."
+      },
+      "lab": "eq"
     },
     {
       "path": "guide/fx-compressor/",
@@ -2099,7 +2310,17 @@
           "label": "IN / OUT / GR",
           "meaning": "Input, output and gain-reduction indicators; check clipping and actual reduction."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Start at ratio 2:1, modest attack/release and zero make-up gain.",
+          "Sing softly and loudly; lower threshold until louder peaks show a few dB of reduction.",
+          "Adjust attack/release by listening, then match bypass loudness using gain."
+        ],
+        "check": "Loud phrases are more controlled while consonants and musical expression remain clear.",
+        "troubleshoot": "If the result pumps or loses attack, use less reduction and revisit timing."
+      },
+      "lab": "compressor"
     },
     {
       "path": "id/guide/fx-compressor/",
@@ -2174,7 +2395,17 @@
           "label": "IN / OUT / GR",
           "meaning": "Indikator input, output dan reduksi gain; cek clipping serta reduksi aktual."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Mulai ratio 2:1, attack/release moderat dan make-up gain nol.",
+          "Bernyanyi pelan dan keras; turunkan threshold hingga peak keras menunjukkan beberapa dB reduksi.",
+          "Atur attack/release dengan pendengaran lalu samakan loudness bypass menggunakan gain."
+        ],
+        "check": "Frasa keras lebih terkendali sementara konsonan dan ekspresi musikal tetap jelas.",
+        "troubleshoot": "Jika hasil pumping atau kehilangan attack, kurangi reduksi dan tinjau timing."
+      },
+      "lab": "compressor"
     },
     {
       "path": "guide/fx-graphic-eq31/",
@@ -2237,7 +2468,16 @@
           "label": "Power / bypass",
           "meaning": "Compare the active equalizer and bypass at similar perceived level."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Start at flat response and use a familiar track.",
+          "Cut one or two neighboring bands in the problem region by a few dB.",
+          "Compare bypass at matched level, then check the whole mix."
+        ],
+        "check": "The correction is subtle and the other frequency regions remain intact.",
+        "troubleshoot": "Avoid trying to fix room feedback by randomly boosting or cutting every slider."
+      }
     },
     {
       "path": "id/guide/fx-graphic-eq31/",
@@ -2300,7 +2540,16 @@
           "label": "Power / bypass",
           "meaning": "Bandingkan equalizer aktif dan bypass pada level yang serupa."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Mulai flat dan gunakan track yang dikenal.",
+          "Cut satu atau dua band berdekatan di wilayah masalah beberapa dB.",
+          "Bandingkan bypass pada level setara lalu cek seluruh mix."
+        ],
+        "check": "Koreksi halus dan wilayah frekuensi lain tetap utuh.",
+        "troubleshoot": "Hindari memperbaiki feedback ruangan dengan boost/cut seluruh slider secara acak."
+      }
     },
     {
       "path": "guide/fx-immersib/",
@@ -2367,7 +2616,16 @@
           "label": "Master gain",
           "meaning": "Match output loudness and verify peak headroom."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Select one supported venue scene on familiar music.",
+          "Compare a narrower and wider stage, keeping output gain matched.",
+          "Reduce room and spatial contributions until vocals remain clear."
+        ],
+        "check": "The spatial change is audible and the center vocal stays intelligible.",
+        "troubleshoot": "If no change is audible, check actual instance/rack state and output route."
+      }
     },
     {
       "path": "id/guide/fx-immersib/",
@@ -2434,7 +2692,16 @@
           "label": "Master gain",
           "meaning": "Samakan loudness output dan verifikasi headroom peak."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Pilih satu scene venue yang didukung pada musik dikenal.",
+          "Bandingkan stage lebih sempit dan lebar dengan gain output setara.",
+          "Kurangi kontribusi ruang dan spasial sampai vokal tetap jelas."
+        ],
+        "check": "Perubahan spasial terdengar dan vokal tengah tetap jelas.",
+        "troubleshoot": "Jika perubahan tidak terdengar, cek state instance/rack aktual dan route output."
+      }
     },
     {
       "path": "guide/fx-guitar-fx/",
@@ -2501,7 +2768,16 @@
           "label": "DSP / PCM status",
           "meaning": "If offline, confirm the native desktop engine and active insert before expecting processed sound."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Connect guitar to a suitable instrument input, set gain and start with a clean tone.",
+          "Increase drive gradually while matching output level; check the gate with sustained notes.",
+          "Compare cab and amp tone in the mix, not only on solo."
+        ],
+        "check": "The desired tone is expressive without clipping the input or cutting sustain.",
+        "troubleshoot": "If DSP is offline, verify the native engine and active insert; preview is not audio proof."
+      }
     },
     {
       "path": "id/guide/fx-guitar-fx/",
@@ -2568,7 +2844,16 @@
           "label": "DSP / PCM status",
           "meaning": "Jika offline, pastikan engine desktop native dan insert aktif sebelum mengharapkan suara terproses."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Hubungkan gitar ke input instrumen sesuai, atur gain dan mulai tone clean.",
+          "Naikkan drive perlahan sambil menyamakan level output; cek gate dengan nada sustain.",
+          "Bandingkan tone cab dan amp dalam mix, bukan hanya solo."
+        ],
+        "check": "Tone yang diinginkan ekspresif tanpa clipping input atau memotong sustain.",
+        "troubleshoot": "Jika DSP offline, verifikasi engine native dan insert aktif; preview bukan bukti audio."
+      }
     },
     {
       "path": "id/learn/signal-routing/",
@@ -2790,7 +3075,16 @@
         "Perangkat / pin output"
       ],
       "image": null,
-      "translation": "guide/audio-setup/"
+      "translation": "guide/audio-setup/",
+      "practice": {
+        "steps": [
+          "Hubungkan interface dan pilih driver serta pin input/output yang cocok.",
+          "Mulai sample rate didukung dan buffer konservatif; cek kedua meter dengan efek bypass.",
+          "Ubah hanya satu pengaturan device atau buffer setiap kali, lalu ulangi frasa sama."
+        ],
+        "check": "Input dan output yang dimaksud bekerja tanpa dropout nyata pada uji lokal singkat.",
+        "troubleshoot": "Jika device gagal dibuka, cek driver, sample rate dan aplikasi lain; jangan memaksa dual ASIO yang tidak didukung."
+      }
     },
     {
       "path": "id/guide/channels/",
@@ -3039,7 +3333,16 @@
         "Output dengar"
       ],
       "image": null,
-      "translation": "guide/arson-player/"
+      "translation": "guide/arson-player/",
+      "practice": {
+        "steps": [
+          "Putar file audio lokal yang dikenal di ArSon Player dengan mikrofon mute.",
+          "Ikuti route player hingga meter penerima dan MAIN.",
+          "Unmute mikrofon dan seimbangkan kedua sumber; simpan setup dan file media."
+        ],
+        "check": "Musik dapat diatur independen dari vokal.",
+        "troubleshoot": "Jika playback berjalan tetapi output tidak terdengar, periksa route dan meter penerima."
+      }
     },
     {
       "path": "id/guide/sessions/",
@@ -3077,7 +3380,16 @@
         "Buka dan verifikasi"
       ],
       "image": null,
-      "translation": "guide/sessions/"
+      "translation": "guide/sessions/",
+      "practice": {
+        "steps": [
+          "Simpan mix yang bekerja dengan nama .smix baru.",
+          "Dengan output rendah, buka salinan dan periksa device/pin, WIRE, FX dan fader.",
+          "Putar sumber sama dan pastikan meter serta jalur dengar sesuai."
+        ],
+        "check": "Setting penting terpanggil dan perangkat/media eksternal tersedia.",
+        "troubleshoot": "Pertahankan session asli jika device, plugin atau path berbeda."
+      }
     },
     {
       "path": "id/workflows/live-vocals/",
@@ -3164,7 +3476,16 @@
         "Verifikasi output; untuk VB-CABLE pilih CABLE Input di sisi playback.",
         "Pilih endpoint capture pasangan; hindari capture mikrofon ganda.",
         "Rekam lokal, dengarkan dan cek clipping sebelum streaming."
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Verifikasi program mix dan jalur dengar lokal terpisah.",
+          "Pilih endpoint penerima kompatibel di OBS dan hindari capture mikrofon yang sama dua kali.",
+          "Rekam klip lokal singkat, lalu dengarkan duplikasi, clipping dan delay."
+        ],
+        "check": "Meter OBS dan rekaman memuat mix yang dimaksud tanpa capture ganda.",
+        "troubleshoot": "Jika suara lokal bekerja tetapi OBS diam, cek pasangan endpoint dan source OBS sebelum mengubah MAIN."
+      }
     },
     {
       "path": "id/workflows/guitar/",
@@ -3281,7 +3602,16 @@
         "Output"
       ],
       "image": null,
-      "translation": "help/audio-crackling/"
+      "translation": "help/audio-crackling/",
+      "practice": {
+        "steps": [
+          "Uji satu channel dry pada sample rate didukung dan buffer konservatif.",
+          "Ulangi dengan buffer lebih besar yang didukung, tanpa mengubah pengaturan lain.",
+          "Aktifkan insert satu per satu dan catat perubahan yang memunculkan gejala."
+        ],
+        "check": "Tes mengisolasi kemungkinan dependensi konfigurasi atau pemrosesan, bukan membuktikan cacat driver.",
+        "troubleshoot": "Jika jalur dry masih crackle, cek gain hardware, driver, koneksi dan software audio lain."
+      }
     },
     {
       "path": "id/help/audio-devices/",
@@ -4120,7 +4450,16 @@
           "label": "Preset / Algorithm",
           "meaning": "Choose a starting sound, then tune to the performance."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Start with modest Dry/Wet Mix and a familiar room preset.",
+          "Change Reverb Time and Pre-delay separately while singing short phrases.",
+          "Use tone controls and Ducker only as needed; compare bypass."
+        ],
+        "check": "The voice has space while words remain clear.",
+        "troubleshoot": "If the tail masks the next word, reduce time or mix first."
+      }
     },
     {
       "path": "id/guide/fx-reverb-sis/",
@@ -4203,7 +4542,16 @@
           "label": "Preset / Algorithm",
           "meaning": "Pilih karakter awal lalu atur sesuai penampilan."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Mulai Dry/Wet Mix kecil dan preset ruang yang dikenal.",
+          "Ubah Reverb Time dan Pre-delay terpisah sambil menyanyikan frasa pendek.",
+          "Gunakan kontrol tone dan Ducker seperlunya; bandingkan bypass."
+        ],
+        "check": "Vokal memiliki ruang sementara kata tetap jelas.",
+        "troubleshoot": "Jika ekor menutupi kata berikutnya, kurangi time atau mix dahulu."
+      }
     },
     {
       "path": "guide/fx-anti-noiz/",
@@ -4286,7 +4634,16 @@
           "label": "Noise Only",
           "meaning": "Isolated soundcheck only; may reach audience output."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Isolate the channel and disconnect audience feeds; test quiet and normal voice.",
+          "Adjust one noise reduction stage at a time; use Learn only with quiet input if spectral is needed.",
+          "Check breaths, soft words and phrase endings; return audition to normal before restoring feeds."
+        ],
+        "check": "Idle noise is reduced without cutting wanted speech.",
+        "troubleshoot": "If syllables disappear, lower gate threshold or reduction; never leave Noise Only on a live feed."
+      }
     },
     {
       "path": "id/guide/fx-anti-noiz/",
@@ -4369,7 +4726,16 @@
           "label": "Noise Only",
           "meaning": "Khusus soundcheck terisolasi; dapat mencapai output audiens."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Isolasi channel dan putus feed audiens; uji suara pelan dan normal.",
+          "Atur satu tahap noise reduction setiap kali; gunakan Learn hanya dengan input tenang jika spectral dibutuhkan.",
+          "Cek napas, kata pelan dan akhir frasa; kembalikan audition normal sebelum memulihkan feed."
+        ],
+        "check": "Noise idle berkurang tanpa memotong ucapan yang diinginkan.",
+        "troubleshoot": "Jika suku kata hilang, turunkan threshold gate atau reduksi; jangan biarkan Noise Only pada feed live."
+      }
     },
     {
       "path": "guide/fx-de-ezzer/",
@@ -4444,7 +4810,16 @@
           "label": "Operator monitor / MIX",
           "meaning": "Private cue only when admitted; return to normal mix."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Speak a phrase with several S and SH sounds, starting at Gentle.",
+          "Increase Sensitivity until only relevant consonants trigger reduction, then limit Range.",
+          "Compare Auto/Voice and Shelf/Focused at matched level; listen for dulling."
+        ],
+        "check": "Harsh sibilants are softer without a lisp or dull vocal.",
+        "troubleshoot": "If the detector reduces too much of the voice, reduce sensitivity, amount or range."
+      }
     },
     {
       "path": "id/guide/fx-de-ezzer/",
@@ -4519,7 +4894,16 @@
           "label": "Operator monitor / MIX",
           "meaning": "Cue privat hanya saat diizinkan; kembali ke mix normal."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Ucapkan frasa berisi beberapa S dan SH, mulai Gentle.",
+          "Naikkan Sensitivity hingga konsonan relevan memicu reduksi, lalu batasi Range.",
+          "Bandingkan Auto/Voice dan Shelf/Focused pada level setara; dengarkan jika suara kusam."
+        ],
+        "check": "Sibilance tajam lebih lembut tanpa cadel atau vokal kusam.",
+        "troubleshoot": "Jika detector mereduksi terlalu banyak suara, kurangi sensitivity, amount atau range."
+      }
     },
     {
       "path": "guide/fx-auto-ducker/",
@@ -4597,7 +4981,16 @@
           "label": "High pass · 30–400 Hz / Low pass · 1–12 kHz",
           "meaning": "Shape the detector rather than the target sound."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Place the effect on the music target, then select the actual microphone trigger.",
+          "Start with Gentle; speak and confirm the target drops while the microphone remains clear.",
+          "Stop speaking, adjust hold/release for a natural recovery and test all trigger sources."
+        ],
+        "check": "Music drops during speech and returns smoothly without moving its fader.",
+        "troubleshoot": "If music never drops, verify trigger membership and readback before lowering threshold."
+      }
     },
     {
       "path": "id/guide/fx-auto-ducker/",
@@ -4675,7 +5068,16 @@
           "label": "High pass · 30–400 Hz / Low pass · 1–12 kHz",
           "meaning": "Bentuk detector, bukan suara target."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Pasang efek pada target musik, lalu pilih trigger mikrofon aktual.",
+          "Mulai Gentle; bicara dan pastikan target turun sementara mikrofon tetap jelas.",
+          "Berhenti bicara, atur hold/release agar pulih alami dan uji semua sumber trigger."
+        ],
+        "check": "Musik turun saat bicara dan kembali halus tanpa menggeser fader.",
+        "troubleshoot": "Jika musik tidak pernah turun, verifikasi keanggotaan trigger dan readback sebelum menurunkan threshold."
+      }
     },
     {
       "path": "guide/fx-reverb-sis-return/",
@@ -4742,7 +5144,16 @@
           "label": "Power / bypass",
           "meaning": "Silence the wet return rather than add dry signal."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Confirm the source dry path reaches MAIN and the wet return fader starts low.",
+          "Send one source to the return, then raise its fader slowly.",
+          "Bypass the return and confirm the dry vocal remains; check for duplicate dry signal."
+        ],
+        "check": "The return adds room ambience without replacing or doubling the dry vocal.",
+        "troubleshoot": "If the dry path disappears, inspect routing rather than compensating with more wet level."
+      }
     },
     {
       "path": "id/guide/fx-reverb-sis-return/",
@@ -4809,7 +5220,16 @@
           "label": "Power / bypass",
           "meaning": "Bisukan wet return, bukan menambah dry."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Pastikan jalur dry sumber ke MAIN dan fader wet return mulai rendah.",
+          "Kirim satu sumber ke return, lalu naikkan fader perlahan.",
+          "Bypass return dan pastikan vokal dry tetap ada; cek duplikasi dry."
+        ],
+        "check": "Return menambah ambience tanpa mengganti atau menggandakan vokal dry.",
+        "troubleshoot": "Jika jalur dry hilang, periksa routing alih-alih menambah wet level."
+      }
     },
     {
       "path": "guide/fx-vocal-delay-return/",
@@ -4880,7 +5300,16 @@
           "label": "Bypass",
           "meaning": "Expected silence for the dedicated wet path."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Keep the dry vocal on MAIN and create a supported wet return.",
+          "Set a low send level and adjust echo time and feedback.",
+          "Bypass the return and verify dry audio remains and the wet path is silent."
+        ],
+        "check": "The dedicated return adds echoes independently of the dry path.",
+        "troubleshoot": "If no dedicated return is offered, use the insert workflow instead of guessing a routing workaround."
+      }
     },
     {
       "path": "id/guide/fx-vocal-delay-return/",
@@ -4951,7 +5380,16 @@
           "label": "Bypass",
           "meaning": "Silence yang diharapkan pada jalur wet khusus."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Pertahankan vokal dry di MAIN dan buat wet return yang didukung.",
+          "Atur send rendah lalu sesuaikan echo time dan feedback.",
+          "Bypass return dan verifikasi audio dry tetap ada serta jalur wet diam."
+        ],
+        "check": "Return khusus menambah echo secara independen dari jalur dry.",
+        "troubleshoot": "Jika return khusus tidak tersedia, gunakan workflow insert alih-alih menebak workaround routing."
+      }
     },
     {
       "path": "guide/factory-arson-eq/",
@@ -5017,7 +5455,16 @@
           "label": "Bypass / Delete",
           "meaning": "Compare or remove a selected filter."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Confirm the loaded VST3 is ArSonEQ, not native Parametric EQ.",
+          "Create one bell band, make a small cut and adjust Q.",
+          "Compare bypass and save; reopen to verify the band is recalled."
+        ],
+        "check": "A single correction can be made and recalled without disturbing the rest of the mix.",
+        "troubleshoot": "If the editor differs, use its available controls; do not assume the WebView2 layout is present."
+      }
     },
     {
       "path": "id/guide/factory-arson-eq/",
@@ -5083,7 +5530,16 @@
           "label": "Bypass / Delete",
           "meaning": "Bandingkan atau hapus filter terpilih."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Pastikan VST3 yang dimuat ArSonEQ, bukan Parametric EQ native.",
+          "Buat satu band bell, lakukan cut kecil dan atur Q.",
+          "Bandingkan bypass dan simpan; buka ulang untuk verifikasi recall band."
+        ],
+        "check": "Satu koreksi dapat dibuat dan dipanggil ulang tanpa mengganggu mix lain.",
+        "troubleshoot": "Jika editor berbeda, gunakan kontrol tersedia; jangan mengasumsikan layout WebView2 ada."
+      }
     },
     {
       "path": "guide/factory-arson-comp/",
@@ -5154,7 +5610,16 @@
           "label": "GR / IN / OUT",
           "meaning": "Check actual reduction and headroom."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Choose Clean, a gentle ratio and a representative vocal.",
+          "Lower threshold until a few dB of reduction appear, then adjust timing.",
+          "Match level using Makeup, compare bypass and save the chosen sound."
+        ],
+        "check": "Dynamics are controlled without a louder-is-better bias.",
+        "troubleshoot": "If external sidechain is unavailable, keep the internal detector and verify host routing separately."
+      }
     },
     {
       "path": "id/guide/factory-arson-comp/",
@@ -5225,7 +5690,16 @@
           "label": "GR / IN / OUT",
           "meaning": "Cek reduksi aktual dan headroom."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Pilih Clean, ratio ringan dan vokal representatif.",
+          "Turunkan threshold hingga beberapa dB reduksi terlihat, lalu atur timing.",
+          "Samakan level dengan Makeup, bandingkan bypass dan simpan karakter."
+        ],
+        "check": "Dinamika terkendali tanpa bias lebih keras berarti lebih baik.",
+        "troubleshoot": "Jika external sidechain tidak tersedia, gunakan detector internal dan verifikasi routing host terpisah."
+      }
     },
     {
       "path": "guide/factory-arson-verb/",
@@ -5296,7 +5770,16 @@
           "label": "Mix / ducking",
           "meaning": "Wet balance and source-sensitive wet attenuation."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Insert ArSonVerb and start with a small wet contribution.",
+          "Compare Plate and Hall or another available factory preset on the same phrase.",
+          "Adjust pre-delay/decay and filtering; verify wet level in the complete mix."
+        ],
+        "check": "The room character supports the musical phrase without masking it.",
+        "troubleshoot": "If a parallel path is louder or doubled, verify that its wet/dry configuration is correct."
+      }
     },
     {
       "path": "id/guide/factory-arson-verb/",
@@ -5367,7 +5850,16 @@
           "label": "Mix / ducking",
           "meaning": "Balance wet dan atenuasi wet mengikuti sumber."
         }
-      ]
+      ],
+      "practice": {
+        "steps": [
+          "Pasang ArSonVerb dan mulai kontribusi wet kecil.",
+          "Bandingkan Plate dan Hall atau preset factory tersedia pada frasa sama.",
+          "Atur pre-delay/decay dan filtering; verifikasi wet level dalam mix lengkap."
+        ],
+        "check": "Karakter ruang mendukung frasa musikal tanpa menutupinya.",
+        "troubleshoot": "Jika jalur paralel lebih keras atau ganda, verifikasi konfigurasi wet/dry."
+      }
     }
   ]
 }

@@ -80,6 +80,13 @@ class PagesPublicOriginTest(unittest.TestCase):
         from public_academy import FX_ROUTES, IMAGES, ANNOTATIONS, NATIVE_FX_GUIDES, FX_GUIDE_SLUGS, FACTORY_GUIDES
         articles = load_articles()
         self.assertGreaterEqual(len(articles), 96)
+        self.assertGreaterEqual(sum(bool(a.get("practice")) for a in articles.values()), 54)
+        self.assertEqual(sum(bool(a.get("lab")) for a in articles.values()), 6)
+        for route,a in articles.items():
+            if a.get("practice"):
+                self.assertEqual(len(a["practice"]["steps"]), len(articles[a["translation"]]["practice"]["steps"]))
+            if a.get("lab"):
+                self.assertEqual(a["lab"], articles[a["translation"]]["lab"])
         manifest = json.loads((ROOT / "config/factoryfx-approved-releases.json").read_text("utf-8"))
         self.assertEqual(set(FACTORY_GUIDES), {p["productId"] for p in manifest["plugins"]})
         for slug in FACTORY_GUIDES:
@@ -169,6 +176,18 @@ class PagesPublicOriginTest(unittest.TestCase):
                         self.assertIn('id="fx-factory"', html)
                     if route in ("guide/", "id/guide/"):
                         self.assertLess(html.index('id="mixer-guide"'), html.index('id="fx-library"'))
+                    if route in articles and articles[route].get("practice"):
+                        self.assertIn('id="practice"', html)
+                        self.assertIn('href="#practice"', html)
+                        self.assertIn("academy-practice.css", html)
+                    else:
+                        self.assertNotIn("academy-practice.css", html)
+                    if route in articles and articles[route].get("lab"):
+                        self.assertIn('id="learning-lab"', html)
+                        self.assertIn('class="lab-interactive" hidden', html)
+                        self.assertIn("academy-lab.js", html)
+                    else:
+                        self.assertNotIn("academy-lab.js", html)
                     parsed[route] = scan
                     self.assertEqual(scan.h1, 1, route)
                     self.assertEqual(scan.canon, [base + route])
@@ -199,6 +218,7 @@ class PagesPublicOriginTest(unittest.TestCase):
                             for check in articles[row["path"]].get("flow_checks", []):
                                 self.assertIn(check, row["text"])
                 self.assertLess(sum((out/n).stat().st_size for n in ("academy.css","academy.js")),24_000)
+                self.assertLess(sum((out/n).stat().st_size for n in ("academy-practice.css","academy-lab.js")),12_000)
         for route in academy_routes():
             self.assertTrue((DIST/route/"index.html").is_file(), route)
         self.assertIn('href="./learn/"',(DIST/"index.html").read_text("utf-8"))

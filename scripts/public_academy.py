@@ -68,6 +68,14 @@ def load_articles(path=CONTENT):
         if checks is not None and (not isinstance(checks, list) or len(checks) != len(a["flow"])
                 or len(checks) < 2 or not all(isinstance(v, str) and v.strip() for v in checks)):
             raise ValueError("Invalid flow checkpoints: " + route)
+        practice = a.get("practice")
+        if practice is not None and (not isinstance(practice, dict) or set(practice) != {"steps","check","troubleshoot"}
+                or not isinstance(practice["steps"], list) or len(practice["steps"]) < 3
+                or not all(isinstance(x,str) and x.strip() for x in practice["steps"])
+                or not all(isinstance(practice[k],str) and practice[k].strip() for k in ("check","troubleshoot"))):
+            raise ValueError("Invalid practice: " + route)
+        if a.get("lab") is not None and (a["lab"] not in {"gain","compressor","eq"} or not practice):
+            raise ValueError("Invalid learning lab: " + route)
         controls = a.get("controls", [])
         if not isinstance(controls, list) or any(
                 not isinstance(c, dict) or set(c) != {"label", "meaning"} or
@@ -200,6 +208,11 @@ def page_shell(route, title, summary, body, articles, public_url, article=None):
         search_link = link(route, prefix+"learn/", search_label)
     else:
         search_link = '<a href="#academy-search">' + search_label + '</a>'
+    practice_assets = ""
+    if article and article.get("practice"):
+        practice_assets = '<link rel="stylesheet" href="'+root+'academy-practice.css">\n'
+        if article.get("lab"):
+            practice_assets += '<script defer src="'+root+'academy-lab.js"></script>\n'
     return f"""<!doctype html>
 <html lang="{lang}">
 <head>
@@ -219,7 +232,7 @@ def page_shell(route, title, summary, body, articles, public_url, article=None):
 <link rel="preload" href="{root}fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{root}site-design.css">
 <link rel="stylesheet" href="{root}academy.css">
-<script type="application/ld+json">{structured}</script>
+{practice_assets}<script type="application/ld+json">{structured}</script>
 <script defer src="{root}academy.js"></script>
 </head>
 <body class="academy">
@@ -262,7 +275,7 @@ def visual_path(route, articles, prefix):
     return ('<section class="visual-path" aria-labelledby="visual-path-title"><div class="academy-heading"><div><p class="eyebrow">'+
             ("LANGKAH BERIKUTNYA" if id_lang else "YOUR NEXT STEPS")+'</p><h2 id="visual-path-title">'+
             ("Dari kontrol ke suara" if id_lang else "From controls to sound")+'</h2></div><p>'+
-            ("Belajar dengan melihat mixer sebenarnya." if id_lang else "Learn by seeing the actual mixer.")+
+            ("Lihat mixer sebenarnya, lalu coba latihan dan lab konsep." if id_lang else "See the actual mixer, then try exercises and concept labs.")+
             '</p></div><div class="visual-grid">'+''.join(
                 visual_card(route,prefix+p,articles[prefix+p],name,f"0{i}")
                 for i,(p,name) in enumerate(paths,1))+'</div></section>')
@@ -379,6 +392,54 @@ def category_page(route, articles, public_url):
     return page_shell(route,title,summary,body,articles,public_url)
 
 
+def practice_block(article, id_lang):
+    practice = article["practice"]
+    body = '<section id="practice" class="practice-block"><p class="practice-kicker">'+("LATIHAN PRAKTIS" if id_lang else "PRACTICAL EXERCISE")+'</p><h2>'+("Coba pada mix Anda" if id_lang else "Try it on your mix")+'</h2><ol class="practice-steps">'
+    body += "".join('<li><span>'+str(i).zfill(2)+'</span><p>'+esc(step)+'</p></li>' for i,step in enumerate(practice["steps"],1))
+    body += '</ol><div class="practice-result"><div><h3>'+("Hasil yang diharapkan" if id_lang else "What to expect")+'</h3><p>'+esc(practice["check"])+'</p></div><div><h3>'+("Jika hasil berbeda" if id_lang else "If it sounds wrong")+'</h3><p>'+esc(practice["troubleshoot"])+'</p></div></div></section>'
+    return body
+
+
+LABS = {
+    "gain": {
+        "en": ("Gain staging", "Add gain and fader in dB for a single ideal signal. Hardware clipping is not repaired by a later fader.",
+               "Example: −18 dBFS + 6 dB input gain − 3 dB fader = −15 dBFS. The model omits summing and dynamics."),
+        "id": ("Gain staging", "Jumlahkan gain dan fader dalam dB untuk satu sinyal ideal. Clipping hardware tidak diperbaiki oleh fader sesudahnya.",
+               "Contoh: −18 dBFS + 6 dB gain input − 3 dB fader = −15 dBFS. Model tidak mencakup summing dan dinamika."),
+        "fields": [("input","Source peak","Peak sumber",-60,0,1,-18,"dBFS"),("gain","Input gain","Gain input",-12,24,1,6,"dB"),("fader","Fader","Fader",-36,12,1,-3,"dB")],
+        "readouts": [("stage","After gain","Setelah gain"),("out","After fader","Setelah fader"),("margin","Output headroom","Headroom output")]},
+    "compressor": {
+        "en": ("Compression transfer", "Explore the ideal static hard-knee response. Attack, release, knee smoothing, detection and make-up are omitted.",
+               "Example: −6 dBFS input, −18 dB threshold, 4:1 ratio → −15 dBFS output and 9 dB gain reduction."),
+        "id": ("Transfer kompresi", "Jelajahi respons statis hard-knee ideal. Attack, release, knee smoothing, detection dan make-up tidak dimodelkan.",
+               "Contoh: input −6 dBFS, threshold −18 dB, ratio 4:1 → output −15 dBFS dan reduksi gain 9 dB."),
+        "fields": [("input","Input level","Level input",-60,0,1,-6,"dBFS"),("threshold","Threshold","Threshold",-48,0,1,-18,"dB"),("ratio","Ratio","Ratio",1,20,0.5,4,":1")],
+        "readouts": [("out","Output","Output"),("gr","Gain reduction","Reduksi gain")]},
+    "eq": {
+        "en": ("One bell filter", "Explore a theoretical digital peaking EQ at 48 kHz, not the exact ArSonMix multi-band transfer or a spectrum of real audio.",
+               "Example: center 1000 Hz, gain −6 dB, Q 1: response at the center is −6 dB. Increasing Q narrows the affected region."),
+        "id": ("Satu filter bell", "Jelajahi EQ peaking digital teoretis pada 48 kHz, bukan transfer multi-band ArSonMix atau spektrum audio nyata.",
+               "Contoh: pusat 1000 Hz, gain −6 dB, Q 1: respons di pusat −6 dB. Q lebih tinggi mempersempit wilayah terdampak."),
+        "fields": [("freq","Center frequency","Frekuensi pusat",100,8000,10,1000,"Hz"),("gain","Bell gain","Gain bell",-12,12,0.5,-6,"dB"),("q","Q","Q",0.3,8,0.1,1,"")],
+        "readouts": [("center","Center response","Respons pusat"),("octave","At twice the center","Pada dua kali frekuensi pusat")]}
+}
+
+
+def lab_block(key, id_lang):
+    model = LABS[key]
+    title, explanation, example = model["id" if id_lang else "en"]
+    body = '<section id="learning-lab" class="learning-lab" data-lab="'+key+'"><p class="practice-kicker">'+("LAB KONSEP" if id_lang else "CONCEPT LAB")+'</p><h2>'+esc(title)+'</h2><p>'+esc(explanation)+'</p><p class="lab-example">'+esc(example)+'</p>'
+    body += '<div class="lab-interactive" hidden><div class="lab-plot"><svg viewBox="0 0 360 188" role="img" aria-label="'+esc(title)+'"><g class="lab-grid"></g><path class="lab-reference"/><path class="lab-curve"/><circle class="lab-point" r="4"/><g class="lab-labels"></g></svg></div><div class="lab-controls">'
+    for name,en,indo,lo,hi,step,default,unit in model["fields"]:
+        field = "lab-"+name
+        body += '<label for="'+field+'"><span>'+esc(indo if id_lang else en)+' <output for="'+field+'"></output></span><input id="'+field+'" data-param="'+name+'" data-unit="'+esc(unit)+'" type="range" min="'+str(lo)+'" max="'+str(hi)+'" step="'+str(step)+'" value="'+str(default)+'"></label>'
+    body += '<div class="lab-readouts">'
+    for name,en,indo in model["readouts"]:
+        body += '<div><small>'+esc(indo if id_lang else en)+'</small><output data-reading="'+name+'"></output></div>'
+    body += '</div><p class="lab-status" role="status"></p><button type="button" class="lab-reset">'+("Reset contoh" if id_lang else "Reset example")+'</button></div></div><p class="lab-note">'+("Simulasi matematika tanpa audio, mikrofon, atau pengaturan mixer nyata." if id_lang else "Mathematical illustration only. No audio, microphone access or mixer settings.")+'</p></section>'
+    return body
+
+
 def article_page(route, article, articles, public_url):
     lang = lang_of(route)
     id_lang = lang == "id"
@@ -387,6 +448,10 @@ def article_page(route, article, articles, public_url):
                   for i,s in enumerate(article["sections"],1))
     if article.get("controls"):
         toc += '<li><a href="#control-reference">' + ("Referensi kontrol" if id_lang else "Control reference") + '</a></li>'
+    if article.get("lab"):
+        toc += '<li><a href="#learning-lab">'+("Lab konsep" if id_lang else "Concept lab")+'</a></li>'
+    if article.get("practice"):
+        toc += '<li><a href="#practice">'+("Latihan praktis" if id_lang else "Practical exercise")+'</a></li>'
     body = '<div class="article-layout"><article><div class="intro"><p class="eyebrow">' + esc(article["kind"].replace("-"," ").upper()) + '</p><h1>' + esc(title) + '</h1><p>' + esc(summary) + '</p></div>'
     if article.get("flow_checks"):
         label = "Telusuri jalur sinyal" if id_lang else "Explore the signal path"
@@ -411,6 +476,10 @@ def article_page(route, article, articles, public_url):
         body += '<section id="control-reference" class="control-reference"><h2>' + ("Referensi kontrol" if id_lang else "Control reference") + '</h2>'
         body += '<p>' + ("Nama kontrol mengikuti editor; rentang yang dicantumkan mengikuti sumber yang ditinjau. Versi lain dapat berbeda." if id_lang else "Labels follow the reviewed editor; stated ranges are source-based. Other versions may differ.") + '</p><dl>'
         body += "".join('<div><dt>'+esc(c["label"])+'</dt><dd>'+esc(c["meaning"])+'</dd></div>' for c in article["controls"]) + '</dl></section>'
+    if article.get("lab"):
+        body += lab_block(article["lab"], id_lang)
+    if article.get("practice"):
+        body += practice_block(article, id_lang)
     body += '<section class="related"><h2>' + ("Materi terkait" if id_lang else "Continue learning") + '</h2><ul>'
     body += "".join("<li>"+link(route,p,title_for(p,articles))+"</li>" for p in article["related"])
     body += "</ul></section></article><aside><nav aria-label=\"Table of contents\"><strong>" + ("Pada halaman ini" if id_lang else "On this page") + "</strong><ol>"+toc+"</ol></nav>"
@@ -435,12 +504,12 @@ def build_academy(destination, public_url):
         dest.write_text(html,encoding="utf-8")
     for prefix in ("","id/"):
         rows = [{"path":p,"title":a["title"],"summary":a["summary"],
-                 "text":" ".join(s["heading"]+" "+" ".join(s["paragraphs"]) for s in a["sections"]) + " " + " ".join(c["label"]+" "+c["meaning"] for c in a.get("controls", [])) + " " + " ".join(a["flow"] + a.get("flow_checks", [])) + " " + " ".join(b["label"]+" "+" ".join(b["stages"]) for b in a.get("branches", []))}
+                 "text":" ".join(s["heading"]+" "+" ".join(s["paragraphs"]) for s in a["sections"]) + " " + " ".join(c["label"]+" "+c["meaning"] for c in a.get("controls", [])) + " " + " ".join(a["flow"] + a.get("flow_checks", [])) + " " + " ".join(b["label"]+" "+" ".join(b["stages"]) for b in a.get("branches", [])) + " " + " ".join(a.get("practice", {}).get("steps", [])) + " " + a.get("practice", {}).get("check", "") + " " + a.get("practice", {}).get("troubleshoot", "")}
                 for p,a in articles.items() if lang_of(p)==("id" if prefix else "en")]
         if not prefix:
             rows += [{"path":"effects/"+f["slug"]+"/","title":f["title"],"summary":f["description"],
                       "text":f["introduction"]+" "+" ".join(f["details"])} for f in FX_PAGES]
         (destination/prefix/"academy-search.json").write_text(
             json.dumps(rows,ensure_ascii=False,separators=(",",":")),encoding="utf-8")
-    for name in ("academy.css","academy.js"):
+    for name in ("academy.css","academy.js","academy-practice.css","academy-lab.js"):
         shutil.copyfile(ROOT/"site"/name,destination/name)
