@@ -136,9 +136,15 @@ def geometry(page, density, label):
             close(rig["meterWidth"],70,.7)
             assert (rig["tickLeft"],rig["tickRight"])==("7px","9px"),(label,density,"meter numeral insets",rig)
             close(rig["meterLeft"],rig["headLeft"],1.3)
-            assert 1<=rig["meterGap"]<=4,(label,density,"meter detached from fader",rig)
+            # The published comfort instrument has the approved wider 8/5px
+            # clearance; historical canonical densities retain their own geometry.
+            if label=="pages":
+                close(rig["meterGap"],8,.65)
+                close(rig["wellRight"],rig["rulerLeft"]-5,.75)
+            else:
+                assert 1<=rig["meterGap"]<=4,(label,density,"meter detached from fader",rig)
+                close(rig["wellRight"],rig["rulerLeft"]-(1 if compact else (2 if slim else 3)),.75)
             assert 1<=rig["gap"]<=8,(label,density,"gain ruler detached from cap",rig)
-            close(rig["wellRight"],rig["rulerLeft"]-(1 if compact else (2 if slim else 3)),.75)
             assert rig["meterInside"] and rig["scaleInside"],(
                 label,density,"instrument clipped by channel",rig)
         assert out["ruler"]["x"]>=out["well"]["x"]+out["well"]["w"]-.2,(

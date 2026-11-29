@@ -221,8 +221,12 @@ html body :is(.armix-stream-dialog .armix-stream-controls,.armix-audio-dialog .a
  box-shadow:none!important;
 }
 /* 8px meter-to-pocket, 5px pocket-to-ruler, 141px total assembly.
-   Keep the 70px meter, 32px pocket and 26px scale. Restore the original
-   aperture paint from the historical fader CSS owner (no override). */
+   Reserve the complete instrument inside the fixed-width strip. The old
+   6px side padding clips the last ruler pixels after the wider grid.
+   Keep the vertical travel, 70px meter, 32px pocket and 26px scale. */
+.app .console-body[data-density="comfort"] article.strip .fader-section{
+ padding-inline:2px!important;
+}
 .app .console-body[data-density="comfort"] article.strip .fader-workspace{
  grid-template-columns:73px 32px 26px!important;
  column-gap:5px!important;
