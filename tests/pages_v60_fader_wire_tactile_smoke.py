@@ -50,7 +50,8 @@ def source_contract():
     assert "const boost=Math.min(12,Math.max(0,fxBase-fxReserve))" in SPLIT
     assert "const fader=Math.max(130,Math.round(half-pan-switches-footer+boost))" in SPLIT
     assert "const fx=fxBase-boost" in SPLIT
-    assert "const fxReserve=150" in SPLIT
+    # V2.6: four 30px insert plates, 30px header and rack spacing.
+    assert "const fxReserve=164" in SPLIT
     assert "--fader-fixed-h:clamp(" not in FADER
     assert "--v13-fader-h:clamp(198px" not in CHROME
     assert "stroke:transparent!important;" in WIRE
