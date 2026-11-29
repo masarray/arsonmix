@@ -55,10 +55,46 @@ def check_release_navigation(page):
     ).count() == 0
 
 
+def check_reflow(page):
+    # Report actual overflowing DOM owners, not just a pixel count.
+    geometry = page.evaluate("""() => {
+        const width = document.documentElement.clientWidth;
+        const offenders = [...document.querySelectorAll('body *')]
+            .filter(el => el.getBoundingClientRect().width > 0)
+            .map(el => ({element: el.tagName + '.' + (typeof el.className === 'string' ? el.className : ''),
+                         right: el.getBoundingClientRect().right,
+                         left: el.getBoundingClientRect().left}))
+            .filter(el => el.right > width + 2 || el.left < -2).slice(0, 20);
+        return {width, overflow: document.documentElement.scrollWidth - width, offenders};
+    }""")
+    assert geometry["overflow"] <= 2, f"Horizontal overflow: {geometry}"
+    assert page.locator(".footer-inner>div").evaluate("el => el.scrollWidth <= el.clientWidth + 2")
+    assert page.locator("#system-requirements").evaluate("el => el.scrollWidth <= el.clientWidth + 2")
+
+
 def browser_check(page):
-    assert page.title() == "ArSonMix — Free Open Source Digital Mixer for Windows"
+    assert page.title() == "ArSonMix — Free and Open-Source Digital Mixer"
+    assert "Windows" not in page.locator(".hero-brand-detail").inner_text()
+    assert "Windows" not in page.locator(".availability-note").inner_text()
     assert page.locator("h1").count() == 1
     assert page.locator(".os-card").count() == 3
+    requirements = page.locator("#system-requirements")
+    assert requirements.is_visible()
+    assert requirements.locator("tbody tr").count() == 8
+    assert "4 GB" in requirements.inner_text() and "8 GB" in requirements.inner_text()
+    assert requirements.locator("thead th").all_text_contents() == [
+        "Component", "Minimum (estimated)", "Recommended"]
+    assert "HDD or SSD" in requirements.inner_text()
+    assert "Windows early access" in page.locator(".download-intro").inner_text()
+    assert "Sample rate and buffer size are configurable in Audio Setup" in requirements.inner_text()
+    assert "Audio setup" not in requirements.locator("tbody").inner_text()
+    assert "kHz" not in requirements.locator("tbody").inner_text()
+    assert "no ssd required" not in page.locator("body").inner_text().lower()
+    assert "Compact installer" in page.locator(".availability-note").inner_text()
+    assert page.locator('.hero a[href="#system-requirements"]').is_visible()
+    assert requirements.evaluate("el => el.scrollWidth <= el.clientWidth + 2")
+    assert requirements.evaluate("el => document.querySelector('.os-grid').getBoundingClientRect().bottom <= el.getBoundingClientRect().top")
+
     assert page.locator(".app-shot img").count() == 1
     assert page.locator(".gallery img").count() == 3
     hero_image = page.locator(".app-shot img")
@@ -102,7 +138,9 @@ def browser_check(page):
         editor.scroll_into_view_if_needed()
         editor.evaluate("img => img.decode()")
         assert editor.evaluate("img => img.complete && img.naturalWidth >= 937")
-    assert "DSP OFFLINE" in page.locator("#effects").inner_text()
+    assert "DSP OFFLINE" in page.locator("#fx-native-gallery img").last.get_attribute("alt")
+    assert "DSP OFFLINE" not in page.locator("#effects").inner_text()
+    assert "you may encounter bugs" not in page.locator("#download").inner_text()
     for editor in page.locator("#fx-gallery img").all():
         editor.scroll_into_view_if_needed()
         editor.evaluate("img => img.decode()")
@@ -110,7 +148,8 @@ def browser_check(page):
     assert page.locator("#getting-started .step-grid article").count() == 3
     assert page.locator("#feedback").count() == 1
     assert page.locator('a[href="#effects"]').count() >= 2
-    assert page.locator('a[href="#getting-started"]').count() >= 1
+    assert page.locator('a[href="./learn/"]').count() >= 1
+    assert page.locator('a[href="./learn/quick-start/"]').is_visible()
     assert page.locator('a[href="#feedback"]').count() >= 1
     assert page.locator(
         'a[href="https://github.com/masarray/arsonmix/issues/new?template=01_bug_report.yml"]'
@@ -131,8 +170,7 @@ def browser_check(page):
         img.evaluate("img => img.decode()")
     assert all(imgs.evaluate_all(
         "nodes=>nodes.map(n=>n.complete && n.naturalWidth>0)")), "Screenshot/brand broken"
-    overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
-    assert overflow <= 2, "Horizontal overflow (px): " + str(overflow)
+    check_reflow(page)
     check_release_navigation(page)
 
 
@@ -158,6 +196,11 @@ def main():
                     status=200, content_type="application/json", body="[]"))
                 page.goto(site, wait_until="networkidle")
                 browser_check(page)
+                if label == "desktop":
+                    for reflow_width in (320, 360, 768, 960, 1024, 1051, 1180, 1280):
+                        page.set_viewport_size({"width": reflow_width, "height": 900})
+                        check_reflow(page)
+                    page.set_viewport_size({"width": width, "height": height})
                 for slug, scene_count in (("8d-sonku", 0), ("immersib", 6), ("guitar-fx", 0)):
                     detail = browser.new_page(
                         viewport={"width": width, "height": height},
@@ -178,6 +221,31 @@ def main():
                     assert detail.evaluate(
                         "document.documentElement.scrollWidth - innerWidth") <= 2, slug
                     detail.close()
+                academy = browser.new_page(viewport={"width":width,"height":height})
+                academy_errors = []
+                academy.on("pageerror", lambda error: academy_errors.append(str(error)))
+                assert academy.goto(site+"learn/").status == 200
+                assert academy.locator("h1").inner_text() == "ArSonMix Academy"
+                academy.locator("#query").fill("microphone")
+                academy.wait_for_function("document.querySelectorAll('#search-results li').length > 0")
+                assert "results" in academy.locator("#search-status").inner_text()
+                academy.locator("#query").fill("zzznomatch")
+                academy.wait_for_function("document.querySelector('#search-status').textContent.startsWith('No results')")
+                academy.locator("#query").fill("gain")
+                academy.wait_for_function("document.querySelectorAll('#search-results li').length > 0")
+                assert academy.locator("#search-results a").first.is_visible()
+                assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                academy.locator(".start .primary").click()
+                assert academy.url.endswith("/learn/quick-start/")
+                assert academy.locator("h1").inner_text() == "Your first mix"
+                academy.locator(".language-link").click()
+                assert academy.url.endswith("/id/learn/quick-start/")
+                assert academy.locator("html").get_attribute("lang") == "id"
+                assert academy.locator("h1").inner_text() == "Mix pertama Anda"
+                assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                assert not academy_errors, academy_errors
+                academy.screenshot(path="academy-"+label+".png",full_page=True,animations="disabled")
+                academy.close()
                 # Both mocked API sources are unavailable; the build-time
                 # verified HTML must retain its approved direct asset links.
                 seeded = page.locator(".os-card[data-release-tag]").count()
@@ -210,6 +278,10 @@ def main():
                 if link.get_attribute("href") == "#download":
                     assert link.get_attribute("aria-disabled") == "true"
             assert nojs.locator(".os-state").filter(has_text="NOT PUBLISHED").count() == 0
+            nojs.goto(site+"learn/quick-start/")
+            assert nojs.locator("h1").inner_text() == "Your first mix"
+            assert nojs.locator("article section").count() >= 3
+            assert nojs.locator(".related a").count() >= 3
             nojs.close()
 
             def entry(suffix):

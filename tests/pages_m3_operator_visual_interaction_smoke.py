@@ -100,8 +100,8 @@ def interactions(page):
     assert placeholder.evaluate("e=>getComputedStyle(e).pointerEvents")=="none"
     lane=placeholder.bounding_box()
     key=power.bounding_box()
-    assert lane and key and abs(lane["width"]-21)<.6 and abs(key["width"]-21)<.6, (lane,key)
-    assert abs(lane["height"]-17)<.6 and abs(key["height"]-17)<.6,(lane,key)
+    assert lane and key and abs(lane["width"]-24)<.6 and abs(key["width"]-24)<.6, (lane,key)
+    assert abs(lane["height"]-24)<.6 and abs(key["height"]-24)<.6,(lane,key)
     vacant=empty.locator('.fx-pick').bounding_box()
     installed=occupied.locator('.fx-pick').bounding_box()
     assert abs(vacant['x']-installed['x'])<=1.25,(vacant,installed,lane,key)
@@ -138,7 +138,7 @@ def interactions(page):
         receiver.click()
     receiver=page.locator('#tracks .strip[data-id="4"] .wire-node-in')
     assert receiver.is_enabled(),"multi-wire receiving IN unexpectedly disabled"
-    assert "2 incoming" in receiver.get_attribute("title"),receiver.get_attribute("title")
+    assert "2 incoming" in receiver.get_attribute("aria-description"),receiver.get_attribute("aria-description")
     receiver.click()
     assert not page.locator("#wireWorkspace").is_hidden(),"receiver inspector did not open"
     routes=page.locator('#wireWsList [data-ws-inspect]')

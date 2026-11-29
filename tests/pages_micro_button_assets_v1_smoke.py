@@ -77,7 +77,7 @@ def state(el):
          bg:s.backgroundImage,pos:s.backgroundPosition,size:s.backgroundSize,
          color:s.color,shadow:s.boxShadow,transform:s.transform,
          duration:s.transitionDuration,alpha:s.backgroundColor,radius:s.borderRadius,
-         pressed:el.getAttribute('aria-pressed')};
+         pressed:el.getAttribute('aria-pressed'),led:s.getPropertyValue('--fx-led').trim(),face:getComputedStyle(el,'::after').backgroundImage,faceRadius:getComputedStyle(el,'::after').borderRadius};
     }""")
 
 def stable(a,b):
@@ -97,19 +97,29 @@ def test_page(browser,url,label):
             loc=row.locator('[data-util-kind="'+kind+'"]').first
             assert loc.count()==1,(label,width,kind)
             s=state(loc)
-            assert (FORMAT if kind=='format' else SQUARE) in s['bg'],(label,kind,s)
+            recessed=label=='approved-png' and kind in ('fx-main','fx-slot','fx-remove')
+            if recessed:
+                assert s['bg']=='none' and 'data:image/svg+xml' in s['face'] and s['faceRadius']=='50%',(label,kind,s)
+                assert s['led']==('#38f568' if s['pressed']=='true' else '#34393b'),(label,kind,s)
+                if kind in ('fx-main','fx-slot'):
+                    assert s['color']==('rgb(56, 245, 104)' if s['pressed']=='true' else 'rgb(155, 168, 174)'),(label,kind,s)
+            else:
+                assert (FORMAT if kind=='format' else SQUARE) in s['bg'],(label,kind,s)
             assert s['alpha']=='rgba(0, 0, 0, 0)',(label,kind,s)
             assert s['transform']=='none' and s['duration']=='0s',(label,kind,s)
             assert s['shadow']=='none',(label,kind,s)
-            assert s['h']==(15 if kind=='format' else 17),(label,kind,s)
-            assert s['w']==(25 if kind=='format' else (21 if label=='approved-png' else 17)),(label,kind,s)
+            assert s['h']==(15 if kind=='format' else 24 if recessed else 17),(label,kind,s)
+            assert s['w']==(25 if kind=='format' else (24 if recessed else 21 if label=='approved-png' else 17)),(label,kind,s)
             assert s['radius']==('4px' if label=='approved-png' else '0px'),(label,kind,s)
-            assert s['pos'].startswith(('100%' if s['pressed']=='true' else '0%')+' '),(label,kind,s)
+            if not recessed:
+                assert s['pos'].startswith(('100%' if s['pressed']=='true' else '0%')+' '),(label,kind,s)
             before[kind]=s
-            if kind in ('fx-main','fx-slot') and s['pressed']=='true':
+            if not recessed and kind in ('fx-main','fx-slot') and s['pressed']=='true':
                 assert s['color']=='rgb(22, 62, 43)',(label,width,kind,'active glyph must stay dark')
             if kind=='fx-remove':
-                assert s['color']=='rgb(164, 73, 78)',(label,width,'delete OFF must be muted red, not black',s['color'])
+                assert s['pressed'] is None,(label,width,'remove must never latch',s)
+                expected_ink='rgb(193, 184, 187)' if recessed else 'rgb(164, 73, 78)'
+                assert s['color']==expected_ink,(label,width,'delete idle ink',s)
         for kind in ('fx-main','phase','format'):
             loc=row.locator('[data-util-kind="'+kind+'"]').first
             old=loc.get_attribute('aria-pressed')
@@ -117,27 +127,73 @@ def test_page(browser,url,label):
             loc=row.locator('[data-util-kind="'+kind+'"]').first
             on=state(loc)
             assert on['pressed']!=old,(label,kind,on)
-            assert on['pos'].startswith(('0%' if old=='true' else '100%')+' '),(label,kind,on)
+            if label=='approved-png' and kind=='fx-main':
+                assert on['led']==('#34393b' if old=='true' else '#38f568'),(label,kind,on)
+            else:
+                assert on['pos'].startswith(('0%' if old=='true' else '100%')+' '),(label,kind,on)
             assert stable(before[kind],on),(label,kind,'ON displaced physical key')
-            if kind=='fx-main' and on['pressed']=='true':
+            if label!='approved-png' and kind=='fx-main' and on['pressed']=='true':
                 assert on['color']=='rgb(22, 62, 43)',(label,kind,'white icon on green cap',on['color'])
             loc.click()
             off=state(row.locator('[data-util-kind="'+kind+'"]').first)
             assert off['pressed']==old and stable(before[kind],off),(label,kind,off)
-        # The live trash icon must match the supplied delete_forever SVG path.
+        # Preserve the historical icon; the deployed micro delete is a bold X.
         trash_path='M9.4,16.5L12,13.9l2.6,2.6L16,15.1l-2.6-2.6L16,9.9L14.6,8.5L12,11.1L9.4,8.5L8,9.9l2.6,2.6L8,15.1l1.4,1.4ZM7,21q-0.82,0-1.41-0.59T5,19V6H4V4H9V3h6V4h5V6H19V19q0,0.82-0.59,1.41T17,21H7ZM17,6H7V19H17V6ZM7,6V19V6Z'
         glyph=row.locator('[data-util-kind="fx-remove"] svg path').first
-        assert glyph.get_attribute('d')==trash_path,(label,width,'delete graphic must be exact supplied SVG')
+        if label=='approved-png':
+            assert glyph.get_attribute('d')=='M6 6l12 12M18 6L6 18'
+            for kind, size, path in (('fx-main',13.5,'M7 5.5a9 9 0 1 0 10 0M12 2v10'),
+                                     ('fx-slot',13.5,'M7 5.5a9 9 0 1 0 10 0M12 2v10'),
+                                     ('fx-remove',14,'M6 6l12 12M18 6L6 18')):
+                icon=row.locator('[data-util-kind="'+kind+'"] svg').first
+                actual=icon.evaluate("""e=>{
+                    const r=e.getBoundingClientRect(),b=e.parentElement.getBoundingClientRect(),
+                      p=e.querySelector('path'),s=getComputedStyle(p),bb=p.getBBox(),
+                      ctm=p.getScreenCTM(),ink=new DOMPoint(bb.x+bb.width/2,bb.y+bb.height/2).matrixTransform(ctm),
+                      face=getComputedStyle(e.parentElement,'::after');
+                    return {w:r.width,h:r.height,path:p.getAttribute('d'),stroke:s.strokeWidth,
+                      cap:s.strokeLinecap,fill:s.fill,
+                      dx:r.x+r.width/2-b.x-b.width/2,dy:r.y+r.height/2-b.y-b.height/2,
+                      inkX:ink.x-b.x-b.width/2,inkY:ink.y-b.y-b.height/2,
+                      face:[face.width,face.height,face.left,face.top,face.transform]};
+                }""")
+                assert abs(actual['w']-size)<.05 and abs(actual['h']-size)<.05,(width,kind,actual)
+                assert (actual['path'],actual['stroke'],actual['cap'],actual['fill'])==(path,'3.2px','round','none'),(width,kind,actual)
+                assert max(abs(actual[k]) for k in ('dx','dy','inkX','inkY'))<=.1,(width,kind,'off-centre SVG/painted path',actual)
+                assert actual['face'][:2]==['22px','22px'] and actual['face'][4]=='matrix(1, 0, 0, 1, -11, -11)',(width,kind,actual)
+            if width==1680:
+                page.screenshot(path='pages-native-micro-assets-1680.png')
+        else:
+            assert glyph.get_attribute('d')==trash_path,(label,width,'historical trash graphic drift')
         # Remove is NEVER latched. It shows a brief red pressed frame.
         remove=row.locator('[data-util-kind="fx-remove"]').first
         box=remove.bounding_box()
         page.mouse.move(box['x']+box['width']/2,box['y']+box['height']/2)
         page.mouse.down()
         held=state(remove)
-        assert held['pos'].startswith('100% '),(label,'remove momentary',held)
-        assert held['color']=='rgb(255, 255, 255)',(label,'remove pressed icon',held['color'])
+        if label=='approved-png':
+            assert held['led']=='#e83c48' and held['color']=='rgb(255, 115, 123)',(label,'remove red only while pressed',held)
+            assert held['bg']=='none' and '%23e83c48' in held['face'],(label,'red recess actually rendered',held)
+            assert held['pressed'] is None,(label,'remove must never latch',held)
+        else:
+            assert held['pos'].startswith('100% '),(label,'remove momentary',held)
+            assert held['color']=='rgb(255, 255, 255)',(label,'remove pressed icon',held['color'])
         assert stable(before['fx-remove'],held)
-        page.mouse.up()
+        if label=='approved-png':
+            # Releasing outside the action cancels a press and restores the
+            # neutral material, with no lost insert or persisted red state.
+            count=row.locator('[data-util-kind="fx-remove"]').count()
+            page.mouse.move(0,0)
+            page.mouse.up()
+            assert row.locator('[data-util-kind="fx-remove"]').count()==count
+            released=state(remove)
+            assert released['led']=='#34393b' and released['pressed'] is None, released
+            assert stable(before['fx-remove'],released)
+            # The existing delete action still removes exactly one effect.
+            remove.click()
+            assert row.locator('[data-util-kind="fx-remove"]').count()==count-1
+        else:
+            page.mouse.up()
         assert page.locator('#tracks .strip[data-id="1"] .wire-node-out').count()==1
         assert page.locator('#tracks .strip[data-id="3"] .wire-node-in').count()==1
         assert page.locator('#wireLayer').count()==1
@@ -148,8 +204,6 @@ def test_page(browser,url,label):
             assert 'gradient' in state(toolbar)['bg'],(label,'flexible toolbar material replaced')
         mute=page.locator('#tracks .strip[data-id="1"] [data-hw-kind="mute"]')
         assert mute.count()==1,(label,'approved M/S/P removed')
-        if label=='approved-png' and width==1680:
-            page.screenshot(path='pages-native-micro-assets-1680.png')
         assert not errors,(label,width,errors)
         page.close()
 

@@ -186,10 +186,17 @@ def main():
             assert page.locator(".mx-peq .mx-fxp-manage").is_disabled()
             page.wait_for_function("""()=>document.querySelector('.mx-peq-global')
                 ?.dataset.fxState==='on'&&getComputedStyle(
-                document.querySelector('.mx-peq-global')).color==='rgb(118, 240, 185)'""")
+                document.querySelector('.mx-peq-global')).color==='rgb(56, 245, 104)'""")
             assert page.locator(".mx-peq-global").get_attribute("aria-pressed")=="true"
             power=page.locator(".mx-peq-global")
-            assert power.evaluate("(el)=>getComputedStyle(el).color")=="rgb(118, 240, 185)"
+            geometry=power.evaluate("""e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e,'::before'),f=getComputedStyle(e,'::after');
+                return {w:r.width,h:r.height,glyph:[s.width,s.height,s.left,s.top,s.transform],
+                  face:[f.width,f.height,f.left,f.top,f.transform],mask:s.maskImage,font:getComputedStyle(e).fontSize};}""")
+            assert geometry['w']==26 and geometry['h']==24,geometry
+            assert geometry['face']==['24px','24px','13px','12px','matrix(1, 0, 0, 1, -12, -12)'],geometry
+            assert all(abs(float(v.removesuffix('px'))-12.99)<.05 for v in geometry['glyph'][:2]),geometry
+            assert geometry['glyph'][2:4]==['13px','12px'] and 'data:image/svg+xml' in geometry['mask'] and geometry['font']=='0px',geometry
+            assert power.evaluate("(el)=>getComputedStyle(el).color")=="rgb(56, 245, 104)"
             # The native EQ Power must reflect accepted insertion bypass and
             # parent rack bypass; do not derive state from optimistic clicks.
             state["graph"]["channels"][0]["inserts"][0]["bypassed"]=True
@@ -197,7 +204,7 @@ def main():
             emit(page,"arMixConsoleSnapshot",state)
             page.wait_for_function("""()=>document.querySelector('.mx-peq-global')
                 ?.dataset.fxState==='off'&&getComputedStyle(
-                document.querySelector('.mx-peq-global')).color==='rgb(233, 155, 159)'""")
+                document.querySelector('.mx-peq-global')).color==='rgb(155, 168, 174)'""")
             assert power.get_attribute("aria-pressed")=="false"
             state["graph"]["channels"][0]["inserts"][0]["bypassed"]=False
             state["graph"]["channels"][0]["fxRackBypassed"]=True
@@ -212,7 +219,7 @@ def main():
             emit(page,"arMixConsoleSnapshot",state)
             page.wait_for_function("""()=>document.querySelector('.mx-peq-global')
                 ?.dataset.fxState==='on'&&getComputedStyle(
-                document.querySelector('.mx-peq-global')).color==='rgb(118, 240, 185)'""")
+                document.querySelector('.mx-peq-global')).color==='rgb(56, 245, 104)'""")
             assert not power.is_disabled()
             # The shared overlay requires explicit native global A/B readback.
             # Prove fail-closed on missing evidence and recovery on restoration;

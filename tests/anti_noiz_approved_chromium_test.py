@@ -72,7 +72,13 @@ def assert_p1_geometry(root):
     assert max(m["w"] for m in modes)-min(m["w"] for m in modes)<=1,geometry
     assert max(m["h"] for m in modes)-min(m["h"] for m in modes)<=1,geometry
     assert all(abs(modes[i]["x"]+modes[i]["w"]-modes[i+1]["x"])<=1 for i in range(3)),geometry
-    assert all(r==geometry["radius"] for r in geometry["radii"]),geometry
+    # The owner-approved shared physical power button is circular; the
+    # other Anti Noiz surfaces retain the editor's rectangular radius.
+    expected_radii=[geometry["radius"]]*7
+    expected_radii[2]="50%"
+    assert geometry["radii"]==expected_radii,geometry
+    power=root.locator('[data-power]')
+    assert power.evaluate("e=>{const s=getComputedStyle(e,'::after');return s.width==='24px'&&s.height==='24px'&&s.borderTopLeftRadius==='50%';}"), 'shared circular metallic power face'
 
 def assert_full_composition(root):
     g=root.evaluate("""el=>{

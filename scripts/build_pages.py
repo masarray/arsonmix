@@ -3,6 +3,7 @@ from pathlib import Path
 import argparse,os,json,shutil,subprocess,sys
 from pages_public_origin import normalize_public_url, render_landing_metadata, sitemap_xml, robots_txt
 from public_fx_pages import build_fx_pages
+from public_academy import build_academy
 from compile_approved_css import optimize_assets
 from approved_fx_rack_power import apply_authoritative_fx_power
 from approved_fx_rack_interaction import apply_fx_rack_interaction
@@ -10,6 +11,7 @@ from compose_native_peq import apply_native_peq
 from compose_operator_ux import apply_operator_ux
 from compose_clean_ribbon import apply_clean_ribbon
 from compose_rounded_micro_keys import apply_rounded_micro_keys
+from compose_idle_mixer import apply_idle_mixer_policy, apply_idle_mixer_chrome
 ROOT=Path(__file__).resolve().parents[1]
 p=argparse.ArgumentParser()
 p.add_argument('--out',default='dist-pages')
@@ -38,6 +40,7 @@ landing.write_text(render_landing_metadata(landing.read_text(encoding='utf-8'),p
 # Eight real, HTML-first effect guide pages: crawlable and separate from the
 # ONE approved interactive /preview/ GUI. Full venue scenes only on detail.
 build_fx_pages(dst, public_url)
+build_academy(dst, public_url)
 # One logo source, one deterministic build for all web/PWA/favicon resources.
 subprocess.run([sys.executable,str(ROOT/'scripts/generate_brand_icons.py'),
                 '--source',str(ROOT/'assets/icon/brand-source-128.png'),
@@ -100,6 +103,8 @@ canonical_html=apply_native_peq(canonical_html)
 canonical_html=apply_operator_ux(canonical_html,buttons_dest/'assets')
 canonical_html=apply_clean_ribbon(canonical_html,buttons_dest/'assets')
 apply_rounded_micro_keys(buttons_dest/'assets')
+canonical_html=apply_idle_mixer_policy(canonical_html)
+apply_idle_mixer_chrome(buttons_dest/'assets')
 # The shipped UI is composed from inline JS as well as owner assets. Check all
 # inline code BEFORE packaging or deployment: a single unterminated string
 # otherwise leaves an empty mixer despite green source/PNG contract tests.

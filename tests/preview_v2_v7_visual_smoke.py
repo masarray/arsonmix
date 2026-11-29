@@ -80,13 +80,13 @@ def audit_geometry(page, title):
         const well=strips[0].querySelector('.fader-box');
         const before=getComputedStyle(well,'::before');
         const wellRgb=(before.backgroundColor.match(/[0-9]+/g)||[]).slice(0,3).map(Number);
-        const historicalFlat=before.backgroundImage==='none'&&wellRgb.length===3&&
+        const satinRecess=before.backgroundImage.includes('data:image/png;base64,')&&
+           before.backgroundImage.includes('linear-gradient')&&wellRgb.length===3&&
            Math.max(...wellRgb)<=46&&Math.min(...wellRgb)>=4;
-        // Owner-directed rollback: only the original V51 graphite cavity,
-        // exactly the surface accepted before V52/V54/V55. V52 bevel is
-        // explicitly disallowed; preserving old mechanics is intentional.
-        if(!historicalFlat || !before.boxShadow.includes('inset'))
-            problems.push('owner-restored flat graphite fader cavity missing');
+        // V2.4 owner-directed material change: preserve geometry/aperture
+        // but replace flat graphite with a shaded recessed brushed pocket.
+        if(!satinRecess || !before.boxShadow.includes('inset'))
+            problems.push('recessed brushed fader cavity missing');
         if(Math.abs(parseFloat(getComputedStyle(well,'::after').width)-5)>.7)
             problems.push('original 5px fader tail aperture missing');
         if(!getComputedStyle(strips[0]).boxShadow.includes('inset'))
@@ -109,7 +109,7 @@ def audit_geometry(page, title):
 
 
 def audit_v29_operator_collapse(page, label):
-    """Real published V60: one comfort layout, bounded fader-priority split.
+    """Real published V60: one comfort layout, balanced processing/fader split.
 
     Keep all eight actual operator fold combinations, not the obsolete V7
     fixed-viewport fader-height law. Legacy V7 geometry remains independently
@@ -184,8 +184,8 @@ def audit_v29_operator_collapse(page, label):
             if not any(target):
                 upper=rows["pan"]["strip"]["top"]-data["root"]["top"]
                 lower=rows["footer"]["strip"]["bottom"]-rows["pan"]["strip"]["top"]
-                assert rows["fx"]["strip"]["height"]>=124,(label,"V60 lost the reserved 125px FX bay",data)
-                assert -3<=lower-upper<=100,(label,"V60 tactile fader priority must be bounded",upper,lower,data)
+                assert rows["fx"]["strip"]["height"]>=149,(label,"V2 lost the reserved 150px FX bay",data)
+                assert -3<=lower-upper<=28,(label,"V2 spare fader allocation must be bounded",upper,lower,data)
             assert page.locator('#tracks .strip[data-id="5"] .wire-node-out').get_attribute("data-wire-main-edge")==initial_edge,(
                 label,status,"fold changed accepted MAIN EdgeId")
     finally:

@@ -27,20 +27,65 @@ def check_geometry(page,width,presentation):
  plate=rack.locator('.subhead')
  well=rack.locator('.fxslot-list')
  p=plate.bounding_box();w=well.bounding_box()
- assert p and w and p["height"]>0 and w["height"]>0,(width,presentation,p,w)
+ assert p and w and abs(p["height"]-30)<.6 and w["height"]>0,(width,presentation,p,w)
  assert abs(p["x"]-w["x"])<2 and abs(p["width"]-w["width"])<2,\
         (width,presentation,"FX plate and inset well must share side edges",p,w)
  assert abs((p["y"]+p["height"])-w["y"])<=2.1,\
         (width,presentation,"FX header disconnected from processor well",p,w)
  skin=plate.evaluate("""el=>({bg:getComputedStyle(el).backgroundImage,
      border:getComputedStyle(el).borderBottomWidth})""")
- assert skin["bg"]!="none" and skin["border"]=="1px",(width,presentation,skin)
+ assert 'data:image/png;base64,' in skin['bg'] and skin['border']=='1px',(width,presentation,'missing approved grain',skin['bg'][:120])
+ assert well.evaluate('e=>getComputedStyle(e).backgroundColor')=='rgb(17, 20, 22)',(width,presentation,'black inset well')
  assert page.locator('.section-rail .rail-cell.fx .rail-svg-icon').evaluate(
   "el=>Math.round(el.getBoundingClientRect().width)")==16,(width,presentation,"oversized FX rail icon")
+ # Actual computed cascade, not just presence of a grain declaration.
+ # Every flush face shares the strip's underlying material; mounted zones
+ # have their own material. Keep instrument recess and cap independent.
+ for strip in (root,page.locator('#master .strip')):
+  material=strip.evaluate("""e=>{
+   const read=(n,p=null)=>{const s=getComputedStyle(n,p);
+    return {grain:s.backgroundImage.includes('data:image/png;base64,'),
+     image:s.backgroundImage==='none',gradient:s.backgroundImage.includes('linear-gradient'),size:s.backgroundSize,color:s.backgroundColor,shadow:s.boxShadow,pointer:s.pointerEvents,z:s.zIndex,content:s.content};};
+   return {body:read(e),...Object.fromEntries(
+    ['route-section','pan-section','send-section','switch-section','fader-section',
+     'fader-workspace','fader-box','fader-head','meter-box','bottom-section']
+     .map(k=>[k,read(e.querySelector('.'+k))])),
+    cavity:read(e.querySelector('.fader-box'),'::before'),glass:read(e.querySelector('.meter-box'),'::after')};
+  }""")
+  for k in ('body','switch-section','fader-section'):
+   assert material[k]['grain'] and material[k]['size'].split(', ')[1]=='256px 128px',(width,presentation,k,material[k])
+  for k in ('route-section','pan-section','send-section','bottom-section','fader-workspace'):
+   assert material[k]['image'] and material[k]['color']=='rgba(0, 0, 0, 0)',(width,presentation,k,material[k])
+  assert material['fader-box']['color']=='rgb(40, 43, 45)',(width,presentation,material['fader-box'])
+  assert material['cavity']['grain'] and 'inset' in material['cavity']['shadow'],(width,presentation,material['cavity'])
+  assert material['fader-head']['color']=='rgb(23, 26, 28)' and 'inset' in material['fader-head']['shadow'],(width,presentation,material['fader-head'])
+  assert material['meter-box']['color']=='rgb(9, 12, 14)' and 'inset' in material['meter-box']['shadow'],(width,presentation,material['meter-box'])
+  assert material['glass']['gradient'] and not material['glass']['grain'] and material['glass']['pointer']=='none' and material['glass']['z']=='5' and material['glass']['content']!='none',(width,presentation,material['glass'])
+  assert '180deg' in strip.locator('.meter-box').evaluate("e=>getComputedStyle(e,'::after').backgroundImage") and material['glass']['size']=='100% 3px' and material['glass']['shadow'].count('inset')==3,(width,presentation,'edge-only polished lens',material['glass'])
+  assert material['fader-section']['shadow'].count('inset')==3,(width,presentation,'recessed fader deck',material['fader-section'])
+  if not page.locator('.console-body').evaluate("e=>e.classList.contains('collapsed-send')"):
+   for k in ('.wire-deck','.wire-tray'):
+    if strip.locator(k).count()==0 and strip!=root: continue # MAIN may have no patch tray
+    assert strip.locator(k).first.evaluate("e=>getComputedStyle(e).backgroundImage.includes('data:image/png;base64,')"),(width,presentation,k,'legacy WIRE paint')
+ assert page.locator('.section-rail').first.evaluate("e=>getComputedStyle(e).backgroundImage.includes('data:image/png;base64,')"),(width,presentation,'rail material')
+ nav=page.locator('.window-title.armix-ribbon-nav')
+ commands=page.locator('#armix-ribbon-commands')
+ assert nav.evaluate("e=>{const s=getComputedStyle(e);return s.backgroundColor==='rgb(16, 21, 25)'&&s.borderBottomColor==='rgba(0, 0, 0, 0)';}"),(width,presentation,'unbroken titlebar')
+ assert commands.evaluate("e=>{const s=getComputedStyle(e);return s.backgroundImage.includes('linear-gradient')&&s.backgroundColor==='rgb(9, 12, 14)'&&s.borderBottomColor==='rgb(47, 169, 200)'&&s.borderBottomWidth==='2px';}"),(width,presentation,'cyan boundary below command bar')
+ assert abs(nav.bounding_box()['y']+nav.bounding_box()['height']-commands.bounding_box()['y'])<1,(width,presentation,'ribbon seam')
+ assert page.locator('#armix-ribbon-commands').evaluate("""e=>{const s=getComputedStyle(e,'::after');return s.content!=='none'&&s.pointerEvents==='none'&&s.backgroundImage.includes('180deg')&&s.boxShadow.split('inset').length===3&&s.filter==='none'&&s.backdropFilter==='none';}"""),(width,presentation,'polished ribbon cover must be static and pointer-transparent')
  assert page.locator("#master .strip .fx-section").count()==1, \
         (width,presentation,"pinned Master has no rack")
  for channel in ('1',):
   root=page.locator(f'#tracks .strip[data-id="{channel}"]')
+  assert root.locator('.fx-section.is-rack-v2 .fx-capacity').count()==1
+  occupied=root.locator('.fxslot-row:not(.is-empty)').first
+  if occupied.count():
+   metrics=occupied.evaluate("""e=>{const s=getComputedStyle(e),n=e.querySelector('.fx-pick'),p=getComputedStyle(n),b=e.getBoundingClientRect();
+    return {h:b.height,font:p.fontSize,ink:p.color,background:s.backgroundImage,title:e.querySelectorAll('[title]').length};}""")
+   assert metrics['h']==30 and metrics['font']=='12px' and metrics['title']==0,(width,presentation,metrics)
+   assert 'data:image/png;base64,' in metrics['background'],(width,presentation,'brushed slot lost',metrics['background'][:120])
+   assert occupied.evaluate('e=>getComputedStyle(e).borderRadius')=='2px',(width,presentation,'machined edge lost')
   assert root.locator('.fx-grip').count()==0,(width,presentation,"obsolete grip visible")
   for row in root.locator('.fxslot-row').all():
    assert row.get_attribute("draggable") is None,(width,presentation,"native HTML DnD must stay disabled")
@@ -51,6 +96,7 @@ def check_geometry(page,width,presentation):
    assert power.count()==remove.count()==name.count()==1
    p=power.bounding_box();r=remove.bounding_box();n=name.bounding_box()
    assert p and n and r and p["x"]+p["width"]<=n["x"]+1 and n["x"]+n["width"]<=r["x"]+1
+   assert all(abs(b[d]-24)<.6 for b in (p,r) for d in ("width","height")),(width,presentation,p,r)
    assert name.get_attribute("draggable") is None
    assert name.get_attribute("aria-label"),"FX name retains accessible editor activation"
    assert row.evaluate("e=>getComputedStyle(e).cursor")=="grab"

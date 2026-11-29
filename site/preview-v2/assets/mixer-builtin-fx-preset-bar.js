@@ -30,8 +30,8 @@ function create(adapter){
  const saveAs=make("button","mx-fxp-button mx-fxp-save-as","+ Save As");
  const manage=make("button","mx-fxp-button mx-fxp-manage","···");
  saveAs.type=manage.type="button";
- saveAs.title="Save current accepted sound as My Preset";
- manage.title="Manage selected user preset";
+ saveAs.ariaDescription="Save current accepted sound as My Preset";
+ manage.ariaDescription="Manage selected user preset";
  saveAs.setAttribute("aria-label","Save As user preset");
  manage.setAttribute("aria-label","Manage selected user preset");
  saveAs.disabled=manage.disabled=true;
