@@ -78,7 +78,16 @@ def main():
         card=page.locator("#armixHotkeyCard")
         assert card.is_visible()
         assert "Stereo Mode" in card.locator("#armixHkTarget").inner_text()
-        page.keyboard.press("Control+Shift+F5")
+        # OBS-style plain F12, numpad, ordinary keys and Shift-only chords
+        # are captured without a compulsory Ctrl/Alt modifier.
+        for key,label in [("F12","F12"),("Numpad1","Num 1"),("a","A"),
+                          ("Shift+F5","Shift + F5"),("Space","Space"),("Escape","Esc"),
+                          ("Enter","Enter")]:
+            page.keyboard.press(key)
+            assert card.is_visible()
+            assert card.locator("#armixHkChord").inner_text()==label
+            assert card.locator("[data-hk-save]").is_enabled()
+        page.keyboard.press("F12")
         card.locator("[data-hk-save]").click()
         reg=page.evaluate("""()=>window.__events.filter(e=>
             e.name==='arMixHotkeyIntent'&&e.payload.operation==='REGISTER')
@@ -89,7 +98,7 @@ def main():
         assert mapping["catalogId"]=="vendor-vst3|class-7"
         assert mapping["paramId"]=="class:8" and mapping["paramName"]=="Stereo Mode"
         assert mapping["operation"]=="SET_FX_PARAM_TOGGLE"
-        assert mapping["vk"]==0x74 and mapping["modifiers"]==6
+        assert mapping["vk"]==0x7b and mapping["modifiers"]==0
         # A native ACK alone is not accepted as persistent success.
         assert card.is_visible()
         registered={**mapping,"status":"REGISTERED"}

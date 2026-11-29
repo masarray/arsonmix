@@ -756,6 +756,7 @@ public:
               })
               .withEventListener ("arMixHotkeyCapture", [this] (juce::var args) {
                   hotkeys_.setCaptureMode(args.getProperty("enabled",false)==juce::var(true));
+                  hotkeyPollTimer_.sync();
               })
               .withEventListener ("arMixFxParameterHotkeyInspect", [this] (juce::var args) {
                   inspectFxParameterHotkey(args);
@@ -1074,7 +1075,8 @@ public:
 #endif
         sessionLifecycleShuttingDown_=true;
         engine_.cancelDeferredRetirement();pendingRetirementControl_.reset();
-        hotkeys_.detach(); // release global keys before the JUCE HWND disappears
+        hotkeyPollTimer_.stopTimer();
+        hotkeys_.detach(); // stop observing before the JUCE HWND disappears
         stopTimer();
 #if defined(_WIN32)
         if (powerNoticeHwnd_) {
@@ -1166,6 +1168,18 @@ private:
     std::function<juce::var(const juce::var&)> onUpdateCenter_;
     Browser browser_;
     armix::hotkey::Registry hotkeys_{settingsDirectory()};
+    // One control-only timer, active only while mappings exist. Independent
+    // of the slower GUI snapshot timer; never a keyboard hook or RT worker.
+    struct HotkeyPollTimer final : juce::Timer {
+        explicit HotkeyPollTimer(armix::hotkey::Registry& owner):registry(owner){}
+        void sync() {
+            if(registry.hasActiveBindings()) {
+                if(!isTimerRunning())startTimer(10);
+            } else stopTimer();
+        }
+        void timerCallback() override {registry.poll();}
+        armix::hotkey::Registry& registry;
+    } hotkeyPollTimer_{hotkeys_};
     juce::StringArray consumedHotkeyRequests_;
     std::uint64_t firedHotkeySerial_=0;
     armix::storage::StudioBackup::Worker studioBackupWorker_;
@@ -3019,8 +3033,8 @@ private:
     }
 
     // Native hotkeys share the accepted ChannelId mixer control path.
-    // WM_HOTKEY is delivered on the JUCE message thread even while the
-    // WebView is minimized, and never synthesizes a browser mouse click.
+    // Non-exclusive native keyboard observation dispatches on CONTROL even
+    // while the WebView is minimized; no synthesized browser mouse click.
     void sendHotkeyRegistry(const juce::String& requestId={},
                             const juce::String& error={}) {
         auto state=hotkeys_.snapshot();
@@ -3087,7 +3101,8 @@ private:
         const auto action=args.getProperty("operation","").toString();
         const auto requestId=args.getProperty("requestId","").toString();
         if(action=="LIST")return sendHotkeyRegistry();
-        // Capture releases OS chords; restore registrations before Save.
+        // Resume observation with a fresh edge baseline; a held capture key
+        // cannot fire when the mapping is saved.
         hotkeys_.setCaptureMode(false);
         juce::String error;
         if(requestId.isEmpty()||requestId.length()>96 ||
@@ -3120,6 +3135,7 @@ private:
                 if(error.isEmpty())error=hotkeys_.upsert(std::move(plan.mapping));
             } else error="UNSUPPORTED_HOTKEY_OPERATION";
         }
+        hotkeyPollTimer_.sync();
         sendHotkeyRegistry(requestId,error);
     }
 
@@ -13281,6 +13297,7 @@ private:
         if (!updaterProbeMode_)
             if(auto* peer=getPeer()) {
                 hotkeys_.attach(peer->getNativeHandle());
+                hotkeyPollTimer_.sync();
                 attachAudioPowerNotifications(peer->getNativeHandle());
             }
 #endif

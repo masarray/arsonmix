@@ -67,11 +67,29 @@ int main() {
     assert(!Registry::decode(brokenSlot,restoredSlot));
     auto invalid=mute;
     invalid.channelId="";assert(!Registry::valid(invalid));
-    invalid=mute;invalid.modifiers=4;assert(!Registry::valid(invalid));
-    invalid=mute;invalid.vk=0x7b;assert(!Registry::valid(invalid)); // F12 reserved
+    invalid=mute;invalid.modifiers=4;assert(Registry::valid(invalid));
+    invalid=mute;invalid.modifiers=0;assert(Registry::valid(invalid));
+    invalid=mute;invalid.vk=0x7b;assert(Registry::valid(invalid)); // F12 is no longer registered exclusively
+    invalid=mute;invalid.vk=0x87;assert(Registry::valid(invalid)); // F24
+    invalid=mute;invalid.vk=0x62;assert(Registry::valid(invalid)); // numpad
+    invalid=mute;invalid.vk=0x20;assert(Registry::valid(invalid)); // Space
+    invalid=mute;invalid.vk=0x10;assert(!Registry::valid(invalid)); // modifier alone
     invalid=mute;invalid.scope="APP";assert(!Registry::valid(invalid));
     invalid=mute;invalid.operation="DELETE_CHANNEL";assert(!Registry::valid(invalid));
-    invalid=mute;invalid.modifiers=10;assert(!Registry::valid(invalid)); // WIN key
+    invalid=mute;invalid.modifiers=10;assert(Registry::valid(invalid)); // Win + Ctrl
+    invalid=mute;invalid.modifiers=16;assert(!Registry::valid(invalid));
+    armix::hotkey::PressEdge edge;
+    assert(!edge.observe(true,true)); // held at activation
+    assert(!edge.observe(false,true));
+    assert(edge.observe(true,true));
+    assert(!edge.observe(true,true)); // held/auto-repeat
+    assert(!edge.observe(true,false)); // modifier change
+    assert(!edge.observe(true,true)); // no retrigger on modifier release
+    assert(!edge.observe(false,true));
+    assert(!edge.observe(true,false)); // wrong modifiers
+    assert(!edge.observe(true,true)); // still held
+    assert(!edge.observe(false,true));
+    assert(edge.observe(true,true));
     Mapping roundtrip;
     assert(Registry::decode(Registry::encode(mute),roundtrip));
     assert(roundtrip.channelId=="5"&&roundtrip.operation=="SET_MUTE");
@@ -87,7 +105,27 @@ int main() {
         assert(window!=nullptr);
         registry.attach(window);
         assert(registry.attached());
+        // Even a chord already reserved by another native app is accepted.
+        // No real keyboard injection; verify dispatch with a deterministic reader.
+        const bool reserved=::RegisterHotKey(window,1,MOD_CONTROL|MOD_SHIFT,0x77)!=0;
         assert(registry.upsert(mute).isEmpty());
+        if(reserved)::UnregisterHotKey(window,1);
+        int firedCount=0;
+        registry.setHandler([&](const Mapping& fired){
+            assert(fired.id=="m5");++firedCount;
+        });
+        bool held=false;
+        auto key=[&](int vk){return vk==mute.vk&&held;};
+        registry.pollKeys(6,key);
+        held=true;registry.pollKeys(6,key);registry.pollKeys(6,key);
+        assert(firedCount==1);
+        registry.setCaptureMode(true);registry.pollKeys(6,key);
+        registry.setCaptureMode(false);registry.pollKeys(6,key);
+        assert(firedCount==1); // held on capture completion
+        held=false;registry.pollKeys(6,key);
+        held=true;registry.pollKeys(6,key);
+        assert(firedCount==2);
+        registry.setHandler({});
         assert(registry.upsert(panic).isEmpty());
         assert(registry.upsert(rack).isEmpty());
         assert(registry.upsert(slot).isEmpty());

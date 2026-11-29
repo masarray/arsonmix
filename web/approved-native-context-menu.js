@@ -63,7 +63,7 @@
       '<div class="armix-hk-head"><span data-hk-title>ASSIGN HOTKEY</span><button type="button" data-hk-cancel aria-label="Close">×</button></div>'+
       '<div class="armix-hk-target" id="armixHkTarget"></div>'+
       '<div class="armix-hk-state">Please press Hotkey</div>'+
-      '<div class="armix-hk-chord" id="armixHkChord">Press Ctrl / Alt + key</div>'+
+      '<div class="armix-hk-chord" id="armixHkChord">Press any key or combination</div>'+
       '<div class="armix-hk-state" id="armixHkError" role="status"></div>'+
       '<div class="armix-hk-operations"><button type="button" data-hk-cancel>Cancel</button><button type="button" data-hk-save disabled>Save</button></div>';
     document.body.appendChild(hotkeyCard);
@@ -459,11 +459,28 @@
         mapping.operation==="SET_MUTE"?"Mute":"Solo";
       return (name||"Channel "+mapping.channelId)+" · "+suffix;
     }
+    const specialKeys={
+      Backspace:[8,"Backspace"],Tab:[9,"Tab"],Enter:[13,"Enter"],
+      NumpadEnter:[13,"Enter"],Pause:[19,"Pause"],CapsLock:[20,"Caps Lock"],
+      Escape:[27,"Esc"],Space:[32,"Space"],PageUp:[33,"Page Up"],
+      PageDown:[34,"Page Down"],End:[35,"End"],Home:[36,"Home"],
+      ArrowLeft:[37,"Left"],ArrowUp:[38,"Up"],ArrowRight:[39,"Right"],ArrowDown:[40,"Down"],
+      PrintScreen:[44,"Print Screen"],Insert:[45,"Insert"],Delete:[46,"Delete"],
+      NumpadMultiply:[106,"Num *"],NumpadAdd:[107,"Num +"],NumpadSubtract:[109,"Num −"],
+      NumpadDecimal:[110,"Num ."],NumpadDivide:[111,"Num /"],
+      NumLock:[144,"Num Lock"],ScrollLock:[145,"Scroll Lock"],
+      Semicolon:[186,";"],Equal:[187,"="],Comma:[188,","],Minus:[189,"-"],
+      Period:[190,"."],Slash:[191,"/"],Backquote:[192,"`"],
+      BracketLeft:[219,"["],Backslash:[220,"\\"],BracketRight:[221,"]"],
+      Quote:[222,"'"],IntlBackslash:[226,"Intl \\"]
+    };
     function shortcutLabel(vk,mods){
-      const label=vk>=0x70&&vk<=0x7a?"F"+(vk-0x6f):
-        String.fromCharCode(vk);
+      const special=Object.values(specialKeys).find(k=>k[0]===vk);
+      const label=vk>=0x70&&vk<=0x87?"F"+(vk-0x6f):
+        vk>=0x60&&vk<=0x69?"Num "+(vk-0x60):
+        special?special[1]:String.fromCharCode(vk);
       return [(mods&2)?"Ctrl":null,(mods&1)?"Alt":null,
-        (mods&4)?"Shift":null,label].filter(Boolean).join(" + ");
+        (mods&4)?"Shift":null,(mods&8)?"Win":null,label].filter(Boolean).join(" + ");
     }
     function openHotkeyRegister(){
       hotkeyRegister.hidden=false;
@@ -527,41 +544,42 @@
       hotkeyChord=editing?{vk:editing.vk,modifiers:editing.modifiers}:null;
       $("armixHkTarget").textContent=target.label;
       $("armixHkChord").textContent=hotkeyChord?
-        shortcutLabel(hotkeyChord.vk,hotkeyChord.modifiers):"Press Ctrl / Alt + key";
-      $("armixHkError").textContent="Global shortcuts work while ArSonMix is minimized";
+        shortcutLabel(hotkeyChord.vk,hotkeyChord.modifiers):"Press any key or combination";
+      $("armixHkError").textContent="Shared with OBS · works in background. Click Save to confirm.";
       hotkeyCard.querySelector("[data-hk-save]").disabled=!hotkeyChord;
       hotkeyCard.hidden=false;
       place(hotkeyCard,Math.round((innerWidth-286)/2),Math.round(innerHeight/3));
       setHotkeyCapture(true);
       hotkeyCard.tabIndex=-1;hotkeyCard.focus({preventScroll:true});
     }
-    function keyToVk(code){
-      if(/^Key[A-Z]$/.test(code))return code.charCodeAt(3);
+    function keyToVk(code,key){
+      if(/^Key[A-Z]$/.test(code))return /^[a-z]$/i.test(key)?key.toUpperCase().charCodeAt(0):code.charCodeAt(3);
       if(/^Digit[0-9]$/.test(code))return code.charCodeAt(5);
-      if(/^F([1-9]|1[01])$/.test(code))return 0x6f+Number(code.slice(1));
-      return null;
+      if(/^Numpad[0-9]$/.test(code))return 0x60+Number(code.slice(6));
+      if(/^F([1-9]|1[0-9]|2[0-4])$/.test(code))return 0x6f+Number(code.slice(1));
+      return specialKeys[code]?.[0]??null;
     }
     document.addEventListener("keydown",e=>{
       if(hotkeyCard.hidden)return;
       e.preventDefault();e.stopImmediatePropagation();
-      if(e.key==="Escape"){closeHotkeyCapture();return;}
-      if(e.key==="Enter"&&hotkeyChord){
-        hotkeyCard.querySelector("[data-hk-save]").click();return;
-      }
-      if(e.repeat)return;
-      const vk=keyToVk(e.code),modifiers=(e.altKey?1:0)|
-        (e.ctrlKey?2:0)|(e.shiftKey?4:0);
-      if(!vk || e.metaKey || e.getModifierState?.("AltGraph") ||
-         !(modifiers&3)){
-        hotkeyChord=null;$("armixHkChord").textContent="Invalid shortcut";
-        $("armixHkError").textContent="Use Ctrl or Alt + letter, digit or F1–F11; no Win/F12";
+      if(e.repeat||hotkeyPending)return;
+      // Modifier-only press is normal while composing a chord, not an error.
+      if(/^(Control|Alt|Shift|Meta)(Left|Right)$/.test(e.code)||e.key==="AltGraph")return;
+      const vk=keyToVk(e.code,e.key),modifiers=(e.altKey?1:0)|
+        (e.ctrlKey?2:0)|(e.shiftKey?4:0)|(e.metaKey?8:0);
+      if(!vk){
+        $("armixHkError").textContent="Key not recognized · press another key";
+        return;
       }else{
         hotkeyChord={vk,modifiers};
         $("armixHkChord").textContent=shortcutLabel(vk,modifiers);
-        $("armixHkError").textContent="Ready to register with Windows";
+        $("armixHkError").textContent="Ready to save · other applications keep receiving this key";
       }
       hotkeyCard.querySelector("[data-hk-save]").disabled=!hotkeyChord;
     },true);
+    // Do not leave all shortcuts paused after switching to another app
+    // with a capture dialog open. Pending Save retains its native ACK.
+    window.addEventListener("blur",()=>{if(!hotkeyCard.hidden&&!hotkeyPending)closeHotkeyCapture();});
     hotkeyCard.addEventListener("click",e=>{
       if(e.target.closest("[data-hk-cancel]"))return closeHotkeyCapture();
       if(!e.target.closest("[data-hk-save]")||!hotkeyTarget||!hotkeyChord||
@@ -602,7 +620,9 @@
       hotkeyEntries=state.entries;
       if(hotkeyPending&&state.requestId===hotkeyPending.requestId){
         if(state.status!=="ACCEPTED"){
-          $("armixHkError").textContent=state.errorCode||"Native registration rejected";
+          $("armixHkError").textContent=state.errorCode==="HOTKEY_ALREADY_MAPPED"?
+            "Already assigned in ArSonMix · edit the existing mapping or choose another key":
+            state.errorCode||"Native registration rejected";
           hotkeyRegister.querySelector("[data-hk-feedback]").textContent=
             state.errorCode||"Native registration rejected";
           hotkeyCard.querySelector("[data-hk-save]").disabled=!hotkeyChord;
