@@ -115,7 +115,11 @@
         "guide/channels/",
         "help/audio-crackling/"
       ],
-      "flow": [],
+      "flow": [
+        "Input GAIN",
+        "FADER",
+        "MAIN"
+      ],
       "image": "console-faders.jpg",
       "translation": "id/learn/mixing-basics/"
     },
@@ -188,7 +192,11 @@
         "workflows/live-vocals/",
         "learn/fx-chain/"
       ],
-      "flow": [],
+      "flow": [
+        "Input",
+        "FX processing",
+        "Output"
+      ],
       "image": null,
       "translation": "id/learn/audio-effects/"
     },
@@ -222,7 +230,11 @@
         "help/audio-latency/",
         "help/audio-crackling/"
       ],
-      "flow": [],
+      "flow": [
+        "Individual channels",
+        "Group BUS",
+        "MAIN"
+      ],
       "image": null,
       "translation": "id/learn/advanced-mixing/"
     },
@@ -324,7 +336,12 @@
         "help/audio-devices/",
         "learn/advanced-mixing/"
       ],
-      "flow": [],
+      "flow": [
+        "Microphone",
+        "Input device / pin",
+        "Mixer",
+        "Output device / pin"
+      ],
       "image": null,
       "translation": "id/guide/audio-setup/"
     },
@@ -461,7 +478,12 @@
         "guide/sends-on-faders/",
         "workflows/mix-minus/"
       ],
-      "flow": [],
+      "flow": [
+        "Source",
+        "SEND / WIRE",
+        "BUS",
+        "MAIN"
+      ],
       "image": null,
       "translation": "id/guide/aux-bus-send/"
     },
@@ -497,7 +519,11 @@
         "workflows/low-latency-streaming/",
         "workflows/mix-minus/"
       ],
-      "flow": [],
+      "flow": [
+        "Input channel",
+        "Monitor mix",
+        "Listening device"
+      ],
       "image": null,
       "translation": "id/guide/monitoring/"
     },
@@ -546,7 +572,12 @@
         "guide/fx-guitar-fx/",
         "learn/fx-chain/"
       ],
-      "flow": [],
+      "flow": [
+        "Source",
+        "Insert 1",
+        "Insert 2",
+        "Channel output"
+      ],
       "image": null,
       "translation": "id/guide/plugin-manager/",
       "controls": [
@@ -606,7 +637,12 @@
         "learn/mixing-basics/",
         "guide/sessions/"
       ],
-      "flow": [],
+      "flow": [
+        "Music file",
+        "Player channel",
+        "MAIN",
+        "Listening output"
+      ],
       "image": null,
       "translation": "id/guide/arson-player/"
     },
@@ -640,7 +676,11 @@
         "help/plugin-issues/",
         "guide/audio-setup/"
       ],
-      "flow": [],
+      "flow": [
+        "Working mix",
+        "Save .smix",
+        "Reopen and verify"
+      ],
       "image": null,
       "translation": "id/guide/sessions/"
     },
@@ -714,7 +754,12 @@
         "effects/channel-eq/",
         "workflows/podcast/"
       ],
-      "flow": [],
+      "flow": [
+        "Microphone",
+        "EQ / compressor",
+        "Vocal FX",
+        "MAIN"
+      ],
       "image": null,
       "translation": "id/workflows/live-vocals/"
     },
@@ -795,7 +840,12 @@
         "help/audio-latency/",
         "guide/plugin-manager/"
       ],
-      "flow": [],
+      "flow": [
+        "Guitar",
+        "Audio interface",
+        "Guitar FX",
+        "MAIN"
+      ],
       "image": null,
       "translation": "id/workflows/guitar/"
     },
@@ -868,7 +918,12 @@
         "guide/monitoring/",
         "help/audio-crackling/"
       ],
-      "flow": [],
+      "flow": [
+        "Input buffer",
+        "Processing",
+        "Output buffer",
+        "Headphones"
+      ],
       "image": null,
       "translation": "id/help/audio-latency/"
     },
@@ -902,7 +957,12 @@
         "learn/advanced-mixing/",
         "help/audio-devices/"
       ],
-      "flow": [],
+      "flow": [
+        "Device",
+        "Buffer / sample rate",
+        "FX load",
+        "Output"
+      ],
       "image": null,
       "translation": "id/help/audio-crackling/"
     },
@@ -936,7 +996,12 @@
         "help/no-sound/",
         "help/audio-latency/"
       ],
-      "flow": [],
+      "flow": [
+        "Physical device",
+        "Driver",
+        "Selected pins",
+        "Mixer"
+      ],
       "image": null,
       "translation": "id/help/audio-devices/"
     },
@@ -970,7 +1035,12 @@
         "guide/sessions/",
         "help/no-sound/"
       ],
-      "flow": [],
+      "flow": [
+        "Plugin file",
+        "Scan / load",
+        "Insert",
+        "Verify output"
+      ],
       "image": null,
       "translation": "id/help/plugin-issues/"
     },
@@ -1122,7 +1192,11 @@
         "id/workflows/karaoke/",
         "id/help/no-sound/"
       ],
-      "flow": [],
+      "flow": [
+        "GAIN input",
+        "FADER",
+        "MAIN"
+      ],
       "image": "console-faders.jpg",
       "translation": "learn/mixing-basics/"
     },
@@ -2484,7 +2558,11 @@
         "id/workflows/live-vocals/",
         "id/learn/fx-chain/"
       ],
-      "flow": [],
+      "flow": [
+        "Input",
+        "Pemrosesan FX",
+        "Output"
+      ],
       "image": null,
       "translation": "learn/audio-effects/"
     },
@@ -2518,7 +2596,11 @@
         "id/help/audio-latency/",
         "id/help/audio-crackling/"
       ],
-      "flow": [],
+      "flow": [
+        "Channel individual",
+        "BUS grup",
+        "MAIN"
+      ],
       "image": null,
       "translation": "learn/advanced-mixing/"
     },
@@ -2620,7 +2702,12 @@
         "id/help/audio-devices/",
         "id/learn/advanced-mixing/"
       ],
-      "flow": [],
+      "flow": [
+        "Mikrofon",
+        "Perangkat / pin input",
+        "Mixer",
+        "Perangkat / pin output"
+      ],
       "image": null,
       "translation": "guide/audio-setup/"
     },
@@ -2690,7 +2777,12 @@
         "id/guide/sends-on-faders/",
         "id/workflows/mix-minus/"
       ],
-      "flow": [],
+      "flow": [
+        "Sumber",
+        "SEND / WIRE",
+        "BUS",
+        "MAIN"
+      ],
       "image": null,
       "translation": "guide/aux-bus-send/"
     },
@@ -2726,7 +2818,11 @@
         "id/workflows/low-latency-streaming/",
         "id/workflows/mix-minus/"
       ],
-      "flow": [],
+      "flow": [
+        "Channel input",
+        "Mix monitor",
+        "Perangkat dengar"
+      ],
       "image": null,
       "translation": "guide/monitoring/"
     },
@@ -2775,7 +2871,12 @@
         "id/guide/fx-guitar-fx/",
         "id/learn/fx-chain/"
       ],
-      "flow": [],
+      "flow": [
+        "Sumber",
+        "Insert 1",
+        "Insert 2",
+        "Output channel"
+      ],
       "image": null,
       "translation": "guide/plugin-manager/",
       "controls": [
@@ -2835,7 +2936,12 @@
         "id/learn/mixing-basics/",
         "id/guide/sessions/"
       ],
-      "flow": [],
+      "flow": [
+        "File musik",
+        "Channel player",
+        "MAIN",
+        "Output dengar"
+      ],
       "image": null,
       "translation": "guide/arson-player/"
     },
@@ -2869,7 +2975,11 @@
         "id/help/plugin-issues/",
         "id/guide/audio-setup/"
       ],
-      "flow": [],
+      "flow": [
+        "Mix aktif",
+        "Simpan .smix",
+        "Buka dan verifikasi"
+      ],
       "image": null,
       "translation": "guide/sessions/"
     },
@@ -2904,7 +3014,12 @@
         "effects/channel-eq/",
         "id/workflows/podcast/"
       ],
-      "flow": [],
+      "flow": [
+        "Mikrofon",
+        "EQ / compressor",
+        "FX vokal",
+        "MAIN"
+      ],
       "image": null,
       "translation": "workflows/live-vocals/"
     },
@@ -2985,7 +3100,12 @@
         "id/help/audio-latency/",
         "id/guide/plugin-manager/"
       ],
-      "flow": [],
+      "flow": [
+        "Gitar",
+        "Interface audio",
+        "Guitar FX",
+        "MAIN"
+      ],
       "image": null,
       "translation": "workflows/guitar/"
     },
@@ -3019,7 +3139,12 @@
         "id/guide/monitoring/",
         "id/help/audio-crackling/"
       ],
-      "flow": [],
+      "flow": [
+        "Buffer input",
+        "Pemrosesan",
+        "Buffer output",
+        "Headphone"
+      ],
       "image": null,
       "translation": "help/audio-latency/"
     },
@@ -3053,7 +3178,12 @@
         "id/learn/advanced-mixing/",
         "id/help/audio-devices/"
       ],
-      "flow": [],
+      "flow": [
+        "Perangkat",
+        "Buffer / sample rate",
+        "Beban FX",
+        "Output"
+      ],
       "image": null,
       "translation": "help/audio-crackling/"
     },
@@ -3087,7 +3217,12 @@
         "id/help/no-sound/",
         "id/help/audio-latency/"
       ],
-      "flow": [],
+      "flow": [
+        "Perangkat fisik",
+        "Driver",
+        "Pin terpilih",
+        "Mixer"
+      ],
       "image": null,
       "translation": "help/audio-devices/"
     },
@@ -3121,7 +3256,12 @@
         "id/guide/sessions/",
         "id/help/no-sound/"
       ],
-      "flow": [],
+      "flow": [
+        "File plugin",
+        "Scan / load",
+        "Insert",
+        "Verifikasi output"
+      ],
       "image": null,
       "translation": "help/plugin-issues/"
     },
@@ -3401,7 +3541,25 @@
       ],
       "flow": [],
       "image": null,
-      "translation": "id/workflows/mix-minus/"
+      "translation": "id/workflows/mix-minus/",
+      "branches": [
+        {
+          "label": "Audience",
+          "stages": [
+            "Local mic + guest",
+            "MAIN",
+            "Audience / recording"
+          ]
+        },
+        {
+          "label": "Guest return feed",
+          "stages": [
+            "Local mic only",
+            "Independent BUS / output",
+            "Guest call input"
+          ]
+        }
+      ]
     },
     {
       "path": "id/workflows/mix-minus/",
@@ -3441,7 +3599,25 @@
       ],
       "flow": [],
       "image": null,
-      "translation": "workflows/mix-minus/"
+      "translation": "workflows/mix-minus/",
+      "branches": [
+        {
+          "label": "Audiens",
+          "stages": [
+            "Mikrofon lokal + tamu",
+            "MAIN",
+            "Audiens / rekaman"
+          ]
+        },
+        {
+          "label": "Feed balik tamu",
+          "stages": [
+            "Hanya mikrofon lokal",
+            "BUS / output independen",
+            "Input panggilan tamu"
+          ]
+        }
+      ]
     },
     {
       "path": "workflows/low-latency-streaming/",
@@ -3481,7 +3657,25 @@
       ],
       "flow": [],
       "image": null,
-      "translation": "id/workflows/low-latency-streaming/"
+      "translation": "id/workflows/low-latency-streaming/",
+      "branches": [
+        {
+          "label": "Local listening",
+          "stages": [
+            "Processed local mix",
+            "Primary ASIO output",
+            "Headphones"
+          ]
+        },
+        {
+          "label": "Program feed",
+          "stages": [
+            "Intended program mix",
+            "Compatible External Output",
+            "Streaming capture"
+          ]
+        }
+      ]
     },
     {
       "path": "id/workflows/low-latency-streaming/",
@@ -3521,7 +3715,25 @@
       ],
       "flow": [],
       "image": null,
-      "translation": "workflows/low-latency-streaming/"
+      "translation": "workflows/low-latency-streaming/",
+      "branches": [
+        {
+          "label": "Dengar lokal",
+          "stages": [
+            "Mix lokal terproses",
+            "Output ASIO utama",
+            "Headphone"
+          ]
+        },
+        {
+          "label": "Feed program",
+          "stages": [
+            "Program mix tujuan",
+            "External Output kompatibel",
+            "Capture streaming"
+          ]
+        }
+      ]
     },
     {
       "path": "guide/sends-on-faders/",

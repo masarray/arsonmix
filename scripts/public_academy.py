@@ -23,6 +23,7 @@ ID_SECTIONS = {
 IMAGES = {"console-overview.jpg": (1920, 1032),
           "console-routing.jpg": (1196, 389), "console-faders.jpg": (1060, 355)}
 IMAGES.update({f["image"]: (f["width"], f["height"]) for f in FX_PAGES})
+ANNOTATIONS = {"console-overview.jpg":[[11,28,"INPUT GAIN","GAIN input"],[32,40,"WIRE","WIRE"],[15,72,"FADER","FADER"],[95,66,"MAIN","MAIN"]],"console-routing.jpg":[[23,24,"INPUT GAIN","GAIN input"],[35,55,"WIRE","WIRE"],[61,82,"PAN / MUTE / SOLO","PAN / MUTE / SOLO"]],"console-faders.jpg":[[23,13,"MUTE / SOLO / PFL","MUTE / SOLO / PFL"],[37,19,"LEVEL READOUT","BACAAN LEVEL"],[39,48,"FADER","FADER"],[48,65,"METER","METER"]],"fx-editor-compressor.jpg":[[5,28,"RATIO","RATIO"],[5,56,"THRESHOLD","THRESHOLD"],[42,46,"TRANSFER CURVE","KURVA TRANSFER"],[61,42,"IN / OUT / GR","IN / OUT / GR"],[74,35,"GAIN","GAIN"],[88,35,"MIX","MIX"],[74,61,"ATTACK","ATTACK"],[88,61,"RELEASE","RELEASE"],[5,82,"KNEE","KNEE"]]}
 KINDS = {"tutorial", "explanation", "reference", "how-to"}
 FX_ROUTES = {"effects/" + x["slug"] + "/" for x in FX_PAGES}
 
@@ -50,6 +51,13 @@ def load_articles(path=CONTENT):
             raise ValueError("Unapproved Academy image: " + route)
         if not isinstance(a["flow"], list) or not all(isinstance(x, str) and x.strip() for x in a["flow"]):
             raise ValueError("Invalid flow: " + route)
+        branches = a.get("branches")
+        if branches is not None and (not isinstance(branches, list) or len(branches) != 2 or any(
+                not isinstance(b, dict) or set(b) != {"label", "stages"} or
+                not isinstance(b["label"], str) or not b["label"].strip() or
+                not isinstance(b["stages"], list) or len(b["stages"]) < 2 or
+                not all(isinstance(s, str) and s.strip() for s in b["stages"]) for b in branches)):
+            raise ValueError("Invalid conceptual branches: " + route)
         checks = a.get("flow_checks")
         if checks is not None and (not isinstance(checks, list) or len(checks) != len(a["flow"])
                 or len(checks) < 2 or not all(isinstance(v, str) and v.strip() for v in checks)):
@@ -197,6 +205,7 @@ def page_shell(route, title, summary, body, articles, public_url, article=None):
 <link rel="stylesheet" href="{root}site-design.css">
 <link rel="stylesheet" href="{root}academy.css">
 <script type="application/ld+json">{structured}</script>
+<script defer src="{root}academy.js"></script>
 </head>
 <body class="academy">
 <a class="skip" href="#content">{'Lewati ke konten' if id_lang else 'Skip to content'}</a>
@@ -216,6 +225,76 @@ def page_shell(route, title, summary, body, articles, public_url, article=None):
 
 def card(route, target, title, summary):
     return '<li class="topic">' + link(route,target,title) + '<p>' + esc(summary) + '</p></li>'
+
+
+def visual_card(route, target, article, name, number=None):
+    width, height = IMAGES[name]
+    thumb = {"console-overview.jpg": "console-overview-960.jpg",
+             "console-routing.jpg": "console-routing-640.jpg"}.get(name, name)
+    # Source dimensions on the original are the aspect ratio; thumbnail variants differ only by rounding.
+    return ('<a class="visual-lesson" href="'+esc(relative(route,target))+'"><div class="lesson-art"><img src="'+
+            esc(relative(route,"media/"+thumb))+'" width="'+str(width)+'" height="'+str(height)+
+            '" alt="" loading="lazy" decoding="async"></div><div class="lesson-copy">'+
+            ('<span class="lesson-index">'+esc(number)+'</span>' if number else '')+
+            '<h3>'+esc(article["title"])+'</h3><p>'+esc(article["summary"])+'</p><span class="lesson-arrow" aria-hidden="true">→</span></div></a>')
+
+
+def visual_path(route, articles, prefix):
+    id_lang = bool(prefix)
+    paths = [("learn/mixing-basics/", "console-faders.jpg"),
+             ("guide/wire-routing/", "console-routing.jpg"),
+             ("guide/fx-compressor/", "fx-editor-compressor.jpg")]
+    return ('<section class="visual-path" aria-labelledby="visual-path-title"><div class="academy-heading"><div><p class="eyebrow">'+
+            ("LANGKAH BERIKUTNYA" if id_lang else "YOUR NEXT STEPS")+'</p><h2 id="visual-path-title">'+
+            ("Dari kontrol ke suara" if id_lang else "From controls to sound")+'</h2></div><p>'+
+            ("Belajar dengan melihat mixer sebenarnya." if id_lang else "Learn by seeing the actual mixer.")+
+            '</p></div><div class="visual-grid">'+''.join(
+                visual_card(route,prefix+p,articles[prefix+p],name,f"0{i}")
+                for i,(p,name) in enumerate(paths,1))+'</div></section>')
+
+
+def editor_library(route, articles, prefix):
+    return '<div class="visual-grid fx-manual-grid">'+''.join(
+        visual_card(route,prefix+"guide/fx-"+f["slug"]+"/",
+                    articles[prefix+"guide/fx-"+f["slug"]+"/"],f["image"]) for f in FX_PAGES)+'</div>'
+
+
+def flow_row(stages):
+    return '<ol class="signal-nodes">'+''.join(
+        '<li><span class="signal-port" aria-hidden="true"></span><span>'+esc(stage)+'</span></li>'
+        for stage in stages)+'</ol>'
+
+
+def screen_figure(route, article, id_lang):
+    name = article["image"]
+    src = relative(route,"media/"+name)
+    width,height = IMAGES[name]
+    variants = {"console-overview.jpg": (("console-overview-960.jpg",960),("console-overview-1440.jpg",1440)),
+                "console-routing.jpg": (("console-routing-640.jpg",640),)}.get(name,())
+    srcset = ""
+    if variants:
+        srcset = ' srcset="' + ", ".join(relative(route,"media/"+n)+" "+str(w)+"w"
+                                          for n,w in (*variants,(name,width))) + '" sizes="(max-width: 800px) 94vw, 760px"'
+    label = "Perbesar screenshot" if id_lang else "Enlarge screenshot"
+    title = article["title"]
+    caption = ("Cuplikan antarmuka ArSonMix. Versi dapat berbeda; bukan bukti audio aktif." if id_lang else
+               "ArSonMix interface capture. Versions may differ; not evidence of active audio.")
+    points = ANNOTATIONS.get(name, [])
+    # SVG overlay has a stable viewBox and no inline CSS (compatible with static CSP).
+    markers = ''
+    if points:
+        markers = '<svg class="screen-markers" viewBox="0 0 '+str(width)+' '+str(height)+'" aria-hidden="true">'+''.join(
+            '<g transform="translate('+str(x*width/100)+' '+str(y*height/100)+')"><circle r="'+str(max(17,width*.014))+
+            '"/><text dy=".34em" text-anchor="middle" font-size="'+str(max(19,width*.017))+'">'+str(i)+'</text></g>'
+            for i,(x,y,*_) in enumerate(points,1))+'</svg>'
+    body = ('<figure class="screen"><a class="screen-zoom" href="'+esc(src)+'" data-title="'+esc(title)+
+            '" aria-label="'+esc(label+' — '+title)+'"><img src="'+esc(src)+'"'+srcset+f' width="{width}" height="{height}"'+
+            ' alt="'+esc("ArSonMix — "+title)+'" loading="lazy" decoding="async">'+markers+
+            '<span class="screen-expand" aria-hidden="true">⤢</span></a><figcaption>'+esc(caption)+'</figcaption>')
+    if points:
+        body += '<ol class="screen-legend">'+''.join('<li><span>'+str(i)+'</span>'+esc(p[3 if id_lang else 2])+'</li>'
+                    for i,p in enumerate(points,1))+'</ol>'
+    return body+'</figure>'
 
 
 def category_page(route, articles, public_url):
@@ -239,16 +318,20 @@ def category_page(route, articles, public_url):
         if group == "learn":
             start = prefix + "learn/quick-start/"
             body += '<section class="start"><div class="start-copy"><p class="eyebrow">' + ("START HERE" if not id_lang else "MULAI DI SINI") + '</p><h2>' + esc(articles[start]["title"]) + '</h2><p>' + esc(articles[start]["summary"]) + '</p>' + link(route,start,"Start learning →" if not id_lang else "Mulai belajar →",' class="primary"') + '</div><div class="start-visual"><img src="' + esc(relative(route,"media/console-overview-960.jpg")) + '" width="960" height="516" alt="" loading="lazy" decoding="async"></div></section>'
-            body += '<section class="search" id="academy-search" data-index="' + esc(relative(route,prefix+"academy-search.json")) + '" data-root="' + esc(relative(route,"")) + '"><label for="query">' + ("Search lessons and guides" if not id_lang else "Cari materi dan panduan") + '</label><input type="search" id="query" disabled placeholder="' + ("Try microphone, gain, WIRE, no sound..." if not id_lang else "Coba mikrofon, gain, WIRE...") + '" autocomplete="off"><p id="search-status" role="status" aria-live="polite"></p><ul id="search-results" class="topics" hidden></ul></section><script defer src="' + esc(relative(route,"academy.js")) + '"></script>'
+            body += '<section class="search" id="academy-search" data-index="' + esc(relative(route,prefix+"academy-search.json")) + '" data-root="' + esc(relative(route,"")) + '"><label for="query">' + ("Search lessons and guides" if not id_lang else "Cari materi dan panduan") + '</label><input type="search" id="query" disabled placeholder="' + ("Try microphone, gain, WIRE, no sound..." if not id_lang else "Coba mikrofon, gain, WIRE...") + '" autocomplete="off"><p id="search-status" role="status" aria-live="polite"></p><ul id="search-results" class="topics" hidden></ul></section>'
             body += '<div class="category-grid">'
             for key,(label,desc) in sections.items():
                 target=prefix+key+"/"
                 if key != "learn" and target in category_routes(articles):
                     body += '<div>' + link(route,target,label) + '<p>' + esc(desc) + '</p></div>'
             body += '<div>' + link(route,"effects/","Efek" if id_lang else "Effects library") + '<p>' + ("Jelajahi efek bawaan." if id_lang else "Explore built-in sound effects.") + '</p></div></div>'
+        if group == "learn":
+            body += visual_path(route,articles,prefix)
+        if group == "guide":
+            body += '<section class="visual-path"><div class="academy-heading"><div><p class="eyebrow">FX</p><h2>'+("Manual plugin" if id_lang else "Plugin manuals")+'</h2></div></div>'+editor_library(route,articles,prefix)+'</section>'
         body += '<section><h2>' + ("Materi belajar" if id_lang else "Explore the lessons") + '</h2><ul class="topics">'
         for target,a in articles.items():
-            if target.startswith(route):
+            if target.startswith(route) and not (group == "guide" and target.startswith(prefix+"guide/fx-")):
                 body += card(route,target,a["title"],a["summary"])
         body += '</ul></section>'
     return page_shell(route,title,summary,body,articles,public_url)
@@ -272,22 +355,13 @@ def article_page(route, article, articles, public_url):
             body += '<li><details><summary><span class="flow-step">'+str(i)+'</span><span>'+esc(stage)+'</span></summary><p>'+esc(check)+'</p></details></li>'
         body += '</ol></section>'
     elif article["flow"]:
-        body += '<figure class="flow"><ol>' + "".join('<li>'+esc(x)+'</li>' for x in article["flow"]) + '</ol><figcaption>' + ("Ilustrasi konsep jalur sinyal" if id_lang else "Conceptual signal path") + '</figcaption></figure>'
+        body += '<figure class="signal-diagram">'+flow_row(article["flow"])+'<figcaption>'+("Ilustrasi konsep, bukan meter audio live." if id_lang else "Conceptual signal path, not a live audio meter.")+'</figcaption></figure>'
+    if article.get("branches"):
+        body += '<figure class="signal-diagram split-diagram">'+''.join(
+            '<div class="signal-branch"><h3>'+esc(b["label"])+'</h3>'+flow_row(b["stages"])+'</div>'
+            for b in article["branches"])+'<figcaption>'+("Dua jalur konseptual; bergantung dukungan perangkat." if id_lang else "Two conceptual paths; depends on device support.")+'</figcaption></figure>'
     if article["image"]:
-        name = article["image"]
-        src = relative(route,"media/"+name)
-        width,height = IMAGES[name]
-        variants = {"console-overview.jpg": (("console-overview-960.jpg",960),("console-overview-1440.jpg",1440)),
-                    "console-routing.jpg": (("console-routing-640.jpg",640),)}.get(name,())
-        srcset = ""
-        if variants:
-            srcset = ' srcset="' + ", ".join(relative(route,"media/"+n)+" "+str(w)+"w"
-                                              for n,w in (*variants,(name,width))) + '" sizes="(max-width: 800px) 94vw, 760px"'
-        is_fx = name in {f["image"] for f in FX_PAGES}
-        caption = ("Cuplikan editor — tampilan dapat berbeda menurut versi; bukan bukti audio aktif." if id_lang else
-                   "Editor capture — appearance may vary by version; not evidence of active audio.") if is_fx else (
-                   "Tampilan mixer ArSonMix" if id_lang else "ArSonMix mixer interface")
-        body += '<figure class="screen"><img src="' + esc(src) + '"' + srcset + f' width="{width}" height="{height}"' + ' alt="' + esc("ArSonMix — "+title) + '" loading="lazy" decoding="async"><figcaption>' + esc(caption) + '</figcaption></figure>'
+        body += screen_figure(route,article,id_lang)
     for i,sec in enumerate(article["sections"],1):
         body += '<section id="section-'+str(i)+'"><h2>'+esc(sec["heading"])+'</h2>'
         body += "".join("<p>"+esc(p)+"</p>" for p in sec["paragraphs"])+"</section>"
@@ -302,7 +376,8 @@ def article_page(route, article, articles, public_url):
     category = ("id/" if id_lang else "") + group_of(route) + "/"
     body += "<li>"+link(route,category,"Semua materi" if id_lang else "All lessons in this section")+"</li>"
     for sibling, lesson in articles.items():
-        if sibling.startswith(category):
+        if sibling.startswith(category) and (group_of(route) != "guide" or
+                sibling.startswith(category+"fx-") == route.startswith(category+"fx-")):
             body += "<li>"+link(route,sibling,lesson["title"],' aria-current="page"' if sibling==route else "")+"</li>"
     body += "<li>"+link(route,"preview/","Mixer preview")+"</li></ul></nav></aside></div>"
     return page_shell(route,title,summary,body,articles,public_url,article)
@@ -318,7 +393,7 @@ def build_academy(destination, public_url):
         dest.write_text(html,encoding="utf-8")
     for prefix in ("","id/"):
         rows = [{"path":p,"title":a["title"],"summary":a["summary"],
-                 "text":" ".join(s["heading"]+" "+" ".join(s["paragraphs"]) for s in a["sections"]) + " " + " ".join(c["label"]+" "+c["meaning"] for c in a.get("controls", [])) + " " + " ".join(a["flow"] + a.get("flow_checks", []))}
+                 "text":" ".join(s["heading"]+" "+" ".join(s["paragraphs"]) for s in a["sections"]) + " " + " ".join(c["label"]+" "+c["meaning"] for c in a.get("controls", [])) + " " + " ".join(a["flow"] + a.get("flow_checks", [])) + " " + " ".join(b["label"]+" "+" ".join(b["stages"]) for b in a.get("branches", []))}
                 for p,a in articles.items() if lang_of(p)==("id" if prefix else "en")]
         if not prefix:
             rows += [{"path":"effects/"+f["slug"]+"/","title":f["title"],"summary":f["description"],

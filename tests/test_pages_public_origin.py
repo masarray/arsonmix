@@ -77,7 +77,7 @@ class PagesPublicOriginTest(unittest.TestCase):
         from html.parser import HTMLParser
         from urllib.parse import urlsplit, unquote
         from tempfile import TemporaryDirectory
-        from public_academy import FX_ROUTES
+        from public_academy import FX_ROUTES, IMAGES, ANNOTATIONS
         articles = load_articles()
         self.assertGreaterEqual(len(articles), 78)
         self.assertGreaterEqual(sum(bool(a.get('flow_checks')) for a in articles.values()), 14)
@@ -95,6 +95,7 @@ class PagesPublicOriginTest(unittest.TestCase):
                 self.assertEqual([c["label"] for c in articles[route]["controls"]],
                                  [c["label"] for c in other["controls"]])
         self.assertEqual(len(academy_routes()), len(set(academy_routes())))
+        self.assertTrue(all(a["image"] or a["flow"] or a.get("branches") or a["path"].endswith("/glossary/") for a in articles.values()))
         class Scan(HTMLParser):
             def __init__(self):
                 super().__init__()
@@ -135,6 +136,18 @@ class PagesPublicOriginTest(unittest.TestCase):
                     if route in articles and articles[route].get("flow_checks"):
                         self.assertIn('class="flow-lab"', html)
                         self.assertEqual(html.count("<details>"), len(articles[route]["flow_checks"]))
+                    if route in articles and articles[route]["image"]:
+                        self.assertIn('class="screen-zoom"', html)
+                        self.assertIn("media/" + articles[route]["image"], html)
+                        if articles[route]["image"] in ANNOTATIONS:
+                            self.assertIn('class="screen-markers"', html)
+                            self.assertIn('class="screen-legend"', html)
+                    if route in articles and articles[route].get("branches"):
+                        self.assertEqual(html.count('class="signal-branch"'), 2)
+                    if route in ("learn/", "id/learn/"):
+                        self.assertEqual(html.count('class="visual-lesson"'), 3)
+                    if route in ("guide/", "id/guide/"):
+                        self.assertEqual(html.count('class="visual-lesson"'), 8)
                     parsed[route] = scan
                     self.assertEqual(scan.h1, 1, route)
                     self.assertEqual(scan.canon, [base + route])
@@ -146,7 +159,7 @@ class PagesPublicOriginTest(unittest.TestCase):
                         dest = urlsplit(urljoin(base+route,href))
                         self.assertTrue(dest.geturl().startswith(base), (route,href))
                         target = unquote(dest.path[len(urlsplit(base).path):])
-                        self.assertIn(target, set(parsed) | FX_ROUTES | {"","preview/","LICENSE.txt"}, (route,href))
+                        self.assertIn(target, set(parsed) | FX_ROUTES | {"","preview/","LICENSE.txt"} | {"media/"+name for name in IMAGES}, (route,href))
                         if target in parsed and dest.fragment:
                             self.assertIn(dest.fragment, parsed[target].ids, (route,href))
                 for prefix in ("","id/"):

@@ -273,6 +273,10 @@ def main():
                 academy.on("pageerror", lambda error: academy_errors.append(str(error)))
                 assert academy.goto(site+"learn/").status == 200
                 check_inter(academy)
+                assert academy.locator(".visual-lesson").count() == 3
+                for shot in academy.locator(".visual-lesson img").all():
+                    shot.scroll_into_view_if_needed()
+                    assert shot.evaluate("el => el.complete && el.naturalWidth > 0") or shot.evaluate("el => el.decode().then(()=>el.naturalWidth>0)")
                 assert academy.locator("h1").inner_text() == "ArSonMix Academy"
                 academy.locator("#query").fill("microphone")
                 academy.wait_for_function("document.querySelectorAll('#search-results li').length > 0")
@@ -292,6 +296,16 @@ def main():
                 checkpoint.locator("summary").press("Enter")
                 assert checkpoint.locator("p").is_visible()
                 assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                zoom = academy.locator(".screen-zoom")
+                zoom.scroll_into_view_if_needed()
+                assert zoom.locator("img").evaluate("el => el.decode().then(()=>el.naturalWidth>0)")
+                assert academy.locator(".screen-legend li").count() == 4
+                zoom.click()
+                assert academy.locator(".academy-viewer").is_visible()
+                assert academy.locator(".academy-viewer img").evaluate("el => el.decode().then(()=>el.naturalWidth>0)")
+                academy.keyboard.press("Escape")
+                assert not academy.locator(".academy-viewer").is_visible()
+                assert zoom.evaluate("el => document.activeElement === el")
                 academy.locator(".language-link").click()
                 assert academy.url.endswith("/id/learn/quick-start/")
                 assert academy.locator("html").get_attribute("lang") == "id"
@@ -307,6 +321,13 @@ def main():
                 academy.locator(".flow-lab summary").last.click()
                 assert academy.locator(".flow-lab details").last.locator("p").is_visible()
                 academy.screenshot(path="academy-workflow-"+label+".png",full_page=True,animations="disabled")
+                academy.goto(site+"guide/")
+                assert academy.locator(".fx-manual-grid .visual-lesson").count() == 8
+                assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                academy.screenshot(path="academy-fx-"+label+".png",full_page=True,animations="disabled")
+                academy.goto(site+"workflows/mix-minus/")
+                assert academy.locator(".signal-branch").count() == 2
+                assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
                 academy.close()
                 # Both mocked API sources are unavailable; the build-time
                 # verified HTML must retain its approved direct asset links.
@@ -347,6 +368,7 @@ def main():
                     assert link.get_attribute("aria-disabled") == "true"
             assert nojs.locator(".os-state").filter(has_text="NOT PUBLISHED").count() == 0
             nojs.goto(site+"learn/quick-start/")
+            assert nojs.locator(".screen-zoom").get_attribute("href").endswith("media/console-overview.jpg")
             nojs.locator(".flow-lab summary").first.click()
             assert nojs.locator(".flow-lab details").first.locator("p").is_visible()
             assert nojs.locator("h1").inner_text() == "Your first mix"
