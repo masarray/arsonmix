@@ -123,6 +123,7 @@ def exercise(browser,out,width,height,tap,close_reference):
     page.locator("#sofToggle").click()
     page.locator("#sofTarget").select_option(label="AUX A")
     strip=page.locator('#tracks .strip[data-id="1"]')
+    assert strip.locator(".sof-view-body").evaluate("""e=>{const s=getComputedStyle(e);return s.backgroundImage.includes('data:image/png;base64,')&&s.backgroundSize.includes('256px 128px')&&s.boxShadow.split('inset').length===4;}"""),"SOF must share recessed brushed gain pocket"
     pre=strip.get_by_role("button",name="Assign PRE send")
     post=strip.get_by_role("button",name="Assign POST send")
     assert pre.is_enabled() and post.is_enabled()
@@ -160,7 +161,8 @@ def exercise(browser,out,width,height,tap,close_reference):
     page.locator("#pluginsButton").click()
     manager=page.locator("#pluginBrowser")
     assert manager.is_visible()
-    assert manager.locator(".plugin-results").evaluate("e=>getComputedStyle(e).backgroundColor")=="rgb(20, 38, 48)"
+    assert manager.locator(".plugin-results").evaluate("e=>getComputedStyle(e).backgroundColor")=="rgb(23, 26, 28)"
+    assert manager.evaluate("""e=>{const s=getComputedStyle(e),b=getComputedStyle(document.querySelector('#tracks .strip'));return s.backgroundImage===b.backgroundImage&&s.backgroundColor===b.backgroundColor&&s.backgroundSize===b.backgroundSize;}"""),"Plugin Manager must share exact mixer chassis"
     page.screenshot(path=f"v6-plugin-manager-initial-{width}.png")
     assert manager.locator("#pluginScan").evaluate("e=>getComputedStyle(e).backgroundImage")=="none"
     manager.locator("#pluginSearch").fill("zzzz-no-match")

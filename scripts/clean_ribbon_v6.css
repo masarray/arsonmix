@@ -32,7 +32,7 @@ html .app #armix-ribbon-commands.armix-ribbon>#moreTools[open]>summary.tool .arm
 html .app #armix-ribbon-commands.armix-ribbon>#moreTools>summary.tool .armix-ribbon-menu-shape path{stroke:#88705c}
 html .app #armix-ribbon-commands.armix-ribbon>#moreTools[open]>summary.tool .armix-ribbon-menu-shape path{stroke:#b28a6b}
 .armix-ribbon-menu-icon{width:15px;height:15px;flex:none;stroke:currentColor;fill:none;stroke-width:1.5}
-html .app #armix-ribbon-commands.armix-ribbon .more-tools-panel{position:absolute!important;left:5px!important;right:auto!important;top:34px!important;max-height:calc(100dvh - 48px)!important;overflow:auto!important;border:1px solid #526977!important;border-radius:5px!important;background:#192b36!important;box-shadow:0 5px 12px #0006!important}
+html .app #armix-ribbon-commands.armix-ribbon .more-tools-panel{position:absolute!important;left:5px!important;right:auto!important;top:34px!important;max-height:calc(100dvh - 48px)!important;overflow:auto!important;border:1px solid #526977!important;border-radius:5px!important;background:var(--armix-chassis)!important;background-size:100% 100%,256px 128px,100% 100%!important;box-shadow:0 5px 12px #0006!important}
 html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool,html .app #armix-ribbon-commands.armix-ribbon .strip-view-switch>button.tool,html .app #armix-ribbon-commands.armix-ribbon .more-tools-panel button.tool{height:27px!important;min-height:27px!important;max-height:27px!important;padding:0 10px!important;min-width:0!important;border:1px solid transparent!important;border-radius:15px!important;background:transparent!important;box-shadow:none!important;color:#c8dce5!important;text-shadow:none!important;font:400 11px "Segoe UI",Arial,sans-serif!important;letter-spacing:0!important}
 html .app #armix-ribbon-commands.armix-ribbon .tool::before,html .app #armix-ribbon-commands.armix-ribbon .tool::after{content:none!important}
 html .app #armix-ribbon-commands.armix-ribbon .tool:hover:not(:disabled){background:#9abccb19!important;border-color:#93b5c22b!important;color:#f1f8fb!important}
@@ -158,7 +158,7 @@ html .app #armix-ribbon-commands>#mixContext{border:0!important;background:trans
 html .app #armix-ribbon-commands #moreTools>.more-tools-panel{
  display:grid;grid-template-columns:minmax(0,1fr)!important;width:min(224px,calc((100vw - 32px)/2))!important;
  padding:4px!important;gap:1px!important;max-height:none!important;
- overflow:visible!important;background:#192b36!important;
+ overflow:visible!important;background:var(--armix-chassis)!important;background-size:100% 100%,256px 128px,100% 100%!important;
  border:1px solid #526977!important;border-radius:5px!important;
  box-shadow:0 5px 12px #0006!important;color:#dce9ef;
 }

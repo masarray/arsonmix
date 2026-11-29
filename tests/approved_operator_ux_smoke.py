@@ -44,7 +44,13 @@ class OperatorConsoleTests(unittest.TestCase):
             self.assertRegex(chrome,r"--armix-chassis:[^;]+var\(--armix-grain\)")
             self.assertIn("article.strip:is(.audio,.bus,.fx,.master)",chrome)
             self.assertIn("article.strip .switch-section.mx-hw-row",chrome)
-            self.assertIn("article.strip .gain-view-body",chrome)
+            self.assertIn("article.strip :is(.gain-view-body,.sof-view-body)",chrome)
+            self.assertIn(":root{\n --armix-grain:",chrome)
+            for shell in ("#pluginBrowser","#fastPicker","#channelIdentity","#wireConfigWindow",
+                          "#wireWorkspace","#routeChoice",".armix-audio-dialog",".armix-stream-dialog",
+                          ".armix-confirm-dialog",".armix-update-center","#armixContext","#armixOrbit",
+                          "#armixFxParamBrowse","#armixHotkeyCard","#armixHotkeyRegister"):
+                self.assertIn(shell,chrome)
             self.assertIn("border-left-color:transparent!important;",chrome)
             self.assertIn("border-right-color:#1d2023!important;",chrome)
             self.assertIn("--footer-h:44px!important;",chrome)
