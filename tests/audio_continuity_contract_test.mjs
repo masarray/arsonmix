@@ -326,7 +326,12 @@ test('authorized MAIN rollback and saved explicit resume do not depend on captur
  const restore=main.slice(start,end);
  assert.match(restore,/const bool savedMainRequested=doc\.resumeMain\.value_or\(false\)/);
  assert.ok(restore.indexOf('savedMainRequested=')<restore.indexOf('std::move(doc)'));
- assert.match(restore,/if\(plan.resumeMain\)\s*requestAutomaticMain\(!savedMainRequested && plan.bindingMode!=MixerBindingMode::verifiedAsioRestart\)/);
+ // Named vendor ASIO can use restart recovery without changing the
+ // legacy first-sound policy. Only explicit saved MAIN intent (or the
+ // existing ASIO4ALL exception) permits arming without capture.
+ assert.match(restore,/const bool legacyAggregate=armix::session::MixerDeviceBindingPolicy::isAsio4All\(doc.binding\)/);
+ assert.ok(restore.indexOf('legacyAggregate=')<restore.indexOf('std::move(doc)'));
+ assert.match(restore,/if\(plan.resumeMain\)\s*requestAutomaticMain\(!savedMainRequested &&\s*!\(legacyAggregate&&plan.bindingMode==MixerBindingMode::verifiedAsioRestart\)\)/);
  assert.match(restore,/if\(holdMain\)\s*\{[\s\S]*?engine_\.setMonitorEnabled\(false\)/);
  const auto=main.split('void serviceAutomaticMain()')[1].split('void requestAutomaticMain')[0];
  assert.match(auto,/if\(operatorOutputMuted_\)\{autoMainEpoch_=0;return;\}/);
