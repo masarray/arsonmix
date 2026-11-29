@@ -352,6 +352,30 @@ int main() {
     assert(!Coordinator::matchesRollback(candidate,"ASIO",
         rollback.inputNames,rollback.outputNames,rollback));
 
+    // Selecting an already-open pair must not trigger ASIO close/open.
+    Coordinator::ApplyPlan mapping;
+    mapping.requested=request;
+    mapping.before=candidate;
+    mapping.candidate=candidate;
+    mapping.previousBackend="ASIO";
+    mapping.recovery=armix::device::AudioSetupRecoveryPolicy::select(true,true,true,true);
+    assert(mapping.recovery.recreateDevice);
+    assert(Coordinator::isMappingOnly(mapping));
+    mapping.requested.rate=0.;mapping.requested.block=0.;
+    assert(Coordinator::isMappingOnly(mapping));
+    mapping.requested.rate=44100.;
+    assert(!Coordinator::isMappingOnly(mapping));
+    mapping.requested.rate=48000.;
+    mapping.candidate.outputChannels.clearBit(1);
+    mapping.candidate.outputChannels.setBit(3);
+    assert(!Coordinator::isMappingOnly(mapping));
+    mapping.candidate=candidate;
+    mapping.requested.assignMain=false;
+    assert(!Coordinator::isMappingOnly(mapping));
+    mapping.requested.assignMain=true;
+    mapping.recovery=armix::device::AudioSetupRecoveryPolicy::select(true,false,true,true);
+    assert(!Coordinator::isMappingOnly(mapping));
+
     // M2c accepted session/rebind policy must be independent of a device
     // dialog, DSP and any filesystem writes. Rejections never clear .smix.
     using Rebind=Coordinator::MixerRebindAction;

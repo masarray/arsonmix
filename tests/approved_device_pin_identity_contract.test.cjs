@@ -847,3 +847,25 @@ test("capture recovery preserves exact endpoint, rate, output mask and explicit 
   const action=bridge.slice(bridge.indexOf('querySelector("[data-audio-review-capture]").onclick'),bridge.indexOf('querySelector("[data-audio-apply]").onclick'));
   assert.match(action,/captureRecoveryDraft/);assert.doesNotMatch(action,/sendDeviceApply\(/);
 });
+
+test("P0 unknown ASIO4ALL MAIN remains a connected-device mapping operation",()=>{
+  const f=fixture();
+  const active={...f.active,deviceGeneration:42,outputNames:["HD Audio output 1","HD Audio output 2"],
+    enabledOutputs:[0,1],mainOutputs:[]};
+  const inv={...f.inventory,active};
+  const begun=f.begin("hd-discovery");
+  const state=vm.setupAck(begun.state,{requestId:"hd-discovery",ok:false,state:"NEEDS_REMAP",
+    error:"NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins",
+    canReusePins:false,active});
+  assert.equal(state.mainRemapGeneration,42);
+  assert.match(state.message,/Device connected.*MAIN needs mapping/);
+  assert.equal(state.pending,null);
+  const draft=vm.setupDraft(inv);
+  assert.equal(vm.setupRoutingReady(inv,draft,state),true);
+  assert.equal(vm.setupPresentation(inv,draft,state).canAssignMain,true);
+  const retry=vm.setupBegin(state,{inventory:inv,draft,requestId:"hd-main",assignMain:true});
+  assert.equal(retry.request.config.assignSelectedPlaybackPinsToMain,true);
+  assert.deepEqual(retry.request.config.enabledOutputs,[0,1]);
+  assert.equal(retry.request.expectedDeviceGeneration,42);
+  assert.equal(vm.setupClearResult(state).mainRemapGeneration,null);
+});

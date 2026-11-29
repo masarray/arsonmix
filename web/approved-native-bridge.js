@@ -5464,8 +5464,11 @@
       syncRibbonBuffer();
       syncNamedOptions();
       paintPhysicalOutputs(hardware);
-      if(devicePanel&&!devicePanel.hidden&&devicePanel.dataset.openPinsAfterInventory==="true"){
+      if(devicePanel&&!devicePanel.hidden&&
+         (devicePanel.dataset.openPinsAfterInventory==="true"||
+          deviceState.mainRemapGeneration===inventory.active?.deviceGeneration)){
         delete devicePanel.dataset.openPinsAfterInventory;
+        // Fresh native inventory, never ACK.active, supplies selectable pins.
         if(deviceVM.setupRoutingReady(deviceInventory,deviceChoice,deviceState))
           selectAudioSetupPage("pins");
       }

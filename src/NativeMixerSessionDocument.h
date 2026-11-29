@@ -387,8 +387,20 @@ struct MixerDeviceBindingPolicy final {
                 return unavailable;
             return document.outputs;
         }
-        if(mode==Mode::verifiedMainPinApply)
-            return count==2?VerifiedNativeOutputs{count,0,1,-1,-1,false}:unavailable;
+        if(mode==Mode::verifiedMainPinApply) {
+            // Consent is to two inspected physical pins, not a vendor's
+            // naming convention. ASIO labels are identity, not a hardware
+            // classification; unnamed/duplicate labels cannot persist safely.
+            if(count!=2)return unavailable;
+            if(live.backend=="ASIO") {
+                const auto pins=mask(live.outputMask);
+                if(pins.countNumberOfSetBits()!=count)return unavailable;
+                for(int pin=pins.findNextSetBit(0);pin>=0;pin=pins.findNextSetBit(pin+1))
+                    if(pin>=live.outputNames.size() ||
+                       uniquePin(live.outputNames,live.outputNames[pin])!=pin)return unavailable;
+            }
+            return {count,0,1,-1,-1,false};
+        }
         if(mode==Mode::verifiedDeviceApply &&
            (saved.backend!=live.backend || saved.playback!=live.playback)) {
             if(live.backend!="ASIO")

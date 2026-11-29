@@ -3271,6 +3271,32 @@ int main(){
                            "Realtek Speakers B 1","Realtek Speakers B 2"};
     assert(!MixerDeviceBindingPolicy::proposedOutputs(
         asio,ambiguous,4,BindingMode::verifiedAsioRestart).valid());
+    // Field replay: an unknown ASIO4ALL label is not proof of physical
+    // speaker identity. Explicit selection of the verified pair is enough
+    // to bind without classifying the vendor name or deleting mixer state.
+    auto hdAudio=nextSpeaker;
+    hdAudio.outputNames={"HD Audio output 1","HD Audio output 2"};
+    auto hdSession=asio;
+    const auto hdBefore=Codec::encode(hdSession);
+    const auto unknownPair=MixerDeviceBindingPolicy::proposedOutputs(
+        hdSession,hdAudio,2,BindingMode::verifiedDeviceApply);
+    assert(!unknownPair.valid());
+    assert(MixerDeviceBindingPolicy::apply(hdSession,hdAudio,unknownPair,2,
+        BindingMode::verifiedDeviceApply).startsWith("NEEDS_REMAP"));
+    assert(Codec::encode(hdSession)==hdBefore);
+    const auto explicitHd=MixerDeviceBindingPolicy::proposedOutputs(
+        hdSession,hdAudio,2,BindingMode::verifiedMainPinApply);
+    assert(explicitHd.valid()&&explicitHd.mainL==0&&explicitHd.mainR==1);
+    assert(MixerDeviceBindingPolicy::apply(hdSession,hdAudio,explicitHd,2,
+        BindingMode::verifiedMainPinApply).isEmpty());
+    assert(hdSession.roster.revision()==asio.roster.revision());
+    assert(hdSession.inserts.size()==asio.inserts.size());
+    assert(hdSession.binding.outputNames==hdAudio.outputNames);
+    assert(MixerDeviceBindingPolicy::proposedOutputs(hdSession,hdAudio,2,
+        BindingMode::verifiedAsioRestart).valid());
+    auto duplicateHd=hdAudio;duplicateHd.outputNames.add("HD Audio output 1");
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(asio,duplicateHd,2,
+        BindingMode::verifiedMainPinApply).valid());
     auto virtualCable=nextSpeaker;
     virtualCable.outputNames={"VB-Audio Point 1","VB-Audio Point 2"};
     assert(!MixerDeviceBindingPolicy::proposedOutputs(asio,virtualCable,2,
