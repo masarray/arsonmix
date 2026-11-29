@@ -4599,6 +4599,10 @@ private:
             publishDriverBufferPeaks(0.f,0.f);
             directSuppressedFrames_.fetch_add (static_cast<std::uint64_t> (samples),
                                                std::memory_order_relaxed);
+            // Liveness is not output authorization. A returned exact device
+            // can be delivering silent callbacks while DIRECT is still
+            // fenced; offline recovery needs that independent progress proof.
+            callbackCount_.fetch_add(1,std::memory_order_relaxed);
             renderPressure_.breakSequence();cadence_.breakSequence();
             return;
         }

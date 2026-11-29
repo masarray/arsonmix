@@ -659,3 +659,15 @@ test('pristine ASIO mixer restart preserves previously accepted MAIN even withou
  assert.match(s,/if\(\(previousMain \|\| engine_\.wantsMainContinuation\(\)\) && !operatorOutputMuted_\)\s*requestAutomaticMain\(false\)/);
  assert.doesNotMatch(s,/setMonitorEnabled\(true\)/);
 });
+
+test('fenced callbacks publish liveness without PCM or bypassing endpoint authorization',()=>{
+ const callback=engine.split('void audioDeviceIOCallbackWithContext (')[1];
+ const suppressed=callback.slice(callback.indexOf('&& !directFence_.permitted())'),callback.indexOf('// ONE explicit owner for the whole device callback.'));
+ assert.match(suppressed,/FloatVectorOperations::clear/);
+ assert.match(suppressed,/directSuppressedFrames_\.fetch_add/);
+ assert.match(suppressed,/callbackCount_\.fetch_add\(1,std::memory_order_relaxed\)/);
+ assert.doesNotMatch(suppressed,/dryRoutingLab_\.process|resumeVerifiedDirectRoute\(|setMonitorEnabled\(/);
+ const offline=main.split('void serviceRetainedOfflineRecovery()')[1].split('void serviceAsioMixerRestart()')[0];
+ assert.match(offline,/engine_\.directCallbackCount\(\)/);
+ assert.match(offline,/!engine_\.verifiedRetainedWasapiReturn\(\)/);
+});
