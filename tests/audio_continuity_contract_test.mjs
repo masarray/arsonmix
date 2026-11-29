@@ -752,7 +752,9 @@ test('primary stall detection uses completion receipts and preserves fault conta
  assert.ok(callback.indexOf('if(!primaryLease)')<callback.indexOf('const CompletedCallback completed'));
  assert.ok(callback.indexOf('const CompletedCallback completed')<callback.indexOf('directSuppressedFrames_.fetch_add'));
  const watch=main.split('void observeNativeCallbackHeartbeat()')[1].split('void serviceWasapiDeviceContinuity()')[0];
- assert.match(watch,/callbackProgressWatch_\.observe\(now,count,eligible\)/);
+ assert.match(watch,/callbackProgressWatch_\.observe\(now,count,eligible,inFlight\)/);
+ assert.match(watch,/engine_\.directCallbackInFlight\(\)/);
+ assert.match(count,/primaryCallbackLease_\.test\(std::memory_order_acquire\)/);
  assert.match(watch,/directCallbackStalled_&&!deviceApply_\.busy\(\)&&engine_\.secondaryArmed\(\)/);
  assert.ok(watch.indexOf('engine_.captureSecondaryResumeIntent()')<watch.indexOf('engine_.disarmSecondaryOutput()'));
  assert.match(watch,/epoch==engine_\.dryRoutingLabEpoch\(\)&&revision==engine_\.outputArmRevision\(\)/);
@@ -760,4 +762,21 @@ test('primary stall detection uses completion receipts and preserves fault conta
  assert.doesNotMatch(watch,/openSelectedAudioDevice\(|disconnectSecondaryOutput\(|setMonitorEnabled\(/);
  const save=main.split('const bool checkpointReady=')[1].split('const auto checkpointNow')[0];
  assert.match(save,/!directCallbackStalled_/);
+});
+
+
+test('automatic driver reopen never synchronously stops a confirmed hung render owner',()=>{
+ const guard=main.split('bool automaticDriverLifecycleBlocked() const noexcept')[1].split('void observeNativeCallbackHeartbeat()')[0];
+ assert.match(guard,/callbackProgressWatch_\.blocksDriverLifecycle\(engine_\.directCallbackInFlight\(\)\)/);
+ assert.match(policy,/if\(!eligible && !inFlight\)/);
+ assert.match(policy,/return stalled_ && inFlight/);
+ const wasapi=main.split('void serviceWasapiDeviceContinuity()')[1].split('void protectKnownFeedbackLoop(')[0];
+ assert.ok(wasapi.indexOf('if(automaticDriverLifecycleBlocked())return;')>=0);
+ assert.ok(wasapi.indexOf('if(automaticDriverLifecycleBlocked())return;')<wasapi.indexOf('engine_.beginManualAudioSetup(true)'));
+ const asio=main.split('void serviceAsioMixerRestart()')[1].split('void cancelStartupAsioRetry()')[0];
+ assert.ok(asio.indexOf('if(automaticDriverLifecycleBlocked())return;')>=0);
+ assert.ok(asio.indexOf('if(automaticDriverLifecycleBlocked())return;')<asio.indexOf('asioRecoveryGate_.driverTransaction(now)'));
+ const startup=main.split('void serviceStartupAsioRetry()')[1].split('void rememberSavedWasapiProfile(')[0];
+ assert.ok(startup.indexOf('if(automaticDriverLifecycleBlocked())return;')>=0);
+ assert.ok(startup.indexOf('if(automaticDriverLifecycleBlocked())return;')<startup.indexOf('engine_.start(&settings,true)'));
 });

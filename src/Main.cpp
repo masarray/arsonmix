@@ -12857,6 +12857,7 @@ private:
             // A missing, closed or output-less ASIO device requires a vendor call.
             // Never reopen an authored mixer from the UI timer, even if the driver reports open with no outputs.
             if(retained) {asioRecoveryGate_.waitForReadback(now);return;}
+            if(automaticDriverLifecycleBlocked())return; // do not consume reopen budget
             if(!asioRecoveryGate_.mayChangeDriver()) {
                 asioRecoveryGate_.waitForReadback(now);
                 return;
@@ -12974,6 +12975,7 @@ private:
     // callback registration, fallback backend, or graph mutation while waiting.
     void serviceStartupAsioRetry() {
         if(!pendingStartupAsioSettings_)return;
+        if(automaticDriverLifecycleBlocked())return;
         if(vendorSafeRecoveryActive()||engine_.hasRuntimeFxFault()||
            !engine_.savedAsioStartupRetryAvailable()||engine_.directRouteAuthorized()||
            engine_.hasRetainedNativeSession()) {cancelStartupAsioRetry();return;}
@@ -13089,6 +13091,10 @@ private:
         }
     }
 
+    bool automaticDriverLifecycleBlocked() const noexcept {
+        return callbackProgressWatch_.blocksDriverLifecycle(engine_.directCallbackInFlight());
+    }
+
     void observeNativeCallbackHeartbeat() {
         const auto now=monotonicMilliseconds();
         const auto count=engine_.directCallbackCount();
@@ -13096,7 +13102,8 @@ private:
         auto* device=engine_.devices().getCurrentAudioDevice();
         const bool eligible=device&&device->isOpen()&&engine_.directRouteAuthorized()&&
             !engine_.independentClockActive()&&engine_.hasBoundMixerRoute();
-        directCallbackStalled_=callbackProgressWatch_.observe(now,count,eligible);
+        const bool inFlight=!engine_.independentClockActive()&&engine_.directCallbackInFlight();
+        directCallbackStalled_=callbackProgressWatch_.observe(now,count,eligible,inFlight);
         if(directCallbackStalled_&&!wasStalled)
             diagnostics_.record("PRIMARY_CALLBACK_STALLED","No completed direct audio block; preserving mixer intent");
         if(!directCallbackStalled_&&wasStalled&&eligible) {
@@ -13176,6 +13183,10 @@ private:
         auto applying=deviceApply_.tryBegin(
             armix::device::NativeDeviceApplyCoordinator::Purpose::wasapiRecovery);
         if(!applying)return;
+        // A driver stop may synchronously wait for a hung DSP callback.
+        // Leave the existing route and retry intent untouched until the
+        // render owner exits; an absent/idle callback can still auto-reopen.
+        if(automaticDriverLifecycleBlocked())return;
         const auto wanted=*verifiedWasapiSetup_;
         engine_.beginManualAudioSetup(true);
         auto error=openSelectedAudioDevice("Windows Audio",wanted,

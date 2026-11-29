@@ -32,6 +32,26 @@ int main() {
     assert(!watch.observe(21000,2,false)); // device/route removed
     assert(!watch.observe(22000,2,true)); // fresh observation window
     assert(!watch.observe(22500,3,true)); // normal callback progress
+    // A missing/fenced device can still have a callback on the stack.
+    // Losing eligibility is not a lifecycle receipt or permission to stop.
+    watch.reset();
+    assert(!watch.observe(100,3,true,true));
+    for(std::uint64_t now=600;now<3600;now+=500)
+        assert(!watch.observe(now,3,false,true));
+    assert(watch.observe(3600,3,false,true));
+    assert(watch.blocksDriverLifecycle(true));
+    assert(!watch.blocksDriverLifecycle(false)); // idle/absent callback may retry
+    assert(watch.observe(9000,3,false,true));
+    assert(watch.blocksDriverLifecycle(true));
+    assert(!watch.observe(9500,4,true,true)); // completed block, even if next is active
+    assert(!watch.blocksDriverLifecycle(true));
+    assert(!watch.observe(10000,4,false,false));
+    assert(!watch.observe(10500,4,true,false));
+    for(std::uint64_t now=11000;now<14000;now+=500)
+        assert(!watch.observe(now,4,true,false));
+    assert(watch.observe(14000,4,true,false)); // absent callbacks, not a held render owner
+    assert(!watch.blocksDriverLifecycle(false));
+    assert(!watch.observe(14500,4,false,false));
     OutputContinuityIntent output;
     output.operatorRequested(true);
     output.deviceInterrupted();

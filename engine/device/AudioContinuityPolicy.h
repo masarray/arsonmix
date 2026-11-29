@@ -66,8 +66,11 @@ private:
 // stall, nor clear an already confirmed stall without a completed block.
 class CallbackProgressWatch final {
 public:
-    bool observe(std::uint64_t now,std::uint64_t completed,bool eligible) noexcept {
-        if(!eligible) { reset();return false; }
+    bool observe(std::uint64_t now,std::uint64_t completed,bool eligible,
+                 bool inFlight=false) noexcept {
+        // A revoked route/device is not proof that its previous callback
+        // exited. Keep watching the existing render owner until it releases.
+        if(!eligible && !inFlight) { reset();return false; }
         if(!observed_ || completed!=completed_) {
             observed_=true;stalled_=false;progressMs_=now;
         } else if(!stalled_) {
@@ -78,6 +81,13 @@ public:
         }
         tickMs_=now;completed_=completed;
         return stalled_;
+    }
+    // JUCE stop() flushes pending callback calls before returning. Never
+    // initiate an automatic synchronous lifecycle transaction on CONTROL
+    // while a confirmed stalled callback still owns the render permit.
+    // This is containment, not proof that a vendor call is otherwise safe.
+    bool blocksDriverLifecycle(bool inFlight) const noexcept {
+        return stalled_ && inFlight;
     }
     void reset() noexcept {
         observed_=false;stalled_=false;tickMs_=progressMs_=completed_=0;

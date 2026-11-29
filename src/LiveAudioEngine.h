@@ -627,6 +627,11 @@ public:
     std::uint64_t directCallbackCount() const noexcept {
         return callbackCompletedCount_.load(std::memory_order_acquire);
     }
+    // CONTROL read-only observation of the existing nonblocking RT owner.
+    // No new atomic write, lock or work on the audio callback.
+    bool directCallbackInFlight() const noexcept {
+        return primaryCallbackLease_.test(std::memory_order_acquire);
+    }
     // Emergency output mute, not a prerequisite for receiving audio.
     void setOutputMuted (bool mute) noexcept { monitor_.store (!mute, std::memory_order_release); if(mute){dryRoutingLab_.deEzzerCueControl().revokePublished();dryRoutingLab_.revokePfl();} }
     bool isOutputMuted() const noexcept { return !monitor_.load (std::memory_order_acquire); }
