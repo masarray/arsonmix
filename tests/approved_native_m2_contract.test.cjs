@@ -7425,7 +7425,7 @@ test("P0 offline picker is presentation-only until selection and Apply restores 
  assert.doesNotMatch(handoff,/arMixLogicalIntent|arMixConsoleIntent|openNativeAudioIO/);
  assert.match(bridge,/nativeHooks\.insertPlugin\(held\.selectedCatalogId/);
  assert.match(native,/if\(pendingRetainedFxCapture_ \|\| retainedOfflineFxActive_\)return; \/\/ never arm stale retained PCM/);
- assert.match(native,/engine_\.finishManualAudioSetup\(false,true\)/);
+ assert.match(native,/engine_\.finishManualAudioSetup\(bindingMode,true\)/);
  assert.match(native,/OFFLINE_MIXER_REBIND_ACCEPTED/);
  assert.match(engine,/if\(deferRetainedRebind\)return true/);
 });
