@@ -617,13 +617,6 @@ if(BUILD_TESTING)
   target_compile_features(ARMixNativeVocalReverbTests PRIVATE cxx_std_20)
   add_test(NAME NativeVocalReverbSourcePCMParameterAckAndState
       COMMAND ARMixNativeVocalReverbTests)
-  # Offline developer-only Academy evidence capture.
-  juce_add_console_app(ARMixAcademyReturnCapture PRODUCT_NAME "Academy Return Capture")
-  target_sources(ARMixAcademyReturnCapture PRIVATE tools/academy/capture_returns.cpp)
-  target_link_libraries(ARMixAcademyReturnCapture PRIVATE ARMixArVerbCore ARMixReverbInterFont juce::juce_audio_processors juce::juce_recommended_config_flags)
-  target_compile_definitions(ARMixAcademyReturnCapture PRIVATE ARMIX_REVERB_INTER_EMBEDDED=1)
-  target_compile_features(ARMixAcademyReturnCapture PRIVATE cxx_std_20)
-
   # Pinned upstream regression, no JUCE dependency.
   add_executable(ARMixArVerbCoreRegression third_party/arsonverb/tests/test_reverb.cpp)
   target_link_libraries(ARMixArVerbCoreRegression PRIVATE ARMixArVerbCore)
