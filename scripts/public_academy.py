@@ -29,6 +29,8 @@ IMAGES["factory-arsonverb-v1.0.1.png"] = (1180, 545)
 IMAGES["academy-editor-arson-eq.jpg"] = (900, 535)
 IMAGES["academy-editor-reverb-sis.jpg"] = (1120, 430)
 IMAGES["academy-editor-vocal-delay-v2.jpg"] = (1240, 600)
+IMAGES["academy-editor-reverb-sis-return.jpg"] = (1120, 430)
+IMAGES["academy-editor-vocal-delay-return.jpg"] = (1240, 600)
 IMAGES["academy-editor-anti-noiz.jpg"] = (572, 737)
 IMAGES["academy-editor-auto-ducker.jpg"] = (720, 409)
 IMAGES["academy-editor-de-ezzer.jpg"] = (640, 531)
@@ -448,8 +450,6 @@ CONCEPT_PATHS = {
 
 def fx_row(route, target, a, slug, id_lang):
     if a["image"]:
-        if slug in ("reverb-sis-return","vocal-delay-return"):
-            a = {**a,"summary":a["summary"]+(" · Referensi editor insert" if id_lang else " · Insert editor reference")}
         return visual_card(route,target,a,a["image"],heading="h4")
     glyph = '<svg viewBox="0 0 100 52" aria-hidden="true"><path d="M5 43 H95" class="concept-axis"/><path d="'+CONCEPT_PATHS[slug]+'"/></svg>'
     return ('<a class="visual-lesson" href="'+esc(relative(route,target))+'"><div class="lesson-art conceptual-art">'+glyph+
@@ -508,7 +508,7 @@ def screen_figure(route, article, id_lang):
     if name in ("academy-editor-reverb-sis.jpg","academy-editor-vocal-delay-v2.jpg"):
         caption = ("Capture historis editor JUCE asli dari tes Windows; bukan screenshot host terpasang atau bukti PCM." if id_lang else "Historical actual JUCE editor snapshot from a Windows test; not an installed-host screenshot or PCM evidence.")
     if route.removeprefix("id/") in ("guide/fx-reverb-sis-return/","guide/fx-vocal-delay-return/"):
-        caption = ("Referensi visual editor insert terkait, bukan capture mode Return. Return wet-only; gunakan panduan routing di bawah." if id_lang else "Visual reference from the related insert editor, not a Return-mode capture. Return is wet-only; follow the routing guidance below.")
+        caption = ("Capture komponen JUCE asli dari registry Return wet-only pada tes Windows; bukan screenshot host terpasang atau bukti PCM. Vocal Delay Return memakai faceplate yang sama dengan insert." if id_lang else "Actual JUCE component snapshot from the wet-only Return registry in Windows testing; not an installed-host screenshot or PCM evidence. Vocal Delay Return shares the insert faceplate.")
     if name == "academy-editor-arson-eq.jpg":
         caption = ("Renderer ArSonEQ v0.1.0 upstream yang dipin, data kurva fixture sintetis; bukan bukti audio atau host terpasang." if id_lang else "Pinned ArSonEQ v0.1.0 upstream renderer with synthetic fixture curves; not audio or installed-host evidence.")
     points = ANNOTATIONS.get(name, [])
@@ -571,6 +571,7 @@ def category_page(route, articles, public_url):
             body += '<section id="practice-media"><div class="academy-heading"><h2>'+("Dengar dan praktik langsung" if id_lang else "Listen and practise")+'</h2><p>'+("Contoh DSP asli, tutorial visual, dan sesi offline teruji." if id_lang else "Actual DSP examples, visual tutorial and verified offline sessions.")+'</p></div><ul class="topics">'
             for target,en,indo in (
                 ("learn/quick-start/#visual-walkthrough","Visual mixer tutorial","Tutorial visual mixer"),
+                ("guide/wire-routing/#wire-practice-video","Actual WIRE interaction tutorial","Tutorial interaksi WIRE asli"),
                 ("learn/quick-start/#sample-session","First mix sample session","Contoh sesi mix pertama"),
                 ("guide/fx-compressor/#audio-demo","Compressor A/B and sample session","Compressor A/B dan contoh sesi"),
                 ("guide/fx-anti-noiz/#audio-demo","Manual Expander A/B","Manual Expander A/B"),
@@ -1058,6 +1059,30 @@ def write_walkthrough_captions(out):
         (out/("first-mix-"+lang+".vtt")).write_text(text,encoding="utf-8")
 
 
+# Timecodes measured from the actual recorded browser interaction.
+WIRE_PRACTICE_STEPS = [[0,3.322,"Open the official browser preview. No hardware or PCM is connected.","Buka preview browser resmi. Tidak ada hardware atau PCM yang terhubung."],[3.322,5.666,"Expand the WIRE workspace.","Buka area kerja WIRE."],[5.666,10.604,"Drag CH 8 OUT to CH 3 IN. Confirm the connection and its gain knob.","Tarik OUT CH 8 ke IN CH 3. Pastikan koneksi dan knob gain muncul."],[10.604,18.125,"Toggle MUTE on CH 1, then return it to its original state.","Aktifkan MUTE pada CH 1, lalu kembalikan ke kondisi awal."]]
+def wire_practice_block(route, id_lang):
+    body = '<section class="practice-block audio-demo" id="wire-practice-video"><h2>'+(
+        "Praktik WIRE: interaksi nyata di browser" if id_lang else "WIRE practice: real browser interaction")+'</h2><p>'+(
+        "Rekaman Chromium dari preview resmi: buka WIRE, sambungkan CH 8 ke CH 3 dan gunakan MUTE. Tanpa audio, hardware, atau host Windows terpasang."
+        if id_lang else "Chromium recording of the official preview: open WIRE, connect CH 8 to CH 3 and operate MUTE. No audio, hardware or installed Windows host.")+'</p>'
+    body += '<video controls preload="none" playsinline width="1280" height="686" class="academy-walkthrough-video" poster="'+esc(relative(route,"media/console-overview-960.jpg"))+'"><source src="'+esc(relative(route,"academy-media/wire-practice.webm"))+'" type="video/webm">'
+    for lang,label in (("en","English"),("id","Bahasa Indonesia")):
+        body += '<track kind="captions" src="'+esc(relative(route,"academy-media/wire-practice-"+lang+".vtt"))+'" srclang="'+lang+'" label="'+label+'"'+(' default' if lang==("id" if id_lang else "en") else '')+'>'
+    body += '</video><p>'+link(route,"academy-media/wire-practice.webm","Unduh video" if id_lang else "Download video",' download')+'</p>'
+    body += '<ol class="practice-steps">'+''.join('<li><span>'+str(i+1)+'</span><p>'+esc(row[3 if id_lang else 2])+'</p></li>' for i,row in enumerate(WIRE_PRACTICE_STEPS))+'</ol>'
+    return body+"</section>"
+
+def write_wire_captions(out):
+    def stamp(seconds):
+        ms=round(seconds*1000)
+        return f"{ms//3600000:02d}:{(ms//60000)%60:02d}:{(ms//1000)%60:02d}.{ms%1000:03d}"
+    for lang,column in (("en",2),("id",3)):
+        text="WEBVTT\n\n"
+        for row in WIRE_PRACTICE_STEPS:
+            text+=stamp(row[0])+" --> "+stamp(row[1])+"\n"+row[column]+"\n\n"
+        (out/("wire-practice-"+lang+".vtt")).write_text(text,encoding="utf-8")
+
 SAMPLE_SESSIONS = {
     "learn/quick-start/": ("first-mix.smix", "First mix — vocal and backing", "Mix pertama — vokal dan musik",
         "Named Vocal and Backing channels for a first routing exercise.",
@@ -1070,8 +1095,8 @@ SAMPLE_SESSIONS = {
 def sample_session_block(route, id_lang):
     name,en,indo,desc,desc_id = SAMPLE_SESSIONS[route.removeprefix("id/")]
     return '<section class="practice-block" id="sample-session"><h2>'+("Sample session" if not id_lang else "Contoh sesi")+'</h2><h3>'+esc(indo if id_lang else en)+'</h3><p>'+esc(desc_id if id_lang else desc)+'</p><p>'+(
-        "Dibuat dan diuji buka ulang dengan codec native Windows ArSonMix pada commit sumber yang tercatat. Sesi offline, tanpa binding perangkat atau plugin eksternal, MAIN muted. Belum diuji pada installer publik tertentu. Simpan cadangan sesi Anda, buka file melalui aplikasi, pilih perangkat dan cek routing sebelum mengaktifkan MAIN."
-        if id_lang else "Created and reopened with the native Windows ArSonMix codec at the recorded source commit. Offline session, no device binding or external plugins, MAIN muted. Not verified against a particular public installer. Back up your existing session, open the file in the app, select devices and verify routing before enabling MAIN.")+'</p><p>'+link(route,"academy-media/"+name,("Unduh "+name if id_lang else "Download "+name),' download')+' · '+link(route,"academy-media/native-provenance.json","Provenance" if not id_lang else "Sumber dan checksum")+'</p></section>'
+        "Dibuat dan diuji buka ulang dengan codec native Windows ArSonMix pada commit sumber yang tercatat. Sesi offline, tanpa binding perangkat atau plugin eksternal, MAIN muted. Uji baca dan reload workspace juga lulus dengan codec native Windows dari source tag publik v0.5.0-alpha.33; bukan pengujian binary installer atau perangkat fisik. Simpan cadangan sesi Anda, buka file melalui aplikasi, pilih perangkat dan cek routing sebelum mengaktifkan MAIN."
+        if id_lang else "Created and reopened with the native Windows ArSonMix codec at the recorded source commit. Offline session, no device binding or external plugins, MAIN muted. Read and workspace reload also passed with the Windows native codec from public source tag v0.5.0-alpha.33; not an installed-binary or physical-device test. Back up your existing session, open the file in the app, select devices and verify routing before enabling MAIN.")+'</p><p>'+link(route,"academy-media/"+name,("Unduh "+name if id_lang else "Download "+name),' download')+' · '+link(route,"academy-media/native-provenance.json","Provenance" if not id_lang else "Sumber dan checksum")+'</p></section>'
 
 def article_page(route, article, articles, public_url):
     lang = lang_of(route)
@@ -1087,6 +1112,8 @@ def article_page(route, article, articles, public_url):
         toc += '<li><a href="#audio-demo">'+("Demo audio" if id_lang else "Audio demonstration")+'</a></li>'
     if route.removeprefix("id/") in SAMPLE_SESSIONS:
         toc += '<li><a href="#sample-session">'+("Contoh sesi" if id_lang else "Sample session")+'</a></li>'
+    if route.removeprefix("id/") == "guide/wire-routing/":
+        toc += '<li><a href="#wire-practice-video">'+("Video praktik WIRE" if id_lang else "WIRE practice video")+'</a></li>'
     if route.removeprefix("id/") == "learn/quick-start/":
         toc += '<li><a href="#visual-walkthrough">'+("Tutorial visual" if id_lang else "Visual tutorial")+'</a></li>'
     if article.get("practice"):
@@ -1126,6 +1153,8 @@ def article_page(route, article, articles, public_url):
         body += demo_block(route,id_lang)
     if route.removeprefix("id/") == "learn/quick-start/":
         body += walkthrough_block(route,id_lang)
+    if route.removeprefix("id/") == "guide/wire-routing/":
+        body += wire_practice_block(route,id_lang)
     if route.removeprefix("id/") in SAMPLE_SESSIONS:
         body += sample_session_block(route,id_lang)
     if article.get("practice"):
@@ -1175,6 +1204,7 @@ def build_academy(destination, public_url):
     build_audio(destination/"academy-media")
     build_native_media(destination/"academy-media")
     write_walkthrough_captions(destination/"academy-media")
+    write_wire_captions(destination/"academy-media")
     for prefix in ("","id/"):
         rows = [{"path":p,"title":a["title"],"summary":a["summary"],
                  "text":" ".join(s["heading"]+" "+" ".join(s["paragraphs"]) for s in a["sections"]) + " " + " ".join(c["label"]+" "+c["meaning"] for c in a.get("controls", [])) + " " + " ".join(a["flow"] + a.get("flow_checks", [])) + " " + " ".join(b["label"]+" "+" ".join(b["stages"]) for b in a.get("branches", [])) + " " + " ".join(a.get("practice", {}).get("steps", [])) + " " + a.get("practice", {}).get("check", "") + " " + a.get("practice", {}).get("troubleshoot", "")}

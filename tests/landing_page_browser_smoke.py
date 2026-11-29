@@ -356,8 +356,23 @@ def main():
                             });
                             return Math.abs(e.duration-3)<.1;
                         }""")
+                academy.goto(site+"id/guide/wire-routing/")
+                wire_video=academy.locator("#wire-practice-video video")
+                assert wire_video.evaluate("""async e=>{
+                    e.preload='metadata';e.load();
+                    await new Promise((resolve,reject)=>{
+                        if(e.readyState>=1)resolve();
+                        else {e.addEventListener('loadedmetadata',resolve,{once:true});e.addEventListener('error',reject,{once:true});}
+                    });
+                    return e.videoWidth===1280 && e.videoHeight===686 && Math.abs(e.duration-18.125)<.2;
+                }""")
+                assert wire_video.locator('track[default][srclang="id"]').count()==1
+                for slug in ("reverb-sis-return","vocal-delay-return"):
+                    academy.goto(site+"id/guide/fx-"+slug+"/")
+                    assert academy.locator('.screen-zoom img').evaluate("el=>el.decode().then(()=>el.naturalWidth>0)")
+                    assert academy.locator('.screen-zoom').get_attribute("href").endswith("academy-editor-"+slug+".jpg")
                 academy.goto(site+"learn/")
-                assert academy.locator("#practice-media a").count()==5
+                assert academy.locator("#practice-media a").count()==6
                 assert academy.locator(".path-item").count() == 6
                 academy.locator("#path-first-mix summary").click()
                 assert academy.locator("#path-first-mix ol li").count() == 6
