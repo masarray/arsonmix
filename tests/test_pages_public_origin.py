@@ -79,7 +79,14 @@ class PagesPublicOriginTest(unittest.TestCase):
         from tempfile import TemporaryDirectory
         from public_academy import FX_ROUTES
         articles = load_articles()
-        self.assertGreaterEqual(len(articles), 25)
+        self.assertGreaterEqual(len(articles), 47)
+        for effect_route in FX_ROUTES:
+            slug = effect_route.strip("/").split("/")[-1]
+            for prefix in ("", "id/"):
+                route = prefix + "guide/fx-" + slug + "/"
+                self.assertIn(route, articles)
+                self.assertGreaterEqual(len(articles[route]["sections"]), 4)
+                self.assertIn(effect_route, articles[route]["related"])
         self.assertEqual(len(academy_routes()), len(set(academy_routes())))
         class Scan(HTMLParser):
             def __init__(self):

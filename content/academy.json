@@ -451,12 +451,26 @@
           "paragraphs": [
             "Avoid changing many plugins during a live performance. If a plugin is problematic, bypass or remove that instance and check the signal path. Save a copy of the session before changes. See the effect library for individual controls."
           ]
+        },
+        {
+          "heading": "FX order and individual guides",
+          "paragraphs": [
+            "Insert effects follow rack order. As a vocal starting point, try corrective EQ, compression for dynamics, then delay for ambience; this is not a universal rule. Check individual slot power and rack bypass, compare at matched loudness, and use the effect guides below."
+          ]
         }
       ],
       "related": [
         "effects/",
         "help/plugin-issues/",
-        "learn/audio-effects/"
+        "learn/audio-effects/",
+        "guide/fx-8d-sonku/",
+        "guide/fx-vocal-delay/",
+        "guide/fx-harmonice/",
+        "guide/fx-channel-eq/",
+        "guide/fx-compressor/",
+        "guide/fx-graphic-eq31/",
+        "guide/fx-immersib/",
+        "guide/fx-guitar-fx/"
       ],
       "flow": [],
       "image": null,
@@ -1113,6 +1127,662 @@
       ],
       "image": null,
       "translation": "help/no-sound/"
+    },
+    {
+      "path": "guide/fx-8d-sonku/",
+      "title": "How to use 8D-SonKu",
+      "summary": "Headphone spatial movement",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Prepare a stereo source",
+          "paragraphs": [
+            "Route music to MAIN and confirm a clean dry signal. Insert the effect and listen on headphones at a comfortable level."
+          ]
+        },
+        {
+          "heading": "Position and orbit",
+          "paragraphs": [
+            "Try a fixed direction before activating orbit. Compare stationary and moving sound. Movement speed affects motion, not the song tempo."
+          ]
+        },
+        {
+          "heading": "Balance spatial sound",
+          "paragraphs": [
+            "Start with modest effect contribution if available. Compare at matched loudness. Headphone fit and individual hearing affect front/back perception."
+          ]
+        },
+        {
+          "heading": "Troubleshoot",
+          "paragraphs": [
+            "If movement is absent, check audio, effect power and orbit selection. Reduce or bypass the effect if the sound becomes tiring. Browser preview does not process native audio."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/audio-effects/",
+        "effects/8d-sonku/",
+        "help/plugin-issues/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "id/guide/fx-8d-sonku/"
+    },
+    {
+      "path": "id/guide/fx-8d-sonku/",
+      "title": "Cara menggunakan 8D-SonKu",
+      "summary": "Gerakan spasial headphone",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Siapkan sumber stereo",
+          "paragraphs": [
+            "Arahkan musik ke MAIN dan pastikan dry signal bersih. Pasang efek dan dengarkan dengan headphone pada volume nyaman."
+          ]
+        },
+        {
+          "heading": "Posisi dan orbit",
+          "paragraphs": [
+            "Coba arah tetap sebelum mengaktifkan orbit. Bandingkan posisi diam dan bergerak. Kecepatan gerak bukan tempo lagu."
+          ]
+        },
+        {
+          "heading": "Seimbangkan suara spasial",
+          "paragraphs": [
+            "Mulai kontribusi efek tipis jika tersedia. Bandingkan pada loudness setara. Posisi headphone dan pendengaran memengaruhi persepsi depan/belakang."
+          ]
+        },
+        {
+          "heading": "Atasi masalah",
+          "paragraphs": [
+            "Jika tidak bergerak, periksa aliran audio, power efek dan pilihan orbit. Kurangi atau bypass jika suara melelahkan. Preview browser bukan pemrosesan audio native."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/audio-effects/",
+        "effects/8d-sonku/",
+        "help/plugin-issues/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "guide/fx-8d-sonku/"
+    },
+    {
+      "path": "guide/fx-vocal-delay/",
+      "title": "How to use Vocal Delay",
+      "summary": "Controlled echoes and vocal throws",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Prepare the vocal",
+          "paragraphs": [
+            "Insert Vocal Delay on a clean microphone channel. Start with a low delay contribution and sing a short phrase."
+          ]
+        },
+        {
+          "heading": "Time and feedback",
+          "paragraphs": [
+            "Time sets the interval between repeats; feedback sets how much signal returns for more repeats. If beat divisions are available, check timing against the song by ear."
+          ]
+        },
+        {
+          "heading": "Use THROW",
+          "paragraphs": [
+            "Use the visible THROW action for selected phrases. Keep echoes below the main vocal and avoid masking the next line. High feedback can build up quickly."
+          ]
+        },
+        {
+          "heading": "Recover clarity",
+          "paragraphs": [
+            "Reduce repeat level and feedback first. Compare bypass at matched loudness. Do not assume tails survive rack bypass or removal."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/audio-effects/",
+        "effects/vocal-delay/",
+        "help/plugin-issues/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "id/guide/fx-vocal-delay/"
+    },
+    {
+      "path": "id/guide/fx-vocal-delay/",
+      "title": "Cara menggunakan Vocal Delay",
+      "summary": "Echo terkendali dan vocal throw",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Siapkan vokal",
+          "paragraphs": [
+            "Pasang Vocal Delay pada channel mikrofon bersih. Mulai kontribusi delay rendah dan nyanyikan frasa pendek."
+          ]
+        },
+        {
+          "heading": "Time dan feedback",
+          "paragraphs": [
+            "Time mengatur jarak pengulangan; feedback mengatur sinyal yang kembali untuk pengulangan berikutnya. Jika beat division tersedia, cocokkan timing dengan lagu."
+          ]
+        },
+        {
+          "heading": "Gunakan THROW",
+          "paragraphs": [
+            "Gunakan THROW untuk frasa tertentu. Jaga echo di bawah vokal utama agar baris berikutnya jelas. Feedback tinggi dapat cepat menumpuk."
+          ]
+        },
+        {
+          "heading": "Pulihkan kejelasan",
+          "paragraphs": [
+            "Kurangi level echo dan feedback dahulu. Bandingkan bypass pada loudness setara. Jangan mengasumsikan tail bertahan setelah bypass rack atau penghapusan."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/audio-effects/",
+        "effects/vocal-delay/",
+        "help/plugin-issues/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "guide/fx-vocal-delay/"
+    },
+    {
+      "path": "guide/fx-harmonice/",
+      "title": "How to use Harmonice",
+      "summary": "Musical harmony and vocal doubling",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Separate sources",
+          "paragraphs": [
+            "Insert Harmonice on the singer channel, with backing music on a separate channel. Start with clean input and a simple harmony or doubler."
+          ]
+        },
+        {
+          "heading": "Set key and scale",
+          "paragraphs": [
+            "Select the song root and major/minor with the Manual Key wheel. If Music Track is available, select a separate backing channel. Uncertain detection can fall back to Manual Key; it is not chord recognition."
+          ]
+        },
+        {
+          "heading": "Balance the layers",
+          "paragraphs": [
+            "Keep lead vocal intelligible. Increase harmony gradually and compare doubling and harmony where available. Listen across several notes; recheck key if notes sound wrong."
+          ]
+        },
+        {
+          "heading": "Check live feel",
+          "paragraphs": [
+            "If singing feels delayed or unstable, compare bypass and use a simple manual-key setup. Check driver and buffer before performing; do not assume zero round-trip latency."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/audio-effects/",
+        "effects/harmonice/",
+        "help/plugin-issues/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "id/guide/fx-harmonice/"
+    },
+    {
+      "path": "id/guide/fx-harmonice/",
+      "title": "Cara menggunakan Harmonice",
+      "summary": "Harmony musikal dan doubling vokal",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Pisahkan sumber",
+          "paragraphs": [
+            "Pasang Harmonice pada channel penyanyi dan pisahkan backing track. Mulai dari input bersih dan harmony atau doubler sederhana."
+          ]
+        },
+        {
+          "heading": "Tentukan key dan scale",
+          "paragraphs": [
+            "Pilih root dan major/minor melalui Manual Key. Jika Music Track tersedia, pilih channel backing terpisah. Estimasi tidak pasti dapat kembali ke Manual Key; ini bukan pengenal chord."
+          ]
+        },
+        {
+          "heading": "Seimbangkan layer",
+          "paragraphs": [
+            "Jaga lead tetap jelas. Tambahkan harmony perlahan dan bandingkan doubling serta harmony jika tersedia. Dengarkan beberapa nada; periksa key jika nada salah."
+          ]
+        },
+        {
+          "heading": "Periksa feel live",
+          "paragraphs": [
+            "Jika suara terasa terlambat atau tidak stabil, bandingkan bypass dan coba Manual Key sederhana. Cek driver dan buffer sebelum tampil; jangan mengasumsikan latency round-trip nol."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/audio-effects/",
+        "effects/harmonice/",
+        "help/plugin-issues/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "guide/fx-harmonice/"
+    },
+    {
+      "path": "guide/fx-channel-eq/",
+      "title": "How to use Parametric EQ",
+      "summary": "Frequency shaping and corrective EQ",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Start neutral",
+          "paragraphs": [
+            "Insert EQ after checking clean input gain. Play representative material and begin from a neutral response."
+          ]
+        },
+        {
+          "heading": "Read the response",
+          "paragraphs": [
+            "Frequency selects a region; gain sets boost or cut; Q/bandwidth changes the width of a bell filter where offered. Read the combined response curve."
+          ]
+        },
+        {
+          "heading": "Correct vocal tone",
+          "paragraphs": [
+            "Try a suitable low-cut filter for audible rumble if available. For muddy or harsh tone, use a small cut and adjust frequency while listening. Avoid large boosts."
+          ]
+        },
+        {
+          "heading": "Protect headroom",
+          "paragraphs": [
+            "Compare bypass at similar loudness; boosts can increase peaks. Check the channel and MAIN meters. EQ cannot repair input hardware clipping."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/audio-effects/",
+        "effects/channel-eq/",
+        "help/plugin-issues/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "id/guide/fx-channel-eq/"
+    },
+    {
+      "path": "id/guide/fx-channel-eq/",
+      "title": "Cara menggunakan Parametric EQ",
+      "summary": "Pembentukan frekuensi dan EQ korektif",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Mulai netral",
+          "paragraphs": [
+            "Pasang EQ setelah memeriksa gain input bersih. Putar materi representatif dan mulai dari respons netral."
+          ]
+        },
+        {
+          "heading": "Baca respons",
+          "paragraphs": [
+            "Frequency memilih area; gain menentukan boost/cut; Q/bandwidth mengubah lebar bell filter jika tersedia. Baca kurva respons gabungan."
+          ]
+        },
+        {
+          "heading": "Koreksi tone vokal",
+          "paragraphs": [
+            "Coba low-cut yang sesuai untuk rumble jika tersedia. Untuk suara keruh atau tajam, gunakan cut kecil dan atur frequency sambil mendengar. Hindari boost besar."
+          ]
+        },
+        {
+          "heading": "Jaga headroom",
+          "paragraphs": [
+            "Bandingkan bypass pada loudness serupa; boost dapat menaikkan puncak. Periksa meter channel dan MAIN. EQ tidak memperbaiki clipping input hardware."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/audio-effects/",
+        "effects/channel-eq/",
+        "help/plugin-issues/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "guide/fx-channel-eq/"
+    },
+    {
+      "path": "guide/fx-compressor/",
+      "title": "How to use Compressor",
+      "summary": "Control dynamics without losing expression",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Prepare the source",
+          "paragraphs": [
+            "Insert Compressor on a clean channel. Sing or play both soft and loud passages to judge dynamics."
+          ]
+        },
+        {
+          "heading": "Understand the controls",
+          "paragraphs": [
+            "Threshold sets where compression begins, ratio sets the strength above threshold, attack and release shape the response and recovery. Make-up gain, where offered, restores level."
+          ]
+        },
+        {
+          "heading": "Adjust by listening",
+          "paragraphs": [
+            "Lower threshold gradually and start with a gentle ratio. If transients lose impact, try a slower attack. If level pumps, revisit release and amount of reduction."
+          ]
+        },
+        {
+          "heading": "Compare safely",
+          "paragraphs": [
+            "Compare bypass at similar loudness. Observe the transfer curve and available gain reduction indicators. Avoid excessive make-up gain or MAIN clipping; compression is not feedback prevention."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/audio-effects/",
+        "effects/compressor/",
+        "help/plugin-issues/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "id/guide/fx-compressor/"
+    },
+    {
+      "path": "id/guide/fx-compressor/",
+      "title": "Cara menggunakan Compressor",
+      "summary": "Kendalikan dinamika tanpa kehilangan ekspresi",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Siapkan sumber",
+          "paragraphs": [
+            "Pasang Compressor pada channel bersih. Nyanyikan atau mainkan bagian pelan dan keras untuk menilai dinamika."
+          ]
+        },
+        {
+          "heading": "Pahami kontrol",
+          "paragraphs": [
+            "Threshold menentukan awal kompresi, ratio kekuatan di atas threshold, attack dan release mengatur respons dan pemulihan. Make-up gain jika tersedia mengembalikan level."
+          ]
+        },
+        {
+          "heading": "Atur dengan pendengaran",
+          "paragraphs": [
+            "Turunkan threshold perlahan dan mulai ratio ringan. Jika transient kehilangan impact, coba attack lebih lambat. Jika pumping, periksa release dan besarnya reduksi."
+          ]
+        },
+        {
+          "heading": "Bandingkan aman",
+          "paragraphs": [
+            "Bandingkan bypass pada loudness serupa. Amati kurva dan indikator gain reduction yang tersedia. Hindari make-up berlebihan atau MAIN clipping; compressor bukan pencegah feedback."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/audio-effects/",
+        "effects/compressor/",
+        "help/plugin-issues/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "guide/fx-compressor/"
+    },
+    {
+      "path": "guide/fx-graphic-eq31/",
+      "title": "How to use Graphic EQ 31",
+      "summary": "Fixed-band frequency balancing",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Begin flat",
+          "paragraphs": [
+            "Insert Graphic EQ 31 on the intended channel or supported destination. Start neutral with familiar audio."
+          ]
+        },
+        {
+          "heading": "Understand the bands",
+          "paragraphs": [
+            "Each slider adjusts a fixed frequency region. Adjacent bands interact in the combined response; broad modest changes are usually smoother than extreme alternating boosts."
+          ]
+        },
+        {
+          "heading": "Correct a problem",
+          "paragraphs": [
+            "For boominess, try a small cut in the low-frequency region; for excessive brightness, try a modest high-frequency cut. Change one region at a time. Room correction requires appropriate measurement."
+          ]
+        },
+        {
+          "heading": "Verify output",
+          "paragraphs": [
+            "Compare bypass at matched loudness and watch MAIN peaks. Use Parametric EQ for precise variable frequency or bandwidth when appropriate."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/audio-effects/",
+        "effects/graphic-eq31/",
+        "help/plugin-issues/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "id/guide/fx-graphic-eq31/"
+    },
+    {
+      "path": "id/guide/fx-graphic-eq31/",
+      "title": "Cara menggunakan Graphic EQ 31",
+      "summary": "Keseimbangan frekuensi band tetap",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Mulai flat",
+          "paragraphs": [
+            "Pasang Graphic EQ 31 pada channel atau tujuan yang didukung. Mulai netral dengan audio yang dikenal."
+          ]
+        },
+        {
+          "heading": "Pahami band",
+          "paragraphs": [
+            "Tiap slider mengatur wilayah frekuensi tetap. Band bersebelahan berinteraksi dalam respons gabungan; perubahan moderat biasanya lebih mulus daripada boost ekstrem bergantian."
+          ]
+        },
+        {
+          "heading": "Koreksi masalah",
+          "paragraphs": [
+            "Untuk boomy, coba cut kecil pada area rendah; untuk terlalu terang, coba cut tinggi moderat. Ubah satu area tiap kali. Koreksi ruangan memerlukan pengukuran."
+          ]
+        },
+        {
+          "heading": "Verifikasi output",
+          "paragraphs": [
+            "Bandingkan bypass pada loudness setara dan amati puncak MAIN. Gunakan Parametric EQ jika perlu frequency atau bandwidth variabel yang presisi."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/audio-effects/",
+        "effects/graphic-eq31/",
+        "help/plugin-issues/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "guide/fx-graphic-eq31/"
+    },
+    {
+      "path": "guide/fx-immersib/",
+      "title": "How to use ImmerSIB",
+      "summary": "Venue ambience and spatial enhancement",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Choose a scene",
+          "paragraphs": [
+            "Start with familiar music at low level. Insert ImmerSIB and select Concert Front Row XL or Symphonic Palace if available. Compare before adjusting."
+          ]
+        },
+        {
+          "heading": "Shape the space",
+          "paragraphs": [
+            "Stage width changes apparent width; distance changes perceived placement. Early room and late room adjust room contributions. Spatial mix controls effect contribution, master gain adjusts output level."
+          ]
+        },
+        {
+          "heading": "Evaluate music and vocals",
+          "paragraphs": [
+            "Compare a vocal recording and full-band track. Reduce room or spatial mix if words become unclear. Test with your actual playback device."
+          ]
+        },
+        {
+          "heading": "Verify the active path",
+          "paragraphs": [
+            "Check rack power, instance state and channel output if changes are inaudible. Scene screenshots show controls, not listening evidence on your equipment. Save your working setup."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/audio-effects/",
+        "effects/immersib/",
+        "help/plugin-issues/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "id/guide/fx-immersib/"
+    },
+    {
+      "path": "id/guide/fx-immersib/",
+      "title": "Cara menggunakan ImmerSIB",
+      "summary": "Ambience venue dan spatial enhancement",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Pilih scene",
+          "paragraphs": [
+            "Mulai musik yang dikenal pada level rendah. Pasang ImmerSIB dan pilih Concert Front Row XL atau Symphonic Palace jika tersedia. Bandingkan sebelum mengatur."
+          ]
+        },
+        {
+          "heading": "Bentuk ruang",
+          "paragraphs": [
+            "Stage width mengubah kesan lebar; distance mengubah persepsi posisi. Early room dan late room mengatur kontribusi ruang. Spatial mix mengatur kontribusi efek, master gain level output."
+          ]
+        },
+        {
+          "heading": "Evaluasi musik dan vokal",
+          "paragraphs": [
+            "Bandingkan rekaman vokal dan lagu full-band. Kurangi room atau spatial mix jika kata kurang jelas. Uji pada perangkat playback aktual."
+          ]
+        },
+        {
+          "heading": "Verifikasi jalur aktif",
+          "paragraphs": [
+            "Periksa power rack, status instance dan output channel jika perubahan tidak terdengar. Screenshot scene menunjukkan kontrol, bukan bukti dengar pada perangkat Anda. Simpan setup."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/audio-effects/",
+        "effects/immersib/",
+        "help/plugin-issues/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "guide/fx-immersib/"
+    },
+    {
+      "path": "guide/fx-guitar-fx/",
+      "title": "How to use Guitar FX Rig",
+      "summary": "Build guitar tone with gate, drive, amp and cab",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Connect the guitar",
+          "paragraphs": [
+            "Use a compatible Hi-Z input or DI/interface. Set hardware gain while playing hard notes, route to MAIN and insert the rig. Start with Clean Studio at low volume."
+          ]
+        },
+        {
+          "heading": "Follow the chain",
+          "paragraphs": [
+            "Gate reduces low-level noise but aggressive settings can cut note tails. Overdrive adds saturation, amp shapes gain and tone, cabinet shapes speaker-like response. Adjust one section at a time."
+          ]
+        },
+        {
+          "heading": "Explore tones",
+          "paragraphs": [
+            "Try Warm Blues, Vintage Crunch or Modern Lead if available. Compare at matched output level and avoid clipping. Higher drive or louder output is not necessarily better."
+          ]
+        },
+        {
+          "heading": "Check processing",
+          "paragraphs": [
+            "If DSP OFFLINE or PCM OFFLINE appears, check the desktop engine, enabled insert and signal. Check latency and monitoring. Browser preview is not native guitar processing."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/audio-effects/",
+        "effects/guitar-fx/",
+        "help/plugin-issues/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "id/guide/fx-guitar-fx/"
+    },
+    {
+      "path": "id/guide/fx-guitar-fx/",
+      "title": "Cara menggunakan Guitar FX Rig",
+      "summary": "Buat tone gitar dengan gate, drive, amp dan cab",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Hubungkan gitar",
+          "paragraphs": [
+            "Gunakan input Hi-Z atau DI/interface kompatibel. Atur gain hardware saat petikan keras, arahkan ke MAIN dan pasang rig. Mulai Clean Studio pada volume rendah."
+          ]
+        },
+        {
+          "heading": "Ikuti chain",
+          "paragraphs": [
+            "Gate mengurangi noise rendah tetapi setting agresif dapat memotong sustain. Overdrive menambah saturasi, amp membentuk gain dan tone, cabinet membentuk respons speaker. Atur satu bagian setiap kali."
+          ]
+        },
+        {
+          "heading": "Eksplorasi tone",
+          "paragraphs": [
+            "Coba Warm Blues, Vintage Crunch atau Modern Lead jika tersedia. Bandingkan pada level output setara dan hindari clipping. Drive atau output lebih besar belum tentu lebih baik."
+          ]
+        },
+        {
+          "heading": "Periksa pemrosesan",
+          "paragraphs": [
+            "Jika DSP OFFLINE atau PCM OFFLINE muncul, periksa engine desktop, insert aktif dan sinyal. Cek latency dan monitoring. Preview browser bukan pemrosesan gitar native."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/audio-effects/",
+        "effects/guitar-fx/",
+        "help/plugin-issues/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "guide/fx-guitar-fx/"
     }
   ]
 }

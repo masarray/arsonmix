@@ -174,6 +174,7 @@ def page_html(item, public_url):
     <section class="detail-guidance" aria-labelledby="detail-guide">
       <div><span class="detail-kicker">GET STARTED</span><h2 id="detail-guide">Try the effect.</h2><p>Open the desktop app, connect your audio device and add {name} to a channel. Start at a low listening level.</p></div>
       <ol>{details}</ol>
+      <div class="detail-actions"><a class="btn btn-primary" href="../../guide/fx-{item['slug']}/">Read the full user guide</a><a class="btn btn-outline" href="../../id/guide/fx-{item['slug']}/" lang="id">Panduan Bahasa Indonesia</a></div>
     </section>
     {gallery}
     <section class="detail-more" aria-labelledby="related-effects"><div><span class="detail-kicker">CONTINUE DISCOVERING</span><h2 id="related-effects">More built-in audio effects</h2></div><div class="detail-links">{related}</div></section>
