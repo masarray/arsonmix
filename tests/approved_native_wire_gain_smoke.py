@@ -220,14 +220,19 @@ def verify_inspector_rejected_gain(page, out):
       const id=Number(document.getElementById('wireWsGain').dataset.wsGain);
       return window.__ARMIX_NATIVE_SCOPE__.wireEdges.find(e=>e.id===id)?.levelDb;
     }"""))-(-6))<.11
-    # Requesting the exact same accepted -6 dB is a no-op: native must
-    # suppress redundant PCM writes AND settle the pending LCD by itself.
-    # No ACK, new snapshot or hidden user recovery action is available.
+    # A rejected transaction deliberately fences further dispatch until
+    # an independent authoritative snapshot arrives. Rollback above must
+    # not depend on that snapshot; a subsequent gesture must respect it.
+    # Queue the same gain while refresh is pending, then deliver the native
+    # subscription readback. The confirmed no-op needs no write or ACK.
     slider.evaluate("""el=>{
       el.value='-6';
       el.dispatchEvent(new Event('input',{bubbles:true}));
     }""")
     assert page.locator("#wireWsGainText").inner_text()=="PENDING · -6 dB"
+    assert len(page.evaluate(
+      "()=>window.__nativeIntents.filter(x=>x.operation==='SET_WIRE_GAIN')"))==1
+    emit(page,"arMixConsoleSnapshot",state)
     page.wait_for_function("""()=>{
       return document.getElementById('wireWsGainText')?.textContent==='-6 dB';
     }""",timeout=5000)

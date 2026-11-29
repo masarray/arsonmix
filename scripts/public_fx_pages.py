@@ -20,9 +20,9 @@ FX_PAGES = (
          seo="Vocal Delay Built-in Audio Effect | ArSonMix Mixer",
          description="Discover ArSonMix Vocal Delay for live voice and expressive delay throws. Explore the original editor and timing controls before downloading the free digital mixer.",
          headline="Make every phrase leave a trace.",
-         introduction="Vocal Delay adds echo and delay options for moments when a vocal phrase deserves more room. The built-in editor shows timing controls and a dedicated THROW action that makes the effect easy to identify in the FX workflow.",
-         details=("Start with a quiet echo. Try THROW to add a repeat to a phrase.", "Use delay sparingly to keep spoken words and vocals intelligible.", "Manage effect power and level through the mixer FX workflow."),
-         image="fx-editor-vocal-delay.jpg", width=778, height=546, origin="Effect interface preview",
+         introduction="Vocal Delay V2 adds continuous echo and expressive phrase timing, with Singer and Expert views. The current editor offers TIME, REPEATS, ECHO LEVEL, HIT and TAIL controls.",
+         details=("Start with a quiet echo. Use HIT for a phrase accent and TAIL to manage the delay tail.", "Use delay sparingly to keep spoken words and vocals intelligible.", "Manage effect power and level through the mixer FX workflow."),
+         image="academy-editor-vocal-delay-v2.jpg", width=1240, height=600, origin="Actual JUCE Vocal Delay V2 test snapshot; no live PCM",
          related=("harmonice", "compressor")),
     dict(slug="harmonice", title="Harmonice", category="Voice / harmony & doubling",
          seo="Harmonice Vocal Harmony Effect | ArSonMix",
@@ -129,7 +129,7 @@ def page_html(item, public_url):
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#09131b">
+  <meta name="theme-color" content="#0c0d10">
   <meta name="description" content="{description}">
   <link rel="canonical" href="{canonical}">
   <meta property="og:type" content="article">
@@ -140,6 +140,8 @@ def page_html(item, public_url):
   <meta name="twitter:card" content="summary_large_image">
   <title>{title}</title>
   <link rel="icon" href="../../favicon.ico" sizes="any">
+  <link rel="preload" href="../../fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="../../site-design.css">
   <link rel="stylesheet" href="../../landing.css">
   <link rel="stylesheet" href="../../fx-detail.css">
   <script type="application/ld+json">{structured}</script>
@@ -170,7 +172,7 @@ def page_html(item, public_url):
       </figure>
     </section>
     <section class="detail-guidance" aria-labelledby="detail-guide">
-      <div><span class="detail-kicker">GET STARTED</span><h2 id="detail-guide">Try the effect.</h2><p>Open the desktop app, connect your audio device and add {name} to a channel. Start at a low listening level.</p></div>
+      <div><span class="detail-kicker">GET STARTED</span><h2 id="detail-guide">Try the effect.</h2><p>Open the desktop app, connect your audio device and add {name} to a channel. Start at a low listening level.</p><div class="detail-actions"><a class="btn btn-primary" href="../../guide/fx-{item['slug']}/">Read the full user guide</a><a class="btn btn-outline" href="../../id/guide/fx-{item['slug']}/" lang="id">Panduan Bahasa Indonesia</a></div></div>
       <ol>{details}</ol>
     </section>
     {gallery}
@@ -182,8 +184,181 @@ def page_html(item, public_url):
 '''
 
 
+
+# Localized marketing copy retains the authoritative product identifiers and
+# screenshot metadata in FX_PAGES.
+FX_ID_COPY = json.loads(r'''{
+  "8d-sonku": [
+    "Spasial headphone / audio 8D",
+    "Efek audio 8D-SonKu",
+    "Jelajahi 8D-SonKu, plugin audio 8D bawaan ArSonMix untuk efek spasial headphone. Lihat kontrol orbit dan mixer digital gratis.",
+    "Gerakkan suara mengelilingi headphone Anda.",
+    "8D-SonKu adalah plugin audio 8D bawaan untuk memosisikan dan menggerakkan suara dalam bidang dengar headphone. Editornya menampilkan kontrol arah dan gerakan, bukan sekadar nama preset.",
+    [
+      "Coba kontrol arah dan gerakan untuk memosisikan suara di sekeliling Anda.",
+      "Gunakan headphone saat menilai posisi dan gerakan spasial.",
+      "Atur level dengan hati-hati; efek spasial tidak menggantikan pengaturan routing dan output."
+    ],
+    "Preview antarmuka efek"
+  ],
+  "vocal-delay": [
+    "Vokal / timing kreatif",
+    "Efek audio Vocal Delay bawaan",
+    "Jelajahi Vocal Delay ArSonMix untuk vokal live dan aksen delay yang ekspresif. Pelajari editor dan kontrol timing sebelum mengunduh mixer digital gratis.",
+    "Beri jejak pada setiap frasa.",
+    "Vocal Delay V2 menambahkan echo kontinu dan pengaturan timing frasa yang ekspresif melalui tampilan Singer dan Expert. Editor terkini menyediakan kontrol TIME, REPEATS, ECHO LEVEL, HIT, dan TAIL.",
+    [
+      "Mulai dengan echo pelan. Gunakan HIT untuk aksen frasa dan TAIL untuk mengelola ekor delay.",
+      "Gunakan delay secukupnya agar ucapan dan vokal tetap jelas.",
+      "Kelola power dan level efek melalui alur kerja FX mixer."
+    ],
+    "Snapshot pengujian JUCE Vocal Delay V2 asli; tanpa PCM live"
+  ],
+  "harmonice": [
+    "Vokal / harmoni & doubling",
+    "Efek harmoni vokal Harmonice",
+    "Kenali Harmonice, efek harmoni dan doubling vokal bawaan ArSonMix. Lihat roda key musik dan antarmuka editor asli.",
+    "Buat tekstur vokal lebih penuh.",
+    "Harmonice merupakan efek harmoni dan doubling vokal dalam ArSonMix. Editornya menyajikan pemilihan key musik dan kontrol harmoni dalam satu tampilan agar Anda dapat mengatur lapisan vokal tanpa meninggalkan mixer.",
+    [
+      "Pilih key musik lagu sebelum menambahkan suara harmoni.",
+      "Mulai dengan aransemen vokal sederhana sebelum menambahkan lebih banyak lapisan.",
+      "Periksa efek bersama vokal utama dan output master."
+    ],
+    "Preview antarmuka efek"
+  ],
+  "channel-eq": [
+    "Tone / pembentukan frekuensi",
+    "Efek Parametric EQ bawaan",
+    "Lihat Parametric EQ ArSonMix: respons frekuensi visual dan kontrol tone channel di dalam mixer digital gratis dan open source.",
+    "Temukan ruang bagi setiap channel.",
+    "Parametric EQ menyediakan tampilan visual untuk membentuk keseimbangan frekuensi channel. Editor asli menggabungkan kontrol filter dengan kurva respons agar penyesuaian EQ lebih mudah dipahami.",
+    [
+      "Gunakan kurva respons untuk melihat frekuensi yang dinaikkan atau diturunkan.",
+      "Lakukan perubahan kecil sambil membandingkan sinyal asli dan hasil pemrosesan.",
+      "Gunakan EQ bersama pengaturan gain channel dan keseimbangan mix."
+    ],
+    "Preview antarmuka efek"
+  ],
+  "compressor": [
+    "Dinamika / kontrol level",
+    "Efek dinamika Compressor bawaan",
+    "Jelajahi Compressor bawaan ArSonMix, dengan kurva dinamika visual dan parameter kontrol level untuk mixing audio live.",
+    "Kendalikan dinamika suara.",
+    "Compressor bawaan membantu membentuk dinamika sinyal dalam alur kerja mixer digital. Editornya menampilkan kurva transfer dan parameter kompresi agar hubungan level input dan output terlihat.",
+    [
+      "Mulai dengan kompresi ringan dan dengarkan perubahan bagian keras dan pelan.",
+      "Bandingkan level hasil pemrosesan dan bypass pada volume monitoring yang aman.",
+      "Atur gain input serta fader channel agar level keseluruhan nyaman."
+    ],
+    "Preview antarmuka efek"
+  ],
+  "graphic-eq31": [
+    "Tone / equalizer 31 band",
+    "Efek Graphic EQ 31 band",
+    "Jelajahi Graphic EQ 31 ArSonMix, equalizer 31 band bawaan dengan slider bergaya hardware dan label frekuensi yang jelas.",
+    "Bentuk spektrum, band demi band.",
+    "Graphic EQ 31 menampilkan 31 band frekuensi dalam satu panel equalizer bergaya hardware. Dirancang bagi pengguna yang ingin melihat banyak penyesuaian tone pada band tetap sekaligus.",
+    [
+      "Temukan slider frekuensi untuk bagian suara yang ingin diatur.",
+      "Lakukan perubahan terukur pada setiap band.",
+      "Gunakan equalizer dengan memperhatikan keseimbangan output keseluruhan."
+    ],
+    "Preview antarmuka efek"
+  ],
+  "immersib": [
+    "Venue / peningkatan spasial konser",
+    "Efek audio spasial venue ImmerSIB",
+    "Jelajahi scene gedung konser, bioskop, arena, dan barisan depan ImmerSIB pada mixer digital ArSonMix.",
+    "Jelajahi karakter suara suatu venue.",
+    "ImmerSIB menghadirkan scene dengar yang terinspirasi konser, teater, dan arena dalam editor native Windows. Kontrolnya meliputi stage width, distance, early room, late room, spatial mix, dan master gain.",
+    [
+      "Pilih scene dan bandingkan suaranya dalam aplikasi desktop.",
+      "Atur stage width, distance, dan karakter ruang sesuai musik.",
+      "Mulai dari level dengar yang nyaman, lalu atur effect mix secara bertahap."
+    ],
+    "Tangkapan layar aplikasi Windows"
+  ],
+  "guitar-fx": [
+    "Gitar / karakter amplifier",
+    "Guitar FX Rig dan editor amplifier",
+    "Lihat editor native Windows Guitar FX Rig asli di ArSonMix, termasuk gate, overdrive, amplifier, cabinet, dan kontrol tone Clean Studio.",
+    "Karakter gitar Anda, dalam satu rig.",
+    "Guitar FX Rig menghadirkan rantai sinyal visual dalam ArSonMix, dengan bagian gate, overdrive, amplifier, dan cabinet. Screenshot Clean Studio memperlihatkan kontrol amplifier hitam-tembaga dan pilihan tone bawaan.",
+    [
+      "Pelajari rantai gate, overdrive, amplifier, dan cabinet pada editor.",
+      "Jelajahi pilihan tone Clean Studio, Warm Blues, Vintage Crunch, dan Modern Lead.",
+      "Hubungkan gitar ke input yang kompatibel dan mulai dari level rendah saat mencoba efek."
+    ],
+    "Kontrol Guitar FX — ditampilkan saat pemrosesan audio tidak aktif (DSP OFFLINE dan PCM OFFLINE)"
+  ]
+}''')
+FX_COMMON_ID = json.loads(r'''{
+  "Effect navigation": "Navigasi efek",
+  "All built-in FX": "Semua FX bawaan",
+  "Free download": "Unduh gratis",
+  "Breadcrumb": "Navigasi lokasi",
+  "Home": "Beranda",
+  "Get ArSonMix": "Unduh ArSonMix",
+  "GET STARTED": "MULAI",
+  "Try the effect.": "Coba efek ini.",
+  "Read the full user guide": "Baca panduan lengkap",
+  "Panduan Bahasa Indonesia": "English user guide",
+  "CONTINUE DISCOVERING": "JELAJAHI LEBIH LANJUT",
+  "More built-in audio effects": "Efek audio bawaan lainnya",
+  "ArSonMix — Free and open-source digital mixer": "ArSonMix — Mixer digital gratis dan open source",
+  "ArSonMix home": "Beranda ArSonMix",
+  "LISTENING SCENES": "SCENE DENGAR",
+  "ImmerSIB listening scenes": "Scene dengar ImmerSIB",
+  "See six examples of the scene controls. Try the scenes in the desktop app.": "Lihat enam contoh kontrol scene. Coba scene tersebut dalam aplikasi desktop."
+}''')
+
+def localized_fx_item(item):
+    category, seo, description, headline, introduction, details, origin = FX_ID_COPY[item["slug"]]
+    return dict(item, category=category, seo=seo+" | ArSonMix", description=description,
+                headline=headline, introduction=introduction, details=details, origin=origin)
+
+def bilingual_fx_page(item, public_url, id_lang=False):
+    import re
+    from public_locale import localize_copy
+    slug = item["slug"]
+    route = "effects/" + slug + "/"
+    base = public_url + route
+    id_url = public_url + "id/" + route
+    current = localized_fx_item(item) if id_lang else item
+    html = page_html(current, public_url)
+    alternates = ('<link rel="alternate" hreflang="en" href="'+base+'">\n'
+                  '<link rel="alternate" hreflang="id" href="'+id_url+'">')
+    html = html.replace("</head>", alternates+"\n</head>",1)
+    if not id_lang:
+        return html.replace('<nav aria-label="Effect navigation">','<nav aria-label="Effect navigation"><a class="locale-switch" href="../../id/'+route+'" lang="id">ID</a>',1)
+    html = html.replace('<html lang="en">','<html lang="id">',1)
+    html = html.replace('<link rel="canonical" href="'+base+'">','<link rel="canonical" href="'+id_url+'">',1)
+    html = html.replace('<meta property="og:url" content="'+base+'">','<meta property="og:url" content="'+id_url+'">',1)
+    html = html.replace('href="../../id/guide/', 'href="../../../guide/').replace('lang="id">Panduan Bahasa Indonesia','lang="en">Panduan Bahasa Indonesia')
+    html = re.sub(r'(?<![\w./])\.\./\.\./(?=(?:media/|fonts/|preview/|favicon|arsonmix-128\.png|LICENSE\.txt|[\w.-]+\.css))','../../../',html)
+    name = current["title"]
+    extra = dict(FX_COMMON_ID)
+    extra["Open full "+name+" editor screenshot"] = "Buka tangkapan layar editor "+name+" lengkap"
+    extra["ArSonMix "+name+" effect editor, "+current["category"]] = "Editor efek ArSonMix "+name+", "+current["category"]
+    extra["Open the desktop app, connect your audio device and add "+name+" to a channel. Start at a low listening level."] = "Buka aplikasi desktop, hubungkan perangkat audio, lalu tambahkan "+name+" ke channel. Mulai dari level dengar rendah."
+    for label,_ in SCENES:
+        extra["ImmerSIB Windows native editor, "+label+" listening scene"] = "Editor native Windows ImmerSIB, scene "+label
+    html = localize_copy(html, extra)
+    html = html.replace('<nav aria-label="Navigasi efek">','<nav aria-label="Navigasi efek"><a class="locale-switch" href="../../../'+route+'" lang="en">EN</a>',1)
+    def breadcrumb(m):
+        value = json.loads(m.group(2))
+        entries = value["itemListElement"]
+        entries[0]["item"] = public_url+"id/"
+        entries[1]["name"] = "FX bawaan"
+        entries[1]["item"] = public_url+"id/#effects"
+        entries[2]["item"] = id_url
+        return m.group(1)+json.dumps(value,ensure_ascii=False).replace("<","\\u003c")+m.group(3)
+    return re.sub(r'(<script type="application/ld\+json">)(.*?)(</script>)',breadcrumb,html,flags=re.S)
+
 def build_fx_pages(destination: Path, public_url: str):
-    for item in FX_PAGES:
-        target = destination / "effects" / item["slug"] / "index.html"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(page_html(item, public_url), encoding="utf-8")
+    for prefix in ("", "id/"):
+        for item in FX_PAGES:
+            target = destination / prefix / "effects" / item["slug"] / "index.html"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(bilingual_fx_page(item, public_url, bool(prefix)), encoding="utf-8")

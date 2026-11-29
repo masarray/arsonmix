@@ -156,6 +156,47 @@ def write_catalog(path, fetch=download_releases,
                    for k, v in verified["platforms"].items()))
     return verified
 
+def run_stage(env, *args):
+    # Make the failing stage visible in Cloudflare logs, without logging secrets.
+    print("ARSONMIX_BUILD_STAGE", args[0], flush=True)
+    subprocess.run([sys.executable, *args], cwd=ROOT, env=env, check=True)
+
+
+def stage_and_validate(out, env, branch, catalog_writer=write_catalog):
+    """Shared post-assembly pipeline for Cloudflare and offline PR preflight.
+
+    Production uses the unchanged live catalog writer. Tests inject a writer
+    only for an isolated temporary distribution; there is no fixture CLI or
+    environment override for the public build.
+    """
+    run_stage(env, "scripts/build_landing_assets.py", str(out))
+    print("ARSONMIX_BUILD_STAGE verified-release-catalog", flush=True)
+    verified = catalog_writer(out / "release-catalog.json")
+    hydrate_landing_file(out / "index.html", verified)
+    (out / "_headers").write_text(response_headers(branch), encoding="utf-8")
+
+    # These are exactly the same contracts in CI and Cloudflare.
+    for script in ("tests/test_release_catalog.py",
+                   "tests/single_preview_publication_contract_test.py",
+                   "tests/landing_page_download_contract_test.py",
+                   "tests/test_pages_public_origin.py",
+                   "tests/test_cloudflare_pages_build.py"):
+        args = (str(out),) if script in (
+            "tests/single_preview_publication_contract_test.py",
+            "tests/landing_page_download_contract_test.py",
+            "tests/test_pages_public_origin.py") else ()
+        run_stage(env, script, *args)
+    required = ("index.html", "preview/index.html", "preview/build.json",
+                "release-catalog.json", "_headers", "sitemap.xml", "robots.txt",
+                "landing.css", "downloads.js", "learn/index.html",
+                "effects/index.html", "guide/fx-compressor/index.html",
+                "academy-practice.css", "academy-lab.js", "id/index.html",
+                "locale.js", "id/effects/index.html", "id/effects/compressor/index.html")
+    for name in required:
+        if not (out / name).is_file():
+            raise RuntimeError("Cloudflare output missing: " + name)
+
+
 def main():
     env = dict(os.environ)
     env["ARSONMIX_PUBLIC_URL"] = public_url(env)
@@ -163,30 +204,9 @@ def main():
     sha = env.get("CF_PAGES_COMMIT_SHA") or "local"
     print("ARSONMIX_CLOUDFLARE_BUILD", branch, sha, env["ARSONMIX_PUBLIC_URL"],
           flush=True)
-
-    def run(*args):
-        subprocess.run([sys.executable, *args], cwd=ROOT, env=env, check=True)
-
-    # One source, one owner-approved renderer, identical to GitHub Pages.
-    run("scripts/build_pages.py", "--out", str(OUT),
-        "--sha", sha, "--branch", branch)
-    run("scripts/build_landing_assets.py", str(OUT))
-    verified = write_catalog(OUT / "release-catalog.json")
-    hydrate_landing_file(OUT / "index.html", verified)
-    (OUT / "_headers").write_text(response_headers(branch), encoding="utf-8")
-
-    # Same critical contracts as GitHub Pages; no lengthy Windows/Chromium CI.
-    run("tests/test_release_catalog.py")
-    run("tests/single_preview_publication_contract_test.py", str(OUT))
-    run("tests/landing_page_download_contract_test.py", str(OUT))
-    run("tests/test_pages_public_origin.py", str(OUT))
-    run("tests/test_cloudflare_pages_build.py")
-    required = ("index.html", "preview/index.html", "preview/build.json",
-                "release-catalog.json", "_headers", "sitemap.xml", "robots.txt",
-                "landing.css", "downloads.js")
-    for name in required:
-        if not (OUT / name).is_file():
-            raise RuntimeError("Cloudflare output missing: " + name)
+    run_stage(env, "scripts/build_pages.py", "--out", str(OUT),
+              "--sha", sha, "--branch", branch)
+    stage_and_validate(OUT, env, branch)
     print("ARSONMIX_CLOUDFLARE_READY dist-pages", flush=True)
 
 

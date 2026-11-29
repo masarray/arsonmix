@@ -87,14 +87,16 @@ def sitemap_xml(public_url):
     details = {page["slug"]: page for page in FX_PAGES}
     resources = [(public_url, ("console-overview.jpg", "console-routing.jpg",
                                 "console-faders.jpg")),
-                 (public_url + "preview/", ())]
+                 (public_url + "preview/", ()),
+                 (public_url + "id/", ("console-overview.jpg", "console-routing.jpg", "console-faders.jpg"))]
     for slug in FX_SLUGS:
         pics = [details[slug]["image"]]
         if slug == "immersib":
             pics.extend(filename for _, filename in SCENES)
         # The lead concert scene also appears in the 6-scene venue gallery.
         unique_pics = tuple(dict.fromkeys(pics))
-        resources.append((public_url + "effects/" + slug + "/", unique_pics))
+        for prefix in ("", "id/"):
+            resources.append((public_url + prefix + "effects/" + slug + "/", unique_pics))
     learning_images = academy_images()
     resources.extend((public_url + p, learning_images.get(p, ())) for p in academy_routes())
     lines = ['<?xml version="1.0" encoding="UTF-8"?>',
