@@ -120,6 +120,10 @@ class ApprovedNativeGuiBundleTests(unittest.TestCase):
             self.assertIn('document.addEventListener("contextmenu"', context_menu)
             self.assertIn("requestDeleteTrack", context_menu)
             self.assertIn("orbitAction", context_menu)
+            self.assertNotIn("clearTitles", context_menu)
+            self.assertNotIn('attributeFilter:["title"]', context_menu)
+            self.assertNotIn("wireHoverId", approved)
+            self.assertNotIn("wireHoverId", native)
             # H1 uses the SAME native-only /preview/ context handler. Never
             # intercept vendor HWNDs or implement a JS-only global shortcut.
             self.assertIn("arMixHotkeyIntent", context_menu)

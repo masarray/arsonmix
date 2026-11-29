@@ -54,26 +54,7 @@
       "#armixOrbit .state{color:#92e3d3}#armixOrbit button.close{background:transparent;border:0;font-size:16px;padding:1px 6px}"
     ].join("\n");
     document.head.appendChild(css);
-    // Chromium title tooltips look and behave like browser chrome, not a DAW.
-    // Keep aria-labels and actual editor hints; strip only native title bubbles.
-    function clearTitles(root){
-      if(root.nodeType!==1)return;
-      if(root.hasAttribute("title"))root.removeAttribute("title");
-      root.querySelectorAll?.("[title]").forEach(el=>el.removeAttribute("title"));
-    }
-    clearTitles(document.documentElement);
-    new MutationObserver(records=>{
-      for(const entry of records){
-        // A title attribute mutation affects only its own element. Do not
-        // rescan the descendant tree on each meter/control update.
-        if(entry.type==="attributes"){
-          if(entry.target.hasAttribute("title"))entry.target.removeAttribute("title");
-        }
-        else for(const node of entry.addedNodes)clearTitles(node);
-      }
-    }).observe(document.documentElement,{
-      subtree:true,childList:true,attributes:true,attributeFilter:["title"]
-    });
+    // The assembled GUI never emits hover titles. No global DOM observer.
     const hotkeyCard=document.createElement("section");
     hotkeyCard.id="armixHotkeyCard";hotkeyCard.hidden=true;
     hotkeyCard.setAttribute("role","dialog");

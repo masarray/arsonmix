@@ -43,7 +43,7 @@ const brand=dom("span","mx-comp-brand","Compressor");
 const channel=dom("span","mx-comp-channel");
 const presetSelect=dom("select","mx-comp-preset-select");
 presetSelect.setAttribute("aria-label","Compressor preset");
-presetSelect.title="Compressor preset";
+presetSelect.ariaDescription="Compressor preset";
 for(const [value,label] of [
  ["DEFAULT","Default"],["VOCAL","Vocal"],["SPEECH","Speech"],
  ["GENTLE","Gentle"],["DRUM","Drum"],["CUSTOM","Custom"]]){
@@ -57,7 +57,7 @@ stateDot.setAttribute("aria-label","DSP state");
 const power=dom("button","mx-comp-power","⏻");
 const close=dom("button","mx-comp-close","×");
 power.type=close.type="button";
-power.title="FX STATE UNAVAILABLE";power.dataset.fxState="unknown";
+power.ariaDescription="FX STATE UNAVAILABLE";power.dataset.fxState="unknown";
 power.disabled=true;power.setAttribute("aria-pressed","false");
 power.setAttribute("aria-label","Compressor state unavailable");
 close.setAttribute("aria-label","Close Compressor");
@@ -85,7 +85,7 @@ function makeMeter(name,valueClass){
  // Audio meters rise from bottom; reduction uses zero at the top.
  if(name==="GR"){
   ticks.append(...["0","−6","−12","−18","−24","−30"].map(v=>dom("span","",v)));
-  rail.title="Gain reduction · 0 dB at top, 30 dB at bottom";
+  rail.ariaDescription="Gain reduction · 0 dB at top, 30 dB at bottom";
   fill.setAttribute("role","meter");
   fill.setAttribute("aria-label","Gain reduction, descending from zero");
   fill.setAttribute("aria-valuemin","0");fill.setAttribute("aria-valuemax","30");
@@ -137,7 +137,7 @@ Object.entries(defs).forEach(([key,r])=>{
  const input=dom("input","mx-comp-slider");
  input.type="range";input.min=String(r.min);input.max=String(r.max);
  input.step=String(r.step);input.setAttribute("aria-label",r.label);
- input.title="Drag or hover + wheel; Shift for fine; arrows for steps; double-click to reset";
+ input.ariaDescription="Drag or hover + wheel; Shift for fine; arrows for steps; double-click to reset";
  item.append(name,dial,output,input);
  inputs[key]={item,input,output,dial,body,pointer,arcProgress};
  const changeValue=value=>{
@@ -179,7 +179,7 @@ const rightControls=dom("div","mx-comp-right-controls");
 rightControls.append(inputs.makeupDb.item,inputs.mix.item,
  inputs.attackMs.item,inputs.releaseMs.item);
 const sidechainInfo=dom("div","mx-comp-detector");
-sidechainInfo.title="Internal stereo-linked detector. External sidechain is not implemented.";
+sidechainInfo.ariaDescription="Internal stereo-linked detector. External sidechain is not implemented.";
 sidechainInfo.append(dom("span","mx-comp-detector-label","SIDECHAIN"),
  dom("span","mx-comp-detector-value","INTERNAL · STEREO LINK"));
 right.append(rightControls,sidechainInfo);
@@ -207,7 +207,7 @@ function mount(){if(!panel.isConnected)document.body.append(panel);}
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",mount,{once:true});else mount();
 function hint(value){
  status.textContent=value;
- stateDot.title=value;
+ stateDot.ariaDescription=value;
  stateDot.dataset.state=/REJECTED|STALE|UNAVAILABLE|CHANGED|INVALID|NOT ACCEPTED/.test(value)?
   "error":/APPLYING|READING/.test(value)?"busy":/ACCEPTED/.test(value)?"ok":"preview";
 }
@@ -311,11 +311,11 @@ function syncPower(){
  power.dataset.fxState=fxState;
  power.disabled=fxState==="unknown"||fxState==="rack-off";
  power.setAttribute("aria-pressed",String(fxState==="on"));
- power.title=fxState==="on"?"COMPRESSOR ON · click to bypass":
+ power.ariaDescription=fxState==="on"?"COMPRESSOR ON · click to bypass":
   fxState==="off"?"COMPRESSOR BYPASSED · click to enable":
   fxState==="rack-off"?"FX RACK BYPASSED · enable rack first":
   "FX STATE UNAVAILABLE";
- power.setAttribute("aria-label",power.title);
+ power.setAttribute("aria-label",power.ariaDescription);
  paintMeters();
 }
 function paintMeters(){

@@ -138,7 +138,7 @@ root.setAttribute("role","dialog");root.setAttribute("aria-modal","false");
 root.setAttribute("aria-label","8D-SonKu binaural spatial audio");
 root.innerHTML=[
  '<header class="sk-head"><span class="sk-brand">8D<span>·</span>SonKu</span>',
- '<select id="skPreset" class="sk-preset" aria-label="SonKu ready-to-use sound presets" title="Ready-to-use spatial scenes; settings remain editable">',
+ '<select id="skPreset" class="sk-preset" aria-label="SonKu ready-to-use sound presets" aria-description="Ready-to-use spatial scenes; settings remain editable">',
  '<option value="CUSTOM">CUSTOM · MANUAL</option>',
  '<option value="orbitStage">ORBIT STAGE · DEFAULT</option>',
  '<option value="music">SIGNATURE · IMMERSIVE</option>',
@@ -218,13 +218,13 @@ root.innerHTML=[
  '</svg></div><span class="sk-stage-caption sk-sr">HEADPHONES · HRIR 0° ELEVATION · 44.1 / 48 kHz</span>',
 
  '</div><aside class="sk-controls">',
- '<button type="button" id="skUpgrade" class="sk-upgrade" hidden title="Switch the saved legacy sound to the current engine. Audio will change only after native acceptance.">Use current spatial sound</button>',
+ '<button type="button" id="skUpgrade" class="sk-upgrade" hidden aria-description="Switch the saved legacy sound to the current engine. Audio will change only after native acceptance.">Use current spatial sound</button>',
  '<div class="sk-buttons"><button type="button" id="skMotion">ORBIT</button><button type="button" id="skDirection">CLOCKWISE</button></div>',
  '<div class="sk-rotary-grid">',
- '<label class="sk-rotary"><span class="sk-param-name">REVOLUTION</span><span class="sk-dial"><span class="sk-dial-track"></span><span class="sk-dial-cap"><span class="sk-dial-needle"></span></span><input id="skSpeed" type="range" min="0.5" max="30" step="0.1" value="12" title="Drag up/down, arrow keys or double-click to reset"/></span><output id="skSpeedValue">12.0 s</output></label>',
- '<label class="sk-rotary"><span class="sk-param-name">SPREAD</span><span class="sk-dial"><span class="sk-dial-track"></span><span class="sk-dial-cap"><span class="sk-dial-needle"></span></span><input id="skSpread" type="range" min="0" max="180" step="1" value="60" title="Drag up/down, arrow keys or double-click to reset"/></span><output id="skSpreadValue">60°</output></label>',
- '<label class="sk-rotary"><span class="sk-param-name">HEAD YAW</span><span class="sk-dial sk-dial-bipolar"><span class="sk-dial-track"></span><span class="sk-dial-cap"><span class="sk-dial-needle"></span></span><input id="skHeadYaw" type="range" min="-180" max="180" step="1" value="0" title="Turn listener left/right; double-click to center" aria-label="Head yaw"/></span><output id="skYawValue">0°</output></label>',
- '<label class="sk-rotary"><span class="sk-param-name">OUTPUT GAIN</span><span class="sk-dial"><span class="sk-dial-track"></span><span class="sk-dial-cap"><span class="sk-dial-needle"></span></span><input id="skTrim" type="range" min="-24" max="12" step="0.5" value="-2.5" title="Gain in dB (-24 to +12). Double-click for unity 0 dB."/></span><output id="skTrimValue">-2.5 dB</output></label>',
+ '<label class="sk-rotary"><span class="sk-param-name">REVOLUTION</span><span class="sk-dial"><span class="sk-dial-track"></span><span class="sk-dial-cap"><span class="sk-dial-needle"></span></span><input id="skSpeed" type="range" min="0.5" max="30" step="0.1" value="12" aria-description="Drag up/down, arrow keys or double-click to reset"/></span><output id="skSpeedValue">12.0 s</output></label>',
+ '<label class="sk-rotary"><span class="sk-param-name">SPREAD</span><span class="sk-dial"><span class="sk-dial-track"></span><span class="sk-dial-cap"><span class="sk-dial-needle"></span></span><input id="skSpread" type="range" min="0" max="180" step="1" value="60" aria-description="Drag up/down, arrow keys or double-click to reset"/></span><output id="skSpreadValue">60°</output></label>',
+ '<label class="sk-rotary"><span class="sk-param-name">HEAD YAW</span><span class="sk-dial sk-dial-bipolar"><span class="sk-dial-track"></span><span class="sk-dial-cap"><span class="sk-dial-needle"></span></span><input id="skHeadYaw" type="range" min="-180" max="180" step="1" value="0" aria-description="Turn listener left/right; double-click to center" aria-label="Head yaw"/></span><output id="skYawValue">0°</output></label>',
+ '<label class="sk-rotary"><span class="sk-param-name">OUTPUT GAIN</span><span class="sk-dial"><span class="sk-dial-track"></span><span class="sk-dial-cap"><span class="sk-dial-needle"></span></span><input id="skTrim" type="range" min="-24" max="12" step="0.5" value="-2.5" aria-description="Gain in dB (-24 to +12). Double-click for unity 0 dB."/></span><output id="skTrimValue">-2.5 dB</output></label>',
  '</div><div class="sk-space-panel" aria-label="Room simulation controls">',
  '<div class="sk-space-head"><span>SPACE</span><output id="skSpaceText">DIRECT ONLY</output></div>',
  '<div class="sk-space-options" role="group" aria-label="Room size">',
@@ -235,11 +235,11 @@ root.innerHTML=[
  '<label class="sk-space-slider" for="skDistance">DISTANCE <output id="skDistanceValue">1.6 m</output>',
  '<input id="skDistance" type="range" min="1.6" max="10" step="0.1" value="1.6"/></label>',
  '<label class="sk-space-slider" id="skElevationRow" for="skElevation" hidden>ELEVATION <output id="skElevationValue">0.0°</output>',
- '<input id="skElevation" type="range" min="-30" max="45" step="0.1" value="0" aria-label="Direct source elevation in degrees" title="Measured binaural source height · native experimental schema v3 only"/></label>',
+ '<input id="skElevation" type="range" min="-30" max="45" step="0.1" value="0" aria-label="Direct source elevation in degrees" aria-description="Measured binaural source height · native experimental schema v3 only"/></label>',
  '<label class="sk-space-slider" id="skHrtfAlignRow" for="skHrtfAlign" hidden>EAR ALIGN <output id="skHrtfAlignValue">0.0°</output>',
- '<input id="skHrtfAlign" type="range" min="-30" max="20" step="0.1" value="0" aria-label="Calibrate headphone HRTF perceived elevation, not physical XYZ source height" title="Ear-level alignment: changes measured KEMAR spectral angle, not room speaker height"/></label>',
+ '<input id="skHrtfAlign" type="range" min="-30" max="20" step="0.1" value="0" aria-label="Calibrate headphone HRTF perceived elevation, not physical XYZ source height" aria-description="Ear-level alignment: changes measured KEMAR spectral angle, not room speaker height"/></label>',
  '<label class="sk-space-slider" for="skReflections">REFLECTIONS <output id="skReflectionsValue">55%</output>',
- '<input id="skReflections" type="range" min="0" max="100" step="1" value="55" title="First-wall reflections level, 0 is dry"/></label>',
+ '<input id="skReflections" type="range" min="0" max="100" step="1" value="55" aria-description="First-wall reflections level, 0 is dry"/></label>',
  '<label class="sk-space-slider" for="skAmbience">REVERB <output id="skAmbienceValue">30%</output>',
  '<input id="skAmbience" type="range" min="0" max="100" step="1" value="30"/></label>',
  '</div>',
@@ -299,11 +299,11 @@ function syncPower(){
   if(state!=="on")observedAt=0;
  }
  p.setAttribute("aria-pressed",String(state==="on"));
- p.title=state==="on"?"SONKU ON · click to bypass this insert":
+ p.ariaDescription=state==="on"?"SONKU ON · click to bypass this insert":
     state==="off"?"SONKU BYPASSED · click to enable":
     state==="rack-off"?"FX RACK DISABLED · enable rack first":
     "SONKU STATE UNAVAILABLE · waiting for native readback";
- p.setAttribute("aria-label",p.title);
+ p.setAttribute("aria-label",p.ariaDescription);
  root.dataset.fxState=state;
 
 }
@@ -347,7 +347,7 @@ function render(){
  $("skUpgrade").disabled=Boolean(pending)||!context();
  // Mode 0 has no world/head transform.
  $("skHeadYaw").disabled=native() && (!(p83Capable||p84Capable||p90Capable)||s.renderMode===0);
- $("skHeadYaw").title=$("skHeadYaw").disabled?
+ $("skHeadYaw").ariaDescription=$("skHeadYaw").disabled?
   "Head yaw requires the current spatial renderer":"Turn listener left/right; double-click to center";
  const rawYaw=s.headYawDegrees??0;
  const yaw=rawYaw>=-180&&rawYaw<=180?rawYaw:((rawYaw+540)%360)-180;
