@@ -164,9 +164,11 @@ SATIN_CHASSIS_CSS = """
  column-gap:5px!important;
 }
 .app .console-body article.strip .fader-box::after{
- /* Uniform low-energy floor below cap; sidewalls run the entire slot. */
- background:linear-gradient(90deg,#020507 0px,transparent 1px,transparent calc(100% - 1px),#020507 calc(100% - 1px)),linear-gradient(to bottom,#030a10 0%,#030a10 var(--fader-y,50%),color-mix(in srgb,var(--track-color,#6fb4c6) 14%,#091a20) var(--fader-y,50%),color-mix(in srgb,var(--track-color,#6fb4c6) 14%,#091a20) 100%)!important;
- box-shadow:inset 1px 0 #000c,inset -1px 0 #000c!important;
+ /* One continuous 5px physical aperture: a solid channel-colored floor,
+    identical above/below the cap. Cross-section depth comes from constant
+    inset sidewalls, never a vertical gradient or fader-position repaint. */
+ background:var(--track-color,#6fb4c6)!important;
+ box-shadow:inset 1px 0 #000e,inset -1px 0 #000e,inset 0 0 0 1px #0005!important;
 }
 .app .console-body article.strip .fader-workspace > .fader-box{
  background:#282b2d!important;
@@ -233,7 +235,22 @@ OPERATOR_CSS = """
   --ux-fx-balanced-h:max(164px,calc(50% - var(--identity-h) - var(--route-h) - var(--send-h)));
 }
 .console-body:not(.collapsed-send):not(.collapsed-fx){min-height:max(680px,var(--ux-expanded-min-h,680px))!important}
+.console-body:not(.collapsed-route){--route-h:108px!important}
 .console-body.collapsed-route{--route-h:23px!important}
+/* Input routing rows are slightly shorter than 30px FX plates. The rail
+   and every strip use the same route-h token; allocator measures it. */
+.app .console-body:not(.collapsed-route) article.strip .route-section{
+ padding:2px 4px!important;gap:1px!important;
+}
+.app .console-body:not(.collapsed-route) article.strip .route-top{
+ height:21px!important;min-height:21px!important;flex:0 0 21px!important;
+}
+.app .console-body:not(.collapsed-route) article.strip .route-field{
+ height:26px!important;min-height:26px!important;flex:0 0 26px!important;
+}
+.app .console-body:not(.collapsed-route) article.strip .route-select{
+ height:24px!important;min-height:24px!important;line-height:22px!important;
+}
 .console-body:not(.collapsed-fx) .strip .fx-section,
 .console-body:not(.collapsed-fx) .section-rail>.rail-cell.fx{
   height:var(--ux-fx-balanced-h)!important;min-height:var(--ux-fx-balanced-h)!important;

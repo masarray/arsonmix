@@ -63,7 +63,7 @@ def check_geometry(page,width,presentation):
   assert material['glass']['gradient'] and not material['glass']['grain'] and material['glass']['pointer']=='none' and material['glass']['z']=='5' and material['glass']['content']!='none',(width,presentation,material['glass'])
   assert '180deg' in strip.locator('.meter-box').evaluate("e=>getComputedStyle(e,'::after').backgroundImage") and material['glass']['size']=='100% 3px' and material['glass']['shadow'].count('inset')==3,(width,presentation,'edge-only polished lens',material['glass'])
   assert strip.locator('.fader-workspace').evaluate("e=>getComputedStyle(e).columnGap")== '5px',(width,presentation,'meter spacing')
-  assert strip.locator('.fader-box').evaluate("e=>getComputedStyle(e,'::after').backgroundImage").count('linear-gradient')==2,(width,presentation,'uniform slot floor and sidewalls')
+  assert strip.locator('.fader-box').evaluate("""e=>{const s=getComputedStyle(e,'::after'),c=getComputedStyle(e.closest('.strip')).getPropertyValue('--track-color').trim();const sample=document.createElement('span');sample.style.color=c; e.append(sample);const expected=getComputedStyle(sample).color;sample.remove();return s.backgroundImage==='none'&&s.backgroundColor===expected&&s.boxShadow.split('inset').length===4;}"""),(width,presentation,'solid channel-color slot and constant sidewalls')
   assert material['fader-section']['shadow'].count('inset')==3,(width,presentation,'recessed fader deck',material['fader-section'])
   if not page.locator('.console-body').evaluate("e=>e.classList.contains('collapsed-send')"):
    for k in ('.wire-deck','.wire-tray'):
@@ -72,9 +72,17 @@ def check_geometry(page,width,presentation):
  assert page.locator('.section-rail').first.evaluate("e=>getComputedStyle(e).backgroundImage.includes('data:image/png;base64,')"),(width,presentation,'rail material')
  nav=page.locator('.window-title.armix-ribbon-nav')
  commands=page.locator('#armix-ribbon-commands')
- assert nav.evaluate("e=>{const s=getComputedStyle(e);return s.backgroundColor==='rgb(16, 21, 25)'&&s.borderBottomColor==='rgba(0, 0, 0, 0)'&&s.backgroundImage.includes('1px')&&s.backgroundImage.includes('47, 169, 200');}"),(width,presentation,'thin cyan internal rail')
- assert commands.evaluate("e=>{const s=getComputedStyle(e);return s.backgroundImage.includes('linear-gradient')&&s.backgroundColor==='rgb(9, 12, 14)'&&s.borderBottomColor==='rgb(47, 169, 200)'&&s.borderBottomWidth==='2px';}"),(width,presentation,'cyan boundary below command bar')
+ assert nav.evaluate("e=>{const s=getComputedStyle(e);return s.backgroundColor==='rgb(16, 21, 25)'&&s.borderBottomColor==='rgba(0, 0, 0, 0)'&&s.backgroundImage.includes('1px')&&s.backgroundImage.includes('2px')&&s.backgroundImage.includes('47, 169, 200');}"),(width,presentation,'thin cyan internal rail')
+ assert commands.evaluate("e=>{const s=getComputedStyle(e);return s.backgroundImage.includes('linear-gradient')&&s.backgroundColor==='rgb(9, 12, 14)'&&s.borderBottomColor==='rgb(9, 11, 13)'&&s.borderBottomWidth==='2px'&&s.boxShadow.includes('101, 106, 110');}"),(width,presentation,'machined seam below glass command bar')
  assert abs(nav.bounding_box()['y']+nav.bounding_box()['height']-commands.bounding_box()['y'])<1,(width,presentation,'ribbon seam')
+ tab=nav.locator('.armix-ribbon-tab[aria-selected="true"]').first
+ assert abs(nav.bounding_box()['y']+nav.bounding_box()['height']-tab.bounding_box()['y']-tab.bounding_box()['height']-2)<1,(width,presentation,'tab foot must meet cyan rail')
+ route=root.locator('.route-section')
+ if not page.locator('.console-body').evaluate("e=>e.classList.contains('collapsed-route')"):
+  assert abs(route.bounding_box()['height']-108)<.6 and route.bounding_box()['height']<rack.bounding_box()['height'],(width,presentation,'route height budget')
+  for row in route.locator('.route-field').all():
+   assert abs(row.bounding_box()['height']-26)<.6 and row.locator('.route-select').bounding_box()['height']>=23.5,(width,presentation,'routing row geometry')
+  assert route.evaluate("e=>e.scrollHeight<=e.clientHeight+1"),(width,presentation,'routing controls clipped')
  assert page.locator('#armix-ribbon-commands').evaluate("""e=>{const s=getComputedStyle(e,'::after');return s.content!=='none'&&s.pointerEvents==='none'&&s.backgroundImage.includes('180deg')&&s.boxShadow.split('inset').length===3&&s.filter==='none'&&s.backdropFilter==='none';}"""),(width,presentation,'polished ribbon cover must be static and pointer-transparent')
  assert page.locator("#master .strip .fx-section").count()==1, \
         (width,presentation,"pinned Master has no rack")

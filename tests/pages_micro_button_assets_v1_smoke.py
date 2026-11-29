@@ -99,7 +99,7 @@ def test_page(browser,url,label):
             s=state(loc)
             recessed=label=='approved-png' and kind in ('fx-main','fx-slot','fx-remove')
             if recessed:
-                assert s['bg']=='none' and 'data:image/svg+xml' in s['face'] and 'radialGradient' not in s['face'] and s['faceRadius']=='50%',(label,kind,s)
+                assert s['bg']=='none' and 'data:image/svg+xml' in s['face'] and 'radialGradient' in s['face'] and s['faceRadius']=='50%',(label,kind,s)
                 assert s['led']==('#38f568' if s['pressed']=='true' else '#34393b'),(label,kind,s)
                 if kind in ('fx-main','fx-slot'):
                     assert s['color']==('rgb(56, 245, 104)' if s['pressed']=='true' else 'rgb(155, 168, 174)'),(label,kind,s)
