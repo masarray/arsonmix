@@ -3032,6 +3032,11 @@ public:
             fail.error="NATIVE_TRACK_DELETE_PUBLICATION_EXCEPTION";return fail;
         }
     }
+    bool nativeInputPatchAdmitted(std::uint64_t ep,std::uint64_t rev,
+            std::uint64_t roster,armix::mixer::ChannelId id,int l,int r,
+            bool stereo,bool player=false) const noexcept {
+        return dryRoutingLab_.nativeInputPatchPins(ep,rev,roster,id,l,r,stereo,player).has_value();
+    }
     bool canSwitchNativePhysicalSource(std::uint64_t ep,std::uint64_t rev,
             std::uint64_t roster,armix::mixer::ChannelId id,int l,int r,bool stereo) const noexcept {
         return dormantAdditionReady(ep,rev)&&

@@ -2412,28 +2412,48 @@ public:
         }
     }
 
+    // CONTROL-only input patch identity and sparse pin resolution. This
+    // is the same accepted roster/physical registry used by publication;
+    // never build an entire UI snapshot just to validate one channel.
+    std::optional<std::pair<int,int>> nativeInputPatchPins(
+            std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
+            armix::mixer::ChannelId id,int left,int right,bool stereo,
+            bool player=false) const noexcept {
+        using namespace armix::mixer;
+        if(!nativeTopologyMatches(ep,rev)||roster!=nativeAccepted_.graph.roster.revision()||
+           !registryValid_.load(std::memory_order_acquire))return {};
+        const auto* row=nativeAccepted_.graph.roster.find(id);
+        if(!row||row->role!=ChannelRole::input)return {};
+        if(player)return stereo&&left==-1&&right==-1?
+            std::optional<std::pair<int,int>>{{-1,-1}}:std::nullopt;
+        if(!stereo&&left==-1&&right==-1)return std::pair<int,int>{-1,-1};
+        if(left<0||(stereo?(right<0||left==right):right!=-1))return {};
+        int l=-1,r=-1;
+        const int count=portCount_.load(std::memory_order_acquire);
+        for(int i=0;i<count;++i){
+            const int pin=enabledPorts_[i].load(std::memory_order_relaxed);
+            if(pin==left)l=i;
+            if(pin==right)r=i;
+        }
+        if(l<0||(stereo&&(r<0||l==r))||ep!=epoch()||
+           !registryValid_.load(std::memory_order_acquire))return {};
+        return std::pair<int,int>{l,stereo?r:-1};
+    }
+
     // Same-format physical-to-physical source retarget: no new graph,
     // owner, clock, VST3 preparation or output authorization.
     std::optional<std::pair<int,int>> livePhysicalSourceCandidate(
             std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
             armix::mixer::ChannelId id,int left,int right,bool stereo) const noexcept {
         using namespace armix::mixer;
-        if(!nativeTopologyMatches(ep,rev)||roster!=nativeAccepted_.graph.roster.revision()||
-           !registryValid_.load(std::memory_order_acquire)||left<0||
-           (stereo?(right<0||left==right):right!=-1))return {};
+        const auto pins=nativeInputPatchPins(ep,rev,roster,id,left,right,stereo);
+        if(!pins||pins->first<0)return {};
         const auto& sources=nativeAccepted_.graph.request.sources;
         const auto found=std::find_if(sources.begin(),sources.end(),[id](const auto& p){return p.id==id;});
         if(found==sources.end()||found->kind!=DynamicSourceKind::physical||
            found->stereo!=stereo)return {};
-        int l=-1,r=-1;
-        for(int i=0;i<portCount_.load(std::memory_order_acquire);++i){
-            const int pin=enabledPorts_[i].load(std::memory_order_relaxed);
-            if(pin==left)l=i;
-            if(pin==right)r=i;
-        }
-        if(l<0||(stereo&&(r<0||l==r))||
-           !nativePublisher_.canSwitchPhysicalSource(ep,rev,id,l,r,stereo))return {};
-        return std::pair<int,int>{l,r};
+        if(!nativePublisher_.canSwitchPhysicalSource(ep,rev,id,pins->first,pins->second,stereo))return {};
+        return pins;
     }
     NativeBusResult switchNativePhysicalSource(
             std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
@@ -2490,18 +2510,10 @@ public:
         }
         const bool disconnect=!musicPlayer&&!stereo&&
             physicalLeft==-1&&physicalRight==-1;
-        int l=-1,r=-1;
-        if(!disconnect && !musicPlayer){
-            for(int i=0;i<portCount_.load(std::memory_order_acquire);++i){
-                const int physical=enabledPorts_[i].load(std::memory_order_relaxed);
-                if(physical==physicalLeft)l=i;
-                if(physical==physicalRight)r=i;
-            }
-            if(l<0||(stereo&&(r<0||r==l))||
-               (!stereo&&physicalRight!=-1)){
-                reply.error="INPUT_NOT_IN_VERIFIED_HARDWARE_MASK";return reply;
-            }
-        }
+        const auto pins=nativeInputPatchPins(expectedEpoch,expectedPcmRevision,
+            expectedRosterRevision,channel,physicalLeft,physicalRight,stereo,musicPlayer);
+        if(!pins){reply.error="INPUT_NOT_IN_VERIFIED_HARDWARE_MASK";return reply;}
+        const auto [l,r]=*pins;
         try {
             auto request=nativeAccepted_.graph.request;
             auto& inputs=request.sources;

@@ -9279,3 +9279,30 @@ test("FIELD EXT assignment settles control without waiting for audible PCM; clea
  assert.match(bridge,/updateHardwarePanel\(next,false\)/);
  assert.match(bridge,/result==="CONFIRMED"\|\|result==="ASSIGNED"/);
 });
+
+test("FIELD native INPUT patch preflight resolves sparse pins from the accepted roster without UI serialization",()=>{
+ const main=read("src/Main.cpp"),lab=read("src/LiveDryRoutingLab.h"),engine=read("src/LiveAudioEngine.h");
+ const start=main.lastIndexOf('if(action=="routingNativeSourcePatch"){');
+ const handler=main.slice(start,main.indexOf('if(action=="routingNativeBusCreate"',start));
+ assert.doesNotMatch(handler,/approvedNativeSnapshot\(|engine_\.status\(/);
+ assert.ok(handler.indexOf("engine_.nativeInputPatchAdmitted(")<handler.indexOf("withNativeTopologyContinuity("));
+ const helper=lab.slice(lab.indexOf("nativeInputPatchPins("),lab.indexOf("// Same-format physical-to-physical source retarget"));
+ assert.match(helper,/nativeTopologyMatches\(ep,rev\)/);
+ assert.match(helper,/roster!=nativeAccepted_\.graph\.roster\.revision\(\)/);
+ assert.match(helper,/row->role!=ChannelRole::input/);
+ assert.match(helper,/enabledPorts_\[i\]\.load/);
+ assert.match(helper,/ep!=epoch\(\)/);
+ assert.match(engine,/dryRoutingLab_\.nativeInputPatchPins\(/);
+ assert.match(lab,/const auto pins=nativeInputPatchPins\(expectedEpoch,expectedPcmRevision,/);
+ assert.match(lab,/const auto pins=nativeInputPatchPins\(ep,rev,roster,id,left,right,stereo\)/);
+});
+test("FIELD matrix creates custom stereo controls only for eligible input rows and dirties changed marks only",()=>{
+ const s=read("web/approved-native-bridge.js");
+ const matrix=s.slice(s.indexOf("function paintRouteMatrix("),s.indexOf("function paintPhysicalOutputs("));
+ assert.match(matrix,/const canCustom=side==="input"&&row.editable&&model.pins.length>1/);
+ assert.match(matrix,/const customLeft=canCustom\?customSelect\("L"\):null/);
+ assert.match(matrix,/customRight=canCustom\?customSelect\("R"\):null/);
+ assert.match(matrix,/if\(button.textContent!==label\)button.textContent=label/);
+ assert.match(matrix,/if\(button.dataset.mark!==\(mark\|\|""\)\)/);
+ assert.match(matrix,/if\(button.dataset.draft!==draft\)/);
+});

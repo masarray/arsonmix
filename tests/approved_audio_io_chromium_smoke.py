@@ -457,6 +457,8 @@ def verify_output_matrix_direct_patch(page,out):
     emit(page,"arMixConsoleSnapshot",state)
     inventory=open_verified_audio_io(page,state,"routing")
     grid=page.locator("[data-audio-output-grid]")
+    assert grid.locator(".armix-custom-stereo").count()==0
+    assert grid.get_by_role("button",name="Set stereo pair",exact=True).count()==0
     emit(page,"arMixStatus",{"secondaryOutputReady":True,"secondaryOutputArmed":True,
         "secondaryOutputName":"Realtek HD Audio","secondaryOutputFault":False})
     assert "Realtek HD Audio" in grid.locator("[data-secondary-endpoint]").inner_text()

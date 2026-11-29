@@ -3666,16 +3666,18 @@
       // An installed logical pair may be excluded from new assignments.
       // Read-only rows must retain their installed crosspoints, not a draft.
       const customValue="__custom_stereo__";
-      const custom=document.createElement("div");
-      custom.className="armix-custom-stereo";custom.hidden=true;
+      const canCustom=side==="input"&&row.editable&&model.pins.length>1;
+      const custom=canCustom?document.createElement("div"):null;
+      if(custom){custom.className="armix-custom-stereo";custom.hidden=true;}
       const customSelect=sideName=>{
         const control=document.createElement("select");
         control.setAttribute("aria-label",row.name+" "+sideName+" pin");
         for(const p of model.pins)control.append(new Option(sideName+" · "+(p.port+1)+" "+p.label,String(p.port)));
         control.disabled=rowBusy;custom.append(control);return control;
       };
-      const customLeft=customSelect("L"),customRight=customSelect("R");
-      if(model.pins.length>1)customRight.selectedIndex=1;
+      const customLeft=canCustom?customSelect("L"):null,
+        customRight=canCustom?customSelect("R"):null;
+      if(customRight)customRight.selectedIndex=1;
       if(row.selected===null){const op=new Option(row.state||"Current source", "");op.disabled=true;select.append(op);}
       else if(row.selected&&!candidates.some(c=>c.label===row.selected)){
         const op=new Option(row.selected,row.selected);op.disabled=true;select.append(op);
@@ -3683,24 +3685,27 @@
       for(const choice of candidates)select.append(new Option(choice.label,choice.label));
       if(row.editable&&!row.bus)for(const p of aliases)
         select.append(new Option(p.name+" · "+p.choice.label,"preset:"+p.id));
-      if(side==="input"&&row.editable&&model.pins.length>1)
-        select.append(new Option("Custom stereo L/R…",customValue));
+      if(canCustom)select.append(new Option("Custom stereo L/R…",customValue));
       select.value=row.selected??"";
-      const selectedChoice=()=>select.value===customValue?
+      const selectedChoice=()=>canCustom&&select.value===customValue?
         deviceVM.physicalInputChoice(next,"STEREO",Number(customLeft.value),Number(customRight.value)):
         select.value.startsWith("preset:")?aliases.find(p=>"preset:"+p.id===select.value)?.choice:
         candidates.find(x=>x.label===select.value);
-      const apply=document.createElement("button");apply.type="button";apply.textContent="Set stereo pair";
+      const apply=canCustom?document.createElement("button"):null;
+      if(apply){apply.type="button";apply.textContent="Set stereo pair";}
       const update=()=>{
         const choice=selectedChoice();
-        custom.hidden=select.value!==customValue;
-        apply.hidden=custom.hidden;
-        apply.disabled=rowBusy||!row.editable||!choice||choice.label===row.selected;
+        if(custom){
+          custom.hidden=select.value!==customValue;
+          apply.hidden=custom.hidden;
+          apply.disabled=rowBusy||!row.editable||!choice||choice.label===row.selected;
+        }
         controls.forEach(({button,pin,index})=>{
           const mark=row.editable&&choice?(pin.port===choice.left?(choice.mode==="MONO"?"M":"L"):pin.port===choice.right?"R":""):row.cells[index];
-          button.textContent=mark||"·";
-          button.dataset.mark=mark||"";
-          button.dataset.draft=String(Boolean(row.pending&&mark||row.editable&&mark!==row.cells[index]));
+          const label=mark||"·",draft=String(Boolean(row.pending&&mark||row.editable&&mark!==row.cells[index]));
+          if(button.textContent!==label)button.textContent=label;
+          if(button.dataset.mark!==(mark||""))button.dataset.mark=mark||"";
+          if(button.dataset.draft!==draft)button.dataset.draft=draft;
         });
       };
       for(const [index,pin] of model.pins.entries()){
@@ -3715,7 +3720,7 @@
         if(side==="output")button.dataset.unavailable=String(blocked||!row.editable);
         button.disabled=rowBusy||!row.editable||blocked;
         button.onclick=()=>{
-          if(select.value===customValue){
+          if(canCustom&&select.value===customValue){
             const pinValue=String(pin.port);
             if(customLeft.value===pinValue)return;
             customRight.value=pinValue;update();return;
@@ -3746,7 +3751,7 @@
           if(select.value===customValue)update();
           else commitChoice();
         };pick.append(select);
-        if(side==="input"){
+        if(canCustom){
           customLeft.onchange=customRight.onchange=update;
           pick.append(custom);
           apply.onclick=commitChoice;

@@ -10400,29 +10400,13 @@ private:
             const auto leftValue=args.getProperty("left",{}),rightValue=args.getProperty("right",{});
             const int left=static_cast<int>(leftValue),right=static_cast<int>(rightValue);
             std::uint64_t id=0,ep=0,rev=0,roster=0;
-            const auto snap=approvedNativeSnapshot();
-            const auto graph=snap.getProperty("graph",{});
-            // Reject malformed/unavailable physical pins BEFORE the
-            // topology continuity owner can disarm a healthy secondary sink.
-            const auto enabledInputs=snap.getProperty("device",{}).getProperty("enabledInputs",{});
-            const auto verifiedPin=[&](int pin){
-                if(pin<0)return false;
-                if(const auto* pins=enabledInputs.getArray())
-                    for(const auto& value:*pins)
-                        if(value.isInt()&&static_cast<int>(value)==pin)return true;
-                return false;
-            };
+            // Strict mode/argument validation first. The native CONTROL
+            // roster and sparse input registry, not serialized telemetry,
+            // then admit the exact identity before any continuity action.
             const bool validPins=leftValue.isInt()&&rightValue.isInt()&&
                 ((mode=="NONE"||player)?left==-1&&right==-1:
-                    mode=="MONO"?verifiedPin(left)&&right==-1:
-                    mode=="STEREO"&&left!=right&&verifiedPin(left)&&verifiedPin(right));
-            bool input=false;
-            const auto channels=graph.getProperty("channels",{});
-            if(const auto* rows=channels.getArray())
-                for(const auto& row:*rows)
-                    if(row.getProperty("id","").toString()==rawId.toString()&&
-                       row.getProperty("role","").toString()=="INPUT")
-                        input=true;
+                    mode=="MONO"?left>=0&&right==-1:
+                    mode=="STEREO"&&left>=0&&right>=0&&left!=right);
             const bool valid=request.startsWith("source-native-")&&
                 request.length()<=64&&!acceptedControlRequests_.contains(request)&&
                 armix::console::approvedNativeId(rawId,id)&&
@@ -10432,10 +10416,8 @@ private:
                 (mode=="NONE"||mode=="MONO"||mode=="STEREO"||player)&&
                 validPins&&
                 (player?deck=="1":deck.isEmpty())&&
-                input&&
-                snap.getProperty("device",{}).getProperty("epoch","").toString()==rawEp.toString()&&
-                graph.getProperty("revision","").toString()==rawRev.toString()&&
-                graph.getProperty("rosterRevision","").toString()==rawRoster.toString()&&
+                engine_.nativeInputPatchAdmitted(ep,rev,roster,armix::mixer::ChannelId{id},
+                    left,right,mode=="STEREO"||player,player)&&
                 !nativeShowBusy_&&!studioBackupBusy_;
             LiveDryRoutingLab::NativeBusResult result;
             result.error="NATIVE_SOURCE_NOT_ADMITTED_OR_STALE";
