@@ -8604,7 +8604,7 @@ function profileExternalProjection(fragment,deviceVM,stripVM){
  const idFor=t=>String(9007199254740993n+BigInt(t.id));
  const rows=tracks.map((t,i)=>({get channelId(){ops.rowIdReads++;return idFor(t)},
    physicalLeft:i%2?6:4,physicalRight:i%2?7:5,status:"LIVE"}));
- const next={device:{epoch:"17",backend:"ASIO",outputArmed:true,
+ const next={admitted:true,retained:false,device:{epoch:"17",backend:"ASIO",outputArmed:true,
    enabledOutputs:[0,1,2,3,4,5,6,7],outputEndpoints:Array.from({length:8},(_,i)=>({port:i,label:"Pin "+i,active:true}))},
    raw:{externalOutputs:rows,physicalMainOutputs:[0,1],physicalMonitorOutputs:[2,3]},
    graph:{channels:tracks.map(t=>({id:idFor(t),name:"CH "+t.id}))}};
