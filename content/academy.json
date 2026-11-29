@@ -29,7 +29,8 @@
       "related": [
         "guide/audio-setup/",
         "help/no-sound/",
-        "workflows/karaoke/"
+        "workflows/karaoke/",
+        "guide/installation/"
       ],
       "flow": [
         "Microphone",
@@ -348,12 +349,20 @@
           "paragraphs": [
             "Speak or play, observe input meters, then route the channel to MAIN and verify its output assignment. Raise the volume gradually. If a device is missing, reconnect it and check its driver and operating-system microphone access. Avoid changing a working device configuration mid-performance."
           ]
+        },
+        {
+          "heading": "Apply and inspect readback",
+          "paragraphs": [
+            "Choose supported driver, device, rate, buffer and ports. Apply Device is a transaction: verify accepted state, then route and arm. A 128-sample buffer at 48 kHz is about 2.67 ms per buffer, not measured round-trip latency."
+          ]
         }
       ],
       "related": [
         "learn/quick-start/",
         "help/audio-devices/",
-        "learn/advanced-mixing/"
+        "learn/advanced-mixing/",
+        "guide/output-matrix/",
+        "guide/external-output/"
       ],
       "flow": [
         "Microphone",
@@ -430,12 +439,19 @@
           "paragraphs": [
             "For a basic mix use a direct MAIN path. If adding a group bus, decide whether MAIN should receive the source directly, the group, or both. Avoid doubling dry sound accidentally. Check the destination meter and output after editing."
           ]
+        },
+        {
+          "heading": "Direct, group and parallel paths",
+          "paragraphs": [
+            "For group control route MIC → VOCAL BUS → MAIN instead of duplicating dry. For shared reverb keep direct dry and a separate wet-only FX return. Verify accepted routes and meters before applying another change."
+          ]
         }
       ],
       "related": [
         "learn/signal-routing/",
         "guide/aux-bus-send/",
-        "help/no-sound/"
+        "help/no-sound/",
+        "help/routing-diagnostics/"
       ],
       "flow": [
         "Audio channel OUT",
@@ -547,6 +563,12 @@
           "paragraphs": [
             "Speak while playing music and listen for excessive delay, feedback or distortion. If using speakers with a live mic, lower the speaker level or move to headphones. See the latency guide if monitoring feels delayed."
           ]
+        },
+        {
+          "heading": "Distinguish destinations",
+          "paragraphs": [
+            "MAIN, MONITOR and secondary MAIN-copy are not interchangeable. Confirm separate monitor endpoint or eligible stereo pins. Avoid hearing both hardware direct and same software path unless intentional."
+          ]
         }
       ],
       "related": [
@@ -554,7 +576,9 @@
         "help/audio-latency/",
         "learn/signal-routing/",
         "workflows/low-latency-streaming/",
-        "workflows/mix-minus/"
+        "workflows/mix-minus/",
+        "guide/output-matrix/",
+        "guide/external-output/"
       ],
       "flow": [
         "Input channel",
@@ -598,6 +622,12 @@
           "heading": "Native FX and FactoryFX",
           "paragraphs": [
             "Native FX are internal mixer processors. FactoryFX are separate VST3 modules (ArSonEQ, ArSonComp, ArSonVerb in the reviewed manifest); availability depends on the installed package. Do not confuse FactoryFX with native Parametric EQ, Compressor or Reverb-Sis."
+          ]
+        },
+        {
+          "heading": "Catalog versus actual loading",
+          "paragraphs": [
+            "Scan/import trusted compatible VST3. Listed or Favorite does not prove loading, license or PCM. Hidden changes catalog visibility, not security quarantine. Save a copy, bypass failing instance and record vendor, version and action."
           ]
         }
       ],
@@ -681,6 +711,12 @@
           "heading": "Balance and save",
           "paragraphs": [
             "Sing over the track and keep the vocal intelligible. Stop playback before changing files if needed. Save your mixer setup and keep the original music file accessible; do not assume a session embeds external media."
+          ]
+        },
+        {
+          "heading": "Media and recall",
+          "paragraphs": [
+            "Test a known local file separately from mic. Sessions may reference external media; preserve file locations and verify playback route after reopening. Adjust player channel instead of duplicate capture."
           ]
         }
       ],
@@ -872,7 +908,8 @@
         "guide/wire-routing/",
         "help/no-sound/",
         "workflows/tiktok-live/",
-        "workflows/low-latency-streaming/"
+        "workflows/low-latency-streaming/",
+        "guide/external-output/"
       ],
       "flow": [
         "Program mix",
@@ -965,7 +1002,8 @@
       "related": [
         "guide/audio-setup/",
         "guide/wire-routing/",
-        "workflows/obs-streaming/"
+        "workflows/obs-streaming/",
+        "help/routing-diagnostics/"
       ],
       "flow": [
         "Input meter",
@@ -1134,6 +1172,12 @@
           "paragraphs": [
             "Try a simple session with only the problem plugin. If it still fails, bypass or remove it and save a separate copy. Report plugin name/version, app version and steps. Keep the original session for recovery."
           ]
+        },
+        {
+          "heading": "Discovery versus processing",
+          "paragraphs": [
+            "If not listed check installation and compatible scan/import. If listed but failing to open or process, record instance, version and host error. Bypass first and test dry audio; avoid repeated loading during live."
+          ]
         }
       ],
       "related": [
@@ -1212,7 +1256,8 @@
       "related": [
         "id/help/no-sound/",
         "id/guide/wire-routing/",
-        "id/workflows/karaoke/"
+        "id/workflows/karaoke/",
+        "id/guide/installation/"
       ],
       "flow": [
         "Mikrofon",
@@ -1348,12 +1393,19 @@
           "paragraphs": [
             "Jika channel masuk ke BUS dan juga langsung ke MAIN, suara bisa terdengar dua kali bila BUS juga menuju MAIN. Tentukan jalur yang diinginkan. Dengarkan pada volume rendah setelah mengubah routing."
           ]
+        },
+        {
+          "heading": "Jalur direct, grup dan paralel",
+          "paragraphs": [
+            "Untuk kontrol grup route MIC → VOCAL BUS → MAIN alih-alih menduplikasi dry. Untuk reverb bersama pertahankan dry direct dan FX return wet-only terpisah. Verifikasi route diterima dan meter sebelum perubahan berikutnya."
+          ]
         }
       ],
       "related": [
         "id/learn/audio-fundamentals/",
         "id/help/no-sound/",
-        "id/workflows/karaoke/"
+        "id/workflows/karaoke/",
+        "id/help/routing-diagnostics/"
       ],
       "flow": [
         "OUT audio channel",
@@ -1477,7 +1529,8 @@
       "related": [
         "id/learn/quick-start/",
         "id/guide/wire-routing/",
-        "id/learn/audio-fundamentals/"
+        "id/learn/audio-fundamentals/",
+        "id/help/routing-diagnostics/"
       ],
       "flow": [
         "Meter input",
@@ -3061,12 +3114,20 @@
           "paragraphs": [
             "Amati meter input saat berbicara, hubungkan channel ke MAIN, periksa output MAIN lalu naikkan volume perlahan. Jika perangkat hilang, cek koneksi, driver dan izin mikrofon."
           ]
+        },
+        {
+          "heading": "Apply dan periksa readback",
+          "paragraphs": [
+            "Pilih driver, device, rate, buffer dan port didukung. Apply Device adalah transaksi: verifikasi state diterima, lalu route dan arm. Buffer 128 sampel pada 48 kHz sekitar 2,67 ms per buffer, bukan latency round-trip terukur."
+          ]
         }
       ],
       "related": [
         "id/learn/quick-start/",
         "id/help/audio-devices/",
-        "id/learn/advanced-mixing/"
+        "id/learn/advanced-mixing/",
+        "id/guide/output-matrix/",
+        "id/guide/external-output/"
       ],
       "flow": [
         "Mikrofon",
@@ -3184,6 +3245,12 @@
           "paragraphs": [
             "Bernyanyi bersama musik dan periksa delay, feedback atau distorsi. Turunkan speaker atau gunakan headphone jika mikrofon menangkap suara speaker."
           ]
+        },
+        {
+          "heading": "Bedakan tujuan",
+          "paragraphs": [
+            "MAIN, MONITOR dan MAIN-copy sekunder tidak dapat dipertukarkan. Pastikan endpoint monitor terpisah atau pin stereo valid. Hindari mendengar direct monitor hardware dan software sama kecuali sengaja."
+          ]
         }
       ],
       "related": [
@@ -3191,7 +3258,9 @@
         "id/help/audio-latency/",
         "id/learn/signal-routing/",
         "id/workflows/low-latency-streaming/",
-        "id/workflows/mix-minus/"
+        "id/workflows/mix-minus/",
+        "id/guide/output-matrix/",
+        "id/guide/external-output/"
       ],
       "flow": [
         "Channel input",
@@ -3235,6 +3304,12 @@
           "heading": "Native FX dan FactoryFX",
           "paragraphs": [
             "Native FX adalah processor internal mixer. FactoryFX adalah paket VST3 terpisah (ArSonEQ, ArSonComp, ArSonVerb pada manifest yang diaudit); ketersediaan mengikuti paket versi terpasang. Jangan menganggap FactoryFX sama dengan Parametric EQ, Compressor atau Reverb-Sis native."
+          ]
+        },
+        {
+          "heading": "Katalog versus loading aktual",
+          "paragraphs": [
+            "Scan/import VST3 kompatibel terpercaya. Listed atau Favorite bukan bukti loading, lisensi atau PCM. Hidden mengubah visibilitas katalog, bukan karantina keamanan. Simpan salinan, bypass instance gagal dan catat vendor, versi serta aksi."
           ]
         }
       ],
@@ -3318,6 +3393,12 @@
           "heading": "Seimbangkan dan simpan",
           "paragraphs": [
             "Bernyanyi bersama lagu dan pastikan vokal jelas. Hentikan playback saat perlu mengganti file. Simpan mix dan pertahankan akses file musik asli; session belum tentu menyematkannya."
+          ]
+        },
+        {
+          "heading": "Media dan recall",
+          "paragraphs": [
+            "Uji file lokal dikenal terpisah dari mic. Session mungkin mereferensikan media eksternal; pertahankan lokasi file dan verifikasi route playback setelah reopen. Atur channel player alih-alih capture ganda."
           ]
         }
       ],
@@ -3461,7 +3542,8 @@
         "id/guide/wire-routing/",
         "id/help/no-sound/",
         "id/workflows/tiktok-live/",
-        "id/workflows/low-latency-streaming/"
+        "id/workflows/low-latency-streaming/",
+        "id/guide/external-output/"
       ],
       "flow": [
         "Program mix",
@@ -3674,6 +3756,12 @@
           "heading": "Isolasi dan pertahankan session",
           "paragraphs": [
             "Uji session sederhana dengan plugin tersebut. Jika gagal, bypass atau lepaskan instance dan simpan salinan. Laporkan nama/versi plugin, versi aplikasi dan langkah reproduksi."
+          ]
+        },
+        {
+          "heading": "Discovery versus pemrosesan",
+          "paragraphs": [
+            "Jika tidak terdaftar cek instalasi dan scan/import kompatibel. Jika terdaftar tetapi gagal buka atau proses, catat instance, versi dan error host. Bypass dahulu dan uji dry; hindari load berulang saat live."
           ]
         }
       ],
@@ -4190,12 +4278,19 @@
           "paragraphs": [
             "Return to MAIN MIX and confirm the original channel balance. Check the separate destination by listening or using its meter. If a feature is unavailable in your installed version, use the WIRE guide and available controls."
           ]
+        },
+        {
+          "heading": "Monitor example",
+          "paragraphs": [
+            "Choose supported monitor target; check SOF context. PRE_FADER is post-insert but independent of source fader. ON and tap belong to selected edge. Return MAIN MIX and verify original balance."
+          ]
         }
       ],
       "related": [
         "guide/wire-routing/",
         "guide/aux-bus-send/",
-        "guide/monitoring/"
+        "guide/monitoring/",
+        "guide/output-matrix/"
       ],
       "flow": [
         "Source channel",
@@ -4241,12 +4336,19 @@
           "paragraphs": [
             "Kembali ke MAIN MIX dan pastikan balance channel asli. Periksa tujuan terpisah dengan mendengar atau meternya. Jika fitur tidak tersedia pada versi Anda, gunakan panduan WIRE dan kontrol yang ada."
           ]
+        },
+        {
+          "heading": "Contoh monitor",
+          "paragraphs": [
+            "Pilih target monitor didukung; cek konteks SOF. PRE_FADER tetap post-insert tetapi independen dari fader sumber. ON dan tap milik edge terpilih. Kembali MAIN MIX dan verifikasi balance awal."
+          ]
         }
       ],
       "related": [
         "id/guide/wire-routing/",
         "id/guide/aux-bus-send/",
-        "id/guide/monitoring/"
+        "id/guide/monitoring/",
+        "id/guide/output-matrix/"
       ],
       "flow": [
         "Channel sumber",
@@ -5583,7 +5685,7 @@
         "Compression",
         "Output"
       ],
-      "image": null,
+      "image": "factory-arsoncomp-full.png",
       "translation": "id/guide/factory-arson-comp/",
       "controls": [
         {
@@ -5663,7 +5765,7 @@
         "Kompresi",
         "Output"
       ],
-      "image": null,
+      "image": "factory-arsoncomp-full.png",
       "translation": "guide/factory-arson-comp/",
       "controls": [
         {
@@ -5860,6 +5962,374 @@
         "check": "Karakter ruang mendukung frasa musikal tanpa menutupinya.",
         "troubleshoot": "Jika jalur paralel lebih keras atau ganda, verifikasi konfigurasi wet/dry."
       }
+    },
+    {
+      "path": "guide/installation/",
+      "title": "Install ArSonMix safely",
+      "summary": "Download and verify the first launch.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Official package",
+          "paragraphs": [
+            "Choose the verified package for your operating system. Windows is the primary release platform; older Linux/macOS packages have their own capabilities. Compare tag, size and published SHA-256."
+          ]
+        },
+        {
+          "heading": "Prepare Windows",
+          "paragraphs": [
+            "For an installer ZIP use Extract All, then run the installer inside. Keep Windows security enabled; the installer handles its supported WebView2 prerequisite."
+          ]
+        },
+        {
+          "heading": "First launch",
+          "paragraphs": [
+            "Back up .smix and media before updates. Keep listening level low, select device, verify accepted input/output and arm as required. Test one dry source before effects."
+          ]
+        },
+        {
+          "heading": "If setup fails",
+          "paragraphs": [
+            "Record release tag, Windows version, error text and failing step. Check official release notes; do not disable security or use unknown DLLs."
+          ]
+        }
+      ],
+      "related": [
+        "guide/audio-setup/",
+        "learn/quick-start/",
+        "help/audio-devices/"
+      ],
+      "flow": [
+        "Download",
+        "Extract ZIP",
+        "Installer",
+        "First launch"
+      ],
+      "image": null,
+      "translation": "id/guide/installation/"
+    },
+    {
+      "path": "id/guide/installation/",
+      "title": "Instal ArSonMix dengan aman",
+      "summary": "Unduh dan verifikasi startup pertama.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Paket resmi",
+          "paragraphs": [
+            "Pilih paket terverifikasi untuk OS. Windows platform rilis utama; Linux/macOS lama memiliki kemampuan masing-masing. Bandingkan tag, ukuran dan SHA-256 terpublikasi."
+          ]
+        },
+        {
+          "heading": "Siapkan Windows",
+          "paragraphs": [
+            "Untuk ZIP installer gunakan Extract All lalu jalankan installer di dalamnya. Pertahankan keamanan Windows; installer menangani prasyarat WebView2 didukung."
+          ]
+        },
+        {
+          "heading": "Startup pertama",
+          "paragraphs": [
+            "Backup .smix dan media sebelum update. Jaga level dengar rendah, pilih device, verifikasi input/output diterima dan arm sesuai kebutuhan. Uji satu sumber dry sebelum efek."
+          ]
+        },
+        {
+          "heading": "Jika setup gagal",
+          "paragraphs": [
+            "Catat tag rilis, versi Windows, pesan error dan langkah gagal. Cek release notes resmi; jangan nonaktifkan keamanan atau gunakan DLL tidak dikenal."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/audio-setup/",
+        "id/learn/quick-start/",
+        "id/help/audio-devices/"
+      ],
+      "flow": [
+        "Unduh",
+        "Ekstrak ZIP",
+        "Installer",
+        "Startup"
+      ],
+      "image": null,
+      "translation": "guide/installation/"
+    },
+    {
+      "path": "guide/output-matrix/",
+      "title": "Understand the Output Matrix",
+      "summary": "Assign logical outputs to eligible physical pins.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Logical versus physical",
+          "paragraphs": [
+            "MAIN is program sound; MONITOR is a listening destination. CH/AUX output may map to supported physical pairs. A logical name is not a physical pin; use actual enabled ports."
+          ]
+        },
+        {
+          "heading": "Choose a valid assignment",
+          "paragraphs": [
+            "Select the destination row and eligible stereo pair, then Apply and inspect readback. Reserved MAIN/MONITOR pins cannot be arbitrarily reassigned. None removes a CH/AUX assignment where offered, not MAIN mute."
+          ]
+        },
+        {
+          "heading": "Protect live outputs",
+          "paragraphs": [
+            "Follow required disarm/confirmation for MAIN or assigned MONITOR changes. Unassigned MONITOR may require separate setup. Shared pairs require explicit confirmation where supported. Avoid live remapping."
+          ]
+        },
+        {
+          "heading": "Verify actual routing",
+          "paragraphs": [
+            "Test each destination at low volume. If Apply is rejected, inspect driver, eligibility and accepted assignment. Separate WASAPI monitoring is not an ASIO pin. Hardware verification is needed for each configuration."
+          ]
+        }
+      ],
+      "related": [
+        "guide/audio-setup/",
+        "guide/external-output/",
+        "guide/monitoring/",
+        "help/no-sound/"
+      ],
+      "flow": [
+        "MAIN / CH / AUX",
+        "Output Matrix",
+        "Stereo pins",
+        "Device"
+      ],
+      "image": null,
+      "translation": "id/guide/output-matrix/"
+    },
+    {
+      "path": "id/guide/output-matrix/",
+      "title": "Memahami Output Matrix",
+      "summary": "Tetapkan output logis ke pin fisik valid.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Logis versus fisik",
+          "paragraphs": [
+            "MAIN adalah program; MONITOR tujuan dengar. Output CH/AUX dapat dipetakan ke pair fisik didukung. Nama logis bukan pin fisik; gunakan port aktual aktif."
+          ]
+        },
+        {
+          "heading": "Pilih assignment valid",
+          "paragraphs": [
+            "Pilih baris tujuan dan pair stereo valid, lalu Apply dan periksa readback. Pin MAIN/MONITOR reserved tidak dapat dipindah sembarangan. None melepas assignment CH/AUX jika tersedia, bukan mute MAIN."
+          ]
+        },
+        {
+          "heading": "Lindungi output live",
+          "paragraphs": [
+            "Ikuti disarm/konfirmasi untuk MAIN atau MONITOR assigned. MONITOR kosong mungkin perlu setup terpisah. Pair bersama memerlukan konfirmasi jika didukung. Hindari remap saat live."
+          ]
+        },
+        {
+          "heading": "Verifikasi routing",
+          "paragraphs": [
+            "Uji tiap tujuan pada volume rendah. Jika Apply ditolak, periksa driver, kelayakan dan assignment diterima. Monitoring WASAPI terpisah bukan pin ASIO. Tiap konfigurasi perlu verifikasi hardware."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/audio-setup/",
+        "id/guide/external-output/",
+        "id/guide/monitoring/",
+        "id/help/no-sound/"
+      ],
+      "flow": [
+        "MAIN / CH / AUX",
+        "Output Matrix",
+        "Pin stereo",
+        "Device"
+      ],
+      "image": null,
+      "translation": "guide/output-matrix/"
+    },
+    {
+      "path": "guide/external-output/",
+      "title": "Use External Output for streaming",
+      "summary": "Separate primary ASIO and supported MAIN-copy paths.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "One primary audio path",
+          "paragraphs": [
+            "The reviewed secondary output copies MAIN to a compatible WASAPI playback endpoint. It is not a second DSP renderer or arbitrary independent BUS output. Get primary ASIO and listening working first."
+          ]
+        },
+        {
+          "heading": "Connect a receiver",
+          "paragraphs": [
+            "Where offered select the intended endpoint and verify readback. Virtual cable uses its playback side in ArSonMix and recording side in the receiver. Avoid accidentally selecting speakers."
+          ]
+        },
+        {
+          "heading": "Avoid duplicate capture",
+          "paragraphs": [
+            "Select the receiving endpoint in OBS or another compatible app; avoid double capture. Make a local test recording before live, check level, sync and intelligibility."
+          ]
+        },
+        {
+          "heading": "Recover deliberately",
+          "paragraphs": [
+            "If secondary output disappears, inspect endpoint identity and actual state without disturbing primary routing. Independent BUS-to-WASAPI and multiple ASIO devices need separate supported implementation and hardware proof."
+          ]
+        }
+      ],
+      "related": [
+        "guide/output-matrix/",
+        "workflows/obs-streaming/",
+        "workflows/low-latency-streaming/",
+        "help/audio-devices/"
+      ],
+      "flow": [
+        "Primary graph",
+        "MAIN",
+        "Secondary copy",
+        "WASAPI"
+      ],
+      "image": null,
+      "translation": "id/guide/external-output/"
+    },
+    {
+      "path": "id/guide/external-output/",
+      "title": "Gunakan External Output untuk streaming",
+      "summary": "Pisahkan ASIO utama dan MAIN-copy didukung.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Satu jalur utama",
+          "paragraphs": [
+            "Secondary output yang ditinjau menyalin MAIN ke endpoint playback WASAPI kompatibel. Bukan renderer DSP kedua atau output BUS independen sembarang. Pastikan ASIO utama dan jalur dengar bekerja dahulu."
+          ]
+        },
+        {
+          "heading": "Hubungkan penerima",
+          "paragraphs": [
+            "Jika tersedia pilih endpoint tujuan dan verifikasi readback. Virtual cable memakai playback di ArSonMix dan recording di penerima. Hindari salah memilih speaker."
+          ]
+        },
+        {
+          "heading": "Hindari capture ganda",
+          "paragraphs": [
+            "Pilih endpoint penerima di OBS atau aplikasi kompatibel; hindari capture ganda. Buat rekaman lokal sebelum live, cek level, sinkronisasi dan kejelasan."
+          ]
+        },
+        {
+          "heading": "Pulihkan dengan sengaja",
+          "paragraphs": [
+            "Jika output sekunder hilang, periksa identitas endpoint dan state aktual tanpa mengganggu routing utama. BUS-to-WASAPI independen dan multi-ASIO memerlukan implementasi didukung dan bukti hardware terpisah."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/output-matrix/",
+        "id/workflows/obs-streaming/",
+        "id/workflows/low-latency-streaming/",
+        "id/help/audio-devices/"
+      ],
+      "flow": [
+        "Graph utama",
+        "MAIN",
+        "Salinan sekunder",
+        "WASAPI"
+      ],
+      "image": null,
+      "translation": "guide/external-output/"
+    },
+    {
+      "path": "help/routing-diagnostics/",
+      "title": "Diagnose a silent or doubled signal",
+      "summary": "Find the first failing signal checkpoint.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Isolate the source",
+          "paragraphs": [
+            "At low volume use one dry source. If input meter is silent, check driver, enabled pin, hardware gain, mute and permission. Do not add FX to fix missing input."
+          ]
+        },
+        {
+          "heading": "Follow the edge",
+          "paragraphs": [
+            "If source meter moves but destination does not, inspect WIRE, send ON, level, PRE/POST and SOF context. Minimum send does not delete the edge. Check for duplicated direct and BUS dry paths."
+          ]
+        },
+        {
+          "heading": "Check the last mile",
+          "paragraphs": [
+            "If MAIN moves but no sound is heard, inspect accepted physical assignment, arm/mute and device volume. If only stream is silent, check EXT endpoint and receiver. Never raise all faders together."
+          ]
+        },
+        {
+          "heading": "Preserve evidence",
+          "paragraphs": [
+            "Save a session copy, note version, driver, rate/buffer, source, destination and first failed checkpoint. Repeat one change at a time. Meters alone do not prove end-to-end PCM."
+          ]
+        }
+      ],
+      "related": [
+        "help/no-sound/",
+        "guide/wire-routing/",
+        "guide/output-matrix/",
+        "guide/external-output/"
+      ],
+      "flow": [
+        "Input pin",
+        "Channel",
+        "WIRE / BUS",
+        "MAIN / MONITOR",
+        "Output"
+      ],
+      "image": null,
+      "translation": "id/help/routing-diagnostics/"
+    },
+    {
+      "path": "id/help/routing-diagnostics/",
+      "title": "Diagnosis sinyal diam atau ganda",
+      "summary": "Temukan checkpoint sinyal gagal pertama.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Isolasi sumber",
+          "paragraphs": [
+            "Pada volume rendah gunakan satu sumber dry. Jika meter input diam cek driver, pin aktif, gain hardware, mute dan izin. Jangan tambah FX untuk mengatasi input hilang."
+          ]
+        },
+        {
+          "heading": "Ikuti edge",
+          "paragraphs": [
+            "Jika meter sumber bergerak tetapi tujuan tidak, periksa WIRE, send ON, level, PRE/POST dan SOF. Send minimum tidak menghapus edge. Cek duplikasi dry direct dan BUS."
+          ]
+        },
+        {
+          "heading": "Cek jalur akhir",
+          "paragraphs": [
+            "Jika MAIN bergerak tetapi suara tidak terdengar, periksa assignment fisik diterima, arm/mute dan volume device. Jika hanya stream diam, cek endpoint EXT dan penerima. Jangan naikkan seluruh fader."
+          ]
+        },
+        {
+          "heading": "Pertahankan bukti",
+          "paragraphs": [
+            "Simpan salinan session, catat versi, driver, rate/buffer, sumber, tujuan dan checkpoint gagal pertama. Ulangi satu perubahan setiap kali. Meter saja tidak membuktikan PCM end-to-end."
+          ]
+        }
+      ],
+      "related": [
+        "id/help/no-sound/",
+        "id/guide/wire-routing/",
+        "id/guide/output-matrix/",
+        "id/guide/external-output/"
+      ],
+      "flow": [
+        "Pin input",
+        "Channel",
+        "WIRE / BUS",
+        "MAIN / MONITOR",
+        "Output"
+      ],
+      "image": null,
+      "translation": "help/routing-diagnostics/"
     }
   ]
 }

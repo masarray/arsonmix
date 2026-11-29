@@ -333,7 +333,8 @@ def main():
                 assert academy.url.endswith("#fx-factory")
                 academy.locator('.guide-jump a[href="#fx-library"]').click()
                 assert academy.url.endswith("#fx-library")
-                assert academy.locator(".conceptual-art").count() == 9
+                assert academy.locator(".conceptual-art").count() == 8
+                assert academy.locator(".fx-manual-grid img").count() == 9
                 assert academy.locator(".factory-group .visual-lesson").count() == 3
                 assert academy.locator(".fx-library-group").count() == 6
                 academy.locator('.fx-manual-grid a[href$="guide/fx-auto-ducker/"]').click()
@@ -341,7 +342,15 @@ def main():
                 assert academy.locator(".signal-diagram").is_visible()
                 academy.goto(site+"guide/")
                 assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                for shot in academy.locator(".fx-manual-grid img").all():
+                    shot.scroll_into_view_if_needed()
+                    assert shot.evaluate("el => el.decode().then(()=>el.complete && el.naturalWidth>0)")
+                assert academy.locator(".fx-manual-grid .lesson-art").evaluate_all("els=>new Set(els.map(e=>Math.round(e.getBoundingClientRect().height))).size===1")
+                academy.evaluate("window.scrollTo(0,0)")
                 academy.screenshot(path="academy-fx-"+label+".png",full_page=True,animations="disabled")
+                academy.goto(site+"id/guide/output-matrix/")
+                assert academy.locator("h1").inner_text() == "Memahami Output Matrix"
+                assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
                 academy.goto(site+"workflows/mix-minus/")
                 assert academy.locator(".signal-branch").count() == 2
                 assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2

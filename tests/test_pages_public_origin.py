@@ -79,7 +79,11 @@ class PagesPublicOriginTest(unittest.TestCase):
         from tempfile import TemporaryDirectory
         from public_academy import FX_ROUTES, IMAGES, ANNOTATIONS, NATIVE_FX_GUIDES, FX_GUIDE_SLUGS, FACTORY_GUIDES
         articles = load_articles()
-        self.assertGreaterEqual(len(articles), 96)
+        self.assertGreaterEqual(len(articles), 104)
+        for prefix in ("", "id/"):
+            for route in ("guide/installation/", "guide/output-matrix/", "guide/external-output/", "help/routing-diagnostics/"):
+                self.assertGreaterEqual(len(articles[prefix+route]["sections"]), 4)
+            self.assertEqual(articles[prefix+"guide/factory-arson-comp/"]["image"], "factory-arsoncomp-full.png")
         self.assertGreaterEqual(sum(bool(a.get("practice")) for a in articles.values()), 54)
         self.assertEqual(sum(bool(a.get("lab")) for a in articles.values()), 6)
         for route,a in articles.items():

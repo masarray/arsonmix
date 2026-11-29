@@ -165,3 +165,11 @@ for name in native_files:
 shutil.copyfile(native_manifest_path, target_media / native_manifest_file)
 print("ARSONMIX_LANDING_ASSETS_STAGED",
       sum(p.stat().st_size for p in target_media.iterdir()))
+
+# Pinned upstream FactoryFX documentation capture; not installed host/PCM evidence.
+factory_capture = source_media / "factory-arsoncomp-full.png"
+factory_bytes = factory_capture.read_bytes()
+if (sha1(b"blob "+str(len(factory_bytes)).encode()+b"\0"+factory_bytes).hexdigest() != "600cb9b91ee9761d704904fe7aeb465fcb5769d9" or
+        factory_bytes[:8] != b"\x89PNG\r\n\x1a\n"):
+    raise SystemExit("ArSonComp upstream documentation capture provenance mismatch")
+shutil.copyfile(factory_capture, target_media / factory_capture.name)

@@ -23,6 +23,7 @@ ID_SECTIONS = {
 IMAGES = {"console-overview.jpg": (1920, 1032),
           "console-routing.jpg": (1196, 389), "console-faders.jpg": (1060, 355)}
 IMAGES.update({f["image"]: (f["width"], f["height"]) for f in FX_PAGES})
+IMAGES["factory-arsoncomp-full.png"] = (612, 580)
 ANNOTATIONS = {"console-overview.jpg":[[11,28,"INPUT GAIN","GAIN input"],[32,40,"WIRE","WIRE"],[15,72,"FADER","FADER"],[95,66,"MAIN","MAIN"]],"console-routing.jpg":[[23,24,"INPUT GAIN","GAIN input"],[35,55,"WIRE","WIRE"],[61,82,"PAN / MUTE / SOLO","PAN / MUTE / SOLO"]],"console-faders.jpg":[[23,13,"MUTE / SOLO / PFL","MUTE / SOLO / PFL"],[37,19,"LEVEL READOUT","BACAAN LEVEL"],[39,48,"FADER","FADER"],[48,65,"METER","METER"]],"fx-editor-compressor.jpg":[[5,28,"RATIO","RATIO"],[5,56,"THRESHOLD","THRESHOLD"],[42,46,"TRANSFER CURVE","KURVA TRANSFER"],[61,42,"IN / OUT / GR","IN / OUT / GR"],[74,35,"GAIN","GAIN"],[88,35,"MIX","MIX"],[74,61,"ATTACK","ATTACK"],[88,61,"RELEASE","RELEASE"],[5,82,"KNEE","KNEE"]]}
 KINDS = {"tutorial", "explanation", "reference", "how-to"}
 FX_ROUTES = {"effects/" + x["slug"] + "/" for x in FX_PAGES}
@@ -281,30 +282,43 @@ def visual_path(route, articles, prefix):
                 for i,(p,name) in enumerate(paths,1))+'</div></section>')
 
 
+# Original concept glyphs, not editor captures or live measurements.
+CONCEPT_PATHS = {
+    "auto-ducker":"M5 12 H25 V29 H56 V12 H95 M5 43 H25 L30 35 H54 L60 43 H95",
+    "anti-noiz":"M5 29 L11 18 L16 37 L23 13 L29 40 L35 20 L41 32 L47 16 M53 29 Q64 10 75 29 T95 29",
+    "de-ezzer":"M5 30 Q25 30 35 15 T55 30 Q68 30 78 24 T95 30",
+    "reverb-sis":"M7 43 V9 M20 43 V18 M33 43 V25 M46 43 V30 M59 43 V34 M72 43 V37 M85 43 V40",
+    "reverb-sis-return":"M5 10 H34 L50 26 H93 M5 42 H34 L50 26",
+    "vocal-delay-return":"M5 43 V10 M27 43 V18 M49 43 V26 M71 43 V34 M93 43 V39",
+    "arson-eq":"M5 26 H19 Q32 26 43 12 T65 26 Q78 39 87 26 H95",
+    "arson-verb":"M5 43 V9 M18 43 V18 M31 43 V24 M44 43 V29 M57 43 V33 M70 43 V37 M83 43 V40",
+}
+
+
+def fx_row(route, target, a, slug, id_lang):
+    if a["image"]:
+        return visual_card(route,target,a,a["image"],heading="h4")
+    glyph = '<svg viewBox="0 0 100 52" aria-hidden="true"><path d="M5 43 H95" class="concept-axis"/><path d="'+CONCEPT_PATHS[slug]+'"/></svg>'
+    return ('<a class="visual-lesson" href="'+esc(relative(route,target))+'"><div class="lesson-art conceptual-art">'+glyph+
+            '<span class="concept-label">'+("KONSEP" if id_lang else "CONCEPT")+'</span></div><div class="lesson-copy"><h4>'+
+            esc(a["title"])+'</h4><p>'+esc(a["summary"])+'</p><span class="lesson-arrow" aria-hidden="true">→</span></div></a>')
+
+
 def editor_library(route, articles, prefix):
     id_lang = bool(prefix)
-    body = '<div class="fx-library-note">'+("Native FX: pilih berdasarkan tujuan. FX Return memerlukan routing yang didukung; ketersediaan mengikuti versi." if id_lang else "Native FX: choose by purpose. FX returns require supported routing; availability depends on version.")+'</div>'
+    body = '<div class="fx-library-note">'+("14 Native FX · 3 FactoryFX. Ketersediaan mengikuti versi dan routing." if id_lang else "14 native FX · 3 FactoryFX. Availability depends on version and routing support.")+'</div>'
     body += '<nav class="fx-jump" aria-label="'+("Kategori FX" if id_lang else "FX categories")+'">'+''.join(
         '<a href="#fx-group-'+str(i)+'">'+esc(indo if id_lang else en)+'</a>' for i,(en,indo,_) in enumerate(FX_GUIDE_GROUPS,1)) + '<a href="#fx-factory">FactoryFX</a></nav>'
     for i, (en, indo, slugs) in enumerate(FX_GUIDE_GROUPS,1):
         body += '<section class="fx-library-group" id="fx-group-'+str(i)+'"><h3>'+esc(indo if id_lang else en)+'</h3><div class="visual-grid fx-manual-grid">'
         for slug in slugs:
             target = prefix+"guide/fx-"+slug+"/"
-            a = articles[target]
-            if a["image"]:
-                body += visual_card(route,target,a,a["image"],heading="h4")
-            else:
-                # No fabricated editor capture: compact conceptual signal preview.
-                body += ('<a class="visual-lesson" href="'+esc(relative(route,target))+'"><div class="lesson-art conceptual-art"><span class="concept-label">'+
-                         ("DIAGRAM KONSEP" if id_lang else "CONCEPT DIAGRAM")+'</span>'+flow_row(a["flow"])+
-                         '</div><div class="lesson-copy"><h4>'+esc(a["title"])+'</h4><p>'+esc(a["summary"])+
-                         '</p><span class="lesson-arrow" aria-hidden="true">→</span></div></a>')
+            body += fx_row(route,target,articles[target],slug,id_lang)
         body += '</div></section>'
     body += '<section class="fx-library-group factory-group" id="fx-factory"><h3>'+("FactoryFX · VST3 terpisah" if id_lang else "FactoryFX · separate VST3 modules")+'</h3><p class="fx-library-note">'+("Mengikuti paket rilis yang dipasang; bukan processor native." if id_lang else "Availability depends on the installed release package; these are not native processors.")+'</p><div class="visual-grid fx-manual-grid">'
     for slug in FACTORY_GUIDES:
         target = prefix+"guide/factory-"+slug+"/"
-        a = articles[target]
-        body += ('<a class="visual-lesson" href="'+esc(relative(route,target))+'"><div class="lesson-art conceptual-art"><span class="concept-label">FACTORY VST3 · '+("DIAGRAM KONSEP" if id_lang else "CONCEPT DIAGRAM")+'</span>'+flow_row(a["flow"])+'</div><div class="lesson-copy"><h4>'+esc(a["title"])+'</h4><p>'+esc(a["summary"])+'</p><span class="lesson-arrow" aria-hidden="true">→</span></div></a>')
+        body += fx_row(route,target,articles[target],slug,id_lang)
     return body+'</div></section>'
 
 
@@ -330,6 +344,8 @@ def screen_figure(route, article, id_lang):
                "ArSonMix interface capture. Versions may differ; not evidence of active audio.")
     if name == "fx-editor-vocal-delay.jpg":
         caption = ("Editor THROW lama; continuous Vocal Delay v2 berbeda." if id_lang else "Legacy THROW editor; continuous Vocal Delay v2 has different controls.") + " " + caption
+    if name == "factory-arsoncomp-full.png":
+        caption = ("Screenshot dokumentasi ArSonComp upstream v0.2.0; bukan capture host ArSonMix terpasang." if id_lang else "Upstream ArSonComp v0.2.0 documentation capture; not a capture of the installed ArSonMix host.")
     points = ANNOTATIONS.get(name, [])
     # SVG overlay has a stable viewBox and no inline CSS (compatible with static CSP).
     markers = ''
@@ -481,7 +497,11 @@ def article_page(route, article, articles, public_url):
     if article.get("practice"):
         body += practice_block(article, id_lang)
     body += '<section class="related"><h2>' + ("Materi terkait" if id_lang else "Continue learning") + '</h2><ul>'
-    body += "".join("<li>"+link(route,p,title_for(p,articles))+"</li>" for p in article["related"])
+    related = article["related"]
+    if route.removeprefix("id/") == "guide/plugin-manager/":
+        related = [p for p in related if not p.removeprefix("id/").startswith(("guide/fx-","guide/factory-"))]
+        body += "<li>"+link(route,("id/" if id_lang else "")+"guide/", "Semua manual FX" if id_lang else "All FX manuals")+"</li>"
+    body += "".join("<li>"+link(route,p,title_for(p,articles))+"</li>" for p in related)
     body += "</ul></section></article><aside><nav aria-label=\"Table of contents\"><strong>" + ("Pada halaman ini" if id_lang else "On this page") + "</strong><ol>"+toc+"</ol></nav>"
     body += '<nav aria-label="More lessons"><strong>' + ("Jelajahi" if id_lang else "Explore") + '</strong><ul>'
     category = ("id/" if id_lang else "") + group_of(route) + "/"
