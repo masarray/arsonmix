@@ -172,7 +172,7 @@ html .app #armix-ribbon-commands #moreTools .armix-menu-flyout{
  width:min(244px,calc((100vw - 32px)/2));max-height:calc(100dvh - 56px);
  display:grid;grid-template-columns:minmax(0,1fr);gap:1px;padding:4px;
  overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
- border:1px solid #526977;border-radius:5px;background:#192b36;
+ border:1px solid #53575a;border-radius:5px;background:var(--armix-chassis);background-size:100% 100%,256px 128px,100% 100%;
  box-shadow:0 5px 12px #0006;color:#dce9ef;
 }
 html .app #armix-ribbon-commands #moreTools .armix-menu-flyout[hidden],

@@ -10,12 +10,18 @@ from pathlib import Path
 import subprocess, sys
 from playwright.sync_api import sync_playwright
 from approved_publication_fixture import published_console
+from operator_wire_menu import open_wire_tool
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = (ROOT / "site/preview-v2/index.html").resolve()
 PUBLIC = (ROOT / "_preview-public-qa/preview/index.html").resolve()
 SIZES = [(1366, 768), (1666, 888), (1711, 1005), (1920, 1080)]
 
+
+def assert_shared_chassis(page, selector):
+    panel = page.locator(selector)
+    assert panel.is_visible(), selector
+    assert panel.evaluate("""e=>{const s=getComputedStyle(e),b=getComputedStyle(document.querySelector('#tracks .strip'));return s.backgroundImage===b.backgroundImage&&s.backgroundColor===b.backgroundColor&&s.backgroundSize===b.backgroundSize&&s.backgroundSize.includes('256px 128px');}"""), (selector,"shared brushed chassis missing")
 
 def audit_geometry(page, title):
     problems = page.evaluate("""(published) => {
@@ -523,12 +529,12 @@ def main():
                 assert page.locator('#tracks .strip').count()>0
                 assert page.get_by_text('SIMULATED METERS · NO REAL AUDIO').is_visible()
                 page.locator('#tracks .strip-identity-top').first.dblclick()
-                assert page.locator('#channelIdentity').is_visible()
+                assert_shared_chassis(page, '#channelIdentity')
                 page.locator('#identityCancel').click()
                 page.locator('#pluginsButton').click()
-                assert page.locator('#pluginBrowser').is_visible()
+                assert_shared_chassis(page, '#pluginBrowser')
                 page.locator('#tracks .fx-pick.empty').first.click()
-                assert page.locator('#fastPicker').is_visible()
+                assert_shared_chassis(page, '#fastPicker')
                 assert page.locator('#pluginBrowser').is_hidden(), (
                     "public preview outside-click must dismiss prior Manager")
                 page.locator('#fastClose').click()
@@ -536,6 +542,11 @@ def main():
                 assert page.locator('#pluginBrowser').is_visible()
                 page.locator('#pluginClose').click()
                 assert page.locator('#pluginBrowser').is_hidden()
+                for kind in ('routes','matrix','config'):
+                    open_wire_tool(page,kind)
+                    selector='#wireConfigWindow' if kind=='config' else '#wireWorkspace'
+                    assert_shared_chassis(page,selector)
+                    page.locator('#wireConfigClose' if kind=='config' else '#wireWsClose').click()
                 page.locator('#bankNext').click()
                 audit_geometry(page,f"PUBLIC bank paging {width}x{height}");count+=1
                 assert not errors, f"PUBLIC {width}x{height}: {errors}"

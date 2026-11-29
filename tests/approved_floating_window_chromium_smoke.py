@@ -69,7 +69,6 @@ def run(page,width,height):
         "Player Close must align with right edge",player,player_close)
     page.locator("#playerClose").click()
     open_wire(page,"routes")
-    assert page.locator("#wireWorkspace").evaluate("""e=>{const s=getComputedStyle(e),b=getComputedStyle(document.querySelector('#tracks .strip'));return s.backgroundImage===b.backgroundImage&&s.backgroundSize===b.backgroundSize&&s.backgroundColor===b.backgroundColor;}"""),"WIRE matrix chassis"
     move_panel(page,"#wireWorkspace","#wireWorkspace .wire-ws-head")
     # Changing from Routes to wider Matrix must not strand the window.
     open_wire(page,"matrix")
@@ -91,7 +90,6 @@ def run(page,width,height):
     page.mouse.up()
     open_wire(page,"config")
     assert page.locator("#wireWorkspace").is_hidden()
-    assert page.locator("#wireConfigWindow").evaluate("""e=>{const s=getComputedStyle(e),b=getComputedStyle(document.querySelector('#tracks .strip'));return s.backgroundImage===b.backgroundImage&&s.backgroundSize===b.backgroundSize&&s.backgroundColor===b.backgroundColor;}"""),"WIRE configuration chassis"
     move_panel(page,"#wireConfigWindow","#wireConfigWindow .wire-config-head")
     close=page.locator("#wireConfigClose")
     geometry=close.evaluate("""e=>({

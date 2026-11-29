@@ -435,6 +435,7 @@ def verify_audio_io_shell(page, out, pin_count):
     dialog = page.get_by_role("dialog", name="Audio hardware setup")
     close = page.get_by_role("button", name="Close Audio I/O")
     initial = dialog.bounding_box()
+    assert dialog.evaluate("""e=>{const s=getComputedStyle(e),b=getComputedStyle(document.querySelector('#tracks .strip'));return s.backgroundImage===b.backgroundImage&&s.backgroundColor===b.backgroundColor&&s.backgroundSize===b.backgroundSize&&s.backgroundSize.includes('256px 128px');}"""),"Native Audio I/O must share exact brushed chassis"
     for tab in ("Hardware Pins","Inputs","Outputs","Performance","Diagnostics","Audio Device"):
         page.get_by_role("tab", name=tab, exact=True).click()
         assert dialog.bounding_box() == initial, f"{tab} resized the Audio I/O shell"
@@ -727,6 +728,7 @@ def verify_additional_output(page,out):
     page.get_by_label("MAIN secondary monitor output").select_option("__armix_settings__")
     panel=page.get_by_role("dialog",name="Additional Output")
     assert panel.is_visible()
+    assert panel.evaluate("""e=>{const s=getComputedStyle(e),b=getComputedStyle(document.querySelector('#tracks .strip'));return s.backgroundImage===b.backgroundImage&&s.backgroundColor===b.backgroundColor&&s.backgroundSize===b.backgroundSize;}"""),"Additional Output chassis"
     assert page.evaluate("()=>typeof window.__arMixOpenAdditionalOutput")== "undefined"
     inventory_req=page.evaluate("()=>window.__actions.filter(a=>a.action==='secondaryOutputInventory').at(-1)")
     assert inventory_req["action"]=="secondaryOutputInventory"
