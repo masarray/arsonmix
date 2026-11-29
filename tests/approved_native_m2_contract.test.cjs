@@ -9334,3 +9334,40 @@ test("FIELD source switch control receipt does not wait on a silent callback and
  assert.equal(stripVM.sourceReadbackSettlement(pending,view),"CONFIRMED");
  assert.equal(deviceVM.patchMatrix(view,"input").rows[0].pending,undefined);
 });
+
+test("integrated emergency output readback preserves hold attribution without steady DOM writes",()=>{
+ const bridge=read("web/approved-native-bridge.js");
+ const start=bridge.indexOf("  function syncEmergencyOutputControl(d) {");
+ const end=bridge.indexOf("  // Output patching is rendered",start);
+ assert.ok(start>=0&&end>start);
+ let writes=0,hold=null,ready=true;
+ function control(){
+  const attrs=new Map(),data={};
+  const raw={disabled:false,hidden:false,textContent:"",
+   dataset:new Proxy(data,{set(o,k,v){writes++;o[k]=v;return true;}}),
+   getAttribute:k=>attrs.get(k)??null,setAttribute(k,v){writes++;attrs.set(k,v);}};
+  return new Proxy(raw,{set(o,k,v){writes++;o[k]=v;return true;}});
+ }
+ const mute=control(),resume=control(),hardware={raw:{}};
+ const protocol={outputHoldPresentation:()=>hold};
+ const sync=new Function("muteBtn","resumeOutputBtn","hardware","protocol","deviceReady","setFxReadbackAttribute",
+   bridge.slice(start,end)+"\nreturn syncEmergencyOutputControl;")(mute,resume,hardware,protocol,()=>ready,
+    (el,key,value)=>{if(el.getAttribute(key)!==value)el.setAttribute(key,value);});
+ sync({outputArmed:true});
+ assert.equal(mute.dataset.emergencyMode,"stop");
+ assert.equal(mute.disabled,false);assert.equal(resume.hidden,true);
+ writes=0;for(let i=0;i<120;i++)sync({outputArmed:true});
+ assert.equal(writes,0);
+ hold={button:"Resume MAIN",action:"Restore verified output after device recovery"};
+ sync({outputArmed:false});
+ assert.equal(mute.dataset.emergencyMode,"resume");
+ assert.equal(mute.textContent,hold.button);assert.equal(mute.getAttribute("aria-description"),hold.action);
+ assert.equal(resume.hidden,false);assert.equal(resume.disabled,false);
+ writes=0;for(let i=0;i<120;i++)sync({outputArmed:false});
+ assert.equal(writes,0);
+ ready=false;sync({outputArmed:false});
+ assert.equal(mute.disabled,true);assert.equal(resume.disabled,true);
+ assert.equal(resume.getAttribute("aria-description"),"Verify the device and routing in Audio I/O");
+ hold=null;sync({outputArmed:false});
+ assert.equal(mute.dataset.emergencyMode,"stop");assert.equal(resume.hidden,true);
+});
