@@ -156,7 +156,16 @@ private:
     }
     static std::optional<std::pair<int,int>> resolveBinding(Format format,const Binding& b,
             const Inventory& live) noexcept {
-        if(!live.authorized||!live.epoch||!live.device.valid()||b.device!=live.device||
+        // WASAPI capture and render are independent endpoints. A speaker
+        // change must not disconnect an unchanged, verified microphone.
+        // ASIO and unknown backends retain exact duplex identity.
+        const bool separateWindowsCapture=b.device.backend=="Windows Audio" ||
+            b.device.backend=="Windows Audio (Exclusive Mode)" ||
+            b.device.backend=="Windows Audio (Low Latency Mode)";
+        const bool sameCapture=b.device.backend==live.device.backend &&
+            b.device.capture==live.device.capture &&
+            (separateWindowsCapture||b.device.playback==live.device.playback);
+        if(!live.authorized||!live.epoch||!live.device.valid()||!sameCapture||
            live.pins.empty()||live.pins.size()>256)return {};
         // Reject malformed/ambiguous enabled inventory even if the selected
         // pin itself looks valid. No fallback by ordinal or generic label.

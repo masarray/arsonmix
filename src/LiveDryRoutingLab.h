@@ -4086,7 +4086,9 @@ public:
                     if(target.first>=0)status=(target==applied||
                         nativePublisher_.externalOutputDormant(nativeAccepted_.deviceEpoch,
                             nativeAccepted_.pcmRevision,{ref.channel}))?"RESOLVED":"PENDING";
-                }else status=nativeBusOutputObserved()?"RESOLVED":"PENDING";
+                }else if(ref.role!=R::Role::monitor||nativeAccepted_.hardware.monitorEnabled)
+                    status=nativeBusOutputObserved()?"RESOLVED":"PENDING";
+                // Dormant MONITOR retains NEEDS_REMAP even when MAIN is observed.
                 row->setProperty("state",status);outputRefs.add(juce::var(row.release()));
             }
             output->setProperty("ports",juce::var(outputPorts));output->setProperty("references",juce::var(outputRefs));

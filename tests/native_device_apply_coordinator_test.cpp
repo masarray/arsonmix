@@ -59,6 +59,10 @@ static void verifyTransactionOutcomes() {
     assert(Coordinator::retainDeviceForRemap(Mode::verifiedDeviceApply,true,true,true,missingMain));
     assert(Coordinator::retainDeviceForRemap(Mode::verifiedMainPinApply,true,true,true,
         "NEEDS_REMAP: MAIN does not match the verified playback pair"));
+    assert(Coordinator::retainDeviceForRemap(Mode::verifiedDeviceApply,true,true,true,
+        "NEEDS_REMAP: logical MAIN/MONITOR or conflicting output references"));
+    assert(Coordinator::retainDeviceForRemap(Mode::verifiedMainPinApply,true,true,true,
+        "NEEDS_REMAP: explicit logical MAIN pair is reserved"));
     assert(!Coordinator::retainDeviceForRemap(Mode::exact,true,true,true,missingMain));
     assert(!Coordinator::retainDeviceForRemap(Mode::verifiedDeviceApply,false,true,true,missingMain));
     assert(!Coordinator::retainDeviceForRemap(Mode::verifiedDeviceApply,true,false,true,missingMain));

@@ -2069,6 +2069,31 @@ static void checkLogicalOutputSession(){
     assert(loaded.logicalOutputs.clear(15));
     assert(LogicalOutputProjection::prepare(loaded,other)&&loaded.externalOutputs.size()==1);
     assert(loaded.logicalOutputs.assignedPort(16)==port);
+    // Explicit verified MAIN pair restores the original alias on new ASIO.
+    auto rebound=d;
+    auto replacement=d.binding;
+    replacement.capture=replacement.playback="Replacement ASIO";
+    replacement.outputMask="3";replacement.outputNames={"HP L","HP R"};
+    replacement.inputNames={"Capture L","Capture R"};
+    const auto pair=MixerDeviceBindingPolicy::proposedOutputs(
+        rebound,replacement,2,BindingMode::verifiedMainPinApply);
+    assert(pair.valid());
+    assert(MixerDeviceBindingPolicy::apply(rebound,replacement,pair,2,
+        BindingMode::verifiedMainPinApply).isEmpty());
+    assert(rebound.logicalOutputs.assignedPort(15)==20);
+    assert(rebound.logicalOutputs.find(20)->binding->device.playback=="Replacement ASIO");
+    assert(rebound.logicalOutputs.find(port)->binding->device.playback=="Verified ASIO");
+    const std::array<R::Pin,2> hp{{{0,0,"HP L"},{1,1,"HP R"}}};
+    const R::Inventory replacementLive{{"ASIO","Replacement ASIO"},8,hp,{},true};
+    assert(LogicalOutputProjection::prepare(rebound,replacementLive));
+    assert(rebound.externalOutputs.size()==1);
+    auto collision=d;
+    assert(collision.logicalOutputs.add(21,"Reserved amp"));
+    assert(collision.logicalOutputs.restoreIntent(21,{{"ASIO","Replacement ASIO"},0,1,"HP L","HP R"}));
+    const auto prior=Codec::encode(collision);
+    assert(MixerDeviceBindingPolicy::apply(collision,replacement,pair,2,
+        BindingMode::verifiedMainPinApply).startsWith("NEEDS_REMAP"));
+    assert(Codec::encode(collision)==prior);
     auto missing=pins;missing[2].name="Renamed";
     auto unavailable=live;unavailable.pins=missing;
     assert(LogicalOutputProjection::prepare(loaded,unavailable)&&loaded.externalOutputs.size()==1);
@@ -2184,6 +2209,20 @@ static void verifyDmxSplitNativePcm(){
     MixerSessionDocument dormant;assert(Codec::decode(Codec::encode(saved),dormant));
     assert(!dormant.outputs.secondaryMain()&&!dormant.outputs.monitorEnabled&&
         dormant.legacyIds.monitor==monitor);
+    // An absent optional monitor does not block MAIN or erase the WIRE.
+    auto dormantAlias=dormant;
+    using O=armix::device::LogicalOutputRegistry;
+    assert(dormantAlias.logicalOutputs.add(91,"Singer phones"));
+    assert(dormantAlias.logicalOutputs.restoreIntent(91,{{"ASIO","Other ASIO"},0,1,"Old L","Old R"}));
+    assert(dormantAlias.logicalOutputs.assign(monitor.value,91,O::Role::monitor));
+    const std::array<O::Pin,2> mainPins{{{0,0,"Main L"},{1,1,"Main R"}}};
+    const O::Inventory mainLive{{"ASIO","Verified ASIO"},pins.epoch,mainPins,{},true};
+    assert(LogicalOutputProjection::prepare(dormantAlias,mainLive));
+    assert(!dormantAlias.outputs.monitorEnabled&&dormantAlias.logicalOutputs.assignedPort(monitor.value)==91);
+    MixerSessionDocument roundTrip;
+    assert(Codec::decode(Codec::encode(dormantAlias),roundTrip));
+    assert(roundTrip.logicalOutputs.find(91)->binding->device.playback=="Other ASIO");
+    assert(monitorEdge(roundTrip).edgeId==originalEdge.edgeId);
     const auto retainedEdge=monitorEdge(dormant);
     assert(retainedEdge.edgeId==originalEdge.edgeId&&retainedEdge.gain==originalEdge.gain&&
         retainedEdge.preFader==originalEdge.preFader&&retainedEdge.enabled==originalEdge.enabled);

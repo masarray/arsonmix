@@ -212,7 +212,10 @@ struct LogicalOutputProjection final {
             const auto& ref=d.reference;
             if(ref.role==R::Role::main||ref.role==R::Role::monitor){
                 const bool main=ref.role==R::Role::main;
-                if(d.state!=R::State::resolved||(!main&&!hw.monitorEnabled)||
+                // Dormant optional MONITOR has no PCM destination.
+                // Keep its logical reference without blocking verified MAIN.
+                if(!main&&!hw.monitorEnabled)continue;
+                if(d.state!=R::State::resolved||
                    d.callback!=R::Pair{main?hw.mainL:hw.monitorL,main?hw.mainR:hw.monitorR})return false;
                 continue;
             }
@@ -285,7 +288,9 @@ struct LogicalOutputProjection final {
             // prevented their projection. Unbound ports intentionally silence.
             if(e.operation==Operation::bind||e.operation==Operation::assign)
                 for(const auto& ref:reg.references()){
-                    if(ref.role!=R::Role::external||ref.port!=e.port)continue;
+                    if(ref.port!=e.port)continue;
+                    if(ref.role==R::Role::monitor&&!candidate.outputs.monitorEnabled)return false;
+                    if(ref.role!=R::Role::external)continue;
                     const auto* port=reg.find(ref.port);
                     if(port&&port->binding&&port->binding->device==live.device&&
                        std::none_of(candidate.externalOutputs.begin(),candidate.externalOutputs.end(),
@@ -484,6 +489,30 @@ struct MixerDeviceBindingPolicy final {
                 return "NEEDS_REMAP: MAIN does not match the verified playback pair";
         }
 
+        // Explicit MAIN-pair Apply may rebind that logical alias, retaining
+        // its stable PortId. Normal Apply never changes a saved alias.
+        using OutputRegistry=armix::device::LogicalOutputRegistry;
+        std::optional<OutputRegistry> reboundOutputs;
+        const auto mainPort=document.logicalOutputs.assignedPort(document.legacyIds.main.value);
+        if(mainPort && mode==Mode::verifiedMainPinApply && live.backend=="ASIO") {
+            const auto pins=mask(live.outputMask);
+            const int left=physicalAt(pins,outputs.mainL),right=physicalAt(pins,outputs.mainR);
+            if(left<0||right<0||left>=live.outputNames.size()||right>=live.outputNames.size())
+                return "NEEDS_REMAP: explicit logical MAIN pair is not uniquely identified";
+            const auto leftName=live.outputNames[left],rightName=live.outputNames[right];
+            if(uniquePin(live.outputNames,leftName)!=left||uniquePin(live.outputNames,rightName)!=right)
+                return "NEEDS_REMAP: explicit logical MAIN pair is not uniquely identified";
+            for(const auto& p:document.externalOutputs) {
+                const auto& owner=p.playbackDevice.isEmpty()?saved.playback:p.playbackDevice;
+                if(owner==live.playback&&(p.left==left||p.left==right||p.right==left||p.right==right))
+                    return "NEEDS_REMAP: explicit logical MAIN pair is reserved";
+            }
+            reboundOutputs=document.logicalOutputs;
+            if(!reboundOutputs->restoreIntent(mainPort,{{live.backend.toStdString(),
+                live.playback.toStdString()},left,right,leftName.toStdString(),rightName.toStdString()}))
+                return "NEEDS_REMAP: explicit logical MAIN pair is reserved or incompatible";
+        }
+
         auto& sources=document.request.sources;
         if(isAsio4All(saved) && isAsio4All(live) && saved.playback==live.playback) {
             // Binding playback is independent of capture. Keep the user's
@@ -552,6 +581,7 @@ struct MixerDeviceBindingPolicy final {
         for(auto& patch:document.externalOutputs)
             if(patch.playbackDevice.isEmpty())
                 patch.playbackDevice=document.binding.playback;
+        if(reboundOutputs)document.logicalOutputs=std::move(*reboundOutputs);
         document.request.physicalInputs=callbackInputs;
         document.binding=live;
         document.outputs=outputs;

@@ -168,10 +168,14 @@
       }
     }
     if(!input&&live&&snapshot.raw.physicalBusPatchSupported===true&&
-       Array.isArray(snapshot.raw.physicalMonitorOutputs)&&snapshot.raw.physicalMonitorOutputs.length===0)
+       Array.isArray(snapshot.raw.physicalMonitorOutputs)&&snapshot.raw.physicalMonitorOutputs.length===0){
+      const logical=snapshot.raw.logicalOutputRegistry;
+      const ref=logical?.references?.find?.(r=>r.role==="MONITOR");
+      const port=logical?.ports?.find?.(p=>p.id===ref?.portId);
       rows.push({id:"physicalMonitorOutputs",name:"MONITOR",bus:true,editable:false,pending:false,
         choices:[],pair:[],cells:pins.map(()=>""),selected:"",
-        state:"No separate ASIO MON bus · see MON / STREAM endpoint"});
+        state:port?port.name+" · Needs remap":"No separate ASIO MON bus · see MON / STREAM endpoint"});
+    }
     if(!input&&live&&snapshot.raw.secondaryMainOnly===true&&
        snapshot.raw.physicalMainOutputs?.length===0&&snapshot.raw.physicalMonitorOutputs?.length===2)
       rows.push({id:"secondaryMainOnly",name:"MAIN",bus:true,editable:false,pending:false,

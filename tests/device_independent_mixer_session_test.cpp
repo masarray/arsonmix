@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/core/DeviceIndependentMixerSession.h"
 #include "../engine/core/FxRackCatalogReplacement.h"
+#include "../engine/device/LogicalInputRegistry.h"
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <iostream>
@@ -12,7 +14,32 @@ using namespace armix::mixer;
 static ChannelId id(std::uint64_t n) {return {n};}
 static void valid(bool condition) {assert(condition);}
 
+static void verifyIndependentCaptureBinding() {
+    using R=armix::device::LogicalInputRegistry;
+    R registry;
+    valid(registry.add(1,"Vocal",R::Format::mono)&&registry.assign(15,1));
+    const R::Device saved{"Windows Audio","Mic","Speakers"};
+    const std::array<R::Pin,2> pins{{{0,0,"Mic L"},{1,1,"Mic R"}}};
+    const R::Inventory original{saved,1,pins,true};
+    valid(registry.bind(1,{saved,0,-1,"Mic L",""},original,1));
+    auto changed=original;changed.epoch=2;changed.device.playback="HDMI";
+    valid(registry.resolve(15,changed).status==R::Resolution::resolved);
+    valid(registry.resolve(15,changed).left==0);
+    changed.device.capture="Other mic";
+    valid(registry.resolve(15,changed).status==R::Resolution::needsRemap);
+    changed=original;changed.authorized=false;
+    valid(registry.resolve(15,changed).status==R::Resolution::needsRemap);
+    auto wrong=pins;wrong[0].name="Other pin";changed=original;changed.pins=wrong;
+    valid(registry.resolve(15,changed).status==R::Resolution::needsRemap);
+    const R::Device asio{"ASIO","Driver A","Driver A"};
+    const R::Inventory asioLive{asio,3,pins,true};
+    valid(registry.bind(1,{asio,0,-1,"Mic L",""},asioLive,3));
+    changed=asioLive;changed.device.playback="Driver B";
+    valid(registry.resolve(15,changed).status==R::Resolution::needsRemap);
+}
+
 int main() {
+    verifyIndependentCaptureBinding();
     DeviceIndependentMixerSession logical;
     valid(logical.initialized());
     valid(logical.mainId()==id(15));

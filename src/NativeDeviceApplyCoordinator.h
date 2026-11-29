@@ -390,7 +390,11 @@ public:
         if(mode==BindingMode::exact || !authorized || !retained)return false;
         return !previouslyBound ||
             error=="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins" ||
-            error=="NEEDS_REMAP: MAIN does not match the verified playback pair";
+            error=="NEEDS_REMAP: MAIN does not match the verified playback pair" ||
+            error=="NEEDS_REMAP: logical MAIN/MONITOR or conflicting output references" ||
+            error=="NEEDS_REMAP: explicit logical MAIN pair is not uniquely identified" ||
+            error=="NEEDS_REMAP: explicit logical MAIN pair is reserved" ||
+            error=="NEEDS_REMAP: explicit logical MAIN pair is reserved or incompatible";
     }
     using Setup=juce::AudioDeviceManager::AudioDeviceSetup;
 
