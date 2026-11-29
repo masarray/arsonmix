@@ -158,6 +158,10 @@ def assert_command_glass(page, width):
                     stopCount:stops.length,span:max-min,
                     contrast:Math.min(...l.map(v=>(Math.max(v,ink)+.05)/(Math.min(v,ink)+.05))),
                     textShadow:s.textShadow,
+                    active:e.matches('.active,[aria-pressed=true],[aria-expanded=true]'),
+                    fxActive:e.id==='globalFxToggle'&&e.getAttribute('aria-pressed')==='true',
+                    maskInk:getComputedStyle(e,'::before').maskImage==='none'?null:getComputedStyle(e,'::before').backgroundColor,
+                    childInk:[...e.querySelectorAll('.global-fx-label,.global-fx-power-icon,svg')].map(n=>getComputedStyle(n).color),
                     shadow:surface.boxShadow,ink:s.color,radius:s.borderRadius,
                     h:e.getBoundingClientRect().height,
                     backdrop:s.backdropFilter,filter:s.filter,transition:s.transitionDuration,
@@ -171,6 +175,12 @@ def assert_command_glass(page, width):
             assert "radial-gradient" not in state["face"],(width,ident,state)
             assert state["stopCount"]==2 and state["span"]<=.001,(width,ident,"non-planar face",state)
             assert state["textShadow"]=="none",(width,ident,state)
+            expected="rgb(115, 245, 173)" if state["fxActive"] else "rgb(100, 232, 255)" if state["active"] else "rgb(244, 250, 255)"
+            assert state["ink"]==expected,(width,ident,"semantic ink lost",state)
+            if state["maskInk"] is not None:
+                assert state["maskInk"]==expected,(width,ident,"mask glyph ink",state)
+            if state["active"]:
+                assert all(v==expected for v in state["childInk"]),(width,ident,"child glyph/label ink",state)
             if not state["disabled"]:
                 assert state["contrast"]>=4.5,(width,ident,"low text contrast",state)
             assert state["shadow"]!="none" and state["backdrop"]==state["filter"]=="none",(width,ident,state)
@@ -207,6 +217,7 @@ def assert_command_glass(page, width):
         pressed=paint()
         assert assert_lightweight(pressed)==1,(width,ident,"pressed depth",pressed)
         assert pressed["face"]!=hover["face"],(width,ident,"no optical pressed feedback")
+        assert rest["ink"]==hover["ink"]==pressed["ink"],(width,ident,"state ink flicker")
         assert key.bounding_box()==before,(width,ident,"glass interaction reflow")
         assert pressed["travel"]-hover["travel"]==2 and pressed["surfaceHeight"]==hover["surfaceHeight"],(width,ident,"surface travel",pressed)
         assert pressed["topPad"]-hover["topPad"]==2 and hover["bottomPad"]-pressed["bottomPad"]==2,(width,ident,"glyph travel padding",pressed)
@@ -491,9 +502,10 @@ def main():
             assert not page.locator("#playerToggle").is_visible()
             segment=page.locator(".strip-view-switch")
             assert segment.is_visible()
-            pill=segment.evaluate("""e=>{const s=getComputedStyle(e),a=e.querySelector('[aria-pressed=true]'),b=e.querySelector('[aria-pressed=false]');return {h:e.getBoundingClientRect().height,r:parseFloat(s.borderTopLeftRadius),border:s.borderTopColor,selected:getComputedStyle(a).backgroundColor,unselected:getComputedStyle(b).backgroundColor,selectedBorder:getComputedStyle(a).borderTopColor}}""")
+            pill=segment.evaluate("""e=>{const s=getComputedStyle(e),a=e.querySelector('[aria-pressed=true]'),b=e.querySelector('[aria-pressed=false]');return {h:e.getBoundingClientRect().height,r:parseFloat(s.borderTopLeftRadius),border:s.borderTopColor,selected:getComputedStyle(a).backgroundColor,unselected:getComputedStyle(b).backgroundColor,selectedBorder:getComputedStyle(a).borderTopColor,selectedInk:getComputedStyle(a).color,unselectedInk:getComputedStyle(b).color}}""")
             assert 29<=pill["h"]<=32 and pill["r"]>=15,(width,pill)
             assert pill["selected"]!=pill["unselected"] and pill["selectedBorder"]=="rgb(120, 167, 181)",(width,pill)
+            assert pill["selectedInk"]=="rgb(100, 232, 255)" and pill["selectedInk"]!=pill["unselectedInk"],(width,pill)
             assert page.locator("#ribbonQuickPlayer").is_visible()
             assert page.locator("#viewFilter").count()==1
             assert ids[-2:]==["mixContext","ribbonEmergency"],(width,ids)
