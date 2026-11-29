@@ -1481,10 +1481,11 @@
       const {state,value}=deviceVM.externalPresentation(next,row,choices);
       const result=stripVM.externalPending(pending,next?.device?.epoch,state,row);
       if(result==="STALE")pendingExternal.delete(id);
-      else if(result==="CONFIRMED"){
+      else if(result==="CONFIRMED"||result==="ASSIGNED"){
         pendingExternal.delete(id);
         const name=next?.graph?.channels?.find(c=>c.id===id)?.name||"Channel "+id;
-        status(state==="MUTED"?"EXTERNAL OUT patched · hardware output muted":
+        status(result==="ASSIGNED"?"EXTERNAL OUT assigned · awaiting audio callback":
+          state==="MUTED"?"EXTERNAL OUT patched · hardware output muted":
           state==="ASSIGNED_SILENT"?"EXTERNAL OUT assigned · silent until signal":
           "EXTERNAL OUT verified · "+name+" → "+value);
       }
@@ -2911,7 +2912,7 @@
         if(plan.requiresConfirmation&&(!directClick||plan.sharedCount>0)&&
            !await confirmArson("External output",plan.confirmation,"Enable output"))return true;
         const freshTrack=scope?.tracks?.find(x=>nativeIdFor(x)===id);
-        if(matrixBusy()||namedPatchPending||(matrixChannelId!==null?
+        if(matrixBusy(true)||namedPatchPending||(matrixChannelId!==null?
           (!matrixReady(hardware)||acceptedLabel()!==previous):
           (!freshTrack||(freshTrack.externalOutput||"None")!==previous))){
           nativeToast("Audio I/O changed · review external output again");return true;
@@ -3010,8 +3011,8 @@
   let logicalIoPort="",logicalIoChannel="";
   let logicalOutPort="",logicalOutChannel="",logicalOutEditorOpen=false;
   let ioDefaultsPending=null,ioDefaultsSerial=0;
-  const matrixBusy=()=>Boolean(ioDefaultsPending||logicalIoPending||busOutputPending||monitorTimingPending||deviceBusy()||activeNativeSource||pendingNativeSources.size||
-    nativeUiSourcePending||pendingSourceQueue.size||pendingExternal.size);
+  const matrixBusy=(ignoreExternal=false)=>Boolean(ioDefaultsPending||logicalIoPending||busOutputPending||monitorTimingPending||deviceBusy()||activeNativeSource||pendingNativeSources.size||
+    nativeUiSourcePending||pendingSourceQueue.size||(!ignoreExternal&&pendingExternal.size));
   function matrixReady(snapshot){
     return deviceVM.setupRoutingReady(deviceInventory,deviceChoice,deviceState)&&
       deviceVM.setupPinsApplied(deviceInventory,deviceChoice)&&
@@ -3021,7 +3022,9 @@
     const current=controller?.state()?.current;
     const view=deviceVM.patchMatrix(hardware,side);
     const row=view.rows.find(x=>x.id===id&&x.editable);
-    if(!row||!view.live||!deviceReady()||!matrixReady(hardware)||matrixBusy()||namedPatchPending||
+    const external=side==="output"&&row&&!row.bus;
+    if(!row||!view.live||!deviceReady()||!matrixReady(hardware)||matrixBusy(external)||
+       (external&&pendingExternal.has(id))||namedPatchPending||
        !lease||lease.config!==hardware.hardwareConfiguration||
        lease.epoch!==hardware.device.epoch||
        lease.authority!==view.authority||lease.revision!==view.revision||
@@ -3075,6 +3078,9 @@
     }else{
       if(!current?.admitted)return;
       await requestExternalOutput(null,label,null,id,directClick);
+      // Let the next subscribed snapshot settle and repaint once. A click
+      // must not synchronously destroy and recreate the entire matrix.
+      return;
     }
     paintPhysicalOutputs(hardware);
   }
@@ -3600,7 +3606,8 @@
     if(!host)return;
     const model=deviceVM.patchMatrix(next,side);
     const ready=matrixReady(next),busy=matrixBusy()||Boolean(namedPatchPending);
-    const signature=JSON.stringify([model,busy,ready,next?.hardwareConfiguration,next?.device?.epoch,
+    const signature=JSON.stringify([model,busy,matrixBusy(true),
+      side==="output"?[...pendingExternal.keys()]:null,ready,next?.hardwareConfiguration,next?.device?.epoch,
       deviceInventory?.namedPatches,namedPatchPending,side==="input"?next?.raw?.logicalInputRegistry:next?.raw?.logicalOutputRegistry,
       next?.raw?.operatorOutputMuted,next?.device?.outputArmed,next?.raw?.physicalBusSecondaryArmed,
       next?.raw?.ioDefaults,next?.raw?.logicalInputRegistry?.revision,next?.raw?.logicalOutputRegistry?.revision,
@@ -3645,6 +3652,8 @@
     th("Source / pair");th(busy?"Pending":"Status");
     const body=table.createTBody();
     for(const row of model.rows){
+      const rowBusy=side==="output"&&!row.bus?
+        matrixBusy(true)||!!namedPatchPending||pendingExternal.has(row.id):busy;
       const tr=body.insertRow();const name=tr.insertCell();
       name.textContent=row.name;name.title=row.state||row.name;
       const controls=[];
@@ -3660,7 +3669,7 @@
         const control=document.createElement("select");
         control.setAttribute("aria-label",row.name+" "+sideName+" pin");
         for(const p of model.pins)control.append(new Option(sideName+" · "+(p.port+1)+" "+p.label,String(p.port)));
-        control.disabled=busy;custom.append(control);return control;
+        control.disabled=rowBusy;custom.append(control);return control;
       };
       const customLeft=customSelect("L"),customRight=customSelect("R");
       if(model.pins.length>1)customRight.selectedIndex=1;
@@ -3683,7 +3692,7 @@
         const choice=selectedChoice();
         custom.hidden=select.value!==customValue;
         apply.hidden=custom.hidden;
-        apply.disabled=busy||!row.editable||!choice||choice.label===row.selected;
+        apply.disabled=rowBusy||!row.editable||!choice||choice.label===row.selected;
         controls.forEach(({button,pin,index})=>{
           const mark=row.editable&&choice?(pin.port===choice.left?(choice.mode==="MONO"?"M":"L"):pin.port===choice.right?"R":""):row.cells[index];
           button.textContent=mark||"·";
@@ -3698,10 +3707,10 @@
         const pinChoice=side==="output"?candidates.find(x=>x.left===pin.port||x.right===pin.port):null;
         const blocked=side==="output"&&!pinChoice;
         button.title=row.name+" / "+pin.label+" · "+(!row.editable?(row.state||"Read-only"):
-          blocked?"Unavailable pair · reserved, disabled or incomplete":busy?"Waiting for native readback":
+          blocked?"Unavailable pair · reserved, disabled or incomplete":rowBusy?"Waiting for native readback":
           row.bus?"Remap pair":"Click to assign / clear");
         if(side==="output")button.dataset.unavailable=String(blocked||!row.editable);
-        button.disabled=busy||!row.editable||blocked;
+        button.disabled=rowBusy||!row.editable||blocked;
         button.onclick=()=>{
           if(select.value===customValue){
             const pinValue=String(pin.port);
@@ -3730,7 +3739,7 @@
           select.value=row.selected??"";update();
           void applyMatrixRow(side,row.id,choice.label,lease,choice,true);
         };
-        select.disabled=busy;select.onchange=()=>{
+        select.disabled=rowBusy;select.onchange=()=>{
           if(select.value===customValue)update();
           else commitChoice();
         };pick.append(select);
@@ -3994,7 +4003,7 @@
       ["Open a verified native audio device; no risk rating is inferred from demo or stale data."]);
   }
 
-  function updateHardwarePanel(next) {
+  function updateHardwarePanel(next,paintRouting=true) {
     const prev=hardware;
     hardware=next || null;
     if(prev?.device?.epoch!==hardware?.device?.epoch||
@@ -4017,7 +4026,7 @@
       });
       syncRibbonBuffer();
     }
-    paintPhysicalOutputs(next);
+    if(paintRouting)paintPhysicalOutputs(next);
     // Keep the SAME verified playback device for mixer master projection.
     // Footer display is independent; device identity must never be dropped.
     const playback=String(d?.playbackDevice||"unknown output");
@@ -5822,7 +5831,8 @@
         nativeToast(error);status(error);controller?.subscribe();return;
       }
       transaction.acked=true;
-      controller?.subscribe(); // ACK alone cannot claim LIVE audio
+      // Wait for the existing subscribed readback, not a duplicate
+      // synchronous status request. ACK alone cannot claim LIVE audio.
     });
     backend.addEventListener("arMixNativeSessionAck",ack=>{
       const save=ack?.operation==="SAVE";
@@ -6157,7 +6167,7 @@
       if(deviceState.phase==="ACCEPTED"&&connected)
         backend.emitEvent("arMixAction",{action:"audioDeviceInventory"});
     }
-    updateHardwarePanel(next);
+    updateHardwarePanel(next,false);
     // The MV-18 external-output repaint must stay after the same fence.
     paintExternalReadback(next);
     appearanceFromNative(next);

@@ -94,6 +94,12 @@
     if(((state==="LIVE"||state==="MUTED"||state==="ASSIGNED_SILENT")&&row&&
         row.physicalLeft===pending.left&&row.physicalRight===pending.right)||
        (pending.left===-1&&!row))return "CONFIRMED";
+    // Native status PENDING is emitted only for a verified installed
+    // control target whose AUDIO receipt is not yet observed. A muted or
+    // unscheduled pipeline must not keep the operator's transaction locked.
+    if(state==="PENDING"&&row?.status==="PENDING"&&
+       row.physicalLeft===pending.left&&row.physicalRight===pending.right)
+      return "ASSIGNED";
     return "PENDING";
   }
 
@@ -174,7 +180,9 @@
     if(!channel||!["INPUT","GROUP","FX_RETURN"].includes(channel.role))
       return unavailable;
     if((typeof graph.revision==="string"&&graph.revision!==revision)||
-       hardware.raw.physicalBusOutputObserved===false||
+       (hardware.raw.physicalBusPatchPending===true||
+        (hardware.raw.physicalBusPatchPending===undefined&&
+         hardware.raw.physicalBusOutputObserved===false))||
        hardware.raw.logicalOutputRegistry?.references?.some(r=>r.channelId===channelId))
       return unavailable;
     const matches=Array.isArray(choices)?

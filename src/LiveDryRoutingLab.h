@@ -5050,6 +5050,9 @@ public:
         out->setProperty("mainOutputs",juce::var(liveMain));
         out->setProperty("monitorOutputs",juce::var(liveMonitor));
         out->setProperty("busOutputObserved",nativePcm&&nativeBusOutputObserved());
+        // Actual outstanding bus mutation, not absence of an AUDIO receipt
+        // while MAIN is muted or the graph has no scheduled signal.
+        out->setProperty("busPatchPending",nativeBusPatchAwaitingCallback());
         out->setProperty("monitorSends",juce::var(liveMonitorSends));
         juce::Array<juce::var> external;
         for(const auto& patch:externalOutputAssignments_) {

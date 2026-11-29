@@ -3730,6 +3730,8 @@ private:
             obj->setProperty("physicalBusPatchSupported",true);
             obj->setProperty("physicalBusOutputObserved",
                 live.getProperty("dryRoutingLab",{}).getProperty("busOutputObserved",false));
+            obj->setProperty("physicalBusPatchPending",
+                live.getProperty("dryRoutingLab",{}).getProperty("busPatchPending",false));
             obj->setProperty("physicalBusSecondaryArmed",engine_.secondaryArmed());
             // Transient cue is never saved into a .smix or restored after an
             // epoch/graph change. The button uses the callback receipt only.
@@ -9846,13 +9848,14 @@ private:
             const auto confirmed=args.getProperty("confirmed",{});
             const auto leftValue=args.getProperty("left",-2),rightValue=args.getProperty("right",-2);
             const int left=static_cast<int>(leftValue),right=static_cast<int>(rightValue);
-            const auto nativeStatus=engine_.status().getProperty("dryRoutingLab",{});
-            const auto bus=nativeStatus.getProperty("nativeBus",{});
+            // Validate exact CONTROL identity directly. Do not build the
+            // entire diagnostics/FX/device status on every matrix click.
             const bool tokens=
-                armix::console::nativeSessionTokenMatches(
-                    ep,nativeStatus.getProperty("epoch",{})) &&
-                armix::console::nativeSessionTokenMatches(
-                    rv,bus.getProperty("graphRevision",{}));
+                armix::console::nativeSessionTokenValid(ep) &&
+                armix::console::nativeSessionTokenValid(rv) &&
+                engine_.nativeTopologyMatches(
+                    armix::console::nativeSessionTokenValue(ep),
+                    armix::console::nativeSessionTokenValue(rv));
             std::uint64_t rawId=0;
             const bool idOk=armix::session::parseDecimal(juce::var(channelText),rawId);
             juce::String error;
@@ -9890,7 +9893,9 @@ private:
                 // again, and never override a deliberate OUTPUT MUTE.
                 if(left>=0 && !operatorOutputMuted_ && !engine_.isMonitorEnabled())
                     requestAutomaticMain(false);
-                emitApprovedNativeSnapshot(); // callback readback proves LIVE
+                // Existing subscribed 12 Hz snapshot is the independent
+                // readback. Avoid a second full status traversal on this
+                // WebView message handler; ACK never claims PCM is LIVE.
             }
             return;
         }

@@ -4152,7 +4152,9 @@ test("O2 SOURCE ONLY confirmed ASIO EXTERNAL OUT auto-arms without a second Moni
  const control=native.slice(start,end);
  assert.match(control,/error=engine_\.setPhysicalExternalOutput/);
  assert.match(control,/if\(left>=0 && !operatorOutputMuted_ && !engine_\.isMonitorEnabled\(\)\)\s*requestAutomaticMain\(false\)/);
- assert.match(control,/emitApprovedNativeSnapshot\(\); \/\/ callback readback proves LIVE/);
+ assert.match(control,/engine_\.nativeTopologyMatches\(/);
+ assert.doesNotMatch(control,/engine_\.status\(\)|emitApprovedNativeSnapshot\(\)/);
+ assert.match(native,/approvedNativeSnapshot\(state\)/);
  assert.match(native,/setOutputHoldReason\(arm\?nullptr:"OPERATOR_STOP"\); \/\/ explicit user control/);
  assert.match(native,/if\(operatorOutputMuted_\)\{autoMainEpoch_=0;return;\}/);
  assert.match(native,/autoMainRequiresInput_ &&\s*!engine_\.hasVerifiedExternalOutputIntent\(\)/);
@@ -9240,4 +9242,32 @@ test("LIVE-OPS parallel retirement admits independent scalars with distinct rece
    c.onSnapshot(replaced);assert.equal(c.state().pending,null);
    assert.deepEqual(settled,[[scalar.requestId,"STALE_SCALAR_TARGET"]]);
  }
+});
+
+test("FIELD EXT assignment settles control without waiting for audible PCM; clear works while MAIN muted",()=>{
+ const id="9007199254740993",epoch="31",revision="9";
+ const native={admitted:true,retained:false,device:{epoch},graph:{revision,channels:[{id,role:"INPUT",source:null}]}};
+ const hardware={...native,device:{epoch,backend:"ASIO",outputArmed:false,enabledOutputs:[0,1,2,3,4,5],
+  outputEndpoints:[0,1,2,3,4,5].map(port=>({port,label:"pin "+port,active:true}))},
+  raw:{externalRevision:revision,physicalMainOutputs:[0,1],physicalMonitorOutputs:[],
+   physicalBusOutputObserved:false,physicalBusPatchPending:false,
+   externalOutputs:[{channelId:id,physicalLeft:2,physicalRight:3,status:"PENDING"}]}};
+ const row=hardware.raw.externalOutputs[0],pending={epoch,left:2,right:3,acked:false};
+ const projected=deviceVM.externalPresentation(hardware,row);
+ assert.equal(projected.state,"PENDING","no false audible PCM");
+ assert.equal(stripVM.externalPending(pending,epoch,projected.state,row),"PENDING");
+ assert.equal(stripVM.externalPending({...pending,acked:true},epoch,projected.state,row),"ASSIGNED");
+ assert.equal(stripVM.externalPending({...pending,acked:true},epoch,projected.state,{...row,physicalRight:5}),"PENDING");
+ assert.equal(stripVM.externalPending({...pending,acked:true},"32",projected.state,row),"STALE");
+ const choices=deviceVM.outputChoices(hardware);
+ const args={native,hardware,channelId:id,selectedLabel:"None",currentLabel:projected.value,choices};
+ const clear=stripVM.externalOutputPlan(args);
+ assert.deepEqual([clear.kind,clear.left,clear.right,clear.requiresConfirmation],["READY",-1,-1,false]);
+ assert.equal(stripVM.externalOutputPlan({...args,hardware:{...hardware,raw:{...hardware.raw,physicalBusPatchPending:true}}}).kind,"UNAVAILABLE");
+ assert.equal(stripVM.externalPending({epoch,left:-1,right:-1,acked:true},epoch,"PENDING",row),"PENDING");
+ assert.equal(stripVM.externalPending({epoch,left:-1,right:-1,acked:true},epoch,"NONE",null),"CONFIRMED");
+ const bridge=read("web/approved-native-bridge.js");
+ assert.match(bridge,/matrixBusy\(true\)\|\|!!namedPatchPending\|\|pendingExternal\.has\(row.id\)/);
+ assert.match(bridge,/updateHardwarePanel\(next,false\)/);
+ assert.match(bridge,/result==="CONFIRMED"\|\|result==="ASSIGNED"/);
 });
