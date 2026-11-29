@@ -61,6 +61,7 @@ def check_geometry(page,width,presentation):
   assert material['fader-head']['color']=='rgb(23, 26, 28)' and 'inset' in material['fader-head']['shadow'],(width,presentation,material['fader-head'])
   assert material['meter-box']['color']=='rgb(9, 12, 14)' and 'inset' in material['meter-box']['shadow'],(width,presentation,material['meter-box'])
   assert material['glass']['gradient'] and not material['glass']['grain'] and material['glass']['pointer']=='none' and material['glass']['z']=='5' and material['glass']['content']!='none',(width,presentation,material['glass'])
+  assert '158deg' in strip.locator('.meter-box').evaluate("e=>getComputedStyle(e,'::after').backgroundImage") and material['glass']['shadow'].count('inset')==5,(width,presentation,'polished optical bevel',material['glass'])
   if not page.locator('.console-body').evaluate("e=>e.classList.contains('collapsed-send')"):
    for k in ('.wire-deck','.wire-tray'):
     if strip.locator(k).count()==0 and strip!=root: continue # MAIN may have no patch tray
@@ -68,6 +69,7 @@ def check_geometry(page,width,presentation):
  assert page.locator('.section-rail').first.evaluate("e=>getComputedStyle(e).backgroundImage.includes('data:image/png;base64,')"),(width,presentation,'rail material')
  for selector in ('.window-title.armix-ribbon-nav','#armix-ribbon-commands'):
   assert page.locator(selector).first.evaluate("""e=>{const s=getComputedStyle(e);return s.backgroundImage.includes('linear-gradient')&&!s.backgroundImage.includes('data:image/png;base64,')&&s.backgroundColor==='rgb(9, 12, 14)';}"""),(width,presentation,selector,'optical black glass')
+ assert page.locator('#armix-ribbon-commands').evaluate("""e=>{const s=getComputedStyle(e,'::after');return s.content!=='none'&&s.pointerEvents==='none'&&s.backgroundImage.includes('180deg')&&s.boxShadow.split('inset').length===6&&s.filter==='none'&&s.backdropFilter==='none';}"""),(width,presentation,'polished ribbon cover must be static and pointer-transparent')
  assert page.locator("#master .strip .fx-section").count()==1, \
         (width,presentation,"pinned Master has no rack")
  for channel in ('1',):

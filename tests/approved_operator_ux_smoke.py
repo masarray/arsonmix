@@ -47,6 +47,8 @@ class OperatorConsoleTests(unittest.TestCase):
             self.assertIn("--armix-metal:#303336",chrome)
             self.assertIn("--armix-fader-pocket:",chrome)
             self.assertIn("--armix-glass-reflection:",chrome)
+            self.assertIn("--armix-glass-bevel:",chrome)
+            self.assertIn("--armix-glass-ribbon-reflection:",chrome)
             self.assertIn(".meter-box::after",chrome)
             self.assertIn("position:fixed;z-index:115;left:8px",chrome)
             self.assertIn("max-height:calc(100dvh - 16px);overflow-y:auto",chrome)
