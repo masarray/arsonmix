@@ -386,22 +386,25 @@ def verify_input_matrix_direct_patch(page,out):
     target=row.locator(".armix-patch-cell").nth(2)
     target.click()
     switch=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingNativeSourcePatch').at(-1)")
-    assert switch["requestId"]!=req["requestId"] and switch["mode"]==req["mode"] and switch["left"]==2,switch
+    assert switch["requestId"]!=req["requestId"] and switch["mode"]==req["mode"],switch
+    # Capture pairs may overlap: the matrix intentionally supports 2+3,
+    # not merely even/odd physical output-style pairs.
+    assert 2 in (switch["left"],switch["right"]) and switch["left"]!=req["left"],switch
     emit(page,"arMixNativeSourceAck",{"requestId":switch["requestId"],"channelId":SOURCE,"ok":True,
         "graphRevision":"3","sourceSwitchTicket":"2"})
     assert target.get_attribute("data-mark")=="","ACK alone cannot install a target"
-    state["graph"]["channels"][0]["source"]={"sourceFormat":req["mode"],"portId":"in:2",
-        **({"portIdRight":"in:3"} if req["mode"]=="STEREO" else {}),
-        "requestedSwitchTicket":"2","appliedSwitchTicket":"1"}
+    state["graph"]["channels"][0]["source"]={"sourceFormat":switch["mode"],"portId":"in:"+str(switch["left"]),
+        **({"portIdRight":"in:"+str(switch["right"])} if switch["mode"]=="STEREO" else {}),
+        "requestedSwitchTicket":"2"}
     state["mixerSession"].update(routeRevision="3",channels=copy.deepcopy(state["graph"]["channels"]))
     emit(page,"arMixConsoleSnapshot",state)
-    assert target.get_attribute("data-mark") in ("L","M")
+    assert target.get_attribute("data-mark") in ("L","R","M")
     assert target.get_attribute("data-draft")=="true","callback pending is not PCM receipt"
     assert target.is_enabled(),"accepted source target must not block subsequent input edits"
     target.click()
     clear=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingNativeSourcePatch').at(-1)")
     assert clear["requestId"]!=switch["requestId"] and clear["mode"]=="NONE",clear
-    assert target.get_attribute("data-mark") in ("L","M")
+    assert target.get_attribute("data-mark") in ("L","R","M")
     emit(page,"arMixNativeSourceAck",{"requestId":clear["requestId"],"channelId":SOURCE,"ok":True,"graphRevision":"4"})
     state["graph"]["revision"]="4"
     state["graph"]["channels"][0].pop("source",None)
