@@ -149,7 +149,7 @@
         "Assigned output"
       ],
       "image": null,
-      "translation": null
+      "translation": "id/learn/signal-routing/"
     },
     {
       "path": "learn/audio-effects/",
@@ -183,7 +183,7 @@
       ],
       "flow": [],
       "image": null,
-      "translation": null
+      "translation": "id/learn/audio-effects/"
     },
     {
       "path": "learn/advanced-mixing/",
@@ -217,7 +217,7 @@
       ],
       "flow": [],
       "image": null,
-      "translation": null
+      "translation": "id/learn/advanced-mixing/"
     },
     {
       "path": "guide/mixer-interface/",
@@ -251,7 +251,7 @@
       ],
       "flow": [],
       "image": "console-overview.jpg",
-      "translation": null
+      "translation": "id/guide/mixer-interface/"
     },
     {
       "path": "guide/audio-setup/",
@@ -285,7 +285,7 @@
       ],
       "flow": [],
       "image": null,
-      "translation": null
+      "translation": "id/guide/audio-setup/"
     },
     {
       "path": "guide/channels/",
@@ -319,7 +319,7 @@
       ],
       "flow": [],
       "image": "console-faders.jpg",
-      "translation": null
+      "translation": "id/guide/channels/"
     },
     {
       "path": "guide/wire-routing/",
@@ -392,7 +392,7 @@
       ],
       "flow": [],
       "image": null,
-      "translation": null
+      "translation": "id/guide/aux-bus-send/"
     },
     {
       "path": "guide/monitoring/",
@@ -426,7 +426,7 @@
       ],
       "flow": [],
       "image": null,
-      "translation": null
+      "translation": "id/guide/monitoring/"
     },
     {
       "path": "guide/plugin-manager/",
@@ -474,7 +474,7 @@
       ],
       "flow": [],
       "image": null,
-      "translation": null
+      "translation": "id/guide/plugin-manager/"
     },
     {
       "path": "guide/arson-player/",
@@ -508,7 +508,7 @@
       ],
       "flow": [],
       "image": null,
-      "translation": null
+      "translation": "id/guide/arson-player/"
     },
     {
       "path": "guide/sessions/",
@@ -542,7 +542,7 @@
       ],
       "flow": [],
       "image": null,
-      "translation": null
+      "translation": "id/guide/sessions/"
     },
     {
       "path": "workflows/karaoke/",
@@ -615,7 +615,7 @@
       ],
       "flow": [],
       "image": null,
-      "translation": null
+      "translation": "id/workflows/live-vocals/"
     },
     {
       "path": "workflows/obs-streaming/",
@@ -654,7 +654,7 @@
         "Recording or stream"
       ],
       "image": null,
-      "translation": null
+      "translation": "id/workflows/obs-streaming/"
     },
     {
       "path": "workflows/guitar/",
@@ -688,7 +688,7 @@
       ],
       "flow": [],
       "image": null,
-      "translation": null
+      "translation": "id/workflows/guitar/"
     },
     {
       "path": "help/no-sound/",
@@ -761,7 +761,7 @@
       ],
       "flow": [],
       "image": null,
-      "translation": null
+      "translation": "id/help/audio-latency/"
     },
     {
       "path": "help/audio-crackling/",
@@ -795,7 +795,7 @@
       ],
       "flow": [],
       "image": null,
-      "translation": null
+      "translation": "id/help/audio-crackling/"
     },
     {
       "path": "help/audio-devices/",
@@ -829,7 +829,7 @@
       ],
       "flow": [],
       "image": null,
-      "translation": null
+      "translation": "id/help/audio-devices/"
     },
     {
       "path": "help/plugin-issues/",
@@ -863,7 +863,7 @@
       ],
       "flow": [],
       "image": null,
-      "translation": null
+      "translation": "id/help/plugin-issues/"
     },
     {
       "path": "help/glossary/",
@@ -897,7 +897,7 @@
       ],
       "flow": [],
       "image": null,
-      "translation": null
+      "translation": "id/help/glossary/"
     },
     {
       "path": "id/learn/quick-start/",
@@ -1201,10 +1201,10 @@
         }
       ],
       "related": [
-        "guide/plugin-manager/",
-        "learn/audio-effects/",
+        "id/guide/plugin-manager/",
+        "id/learn/audio-effects/",
         "effects/8d-sonku/",
-        "help/plugin-issues/"
+        "id/help/plugin-issues/"
       ],
       "flow": [],
       "image": null,
@@ -1283,10 +1283,10 @@
         }
       ],
       "related": [
-        "guide/plugin-manager/",
-        "learn/audio-effects/",
+        "id/guide/plugin-manager/",
+        "id/learn/audio-effects/",
         "effects/vocal-delay/",
-        "help/plugin-issues/"
+        "id/help/plugin-issues/"
       ],
       "flow": [],
       "image": null,
@@ -1365,10 +1365,10 @@
         }
       ],
       "related": [
-        "guide/plugin-manager/",
-        "learn/audio-effects/",
+        "id/guide/plugin-manager/",
+        "id/learn/audio-effects/",
         "effects/harmonice/",
-        "help/plugin-issues/"
+        "id/help/plugin-issues/"
       ],
       "flow": [],
       "image": null,
@@ -1447,10 +1447,10 @@
         }
       ],
       "related": [
-        "guide/plugin-manager/",
-        "learn/audio-effects/",
+        "id/guide/plugin-manager/",
+        "id/learn/audio-effects/",
         "effects/channel-eq/",
-        "help/plugin-issues/"
+        "id/help/plugin-issues/"
       ],
       "flow": [],
       "image": null,
@@ -1529,10 +1529,10 @@
         }
       ],
       "related": [
-        "guide/plugin-manager/",
-        "learn/audio-effects/",
+        "id/guide/plugin-manager/",
+        "id/learn/audio-effects/",
         "effects/compressor/",
-        "help/plugin-issues/"
+        "id/help/plugin-issues/"
       ],
       "flow": [],
       "image": null,
@@ -1611,10 +1611,10 @@
         }
       ],
       "related": [
-        "guide/plugin-manager/",
-        "learn/audio-effects/",
+        "id/guide/plugin-manager/",
+        "id/learn/audio-effects/",
         "effects/graphic-eq31/",
-        "help/plugin-issues/"
+        "id/help/plugin-issues/"
       ],
       "flow": [],
       "image": null,
@@ -1693,10 +1693,10 @@
         }
       ],
       "related": [
-        "guide/plugin-manager/",
-        "learn/audio-effects/",
+        "id/guide/plugin-manager/",
+        "id/learn/audio-effects/",
         "effects/immersib/",
-        "help/plugin-issues/"
+        "id/help/plugin-issues/"
       ],
       "flow": [],
       "image": null,
@@ -1775,14 +1775,683 @@
         }
       ],
       "related": [
-        "guide/plugin-manager/",
-        "learn/audio-effects/",
+        "id/guide/plugin-manager/",
+        "id/learn/audio-effects/",
         "effects/guitar-fx/",
-        "help/plugin-issues/"
+        "id/help/plugin-issues/"
       ],
       "flow": [],
       "image": null,
       "translation": "guide/fx-guitar-fx/"
+    },
+    {
+      "path": "id/learn/signal-routing/",
+      "title": "Memahami MAIN, MONITOR, BUS dan SEND",
+      "summary": "Pelajari bagaimana satu sinyal mengikuti beberapa jalur.",
+      "kind": "explanation",
+      "sections": [
+        {
+          "heading": "MAIN dan monitor",
+          "paragraphs": [
+            "MAIN adalah tujuan mix utama. MONITOR untuk mendengarkan atau cue; dapat dipisahkan jika perangkat mendukungnya. Bedakan tujuan logis dengan jack fisik headphone atau speaker."
+          ]
+        },
+        {
+          "heading": "Group dan send",
+          "paragraphs": [
+            "BUS menggabungkan beberapa channel. SEND meneruskan sebagian sinyal ke tujuan lain. Pre-fader tidak mengikuti fader sumber; post-fader biasanya mengikutinya."
+          ]
+        },
+        {
+          "heading": "Hindari jalur ganda",
+          "paragraphs": [
+            "Petakan sumber dan tujuan. Periksa dry signal ganda serta feedback pada jalur paralel. Jangan menghubungkan output ke input sendiri tanpa memahami loop."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/wire-routing/",
+        "id/guide/monitoring/",
+        "id/guide/aux-bus-send/"
+      ],
+      "flow": [
+        "Vokal + musik",
+        "BUS atau MAIN",
+        "Output terpilih"
+      ],
+      "image": null,
+      "translation": "learn/signal-routing/"
+    },
+    {
+      "path": "id/learn/audio-effects/",
+      "title": "Membentuk suara dengan efek audio",
+      "summary": "Kenali EQ, compressor, ambience dan bypass.",
+      "kind": "explanation",
+      "sections": [
+        {
+          "heading": "Mulai dari keseimbangan",
+          "paragraphs": [
+            "Pastikan suara asli bersih. EQ mengatur frekuensi; compressor mengendalikan variasi level. Keduanya tidak memperbaiki input yang sudah clipping."
+          ]
+        },
+        {
+          "heading": "Tambahkan karakter",
+          "paragraphs": [
+            "Delay membuat pengulangan, efek ruang memberi ambience, harmony menambahkan suara terkait. Mulai dengan efek tipis; evaluasi 8D melalui headphone."
+          ]
+        },
+        {
+          "heading": "Bandingkan hasil",
+          "paragraphs": [
+            "Bandingkan bypass dan aktif pada loudness serupa. Jika vokal kurang jelas, kurangi efek atau lepaskan. Baca panduan tiap efek."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/plugin-manager/",
+        "effects/",
+        "id/workflows/live-vocals/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "learn/audio-effects/"
+    },
+    {
+      "path": "id/learn/advanced-mixing/",
+      "title": "Latency, sample rate dan buffer size",
+      "summary": "Seimbangkan respons monitoring dan stabilitas.",
+      "kind": "explanation",
+      "sections": [
+        {
+          "heading": "Fungsi buffer",
+          "paragraphs": [
+            "Buffer memproses sampel per blok. Blok kecil mempercepat respons tetapi mempersempit waktu pemrosesan. Konverter, driver dan plugin juga menambah latency."
+          ]
+        },
+        {
+          "heading": "Pilih konfigurasi",
+          "paragraphs": [
+            "Gunakan sample rate dan buffer yang didukung perangkat. Tidak ada kewajiban universal 48 kHz. Samakan rate dengan aplikasi lain jika diperlukan."
+          ]
+        },
+        {
+          "heading": "Ubah secara terukur",
+          "paragraphs": [
+            "Mulai dari konfigurasi stabil. Jika klik atau dropout muncul, coba buffer lebih besar dan kurangi efek berat. Catat konfigurasi yang berhasil."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/audio-setup/",
+        "id/help/audio-latency/",
+        "id/help/audio-crackling/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "learn/advanced-mixing/"
+    },
+    {
+      "path": "id/guide/mixer-interface/",
+      "title": "Mengenal tampilan mixer",
+      "summary": "Kenali channel strip, WIRE, meter, FX dan output.",
+      "kind": "reference",
+      "sections": [
+        {
+          "heading": "Channel strip",
+          "paragraphs": [
+            "Satu strip mewakili jalur sinyal. Input assignment memilih sumber, INPUT GAIN mengatur level awal, rack memuat efek dan fader mengatur level channel. Amati meter."
+          ]
+        },
+        {
+          "heading": "Routing dan kontrol",
+          "paragraphs": [
+            "WIRE menunjukkan hubungan sumber dan tujuan. MAIN adalah mix utama, MONITOR tujuan dengar jika ditetapkan. Mute membisukan jalur terkait; solo/PFL mengikuti mode monitoring."
+          ]
+        },
+        {
+          "heading": "Eksplorasi kontrol",
+          "paragraphs": [
+            "Gunakan browser preview untuk mengenali kontrol. Preview bukan pemrosesan mikrofon atau VST3 native. Lakukan pengujian audio di desktop."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/channels/",
+        "id/guide/wire-routing/",
+        "id/learn/quick-start/"
+      ],
+      "flow": [],
+      "image": "console-overview.jpg",
+      "translation": "guide/mixer-interface/"
+    },
+    {
+      "path": "id/guide/audio-setup/",
+      "title": "Menghubungkan mikrofon dan speaker",
+      "summary": "Pilih perangkat audio, input, output dan driver.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Hubungkan hardware",
+          "paragraphs": [
+            "Pasang mikrofon ke input interface yang sesuai. Untuk condenser ikuti instruksi phantom power pabrikan. Mulai dengan volume headphone atau speaker rendah."
+          ]
+        },
+        {
+          "heading": "Pilih perangkat",
+          "paragraphs": [
+            "Pada Audio Setup desktop Windows pilih WASAPI atau ASIO kompatibel, perangkat, sample rate, buffer dan pin input/output. Jangan mengasumsikan dual-ASIO bebas; gunakan satu interface ASIO utama."
+          ]
+        },
+        {
+          "heading": "Periksa sinyal",
+          "paragraphs": [
+            "Amati meter input saat berbicara, hubungkan channel ke MAIN, periksa output MAIN lalu naikkan volume perlahan. Jika perangkat hilang, cek koneksi, driver dan izin mikrofon."
+          ]
+        }
+      ],
+      "related": [
+        "id/learn/quick-start/",
+        "id/help/audio-devices/",
+        "id/learn/advanced-mixing/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "guide/audio-setup/"
+    },
+    {
+      "path": "id/guide/channels/",
+      "title": "Menggunakan audio channel",
+      "summary": "Buat channel, pilih sumber dan atur level.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Tambahkan sumber",
+          "paragraphs": [
+            "Gunakan + Audio untuk membuat channel mono atau stereo. Mikrofon tunggal biasanya mono; musik stereo mempertahankan kiri dan kanan jika tersedia. Beri nama jelas."
+          ]
+        },
+        {
+          "heading": "Atur level",
+          "paragraphs": [
+            "Tetapkan sumber, cek INPUT GAIN dan meter. Seimbangkan fader, gunakan pan dan mute sesuai kebutuhan. Periksa mode dengar jika solo/PFL mengubah suara."
+          ]
+        },
+        {
+          "heading": "Verifikasi routing",
+          "paragraphs": [
+            "Pastikan tujuan WIRE dan output benar. Jika meter channel bergerak tetapi MAIN diam, cek routing dan mute. Tinjau jalur terkait sebelum menghapus channel."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/wire-routing/",
+        "id/learn/mixing-basics/",
+        "id/help/no-sound/"
+      ],
+      "flow": [],
+      "image": "console-faders.jpg",
+      "translation": "guide/channels/"
+    },
+    {
+      "path": "id/guide/aux-bus-send/",
+      "title": "Membuat group dan send",
+      "summary": "Gabungkan sumber dan kirim audio ke tujuan tambahan.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Tentukan tujuan",
+          "paragraphs": [
+            "Pilih atau buat channel penerima atau BUS untuk group vokal, arahkan channel vokal ke sana, kemudian group ke MAIN jika diperlukan."
+          ]
+        },
+        {
+          "heading": "Atur send",
+          "paragraphs": [
+            "Gunakan SEND terkait WIRE untuk level kirim. Pre-fader dapat memisahkan monitor dari fader sumber; post-fader mengikutinya. Periksa tap dan meter aktual."
+          ]
+        },
+        {
+          "heading": "Hindari jalur ganda",
+          "paragraphs": [
+            "Tentukan apakah sumber menuju MAIN langsung, melalui group, atau keduanya. Pada return paralel periksa dry/wet. Ubah routing dengan volume rendah dan simpan session."
+          ]
+        }
+      ],
+      "related": [
+        "id/learn/signal-routing/",
+        "id/guide/wire-routing/",
+        "id/guide/monitoring/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "guide/aux-bus-send/"
+    },
+    {
+      "path": "id/guide/monitoring/",
+      "title": "Mendengarkan melalui headphone dan monitor mix",
+      "summary": "Atur jalur dengar nyaman tanpa suara ganda.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Pilih jalur dengar",
+          "paragraphs": [
+            "Tetapkan output sesuai. Gunakan headphone pada volume rendah. Pilih monitoring software atau direct monitoring hardware; keduanya bersamaan dapat menimbulkan suara ganda."
+          ]
+        },
+        {
+          "heading": "Pisahkan monitor dan program",
+          "paragraphs": [
+            "MAIN dan MONITOR adalah tujuan logis. Jika perangkat dan versi mendukung output terpisah, tentukan pin masing-masing dan periksa meter. Tidak semua perangkat mendukungnya."
+          ]
+        },
+        {
+          "heading": "Periksa hasil",
+          "paragraphs": [
+            "Bernyanyi bersama musik dan periksa delay, feedback atau distorsi. Turunkan speaker atau gunakan headphone jika mikrofon menangkap suara speaker."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/audio-setup/",
+        "id/help/audio-latency/",
+        "id/learn/signal-routing/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "guide/monitoring/"
+    },
+    {
+      "path": "id/guide/plugin-manager/",
+      "title": "Memasang efek bawaan dan VST3",
+      "summary": "Pilih efek, bandingkan suara dan kelola plugin.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Efek bawaan",
+          "paragraphs": [
+            "Pilih slot FX di channel, pilih efek bawaan lalu buka editor. Ubah parameter sedikit demi sedikit, periksa power/bypass dan bandingkan pada volume serupa."
+          ]
+        },
+        {
+          "heading": "VST3 eksternal",
+          "paragraphs": [
+            "Instal plugin dari vendor tepercaya. Gunakan Plugin Manager untuk menemukan atau scan plugin, atau impor manual jika didukung. Pilih dari rack. Periksa arsitektur dan lisensi; browser preview tidak menjalankan VST3 native."
+          ]
+        },
+        {
+          "heading": "Kelola session",
+          "paragraphs": [
+            "Hindari banyak perubahan saat live. Bypass atau hapus instance bermasalah, periksa jalur sinyal, dan simpan salinan session sebelum perubahan."
+          ]
+        },
+        {
+          "heading": "Urutan FX dan panduan tiap efek",
+          "paragraphs": [
+            "Efek insert diproses sesuai urutan rack. Sebagai titik awal vokal, coba EQ korektif, compressor untuk dinamika lalu delay untuk ambience; bukan aturan mutlak. Periksa power slot dan bypass rack, bandingkan level setara, lalu ikuti panduan efek di bawah."
+          ]
+        }
+      ],
+      "related": [
+        "effects/",
+        "id/help/plugin-issues/",
+        "id/learn/audio-effects/",
+        "id/guide/fx-8d-sonku/",
+        "id/guide/fx-vocal-delay/",
+        "id/guide/fx-harmonice/",
+        "id/guide/fx-channel-eq/",
+        "id/guide/fx-compressor/",
+        "id/guide/fx-graphic-eq31/",
+        "id/guide/fx-immersib/",
+        "id/guide/fx-guitar-fx/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "guide/plugin-manager/"
+    },
+    {
+      "path": "id/guide/arson-player/",
+      "title": "Memutar musik dengan ArSon Player",
+      "summary": "Gunakan player untuk latihan atau karaoke.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Pilih lagu",
+          "paragraphs": [
+            "Buka ArSon Player pada desktop dan pilih file audio yang didukung. Mulai dari level rendah. Informasi key dan tempo dapat ditampilkan jika tersedia."
+          ]
+        },
+        {
+          "heading": "Arahkan musik",
+          "paragraphs": [
+            "Periksa output player dan channel atau tujuan mix penerima. Pastikan meter bergerak saat playback. Atur musik terpisah dari mikrofon."
+          ]
+        },
+        {
+          "heading": "Seimbangkan dan simpan",
+          "paragraphs": [
+            "Bernyanyi bersama lagu dan pastikan vokal jelas. Hentikan playback saat perlu mengganti file. Simpan mix dan pertahankan akses file musik asli; session belum tentu menyematkannya."
+          ]
+        }
+      ],
+      "related": [
+        "id/workflows/karaoke/",
+        "id/learn/mixing-basics/",
+        "id/guide/sessions/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "guide/arson-player/"
+    },
+    {
+      "path": "id/guide/sessions/",
+      "title": "Menyimpan dan membuka kembali mix",
+      "summary": "Kelola routing, efek dan level melalui session.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Buat baseline",
+          "paragraphs": [
+            "Setelah mikrofon dan output bekerja, gunakan Save pada desktop dan beri nama file .smix yang jelas. Simpan cadangan sebelum perubahan besar."
+          ]
+        },
+        {
+          "heading": "Buka kembali",
+          "paragraphs": [
+            "Periksa perangkat, pin input dan output sebelum menaikkan volume. Perangkat atau plugin bisa tidak tersedia di komputer lain."
+          ]
+        },
+        {
+          "heading": "Pulihkan tanpa kehilangan data",
+          "paragraphs": [
+            "Pertahankan file asli dan uji salinannya. Simpan preset terpisah jika diperlukan. Periksa release notes untuk kompatibilitas session."
+          ]
+        }
+      ],
+      "related": [
+        "id/learn/quick-start/",
+        "id/help/plugin-issues/",
+        "id/guide/audio-setup/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "guide/sessions/"
+    },
+    {
+      "path": "id/workflows/live-vocals/",
+      "title": "Mixing vokal live",
+      "summary": "Buat vokal jelas dengan gain, EQ, compressor dan monitor.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Sumber bersih",
+          "paragraphs": [
+            "Tempatkan mikrofon dengan tepat, atur gain hardware pada level performa, periksa meter input. Hindari clipping dan gunakan headphone jika berisiko feedback."
+          ]
+        },
+        {
+          "heading": "Bentuk vokal",
+          "paragraphs": [
+            "Mulai dengan EQ untuk rumble atau harshness, bukan boost besar. Gunakan compressor ringan jika dinamika lebar. Tambahkan delay atau ambience tipis agar kata tetap jelas."
+          ]
+        },
+        {
+          "heading": "Jaga respons monitor",
+          "paragraphs": [
+            "Bandingkan bypass pada loudness serupa. Jika terasa terlambat, cek buffer dan plugin berlatency tinggi. Verifikasi output lalu simpan session."
+          ]
+        }
+      ],
+      "related": [
+        "id/learn/mixing-basics/",
+        "id/guide/monitoring/",
+        "effects/channel-eq/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "workflows/live-vocals/"
+    },
+    {
+      "path": "id/workflows/obs-streaming/",
+      "title": "Mengirim mix ke OBS Studio",
+      "summary": "Hubungkan program mix ArSonMix ke input streaming kompatibel.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Rencanakan jalur",
+          "paragraphs": [
+            "Butuh output ArSonMix yang didukung dan input capture OBS. Di Windows dapat memakai loopback atau virtual cable kompatibel seperti VB-CABLE dari vendor. Kombinasi External Output/WASAPI berbeda antar perangkat."
+          ]
+        },
+        {
+          "heading": "Hubungkan aplikasi",
+          "paragraphs": [
+            "Pilih output program mix ArSonMix lalu input capture yang sesuai di OBS. Endpoint playback dan recording virtual cable harus satu pasangan. Jangan kembalikan monitor OBS ke sumbernya."
+          ]
+        },
+        {
+          "heading": "Uji sebelum live",
+          "paragraphs": [
+            "Bicara dan putar musik, periksa meter kedua aplikasi lalu rekam lokal. Dengarkan sumber hilang, clipping atau suara ganda. Nonaktifkan capture duplikat bila perlu."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/audio-setup/",
+        "id/guide/wire-routing/",
+        "id/help/no-sound/"
+      ],
+      "flow": [
+        "Program mix ArSonMix",
+        "Output audio kompatibel",
+        "Input audio OBS",
+        "Rekaman atau stream"
+      ],
+      "image": null,
+      "translation": "workflows/obs-streaming/"
+    },
+    {
+      "path": "id/workflows/guitar/",
+      "title": "Menghubungkan dan membentuk suara gitar listrik",
+      "summary": "Siapkan input instrumen dan efek gitar.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Hubungkan gitar",
+          "paragraphs": [
+            "Gunakan input Hi-Z atau DI/interface yang sesuai. Pilih input pada channel. Atur gain sambil bermain dengan dinamika yang mewakili performa."
+          ]
+        },
+        {
+          "heading": "Buat tone",
+          "paragraphs": [
+            "Buka Guitar FX Rig dan mulai dari clean. Eksplorasi gate, overdrive, amplifier dan cabinet satu per satu. Bandingkan bypass pada volume rendah."
+          ]
+        },
+        {
+          "heading": "Periksa feel",
+          "paragraphs": [
+            "Dengarkan latency dan periksa routing output. Jika DSP inactive, pastikan audio berjalan dan efek aktif sebelum mengharapkan suara terproses. Simpan setup."
+          ]
+        }
+      ],
+      "related": [
+        "effects/guitar-fx/",
+        "id/help/audio-latency/",
+        "id/guide/plugin-manager/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "workflows/guitar/"
+    },
+    {
+      "path": "id/help/audio-latency/",
+      "title": "Mikrofon atau gitar terasa terlambat",
+      "summary": "Kurangi delay monitoring tanpa mengorbankan stabilitas.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Identifikasi jalur",
+          "paragraphs": [
+            "Periksa apakah mendengar direct monitor hardware, output ArSonMix atau aplikasi lain. Matikan monitor ganda yang tidak diinginkan."
+          ]
+        },
+        {
+          "heading": "Driver dan buffer",
+          "paragraphs": [
+            "Pilih driver kompatibel; ASIO dapat membantu pada interface yang mendukung. Coba buffer lebih kecil hanya jika audio tetap bersih. Pulihkan setting stabil jika dropout."
+          ]
+        },
+        {
+          "heading": "Isolasi efek",
+          "paragraphs": [
+            "Bypass plugin satu per satu untuk menemukan pemrosesan berlatency tinggi. Periksa virtual cable dan aplikasi lain. Latency streaming bisa berbeda dari monitor lokal."
+          ]
+        }
+      ],
+      "related": [
+        "id/learn/advanced-mixing/",
+        "id/guide/monitoring/",
+        "id/help/audio-crackling/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "help/audio-latency/"
+    },
+    {
+      "path": "id/help/audio-crackling/",
+      "title": "Mengatasi suara kresek, klik dan distorsi",
+      "summary": "Bedakan clipping dengan masalah buffer atau perangkat.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Periksa overload",
+          "paragraphs": [
+            "Amati meter interface dan mixer. Jika input hardware clipping, turunkan gain. Jika output clipping, turunkan kontribusi channel dan MAIN. Buffer besar tidak menyembuhkan clipping."
+          ]
+        },
+        {
+          "heading": "Periksa beban proses",
+          "paragraphs": [
+            "Jika meter sehat tetapi muncul gap atau klik, coba buffer lebih besar. Bypass plugin berat satu per satu, hentikan beban background yang tidak diperlukan dan cek setting perangkat."
+          ]
+        },
+        {
+          "heading": "Isolasi sumber",
+          "paragraphs": [
+            "Uji satu channel tanpa efek, tambahkan sumber bertahap. Cek kabel dan USB. Jika berlanjut, catat versi app, driver, rate, buffer dan langkah reproduksi."
+          ]
+        }
+      ],
+      "related": [
+        "id/learn/mixing-basics/",
+        "id/learn/advanced-mixing/",
+        "id/help/audio-devices/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "help/audio-crackling/"
+    },
+    {
+      "path": "id/help/audio-devices/",
+      "title": "Perangkat audio tidak ditemukan",
+      "summary": "Periksa driver, koneksi dan konfigurasi.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Periksa di luar mixer",
+          "paragraphs": [
+            "Pastikan perangkat menyala, tersambung dan terdeteksi OS. Cek izin mikrofon serta driver pabrikan."
+          ]
+        },
+        {
+          "heading": "Pilih konfigurasi",
+          "paragraphs": [
+            "Pilih driver, perangkat, rate, buffer dan pin yang tersedia. Aplikasi lain mungkin mengunci perangkat exclusive; tutup aplikasi konflik jika sesuai."
+          ]
+        },
+        {
+          "heading": "Pulihkan jalur",
+          "paragraphs": [
+            "Setelah koneksi kembali, verifikasi pilihan perangkat dan output pada volume rendah. Uji session satu channel; catat model dan versi driver jika error."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/audio-setup/",
+        "id/help/no-sound/",
+        "id/help/audio-latency/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "help/audio-devices/"
+    },
+    {
+      "path": "id/help/plugin-issues/",
+      "title": "Efek tidak terbuka atau tidak berbunyi benar",
+      "summary": "Periksa plugin, bypass dan jalur audio.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Periksa sinyal",
+          "paragraphs": [
+            "Pastikan meter channel dan MAIN bergerak saat bypass. Aktifkan efek dan bandingkan. Periksa apakah slot benar-benar berisi instance aktif."
+          ]
+        },
+        {
+          "heading": "Periksa kompatibilitas",
+          "paragraphs": [
+            "Untuk VST3 eksternal cek instalasi, arsitektur, hasil scan dan lisensi. Jangan mengunduh pengganti tidak resmi."
+          ]
+        },
+        {
+          "heading": "Isolasi dan pertahankan session",
+          "paragraphs": [
+            "Uji session sederhana dengan plugin tersebut. Jika gagal, bypass atau lepaskan instance dan simpan salinan. Laporkan nama/versi plugin, versi aplikasi dan langkah reproduksi."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/plugin-manager/",
+        "id/guide/sessions/",
+        "id/help/no-sound/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "help/plugin-issues/"
+    },
+    {
+      "path": "id/help/glossary/",
+      "title": "Glosarium mixer digital",
+      "summary": "Arti sederhana istilah audio dan mixer.",
+      "kind": "reference",
+      "sections": [
+        {
+          "heading": "Level dan sinyal",
+          "paragraphs": [
+            "Gain: pengaturan level sinyal. Fader: kontribusi ke mix. dBFS: level relatif full scale digital. Headroom: ruang sebelum batas puncak. Clipping: sinyal melampaui rentang tahap pemrosesan."
+          ]
+        },
+        {
+          "heading": "Routing",
+          "paragraphs": [
+            "Channel: jalur sinyal. MAIN: tujuan mix utama. BUS: penggabung sinyal. SEND: kontribusi ke tujuan lain. AUX: jalur tambahan. MONITOR: tujuan dengar. WIRE: routing visual ArSonMix."
+          ]
+        },
+        {
+          "heading": "Pemrosesan dan perangkat",
+          "paragraphs": [
+            "EQ: keseimbangan frekuensi. Compressor: kendali dinamika. VST3: format plugin. ASIO/WASAPI: antarmuka driver audio Windows. Buffer: blok sampel. Latency: selang waktu input-output."
+          ]
+        }
+      ],
+      "related": [
+        "id/learn/audio-fundamentals/",
+        "id/learn/signal-routing/",
+        "id/learn/advanced-mixing/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "help/glossary/"
     }
   ]
 }

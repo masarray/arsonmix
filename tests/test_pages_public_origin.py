@@ -79,7 +79,8 @@ class PagesPublicOriginTest(unittest.TestCase):
         from tempfile import TemporaryDirectory
         from public_academy import FX_ROUTES
         articles = load_articles()
-        self.assertGreaterEqual(len(articles), 47)
+        self.assertGreaterEqual(len(articles), 66)
+        self.assertTrue(all(a['translation'] for a in articles.values()))
         for effect_route in FX_ROUTES:
             slug = effect_route.strip("/").split("/")[-1]
             for prefix in ("", "id/"):
