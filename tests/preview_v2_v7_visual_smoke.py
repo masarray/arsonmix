@@ -96,7 +96,7 @@ def audit_geometry(page, title):
         if(published){
             for(const strip of [...strips,m].filter(Boolean)){
                 const s=getComputedStyle(strip),a=getComputedStyle(strip,'::after');
-                if(s.boxShadow!=='none'||s.borderLeftColor!=='rgba(0, 0, 0, 0)'||
+                if(s.boxShadow!=='none'||s.borderLeftColor!=='rgba(0, 0, 0, 0)'||s.borderRightColor!=='rgb(29, 32, 35)'||
                    (!strip.classList.contains('selected')&&(a.boxShadow!=='none'||a.backgroundColor!=='rgba(0, 0, 0, 0)')))
                     problems.push('non-coplanar channel seam '+strip.dataset.id);
                 if(strip.classList.contains('selected')&&a.borderTopWidth!=='2px')

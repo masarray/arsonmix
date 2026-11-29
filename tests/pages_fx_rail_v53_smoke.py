@@ -54,7 +54,7 @@ def check_geometry(page,width,presentation):
     cavity:read(e.querySelector('.fader-box'),'::before'),glass:read(e.querySelector('.meter-box'),'::after')};
   }""")
   assert material['body']['shadow']=='none',(width,presentation,'coplanar channel body',material['body'])
-  assert strip.evaluate("""e=>{const s=getComputedStyle(e),a=getComputedStyle(e,'::after');return s.borderLeftColor==='rgba(0, 0, 0, 0)'&&s.borderRightColor==='rgb(65, 69, 72)'&&(e.classList.contains('selected')||a.boxShadow==='none'&&a.backgroundColor==='rgba(0, 0, 0, 0)');}"""),(width,presentation,'single neutral seam')
+  assert strip.evaluate("""e=>{const s=getComputedStyle(e),a=getComputedStyle(e,'::after');return s.borderLeftColor==='rgba(0, 0, 0, 0)'&&s.borderRightColor==='rgb(29, 32, 35)'&&(e.classList.contains('selected')||a.boxShadow==='none'&&a.backgroundColor==='rgba(0, 0, 0, 0)');}"""),(width,presentation,'single subdued dark seam')
   for k in ('body','switch-section','fader-section'):
    assert material[k]['grain'] and material[k]['size'].split(', ')[1]=='256px 128px',(width,presentation,k,material[k])
   for k in ('route-section','pan-section','send-section','bottom-section','fader-workspace'):
@@ -68,7 +68,8 @@ def check_geometry(page,width,presentation):
   assert strip.locator('.fader-workspace').evaluate("e=>getComputedStyle(e).columnGap")== '5px',(width,presentation,'meter spacing')
   assert strip.locator('.fader-box').evaluate("""e=>{const s=getComputedStyle(e,'::after');return s.backgroundImage.includes('linear-gradient')&&s.backgroundImage.includes('85%')&&s.backgroundImage.includes('23, 67, 84');}"""),(width,presentation,'restored original fader aperture')
   assert strip.locator('.fader-box').bounding_box()['x']-strip.locator('.meter-box').bounding_box()['x']-strip.locator('.meter-box').bounding_box()['width']>=7.5,(width,presentation,'meter-to-fader clearance')
-  assert strip.locator('.meter-box').evaluate("""e=>{const p=e.querySelector('.peak').getBoundingClientRect(),b=e.getBoundingClientRect(),lane=e.querySelector('.meter-lane').getBoundingClientRect(),scale=e.querySelector('.vu-scale-travel').getBoundingClientRect();return p.top-b.top>=5&&lane.top-p.bottom>=2&&Math.abs(lane.top-scale.top)<=1;}"""),(width,presentation,'CLIP clearance and scale alignment')
+  assert strip.locator('.meter-box').evaluate("""e=>{const p=e.querySelector('.peak').getBoundingClientRect(),b=e.getBoundingClientRect(),lane=e.querySelector('.meter-lane').getBoundingClientRect(),scale=e.querySelector('.vu-scale-travel').getBoundingClientRect();return getComputedStyle(e.querySelector('.peak')).top==='7px'&&p.top-b.top>=7&&lane.top-p.bottom>=2&&Math.abs(lane.top-scale.top)<=1&&getComputedStyle(e.querySelector('.vu-bars')).paddingTop==='18px'&&getComputedStyle(e.querySelector('.vu-scale-travel')).top==='18px';}"""),(width,presentation,'CLIP clearance and scale alignment')
+  assert strip.evaluate("""e=>{const f=e.querySelector('.bottom-section'),n=f.querySelector('.footer-label'),r=e.closest('.console-body').querySelector('.rail-cell.footer');return getComputedStyle(f).height==='44px'&&getComputedStyle(n).height==='30px'&&Math.abs(f.getBoundingClientRect().bottom-r.getBoundingClientRect().bottom)<=2&&n.getBoundingClientRect().bottom<=f.getBoundingClientRect().bottom+1;}"""),(width,presentation,'compact aligned footer')
   assert material['fader-section']['shadow'].count('inset')==3,(width,presentation,'recessed fader deck',material['fader-section'])
   if not page.locator('.console-body').evaluate("e=>e.classList.contains('collapsed-send')"):
    for k in ('.wire-deck','.wire-tray'):

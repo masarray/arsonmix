@@ -106,7 +106,7 @@ SATIN_CHASSIS_CSS = """
  background:var(--armix-chassis)!important;
  background-size:100% 100%,256px 128px,100% 100%!important;
  border-left-color:transparent!important;
- border-right-color:#414548!important;
+ border-right-color:#1d2023!important;
  box-shadow:none!important;
 }
 .app .console-body article.strip:not(.selected)::after{
@@ -214,16 +214,19 @@ SATIN_CHASSIS_CSS = """
  background:var(--armix-glass-reflection) top/100% 3px no-repeat!important;
  box-shadow:var(--armix-meter-lens-edge)!important;
 }
-/* CLIP must clear the 3px optical perimeter. Move the start of the
-   ladder and dBFS ruler together; bottom anchor and PCM state unchanged. */
+/* V2.11: 2px more optical breathing room. One shared ladder/scale
+   start token keeps all dBFS marks aligned; bottom anchor stays fixed. */
+.app .console-body article.strip .meter-box{
+ --armix-meter-start:18px;
+}
 .app .console-body article.strip .meter-box :is(.peak,.peak.clipping){
- top:5px!important;
+ top:7px!important;
 }
 .app .console-body article.strip .meter-box .vu-bars{
- padding-top:16px!important;
+ padding-top:var(--armix-meter-start)!important;
 }
 .app .console-body article.strip .meter-box .vu-scale-travel{
- top:16px!important;
+ top:var(--armix-meter-start)!important;
 }
 .app .console-body article.strip .gain-tick span{color:#eff1f2}
 .app .console-body article.strip .gain-tick.major::before{background:#a0a7aa}
@@ -709,6 +712,12 @@ function openChannelIdentity(t,anchor){""",
     chrome, removed = re.subn(r"\.plugin-footer button,\s*", "", chrome)
     if removed != 14:
         raise ValueError("Plugin Manager hardware key selector inventory drift")
+    # V2.11: compact nameplate and shared footer budget; retain the original
+    # rail/strip/MAIN sizing contract and measured allocator.
+    chrome = once(chrome, "--identity-h:25px!important;--footer-h:48px!important;",
+        "--identity-h:25px!important;--footer-h:44px!important;", "compact footer budget")
+    chrome = once(chrome, "height:33px!important;min-height:33px!important;flex:0 0 33px!important;",
+        "height:30px!important;min-height:30px!important;flex:0 0 30px!important;", "compact footer nameplate")
     # Replace the former dark-blue plate recipe in its existing owner.
     # Keep later hardware key, selection and WIRE rules intact; the final
     # material block follows them so the whole surface uses one grain.
