@@ -415,8 +415,9 @@ body #mxNativeSonKu #skPower:not([data-fx-state="on"]):not(:active){
 /* Shared modeless window workspace.
    Header-only drag: underlying FX knobs, faders, routing wires, search,
    buttons and scroll panes are never gesture targets. Viewport coordinates
-   are clamped by one pointer controller in mixer-contextual-buttons.js. */
-:is(#fastPicker .fast-head,#wireWorkspace .wire-ws-head,
+   retain a reachable header while the viewport clips the rest of the face.
+   One pointer controller in mixer-contextual-buttons.js. */
+:is(#pluginDragHandle,#channelIdentity .identity-head,#fastPicker .fast-head,#wireWorkspace .wire-ws-head,
     #wireConfigWindow .wire-config-head,#routeChoice .route-choice-head,
     .armix-audio-dialog .armix-audio-top,#arIOOverlay .arIOWindow > header,
     #arSendEditor > header,.arSourceChooser .arSourceChooserTop,
@@ -427,7 +428,7 @@ body #mxNativeSonKu #skPower:not([data-fx-state="on"]):not(:active){
     #nativeOrbit .native-dialog-header){
   cursor:grab;touch-action:none;user-select:none;
 }
-:is(#fastPicker .fast-head,#wireWorkspace .wire-ws-head,
+:is(#pluginDragHandle,#channelIdentity .identity-head,#fastPicker .fast-head,#wireWorkspace .wire-ws-head,
     #wireConfigWindow .wire-config-head,#routeChoice .route-choice-head,
     .armix-audio-dialog .armix-audio-top,#arIOOverlay .arIOWindow > header,
     #arSendEditor > header,.arSourceChooser .arSourceChooserTop,

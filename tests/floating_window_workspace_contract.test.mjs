@@ -13,7 +13,7 @@ assert.ok(start>=0,'one modeless pointer controller required');
 const controller=code.slice(start,code.indexOf('/* Built-in FX wheel gestures are owned',start));
 
 test('All approved modeless tool windows share one drag source',()=>{
-  for(const id of ['#fastPicker','#wireConfigWindow','#wireWorkspace','#routeChoice',
+  for(const id of ['#pluginBrowser','#channelIdentity','#fastPicker','#wireConfigWindow','#wireWorkspace','#routeChoice',
     '.armix-audio-dialog','#arIOOverlay .arIOWindow','#arSendEditor',
     '.arSourceChooser','#arRoutingLabPanel','#nativeFxSelector .native-dialog',
     '#nativePluginManager .native-dialog','#nativeMySounds .native-dialog',
@@ -27,12 +27,13 @@ test('All approved modeless tool windows share one drag source',()=>{
   assert.doesNotMatch(controller,/send\(|emitEvent\(|routingGraph|AudioContext|setInterval/);
 });
 
-test('Pointer drag clamps viewport, keeps click controls and releases capture',()=>{
+test('Pointer drag clips at viewport edges, retains title grip and releases capture',()=>{
   const listeners=new Map(),windowEvents=new Map(),data=new Map();
   let width=700,height=500,rect={left:30,top:40,width:300,height:180};
   let captured=false,released=false,prevented=false;
   const handle={
     contains:target=>target.kind==='header',
+    getBoundingClientRect:()=>({...rect,height:32}),
     setPointerCapture:()=>{captured=true;},
     hasPointerCapture:()=>captured,
     releasePointerCapture:()=>{released=true;captured=false;}
@@ -41,10 +42,11 @@ test('Pointer drag clamps viewport, keeps click controls and releases capture',(
   const panel={
     hidden:false,style,offsetWidth:300,offsetHeight:180,
     querySelector:()=>handle,
+    matches:()=>true,
     closest:()=>null,
     getClientRects:()=>[{}],
     getBoundingClientRect:()=>({...rect}),
-    classList:{add:c=>data.set('class',c)}
+    classList:{add:c=>data.set('class',c),contains:c=>data.get('class')===c}
   };
   const target={
     kind:'header',
@@ -67,20 +69,33 @@ test('Pointer drag clamps viewport, keeps click controls and releases capture',(
   assert.equal(data.get('left'),'30px');
   assert.equal(data.get('top'),'40px');
   windowEvents.get('pointermove')({pointerId:7,clientX:1000,clientY:900});
-  assert.equal(data.get('left'),'392px'); // 700 - 300 - 8
-  assert.equal(data.get('top'),'312px'); // 500 - 180 - 8
+  assert.equal(data.get('left'),'570px'); // 130px title remains
+  assert.equal(data.get('top'),'476px'); // 24px title remains
+  windowEvents.get('pointermove')({pointerId:7,clientX:-100,clientY:-100});
+  assert.equal(data.get('left'),'-130px');
+  assert.equal(data.get('top'),'-8px');
   windowEvents.get('pointerup')({pointerId:7});
   assert.equal(released,true);
   windowEvents.get('pointermove')({pointerId:7,clientX:0,clientY:0});
-  assert.equal(data.get('left'),'392px','no drag after release');
+  assert.equal(data.get('left'),'-130px','no drag after release');
   const control={kind:'button',closest:q=>q.startsWith('button,')?{}:panel};
   down({button:0,isPrimary:true,pointerId:8,clientX:75,clientY:70,
     target:control,preventDefault:()=>{throw Error('button hijacked');}});
   assert.equal(captured,false);
-  width=330;height=250;rect={left:392,top:312,width:300,height:180};
+  width=330;height=250;rect={left:570,top:476,width:300,height:180};
   windowEvents.get('resize')();
-  assert.equal(data.get('left'),'22px');
-  assert.equal(data.get('top'),'62px');
+  assert.equal(data.get('left'),'258px');
+  assert.equal(data.get('top'),'226px');
+  rect={left:258,top:226,width:300,height:180};
+  listeners.get('dblclick')({target,preventDefault(){}});
+  assert.equal(data.get('left'),'15px');
+  assert.equal(data.get('top'),'35px');
+  down({button:0,isPrimary:true,pointerId:9,clientX:270,clientY:235,
+    target,preventDefault(){}});
+  windowEvents.get('lostpointercapture')({pointerId:9});
+  const left=data.get('left');
+  windowEvents.get('pointermove')({pointerId:9,clientX:20,clientY:20});
+  assert.equal(data.get('left'),left,'capture loss stops drag');
 });
 
 test('Floating closes share one token family; Plugin Manager actions have one local owner',()=>{

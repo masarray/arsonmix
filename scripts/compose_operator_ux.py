@@ -524,8 +524,8 @@ def apply_plugin_workspace(html: str, plugin: str) -> tuple[str, str]:
         """aria-pressed="'+String(!!p.favorite)+'" title="Toggle favorite"></button>""", "favorite vector")
     html = once(html, """title="Hide or show effect">'+(p.hidden?'◉':'⊘')+'</button>""",
         """aria-pressed="'+String(!!p.hidden)+'" title="Hide or show effect"></button>""", "visibility vector")
-    # On resize/open, clamp actual fixed bounds including prior drag or native
-    # first-show centering. No polling or meter work.
+    # Fit a newly opened manager; after dragging, the shared viewport policy
+    # owns resize recovery. Reopen restores access to search and Close.
     html = once(html, "function setBrowser(open){", """function fitPluginWindow(){
  const panel=plugEl('pluginBrowser');
  if(panel.hidden)return;
@@ -542,7 +542,10 @@ def apply_plugin_workspace(html: str, plugin: str) -> tuple[str, str]:
   panel.style.setProperty('top',((Number.isFinite(top)?top:panel.offsetTop)+y-r.top)+'px','important');
  }
 }
-window.addEventListener('resize',()=>{if(!plugEl('pluginBrowser').hidden)requestAnimationFrame(fitPluginWindow)},{passive:true});
+window.addEventListener('resize',()=>{
+ const panel=plugEl('pluginBrowser');
+ if(!panel.hidden&&!panel.classList.contains('armix-floating-moved'))requestAnimationFrame(fitPluginWindow);
+},{passive:true});
 function setBrowser(open){""", "bounded manager viewport")
     html = once(html, "renderPluginCatalog();renderScanPaths();", 
         "renderPluginCatalog();renderScanPaths();fitPluginWindow();", "fit open manager")
@@ -634,10 +637,6 @@ sendControlSurface.addEventListener('lostpointercapture',e=>finishSendKnob(e,tru
     html, count = old_minimize_handler.subn("", html)
     if count != 1:
         raise ValueError("Operator UX minimize event drift")
-    html = once(html,
-        "const panel=plugEl('pluginBrowser'),parent=document.querySelector('.console-pane');\n const bounds=parent?.getBoundingClientRect?.();",
-        "const panel=plugEl('pluginBrowser');\n  const bounds={left:0,top:0,width:window.innerWidth,height:window.innerHeight};",
-        "drag within entire window")
     # V30: Channel Editor is a body-level, modeless viewport window.
     # Historic V28 HTML remains untouched; both Pages and native share this.
     identity_start = html.index('    <div id="channelIdentity" class="channel-identity"')
@@ -672,25 +671,6 @@ function positionChannelIdentity(dialog,anchor){
  placeChannelIdentity(dialog,box,view,a?a.left+(a.width-box.width)/2:view.left+8,
   a?a.top+18:view.top+8);
 }
-const channelIdentityCard=document.getElementById('channelIdentity');
-const channelIdentityHandle=channelIdentityCard.querySelector('.identity-head');
-let channelIdentityDrag=null;
-channelIdentityHandle.addEventListener('pointerdown',e=>{
- if(e.button!==0||!e.isPrimary||e.target.closest('button'))return;
- const box=channelIdentityCard.getBoundingClientRect();
- channelIdentityDrag={id:e.pointerId,box,x:e.clientX-box.left,y:e.clientY-box.top};
- channelIdentityHandle.setPointerCapture(e.pointerId);
- e.preventDefault();
-});
-channelIdentityHandle.addEventListener('pointermove',e=>{
- const drag=channelIdentityDrag;
- if(!drag||drag.id!==e.pointerId)return;
- placeChannelIdentity(channelIdentityCard,drag.box,channelIdentityViewport(),
-  e.clientX-drag.x,e.clientY-drag.y);
-});
-channelIdentityHandle.addEventListener('lostpointercapture',e=>{
- if(channelIdentityDrag?.id===e.pointerId)channelIdentityDrag=null;
-});
 function openChannelIdentity(t,anchor){""",
         "install measured viewport positioning")
     html = once(html,

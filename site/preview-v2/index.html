@@ -3264,39 +3264,7 @@ document.getElementById('identityColors').addEventListener('click',e=>{
  identityColor=button.dataset.identityColor;renderChannelIdentityChoices();
 });
 
-// Plugin Manager is a modeless, movable tool window. Never captures background mixer input.
-let pluginWindowMove=null;
-function positionPluginWindow(ev){
- const panel=plugEl('pluginBrowser'),parent=document.querySelector('.console-pane');
- const bounds=parent?.getBoundingClientRect?.();
- if(!pluginWindowMove||!bounds||!panel.style?.setProperty)return;
- const w=panel.offsetWidth||400,h=panel.offsetHeight||390;
- const left=Math.max(4,Math.min(bounds.width-w-4,ev.clientX-bounds.left-pluginWindowMove.dx));
- const top=Math.max(4,Math.min(bounds.height-h-4,ev.clientY-bounds.top-pluginWindowMove.dy));
- panel.style.setProperty('left',left+'px','important');
- panel.style.setProperty('top',top+'px','important');
- panel.style.setProperty('right','auto','important');
- panel.style.setProperty('bottom','auto','important');
-}
-plugEl('pluginDragHandle').addEventListener('pointerdown',ev=>{
- if(ev.button!==undefined&&ev.button!==0)return;
- if(ev.target.closest?.('button,input,select'))return;
- const panel=plugEl('pluginBrowser'),r=panel.getBoundingClientRect?.();
- if(!r)return;
- pluginWindowMove={pointerId:ev.pointerId,dx:ev.clientX-r.left,dy:ev.clientY-r.top};
- plugEl('pluginDragHandle').setPointerCapture?.(ev.pointerId);
-});
-plugEl('pluginDragHandle').addEventListener('pointermove',ev=>{
- if(pluginWindowMove&&ev.pointerId===pluginWindowMove.pointerId)positionPluginWindow(ev);
-});
-plugEl('pluginDragHandle').addEventListener('pointerup',ev=>{
- if(!pluginWindowMove||ev.pointerId!==pluginWindowMove.pointerId)return;
- positionPluginWindow(ev);pluginWindowMove=null;
- plugEl('pluginDragHandle').releasePointerCapture?.(ev.pointerId);
-});
-plugEl('pluginDragHandle').addEventListener('pointercancel',ev=>{
- if(pluginWindowMove&&ev.pointerId===pluginWindowMove.pointerId)pluginWindowMove=null;
-});
+// Plugin Manager movement is owned by the shared modeless workspace controller.
 plugEl('pluginMinimize').addEventListener('click',()=>{
  const panel=plugEl('pluginBrowser'),minimized=panel.classList.toggle('minimized');
  plugEl('pluginMinimize').setAttribute('aria-expanded',String(!minimized));
@@ -3319,7 +3287,7 @@ function setBrowser(open){
  if(pluginOpen){
   // The FX fast picker is an independent tool, not a modal child of the manager.
   renderPluginCatalog();renderScanPaths();
-  const input=plugEl('pluginSearch');if(input.focus)input.focus();
+  const input=plugEl('pluginSearch');if(input.focus)input.focus({preventScroll:true});
  }
 }
 function setFastPicker(open){

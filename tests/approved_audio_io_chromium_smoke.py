@@ -434,6 +434,8 @@ def verify_audio_io_shell(page, out, pin_count):
     open_verified_audio_io(page,state,"device")
     dialog = page.get_by_role("dialog", name="Audio hardware setup")
     close = page.get_by_role("button", name="Close Audio I/O")
+    from approved_floating_window_chromium_smoke import check_clip_and_recover
+    check_clip_and_recover(page,".armix-audio-dialog",".armix-audio-dialog .armix-audio-top")
     initial = dialog.bounding_box()
     assert dialog.evaluate("""e=>{const s=getComputedStyle(e),b=getComputedStyle(document.querySelector('#tracks .strip'));return s.backgroundImage===b.backgroundImage&&s.backgroundColor===b.backgroundColor&&s.backgroundSize===b.backgroundSize&&s.backgroundSize.includes('256px 128px');}"""),"Native Audio I/O must share exact brushed chassis"
     for tab in ("Hardware Pins","Inputs","Outputs","Performance","Diagnostics","Audio Device"):

@@ -161,8 +161,9 @@ def inspect_page(page, width, height, scale, label):
     moved=win.bounding_box()
     assert moved and original and abs(moved['x']-original['x'])+abs(moved['y']-original['y'])>12,(
         "plugin drag inert",width,height,original,moved)
-    assert moved['x']>=-2 and moved['y']>=-2 and moved['x']+moved['width']<=width+4,(
-        "plugin escaped viewport",width,height,moved)
+    from approved_floating_window_chromium_smoke import check_clip_and_recover
+    check_clip_and_recover(page,'#pluginBrowser','#pluginDragHandle')
+    moved=win.bounding_box()
     page.screenshot(path=str(ROOT/f'operator-ux-drag-{width}x{height}-{scale}.png'))
     # The moved manager may cover CH01 at narrow viewports. Exercise a real
     # exposed mixer point (never click through the overlay), assert dismissal,

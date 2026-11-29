@@ -96,14 +96,16 @@
 
 
 /* ArSonMiX shared floating-window movement.
-   One pointer controller for the modeless tools that did not have a drag
-   owner. The existing EQ/Compressor/Harmonice/Vocal Throw, identity editor
-   and Plugin Manager keep their proven gesture handlers.
+   One pointer controller for modeless mixer tools; FX editors retain their
+   existing native/preview gesture owners. Allow viewport clipping like GEQ31
+   with a reachable titlebar and explicit double-click recovery.
    This controller changes presentation geometry only: never mixer state,
    native control intent, audio routing, or plugin instance lifecycle. */
 (()=>{
   'use strict';
   const windows=[
+    ['#pluginBrowser','#pluginDragHandle'],
+    ['#channelIdentity','.identity-head'],
     ['#fastPicker','.fast-head'],
     ['#arsonPlayer','.ap-top'],
     ['#wireConfigWindow','.wire-config-head'],
@@ -127,10 +129,31 @@
     width:document.documentElement.clientWidth||window.innerWidth,
     height:document.documentElement.clientHeight||window.innerHeight
   });
-  const place=(panel,left,top)=>{
-    const size=viewport(),width=panel.offsetWidth,height=panel.offsetHeight;
-    panel.style.setProperty('left',clamp(left,gap,Math.max(gap,size.width-width-gap))+'px','important');
-    panel.style.setProperty('top',clamp(top,gap,Math.max(gap,size.height-height-gap))+'px','important');
+  // Constrain only the titlebar grip, never the entire face. The viewport
+  // naturally clips fixed-position pixels outside Chromium/WebView2.
+  const geometry=(panel,handle)=>{
+    const r=panel.getBoundingClientRect(),h=handle.getBoundingClientRect();
+    return {width:r.width,height:r.height,headX:h.left-r.left,
+      headY:h.top-r.top,headW:h.width,headH:h.height};
+  };
+  const place=(panel,left,top,g,fit=false)=>{
+    const size=viewport(),gx=Math.min(g.headW,130,Math.max(56,Math.floor(size.width*.22)));
+    const gy=Math.min(g.headH,24);
+    const x=fit?clamp(left,gap,size.width-g.width-gap):
+      clamp(left,gx-g.headX-g.headW,size.width-gx-g.headX);
+    const y=fit?clamp(top,gap,size.height-g.height-gap):
+      clamp(top,gy-g.headY-g.headH,size.height-gy-g.headY);
+    panel.style.setProperty('left',x+'px','important');
+    panel.style.setProperty('top',y+'px','important');
+  };
+  const handleFor=panel=>{
+    const entry=windows.find(([selector])=>panel.matches(selector));
+    return entry&&panel.querySelector(entry[1]);
+  };
+  const recover=(panel,handle,center=false)=>{
+    const r=panel.getBoundingClientRect(),g=geometry(panel,handle),v=viewport();
+    place(panel,center?(v.width-g.width)/2:r.left,
+      center?(v.height-g.height)/2:r.top,g,center);
   };
   const isVisible=panel=>!panel.hidden && !panel.closest('[hidden]') &&
     panel.getClientRects().length>0;
@@ -142,13 +165,16 @@
       for(const entry of entries){
         const panel=entry.target;
         if(panel.classList.contains('armix-floating-moved')&&isVisible(panel)){
-          const rect=panel.getBoundingClientRect();
-          place(panel,rect.left,rect.top);
+          const handle=handleFor(panel);
+          if(handle){
+            if(moving?.panel===panel)moving.g=geometry(panel,handle);
+            else recover(panel,handle);
+          }
         }
       }
     }):null;
   document.addEventListener('pointerdown',event=>{
-    if(event.button!==0||event.isPrimary===false||event.target.closest?.(blocked))return;
+    if(event.button!==0||event.isPrimary===false||event.target.closest?.(blocked)||moving)return;
     const item=windows.find(([selector,handle])=>{
       const panel=event.target.closest?.(selector);
       return panel&&isVisible(panel)&&panel.querySelector(handle)?.contains(event.target);
@@ -167,15 +193,17 @@
     panel.style.setProperty('transform','none','important');
     panel.style.setProperty('margin','0','important');
     panel.style.setProperty('z-index',String(++layer),'important');
-    place(panel,rect.left,rect.top);
-    moving={panel,handle,id:event.pointerId,dx:event.clientX-rect.left,dy:event.clientY-rect.top};
+    const g=geometry(panel,handle);
+    place(panel,rect.left,rect.top,g);
+    moving={panel,handle,g,id:event.pointerId,dx:event.clientX-rect.left,dy:event.clientY-rect.top};
     try{handle.setPointerCapture?.(event.pointerId);}catch{}
     event.preventDefault(); // no text selection; do not cancel controls
   });
   window.addEventListener('pointermove',event=>{
     const drag=moving;
     if(!drag||drag.id!==event.pointerId)return;
-    place(drag.panel,event.clientX-drag.dx,event.clientY-drag.dy);
+    if(!isVisible(drag.panel)){finish();return;}
+    place(drag.panel,event.clientX-drag.dx,event.clientY-drag.dy,drag.g);
   },{passive:true});
   const finish=event=>{
     const drag=moving;
@@ -188,14 +216,27 @@
   };
   window.addEventListener('pointerup',finish);
   window.addEventListener('pointercancel',finish);
+  window.addEventListener('lostpointercapture',finish,true);
+  document.addEventListener('dblclick',event=>{
+    if(event.target.closest?.(blocked))return;
+    const item=windows.find(([selector,head])=>{
+      const panel=event.target.closest?.(selector);
+      return panel&&isVisible(panel)&&panel.querySelector(head)?.contains(event.target);
+    });
+    if(!item)return;
+    const panel=event.target.closest(item[0]);
+    if(!panel.classList.contains('armix-floating-moved'))return;
+    recover(panel,panel.querySelector(item[1]),true);
+    event.preventDefault();
+  });
   window.addEventListener('blur',()=>finish());
   window.addEventListener('resize',()=>{
     // The centred Player is already a single-anchor floating window,
     // even if it has never been dragged. Keep it inside a resized viewport.
     document.querySelectorAll('.armix-floating-moved,#arsonPlayer[data-armix-centered-once="true"]').forEach(panel=>{
       if(isVisible(panel)){
-        const rect=panel.getBoundingClientRect();
-        place(panel,rect.left,rect.top);
+        const handle=handleFor(panel);
+        if(handle)recover(panel,handle,!panel.classList.contains('armix-floating-moved'));
       }
     });
   },{passive:true});
