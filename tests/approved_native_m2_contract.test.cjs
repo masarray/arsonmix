@@ -1825,7 +1825,7 @@ test("Native FX GUI routes through ChannelId PCM with no operator MONITOR ritual
  assert.match(main,/engine_\.installNativeVst3\(/);
  assert.match(contract,/if \(operation === "LOAD_INSERT"\)/);
  assert.match(contract,/ch\.inserts\[payload\.slot\]\?\.catalogId===payload\.catalogId/);
- assert.match(lab,/epoch\(\),false,std::move\(fx\),false,true\)/);
+ assert.match(lab,/epoch\(\),false,std::move\(fx\),false,true,nullptr,nullptr,false,\{\},0,\{\},false,false,false,\s*RetirementCommitMode::synchronous,\{\},sameEpochExternalCount\(ep\)\)/);
  assert.match(pub,/verifiedInternalFxOnly/);
  for(const [start,end] of [
    ["installNativeBuiltInFx(","bool selectNativeMusicTempoSource("],
