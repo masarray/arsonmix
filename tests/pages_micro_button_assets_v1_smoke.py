@@ -99,7 +99,7 @@ def test_page(browser,url,label):
             s=state(loc)
             recessed=label=='approved-png' and kind in ('fx-main','fx-slot','fx-remove')
             if recessed:
-                assert s['bg']=='none' and 'data:image/svg+xml' in s['face'] and s['faceRadius']=='50%',(label,kind,s)
+                assert s['bg']=='none' and 'data:image/svg+xml' in s['face'] and 'radialGradient' in s['face'] and s['faceRadius']=='50%',(label,kind,s)
                 assert s['led']==('#38f568' if s['pressed']=='true' else '#34393b'),(label,kind,s)
                 if kind in ('fx-main','fx-slot'):
                     assert s['color']==('rgb(56, 245, 104)' if s['pressed']=='true' else 'rgb(155, 168, 174)'),(label,kind,s)
@@ -120,6 +120,12 @@ def test_page(browser,url,label):
                 assert s['pressed'] is None,(label,width,'remove must never latch',s)
                 expected_ink='rgb(193, 184, 187)' if recessed else 'rgb(164, 73, 78)'
                 assert s['color']==expected_ink,(label,width,'delete idle ink',s)
+        if label=='approved-png':
+            polarity=row.locator('.route-top [data-util-kind="phase"]')
+            assert polarity.count()==1 and polarity.get_attribute('aria-label')=='Phase invert (reverse polarity)'
+            assert polarity.locator('svg circle').count()==1 and polarity.locator('svg path').get_attribute('d')=='M5 20L19 4'
+            assert polarity.locator('svg circle').evaluate("e=>getComputedStyle(e).fill")=='none'
+            assert row.locator('.route-top .route-indicator').count()==0
         for kind in ('fx-main','phase','format'):
             loc=row.locator('[data-util-kind="'+kind+'"]').first
             old=loc.get_attribute('aria-pressed')

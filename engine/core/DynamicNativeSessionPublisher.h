@@ -131,7 +131,8 @@ public:
                         bool continuousFx=false,ChannelId retiring={},int fadeFrames=0,
                         const std::function<bool()>& stillValid={},bool dormantRosterEdit=false,bool wireAddition=false,bool wireRemoval=false,
                         RetirementCommitMode retirementMode=RetirementCommitMode::synchronous,
-                        const std::function<void()>& beforePublish={}) {
+                        const std::function<void()>& beforePublish={},
+                        int sameEpochExternalCount=0) {
         CommitResult report;report.revision=publisher_.lastRevision();
         if(retirementMode==RetirementCommitMode::resume){
             report=pollDeferredRetirement();if(!report.ok())return report;
@@ -143,6 +144,12 @@ public:
         // A physical gate is only valid for the existing gated, non-retiring
         // path. Live continuity/fade transactions own their own boundary.
         if(beforePublish&&(!allOutputsDisarmed||retirementMode!=RetirementCommitMode::synchronous)){
+            report.fault=Fault::invalidCandidate;return report;
+        }
+        // Opt-in only for an unchanged, caller-verified physical sink map.
+        // Explicit restore/remap plans and same-epoch carry are mutually exclusive.
+        if(sameEpochExternalCount!=0&&(initialExternal||qualifiedInputMap||
+           sameEpochExternalCount<2||sameEpochExternalCount>256)){
             report.fault=Fault::invalidCandidate;return report;
         }
         const bool channelRemoval=retiring.value&&!dormantRosterEdit&&fadeFrames>0;
@@ -303,7 +310,21 @@ public:
               return row.role==ChannelRole::monitor;
           });
         const bool continuous=continuousFx||retiring.value!=0||dormantRosterEdit||wireAddition||wireRemoval;
-        const auto* previous=continuous?publisher_.controlPrepared(proposedDeviceEpoch,expectedRevision):nullptr;
+        const auto* previous=(continuous||sameEpochExternalCount)?
+            publisher_.controlPrepared(proposedDeviceEpoch,expectedRevision):nullptr;
+        // Copy only installed CONTROL targets from the exact predecessor.
+        // No saved pin inference, no APPLIED receipt, no callback allocation.
+        // Continuous adoption still owns the delay/ramp history transfer.
+        if(sameEpochExternalCount){
+            if(!previous||previous->inputMap){report.fault=Fault::staleDevice;return report;}
+            for(const auto& row:roster.channels()){
+                const auto [left,right]=previous->graph->externalOutput(row.id);
+                if(left<0&&right<0)continue;
+                if(!prepared->graph->setExternalOutput(row.id,left,right,sameEpochExternalCount)){
+                    report.fault=Fault::invalidCandidate;return report;
+                }
+            }
+        }
         if(continuous){
             if(!previous||!previous->adopted.load(std::memory_order_acquire)||
                previous->inputMap||qualifiedInputMap||initialExternal||

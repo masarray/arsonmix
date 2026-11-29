@@ -1381,7 +1381,8 @@ public:
             const auto published=nativePublisher_.commit(
                 next,nativeAccepted_.graph.request,expectedPcmRevision,
                 expectedEpoch,epoch(),explicitlyDisarmed,std::move(fx),false,true,nullptr,nullptr,
-                catalogId=="armix.builtin.channel-compressor.v1"&&!explicitlyDisarmed);
+                catalogId=="armix.builtin.channel-compressor.v1"&&!explicitlyDisarmed,{},0,{},false,false,false,
+                RetirementCommitMode::synchronous,{},sameEpochExternalCount(expectedEpoch));
             if(!published.ok()) {
                 out.error=published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable?
                     "COMPRESSOR_INSERT_REQUIRES_STABLE_LIVE_GRAPH":"NATIVE_VST3_PCM_COMMIT_REJECTED";return out;
@@ -1458,7 +1459,8 @@ public:
                 static_cast<DynamicChannelFxLeaseBank*>(p)->collectPostFaderSidechains(routes);
             };
             const auto committed=nativePublisher_.commit(roster,nativeAccepted_.graph.request,
-                revision,ep,epoch(),true,std::move(fx));
+                revision,ep,epoch(),true,std::move(fx),false,false,nullptr,nullptr,false,{},0,{},false,false,false,
+                RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
             if(!committed.ok()){out.error="DMX_CONVERSION_PCM_REJECTED";return out;}
             nativeAccepted_.graph.roster=std::move(roster);nativeAccepted_.fxOwners=std::move(owner);
             nativeAccepted_.pcmRevision=committed.revision;reapplyExternalOutputsSameEpoch();
@@ -1496,7 +1498,8 @@ public:
                 static_cast<DynamicChannelFxLeaseBank*>(p)->collectPostFaderSidechains(routes);
             };
             const auto committed=nativePublisher_.commit(roster,nativeAccepted_.graph.request,
-                revision,ep,epoch(),false,std::move(fx),false,true);
+                revision,ep,epoch(),false,std::move(fx),false,true,nullptr,nullptr,false,{},0,{},false,false,false,
+                RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
             if(!committed.ok()){reply.error="NATIVE_FX_RACK_PCM_COMMIT_REJECTED";return reply;}
             nativeAccepted_.graph.roster=std::move(roster);nativeAccepted_.fxOwners=std::move(owner);
             nativeAccepted_.pcmRevision=committed.revision;
@@ -1549,7 +1552,7 @@ public:
             };
             const auto result=nativePublisher_.commit(nativeAccepted_.graph.roster,
                 nativeAccepted_.graph.request,revision,ep,epoch(),false,std::move(plan),false,true,
-                nullptr,nullptr,true);
+                nullptr,nullptr,true,{},0,{},false,false,false,RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
             if(!result.ok()){
                 reply.error=result.graphError.fault==DynamicGraphFault::cycle?
                     "AUTO_DUCKER_ROUTING_CYCLE":
@@ -1677,7 +1680,8 @@ public:
                 static_cast<DynamicChannelFxLeaseBank*>(p)->collectPostFaderSidechains(routes);
             };
             const auto committed=nativePublisher_.commit(roster,nativeAccepted_.graph.request,
-                rev,ep,epoch(),outputsDisarmed,std::move(fx));
+                rev,ep,epoch(),outputsDisarmed,std::move(fx),false,false,nullptr,nullptr,false,{},0,{},false,false,false,
+                RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
             if(!committed.ok()){reply.error="FX_RACK_PCM_COMMIT_REJECTED";return reply;}
             nativeAccepted_.graph.roster=std::move(roster);nativeAccepted_.fxOwners=std::move(owner);
             nativeAccepted_.pcmRevision=committed.revision;
@@ -2025,7 +2029,7 @@ public:
             const auto published=nativePublisher_.commit(
                 next,nativeAccepted_.graph.request,expectedPcmRevision,
                 expectedEpoch,epoch(),outputsDisarmed,std::move(fx),false,false,nullptr,nullptr,
-                false,(dormantRemoval||liveRemoval)?remove:ChannelId{},liveFadeFrames,stillValid,dormantAddition||dormantRemoval,false,false,retirementMode,beforePublish);
+                false,(dormantRemoval||liveRemoval)?remove:ChannelId{},liveFadeFrames,stillValid,dormantAddition||dormantRemoval,false,false,retirementMode,beforePublish,sameEpochExternalCount(expectedEpoch));
             if(!published.ok()) {
                 reply.error=published.fault==DynamicNativeSessionPublisher::Fault::retirementPending?"NATIVE_CHANNEL_RETIREMENT_PENDING":
                     published.fault==DynamicNativeSessionPublisher::Fault::retirementCancelled?"NATIVE_CHANNEL_RETIREMENT_CANCELLED":
@@ -2129,7 +2133,7 @@ public:
             const auto published=nativePublisher_.commit(
                 roster,nativeAccepted_.graph.request,expectedPcmRevision,
                 expectedEpoch,epoch(),true,std::move(fx),false,false,nullptr,nullptr,
-                false,{},0,{},false,false,false,RetirementCommitMode::synchronous,beforePublish);
+                false,{},0,{},false,false,false,RetirementCommitMode::synchronous,beforePublish,sameEpochExternalCount(expectedEpoch));
             if(!published.ok()) {
                 reply.error="NATIVE_PROCESSING_PCM_COMMIT_REJECTED";return reply;
             }
@@ -2298,7 +2302,7 @@ public:
                 roster,request,expectedPcmRevision,
                 expectedEpoch,epoch(),outputsDisarmed,std::move(fx),
                 playerDeckId!=0 && trustedExistingMain,false,nullptr,nullptr,
-                false,{},0,stillValid,dormantAddition,false,false,RetirementCommitMode::synchronous,beforePublish);
+                false,{},0,stillValid,dormantAddition,false,false,RetirementCommitMode::synchronous,beforePublish,sameEpochExternalCount(expectedEpoch));
             if(!published.ok()) {
                 reply.error=dormantAddition?"SILENT_TRACK_CONTINUITY_NOT_VERIFIED":"CHANNEL_PCM_COMMIT_REJECTED";return reply;
             }
@@ -2380,7 +2384,7 @@ public:
             const auto published=nativePublisher_.commit(
                 roster,request,expectedPcmRevision,
                 expectedEpoch,epoch(),outputsDisarmed,std::move(fx),false,false,nullptr,nullptr,
-                false,outputsDisarmed&&!dormantRemoval?ChannelId{}:id,liveFadeFrames,stillValid,dormantRemoval,false,false,retirementMode,beforePublish);
+                false,outputsDisarmed&&!dormantRemoval?ChannelId{}:id,liveFadeFrames,stillValid,dormantRemoval,false,false,retirementMode,beforePublish,sameEpochExternalCount(expectedEpoch));
             if(!published.ok()){
                 reply.error=published.fault==DynamicNativeSessionPublisher::Fault::retirementPending?"NATIVE_CHANNEL_RETIREMENT_PENDING":
                     published.fault==DynamicNativeSessionPublisher::Fault::retirementCancelled?"NATIVE_CHANNEL_RETIREMENT_CANCELLED":
@@ -2555,7 +2559,7 @@ public:
             const auto published=nativePublisher_.commit(
                 nativeAccepted_.graph.roster,request,expectedPcmRevision,
                 expectedEpoch,epoch(),true,std::move(fx),false,false,nullptr,nullptr,
-                false,{},0,{},false,false,false,RetirementCommitMode::synchronous,beforePublish);
+                false,{},0,{},false,false,false,RetirementCommitMode::synchronous,beforePublish,sameEpochExternalCount(expectedEpoch));
             if(!published.ok()) {
                 reply.error="NATIVE_INPUT_PCM_COMMIT_REJECTED";return reply;
             }
@@ -2650,7 +2654,7 @@ public:
                 };
                 const auto published=nativePublisher_.commit(nativeAccepted_.graph.roster,candidate.request,
                     rev,ep,epoch(),true,std::move(fx),false,false,nullptr,nullptr,
-                    false,{},0,{},false,false,false,RetirementCommitMode::synchronous,beforePublish);
+                    false,{},0,{},false,false,false,RetirementCommitMode::synchronous,beforePublish,sameEpochExternalCount(ep));
                 if(!published.ok()){reply.error="LOGICAL_INPUT_PCM_COMMIT_REJECTED";return reply;}
                 nativeAccepted_.graph.request=std::move(candidate.request);
                 waitingAsioInputs_=std::move(candidate.waitingAsioInputs);
@@ -2849,7 +2853,8 @@ public:
             fx.deviceEpoch=ep;fx.graphRevision=expectedPcmRev+1;
             const auto published=nativePublisher_.commit(
                  roster,nativeAccepted_.graph.request,expectedPcmRev,
-                 ep,epoch(),true,std::move(fx));
+                 ep,epoch(),true,std::move(fx),false,false,nullptr,nullptr,false,{},0,{},false,false,false,
+                 RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
             if(!published.ok()){
                 r.error="NATIVE_WIRE_PCM_GRAPH_REJECTED";return r;
             }
@@ -2961,19 +2966,23 @@ public:
             // publication; do not force an artificial retirement timeout.
             auto published=outputsDisarmed?nativePublisher_.commit(
                 roster,nativeAccepted_.graph.request,expectedPcmRev,
-                ep,epoch(),true,fx,true,false,nullptr,nullptr,false,{},0,valid):
+                ep,epoch(),true,fx,true,false,nullptr,nullptr,false,{},0,valid,false,false,false,
+                RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep)):
                 addition?nativePublisher_.commit(
                 roster,nativeAccepted_.graph.request,expectedPcmRev,
-                ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid,false,true):
+                ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid,false,true,false,
+                RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep)):
                 removal?nativePublisher_.commit(roster,nativeAccepted_.graph.request,expectedPcmRev,
-                    ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid,false,false,true,retirementMode):
+                    ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid,false,false,true,retirementMode,{},sameEpochExternalCount(ep)):
                 nativePublisher_.commit(roster,nativeAccepted_.graph.request,expectedPcmRev,
-                ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid);
+                ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid,false,false,false,
+                RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
             // Preserve legacy aligned routing support when the new schedule
             // or PDC cannot adopt history. Never bypass independent policy.
             if(retirementMode!=RetirementCommitMode::resume&&!outputsDisarmed&&(addition||removal)&&published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable&&valid())
                 published=nativePublisher_.commit(roster,nativeAccepted_.graph.request,expectedPcmRev,
-                    ep,epoch(),false,std::move(fx),true,false,nullptr,nullptr,false,{},0,valid);
+                    ep,epoch(),false,std::move(fx),true,false,nullptr,nullptr,false,{},0,valid,false,false,false,
+                    RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
             if(!published.ok()){
                 r.error=published.graphError.fault==DynamicGraphFault::cycle
                     ?"NATIVE_WIRE_FEEDBACK_CYCLE":published.fault==DynamicNativeSessionPublisher::Fault::retirementPending?
@@ -3507,6 +3516,11 @@ public:
     // The accepted graph can be rebuilt for a WIRE/FX edit in the SAME
     // verified epoch. Reinstall only existing known pins: never auto-arm
     // stale destinations after a device restart or a different ASIO device.
+    int sameEpochExternalCount(std::uint64_t ep) const noexcept {
+        if(ep!=epoch()||ep!=nativeAccepted_.deviceEpoch||ep!=externalOutputEpoch_||
+           externalOutputVerified_.empty())return 0;
+        return nativeAccepted_.hardware.activeOutputChannels;
+    }
     void reapplyExternalOutputsSameEpoch() noexcept {
         // Prune orphan references without erasing the named output port.
         for(std::size_t i=logicalOutputs_.references().size();i>0;--i){
@@ -3745,7 +3759,8 @@ public:
             if(!matchesSessionDevice(pins)||!nativeAccepted_.matches(nativePublisher_,ep,rev))
                 return "MONITOR timing: device changed";
             const auto committed=nativePublisher_.commit(nativeAccepted_.graph.roster,request,
-                rev,ep,epoch(),true,std::move(fx));
+                rev,ep,epoch(),true,std::move(fx),false,false,nullptr,nullptr,false,{},0,{},false,false,false,
+                RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
             if(!committed.ok())return "MONITOR timing: PCM publication rejected";
             nativeAccepted_.graph.request=std::move(request);
             nativeAccepted_.fxOwners=std::move(owner);

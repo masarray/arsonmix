@@ -1858,7 +1858,55 @@ static void verifyLateTopologyPublicationGate() {
     std::puts("LATE_TOPOLOGY_PUBLICATION_GATE_PASS");
 }
 
+// Same-device graph replacement must publish the installed EXT targets
+// atomically, including a dormant strip. Never carry across device epochs.
+static void verifySameEpochExternalPublication() {
+    constexpr std::uint64_t epoch=9651;
+    DynamicChannelRoster roster;
+    const std::array<ChannelEdit,3> create{
+        add(0,ChannelRole::input,"VOICE",ProcessingFormat::stereo),
+        add(1,ChannelRole::input,"DORMANT",ProcessingFormat::stereo),
+        add(2,ChannelRole::main,"MAIN",ProcessingFormat::stereo)};
+    auto made=roster.edit(0,create);assert(made.ok());
+    const auto voice=made.createdIds[0],dormant=made.createdIds[1],main=made.createdIds[2];
+    const std::array<ChannelEdit,2> links{output(voice,main),output(dormant,main)};
+    assert(roster.edit(1,links).ok());
+    DynamicGraphRequest req;req.physicalInputs=2;req.maxFrames=64;
+    req.sources={{voice,0,1,true}};
+    DynamicNativeSessionPublisher p;
+    assert(p.commit(roster,req,0,epoch,epoch,true).ok());
+    assert(p.setExternalOutput(epoch,1,voice,2,3,6));
+    assert(p.setExternalOutput(epoch,1,dormant,4,5,6));
+    const auto carry=[&](std::uint64_t rev,std::uint64_t ep,int count){
+        return p.commit(roster,req,rev,ep,ep,true,{},false,false,nullptr,nullptr,false,{},0,{},
+            false,false,false,RetirementCommitMode::synchronous,{},count);
+    };
+    assert(!carry(1,epoch,4).ok()); // invalid second pair rejects entire candidate
+    assert((p.externalOutput(epoch,1,voice)==std::pair<int,int>{2,3}));
+    assert(!carry(1,epoch+1,6).ok());
+    assert(carry(1,epoch,6).ok());
+    assert((p.externalOutput(epoch,2,voice)==std::pair<int,int>{2,3}));
+    assert((p.externalOutput(epoch,2,dormant)==std::pair<int,int>{4,5}));
+    assert((p.appliedExternalOutput(epoch,2,voice)==std::pair<int,int>{-1,-1}));
+    std::array<float,64> inL{},inR{},mainL{},mainR{},extL{},extR{},unusedL{},unusedR{};
+    inL.fill(.2f);inR.fill(.1f);
+    const float* pins[]{inL.data(),inR.data()};
+    float* hw[]{mainL.data(),mainR.data(),extL.data(),extR.data(),unusedL.data(),unusedR.data()};
+    const auto fx=+[](ChannelId,float*,float*,int) noexcept{};
+    assert(p.render(epoch,pins,2,mainL.data(),mainR.data(),64,false,fx,
+        nullptr,nullptr,{},{},{},hw,6));
+    assert(near(extL[63],.2f)&&near(extR[63],.1f));
+    assert((p.appliedExternalOutput(epoch,2,voice)==std::pair<int,int>{2,3}));
+    assert(p.setExternalOutput(epoch,2,voice,-1,-1,6));
+    assert(carry(2,epoch,6).ok());
+    assert((p.externalOutput(epoch,3,voice)==std::pair<int,int>{-1,-1}));
+    assert(p.commit(roster,req,3,epoch+1,epoch+1,true).ok());
+    assert((p.externalOutput(epoch+1,4,dormant)==std::pair<int,int>{-1,-1}));
+    std::puts("SAME_EPOCH_EXTERNAL_PUBLICATION_PCM_PASS");
+}
+
 int main() {
+    verifySameEpochExternalPublication();
     verifyLateTopologyPublicationGate();
     verifyLiveWireAdditionContinuity();
     verifyLiveParallelBusRetirement();
