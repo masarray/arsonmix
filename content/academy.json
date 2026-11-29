@@ -4781,7 +4781,7 @@
         "Anti Noiz",
         "Cleaned signal"
       ],
-      "image": null,
+      "image": "academy-editor-anti-noiz.jpg",
       "translation": "id/guide/fx-anti-noiz/",
       "controls": [
         {
@@ -4874,7 +4874,7 @@
         "Anti Noiz",
         "Sinyal terproses"
       ],
-      "image": null,
+      "image": "academy-editor-anti-noiz.jpg",
       "translation": "guide/fx-anti-noiz/",
       "controls": [
         {
@@ -4967,7 +4967,7 @@
         "Controlled reduction",
         "Output"
       ],
-      "image": null,
+      "image": "academy-editor-de-ezzer.jpg",
       "translation": "id/guide/fx-de-ezzer/",
       "controls": [
         {
@@ -5051,7 +5051,7 @@
         "Reduksi terkendali",
         "Output"
       ],
-      "image": null,
+      "image": "academy-editor-de-ezzer.jpg",
       "translation": "guide/fx-de-ezzer/",
       "controls": [
         {
@@ -5134,7 +5134,7 @@
         "Auto Ducker",
         "MAIN"
       ],
-      "image": null,
+      "image": "academy-editor-auto-ducker.jpg",
       "translation": "id/guide/fx-auto-ducker/",
       "controls": [
         {
@@ -5222,7 +5222,7 @@
         "Auto Ducker",
         "MAIN"
       ],
-      "image": null,
+      "image": "academy-editor-auto-ducker.jpg",
       "translation": "guide/fx-auto-ducker/",
       "controls": [
         {

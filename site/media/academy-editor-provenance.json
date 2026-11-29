@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "images": [
+    {
+      "slug": "anti-noiz",
+      "width": 572,
+      "height": 737,
+      "sha256": "9d6277ba99aef6b74eaa1f8c596294f993d2210fa369e6fedcbf9db08f3f9215",
+      "bytes": 69599,
+      "sourceCommit": "20b9a98086c8a0b71ffbe2e313fd12635df7ff79",
+      "mode": "approved editor Chromium fixture; not Windows/PCM",
+      "file": "academy-editor-anti-noiz.jpg",
+      "checkoutSha": "19dfaf7570de840c7625e98b0b91bdbe0167c056",
+      "workflowRun": 46224934567,
+      "jobId": 141227740677,
+      "gitBlob": "ce9b14176b0dcb91d8426e333f6561ebe54de648",
+      "actualWindowsScreenshot": false,
+      "audioOrHardwareVerifiedByImage": false
+    },
+    {
+      "slug": "auto-ducker",
+      "width": 720,
+      "height": 409,
+      "sha256": "07ae675b1a901c1d290b837173f07b8341fa64ce93bad5607902841079f73a9b",
+      "bytes": 53319,
+      "sourceCommit": "20b9a98086c8a0b71ffbe2e313fd12635df7ff79",
+      "mode": "approved editor Chromium fixture; not Windows/PCM",
+      "file": "academy-editor-auto-ducker.jpg",
+      "checkoutSha": "19dfaf7570de840c7625e98b0b91bdbe0167c056",
+      "workflowRun": 46224934567,
+      "jobId": 141227740677,
+      "gitBlob": "ae3834918e2bea21575fce689637121ad5a49d85",
+      "actualWindowsScreenshot": false,
+      "audioOrHardwareVerifiedByImage": false
+    },
+    {
+      "slug": "de-ezzer",
+      "width": 640,
+      "height": 531,
+      "sha256": "f31562749f729be47c1d8e95ef946dcbe1d921c919c70be3fe037d89fecac9e4",
+      "bytes": 64061,
+      "sourceCommit": "20b9a98086c8a0b71ffbe2e313fd12635df7ff79",
+      "mode": "approved editor Chromium fixture; not Windows/PCM",
+      "file": "academy-editor-de-ezzer.jpg",
+      "checkoutSha": "19dfaf7570de840c7625e98b0b91bdbe0167c056",
+      "workflowRun": 46224934567,
+      "jobId": 141227740677,
+      "gitBlob": "8c56cb5bb2e482eca6210568e013f3ba0390b2d2",
+      "actualWindowsScreenshot": false,
+      "audioOrHardwareVerifiedByImage": false
+    }
+  ]
+}

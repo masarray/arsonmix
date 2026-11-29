@@ -25,6 +25,9 @@ IMAGES = {"console-overview.jpg": (1920, 1032),
 IMAGES.update({f["image"]: (f["width"], f["height"]) for f in FX_PAGES})
 IMAGES["factory-arsoncomp-full.png"] = (612, 580)
 IMAGES["factory-arsonverb-v1.0.1.png"] = (1180, 545)
+IMAGES["academy-editor-anti-noiz.jpg"] = (572, 737)
+IMAGES["academy-editor-auto-ducker.jpg"] = (720, 409)
+IMAGES["academy-editor-de-ezzer.jpg"] = (640, 531)
 ANNOTATIONS = {"console-overview.jpg":[[11,28,"INPUT GAIN","GAIN input"],[32,40,"WIRE","WIRE"],[15,72,"FADER","FADER"],[95,66,"MAIN","MAIN"]],"console-routing.jpg":[[23,24,"INPUT GAIN","GAIN input"],[35,55,"WIRE","WIRE"],[61,82,"PAN / MUTE / SOLO","PAN / MUTE / SOLO"]],"console-faders.jpg":[[23,13,"MUTE / SOLO / PFL","MUTE / SOLO / PFL"],[37,19,"LEVEL READOUT","BACAAN LEVEL"],[39,48,"FADER","FADER"],[48,65,"METER","METER"]],"fx-editor-compressor.jpg":[[5,28,"RATIO","RATIO"],[5,56,"THRESHOLD","THRESHOLD"],[42,46,"TRANSFER CURVE","KURVA TRANSFER"],[61,42,"IN / OUT / GR","IN / OUT / GR"],[74,35,"GAIN","GAIN"],[88,35,"MIX","MIX"],[74,61,"ATTACK","ATTACK"],[88,61,"RELEASE","RELEASE"],[5,82,"KNEE","KNEE"]]}
 KINDS = {"tutorial", "explanation", "reference", "how-to"}
 FX_ROUTES = {"effects/" + x["slug"] + "/" for x in FX_PAGES}
@@ -493,6 +496,10 @@ def screen_figure(route, article, id_lang):
         caption = ("Screenshot dokumentasi ArSonComp upstream v0.2.0; bukan capture host ArSonMix terpasang." if id_lang else "Upstream ArSonComp v0.2.0 documentation capture; not a capture of the installed ArSonMix host.")
     if name == "factory-arsonverb-v1.0.1.png":
         caption = ("Screenshot dokumentasi ArSonVerb v1.0.1 upstream; bukan capture host terpasang." if id_lang else "Upstream ArSonVerb v1.0.1 documentation screenshot; not installed-host capture.")
+    if name.startswith("academy-editor-"):
+        caption = ("Editor ArSonMix aktual dari Chromium QA dengan data fixture; bukan screenshot Windows atau bukti audio aktif." if id_lang else "Actual ArSonMix editor rendered in Chromium QA with fixture data; not a Windows screenshot or active audio evidence.")
+        if name == "academy-editor-auto-ducker.jpg":
+            caption += (" Status CHECK EDIT adalah skenario uji." if id_lang else " CHECK EDIT is a test scenario.")
     points = ANNOTATIONS.get(name, [])
     # SVG overlay has a stable viewBox and no inline CSS (compatible with static CSP).
     markers = ''

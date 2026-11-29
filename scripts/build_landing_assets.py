@@ -1,3 +1,4 @@
+import re
 #!/usr/bin/env python3
 """Copy the verified product landing assets, without touching /preview/ build."""
 from pathlib import Path
@@ -180,3 +181,15 @@ verb_bytes = verb_capture.read_bytes()
 if sha1(b"blob "+str(len(verb_bytes)).encode()+b"\0"+verb_bytes).hexdigest() != "34469e93150cc29affd4648f0e8668c55c753cdb":
     raise SystemExit("ArSonVerb documentation capture provenance mismatch")
 shutil.copyfile(verb_capture,target_media/verb_capture.name)
+
+# Verified public product pixels imported from exact-checkout Chromium QA.
+academy_capture_manifest = source_media / "academy-editor-provenance.json"
+for rec in json.loads(academy_capture_manifest.read_text("utf-8"))["images"]:
+    name = rec["file"]
+    if not re.fullmatch(r"academy-editor-[a-z-]+\.jpg", name):
+        raise SystemExit("Invalid Academy editor filename")
+    data = (source_media/name).read_bytes()
+    if len(data) != rec["bytes"] or sha256(data).hexdigest() != rec["sha256"] or data[:3] != b"\xff\xd8\xff":
+        raise SystemExit("Academy editor capture checksum mismatch: "+name)
+    shutil.copyfile(source_media/name,target_media/name)
+shutil.copyfile(academy_capture_manifest,target_media/academy_capture_manifest.name)

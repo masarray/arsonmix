@@ -361,8 +361,8 @@ def main():
                 assert academy.url.endswith("#fx-factory")
                 academy.locator('.guide-jump a[href="#fx-library"]').click()
                 assert academy.url.endswith("#fx-library")
-                assert academy.locator(".conceptual-art").count() == 7
-                assert academy.locator(".fx-manual-grid img").count() == 10
+                assert academy.locator(".conceptual-art").count() == 4
+                assert academy.locator(".fx-manual-grid img").count() == 13
                 assert academy.locator(".factory-group .visual-lesson").count() == 3
                 assert academy.locator(".fx-library-group").count() == 6
                 academy.locator('.fx-manual-grid a[href$="guide/fx-auto-ducker/"]').click()
