@@ -89,13 +89,13 @@ SATIN_CHASSIS_CSS = """
 .app .console-pane,.app .console-body,.app .tracks-viewport{background:#24272a!important}
 .app .console-body article.strip:is(.audio,.bus,.fx,.master){
  background:var(--armix-chassis)!important;
- background-size:100% 100%,100% 100%,256px 128px,100% 100%!important;
+ background-size:100% 100%,256px 128px,100% 100%!important;
  border-right-color:var(--armix-edge-dark)!important;
  box-shadow:inset 1px 0 #575c6055,inset -1px 0 #17191b!important;
 }
 .app .console-body article.strip:is(.audio,.bus,.fx,.master).selected{
  background:var(--armix-chassis)!important;
- background-size:100% 100%,100% 100%,256px 128px,100% 100%!important;
+ background-size:100% 100%,256px 128px,100% 100%!important;
  box-shadow:inset 1px 0 #575c6055,inset -1px 0 #17191b!important;
 }
 .app .console-body article.strip:not(.selected)::after{
@@ -139,7 +139,7 @@ SATIN_CHASSIS_CSS = """
 }
 .app .console-body article.strip .fader-section{
  background:var(--armix-fader-deck)!important;
- background-size:100% 100%,100% 100%,256px 128px,100% 100%!important;
+ background-size:100% 100%,256px 128px,100% 100%!important;
  border-top-color:#575c6066!important;
  box-shadow:var(--armix-relief)!important;
 }

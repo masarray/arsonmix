@@ -45,7 +45,7 @@ def check_geometry(page,width,presentation):
   material=strip.evaluate("""e=>{
    const read=(n,p=null)=>{const s=getComputedStyle(n,p);
     return {grain:s.backgroundImage.includes('data:image/png;base64,'),
-     image:s.backgroundImage==='none',gradient:s.backgroundImage.includes('linear-gradient'),color:s.backgroundColor,shadow:s.boxShadow,pointer:s.pointerEvents,z:s.zIndex,content:s.content};};
+     image:s.backgroundImage==='none',gradient:s.backgroundImage.includes('linear-gradient'),size:s.backgroundSize,color:s.backgroundColor,shadow:s.boxShadow,pointer:s.pointerEvents,z:s.zIndex,content:s.content};};
    return {body:read(e),...Object.fromEntries(
     ['route-section','pan-section','send-section','switch-section','fader-section',
      'fader-workspace','fader-box','fader-head','meter-box','bottom-section']
@@ -53,7 +53,7 @@ def check_geometry(page,width,presentation):
     cavity:read(e.querySelector('.fader-box'),'::before'),glass:read(e.querySelector('.meter-box'),'::after')};
   }""")
   for k in ('body','switch-section','fader-section'):
-   assert material[k]['grain'],(width,presentation,k,material[k])
+   assert material[k]['grain'] and material[k]['size'].split(', ')[1]=='256px 128px',(width,presentation,k,material[k])
   for k in ('route-section','pan-section','send-section','bottom-section','fader-workspace'):
    assert material[k]['image'] and material[k]['color']=='rgba(0, 0, 0, 0)',(width,presentation,k,material[k])
   assert material['fader-box']['color']=='rgb(40, 43, 45)',(width,presentation,material['fader-box'])
