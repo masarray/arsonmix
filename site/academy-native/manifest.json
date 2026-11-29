@@ -62,5 +62,23 @@
     "run": 46228403960,
     "kind": "actual-screenshot-slideshow",
     "durationSeconds": 20
+  },
+  {
+    "name": "first-mix.smix",
+    "size": 8077,
+    "sha256": "7a1398d868907006d4b79b0ce7444afb22fb2c0a3a490754162c49d73ac55cc4",
+    "source": "fd0060be1ea6e0287da93ca6acf4ffb59307a569",
+    "job": 141237875975,
+    "run": 46228197428,
+    "kind": "native-windows-session-roundtrip"
+  },
+  {
+    "name": "vocal-compressor.smix",
+    "size": 8132,
+    "sha256": "672e0f7fbad690a97ca77d87382bd4889e7ef5d75e291f378ee223362764d1b5",
+    "source": "fd0060be1ea6e0287da93ca6acf4ffb59307a569",
+    "job": 141237875975,
+    "run": 46228197428,
+    "kind": "native-windows-session-roundtrip"
   }
 ]

@@ -1774,14 +1774,6 @@ if(BUILD_TESTING)
   target_compile_features(ARMixDurableMixerSessionTests PRIVATE cxx_std_20)
   target_compile_definitions(ARMixDurableMixerSessionTests PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1)
   add_test(NAME P0DynamicMixerSessionDocumentAndCrashSafeRecovery COMMAND ARMixDurableMixerSessionTests)
-  # Developer-only offline Academy export; never packaged with ArSonMix.
-  juce_add_console_app(ARMixAcademySessionExport PRODUCT_NAME "ArSonMix Academy Session Export")
-  target_sources(ARMixAcademySessionExport PRIVATE tools/academy/export_sessions.cpp)
-  target_link_libraries(ARMixAcademySessionExport PRIVATE
-      ARMixArVerbCore juce::juce_audio_devices juce::juce_audio_processors juce::juce_cryptography juce::juce_recommended_config_flags)
-  target_compile_features(ARMixAcademySessionExport PRIVATE cxx_std_20)
-  target_compile_definitions(ARMixAcademySessionExport PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1)
-
   # H1 OS-global shortcut registration and stable identity are control-only.
   juce_add_console_app(ARMixNativeHotkeyTests PRODUCT_NAME "ArSonMix Native Hotkey Registry Tests")
   target_sources(ARMixNativeHotkeyTests PRIVATE tests/native_hotkey_registry_test.cpp

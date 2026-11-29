@@ -460,6 +460,14 @@ def main():
             nojs.goto(site+"id/effects/compressor/")
             assert nojs.locator("html").get_attribute("lang") == "id"
             assert nojs.locator(".detail-preview img").count() == 1
+            for prefix in ("","id/"):
+                nojs.goto(site+prefix+"learn/quick-start/")
+                assert nojs.locator('#visual-walkthrough video[controls][preload="none"]').count()==1
+                assert nojs.locator('#visual-walkthrough video track[kind="captions"]').count()==2
+                assert nojs.locator('#sample-session a[download][href$="first-mix.smix"]').count()==1
+                nojs.goto(site+prefix+"guide/fx-compressor/")
+                assert nojs.locator('#sample-session a[download][href$="vocal-compressor.smix"]').count()==1
+                assert nojs.locator('audio[controls][preload=none]').count()==4
             nojs.goto(site+"guide/fx-compressor/")
             assert nojs.locator(".lab-example").is_visible()
             assert not nojs.locator(".lab-interactive").is_visible()

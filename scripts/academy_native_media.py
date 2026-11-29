@@ -11,7 +11,7 @@ def verify_media():
     rows=json.loads((MEDIA/"manifest.json").read_text("utf-8"))
     items={x["name"]:x for x in rows}
     expected={key+"-"+side+".wav" for key in AUDIO_KEYS for side in ("dry","wet")}
-    expected.add("first-mix-walkthrough.webm")
+    expected.update(("first-mix-walkthrough.webm","first-mix.smix","vocal-compressor.smix"))
     if len(rows)!=len(items) or not expected.issubset(items):
         raise ValueError("Incomplete native audio evidence")
     for name,row in items.items():
@@ -30,6 +30,11 @@ def verify_media():
     video=items["first-mix-walkthrough.webm"]
     if video["kind"]!="actual-screenshot-slideshow" or video["durationSeconds"]!=20 or not (MEDIA/video["name"]).read_bytes().startswith(bytes.fromhex("1a45dfa3")):
         raise ValueError("Invalid tutorial video evidence")
+    for name in ("first-mix.smix","vocal-compressor.smix"):
+        row=items[name]
+        doc=json.loads((MEDIA/name).read_text("utf-8"))
+        if row["kind"]!="native-windows-session-roundtrip" or doc.get("logicalOnly") is not True or doc.get("pluginState")!={} or doc.get("binding",{}).get("backend") or doc.get("binding",{}).get("playback") or doc.get("outputs",{}).get("active")!=0:
+            raise ValueError("Unsafe sample session: "+name)
     return items
 def build_native_media(out):
     items=verify_media()

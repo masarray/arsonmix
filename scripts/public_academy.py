@@ -1049,6 +1049,21 @@ def write_walkthrough_captions(out):
         (out/("first-mix-"+lang+".vtt")).write_text(text,encoding="utf-8")
 
 
+SAMPLE_SESSIONS = {
+    "learn/quick-start/": ("first-mix.smix", "First mix — vocal and backing", "Mix pertama — vokal dan musik",
+        "Named Vocal and Backing channels for a first routing exercise.",
+        "Channel Vocal dan Backing sudah diberi nama untuk latihan routing pertama."),
+    "guide/fx-compressor/": ("vocal-compressor.smix", "Vocal compressor exercise", "Latihan compressor vokal",
+        "Adds a planned built-in compressor reference to Vocal. Set the compressor parameters after opening; no saved processor-state blob.",
+        "Menambahkan referensi compressor bawaan pada Vocal. Atur parameter setelah membuka; tidak menyimpan blob state processor."),
+}
+
+def sample_session_block(route, id_lang):
+    name,en,indo,desc,desc_id = SAMPLE_SESSIONS[route.removeprefix("id/")]
+    return '<section class="practice-block" id="sample-session"><h2>'+("Sample session" if not id_lang else "Contoh sesi")+'</h2><h3>'+esc(indo if id_lang else en)+'</h3><p>'+esc(desc_id if id_lang else desc)+'</p><p>'+(
+        "Dibuat dan diuji buka ulang dengan codec native Windows ArSonMix pada commit sumber yang tercatat. Sesi offline, tanpa binding perangkat atau plugin eksternal, MAIN muted. Belum diuji pada installer publik tertentu. Simpan cadangan sesi Anda, buka file melalui aplikasi, pilih perangkat dan cek routing sebelum mengaktifkan MAIN."
+        if id_lang else "Created and reopened with the native Windows ArSonMix codec at the recorded source commit. Offline session, no device binding or external plugins, MAIN muted. Not verified against a particular public installer. Back up your existing session, open the file in the app, select devices and verify routing before enabling MAIN.")+'</p><p>'+link(route,"academy-media/"+name,("Unduh "+name if id_lang else "Download "+name),' download')+' · '+link(route,"academy-media/native-provenance.json","Provenance" if not id_lang else "Sumber dan checksum")+'</p></section>'
+
 def article_page(route, article, articles, public_url):
     lang = lang_of(route)
     id_lang = lang == "id"
@@ -1061,6 +1076,8 @@ def article_page(route, article, articles, public_url):
         toc += '<li><a href="#learning-lab">'+("Lab konsep" if id_lang else "Concept lab")+'</a></li>'
     if route.removeprefix("id/") in DEMO_ROUTES:
         toc += '<li><a href="#audio-demo">'+("Demo audio" if id_lang else "Audio demonstration")+'</a></li>'
+    if route.removeprefix("id/") in SAMPLE_SESSIONS:
+        toc += '<li><a href="#sample-session">'+("Contoh sesi" if id_lang else "Sample session")+'</a></li>'
     if route.removeprefix("id/") == "learn/quick-start/":
         toc += '<li><a href="#visual-walkthrough">'+("Tutorial visual" if id_lang else "Visual tutorial")+'</a></li>'
     if article.get("practice"):
@@ -1100,6 +1117,8 @@ def article_page(route, article, articles, public_url):
         body += demo_block(route,id_lang)
     if route.removeprefix("id/") == "learn/quick-start/":
         body += walkthrough_block(route,id_lang)
+    if route.removeprefix("id/") in SAMPLE_SESSIONS:
+        body += sample_session_block(route,id_lang)
     if article.get("practice"):
         body += practice_block(article, id_lang)
         body += '<p class="practice-download">'+link(route,route+"practice.txt","Unduh langkah latihan (.txt)" if id_lang else "Download practice steps (.txt)",' download')+'</p>'
