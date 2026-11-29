@@ -104,7 +104,12 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertIn('id="getting-started"', html)
             self.assertIn('id="feedback"', html)
             self.assertIn("ArSonMix WIRE routing and input gain close-up", html)
-            self.assertIn("Discover the sound, controls and creative possibilities", html)
+            # Assert discovery functionality, not the wording of marketing copy.
+            # The complete library must be discoverable without JS.
+            self.assertRegex(html, r'href=["\']\./effects/(?:#fx-library)?["\']')
+            library = DIST / "effects/index.html"
+            self.assertTrue(library.is_file())
+            self.assertIn('id="fx-library"', library.read_text("utf-8"))
             self.assertIn("issues/new?template=01_bug_report.yml", html)
             self.assertIn("issues/new?template=02_feature_request.yml", html)
             self.assertIn("prefers-reduced-motion", css)
