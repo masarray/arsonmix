@@ -18,7 +18,7 @@ SIZES = [(1366, 768), (1666, 888), (1711, 1005), (1920, 1080)]
 
 
 def audit_geometry(page, title):
-    problems = page.evaluate("""() => {
+    problems = page.evaluate("""(published) => {
         const r=e=>e.getBoundingClientRect();
         const strips=[...document.querySelectorAll('#tracks .strip')];
         const m=document.querySelector('#master .strip');
@@ -80,13 +80,17 @@ def audit_geometry(page, title):
         const well=strips[0].querySelector('.fader-box');
         const before=getComputedStyle(well,'::before');
         const wellRgb=(before.backgroundColor.match(/[0-9]+/g)||[]).slice(0,3).map(Number);
+        const darkWell=wellRgb.length===3&&Math.max(...wellRgb)<=46&&Math.min(...wellRgb)>=4;
+        const historicalFlat=before.backgroundImage==='none'&&darkWell;
         const satinRecess=before.backgroundImage.includes('data:image/png;base64,')&&
-           before.backgroundImage.includes('linear-gradient')&&wellRgb.length===3&&
-           Math.max(...wellRgb)<=46&&Math.min(...wellRgb)>=4;
-        // V2.4 owner-directed material change: preserve geometry/aperture
-        // but replace flat graphite with a shaded recessed brushed pocket.
-        if(!satinRecess || !before.boxShadow.includes('inset'))
-            problems.push('recessed brushed fader cavity missing');
+           before.backgroundImage.includes('linear-gradient')&&darkWell;
+        // This suite deliberately exercises two different source stages:
+        // locked historical authoring HTML and current assembled publication.
+        if(!(published?satinRecess:historicalFlat)||!before.boxShadow.includes('inset'))
+            problems.push((published?'recessed brushed':'historical flat graphite')+
+              ' fader cavity missing; color='+before.backgroundColor+
+              ' gradient='+before.backgroundImage.includes('linear-gradient')+
+              ' shadow='+before.boxShadow);
         if(Math.abs(parseFloat(getComputedStyle(well,'::after').width)-5)>.7)
             problems.push('original 5px fader tail aperture missing');
         if(!getComputedStyle(strips[0]).boxShadow.includes('inset'))
@@ -100,7 +104,7 @@ def audit_geometry(page, title):
                 problems.push('rail/channel row misalign '+name+': '+a.top+'-'+a.bottom+' vs '+b.top+'-'+b.bottom);
         }
         return [...new Set(problems)];
-    }""")
+    }""",page.url==PUBLIC.as_uri())
     assert not problems, title + ":\n" + "\n".join(problems)
 
 
