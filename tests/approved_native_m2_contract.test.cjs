@@ -3004,6 +3004,62 @@ test("M3 native-only Pages scope performs real bridge projection, fader intent a
  ackGain(preserved);newest.graph.channels[0].controls.mute=true;
  listeners.get("arMixConsoleSnapshot")(newest);flushMicro();
  assert.equal(hooks.state().pending,null);
+ // Real bridge: the WIRE removal stays pending while a fader, MUTE and
+ // surviving SEND gain make progress via their own ACK/readback.
+ const live=clone(newest);live.graph.revision="16";live.graph.rosterRevision="16";
+ const source=live.graph.channels[0].id;
+ const retiringId="9223372036854775811",survivingId="9223372036854775812";
+ live.graph.edges.push(
+   {edgeId:retiringId,from:source,to:receiver.id,enabled:true,primaryOutput:false,
+     sendEnabled:true,signalKind:"AUDIO",tap:"POST_FADER",gainLinear:1},
+   {edgeId:survivingId,from:source,to:live.graph.mainChannelId,enabled:true,primaryOutput:false,
+     sendEnabled:true,signalKind:"AUDIO",tap:"PRE_FADER",gainLinear:1});
+ listeners.get("arMixConsoleSnapshot")(live);flushMicro();
+ const retiringUi=scope.edges.find(e=>e.destId===receiverUi&&e.kind==="send").id;
+ const survivingUi=scope.edges.find(e=>e.destId===scope.master.id&&e.kind==="send").id;
+ hooks.consumeWire([{type:"REMOVE",sourceId:sourceUi,edgeId:retiringUi}]);
+ const removal=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(removal.operation,"APPLY_WIRE_TRANSACTION");
+ assert.equal(removal.payload.changes[0].edgeId,retiringId);
+ gesture.value="-30";hooks.consumeField({target:gesture,type:"change"});
+ const independent=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(independent.operation,"SET_FADER");
+ assert.equal(hooks.state().primaryPending.requestId,removal.requestId);
+ assert.equal(hooks.state().independentPending.requestId,independent.requestId);
+ hooks.consumeAction(scope.tracks[0],"mute");
+ ackGain(independent);live.graph.channels[0].controls.faderDb=-30;
+ listeners.get("arMixConsoleSnapshot")(live);flushMicro();
+ const independentMute=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(independentMute.operation,"SET_MUTE");
+ assert.equal(independentMute.payload.value,false);
+ ackGain(independentMute);live.graph.channels[0].controls.mute=false;
+ listeners.get("arMixConsoleSnapshot")(live);flushMicro();
+ hooks.consumeWire([{type:"GAIN",sourceId:sourceUi,edgeId:retiringUi,levelDb:-6}]);
+ hooks.consumeWire([{type:"GAIN",sourceId:sourceUi,edgeId:survivingUi,levelDb:-6}]);
+ pump();
+ const independentGain=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(independentGain.operation,"SET_WIRE_GAIN");
+ assert.equal(independentGain.payload.edgeId,survivingId,"dependent edge cannot block surviving SEND");
+ hooks.consumeWire([{type:"GAIN",sourceId:sourceUi,edgeId:survivingUi,levelDb:0}]);
+ pump();assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.requestId,independentGain.requestId);
+ ackGain(independentGain);live.graph.edges.find(e=>e.edgeId===survivingId).gainLinear=independentGain.payload.gainLinear;
+ listeners.get("arMixConsoleSnapshot")(live);pump();
+ const restoredGain=sent.findLast(x=>x.name==="arMixConsoleIntent").payload;
+ assert.equal(restoredGain.operation,"SET_WIRE_GAIN");
+ assert.equal(restoredGain.payload.edgeId,survivingId);assert.equal(restoredGain.payload.gainLinear,1);
+ ackGain(restoredGain);live.graph.edges.find(e=>e.edgeId===survivingId).gainLinear=1;
+ listeners.get("arMixConsoleSnapshot")(live);pump();
+ assert.equal(hooks.state().pending.requestId,removal.requestId);
+ listeners.get("arMixConsoleAck")({requestId:removal.requestId,status:"ACCEPTED",errorCode:"NONE",
+   deviceEpoch:live.device.epoch,graphRevision:"17",rosterRevision:"17"});
+ const done=clone(live);done.graph.revision="17";done.graph.rosterRevision="17";
+ done.graph.edges=done.graph.edges.filter(e=>e.edgeId!==retiringId);
+ listeners.get("arMixConsoleSnapshot")(done);pump();flushMicro();
+ assert.equal(hooks.state().pending,null);
+ assert.equal(scope.tracks[0].level,-30);
+ assert.equal(scope.edges.some(e=>e.id===retiringUi),false);
+ assert.equal(sent.findLast(x=>x.name==="arMixConsoleIntent").payload.requestId,restoredGain.requestId,
+   "removed EdgeId never receives a queued scalar after commit");
 });
 
 test("P0 native FX rack and per-slot readback update mounted strip without replacing fader DOM",()=>{
@@ -5245,7 +5301,7 @@ test("MV-9B bridge uses only accepted native snapshots for global FX, fences M4 
    "globalPowerSettlement","m4SlotPowerAckResult","m4SlotPowerSettlement"])
    assert.match(bridge,new RegExp("fxRackVM\\."+name+"\\("));
  assert.match(bridge,/const current=controller\?\.state\(\)\?\.current;\s*const button=document\.getElementById\?\.\("globalFxToggle"\)/);
- assert.match(bridge,/onAccepted:\(next,confirmed\)=>\{[\s\S]*?onNativeReadback\(next,confirmed\);/);
+ assert.match(bridge,/onAccepted:\(next,confirmed,independentConfirmed\)=>\{[\s\S]*?onNativeReadback\(next,confirmed\);/);
  assert.match(bridge,/fxRackVM\.nativeEditorAckResult\(pendingFxEditorAck,null,accepted,/);
  assert.match(bridge,/if\(fresh\)p\.lease=fresh;/);
  assert.match(bridge,/pendingFxEditorAck=null;\s*nativeToast\("FX editor unavailable · accepted instance changed"\);/);
@@ -7240,7 +7296,8 @@ test("P0 input GAIN sends bounded latest native intents during pointermove",()=>
   assert.match(bridge,/latestInputGainDrafts=new Map\(\)/);
   assert.match(bridge,/requestLiveInputGain\(t,n,false\)/);
   assert.match(bridge,/requestLiveInputGain\(t,n,true\)/);
-  assert.match(bridge,/controller\.state\(\)\?\.pending\|\|pendingLogical/);
+  assert.match(bridge,/if\(nativeScalarRefreshPending\|\|!controller\|\|pendingLogical\)return/);
+  assert.match(bridge,/if\(!controller\.canDispatchScalar\(edit.operation,edit.id,\{valueDb:edit.db\}\)\)continue/);
   assert.match(bridge,/latestInputGainDrafts\.clear\(\)/);
   assert.match(bridge,/__ARMIX_NATIVE_GAIN_CANCEL__/);
   const host=read("src/Main.cpp");

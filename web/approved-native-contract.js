@@ -1021,7 +1021,8 @@
     if(!snapshot?.admitted||snapshot.retained||
        decimal(snapshot.raw?.workspaceGeneration)===null||
        p?.operation!=="APPLY_WIRE_TRANSACTION"||
-       !Array.isArray(p.payload?.changes)||!p.payload.changes.length)return null;
+       !Array.isArray(p.payload?.changes)||!p.payload.changes.length||
+       p.payload.changes.length>256)return null;
     const removed=new Set();
     for(const c of p.payload.changes){
       const matches=snapshot.graph.edges.filter(e=>e.edgeId===c.edgeId);
@@ -1053,7 +1054,7 @@
       if(!pending)return true; // original serial validation still applies
       if(pending.ack||pending.rebase||!STABLE_SCALAR_OPS.has(operation)||
          !scalarTargetLease(current,operation,id,payload))return false;
-      const removed=removalDependencies(current,pending);
+      const removed=pending.removingEdges;
       if(!removed)return false;
       if(operation==="SET_WIRE_GAIN"||operation==="SET_SEND_ENABLED")
         return !removed.has(payload.edgeId);
@@ -1102,7 +1103,9 @@
         }
       }
       if(scalarOutcome)independent=null; // release before publishing accepted readback
-      onAccepted(next,confirmed||scalarConfirmed,confirmed?scalarConfirmed:null);
+      if(confirmed&&scalarConfirmed)onAccepted(next,confirmed,scalarConfirmed);
+      else if(confirmed||scalarConfirmed)onAccepted(next,confirmed||scalarConfirmed);
+      else onAccepted(next);
       if(scalarOutcome)onIndependentSettled(p,scalarOutcome);
       if(retry)emit("arMixConsoleIntent",retry);
     }
@@ -1153,7 +1156,7 @@
       }
       // Before the structural receipt, ONLY same-topology readback may
       // advance a scalar. Never reveal a new graph on an unrelated ACK.
-      if(pending&&removalDependencies(current,pending)&&
+      if(pending?.removingEdges&&
          next.graph.revision===pending.baseGraphRevision&&
          next.graph.rosterRevision===pending.baseRosterRevision&&
          (independentSnapshotReady(next)||independentRefresh)){
@@ -1162,7 +1165,9 @@
       // Once the structural request is terminal, the independent scalar
       // still owns its original receipt/deadline. Do not admit another
       // primary transaction or use a pre-ACK snapshot as scalar proof.
-      if(!pending&&independent&&!independentSnapshotReady(next))return true;
+      if(!pending&&independent&&!independentSnapshotReady(next)&&
+         scalarTargetLease(next,independent.operation,independent.targetChannelId,
+           independent.payload)===independent.scalarLease)return true;
       if(pending?.rebase){
         const p=pending, min=p.rebase;
         // A definite native pre-application rejection, not a lost ACK or
@@ -1235,6 +1240,9 @@
     // observable controller status as a native rejection, without emitting
     // an intent, changing the accepted graph, or stranding a pending request.
     const refuseIntent = error => {
+      // A refused competing edit must not replace the structural receipt's
+      // status or reset recovery while a separate scalar owns its receipt.
+      if(independent||pending?.removingEdges)return {ok:false,error};
       lastError=error;notify();
       return {ok:false,error};
     };
@@ -1307,6 +1315,8 @@
         independent=command;
         emit("arMixConsoleIntent",msg);return {ok:true,requestId};
       }
+      if(operation==="APPLY_WIRE_TRANSACTION")
+        command.removingEdges=removalDependencies(current,command);
       pending=command;
       lastError="PENDING_NATIVE_ACK";
       emit("arMixConsoleIntent",msg);notify();return {ok:true,requestId};

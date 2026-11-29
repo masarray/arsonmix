@@ -719,9 +719,10 @@
     const state=controller?.state(),current=state?.current;
     if(nativeScalarRefreshPending||!current?.admitted)return;
     for(const [edgeId,edit] of pendingWireGains){
+      // Even a value equal to OLD readback is a newer gesture while a
+      // previous write is in flight. Do not settle/drop it prematurely.
+      if(!controller.canDispatchScalar("SET_WIRE_GAIN",edit.source,{edgeId}))continue;
       const plan=wireVM.gainDispatchPlan(current,edgeId,edit);
-      if(plan.kind==="DISPATCH"&&!controller.canDispatchScalar("SET_WIRE_GAIN",plan.source,
-        {edgeId:plan.edgeId,gainLinear:plan.gainLinear}))continue;
       pendingWireGains.delete(edgeId);
       if(plan.kind==="ROLLBACK"){
         // Stale identity, malformed gain, or duplicate EdgeId: fail closed.
@@ -6460,13 +6461,29 @@
         if(p.operation==="SET_INPUT_GAIN"||p.operation==="SET_WIRE_SUM_GAIN")
           pendingNativeGainIntent=false;
         if(error!=="ACCEPTED_READBACK"){
-          if(p.operation==="SET_WIRE_GAIN"&&!pendingWireGains.has(p.payload.edgeId))
+          const current=controller.state().current;
+          const t=scope?.tracks?.find(x=>nativeIdFor(x)===p.targetChannelId);
+          if(p.operation==="SET_WIRE_GAIN"&&!pendingWireGains.has(p.payload.edgeId)){
             wireGainVisualTargets.delete(p.payload.edgeId);
-          if(p.operation==="SET_FADER"||p.operation==="SET_PAN"){
-            for(const [key,edit] of liveFaderVisualTargets)
-              if(edit.channelId===p.targetChannelId&&!pendingNativeControl.has(key))
-                liveFaderVisualTargets.delete(key);
+            if(current){
+              scope?.syncNativeWireGains?.(nativeWireGainReadback(current));
+              paintSofGainReadback(current);
+            }
           }
+          if(p.operation==="SET_FADER"&&t&&!pendingNativeControl.has(controlKey("faderDb",t))){
+            liveFaderVisualTargets.delete(controlKey("faderDb",t));
+            paintFaderReadback(t,null,true);
+          }
+          if(p.operation==="SET_PAN"&&t&&!pendingNativeControl.has(controlKey("pan",t))){
+            const knob=document.querySelector('.strip[data-id="'+t.id+'"] .center-pan');
+            if(knob&&document.activeElement!==knob&&Number.isFinite(t.pan)){
+              knob.value=String(t.pan);
+              previewNativePan(t,knob,{type:"change",altKey:true});
+            }
+          }
+          if(p.operation==="SET_INPUT_GAIN"&&t&&
+             !latestInputGainDrafts.has(p.operation+":"+p.targetChannelId))
+            paintAcceptedInputGain(t,t.trim);
           status("Native scalar unchanged or unverified · "+error);
         }
         drainNativeScalars();
