@@ -3243,8 +3243,9 @@ private:
         const auto& pending=*pendingRetainedFxCapture_;
         const auto requestId=pending.requestId;
         const auto elapsed=monotonicMilliseconds()-pending.startedMs;
+        auto parked=error.isEmpty()?retainedSecondaryContinuity():std::optional<SecondaryContinuity>{};
         if(error.isEmpty()) {
-            auto parked=retainedSecondaryContinuity();
+            retainedOfflineFxActive_=true;
             if(parked) {
                 parked->offlineWorkspace=logicalMixer_.workspace().workspaceToken();
                 parked->offlineRevision=logicalMixer_.workspace().revision();
@@ -3252,7 +3253,6 @@ private:
                 secondaryContinuity_=std::move(*parked);
                 secondaryRetry_.fault(static_cast<std::uint64_t>(monotonicMilliseconds()));
             }
-            retainedOfflineFxActive_=true;
             retainedOfflineEpoch_=pending.epoch;
             retainedOfflineRevision_=pending.revision;
             retainedOfflineOwnerEpoch_=pending.ownerEpoch;
