@@ -72,7 +72,7 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertIn('id="effects"', html)
             self.assertIn('id="fx-gallery"', html)
             for editor in ("8d-sonku","vocal-delay","harmonice","channel-eq","compressor","graphic-eq31"):
-                self.assertIn("media/fx-editor-" + editor + ".jpg", html)
+                self.assertIn("media/academy-editor-vocal-delay-v2.jpg" if editor == "vocal-delay" else "media/fx-editor-" + editor + ".jpg", html)
             native_screens = (
                 "fx-editor-immersib-front-row-power.jpg",
                 "fx-editor-immersib-symphonic-palace.jpg",

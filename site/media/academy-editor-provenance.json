@@ -78,6 +78,21 @@
       "gitBlob": "45c9b52dc70a2ba1c9754b9cb38eca30be72fcf0",
       "actualWindowsScreenshot": false,
       "audioOrHardwareVerifiedByImage": false
+    },
+    {
+      "slug": "arson-eq",
+      "width": 900,
+      "height": 535,
+      "sha256": "feb316b36450e6bcf90e922e682efc8a912fbd321df0bfd6dc90d3819841db66",
+      "bytes": 58324,
+      "sourceCommit": "1f9513d75faea306e06bafd7b68119d4b8bef276",
+      "mode": "pinned upstream actual editor fixture; synthetic graph",
+      "file": "academy-editor-arson-eq.jpg",
+      "workflowRun": 46225650972,
+      "jobId": 141229992466,
+      "gitBlob": "1e84b0f80c0e95855f4bcb7694cbdd49e9226728",
+      "actualWindowsScreenshot": false,
+      "audioOrHardwareVerifiedByImage": false
     }
   ]
 }

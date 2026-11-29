@@ -25,6 +25,7 @@ IMAGES = {"console-overview.jpg": (1920, 1032),
 IMAGES.update({f["image"]: (f["width"], f["height"]) for f in FX_PAGES})
 IMAGES["factory-arsoncomp-full.png"] = (612, 580)
 IMAGES["factory-arsonverb-v1.0.1.png"] = (1180, 545)
+IMAGES["academy-editor-arson-eq.jpg"] = (900, 535)
 IMAGES["academy-editor-reverb-sis.jpg"] = (1120, 430)
 IMAGES["academy-editor-vocal-delay-v2.jpg"] = (1240, 600)
 IMAGES["academy-editor-anti-noiz.jpg"] = (572, 737)
@@ -508,6 +509,8 @@ def screen_figure(route, article, id_lang):
         caption = ("Capture historis editor JUCE asli dari tes Windows; bukan screenshot host terpasang atau bukti PCM." if id_lang else "Historical actual JUCE editor snapshot from a Windows test; not an installed-host screenshot or PCM evidence.")
     if route.removeprefix("id/") in ("guide/fx-reverb-sis-return/","guide/fx-vocal-delay-return/"):
         caption = ("Referensi visual editor insert terkait, bukan capture mode Return. Return wet-only; gunakan panduan routing di bawah." if id_lang else "Visual reference from the related insert editor, not a Return-mode capture. Return is wet-only; follow the routing guidance below.")
+    if name == "academy-editor-arson-eq.jpg":
+        caption = ("Renderer ArSonEQ v0.1.0 upstream yang dipin, data kurva fixture sintetis; bukan bukti audio atau host terpasang." if id_lang else "Pinned ArSonEQ v0.1.0 upstream renderer with synthetic fixture curves; not audio or installed-host evidence.")
     points = ANNOTATIONS.get(name, [])
     # SVG overlay has a stable viewBox and no inline CSS (compatible with static CSP).
     markers = ''

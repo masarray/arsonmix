@@ -101,6 +101,7 @@ class PagesPublicOriginTest(unittest.TestCase):
                 guide = articles[prefix+"guide/factory-"+slug+"/"]
                 self.assertGreaterEqual(len(guide["controls"]), 5)
                 self.assertGreaterEqual(len(guide["sections"]), 4)
+                self.assertTrue(guide["image"], "Missing FactoryFX visual reference")
         import re
         registry = (ROOT / "src/NativeBuiltInFx.h").read_text("utf-8")
         self.assertEqual(set(re.findall(r"NativeBuiltInFx\{([\w:]+),", registry)), set(NATIVE_FX_GUIDES))
@@ -110,7 +111,7 @@ class PagesPublicOriginTest(unittest.TestCase):
                 guide = articles[prefix+"guide/fx-"+slug+"/"]
                 self.assertGreaterEqual(len(guide["sections"]), 4)
                 self.assertGreaterEqual(len(guide["controls"]), 5)
-                self.assertTrue(guide["image"] or guide["flow"])
+                self.assertTrue(guide["image"], "Missing editor visual reference: "+prefix+slug)
         self.assertGreaterEqual(sum(bool(a.get('flow_checks')) for a in articles.values()), 14)
         self.assertTrue(all(a['translation'] for a in articles.values()))
         for effect_route in FX_ROUTES:

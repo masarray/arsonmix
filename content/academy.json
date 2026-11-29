@@ -5622,7 +5622,7 @@
         "EQ bands",
         "Output"
       ],
-      "image": null,
+      "image": "academy-editor-arson-eq.jpg",
       "translation": "id/guide/factory-arson-eq/",
       "controls": [
         {
@@ -5697,7 +5697,7 @@
         "Band EQ",
         "Output"
       ],
-      "image": null,
+      "image": "academy-editor-arson-eq.jpg",
       "translation": "guide/factory-arson-eq/",
       "controls": [
         {
