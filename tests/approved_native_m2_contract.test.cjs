@@ -8224,7 +8224,7 @@ test("U5 ordinary topology edits share one secondary continuity owner, no duplic
  assert.match(h,/acceptedRevision==beforeControlRevision&&engine_\.nativeTopologyMatches\(ep,rev\)/);
  assert.match(h,/engine_\.secondarySourceMatches/);
  assert.match(h,/pendingSecondaryStop_/);
- assert.equal((n.match(/result=withNativeTopologyContinuity\(ep,rev,/g)||[]).length,5);
+ assert.equal((n.match(/result=withNativeTopologyContinuity\(ep,rev,/g)||[]).length,6);
  for(const action of ["routingNativeBusCreate","routingNativeTrackDelete","routingNativeBusDelete"]){
    const start=n.lastIndexOf('if(action=="'+action+'"');
    assert.ok(start>=0);assert.match(n.slice(start,start+8500),/withNativeTopologyContinuity/);

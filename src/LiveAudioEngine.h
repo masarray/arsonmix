@@ -3039,6 +3039,26 @@ public:
             fail.error="NATIVE_TRACK_DELETE_PUBLICATION_EXCEPTION";return fail;
         }
     }
+    // The live retirement proof already declined. Prepare once for the
+    // existing physical publication gate, never start a second fade or wait
+    // for a callback on the message thread.
+    LiveDryRoutingLab::NativeBusResult removeNativeInputChannelGated(
+            std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
+            armix::mixer::ChannelId id,const std::function<bool()>& lateSecondaryGate) {
+        LiveDryRoutingLab::NativeBusResult fail;
+        fail.error="NATIVE_TRACK_DEVICE_UNAVAILABLE";
+        auto* device=deviceManager_.getCurrentAudioDevice();
+        const auto valid=[&]{
+            return device&&deviceManager_.getCurrentAudioDevice()==device&&device->isOpen()&&
+                dormantAdditionReady(ep,rev);
+        };
+        if(!lateSecondaryGate||!valid())return fail;
+        return editNativeInputTopology(ep,"NATIVE_TRACK_DEVICE_UNAVAILABLE",
+            "NATIVE_TRACK_DELETE_PUBLICATION_EXCEPTION",[&](const auto& beforePublish){
+                return dryRoutingLab_.removeNativeInputChannel(ep,rev,roster,id,
+                    true,beforePublish,0,valid);
+            },lateSecondaryGate);
+    }
     bool nativeInputPatchAdmitted(std::uint64_t ep,std::uint64_t rev,
             std::uint64_t roster,armix::mixer::ChannelId id,int l,int r,
             bool stereo,bool player=false) const noexcept {
@@ -3114,7 +3134,8 @@ public:
     }
     LiveDryRoutingLab::NativeBusResult editNativeLogicalInput(std::uint64_t ep,std::uint64_t rev,
             std::uint64_t roster,std::uint64_t logical,
-            armix::session::LogicalInputProjection::Edit edit) {
+            armix::session::LogicalInputProjection::Edit edit,
+            const std::function<bool()>& lateSecondaryGate={}) {
         return editNativeInputTopology(ep,"LOGICAL_INPUT_DEVICE_UNAVAILABLE",
             "LOGICAL_INPUT_PUBLICATION_EXCEPTION",[&](const auto& beforePublish){
                 LiveDryRoutingLab::NativeBusResult fail;fail.error="LOGICAL_INPUT_DEVICE_CHANGED";
@@ -3132,7 +3153,7 @@ public:
                    !dryRoutingLab_.matchesSessionDevice(pins))return fail;
                 return dryRoutingLab_.editNativeLogicalInput(ep,rev,roster,logical,
                     std::move(edit),live,pins,beforePublish);
-            });
+            },lateSecondaryGate);
     }
     template<class Edit>
     LiveDryRoutingLab::NativeBusResult editNativeInputTopology(

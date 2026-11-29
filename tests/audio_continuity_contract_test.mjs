@@ -404,7 +404,7 @@ test('same-format physical source retarget preserves output generation and requi
  assert.match(core,/sourceAppliedTargets_\[i\]\.store\(target,std::memory_order_release\)/);
  assert.match(lab,/nativePublisher_\.setPhysicalSource\(ep,rev,id,[\s\S]*?&reply.sourceTicket/);
  assert.match(lab,/rememberLiveSourceChange\(\)/);
- assert.match(main,/if\(liveSwitch\)return engine_\.switchNativePhysicalSource\([\s\S]*?\},liveSwitch,\{\},\[&\]\(const auto& gate\)\{[\s\S]*?engine_\.patchNativeInputSource\([\s\S]*?player,gate\);/);
+ assert.match(main,/if\(liveSwitch\)return engine_\.switchNativePhysicalSource\([\s\S]*?\},liveSwitch,\[&\]\(const auto& gate\)\{[\s\S]*?engine_\.patchNativeInputSource\([\s\S]*?player,gate\);/);
  assert.match(main,/"sourceSwitchTicket"/);
  assert.match(vm,/channel.source\?\.appliedSwitchTicket===pending.sourceSwitchTicket/);
 });
@@ -543,16 +543,31 @@ test('channel removal uses the same bounded deferred retirement slot with exact 
 
 test('structural source and active BUS preserve secondary through rejected preparation',()=>{
  const owner=main.split('NativeBusResult withNativeTopologyContinuity(')[1].split('struct PendingPhysicalBusPatch')[0];
- const gate=owner.split('const auto gate=[&]{')[1].split('if(lateEdit){')[0];
+ const gate=owner.split('const auto gate=[&]{')[1].split('if(!lateEdit)return result;')[0];
  assert.match(gate,/generation!=secondaryRetry_\.generation\(\)/);
  assert.match(gate,/engine_\.outputArmRevision\(\)!=beforeControlRevision/);
  assert.match(gate,/current->endpointId!=stream->endpointId/);
  assert.ok(gate.indexOf('return false;')<gate.indexOf('cancelSecondaryContinuity();'));
  assert.ok(gate.indexOf('cancelSecondaryContinuity();')<gate.indexOf('engine_.disarmSecondaryOutput();'));
- assert.match(owner,/result=lateEdit\(gate\);[\s\S]*?if\(!gated\)return result;/);
- assert.match(owner,/else\{\s*if\(!gate\(\)\)return result;\s*result=gatedFallback/);
+ assert.match(owner,/result=lateEdit\(gate\);[\s\S]*?if\(!gated\)\{[\s\S]*?return result;/);
+ assert.doesNotMatch(owner,/gatedFallback|if\(!gate\(\)\)/);
  const pub=read('engine/core/DynamicNativeSessionPublisher.h');
  assert.ok(pub.indexOf('prepareLatency(')<pub.indexOf('if(beforePublish&&!beforePublish())'));
  assert.ok(pub.indexOf('if(beforePublish&&!beforePublish())')<pub.indexOf('const auto status=continuous?'));
  assert.match(engine,/lateSecondaryGate&&!lateSecondaryGate\(\)\)\|\|secondaryOutput_\.armed\(\)\)return false/);
+});
+
+
+test('gated deletion fallback never waits for a second retirement and logical input shares the late owner',()=>{
+ const remove=engine.split('NativeBusResult removeNativeInputChannelGated(')[1].split('bool nativeInputPatchAdmitted(')[0];
+ assert.match(remove,/dormantAdditionReady\(ep,rev\)/);
+ assert.match(remove,/true,beforePublish,0,valid/);
+ assert.doesNotMatch(remove,/sleep_for|RetirementCommitMode::begin|removeNativeInputChannelLive/);
+ const host=main.split('if(action=="routingNativeTrackDelete")').at(-1);
+ assert.match(host,/RetirementCommitMode::begin[\s\S]*?removeNativeInputChannelGated\(ep,rev,roster,target,gate\)/);
+ assert.match(host,/RetirementCommitMode::begin[\s\S]*?target,true,false,false,gate/);
+ const logical=main.split('if(action=="routingLogicalInputEdit")').at(-1).split('if(action=="routingLogicalOutputEdit")')[0];
+ assert.match(logical,/withNativeTopologyContinuity\(ep,rev,false,[\s\S]*?std::move\(edit\),gate\)/);
+ const lab=read('src/LiveDryRoutingLab.h').split('NativeBusResult editNativeLogicalInput(')[1].split('std::uint64_t logicalInputRevision()')[0];
+ assert.match(lab,/if\(graphChanged\)\{[\s\S]*?beforePublish,sameEpochExternalCount\(ep\)/);
 });

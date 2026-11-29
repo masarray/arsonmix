@@ -4986,7 +4986,6 @@ private:
     LiveDryRoutingLab::NativeBusResult withNativeTopologyContinuity(
             std::uint64_t ep,std::uint64_t rev,bool startOnSuccess,Edit&& edit,
             bool silentAddition=false,
-            const std::function<LiveDryRoutingLab::NativeBusResult()>& gatedFallback={},
             const std::function<LiveDryRoutingLab::NativeBusResult(const std::function<bool()>&)>& lateEdit={}) {
         LiveDryRoutingLab::NativeBusResult result;
         result.error="Audio configuration is finishing";
@@ -5021,7 +5020,7 @@ private:
             const bool continuityRejected=reason=="SILENT_REMOVE_CONTINUITY_NOT_VERIFIED"||
                 reason=="DELETE_REQUIRES_MUTED_OUTPUTS_PDC_OR_ROUTING"||
                 reason=="ACTIVE_REMOVE_CONTINUITY_NOT_VERIFIED";
-            if(result.accepted||!gatedFallback||!continuityRejected||
+            if(result.accepted||!lateEdit||!continuityRejected||
                engine_.dryRoutingLabEpoch()!=ep||
                engine_.outputArmRevision()!=beforeControlRevision||
                !engine_.nativeTopologyMatches(ep,rev))return result;
@@ -5057,14 +5056,24 @@ private:
             gated=true;
             return true;
         };
-        if(lateEdit){
-            result=lateEdit(gate);
-            // A rejected preparation never changes the active endpoint or
-            // the existing recovery intent. Do not manufacture a restart.
-            if(!gated)return result;
-        }else{
-            if(!gate())return result;
-            result=gatedFallback?gatedFallback():edit();
+        if(!lateEdit)return result;
+        result=lateEdit(gate);
+        // A rejected candidate or metadata-only edit must never cause
+        // a restart. A successful registry-only change may establish the
+        // native control authority; carry its recovery identity forward.
+        if(!gated){
+            if(result.accepted&&generation==secondaryRetry_.generation()&&
+               !pendingSecondaryStop_&&engine_.dryRoutingLabEpoch()==ep&&
+               engine_.nativeTopologyMatches(ep,rev)){
+                const auto after=engine_.outputArmRevision();
+                if(pendingVendorStream_&&pendingVendorStream_->epoch==ep&&
+                   pendingVendorStream_->revision==beforeControlRevision)
+                    pendingVendorStream_->revision=after;
+                if(secondaryContinuity_&&secondaryContinuity_->epoch==ep&&
+                   secondaryContinuity_->revision==beforeControlRevision)
+                    secondaryContinuity_->revision=after;
+            }
+            return result;
         }
         const auto acceptedRevision=engine_.outputArmRevision();
         if(generation==secondaryRetry_.generation()&&!pendingSecondaryStop_&&
@@ -10343,7 +10352,11 @@ private:
             if(valid){
                 acceptedControlRequests_.add(request);
                 if(acceptedControlRequests_.size()>512)acceptedControlRequests_.remove(0);
-                result=engine_.editNativeLogicalInput(ep,rev,roster,logical,std::move(edit));
+                result=withNativeTopologyContinuity(ep,rev,false,[&]{
+                    return engine_.editNativeLogicalInput(ep,rev,roster,logical,std::move(edit));
+                },false,[&](const auto& gate){
+                    return engine_.editNativeLogicalInput(ep,rev,roster,logical,std::move(edit),gate);
+                });
             }
             auto ack=std::make_unique<juce::DynamicObject>();
             ack->setProperty("requestId",request);ack->setProperty("ok",valid&&result.accepted);
@@ -10457,7 +10470,7 @@ private:
                         ep,rev,roster,target,left,right,mode=="STEREO");
                     return engine_.patchNativeInputSource(ep,rev,roster,target,left,right,
                         mode=="STEREO"||player,player);
-                },liveSwitch,{},[&](const auto& gate){
+                },liveSwitch,[&](const auto& gate){
                     return engine_.patchNativeInputSource(ep,rev,roster,target,left,right,
                         mode=="STEREO"||player,player,gate);
                 });
@@ -10584,7 +10597,7 @@ private:
                                 wet?armix::mixer::ChannelRole::fxReturn:armix::mixer::ChannelRole::group,
                                 std::span<const armix::mixer::ChannelId>{selection},
                                 name.toStdString(),1.f,{},purpose!="AUX",silentAddition);
-                        },silentAddition,{},[&](const auto& gate){
+                        },silentAddition,[&](const auto& gate){
                             return engine_.editNativeBus(ep,rev,roster,
                                 wet?armix::mixer::ChannelRole::fxReturn:armix::mixer::ChannelRole::group,
                                 std::span<const armix::mixer::ChannelId>{selection},
@@ -10661,8 +10674,8 @@ private:
                 else result=withNativeTopologyContinuity(ep,rev,false,[&]{
                     if(silentRemoval)return engine_.removeNativeInputChannel(ep,rev,roster,target,true);
                     return engine_.removeNativeInputChannelLive(ep,rev,roster,target,armix::mixer::RetirementCommitMode::begin);
-                },true,[&]{
-                    return engine_.removeNativeInputChannel(ep,rev,roster,target);
+                },true,[&](const auto& gate){
+                    return engine_.removeNativeInputChannelGated(ep,rev,roster,target,gate);
                 });
             }
             if(valid&&juce::String(result.error?result.error:"")=="NATIVE_CHANNEL_RETIREMENT_PENDING"){
@@ -10729,9 +10742,9 @@ private:
                     if(silentRemoval)return engine_.editNativeBus(ep,rev,roster,role,
                         std::span<const armix::mixer::ChannelId>{},"",1.f,target,true,false,true);
                     return engine_.removeNativeBusLive(ep,rev,roster,role,target,armix::mixer::RetirementCommitMode::begin);
-                },true,[&]{
+                },true,[&](const auto& gate){
                     return engine_.editNativeBus(ep,rev,roster,role,
-                        std::span<const armix::mixer::ChannelId>{},"",1.f,target);
+                        std::span<const armix::mixer::ChannelId>{},"",1.f,target,true,false,false,gate);
                 });
             }
             if(valid&&juce::String(result.error?result.error:"")=="NATIVE_CHANNEL_RETIREMENT_PENDING"){
