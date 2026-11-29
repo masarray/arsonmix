@@ -156,7 +156,9 @@ with sync_playwright() as pw:
     page.wait_for_timeout(70)
     page.evaluate('''()=>{const req=events.filter(p=>p.action==='nativeDeEzzerSnapshot').at(-1);s={...s,frames:String(BigInt(s.frames)+2400n),observation:{inputDb:[-55,-30,-12,-20,-41],wetDb:[-56,-32,-20,-25,-42],essDb:-20,sidechainDb:-16,deltaDb:-24}};listeners.arMixBuiltinDeEzzerSnapshot({...req,ok:true,snapshot:s});}''')
     assert page.locator('[data-ess]').inner_text()=='-20.0'
-    assert 'Wet -20.0 dBFS' in page.locator('.band').nth(2).get_attribute('title')
+    band=page.locator('.band').nth(2)
+    assert 'Wet -20.0 dBFS' in (band.get_attribute('aria-description') or '')
+    assert band.get_attribute('title') is None, 'visual tooltip must not return'
     assert page.locator('[data-analysis-status]').inner_text()=='Measured · pre rack bypass'
     assert page.locator('[data-history] i').last.evaluate('(e)=>parseFloat(e.style.height)>0')
     assert page.locator('[data-cue="Ess"]').is_disabled()
