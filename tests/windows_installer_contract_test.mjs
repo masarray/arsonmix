@@ -35,7 +35,7 @@ test('per-user Inno Setup upgrades the same app and retains private Studio data'
 
 
 test('installer retires only allowlisted legacy paths and keeps recovery out of the normal launcher', () => {
-  const section = name => iss.split('['+name+']\n')[1].split(/^\[/m)[0];
+  const section = name => iss.replace(/\r\n/g,'\n').split('['+name+']\n')[1].split(/^\[/m)[0];
   const legacy = [
     'Start ArSonMix with Recovery Profile', 'Archive ArSonMix Mixer Session',
     'Repair ArSonMix', 'Diagnose ArSonMix Startup',
