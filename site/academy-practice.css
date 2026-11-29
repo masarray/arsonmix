@@ -4,3 +4,5 @@
 @media(max-width:700px){.lab-interactive{grid-template-columns:1fr}.practice-result{grid-template-columns:1fr}.article-layout article .practice-block,.article-layout article .learning-lab{padding:13px}}
 
 .audio-demo audio{display:block;width:100%;height:36px;margin:5px 0}.audio-demo h3{font-size:13px;margin:12px 0 0}.article-layout article .audio-demo p{font-size:13px;margin:5px 0}.practice-download{font-size:13px;margin-top:7px}
+
+.academy-walkthrough-video{display:block;width:100%;height:auto;max-width:640px;background:#10141b;border:1px solid var(--line);border-radius:var(--r-control)}

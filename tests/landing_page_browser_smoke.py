@@ -330,7 +330,34 @@ def main():
                 assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
                 assert not academy_errors, academy_errors
                 academy.screenshot(path="academy-"+label+".png",full_page=True,animations="disabled")
+                academy.goto(site+"id/learn/quick-start/")
+                video = academy.locator("#visual-walkthrough video")
+                assert video.evaluate("""async e => {
+                    e.preload='metadata'; e.load();
+                    await new Promise((resolve,reject)=>{
+                        if(e.readyState>=1)resolve();
+                        else {e.addEventListener('loadedmetadata',resolve,{once:true});e.addEventListener('error',reject,{once:true});}
+                    });
+                    return e.videoWidth===640 && e.videoHeight===360 && Math.abs(e.duration-20)<.1;
+                }""")
+                assert video.locator('track[default][srclang="id"]').count()==1
+                assert academy.locator('#sample-session a[download]').evaluate("""async a=>{
+                    const r=await fetch(a.href); const j=await r.json();
+                    return r.ok && j.logicalOnly===true && j.master.mute===true && j.outputs.active===0;
+                }""")
+                for slug in ("compressor","anti-noiz","vocal-delay"):
+                    academy.goto(site+"id/guide/fx-"+slug+"/")
+                    for audio in academy.locator('audio[src*="native-"]').all():
+                        assert audio.evaluate("""async e=>{
+                            e.preload='metadata';e.load();
+                            await new Promise((resolve,reject)=>{
+                                if(e.readyState>=1)resolve();
+                                else {e.addEventListener('loadedmetadata',resolve,{once:true});e.addEventListener('error',reject,{once:true});}
+                            });
+                            return Math.abs(e.duration-3)<.1;
+                        }""")
                 academy.goto(site+"learn/")
+                assert academy.locator("#practice-media a").count()==5
                 assert academy.locator(".path-item").count() == 6
                 academy.locator("#path-first-mix summary").click()
                 assert academy.locator("#path-first-mix ol li").count() == 6

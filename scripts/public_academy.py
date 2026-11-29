@@ -568,6 +568,15 @@ def category_page(route, articles, public_url):
                 if target.startswith("id/")==id_lang and lesson.get("lab"):
                     body += card(route,target,LABS[lesson["lab"]]["id" if id_lang else "en"][0],lesson["title"])
             body += '</ul></section>'
+            body += '<section id="practice-media"><div class="academy-heading"><h2>'+("Dengar dan praktik langsung" if id_lang else "Listen and practise")+'</h2><p>'+("Contoh DSP asli, tutorial visual, dan sesi offline teruji." if id_lang else "Actual DSP examples, visual tutorial and verified offline sessions.")+'</p></div><ul class="topics">'
+            for target,en,indo in (
+                ("learn/quick-start/#visual-walkthrough","Visual mixer tutorial","Tutorial visual mixer"),
+                ("learn/quick-start/#sample-session","First mix sample session","Contoh sesi mix pertama"),
+                ("guide/fx-compressor/#audio-demo","Compressor A/B and sample session","Compressor A/B dan contoh sesi"),
+                ("guide/fx-anti-noiz/#audio-demo","Manual Expander A/B","Manual Expander A/B"),
+                ("guide/fx-vocal-delay/#audio-demo","Vocal Delay V2 A/B","Vocal Delay V2 A/B")):
+                body += '<li class="topic">'+link(route,prefix+target,indo if id_lang else en)+'</li>'
+            body += '</ul></section>'
             body += visual_path(route,articles,prefix)
         if group == "guide":
             body += '<p class="guide-jump"><a href="#mixer-guide">'+("Kontrol mixer" if id_lang else "Mixer controls")+'</a> · <a href="#fx-library">'+("Semua manual FX" if id_lang else "All FX manuals")+'</a></p>'
@@ -1033,7 +1042,7 @@ def walkthrough_block(route, id_lang):
         "Tutorial visual: mengenal mixer" if id_lang else "Visual tutorial: explore the mixer")+'</h2><p>'+(
         "Video 20 detik tanpa narasi suara, dirangkai dari tangkapan layar editor asli. Ini bukan rekaman interaksi live; ikuti langkah lengkap di bawah."
         if id_lang else "A 20-second silent slideshow using actual mixer screenshots. This is not a live interaction recording; follow the full steps below.")+'</p>'
-    body += '<video controls preload="none" playsinline width="640" height="360" style="display:block;width:100%;height:auto;max-width:640px;background:#10141b" poster="'+esc(relative(route,"media/console-overview-960.jpg"))+'"><source src="'+esc(relative(route,"academy-media/first-mix-walkthrough.webm"))+'" type="video/webm">'
+    body += '<video controls preload="none" playsinline width="640" height="360" class="academy-walkthrough-video" poster="'+esc(relative(route,"media/console-overview-960.jpg"))+'"><source src="'+esc(relative(route,"academy-media/first-mix-walkthrough.webm"))+'" type="video/webm">'
     for lang,label in (("en","English"),("id","Bahasa Indonesia")):
         body += '<track kind="captions" src="'+esc(relative(route,"academy-media/first-mix-"+lang+".vtt"))+'" srclang="'+lang+'" label="'+label+'"'+(' default' if lang==("id" if id_lang else "en") else '')+'>'
     body += '</video><p>'+link(route,"academy-media/first-mix-walkthrough.webm","Unduh video" if id_lang else "Download video",' download')+'</p>'
