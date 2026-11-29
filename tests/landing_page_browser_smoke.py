@@ -407,7 +407,7 @@ def main():
                     assert academy.locator("#practice .practice-steps li").count() >= 3
                     assert academy.locator(".practice-download a[download]").count() == 1
                     if lab_route in ("guide/fx-compressor/","guide/fx-anti-noiz/","guide/fx-vocal-delay/"):
-                        assert academy.locator("audio[controls][preload=none]").count() == 2
+                        assert academy.locator("audio[controls][preload=none]").count() == 4
                         assert academy.locator("audio[autoplay]").count() == 0
                     assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
                     assert not academy_errors, academy_errors

@@ -5,6 +5,7 @@ import re
 import shutil
 from html import escape
 from public_fx_pages import FX_PAGES, localized_fx_item
+from academy_native_media import build_native_media
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTENT = ROOT / "content/academy.json"
@@ -984,6 +985,23 @@ def demo_block(route, id_lang):
     for side, en, indo in (("dry","Before","Sebelum"),("wet","After","Sesudah")):
         target = "academy-media/"+key+"-"+side+".wav"
         body += '<div><h3>'+ (indo if id_lang else en)+'</h3><audio controls preload="none" src="'+esc(relative(route,target))+'" aria-label="'+(indo if id_lang else en)+'"></audio><p>'+link(route,target,"Unduh WAV" if id_lang else "Download WAV",' download')+'</p></div>'
+    native = {"compression":"native-compression","expansion":"native-expansion","echo":"native-echo"}[key]
+    settings = {
+        "compression": ("Threshold −20 dB · ratio 4:1 · attack 10 ms · release 120 ms · knee 6 dB · makeup 0 dB.",
+                        "Threshold −20 dB · ratio 4:1 · attack 10 ms · release 120 ms · knee 6 dB · makeup 0 dB."),
+        "expansion": ("Manual Expander core only: threshold −32 dB · ratio 3:1 · range 30 dB · hold 50 ms. No spectral noise reduction.",
+                      "Hanya core Manual Expander: threshold −32 dB · ratio 3:1 · range 30 dB · hold 50 ms. Tanpa pengurangan noise spektral."),
+        "echo": ("Vocal Delay V2 core: 400 ms · feedback 35% · echo 50% · ping-pong · duck/filter off.",
+                 "Core Vocal Delay V2: 400 ms · feedback 35% · echo 50% · ping-pong · duck/filter off.")
+    }
+    body += '<h3>'+("Hasil DSP asli (offline)" if id_lang else "Actual DSP output (offline)")+'</h3><p>'+(
+        "Sinyal uji sintetis yang sama, diproses oleh core C++ ArSonMix; bukan suara manusia, bukan rekaman aplikasi Windows, tanpa normalisasi level."
+        if id_lang else "The same synthetic test signal, processed by ArSonMix C++ cores; not a human recording, Windows app capture or loudness-normalized demo.")+'</p><p>'+settings[key][int(id_lang)]+'</p>'
+    for side,en,indo in (("dry","Original signal","Sinyal asli"),("wet","Processed signal","Sinyal diproses")):
+        target="academy-media/"+native+"-"+side+".wav"
+        label=indo if id_lang else en
+        body += '<div><h3>'+label+'</h3><audio controls preload="none" src="'+esc(relative(route,target))+'" aria-label="'+label+'"></audio><p>'+link(route,target,"Unduh WAV" if id_lang else "Download WAV",' download')+'</p></div>'
+    body += '<p>'+link(route,"academy-media/native-provenance.json","Sumber dan checksum" if id_lang else "Source and checksums")+'</p>'
     return body+"</section>"
 
 
@@ -1094,6 +1112,7 @@ def build_academy(destination, public_url):
             (dest.parent/"practice.txt").write_text(a["title"]+"\n\n"+"\n".join(str(i)+". "+x for i,x in enumerate(q["steps"],1))+"\n\n"+q["check"]+"\n"+q["troubleshoot"]+"\n",encoding="utf-8")
     from academy_audio_examples import build_audio
     build_audio(destination/"academy-media")
+    build_native_media(destination/"academy-media")
     for prefix in ("","id/"):
         rows = [{"path":p,"title":a["title"],"summary":a["summary"],
                  "text":" ".join(s["heading"]+" "+" ".join(s["paragraphs"]) for s in a["sections"]) + " " + " ".join(c["label"]+" "+c["meaning"] for c in a.get("controls", [])) + " " + " ".join(a["flow"] + a.get("flow_checks", [])) + " " + " ".join(b["label"]+" "+" ".join(b["stages"]) for b in a.get("branches", [])) + " " + " ".join(a.get("practice", {}).get("steps", [])) + " " + a.get("practice", {}).get("check", "") + " " + a.get("practice", {}).get("troubleshoot", "")}

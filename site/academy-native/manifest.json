@@ -1,0 +1,56 @@
+[
+  {
+    "name": "native-echo-dry.wav",
+    "size": 192044,
+    "sha256": "4cf6d59aa9ff7df38f1a88b56daa2b4d3d0cf8ff8a87985eb2872734f1b4ffa5",
+    "source": "fd0060be1ea6e0287da93ca6acf4ffb59307a569",
+    "job": 141237875780,
+    "run": 46228197428,
+    "kind": "offline-core-pcm"
+  },
+  {
+    "name": "native-echo-wet.wav",
+    "size": 192044,
+    "sha256": "76998487847f1350bd8efb7e89c90c5b4b0f78d7ea9493447b86f0baf627f077",
+    "source": "fd0060be1ea6e0287da93ca6acf4ffb59307a569",
+    "job": 141237875780,
+    "run": 46228197428,
+    "kind": "offline-core-pcm"
+  },
+  {
+    "name": "native-compression-dry.wav",
+    "size": 96044,
+    "sha256": "2a3fd329ccfa66eee78213c16abf8bbe57b3a24c4e72e024d235148b594ea873",
+    "source": "fd0060be1ea6e0287da93ca6acf4ffb59307a569",
+    "job": 141237875924,
+    "run": 46228197428,
+    "kind": "offline-core-pcm"
+  },
+  {
+    "name": "native-compression-wet.wav",
+    "size": 96044,
+    "sha256": "1f377c9c338049f911b71d3e54348b2bb2b332a946989c1405aa38b3d904f3cb",
+    "source": "fd0060be1ea6e0287da93ca6acf4ffb59307a569",
+    "job": 141237875924,
+    "run": 46228197428,
+    "kind": "offline-core-pcm"
+  },
+  {
+    "name": "native-expansion-dry.wav",
+    "size": 96044,
+    "sha256": "76bff7e7f267085d8089deaaf3047f99e4b4966f374ac193bcd6d94e073cabbe",
+    "source": "fd0060be1ea6e0287da93ca6acf4ffb59307a569",
+    "job": 141237875978,
+    "run": 46228197428,
+    "kind": "offline-core-pcm"
+  },
+  {
+    "name": "native-expansion-wet.wav",
+    "size": 96044,
+    "sha256": "08beb66313d7a219d649c53aa2a4351acf70cfba958b26d88403ca3a57020628",
+    "source": "fd0060be1ea6e0287da93ca6acf4ffb59307a569",
+    "job": 141237875978,
+    "run": 46228197428,
+    "kind": "offline-core-pcm"
+  }
+]

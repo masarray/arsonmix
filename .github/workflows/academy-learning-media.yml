@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: academy-learning-media-${{ github.event.pull_request.number }}
+  group: academy-learning-media-${{ github.event.pull_request.head.sha }}
   cancel-in-progress: true
 jobs:
   dsp:
@@ -40,6 +40,8 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
+      - name: Install offline video encoder
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Render annotated visual tutorial source
         run: |
           python3 tools/academy/render_video.py academy-output
