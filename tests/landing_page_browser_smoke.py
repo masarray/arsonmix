@@ -89,6 +89,14 @@ def browser_check(page):
     check_inter(page)
     assert page.locator("#hero-download").evaluate("el => el.getBoundingClientRect().height >= 44")
     assert page.locator("#hero-download").evaluate("el => parseFloat(getComputedStyle(el).borderRadius) >= 8")
+    assert page.locator(".visual-label").evaluate("el => getComputedStyle(el).display === 'flex'")
+    assert page.locator(".visual-foot").evaluate("el => getComputedStyle(el).display === 'flex'")
+    stage_top = page.locator(".app-shot").bounding_box()["y"]
+    if page.viewport_size["width"] >= 1280:
+        assert stage_top < 420, stage_top
+    elif page.viewport_size["width"] >= 390 and page.viewport_size["width"] <= 440:
+        assert stage_top < 540, stage_top
+    assert page.locator("#hero-download").evaluate("el => getComputedStyle(el).whiteSpace === 'nowrap'")
     assert page.title() == "ArSonMix — Free and Open-Source Digital Mixer"
     assert "Windows" not in page.locator(".hero-brand-detail").inner_text()
     assert "Windows" not in page.locator(".availability-note").inner_text()
@@ -137,11 +145,10 @@ def browser_check(page):
     assert page.locator("#showcase-count").inner_text() == "2 / 3"
     viewer.locator(".viewer-close").click()
     assert not viewer.is_visible()
-    assert page.locator(".gallery img").count() == 3
+    assert page.locator(".gallery img").count() == 2
     hero_image = page.locator(".app-shot img")
     assert hero_image.get_attribute("srcset").count(" 960w") == 1
     assert hero_image.get_attribute("srcset").count(" 1440w") == 1
-    assert page.locator(".gallery-large img").get_attribute("srcset")
     assert page.locator(".gallery-pair img").first.get_attribute("srcset")
     hero_image.evaluate("img => img.decode()")
     # With width-descriptor srcset, naturalWidth is density-corrected CSS px,
@@ -150,22 +157,13 @@ def browser_check(page):
     assert hero_image.evaluate(
         "img => /\\/media\\/console-overview(?:-(?:960|1440))?\\.jpg$/.test("
         "new URL(img.currentSrc).pathname)")
-    # Public conversion path: authentic rack image, six described FX, first
-    # sound guide, and one-click feedback, on desktop AND phone.
-    assert page.locator("#effects .fx-list article").count() == 8
-    assert page.locator("#effects .fx-list article a[href^='./effects/']").count() == 8
-    assert page.locator("#effects .fx-visual img").count() == 1
-    # The effect image is intentionally lazy-loaded; bring it into the
-    # viewport before checking decoded bytes rather than racing Chromium.
-    assert (ROOT / "dist-pages/media/console-routing.jpg").is_file(), (
-        "Stage actual marketing assets before starting Chromium"
-    )
-    rack = page.locator("#effects .fx-visual img")
-    rack.scroll_into_view_if_needed()
-    page.wait_for_function(
-        "() => {const img=document.querySelector('#effects .fx-visual img'); return img && img.complete && img.naturalWidth>0;}",
-        timeout=15000,
-    )
+    # Exactly one image-led, described link per effect.
+    cards = page.locator("#effects .fx-gallery-card")
+    assert cards.count() == 8
+    assert page.locator("#effects .fx-kind").count() == 8
+    assert page.locator("#effects .fx-benefit").count() == 8
+    assert len(set(cards.evaluate_all("els => els.map(e=>e.href)"))) == 8
+    assert page.locator('#effects img[src*="fx-editor-8d-sonku.jpg"]').count() == 1
     gallery = page.locator("#fx-gallery .fx-gallery-card")
     assert gallery.count() == 6
     assert page.locator("#fx-gallery img").count() == 6

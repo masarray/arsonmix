@@ -63,7 +63,7 @@ class LandingReleaseContract(unittest.TestCase):
             self.assertEqual((base/"fonts/InterVariable.woff2").read_bytes()[:4], b"wOF2")
             self.assertIn('<script src="./showcase.js" defer></script>', html)
             self.assertEqual(html.count('id="showcase-viewer"'), 1)
-            self.assertEqual(html.count('data-showcase='), 4)
+            self.assertEqual(html.count('data-showcase='), 3)
             self.assertIn('href="./preview/"', html)
             self.assertIn('id="download"', html)
             self.assertIn("media/console-overview.jpg", html)
@@ -98,6 +98,9 @@ class LandingReleaseContract(unittest.TestCase):
             for slug in fx_slugs:
                 self.assertIn('href="./effects/' + slug + '/"', html)
             self.assertEqual(html.count('class="fx-kind"'), len(fx_slugs))
+            self.assertEqual(html.count('class="fx-benefit"'), len(fx_slugs))
+            self.assertEqual(html.count('src="./media/fx-editor-8d-sonku.jpg"'), 1)
+            self.assertEqual(html.count('src="./media/console-overview.jpg"'), 1)
             self.assertIn('id="getting-started"', html)
             self.assertIn('id="feedback"', html)
             self.assertIn("ArSonMix WIRE routing and input gain close-up", html)
