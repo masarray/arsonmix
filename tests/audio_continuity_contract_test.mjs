@@ -339,6 +339,18 @@ test('authorized MAIN rollback and saved explicit resume do not depend on captur
  assert.match(auto,/engine_\.liveOutputArmFault\(requireInput\)/);
 });
 
+test('retained ASIO pin correction never blocks verified MAIN reattach or reopens a vendor on the GUI timer',()=>{
+ const recovery=main.split('void serviceAsioMixerRestart()')[1].split('// Load only the previously committed device XML')[0];
+ const correction=recovery.slice(recovery.indexOf('if(engine_.asioRestartPinCorrection())'),
+   recovery.indexOf('const auto error=engine_.reattachRetainedAsioMixer()'));
+ assert.match(correction,/ASIO_PIN_CORRECTION_DEFERRED/);
+ assert.doesNotMatch(correction,/return;|bindFailed\(|openSelectedAudioDevice\(|driverTransaction\(/);
+ assert.match(recovery,/if\(retained && \(missingDevice \|\| directCallbackStalled_\)\)return/);
+ const reattach=engine.split('bool reattachRetainedAsioMixer()')[1].split('bool hasPristineSilentMixerAwaitingAsio()')[0];
+ assert.match(reattach,/Policy::apply\(document,inspected.live,inspected.outputs,inspected.callbackInputs,mode\).isNotEmpty\(\)/);
+ assert.match(reattach,/dryRoutingLab_\.rebindRetainedAsioSession/);
+});
+
 test('silent track and standalone AUX creation keep both output gates and existing secondary recovery lease',()=>{
  const wrapper=main.split('LiveDryRoutingLab::NativeBusResult withNativeTopologyContinuity(')[1].split('struct PendingPhysicalBusPatch')[0];
  const silent=wrapper.split('if(silentAddition){')[1].split('return result;')[0];

@@ -221,7 +221,7 @@ class PagesPublicOriginTest(unittest.TestCase):
                         dest = urlsplit(urljoin(base+route,href))
                         self.assertTrue(dest.geturl().startswith(base), (route,href))
                         target = unquote(dest.path[len(urlsplit(base).path):])
-                        self.assertIn(target, set(parsed) | FX_ROUTES | {"id/"+p for p in FX_ROUTES} | {"","id/","preview/","LICENSE.txt"} | {"media/"+name for name in IMAGES} | {p+"practice.txt" for p,a in articles.items() if a.get("practice")} | {"academy-media/"+k+"-"+s+".wav" for k in ("compression","expansion","echo","native-compression","native-expansion","native-echo") for s in ("dry","wet")} | {"academy-media/native-provenance.json", "academy-media/first-mix-walkthrough.webm","academy-media/first-mix.smix","academy-media/vocal-compressor.smix"}, (route,href))
+                        self.assertIn(target, set(parsed) | FX_ROUTES | {"id/"+p for p in FX_ROUTES} | {"","id/","preview/","LICENSE.txt"} | {"media/"+name for name in IMAGES} | {p+"practice.txt" for p,a in articles.items() if a.get("practice")} | {"academy-media/"+k+"-"+s+".wav" for k in ("compression","expansion","echo","native-compression","native-expansion","native-echo") for s in ("dry","wet")} | {"academy-media/native-provenance.json", "academy-media/first-mix-walkthrough.webm","academy-media/wire-practice.webm","academy-media/first-mix.smix","academy-media/vocal-compressor.smix"}, (route,href))
                         if target in parsed and dest.fragment:
                             self.assertIn(dest.fragment, parsed[target].ids, (route,href))
                 for prefix in ("","id/"):
@@ -241,11 +241,17 @@ class PagesPublicOriginTest(unittest.TestCase):
                 self.assertLess(sum((out/n).stat().st_size for n in ("academy.css","academy.js")),28_000)
                 self.assertLess(sum((out/n).stat().st_size for n in ("academy-practice.css","academy-lab.js")),18_000)
                 from academy_native_media import verify_media
-                self.assertEqual(len(verify_media()), 9)
+                self.assertEqual(len(verify_media()), 10)
                 for name in ("first-mix.smix","vocal-compressor.smix"):
                     self.assertTrue((out/"academy-media"/name).is_file())
                 for lang in ("en","id"):
                     self.assertTrue((out/"academy-media"/("first-mix-"+lang+".vtt")).read_text("utf-8").startswith("WEBVTT\n"))
+                    self.assertTrue((out/"academy-media"/("wire-practice-"+lang+".vtt")).read_text("utf-8").startswith("WEBVTT\n"))
+                for prefix in ("","id/"):
+                    self.assertIn("academy-editor-reverb-sis-return.jpg",(out/prefix/"guide/fx-reverb-sis-return/index.html").read_text("utf-8"))
+                    self.assertIn("academy-editor-vocal-delay-return.jpg",(out/prefix/"guide/fx-vocal-delay-return/index.html").read_text("utf-8"))
+                    self.assertIn("wire-practice.webm",(out/prefix/"guide/wire-routing/index.html").read_text("utf-8"))
+                    self.assertIn("v0.5.0-alpha.33",(out/prefix/"learn/quick-start/index.html").read_text("utf-8"))
                 self.assertTrue((out/"academy-media/native-provenance.json").is_file())
                 import wave
                 for key in ("compression","expansion","echo"):

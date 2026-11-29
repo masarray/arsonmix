@@ -70,7 +70,15 @@
     "source": "fd0060be1ea6e0287da93ca6acf4ffb59307a569",
     "job": 141237875975,
     "run": 46228197428,
-    "kind": "native-windows-session-roundtrip"
+    "kind": "native-windows-session-roundtrip",
+    "releaseQualification": {
+      "tag": "v0.5.0-alpha.33",
+      "source": "213d2a4b861cd592c41c3ce6a4b318bf347b9e7b",
+      "run": 46231008771,
+      "job": 141246562061,
+      "scope": "Windows source-tag native codec readFile and workspace reload; not installed binary or physical device FAT",
+      "sha256": "7a1398d868907006d4b79b0ce7444afb22fb2c0a3a490754162c49d73ac55cc4"
+    }
   },
   {
     "name": "vocal-compressor.smix",
@@ -79,6 +87,48 @@
     "source": "fd0060be1ea6e0287da93ca6acf4ffb59307a569",
     "job": 141237875975,
     "run": 46228197428,
-    "kind": "native-windows-session-roundtrip"
+    "kind": "native-windows-session-roundtrip",
+    "releaseQualification": {
+      "tag": "v0.5.0-alpha.33",
+      "source": "213d2a4b861cd592c41c3ce6a4b318bf347b9e7b",
+      "run": 46231008771,
+      "job": 141246562061,
+      "scope": "Windows source-tag native codec readFile and workspace reload; not installed binary or physical device FAT",
+      "sha256": "672e0f7fbad690a97ca77d87382bd4889e7ef5d75e291f378ee223362764d1b5"
+    }
+  },
+  {
+    "name": "wire-practice.webm",
+    "size": 221970,
+    "sha256": "c6cc73330cb22e71caf3cc6682a63699c7473bd2a669dd23b0dada9bc2b2f1a5",
+    "source": "a3963e4cf93795378a78a1506e1d6f77fc8009f4",
+    "run": 46231107056,
+    "job": 141246871446,
+    "kind": "actual-chromium-interaction",
+    "durationSeconds": 18.125,
+    "width": 1280,
+    "height": 686,
+    "chapters": [
+      {
+        "key": "preview",
+        "start": 0,
+        "end": 3.322
+      },
+      {
+        "key": "wire",
+        "start": 3.322,
+        "end": 5.666
+      },
+      {
+        "key": "patch",
+        "start": 5.666,
+        "end": 10.604
+      },
+      {
+        "key": "mute",
+        "start": 10.604,
+        "end": 18.125
+      }
+    ]
   }
 ]

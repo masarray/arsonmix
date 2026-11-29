@@ -93,6 +93,40 @@
       "gitBlob": "1e84b0f80c0e95855f4bcb7694cbdd49e9226728",
       "actualWindowsScreenshot": false,
       "audioOrHardwareVerifiedByImage": false
+    },
+    {
+      "slug": "reverb-sis-return",
+      "width": 1120,
+      "height": 430,
+      "sha256": "796e3b75ed105d22d788ea4935b47b6fc9ed609681602cf308ecc4681d7c49ee",
+      "bytes": 62483,
+      "sourceCommit": "89454bb49a18f81d124d7f0d860c0d820e8ac7a8",
+      "mode": "actual native JUCE wet-only registry component snapshot",
+      "file": "academy-editor-reverb-sis-return.jpg",
+      "checkoutSha": "89454bb49a18f81d124d7f0d860c0d820e8ac7a8",
+      "workflowRun": 46231008771,
+      "jobId": 141246561895,
+      "gitBlob": "241035b2d0820e84bef61fe097ecd99a0362775d",
+      "actualWindowsScreenshot": false,
+      "audioOrHardwareVerifiedByImage": false,
+      "windowsNativeComponentSnapshot": true
+    },
+    {
+      "slug": "vocal-delay-return",
+      "width": 1240,
+      "height": 600,
+      "sha256": "a746177e5795bcf648af460dc31145729947ea113f4377e8d943fcf8671c8abb",
+      "bytes": 106717,
+      "sourceCommit": "89454bb49a18f81d124d7f0d860c0d820e8ac7a8",
+      "mode": "actual native JUCE wet-only registry component snapshot",
+      "file": "academy-editor-vocal-delay-return.jpg",
+      "checkoutSha": "89454bb49a18f81d124d7f0d860c0d820e8ac7a8",
+      "workflowRun": 46231008771,
+      "jobId": 141246561895,
+      "gitBlob": "7c31a2a2f1465232872f9de6ced1ccb795e80ae1",
+      "actualWindowsScreenshot": false,
+      "audioOrHardwareVerifiedByImage": false,
+      "windowsNativeComponentSnapshot": true
     }
   ]
 }

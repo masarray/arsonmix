@@ -12770,36 +12770,14 @@ private:
             diagnostics_.record("ASIO_BIND_NOT_READY","Waiting for verified callback/readback");
             return;
         }
-        if(const auto corrected=engine_.asioRestartPinCorrection()) {
-            if(retained) {
-                asioRecoveryGate_.bindFailed(now);
-                diagnostics_.record("ASIO_PIN_CORRECTION_DEFERRED","Apply Audio I/O to verify changed pins");
-                return;
-            }
-            if(!asioRecoveryGate_.mayChangeDriver()) {
-                asioRecoveryGate_.waitForReadback(now);
-                diagnostics_.record("ASIO_PIN_CORRECTION_DEFERRED",
-                    "Driver transaction budget exhausted for this physical epoch");
-                return;
-            }
-            const auto inputNames=device->getInputChannelNames();
-            const auto outputNames=device->getOutputChannelNames();
-            asioRecoveryGate_.driverTransaction(now);
-            const auto error=openSelectedAudioDevice("ASIO",*corrected);
-            asioRecoveryGate_.carryInternalEpoch(engine_.dryRoutingLabEpoch());
-            auto* reopened=engine_.devices().getCurrentAudioDevice();
-            if(error.isNotEmpty() || !reopened || !reopened->isOpen() ||
-               reopened->getInputChannelNames()!=inputNames ||
-               reopened->getOutputChannelNames()!=outputNames ||
-               reopened->getActiveInputChannels()!=corrected->inputChannels ||
-               reopened->getActiveOutputChannels()!=corrected->outputChannels ||
-               !engine_.authorizeRetainedAsioRestart()) {
-                diagnostics_.record("ASIO_PIN_CORRECTION_FAILED",
-                    error.isNotEmpty()?error:juce::String("Readback changed during correction"));
-                emitApprovedNativeSnapshot();
-                return;
-            }
-        }
+        // The retained graph can rebind to the actual enabled named pins
+        // without a vendor reopen. A suggested capture/output-mask change
+        // is not a reason to suspend every healthy source or MAIN.
+        // The binding policy below still rejects an unavailable MAIN pair;
+        // dormant sources remain silent until their verified pins return.
+        if(engine_.asioRestartPinCorrection())
+            diagnostics_.record("ASIO_PIN_CORRECTION_DEFERRED",
+                "Reattach verified active pins without reopening; inactive pins need Audio I/O Apply");
         // Automatic recovery must not serialize and instantiate an entire
         // retained VST3 graph on a GUI timer. Reuse exact same-format leases.
         const auto error=engine_.reattachRetainedAsioMixer()?juce::String{}:

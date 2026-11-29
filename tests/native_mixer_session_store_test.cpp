@@ -571,6 +571,17 @@ static void nativeDeviceRecovery() {
     assert(mixer.setNativeInputMix(mixer.epoch(),mixer.controlRevision(),{1},.6f,0.f));
     process(false);
     assert(outL.back()==0.f && outR.back()==0.f);
+    // Names may remain advertised even though the user has not enabled
+    // capture pins. Suggested corrections must not prevent reattachment
+    // of verified MAIN with the existing masks and leased processors.
+    juce::BigInteger suggestedCapture;
+    assert(MixerDeviceBindingPolicy::addReturningCapturePins(
+        mixer.waitingAsioInputs(),noCapture.inputNames,suggestedCapture));
+    assert(suggestedCapture.toString(16)=="6");
+    reattachAsio(noCapture,noCapture);
+    assert(mixer.channelIdPhysicalPcmActive() && mixer.waitingAsioInputCount()==1);
+    process(false);
+    assert(outL.back()==0.f && outR.back()==0.f);
     device.inputMask.setRange(1,2,true);
     reattachAsio(noCapture,reenumerated);
     assert(mixer.waitingAsioInputCount()==0);

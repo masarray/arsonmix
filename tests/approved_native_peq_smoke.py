@@ -189,13 +189,22 @@ def main():
                 document.querySelector('.mx-peq-global')).color==='rgb(56, 245, 104)'""")
             assert page.locator(".mx-peq-global").get_attribute("aria-pressed")=="true"
             power=page.locator(".mx-peq-global")
-            geometry=power.evaluate("""e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e,'::before'),f=getComputedStyle(e,'::after');
-                return {w:r.width,h:r.height,glyph:[s.width,s.height,s.left,s.top,s.transform],
-                  face:[f.width,f.height,f.left,f.top,f.transform],mask:s.maskImage,font:getComputedStyle(e).fontSize};}""")
-            assert geometry['w']==26 and geometry['h']==24,geometry
-            assert geometry['face']==['24px','24px','13px','12px','matrix(1, 0, 0, 1, -12, -12)'],geometry
-            assert all(abs(float(v.removesuffix('px'))-12.99)<.05 for v in geometry['glyph'][:2]),geometry
-            assert geometry['glyph'][2:4]==['13px','12px'] and 'data:image/svg+xml' in geometry['mask'] and geometry['font']=='0px',geometry
+            # Caption power and Close now share the owner-approved
+            # rectangular geometry; the vector power icon lives in ::after.
+            geometry=power.evaluate("""e=>{
+                const close=e.closest('.mx-peq').querySelector('.mx-peq-close');
+                const rect=el=>{const r=el.getBoundingClientRect();const s=getComputedStyle(el);
+                    return [r.width,r.height,s.borderRadius,s.borderTopWidth];};
+                const before=getComputedStyle(e,'::before'),after=getComputedStyle(e,'::after');
+                return {power:rect(e),close:rect(close),before:before.display,
+                  mask:after.maskImage,maskSize:after.maskSize,transform:after.transform,
+                  font:getComputedStyle(e).fontSize,
+                  closeIcon:getComputedStyle(close,'::after').backgroundImage};}""")
+            assert geometry['power']==geometry['close']==[24,24,'4px','1px'],geometry
+            assert geometry['before']=='none' and geometry['transform']=='none',geometry
+            assert 'data:image/svg+xml' in geometry['mask'] and 'M8.5' in geometry['mask'],geometry
+            assert geometry['maskSize']=='22px 22px' and geometry['font']=='0px',geometry
+            assert 'data:image/svg+xml' in geometry['closeIcon'],geometry
             assert power.evaluate("(el)=>getComputedStyle(el).color")=="rgb(56, 245, 104)"
             # The native EQ Power must reflect accepted insertion bypass and
             # parent rack bypass; do not derive state from optimistic clicks.
