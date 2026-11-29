@@ -125,9 +125,18 @@ def assert_command_glass(page, width):
         key=page.locator("#"+ident)
         def paint():
             return key.evaluate(r"""e=>{
-                const s=getComputedStyle(e);
-                // Evaluate computed opaque face stops in sRGB, not the rim.
-                const face=s.backgroundImage.split(/,\s*linear-gradient\(/)[0];
+                const s=getComputedStyle(e),surface=getComputedStyle(e,'::after');
+                // Actual rendered raw-text ranges and child glyph positions.
+                const inkRects=[...e.childNodes].flatMap(n=>{
+                    if(n.nodeType===Node.TEXT_NODE&&n.textContent.trim()){
+                        const range=document.createRange();range.selectNodeContents(n);
+                        return [range.getBoundingClientRect().y];
+                    }
+                    if(n.nodeType===Node.ELEMENT_NODE&&n.getClientRects().length)
+                        return [n.getBoundingClientRect().y];
+                    return [];
+                });
+                const face=surface.backgroundImage.split(/,\s*linear-gradient\(/)[0];
                 const stops=face.match(/(?:rgba?|color)\([^()]*\)/g)||[];
                 const canvas=document.createElement('canvas');
                 canvas.width=canvas.height=1;
@@ -143,11 +152,13 @@ def assert_command_glass(page, width):
                 };
                 const l=stops.map(luminance),ink=luminance(s.color);
                 const min=Math.min(...l),max=Math.max(...l);
-                return {face:s.backgroundImage,base:s.backgroundColor,
+                return {face:surface.backgroundImage,base:s.backgroundColor,
+                    travel:parseFloat(surface.top),inkRects,topPad:parseFloat(s.paddingTop),bottomPad:parseFloat(s.paddingBottom),
+                    surfaceHeight:parseFloat(surface.height),surfacePointer:surface.pointerEvents,
                     stopCount:stops.length,span:max-min,
                     contrast:Math.min(...l.map(v=>(Math.max(v,ink)+.05)/(Math.min(v,ink)+.05))),
                     textShadow:s.textShadow,
-                    shadow:s.boxShadow,ink:s.color,radius:s.borderRadius,
+                    shadow:surface.boxShadow,ink:s.color,radius:s.borderRadius,
                     h:e.getBoundingClientRect().height,
                     backdrop:s.backdropFilter,filter:s.filter,transition:s.transitionDuration,
                     animation:s.animationName,disabled:e.disabled};
@@ -181,24 +192,28 @@ def assert_command_glass(page, width):
         depth=assert_lightweight(rest)
         assert rest["h"] in (27,30) and rest["radius"]=="15px",(width,ident,"rounded crystal silhouette",rest)
         assert depth==(1 if rest["disabled"] else 3),(width,ident,"slab depth",rest)
+        assert rest["travel"]==-1 and rest["surfacePointer"]=="none",(width,ident,rest)
         if rest["disabled"]:
             continue
         # Native browser readback of the three material states.
         before=key.bounding_box()
         key.hover()
-        page.wait_for_function("""([id,shadow])=>getComputedStyle(document.getElementById(id)).boxShadow!==shadow""",arg=[ident,rest["shadow"]])
+        page.wait_for_function("""([id,shadow])=>getComputedStyle(document.getElementById(id),'::after').boxShadow!==shadow""",arg=[ident,rest["shadow"]])
         hover=paint()
         assert assert_lightweight(hover)==3,(width,ident,"hover depth",hover)
         assert hover["face"]!=rest["face"],(width,ident,"no optical hover feedback")
         page.mouse.down()
-        page.wait_for_function("""([id,shadow])=>document.getElementById(id).matches(':active')&&getComputedStyle(document.getElementById(id)).boxShadow!==shadow""",arg=[ident,hover["shadow"]])
+        page.wait_for_function("""([id,shadow])=>document.getElementById(id).matches(':active')&&getComputedStyle(document.getElementById(id),'::after').boxShadow!==shadow""",arg=[ident,hover["shadow"]])
         pressed=paint()
         assert assert_lightweight(pressed)==1,(width,ident,"pressed depth",pressed)
         assert pressed["face"]!=hover["face"],(width,ident,"no optical pressed feedback")
         assert key.bounding_box()==before,(width,ident,"glass interaction reflow")
+        assert pressed["travel"]-hover["travel"]==2 and pressed["surfaceHeight"]==hover["surfaceHeight"],(width,ident,"surface travel",pressed)
+        assert pressed["topPad"]-hover["topPad"]==2 and hover["bottomPad"]-pressed["bottomPad"]==2,(width,ident,"glyph travel padding",pressed)
+        assert len(pressed["inkRects"])==len(hover["inkRects"]) and all(abs(a-b-2)<.51 for a,b in zip(pressed["inkRects"],hover["inkRects"])),(width,ident,"ink travel",hover,pressed)
         page.mouse.move(10,100)
         page.mouse.up()
-        page.wait_for_function("""([id,shadow])=>getComputedStyle(document.getElementById(id)).boxShadow===shadow""",arg=[ident,rest["shadow"]])
+        page.wait_for_function("""([id,shadow])=>getComputedStyle(document.getElementById(id),'::after').boxShadow===shadow""",arg=[ident,rest["shadow"]])
     if width==1366:
         page.screenshot(path="operator-ux-toolbar-liquid-glass-1366.png",clip={"x":0,"y":34,"width":width,"height":42})
 
@@ -436,7 +451,7 @@ def main():
               const visible=[...bar.children].filter(el=>{
                  const r=el.getBoundingClientRect(),cs=getComputedStyle(el);
                  return el.id!=='moreTools' && r.width>0 && r.height>0 && cs.display!=='none' && cs.visibility!=='hidden' &&
-                     !el.classList.contains('armix-toolbar-divider') &&
+                     !el.classList.contains('armix-toolbar-divider') && !el.classList.contains('armix-crystal-divider') &&
                      !el.classList.contains('sep');
               }).map(el=>({id:el.id||el.textContent.trim().slice(0,12),
                   left:el.getBoundingClientRect().left,
