@@ -139,12 +139,19 @@ SATIN_CHASSIS_CSS = """
  border-color:#494e51!important;
 }
 .app .console-body article.strip .route-caption{color:#e0e3e5!important}
-.app .console-body.wire-routing-v15:not(.collapsed-send) article.strip .wire-section .wire-deck,
-.app .console-body.wire-routing-v15:not(.collapsed-send) article.strip .wire-section .wire-tray{
+/* WIRE: mounted connector plate above a machined cable pocket.
+   Distinct surface relief, same grain and fixed geometry. */
+.app .console-body.wire-routing-v15:not(.collapsed-send) article.strip .wire-section .wire-deck{
  background:var(--armix-wire-pocket)!important;
  background-size:100% 100%,256px 128px,100% 100%!important;
  box-shadow:var(--armix-fader-seat)!important;
  border-color:#17191b!important;border-bottom-color:#4c5053!important;
+}
+.app .console-body.wire-routing-v15:not(.collapsed-send) article.strip .wire-section .wire-tray{
+ background:var(--armix-chassis)!important;
+ background-size:100% 100%,256px 128px,100% 100%!important;
+ box-shadow:inset 0 1px #777c8055,inset 0 -1px #0b0d0f,0 2px 2px #0009!important;
+ border-color:#53585c!important;border-bottom-color:#101214!important;
 }
 .app .console-body article.strip .fader-section{
  background:var(--armix-fader-deck)!important;
@@ -159,16 +166,12 @@ SATIN_CHASSIS_CSS = """
  background:transparent!important;
  box-shadow:none!important;
 }
-/* Comfort instrument gap; preserve calibrated widths and travel. */
+/* 8px meter-to-pocket, 5px pocket-to-ruler, 141px total assembly.
+   Keep the 70px meter, 32px pocket and 26px scale. Restore the original
+   aperture paint from the historical fader CSS owner (no override). */
 .app .console-body[data-density="comfort"] article.strip .fader-workspace{
+ grid-template-columns:73px 32px 26px!important;
  column-gap:5px!important;
-}
-.app .console-body article.strip .fader-box::after{
- /* One continuous 5px physical aperture: a solid channel-colored floor,
-    identical above/below the cap. Cross-section depth comes from constant
-    inset sidewalls, never a vertical gradient or fader-position repaint. */
- background:var(--track-color,#6fb4c6)!important;
- box-shadow:inset 1px 0 #000e,inset -1px 0 #000e,inset 0 0 0 1px #0005!important;
 }
 .app .console-body article.strip .fader-workspace > .fader-box{
  background:#282b2d!important;
@@ -200,6 +203,17 @@ SATIN_CHASSIS_CSS = """
  border-radius:inherit;pointer-events:none;
  background:var(--armix-glass-reflection) top/100% 3px no-repeat!important;
  box-shadow:var(--armix-meter-lens-edge)!important;
+}
+/* CLIP must clear the 3px optical perimeter. Move the start of the
+   ladder and dBFS ruler together; bottom anchor and PCM state unchanged. */
+.app .console-body article.strip .meter-box :is(.peak,.peak.clipping){
+ top:5px!important;
+}
+.app .console-body article.strip .meter-box .vu-bars{
+ padding-top:16px!important;
+}
+.app .console-body article.strip .meter-box .vu-scale-travel{
+ top:16px!important;
 }
 .app .console-body article.strip .gain-tick span{color:#eff1f2}
 .app .console-body article.strip .gain-tick.major::before{background:#a0a7aa}
@@ -487,7 +501,7 @@ def apply_operator_ux(html: str, assets: Path) -> str:
         "compact title status")
     # V2.7: input-side polarity, no second switch or invented native capability.
     html = once(html, " code+='<div class=\"section route-section\"><div class=\"route-top\"><span class=\"route-indicator\">'+(t.kind==='audio'?'▥':t.kind==='bus'?'↪':t.kind==='fx'?'∿':'➜')+'</span>'+(t.safe?'<span class=\"safe-marker\" title=\"Snapshot safe · recall protected\">SAFE</span>':'')+(t.group?'<span class=\"group-indicator\" title=\"Linked group '+escapeHtml(t.group)+'\">'+escapeHtml(t.group)+'</span>':'')+(t.kind==='audio'?'<button class=\"mx-util-key\" data-util-kind=\"format\" data-action=\"format\" aria-label=\"Toggle mono stereo processing width\" aria-pressed=\"'+(t.format==='stereo')+'\" title=\"Processing width M/ST (preserves physical input source)\">'+(t.format==='mono'?'M':'ST')+'</button>':'')+(t.kind!=='master'&&wireOutgoingCount(t.id)?'<span class=\"split-count\" title=\"GUI-only routing destinations · no native PCM\">⇢'+wireOutgoingCount(t.id)+'</span>':'')+'<button class=\"mx-util-key\" data-util-kind=\"phase\" data-action=\"phase\" aria-label=\"Reverse polarity\" aria-pressed=\"'+Boolean(t.phase)+'\" title=\"Reverse polarity\">'+materialIcon(\"swap_horiz\")+'</button></div>';",
-        " code+='<div class=\"section route-section\"><div class=\"route-top\"><button class=\"mx-util-key\" data-util-kind=\"phase\" data-action=\"phase\" aria-label=\"Phase invert (reverse polarity)\" aria-pressed=\"'+Boolean(!window.__JUCE__?.backend&&t.phase)+'\" '+(window.__JUCE__?.backend?'disabled aria-description=\"Native polarity control not available\"':'aria-description=\"Reference-only polarity toggle\"')+'><svg class=\"mi-svg\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.7\" stroke-linecap=\"round\" focusable=\"false\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"7\" fill=\"none\"/><path d=\"M5 20L19 4\" fill=\"none\"/></svg></button>'+(t.safe?'<span class=\"safe-marker\" title=\"Snapshot safe · recall protected\">SAFE</span>':'')+(t.group?'<span class=\"group-indicator\" title=\"Linked group '+escapeHtml(t.group)+'\">'+escapeHtml(t.group)+'</span>':'')+(t.kind==='audio'?'<button class=\"mx-util-key\" data-util-kind=\"format\" data-action=\"format\" aria-label=\"Toggle mono stereo processing width\" aria-pressed=\"'+(t.format==='stereo')+'\" title=\"Processing width M/ST (preserves physical input source)\">'+(t.format==='mono'?'M':'ST')+'</button>':'')+(t.kind!=='master'&&wireOutgoingCount(t.id)?'<span class=\"split-count\" title=\"GUI-only routing destinations · no native PCM\">⇢'+wireOutgoingCount(t.id)+'</span>':'')+'</div>';", "move existing polarity control to input side")
+        " code+='<div class=\"section route-section\"><div class=\"route-top\"><button class=\"mx-util-key\" data-util-kind=\"phase\" data-action=\"phase\" aria-label=\"Phase invert (reverse polarity)\" aria-pressed=\"'+Boolean(!window.__JUCE__?.backend&&t.phase)+'\" '+(window.__JUCE__?.backend?'disabled aria-description=\"Native polarity control not available\"':'aria-description=\"Reference-only polarity toggle\"')+'><svg class=\"mi-svg\" viewBox=\"0 0 16 16\" width=\"14\" height=\"14\" fill=\"currentColor\" focusable=\"false\" aria-hidden=\"true\"><path fill-rule=\"evenodd\" d=\"M8 2a6 6 0 1 0 0 12A6 6 0 0 0 8 2Zm0 1.8a4.2 4.2 0 1 1 0 8.4 4.2 4.2 0 0 1 0-8.4Z\"/><path d=\"M3 14 12 1l1.5 1L4.5 15Z\"/></svg></button>'+(t.safe?'<span class=\"safe-marker\" title=\"Snapshot safe · recall protected\">SAFE</span>':'')+(t.group?'<span class=\"group-indicator\" title=\"Linked group '+escapeHtml(t.group)+'\">'+escapeHtml(t.group)+'</span>':'')+(t.kind==='audio'?'<button class=\"mx-util-key\" data-util-kind=\"format\" data-action=\"format\" aria-label=\"Toggle mono stereo processing width\" aria-pressed=\"'+(t.format==='stereo')+'\" title=\"Processing width M/ST (preserves physical input source)\">'+(t.format==='mono'?'M':'ST')+'</button>':'')+(t.kind!=='master'&&wireOutgoingCount(t.id)?'<span class=\"split-count\" title=\"GUI-only routing destinations · no native PCM\">⇢'+wireOutgoingCount(t.id)+'</span>':'')+'</div>';", "move existing polarity control to input side")
     html = once(html, " if(a==='format'&&t.kind==='audio')",
         " if(a==='phase'&&window.__JUCE__?.backend){say('Native polarity unavailable · PCM unchanged');return;}\n if(a==='format'&&t.kind==='audio')", "fail closed without native polarity ACK")
     old_title = re.compile(r'(?m)^    <div class="mixer-title">.*id="trackCount".*</div>\n')

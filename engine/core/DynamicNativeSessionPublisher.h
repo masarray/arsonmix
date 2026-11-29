@@ -143,7 +143,8 @@ public:
         } cancelResume{retirementMode==RetirementCommitMode::resume?this:nullptr};
         // A physical gate is only valid for the existing gated, non-retiring
         // path. Live continuity/fade transactions own their own boundary.
-        if(beforePublish&&(!allOutputsDisarmed||retirementMode!=RetirementCommitMode::synchronous)){
+        if(beforePublish&&(!allOutputsDisarmed||retirementMode!=RetirementCommitMode::synchronous||
+           continuousFx||retiring.value||fadeFrames||dormantRosterEdit||wireAddition||wireRemoval)){
             report.fault=Fault::invalidCandidate;return report;
         }
         // Opt-in only for an unchanged, caller-verified physical sink map.
@@ -337,7 +338,7 @@ public:
         // Only a validated competing candidate supersedes the pending fade.
         // Rejected graph compilation must not disturb unrelated live audio.
         if(stillValid&&!stillValid()){report.fault=Fault::staleDevice;return report;}
-        if(retirementMode!=RetirementCommitMode::resume)cancelDeferredRetirement();
+        if(retirementMode!=RetirementCommitMode::resume&&!beforePublish)cancelDeferredRetirement();
         // Prepare everything BEFORE starting the channel-local ramp. CONTROL
         // waits only for a bounded callback receipt; AUDIO never waits.
         auto* fading=!dormantRosterEdit&&retiring.value&&previous&&previous->graph->channelScheduled(retiring)?
@@ -407,6 +408,7 @@ public:
         // have passed. Gate physical output only at the publication edge.
         // CONTROL only; never called for a rejected candidate or RT render.
         if(beforePublish&&!beforePublish()){report.fault=Fault::staleDevice;return report;}
+        if(beforePublish)cancelDeferredRetirement(); // accepted gate may now supersede the old fade
         const auto status=continuous?
             publisher_.publishContinuous(std::move(next),expectedRevision,activeDeviceEpoch):
             publisher_.publish(std::move(next),expectedRevision,activeDeviceEpoch);

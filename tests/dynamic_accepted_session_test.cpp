@@ -1610,6 +1610,15 @@ static void verifyActiveTrackRetirementAcrossSinks() {
         false,gone,128,{},false,false,false,RetirementCommitMode::begin);};
     assert(begin().fault==Fault::retirementPending);
     assert(p.pollDeferredRetirement().fault==Fault::retirementPending);
+    // A competing candidate whose physical gate declines cannot cancel an
+    // unrelated pending channel retirement on the accepted graph.
+    int rejectedGates=0;
+    const auto reject=[&]{++rejectedGates;return false;};
+    const auto rejected=p.commit(roster,req,1,epoch,epoch,true,{},false,false,nullptr,nullptr,
+        false,{},0,{},false,false,false,RetirementCommitMode::synchronous,reject);
+    assert(rejected.fault==Fault::staleDevice&&rejectedGates==1&&p.acceptedRevision()==1);
+    assert(p.pollDeferredRetirement().fault==Fault::retirementPending);
+    std::puts("DECLINED_GATE_PRESERVES_PENDING_RETIREMENT_PASS");
     // Complete an actual prior request and leave its receipt in the audio
     // slot. A new request must NOT consume it before another callback.
     render();render();render();

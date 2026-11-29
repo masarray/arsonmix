@@ -35,6 +35,7 @@ def check_geometry(page,width,presentation):
  skin=plate.evaluate("""el=>({bg:getComputedStyle(el).backgroundImage,
      border:getComputedStyle(el).borderBottomWidth})""")
  assert 'data:image/png;base64,' in skin['bg'] and skin['border']=='1px',(width,presentation,'missing approved grain',skin['bg'][:120])
+ assert plate.evaluate("e=>getComputedStyle(e).boxShadow.split('inset').length===4"),(width,presentation,'recessed FX header')
  assert well.evaluate('e=>getComputedStyle(e).backgroundColor')=='rgb(17, 20, 22)',(width,presentation,'black inset well')
  assert page.locator('.section-rail .rail-cell.fx .rail-svg-icon').evaluate(
   "el=>Math.round(el.getBoundingClientRect().width)")==16,(width,presentation,"oversized FX rail icon")
@@ -63,12 +64,17 @@ def check_geometry(page,width,presentation):
   assert material['glass']['gradient'] and not material['glass']['grain'] and material['glass']['pointer']=='none' and material['glass']['z']=='5' and material['glass']['content']!='none',(width,presentation,material['glass'])
   assert '180deg' in strip.locator('.meter-box').evaluate("e=>getComputedStyle(e,'::after').backgroundImage") and material['glass']['size']=='100% 3px' and material['glass']['shadow'].count('inset')==3,(width,presentation,'edge-only polished lens',material['glass'])
   assert strip.locator('.fader-workspace').evaluate("e=>getComputedStyle(e).columnGap")== '5px',(width,presentation,'meter spacing')
-  assert strip.locator('.fader-box').evaluate("""e=>{const s=getComputedStyle(e,'::after'),c=getComputedStyle(e.closest('.strip')).getPropertyValue('--track-color').trim();const sample=document.createElement('span');sample.style.color=c; e.append(sample);const expected=getComputedStyle(sample).color;sample.remove();return s.backgroundImage==='none'&&s.backgroundColor===expected&&s.boxShadow.split('inset').length===4;}"""),(width,presentation,'solid channel-color slot and constant sidewalls')
+  assert strip.locator('.fader-box').evaluate("""e=>{const s=getComputedStyle(e,'::after');return s.backgroundImage.includes('linear-gradient')&&s.backgroundImage.includes('85%')&&s.backgroundImage.includes('23, 67, 84');}"""),(width,presentation,'restored original fader aperture')
+  assert strip.locator('.fader-box').bounding_box()['x']-strip.locator('.meter-box').bounding_box()['x']-strip.locator('.meter-box').bounding_box()['width']>=7.5,(width,presentation,'meter-to-fader clearance')
+  assert strip.locator('.meter-box').evaluate("""e=>{const p=e.querySelector('.peak').getBoundingClientRect(),b=e.getBoundingClientRect(),lane=e.querySelector('.meter-lane').getBoundingClientRect(),scale=e.querySelector('.vu-scale-travel').getBoundingClientRect();return p.top-b.top>=5&&lane.top-p.bottom>=2&&Math.abs(lane.top-scale.top)<=1;}"""),(width,presentation,'CLIP clearance and scale alignment')
   assert material['fader-section']['shadow'].count('inset')==3,(width,presentation,'recessed fader deck',material['fader-section'])
   if not page.locator('.console-body').evaluate("e=>e.classList.contains('collapsed-send')"):
    for k in ('.wire-deck','.wire-tray'):
     if strip.locator(k).count()==0 and strip!=root: continue # MAIN may have no patch tray
     assert strip.locator(k).first.evaluate("e=>getComputedStyle(e).backgroundImage.includes('data:image/png;base64,')"),(width,presentation,k,'legacy WIRE paint')
+   if strip.locator('.wire-tray').count() and strip.locator('.wire-deck').count():
+    assert strip.locator('.wire-tray').evaluate("e=>getComputedStyle(e).boxShadow.includes('0px 2px 2px')"),(width,presentation,'raised tray')
+    assert strip.locator('.wire-deck').evaluate("e=>getComputedStyle(e).boxShadow.split('inset').length===4"),(width,presentation,'recessed deck')
  assert page.locator('.section-rail').first.evaluate("e=>getComputedStyle(e).backgroundImage.includes('data:image/png;base64,')"),(width,presentation,'rail material')
  nav=page.locator('.window-title.armix-ribbon-nav')
  commands=page.locator('#armix-ribbon-commands')
