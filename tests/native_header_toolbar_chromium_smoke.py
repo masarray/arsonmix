@@ -31,8 +31,8 @@ def assert_ribbon_seam(page, width, *, check_pixels=False, evidence_suffix=""):
         transform:getComputedStyle(menu).transform};
     }""")
     m, f, t, tf, n = (geometry[key] for key in ("menu","face","tab","tabFace","nav"))
-    assert geometry["max"]=="38px" and geometry["transform"]=="none", (width, geometry)
-    assert all(abs(r["h"]-38)<0.1 for r in (m,f,t,tf)), (width, geometry)
+    assert geometry["max"]=="32px" and geometry["transform"]=="none", (width, geometry)
+    assert all(abs(r["h"]-32)<0.1 for r in (m,f,t,tf)), (width, geometry)
     assert max(r["y"] for r in (m,f,t,tf))-min(r["y"] for r in (m,f,t,tf))<0.25, (width, geometry)
     assert all(abs(r["bottom"]-(n["bottom"]-geometry["rail"]))<0.25 for r in (m,f,t,tf)), (width, geometry)
     assert abs(m["right"]-t["x"]-22)<0.25, (width, geometry)
@@ -162,7 +162,7 @@ def verify_bank_navigation(page, width):
     page.locator("#bankNext").evaluate("e=>e.click()")
     assert bank.input_value()==before
     if width==1366:
-        page.screenshot(path="operator-ux-toolbar-bank-disabled-1366.png",clip={"x":0,"y":40,"width":310,"height":42})
+        page.screenshot(path="operator-ux-toolbar-bank-disabled-1366.png",clip={"x":0,"y":34,"width":310,"height":42})
     multi=copy.deepcopy(state)
     multi["workspaceGeneration"]="2"
     g=multi["graph"]
@@ -185,7 +185,7 @@ def verify_bank_navigation(page, width):
     bank.select_option("0")
     assert_bank_arrows(page,pixels=True,expected_disabled=False)
     if width==1366:
-        page.screenshot(path="operator-ux-toolbar-bank-enabled-1366.png",clip={"x":0,"y":40,"width":310,"height":42})
+        page.screenshot(path="operator-ux-toolbar-bank-enabled-1366.png",clip={"x":0,"y":34,"width":310,"height":42})
     event_count=page.evaluate("()=>window.__events.filter(e=>e.name==='arMixConsoleIntent'||e.name==='arMixLogicalIntent'||e.payload?.action==='routingM4Control').length")
     names=lambda:page.locator("#tracks .strip .identity-name").all_text_contents()
     first=names()
@@ -239,7 +239,7 @@ def main():
             page.evaluate("()=>window.__nativeListeners.get('arMixRibbonWindowState')({active:true,maximised:false,fullscreen:false,minimised:false})")
             assert cap.locator("button:enabled").count()==3
             geometry=cap.locator("button").evaluate_all("""nodes=>nodes.map(e=>{const r=e.getBoundingClientRect();return {x:r.x,right:r.right,y:r.y,w:r.width,h:r.height}})""")
-            assert all(g["w"]==34 and g["h"]==38 for g in geometry),(width,geometry)
+            assert all(g["w"]==34 and g["h"]==32 for g in geometry),(width,geometry)
             assert all(abs(a["right"]-b["x"])<0.1 for a,b in zip(geometry,geometry[1:])),(width,geometry)
             assert abs(geometry[-1]["right"]-width)<.25 and abs(geometry[0]["y"])<.25,(width,geometry)
             for ident,operation in [("ribbonWinMin","MINIMISE"),("ribbonWinMax","TOGGLE_MAXIMISE"),("ribbonWinClose","CLOSE")]:
@@ -249,8 +249,30 @@ def main():
             assert page.locator("#ribbonWinMax").get_attribute("aria-label")=="Restore"
             page.evaluate("()=>window.__nativeListeners.get('arMixRibbonWindowState')({active:true,maximised:false,fullscreen:false,minimised:false})")
             assert page.locator("#ribbonWinMax").get_attribute("aria-label")=="Maximize"
-            page.locator("#ribbonWinClose").hover()
-            page.wait_for_function("""()=>getComputedStyle(document.getElementById('ribbonWinClose')).backgroundColor==='rgb(180, 66, 72)'""")
+            tools=page.locator(".armix-ribbon-nav-tools")
+            if tools.is_visible():
+                tr,cr=tools.bounding_box(),cap.bounding_box()
+                assert abs(cr["x"]-tr["x"]-tr["width"]-8)<.5,(width,tr,cr)
+            for ident,hover,pressed,ink in (
+                ("ribbonWinMin","rgb(112, 84, 37)","rgb(239, 191, 82)","rgb(54, 37, 9)"),
+                ("ribbonWinMax","rgb(40, 93, 67)","rgb(54, 198, 110)","rgb(16, 52, 31)"),
+                ("ribbonWinClose","rgb(180, 66, 72)","rgb(239, 62, 80)","rgb(49, 9, 14)")):
+                key=page.locator("#"+ident)
+                assert key.locator("svg").evaluate("e=>e.getBoundingClientRect().width")==16
+                key.hover()
+                page.wait_for_function("([id,bg])=>getComputedStyle(document.getElementById(id)).backgroundColor===bg",arg=[ident,hover])
+                before=key.bounding_box()
+                page.mouse.down()
+                page.wait_for_function("""([id,bg,ink])=>{
+                    const e=document.getElementById(id),s=getComputedStyle(e);
+                    return e.matches(':active')&&s.backgroundColor===bg&&s.color===ink;
+                }""",arg=[ident,pressed,ink])
+                assert key.bounding_box()==before,(width,ident,"pressed caption reflow")
+                if width==1366:
+                    page.screenshot(path=f"operator-ux-toolbar-{ident}-pressed.png",clip={"x":width-400,"y":0,"width":400,"height":34})
+                # Fixture emits no native operation when press is released outside.
+                page.mouse.move(10,100)
+                page.mouse.up()
             page.mouse.move(10,100)
             if width==1366:
                 page.screenshot(path="operator-ux-toolbar-window-controls-1366.png",clip={"x":width-400,"y":0,"width":400,"height":80})
@@ -332,7 +354,7 @@ def main():
                 width, "divider layout changed", metrics)
             visible = metrics["visible"]
             # V6 menu belongs to the navigation row, not the command row.
-            assert metrics['nav']['height']==40 and abs(metrics['more']['bottom']-metrics['nav']['bottom'])<=3,(width,metrics)
+            assert metrics['nav']['height']==34 and abs(metrics['more']['bottom']-metrics['nav']['bottom'])<=3,(width,metrics)
             assert page.locator('.armix-ribbon-tabs [role=tab]').count()==6
             assert_ribbon_seam(page,width,check_pixels=True)
             closed_color=assert_menu_color_role(page,"mixer",False)
