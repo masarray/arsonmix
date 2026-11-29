@@ -717,10 +717,12 @@
   }
   function flushWireGains(){
     const state=controller?.state(),current=state?.current;
-    if(nativeScalarRefreshPending||state?.pending||!current?.admitted)return;
+    if(nativeScalarRefreshPending||!current?.admitted)return;
     for(const [edgeId,edit] of pendingWireGains){
-      pendingWireGains.delete(edgeId);
       const plan=wireVM.gainDispatchPlan(current,edgeId,edit);
+      if(plan.kind==="DISPATCH"&&!controller.canDispatchScalar("SET_WIRE_GAIN",plan.source,
+        {edgeId:plan.edgeId,gainLinear:plan.gainLinear}))continue;
+      pendingWireGains.delete(edgeId);
       if(plan.kind==="ROLLBACK"){
         // Stale identity, malformed gain, or duplicate EdgeId: fail closed.
         wireGainVisualTargets.delete(edgeId);
@@ -774,13 +776,22 @@
   const desiredNativeToggles=connected?protocol.createDesiredToggleQueue():null;
   function flushNativeToggles(){
     const state=controller?.state();
-    if(nativeScalarRefreshPending||state?.pending||!state?.current?.admitted||
+    if(nativeScalarRefreshPending||!state?.current?.admitted||
        logicalView||!flags.acceptedGraphConnected)return;
-    const edit=desiredNativeToggles.take(state.current);
+    const edit=desiredNativeToggles.take(state.current,controller.canDispatchScalar);
     if(!edit)return;
     const result=controller.intent(edit.operation,edit.targetChannelId,edit.payload);
     if(result.ok)window.setTimeout(()=>controller?.expire(result.requestId),8000);
     else desiredNativeToggles.finish();
+  }
+  // Drain by existing gesture schedulers after real accepted readback.
+  // No new polling. A blocked target stays coalesced, never blocks a
+  // different eligible target within its queue.
+  function drainNativeScalars(){
+    if(pendingNativeControl.size)queueLiveControlFlush();
+    if(pendingWireGains.size)queueWireGainFlush();
+    if(latestInputGainDrafts.size)scheduleLiveInputGainFlush();
+    if(desiredNativeToggles.hasQueued())window.queueMicrotask(flushNativeToggles);
   }
   function requestNativeToggle(operation,t,edgeId){
     const snapshot=controller?.state()?.current;
@@ -792,8 +803,9 @@
   const latestInputGainDrafts=new Map();
   let gainDraftFlushScheduled=false;
   function flushLiveInputGains(){
-    if(nativeScalarRefreshPending||!controller||controller.state()?.pending||pendingLogical)return;
+    if(nativeScalarRefreshPending||!controller||pendingLogical)return;
     for(const [key,edit] of latestInputGainDrafts){
+      if(!controller.canDispatchScalar(edit.operation,edit.id,{valueDb:edit.db}))continue;
       latestInputGainDrafts.delete(key);
       if((edit.targetLease&&protocol.scalarTargetLease(controller.state()?.current,edit.operation,edit.id)!==edit.targetLease)||
          edit.epoch!==String(hardware?.device?.epoch)||
@@ -868,7 +880,7 @@
     latestInputGainDrafts.set("SET_INPUT_GAIN:"+id,{
       id,operation:"SET_INPUT_GAIN",track,db,epoch:String(hardware?.device?.epoch),
       targetLease:protocol.scalarTargetLease(controller?.state()?.current,"SET_INPUT_GAIN",id)});
-    if(final&&!controller.state()?.pending)flushLiveInputGains();
+    if(final)flushLiveInputGains();
     else scheduleLiveInputGainFlush();
     return true;
   }
@@ -889,8 +901,8 @@
     latestInputGainDrafts.set("SET_WIRE_SUM_GAIN:"+id,{
       id,operation:"SET_WIRE_SUM_GAIN",track,db,epoch:String(hardware?.device?.epoch),
       targetLease:protocol.scalarTargetLease(controller?.state()?.current,"SET_WIRE_SUM_GAIN",id)});
-    if(!controller.state()?.pending)flushLiveInputGains();
-    else scheduleLiveInputGainFlush();
+    flushLiveInputGains();
+    if(latestInputGainDrafts.size)scheduleLiveInputGainFlush();
     return true;
   }
   const intent = (operation,t,payload) => {
@@ -2524,7 +2536,8 @@
       ready:liveScalarReady(edit.parameter,edit.t),
       logical:!!logicalView,logicalPending:!!pendingLogical,
       m4Owner:edit.t?.kind==="master"||m4ControlIsOwner(),
-      nativePending:nativeScalarRefreshPending||!!controller?.state()?.pending
+      nativePending:nativeScalarRefreshPending||!controller?.canDispatchScalar(
+        edit.parameter==="pan"?"SET_PAN":"SET_FADER",nativeIdFor(edit.t))
     });
     if(plan.kind==="REJECT")return false;
     if(plan.kind==="WAIT")return null;
@@ -6441,7 +6454,24 @@
           if(edit.parameter===parameter&&edit.channelId===p.targetChannelId)return false;
         return true;
       },
-      onAccepted:(next,confirmed)=>{
+      onIndependentSettled:(p,error)=>{
+        if(p.operation==="SET_MUTE"||p.operation==="SET_SOLO"||p.operation==="SET_SEND_ENABLED")
+          desiredNativeToggles.finish();
+        if(p.operation==="SET_INPUT_GAIN"||p.operation==="SET_WIRE_SUM_GAIN")
+          pendingNativeGainIntent=false;
+        if(error!=="ACCEPTED_READBACK"){
+          if(p.operation==="SET_WIRE_GAIN"&&!pendingWireGains.has(p.payload.edgeId))
+            wireGainVisualTargets.delete(p.payload.edgeId);
+          if(p.operation==="SET_FADER"||p.operation==="SET_PAN"){
+            for(const [key,edit] of liveFaderVisualTargets)
+              if(edit.channelId===p.targetChannelId&&!pendingNativeControl.has(key))
+                liveFaderVisualTargets.delete(key);
+          }
+          status("Native scalar unchanged or unverified · "+error);
+        }
+        drainNativeScalars();
+      },
+      onAccepted:(next,confirmed,independentConfirmed)=>{
         if(pendingNativeFxPowers.size){
           const hardwareConfiguration=protocol.nativeHardwareConfiguration(next.device);
           for(const [key,pending] of pendingNativeFxPowers){
@@ -6449,6 +6479,7 @@
             if(result==="CONFIRMED"||result==="STALE")pendingNativeFxPowers.delete(key);
           }
         }
+        if(independentConfirmed)settleWireGainVisuals(next,independentConfirmed);
         onNativeReadback(next,confirmed);
         if(nativeScalarRefreshPending&&!controller?.state()?.pending){
           nativeScalarRefreshPending=false;
@@ -6459,9 +6490,10 @@
           }
         }
         desiredNativeToggles.prune(next);
-        if(desiredNativeToggles.hasQueued())window.queueMicrotask(flushNativeToggles);
+        if(!nativeScalarRefreshPending)drainNativeScalars();
         paintNativePfl(next,true);
-        if(confirmed?.operation==="SET_WIRE_GAIN")paintSofGainReadback(next);
+        if(confirmed?.operation==="SET_WIRE_GAIN"||independentConfirmed?.operation==="SET_WIRE_GAIN")
+          paintSofGainReadback(next);
         const accepted=controller?.state()?.current;
         if(fxRackVM.nativeEditorAckResult(pendingFxEditorAck,null,accepted,{
           verifiedM4:m4Verified(accepted),offline:!!logicalView,
@@ -6480,7 +6512,11 @@
         inlineFxClip?.syncBypass(activeView());
       },
       onStatus:state=>{
-        if(!state.pending)desiredNativeToggles.finish();
+        // Structural status and independent scalar settlement are distinct.
+        // A rejected removal cannot clear a different in-flight gesture.
+        const independentBusy=!!state.independentPending;
+        state={...state,pending:state.primaryPending};
+        if(!state.pending&&!independentBusy)desiredNativeToggles.finish();
         if(state.pending){
           lastRollbackError=null;
           if(["LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"].includes(state.pending.operation))
@@ -6505,7 +6541,7 @@
             return; // FX edits never optimistically change the strip model.
           }
         }
-        const settledGain=pendingNativeGainIntent&&!state.pending;
+        const settledGain=pendingNativeGainIntent&&!state.pending&&!independentBusy;
         if(settledGain){
           pendingNativeGainIntent=false;
           if(state.lastError!=="ACCEPTED_READBACK"){
@@ -6544,6 +6580,12 @@
            recovery.kind==="REBASE_CONNECTION"){
           if(state.lastError===lastRollbackError)return;
           lastRollbackError=state.lastError;
+          if(independentBusy){
+            pendingNativeWireRetract=null;activeWireAttempt=null;startupWire=null;
+            nativeScalarRefreshPending=true;
+            if(state.current)scope?.rollbackNativeWireInspector?.(nativeWireGainReadback(state.current));
+            controller.subscribe();return;
+          }
           pendingNativeWireRetract=null; // rejected routing must never reel
           activeWireAttempt=null;
           startupWire=null;
@@ -7020,6 +7062,9 @@
   }
   function dispatchControlCommand(operation,t,payload) {
     const route=controlCommandRoute(operation,t);
+    if(route==="CHANNEL_ID"&&(operation==="SET_FADER"||operation==="SET_PAN"))
+      return streamFaderControl(operation==="SET_FADER"?"faderDb":"pan",t,
+        operation==="SET_FADER"?payload.valueDb:payload.value*100,true);
     if(route==="LOGICAL"||route==="CHANNEL_ID")
       return intent(operation,t,payload);
     if(route==="M4"||route==="MAIN_HOST"){
@@ -7670,16 +7715,16 @@
         return true;
       }
       const state=controller?.state();
+      if(Array.isArray(ops)&&ops.length===1&&ops[0].type==="GAIN"){
+        if(!requestWireGain(ops[0]))status("WIRE gain unavailable · accepted parallel send required");
+        return true;
+      }
       // A first drag may arrive before SOURCE's later accepted snapshot.
       // Preserve that one operator intent; resolve only against fresh native
       // identities, never require a hidden OUT-dropdown priming operation.
       if((!flags.acceptedGraphConnected||!state?.current?.admitted||state.pending||
           activeNativeSource||nativeUiSourcePending||pendingNativeSources.size||pendingSourceQueue.size)&&
          deferStartupWire(ops,retries))return true;
-      if(Array.isArray(ops)&&ops.length===1&&ops[0].type==="GAIN"){
-        if(!requestWireGain(ops[0]))status("WIRE gain unavailable · accepted parallel send required");
-        return true;
-      }
       // Sends-on-faders' draft EdgeId is not a native identifier.
       ops=wireVM.compactSendGesture(ops,wireByUiId);
       const current=controller?.state().current;

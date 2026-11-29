@@ -619,10 +619,11 @@
       queued.set(k,{key:k,operation,targetChannelId,payload,lease,desired});
       return true;
     }
-    function take(snapshot){
+    function take(snapshot,ready=()=>true){
       if(active)return null;
       prune(snapshot);
       for(const [k,e] of queued){
+        if(!ready(e.operation,e.targetChannelId,e.payload))continue;
         queued.delete(k);
         if(actual(snapshot,e.operation,e.targetChannelId,e.payload.edgeId)===e.desired)continue;
         active=e;return e;
@@ -1013,17 +1014,98 @@
     }
   }
 
-  function createController({emit, onStatus=()=>{}, onAccepted=()=>{}, canRebaseScalar=()=>true}) {
+  // Only a verified pure parallel removal has a known bounded deferred
+  // retirement dependency. A primary OUT, retarget, tap or FX transaction
+  // must keep the original serial contract until its continuity is proved.
+  function removalDependencies(snapshot,p){
+    if(!snapshot?.admitted||snapshot.retained||
+       decimal(snapshot.raw?.workspaceGeneration)===null||
+       p?.operation!=="APPLY_WIRE_TRANSACTION"||
+       !Array.isArray(p.payload?.changes)||!p.payload.changes.length)return null;
+    const removed=new Set();
+    for(const c of p.payload.changes){
+      const matches=snapshot.graph.edges.filter(e=>e.edgeId===c.edgeId);
+      if(c.op!=="REMOVE"||c.from!==p.targetChannelId||matches.length!==1||
+         matches[0].from!==c.from||matches[0].primaryOutput!==false||
+         !matches[0].enabled||removed.has(c.edgeId))return null;
+      removed.add(c.edgeId);
+    }
+    return removed;
+  }
+  function createController({emit, onStatus=()=>{}, onAccepted=()=>{},
+    onIndependentSettled=()=>{}, canRebaseScalar=()=>true}) {
     if (typeof emit !== "function") throw Error("Native emitter required");
     let current = null, pending = null, lastRequest = 0, lastError = "NATIVE_NOT_SUBSCRIBED";
+    // One native authority and one accepted snapshot. The independent
+    // correlation exists ONLY while a pure SEND removal awaits its receipt.
+    // No additional worker, polling, unbounded ledger or relaxed revisions.
+    let independent=null, independentRefresh=false;
     let sessionCounter = 0;
     // Per-WebView-session token. Never claim cryptographic authentication.
     const session = "m2-" + Date.now().toString(36) + "-" +
       Math.floor(Math.random() * 0x100000000).toString(36);
-    const state = () => ({current, pending:pending && {requestId:pending.requestId,operation:pending.operation},
+    const summary=p=>p&&{requestId:p.requestId,operation:p.operation};
+    const state = () => ({current, pending:summary(pending||independent),
+      primaryPending:summary(pending),independentPending:summary(independent),
       lastError, accepted:!!current?.admitted});
+    function canDispatchScalar(operation,id,payload={}){
+      if(independent||independentRefresh)return false;
+      if(!pending)return true; // original serial validation still applies
+      if(pending.ack||pending.rebase||!STABLE_SCALAR_OPS.has(operation)||
+         !scalarTargetLease(current,operation,id,payload))return false;
+      const removed=removalDependencies(current,pending);
+      if(!removed)return false;
+      if(operation==="SET_WIRE_GAIN"||operation==="SET_SEND_ENABLED")
+        return !removed.has(payload.edgeId);
+      if(operation==="SET_WIRE_SUM_GAIN")
+        return current.graph.edges.some(e=>e.enabled&&e.to===id&&!removed.has(e.edgeId));
+      return true;
+    }
     const notify = () => onStatus(state());
     function subscribe() { emit("arMixConsoleSubscribe",{schemaVersion:6,requestId:session+"-sub-"+(++sessionCounter)}); }
+    function finishIndependent(error,refresh=false){
+      const p=independent;
+      independent=null;independentRefresh=refresh;
+      if(p)onIndependentSettled(p,error);
+      if(refresh)subscribe();
+    }
+    function independentSnapshotReady(next){
+      const p=independent, bound=p?.rebase||p?.ack;
+      return !!bound&&cmp(next.graph.revision,bound.graphRevision)>=0&&
+        cmp(next.graph.rosterRevision,bound.rosterRevision)>=0;
+    }
+    // The same stable lease and exact effect proof used by the serial
+    // path. A structural ACK cannot settle this request (or vice versa).
+    // Only a definite native pre-mutation stale rejection permits rebase.
+    function acceptSnapshot(next,confirmed){
+      current=next;independentRefresh=false;
+      let scalarConfirmed=null, scalarOutcome=null, retry=null;
+      const p=independent;
+      if(p){
+        if(scalarTargetLease(next,p.operation,p.targetChannelId,p.payload)!==p.scalarLease){
+          scalarOutcome="STALE_SCALAR_TARGET";
+        }else if(independentSnapshotReady(next)){
+          if(p.rebase){
+            if(!canRebaseScalar(p))scalarOutcome="STALE_NATIVE_CONTROL_REVISION";
+            else{
+              p.requestId=session+"-"+(++lastRequest);
+              p.baseGraphRevision=next.graph.revision;p.baseRosterRevision=next.graph.rosterRevision;
+              p.rebase=null;p.rebased=true;
+              retry={requestId:p.requestId,deviceEpoch:p.deviceEpoch,
+                baseGraphRevision:p.baseGraphRevision,baseRosterRevision:p.baseRosterRevision,
+                operation:p.operation,targetChannelId:p.targetChannelId,payload:p.payload};
+            }
+          }else{
+            scalarOutcome=readbackProvesIntent(next,p)?"ACCEPTED_READBACK":"ACK_READBACK_EFFECT_MISMATCH";
+            if(scalarOutcome==="ACCEPTED_READBACK")scalarConfirmed=p;
+          }
+        }
+      }
+      if(scalarOutcome)independent=null; // release before publishing accepted readback
+      onAccepted(next,confirmed||scalarConfirmed,confirmed?scalarConfirmed:null);
+      if(scalarOutcome)onIndependentSettled(p,scalarOutcome);
+      if(retry)emit("arMixConsoleIntent",retry);
+    }
     function onSnapshot(raw) {
       const next = normalizeSnapshot(raw);
       if (!next) { lastError="INVALID_NATIVE_SNAPSHOT";notify();return false; }
@@ -1058,7 +1140,10 @@
             current.raw?.mixerSession?.authority;
         const physicalStale=epochCompare!==0||next.retained||
           next.hardwareConfiguration!==current.hardwareConfiguration;
-        if (pending && (workspaceChanged||physicalStale||authorityChanged)) {
+        if ((pending||independent||independentRefresh) &&
+            (workspaceChanged||physicalStale||authorityChanged)) {
+          if(independent)finishIndependent("STALE_SCALAR_TARGET");
+          independentRefresh=false;
           pending=null;
           // Preserve existing NEEDS_REMAP/physical-error contracts even if
           // their PCM authority also changes. Distinguish only a pure
@@ -1066,6 +1151,18 @@
           lastError=physicalStale?"STALE_DEVICE":authorityChanged?"STALE_NATIVE_AUTHORITY":"STALE_WORKSPACE";
         }
       }
+      // Before the structural receipt, ONLY same-topology readback may
+      // advance a scalar. Never reveal a new graph on an unrelated ACK.
+      if(pending&&removalDependencies(current,pending)&&
+         next.graph.revision===pending.baseGraphRevision&&
+         next.graph.rosterRevision===pending.baseRosterRevision&&
+         (independentSnapshotReady(next)||independentRefresh)){
+        acceptSnapshot(next);return true;
+      }
+      // Once the structural request is terminal, the independent scalar
+      // still owns its original receipt/deadline. Do not admit another
+      // primary transaction or use a pre-ACK snapshot as scalar proof.
+      if(!pending&&independent&&!independentSnapshotReady(next))return true;
       if(pending?.rebase){
         const p=pending, min=p.rebase;
         // A definite native pre-application rejection, not a lost ACK or
@@ -1076,7 +1173,7 @@
         if(scalarTargetLease(next,p.operation,p.targetChannelId,p.payload)!==p.scalarLease||
            !canRebaseScalar(p)){
           pending=null;lastError="STALE_NATIVE_CONTROL_REVISION";
-          current=next;onAccepted(next);notify();return true;
+          acceptSnapshot(next);notify();return true;
         }
         p.requestId=session+"-"+(++lastRequest);
         p.baseGraphRevision=next.graph.revision;
@@ -1085,7 +1182,7 @@
         lastError="PENDING_NATIVE_ACK";
         // The old command was rejected, so this snapshot is authoritative
         // independently of the new command. Keep other controls serialized.
-        current=next;onAccepted(next);
+        acceptSnapshot(next);
         emit("arMixConsoleIntent",{requestId:p.requestId,deviceEpoch:p.deviceEpoch,
           baseGraphRevision:p.baseGraphRevision,baseRosterRevision:p.baseRosterRevision,
           operation:p.operation,targetChannelId:p.targetChannelId,payload:p.payload});
@@ -1118,7 +1215,7 @@
           }
           const confirmed=pending;
           pending=null;lastError="ACCEPTED_READBACK";
-          current=next;onAccepted(next,confirmed);
+          acceptSnapshot(next,confirmed);
           notify();return true;
         } else if (cmp(next.graph.revision,ack.graphRevision) > 0 ||
                    (cmp(next.graph.revision,ack.graphRevision) === 0 &&
@@ -1130,7 +1227,7 @@
       // No local optimistic edit: existing accepted UI projection is frozen
       // until its exact matching native readback arrives.
       if (!pending || !pending.ack) {
-        current=next;onAccepted(next);
+        acceptSnapshot(next);
       }
       notify();return true;
     }
@@ -1145,7 +1242,10 @@
       if (!current || !current.admitted || !current.graph.capabilities.supportedOps.includes(operation)) {
         return refuseIntent("UNSUPPORTED_OR_UNADMITTED");
       }
-      if (pending) return refuseIntent("PENDING_NATIVE_ACK");
+      const concurrent=!!pending;
+      if ((pending||independent||independentRefresh)&&
+          !canDispatchScalar(operation,targetChannelId,payload))
+        return refuseIntent("PENDING_NATIVE_ACK");
       if (decimal(targetChannelId) === null || !current.graph.channels.some(ch => ch.id === targetChannelId)) {
         return refuseIntent("UNKNOWN_CHANNEL_ID");
       }
@@ -1196,17 +1296,51 @@
         baseGraphRevision:current.graph.revision,
         baseRosterRevision:current.graph.rosterRevision,
         operation,targetChannelId,payload};
-      pending={requestId,operation,targetChannelId,payload,wireIdentity,fxExpected,
+      const command={requestId,operation,targetChannelId,payload,wireIdentity,fxExpected,
         originalRequestId:requestId,rebased:false,rebase:null,
         scalarLease:scalarTargetLease(current,operation,targetChannelId,payload),
         originalPrimaryOutId:current.graph.channels.find(
           ch=>ch.id===targetChannelId)?.primaryOutId||null,
         deviceEpoch:msg.deviceEpoch,baseGraphRevision:msg.baseGraphRevision,
         baseRosterRevision:msg.baseRosterRevision,ack:null};
+      if(concurrent){
+        independent=command;
+        emit("arMixConsoleIntent",msg);return {ok:true,requestId};
+      }
+      pending=command;
       lastError="PENDING_NATIVE_ACK";
       emit("arMixConsoleIntent",msg);notify();return {ok:true,requestId};
     }
+    function onIndependentAck(raw){
+      const p=independent;
+      if(!p||p.ack||p.rebase||!fields(raw,["requestId","status","deviceEpoch",
+          "graphRevision","rosterRevision","errorCode"]))return false;
+      if([raw.deviceEpoch,raw.graphRevision,raw.rosterRevision].some(x=>decimal(x)===null)){
+        finishIndependent("INVALID_NATIVE_ACK",true);return false;
+      }
+      if(raw.deviceEpoch!==p.deviceEpoch||raw.deviceEpoch!==current?.device.epoch){
+        finishIndependent("STALE_DEVICE",true);return false;
+      }
+      if(raw.status!=="ACCEPTED"||raw.errorCode!=="NONE"){
+        if(raw.status==="REJECTED"&&raw.errorCode==="STALE_NATIVE_CONTROL_REVISION"&&
+           !p.rebased&&canRebaseScalar(p)&&
+           cmp(raw.graphRevision,p.baseGraphRevision)>=0&&
+           cmp(raw.rosterRevision,p.baseRosterRevision)>=0&&
+           (raw.graphRevision!==p.baseGraphRevision||raw.rosterRevision!==p.baseRosterRevision)){
+          p.rebase={graphRevision:raw.graphRevision,rosterRevision:raw.rosterRevision};
+          subscribe();return true;
+        }
+        finishIndependent(typeof raw.errorCode==="string"?raw.errorCode:"NATIVE_REJECTED",true);
+        return false;
+      }
+      if(cmp(raw.graphRevision,p.baseGraphRevision)<0||cmp(raw.rosterRevision,p.baseRosterRevision)<0){
+        finishIndependent("STALE_NATIVE_ACK",true);return false;
+      }
+      p.ack={deviceEpoch:raw.deviceEpoch,graphRevision:raw.graphRevision,rosterRevision:raw.rosterRevision};
+      subscribe();return true;
+    }
     function onAck(raw) {
+      if(independent&&raw?.requestId===independent.requestId)return onIndependentAck(raw);
       // G-MV21: the first correlated native ACK owns this request's proof
       // lease. A duplicate positive, negative or malformed ACK cannot
       // overwrite its graph revision, demand another subscribe, or reject
@@ -1248,11 +1382,14 @@
       return true;
     }
     function expire(requestId) {
+      if(independent&&(independent.requestId===requestId||independent.originalRequestId===requestId)){
+        finishIndependent("NATIVE_ACK_OR_READBACK_TIMEOUT",true);return true;
+      }
       if (!pending || (pending.requestId!==requestId&&pending.originalRequestId!==requestId)) return false;
       pending=null;lastError="NATIVE_ACK_OR_READBACK_TIMEOUT";
       subscribe();notify();return true;
     }
-    return Object.freeze({subscribe,onSnapshot,onAck,intent,state,expire});
+    return Object.freeze({subscribe,onSnapshot,onAck,intent,state,expire,canDispatchScalar});
   }
 
   // Native health strip, explicitly separated from process/DSP authority.

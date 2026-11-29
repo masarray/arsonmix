@@ -9097,3 +9097,90 @@ test("LIVE-OPS desired toggle queue coalesces clicks, fences identity and never 
  assert.equal(q.stage(snap(newer),"SET_SOLO",id),true);
  q.clear();assert.equal(q.take(snap(newer)),null);
 });
+
+
+test("LIVE-OPS parallel retirement admits independent scalars with distinct receipts and strict dependency fences",()=>{
+ const base=acceptedFixture();base.workspaceGeneration="19";
+ const id=base.graph.channels[0].id,edgeId=base.graph.edges[0].edgeId;
+ base.graph.edges[0].primaryOutput=false;base.graph.edges[0].sendEnabled=true;
+ delete base.graph.channels[0].primaryOutId;
+ base.graph.capabilities.supportedOps.push("SET_WIRE_GAIN","SET_SEND_ENABLED");
+ const after=clone(base);after.graph.revision="6";after.graph.rosterRevision="8";after.graph.edges=[];
+ const make=()=>{
+   const sent=[],confirmed=[],settled=[];
+   const c=protocol.createController({emit:(name,payload)=>sent.push({name,payload}),
+     onAccepted:(s,p,q)=>{if(p)confirmed.push(p.requestId);if(q)confirmed.push(q.requestId);},
+     onIndependentSettled:(p,error)=>settled.push([p.requestId,error])});
+   c.onSnapshot(base);
+   const wire=c.intent("APPLY_WIRE_TRANSACTION",id,{changes:[{op:"REMOVE",from:id,edgeId}]});
+   assert.equal(wire.ok,true);
+   const ack=(req,graph="5",roster="7",errorCode="NONE")=>c.onAck({
+     requestId:req.requestId,status:errorCode==="NONE"?"ACCEPTED":"REJECTED",
+     errorCode,deviceEpoch:base.device.epoch,graphRevision:graph,rosterRevision:roster});
+   const fader=(valueDb=-12)=>c.intent("SET_FADER",id,{valueDb});
+   return {c,sent,confirmed,settled,wire,ack,fader};
+ };
+ {
+   const {c,wire,ack,fader,confirmed,settled}=make();
+   assert.equal(c.canDispatchScalar("SET_WIRE_GAIN",id,{edgeId}),false);
+   assert.equal(c.canDispatchScalar("SET_SEND_ENABLED",id,{edgeId}),false);
+   const scalar=fader();assert.equal(scalar.ok,true);
+   assert.notEqual(scalar.requestId,wire.requestId);
+   assert.equal(c.state().primaryPending.requestId,wire.requestId);
+   assert.equal(c.state().independentPending.requestId,scalar.requestId);
+   assert.equal(c.canDispatchScalar("SET_FADER",id),false);
+   const changed=clone(base);changed.graph.channels[0].controls.faderDb=-12;
+   c.onSnapshot(changed);assert.equal(c.state().current.graph.channels[0].controls.faderDb,-6);
+   ack(scalar);c.onSnapshot(changed);
+   assert.deepEqual(confirmed,[scalar.requestId]);
+   assert.deepEqual(settled,[[scalar.requestId,"ACCEPTED_READBACK"]]);
+   assert.equal(c.state().pending.requestId,wire.requestId);
+   const second=fader(-18);assert.equal(second.ok,true);
+   ack(wire,"6","8");ack(second);
+   const installed=clone(after);installed.graph.channels[0].controls.faderDb=-18;
+   c.onSnapshot(installed);
+   assert.equal(c.state().pending,null);
+   assert.deepEqual(confirmed,[scalar.requestId,wire.requestId,second.requestId]);
+ }
+ {
+   const {c,wire,ack,fader,settled}=make(),scalar=fader();
+   ack(wire,"5","7","NATIVE_WIRE_RETIREMENT_CANCELLED");
+   assert.equal(c.state().independentPending.requestId,scalar.requestId);
+   ack(scalar);const changed=clone(base);changed.graph.channels[0].controls.faderDb=-12;
+   c.onSnapshot(changed);
+   assert.deepEqual(settled,[[scalar.requestId,"ACCEPTED_READBACK"]]);
+   assert.equal(c.state().pending,null);
+ }
+ {
+   const {c,wire,ack,fader,sent,settled}=make(),scalar=fader();
+   assert.equal(c.expire(scalar.requestId),true);
+   assert.equal(c.state().pending.requestId,wire.requestId);
+   assert.equal(c.canDispatchScalar("SET_FADER",id),false);
+   c.onSnapshot(base);
+   assert.equal(c.canDispatchScalar("SET_FADER",id),true);
+   assert.equal(sent.filter(x=>x.name==="arMixConsoleIntent").length,2);
+   assert.deepEqual(settled,[[scalar.requestId,"NATIVE_ACK_OR_READBACK_TIMEOUT"]]);
+   assert.equal(ack(scalar),false);
+ }
+ {
+   const {c,wire,ack,fader,confirmed,sent}=make(),scalar=fader();
+   // Stale scalar ACK is definite pre-mutation rejection. Do not rebase
+   // across an unconfirmed structural publication.
+   ack(scalar,"6","8","STALE_NATIVE_CONTROL_REVISION");
+   c.onSnapshot(after);assert.equal(sent.filter(x=>x.name==="arMixConsoleIntent").length,2);
+   ack(wire,"6","8");c.onSnapshot(after);
+   assert.deepEqual(confirmed,[wire.requestId]);
+   const retry=sent.filter(x=>x.name==="arMixConsoleIntent").at(-1).payload;
+   assert.notEqual(retry.requestId,scalar.requestId);assert.equal(retry.baseGraphRevision,"6");
+   ack(retry,"6","8");const installed=clone(after);installed.graph.channels[0].controls.faderDb=-12;
+   c.onSnapshot(installed);assert.equal(c.state().pending,null);
+ }
+ {
+   const {c,wire,ack,fader,settled}=make(),scalar=fader();
+   ack(wire,"6","8");c.onSnapshot(after);
+   assert.equal(c.state().independentPending.requestId,scalar.requestId);
+   const replaced=clone(after);replaced.workspaceGeneration="20";
+   c.onSnapshot(replaced);assert.equal(c.state().pending,null);
+   assert.deepEqual(settled,[[scalar.requestId,"STALE_SCALAR_TARGET"]]);
+ }
+});
