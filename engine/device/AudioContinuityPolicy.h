@@ -61,6 +61,32 @@ private:
     std::atomic<bool> desired_{false}, interrupted_{false};
 };
 
+// CONTROL-only liveness observation. An entry into a vendor callback is
+// not proof that the block returned. A long UI pause must not invent a
+// stall, nor clear an already confirmed stall without a completed block.
+class CallbackProgressWatch final {
+public:
+    bool observe(std::uint64_t now,std::uint64_t completed,bool eligible) noexcept {
+        if(!eligible) { reset();return false; }
+        if(!observed_ || completed!=completed_) {
+            observed_=true;stalled_=false;progressMs_=now;
+        } else if(!stalled_) {
+            if(now<tickMs_ || now-tickMs_>1500)
+                progressMs_=now;
+            else if(now>=progressMs_ && now-progressMs_>=3500)
+                stalled_=true;
+        }
+        tickMs_=now;completed_=completed;
+        return stalled_;
+    }
+    void reset() noexcept {
+        observed_=false;stalled_=false;tickMs_=progressMs_=completed_=0;
+    }
+private:
+    bool observed_=false,stalled_=false;
+    std::uint64_t tickMs_=0,progressMs_=0,completed_=0;
+};
+
 // A device epoch is disposable; the accepted mixer workspace and selected
 // programme are not. This proof grants only permission to carry intent,
 // never a producer ticket or permission to open a different driver.

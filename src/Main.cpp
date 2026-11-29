@@ -1467,8 +1467,7 @@ private:
     // never replace it with JUCE's incidental default after hotplug.
     std::optional<juce::AudioDeviceManager::AudioDeviceSetup> verifiedWasapiSetup_;
     armix::device::AudioContinuityRetry wasapiRecovery_;
-    std::uint64_t callbackWatchTickMs_=0, callbackProgressMs_=0;
-    std::uint64_t callbackWatchCount_=0;
+    armix::device::CallbackProgressWatch callbackProgressWatch_;
     bool directCallbackStalled_=false, feedbackMasterTripNotified_=false;
 #if defined(_WIN32)
     HWND powerNoticeHwnd_=nullptr;
@@ -11930,6 +11929,10 @@ private:
             else if(action=="secondaryOutputStop")engine_.disconnectSecondaryOutput();
             else if(studioBackupBusy_ || nativeShowBusy_||pendingSecondaryStop_)
                 error="Audio configuration is finishing · try again";
+            else if(directCallbackStalled_&&(action=="secondaryOutputEnable"||
+                    action=="secondaryOutputConnect"||
+                    (action=="secondaryOutputArm"&&value.isBool()&&bool(value))))
+                error="Primary audio is not progressing · waiting for recovery";
             else if(action=="secondaryOutputConnect" || action=="secondaryOutputEnable") {
                 if(!value.isString() || value.toString().isEmpty() || value.toString().length()>240)
                     error="Select a real named Windows playback endpoint";
@@ -12562,6 +12565,8 @@ private:
                 fault="Finish Show/backup work before arming hardware OUTPUT.";
             if (arm && deviceApply_.busy())
                 fault="Audio configuration is finishing · retry Resume when ready.";
+            if(arm && directCallbackStalled_ && fault.isEmpty())
+                fault="Primary audio is not progressing · waiting for recovery";
             const auto expectedEpoch=args.getProperty("expectedEpoch",juce::var());
             const auto expectedRevision=args.getProperty("expectedRevision",juce::var());
             if(arm && retainedOfflineFxActive_ && fault.isEmpty())
@@ -13071,21 +13076,32 @@ private:
     void observeNativeCallbackHeartbeat() {
         const auto now=monotonicMilliseconds();
         const auto count=engine_.directCallbackCount();
-        // A long message-loop pause (including true laptop sleep) is NOT
-        // proof of a dead audio callback. Restart the observation window.
-        if(callbackWatchTickMs_==0 || now<callbackWatchTickMs_ ||
-           now-callbackWatchTickMs_>1500 || count!=callbackWatchCount_) {
-            callbackProgressMs_=now;
-            directCallbackStalled_=false;
-        } else {
-            auto* device=engine_.devices().getCurrentAudioDevice();
-            directCallbackStalled_=device && device->isOpen() &&
-                engine_.directRouteAuthorized() && !engine_.independentClockActive() &&
-                engine_.hasBoundMixerRoute() && now>=callbackProgressMs_ &&
-                now-callbackProgressMs_>=3500;
+        const auto wasStalled=directCallbackStalled_;
+        auto* device=engine_.devices().getCurrentAudioDevice();
+        const bool eligible=device&&device->isOpen()&&engine_.directRouteAuthorized()&&
+            !engine_.independentClockActive()&&engine_.hasBoundMixerRoute();
+        directCallbackStalled_=callbackProgressWatch_.observe(now,count,eligible);
+        if(directCallbackStalled_&&!wasStalled)
+            diagnostics_.record("PRIMARY_CALLBACK_STALLED","No completed direct audio block; preserving mixer intent");
+        if(!directCallbackStalled_&&wasStalled&&eligible) {
+            secondaryRetry_.endpointReturned(static_cast<std::uint64_t>(now));
+            diagnostics_.record("PRIMARY_CALLBACK_PROGRESS","Completed callback observed; revalidate outputs");
         }
-        callbackWatchTickMs_=now;
-        callbackWatchCount_=count;
+        // Isolate STREAM without closing a device, waiting on a callback,
+        // changing MAIN intent or touching plugin state. A delayed producer
+        // block must not enter the sink after the primary has stopped making
+        // progress. The existing recovery lease owns any subsequent re-arm.
+        if(directCallbackStalled_&&!deviceApply_.busy()&&engine_.secondaryArmed()&&
+           engine_.devices().getCurrentAudioDeviceType()=="ASIO") {
+            const auto epoch=engine_.dryRoutingLabEpoch(),revision=engine_.outputArmRevision();
+            auto intent=engine_.captureSecondaryResumeIntent();
+            engine_.disarmSecondaryOutput();
+            if(intent&&epoch==engine_.dryRoutingLabEpoch()&&revision==engine_.outputArmRevision()) {
+                pendingVendorStream_.reset();
+                secondaryContinuity_=SecondaryContinuity{std::move(*intent),epoch,revision};
+                secondaryRetry_.fault(static_cast<std::uint64_t>(now));
+            }
+        }
     }
 
     void serviceWasapiDeviceContinuity() {
@@ -13176,7 +13192,7 @@ private:
             }
             wasapiRecovery_.recovered();
             directCallbackStalled_=false;
-            callbackProgressMs_=monotonicMilliseconds();
+            callbackProgressWatch_.reset();
             if(engine_.wantsMainContinuation() && !operatorOutputMuted_)
                 requestAutomaticMain(false);
             diagnostics_.record("WASAPI_CONTINUITY_RESTORED",
@@ -13507,7 +13523,7 @@ private:
         const bool checkpointReady=audioEngineStarted_&&mixerSessionStartupInspected_&&
             !mixerSessionRecoveryPending_&&!startupFxGuard_&&!vendorSafeRecoveryActive()&&
             !engine_.hasRuntimeFxFault()&&!retainedOfflineFxActive_&&!pendingRetainedFxCapture_&&
-            engine_.directRouteAuthorized()&&engine_.hasBoundMixerRoute()&&
+            !directCallbackStalled_&&engine_.directRouteAuthorized()&&engine_.hasBoundMixerRoute()&&
             !mixerSessionWorker_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!catalog_.busy()&&
             !logicalVendorEditor_&&!engine_.isGraphSwitchPending()&&!engine_.hasTemporaryDiagnosticDevice();
         const auto checkpointNow=monotonicMilliseconds();

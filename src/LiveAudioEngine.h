@@ -625,7 +625,7 @@ public:
     }
     bool mainInterruptedByDevice() const noexcept { return mainOutputIntent_.interrupted(); }
     std::uint64_t directCallbackCount() const noexcept {
-        return callbackCount_.load(std::memory_order_relaxed);
+        return callbackCompletedCount_.load(std::memory_order_acquire);
     }
     // Emergency output mute, not a prerequisite for receiving audio.
     void setOutputMuted (bool mute) noexcept { monitor_.store (!mute, std::memory_order_release); if(mute){dryRoutingLab_.deEzzerCueControl().revokePublished();dryRoutingLab_.revokePfl();} }
@@ -3882,6 +3882,7 @@ public:
         o->setProperty ("callbackInputChannels", callbackInputs_.load());
         o->setProperty ("callbackOutputChannels", callbackOutputs_.load());
         o->setProperty ("callbackCount", static_cast<double> (callbackCount_.load()));
+        o->setProperty ("callbackCompletedCount", static_cast<double> (directCallbackCount()));
         o->setProperty ("callbackDurationUs", static_cast<double> (lastCallbackUs_.load()));
         o->setProperty ("worstCallbackUs", static_cast<double> (worstCallbackUs_.load()));
         o->setProperty ("slowCallbackCount", static_cast<double> (slowCallbacks_.load()));
@@ -4324,7 +4325,13 @@ private:
     std::atomic<float> outputPeakL_ { 0.f }, outputPeakR_ { 0.f };
     std::atomic<float> driverBufferPeakL_{0.f},driverBufferPeakR_{0.f},mainTestPeak_{0.f};
     std::atomic<int> callbackInputs_ { 0 }, callbackOutputs_ { 0 };
-    std::atomic<unsigned long long> callbackCount_ { 0 };
+    std::atomic<unsigned long long> callbackCount_ { 0 }; // entry/telemetry
+    std::atomic<std::uint64_t> callbackCompletedCount_{0};
+    static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
+    struct CompletedCallback final {
+        std::atomic<std::uint64_t>& count;
+        ~CompletedCallback() noexcept {count.fetch_add(1,std::memory_order_release);}
+    };
     // Audio-thread-only timestamp and cheap atomically published counters.
     // No log writes, allocations, locks or WebView interactions in callback.
     armix::rt::RealtimeHealthHistogram realtimeHistogram_;
@@ -4622,6 +4629,9 @@ private:
                 if(outputs&&outputs[c])juce::FloatVectorOperations::clear(outputs[c],samples);
             return;
         }
+        // Scope receipt covers normal and intentionally silent blocks. A
+        // callback stuck in DSP/driver code cannot publish completion.
+        const CompletedCallback completed{callbackCompletedCount_};
         // Fail closed if JUCE silently rerouted ASIO/WASAPI after hotplug or
         // while the user is changing devices. Atomic gate only: no name hash,
         // allocations, OS calls or device restart on the realtime callback.

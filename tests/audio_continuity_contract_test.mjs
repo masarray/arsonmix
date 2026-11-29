@@ -739,3 +739,22 @@ test('unchanged durable offline capture retains STREAM intent, edited or replace
  assert.match(retoken,/!dryRoutingLab_\.programmeSourceEligible/);
  assert.match(retoken,/return retokenReattachedSecondaryIntent\(intent,epoch\)/);
 });
+
+test('primary stall detection uses completion receipts and preserves fault containment across GUI pauses',()=>{
+ const count=engine.split('std::uint64_t directCallbackCount() const noexcept')[1].split('// Emergency output mute')[0];
+ assert.match(count,/callbackCompletedCount_\.load\(std::memory_order_acquire\)/);
+ const receipt=engine.split('struct CompletedCallback final')[1].split('};')[0];
+ assert.match(receipt,/~CompletedCallback\(\) noexcept \{count\.fetch_add\(1,std::memory_order_release\);\}/);
+ const callback=engine.split('void audioDeviceIOCallbackWithContext (')[1];
+ assert.ok(callback.indexOf('if(!primaryLease)')<callback.indexOf('const CompletedCallback completed'));
+ assert.ok(callback.indexOf('const CompletedCallback completed')<callback.indexOf('directSuppressedFrames_.fetch_add'));
+ const watch=main.split('void observeNativeCallbackHeartbeat()')[1].split('void serviceWasapiDeviceContinuity()')[0];
+ assert.match(watch,/callbackProgressWatch_\.observe\(now,count,eligible\)/);
+ assert.match(watch,/directCallbackStalled_&&!deviceApply_\.busy\(\)&&engine_\.secondaryArmed\(\)/);
+ assert.ok(watch.indexOf('engine_.captureSecondaryResumeIntent()')<watch.indexOf('engine_.disarmSecondaryOutput()'));
+ assert.match(watch,/epoch==engine_\.dryRoutingLabEpoch\(\)&&revision==engine_\.outputArmRevision\(\)/);
+ assert.match(watch,/secondaryRetry_\.fault/);
+ assert.doesNotMatch(watch,/openSelectedAudioDevice\(|disconnectSecondaryOutput\(|setMonitorEnabled\(/);
+ const save=main.split('const bool checkpointReady=')[1].split('const auto checkpointNow')[0];
+ assert.match(save,/!directCallbackStalled_/);
+});

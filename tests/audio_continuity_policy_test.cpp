@@ -19,6 +19,19 @@ int main() {
     static_assert(AudioPowerPolicy::inspectDevice(NativePowerEvent::systemResume));
     static_assert(!AudioPowerPolicy::changeMixerIntent(NativePowerEvent::systemResume));
 
+    CallbackProgressWatch watch;
+    assert(!watch.observe(100,1,true));
+    for(std::uint64_t now=600;now<3600;now+=500)
+        assert(!watch.observe(now,1,true));
+    assert(watch.observe(3600,1,true));
+    assert(watch.observe(10000,1,true)); // GUI pause cannot clear a proven stall
+    assert(watch.observe(9000,1,true)); // clock regression cannot clear it
+    assert(!watch.observe(9500,2,true)); // actual completed block
+    assert(!watch.observe(20000,2,true)); // UI pause alone cannot prove stall
+    assert(!watch.observe(20500,2,true));
+    assert(!watch.observe(21000,2,false)); // device/route removed
+    assert(!watch.observe(22000,2,true)); // fresh observation window
+    assert(!watch.observe(22500,3,true)); // normal callback progress
     OutputContinuityIntent output;
     output.operatorRequested(true);
     output.deviceInterrupted();
