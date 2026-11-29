@@ -9269,6 +9269,9 @@ test("FIELD EXT assignment settles control without waiting for audible PCM; clea
  const engine=read("src/LiveAudioEngine.h"),lab=read("src/LiveDryRoutingLab.h");
  assert.match(engine,/if\(\(physicalLeft!=-1\|\|physicalRight!=-1\)&&dryRoutingLab_\.nativeBusPatchAwaitingCallback\(\)\)/);
  assert.match(lab,/if\(busPatchEpoch_&&\(busPatchEpoch_!=epoch\(\)\|\|nativeBusOutputObserved\(\)\)\)\s*busPatchEpoch_=0;/);
+ const route=engine.slice(engine.indexOf("juce::String setPhysicalExternalOutput("),engine.indexOf("// Direct compact OUT"));
+ assert.ok(route.indexOf("confirmed,nullptr")<route.indexOf("JuceActivePortSnapshot::capture("));
+ assert.match(lab,/const auto outputCount=none\?nativeAccepted_\.hardware\.activeOutputChannels:pins->outputCount/);
  assert.equal(stripVM.externalPending({epoch,left:-1,right:-1,acked:true},epoch,"PENDING",row),"PENDING");
  assert.equal(stripVM.externalPending({epoch,left:-1,right:-1,acked:true},epoch,"NONE",null),"CONFIRMED");
  const bridge=read("web/approved-native-bridge.js");

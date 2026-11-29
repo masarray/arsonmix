@@ -3421,12 +3421,16 @@ public:
     juce::String setExternalOutput(
             armix::mixer::ChannelId channel,std::uint64_t expectedEpoch,
             std::uint64_t expectedRevision,int physicalLeft,int physicalRight,
-            bool confirmed,const armix::device::JuceActivePortSnapshot& pins) {
+            bool confirmed,const armix::device::JuceActivePortSnapshot* pins) {
         using namespace armix::mixer;
+        const bool none=physicalLeft==-1 && physicalRight==-1;
         if(!channelIdPhysicalPcmActive() || !ready() ||
-           !nativeAccepted_.matches(nativePublisher_,expectedEpoch,expectedRevision) ||
-           !matchesSessionDevice(pins) || pins.epoch!=expectedEpoch ||
-           pins.typeName!="ASIO")
+           !nativeAccepted_.matches(nativePublisher_,expectedEpoch,expectedRevision))
+            return "EXTERNAL OUT: stale ASIO device, epoch or PCM revision";
+        // Only adding/retargeting a physical destination requires a fresh
+        // driver inventory. Removing one can never energize new pins->
+        if(!none&&(!pins||!matchesSessionDevice(*pins)||pins->epoch!=expectedEpoch||
+                   pins->typeName!="ASIO"))
             return "EXTERNAL OUT: stale ASIO device, epoch or PCM revision";
         const auto* row=nativeAccepted_.graph.roster.find(channel);
         if(!row || (row->role!=ChannelRole::input &&
@@ -3435,20 +3439,19 @@ public:
             return "EXTERNAL OUT: select a live INPUT, GROUP or FX RETURN";
         if(logicalOutputs_.assignedPort(channel.value))
             return "EXTERNAL OUT: channel owns a logical output; edit its logical reference";
-        const bool none=physicalLeft==-1 && physicalRight==-1;
         int left=-1,right=-1;
         armix::session::StoredExternalOutput candidate;
         candidate.channel=channel;
         if(!none) {
             if(physicalLeft<0 || physicalLeft%2!=0 ||
                physicalRight!=physicalLeft+1 ||
-               physicalRight>=pins.outputNames.size() ||
-               armix::device::uniqueNamedPin(pins.outputNames,pins.outputNames[physicalLeft])!=physicalLeft ||
-               armix::device::uniqueNamedPin(pins.outputNames,pins.outputNames[physicalRight])!=physicalRight)
+               physicalRight>=pins->outputNames.size() ||
+               armix::device::uniqueNamedPin(pins->outputNames,pins->outputNames[physicalLeft])!=physicalLeft ||
+               armix::device::uniqueNamedPin(pins->outputNames,pins->outputNames[physicalRight])!=physicalRight)
                 return "EXTERNAL OUT: invalid or unnamed stereo physical pins";
-            for(int i=0;i<pins.outputCount;++i) {
-                if(pins.outputPhysicalPort(i)==physicalLeft)left=i;
-                if(pins.outputPhysicalPort(i)==physicalRight)right=i;
+            for(int i=0;i<pins->outputCount;++i) {
+                if(pins->outputPhysicalPort(i)==physicalLeft)left=i;
+                if(pins->outputPhysicalPort(i)==physicalRight)right=i;
             }
             if(left<0 || right<0 || left==right)
                 return "EXTERNAL OUT: selected pair is not active in the ASIO mask";
@@ -3461,13 +3464,13 @@ public:
                 return "EXTERNAL OUT: this stereo pair belongs to MONITOR";
             // New amplifier pins must be confirmed by the operator, even
             // when a UI dropdown was populated from a real device snapshot.
-            if(logicalOutputPairReserved(pins.deviceName,physicalLeft,physicalRight))
+            if(logicalOutputPairReserved(pins->deviceName,physicalLeft,physicalRight))
                 return "EXTERNAL OUT: physical pair reserved by logical output";
             if(!confirmed)return "EXTERNAL OUT: confirm the exact physical pair";
             candidate.left=physicalLeft;candidate.right=physicalRight;
-            candidate.leftName=pins.outputNames[physicalLeft];
-            candidate.rightName=pins.outputNames[physicalRight];
-            candidate.playbackDevice=pins.deviceName; // confirmed provenance
+            candidate.leftName=pins->outputNames[physicalLeft];
+            candidate.rightName=pins->outputNames[physicalRight];
+            candidate.playbackDevice=pins->deviceName; // confirmed provenance
         } else if(physicalLeft!=-1 || physicalRight!=-1)
             return "EXTERNAL OUT: malformed NONE pair";
         auto amended=externalOutputAssignments_; // CONTROL only; may allocate
@@ -3480,8 +3483,9 @@ public:
             externalOutputVerified_:std::vector<std::uint64_t>{};
         std::erase(verified,channel.value);
         if(!none)verified.push_back(channel.value);
+        const auto outputCount=none?nativeAccepted_.hardware.activeOutputChannels:pins->outputCount;
         if(!nativePublisher_.setExternalOutput(expectedEpoch,expectedRevision,
-                channel,left,right,pins.outputCount))
+                channel,left,right,outputCount))
             return "EXTERNAL OUT: native graph rejected; previous sound retained";
         externalOutputAssignments_=std::move(amended);
         externalOutputVerified_=std::move(verified);

@@ -1794,6 +1794,9 @@ public:
             return "EXTERNAL OUT: DIRECT ASIO output is not available";
         if(deviceManager_.getCurrentAudioDeviceType()!="ASIO")
             return "EXTERNAL OUT: active audio backend must be ASIO";
+        if(physicalLeft==-1&&physicalRight==-1)
+            return dryRoutingLab_.setExternalOutput(channel,expectedEpoch,
+                expectedRevision,physicalLeft,physicalRight,confirmed,nullptr);
         auto* device=deviceManager_.getCurrentAudioDevice();
         armix::device::JuceActivePortSnapshot pins;
         armix::device::JuceActivePortSnapshot::Fault fault{};
@@ -1802,7 +1805,7 @@ public:
            !device || !device->isOpen())
             return "EXTERNAL OUT: device pin inventory not verified";
         return dryRoutingLab_.setExternalOutput(channel,expectedEpoch,
-            expectedRevision,physicalLeft,physicalRight,confirmed,pins);
+            expectedRevision,physicalLeft,physicalRight,confirmed,&pins);
     }
 
     // Direct compact OUT / MONO-STEREO operator edits. One existing M4
