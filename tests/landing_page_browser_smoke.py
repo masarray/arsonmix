@@ -452,6 +452,14 @@ def main():
                 if link.get_attribute("href") == "#download":
                     assert link.get_attribute("aria-disabled") == "true"
             assert nojs.locator(".os-state").filter(has_text="NOT PUBLISHED").count() == 0
+            nojs.goto(site+"id/")
+            assert nojs.locator("html").get_attribute("lang") == "id"
+            assert nojs.locator(".os-card[data-release-tag]").count() == verified
+            assert nojs.locator('a[data-release-link][href^="https://github.com/masarray/arsonmix/releases/download/"]').count() == verified
+            assert nojs.locator('a[href="./effects/"]').count() >= 1
+            nojs.goto(site+"id/effects/compressor/")
+            assert nojs.locator("html").get_attribute("lang") == "id"
+            assert nojs.locator(".detail-preview img").count() == 1
             nojs.goto(site+"guide/fx-compressor/")
             assert nojs.locator(".lab-example").is_visible()
             assert not nojs.locator(".lab-interactive").is_visible()
@@ -501,6 +509,27 @@ def main():
             assert page.locator("#release-summary").inner_text().startswith(
                 "Ready to download")
             page.close()
+            for viewport in ({"width": 1366, "height": 768}, {"width": 390, "height": 844}):
+                localized = browser.new_page(viewport=viewport, locale="id-ID", timezone_id="Asia/Jakarta")
+                localized.route(DOWNLOAD_PATTERN, lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps(valid)))
+                localized.route(LIVE_PATTERN, lambda route: route.fulfill(status=200, content_type="application/json", body="[]"))
+                localized.goto(site)
+                localized.wait_for_url("**/id/")
+                assert localized.locator("html").get_attribute("lang") == "id"
+                localized.wait_for_function("document.querySelectorAll('.os-card.is-available').length === 3")
+                assert localized.locator("#release-summary").inner_text().startswith("Siap diunduh")
+                assert localized.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                localized.screenshot(path="landing-id-"+str(viewport["width"])+".png",full_page=True,animations="disabled")
+                localized.locator(".locale-switch").click()
+                localized.wait_for_url("**/?lang=en")
+                localized.goto(site)
+                assert localized.locator("html").get_attribute("lang") == "en"
+                localized.goto(site+"id/effects/")
+                assert localized.locator(".fx-manual-grid .visual-lesson").count() == 17
+                localized.goto(site+"id/effects/immersib/")
+                assert localized.locator(".detail-preview img").evaluate("e=>e.decode().then(()=>e.naturalWidth>0)")
+                assert localized.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                localized.close()
             browser.close()
     finally:
         server.shutdown()

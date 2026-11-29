@@ -95,7 +95,8 @@ def sitemap_xml(public_url):
             pics.extend(filename for _, filename in SCENES)
         # The lead concert scene also appears in the 6-scene venue gallery.
         unique_pics = tuple(dict.fromkeys(pics))
-        resources.append((public_url + "effects/" + slug + "/", unique_pics))
+        for prefix in ("", "id/"):
+            resources.append((public_url + prefix + "effects/" + slug + "/", unique_pics))
     learning_images = academy_images()
     resources.extend((public_url + p, learning_images.get(p, ())) for p in academy_routes())
     lines = ['<?xml version="1.0" encoding="UTF-8"?>',

@@ -4,7 +4,7 @@ import json
 import re
 import shutil
 from html import escape
-from public_fx_pages import FX_PAGES
+from public_fx_pages import FX_PAGES, localized_fx_item
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTENT = ROOT / "content/academy.json"
@@ -230,7 +230,7 @@ def category_routes(articles):
 
 def academy_routes():
     articles = load_articles()
-    return [*category_routes(articles), "effects/", *articles]
+    return [*category_routes(articles), "effects/", "id/effects/", *articles]
 
 
 def academy_images():
@@ -257,10 +257,10 @@ def link(route, target, label, attrs=""):
 def title_for(target, articles):
     if target in articles:
         return articles[target]["title"]
-    if target == "effects/":
-        return "Effects library"
+    if target in ("effects/", "id/effects/"):
+        return "Pustaka efek" if target.startswith("id/") else "Effects library"
     for fx in FX_PAGES:
-        if target == "effects/" + fx["slug"] + "/":
+        if target.removeprefix("id/") == "effects/" + fx["slug"] + "/":
             return fx["title"]
     raise ValueError("Unknown title: " + target)
 
@@ -322,16 +322,15 @@ def page_shell(route, title, summary, body, articles, public_url, article=None):
     canonical = public_url + route
     section = group_of(route)
     category = prefix + section + "/"
-    routes = set(category_routes(articles))
+    routes = set(category_routes(articles)) | {"effects/", "id/effects/"}
     nav = "".join(link(route, prefix + key + "/", label,
                        ' aria-current="page"' if key == section else "")
                   for key, (label, _) in sections.items()
                   if prefix + key + "/" in routes)
-    nav += link(route, "effects/", "Efek" if id_lang else "Effects",
+    nav += link(route, prefix + "effects/", "Efek" if id_lang else "Effects",
                 ' aria-current="page"' if section == "effects" else "")
     counterpart = article["translation"] if article else (
-        (route.removeprefix("id/") if id_lang else "id/" + route)
-        if section != "effects" else None)
+        route.removeprefix("id/") if id_lang else "id/" + route)
     if not article and counterpart not in routes:
         counterpart = None
     alternates = ""
@@ -342,7 +341,7 @@ def page_shell(route, title, summary, body, articles, public_url, article=None):
         switch = link(route, counterpart, "English" if id_lang else "Indonesia",
                       ' class="language-link" lang="' + lang_of(counterpart) + '"')
     crumbs = [{"@type":"ListItem","position":1,"name":"ArSonMix","item":public_url}]
-    breadcrumb_html = link(route, "", "ArSonMix")
+    breadcrumb_html = link(route, prefix, "ArSonMix")
     if article:
         cat_title = sections[section][0]
         crumbs.append({"@type":"ListItem","position":2,"name":cat_title,"item":public_url+category})
@@ -390,15 +389,15 @@ def page_shell(route, title, summary, body, articles, public_url, article=None):
 <body class="academy">
 <a class="skip" href="#content">{'Lewati ke konten' if id_lang else 'Skip to content'}</a>
 <header class="top"><div class="top-inner">
-<a class="brand" href="{root}"><img src="{root}arsonmix-128.png" alt="" width="30" height="30">ArSonMix <span>Academy</span></a>
+<a class="brand" href="{root}{prefix}"><img src="{root}arsonmix-128.png" alt="" width="30" height="30">ArSonMix <span>Academy</span></a>
 <nav aria-label="{'Navigasi utama' if id_lang else 'Main navigation'}">{nav}</nav>
-<div class="top-actions">{switch}{link(route,"#download","Unduh" if id_lang else "Download",' class="download"')}</div>
+<div class="top-actions">{switch}{link(route,prefix+"#download","Unduh" if id_lang else "Download",' class="download"')}</div>
 </div></header>
 <main id="content" class="shell">
-<nav class="crumbs" aria-label="Breadcrumb">{breadcrumb_html}</nav>
+<nav class="crumbs" aria-label="{'Navigasi lokasi' if id_lang else 'Breadcrumb'}">{breadcrumb_html}</nav>
 {compact_search}{body}
 </main>
-<footer><div class="footer-inner">{link(route,"","ArSonMix")} · {search_link} · {link(route,"preview/","Mixer preview")} · {link(route,"#download","Download")} · {link(route,"LICENSE.txt","AGPL-3.0")}</div></footer>
+<footer><div class="footer-inner">{link(route,prefix,"ArSonMix")} · {search_link} · {link(route,"preview/","Preview mixer" if id_lang else "Mixer preview")} · {link(route,prefix+"#download","Unduh" if id_lang else "Download")} · {link(route,"LICENSE.txt","AGPL-3.0")}</div></footer>
 </body></html>
 """
 
@@ -536,11 +535,12 @@ def category_page(route, articles, public_url):
     group = group_of(route)
     sections = ID_SECTIONS if id_lang else SECTIONS
     if group == "effects":
-        title, summary = "Effects library", "Explore ArSonMix built-in effects and their controls."
-        body = '<div class="intro"><p class="eyebrow">EFFECTS</p><h1>' + title + '</h1><p>' + summary + '</p></div>'
-        body += '<section class="visual-path" id="fx-library"><div class="academy-heading"><h2>Complete FX user guides</h2></div>'+editor_library(route,articles,"")+'</section>'
-        body += '<section><h2>Featured editor details</h2><ul class="topics">'
-        body += "".join(card(route,"effects/"+f["slug"]+"/",f["title"],f["description"]) for f in FX_PAGES)
+        title, summary = ("Pustaka efek", "Jelajahi efek bawaan ArSonMix dan kontrolnya.") if id_lang else ("Effects library", "Explore ArSonMix built-in effects and their controls.")
+        body = '<div class="intro"><p class="eyebrow">'+("EFEK" if id_lang else "EFFECTS")+'</p><h1>' + title + '</h1><p>' + summary + '</p></div>'
+        body += '<section class="visual-path" id="fx-library"><div class="academy-heading"><h2>'+("Panduan lengkap FX" if id_lang else "Complete FX user guides")+'</h2></div>'+editor_library(route,articles,prefix)+'</section>'
+        body += '<section><h2>'+("Detail editor pilihan" if id_lang else "Featured editor details")+'</h2><ul class="topics">'
+        items = [localized_fx_item(f) for f in FX_PAGES] if id_lang else FX_PAGES
+        body += "".join(card(route,prefix+"effects/"+f["slug"]+"/",f["title"],f["description"]) for f in items)
         body += "</ul></section>"
     else:
         title, summary = sections[group]
@@ -559,7 +559,7 @@ def category_page(route, articles, public_url):
                 target=prefix+key+"/"
                 if key != "learn" and target in category_routes(articles):
                     body += '<div>' + link(route,target,label) + '<p>' + esc(desc) + '</p></div>'
-            body += '<div>' + link(route,"effects/","Efek" if id_lang else "Effects library") + '<p>' + ("Jelajahi efek bawaan." if id_lang else "Explore built-in sound effects.") + '</p></div></div>'
+            body += '<div>' + link(route,prefix+"effects/","Efek" if id_lang else "Effects library") + '<p>' + ("Jelajahi efek bawaan." if id_lang else "Explore built-in sound effects.") + '</p></div></div>'
         if group == "learn":
             body += path_catalog(route,articles,prefix)
             body += '<section id="labs"><div class="academy-heading"><h2>'+("Lab interaktif" if id_lang else "Interactive audio labs")+'</h2><p>'+("Uji konsep dengan slider dan contoh audio." if id_lang else "Explore audio concepts with sliders and listening examples.")+'</p></div><ul class="topics">'
@@ -1055,7 +1055,7 @@ def article_page(route, article, articles, public_url):
     if position:
         body += lesson_navigation(route,articles,id_lang,position)
     body += '<section class="related"><h2>' + ("Materi terkait" if id_lang else "Related reading") + '</h2><ul>'
-    related = article["related"]
+    related = [("id/"+p if id_lang and p.startswith("effects/") else p) for p in article["related"]]
     if route.removeprefix("id/") == "guide/plugin-manager/":
         related = [p for p in related if not p.removeprefix("id/").startswith(("guide/fx-","guide/factory-"))]
         body += "<li>"+link(route,("id/" if id_lang else "")+"guide/", "Semua manual FX" if id_lang else "All FX manuals")+"</li>"
@@ -1082,7 +1082,7 @@ def article_page(route, article, articles, public_url):
 
 def build_academy(destination, public_url):
     articles = load_articles()
-    pages = {p:category_page(p,articles,public_url) for p in category_routes(articles)+["effects/"]}
+    pages = {p:category_page(p,articles,public_url) for p in category_routes(articles)+["effects/", "id/effects/"]}
     pages.update({p:article_page(p,a,articles,public_url) for p,a in articles.items()})
     for p, html in pages.items():
         dest = destination / p / "index.html"
@@ -1098,9 +1098,9 @@ def build_academy(destination, public_url):
         rows = [{"path":p,"title":a["title"],"summary":a["summary"],
                  "text":" ".join(s["heading"]+" "+" ".join(s["paragraphs"]) for s in a["sections"]) + " " + " ".join(c["label"]+" "+c["meaning"] for c in a.get("controls", [])) + " " + " ".join(a["flow"] + a.get("flow_checks", [])) + " " + " ".join(b["label"]+" "+" ".join(b["stages"]) for b in a.get("branches", [])) + " " + " ".join(a.get("practice", {}).get("steps", [])) + " " + a.get("practice", {}).get("check", "") + " " + a.get("practice", {}).get("troubleshoot", "")}
                 for p,a in articles.items() if lang_of(p)==("id" if prefix else "en")]
-        if not prefix:
-            rows += [{"path":"effects/"+f["slug"]+"/","title":f["title"],"summary":f["description"],
-                      "text":f["introduction"]+" "+" ".join(f["details"])} for f in FX_PAGES]
+        items = [localized_fx_item(f) for f in FX_PAGES] if prefix else FX_PAGES
+        rows += [{"path":prefix+"effects/"+f["slug"]+"/","title":f["title"],"summary":f["description"],
+                  "text":f["introduction"]+" "+" ".join(f["details"])} for f in items]
         (destination/prefix/"academy-search.json").write_text(
             json.dumps(rows,ensure_ascii=False,separators=(",",":")),encoding="utf-8")
     for name in ("academy.css","academy.js","academy-practice.css","academy-lab.js"):

@@ -59,7 +59,7 @@ class PagesPublicOriginTest(unittest.TestCase):
                 ns = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9",
                       "image": "http://www.google.com/schemas/sitemap-image/1.1"}
                 pages = root.findall("s:url", ns)
-                self.assertEqual(len(pages), 11 + len(academy_routes()))
+                self.assertEqual(len(pages), 19 + len(academy_routes()))
                 self.assertTrue(all(base + route in sitemap_xml(base) for route in academy_routes()))
                 images = {
                     u.find("s:loc", ns).text: [i.text for i in u.findall(
@@ -189,7 +189,7 @@ class PagesPublicOriginTest(unittest.TestCase):
                             self.assertIn('class="lesson-nav"', html)
                             self.assertEqual('rel="next"' in html, position[-1]+1 < len(position[-2]))
                             self.assertEqual('rel="prev"' in html, position[-1] > 0)
-                    if route in ("guide/", "id/guide/", "effects/"):
+                    if route in ("guide/", "id/guide/", "effects/", "id/effects/"):
                         self.assertEqual(html.count('class="visual-lesson"'), 17)
                         self.assertIn('class="fx-jump"', html)
                         self.assertIn('id="fx-factory"', html)
@@ -221,7 +221,7 @@ class PagesPublicOriginTest(unittest.TestCase):
                         dest = urlsplit(urljoin(base+route,href))
                         self.assertTrue(dest.geturl().startswith(base), (route,href))
                         target = unquote(dest.path[len(urlsplit(base).path):])
-                        self.assertIn(target, set(parsed) | FX_ROUTES | {"","preview/","LICENSE.txt"} | {"media/"+name for name in IMAGES} | {p+"practice.txt" for p,a in articles.items() if a.get("practice")} | {"academy-media/"+k+"-"+s+".wav" for k in ("compression","expansion","echo") for s in ("dry","wet")}, (route,href))
+                        self.assertIn(target, set(parsed) | FX_ROUTES | {"id/"+p for p in FX_ROUTES} | {"","id/","preview/","LICENSE.txt"} | {"media/"+name for name in IMAGES} | {p+"practice.txt" for p,a in articles.items() if a.get("practice")} | {"academy-media/"+k+"-"+s+".wav" for k in ("compression","expansion","echo") for s in ("dry","wet")}, (route,href))
                         if target in parsed and dest.fragment:
                             self.assertIn(dest.fragment, parsed[target].ids, (route,href))
                 for prefix in ("","id/"):
@@ -229,8 +229,7 @@ class PagesPublicOriginTest(unittest.TestCase):
                     rows = json.loads(index.read_text("utf-8"))
                     self.assertLess(index.stat().st_size, 100_000)
                     expected = {p for p in articles if p.startswith("id/") == bool(prefix)}
-                    if not prefix:
-                        expected |= FX_ROUTES
+                    expected |= {prefix+p for p in FX_ROUTES}
                     self.assertEqual({r["path"] for r in rows},expected)
                     self.assertTrue(all(r["text"] for r in rows))
                     for row in rows:
@@ -263,10 +262,17 @@ class PagesPublicOriginTest(unittest.TestCase):
         localized = (DIST / "id/index.html").read_text("utf-8")
         self.assertIn('<html lang="id">', localized)
         self.assertIn('href="../?lang=en"', localized)
-        self.assertIn('href="../downloads.js"', localized)
+        self.assertIn('src="../downloads.js"', localized)
         self.assertIn('href="./learn/"', localized)
         self.assertIn('rel="canonical" href="' + base + 'id/">', localized)
         self.assertTrue((DIST / "locale.js").is_file())
+        for slug in ("8d-sonku", "vocal-delay", "harmonice", "channel-eq", "compressor", "graphic-eq31", "immersib", "guitar-fx"):
+            route = "id/effects/" + slug + "/"
+            detail = (DIST / route / "index.html").read_text("utf-8")
+            self.assertIn('<html lang="id">', detail)
+            self.assertIn('rel="canonical" href="' + base + route + '">', detail)
+            self.assertIn('href="../../../effects/' + slug + '/"', detail)
+            self.assertIn('href="../../guide/fx-' + slug + '/"', detail)
         self.assertTrue((DIST / "preview/index.html").is_file())
         self.assertTrue((DIST / "effects/immersib/index.html").is_file())
         self.assertTrue((DIST / "effects/guitar-fx/index.html").is_file())

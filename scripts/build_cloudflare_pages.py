@@ -190,7 +190,8 @@ def stage_and_validate(out, env, branch, catalog_writer=write_catalog):
                 "release-catalog.json", "_headers", "sitemap.xml", "robots.txt",
                 "landing.css", "downloads.js", "learn/index.html",
                 "effects/index.html", "guide/fx-compressor/index.html",
-                "academy-practice.css", "academy-lab.js")
+                "academy-practice.css", "academy-lab.js", "id/index.html",
+                "locale.js", "id/effects/index.html", "id/effects/compressor/index.html")
     for name in required:
         if not (out / name).is_file():
             raise RuntimeError("Cloudflare output missing: " + name)
