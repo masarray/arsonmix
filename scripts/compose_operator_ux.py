@@ -83,33 +83,33 @@ SATIN_CHASSIS_CSS = """
  --v13-send:#45494c;--v13-lower:#45494c;--v13-edge:#7b8084;
 }
 .app .console-pane,.app .console-body,.app .tracks-viewport{background:#303437!important}
-.app .console-body .strip{
+.app .console-body article.strip:is(.audio,.bus,.fx,.master){
  background:var(--armix-chassis)!important;
  background-size:100% 100%,256px 128px,100% 100%!important;
  border-right-color:var(--armix-edge-dark)!important;
  box-shadow:inset 1px 0 #7b808475,inset -1px 0 #24282b!important;
 }
-.app .console-body .strip.selected{
+.app .console-body article.strip:is(.audio,.bus,.fx,.master).selected{
  background:var(--armix-chassis)!important;
  background-size:100% 100%,256px 128px,100% 100%!important;
  box-shadow:inset 1px 0 #7b808475,inset -1px 0 #24282b!important;
 }
-.app .console-body .strip:not(.selected)::after{
+.app .console-body article.strip:not(.selected)::after{
  background:#24282b;box-shadow:-1px 0 #7b808440;
 }
 /* Flush zones expose the SAME underlying continuous grain. The key socket,
    WIRE fold and fader shell had stronger, competing owners in V2.2. */
-.app .console-body .strip :is(.route-section,.fx-section,.pan-section,.bottom-section),
-.app .console-body .strip .switch-section.mx-hw-row,
-.app .console-body.wire-routing-v13 .strip .send-section.wire-section,
-.app .console-body.wire-routing-v13.collapsed-send .strip .send-section.wire-section,
-.app .console-body.wire-routing-v15 .strip .send-section.wire-section,
-.app .console-body.wire-routing-v15.collapsed-send .strip .send-section.wire-section{
+.app .console-body article.strip :is(.route-section,.fx-section,.pan-section,.bottom-section),
+.app .console-body article.strip .switch-section.mx-hw-row,
+.app .console-body.wire-routing-v13 article.strip .send-section.wire-section,
+.app .console-body.wire-routing-v13.collapsed-send article.strip .send-section.wire-section,
+.app .console-body.wire-routing-v15 article.strip .send-section.wire-section,
+.app .console-body.wire-routing-v15.collapsed-send article.strip .send-section.wire-section{
  background:transparent!important;
  border-top-color:#7b80843d!important;border-bottom-color:#24282b!important;
  box-shadow:none!important;
 }
-.app .console-body .strip .switch-section.mx-hw-row{
+.app .console-body article.strip .switch-section.mx-hw-row{
  background:var(--armix-panel)!important;
  background-size:256px 128px,100% 100%!important;
  border-top-color:#17191b!important;border-bottom-color:#666b6e!important;
@@ -117,23 +117,23 @@ SATIN_CHASSIS_CSS = """
 }
 /* Real routed controls: dark machined openings on the metal. State rings,
    cable colors and semantic borders remain in the WIRE / route owners. */
-.app .console-body .strip .route-select,
-.app .console-body .strip .send-select{
+.app .console-body article.strip .route-select,
+.app .console-body article.strip .send-select{
  background-color:var(--armix-recess)!important;
  box-shadow:var(--armix-inset)!important;
 }
-.app .console-body .strip .route-select:not([aria-busy="true"]):not([data-status="NEEDS_REMAP"]):not(:focus-visible){
+.app .console-body article.strip .route-select:not([aria-busy="true"]):not([data-status="NEEDS_REMAP"]):not(:focus-visible){
  border-color:#666b6e!important;
 }
-.app .console-body .strip .route-caption{color:#e0e3e5!important}
-.app .console-body.wire-routing-v15:not(.collapsed-send) .strip .wire-section .wire-deck,
-.app .console-body.wire-routing-v15:not(.collapsed-send) .strip .wire-section .wire-tray{
+.app .console-body article.strip .route-caption{color:#e0e3e5!important}
+.app .console-body.wire-routing-v15:not(.collapsed-send) article.strip .wire-section .wire-deck,
+.app .console-body.wire-routing-v15:not(.collapsed-send) article.strip .wire-section .wire-tray{
  background:var(--armix-panel)!important;
  background-size:256px 128px,100% 100%!important;
  box-shadow:var(--armix-inset)!important;
  border-color:#565b5e!important;
 }
-.app .console-body .strip .fader-section{
+.app .console-body article.strip .fader-section{
  background:var(--armix-fader-deck)!important;
  background-size:100% 100%,256px 128px,100% 100%!important;
  border-top-color:#7b808480!important;
@@ -141,26 +141,26 @@ SATIN_CHASSIS_CSS = """
 }
 /* One deck behind meter + fader + scale, not three independently painted
    tiles. The historic 32px cavity/5px aperture and physical cap are kept. */
-.app .console-body .strip .fader-workspace,
-.app .console-body .strip .fader-workspace > .fader-box{
+.app .console-body article.strip .fader-workspace,
+.app .console-body article.strip .fader-workspace > .fader-box{
  background:transparent!important;
  box-shadow:none!important;
 }
-.app .console-body .strip .fader-box::before{
+.app .console-body article.strip .fader-box::before{
  background:#191c1e!important;
  box-shadow:inset 1px 0 #71767a55,inset -1px 0 #050607!important;
 }
-.app .console-body .strip .fader-head{
+.app .console-body article.strip .fader-head{
  background:#171a1c!important;border-color:#656a6d!important;
  box-shadow:var(--armix-inset)!important;
 }
-.app .console-body .strip .meter-box{
+.app .console-body article.strip .meter-box{
  background:#191c1e!important;
  box-shadow:var(--armix-inset)!important;
 }
-.app .console-body .strip .gain-tick span{color:#eff1f2}
-.app .console-body .strip .gain-tick.major::before{background:#a0a7aa}
-.app .console-body .strip .gain-tick.unity::before{background:#eff1f2}
+.app .console-body article.strip .gain-tick span{color:#eff1f2}
+.app .console-body article.strip .gain-tick.major::before{background:#a0a7aa}
+.app .console-body article.strip .gain-tick.unity::before{background:#eff1f2}
 .app .console-body .section-rail{
  background:var(--armix-panel)!important;
  background-size:256px 128px,100% 100%!important;

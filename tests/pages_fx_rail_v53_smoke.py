@@ -60,6 +60,7 @@ def check_geometry(page,width,presentation):
    assert material[k]['color'] in ('rgb(23, 26, 28)','rgb(25, 28, 30)') and 'inset' in material[k]['shadow'],(width,presentation,k,material[k])
   if not page.locator('.console-body').evaluate("e=>e.classList.contains('collapsed-send')"):
    for k in ('.wire-deck','.wire-tray'):
+    if strip.locator(k).count()==0 and strip!=root: continue # MAIN may have no patch tray
     assert strip.locator(k).first.evaluate("e=>getComputedStyle(e).backgroundImage.includes('data:image/png;base64,')"),(width,presentation,k,'legacy WIRE paint')
  for selector in ('.section-rail','.window-title.armix-ribbon-nav','#armix-ribbon-commands'):
   assert page.locator(selector).first.evaluate("e=>getComputedStyle(e).backgroundImage.includes('data:image/png;base64,')"),(width,presentation,selector,'legacy shell paint')

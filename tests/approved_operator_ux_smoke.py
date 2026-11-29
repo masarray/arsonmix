@@ -41,7 +41,9 @@ class OperatorConsoleTests(unittest.TestCase):
             matched=[base64.b64decode(x) for x in grain if hashlib.sha256(base64.b64decode(x)).hexdigest()=="f9513d386547cd662c01e4f6041f95423bef7c41bbfc91929ae1a85ca8a210d2"]
             self.assertEqual(len(matched),1)
             self.assertEqual(struct.unpack(">II",matched[0][16:24]),(256,128))
-            self.assertIn("--armix-chassis:var(--armix-grain)",chrome)
+            self.assertRegex(chrome,r"--armix-chassis:[^;]+var\(--armix-grain\)")
+            self.assertIn("article.strip:is(.audio,.bus,.fx,.master)",chrome)
+            self.assertIn("article.strip .switch-section.mx-hw-row",chrome)
             self.assertIn("#4a4e51",chrome)
             self.assertIn("position:fixed;z-index:115;left:8px",chrome)
             self.assertIn("max-height:calc(100dvh - 16px);overflow-y:auto",chrome)
