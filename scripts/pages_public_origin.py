@@ -87,7 +87,8 @@ def sitemap_xml(public_url):
     details = {page["slug"]: page for page in FX_PAGES}
     resources = [(public_url, ("console-overview.jpg", "console-routing.jpg",
                                 "console-faders.jpg")),
-                 (public_url + "preview/", ())]
+                 (public_url + "preview/", ()),
+                 (public_url + "id/", ("console-overview.jpg", "console-routing.jpg", "console-faders.jpg"))]
     for slug in FX_SLUGS:
         pics = [details[slug]["image"]]
         if slug == "immersib":

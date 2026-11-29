@@ -183,3 +183,7 @@ a{color:inherit;text-decoration:none}button,input{font:inherit}img,svg{display:b
 
 /* Compact editorial rows preserve feature links and reduce mobile scrolling. */
 @media(max-width:440px){.fx-gallery-card.fx-gallery-featured,.fx-native-hero .fx-gallery-card.fx-gallery-featured{display:grid;grid-template-columns:minmax(0,45%) minmax(0,55%);align-items:stretch}.fx-gallery-card.fx-gallery-featured>img,.fx-native-hero .fx-gallery-card.fx-gallery-featured>img{height:100%;min-height:128px;max-height:none;padding:6px}.fx-gallery-card.fx-gallery-featured .fx-gallery-caption{border-top:0;border-left:1px solid var(--line);padding:10px;gap:4px}.section{padding-block:32px}.fx-native-heading{margin-top:22px}.learn-bridge{margin-bottom:22px}}
+
+/* Compact, explicit locale switch outside the five workflow nav links. */
+.locale-switch{font-size:.75rem;line-height:1;padding:6px 8px;color:inherit;text-decoration:none;border:1px solid currentColor;border-radius:4px;flex:none}
+.locale-switch:focus-visible{outline:2px solid currentColor;outline-offset:3px}

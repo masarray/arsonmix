@@ -59,7 +59,7 @@ class PagesPublicOriginTest(unittest.TestCase):
                 ns = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9",
                       "image": "http://www.google.com/schemas/sitemap-image/1.1"}
                 pages = root.findall("s:url", ns)
-                self.assertEqual(len(pages), 10 + len(academy_routes()))
+                self.assertEqual(len(pages), 11 + len(academy_routes()))
                 self.assertTrue(all(base + route in sitemap_xml(base) for route in academy_routes()))
                 images = {
                     u.find("s:loc", ns).text: [i.text for i in u.findall(
@@ -260,6 +260,13 @@ class PagesPublicOriginTest(unittest.TestCase):
         self.assertIn('<meta property="og:image" content="' + base + 'media/console-overview.jpg">', html)
         self.assertEqual((DIST / "sitemap.xml").read_text(encoding="utf-8"), sitemap_xml(base))
         self.assertEqual((DIST / "robots.txt").read_text(encoding="utf-8"), robots_txt(base))
+        localized = (DIST / "id/index.html").read_text("utf-8")
+        self.assertIn('<html lang="id">', localized)
+        self.assertIn('href="../?lang=en"', localized)
+        self.assertIn('href="../downloads.js"', localized)
+        self.assertIn('href="./learn/"', localized)
+        self.assertIn('rel="canonical" href="' + base + 'id/">', localized)
+        self.assertTrue((DIST / "locale.js").is_file())
         self.assertTrue((DIST / "preview/index.html").is_file())
         self.assertTrue((DIST / "effects/immersib/index.html").is_file())
         self.assertTrue((DIST / "effects/guitar-fx/index.html").is_file())

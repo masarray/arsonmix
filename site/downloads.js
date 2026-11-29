@@ -1,6 +1,8 @@
 /* Only verified official ArSonMix release assets; prefer the Windows installer ZIP. */
 (() => {
   "use strict";
+  const idLang = document.documentElement?.lang === "id";
+  const tr = (en, id) => idLang ? id : en;
   const cards = [...document.querySelectorAll("[data-platform]")];
   const summary = document.getElementById("release-summary");
   // All top-level Download links are normal #download anchors.
@@ -119,29 +121,29 @@
     link.removeAttribute("target");
     link.setAttribute("aria-disabled", "true");
     link.setAttribute("tabindex", "-1");
-    card.querySelector("[data-release-state]").textContent = "COMING SOON";
-    card.querySelector("[data-link-label]").textContent = "Not available yet";
+    card.querySelector("[data-release-state]").textContent = tr("COMING SOON", "SEGERA HADIR");
+    card.querySelector("[data-link-label]").textContent = tr("Not available yet", "Belum tersedia");
     card.querySelector("[data-release-note]").textContent =
-      message || "No verified native package has been published yet.";
+      message || tr("No verified native package has been published yet.", "Belum ada paket native terverifikasi yang diterbitkan.");
   }
   function available(card, item) {
     const link = card.querySelector("[data-release-link]");
     const zipped = card.dataset.platform === "windows" && item.name.endsWith("-Setup.zip");
     card.classList.add("is-available");
     card.querySelector("[data-release-state]").textContent =
-      item.prerelease ? "EARLY ACCESS" : "AVAILABLE";
+      item.prerelease ? tr("EARLY ACCESS", "AKSES AWAL") : tr("AVAILABLE", "TERSEDIA");
     card.querySelector("[data-link-label]").textContent =
-      zipped ? "Download installer ZIP" : (card.dataset.platform === "windows"
-        ? "Download Windows installer" : "Download for " + labels[card.dataset.platform]);
+      zipped ? tr("Download installer ZIP", "Unduh installer ZIP") : (card.dataset.platform === "windows"
+        ? tr("Download Windows installer", "Unduh installer Windows") : tr("Download for ", "Unduh untuk ") + labels[card.dataset.platform]);
     link.href = item.url;
     link.removeAttribute("target");
     link.removeAttribute("aria-disabled");
     link.removeAttribute("tabindex");
-    link.setAttribute("aria-label", "Download verified " + item.name);
+    link.setAttribute("aria-label", tr("Download verified ", "Unduh paket terverifikasi ") + item.name);
     card.querySelector("[data-release-note]").textContent =
       item.tag + " · " + (item.size / 1048576).toFixed(1) + " MB" +
-      (item.prerelease ? " · Alpha preview" : "") +
-      (zipped ? " · Extract ZIP, run Setup" : "");
+      (item.prerelease ? tr(" · Alpha preview", " · Preview alpha") : "") +
+      (zipped ? tr(" · Extract ZIP, run Setup", " · Ekstrak ZIP, jalankan Setup") : "");
   }
   function render(selected, source) {
     let count = 0;
@@ -152,15 +154,15 @@
     }
     const availablePlatforms = keys.filter(k => validAsset(selected[k], k));
     summary.textContent = count
-      ? "Ready to download · " + availablePlatforms.map(k =>
+      ? tr("Ready to download · ", "Siap diunduh · ") + availablePlatforms.map(k =>
           labels[k] + " " + selected[k].tag).join(" · ")
-      : "Downloads are being prepared. Explore the mixer in your browser.";
+      : tr("Downloads are being prepared. Explore the mixer in your browser.", "Unduhan sedang disiapkan. Jelajahi mixer melalui browser Anda.");
   }
   async function load() {
     let selected = seededCatalog();
     let hasStatic = keys.some(key => validAsset(selected[key], key));
     try {
-      const response = await fetch("./release-catalog.json", { cache: "no-store" });
+      const response = await fetch(idLang ? "../release-catalog.json" : "./release-catalog.json", { cache: "no-store" });
       if (!response.ok) throw Error("Static catalog unavailable");
       const data = await response.json();
       if (!data || data.schemaVersion !== 1 || !data.platforms
@@ -184,7 +186,7 @@
       render(selected, "live");
     } catch {
       if (!hasStatic && !keys.some(k => validAsset(selected[k], k)))
-        summary.textContent = "Downloads are temporarily unavailable. Please try again.";
+        summary.textContent = tr("Downloads are temporarily unavailable. Please try again.", "Unduhan sementara tidak tersedia. Silakan coba kembali.");
     }
   }
   load();

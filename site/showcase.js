@@ -11,7 +11,12 @@
   const previous = dialog.querySelector('[data-viewer-step="-1"]');
   const next = dialog.querySelector('[data-viewer-step="1"]');
   const links = [...document.querySelectorAll("a[data-showcase]")];
-  const labels = {
+  const idLang = document.documentElement.lang === "id";
+  const labels = idLang ? {
+    overview: ["Konsol mixer", "Lihat channel, routing, efek, dan fader dalam satu tampilan."],
+    routing: ["WIRE routing & gain input", "Ikuti koneksi visual dari sumber hingga tujuan."],
+    faders: ["Level & fader", "Periksa fader, bacaan level, dan meter stereo."]
+  } : {
     overview: ["Mixing console", "See your channels, routing, effects and faders together."],
     routing: ["WIRE routing & input gain", "Trace the visual connections from source to destination."],
     faders: ["Levels & faders", "Inspect the tactile faders, level readouts and stereo meters."]
