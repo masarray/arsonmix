@@ -3161,6 +3161,46 @@ int main(){
     assert(vendorSwitch.request.sources.empty()); // no guessed mic or VC input
     assert(vendorSwitch.binding.playback==ps22.playback);
 
+    // Field label inventory: Maono HP, Loopback and VC pairs. Exercise
+    // sparse/reordered callback ordinals and reject ambiguous or VC-only
+    // inventories. This is a synthetic replay, not a physical driver test.
+    auto maono=ps22;
+    maono.outputMask="ff";
+    maono.outputNames={"Maono VC Out 1","Maono VC Out 2",
+        "Maono Loopback 1","Maono Loopback 2","Maono HP Out 2","Maono HP Out 1",
+        "Maono VC Out 3","Maono VC Out 4"};
+    const auto hpPair=MixerDeviceBindingPolicy::proposedOutputs(
+        asio,maono,8,BindingMode::verifiedDeviceApply);
+    assert(hpPair.valid() && hpPair.mainL==5 && hpPair.mainR==4);
+    auto maonoBound=asio;
+    assert(MixerDeviceBindingPolicy::apply(maonoBound,maono,hpPair,2,
+        BindingMode::verifiedDeviceApply).isEmpty());
+    assert(maonoBound.roster.revision()==asio.roster.revision());
+    assert(maonoBound.inserts.size()==asio.inserts.size());
+    assert(maonoBound.request.sources.empty());
+    auto sparseHp=maono;sparseHp.outputMask="33";
+    const auto sparseHpPair=MixerDeviceBindingPolicy::proposedOutputs(
+        asio,sparseHp,4,BindingMode::verifiedDeviceApply);
+    assert(sparseHpPair.valid() && sparseHpPair.mainL==3 && sparseHpPair.mainR==2);
+    auto virtualOnlyMaono=maono;virtualOnlyMaono.outputMask="3";
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(
+        asio,virtualOnlyMaono,2,BindingMode::verifiedDeviceApply).valid());
+    auto twoHardwarePairs=maono;
+    twoHardwarePairs.outputNames.set(0,"Main Out 1");
+    twoHardwarePairs.outputNames.set(1,"Main Out 2");
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(
+        asio,twoHardwarePairs,8,BindingMode::verifiedDeviceApply).valid());
+    auto duplicateHp=maono;duplicateHp.outputNames.set(6,"Maono HP Out 1");
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(
+        asio,duplicateHp,8,BindingMode::verifiedDeviceApply).valid());
+    auto genericStereo=maono;genericStereo.outputMask="3";
+    genericStereo.outputNames={"Output 1","Output 2"};
+    assert(MixerDeviceBindingPolicy::proposedOutputs(
+        asio,genericStereo,2,BindingMode::verifiedDeviceApply).valid());
+    genericStereo.outputNames={"VC Out 1","VC Out 2"};
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(
+        asio,genericStereo,2,BindingMode::verifiedDeviceApply).valid());
+
     auto genericAsio=asio;
     genericAsio.binding.capture=genericAsio.binding.playback="MAONO PS22 ASIO";
     auto vendorCurrent=genericAsio.binding;

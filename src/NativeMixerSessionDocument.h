@@ -382,10 +382,30 @@ struct MixerDeviceBindingPolicy final {
                 return unavailable;
             return document.outputs;
         }
-        if(mode==Mode::verifiedMainPinApply ||
-           (mode==Mode::verifiedDeviceApply &&
-            (saved.backend!=live.backend || saved.playback!=live.playback)))
+        if(mode==Mode::verifiedMainPinApply)
             return count==2?VerifiedNativeOutputs{count,0,1,-1,-1,false}:unavailable;
+        if(mode==Mode::verifiedDeviceApply &&
+           (saved.backend!=live.backend || saved.playback!=live.playback)) {
+            if(live.backend!="ASIO")
+                return count==2?VerifiedNativeOutputs{count,0,1,-1,-1,false}:unavailable;
+            // An explicit ASIO driver choice is not consent to output on
+            // arbitrary virtual pins. Resolve a unique named hardware MAIN
+            // on the verified enabled inventory, not a callback count.
+            const auto pins=mask(live.outputMask);
+            if(pins.countNumberOfSetBits()!=count)return unavailable;
+            if(const auto pair=uniqueNamedSpeakerPair(pins,live.outputNames,!isAsio4All(live)))
+                return {count,pair->first,pair->second,-1,-1,false};
+            // A dedicated two-output device with no other advertised jacks
+            // is unambiguous even if the manufacturer uses generic labels.
+            // A two-pin subset of a multi-output device is NOT that case.
+            if(!isAsio4All(live) && count==2 && live.outputNames.size()==2 &&
+               pins[0] && pins[1] &&
+               uniquePin(live.outputNames,live.outputNames[0])==0 &&
+               uniquePin(live.outputNames,live.outputNames[1])==1 &&
+               !nonMainOutput(live.outputNames[0]) && !nonMainOutput(live.outputNames[1]))
+                return {count,0,1,-1,-1,false};
+            return unavailable;
+        }
         // The host checks the pinned registered ASIO driver identity first.
         // Physical MAIN pin mapping still requires exact verified readback.
         if(mode==Mode::verifiedAsioRestart &&
@@ -543,8 +563,17 @@ private:
         bits.parseString(text,16);
         return bits;
     }
+    static bool nonMainOutput(const juce::String& name) {
+        const auto label=name.trim().toLowerCase();
+        return label.isEmpty() || label.contains("vb-audio") ||
+            label.contains("cable") || label.contains("virtual") ||
+            label.contains("loopback") || label.contains("monitor") ||
+            label.contains("digital") || label.contains("spdif") ||
+            (" "+label+" ").contains(" vc ");
+    }
     static std::optional<std::pair<int,int>> uniqueNamedSpeakerPair(
-            const juce::BigInteger& pins,const juce::StringArray& names) {
+            const juce::BigInteger& pins,const juce::StringArray& names,
+            bool dedicatedDriver=false) {
         std::optional<std::pair<int,int>> chosen;
         for(int leftPin=pins.findNextSetBit(0);leftPin>=0;
             leftPin=pins.findNextSetBit(leftPin+1)) {
@@ -552,11 +581,14 @@ private:
             const auto label=names[leftPin].trim().toLowerCase();
             if(!label.endsWith(" 1"))continue;
             const auto stem=label.dropLastCharacters(2);
-            if(stem.isEmpty() || stem.contains("vb-audio") || stem.contains("cable") ||
-               stem.contains("virtual") || stem.contains("loopback") ||
-               stem.contains("monitor") ||
-               !(stem.contains("realtek") || stem.contains("speaker") ||
-                 stem.contains("output with sst")))continue;
+            const bool namedSpeaker=stem.contains("realtek") || stem.contains("speaker") ||
+                stem.contains("output with sst");
+            const bool namedDedicatedMain=dedicatedDriver &&
+                (stem=="hp out" || stem.endsWith(" hp out") ||
+                 stem.contains("headphone") ||
+                 stem=="main out" || stem.endsWith(" main out") ||
+                 stem=="main output" || stem.endsWith(" main output"));
+            if(nonMainOutput(stem) || !(namedSpeaker || namedDedicatedMain))continue;
             int rightPin=-1;
             for(int pin=pins.findNextSetBit(0);pin>=0;pin=pins.findNextSetBit(pin+1)) {
                 if(pin<names.size() &&
