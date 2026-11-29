@@ -322,7 +322,13 @@ def main():
                 assert academy.locator(".flow-lab details").last.locator("p").is_visible()
                 academy.screenshot(path="academy-workflow-"+label+".png",full_page=True,animations="disabled")
                 academy.goto(site+"guide/")
-                assert academy.locator(".fx-manual-grid .visual-lesson").count() == 8
+                assert academy.locator(".fx-manual-grid .visual-lesson").count() == 14
+                assert academy.locator(".conceptual-art").count() == 6
+                assert academy.locator(".fx-library-group").count() == 5
+                academy.locator('.fx-manual-grid a[href$="guide/fx-auto-ducker/"]').click()
+                assert academy.locator("#control-reference").is_visible()
+                assert academy.locator(".signal-diagram").is_visible()
+                academy.goto(site+"guide/")
                 assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
                 academy.screenshot(path="academy-fx-"+label+".png",full_page=True,animations="disabled")
                 academy.goto(site+"workflows/mix-minus/")

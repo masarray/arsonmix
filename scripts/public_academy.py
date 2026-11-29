@@ -26,6 +26,11 @@ IMAGES.update({f["image"]: (f["width"], f["height"]) for f in FX_PAGES})
 ANNOTATIONS = {"console-overview.jpg":[[11,28,"INPUT GAIN","GAIN input"],[32,40,"WIRE","WIRE"],[15,72,"FADER","FADER"],[95,66,"MAIN","MAIN"]],"console-routing.jpg":[[23,24,"INPUT GAIN","GAIN input"],[35,55,"WIRE","WIRE"],[61,82,"PAN / MUTE / SOLO","PAN / MUTE / SOLO"]],"console-faders.jpg":[[23,13,"MUTE / SOLO / PFL","MUTE / SOLO / PFL"],[37,19,"LEVEL READOUT","BACAAN LEVEL"],[39,48,"FADER","FADER"],[48,65,"METER","METER"]],"fx-editor-compressor.jpg":[[5,28,"RATIO","RATIO"],[5,56,"THRESHOLD","THRESHOLD"],[42,46,"TRANSFER CURVE","KURVA TRANSFER"],[61,42,"IN / OUT / GR","IN / OUT / GR"],[74,35,"GAIN","GAIN"],[88,35,"MIX","MIX"],[74,61,"ATTACK","ATTACK"],[88,61,"RELEASE","RELEASE"],[5,82,"KNEE","KNEE"]]}
 KINDS = {"tutorial", "explanation", "reference", "how-to"}
 FX_ROUTES = {"effects/" + x["slug"] + "/" for x in FX_PAGES}
+# Source registry expressions, not picker marketing count. Legacy Vocal Throw shares the Vocal Delay guide.
+NATIVE_FX_GUIDES = {"ChannelEqProcessor::catalogIdentity":"channel-eq","GraphicEq31Processor::catalogIdentity":"graphic-eq31","ChannelCompressorProcessor::catalogIdentity":"compressor","AutoDuckerProcessor::catalogIdentity":"auto-ducker","AntiNoizProcessor::catalogIdentity":"anti-noiz","ChannelHarmonyProcessor::catalogIdentity":"harmonice","VocalThrowProcessor::catalogIdentity":"vocal-delay","vocal_delay::JuceVocalDelayProcessor::catalogIdentity":"vocal-delay","vocal_delay::JuceVocalDelayProcessor::wetReturnIdentity":"vocal-delay-return","VocalReverbProcessor::catalogIdentity":"reverb-sis","VocalReverbProcessor::wetReturnIdentity":"reverb-sis-return","SonKuSpatialProcessor::catalogIdentity":"8d-sonku","ImerSipP92Processor::catalogIdentity":"immersib","GuitarRigProcessor::catalogIdentity":"guitar-fx","DeEzzerProcessor::catalogIdentity":"de-ezzer"}
+FX_GUIDE_GROUPS = [["Tone & dynamics","Tone & dinamika",["channel-eq","graphic-eq31","compressor","auto-ducker"]],["Voice & restoration","Vokal & restorasi",["harmonice","anti-noiz","de-ezzer"]],["Space & timing","Ruang & timing",["reverb-sis","vocal-delay","8d-sonku","immersib"]],["Guitar","Gitar",["guitar-fx"]],["Shared FX returns","FX return bersama",["reverb-sis-return","vocal-delay-return"]]]
+FX_GUIDE_SLUGS = set(NATIVE_FX_GUIDES.values())
+
 
 
 def load_articles(path=CONTENT):
@@ -70,7 +75,7 @@ def load_articles(path=CONTENT):
             raise ValueError("Invalid control reference: " + route)
         if len({c["label"] for c in controls}) != len(controls):
             raise ValueError("Duplicate control label: " + route)
-        if route.removeprefix("id/").startswith("guide/fx-") and (not controls or not a["image"]):
+        if route.removeprefix("id/").startswith("guide/fx-") and (not controls or not (a["image"] or a["flow"])):
             raise ValueError("Incomplete FX reference: " + route)
         articles[route] = a
     for route, a in articles.items():
@@ -83,6 +88,10 @@ def load_articles(path=CONTENT):
         if other and (other not in articles or articles[other]["translation"] != route
                       or other.startswith("id/") == route.startswith("id/")):
             raise ValueError("Non-reciprocal translation: " + route)
+    for slug in FX_GUIDE_SLUGS:
+        for prefix in ("", "id/"):
+            if prefix+"guide/fx-"+slug+"/" not in articles:
+                raise ValueError("Missing native FX guide: " + slug)
     return articles
 
 
@@ -254,9 +263,23 @@ def visual_path(route, articles, prefix):
 
 
 def editor_library(route, articles, prefix):
-    return '<div class="visual-grid fx-manual-grid">'+''.join(
-        visual_card(route,prefix+"guide/fx-"+f["slug"]+"/",
-                    articles[prefix+"guide/fx-"+f["slug"]+"/"],f["image"]) for f in FX_PAGES)+'</div>'
+    id_lang = bool(prefix)
+    body = '<div class="fx-library-note">'+("Native FX: pilih berdasarkan tujuan. FX Return memerlukan routing yang didukung; ketersediaan mengikuti versi." if id_lang else "Native FX: choose by purpose. FX returns require supported routing; availability depends on version.")+'</div>'
+    for en, indo, slugs in FX_GUIDE_GROUPS:
+        body += '<section class="fx-library-group"><h3>'+esc(indo if id_lang else en)+'</h3><div class="visual-grid fx-manual-grid">'
+        for slug in slugs:
+            target = prefix+"guide/fx-"+slug+"/"
+            a = articles[target]
+            if a["image"]:
+                body += visual_card(route,target,a,a["image"])
+            else:
+                # No fabricated editor capture: compact conceptual signal preview.
+                body += ('<a class="visual-lesson" href="'+esc(relative(route,target))+'"><div class="lesson-art conceptual-art"><span class="concept-label">'+
+                         ("DIAGRAM KONSEP" if id_lang else "CONCEPT DIAGRAM")+'</span>'+flow_row(a["flow"] if len(a["flow"]) <= 3 else [a["flow"][0], a["flow"][1], a["flow"][-1]])+
+                         '</div><div class="lesson-copy"><h4>'+esc(a["title"])+'</h4><p>'+esc(a["summary"])+
+                         '</p><span class="lesson-arrow" aria-hidden="true">→</span></div></a>')
+        body += '</div></section>'
+    return body
 
 
 def flow_row(stages):
@@ -279,6 +302,8 @@ def screen_figure(route, article, id_lang):
     title = article["title"]
     caption = ("Cuplikan antarmuka ArSonMix. Versi dapat berbeda; bukan bukti audio aktif." if id_lang else
                "ArSonMix interface capture. Versions may differ; not evidence of active audio.")
+    if name == "fx-editor-vocal-delay.jpg":
+        caption = ("Editor THROW lama; continuous Vocal Delay v2 berbeda." if id_lang else "Legacy THROW editor; continuous Vocal Delay v2 has different controls.") + " " + caption
     points = ANNOTATIONS.get(name, [])
     # SVG overlay has a stable viewBox and no inline CSS (compatible with static CSP).
     markers = ''
@@ -308,6 +333,7 @@ def category_page(route, articles, public_url):
         body = '<div class="intro"><p class="eyebrow">EFFECTS</p><h1>' + title + '</h1><p>' + summary + '</p></div><ul class="topics">'
         body += "".join(card(route,"effects/"+f["slug"]+"/",f["title"],f["description"]) for f in FX_PAGES)
         body += "</ul>"
+        body += '<section class="visual-path"><div class="academy-heading"><h2>Complete native FX user guides</h2></div>'+editor_library(route,articles,"")+'</section>'
     else:
         title, summary = sections[group]
         if group == "learn":

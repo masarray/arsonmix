@@ -77,9 +77,19 @@ class PagesPublicOriginTest(unittest.TestCase):
         from html.parser import HTMLParser
         from urllib.parse import urlsplit, unquote
         from tempfile import TemporaryDirectory
-        from public_academy import FX_ROUTES, IMAGES, ANNOTATIONS
+        from public_academy import FX_ROUTES, IMAGES, ANNOTATIONS, NATIVE_FX_GUIDES, FX_GUIDE_SLUGS
         articles = load_articles()
-        self.assertGreaterEqual(len(articles), 78)
+        self.assertGreaterEqual(len(articles), 90)
+        import re
+        registry = (ROOT / "src/NativeBuiltInFx.h").read_text("utf-8")
+        self.assertEqual(set(re.findall(r"NativeBuiltInFx\{([\w:]+),", registry)), set(NATIVE_FX_GUIDES))
+        self.assertEqual(len(FX_GUIDE_SLUGS), 14)
+        for slug in FX_GUIDE_SLUGS:
+            for prefix in ("", "id/"):
+                guide = articles[prefix+"guide/fx-"+slug+"/"]
+                self.assertGreaterEqual(len(guide["sections"]), 4)
+                self.assertGreaterEqual(len(guide["controls"]), 5)
+                self.assertTrue(guide["image"] or guide["flow"])
         self.assertGreaterEqual(sum(bool(a.get('flow_checks')) for a in articles.values()), 14)
         self.assertTrue(all(a['translation'] for a in articles.values()))
         for effect_route in FX_ROUTES:
@@ -147,7 +157,7 @@ class PagesPublicOriginTest(unittest.TestCase):
                     if route in ("learn/", "id/learn/"):
                         self.assertEqual(html.count('class="visual-lesson"'), 3)
                     if route in ("guide/", "id/guide/"):
-                        self.assertEqual(html.count('class="visual-lesson"'), 8)
+                        self.assertEqual(html.count('class="visual-lesson"'), 14)
                     parsed[route] = scan
                     self.assertEqual(scan.h1, 1, route)
                     self.assertEqual(scan.canon, [base + route])

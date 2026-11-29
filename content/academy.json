@@ -556,6 +556,12 @@
           "paragraphs": [
             "Insert effects follow rack order. As a vocal starting point, try corrective EQ, compression for dynamics, then delay for ambience; this is not a universal rule. Check individual slot power and rack bypass, compare at matched loudness, and use the effect guides below."
           ]
+        },
+        {
+          "heading": "Native FX and FactoryFX",
+          "paragraphs": [
+            "Native FX are internal mixer processors. FactoryFX are separate VST3 modules (ArSonEQ, ArSonComp, ArSonVerb in the reviewed manifest); availability depends on the installed package. Do not confuse FactoryFX with native Parametric EQ, Compressor or Reverb-Sis."
+          ]
         }
       ],
       "related": [
@@ -570,7 +576,13 @@
         "guide/fx-graphic-eq31/",
         "guide/fx-immersib/",
         "guide/fx-guitar-fx/",
-        "learn/fx-chain/"
+        "learn/fx-chain/",
+        "guide/fx-reverb-sis/",
+        "guide/fx-anti-noiz/",
+        "guide/fx-de-ezzer/",
+        "guide/fx-auto-ducker/",
+        "guide/fx-reverb-sis-return/",
+        "guide/fx-vocal-delay-return/"
       ],
       "flow": [
         "Source",
@@ -1510,6 +1522,12 @@
       "kind": "how-to",
       "sections": [
         {
+          "heading": "Identify your Vocal Delay version",
+          "paragraphs": [
+            "The native catalog contains continuous Vocal Delay v2 and a legacy THROW editor hidden from the picker. The screenshot here shows the legacy THROW editor; continuous controls differ. Use the instructions matching the installed editor."
+          ]
+        },
+        {
           "heading": "Prepare the vocal",
           "paragraphs": [
             "Insert Vocal Delay on a clean microphone channel. Start with a low delay contribution and sing a short phrase."
@@ -1532,48 +1550,75 @@
           "paragraphs": [
             "Reduce repeat level and feedback first. Compare bypass at matched loudness. Do not assume tails survive rack bypass or removal."
           ]
+        },
+        {
+          "heading": "Continuous Vocal Delay v2",
+          "paragraphs": [
+            "Set TIME, FEEDBACK/REPEATS and ECHO for continuous repeats; use LOW CUT/HIGH CUT for tone, DUCK and duck timing for clarity. TAP or MUSIC selects timing where supported; HIT or THROW and TAIL depend on mode. Test away from the live stream."
+          ]
         }
       ],
       "related": [
         "guide/plugin-manager/",
         "learn/audio-effects/",
         "effects/vocal-delay/",
-        "help/plugin-issues/"
+        "help/plugin-issues/",
+        "guide/fx-vocal-delay-return/"
       ],
       "flow": [],
       "image": "fx-editor-vocal-delay.jpg",
       "translation": "id/guide/fx-vocal-delay/",
       "controls": [
         {
-          "label": "CAPTURE / END / GATE",
+          "label": "v2 TIME · 20–4000 ms",
+          "meaning": "Repeat interval."
+        },
+        {
+          "label": "v2 FEEDBACK · 0–90% / ECHO · 0–100%",
+          "meaning": "Repeat regeneration and echo level."
+        },
+        {
+          "label": "v2 LOW CUT / HIGH CUT",
+          "meaning": "Filter the repeats; zero bypasses a filter."
+        },
+        {
+          "label": "v2 DUCK ATTACK · 2–100 ms / RELEASE · 40–1000 ms",
+          "meaning": "Shape ducking timing."
+        },
+        {
+          "label": "v2 HIT / THROW / TAIL",
+          "meaning": "Performance action and tail behavior depend on active mode."
+        },
+        {
+          "label": "Legacy · CAPTURE / END / GATE",
           "meaning": "Define phrase capture duration, silence/end timing and detection threshold; test short phrases first."
         },
         {
-          "label": "THROW",
+          "label": "Legacy · THROW",
           "meaning": "Send a captured vocal phrase into the echo; listen between lines."
         },
         {
-          "label": "MAN / AUTO / HYBRID",
+          "label": "Legacy · MAN / AUTO / HYBRID",
           "meaning": "Choose manual, automatic or combined trigger mode; verify the result before live use."
         },
         {
-          "label": "TEMPO / TAP / MUSIC",
+          "label": "Legacy · TEMPO / TAP / MUSIC",
           "meaning": "Set BPM manually or tap; choose a music tempo source if supported by the installed build."
         },
         {
-          "label": "RHYTHM · 1/4, 1/8, 1/8 D, 1/2",
+          "label": "Legacy · RHYTHM · 1/4, 1/8, 1/8 D, 1/2",
           "meaning": "Select beat division; dotted eighth is 1/8 D."
         },
         {
-          "label": "REPEATS",
+          "label": "Legacy · REPEATS",
           "meaning": "Controls repeat count; use fewer repeats for intelligibility."
         },
         {
-          "label": "DUCK",
+          "label": "Legacy · DUCK",
           "meaning": "Reduce echo contribution around active vocals; adjust by ear."
         },
         {
-          "label": "MIX · 0–100%",
+          "label": "Legacy · MIX · 0–100%",
           "meaning": "Controls echo wet contribution; keep the original vocal intelligible."
         }
       ]
@@ -1584,6 +1629,12 @@
       "summary": "Echo terkendali dan vocal throw",
       "kind": "how-to",
       "sections": [
+        {
+          "heading": "Kenali versi Vocal Delay",
+          "paragraphs": [
+            "Katalog native memuat continuous Vocal Delay v2 dan editor THROW lama yang disembunyikan dari picker. Screenshot di sini menampilkan editor THROW lama; kontrol continuous berbeda. Gunakan panduan yang cocok dengan editor terpasang."
+          ]
+        },
         {
           "heading": "Siapkan vokal",
           "paragraphs": [
@@ -1607,48 +1658,75 @@
           "paragraphs": [
             "Kurangi level echo dan feedback dahulu. Bandingkan bypass pada loudness setara. Jangan mengasumsikan tail bertahan setelah bypass rack atau penghapusan."
           ]
+        },
+        {
+          "heading": "Continuous Vocal Delay v2",
+          "paragraphs": [
+            "Atur TIME, FEEDBACK/REPEATS dan ECHO untuk pengulangan terus-menerus; gunakan LOW CUT/HIGH CUT untuk tone, DUCK serta timing duck untuk kejelasan. TAP atau MUSIC memilih timing bila didukung; HIT atau THROW dan TAIL bergantung mode. Uji tanpa live stream."
+          ]
         }
       ],
       "related": [
         "id/guide/plugin-manager/",
         "id/learn/audio-effects/",
         "effects/vocal-delay/",
-        "id/help/plugin-issues/"
+        "id/help/plugin-issues/",
+        "id/guide/fx-vocal-delay-return/"
       ],
       "flow": [],
       "image": "fx-editor-vocal-delay.jpg",
       "translation": "guide/fx-vocal-delay/",
       "controls": [
         {
-          "label": "CAPTURE / END / GATE",
+          "label": "v2 TIME · 20–4000 ms",
+          "meaning": "Interval pengulangan."
+        },
+        {
+          "label": "v2 FEEDBACK · 0–90% / ECHO · 0–100%",
+          "meaning": "Regenerasi pengulangan dan level echo."
+        },
+        {
+          "label": "v2 LOW CUT / HIGH CUT",
+          "meaning": "Filter pengulangan; nol bypass filter."
+        },
+        {
+          "label": "v2 DUCK ATTACK · 2–100 ms / RELEASE · 40–1000 ms",
+          "meaning": "Bentuk timing ducking."
+        },
+        {
+          "label": "v2 HIT / THROW / TAIL",
+          "meaning": "Aksi performance dan ekor bergantung mode aktif."
+        },
+        {
+          "label": "Legacy · CAPTURE / END / GATE",
           "meaning": "Tentukan durasi capture, timing akhir/jeda dan threshold deteksi; uji frasa pendek dahulu."
         },
         {
-          "label": "THROW",
+          "label": "Legacy · THROW",
           "meaning": "Kirim frasa vokal yang ditangkap ke echo; dengarkan sela baris."
         },
         {
-          "label": "MAN / AUTO / HYBRID",
+          "label": "Legacy · MAN / AUTO / HYBRID",
           "meaning": "Pilih mode trigger manual, otomatis atau gabungan; verifikasi sebelum live."
         },
         {
-          "label": "TEMPO / TAP / MUSIC",
+          "label": "Legacy · TEMPO / TAP / MUSIC",
           "meaning": "Atur BPM manual atau tap; pilih sumber tempo musik jika didukung build."
         },
         {
-          "label": "RHYTHM · 1/4, 1/8, 1/8 D, 1/2",
+          "label": "Legacy · RHYTHM · 1/4, 1/8, 1/8 D, 1/2",
           "meaning": "Pilih pembagian ketukan; dotted eighth adalah 1/8 D."
         },
         {
-          "label": "REPEATS",
+          "label": "Legacy · REPEATS",
           "meaning": "Mengatur jumlah pengulangan; gunakan lebih sedikit agar jelas."
         },
         {
-          "label": "DUCK",
+          "label": "Legacy · DUCK",
           "meaning": "Kurangi kontribusi echo di sekitar vokal aktif; atur dengan pendengaran."
         },
         {
-          "label": "MIX · 0–100%",
+          "label": "Legacy · MIX · 0–100%",
           "meaning": "Mengatur kontribusi wet echo; jaga vokal asli tetap jelas."
         }
       ]
@@ -2855,6 +2933,12 @@
           "paragraphs": [
             "Efek insert diproses sesuai urutan rack. Sebagai titik awal vokal, coba EQ korektif, compressor untuk dinamika lalu delay untuk ambience; bukan aturan mutlak. Periksa power slot dan bypass rack, bandingkan level setara, lalu ikuti panduan efek di bawah."
           ]
+        },
+        {
+          "heading": "Native FX dan FactoryFX",
+          "paragraphs": [
+            "Native FX adalah processor internal mixer. FactoryFX adalah paket VST3 terpisah (ArSonEQ, ArSonComp, ArSonVerb pada manifest yang diaudit); ketersediaan mengikuti paket versi terpasang. Jangan menganggap FactoryFX sama dengan Parametric EQ, Compressor atau Reverb-Sis native."
+          ]
         }
       ],
       "related": [
@@ -2869,7 +2953,13 @@
         "id/guide/fx-graphic-eq31/",
         "id/guide/fx-immersib/",
         "id/guide/fx-guitar-fx/",
-        "id/learn/fx-chain/"
+        "id/learn/fx-chain/",
+        "id/guide/fx-reverb-sis/",
+        "id/guide/fx-anti-noiz/",
+        "id/guide/fx-de-ezzer/",
+        "id/guide/fx-auto-ducker/",
+        "id/guide/fx-reverb-sis-return/",
+        "id/guide/fx-vocal-delay-return/"
       ],
       "flow": [
         "Sumber",
@@ -3941,6 +4031,920 @@
         "Kendalikan frasa keras tanpa reduksi gain berlebihan.",
         "Tambahkan pengulangan tipis; pastikan vokal asli tetap jelas.",
         "Bandingkan chain lengkap dengan bypass pada level setara."
+      ]
+    },
+    {
+      "path": "guide/fx-reverb-sis/",
+      "title": "How to use Reverb-Sis",
+      "summary": "Studio reverb for vocals and instruments.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Start with an insert",
+          "paragraphs": [
+            "Add Reverb-Sis to a vocal channel and select a preset at low monitoring level. Begin with a modest Dry/Wet Mix; speak and sing with pauses."
+          ]
+        },
+        {
+          "heading": "Shape the space",
+          "paragraphs": [
+            "Use Pre-delay to separate the dry voice from reverberation, Reverb Time for tail duration, Size and Diffusion for the space. Adjust tone and early level before adding more mix."
+          ]
+        },
+        {
+          "heading": "Keep the vocal clear",
+          "paragraphs": [
+            "Use Ducker to reduce ambience around the active vocal if needed. Compare bypass at matched loudness; excessive tail can obscure the next phrase."
+          ]
+        },
+        {
+          "heading": "Choose insert or return",
+          "paragraphs": [
+            "For several voices, a supported shared Reverb-Sis Return uses wet-only processing and a separate send. Do not combine duplicate dry paths. Save and verify the session."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/fx-chain/",
+        "guide/monitoring/"
+      ],
+      "flow": [
+        "Dry vocal",
+        "Reverb-Sis",
+        "Dry + wet",
+        "MAIN"
+      ],
+      "image": null,
+      "translation": "id/guide/fx-reverb-sis/",
+      "controls": [
+        {
+          "label": "Dry/Wet Mix",
+          "meaning": "Balance dry and reverb on an insert."
+        },
+        {
+          "label": "Pre-delay",
+          "meaning": "Time before the reverb begins."
+        },
+        {
+          "label": "Reverb Time",
+          "meaning": "Tail duration."
+        },
+        {
+          "label": "Size / Diffusion",
+          "meaning": "Virtual space and density of reflections."
+        },
+        {
+          "label": "Damping / Low Cut / High Cut",
+          "meaning": "Shape the tail spectrum and remove unwanted lows or highs."
+        },
+        {
+          "label": "Mod Depth / Mod Rate",
+          "meaning": "Control modulation amount and rate."
+        },
+        {
+          "label": "Width / Early Level",
+          "meaning": "Adjust stereo spread and early reflection level."
+        },
+        {
+          "label": "Ducker",
+          "meaning": "Reduce reverb contribution around the active source."
+        },
+        {
+          "label": "Preset / Algorithm",
+          "meaning": "Choose a starting sound, then tune to the performance."
+        }
+      ]
+    },
+    {
+      "path": "id/guide/fx-reverb-sis/",
+      "title": "Cara menggunakan Reverb-Sis",
+      "summary": "Reverb studio untuk vokal dan instrumen.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Mulai dari insert",
+          "paragraphs": [
+            "Tambahkan Reverb-Sis pada channel vokal dan pilih preset pada level monitoring rendah. Mulai Dry/Wet Mix kecil; bicara dan bernyanyi dengan jeda."
+          ]
+        },
+        {
+          "heading": "Bentuk ruang",
+          "paragraphs": [
+            "Gunakan Pre-delay untuk memisahkan vokal dry dari reverb, Reverb Time untuk durasi ekor, Size dan Diffusion untuk ruang. Atur tone dan early level sebelum menambah mix."
+          ]
+        },
+        {
+          "heading": "Jaga vokal jelas",
+          "paragraphs": [
+            "Gunakan Ducker untuk mengurangi ambience saat vokal aktif jika perlu. Bandingkan bypass pada loudness serupa; ekor berlebihan dapat menutupi frasa berikutnya."
+          ]
+        },
+        {
+          "heading": "Pilih insert atau return",
+          "paragraphs": [
+            "Untuk beberapa vokal, Reverb-Sis Return yang didukung memakai pemrosesan wet-only dan send terpisah. Jangan menggandakan jalur dry. Simpan dan verifikasi session."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/plugin-manager/",
+        "id/learn/fx-chain/",
+        "id/guide/monitoring/"
+      ],
+      "flow": [
+        "Vokal dry",
+        "Reverb-Sis",
+        "Dry + wet",
+        "MAIN"
+      ],
+      "image": null,
+      "translation": "guide/fx-reverb-sis/",
+      "controls": [
+        {
+          "label": "Dry/Wet Mix",
+          "meaning": "Seimbangkan dry dan reverb pada insert."
+        },
+        {
+          "label": "Pre-delay",
+          "meaning": "Waktu sebelum reverb mulai."
+        },
+        {
+          "label": "Reverb Time",
+          "meaning": "Durasi ekor reverb."
+        },
+        {
+          "label": "Size / Diffusion",
+          "meaning": "Ruang virtual dan kerapatan refleksi."
+        },
+        {
+          "label": "Damping / Low Cut / High Cut",
+          "meaning": "Bentuk spektrum ekor dan kurangi frekuensi rendah atau tinggi yang tidak diinginkan."
+        },
+        {
+          "label": "Mod Depth / Mod Rate",
+          "meaning": "Atur kedalaman dan laju modulasi."
+        },
+        {
+          "label": "Width / Early Level",
+          "meaning": "Atur lebar stereo dan level refleksi awal."
+        },
+        {
+          "label": "Ducker",
+          "meaning": "Kurangi kontribusi reverb saat sumber aktif."
+        },
+        {
+          "label": "Preset / Algorithm",
+          "meaning": "Pilih karakter awal lalu atur sesuai penampilan."
+        }
+      ]
+    },
+    {
+      "path": "guide/fx-anti-noiz/",
+      "title": "How to use Anti Noiz",
+      "summary": "Reduce microphone noise without sacrificing quiet syllables.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Soundcheck first",
+          "paragraphs": [
+            "Use headphones at low level, stop streaming, and temporarily bypass other effects. Fix obvious cable, gain and grounding problems first. Compare quiet speech, normal speech and singing."
+          ]
+        },
+        {
+          "heading": "Reduce noise between phrases",
+          "paragraphs": [
+            "For manual pause suppression, open Professional controls > Expander, enable Manual, disable Smart Voice and isolate the spectral stage. Choose Gate or Expander. Raise Threshold gradually until idle noise is reduced; lower it if quiet words disappear. Hard gate can mute wanted sounds."
+          ]
+        },
+        {
+          "heading": "Learn a noise reference",
+          "paragraphs": [
+            "If spectral processing is needed, enable Spectral Manual and Learn with quiet input and no voice. Increase Reduction and Noise Threshold slowly. Use Artifact Control and Vocal Protection to preserve the voice. Learn again after a cold reopen if needed."
+          ]
+        },
+        {
+          "heading": "Verify safely",
+          "paragraphs": [
+            "Noise Only can replace output including audience sends: use only in isolated soundcheck, then return to normal. Check quiet syllables, breaths, phrase ends and bypass. Save after accepted state. Do not expect universal wind removal or complete noise removal during speech."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/fx-chain/",
+        "guide/monitoring/"
+      ],
+      "flow": [
+        "Microphone",
+        "Noise profile / dynamics",
+        "Anti Noiz",
+        "Cleaned signal"
+      ],
+      "image": null,
+      "translation": "id/guide/fx-anti-noiz/",
+      "controls": [
+        {
+          "label": "Voice / Singing / Auto / Music",
+          "meaning": "Choose a policy appropriate to the source."
+        },
+        {
+          "label": "Manual / Smart Voice",
+          "meaning": "Manual tuning is independent; Smart Voice is optional."
+        },
+        {
+          "label": "Gate / Expander / Ratio",
+          "meaning": "Gate closes below threshold; expansion uses ratio."
+        },
+        {
+          "label": "Threshold / Range",
+          "meaning": "Choose the detector threshold and maximum attenuation; range 96 dB in gate mode allows digital mute."
+        },
+        {
+          "label": "Attack / Hold / Release",
+          "meaning": "Preserve syllable beginnings and natural endings."
+        },
+        {
+          "label": "Learn",
+          "meaning": "Capture quiet noise reference without speech."
+        },
+        {
+          "label": "Reduction / Noise Threshold",
+          "meaning": "Adjust spectral reduction and noise estimator offset; up to 40 dB reduction limit is not a promised broadband cut."
+        },
+        {
+          "label": "Artifact Control / Vocal Protection",
+          "meaning": "Balance artifacts and voice preservation."
+        },
+        {
+          "label": "Noise Only",
+          "meaning": "Isolated soundcheck only; may reach audience output."
+        }
+      ]
+    },
+    {
+      "path": "id/guide/fx-anti-noiz/",
+      "title": "Cara menggunakan Anti Noiz",
+      "summary": "Kurangi noise mikrofon tanpa mengorbankan suku kata pelan.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Soundcheck dahulu",
+          "paragraphs": [
+            "Gunakan headphone pada level rendah, hentikan streaming, dan bypass efek lain sementara. Perbaiki masalah kabel, gain dan grounding dahulu. Bandingkan ucapan pelan, normal dan nyanyian."
+          ]
+        },
+        {
+          "heading": "Kurangi noise antarfrasa",
+          "paragraphs": [
+            "Untuk reduksi noise manual saat jeda, buka Professional controls > Expander, aktifkan Manual, nonaktifkan Smart Voice dan isolasi tahap spectral. Pilih Gate atau Expander. Naikkan Threshold perlahan sampai noise idle berkurang; turunkan jika kata pelan hilang. Hard gate dapat membisukan suara yang diinginkan."
+          ]
+        },
+        {
+          "heading": "Pelajari referensi noise",
+          "paragraphs": [
+            "Jika perlu pemrosesan spectral, aktifkan Spectral Manual dan Learn saat input tenang tanpa suara vokal. Naikkan Reduction dan Noise Threshold perlahan. Gunakan Artifact Control serta Vocal Protection untuk menjaga vokal. Ulangi Learn setelah cold reopen jika diperlukan."
+          ]
+        },
+        {
+          "heading": "Verifikasi dengan aman",
+          "paragraphs": [
+            "Noise Only dapat menggantikan output termasuk send audiens: gunakan hanya saat soundcheck terisolasi, lalu kembali normal. Cek suku kata pelan, napas, akhir frasa dan bypass. Simpan setelah state diterima. Jangan mengharapkan penghapusan wind universal atau seluruh noise saat berbicara."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/plugin-manager/",
+        "id/learn/fx-chain/",
+        "id/guide/monitoring/"
+      ],
+      "flow": [
+        "Mikrofon",
+        "Profil noise / dinamika",
+        "Anti Noiz",
+        "Sinyal terproses"
+      ],
+      "image": null,
+      "translation": "guide/fx-anti-noiz/",
+      "controls": [
+        {
+          "label": "Voice / Singing / Auto / Music",
+          "meaning": "Pilih kebijakan sesuai sumber."
+        },
+        {
+          "label": "Manual / Smart Voice",
+          "meaning": "Tuning manual independen; Smart Voice opsional."
+        },
+        {
+          "label": "Gate / Expander / Ratio",
+          "meaning": "Gate menutup di bawah threshold; expander menggunakan ratio."
+        },
+        {
+          "label": "Threshold / Range",
+          "meaning": "Pilih ambang detector dan atenuasi maksimum; range 96 dB pada gate memungkinkan mute digital."
+        },
+        {
+          "label": "Attack / Hold / Release",
+          "meaning": "Jaga awal suku kata dan akhir alami."
+        },
+        {
+          "label": "Learn",
+          "meaning": "Tangkap referensi noise tenang tanpa ucapan."
+        },
+        {
+          "label": "Reduction / Noise Threshold",
+          "meaning": "Atur reduksi spectral dan offset estimator; batas reduksi 40 dB bukan jaminan cut broadband."
+        },
+        {
+          "label": "Artifact Control / Vocal Protection",
+          "meaning": "Seimbangkan artefak dan perlindungan vokal."
+        },
+        {
+          "label": "Noise Only",
+          "meaning": "Khusus soundcheck terisolasi; dapat mencapai output audiens."
+        }
+      ]
+    },
+    {
+      "path": "guide/fx-de-ezzer/",
+      "title": "How to use de-Ezzer",
+      "summary": "Control harsh S and SH sounds in vocals.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Listen to the source",
+          "paragraphs": [
+            "Insert on the vocal channel. Start with the Gentle preset and compare a phrase containing S and SH at matched loudness."
+          ]
+        },
+        {
+          "heading": "Set detection and reduction",
+          "paragraphs": [
+            "Raise Sensitivity until harsh consonants trigger reduction. Adjust Amount for effect strength and Range for maximum reduction. Avoid dulling the voice or creating a lisp."
+          ]
+        },
+        {
+          "heading": "Choose detector and shape",
+          "paragraphs": [
+            "Compare Auto and Voice detector modes, and Shelf versus Focused shaping. Observe actual gain-reduction and band levels only when live readback is available."
+          ]
+        },
+        {
+          "heading": "Audition privately",
+          "paragraphs": [
+            "Use private operator audition only when a separate MONITOR is assigned and the app permits it. Return to MIX. Do not assume an unavailable cue is safe on MAIN. Save the chosen preset after verification."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/fx-chain/",
+        "guide/monitoring/"
+      ],
+      "flow": [
+        "Vocal",
+        "Sibilance detection",
+        "Controlled reduction",
+        "Output"
+      ],
+      "image": null,
+      "translation": "id/guide/fx-de-ezzer/",
+      "controls": [
+        {
+          "label": "AMOUNT · 0–100%",
+          "meaning": "Strength of sibilance reduction."
+        },
+        {
+          "label": "SENSITIVITY · 0–100%",
+          "meaning": "How readily the detector reacts."
+        },
+        {
+          "label": "RANGE · 0–18 dB",
+          "meaning": "Maximum gain reduction."
+        },
+        {
+          "label": "Auto / Voice",
+          "meaning": "Detector mode."
+        },
+        {
+          "label": "Shelf / Focused",
+          "meaning": "Choose broader or focused reduction shape."
+        },
+        {
+          "label": "GAIN REDUCTION / BAND LEVEL",
+          "meaning": "Observe actual detector and attenuation when live."
+        },
+        {
+          "label": "Operator monitor / MIX",
+          "meaning": "Private cue only when admitted; return to normal mix."
+        }
+      ]
+    },
+    {
+      "path": "id/guide/fx-de-ezzer/",
+      "title": "Cara menggunakan de-Ezzer",
+      "summary": "Kendalikan bunyi S dan SH tajam pada vokal.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Dengarkan sumber",
+          "paragraphs": [
+            "Tambahkan insert pada channel vokal. Mulai preset Gentle dan bandingkan frasa berisi S dan SH pada loudness setara."
+          ]
+        },
+        {
+          "heading": "Atur deteksi dan reduksi",
+          "paragraphs": [
+            "Naikkan Sensitivity hingga konsonan tajam memicu reduksi. Atur Amount untuk kekuatan efek dan Range untuk reduksi maksimum. Hindari membuat vokal kusam atau cadel."
+          ]
+        },
+        {
+          "heading": "Pilih detector dan bentuk",
+          "paragraphs": [
+            "Bandingkan detector Auto dan Voice, serta bentuk Shelf dengan Focused. Amati gain reduction dan level band aktual hanya jika readback live tersedia."
+          ]
+        },
+        {
+          "heading": "Audisi secara privat",
+          "paragraphs": [
+            "Gunakan audition operator privat hanya saat MONITOR terpisah telah ditetapkan dan aplikasi mengizinkan. Kembali ke MIX. Jangan mengasumsikan cue yang tidak tersedia aman di MAIN. Simpan preset setelah verifikasi."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/plugin-manager/",
+        "id/learn/fx-chain/",
+        "id/guide/monitoring/"
+      ],
+      "flow": [
+        "Vokal",
+        "Deteksi sibilance",
+        "Reduksi terkendali",
+        "Output"
+      ],
+      "image": null,
+      "translation": "guide/fx-de-ezzer/",
+      "controls": [
+        {
+          "label": "AMOUNT · 0–100%",
+          "meaning": "Kekuatan reduksi sibilance."
+        },
+        {
+          "label": "SENSITIVITY · 0–100%",
+          "meaning": "Seberapa mudah detector bereaksi."
+        },
+        {
+          "label": "RANGE · 0–18 dB",
+          "meaning": "Reduksi gain maksimum."
+        },
+        {
+          "label": "Auto / Voice",
+          "meaning": "Mode detector."
+        },
+        {
+          "label": "Shelf / Focused",
+          "meaning": "Pilih bentuk reduksi luas atau terfokus."
+        },
+        {
+          "label": "GAIN REDUCTION / BAND LEVEL",
+          "meaning": "Amati detector dan atenuasi aktual saat live."
+        },
+        {
+          "label": "Operator monitor / MIX",
+          "meaning": "Cue privat hanya saat diizinkan; kembali ke mix normal."
+        }
+      ]
+    },
+    {
+      "path": "guide/fx-auto-ducker/",
+      "title": "How to use Auto Ducker",
+      "summary": "Automatically lower music when a microphone speaks.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Insert on the target",
+          "paragraphs": [
+            "Put Auto Ducker on MUSIC or a group you want quieter, not on the microphone merely because it triggers the effect. Confirm the target channel in the header."
+          ]
+        },
+        {
+          "heading": "Choose trigger sources",
+          "paragraphs": [
+            "Open the source picker and select the actual mic channels. Apply the set. No trigger means unity; self and cycle routes are rejected. Do not create a second audible wire for the sidechain."
+          ]
+        },
+        {
+          "heading": "Adjust depth and timing",
+          "paragraphs": [
+            "Start with Gentle or Radio. Speak at normal volume, check actual trigger and reduction. Set Threshold so ordinary voice triggers, Depth for amount, Attack/Hold/Release for transitions. The target fader is not moved."
+          ]
+        },
+        {
+          "heading": "Check real routing",
+          "paragraphs": [
+            "Test each mic alone and together, mute a trigger, then confirm music returns. Presets change settings, not trigger identities. Key path latency may shift timing. Save and reopen; do not assume zero sidechain alignment delay."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/fx-chain/",
+        "guide/monitoring/"
+      ],
+      "flow": [
+        "Music target",
+        "Auto Ducker",
+        "MAIN"
+      ],
+      "image": null,
+      "translation": "id/guide/fx-auto-ducker/",
+      "controls": [
+        {
+          "label": "Trigger sources / Apply",
+          "meaning": "Select logical source channels, not physical pin names."
+        },
+        {
+          "label": "Threshold · −72–0 dBFS",
+          "meaning": "Detector level at which reduction starts."
+        },
+        {
+          "label": "Depth · 0–36 dB",
+          "meaning": "Maximum target attenuation."
+        },
+        {
+          "label": "Attack · 2–250 ms",
+          "meaning": "Time to lower target."
+        },
+        {
+          "label": "Hold · 0–2000 ms",
+          "meaning": "Maintain reduction briefly after trigger falls."
+        },
+        {
+          "label": "Release · 20–3000 ms",
+          "meaning": "Recovery time."
+        },
+        {
+          "label": "Hysteresis · 1–18 dB",
+          "meaning": "Reduce repeated switching near threshold."
+        },
+        {
+          "label": "High pass · 30–400 Hz / Low pass · 1–12 kHz",
+          "meaning": "Shape the detector rather than the target sound."
+        }
+      ]
+    },
+    {
+      "path": "id/guide/fx-auto-ducker/",
+      "title": "Cara menggunakan Auto Ducker",
+      "summary": "Turunkan musik otomatis saat mikrofon berbicara.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Pasang pada target",
+          "paragraphs": [
+            "Pasang Auto Ducker pada MUSIC atau grup yang ingin diturunkan, bukan pada mikrofon hanya karena memicu efek. Pastikan channel target di header."
+          ]
+        },
+        {
+          "heading": "Pilih sumber trigger",
+          "paragraphs": [
+            "Buka pemilih sumber dan pilih channel mikrofon aktual. Apply set. Tanpa trigger berarti unity; jalur self dan cycle ditolak. Jangan buat wire audible kedua untuk sidechain."
+          ]
+        },
+        {
+          "heading": "Atur depth dan timing",
+          "paragraphs": [
+            "Mulai Gentle atau Radio. Bicara normal, cek trigger dan reduksi aktual. Atur Threshold agar suara normal memicu, Depth untuk jumlah, Attack/Hold/Release untuk transisi. Fader target tidak digerakkan."
+          ]
+        },
+        {
+          "heading": "Cek routing aktual",
+          "paragraphs": [
+            "Uji setiap mikrofon sendiri dan bersama, mute trigger, lalu pastikan musik kembali. Preset mengubah setting, bukan identitas trigger. Latency jalur key dapat menggeser timing. Simpan dan buka ulang; jangan mengasumsikan delay alignment sidechain nol."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/plugin-manager/",
+        "id/learn/fx-chain/",
+        "id/guide/monitoring/"
+      ],
+      "flow": [
+        "Musik target",
+        "Auto Ducker",
+        "MAIN"
+      ],
+      "image": null,
+      "translation": "guide/fx-auto-ducker/",
+      "controls": [
+        {
+          "label": "Trigger sources / Apply",
+          "meaning": "Pilih channel sumber logis, bukan nama pin fisik."
+        },
+        {
+          "label": "Threshold · −72–0 dBFS",
+          "meaning": "Level detector saat reduksi mulai."
+        },
+        {
+          "label": "Depth · 0–36 dB",
+          "meaning": "Atenuasi target maksimum."
+        },
+        {
+          "label": "Attack · 2–250 ms",
+          "meaning": "Waktu menurunkan target."
+        },
+        {
+          "label": "Hold · 0–2000 ms",
+          "meaning": "Pertahankan reduksi sesaat setelah trigger turun."
+        },
+        {
+          "label": "Release · 20–3000 ms",
+          "meaning": "Waktu pemulihan."
+        },
+        {
+          "label": "Hysteresis · 1–18 dB",
+          "meaning": "Kurangi switching berulang dekat threshold."
+        },
+        {
+          "label": "High pass · 30–400 Hz / Low pass · 1–12 kHz",
+          "meaning": "Bentuk detector, bukan suara target."
+        }
+      ]
+    },
+    {
+      "path": "guide/fx-reverb-sis-return/",
+      "title": "How to use Reverb-Sis Return",
+      "summary": "Share one wet-only reverb using independent sends.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Plan the dry path",
+          "paragraphs": [
+            "Keep each dry vocal routed to MAIN. Create a supported FX Return with Reverb-Sis Return and route its output to the intended mix; begin with return fader low."
+          ]
+        },
+        {
+          "heading": "Send to the wet path",
+          "paragraphs": [
+            "Add a SEND from the source to the return, then raise the send and return fader carefully. The return editor fixes Wet Only at 100%; use send and return levels instead of trying to change dry/wet."
+          ]
+        },
+        {
+          "heading": "Shape and compare",
+          "paragraphs": [
+            "Use the same room controls as Reverb-Sis insert. Verify the return contains ambience, not a second dry voice. Return bypass is intended to silence the wet path, not pass dry audio."
+          ]
+        },
+        {
+          "heading": "Conversion and safety",
+          "paragraphs": [
+            "Where the installed mixer offers conversion of a last Reverb-Sis insert on an INPUT routed to MAIN, follow its requirements including disarmed outputs. Save a copy before changing topology. Never route the return into itself."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/fx-chain/",
+        "guide/aux-bus-send/",
+        "guide/fx-reverb-sis/"
+      ],
+      "flow": [
+        "Source SEND",
+        "Reverb-Sis Return (wet only)",
+        "MAIN"
+      ],
+      "image": null,
+      "translation": "id/guide/fx-reverb-sis-return/",
+      "controls": [
+        {
+          "label": "SEND / PRE / POST",
+          "meaning": "Set contribution and tap for each source."
+        },
+        {
+          "label": "Wet Only",
+          "meaning": "Locked at 100% wet in the return editor."
+        },
+        {
+          "label": "Return fader",
+          "meaning": "Controls shared wet contribution."
+        },
+        {
+          "label": "Reverb Time / Pre-delay",
+          "meaning": "Tail length and onset spacing."
+        },
+        {
+          "label": "Power / bypass",
+          "meaning": "Silence the wet return rather than add dry signal."
+        }
+      ]
+    },
+    {
+      "path": "id/guide/fx-reverb-sis-return/",
+      "title": "Cara menggunakan Reverb-Sis Return",
+      "summary": "Gunakan satu reverb wet-only bersama dengan send independen.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Rencanakan jalur dry",
+          "paragraphs": [
+            "Pertahankan vokal dry ke MAIN. Buat FX Return yang mendukung Reverb-Sis Return dan arahkan output ke mix tujuan; mulai dengan fader return rendah."
+          ]
+        },
+        {
+          "heading": "Kirim ke jalur wet",
+          "paragraphs": [
+            "Tambahkan SEND dari sumber ke return, lalu naikkan send dan fader return perlahan. Editor return menetapkan Wet Only 100%; gunakan level send dan return alih-alih mengubah dry/wet."
+          ]
+        },
+        {
+          "heading": "Bentuk dan bandingkan",
+          "paragraphs": [
+            "Gunakan kontrol ruang seperti insert Reverb-Sis. Pastikan return berisi ambience, bukan vokal dry kedua. Bypass return dimaksudkan membisukan jalur wet, bukan melewatkan dry."
+          ]
+        },
+        {
+          "heading": "Konversi dan keselamatan",
+          "paragraphs": [
+            "Jika mixer menyediakan konversi insert Reverb-Sis terakhir pada INPUT ke MAIN, ikuti syaratnya termasuk output disarmed. Simpan salinan sebelum mengubah topologi. Jangan route return ke dirinya sendiri."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/plugin-manager/",
+        "id/learn/fx-chain/",
+        "id/guide/aux-bus-send/",
+        "id/guide/fx-reverb-sis/"
+      ],
+      "flow": [
+        "SEND sumber",
+        "Reverb-Sis Return (wet only)",
+        "MAIN"
+      ],
+      "image": null,
+      "translation": "guide/fx-reverb-sis-return/",
+      "controls": [
+        {
+          "label": "SEND / PRE / POST",
+          "meaning": "Atur kontribusi dan tap tiap sumber."
+        },
+        {
+          "label": "Wet Only",
+          "meaning": "Terkunci 100% wet pada editor return."
+        },
+        {
+          "label": "Return fader",
+          "meaning": "Mengatur kontribusi wet bersama."
+        },
+        {
+          "label": "Reverb Time / Pre-delay",
+          "meaning": "Panjang ekor dan jarak onset."
+        },
+        {
+          "label": "Power / bypass",
+          "meaning": "Bisukan wet return, bukan menambah dry."
+        }
+      ]
+    },
+    {
+      "path": "guide/fx-vocal-delay-return/",
+      "title": "How to use Vocal Delay Return",
+      "summary": "Share a dedicated wet-only vocal echo return.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Check availability",
+          "paragraphs": [
+            "Use the dedicated return identity only if your installed version offers it for an FX Return. Keep source dry paths to MAIN and the return level low."
+          ]
+        },
+        {
+          "heading": "Build the send",
+          "paragraphs": [
+            "Connect a SEND to the return, verify its meter and route its output to MAIN. Avoid a return-to-self path and duplicate dry sound."
+          ]
+        },
+        {
+          "heading": "Tune echo",
+          "paragraphs": [
+            "Use TIME or musical division, FEEDBACK / REPEATS, ECHO level and available filtering and DUCK controls. Keep repeat level modest; check timing with the song."
+          ]
+        },
+        {
+          "heading": "Verify wet-only behavior",
+          "paragraphs": [
+            "Listen to the return separately where possible. Its bypass contract is silence rather than dry pass-through. Verify the dry path still reaches MAIN; save and reopen the session. Do not assume every delay mode supports the same return behavior."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "learn/fx-chain/",
+        "guide/aux-bus-send/",
+        "guide/fx-vocal-delay/"
+      ],
+      "flow": [
+        "Source SEND",
+        "Vocal Delay Return",
+        "MAIN"
+      ],
+      "image": null,
+      "translation": "id/guide/fx-vocal-delay-return/",
+      "controls": [
+        {
+          "label": "SEND level",
+          "meaning": "Contribution from each source."
+        },
+        {
+          "label": "Return fader",
+          "meaning": "Overall echo return level."
+        },
+        {
+          "label": "TIME / TAP / division",
+          "meaning": "Repeat timing."
+        },
+        {
+          "label": "FEEDBACK / REPEATS",
+          "meaning": "Amount of repeated echo."
+        },
+        {
+          "label": "ECHO / DUCK / filters",
+          "meaning": "Shape the audible echo."
+        },
+        {
+          "label": "Bypass",
+          "meaning": "Expected silence for the dedicated wet path."
+        }
+      ]
+    },
+    {
+      "path": "id/guide/fx-vocal-delay-return/",
+      "title": "Cara menggunakan Vocal Delay Return",
+      "summary": "Gunakan return echo vokal wet-only bersama.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Cek ketersediaan",
+          "paragraphs": [
+            "Gunakan identitas return khusus hanya jika versi terpasang menawarkannya pada FX Return. Pertahankan jalur dry sumber ke MAIN dan level return rendah."
+          ]
+        },
+        {
+          "heading": "Buat send",
+          "paragraphs": [
+            "Hubungkan SEND ke return, verifikasi meter dan route output ke MAIN. Hindari jalur return ke dirinya dan suara dry ganda."
+          ]
+        },
+        {
+          "heading": "Atur echo",
+          "paragraphs": [
+            "Gunakan TIME atau pembagian musikal, FEEDBACK / REPEATS, level ECHO serta filter dan DUCK yang tersedia. Jaga pengulangan tipis; cek timing dengan lagu."
+          ]
+        },
+        {
+          "heading": "Verifikasi wet-only",
+          "paragraphs": [
+            "Dengarkan return terpisah jika memungkinkan. Kontrak bypass adalah silence, bukan dry pass-through. Pastikan jalur dry tetap ke MAIN; simpan dan buka ulang. Jangan mengasumsikan semua mode delay mendukung perilaku return sama."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/plugin-manager/",
+        "id/learn/fx-chain/",
+        "id/guide/aux-bus-send/",
+        "id/guide/fx-vocal-delay/"
+      ],
+      "flow": [
+        "SEND sumber",
+        "Vocal Delay Return",
+        "MAIN"
+      ],
+      "image": null,
+      "translation": "guide/fx-vocal-delay-return/",
+      "controls": [
+        {
+          "label": "SEND level",
+          "meaning": "Kontribusi tiap sumber."
+        },
+        {
+          "label": "Return fader",
+          "meaning": "Level return echo keseluruhan."
+        },
+        {
+          "label": "TIME / TAP / division",
+          "meaning": "Timing pengulangan."
+        },
+        {
+          "label": "FEEDBACK / REPEATS",
+          "meaning": "Jumlah echo berulang."
+        },
+        {
+          "label": "ECHO / DUCK / filters",
+          "meaning": "Bentuk echo yang terdengar."
+        },
+        {
+          "label": "Bypass",
+          "meaning": "Silence yang diharapkan pada jalur wet khusus."
+        }
       ]
     }
   ]
