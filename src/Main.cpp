@@ -12803,8 +12803,13 @@ private:
             asioRecoveryGate_.recovered();
             mixerSessionStatus_="PRISTINE_SOURCE_NONE_REATTACHED";
             mixerSessionError_.clear();
+            // SOURCE NONE is a real mixer, not an operator STOP. An earlier
+            // accepted MAIN arm survives even if no capture was ever assigned.
+            const bool previousMain=engine_.takeAsioResetMonitorIntent();
+            if((previousMain || engine_.wantsMainContinuation()) && !operatorOutputMuted_)
+                requestAutomaticMain(false);
             diagnostics_.record("ASIO_SILENT_MIXER_REATTACHED",
-                "Same physical ASIO output; no mic source and no auto-arm");
+                "Same physical ASIO output; previous MAIN intent retained");
             emitApprovedNativeSnapshot();
             return;
         }
@@ -13012,7 +13017,7 @@ private:
             wasapiRecovery_.fault(now);
             if(!wasapiRecovery_.due(now))return;
             if(device && device->isOpen() && !directCallbackStalled_ &&
-               engine_.directRouteAuthorized() && engine_.recoverSameWasapiMixer()) {
+               engine_.recoverSameWasapiMixer()) {
                 wasapiRecovery_.recovered();
                 mixerSessionStatus_="RESTORED_MUTED";
                 mixerSessionError_.clear();

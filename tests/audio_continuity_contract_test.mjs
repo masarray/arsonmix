@@ -633,3 +633,29 @@ test('late committed rack callback waits for exact native readback without clear
  const vendor=main.split('void serviceVendorStreamRecovery()')[1].split('void ')[0];
  assert.match(vendor,/!engine_\.verifiedMainPlaybackObserved\(\)/);
 });
+
+test('retained WASAPI exact original endpoint can recover after an intermediate fallback fence',()=>{
+ const inspect=engine.split('std::optional<WasapiBinding> inspectWasapiBinding(')[1].split('bool authorizeRetainedWasapiReturn()')[0];
+ assert.match(inspect,/bool requireAuthorized=true/);
+ assert.match(inspect,/requireAuthorized&&!directFence_\.permitted\(\)/);
+ const auth=engine.split('bool authorizeRetainedWasapiReturn()')[1].split('bool rebindRetainedWasapiSession')[0];
+ assert.match(auth,/hasRetainedNativeSession\(\)/);
+ assert.match(auth,/allOutputsDisarmed\(\)/);
+ assert.match(auth,/inspectWasapiBinding\(false\)/);
+ assert.match(auth,/acceptedWasapiBinding_->sameEndpoints\(\*current\)/);
+ assert.match(auth,/acceptedWasapiBinding_->samePinLayout\(\*current\)/);
+ assert.match(auth,/current->epoch<=acceptedWasapiBinding_->epoch/);
+ assert.match(auth,/dryRoutingLab_\.matchesSessionDevice\(pins\)/);
+ assert.match(auth,/return resumeVerifiedDirectRoute\(\)/);
+ assert.doesNotMatch(auth,/approveDirectRoute\(|openAudioDevice\(|setMonitorEnabled\(/);
+ const service=main.split('void serviceWasapiDeviceContinuity()')[1].split('juce::AudioDeviceManager::AudioDeviceSetup live;')[0];
+ assert.match(service,/engine_\.recoverSameWasapiMixer\(\)/);
+ assert.doesNotMatch(service,/engine_\.directRouteAuthorized\(\) && engine_\.recoverSameWasapiMixer/);
+});
+test('pristine ASIO mixer restart preserves previously accepted MAIN even without capture',()=>{
+ const s=main.split('if(silent) {')[1].split('if(!engine_.authorizeRetainedAsioRestart())')[0];
+ assert.match(s,/engine_\.rebuildPristineSilentAsioMixer\(\)/);
+ assert.match(s,/engine_\.takeAsioResetMonitorIntent\(\)/);
+ assert.match(s,/if\(\(previousMain \|\| engine_\.wantsMainContinuation\(\)\) && !operatorOutputMuted_\)\s*requestAutomaticMain\(false\)/);
+ assert.doesNotMatch(s,/setMonitorEnabled\(true\)/);
+});

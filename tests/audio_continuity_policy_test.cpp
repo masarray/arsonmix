@@ -4,6 +4,8 @@
  #undef NDEBUG
 #endif
 #include "../engine/device/AudioContinuityPolicy.h"
+#include "../engine/device/DirectRouteFence.h"
+#include "../engine/device/EndpointIdentityPolicy.h"
 #include "../engine/core/BusPatchEnvelope.h"
 #include <array>
 #include <cassert>
@@ -60,6 +62,26 @@ int main() {
     assert(!output.mayResumeVerifiedEpoch(17,17,false));
     output.operatorRequested(true);
     assert(output.mayResumeVerifiedEpoch(18,18,false));
+
+    // OS fallback must never become the approved endpoint. Same label with
+    // another MMDevice ID is not the same route; original exact pins can return.
+    DirectRouteFence fence;
+    using Endpoint=EndpointIdentityPolicy;
+    const Endpoint::Selection original{L"Mic",L"Speakers",L"capture-id",L"render-id"};
+    const Endpoint::Selection replacement{L"Mic",L"Speakers",L"capture-id",L"different-id"};
+    assert(fence.approve("Windows Audio","Speakers","1","3"));
+    assert(!fence.observeStart("Windows Audio","Fallback","1","3"));
+    assert(!fence.permitted());
+    assert(!Endpoint::sameIdentity(original,replacement));
+    assert(!fence.resumeExpected("Windows Audio","Fallback","1","3"));
+    assert(!fence.resumeExpected("Windows Audio","Speakers","1","c"));
+    assert(!fence.permitted());
+    assert(Endpoint::sameIdentity(original,original));
+    assert(fence.resumeExpected("Windows Audio","Speakers","1","3"));
+    assert(fence.permitted());
+    // Device authorization is not operator RUNNING authorization.
+    output.operatorRequested(false);
+    assert(!output.mayResumeVerifiedEpoch(18,18,false));
 
     // Capture before render; disarm/re-arm during the render is a hard
     // session boundary even when the same WASAPI name/rate is selected.

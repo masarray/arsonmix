@@ -652,13 +652,16 @@ public:
                rebindRetainedWasapiSession(&*offered);
     }
     bool recoverSameWasapiMixer() {
-        return hasRetainedUnboundMixer() && rebindRetainedWasapiSession();
+        return hasRetainedUnboundMixer() &&
+            (directFence_.permitted() || authorizeRetainedWasapiReturn()) &&
+            rebindRetainedWasapiSession();
     }
     // Inspect only the already-authorized callback; never open a driver or
     // approve a different WASAPI endpoint on behalf of the offline editor.
     bool verifiedRetainedWasapiReturn() {
         if(!hasRetainedNativeSession() || !allOutputsDisarmed() || !acceptedWasapiBinding_)
             return false;
+        if(!directFence_.permitted() && !authorizeRetainedWasapiReturn())return false;
         const auto current=inspectWasapiBinding();
         return current && acceptedWasapiBinding_->sameEndpoints(*current) &&
             acceptedWasapiBinding_->samePinLayout(*current) &&
@@ -4034,10 +4037,10 @@ private:
         }
     };
 
-    std::optional<WasapiBinding> inspectWasapiBinding() {
+    std::optional<WasapiBinding> inspectWasapiBinding(bool requireAuthorized=true) {
         auto* device=deviceManager_.getCurrentAudioDevice();
         if(!device || !device->isOpen() || independent_.active() ||
-           !directFence_.permitted() || !device->getTypeName().startsWith("Windows Audio"))
+           (requireAuthorized&&!directFence_.permitted()) || !device->getTypeName().startsWith("Windows Audio"))
             return {};
         const auto epoch=dryRoutingLab_.epoch();
         juce::AudioDeviceManager::AudioDeviceSetup setup;
@@ -4066,9 +4069,36 @@ private:
             return true;
         };
         if(!uniqueActiveLabels(inputs,inLabels) || !uniqueActiveLabels(outputs,outLabels) ||
-           dryRoutingLab_.epoch()!=epoch || !directFence_.permitted())return {};
+           dryRoutingLab_.epoch()!=epoch || deviceManager_.getCurrentAudioDevice()!=device ||
+           (requireAuthorized&&!directFence_.permitted()))return {};
         return WasapiBinding{endpoints.selection,device->getTypeName(),inputs,outputs,
                              inLabels,outLabels,rate,frames,epoch};
+    }
+
+    // An intermediate OS fallback latches DIRECT closed. Inspect the returned
+    // endpoint WITHOUT opening that gate; only the original stable MMDevice
+    // IDs, pin layout and callback generation may restore the old fingerprint.
+    // This never approves a new device or calls a driver open/close API.
+    bool authorizeRetainedWasapiReturn() {
+        if(!hasRetainedNativeSession() || !acceptedWasapiBinding_ ||
+           !allOutputsDisarmed() || !attached_ || independent_.active() ||
+           routeReconfiguring_.load(std::memory_order_acquire) || handoff_.busy() ||
+           fxMovePhase_.load(std::memory_order_acquire)!=0 ||
+           diagnosticRoute()!=armix::diagnostics::Route::normal)return false;
+        const auto current=inspectWasapiBinding(false);
+        if(!current || !acceptedWasapiBinding_->sameEndpoints(*current) ||
+           !acceptedWasapiBinding_->samePinLayout(*current) ||
+           current->epoch<=acceptedWasapiBinding_->epoch)return false;
+        auto* device=deviceManager_.getCurrentAudioDevice();
+        armix::device::JuceActivePortSnapshot pins;
+        armix::device::JuceActivePortSnapshot::Fault fault{};
+        if(!device || !armix::device::JuceActivePortSnapshot::capture(device,current->epoch,pins,fault) ||
+           !dryRoutingLab_.matchesSessionDevice(pins) ||
+           deviceManager_.getCurrentAudioDevice()!=device ||
+           dryRoutingLab_.epoch()!=current->epoch)return false;
+        // resumeExpected verifies the ORIGINAL fingerprint (not approve).
+        // Physical MAIN remains gated until native rebind + PCM readback.
+        return resumeVerifiedDirectRoute();
     }
 
     bool rebindRetainedWasapiSession(const WasapiBinding* offered=nullptr) {
