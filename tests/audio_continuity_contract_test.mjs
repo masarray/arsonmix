@@ -784,3 +784,18 @@ test('automatic driver reopen never synchronously stops a confirmed hung render 
  assert.ok(startup.indexOf('if(automaticDriverLifecycleBlocked())return;')>=0);
  assert.ok(startup.indexOf('if(automaticDriverLifecycleBlocked())return;')<startup.indexOf('engine_.start(&settings,true)'));
 });
+
+
+test('a newly committed offline FX state can recover after a prior failed auto-bind without a roster edit',()=>{
+ const saved=main.split('armix::session::NativeLogicalMixerControl logicalMixer_')[1].split('struct LogicalVendorEditor')[0];
+ assert.match(saved,/if\(retainedOfflineFxActive_\)[\s\S]*?invalidateOfflineAutoAttempt\(\)/);
+ const invalidate=main.split('void invalidateOfflineAutoAttempt()')[1].split('void serviceRetainedOfflineRecovery()')[0];
+ assert.match(invalidate,/offlineAutoAttemptEpoch_=offlineAutoAttemptRevision_=0/);
+ assert.match(invalidate,/offlineAutoAttemptWorkspace_\.clear\(\)/);
+ const requested=main.split('void handleLogicalMixerIntent(')[1].split('bool canCreateOfflineSession()')[0];
+ assert.doesNotMatch(requested,/invalidateOfflineAutoAttempt/);
+ const offline=main.split('void serviceRetainedOfflineRecovery()')[1].split('void serviceAsioMixerRestart()')[0];
+ assert.ok(offline.indexOf('offlineAutoAttemptWorkspace_==token)return;')<offline.indexOf('finishAudioSetupAndRecoverMixer(mode,true)'));
+ assert.match(offline,/mixerSessionWorker_\.busy\(\)/);
+ assert.match(offline,/now-retainedOfflineLastActivityMs_<1500/);
+});

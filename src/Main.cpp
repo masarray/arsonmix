@@ -1198,6 +1198,10 @@ private:
             if(retainedOfflineFxActive_) {
                 mixerSessionStatus_="RETAINED_OFFLINE_FX_REAPPLY_REQUIRED";
                 retainedOfflineLastActivityMs_=monotonicMilliseconds();
+                // A successful durable FX-state save may not advance the
+                // roster revision. Re-admit one attempt for the NEW commit,
+                // not for a failed/merely requested edit.
+                invalidateOfflineAutoAttempt();
             }
             mixerSessionError_.clear();
         }};
@@ -3280,8 +3284,7 @@ private:
             retainedOfflineRevision_=pending.revision;
             retainedOfflineOwnerEpoch_=pending.ownerEpoch;
             retainedOfflineLastActivityMs_=monotonicMilliseconds();
-            offlineAutoAttemptEpoch_=offlineAutoAttemptRevision_=0;
-            offlineAutoAttemptWorkspace_.clear();
+            invalidateOfflineAutoAttempt();
             mixerSessionRecoveryPending_=true;
             mixerSessionStatus_="RETAINED_OFFLINE_FX_REAPPLY_REQUIRED";
         }
@@ -12727,6 +12730,11 @@ private:
     std::uint64_t asioRecoveryEpoch_=0; // last successfully bound generation
     armix::device::AsioRestartRecoveryGate asioRecoveryGate_;
 
+    void invalidateOfflineAutoAttempt() {
+        offlineAutoAttemptEpoch_=offlineAutoAttemptRevision_=0;
+        offlineAutoAttemptWorkspace_.clear();
+    }
+
     // Auto-publish the newest *committed* offline document only when an
     // already-open, positively verified original callback is progressing.
     // A driver reopen, third-party VST3 creation, or pin correction remains
@@ -12790,7 +12798,9 @@ private:
             // driver masks still requires explicit Audio I/O Apply.
             mode=MixerBindingMode::verifiedAsioRestart;
         } else if(!engine_.verifiedRetainedWasapiReturn())return;
-        // Consume one attempt per exact epoch/workspace revision, not per tick.
+        // Consume one attempt per exact epoch/durable workspace commit.
+        // The successful checkpoint callback invalidates this marker even
+        // for FX binary state changes that do not advance roster revision.
         offlineAutoAttemptEpoch_=epoch;offlineAutoAttemptRevision_=revision;
         offlineAutoAttemptWorkspace_=token;
         auto stream=retainedSecondaryContinuity();
