@@ -50,6 +50,10 @@ def load_articles(path=CONTENT):
             raise ValueError("Unapproved Academy image: " + route)
         if not isinstance(a["flow"], list) or not all(isinstance(x, str) and x.strip() for x in a["flow"]):
             raise ValueError("Invalid flow: " + route)
+        checks = a.get("flow_checks")
+        if checks is not None and (not isinstance(checks, list) or len(checks) != len(a["flow"])
+                or len(checks) < 2 or not all(isinstance(v, str) and v.strip() for v in checks)):
+            raise ValueError("Invalid flow checkpoints: " + route)
         controls = a.get("controls", [])
         if not isinstance(controls, list) or any(
                 not isinstance(c, dict) or set(c) != {"label", "meaning"} or
@@ -259,7 +263,15 @@ def article_page(route, article, articles, public_url):
     if article.get("controls"):
         toc += '<li><a href="#control-reference">' + ("Referensi kontrol" if id_lang else "Control reference") + '</a></li>'
     body = '<div class="article-layout"><article><div class="intro"><p class="eyebrow">' + esc(article["kind"].replace("-"," ").upper()) + '</p><h1>' + esc(title) + '</h1><p>' + esc(summary) + '</p></div>'
-    if article["flow"]:
+    if article.get("flow_checks"):
+        label = "Telusuri jalur sinyal" if id_lang else "Explore the signal path"
+        instruction = ("Buka setiap tahap untuk memeriksa jalur. Ini diagram pembelajaran, bukan meter audio live." if id_lang else
+                       "Expand each stage to check the path. This is a learning diagram, not a live audio meter.")
+        body += '<section class="flow-lab" aria-label="'+esc(label)+'"><h2>'+esc(label)+'</h2><p>'+esc(instruction)+'</p><ol>'
+        for i, (stage, check) in enumerate(zip(article["flow"], article["flow_checks"]), 1):
+            body += '<li><details><summary><span class="flow-step">'+str(i)+'</span><span>'+esc(stage)+'</span></summary><p>'+esc(check)+'</p></details></li>'
+        body += '</ol></section>'
+    elif article["flow"]:
         body += '<figure class="flow"><ol>' + "".join('<li>'+esc(x)+'</li>' for x in article["flow"]) + '</ol><figcaption>' + ("Ilustrasi konsep jalur sinyal" if id_lang else "Conceptual signal path") + '</figcaption></figure>'
     if article["image"]:
         name = article["image"]
@@ -306,7 +318,7 @@ def build_academy(destination, public_url):
         dest.write_text(html,encoding="utf-8")
     for prefix in ("","id/"):
         rows = [{"path":p,"title":a["title"],"summary":a["summary"],
-                 "text":" ".join(s["heading"]+" "+" ".join(s["paragraphs"]) for s in a["sections"]) + " " + " ".join(c["label"]+" "+c["meaning"] for c in a.get("controls", []))}
+                 "text":" ".join(s["heading"]+" "+" ".join(s["paragraphs"]) for s in a["sections"]) + " " + " ".join(c["label"]+" "+c["meaning"] for c in a.get("controls", [])) + " " + " ".join(a["flow"] + a.get("flow_checks", []))}
                 for p,a in articles.items() if lang_of(p)==("id" if prefix else "en")]
         if not prefix:
             rows += [{"path":"effects/"+f["slug"]+"/","title":f["title"],"summary":f["description"],

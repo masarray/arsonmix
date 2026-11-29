@@ -38,7 +38,13 @@
         "Headphones"
       ],
       "image": "console-overview.jpg",
-      "translation": "id/learn/quick-start/"
+      "translation": "id/learn/quick-start/",
+      "flow_checks": [
+        "Speak and check hardware input; if silent, check the cable and selected pin.",
+        "Verify the channel meter and unmuted path.",
+        "Verify WIRE from the channel and MAIN meter.",
+        "Check physical output assignment, then raise volume gradually."
+      ]
     },
     {
       "path": "learn/audio-fundamentals/",
@@ -179,7 +185,8 @@
       "related": [
         "guide/plugin-manager/",
         "effects/",
-        "workflows/live-vocals/"
+        "workflows/live-vocals/",
+        "learn/fx-chain/"
       ],
       "flow": [],
       "image": null,
@@ -414,6 +421,12 @@
           "label": "SOF (Sends on Faders)",
           "meaning": "Select a destination and adjust sends to it; return to MAIN MIX to edit normal mix levels."
         }
+      ],
+      "flow_checks": [
+        "Check the source meter and selected channel.",
+        "Inspect the selected source-to-destination connection.",
+        "Watch the receiving meter; inspect mute and routing if silent.",
+        "Confirm device and output pins before raising volume."
       ]
     },
     {
@@ -444,7 +457,9 @@
       "related": [
         "learn/signal-routing/",
         "guide/wire-routing/",
-        "guide/monitoring/"
+        "guide/monitoring/",
+        "guide/sends-on-faders/",
+        "workflows/mix-minus/"
       ],
       "flow": [],
       "image": null,
@@ -478,7 +493,9 @@
       "related": [
         "guide/audio-setup/",
         "help/audio-latency/",
-        "learn/signal-routing/"
+        "learn/signal-routing/",
+        "workflows/low-latency-streaming/",
+        "workflows/mix-minus/"
       ],
       "flow": [],
       "image": null,
@@ -526,7 +543,8 @@
         "guide/fx-compressor/",
         "guide/fx-graphic-eq31/",
         "guide/fx-immersib/",
-        "guide/fx-guitar-fx/"
+        "guide/fx-guitar-fx/",
+        "learn/fx-chain/"
       ],
       "flow": [],
       "image": null,
@@ -693,7 +711,8 @@
       "related": [
         "learn/mixing-basics/",
         "guide/monitoring/",
-        "effects/channel-eq/"
+        "effects/channel-eq/",
+        "workflows/podcast/"
       ],
       "flow": [],
       "image": null,
@@ -727,16 +746,24 @@
       "related": [
         "guide/audio-setup/",
         "guide/wire-routing/",
-        "help/no-sound/"
+        "help/no-sound/",
+        "workflows/tiktok-live/",
+        "workflows/low-latency-streaming/"
       ],
       "flow": [
-        "ArSonMix program mix",
-        "Compatible audio output",
-        "OBS audio input",
-        "Recording or stream"
+        "Program mix",
+        "Compatible output",
+        "OBS input",
+        "Recording"
       ],
       "image": null,
-      "translation": "id/workflows/obs-streaming/"
+      "translation": "id/workflows/obs-streaming/",
+      "flow_checks": [
+        "Verify all intended sources in the ArSonMix mix.",
+        "Verify the assigned output; for VB-CABLE select CABLE Input on playback side.",
+        "Select matching capture endpoint; avoid duplicate mic capture.",
+        "Record locally, listen and check clipping before streaming."
+      ]
     },
     {
       "path": "workflows/guitar/",
@@ -1013,12 +1040,18 @@
       ],
       "flow": [
         "Mikrofon",
-        "Channel audio",
+        "Audio channel",
         "MAIN",
         "Headphone"
       ],
       "image": "console-overview.jpg",
-      "translation": "learn/quick-start/"
+      "translation": "learn/quick-start/",
+      "flow_checks": [
+        "Bicara dan cek input hardware; jika diam, periksa kabel dan pin terpilih.",
+        "Verifikasi meter channel dan jalur tidak mute.",
+        "Verifikasi WIRE dari channel dan meter MAIN.",
+        "Periksa output fisik, lalu naikkan volume perlahan."
+      ]
     },
     {
       "path": "id/learn/audio-fundamentals/",
@@ -1124,7 +1157,7 @@
         "id/workflows/karaoke/"
       ],
       "flow": [
-        "OUT channel",
+        "OUT audio channel",
         "WIRE",
         "MAIN",
         "Output fisik"
@@ -1152,6 +1185,12 @@
           "label": "SOF (Sends on Faders)",
           "meaning": "Pilih tujuan dan atur send ke tujuan tersebut; kembali ke MAIN MIX untuk level mix biasa."
         }
+      ],
+      "flow_checks": [
+        "Cek meter sumber serta channel terpilih.",
+        "Periksa koneksi sumber ke tujuan yang dipilih.",
+        "Amati meter penerima; cek mute dan routing jika diam.",
+        "Pastikan perangkat dan pin output sebelum menaikkan volume."
       ]
     },
     {
@@ -2442,7 +2481,8 @@
       "related": [
         "id/guide/plugin-manager/",
         "effects/",
-        "id/workflows/live-vocals/"
+        "id/workflows/live-vocals/",
+        "id/learn/fx-chain/"
       ],
       "flow": [],
       "image": null,
@@ -2646,7 +2686,9 @@
       "related": [
         "id/learn/signal-routing/",
         "id/guide/wire-routing/",
-        "id/guide/monitoring/"
+        "id/guide/monitoring/",
+        "id/guide/sends-on-faders/",
+        "id/workflows/mix-minus/"
       ],
       "flow": [],
       "image": null,
@@ -2680,7 +2722,9 @@
       "related": [
         "id/guide/audio-setup/",
         "id/help/audio-latency/",
-        "id/learn/signal-routing/"
+        "id/learn/signal-routing/",
+        "id/workflows/low-latency-streaming/",
+        "id/workflows/mix-minus/"
       ],
       "flow": [],
       "image": null,
@@ -2728,7 +2772,8 @@
         "id/guide/fx-compressor/",
         "id/guide/fx-graphic-eq31/",
         "id/guide/fx-immersib/",
-        "id/guide/fx-guitar-fx/"
+        "id/guide/fx-guitar-fx/",
+        "id/learn/fx-chain/"
       ],
       "flow": [],
       "image": null,
@@ -2856,7 +2901,8 @@
       "related": [
         "id/learn/mixing-basics/",
         "id/guide/monitoring/",
-        "effects/channel-eq/"
+        "effects/channel-eq/",
+        "id/workflows/podcast/"
       ],
       "flow": [],
       "image": null,
@@ -2890,16 +2936,24 @@
       "related": [
         "id/guide/audio-setup/",
         "id/guide/wire-routing/",
-        "id/help/no-sound/"
+        "id/help/no-sound/",
+        "id/workflows/tiktok-live/",
+        "id/workflows/low-latency-streaming/"
       ],
       "flow": [
-        "Program mix ArSonMix",
-        "Output audio kompatibel",
-        "Input audio OBS",
-        "Rekaman atau stream"
+        "Program mix",
+        "Output kompatibel",
+        "Input OBS",
+        "Rekaman"
       ],
       "image": null,
-      "translation": "workflows/obs-streaming/"
+      "translation": "workflows/obs-streaming/",
+      "flow_checks": [
+        "Verifikasi seluruh sumber yang dimaksud di mix ArSonMix.",
+        "Verifikasi output; untuk VB-CABLE pilih CABLE Input di sisi playback.",
+        "Pilih endpoint capture pasangan; hindari capture mikrofon ganda.",
+        "Rekam lokal, dengarkan dan cek clipping sebelum streaming."
+      ]
     },
     {
       "path": "id/workflows/guitar/",
@@ -3104,6 +3158,578 @@
       "flow": [],
       "image": null,
       "translation": "help/glossary/"
+    },
+    {
+      "path": "workflows/tiktok-live/",
+      "title": "Prepare audio for TikTok LIVE Studio",
+      "summary": "A conditional Windows program-feed setup with an independent listening path.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Establish the mixer first",
+          "paragraphs": [
+            "Connect microphone and music, set levels and verify MAIN on your headphones. Do not start by changing streaming inputs while the mixer is silent."
+          ]
+        },
+        {
+          "heading": "Connect a compatible capture endpoint",
+          "paragraphs": [
+            "If your installed ArSonMix build exposes a compatible External Output, assign the intended program mix to a virtual cable playback endpoint (for example CABLE Input). In LIVE Studio choose its matching recording endpoint (CABLE Output) if available as an audio input. Keep the monitoring output separate."
+          ]
+        },
+        {
+          "heading": "Prevent duplicate audio",
+          "paragraphs": [
+            "Check LIVE Studio meters. Avoid capturing the physical microphone again when it is already in the program mix; avoid feeding LIVE Studio monitoring back into the cable. Keep speaker volume low around an open microphone."
+          ]
+        },
+        {
+          "heading": "Validate before broadcasting",
+          "paragraphs": [
+            "Use a local recording or non-public test if your version offers one. Listen for missing sources, delay and clipping. Eligibility, exact labels and available endpoints vary. This is a proposed routing recipe, not an ArSonMix/TikTok hardware-qualified setup."
+          ]
+        }
+      ],
+      "related": [
+        "workflows/obs-streaming/",
+        "workflows/low-latency-streaming/",
+        "help/no-sound/"
+      ],
+      "flow": [
+        "MAIN / program",
+        "External Output",
+        "LIVE Studio input",
+        "Test"
+      ],
+      "image": null,
+      "translation": "id/workflows/tiktok-live/",
+      "flow_checks": [
+        "Verify microphone and music in the program mix.",
+        "If supported, choose compatible virtual cable playback endpoint.",
+        "If available, select matching recording endpoint; check its meter.",
+        "Verify local or non-public test before broadcasting."
+      ]
+    },
+    {
+      "path": "id/workflows/tiktok-live/",
+      "title": "Menyiapkan audio untuk TikTok LIVE Studio",
+      "summary": "Setup program feed Windows bersyarat dengan jalur dengar terpisah.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Buat mixer bekerja dahulu",
+          "paragraphs": [
+            "Hubungkan mikrofon dan musik, atur level serta verifikasi MAIN di headphone. Jangan mulai mengubah input streaming saat mixer belum berbunyi."
+          ]
+        },
+        {
+          "heading": "Hubungkan endpoint capture kompatibel",
+          "paragraphs": [
+            "Jika build ArSonMix menyediakan External Output yang kompatibel, arahkan program mix ke endpoint playback virtual cable (misalnya CABLE Input). Di LIVE Studio pilih endpoint recording pasangannya (CABLE Output) jika tersedia sebagai input audio. Pisahkan output monitoring."
+          ]
+        },
+        {
+          "heading": "Cegah audio ganda",
+          "paragraphs": [
+            "Periksa meter LIVE Studio. Hindari capture mikrofon fisik lagi jika sudah ada di program mix; jangan mengembalikan monitor LIVE Studio ke cable. Jaga volume speaker rendah di sekitar mikrofon aktif."
+          ]
+        },
+        {
+          "heading": "Validasi sebelum siaran",
+          "paragraphs": [
+            "Gunakan rekaman lokal atau uji nonpublik jika tersedia. Dengarkan sumber hilang, delay dan clipping. Eligibility, label serta endpoint tersedia berbeda-beda. Ini resep routing bersyarat, bukan setup ArSonMix/TikTok yang telah lulus uji hardware."
+          ]
+        }
+      ],
+      "related": [
+        "id/workflows/obs-streaming/",
+        "id/workflows/low-latency-streaming/",
+        "id/help/no-sound/"
+      ],
+      "flow": [
+        "MAIN / program",
+        "External Output",
+        "Input LIVE Studio",
+        "Uji"
+      ],
+      "image": null,
+      "translation": "workflows/tiktok-live/",
+      "flow_checks": [
+        "Verifikasi mikrofon dan musik dalam program mix.",
+        "Jika didukung, pilih endpoint playback virtual cable.",
+        "Jika tersedia, pilih endpoint recording pasangan; cek meter.",
+        "Verifikasi rekaman lokal atau uji nonpublik sebelum siaran."
+      ]
+    },
+    {
+      "path": "workflows/podcast/",
+      "title": "Build a spoken-word podcast mix",
+      "summary": "Create a clear microphone mix for a compatible recorder.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Prepare voices",
+          "paragraphs": [
+            "Use a separate input channel for each available microphone. Set hardware gain while speakers talk at realistic levels, and label the channels by speaker."
+          ]
+        },
+        {
+          "heading": "Shape for intelligibility",
+          "paragraphs": [
+            "Use gentle EQ for rumble or harshness and compression for inconsistent dynamics. Avoid heavy ambience or aggressive noise gating that cuts quiet syllables. Keep the voice centered unless the format requires otherwise."
+          ]
+        },
+        {
+          "heading": "Build and capture the program",
+          "paragraphs": [
+            "Route voices and optional music to MAIN. Assign a compatible recording endpoint to the intended program mix and select it in the recorder. Confirm the recorder does not also capture the same microphone independently."
+          ]
+        },
+        {
+          "heading": "Run a test recording",
+          "paragraphs": [
+            "Record a short conversation with pauses, loud speech and music. Listen back on headphones. Save the .smix setup separately from the recorded audio; do not assume the mixer records isolated tracks or embeds audio."
+          ]
+        }
+      ],
+      "related": [
+        "guide/channels/",
+        "workflows/live-vocals/",
+        "workflows/obs-streaming/"
+      ],
+      "flow": [
+        "Microphones",
+        "Channel FX",
+        "MAIN",
+        "Recorder"
+      ],
+      "image": null,
+      "translation": "id/workflows/podcast/",
+      "flow_checks": [
+        "Set each input gain and check individual meters.",
+        "Use restrained EQ and compression for clarity.",
+        "Balance voices and music; preserve headroom.",
+        "Capture the intended output and listen to a test recording."
+      ]
+    },
+    {
+      "path": "id/workflows/podcast/",
+      "title": "Membuat mix podcast dan spoken word",
+      "summary": "Buat mix mikrofon jelas untuk recorder yang kompatibel.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Siapkan suara",
+          "paragraphs": [
+            "Gunakan channel input terpisah untuk tiap mikrofon yang tersedia. Atur gain hardware saat pembicara berbicara pada level nyata, dan beri nama sesuai pembicara."
+          ]
+        },
+        {
+          "heading": "Bentuk agar ucapan jelas",
+          "paragraphs": [
+            "Gunakan EQ ringan untuk rumble atau harshness dan compressor untuk dinamika tidak konsisten. Hindari ambience berat atau gate agresif yang memotong suku kata pelan. Jaga suara di tengah kecuali format mengharuskan lain."
+          ]
+        },
+        {
+          "heading": "Buat dan rekam program",
+          "paragraphs": [
+            "Arahkan suara dan musik opsional ke MAIN. Tetapkan endpoint rekaman kompatibel untuk program mix lalu pilih di recorder. Pastikan recorder tidak sekaligus menangkap mikrofon yang sama secara terpisah."
+          ]
+        },
+        {
+          "heading": "Uji rekaman",
+          "paragraphs": [
+            "Rekam percakapan pendek dengan jeda, ucapan keras dan musik. Dengarkan kembali dengan headphone. Simpan setup .smix terpisah dari rekaman; jangan mengasumsikan mixer merekam track terpisah atau menyematkan audio."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/channels/",
+        "id/workflows/live-vocals/",
+        "id/workflows/obs-streaming/"
+      ],
+      "flow": [
+        "Mikrofon",
+        "FX channel",
+        "MAIN",
+        "Recorder"
+      ],
+      "image": null,
+      "translation": "workflows/podcast/",
+      "flow_checks": [
+        "Atur gain input masing-masing dan cek meter.",
+        "Gunakan EQ dan compressor ringan untuk kejelasan.",
+        "Seimbangkan suara dan musik; sisakan headroom.",
+        "Capture output yang dituju dan dengarkan rekaman uji."
+      ]
+    },
+    {
+      "path": "workflows/mix-minus/",
+      "title": "Understand mix-minus for remote guests",
+      "summary": "Design a return feed that excludes the remote guest's own voice.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Identify the two directions",
+          "paragraphs": [
+            "The remote call output is an incoming source. The call microphone input is the outgoing feed. They are different endpoints and should not be connected into a feedback loop."
+          ]
+        },
+        {
+          "heading": "Build the audience mix",
+          "paragraphs": [
+            "Route local microphones, music if needed, and the guest return into MAIN. Verify each source independently. Keep monitoring comfortable."
+          ]
+        },
+        {
+          "heading": "Build the guest feed",
+          "paragraphs": [
+            "If your device and mixer build support an independently assignable bus/send and output, create a separate mix containing local voices but not the guest return. Feed only that mix into the call input. Never route the call return into its own feed."
+          ]
+        },
+        {
+          "heading": "Verify both ends",
+          "paragraphs": [
+            "Ask the guest to confirm they do not hear a delayed copy of themselves. Record or monitor the audience mix separately. If the required independent endpoints are unavailable, do not claim mix-minus works: use a supported external configuration instead. This is a routing concept, not a certified call-app integration."
+          ]
+        }
+      ],
+      "related": [
+        "guide/aux-bus-send/",
+        "guide/sends-on-faders/",
+        "guide/monitoring/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "id/workflows/mix-minus/"
+    },
+    {
+      "path": "id/workflows/mix-minus/",
+      "title": "Memahami mix-minus untuk tamu remote",
+      "summary": "Rancang feed balik yang mengecualikan suara tamu remote.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Kenali dua arah",
+          "paragraphs": [
+            "Output aplikasi panggilan adalah sumber masuk. Input mikrofon aplikasi panggilan adalah feed keluar. Keduanya endpoint berbeda dan tidak boleh membentuk feedback loop."
+          ]
+        },
+        {
+          "heading": "Buat mix audiens",
+          "paragraphs": [
+            "Arahkan mikrofon lokal, musik jika perlu, dan return tamu ke MAIN. Verifikasi tiap sumber secara mandiri. Jaga monitoring nyaman."
+          ]
+        },
+        {
+          "heading": "Buat feed tamu",
+          "paragraphs": [
+            "Jika perangkat dan build mixer mendukung bus/send dan output yang dapat ditetapkan secara independen, buat mix terpisah berisi suara lokal tanpa return tamu. Kirim hanya mix itu ke input panggilan. Jangan route return panggilan ke feed-nya sendiri."
+          ]
+        },
+        {
+          "heading": "Verifikasi kedua ujung",
+          "paragraphs": [
+            "Minta tamu memastikan tidak mendengar salinan suara sendiri yang terlambat. Rekam atau monitor mix audiens secara terpisah. Jika endpoint independen tidak tersedia, jangan mengklaim mix-minus berhasil: gunakan konfigurasi eksternal yang didukung. Ini konsep routing, bukan integrasi aplikasi panggilan tersertifikasi."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/aux-bus-send/",
+        "id/guide/sends-on-faders/",
+        "id/guide/monitoring/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "workflows/mix-minus/"
+    },
+    {
+      "path": "workflows/low-latency-streaming/",
+      "title": "Separate local monitoring from streaming",
+      "summary": "Plan a responsive local path and a separate program feed without assuming dual ASIO.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Choose the primary device",
+          "paragraphs": [
+            "Use a supported native ASIO interface for the main local audio path where available. Set a stable sample rate and buffer; establish clean microphone-to-headphone monitoring before adding a secondary endpoint."
+          ]
+        },
+        {
+          "heading": "Keep the program feed separate",
+          "paragraphs": [
+            "Where External Output/WASAPI is available and compatible, assign the desired program feed to the secondary endpoint. Use the intended program destination, not an unrelated direct microphone capture, if the audience needs processed vocals and music."
+          ]
+        },
+        {
+          "heading": "Avoid a monitoring loop",
+          "paragraphs": [
+            "Listen on the primary output, not through the streaming application's delayed monitor return. Check both output meters and confirm the downstream input receives the intended mix."
+          ]
+        },
+        {
+          "heading": "Qualify your configuration",
+          "paragraphs": [
+            "Make a local recording while singing and playing music. Check local feel and audience feed independently, then test reopening the setup. One primary ASIO interface is the documented release baseline; no arbitrary dual-ASIO, zero-latency or specific hardware-pair guarantee is implied."
+          ]
+        }
+      ],
+      "related": [
+        "guide/audio-setup/",
+        "guide/monitoring/",
+        "workflows/obs-streaming/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "id/workflows/low-latency-streaming/"
+    },
+    {
+      "path": "id/workflows/low-latency-streaming/",
+      "title": "Memisahkan monitoring lokal dan streaming",
+      "summary": "Rancang jalur lokal responsif dan feed program terpisah tanpa asumsi dual ASIO.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Pilih perangkat utama",
+          "paragraphs": [
+            "Gunakan interface ASIO native yang didukung untuk jalur audio lokal utama jika tersedia. Atur sample rate dan buffer stabil; pastikan monitoring mikrofon ke headphone bersih sebelum menambah endpoint sekunder."
+          ]
+        },
+        {
+          "heading": "Pisahkan feed program",
+          "paragraphs": [
+            "Jika External Output/WASAPI tersedia dan kompatibel, tetapkan feed program yang diinginkan ke endpoint sekunder. Gunakan tujuan program yang benar, bukan capture mikrofon langsung jika audiens perlu vokal terproses dan musik."
+          ]
+        },
+        {
+          "heading": "Hindari loop monitoring",
+          "paragraphs": [
+            "Dengarkan melalui output utama, bukan return monitor aplikasi streaming yang terlambat. Periksa kedua meter output dan pastikan input downstream menerima mix yang dimaksud."
+          ]
+        },
+        {
+          "heading": "Kualifikasi konfigurasi",
+          "paragraphs": [
+            "Buat rekaman lokal sambil bernyanyi dan memutar musik. Periksa feel lokal dan feed audiens secara independen, lalu uji membuka ulang setup. Satu interface ASIO utama adalah baseline rilis terdokumentasi; tidak ada jaminan dual-ASIO bebas, zero latency atau pasangan hardware tertentu."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/audio-setup/",
+        "id/guide/monitoring/",
+        "id/workflows/obs-streaming/"
+      ],
+      "flow": [],
+      "image": null,
+      "translation": "workflows/low-latency-streaming/"
+    },
+    {
+      "path": "guide/sends-on-faders/",
+      "title": "Use Sends on Faders without changing MAIN",
+      "summary": "Edit a destination-specific send mix and return to normal channel balance.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Prepare the destination",
+          "paragraphs": [
+            "Establish the normal MAIN mix and create the required WIRE to a supported BUS or MONITOR destination. Confirm the destination meter and output assignment."
+          ]
+        },
+        {
+          "heading": "Select the target",
+          "paragraphs": [
+            "Enter SOF for the intended destination. In this context, faders represent sends to that destination rather than normal MAIN contribution. Check the displayed context before moving a fader."
+          ]
+        },
+        {
+          "heading": "Set tap and level",
+          "paragraphs": [
+            "Use PRE_FADER for a send that is post-insert but independent of the source fader, or POST when the send should follow it. ON and send level belong to the selected connection; setting the send off does not delete the WIRE."
+          ]
+        },
+        {
+          "heading": "Return and verify",
+          "paragraphs": [
+            "Return to MAIN MIX and confirm the original channel balance. Check the separate destination by listening or using its meter. If a feature is unavailable in your installed version, use the WIRE guide and available controls."
+          ]
+        }
+      ],
+      "related": [
+        "guide/wire-routing/",
+        "guide/aux-bus-send/",
+        "guide/monitoring/"
+      ],
+      "flow": [
+        "Source channel",
+        "SOF target",
+        "SEND / PRE / POST",
+        "Destination"
+      ],
+      "image": null,
+      "translation": "id/guide/sends-on-faders/",
+      "flow_checks": [
+        "Confirm the source meter and existing WIRE.",
+        "Select the intended destination, not MAIN MIX.",
+        "Set the selected edge level and tap.",
+        "Check the target meter and return to MAIN MIX."
+      ]
+    },
+    {
+      "path": "id/guide/sends-on-faders/",
+      "title": "Menggunakan Sends on Faders tanpa mengubah MAIN",
+      "summary": "Edit send mix khusus tujuan lalu kembali ke balance channel normal.",
+      "kind": "how-to",
+      "sections": [
+        {
+          "heading": "Siapkan tujuan",
+          "paragraphs": [
+            "Buat mix MAIN normal dan WIRE ke BUS atau MONITOR yang didukung. Pastikan meter tujuan serta output assignment benar."
+          ]
+        },
+        {
+          "heading": "Pilih target",
+          "paragraphs": [
+            "Masuk SOF untuk tujuan yang dimaksud. Dalam konteks ini fader mewakili send ke tujuan itu, bukan kontribusi MAIN normal. Periksa konteks tampilan sebelum menggeser fader."
+          ]
+        },
+        {
+          "heading": "Atur tap dan level",
+          "paragraphs": [
+            "Gunakan PRE_FADER untuk send setelah insert tetapi independen dari fader sumber, atau POST jika send mengikuti fader. ON dan level send milik koneksi terpilih; mematikan send tidak menghapus WIRE."
+          ]
+        },
+        {
+          "heading": "Kembali dan verifikasi",
+          "paragraphs": [
+            "Kembali ke MAIN MIX dan pastikan balance channel asli. Periksa tujuan terpisah dengan mendengar atau meternya. Jika fitur tidak tersedia pada versi Anda, gunakan panduan WIRE dan kontrol yang ada."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/wire-routing/",
+        "id/guide/aux-bus-send/",
+        "id/guide/monitoring/"
+      ],
+      "flow": [
+        "Channel sumber",
+        "Target SOF",
+        "SEND / PRE / POST",
+        "Tujuan"
+      ],
+      "image": null,
+      "translation": "guide/sends-on-faders/",
+      "flow_checks": [
+        "Pastikan meter sumber dan WIRE yang ada.",
+        "Pilih tujuan yang dimaksud, bukan MAIN MIX.",
+        "Atur level dan tap edge terpilih.",
+        "Cek meter target lalu kembali ke MAIN MIX."
+      ]
+    },
+    {
+      "path": "learn/fx-chain/",
+      "title": "Understand serial and parallel FX chains",
+      "summary": "Choose an effect order and avoid doubled dry signal.",
+      "kind": "explanation",
+      "sections": [
+        {
+          "heading": "Start with serial inserts",
+          "paragraphs": [
+            "In a serial chain, each insert receives the previous stage's output. Start vocals with corrective EQ, compression and then a subtle delay, as an example rather than a fixed rule."
+          ]
+        },
+        {
+          "heading": "Understand order",
+          "paragraphs": [
+            "EQ before a compressor can change what its detector responds to; EQ after compression changes the already-controlled signal. Compare both orders at similar loudness in a practice session."
+          ]
+        },
+        {
+          "heading": "Understand parallel processing",
+          "paragraphs": [
+            "A parallel path combines dry and processed contributions. Where supported, use an internal MIX control or a separate send and return. Do not accidentally route the dry signal twice; verify gain and any latency effects."
+          ]
+        },
+        {
+          "heading": "Make a reversible comparison",
+          "paragraphs": [
+            "Bypass one effect at a time, keep output level similar, and listen for clarity rather than just loudness. Save a copy before reordering or removing effects. Keep the simplest chain that achieves the musical goal."
+          ]
+        }
+      ],
+      "related": [
+        "guide/plugin-manager/",
+        "guide/fx-compressor/",
+        "guide/fx-channel-eq/"
+      ],
+      "flow": [
+        "Input",
+        "EQ",
+        "Compressor",
+        "Delay",
+        "Output"
+      ],
+      "image": null,
+      "translation": "id/learn/fx-chain/",
+      "flow_checks": [
+        "Set clean input gain; effects cannot undo hardware clipping.",
+        "Try corrective cuts before dynamics processing.",
+        "Control loud phrases without excessive gain reduction.",
+        "Add subtle repeats; verify the original vocal stays clear.",
+        "Compare the complete chain with bypass at matched level."
+      ]
+    },
+    {
+      "path": "id/learn/fx-chain/",
+      "title": "Memahami FX chain serial dan paralel",
+      "summary": "Pilih urutan efek dan hindari dry signal ganda.",
+      "kind": "explanation",
+      "sections": [
+        {
+          "heading": "Mulai dari insert serial",
+          "paragraphs": [
+            "Pada chain serial, setiap insert menerima output tahap sebelumnya. Mulai vokal dengan EQ korektif, compressor lalu delay tipis, sebagai contoh bukan aturan tetap."
+          ]
+        },
+        {
+          "heading": "Pahami urutan",
+          "paragraphs": [
+            "EQ sebelum compressor dapat mengubah sinyal yang direspons detector; EQ setelah compressor mengubah sinyal yang sudah dikendalikan. Bandingkan kedua urutan pada loudness serupa saat latihan."
+          ]
+        },
+        {
+          "heading": "Pahami pemrosesan paralel",
+          "paragraphs": [
+            "Jalur paralel menggabungkan kontribusi dry dan terproses. Jika didukung, gunakan MIX internal atau send dan return terpisah. Jangan menggandakan dry tanpa sengaja; periksa gain dan dampak latency."
+          ]
+        },
+        {
+          "heading": "Buat perbandingan yang dapat dibalik",
+          "paragraphs": [
+            "Bypass satu efek setiap kali, jaga level output serupa, dan dengarkan kejelasan bukan sekadar keras. Simpan salinan sebelum mengubah urutan atau menghapus efek. Pertahankan chain tersederhana yang mencapai tujuan musikal."
+          ]
+        }
+      ],
+      "related": [
+        "id/guide/plugin-manager/",
+        "id/guide/fx-compressor/",
+        "id/guide/fx-channel-eq/"
+      ],
+      "flow": [
+        "Input",
+        "EQ",
+        "Compressor",
+        "Delay",
+        "Output"
+      ],
+      "image": null,
+      "translation": "learn/fx-chain/",
+      "flow_checks": [
+        "Atur gain input bersih; efek tidak memperbaiki clipping hardware.",
+        "Coba cut korektif sebelum pemrosesan dinamika.",
+        "Kendalikan frasa keras tanpa reduksi gain berlebihan.",
+        "Tambahkan pengulangan tipis; pastikan vokal asli tetap jelas.",
+        "Bandingkan chain lengkap dengan bypass pada level setara."
+      ]
     }
   ]
 }

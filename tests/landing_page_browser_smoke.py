@@ -286,6 +286,12 @@ def main():
                 academy.locator(".start .primary").click()
                 assert academy.url.endswith("/learn/quick-start/")
                 assert academy.locator("h1").inner_text() == "Your first mix"
+                checkpoint = academy.locator(".flow-lab details").first
+                assert checkpoint.count() == 1 and not checkpoint.locator("p").is_visible()
+                checkpoint.locator("summary").focus()
+                checkpoint.locator("summary").press("Enter")
+                assert checkpoint.locator("p").is_visible()
+                assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
                 academy.locator(".language-link").click()
                 assert academy.url.endswith("/id/learn/quick-start/")
                 assert academy.locator("html").get_attribute("lang") == "id"
@@ -295,6 +301,12 @@ def main():
                 academy.screenshot(path="academy-"+label+".png",full_page=True,animations="disabled")
                 academy.goto(site+"learn/")
                 academy.screenshot(path="academy-home-"+label+".png",full_page=True,animations="disabled")
+                academy.goto(site+"id/workflows/tiktok-live/")
+                assert academy.locator(".flow-lab details").count() == 4
+                assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                academy.locator(".flow-lab summary").last.click()
+                assert academy.locator(".flow-lab details").last.locator("p").is_visible()
+                academy.screenshot(path="academy-workflow-"+label+".png",full_page=True,animations="disabled")
                 academy.close()
                 # Both mocked API sources are unavailable; the build-time
                 # verified HTML must retain its approved direct asset links.
@@ -335,6 +347,8 @@ def main():
                     assert link.get_attribute("aria-disabled") == "true"
             assert nojs.locator(".os-state").filter(has_text="NOT PUBLISHED").count() == 0
             nojs.goto(site+"learn/quick-start/")
+            nojs.locator(".flow-lab summary").first.click()
+            assert nojs.locator(".flow-lab details").first.locator("p").is_visible()
             assert nojs.locator("h1").inner_text() == "Your first mix"
             assert nojs.locator("article section").count() >= 3
             assert nojs.locator(".related a").count() >= 3

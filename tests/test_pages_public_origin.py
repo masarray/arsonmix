@@ -79,7 +79,8 @@ class PagesPublicOriginTest(unittest.TestCase):
         from tempfile import TemporaryDirectory
         from public_academy import FX_ROUTES
         articles = load_articles()
-        self.assertGreaterEqual(len(articles), 66)
+        self.assertGreaterEqual(len(articles), 78)
+        self.assertGreaterEqual(sum(bool(a.get('flow_checks')) for a in articles.values()), 14)
         self.assertTrue(all(a['translation'] for a in articles.values()))
         for effect_route in FX_ROUTES:
             slug = effect_route.strip("/").split("/")[-1]
@@ -131,6 +132,9 @@ class PagesPublicOriginTest(unittest.TestCase):
                         from html import escape
                         for control in articles[route]["controls"]:
                             self.assertIn(escape(control["label"]), html)
+                    if route in articles and articles[route].get("flow_checks"):
+                        self.assertIn('class="flow-lab"', html)
+                        self.assertEqual(html.count("<details>"), len(articles[route]["flow_checks"]))
                     parsed[route] = scan
                     self.assertEqual(scan.h1, 1, route)
                     self.assertEqual(scan.canon, [base + route])
@@ -158,6 +162,8 @@ class PagesPublicOriginTest(unittest.TestCase):
                         if row["path"] in articles:
                             for control in articles[row["path"]].get("controls", []):
                                 self.assertIn(control["label"], row["text"])
+                            for check in articles[row["path"]].get("flow_checks", []):
+                                self.assertIn(check, row["text"])
                 self.assertLess(sum((out/n).stat().st_size for n in ("academy.css","academy.js")),24_000)
         for route in academy_routes():
             self.assertTrue((DIST/route/"index.html").is_file(), route)
