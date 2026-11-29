@@ -178,6 +178,13 @@ def main():
             "schema":"arsonmix.hotkey-registry.v1",
             "sessionId":mapping["sessionId"],"entries":[committed]})
         assert "F10" in registry.locator(".hk-row").first.inner_text()
+        # A late ACK from the previous mutation must not roll back the
+        # authoritative list while a new capture is being edited.
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1",
+            "sessionId":mapping["sessionId"],"entries":[registered],
+            "requestId":reg["requestId"],"status":"ACCEPTED"})
+        assert "F10" in registry.locator(".hk-row").first.inner_text()
         registry.locator(".hk-row").first.get_by_role("button",name="Edit").click()
         assert card.is_visible()
         card.locator("[data-hk-cancel]").click()

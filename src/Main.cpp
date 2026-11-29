@@ -3061,11 +3061,10 @@ private:
                 if(op=="SET_FX_RACK_BYPASS")
                     fxAvailable=channel.getProperty("fxRackBypassed",{}).isBool();
                 else if(op=="SET_FX_SLOT_BYPASS") {
-                    const auto inserts=channel.getProperty("inserts",{});
-                    const int slot=static_cast<int>(row.getProperty("slot",-1));
-                    if(auto* all=inserts.getArray())if(slot>=0&&slot<all->size())
-                        fxAvailable=all->getReference(slot).getProperty("id","").toString()==
-                            row.getProperty("insertId","").toString();
+                    const int slot=armix::hotkey::NativeHotkeyCommandPlan::findFxSlot(
+                        channel,row.getProperty("insertId","").toString());
+                    fxAvailable=slot>=0;
+                    if(fxAvailable)row.getDynamicObject()->setProperty("slot",slot);
                 }
                 break;
             }

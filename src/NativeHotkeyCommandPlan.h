@@ -31,12 +31,20 @@ public:
         return {};
     }
 
-    static bool exactFxSlot(const juce::var& row,int slot,const juce::String& insertId) {
+    // Slot is a display hint; the channel + unique instance token is the
+    // durable target. Reorder is not replacement. Ambiguous tokens fail closed.
+    static int findFxSlot(const juce::var& row,const juce::String& insertId) {
         const auto inserts=row.getProperty("inserts",{});
-        return inserts.isArray() && slot>=0 && slot<inserts.getArray()->size() &&
-            insertId.isNotEmpty() &&
-            inserts.getArray()->getReference(slot).getProperty("id",{}).isString() &&
-            inserts.getArray()->getReference(slot).getProperty("id","").toString()==insertId;
+        if(!inserts.isArray()||insertId.isEmpty())return -1;
+        int found=-1;
+        for(int i=0;i<inserts.getArray()->size();++i) {
+            const auto token=inserts.getArray()->getReference(i).getProperty("id",{});
+            if(token.isString()&&token.toString()==insertId) {
+                if(found>=0)return -1;
+                found=i;
+            }
+        }
+        return found>=0&&found<8?found:-1;
     }
 
     // Fail closed before any registry persistence or native OS registration.
@@ -56,8 +64,9 @@ public:
         if (slot) {
             const auto index=supplied.getProperty("slot",{});
             const auto token=supplied.getProperty("insertId",{});
-            if (!index.isInt() || !token.isString() ||
-                !exactFxSlot(row,static_cast<int>(index),token.toString()))
+            if (!index.isInt() || static_cast<int>(index)<0 ||
+                static_cast<int>(index)>=8 || !token.isString() ||
+                findFxSlot(row,token.toString())<0)
                 return "HOTKEY_FX_INSTANCE_NOT_ADMITTED";
         }
         if (!rack && !slot && !param) {
@@ -89,8 +98,20 @@ public:
         if(supplied.getProperty("scope","").toString()=="SESSION") {
             result.error=registrationError(supplied,accepted);
             if(result.error.isNotEmpty())return result;
-            // Never trust the client-provided session lease.
+            // Nonempty client session is an expectation, never authority.
+            // Empty is allowed for the first mapping before native allocation.
+            const auto expected=supplied.getProperty("sessionId",{});
+            if(!expected.isString() ||
+               (expected.toString().isNotEmpty()&&expected.toString()!=authoritativeSessionId)) {
+                result.error="HOTKEY_SESSION_CHANGED";return result;
+            }
             cleaned.getDynamicObject()->setProperty("sessionId",authoritativeSessionId);
+            if(supplied.getProperty("operation","").toString()=="SET_FX_SLOT_BYPASS") {
+                const auto row=admittedChannel(accepted.getProperty("graph",{}),
+                    supplied.getProperty("channelId","").toString());
+                cleaned.getDynamicObject()->setProperty("slot",findFxSlot(row,
+                    supplied.getProperty("insertId","").toString()));
+            }
         }
         if(!Registry::decode(cleaned,result.mapping))
             result.error="INVALID_HOTKEY_MAPPING";
@@ -115,9 +136,10 @@ public:
         const bool rack=mapping.operation=="SET_FX_RACK_BYPASS";
         const bool slot=mapping.operation=="SET_FX_SLOT_BYPASS";
         if (rack||slot) {
-            if (slot&&!exactFxSlot(row,mapping.slot,mapping.insertId))return {};
+            const int currentSlot=slot?findFxSlot(row,mapping.insertId):-1;
+            if (slot&&currentSlot<0)return {};
             const auto bypass=rack?row.getProperty("fxRackBypassed",{}):
-                row.getProperty("inserts",{}).getArray()->getReference(mapping.slot)
+                row.getProperty("inserts",{}).getArray()->getReference(currentSlot)
                    .getProperty("bypassed",{});
             if (!bypass.isBool())return {};
             auto out=juce::var(new juce::DynamicObject());
@@ -132,7 +154,7 @@ public:
             target->setProperty("revision",graph.getProperty("revision","0"));
             target->setProperty("value",!static_cast<bool>(bypass));
             if (slot) {
-                target->setProperty("slot",mapping.slot);
+                target->setProperty("slot",currentSlot);
                 target->setProperty("insertId",mapping.insertId);
             }
             return {Kind::action,out};

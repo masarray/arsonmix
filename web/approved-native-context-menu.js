@@ -338,7 +338,7 @@
           (m.insertId===target.insertId&&m.catalogId===target.catalogId&&
            m.paramId===target.paramId)) &&
         (target.operation!=="SET_FX_SLOT_BYPASS" ||
-         (m.slot===target.slot&&m.insertId===target.insertId));
+         m.insertId===target.insertId);
     }
     function fxParameterOwner(track,slot){
       const state=activeNative(),channelId=hooks.nativeIdFor?.(track);
@@ -481,14 +481,16 @@
     }
     function hotkeyLabel(mapping){
       if(mapping.operation==="PANIC_MUTE")return "Emergency Output Mute";
-      const name=activeNative()?.graph?.channels?.find(c=>c.id===mapping.channelId)?.name;
+      const channel=activeNative()?.graph?.channels?.find(c=>c.id===mapping.channelId);
+      const name=channel?.name;
+      const liveSlot=channel?.inserts?.findIndex(ins=>ins.id===mapping.insertId)??-1;
       const suffix=mapping.operation.startsWith("SET_FX_PARAM_")?
           "VST3 · "+(mapping.paramName||mapping.paramId)+" · "+
           (mapping.operation==="SET_FX_PARAM_TOGGLE"?"Toggle":
            mapping.operation==="SET_FX_PARAM_UP"?"Step +":"Step −"):
         mapping.operation==="SET_FX_RACK_BYPASS"?"FX Rack Power":
         mapping.operation==="SET_FX_SLOT_BYPASS"?
-          "FX "+(Number(mapping.slot)+1)+" · Power":
+          "FX "+((liveSlot>=0?liveSlot:Number(mapping.slot))+1)+" · Power":
         mapping.operation==="SET_MUTE"?"Mute":"Solo";
       return (name||"Channel "+mapping.channelId)+" · "+suffix;
     }
@@ -659,6 +661,12 @@
     backend.addEventListener("arMixHotkeyRegistry",state=>{
       if(state?.schema!=="arsonmix.hotkey-registry.v1"||
          !Array.isArray(state.entries))return;
+      // An expired/foreign ACK is not a current registry projection.
+      // Query again only when no newer transaction owns confirmation.
+      if(state.requestId&&state.requestId!==hotkeyPending?.requestId){
+        if(!hotkeyPending)requestHotkeyList();
+        return;
+      }
       hotkeySession=String(state.sessionId||"");
       hotkeyEntries=state.entries;
       if(hotkeyPending&&state.requestId===hotkeyPending.requestId){
@@ -684,9 +692,10 @@
         const confirmed=p.kind==="DELETE"?!hotkeyEntries.some(m=>m.id===p.mapping.id):
           found&&found.vk===p.mapping.vk&&
           found.modifiers===p.mapping.modifiers&&found.operation===p.mapping.operation&&
-          found.channelId===p.mapping.channelId&&
+          found.channelId===p.mapping.channelId&&found.scope===p.mapping.scope&&
+          found.sessionId===(p.mapping.scope==="APP"?"":p.mapping.sessionId||hotkeySession)&&
           (found.operation!=="SET_FX_SLOT_BYPASS"||
-           (found.slot===p.mapping.slot&&found.insertId===p.mapping.insertId))&&
+           found.insertId===p.mapping.insertId)&&
           (!found.operation.startsWith("SET_FX_PARAM_")||
            (found.insertId===p.mapping.insertId&&
             found.catalogId===p.mapping.catalogId&&
