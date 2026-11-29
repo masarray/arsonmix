@@ -4354,6 +4354,11 @@ public:
     void poll() noexcept {
         publisher_.pollRetirement();
         nativePublisher_.pollRetirement();
+        // A completed physical bus change is terminal. Do not resurrect
+        // its old transaction when an unrelated graph revision later
+        // invalidates meter evidence, or when the device has changed.
+        if(busPatchEpoch_&&(busPatchEpoch_!=epoch()||nativeBusOutputObserved()))
+            busPatchEpoch_=0;
     } // message thread only, reclaim both graph generations
     bool active() const noexcept {return enabled_.load(std::memory_order_acquire);}
     float peakLeft() const noexcept {return peakL_.load(std::memory_order_relaxed);}

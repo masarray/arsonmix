@@ -1781,7 +1781,10 @@ public:
     juce::String setPhysicalExternalOutput(armix::mixer::ChannelId channel,
             std::uint64_t expectedEpoch,std::uint64_t expectedRevision,
             int physicalLeft,int physicalRight,bool confirmed) {
-        if(dryRoutingLab_.nativeBusPatchAwaitingCallback())
+        // Disconnect never claims a new physical pin. Keep the exact
+        // epoch/graph/owner checks below, but do not require an audible
+        // receipt from a different physical bus before removing a sink.
+        if((physicalLeft!=-1||physicalRight!=-1)&&dryRoutingLab_.nativeBusPatchAwaitingCallback())
             return "EXTERNAL OUT: wait for native bus mapping callback readback";
         if(independent_.active() || !directFence_.permitted() ||
            routeReconfiguring_.load(std::memory_order_acquire) ||

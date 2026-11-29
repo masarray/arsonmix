@@ -452,7 +452,8 @@ def verify_output_matrix_direct_patch(page,out):
                           "label":"ASIO "+str(n+1),"active":True} for n in range(8)])
     state.update(physicalMainOutputs=[0,1],physicalMonitorOutputs=[],
         externalOutputs=[],externalRevision="2",physicalBusPatchSupported=True,
-        physicalBusOutputObserved=True,physicalBusSecondaryArmed=False,operatorOutputMuted=False)
+        physicalBusOutputObserved=True,physicalBusPatchPending=False,
+        physicalBusSecondaryArmed=False,operatorOutputMuted=False)
     emit(page,"arMixConsoleSnapshot",state)
     inventory=open_verified_audio_io(page,state,"routing")
     grid=page.locator("[data-audio-output-grid]")
@@ -478,11 +479,38 @@ def verify_output_matrix_direct_patch(page,out):
     emit(page,"arMixConsoleSnapshot",state)
     assert cells.nth(2).get_attribute("data-mark")=="L"
     assert cells.nth(2).get_attribute("data-draft")=="false"
+    # Field reproduction: assignment remains valid but physical callback
+    # has no receipt while operator output is muted. Clear must not require
+    # Resume, source attachment, a new device setup, or an 8s timeout.
+    state["device"]["outputArmed"]=False
+    state["operatorOutputMuted"]=True
+    state["physicalBusOutputObserved"]=False
+    state["externalOutputs"][0]["status"]="PENDING"
+    emit(page,"arMixConsoleSnapshot",state)
+    assert cells.nth(3).is_enabled()
     cells.nth(3).click()
     assert cells.nth(2).get_attribute("data-mark")=="L","unassign must await native readback"
     remove=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingExternalOutput').at(-1)")
     assert (remove["left"],remove["right"])==(-1,-1),remove
     emit(page,"arMixExternalOutputAck",{"requestId":remove["requestId"],"ok":True})
+    state["externalOutputs"]=[]
+    emit(page,"arMixConsoleSnapshot",state)
+    assert cells.nth(2).get_attribute("data-mark")==""
+    # Assign while muted, native ACK plus PENDING target readback (not
+    # audible PCM) must release row and every unrelated output selector.
+    cells.nth(2).click()
+    again=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingExternalOutput').at(-1)")
+    assert again["requestId"]!=remove["requestId"] and (again["left"],again["right"])==(2,3)
+    emit(page,"arMixExternalOutputAck",{"requestId":again["requestId"],"ok":True})
+    state["externalOutputs"]=[{"channelId":SOURCE,"physicalLeft":2,"physicalRight":3,"status":"PENDING"}]
+    emit(page,"arMixConsoleSnapshot",state)
+    assert cells.nth(2).get_attribute("data-mark")=="L"
+    assert cells.nth(3).is_enabled(),"PCM observation cannot hold an accepted route transaction"
+    assert not page.evaluate("()=>window.__actions.some(x=>x.action==='monitor'&&x.value===true)")
+    row.get_by_label("CH03 assignment",exact=True).select_option(label="None")
+    final=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingExternalOutput').at(-1)")
+    assert final["requestId"]!=again["requestId"] and (final["left"],final["right"])==(-1,-1)
+    emit(page,"arMixExternalOutputAck",{"requestId":final["requestId"],"ok":True})
     state["externalOutputs"]=[]
     emit(page,"arMixConsoleSnapshot",state)
     assert cells.nth(2).get_attribute("data-mark")==""

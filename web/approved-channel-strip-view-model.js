@@ -180,9 +180,6 @@
     if(!channel||!["INPUT","GROUP","FX_RETURN"].includes(channel.role))
       return unavailable;
     if((typeof graph.revision==="string"&&graph.revision!==revision)||
-       (hardware.raw.physicalBusPatchPending===true||
-        (hardware.raw.physicalBusPatchPending===undefined&&
-         hardware.raw.physicalBusOutputObserved===false))||
        hardware.raw.logicalOutputRegistry?.references?.some(r=>r.channelId===channelId))
       return unavailable;
     const matches=Array.isArray(choices)?
@@ -191,6 +188,9 @@
     const pair=matches[0],left=pair.left,right=pair.right;
     const none=left===-1&&right===-1;
     if(!none){
+      if(hardware.raw.physicalBusPatchPending===true||
+         (hardware.raw.physicalBusPatchPending===undefined&&
+          hardware.raw.physicalBusOutputObserved===false))return unavailable;
       if(!Number.isSafeInteger(left)||left<0||left%2!==0||
          !Number.isSafeInteger(right)||right!==left+1||
          !Array.isArray(d.enabledOutputs)||

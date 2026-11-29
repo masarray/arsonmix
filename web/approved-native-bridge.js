@@ -1477,6 +1477,9 @@
     // Settle every accepted ChannelId, including channels not projected
     // into a visible mixer bank. The strip is presentation only.
     for(const [id,pending] of pendingExternal){
+      if(!next?.admitted||next.retained||!next.graph.channels.some(c=>c.id===id)){
+        pendingExternal.delete(id);continue;
+      }
       const row=byChannel.get(id);
       const {state,value}=deviceVM.externalPresentation(next,row,choices);
       const result=stripVM.externalPending(pending,next?.device?.epoch,state,row);

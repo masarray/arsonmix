@@ -9263,7 +9263,12 @@ test("FIELD EXT assignment settles control without waiting for audible PCM; clea
  const args={native,hardware,channelId:id,selectedLabel:"None",currentLabel:projected.value,choices};
  const clear=stripVM.externalOutputPlan(args);
  assert.deepEqual([clear.kind,clear.left,clear.right,clear.requiresConfirmation],["READY",-1,-1,false]);
- assert.equal(stripVM.externalOutputPlan({...args,hardware:{...hardware,raw:{...hardware.raw,physicalBusPatchPending:true}}}).kind,"UNAVAILABLE");
+ const busWaiting={...hardware,raw:{...hardware.raw,physicalBusPatchPending:true}};
+ assert.equal(stripVM.externalOutputPlan({...args,hardware:busWaiting}).kind,"READY","removing a sink never claims a new pin");
+ assert.equal(stripVM.externalOutputPlan({...args,hardware:busWaiting,selectedLabel:choices[2].label}).kind,"UNAVAILABLE","new physical assignment still requires bus safety");
+ const engine=read("src/LiveAudioEngine.h"),lab=read("src/LiveDryRoutingLab.h");
+ assert.match(engine,/if\(\(physicalLeft!=-1\|\|physicalRight!=-1\)&&dryRoutingLab_\.nativeBusPatchAwaitingCallback\(\)\)/);
+ assert.match(lab,/if\(busPatchEpoch_&&\(busPatchEpoch_!=epoch\(\)\|\|nativeBusOutputObserved\(\)\)\)\s*busPatchEpoch_=0;/);
  assert.equal(stripVM.externalPending({epoch,left:-1,right:-1,acked:true},epoch,"PENDING",row),"PENDING");
  assert.equal(stripVM.externalPending({epoch,left:-1,right:-1,acked:true},epoch,"NONE",null),"CONFIRMED");
  const bridge=read("web/approved-native-bridge.js");

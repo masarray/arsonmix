@@ -420,7 +420,7 @@ test("MV-19 invalid read-model and malformed device identity cannot mutate hardw
   const noLease=at("if(!lease)");
   const fence=at("lastNativeLifecycleLease=lease");
   const setup=at("deviceVM.setupReadback(deviceState,next)");
-  const hardware=at("updateHardwarePanel(next)");
+  const hardware=at("updateHardwarePanel(next,false)");
   const paint=at("paintExternalReadback(next)");
   const wirePaint=at("scope?.syncNativeWireGains?.([])");
   assert.ok(selector<invalid&&invalid<lease&&lease<noLease&&
