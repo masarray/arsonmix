@@ -4656,10 +4656,12 @@ private:
             },
             [this] {engine_.beginManualAudioSetup();},
             [this,previousMixerBound](MixerBindingMode mode) -> Apply::BindResult {
+                // Do not classify a new transaction using an old restore error.
+                mixerSessionError_.clear();
                 if(finishAudioSetupAndRecoverMixer(mode))return {};
-                if(mode!=MixerBindingMode::exact && !previousMixerBound &&
-                   engine_.directRouteAuthorized() &&
-                   (engine_.hasRetainedUnboundMixer() || mixerSessionRecoveryPending_)) {
+                if(Apply::retainDeviceForRemap(mode,engine_.directRouteAuthorized(),
+                   engine_.hasRetainedUnboundMixer() || mixerSessionRecoveryPending_,
+                   previousMixerBound,mixerSessionError_)) {
                     const auto error=mixerSessionError_.isNotEmpty()?mixerSessionError_:
                         juce::String("Device opened, but the mixer could not bind to its playback pins.");
                     return {error,true,engine_.stageRetainedWasapiPortMapping()};
@@ -4675,6 +4677,13 @@ private:
         case Apply::Outcome::rejected:
             return send(false,"REJECTED",result.error);
         case Apply::Outcome::needsRemap:
+            // The requested driver passed native readback; only its mixer
+            // binding is unresolved. Old endpoint retries must not supersede
+            // this explicit selection. Do not persist or ARM an unbound route.
+            directRestore_.cancel();
+            verifiedWasapiSetup_.reset();
+            wasapiRecovery_.cancel();
+            asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
             diagnostics_.record("CUSTOM_AUDIO_NEEDS_REMAP",result.error);
             send(false,"NEEDS_REMAP",result.error,result.canReusePins);
             break;

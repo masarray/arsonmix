@@ -3134,6 +3134,33 @@ int main(){
         BindingMode::verifiedAsioRestart).valid());
     // A third-party ASIO driver must rebind only the SAME registered host
     // and verified physical MAIN, never guess a new output or capture device.
+    // Explicit ASIO4ALL -> different vendor: retain all logical topology
+    // and effects, never infer MAIN from a four-output inventory. Once
+    // the operator selects two verified pins, bind only that callback pair.
+    auto vendorSwitch=asio;
+    const auto vendorSwitchBefore=Codec::encode(vendorSwitch);
+    auto ps22=asio.binding;
+    ps22.capture=ps22.playback="MAONO PS22 ASIO";
+    ps22.inputMask="3";ps22.outputMask="f";
+    ps22.inputNames={"MIC 1","MIC 2"};
+    ps22.outputNames={"MAIN 1","MAIN 2","VC 1","VC 2"};
+    const auto unresolvedVendor=MixerDeviceBindingPolicy::proposedOutputs(
+        vendorSwitch,ps22,4,BindingMode::verifiedDeviceApply);
+    assert(!unresolvedVendor.valid());
+    assert(MixerDeviceBindingPolicy::apply(vendorSwitch,ps22,unresolvedVendor,2,
+        BindingMode::verifiedDeviceApply).startsWith("NEEDS_REMAP"));
+    assert(Codec::encode(vendorSwitch)==vendorSwitchBefore);
+    ps22.outputMask="3";
+    const auto verifiedVendorPair=MixerDeviceBindingPolicy::proposedOutputs(
+        vendorSwitch,ps22,2,BindingMode::verifiedMainPinApply);
+    assert(verifiedVendorPair.valid());
+    assert(MixerDeviceBindingPolicy::apply(vendorSwitch,ps22,verifiedVendorPair,2,
+        BindingMode::verifiedMainPinApply).isEmpty());
+    assert(vendorSwitch.roster.revision()==asio.roster.revision());
+    assert(vendorSwitch.inserts.size()==asio.inserts.size());
+    assert(vendorSwitch.request.sources.empty()); // no guessed mic or VC input
+    assert(vendorSwitch.binding.playback==ps22.playback);
+
     auto genericAsio=asio;
     genericAsio.binding.capture=genericAsio.binding.playback="MAONO PS22 ASIO";
     auto vendorCurrent=genericAsio.binding;

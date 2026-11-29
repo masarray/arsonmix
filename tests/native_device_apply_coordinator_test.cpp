@@ -52,6 +52,26 @@ static void verifyTransactionOutcomes() {
     assert(result.state==Outcome::recoveryRequired && result.error==binding.error &&
            bindCalls==3 && rollbackCalls==2);
 
+    // Reproduce switching from a playing mixer to an opened, verified
+    // multi-output interface whose MAIN pair has not yet been selected.
+    using Mode=Coordinator::BindingMode;
+    const juce::String missingMain="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins";
+    assert(Coordinator::retainDeviceForRemap(Mode::verifiedDeviceApply,true,true,true,missingMain));
+    assert(Coordinator::retainDeviceForRemap(Mode::verifiedMainPinApply,true,true,true,
+        "NEEDS_REMAP: MAIN does not match the verified playback pair"));
+    assert(!Coordinator::retainDeviceForRemap(Mode::exact,true,true,true,missingMain));
+    assert(!Coordinator::retainDeviceForRemap(Mode::verifiedDeviceApply,false,true,true,missingMain));
+    assert(!Coordinator::retainDeviceForRemap(Mode::verifiedDeviceApply,true,false,true,missingMain));
+    assert(!Coordinator::retainDeviceForRemap(Mode::verifiedDeviceApply,true,true,true,"FX_PREPARE_FAILED: vendor"));
+    assert(!Coordinator::retainDeviceForRemap(Mode::verifiedDeviceApply,true,true,true,
+        "NEEDS_REMAP: driver changed during named pin inspection"));
+    binding={missingMain,Coordinator::retainDeviceForRemap(
+        Mode::verifiedDeviceApply,true,true,true,missingMain),false};
+    const auto beforeRollback=rollbackCalls;
+    result=Coordinator::complete({},false,bind,rollback);
+    assert(result.state==Outcome::needsRemap && rollbackCalls==beforeRollback &&
+           !result.canReusePins && result.error==missingMain);
+
     juce::BigInteger selected;
     selected.setBit(0);
     selected.setBit(1);

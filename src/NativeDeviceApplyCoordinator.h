@@ -380,6 +380,18 @@ public:
     }
 
     using BindingMode=DeviceBindingMode;
+
+    // A verified explicit driver selection and a MAIN pin mapping are separate
+    // decisions. A missing MAIN must not reopen the previous driver merely
+    // because the previous graph was playable. Other restore failures on a
+    // formerly live mixer still take the existing verified rollback path.
+    static bool retainDeviceForRemap(BindingMode mode,bool authorized,
+            bool retained,bool previouslyBound,const juce::String& error) {
+        if(mode==BindingMode::exact || !authorized || !retained)return false;
+        return !previouslyBound ||
+            error=="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins" ||
+            error=="NEEDS_REMAP: MAIN does not match the verified playback pair";
+    }
     using Setup=juce::AudioDeviceManager::AudioDeviceSetup;
 
     struct ApplyPlan {
