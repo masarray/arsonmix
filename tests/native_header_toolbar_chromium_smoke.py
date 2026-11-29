@@ -108,6 +108,14 @@ def assert_command_glass(page, width):
     assert controls.count()>=3,(width,controls.count())
     ids=controls.evaluate_all("nodes=>nodes.map(e=>e.id)")
     assert "sofToggle" in ids and "pluginsButton" in ids,(width,ids)
+    # Owner-supplied puzzle glyph, not the old electrical plug. Decode the
+    # computed mask URI so this tests the assembled native CSS, not source text.
+    plugin=page.locator("#pluginsButton").evaluate("""e=>{
+      const s=getComputedStyle(e,'::before');
+      return {mask:decodeURIComponent(s.maskImage),w:s.width,h:s.height};
+    }""")
+    assert "M5,19H18V14.4" in plugin["mask"] and "H5Zm7.5-8.5Z" in plugin["mask"],plugin
+    assert plugin["w"]==plugin["h"]=="16px",plugin
     for ident in ids:
         if not ident:
             continue
@@ -131,8 +139,10 @@ def assert_command_glass(page, width):
         key.hover()
         page.wait_for_function("""([id,shadow])=>getComputedStyle(document.getElementById(id)).boxShadow!==shadow""",arg=[ident,rest["shadow"]])
         hover=paint()
+        assert hover["face"]!=rest["face"],(width,ident,"no optical hover feedback")
         page.mouse.down()
         page.wait_for_function("""([id,shadow])=>document.getElementById(id).matches(':active')&&getComputedStyle(document.getElementById(id)).boxShadow!==shadow""",arg=[ident,hover["shadow"]])
+        assert paint()["face"]!=hover["face"],(width,ident,"no optical pressed feedback")
         assert key.bounding_box()==before,(width,ident,"glass interaction reflow")
         page.mouse.move(10,100)
         page.mouse.up()
