@@ -100,7 +100,30 @@ def apply_rounded_micro_keys(assets: Path) -> None:
 }}
 '''
     # Preserve the SVG glyph and centre; enlarge only rack hit height.
-    # FX power and remove share the face; phase and format retain their sprites.
+    # FX power and remove share the existing approved 3D face.
+    # Input polarity and M/ST use one square metal key material. Historical PNG
+    # assets remain available for the locked reference, never stretched.
+    input_key = '.app .console-body .strip button.mx-util-key:is([data-util-kind="phase"],[data-util-kind="format"])'
+    css += f'''\n{input_key}{{
+ width:20px!important;min-width:20px!important;max-width:20px!important;
+ height:20px!important;min-height:20px!important;max-height:20px!important;flex:0 0 20px!important;
+ box-sizing:border-box!important;padding:0!important;border-radius:2px!important;
+ border:1px solid #15181a!important;background:linear-gradient(#747a7e,#4c5155 48%,#35393d)!important;
+ box-shadow:inset 0 1px #d6dade55,inset 0 -1px #131619!important;
+ color:#edf1f3!important;font:650 10px/1 'Segoe UI',Arial,sans-serif!important;
+}}
+{input_key}[aria-pressed="true"]{{
+ background:linear-gradient(#438195,#245263 55%,#183a46)!important;
+ border-color:#17333d!important;box-shadow:inset 0 1px #b2e9f56b,inset 0 -1px #0c242e!important;
+ color:#f0fbff!important;
+}}
+{input_key}[data-util-kind="phase"][aria-pressed="true"]{{
+ background:linear-gradient(#a57532,#73501e 55%,#4b3216)!important;
+ border-color:#483016!important;color:#fff3d4!important;
+}}
+{input_key}:disabled{{color:#a9afb3!important;cursor:default!important;}}
+{input_key}[data-util-kind="phase"] svg.mi-svg{{width:14px!important;height:14px!important;fill:currentColor!important;}}
+'''
     global_key = rack_key.replace('.console-body', '.console-body.global-fx-bypassed')
     css += '\n/* FX Rack V2.6: 24x24 hit box, circular 22px face. */\n'
     css += f'{rack_key}{{{palette()}background:transparent;box-shadow:none;isolation:isolate;color:var(--fx-ink);}}\n'

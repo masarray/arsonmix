@@ -98,20 +98,23 @@ def test_page(browser,url,label):
             assert loc.count()==1,(label,width,kind)
             s=state(loc)
             recessed=label=='approved-png' and kind in ('fx-main','fx-slot','fx-remove')
+            input_square=label=='approved-png' and kind in ('phase','format')
             if recessed:
                 assert s['bg']=='none' and 'data:image/svg+xml' in s['face'] and 'radialGradient' in s['face'] and s['faceRadius']=='50%',(label,kind,s)
                 assert s['led']==('#38f568' if s['pressed']=='true' else '#34393b'),(label,kind,s)
                 if kind in ('fx-main','fx-slot'):
                     assert s['color']==('rgb(56, 245, 104)' if s['pressed']=='true' else 'rgb(155, 168, 174)'),(label,kind,s)
+            elif input_square:
+                assert 'linear-gradient' in s['bg'] and 'inset' in s['shadow'],(label,kind,s)
             else:
                 assert (FORMAT if kind=='format' else SQUARE) in s['bg'],(label,kind,s)
             assert s['alpha']=='rgba(0, 0, 0, 0)',(label,kind,s)
             assert s['transform']=='none' and s['duration']=='0s',(label,kind,s)
-            assert s['shadow']=='none',(label,kind,s)
-            assert s['h']==(15 if kind=='format' else 24 if recessed else 17),(label,kind,s)
-            assert s['w']==(25 if kind=='format' else (24 if recessed else 21 if label=='approved-png' else 17)),(label,kind,s)
-            assert s['radius']==('4px' if label=='approved-png' else '0px'),(label,kind,s)
-            if not recessed:
+            if not input_square: assert s['shadow']=='none',(label,kind,s)
+            assert s['h']==(20 if input_square else 15 if kind=='format' else 24 if recessed else 17),(label,kind,s)
+            assert s['w']==(20 if input_square else 25 if kind=='format' else (24 if recessed else 21 if label=='approved-png' else 17)),(label,kind,s)
+            assert s['radius']==('2px' if input_square else '4px' if label=='approved-png' else '0px'),(label,kind,s)
+            if not recessed and not input_square:
                 assert s['pos'].startswith(('100%' if s['pressed']=='true' else '0%')+' '),(label,kind,s)
             before[kind]=s
             if not recessed and kind in ('fx-main','fx-slot') and s['pressed']=='true':
@@ -123,8 +126,8 @@ def test_page(browser,url,label):
         if label=='approved-png':
             polarity=row.locator('.route-top [data-util-kind="phase"]')
             assert polarity.count()==1 and polarity.get_attribute('aria-label')=='Phase invert (reverse polarity)'
-            assert polarity.locator('svg circle').count()==1 and polarity.locator('svg path').get_attribute('d')=='M5 20L19 4'
-            assert polarity.locator('svg circle').evaluate("e=>getComputedStyle(e).fill")=='none'
+            assert polarity.locator('svg').get_attribute('viewBox')=='0 0 16 16'
+            assert polarity.locator('svg path').count()==2 and polarity.locator('svg path').first.get_attribute('fill-rule')=='evenodd'
             assert row.locator('.route-top .route-indicator').count()==0
         for kind in ('fx-main','phase','format'):
             loc=row.locator('[data-util-kind="'+kind+'"]').first
@@ -135,6 +138,8 @@ def test_page(browser,url,label):
             assert on['pressed']!=old,(label,kind,on)
             if label=='approved-png' and kind=='fx-main':
                 assert on['led']==('#34393b' if old=='true' else '#38f568'),(label,kind,on)
+            elif label=='approved-png' and kind in ('phase','format'):
+                assert on['bg']!=before[kind]['bg'],(label,kind,on)
             else:
                 assert on['pos'].startswith(('0%' if old=='true' else '100%')+' '),(label,kind,on)
             assert stable(before[kind],on),(label,kind,'ON displaced physical key')

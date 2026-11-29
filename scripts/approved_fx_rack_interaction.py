@@ -24,8 +24,8 @@ RACK_V2_CSS = """
  display:flex;align-items:center;gap:3px;padding:0 3px 0 6px;
  background:var(--armix-panel)!important;
  background-size:100% 100%,256px 128px,100% 100%!important;
- border:1px solid #555c60!important;border-top-color:#64696c!important;border-left-color:#666b6e!important;border-right-color:#222628!important;border-bottom-color:#080a0b!important;
- border-radius:2px 2px 0 0;box-shadow:inset 0 1px #c4c8cc1a!important;
+ border:1px solid #34383b!important;border-top-color:#141719!important;border-left-color:#202326!important;border-right-color:#505558!important;border-bottom-color:#080a0b!important;
+ border-radius:2px 2px 0 0;box-shadow:inset 0 2px 3px -1px #080a0bd9,inset 1px 0 #080a0b99,inset -1px -1px #858a8e33!important;
 }
 .console-body.collapsed-fx .strip .fx-section.is-rack-v2>.subhead{
  flex:0 0 23px!important;height:23px!important;min-height:23px!important;
@@ -41,7 +41,7 @@ RACK_V2_CSS = """
  background:linear-gradient(#111416e0,#111416e0),var(--armix-grain),#111416!important;
  background-size:100% 100%,256px 128px!important;
  border:1px solid #232729!important;border-right-color:#484d50!important;border-bottom-color:#484d50!important;border-top:0!important;
- border-radius:0 0 2px 2px;box-shadow:var(--armix-inset)!important;padding:2px;
+ border-radius:0 0 2px 2px;box-shadow:var(--armix-fader-seat)!important;padding:2px;
  overflow-y:auto!important;overflow-x:hidden!important;overscroll-behavior:contain;
  scrollbar-width:thin;scrollbar-color:#4a5054 #101314;
 }

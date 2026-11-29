@@ -38,7 +38,7 @@ def physical(page,density,width):
     for rig in data:
         assert abs(rig["meterX"]-rig["headX"])<=1.5,(width,density,"head alignment",rig)
         assert rig["meterW"]>=69.5 and abs(rig["ledWidth"]-10)<.7,(width,density,"meter geometry",rig)
-        assert 4.5<=rig["meterGap"]<=5.5,(width,density,"meter/fader collision",rig)
+        assert 7.5<=rig["meterGap"]<=8.5,(width,density,"meter/fader collision",rig)
         assert 4.5<=rig["rulerGap"]<=5.5,(width,density,"gain ruler collision",rig)
         assert rig["scaleRight"]<=rig["workspaceRight"]+1.5,(width,density,"assembly overflow",rig)
         assert not rig["labelClipped"],(width,density,"dBFS ink overflow",rig)
