@@ -404,7 +404,7 @@ test('same-format physical source retarget preserves output generation and requi
  assert.match(core,/sourceAppliedTargets_\[i\]\.store\(target,std::memory_order_release\)/);
  assert.match(lab,/nativePublisher_\.setPhysicalSource\(ep,rev,id,[\s\S]*?&reply.sourceTicket/);
  assert.match(lab,/rememberLiveSourceChange\(\)/);
- assert.match(main,/if\(liveSwitch\)return engine_\.switchNativePhysicalSource\([\s\S]*?\},liveSwitch\);/);
+ assert.match(main,/if\(liveSwitch\)return engine_\.switchNativePhysicalSource\([\s\S]*?\},liveSwitch,\{\},\[&\]\(const auto& gate\)\{[\s\S]*?engine_\.patchNativeInputSource\([\s\S]*?player,gate\);/);
  assert.match(main,/"sourceSwitchTicket"/);
  assert.match(vm,/channel.source\?\.appliedSwitchTicket===pending.sourceSwitchTicket/);
 });
@@ -538,4 +538,21 @@ test('channel removal uses the same bounded deferred retirement slot with exact 
  assert.match(host,/if\(pending.deletion\)[\s\S]*?RetirementCommitMode::resume[\s\S]*?\},true\); \/\/ NO gated fallback/);
  assert.match(host,/pendingRetirementControl_.emplace\(PendingRetirementControl\{args,\{\},PendingDeleteControl/);
  assert.match(host,/finishNativeDeleteControl\(pending.request/);
+});
+
+
+test('structural source and active BUS preserve secondary through rejected preparation',()=>{
+ const owner=main.split('NativeBusResult withNativeTopologyContinuity(')[1].split('struct PendingPhysicalBusPatch')[0];
+ const gate=owner.split('const auto gate=[&]{')[1].split('if(lateEdit){')[0];
+ assert.match(gate,/generation!=secondaryRetry_\.generation\(\)/);
+ assert.match(gate,/engine_\.outputArmRevision\(\)!=beforeControlRevision/);
+ assert.match(gate,/current->endpointId!=stream->endpointId/);
+ assert.ok(gate.indexOf('return false;')<gate.indexOf('cancelSecondaryContinuity();'));
+ assert.ok(gate.indexOf('cancelSecondaryContinuity();')<gate.indexOf('engine_.disarmSecondaryOutput();'));
+ assert.match(owner,/result=lateEdit\(gate\);[\s\S]*?if\(!gated\)return result;/);
+ assert.match(owner,/else\{\s*if\(!gate\(\)\)return result;\s*result=gatedFallback/);
+ const pub=read('engine/core/DynamicNativeSessionPublisher.h');
+ assert.ok(pub.indexOf('prepareLatency(')<pub.indexOf('if(beforePublish&&!beforePublish())'));
+ assert.ok(pub.indexOf('if(beforePublish&&!beforePublish())')<pub.indexOf('const auto status=continuous?'));
+ assert.match(engine,/lateSecondaryGate&&!lateSecondaryGate\(\)\)\|\|secondaryOutput_\.armed\(\)\)return false/);
 });
