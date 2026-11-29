@@ -1,0 +1,416 @@
+{
+  "schema": "arsonmix.mixer-session.v1",
+  "logicalOnly": true,
+  "id": "1fc44abf-2939-4d02-abe8-461c479f8a6b",
+  "acceptedRevision": "4",
+  "savedMs": "1795929471760",
+  "legacyIds": {
+    "inputs": [
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9",
+      "10"
+    ],
+    "aux": [
+      "11",
+      "12",
+      "13",
+      "14"
+    ],
+    "main": "15",
+    "monitor": "0"
+  },
+  "binding": {
+    "backend": "",
+    "capture": "",
+    "playback": "",
+    "inputMask": "0",
+    "outputMask": "0",
+    "rate": 0.0,
+    "frames": 0
+  },
+  "outputs": {
+    "active": 0,
+    "mainL": -1,
+    "mainR": -1,
+    "monitorL": -1,
+    "monitorR": -1,
+    "monitorEnabled": false
+  },
+  "master": {
+    "gain": 0.150000005960464,
+    "mute": true,
+    "mono": false
+  },
+  "channels": [
+    {
+      "id": "1",
+      "role": 0,
+      "format": 1,
+      "name": "Vocal",
+      "gain": 1.0,
+      "inputGain": 1.0,
+      "wireSumGain": 1.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "catalogs": [
+        "armix.builtin.channel-compressor.v1"
+      ],
+      "sends": [
+        {
+          "edgeId": "1",
+          "to": "15",
+          "gain": 1.0,
+          "pan": 0.0,
+          "pre": false,
+          "primary": true,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "id": "2",
+      "role": 0,
+      "format": 1,
+      "name": "Backing",
+      "gain": 1.0,
+      "inputGain": 1.0,
+      "wireSumGain": 1.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "catalogs": [],
+      "sends": [
+        {
+          "edgeId": "2",
+          "to": "15",
+          "gain": 1.0,
+          "pan": 0.0,
+          "pre": false,
+          "primary": true,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "id": "3",
+      "role": 0,
+      "format": 1,
+      "name": "CH 03",
+      "gain": 1.0,
+      "inputGain": 1.0,
+      "wireSumGain": 1.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "catalogs": [],
+      "sends": [
+        {
+          "edgeId": "3",
+          "to": "15",
+          "gain": 1.0,
+          "pan": 0.0,
+          "pre": false,
+          "primary": true,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "id": "4",
+      "role": 0,
+      "format": 1,
+      "name": "CH 04",
+      "gain": 1.0,
+      "inputGain": 1.0,
+      "wireSumGain": 1.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "catalogs": [],
+      "sends": [
+        {
+          "edgeId": "4",
+          "to": "15",
+          "gain": 1.0,
+          "pan": 0.0,
+          "pre": false,
+          "primary": true,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "id": "5",
+      "role": 0,
+      "format": 1,
+      "name": "CH 05",
+      "gain": 1.0,
+      "inputGain": 1.0,
+      "wireSumGain": 1.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "catalogs": [],
+      "sends": [
+        {
+          "edgeId": "5",
+          "to": "15",
+          "gain": 1.0,
+          "pan": 0.0,
+          "pre": false,
+          "primary": true,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "id": "6",
+      "role": 0,
+      "format": 1,
+      "name": "CH 06",
+      "gain": 1.0,
+      "inputGain": 1.0,
+      "wireSumGain": 1.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "catalogs": [],
+      "sends": [
+        {
+          "edgeId": "6",
+          "to": "15",
+          "gain": 1.0,
+          "pan": 0.0,
+          "pre": false,
+          "primary": true,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "id": "7",
+      "role": 0,
+      "format": 1,
+      "name": "CH 07",
+      "gain": 1.0,
+      "inputGain": 1.0,
+      "wireSumGain": 1.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "catalogs": [],
+      "sends": [
+        {
+          "edgeId": "7",
+          "to": "15",
+          "gain": 1.0,
+          "pan": 0.0,
+          "pre": false,
+          "primary": true,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "id": "8",
+      "role": 0,
+      "format": 1,
+      "name": "CH 08",
+      "gain": 1.0,
+      "inputGain": 1.0,
+      "wireSumGain": 1.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "catalogs": [],
+      "sends": [
+        {
+          "edgeId": "8",
+          "to": "15",
+          "gain": 1.0,
+          "pan": 0.0,
+          "pre": false,
+          "primary": true,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "id": "9",
+      "role": 0,
+      "format": 1,
+      "name": "CH 09",
+      "gain": 1.0,
+      "inputGain": 1.0,
+      "wireSumGain": 1.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "catalogs": [],
+      "sends": [
+        {
+          "edgeId": "9",
+          "to": "15",
+          "gain": 1.0,
+          "pan": 0.0,
+          "pre": false,
+          "primary": true,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "id": "10",
+      "role": 0,
+      "format": 1,
+      "name": "CH 10",
+      "gain": 1.0,
+      "inputGain": 1.0,
+      "wireSumGain": 1.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "catalogs": [],
+      "sends": [
+        {
+          "edgeId": "10",
+          "to": "15",
+          "gain": 1.0,
+          "pan": 0.0,
+          "pre": false,
+          "primary": true,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "id": "11",
+      "role": 1,
+      "format": 1,
+      "name": "AUX A",
+      "gain": 1.0,
+      "inputGain": 1.0,
+      "wireSumGain": 1.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "catalogs": [],
+      "sends": [
+        {
+          "edgeId": "11",
+          "to": "15",
+          "gain": 1.0,
+          "pan": 0.0,
+          "pre": false,
+          "primary": true,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "id": "12",
+      "role": 1,
+      "format": 1,
+      "name": "AUX B",
+      "gain": 1.0,
+      "inputGain": 1.0,
+      "wireSumGain": 1.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "catalogs": [],
+      "sends": [
+        {
+          "edgeId": "12",
+          "to": "15",
+          "gain": 1.0,
+          "pan": 0.0,
+          "pre": false,
+          "primary": true,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "id": "13",
+      "role": 1,
+      "format": 1,
+      "name": "AUX C",
+      "gain": 1.0,
+      "inputGain": 1.0,
+      "wireSumGain": 1.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "catalogs": [],
+      "sends": [
+        {
+          "edgeId": "13",
+          "to": "15",
+          "gain": 1.0,
+          "pan": 0.0,
+          "pre": false,
+          "primary": true,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "id": "14",
+      "role": 1,
+      "format": 1,
+      "name": "AUX D",
+      "gain": 1.0,
+      "inputGain": 1.0,
+      "wireSumGain": 1.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "catalogs": [],
+      "sends": [
+        {
+          "edgeId": "14",
+          "to": "15",
+          "gain": 1.0,
+          "pan": 0.0,
+          "pre": false,
+          "primary": true,
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "id": "15",
+      "role": 4,
+      "format": 1,
+      "name": "MAIN",
+      "gain": 1.0,
+      "inputGain": 1.0,
+      "wireSumGain": 1.0,
+      "pan": 0.0,
+      "mute": false,
+      "solo": false,
+      "catalogs": [],
+      "sends": []
+    }
+  ],
+  "request": {
+    "physicalInputs": 0,
+    "maxFrames": 256,
+    "mainMonoAfterFx": false,
+    "sources": []
+  },
+  "inserts": [],
+  "rackBypassed": [],
+  "plannedSlotBypassed": [],
+  "pluginState": {
+  }
+}
