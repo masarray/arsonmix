@@ -64,7 +64,17 @@ def check_geometry(page,width,presentation):
   assert material['fader-head']['color']==material['meter-box']['color']=='rgb(9, 12, 14)' and material['fader-head']['size']=='100% 3px' and 'inset' in material['fader-head']['shadow'],(width,presentation,material['fader-head'])
   assert material['meter-box']['color']=='rgb(9, 12, 14)' and 'inset' in material['meter-box']['shadow'],(width,presentation,material['meter-box'])
   assert material['glass']['gradient'] and not material['glass']['grain'] and material['glass']['pointer']=='none' and material['glass']['z']=='5' and material['glass']['content']!='none',(width,presentation,material['glass'])
-  assert '180deg' in strip.locator('.meter-box').evaluate("e=>getComputedStyle(e,'::after').backgroundImage") and material['glass']['size']=='100% 3px' and material['glass']['shadow'].count('inset')==3,(width,presentation,'edge-only polished lens',material['glass'])
+  # Chromium may omit the default 180deg angle in computed serialization.
+  # Compare the exact approved gradient against the same browser's CSSOM.
+  lens=strip.locator('.meter-box').evaluate("""e=>{
+   const probe=document.createElement('span');
+   probe.style.backgroundImage='linear-gradient(180deg,#f4f8ff4d 0px,#d9e5ed14 1px,transparent 3px)';
+   document.body.appendChild(probe);
+   const expected=getComputedStyle(probe).backgroundImage;
+   probe.remove();
+   return {actual:getComputedStyle(e,'::after').backgroundImage,expected};
+  }""")
+  assert lens['actual']==lens['expected'] and material['glass']['size']=='100% 3px' and material['glass']['shadow'].count('inset')==3,(width,presentation,'edge-only polished lens',material['glass'],lens)
   assert strip.locator('.fader-workspace').evaluate("e=>getComputedStyle(e).columnGap")== '5px',(width,presentation,'meter spacing')
   assert strip.locator('.fader-box').evaluate("""e=>{const s=getComputedStyle(e,'::after');return s.backgroundImage.includes('linear-gradient')&&s.backgroundImage.includes('85%')&&s.backgroundImage.includes('23, 67, 84');}"""),(width,presentation,'restored original fader aperture')
   assert strip.locator('.fader-box').bounding_box()['x']-strip.locator('.meter-box').bounding_box()['x']-strip.locator('.meter-box').bounding_box()['width']>=7.5,(width,presentation,'meter-to-fader clearance')
