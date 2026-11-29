@@ -81,7 +81,7 @@ SATIN_CHASSIS_CSS = """
  /* V2.5 polished glass: separate reflection by aspect ratio, plus optical
     bevel and recessed seat. All layers are static; dark metal stays V2.4. */
  --armix-glass-reflection:linear-gradient(180deg,#f4f8ff4d 0px,#d9e5ed14 1px,transparent 3px);
- --armix-glass-ribbon-reflection:linear-gradient(180deg,transparent 0%,#e0edff12 25%,#e0edff08 55%,transparent 100%);
+ --armix-glass-ribbon-reflection:linear-gradient(180deg,#e0edff14 0px,#e0edff14 1px,transparent 1px);
  --armix-glass-panel:linear-gradient(180deg,#101519,#090c0e 75%,#0c0f11),#090c0e;
  --armix-glass-bevel:inset 0 1px #f0f5ff88,inset 1px 0 #d7eaff44,inset -1px 0 #050608e6,inset 0 -1px #96aec44d,inset 0 0 0 2px #b7ccdf19;
  --armix-glass-seat:inset 1px 2px 2px #000e,inset -1px -1px #757d8355;

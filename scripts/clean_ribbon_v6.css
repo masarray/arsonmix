@@ -12,10 +12,10 @@ html .app .window-title.armix-ribbon-nav>.logo,html .app .window-title.armix-rib
 .armix-ribbon-tab:hover:not([aria-selected=true]){--tab-top:#3b4044;--tab-mid:#292e31;--tab-bottom:#191d20}
 .armix-ribbon-tab[aria-selected=true]{--tab-top:#36b8da;--tab-mid:#20a1c3;--tab-bottom:#2fa9c8;color:#071b24!important;text-shadow:none!important}
 .armix-ribbon-tab:focus-visible{outline:1px solid #a8e9ff;outline-offset:-4px}
-html .app #armix-ribbon-commands.command-bar.armix-ribbon{height:42px!important;min-height:42px!important;max-height:42px!important;flex:0 0 42px!important;gap:8px!important;padding:0 8px 2px!important;background:var(--armix-glass-panel)!important;background-size:100% 100%!important;border:1px solid #41474b!important;border-top:0!important;border-bottom:var(--armix-tab-rail) solid #090b0d!important;border-radius:0!important;box-shadow:inset 0 -1px #656a6e,inset 0 -2px #22272a,inset 1px 0 #a7b2ba24,inset -1px 0 #0009!important;overflow:visible!important}
-/* Optical cover sits above the controls, not just behind them. Keep existing
-   popup stacking and click/drag hit testing; no backdrop/filter or animation. */
-html .app #armix-ribbon-commands.command-bar.armix-ribbon::after{content:""!important;position:absolute;inset:1px 1px 3px;z-index:1;border-radius:inherit;pointer-events:none!important;background:var(--armix-glass-ribbon-reflection)!important;box-shadow:inset 1px 0 #d7eaff22,inset -1px 0 #05060899!important;}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon{height:42px!important;min-height:42px!important;max-height:42px!important;flex:0 0 42px!important;gap:8px!important;padding:0 8px 2px!important;background:var(--armix-glass-ribbon-reflection),var(--armix-glass-panel)!important;background-size:100% 100%!important;border:1px solid #41474b!important;border-top:0!important;border-bottom:var(--armix-tab-rail) solid #090b0d!important;border-radius:0!important;box-shadow:inset 0 -1px #656a6e,inset 0 -2px #22272a,inset 1px 0 #a7b2ba24,inset -1px 0 #0009!important;overflow:visible!important}
+/* Reflection belongs to the ribbon chassis BEHIND the controls.
+   No front coat may wash out text, glyphs or semantic state colors. */
+html .app #armix-ribbon-commands.command-bar.armix-ribbon::after{content:none!important;display:none!important}
 html .app #armix-ribbon-commands.armix-ribbon>#moreTools{position:absolute!important;left:-1px!important;top:calc(-1 * (var(--armix-tab-height) + var(--armix-tab-rail)))!important;width:151px!important;height:var(--armix-tab-height)!important;min-height:var(--armix-tab-height)!important;max-height:var(--armix-tab-height)!important;box-sizing:border-box;min-width:0!important;margin:0!important;z-index:8!important}
 html .app #armix-ribbon-commands.armix-ribbon>#moreTools>summary.tool{height:var(--armix-tab-height)!important;min-height:var(--armix-tab-height)!important;max-height:var(--armix-tab-height)!important;box-sizing:border-box!important;margin:0!important;transform:none!important;text-shadow:none!important;min-width:151px!important;width:151px!important;max-width:151px!important;border:0!important;border-radius:0!important;box-shadow:none!important;background:transparent!important;position:relative;isolation:isolate;--tab-top:#59483b;--tab-mid:#423329;--tab-bottom:#30251f;color:#fff7ef!important;font:400 12px "Segoe UI",Arial,sans-serif!important;justify-content:flex-start!important;gap:9px!important;padding:0 12px!important;list-style:none}
 html .app #armix-ribbon-commands.armix-ribbon>#moreTools>summary.tool::before,html .app #armix-ribbon-commands.armix-ribbon>#moreTools>summary.tool::after{content:none!important}
@@ -312,42 +312,42 @@ html .app #armix-ribbon-commands.armix-ribbon>#mixContext::before{content:"";dis
 
 html .app #armix-ribbon-commands [data-ribbon-audio-summary] select[data-audio-value=buffer]{background:#172d38;color:#e0edf3;border:1px solid #577686;border-radius:3px;font:inherit;padding:2px 5px;max-width:115px;min-width:76px}
 
-/* Layered Glass Lite: two opaque/transparent-clipped gradients for commands,
-   one for bank/segment controls, hard 1px bevels only. State changes are
-   instantaneous paint changes: no blur, filter, animation or layer promotion.
-   Keep command geometry, masks, handlers, safety and passive status separate. */
+/* Crystal Glass Lite: concentrate sparkle on the rim and hard 1px bevel.
+   A low-variance opaque face preserves clear text, without mid-face shine.
+   Two gradients per command, one for bank/segment, instant state changes.
+   No blur, filter, animation, DOM layers or changes to native bindings. */
 html .app #armix-ribbon-commands.command-bar.armix-ribbon{
- --ribbon-glass-coat:linear-gradient(180deg,#e4f8ff36 0%,#d7efff15 36%,#06101825 53%,#06101818 84%,#a7d9eb24 100%);
- --ribbon-glass-hover-coat:linear-gradient(180deg,#f4fdff57 0%,#d2f0ff26 36%,#06101815 53%,#a4d6ec30 100%);
- --ribbon-glass-press-coat:linear-gradient(180deg,#040d185c 0%,#10232f28 43%,#79b8d13a 100%);
- --ribbon-glass-rim:linear-gradient(150deg,#d9eef5 0%,#91b1c0 25%,#466170 56%,#668a9a 78%,#b0d4e0 100%);
+ --ribbon-glass-coat:linear-gradient(180deg,#c3e8fa0b,#040c140d);
+ --ribbon-glass-hover-coat:linear-gradient(180deg,#d2f0ff16,#a4d6ec06);
+ --ribbon-glass-press-coat:linear-gradient(180deg,#040d1838,#79b8d10d);
+ --ribbon-glass-rim:linear-gradient(150deg,#e5f5fc 0%,#a1bcc9 18%,#45606f 48%,#5d7d90 78%,#b9d9e8 100%);
  --ribbon-glass-shadow:inset 0 1px #e2f4ff26,inset 0 -1px #07141c8c,0 1px #03090d9c;
  --ribbon-glass-press-shadow:inset 0 1px #07141ccc,inset 0 -1px #b2e7f34a;
 }
 html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency),
 html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button{
- --glass-fill:#30434e;--glass-ink:#f0f7fa;--glass-rim:var(--ribbon-glass-rim);
- --glass-face:linear-gradient(180deg,color-mix(in srgb,var(--glass-fill),#e4f8ff 23%) 0%,color-mix(in srgb,var(--glass-fill),#d7efff 9%) 36%,color-mix(in srgb,var(--glass-fill),#061018 15%) 53%,var(--glass-fill) 85%,color-mix(in srgb,var(--glass-fill),#a7d9eb 14%) 100%);
+ --glass-fill:#172a34;--glass-ink:#f4faff;--glass-rim:var(--ribbon-glass-rim);
+ --glass-face:linear-gradient(180deg,color-mix(in srgb,var(--glass-fill),#b8e2f6 5%),color-mix(in srgb,var(--glass-fill),#040d15 13%));
  --glass-shadow:var(--ribbon-glass-shadow);
- /* The opaque face itself includes the specular ridge; no extra fill or
-    radial overlay. The border-box gradient paints only the 1px exposed rim. */
+ /* The opaque center never contains a specular stripe. The exposed 1px
+    border and hard bevel supply the crystal edge, without covering the ink. */
  background:var(--glass-face) padding-box,var(--glass-rim) border-box!important;
  background-color:var(--glass-fill)!important;
  border:1px solid transparent!important;border-radius:15px!important;
- color:var(--glass-ink)!important;box-shadow:var(--glass-shadow)!important;
+ color:var(--glass-ink)!important;text-shadow:none!important;box-shadow:var(--glass-shadow)!important;
  filter:none!important;backdrop-filter:none!important;animation:none!important;transition:none!important;
  cursor:pointer;
 }
 html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):is(.active,[aria-pressed=true],[aria-expanded=true]),
-html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:is(.active,[aria-pressed=true],[aria-expanded=true]){--glass-fill:#235566;--glass-rim:linear-gradient(150deg,#c2f6ff,#63bbcf 45%,#307487 72%,#86d8e5);--glass-ink:#e9fcff;--glass-shadow:inset 0 1px #d8f9ff42,inset 0 -1px #12313b,0 1px #061217aa;}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:is(.active,[aria-pressed=true],[aria-expanded=true]){--glass-fill:#153c49;--glass-rim:linear-gradient(150deg,#c2f6ff,#63bbcf 45%,#307487 72%,#86d8e5);--glass-ink:#e9fcff;--glass-shadow:inset 0 1px #d8f9ff42,inset 0 -1px #12313b,0 1px #061217aa;}
 
-html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):is(#addTrack,#ribbonMainMix,#playerToggle){--glass-fill:#2c4957;--glass-rim:linear-gradient(155deg,#bedfe9,#628fa2 48%,#345c6e 72%,#80b3c3)}
-html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency)#globalFxToggle[aria-pressed=true]{--glass-fill:#285043;--glass-rim:linear-gradient(155deg,#c0ecd3,#69a98b 45%,#335e4b 72%,#83bba0);--glass-ink:#e2fbed}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):is(#addTrack,#ribbonMainMix,#playerToggle){--glass-fill:#1d3340;--glass-rim:linear-gradient(155deg,#bedfe9,#628fa2 48%,#345c6e 72%,#80b3c3)}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency)#globalFxToggle[aria-pressed=true]{--glass-fill:#193c2f;--glass-rim:linear-gradient(155deg,#c0ecd3,#69a98b 45%,#335e4b 72%,#83bba0);--glass-ink:#e2fbed}
 html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):hover:not(:disabled),
-html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:hover:not(:disabled){--glass-face:linear-gradient(180deg,color-mix(in srgb,var(--glass-fill),#f4fdff 37%) 0%,color-mix(in srgb,var(--glass-fill),#d2f0ff 17%) 36%,color-mix(in srgb,var(--glass-fill),#061018 9%) 53%,color-mix(in srgb,var(--glass-fill),#a4d6ec 19%) 100%);--glass-shadow:inset 0 1px #e2f8ff7a,inset 0 -1px #0a1c26,0 1px #0009;--glass-ink:#fff;}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:hover:not(:disabled){--glass-face:linear-gradient(180deg,color-mix(in srgb,var(--glass-fill),#b8e2f6 12%),color-mix(in srgb,var(--glass-fill),#b8e2f6 6%));--glass-shadow:inset 0 1px #e2f8ff7a,inset 0 -1px #0a1c26,0 1px #0009;--glass-ink:#fff;}
 
 html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):active:not(:disabled),
-html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:active:not(:disabled){--glass-face:linear-gradient(180deg,color-mix(in srgb,var(--glass-fill),#040d18 36%) 0%,color-mix(in srgb,var(--glass-fill),#10232f 16%) 43%,color-mix(in srgb,var(--glass-fill),#79b8d1 23%) 100%);--glass-shadow:var(--ribbon-glass-press-shadow);--glass-ink:#fff;}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:active:not(:disabled){--glass-face:linear-gradient(180deg,color-mix(in srgb,var(--glass-fill),#040d18 32%),color-mix(in srgb,var(--glass-fill),#040d18 18%));--glass-shadow:var(--ribbon-glass-press-shadow);--glass-ink:#fff;}
 
 html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):focus-visible,
 html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:focus-visible{outline:2px solid #9de6f3!important;outline-offset:-3px!important;}
@@ -362,8 +362,8 @@ html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.bank-arrow:is(#
 html .app #armix-ribbon-commands.command-bar.armix-ribbon .strip-view-switch>button.tool[aria-pressed=true]{background-image:var(--ribbon-glass-coat)!important;box-shadow:var(--ribbon-glass-shadow)!important}
 html .app #armix-ribbon-commands.command-bar.armix-ribbon .strip-view-switch>button.tool:hover:not(:disabled){background-image:var(--ribbon-glass-hover-coat)!important}
 html .app #armix-ribbon-commands.command-bar.armix-ribbon .strip-view-switch>button.tool:active:not(:disabled){background-image:var(--ribbon-glass-press-coat)!important;box-shadow:var(--ribbon-glass-press-shadow)!important}
-html .app #armix-ribbon-commands.command-bar.armix-ribbon .strip-view-switch{background-image:linear-gradient(180deg,#4f6d7b40,#142029 60%,#1e303a)!important;box-shadow:inset 0 1px #d4e7f229,0 1px #0008!important}
-html .app #armix-ribbon-commands.command-bar.armix-ribbon .toolbar-select{background-color:#263640!important;border-color:#597787!important;box-shadow:inset 0 1px #d6efff29,inset 0 -1px #070e1499,0 1px #0007!important}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .strip-view-switch{background-image:linear-gradient(180deg,#1a2933,#101c24)!important;box-shadow:inset 0 1px #d4e7f229,0 1px #0008!important}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .toolbar-select{background-color:#192a34!important;border-color:#597787!important;box-shadow:inset 0 1px #d6efff29,inset 0 -1px #070e1499,0 1px #0007!important}
 html .app #armix-ribbon-commands.command-bar.armix-ribbon .toolbar-select:hover:not(:disabled){border-color:#9cc9da!important}
 html .app #armix-ribbon-commands.command-bar.armix-ribbon .toolbar-select:focus-visible{outline:2px solid #9de6f3!important;outline-offset:-2px!important}
 /* These compact controls share the same no-effect interaction budget. */

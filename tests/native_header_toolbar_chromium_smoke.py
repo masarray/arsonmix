@@ -105,6 +105,9 @@ def assert_command_glass(page, width):
     page.mouse.move(10,100)
     selector=".command-bar.armix-ribbon > button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):visible"
     controls=page.locator(selector)
+    # A front-coat pseudo-element would tint glyphs after painting the button.
+    assert page.locator("#armix-ribbon-commands").evaluate(
+        "e=>getComputedStyle(e,'::after').content==='none'"),"ribbon foreground film"
     assert controls.count()>=3,(width,controls.count())
     ids=controls.evaluate_all("nodes=>nodes.map(e=>e.id)")
     assert "sofToggle" in ids and "pluginsButton" in ids,(width,ids)
@@ -121,9 +124,29 @@ def assert_command_glass(page, width):
             continue
         key=page.locator("#"+ident)
         def paint():
-            return key.evaluate("""e=>{
+            return key.evaluate(r"""e=>{
                 const s=getComputedStyle(e);
+                // Evaluate computed opaque face stops in sRGB, not the rim.
+                const face=s.backgroundImage.split(/,\s*linear-gradient\(/)[0];
+                const stops=face.match(/(?:rgba?|color)\([^()]*\)/g)||[];
+                const canvas=document.createElement('canvas');
+                canvas.width=canvas.height=1;
+                const ctx=canvas.getContext('2d',{willReadFrequently:true});
+                const luminance=color=>{
+                    ctx.clearRect(0,0,1,1);ctx.fillStyle=color;ctx.fillRect(0,0,1,1);
+                    const rgba=ctx.getImageData(0,0,1,1).data;
+                    if(rgba[3]!==255) throw new Error('non-opaque crystal face: '+color);
+                    const v=Array.from(rgba.slice(0,3),n=>{
+                        n/=255;return n<=.04045?n/12.92:((n+.055)/1.055)**2.4;
+                    });
+                    return .2126*v[0]+.7152*v[1]+.0722*v[2];
+                };
+                const l=stops.map(luminance),ink=luminance(s.color);
+                const min=Math.min(...l),max=Math.max(...l);
                 return {face:s.backgroundImage,base:s.backgroundColor,
+                    stopCount:stops.length,span:max-min,
+                    contrast:Math.min(...l.map(v=>(Math.max(v,ink)+.05)/(Math.min(v,ink)+.05))),
+                    textShadow:s.textShadow,
                     shadow:s.boxShadow,ink:s.color,radius:s.borderRadius,
                     h:e.getBoundingClientRect().height,
                     backdrop:s.backdropFilter,filter:s.filter,transition:s.transitionDuration,
@@ -135,6 +158,10 @@ def assert_command_glass(page, width):
             import re
             assert state["face"].count("linear-gradient(")==2,(width,ident,state)
             assert "radial-gradient" not in state["face"],(width,ident,state)
+            assert state["stopCount"]==2 and state["span"]<=.06,(width,ident,"cloudy face",state)
+            assert state["textShadow"]=="none",(width,ident,state)
+            if not state["disabled"]:
+                assert state["contrast"]>=4.5,(width,ident,"low text contrast",state)
             assert state["shadow"]!="none" and state["backdrop"]==state["filter"]=="none",(width,ident,state)
             assert state["animation"]=="none" and all(float(v.strip().removesuffix("s"))==0 for v in state["transition"].split(",")),(width,ident,state)
             for shadow in re.sub(r"(?:rgba?|color)\([^)]*\)","",state["shadow"]).split(","):
