@@ -251,6 +251,8 @@ body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power){d
    Keep the existing data-fx-state/ARIA and accepted native readback contract. */
 body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power){
  margin-inline-start:0!important;justify-self:auto!important;
+ opacity:1!important;font-family:"Segoe UI Symbol","DejaVu Sans",sans-serif!important;
+ font-weight:700!important;letter-spacing:0!important;transition:none!important;
  color:#9ba8ae!important;cursor:pointer!important;
 }
 body :is(.mx-peq-global,.mx-comp-power,.mx-harm-power,.armix-builtin-fx-power)[data-fx-state="on"]{color:#38f568!important;border-color:#428969!important;background:linear-gradient(#335c51,#204539)!important}
