@@ -221,7 +221,7 @@ class PagesPublicOriginTest(unittest.TestCase):
                         dest = urlsplit(urljoin(base+route,href))
                         self.assertTrue(dest.geturl().startswith(base), (route,href))
                         target = unquote(dest.path[len(urlsplit(base).path):])
-                        self.assertIn(target, set(parsed) | FX_ROUTES | {"id/"+p for p in FX_ROUTES} | {"","id/","preview/","LICENSE.txt"} | {"media/"+name for name in IMAGES} | {p+"practice.txt" for p,a in articles.items() if a.get("practice")} | {"academy-media/"+k+"-"+s+".wav" for k in ("compression","expansion","echo","native-compression","native-expansion","native-echo") for s in ("dry","wet")} | {"academy-media/native-provenance.json"}, (route,href))
+                        self.assertIn(target, set(parsed) | FX_ROUTES | {"id/"+p for p in FX_ROUTES} | {"","id/","preview/","LICENSE.txt"} | {"media/"+name for name in IMAGES} | {p+"practice.txt" for p,a in articles.items() if a.get("practice")} | {"academy-media/"+k+"-"+s+".wav" for k in ("compression","expansion","echo","native-compression","native-expansion","native-echo") for s in ("dry","wet")} | {"academy-media/native-provenance.json", "academy-media/first-mix-walkthrough.webm"}, (route,href))
                         if target in parsed and dest.fragment:
                             self.assertIn(dest.fragment, parsed[target].ids, (route,href))
                 for prefix in ("","id/"):
@@ -241,7 +241,9 @@ class PagesPublicOriginTest(unittest.TestCase):
                 self.assertLess(sum((out/n).stat().st_size for n in ("academy.css","academy.js")),28_000)
                 self.assertLess(sum((out/n).stat().st_size for n in ("academy-practice.css","academy-lab.js")),18_000)
                 from academy_native_media import verify_media
-                self.assertGreaterEqual(len(verify_media()), 6)
+                self.assertGreaterEqual(len(verify_media()), 7)
+                for lang in ("en","id"):
+                    self.assertTrue((out/"academy-media"/("first-mix-"+lang+".vtt")).read_text("utf-8").startswith("WEBVTT\n"))
                 self.assertTrue((out/"academy-media/native-provenance.json").is_file())
                 import wave
                 for key in ("compression","expansion","echo"):

@@ -1020,6 +1020,35 @@ def lab_block(key, id_lang):
     return body
 
 
+# Four matched captions, shared between the transcript and native VTT tracks.
+WALKTHROUGH_STEPS = (
+    (0,5,"Identify the channel strips, FX rack, meters and MAIN output.","Kenali channel strip, FX rack, meter, dan output MAIN."),
+    (5,10,"Trace the WIRE connections from input to destination.","Telusuri koneksi WIRE dari input hingga tujuan."),
+    (10,15,"Start at low monitoring level. Raise faders gradually while checking meters.","Mulai dengan level monitoring rendah. Naikkan fader perlahan sambil memeriksa meter."),
+    (15,20,"Open Vocal Delay V2 and compare subtle echo with bypass. Start at low echo level.","Buka Vocal Delay V2 dan bandingkan echo halus dengan bypass. Mulai dengan level echo rendah."),
+)
+
+def walkthrough_block(route, id_lang):
+    body = '<section class="practice-block audio-demo" id="visual-walkthrough"><h2>'+(
+        "Tutorial visual: mengenal mixer" if id_lang else "Visual tutorial: explore the mixer")+'</h2><p>'+(
+        "Video 20 detik tanpa narasi suara, dirangkai dari tangkapan layar editor asli. Ini bukan rekaman interaksi live; ikuti langkah lengkap di bawah."
+        if id_lang else "A 20-second silent slideshow using actual mixer screenshots. This is not a live interaction recording; follow the full steps below.")+'</p>'
+    body += '<video controls preload="none" playsinline width="640" height="360" style="display:block;width:100%;height:auto;max-width:640px;background:#10141b" poster="'+esc(relative(route,"media/console-overview-960.jpg"))+'"><source src="'+esc(relative(route,"academy-media/first-mix-walkthrough.webm"))+'" type="video/webm">'
+    for lang,label in (("en","English"),("id","Bahasa Indonesia")):
+        body += '<track kind="captions" src="'+esc(relative(route,"academy-media/first-mix-"+lang+".vtt"))+'" srclang="'+lang+'" label="'+label+'"'+(' default' if lang==("id" if id_lang else "en") else '')+'>'
+    body += '</video><p>'+link(route,"academy-media/first-mix-walkthrough.webm","Unduh video" if id_lang else "Download video",' download')+'</p>'
+    body += '<ol class="practice-steps">'+''.join('<li><span>'+str(i+1)+'</span><p>'+esc(row[3 if id_lang else 2])+'</p></li>' for i,row in enumerate(WALKTHROUGH_STEPS))+'</ol>'
+    return body+"</section>"
+
+def write_walkthrough_captions(out):
+    for lang,column in (("en",2),("id",3)):
+        text="WEBVTT\n\n"
+        for start,end,*_ in WALKTHROUGH_STEPS:
+            row=next(r for r in WALKTHROUGH_STEPS if r[0]==start)
+            text+=f"00:00:{start:02d}.000 --> 00:00:{end:02d}.000\n"+row[column]+"\n\n"
+        (out/("first-mix-"+lang+".vtt")).write_text(text,encoding="utf-8")
+
+
 def article_page(route, article, articles, public_url):
     lang = lang_of(route)
     id_lang = lang == "id"
@@ -1032,6 +1061,8 @@ def article_page(route, article, articles, public_url):
         toc += '<li><a href="#learning-lab">'+("Lab konsep" if id_lang else "Concept lab")+'</a></li>'
     if route.removeprefix("id/") in DEMO_ROUTES:
         toc += '<li><a href="#audio-demo">'+("Demo audio" if id_lang else "Audio demonstration")+'</a></li>'
+    if route.removeprefix("id/") == "learn/quick-start/":
+        toc += '<li><a href="#visual-walkthrough">'+("Tutorial visual" if id_lang else "Visual tutorial")+'</a></li>'
     if article.get("practice"):
         toc += '<li><a href="#practice">'+("Latihan praktis" if id_lang else "Practical exercise")+'</a></li>'
     body = '<div class="article-layout"><article><div class="intro"><p class="eyebrow">' + esc(article["kind"].replace("-"," ").upper()) + '</p><h1>' + esc(title) + '</h1><p>' + esc(summary) + '</p></div>'
@@ -1067,6 +1098,8 @@ def article_page(route, article, articles, public_url):
         body += lab_block(article["lab"], id_lang)
     if route.removeprefix("id/") in DEMO_ROUTES:
         body += demo_block(route,id_lang)
+    if route.removeprefix("id/") == "learn/quick-start/":
+        body += walkthrough_block(route,id_lang)
     if article.get("practice"):
         body += practice_block(article, id_lang)
         body += '<p class="practice-download">'+link(route,route+"practice.txt","Unduh langkah latihan (.txt)" if id_lang else "Download practice steps (.txt)",' download')+'</p>'
@@ -1113,6 +1146,7 @@ def build_academy(destination, public_url):
     from academy_audio_examples import build_audio
     build_audio(destination/"academy-media")
     build_native_media(destination/"academy-media")
+    write_walkthrough_captions(destination/"academy-media")
     for prefix in ("","id/"):
         rows = [{"path":p,"title":a["title"],"summary":a["summary"],
                  "text":" ".join(s["heading"]+" "+" ".join(s["paragraphs"]) for s in a["sections"]) + " " + " ".join(c["label"]+" "+c["meaning"] for c in a.get("controls", [])) + " " + " ".join(a["flow"] + a.get("flow_checks", [])) + " " + " ".join(b["label"]+" "+" ".join(b["stages"]) for b in a.get("branches", [])) + " " + " ".join(a.get("practice", {}).get("steps", [])) + " " + a.get("practice", {}).get("check", "") + " " + a.get("practice", {}).get("troubleshoot", "")}

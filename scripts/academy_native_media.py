@@ -11,6 +11,7 @@ def verify_media():
     rows=json.loads((MEDIA/"manifest.json").read_text("utf-8"))
     items={x["name"]:x for x in rows}
     expected={key+"-"+side+".wav" for key in AUDIO_KEYS for side in ("dry","wet")}
+    expected.add("first-mix-walkthrough.webm")
     if len(rows)!=len(items) or not expected.issubset(items):
         raise ValueError("Incomplete native audio evidence")
     for name,row in items.items():
@@ -26,6 +27,9 @@ def verify_media():
                     raise ValueError("Unexpected native WAV format")
         if items[key+"-dry.wav"]["sha256"]==items[key+"-wet.wav"]["sha256"]:
             raise ValueError("Unchanged native demo")
+    video=items["first-mix-walkthrough.webm"]
+    if video["kind"]!="actual-screenshot-slideshow" or video["durationSeconds"]!=20 or not (MEDIA/video["name"]).read_bytes().startswith(bytes.fromhex("1a45dfa3")):
+        raise ValueError("Invalid tutorial video evidence")
     return items
 def build_native_media(out):
     items=verify_media()

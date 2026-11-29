@@ -52,5 +52,15 @@
     "job": 141237875978,
     "run": 46228197428,
     "kind": "offline-core-pcm"
+  },
+  {
+    "name": "first-mix-walkthrough.webm",
+    "size": 73126,
+    "sha256": "871c61255ea7e6980aec2189e643646a0bcd9ec161865a93035bd16ad2efbc34",
+    "source": "82ee2a75b4b68e7afd6f2c36f3fb5c7f9103218f",
+    "job": 141238508361,
+    "run": 46228403960,
+    "kind": "actual-screenshot-slideshow",
+    "durationSeconds": 20
   }
 ]
