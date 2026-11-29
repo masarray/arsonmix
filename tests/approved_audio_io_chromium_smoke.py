@@ -365,8 +365,8 @@ def verify_input_matrix_direct_patch(page,out):
     state=snapshot()
     state["productionCallbackLive"]=True
     state["device"].update(backend="ASIO",captureDevice="Test ASIO",playbackDevice="Test ASIO",
-        enabledInputs=[0,1],inputEndpoints=[
-        {"id":"in:"+str(i),"port":i,"callback":i,"label":"Mic "+str(i+1),"active":True} for i in range(2)])
+        enabledInputs=[0,1,2,3],inputEndpoints=[
+        {"id":"in:"+str(i),"port":i,"callback":i,"label":"Mic "+str(i+1),"active":True} for i in range(4)])
     emit(page,"arMixConsoleSnapshot",state)
     open_verified_audio_io(page,state,"inputs")
     row=page.locator("[data-audio-input-grid] tbody tr").filter(has=page.get_by_label("CH03 assignment",exact=True))
@@ -381,16 +381,34 @@ def verify_input_matrix_direct_patch(page,out):
     state["mixerSession"].update(routeRevision="3",channels=copy.deepcopy(state["graph"]["channels"]))
     emit(page,"arMixConsoleSnapshot",state)
     assert cell.get_attribute("data-mark") in ("L","M")
-    cell.click()
+    # Same-revision physical retarget: native target ACK plus independent
+    # control readback, while the crossfade receipt is still pending.
+    target=row.locator(".armix-patch-cell").nth(2)
+    target.click()
+    switch=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingNativeSourcePatch').at(-1)")
+    assert switch["requestId"]!=req["requestId"] and switch["mode"]==req["mode"] and switch["left"]==2,switch
+    emit(page,"arMixNativeSourceAck",{"requestId":switch["requestId"],"channelId":SOURCE,"ok":True,
+        "graphRevision":"3","sourceSwitchTicket":"2"})
+    assert target.get_attribute("data-mark")=="","ACK alone cannot install a target"
+    state["graph"]["channels"][0]["source"]={"sourceFormat":req["mode"],"portId":"in:2",
+        **({"portIdRight":"in:3"} if req["mode"]=="STEREO" else {}),
+        "requestedSwitchTicket":"2","appliedSwitchTicket":"1"}
+    state["mixerSession"].update(routeRevision="3",channels=copy.deepcopy(state["graph"]["channels"]))
+    emit(page,"arMixConsoleSnapshot",state)
+    assert target.get_attribute("data-mark") in ("L","M")
+    assert target.get_attribute("data-draft")=="true","callback pending is not PCM receipt"
+    assert target.is_enabled(),"accepted source target must not block subsequent input edits"
+    target.click()
     clear=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingNativeSourcePatch').at(-1)")
-    assert clear["requestId"]!=req["requestId"] and clear["mode"]=="NONE",clear
-    assert cell.get_attribute("data-mark") in ("L","M")
+    assert clear["requestId"]!=switch["requestId"] and clear["mode"]=="NONE",clear
+    assert target.get_attribute("data-mark") in ("L","M")
     emit(page,"arMixNativeSourceAck",{"requestId":clear["requestId"],"channelId":SOURCE,"ok":True,"graphRevision":"4"})
     state["graph"]["revision"]="4"
     state["graph"]["channels"][0].pop("source",None)
     state["mixerSession"].update(routeRevision="4",channels=copy.deepcopy(state["graph"]["channels"]))
     emit(page,"arMixConsoleSnapshot",state)
     assert cell.get_attribute("data-mark")==""
+    assert target.get_attribute("data-mark")==""
 
 def verify_audio_io_shell(page, out, pin_count):
     page.add_init_script(NATIVE_EVENTS + """window.__JUCE__={backend:{

@@ -273,7 +273,7 @@ test("MV-7 native SOURCE requires ACKed graph revision AND independently install
  assert.match(bridge,/stripVM\.sourceQueueRequestLease\(\{/);
  assert.match(stripVM.sourceQueueAckTransition.toString(),/ack\.graphRevision/,
     "exact native ACK graph revision is retained in the immutable VM lease");
- assert.match(bridge,/settleSourceReadback\("CHANNEL_ID",next\)/);
+ assert.match(bridge,/settleSourceReadback\("CHANNEL_ID",next,false\)/);
  assert.doesNotMatch(model,/backend\.emitEvent|document\.|window\.setTimeout/,
   "Channel Strip readback remains pure; bridge holds one transient source queue");
 });
@@ -823,8 +823,8 @@ test("MV-15 one SOURCE settlement policy is pure and preserves both PCM formats"
  assert.equal((bridge.match(/stripVM\.sourceQueueReadback\(/g)||[]).length,1);
  assert.doesNotMatch(bridge,/function settleNativeSourceReadback\(/);
  assert.doesNotMatch(bridge,/function settleM4SourceReadback\(/);
- assert.match(bridge,/settleSourceReadback\("CHANNEL_ID",next\)/);
- assert.match(bridge,/settleSourceReadback\("M4",next\)/);
+ assert.match(bridge,/settleSourceReadback\("CHANNEL_ID",next,false\)/);
+ assert.match(bridge,/settleSourceReadback\("M4",next,false\)/);
  assert.match(bridge,/settleSourceReadback\(authority,controller\?\.state\(\)\?\.current\)/,
    "one source ACK handler can verify either previously installed PCM snapshot");
  assert.match(bridge,/handleSourceAck\("CHANNEL_ID",ack\)/);
@@ -990,7 +990,7 @@ test("MV-13 M4 input ACK cannot free source queue until independently accepted P
    "in-place M4 ACK mutation must be removed from the native bridge");
  assert.match(bridge,/stripVM\.sourceQueueAckTransition\(\{authority,pending,ack\}\)/);
  assert.match(bridge,/stripVM\.sourceQueueReadback\(\{authority,pending,snapshot:next\}\)/);
- assert.match(bridge,/settleSourceReadback\("M4",next\)/);
+ assert.match(bridge,/settleSourceReadback\("M4",next,false\)/);
  assert.equal((bridge.match(/arMixSourceSwitchAck/g)||[]).length,1,
    "one physical M4 ACK owner, no new transport/controller");
  assert.doesNotMatch(stripVM.m4SourceReadbackSettlement.toString(),
