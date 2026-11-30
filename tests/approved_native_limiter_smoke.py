@@ -107,6 +107,10 @@ def main():
                 page.wait_for_function("v=>document.querySelector('#mxNativeLimiter [data-knob=gainDb] input').value===v",arg=expected_threshold)
                 assert float(gain.get_attribute("min"))==ceiling_db-18
                 assert float(gain.get_attribute("max"))==ceiling_db+12
+            # Capture the default operator surface before exercising secondary controls.
+            for i in range(50):
+                reply(settings,batch=8)
+            panel.screenshot(path=f"limiter-hardware-primary-{width}-{dpr}.png")
             panel.locator(".mx-lim-advanced summary").click()
             panel.locator("[data-lock]").click()
             lock=request("nativeLimiterCommand")

@@ -155,6 +155,17 @@ mainReadout.append(loud,foot.querySelector("[data-maxgr]"),reset);
 deck.append(mainReadout);
 foot.remove();
 doc.body.append(panel);
+// Inline-FX owner centers only on first open. A taller disclosure can
+// otherwise grow below the WebView viewport, making visible controls unclickable.
+advanced.addEventListener("toggle",()=>{
+ if(!advanced.open||panel.hidden)return;
+ requestAnimationFrame(()=>{
+  if(panel.hidden||!advanced.open)return;
+  const rect=panel.getBoundingClientRect();
+  if(rect.bottom>innerHeight-4||rect.top<0)
+   window.__ARMIX_NATIVE_INLINE_FX_CLIP__?.center(panel);
+ });
+});
 const $=q=>panel.querySelector(q),canvas=$("canvas"),ctx=canvas.getContext("2d"),presetSelect=$("[data-preset]"),power=$(".armix-builtin-fx-power"),status=$(".mx-lim-status");
 const controls=knobs.map(([key,label,min,max,step])=>{
  const host=$('[data-knob="'+key+'"]');return {key,min,max,step,host,dial:host.querySelector(".mx-lim-dial"),input:host.querySelector("input")};
