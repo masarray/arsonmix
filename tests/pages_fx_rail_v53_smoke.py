@@ -106,19 +106,19 @@ def check_geometry(page,width,presentation):
   for row in route.locator('.route-field').all():
    assert abs(row.bounding_box()['height']-26)<.6 and row.locator('.route-select').bounding_box()['height']>=23.5,(width,presentation,'routing row geometry')
   assert route.evaluate("e=>e.scrollHeight<=e.clientHeight+1"),(width,presentation,'routing controls clipped')
- # Compare the exact approved reflection through the same CSSOM serializer;
- # Chromium omits the implicit 180deg angle (as with the meter lens above).
+ # Approved ribbon uses chassis reflection behind the controls, never a
+ # front coat. Compare via CSSOM to normalize implicit gradient angles.
  cover=commands.evaluate("""e=>{
   const probe=document.createElement('span');
-  probe.style.backgroundImage='linear-gradient(180deg,transparent 0%,#e0edff12 25%,#e0edff08 55%,transparent 100%)';
+  probe.style.background='linear-gradient(180deg,#e0edff14 0px,#e0edff14 1px,transparent 1px),linear-gradient(180deg,#101519,#090c0e 75%,#0c0f11),#090c0e';
   document.body.appendChild(probe);
   const expected=getComputedStyle(probe).backgroundImage;
   probe.remove();
-  const s=getComputedStyle(e,'::after');
-  return {actual:s.backgroundImage,expected,content:s.content,pointer:s.pointerEvents,
+  const s=getComputedStyle(e),a=getComputedStyle(e,'::after');
+  return {actual:s.backgroundImage,expected,content:a.content,display:a.display,
    shadow:s.boxShadow,filter:s.filter,backdrop:s.backdropFilter};
  }""")
- assert cover['actual']==cover['expected'] and cover['expected']!='none' and cover['content']!='none' and cover['pointer']=='none' and cover['shadow'].count('inset')==2 and cover['filter']==cover['backdrop']=='none',(width,presentation,'polished ribbon cover must be static and pointer-transparent',cover)
+ assert cover['actual']==cover['expected'] and cover['expected']!='none' and cover['content']=='none' and cover['display']=='none' and cover['shadow'].count('inset')==4 and cover['filter']==cover['backdrop']=='none',(width,presentation,'ribbon reflection must stay behind controls without a front coat',cover)
  assert page.locator("#master .strip .fx-section").count()==1, \
         (width,presentation,"pinned Master has no rack")
  for channel in ('1',):
