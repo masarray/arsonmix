@@ -18,27 +18,27 @@ style.textContent=`
 #mxNativeLimiter{--dial-size:78px;--accent:#86e3d2;--amber:#edb27c;position:fixed;left:0;top:0;z-index:16000;width:min(780px,calc(100vw - 18px));max-height:calc(100vh - 12px);overflow:auto;box-sizing:border-box;color:#d8e0e2;font:11px/1.3 Inter,'Segoe UI',sans-serif;border:1px solid #515b60;border-bottom-color:#080c0e;border-radius:6px;background:linear-gradient(112deg,#293135b8,#10171be8 49%,#20292dd9),url('assets/geq31-brushed-metal.jpg') center/auto 100%;box-shadow:0 12px 32px #0009,inset 0 1px #ffffff24,inset 0 -1px #000;isolation:isolate}
 #mxNativeLimiter[hidden],#mxNativeLimiter [hidden]{display:none!important}
 #mxNativeLimiter *{box-sizing:border-box}
-#mxNativeLimiter .mx-lim-head{height:36px;display:flex;align-items:center;gap:8px;padding:0 10px;border-bottom:1px solid #ffffff12;touch-action:none}
+#mxNativeLimiter .mx-lim-head{min-height:38px;display:flex;align-items:center;gap:7px;padding:3px 9px;border-bottom:1px solid #ffffff12;touch-action:none}
 #mxNativeLimiter .mx-lim-brand{font-size:14px;font-weight:650;letter-spacing:.09em;color:#eff4f4;flex:none}
 #mxNativeLimiter .mx-lim-channel{max-width:80px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#a3b2b8}
 #mxNativeLimiter .mx-lim-meta{font-size:9px;color:#8e9fa6;white-space:nowrap}
-#mxNativeLimiter .mx-lim-tools{display:flex;align-items:center;gap:4px;flex:1;min-width:0;margin-left:6px}
+#mxNativeLimiter .mx-lim-tools{display:flex;align-items:center;gap:4px;flex:1;min-width:0;margin-left:3px}
 #mxNativeLimiter button:not(.armix-builtin-fx-power):not(.armix-builtin-fx-close),#mxNativeLimiter select,#mxNativeLimiter input[type=number]{font:500 11px/1.2 Inter,'Segoe UI',sans-serif;color:#dbe5e7;background:linear-gradient(#344045,#1b2429);border:1px solid #445359;border-bottom-color:#111a1e;border-radius:3px;min-height:23px;padding:3px 7px;box-shadow:inset 0 1px #ffffff12,0 1px 1px #0006}
-#mxNativeLimiter select{max-width:185px;min-width:0}#mxNativeLimiter option{background:#182125;color:#e2e8e7}
+#mxNativeLimiter select{max-width:144px;min-width:0}#mxNativeLimiter option{background:#182125;color:#e2e8e7}
 #mxNativeLimiter button:disabled,#mxNativeLimiter input:disabled,#mxNativeLimiter select:disabled{opacity:.46;cursor:default}
 #mxNativeLimiter button:not(:disabled){cursor:pointer}
 #mxNativeLimiter :focus-visible{outline:1px solid #8de8d7;outline-offset:2px}
 #mxNativeLimiter .mx-lim-status{margin-left:auto;color:#acbec4;font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-#mxNativeLimiter .mx-lim-lcd{position:relative;margin:8px 10px 0;display:grid;grid-template-columns:minmax(0,1fr) 223px;gap:9px;padding:8px;background:linear-gradient(125deg,#14232b,#071117 52%,#0a151b);border:1px solid #52666d;border-top-color:#101b20;border-left-color:#1b2d34;border-radius:5px;box-shadow:inset 0 2px 5px #000c,inset 0 0 0 2px #091317,0 1px #ffffff16;overflow:hidden}
+#mxNativeLimiter .mx-lim-lcd{position:relative;display:flex;flex-direction:column;min-width:0;gap:3px;padding:8px;background:linear-gradient(125deg,#14232b,#071117 52%,#0a151b);border:1px solid #52666d;border-top-color:#101b20;border-left-color:#1b2d34;border-radius:5px;box-shadow:inset 0 2px 5px #000c,inset 0 0 0 2px #091317,0 1px #ffffff16;overflow:hidden}
 #mxNativeLimiter .mx-lim-graph{min-width:0;display:flex;flex-direction:column;gap:3px}
 #mxNativeLimiter .mx-lim-legend{height:16px;display:flex;align-items:center;gap:12px;font-size:10px;white-space:nowrap;color:#b3c4cc}
 #mxNativeLimiter .mx-lim-legend span::before{content:'';display:inline-block;width:9px;height:2px;margin-right:5px;vertical-align:middle;background:currentColor}
 #mxNativeLimiter .mx-lim-legend span:nth-child(2){color:#8de1cf}#mxNativeLimiter .mx-lim-legend span:nth-child(3){color:var(--amber)}
 #mxNativeLimiter canvas{display:block;width:100%;height:194px;min-width:0;background:#071117;border:0;image-rendering:auto}
 #mxNativeLimiter .mx-lim-lcdfoot{display:flex;justify-content:space-between;gap:5px;color:#9fb3bc;font-size:10px;white-space:nowrap}
-#mxNativeLimiter .mx-lim-measure{display:grid;grid-template-columns:76px 58px 76px;gap:3px 4px;align-content:start;border-left:1px solid #344951;padding-left:5px;min-width:0}
-#mxNativeLimiter .mx-lim-meter{display:grid;grid-template-rows:15px 140px 17px 12px;justify-items:center;align-items:center;gap:2px;min-width:0;color:#b4c6cd;font:10px/1.2 Inter,'Segoe UI',sans-serif}
-#mxNativeLimiter .mx-lim-meter .meter-box{height:140px!important;margin:0!important;grid-column:auto!important;width:70px!important;min-width:70px!important;max-width:70px!important}
+#mxNativeLimiter .mx-lim-measure{display:grid;grid-template-columns:76px 58px 76px;gap:4px;align-content:start;grid-column:2;grid-row:1/3;min-width:0;padding:8px 6px;background:linear-gradient(125deg,#14232b,#071117 52%,#0a151b);border:1px solid #52666d;border-top-color:#101b20;border-left-color:#1b2d34;border-radius:5px;box-shadow:inset 0 2px 5px #000c,inset 0 0 0 2px #091317,0 1px #ffffff16}
+#mxNativeLimiter .mx-lim-meter{display:grid;grid-template-rows:15px var(--meter-height) 18px 12px;justify-items:center;align-items:center;gap:3px;min-width:0;color:#b4c6cd;font:10px/1.2 Inter,'Segoe UI',sans-serif}
+#mxNativeLimiter .mx-lim-meter .meter-box{height:var(--meter-height)!important;margin:0!important;grid-column:auto!important;width:70px!important;min-width:70px!important;max-width:70px!important}
 #mxNativeLimiter .mx-lim-meter .vu-scale{width:30px!important;min-width:30px!important;max-width:30px!important;flex:0 0 30px!important}
 #mxNativeLimiter .mx-lim-meter .vu-tick .mx-lim-tick-label{position:absolute!important;display:block!important;left:5px!important;right:auto!important;top:-5px!important;width:21px!important;min-width:21px!important;max-width:21px!important;height:10px!important;line-height:10px!important;text-align:right!important;font:500 9px/10px Inter,'Segoe UI',sans-serif!important;letter-spacing:0!important;color:#b7cbd2!important;white-space:nowrap!important;overflow:visible!important;transform:none!important}
 #mxNativeLimiter .mx-lim-meter .vu-bars{width:36px!important;min-width:36px!important;max-width:36px!important;flex:0 0 36px!important;justify-content:center!important}
@@ -49,8 +49,8 @@ style.textContent=`
 #mxNativeLimiter .mx-lim-gr .vu-bars{width:21px!important;min-width:21px!important;max-width:21px!important;flex-basis:21px!important}
 #mxNativeLimiter .mx-lim-gr .meter-lane{transform:rotate(180deg);--meter-led-ramp:linear-gradient(to top,#e6b279,#ec805c 56%,#e34d40)!important}
 #mxNativeLimiter .mx-lim-gr output{color:var(--amber);font-size:15px}
-#mxNativeLimiter .mx-lim-deck{display:grid;grid-template-columns:repeat(4,minmax(82px,1fr)) minmax(164px,1.8fr);align-items:start;gap:8px;padding:8px 11px 5px}
-#mxNativeLimiter .mx-lim-knob{--knob-light:var(--accent);display:grid;grid-template-rows:16px var(--dial-size) 25px 12px;justify-items:center;align-items:center;gap:3px;min-width:0}
+#mxNativeLimiter .mx-lim-deck{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(70px,.85fr);align-items:start;gap:4px;padding:5px 0 0}
+#mxNativeLimiter .mx-lim-knob{--knob-light:var(--accent);display:grid;grid-template-rows:16px var(--dial-size) 25px;justify-items:center;align-items:center;gap:3px;min-width:0}
 #mxNativeLimiter .mx-lim-knob[data-knob=thresholdDb]{--knob-light:var(--amber)}
 #mxNativeLimiter .mx-lim-knob>label{font-size:10px;letter-spacing:.055em;color:#d9e4e7;font-weight:600;white-space:nowrap}
 #mxNativeLimiter .mx-lim-knob[data-knob=gainDb]>label{color:#adf3e5}
@@ -68,24 +68,34 @@ style.textContent=`
 #mxNativeLimiter .mx-lim-arc-core{opacity:1}
 #mxNativeLimiter .mx-lim-dial[aria-disabled=true]{cursor:default}
 #mxNativeLimiter .mx-lim-dial[aria-disabled=true] .mx-lim-arc-active,#mxNativeLimiter .mx-lim-dial[aria-disabled=true] .mx-lim-arc-core{opacity:.13}
-#mxNativeLimiter .mx-lim-knob input,#mxNativeLimiter .mx-lim-auto-value{width:76px;height:25px!important;min-height:25px!important;text-align:center;font:500 14px/1.2 Inter,'Segoe UI',sans-serif!important;font-variant-numeric:tabular-nums;background:linear-gradient(#080f13,#142127)!important;border:1px solid #53636a!important;border-top-color:#050b0e!important;border-left-color:#10191d!important;color:#dff5f2!important;padding:3px!important;box-shadow:inset 0 1px 3px #000b,0 1px #ffffff12}
+#mxNativeLimiter .mx-lim-readout{width:min(88px,100%);height:25px;display:flex;align-items:center;justify-content:center;gap:2px;padding:0 4px;border-radius:3px;background:linear-gradient(#080f13,#142127);border:1px solid #53636a;border-top-color:#050b0e;border-left-color:#10191d;box-shadow:inset 0 1px 3px #000b,0 1px #ffffff12}
+#mxNativeLimiter .mx-lim-readout input{flex:1;width:0;min-width:0;height:23px!important;min-height:23px!important;appearance:textfield;text-align:right;font:500 13px/1.2 Inter,'Segoe UI',sans-serif!important;font-variant-numeric:tabular-nums;background:transparent!important;border:0!important;color:#dff5f2!important;padding:1px 0!important;box-shadow:none!important}
+#mxNativeLimiter .mx-lim-readout input::-webkit-inner-spin-button,#mxNativeLimiter .mx-lim-readout input::-webkit-outer-spin-button{appearance:none;margin:0}
 #mxNativeLimiter [data-knob=gainDb] input{color:#a7f5e4!important;font-weight:650!important}
 #mxNativeLimiter [data-knob=thresholdDb] input{color:#f3c393!important}
-#mxNativeLimiter .mx-lim-auto-value{display:block;font-size:11px!important;color:#acc8c6!important}
-#mxNativeLimiter .mx-lim-unit{color:#a4b6bd;font-size:9px}
+#mxNativeLimiter .mx-lim-auto-value{font-size:11px;font-weight:600;color:#acc8c6}
+#mxNativeLimiter .mx-lim-unit{flex:none;color:#a4b6bd;font-size:9px;white-space:nowrap}
 #mxNativeLimiter .mx-lim-release,#mxNativeLimiter .mx-lim-delivery{display:grid;gap:6px;min-width:0}
-#mxNativeLimiter .mx-lim-release{grid-template-rows:16px auto auto auto;align-content:start;border-left:1px solid #ffffff15;padding-left:10px}
-#mxNativeLimiter .mx-lim-cap{font-size:10px;letter-spacing:.06em;color:#b6c8ce}
-#mxNativeLimiter .mx-lim-style{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;padding:3px;border-radius:4px;background:#0b1216;box-shadow:inset 0 1px 2px #000a}
-#mxNativeLimiter .mx-lim-style button{padding:4px 3px!important;height:27px;min-height:27px!important}
-#mxNativeLimiter .mx-lim-style button[aria-pressed=true]:not(.armix-builtin-fx-power):not(.armix-builtin-fx-close){color:#d1fff5;background:linear-gradient(#3d655e,#1b3634);border-color:#6b9e90;box-shadow:inset 0 2px #9ce5d2,0 1px 1px #000}
-#mxNativeLimiter .mx-lim-auto-switch{position:relative;display:flex;align-items:center;justify-content:space-between;gap:5px;width:max-content;max-width:100%;padding:5px 9px;color:#bdcdd1;border:1px solid #4b5b62;border-radius:3px;background:linear-gradient(#344045,#1b2429);cursor:pointer;font-size:11px}
-#mxNativeLimiter .mx-lim-auto-switch input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+#mxNativeLimiter .mx-lim-release{grid-template-rows:16px var(--dial-size) 25px;justify-items:center;align-items:center;gap:3px}
+#mxNativeLimiter .mx-lim-cap{font-size:10px;letter-spacing:.04em;color:#b6c8ce;white-space:nowrap}
+#mxNativeLimiter .mx-lim-style{flex:none;display:grid;grid-template-columns:repeat(3,62px);gap:3px;padding:3px;border:1px solid #566064;border-top-color:#11171b;border-left-color:#20292d;border-radius:5px;background:linear-gradient(#0b1013,#242c30);box-shadow:inset 0 2px 3px #000c,0 1px 0 #ffffff19}
+#mxNativeLimiter .mx-lim-style button:not(.armix-builtin-fx-power):not(.armix-builtin-fx-close){position:relative;height:25px;min-height:25px;padding:2px 4px;border:1px solid #080d10;border-radius:3px;background:linear-gradient(180deg,#626b6e 0%,#3d4448 8%,#30373b 53%,#242b2f 94%,#131b1f 100%);color:#e1e8e9;box-shadow:0 2px 2px #000b,inset 0 1px 1px #bac3c46b,inset 1px 0 #ffffff15,inset 0 -2px 1px #090e12;line-height:1.1;text-shadow:0 1px 1px #000}
+#mxNativeLimiter .mx-lim-style button:not(:disabled):hover{color:#fff}
+#mxNativeLimiter .mx-lim-style button[aria-pressed=true]:not(.armix-builtin-fx-power):not(.armix-builtin-fx-close),#mxNativeLimiter .mx-lim-style button:not(:disabled):active{background:linear-gradient(#141d20,#283c3b 70%,#354b48);border-color:#0b1517;color:#b9f5e6;box-shadow:inset 0 3px 4px #000b,inset 1px 0 2px #0008,inset 0 -1px #9bdbc26b;transform:translateY(1px)}
+#mxNativeLimiter .mx-lim-style button[aria-pressed=true]::after{content:'';position:absolute;height:2px;width:20px;bottom:2px;left:calc(50% - 10px);border-radius:1px;background:#94e9d2;box-shadow:0 0 2px #71d6bd;pointer-events:none}
+#mxNativeLimiter .mx-lim-auto-switch{position:relative;width:66px;height:30px;display:block;border:1px solid #10181c;border-radius:16px;padding:3px;background:linear-gradient(#a4b0b4,#555f64 45%,#303b40 95%);box-shadow:0 2px 3px #000a,inset 0 1px #edf5f777;cursor:pointer}
+#mxNativeLimiter .mx-lim-auto-switch input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer;z-index:3}
 #mxNativeLimiter .mx-lim-auto-switch:focus-within{outline:1px solid #8de8d7;outline-offset:2px}
-#mxNativeLimiter .mx-lim-auto-switch i{width:7px;height:7px;border-radius:50%;background:#293e40;border:1px solid #0a1215;box-shadow:inset 0 1px 1px #000}
-#mxNativeLimiter .mx-lim-auto-switch input:checked+i{background:#9df1d7;border-color:#72b9a6;box-shadow:0 0 2px #79d6b9}
+#mxNativeLimiter .mx-lim-toggle-track{position:relative;display:block;width:100%;height:100%;border-radius:13px;background:linear-gradient(#53292b,#8b4445);box-shadow:inset 0 2px 3px #0009,inset 0 0 0 1px #0b1316;pointer-events:none}
+#mxNativeLimiter .mx-lim-toggle-thumb{position:absolute;top:1px;left:1px;width:20px;height:20px;border-radius:50%;background:radial-gradient(ellipse at 28% 22%,#e5ebec 0%,#a7b3b8 32%,#7d8a90 62%,#c4ced1 90%);border:1px solid #37464c;box-shadow:1px 2px 3px #000c,inset 0 1px #fff9,inset 0 -1px #1a2528;pointer-events:none}
+#mxNativeLimiter .mx-lim-toggle-state{position:absolute;right:6px;top:0;height:100%;display:flex;align-items:center;font-size:10px;font-weight:650;letter-spacing:.03em;color:#f4d9d7;text-shadow:0 1px #000}
+#mxNativeLimiter .mx-lim-toggle-state::before{content:'OFF'}
+#mxNativeLimiter .mx-lim-auto-switch input:checked+.mx-lim-toggle-track{background:linear-gradient(#1d6050,#318d71)}
+#mxNativeLimiter .mx-lim-auto-switch input:checked+.mx-lim-toggle-track .mx-lim-toggle-thumb{left:calc(100% - 21px)}
+#mxNativeLimiter .mx-lim-auto-switch input:checked+.mx-lim-toggle-track .mx-lim-toggle-state{right:auto;left:7px;color:#e4fff4}
+#mxNativeLimiter .mx-lim-auto-switch input:checked+.mx-lim-toggle-track .mx-lim-toggle-state::before{content:'ON'}
 #mxNativeLimiter .mx-lim-auto-switch:has(input:disabled){opacity:.45;cursor:default}
-#mxNativeLimiter .mx-lim-linknote{font-size:10px;color:#b1c1c5;line-height:1.3}
+#mxNativeLimiter .mx-lim-body{--meter-height:254px;display:grid;grid-template-columns:minmax(0,1fr) 234px;grid-template-rows:auto auto;gap:6px 8px;margin:8px 10px 6px;align-items:stretch}
 #mxNativeLimiter .mx-lim-main-readout{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr);align-items:center;font-variant-numeric:tabular-nums;border-top:1px solid #354b53;padding-top:4px}
 #mxNativeLimiter .mx-lim-graph-actions{display:flex;align-items:center;gap:7px;white-space:nowrap}
 #mxNativeLimiter .mx-lim-lcdfoot{align-items:center}
@@ -105,8 +115,10 @@ style.textContent=`
 #mxNativeLimiter label.mx-lim-check{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;color:#b9c8cc}
 #mxNativeLimiter input[type=checkbox]{accent-color:#62bdac;margin:0}
 #mxNativeLimiter .mx-lim-custom{display:flex;gap:4px;align-items:center}#mxNativeLimiter .mx-lim-custom input{width:56px}
-@media(max-width:680px){#mxNativeLimiter{--dial-size:66px}#mxNativeLimiter .mx-lim-head{gap:5px;padding:0 6px}#mxNativeLimiter .mx-lim-meta{display:none}#mxNativeLimiter .mx-lim-tools{margin-left:0}#mxNativeLimiter .mx-lim-tools select{max-width:135px}#mxNativeLimiter .mx-lim-lcd{margin:6px 6px 0;gap:5px;padding:5px}#mxNativeLimiter .mx-lim-deck{grid-template-columns:repeat(4,minmax(68px,1fr)) minmax(144px,1.6fr);gap:4px;padding:8px 6px 5px}#mxNativeLimiter .mx-lim-knob input,#mxNativeLimiter .mx-lim-auto-value{width:65px}#mxNativeLimiter .mx-lim-release{padding-left:5px}#mxNativeLimiter .mx-lim-legend{gap:6px;font-size:9px}}
-@media(max-width:490px){#mxNativeLimiter .mx-lim-head{height:auto;min-height:36px;flex-wrap:wrap;padding:4px 6px}#mxNativeLimiter .mx-lim-tools{order:2;flex-basis:100%}#mxNativeLimiter .mx-lim-channel{flex:1;max-width:none}#mxNativeLimiter .mx-lim-lcd{grid-template-columns:minmax(0,1fr)}#mxNativeLimiter .mx-lim-measure{grid-template-columns:repeat(3,1fr);border-left:0;border-top:1px solid #344951;padding:5px 0 0}#mxNativeLimiter .mx-lim-deck{grid-template-columns:repeat(4,minmax(0,1fr))}#mxNativeLimiter .mx-lim-release{grid-column:1/-1;border-left:0;padding-left:0;grid-template-columns:1fr 1fr;grid-template-rows:auto auto}#mxNativeLimiter .mx-lim-release .mx-lim-style{grid-column:1/-1}}
+@media(max-width:730px){#mxNativeLimiter{--dial-size:66px}#mxNativeLimiter .mx-lim-head{gap:5px;padding:3px 6px;flex-wrap:wrap}#mxNativeLimiter .mx-lim-meta{display:none}#mxNativeLimiter .mx-lim-tools{margin-left:0}#mxNativeLimiter .mx-lim-tools select{max-width:130px}#mxNativeLimiter .mx-lim-style{order:2;margin-left:auto}#mxNativeLimiter .mx-lim-body{margin:6px;gap:5px;--meter-height:242px}#mxNativeLimiter .mx-lim-deck{gap:2px}#mxNativeLimiter .mx-lim-legend{gap:6px;font-size:9px}#mxNativeLimiter .mx-lim-lcd{padding:5px}#mxNativeLimiter .mx-lim-cap{font-size:9px}}
+@media(max-width:610px){#mxNativeLimiter .mx-lim-body{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;--meter-height:220px}#mxNativeLimiter .mx-lim-measure{grid-column:1;grid-row:auto;grid-template-columns:repeat(3,minmax(0,1fr))}#mxNativeLimiter .mx-lim-tools{order:3;flex-basis:100%}#mxNativeLimiter .mx-lim-channel{flex:1;max-width:none}#mxNativeLimiter .mx-lim-deck{grid-template-columns:repeat(4,minmax(0,1fr)) minmax(65px,.9fr)}}
+@media(max-width:420px){#mxNativeLimiter .mx-lim-deck{grid-template-columns:repeat(4,minmax(0,1fr))}#mxNativeLimiter .mx-lim-release{grid-column:1/-1;grid-template-columns:auto auto;grid-template-rows:auto;justify-content:end;gap:8px}#mxNativeLimiter .mx-lim-style{margin-left:0;grid-template-columns:repeat(3,56px)}}
+
 `;
 doc.head.append(style);
 const meterMarkup=(name,gr=false)=>{
@@ -119,8 +131,8 @@ const engrave=()=>'<svg class="mx-lim-scale" viewBox="0 0 100 100" aria-hidden="
 panel.innerHTML='<header class="mx-lim-head"><span class="mx-lim-brand">LIMITER</span><span class="mx-lim-channel"></span><span class="mx-lim-meta" title="0 added audio samples">0 SAMPLES</span><span class="armix-fx-caption-pair"><button class="armix-builtin-fx-power" data-fx-state="unknown" aria-label="Limiter power">⏻</button><button class="armix-builtin-fx-close" aria-label="Close Limiter">×</button></span></header>'+
  '<div class="mx-lim-tools"><select data-preset aria-label="Limiter preset"><option value="CUSTOM">Custom</option></select><span class="mx-lim-status" role="status">Reading native state…</span></div>'+
  '<div class="mx-lim-lcd"><div class="mx-lim-graph"><div class="mx-lim-legend"><span>DRIVEN</span><span>LIMITED</span><span title="Gain reduction history: smoothed between measured interval extrema; 0–12+ dB. Linked stereo meter: 0–24 dB.">GAIN REDUCTION</span></div><canvas aria-label="Native peak envelope and gain reduction history"></canvas><div class="mx-lim-lcdfoot"><span>PEAK / GR</span><span data-history>3 s</span></div></div>'+meterMarkup("IN")+meterMarkup("GR",true)+meterMarkup("OUT")+'</div>'+
- '<div class="mx-lim-deck">'+knobs.map(([key,label,min,max,step,unit])=>'<div class="mx-lim-knob" data-knob="'+key+'"><label>'+label+'</label><div class="mx-lim-dial" role="slider" tabindex="0" aria-label="'+label+'" aria-valuemin="'+min+'" aria-valuemax="'+max+'"><img src="assets/mixer-gain-knob-brushed-steel.png" alt="" draggable="false"><span class="mx-lim-pointer"></span>'+engrave()+'</div><input type="number" aria-label="'+label+' value" min="'+min+'" max="'+max+'" step="'+step+'">'+(key==="releaseMs"?'<output class="mx-lim-auto-value" hidden>AUTO</output>':'')+'<span class="mx-lim-unit">'+unit+'</span></div>').join("")+
- '<div class="mx-lim-release"><span class="mx-lim-cap">RELEASE STYLE</span><div class="mx-lim-style"><button data-style="0">Natural</button><button data-style="1">Punch</button><button data-style="2">Smooth</button></div><label class="mx-lim-auto-switch"><input type="checkbox" data-auto aria-label="Auto release"><i aria-hidden="true"></i>AUTO RELEASE</label><span class="mx-lim-linknote" title="Effective threshold = ceiling minus gain">Gain ↔ Threshold · linked</span></div>'+
+ '<div class="mx-lim-deck">'+knobs.map(([key,label,min,max,step,unit])=>'<div class="mx-lim-knob" data-knob="'+key+'"><label>'+label+'</label><div class="mx-lim-dial" role="slider" tabindex="0" aria-label="'+label+'" aria-valuemin="'+min+'" aria-valuemax="'+max+'"><img src="assets/mixer-gain-knob-brushed-steel.png" alt="" draggable="false"><span class="mx-lim-pointer"></span>'+engrave()+'</div><div class="mx-lim-readout"><input type="number" aria-label="'+label+' value" aria-description="'+unit+'" min="'+min+'" max="'+max+'" step="'+step+'">'+(key==="releaseMs"?'<output class="mx-lim-auto-value" hidden>AUTO</output>':'')+'<span class="mx-lim-unit">'+unit+'</span></div></div>').join("")+
+ '<div class="mx-lim-release"><span class="mx-lim-cap">AUTO RELEASE</span><label class="mx-lim-auto-switch"><input type="checkbox" role="switch" data-auto aria-label="Auto release"><span class="mx-lim-toggle-track" aria-hidden="true"><span class="mx-lim-toggle-state"></span><span class="mx-lim-toggle-thumb"></span></span></label></div><div class="mx-lim-style" role="group" aria-label="Release style"><button type="button" data-style="0">Natural</button><button type="button" data-style="1">Punch</button><button type="button" data-style="2">Smooth</button></div>'+
  '<div class="mx-lim-delivery"><span class="mx-lim-cap">DELIVERY TARGET · ADVISORY</span><select data-delivery aria-label="Delivery target"></select><span data-target>—</span><div class="mx-lim-custom" hidden><input type="number" min="-36" max="-6" step=".1" data-lufs aria-label="Target LUFS"><input type="number" min="-6" max="0" step=".1" data-tp aria-label="Target dBTP"></div></div></div>'+
  '<div class="mx-lim-loudness">'+[["m","M LUFS"],["s","S LUFS"],["i","I LUFS"],["lra","LRA LU"],["tp","TP dBTP"],["maxTp","MAX TP"]].map(([key,label])=>'<div class="mx-lim-reading" data-key="'+key+'">'+label+'<output>—</output></div>').join("")+'</div>'+
  '<footer class="mx-lim-foot"><span data-analysis>Analysis unavailable</span><span data-maxgr>MAX GR —</span><span><button data-reset>Reset</button> <label class="mx-lim-check"><input type="checkbox" data-pin>Pin analysis</label></span></footer>';
@@ -151,9 +163,12 @@ panel.querySelector(".mx-lim-lcdfoot").insertBefore(graphActions,panel.querySele
 const lcd=panel.querySelector(".mx-lim-lcd"),measure=doc.createElement("div");
 measure.className="mx-lim-measure";
 for(const meter of lcd.querySelectorAll(".mx-lim-meter"))measure.append(meter);
-measure.append(mainReadout);lcd.append(measure);
+measure.append(mainReadout);
+const body=doc.createElement("div");body.className="mx-lim-body";
+lcd.before(body);body.append(lcd,deck,measure);
 const header=panel.querySelector(".mx-lim-head"),tools=panel.querySelector(".mx-lim-tools");
 header.insertBefore(tools,header.querySelector(".mx-lim-meta"));
+header.insertBefore(panel.querySelector(".mx-lim-style"),header.querySelector(".mx-lim-meta"));
 foot.remove();
 doc.body.append(panel);
 // Inline-FX owner centers only on first open. A taller disclosure can
@@ -318,7 +333,7 @@ function paintControls(){
  controls.forEach(k=>{
   updateBounds(k,draft);const v=controlValue(k,draft);const off=!usable||(busy&&!pending.continuous)||(k.key==="releaseMs"&&draft?.autoRelease);
   k.input.disabled=off;k.dial.setAttribute("aria-disabled",String(off));
-  if(k.key==="releaseMs"){k.input.hidden=!!draft?.autoRelease;k.host.querySelector(".mx-lim-auto-value").hidden=!draft?.autoRelease;k.host.querySelector(".mx-lim-unit").textContent=draft?.autoRelease?"PROGRAM":"ms";}
+  if(k.key==="releaseMs"){k.input.hidden=!!draft?.autoRelease;k.host.querySelector(".mx-lim-auto-value").hidden=!draft?.autoRelease;k.host.querySelector(".mx-lim-unit").hidden=!!draft?.autoRelease;}
   if(Number.isFinite(v)){
    if(doc.activeElement!==k.input)k.input.value=String(Number(v.toFixed(k.key==="releaseMs"?0:1)));
    k.dial.setAttribute("aria-valuenow",String(v));

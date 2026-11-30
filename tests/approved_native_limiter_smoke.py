@@ -89,7 +89,17 @@ def main():
             assert max(x[2] for x in dial_boxes)-min(x[2] for x in dial_boxes)<=1,dial_boxes
             assert min(x[2] for x in dial_boxes)>=66,dial_boxes
             aligned(".mx-lim-knob > label")
-            aligned(".mx-lim-knob input:not([hidden]), .mx-lim-auto-value:not([hidden])")
+            aligned(".mx-lim-readout")
+            assert panel.locator(".mx-lim-readout .mx-lim-unit").count()==4
+            assert panel.locator(".mx-lim-knob > .mx-lim-unit").count()==0
+            assert panel.locator(".mx-lim-head [data-style]").count()==3
+            assert panel.locator(".mx-lim-lcd .mx-lim-meter").count()==0
+            assert panel.locator(".mx-lim-measure .meter-box").evaluate_all("es=>es.length===3&&es.every(e=>e.clientHeight>=240)")
+            assert panel.locator(".mx-lim-measure").evaluate("e=>Math.abs(e.getBoundingClientRect().bottom-e.parentElement.getBoundingClientRect().bottom)<2")
+            assert panel.locator("[data-auto]").get_attribute("role")=="switch"
+            assert panel.locator("[data-auto]").is_checked()
+            assert panel.locator('[data-knob="releaseMs"] .mx-lim-unit').is_hidden()
+            assert "PROGRAM" not in panel.inner_text() and "Gain ↔ Threshold" not in panel.inner_text()
             assert panel.locator(".mx-lim-arc-core").count()==4
             assert panel.locator(".mx-lim-measure .mx-lim-loudness").count()==1
             assert panel.evaluate("p=>p.scrollWidth<=p.clientWidth+1"),"no horizontal overflow"
@@ -144,6 +154,15 @@ def main():
                 page.wait_for_function("v=>document.querySelector('#mxNativeLimiter [data-knob=thresholdDb] input').value===v",arg=expected_threshold)
                 assert float(gain.get_attribute("min"))==ceiling_db-18
                 assert float(gain.get_attribute("max"))==ceiling_db+12
+            # Header mechanical buttons are real native controls; test all three.
+            for character in [1,2,0]:
+                panel.locator(f'[data-style="{character}"]').click()
+                command=request("nativeLimiterCommand")
+                assert command["settings"]["style"]==character
+                emit(page,"arMixBuiltinLimiterAck",{**command,"status":"QUEUED"})
+                settings={**command["settings"]};reply(settings)
+                page.wait_for_function("v=>Array.from(document.querySelectorAll('#mxNativeLimiter [data-style]')).some(e=>Number(e.dataset.style)===v && e.getAttribute('aria-pressed')==='true' && !e.disabled)",arg=character)
+                assert panel.locator('[data-style][aria-pressed="true"]').count()==1
             # Capture the default operator surface before exercising secondary controls.
             for i in range(50):
                 reply(settings,batch=8)
@@ -178,6 +197,9 @@ def main():
             reply(settings)
             page.wait_for_function("id=>document.querySelector('#mxNativeLimiter [data-preset]').value==='user:'+id",arg=user_id)
             assert panel.locator('[data-knob="releaseMs"] input').is_visible()
+            assert not panel.locator("[data-auto]").is_checked()
+            assert panel.locator('[data-knob="releaseMs"] .mx-lim-unit').inner_text()=="ms"
+            assert panel.locator(".mx-lim-toggle-state").evaluate("e=>getComputedStyle(e,'::before').content")=='"OFF"'
             # Restore auto using real control; factory/user state remains accepted only on reply.
             panel.locator("[data-auto]").click()
             auto=request("nativeLimiterCommand")
@@ -186,6 +208,9 @@ def main():
             emit(page,"arMixBuiltinLimiterAck",{**auto,"status":"QUEUED"})
             reply(settings)
             assert panel.locator(".mx-lim-auto-value").is_visible()
+            assert panel.locator("[data-auto]").is_checked()
+            assert panel.locator(".mx-lim-toggle-state").evaluate("e=>getComputedStyle(e,'::before').content")=='"ON"'
+            assert panel.locator('[data-knob="releaseMs"] .mx-lim-unit').is_hidden()
             panel.locator("[data-pin]").click()
             pin=request("nativeLimiterCommand");assert pin["operation"]=="pin" and pin["value"]
             pinned=True;emit(page,"arMixBuiltinLimiterAck",{**pin,"status":"APPLIED"});reply(settings)
