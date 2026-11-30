@@ -36,6 +36,8 @@ def assert_ribbon_seam(page, width, *, check_pixels=False, evidence_suffix=""):
     assert max(r["y"] for r in (m,f,t,tf))-min(r["y"] for r in (m,f,t,tf))<0.25, (width, geometry)
     assert all(abs(r["bottom"]-(n["bottom"]-geometry["rail"]))<0.25 for r in (m,f,t,tf)), (width, geometry)
     assert abs(m["right"]-t["x"]-22)<0.25, (width, geometry)
+    assert abs(n["x"])<.25 and abs(n["y"])<.25 and abs(n["right"]-width)<.25, (width, geometry)
+    assert abs(m["x"]-n["x"])<.25 and abs(m["y"]-n["y"])<.25, (width, geometry)
     if check_pixels:
         # Sample inside the lower diagonal where menu overlaps active Mixer.
         # Before correction the overlap sample was cyan, not dark like the menu.
@@ -97,6 +99,172 @@ def assert_menu_color_role(page, workflow, opened):
     assert (state["closedGlyph"]!="none")== (not opened),state
     return state
 
+def assert_command_glass(page, width):
+    # Check actual composited CSS for visible mixer commands, including the
+    # formerly transparent SOF/Plugins. No mocked toggle or synthetic click.
+    page.mouse.move(10,100)
+    selector=".command-bar.armix-ribbon > button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):visible"
+    controls=page.locator(selector)
+    # A front-coat pseudo-element would tint glyphs after painting the button.
+    assert page.locator("#armix-ribbon-commands").evaluate(
+        "e=>getComputedStyle(e,'::after').content==='none'"),"ribbon foreground film"
+    assert controls.count()>=3,(width,controls.count())
+    ids=controls.evaluate_all("nodes=>nodes.map(e=>e.id)")
+    assert "sofToggle" in ids and "pluginsButton" in ids,(width,ids)
+    # Owner-supplied puzzle glyph, not the old electrical plug. Decode the
+    # computed mask URI so this tests the assembled native CSS, not source text.
+    plugin=page.locator("#pluginsButton").evaluate("""e=>{
+      const s=getComputedStyle(e,'::before');
+      return {mask:decodeURIComponent(s.maskImage),w:s.width,h:s.height};
+    }""")
+    assert "M5,19H18V14.4" in plugin["mask"] and "H5Zm7.5-8.5Z" in plugin["mask"],plugin
+    assert plugin["w"]==plugin["h"]=="16px",plugin
+    for ident in ids:
+        if not ident:
+            continue
+        key=page.locator("#"+ident)
+        def paint():
+            return key.evaluate(r"""e=>{
+                const s=getComputedStyle(e),surface=getComputedStyle(e,'::after');
+                // Actual rendered raw-text ranges and child glyph positions.
+                const inkRects=[...e.childNodes].flatMap(n=>{
+                    if(n.nodeType===Node.TEXT_NODE&&n.textContent.trim()){
+                        const range=document.createRange();range.selectNodeContents(n);
+                        return [range.getBoundingClientRect().y];
+                    }
+                    if(n.nodeType===Node.ELEMENT_NODE&&n.getClientRects().length)
+                        return [n.getBoundingClientRect().y];
+                    return [];
+                });
+                const face=surface.backgroundImage.split(/,\s*linear-gradient\(/)[0];
+                const stops=face.match(/(?:rgba?|color)\([^()]*\)/g)||[];
+                const canvas=document.createElement('canvas');
+                canvas.width=canvas.height=1;
+                const ctx=canvas.getContext('2d',{willReadFrequently:true});
+                const luminance=color=>{
+                    ctx.clearRect(0,0,1,1);ctx.fillStyle=color;ctx.fillRect(0,0,1,1);
+                    const rgba=ctx.getImageData(0,0,1,1).data;
+                    if(rgba[3]!==255) throw new Error('non-opaque crystal face: '+color);
+                    const v=Array.from(rgba.slice(0,3),n=>{
+                        n/=255;return n<=.04045?n/12.92:((n+.055)/1.055)**2.4;
+                    });
+                    return .2126*v[0]+.7152*v[1]+.0722*v[2];
+                };
+                const l=stops.map(luminance),ink=luminance(s.color);
+                const min=Math.min(...l),max=Math.max(...l);
+                return {face:surface.backgroundImage,base:s.backgroundColor,
+                    travel:parseFloat(surface.top),inkRects,topPad:parseFloat(s.paddingTop),bottomPad:parseFloat(s.paddingBottom),
+                    surfaceHeight:parseFloat(surface.height),surfacePointer:surface.pointerEvents,
+                    stopCount:stops.length,span:max-min,
+                    contrast:Math.min(...l.map(v=>(Math.max(v,ink)+.05)/(Math.min(v,ink)+.05))),
+                    textShadow:s.textShadow,
+                    active:e.matches('.active,[aria-pressed=true],[aria-expanded=true]'),
+                    fxActive:e.id==='globalFxToggle'&&e.getAttribute('aria-pressed')==='true',
+                    maskInk:getComputedStyle(e,'::before').maskImage==='none'?null:getComputedStyle(e,'::before').backgroundColor,
+                    childInk:[...e.querySelectorAll('.global-fx-label,.global-fx-power-icon,svg')].map(n=>getComputedStyle(n).color),
+                    shadow:surface.boxShadow,ink:s.color,radius:s.borderRadius,
+                    h:e.getBoundingClientRect().height,
+                    backdrop:s.backdropFilter,filter:s.filter,transition:s.transitionDuration,
+                    animation:s.animationName,disabled:e.disabled};
+            }""")
+        def assert_lightweight(state):
+            # Chromium computed style: two gradient layers and hard bevels.
+            # Strip color functions before inspecting the shadow lengths.
+            import re
+            assert state["face"].count("linear-gradient(")==2,(width,ident,state)
+            assert "radial-gradient" not in state["face"],(width,ident,state)
+            assert state["stopCount"]==2 and state["span"]<=.001,(width,ident,"non-planar face",state)
+            assert state["textShadow"]=="none",(width,ident,state)
+            expected="rgb(115, 245, 173)" if state["fxActive"] else "rgb(100, 232, 255)" if state["active"] else "rgb(244, 250, 255)"
+            assert state["ink"]==expected,(width,ident,"semantic ink lost",state)
+            if state["maskInk"] is not None:
+                assert state["maskInk"]==expected,(width,ident,"mask glyph ink",state)
+            if state["active"]:
+                assert all(v==expected for v in state["childInk"]),(width,ident,"child glyph/label ink",state)
+            if not state["disabled"]:
+                assert state["contrast"]>=4.5,(width,ident,"low text contrast",state)
+            assert state["shadow"]!="none" and state["backdrop"]==state["filter"]=="none",(width,ident,state)
+            assert state["animation"]=="none" and all(float(v.strip().removesuffix("s"))==0 for v in state["transition"].split(",")),(width,ident,state)
+            outer_y=[]
+            shadows=re.sub(r"(?:rgba?|color)\([^)]*\)","",state["shadow"]).split(",")
+            assert len(shadows)<=5,(width,ident,"shadow layer budget",state)
+            for shadow in shadows:
+                lengths=re.findall(r"-?\d+(?:\.\d+)?px",shadow)
+                assert len(lengths)>=3 and float(lengths[2][:-2])==0,(width,ident,state)
+                if "inset" not in shadow:
+                    outer_y.append(float(lengths[1][:-2]))
+            depth=max(outer_y,default=0)
+            if depth==3:
+                assert sorted(outer_y)==[1,2,3],(width,ident,"missing layered sidewall",state)
+                assert sum("inset" in shadow for shadow in shadows)==2,(width,ident,"missing crystal seal",state)
+            return depth
+        rest=paint()
+        depth=assert_lightweight(rest)
+        assert rest["h"] in (27,30) and rest["radius"]=="15px",(width,ident,"rounded crystal silhouette",rest)
+        assert depth==(1 if rest["disabled"] else 3),(width,ident,"slab depth",rest)
+        assert rest["travel"]==-1 and rest["surfacePointer"]=="none",(width,ident,rest)
+        if rest["disabled"]:
+            continue
+        # Native browser readback of the three material states.
+        before=key.bounding_box()
+        key.hover()
+        page.wait_for_function("""([id,shadow])=>getComputedStyle(document.getElementById(id),'::after').boxShadow!==shadow""",arg=[ident,rest["shadow"]])
+        hover=paint()
+        assert assert_lightweight(hover)==3,(width,ident,"hover depth",hover)
+        assert hover["face"]!=rest["face"],(width,ident,"no optical hover feedback")
+        page.mouse.down()
+        page.wait_for_function("""([id,shadow])=>document.getElementById(id).matches(':active')&&getComputedStyle(document.getElementById(id),'::after').boxShadow!==shadow""",arg=[ident,hover["shadow"]])
+        pressed=paint()
+        assert assert_lightweight(pressed)==1,(width,ident,"pressed depth",pressed)
+        assert pressed["face"]!=hover["face"],(width,ident,"no optical pressed feedback")
+        assert rest["ink"]==hover["ink"]==pressed["ink"],(width,ident,"state ink flicker")
+        assert key.bounding_box()==before,(width,ident,"glass interaction reflow")
+        assert pressed["travel"]-hover["travel"]==2 and pressed["surfaceHeight"]==hover["surfaceHeight"],(width,ident,"surface travel",pressed)
+        assert pressed["topPad"]-hover["topPad"]==2 and hover["bottomPad"]-pressed["bottomPad"]==2,(width,ident,"glyph travel padding",pressed)
+        assert len(pressed["inkRects"])==len(hover["inkRects"]) and all(abs(a-b-2)<.51 for a,b in zip(pressed["inkRects"],hover["inkRects"])),(width,ident,"ink travel",hover,pressed)
+        page.mouse.move(10,100)
+        page.mouse.up()
+        page.wait_for_function("""([id,shadow])=>getComputedStyle(document.getElementById(id),'::after').boxShadow===shadow""",arg=[ident,rest["shadow"]])
+    if width==1366:
+        page.screenshot(path="operator-ux-toolbar-liquid-glass-1366.png",clip={"x":0,"y":34,"width":width,"height":42})
+
+
+def assert_dropdown_chevrons(page):
+    # Test the assembled CSS and decoded vector, then measure painted pixels
+    # in the arrow's isolated right-hand slot at the actual control height.
+    controls=page.locator("#armix-ribbon-commands select.toolbar-select:visible, #armix-ribbon-commands select[data-audio-value=buffer]:visible")
+    for key in controls.all():
+        state=key.evaluate("""e=>{
+            const s=getComputedStyle(e);
+            return {id:e.id,appearance:s.appearance,positionX:s.backgroundPositionX,positionY:s.backgroundPositionY,
+                    size:s.backgroundSize,origin:s.backgroundOrigin,
+                    image:decodeURIComponent(s.backgroundImage),height:e.getBoundingClientRect().height};
+        }""")
+        assert state["appearance"]=="none" and state["positionX"]=="calc(100% - 8px)" and state["positionY"]=="50%",state
+        assert state["size"]=="12px 12px" and state["origin"]=="padding-box",state
+        assert "M3 4.5 6 7.5 9 4.5" in state["image"] and "stroke-width='1.5'" in state["image"],state
+        png=key.screenshot(scale="css")
+        pixels=key.evaluate("""async (e,png)=>{
+            const im=new Image();im.src='data:image/png;base64,'+png;await im.decode();
+            const c=document.createElement('canvas');c.width=im.width;c.height=im.height;
+            const ctx=c.getContext('2d');ctx.drawImage(im,0,0);
+            const d=ctx.getImageData(0,0,c.width,c.height).data;
+            const s=getComputedStyle(e),right=c.width-parseFloat(s.borderRightWidth)-8;
+            let lo=Infinity,hi=-Infinity,n=0;
+            for(let y=4;y<c.height-4;y++)for(let x=Math.max(0,Math.floor(right-11));x<right-1;x++){
+                const k=(y*c.width+x)*4;
+                if(Math.abs(d[k]-157)+Math.abs(d[k+1]-181)+Math.abs(d[k+2]-194)<95){
+                    lo=Math.min(lo,y+.5);hi=Math.max(hi,y+.5);n++;
+                }
+            }
+            return {n,dy:n?(lo+hi)/2-c.height/2:null};
+        }""",base64.b64encode(png).decode("ascii"))
+        # Disabled buffer can be dimmed by native appearance rules: vector
+        # geometry is still verified above; pixel gate applies to enabled keys.
+        if key.is_enabled():
+            assert pixels["n"]>=4 and abs(pixels["dy"])<=1,(state,pixels)
+
+
 def assert_bank_arrows(page, *, pixels=False, expected_disabled=None):
     """Validate actual CSS cascade and painted vector, including disabled state."""
     page.mouse.move(10, 100)
@@ -104,11 +272,12 @@ def assert_bank_arrows(page, *, pixels=False, expected_disabled=None):
       return ['bankPrev','bankNext'].map(id=>{
         const e=document.getElementById(id),svg=e.querySelector('svg'),p=svg.querySelector('path');
         const a=e.getBoundingClientRect(),b=svg.getBoundingClientRect(),g=p.getBBox();
-        const s=getComputedStyle(e),v=getComputedStyle(svg),ink=getComputedStyle(p);
+        const s=getComputedStyle(e),v=getComputedStyle(svg),ink=getComputedStyle(p),face=getComputedStyle(e,'::after');
         return {id,disabled:e.disabled,w:a.width,h:a.height,x:a.x,y:a.y,
           dx:b.x+b.width/2-a.x-a.width/2,dy:b.y+b.height/2-a.y-a.height/2,
           svgW:b.width,svgH:b.height,path:g.width+'x'+g.height,d:p.getAttribute('d'),
-          bg:s.backgroundColor,border:s.borderTopColor,stroke:ink.stroke,fill:ink.fill,
+          bg:face.backgroundColor,border:face.borderTopColor,stroke:ink.stroke,fill:ink.fill,
+          surfaceY:parseFloat(face.top),surfacePointer:face.pointerEvents,
           opacity:s.opacity,svgOpacity:v.opacity,pathOpacity:ink.opacity,strokeWidth:ink.strokeWidth};
       });
     }""")
@@ -121,6 +290,7 @@ def assert_bank_arrows(page, *, pixels=False, expected_disabled=None):
     for i,a in enumerate(data):
         assert a["w"]==a["h"]==28 and a["svgW"]==a["svgH"]==18,a
         assert abs(a["dx"])<=.5 and abs(a["dy"])<=.5,a
+        assert a["surfaceY"]==-1 and a["surfacePointer"]=="none",a
         assert a["path"]=="7x14" and a["d"]==["M15 5L8 12l7 7","M9 5l7 7-7 7"][i],a
         assert a["fill"]=="none" and a["strokeWidth"]=="2.5px",a
         assert a["opacity"]==a["svgOpacity"]==a["pathOpacity"]=="1",a
@@ -145,6 +315,35 @@ def assert_bank_arrows(page, *, pixels=False, expected_disabled=None):
     for key in ("bg","border","stroke","opacity","w","h"):
         assert data[0][key]==data[1][key],(key,data)
     assert abs(data[0]["y"]-data[1]["y"])<=.5,data
+    # Real pointer press on both chevrons, including the single-bank case.
+    # Check actual glyph bounds and rear face position, not just CSS tokens.
+    for a in data:
+        key=page.locator("#"+a["id"])
+        before=key.bounding_box()
+        def travel():
+            return key.evaluate("""e=>{
+                const a=e.getBoundingClientRect(),b=e.querySelector('svg').getBoundingClientRect();
+                const f=getComputedStyle(e,'::after');
+                return {dy:b.y+b.height/2-a.y-a.height/2,dx:b.x+b.width/2-a.x-a.width/2,
+                        top:parseFloat(f.top),height:parseFloat(f.height),shadow:f.boxShadow,
+                        active:e.matches(':active')};
+            }""")
+        key.hover()
+        hover=travel()
+        page.mouse.down()
+        pressed=travel()
+        delta=0 if a["disabled"] else 2
+        assert abs(pressed["dy"]-hover["dy"]-delta)<.51,(a,hover,pressed)
+        assert pressed["top"]-hover["top"]==delta,(a,hover,pressed)
+        assert pressed["height"]==hover["height"] and abs(pressed["dx"]-hover["dx"])<.51,(a,hover,pressed)
+        assert key.bounding_box()==before,(a,"bank press moved hitbox")
+        if not a["disabled"]:
+            assert pressed["active"] and pressed["shadow"]!=hover["shadow"],(a,hover,pressed)
+        # Cancel gesture, then ensure both face and glyph restore exactly.
+        page.mouse.move(10,100)
+        page.mouse.up()
+        released=travel()
+        assert abs(released["dy"])<=.5 and released["top"]==-1 and key.bounding_box()==before,(a,released)
 
 
 def verify_bank_navigation(page, width):
@@ -160,7 +359,7 @@ def verify_bank_navigation(page, width):
     page.locator("#bankNext").evaluate("e=>e.click()")
     assert bank.input_value()==before
     if width==1366:
-        page.screenshot(path="operator-ux-toolbar-bank-disabled-1366.png",clip={"x":0,"y":40,"width":310,"height":42})
+        page.screenshot(path="operator-ux-toolbar-bank-disabled-1366.png",clip={"x":0,"y":34,"width":310,"height":42})
     multi=copy.deepcopy(state)
     multi["workspaceGeneration"]="2"
     g=multi["graph"]
@@ -183,7 +382,7 @@ def verify_bank_navigation(page, width):
     bank.select_option("0")
     assert_bank_arrows(page,pixels=True,expected_disabled=False)
     if width==1366:
-        page.screenshot(path="operator-ux-toolbar-bank-enabled-1366.png",clip={"x":0,"y":40,"width":310,"height":42})
+        page.screenshot(path="operator-ux-toolbar-bank-enabled-1366.png",clip={"x":0,"y":34,"width":310,"height":42})
     event_count=page.evaluate("()=>window.__events.filter(e=>e.name==='arMixConsoleIntent'||e.name==='arMixLogicalIntent'||e.payload?.action==='routingM4Control').length")
     names=lambda:page.locator("#tracks .strip .identity-name").all_text_contents()
     first=names()
@@ -239,7 +438,7 @@ def main():
             geometry=cap.locator("button").evaluate_all("""nodes=>nodes.map(e=>{const r=e.getBoundingClientRect();return {x:r.x,right:r.right,y:r.y,w:r.width,h:r.height}})""")
             assert all(g["w"]==34 and g["h"]==32 for g in geometry),(width,geometry)
             assert all(abs(a["right"]-b["x"])<0.1 for a,b in zip(geometry,geometry[1:])),(width,geometry)
-            assert abs(geometry[-1]["right"]-page.locator(".armix-ribbon-nav").bounding_box()["width"]-page.locator(".armix-ribbon-nav").bounding_box()["x"]+9)<1,(width,geometry)
+            assert abs(geometry[-1]["right"]-width)<.25 and abs(geometry[0]["y"])<.25,(width,geometry)
             for ident,operation in [("ribbonWinMin","MINIMISE"),("ribbonWinMax","TOGGLE_MAXIMISE"),("ribbonWinClose","CLOSE")]:
                 page.locator("#"+ident).click()
                 assert page.evaluate("()=>window.__events.at(-1)")=={"name":"arMixRibbonWindow","payload":{"operation":operation}}
@@ -247,8 +446,30 @@ def main():
             assert page.locator("#ribbonWinMax").get_attribute("aria-label")=="Restore"
             page.evaluate("()=>window.__nativeListeners.get('arMixRibbonWindowState')({active:true,maximised:false,fullscreen:false,minimised:false})")
             assert page.locator("#ribbonWinMax").get_attribute("aria-label")=="Maximize"
-            page.locator("#ribbonWinClose").hover()
-            page.wait_for_function("""()=>getComputedStyle(document.getElementById('ribbonWinClose')).backgroundColor==='rgb(180, 66, 72)'""")
+            tools=page.locator(".armix-ribbon-nav-tools")
+            if tools.is_visible():
+                tr,cr=tools.bounding_box(),cap.bounding_box()
+                assert abs(cr["x"]-tr["x"]-tr["width"]-8)<.5,(width,tr,cr)
+            for ident,hover,pressed,ink in (
+                ("ribbonWinMin","rgb(112, 84, 37)","rgb(239, 191, 82)","rgb(54, 37, 9)"),
+                ("ribbonWinMax","rgb(40, 93, 67)","rgb(54, 198, 110)","rgb(16, 52, 31)"),
+                ("ribbonWinClose","rgb(180, 66, 72)","rgb(239, 62, 80)","rgb(49, 9, 14)")):
+                key=page.locator("#"+ident)
+                assert key.locator("svg").evaluate("e=>e.getBoundingClientRect().width")==16
+                key.hover()
+                page.wait_for_function("([id,bg])=>getComputedStyle(document.getElementById(id)).backgroundColor===bg",arg=[ident,hover])
+                before=key.bounding_box()
+                page.mouse.down()
+                page.wait_for_function("""([id,bg,ink])=>{
+                    const e=document.getElementById(id),s=getComputedStyle(e);
+                    return e.matches(':active')&&s.backgroundColor===bg&&s.color===ink;
+                }""",arg=[ident,pressed,ink])
+                assert key.bounding_box()==before,(width,ident,"pressed caption reflow")
+                if width==1366:
+                    page.screenshot(path=f"operator-ux-toolbar-{ident}-pressed.png",clip={"x":width-400,"y":0,"width":400,"height":34})
+                # Fixture emits no native operation when press is released outside.
+                page.mouse.move(10,100)
+                page.mouse.up()
             page.mouse.move(10,100)
             if width==1366:
                 page.screenshot(path="operator-ux-toolbar-window-controls-1366.png",clip={"x":width-400,"y":0,"width":400,"height":80})
@@ -308,7 +529,7 @@ def main():
               const visible=[...bar.children].filter(el=>{
                  const r=el.getBoundingClientRect(),cs=getComputedStyle(el);
                  return el.id!=='moreTools' && r.width>0 && r.height>0 && cs.display!=='none' && cs.visibility!=='hidden' &&
-                     !el.classList.contains('armix-toolbar-divider') &&
+                     !el.classList.contains('armix-toolbar-divider') && !el.classList.contains('armix-crystal-divider') &&
                      !el.classList.contains('sep');
               }).map(el=>({id:el.id||el.textContent.trim().slice(0,12),
                   left:el.getBoundingClientRect().left,
@@ -330,7 +551,7 @@ def main():
                 width, "divider layout changed", metrics)
             visible = metrics["visible"]
             # V6 menu belongs to the navigation row, not the command row.
-            assert metrics['nav']['height']==40 and abs(metrics['more']['bottom']-metrics['nav']['bottom'])<=3,(width,metrics)
+            assert metrics['nav']['height']==34 and abs(metrics['more']['bottom']-metrics['nav']['bottom'])<=3,(width,metrics)
             assert page.locator('.armix-ribbon-tabs [role=tab]').count()==6
             assert_ribbon_seam(page,width,check_pixels=True)
             closed_color=assert_menu_color_role(page,"mixer",False)
@@ -344,12 +565,15 @@ def main():
             ids=[x["id"] for x in visible]
             assert ids.index("bankPrev")<ids.index("bankSelect")<ids.index("bankNext")<ids.index("viewFilter")<ids.index("addTrack")<ids.index("pluginsButton"),(width,ids)
             assert_bank_arrows(page,pixels=True)
+            assert_command_glass(page,width)
+            assert_dropdown_chevrons(page)
             assert not page.locator("#playerToggle").is_visible()
             segment=page.locator(".strip-view-switch")
             assert segment.is_visible()
-            pill=segment.evaluate("""e=>{const s=getComputedStyle(e),a=e.querySelector('[aria-pressed=true]'),b=e.querySelector('[aria-pressed=false]');return {h:e.getBoundingClientRect().height,r:parseFloat(s.borderTopLeftRadius),border:s.borderTopColor,selected:getComputedStyle(a).backgroundColor,unselected:getComputedStyle(b).backgroundColor,selectedBorder:getComputedStyle(a).borderTopColor}}""")
+            pill=segment.evaluate("""e=>{const s=getComputedStyle(e),a=e.querySelector('[aria-pressed=true]'),b=e.querySelector('[aria-pressed=false]');return {h:e.getBoundingClientRect().height,r:parseFloat(s.borderTopLeftRadius),border:s.borderTopColor,selected:getComputedStyle(a).backgroundColor,unselected:getComputedStyle(b).backgroundColor,selectedBorder:getComputedStyle(a).borderTopColor,selectedInk:getComputedStyle(a).color,unselectedInk:getComputedStyle(b).color}}""")
             assert 29<=pill["h"]<=32 and pill["r"]>=15,(width,pill)
             assert pill["selected"]!=pill["unselected"] and pill["selectedBorder"]=="rgb(120, 167, 181)",(width,pill)
+            assert pill["selectedInk"]=="rgb(100, 232, 255)" and pill["selectedInk"]!=pill["unselectedInk"],(width,pill)
             assert page.locator("#ribbonQuickPlayer").is_visible()
             assert page.locator("#viewFilter").count()==1
             assert ids[-2:]==["mixContext","ribbonEmergency"],(width,ids)
@@ -508,6 +732,7 @@ def main():
                         assert page.locator("[data-ribbon-audio-summary] span[data-audio-value]").all_text_contents()==["No device","—","—"]
                         buffer=page.locator("[data-ribbon-audio-summary] select[data-audio-value=buffer]")
                         assert buffer.is_disabled() and buffer.locator("option:checked").inner_text()=="—"
+                    assert_dropdown_chevrons(page)
                     page.screenshot(path=f"operator-ux-toolbar-{workflow}-1366.png")
                     assert_menu_color_role(page,workflow,False)
                     more.click()
@@ -532,6 +757,7 @@ def main():
             page.screenshot(path=f"operator-ux-toolbar-seam-dpi-{scale}.png",
                             clip={"x":0,"y":0,"width":310,"height":44})
             assert_bank_arrows(page,pixels=True)
+            assert_dropdown_chevrons(page)
             page.close()
         # Dedicated native roster fixture: do not perturb existing toolbar tests.
         for width,height in ((1366,768),(1084,634)):
