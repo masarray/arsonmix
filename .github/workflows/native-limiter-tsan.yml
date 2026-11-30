@@ -4,6 +4,7 @@ on:
     branches: [feat/native-limiter-isolated-20261130]
     paths:
       - '.github/workflows/native-limiter-tsan.yml'
+      - 'tests/native_limiter_tsan_transport_test.cpp'
       - 'engine/dsp/NativeInsertAnalysisSlot.h'
       - 'engine/dsp/NativeMasterAnalysisTap.h'
       - 'engine/dsp/MasterAnalysisQueue.h'
@@ -25,7 +26,9 @@ jobs:
           # The separate core allocation test deliberately replaces global
           # new/delete and conflicts with LLVM TSan's own interceptors.
           # ASan/LSan and UBSan retain the complete six-test suite.
-          cmake --build build-tsan --parallel 2 --target native_limiter_stress_test native_insert_analysis_test native_master_loudness_regression
-          ctest --test-dir build-tsan --output-on-failure -R '^(limiter_stress|limiter_shared_analysis|master_analysis_regression)$'
+          cmake --build build-tsan --parallel 2 --target native_limiter_stress_test native_master_loudness_regression
+          ctest --test-dir build-tsan --output-on-failure -R '^(limiter_stress|master_analysis_regression)$'
+          clang++ -std=c++20 -O1 -g -fsanitize=thread -fno-omit-frame-pointer -pthread -I. tests/native_limiter_tsan_transport_test.cpp -o build-tsan/limiter_tsan_transport
+          build-tsan/limiter_tsan_transport
         env:
           TSAN_OPTIONS: halt_on_error=1
