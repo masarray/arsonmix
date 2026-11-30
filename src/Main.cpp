@@ -4696,6 +4696,24 @@ private:
             return;
         }
 
+        // An unchanged Apply on a healthy running graph is idempotent.
+        // Do not mute MAIN, disarm STREAM, reinitialize ASIO, or reconstruct
+        // FX just to acknowledge the same settings. Never use this shortcut
+        // for missing/stalled callbacks, offline edits or pending recovery.
+        if(Apply::isUnchangedLiveSelection(prepared) &&
+           (engine_.isMonitorEnabled() || engine_.secondaryArmed()) &&
+           !directCallbackStalled_ && !mixerSessionRecoveryPending_ &&
+           !retainedOfflineFxActive_ && !engine_.hasPendingDirectRestore() &&
+           !vendorSafeRecoveryActive() && !engine_.hasRuntimeFxFault() &&
+           engine_.verifiedUnchangedLiveAsioBinding() &&
+           Apply::matchesRollback(prepared.before,prepared.previousBackend,
+               prepared.originalInputNames,prepared.originalOutputNames,
+               Apply::inspectRollback(engine_.devices()))) {
+            diagnostics_.record("CUSTOM_AUDIO_UNCHANGED_LIVE",typeName);
+            send(true,engine_.isMonitorEnabled()?"ACCEPTED_LIVE":"ACCEPTED_MUTED",{});
+            return;
+        }
+
         const bool previousMixerBound=engine_.hasBoundMixerRoute();
         const bool previousMonitor=engine_.wantsMainContinuation()&&!operatorOutputMuted_;
         const auto streamIntent=engine_.captureSecondaryResumeIntent();
