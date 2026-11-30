@@ -348,6 +348,7 @@ public:
         secondaryOutput_.stop(); // stop independent OBS consumer before audio graph teardown
         independent_.close();
         detach();
+        soundPadRate_.store(0,std::memory_order_release);
         soundPad_.resetQuiescent(); // callback detached; release PCM on CONTROL
         handoff_.resetAfterStop (graphOwned_.get());
         // Last owner releases vendor resources exactly once after detach.
@@ -2179,7 +2180,7 @@ public:
     static constexpr std::uint64_t soundPadDeckId=2;
     // CONTROL only. Never open/arm a device or change routing on a pad hit.
     bool soundPadCanTrigger() const noexcept {
-        return attached_ && soundPadRate()>0 && directFence_.permitted() &&
+        return attached_ && soundPadRate()>0 && !independent_.active() && directFence_.permitted() &&
             dryRoutingLab_.channelIdPhysicalPcmActive() &&
             dryRoutingLab_.nativePlayerSource(soundPadDeckId).value!=0 &&
             !allOutputsDisarmed() &&

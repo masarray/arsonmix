@@ -701,8 +701,8 @@ public:
         everPresented_=true;setVisible(true);toFront(true);
         if(browser_.loaded&&sync_)sync_();return true;
     }
-    void emit(const juce::var& state){
-        if(browser_.loaded&&isVisible())browser_.emitEventIfBrowserIsVisible("arMixSoundPadState",state);
+    void emit(const juce::String& event,const juce::var& state){
+        if(browser_.loaded&&isVisible())browser_.emitEventIfBrowserIsVisible(event,state);
     }
 protected:
     int getDesktopWindowStyleFlags() const override {
@@ -8014,7 +8014,7 @@ private:
             soundPadPublished_=soundPad_.revision();
             const auto state=soundPad_.snapshot(detached);
             if(soundPadSubscribed_&&browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSoundPadState",state);
-            if(detached)soundPadWindow_->emit(state);
+            if(detached)soundPadWindow_->emit("arMixSoundPadState",state);
         }
     }
     void handleSoundPad(const juce::String& action,const juce::var& args){
@@ -8050,13 +8050,30 @@ private:
             return;
         }
         const bool allow=!operatorOutputMuted_&&!deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_;
-        (void)soundPad_.command(action,args,allow);
+        if(action=="soundPadTrigger"){
+            const auto id=args.getProperty("requestId","").toString();
+            bool ok=false;
+            if(id.startsWith("soundpad-trigger-")&&id.length()<=64&&!acceptedControlRequests_.contains(id)){
+                acceptedControlRequests_.add(id);
+                if(acceptedControlRequests_.size()>512)acceptedControlRequests_.remove(0);
+                ok=soundPad_.command(action,args,allow);
+            }
+            auto ack=std::make_unique<juce::DynamicObject>();ack->setProperty("requestId",id);
+            ack->setProperty("ok",ok);ack->setProperty("sequence",juce::String(std::to_string(ok?soundPad_.lastAdmittedSequence():0)));
+            const juce::var receipt(ack.release());
+            if(soundPadSubscribed_&&browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSoundPadAck",receipt);
+            if(soundPadWindow_)soundPadWindow_->emit("arMixSoundPadAck",receipt);
+        }else (void)soundPad_.command(action,args,allow);
         publishSoundPad();
     }
     void onAction (const juce::var& args)
     {
         auto action = args.getProperty ("action", {}).toString();
         if(action.startsWith("soundPad"))return handleSoundPad(action,args);
+        if(action=="audioSetup"||action=="audioDeviceApply"||action=="audioDriverPanel"||
+           action=="nativeMixerNewLive"||action=="nativeMixerNewOffline"||action=="nativeMixerFileOpen"||
+           action=="nativeMixerOpenArchive"||action=="routingDryShowRecall"||action=="routingDryShowRecover")
+            engine_.soundPadStopAll();
         if(pendingPhysicalBusPatch_&&(action=="monitor"||action=="secondaryOutputArm"||
            action=="secondaryOutputStop"||action=="audioDeviceApply"||action=="audioSetup"||
            action=="audioDriverPanel") &&

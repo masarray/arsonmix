@@ -9,6 +9,9 @@
  const style=document.createElement("link");style.rel="stylesheet";style.href=new URL("soundpad.css",base).href;document.head.append(style);
  const send=(action,extra={})=>{if(native)backend.emitEvent("arMixAction",{action,...extra});};
  let model=vm.empty(),opened=child,menuPad=-1,pressed=new Set(),pointerIds=new Map(),keys=new Set();
+ const pending=new Map(),viewId=Date.now().toString(36)+(child?"f":"d");let serial=0,pendingTimer=null;
+ function expirePending(){if(pendingTimer!==null){clearTimeout(pendingTimer);pendingTimer=null;}const now=performance.now();for(const [i,p] of pending)if(p.deadline<=now)pending.delete(i);if(pending.size)pendingTimer=setTimeout(expirePending,Math.max(1,Math.min(...[...pending.values()].map(p=>p.deadline))-now));paint();}
+ function settlePending(){for(const [i,p] of pending)if(p.epoch!==model.epoch||!model.routed||(p.sequence&&BigInt(model.applied)>=BigInt(p.sequence))||(!p.sequence&&model.pads[i].lastTrigger!==p.lastTrigger))pending.delete(i);expirePending();}
  const root=document.createElement("aside");root.className="sp-bank";root.setAttribute("aria-label","ArSon SoundPad");root.hidden=!child;
  const header=document.createElement("div");header.className="sp-header";header.innerHTML='<span>SOUND PAD</span><button type="button" data-op="stop" title="Stop all samples" aria-label="Stop all samples">■</button><button type="button" data-op="dock" aria-label="'+(child?'Dock SoundPad':'Detach SoundPad')+'">'+(child?'⇥':'↗')+'</button><button type="button" data-op="close" aria-label="Close SoundPad">×</button>';
  const grid=document.createElement("div");grid.className="sp-grid";
@@ -26,7 +29,7 @@
    pads.forEach((b,i)=>{const p=model.pads[i],label=b.querySelector(".sp-label"),icon=b.querySelector(".sp-icon");
      if(label.textContent!==p.label)label.textContent=p.label;
      if(icon.dataset.icon!==p.icon){icon.dataset.icon=p.icon;icon.innerHTML=svg(p.icon);}
-     b.classList.toggle("sp-ready",p.ready);b.classList.toggle("sp-lit",p.active);b.classList.toggle("sp-down",pressed.has(i));b.classList.toggle("sp-loading",p.loading);
+     b.classList.toggle("sp-ready",p.ready);b.classList.toggle("sp-lit",p.active);b.classList.toggle("sp-pending",pending.has(i));b.classList.toggle("sp-down",pressed.has(i));b.classList.toggle("sp-loading",p.loading);
      const title=p.label+(p.loading?" · preparing":p.ready?" · ready":" · right-click to load");
      if(b.title!==title){b.title=title;b.setAttribute("aria-label",title);}
      if(b.getAttribute("aria-pressed")!==String(p.active))b.setAttribute("aria-pressed",String(p.active));
@@ -36,7 +39,7 @@
  }
  function releaseAll(){pressed.clear();pointerIds.clear();keys.clear();paint();}
  function hit(i){pressed.add(i);paint();const command=vm.trigger(model,i);
-   if(command&&native)backend.emitEvent("arMixAction",command);
+   if(command&&native){const requestId="soundpad-trigger-"+viewId+"-"+(++serial);pending.set(i,{id:requestId,epoch:model.epoch,lastTrigger:model.pads[i].lastTrigger,sequence:null,deadline:performance.now()+1500});expirePending();backend.emitEvent("arMixAction",{...command,requestId});}
    else status.textContent=model.pads[i].ready?"Route SoundPad INPUT · enable output":"Right-click to load sample";
  }
  function closeMenu(focus=false){const old=menuPad;menuPad=-1;menu.hidden=true;menu.replaceChildren();if(focus&&old>=0)pads[old].focus();}
@@ -61,12 +64,13 @@
  window.addEventListener("blur",()=>{releaseAll();closeMenu();});
  document.addEventListener("pointerdown",e=>{if(!menu.hidden&&!menu.contains(e.target))closeMenu();},true);
  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!menu.hidden){e.preventDefault();closeMenu(true);}});
- function open(value){opened=value;closeMenu();releaseAll();if(value)send("soundPadQuery");else send("soundPadUnsubscribe");paint();}
+ function open(value){opened=value;closeMenu();releaseAll();if(value)send("soundPadQuery");else {pending.clear();expirePending();send("soundPadUnsubscribe");}paint();}
  if(toggle)toggle.onclick=()=>{if(model.detached){send("soundPadDetach");return;}open(!opened);};
  if(child)header.addEventListener("pointerdown",e=>{if(e.button===0&&!e.target.closest("button")&&native)backend.emitEvent("arMixSoundPadWindowDrag",{});});
  header.addEventListener("click",e=>{const op=e.target.closest("button")?.dataset.op;if(op==="stop")send("soundPadStopAll");if(op==="dock")send(child?"soundPadDock":"soundPadDetach");if(op==="close"){if(child)send("soundPadDock");else open(false);}});
  if(native){
-   backend.addEventListener("arMixSoundPadState",raw=>{const next=vm.accept(model,raw);if(next!==model){model=next;paint();}});
+   backend.addEventListener("arMixSoundPadState",raw=>{const next=vm.accept(model,raw);if(next!==model){model=next;settlePending();}});
+   backend.addEventListener("arMixSoundPadAck",ack=>{for(const [i,p] of pending)if(p.id===ack?.requestId){if(ack.ok===true&&typeof ack.sequence==="string"&&/^[1-9][0-9]{0,19}$/.test(ack.sequence))p.sequence=ack.sequence;else pending.delete(i);settlePending();break;}});
    if(child){backend.emitEvent("arMixSoundPadWindowReady",{});send("soundPadQuery");}
  }
  paint();

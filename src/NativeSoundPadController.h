@@ -61,7 +61,7 @@ public:
             }
             const auto r=engine_.soundPadTrigger(i,p.generation,p.gain);
             if(r.result!=Runtime::Result::accepted){setError("Trigger rejected; retry when ready");return false;}
-            setError({});return true;
+            lastAdmittedSequence_=r.sequence;setError({});return true;
         }
         if(action=="soundPadStop"){
             if(engine_.soundPadStop(i).result!=Runtime::Result::accepted){setError("Stop queue busy; use Stop All");return false;}
@@ -130,10 +130,12 @@ public:
         serviceSave();
     }
     std::uint64_t revision()const noexcept{return revision_;}
+    std::uint64_t lastAdmittedSequence()const noexcept{return lastAdmittedSequence_;}
     juce::var snapshot(bool detached)const {
         auto state=std::make_unique<juce::DynamicObject>();
         state->setProperty("revision",decimal(revision_));
         state->setProperty("epoch",decimal(engine_.soundPadEpoch()));
+        state->setProperty("applied",decimal(status_.epoch==engine_.soundPadEpoch()?status_.applied:0));
         state->setProperty("routed",routed_);
         state->setProperty("detached",detached);
         state->setProperty("error",error_);
@@ -251,7 +253,7 @@ private:
     }
     LiveAudioEngine& engine_;juce::File bank_;
     std::array<Pad,8> pads_{};Runtime::Status status_{};
-    std::uint64_t lastEpoch_=0,revision_=1,jobEpoch_=0;
+    std::uint64_t lastEpoch_=0,revision_=1,jobEpoch_=0,lastAdmittedSequence_=0;
     std::size_t jobPad_=0;int jobRate_=0;bool jobManual_=false,routed_=false;
     juce::File jobFile_;juce::String error_;
     std::future<Loaded> load_;std::future<bool> save_;
