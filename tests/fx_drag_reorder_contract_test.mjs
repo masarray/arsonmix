@@ -135,7 +135,10 @@ test('isolated physical mixer Open stages workers before the canonical graph tra
  assert.match(native,/stamp!=live\.sessionCheckpointStamp\(\)/);
  assert.match(native,/job->batch\.take\(insert,state,out\)/);
  assert.match(engine,/qualifiedRuntimeVst3Enabled\(\)&&!external&&/);
- assert.match(engine,/document,states,formats_,inspected\.live\.rate,document\.request\.maxFrames,ep,next,bank,external/);
+ assert.match(engine,/document,states,formats_,inspected\.live\.rate,document\.request\.maxFrames,ep,next,bank,checkedExternal/);
+ assert.match(engine,/const auto failure=\(\*external\)\(insert,state,out\)/);
+ assert.match(engine,/!proxy->preparedQuantumMatches\(inspected.live.frames\)/);
+ assert.match(engine,/checkedExternal=&verifiedFactory/);
 });
 
 test('isolated cold startup restores only after worker preparation and never auto arms pending graph',()=>{
