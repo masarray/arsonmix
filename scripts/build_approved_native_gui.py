@@ -482,6 +482,15 @@ def stage(out: Path) -> dict:
         meter = re.sub(r"(?m)^(\.meter-box|\.meter-lane|\.meter-fill)", r"#mxNativeLimiter \1", meter)
         (out / "assets" / "limiter-mixer-meter.css").write_text(meter, encoding="utf-8")
         shutil.copy2(ROOT / "web" / "mixer-native-limiter.js", out / "assets" / "mixer-native-limiter.js")
+        # Native-only offline typefaces; unique resource basenames avoid JUCE BinaryData collisions.
+        shutil.copy2(ROOT / "site" / "fonts" / "InterVariable.woff2",
+                     out / "assets" / "limiter-InterVariable.woff2")
+        shutil.copy2(ROOT / "web" / "assets" / "fonts" / "OFL-LICENSE-Inter.txt",
+                     out / "assets" / "limiter-OFL-Inter.txt")
+        shutil.copy2(ROOT / "web" / "assets" / "fonts" / "limiter-DSEG7Classic-Bold.woff2",
+                     out / "assets" / "limiter-DSEG7Classic-Bold.woff2")
+        shutil.copy2(ROOT / "web" / "assets" / "fonts" / "limiter-OFL-DSEG.txt",
+                     out / "assets" / "limiter-OFL-DSEG.txt")
         # One canonical Anti Noiz editor (also used by its isolated harness).
         # Bundle ES module exports as a classic script for the native resource
         # provider. Scope CSS to its panel; never modify approved Pages CSS.

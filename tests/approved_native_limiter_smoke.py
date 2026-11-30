@@ -90,6 +90,19 @@ def main():
             assert min(x[2] for x in dial_boxes)>=66,dial_boxes
             aligned(".mx-lim-knob > label")
             aligned(".mx-lim-readout")
+            # Real bundled fonts must load offline; merely naming a family is not proof.
+            assert page.evaluate("""async()=>{const f=await Promise.all([
+              document.fonts.load('700 11px "Armix Limiter Inter"','Limiter'),
+              document.fonts.load('700 13px "Armix Limiter Digital"','-12.0')]);
+              return f.every(xs=>xs.length===1&&xs[0].status==='loaded');}"""),"both embedded typefaces must load"
+            assert panel.locator(".mx-lim-readout input").first.evaluate("e=>getComputedStyle(e).textAlign==='center' && getComputedStyle(e).fontFamily.includes('Armix Limiter Digital')")
+            assert panel.locator(".mx-lim-head").evaluate("e=>getComputedStyle(e).borderBottomWidth==='0px' && getComputedStyle(e).backgroundImage.includes('geq31-brushed-metal')")
+            assert panel.locator(".mx-lim-statusbar .mx-lim-status").count()==1
+            assert panel.locator(".mx-lim-style").evaluate("e=>getComputedStyle(e).columnGap==='1px' && getComputedStyle(e).paddingLeft==='1px'")
+            assert panel.locator(".mx-lim-auto-switch").evaluate("e=>getComputedStyle(e).boxShadow.startsWith('inset') || getComputedStyle(e).boxShadow.includes('inset')")
+            assert panel.locator(".mx-lim-measure .meter-box").evaluate_all("es=>es.every(e=>getComputedStyle(e).borderTopWidth==='0px'&&getComputedStyle(e).borderRadius==='0px')")
+            assert panel.locator(".mx-lim-main-readout").evaluate("e=>{const r=e.getBoundingClientRect(),p=e.closest('.mx-lim-measure').getBoundingClientRect();return p.bottom-r.bottom<=9&&p.bottom>=r.bottom;}")
+
             assert panel.locator(".mx-lim-readout .mx-lim-unit").count()==4
             assert panel.locator(".mx-lim-knob > .mx-lim-unit").count()==0
             assert panel.locator(".mx-lim-head [data-style]").count()==3
@@ -117,6 +130,7 @@ def main():
                 b,l,r=rail["box"],rail["led"],rail["ruler"]
                 assert l["left"]>=b["left"]-1 and l["right"]<=r["left"]+1 and r["right"]<=b["right"]+1 and r["width"]>=27,rail
                 assert abs(l["top"]-r["top"])<=1 and abs(l["bottom"]-r["bottom"])<=1,rail
+                assert abs(l["width"]-(24 if rail["name"]=="GR" else 38))<=1,rail
             # Verify native Canvas actually uses cubic drawing, not only a CSS skin.
             page.evaluate("""()=>{const c=document.querySelector('#mxNativeLimiter canvas').getContext('2d');
               const original=c.bezierCurveTo;window.__limCubicCalls=0;
