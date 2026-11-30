@@ -5,6 +5,7 @@ on:
     paths:
       - 'engine/builtin_fx/enhancer/**'
       - 'tools/enhancer/**'
+      - 'design-references/enhancer/**'
       - '.github/workflows/enhancer-isolated.yml'
 permissions:
   contents: read
@@ -33,3 +34,4 @@ jobs:
       - run: cmake -S tools/enhancer -B build-enhancer -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DENHANCER_SANITIZERS=${{ matrix.sanitizers }}
       - run: cmake --build build-enhancer --parallel
       - run: ctest --test-dir build-enhancer --output-on-failure
+      - run: node design-references/enhancer/viewmodel.test.mjs

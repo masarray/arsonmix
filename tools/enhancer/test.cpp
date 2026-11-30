@@ -28,7 +28,10 @@ int main(){
         a.fill(0);b.fill(0);a[0]=std::numeric_limits<float>::infinity();b[3]=std::numeric_limits<float>::quiet_NaN();
         check(c.process(a.data(),b.data(),n),"fault process");for(std::size_t i=0;i<n;++i)check(std::isfinite(a[i])&&std::isfinite(b[i]),"fault finite");
         check(c.prepare(fs,1)&&d.prepare(fs,2),"mono prepare");a=l;b=l;x=l;
-        check(c.process(x.data(),nullptr,n)&&d.process(a.data(),b.data(),n),"mono process");check(a==b&&a==x,"dual mono invariant");
+        check(c.process(x.data(),nullptr,n)&&d.process(a.data(),b.data(),n),"mono process");check(a==b,"dual mono channels identical");
+        float monoError=0;for(std::size_t i=0;i<n;++i)monoError=std::max(monoError,std::abs(a[i]-x[i]));
+        std::printf("rate %.0f mono/stereo max error %.9g\n",fs,double(monoError));
+        check(monoError<=1e-6f,"mono layout equivalence (floating-point rounding)");
         Parameters w=Parameters::neutral();w.amount=1;w.width=1;check(c.prepare(fs,2,w),"width prepare");
         a=l;b=r;check(c.process(a.data(),b.data(),n),"width process");
         for(std::size_t i=0;i<n;++i)check(std::abs((a[i]+b[i])-(l[i]+r[i]))<1e-6f,"width fold");
