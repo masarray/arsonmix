@@ -84,18 +84,25 @@ public:
     RuntimeVst3Shared* shared() const noexcept {return transport_.shared();}
     bool running() const noexcept {return transport_.running();}
     bool ready() const noexcept {
-        return !controlExpired_&&running()&&shared()&&shared()->status.load(std::memory_order_acquire)==RuntimeVst3Shared::ready;
+        return !terminationRequested_&&!controlExpired_&&running()&&shared()&&shared()->status.load(std::memory_order_acquire)==RuntimeVst3Shared::ready;
     }
     // CONTROL polling only. A non-returning constructor/state restore is
     // bounded even before an audio owner exists.
     bool serviceStartup() noexcept {
         if(ready())return true;
-        if(shared()&&(!running()||
-            shared()->status.load(std::memory_order_acquire)==RuntimeVst3Shared::failed||
-            std::chrono::steady_clock::now()-started_>=std::chrono::seconds(15))){
-            (void)stopWorker();
-        }
+        if(startupFailed())requestTermination();
         return false;
+    }
+    bool startupFailed() const noexcept {
+        return !shared()||terminationRequested_||!running()||
+            shared()->status.load(std::memory_order_acquire)==RuntimeVst3Shared::failed||
+            (!ready()&&std::chrono::steady_clock::now()-started_>=std::chrono::seconds(15));
+    }
+    void requestTermination() noexcept {
+        if(terminationRequested_)return;
+        terminationRequested_=true;
+        if(shared())shared()->stopRequested.store(1,std::memory_order_release);
+        transport_.requestTermination();
     }
     enum class ControlResult { idle,pending,accepted,rejected,expired };
     struct ControlReceipt {
@@ -170,7 +177,7 @@ public:
         (void)stopWorker();
         transport_.close();
         if(ownsDirectory_){directory_.deleteRecursively();ownsDirectory_=false;}
-        controlPending_=false;controlExpired_=false;controlSequence_=0;
+        controlPending_=false;controlExpired_=false;terminationRequested_=false;controlSequence_=0;
     }
 private:
     RuntimeVst3ProcessTransport transport_;
@@ -180,7 +187,7 @@ private:
     std::chrono::steady_clock::time_point started_{},controlStarted_{};
     RuntimeVst3Shared::Control controlKind_=RuntimeVst3Shared::readParameter;
     std::uint64_t controlSequence_=0;
-    bool controlPending_=false,controlExpired_=false;
+    bool controlPending_=false,controlExpired_=false,terminationRequested_=false;
 };
 
 // Worker lifetime: vendor construction, state, and teardown on its own

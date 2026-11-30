@@ -2,7 +2,8 @@
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
-#include "../../src/RuntimeVst3Process.h"
+#include "../../src/RuntimeVst3GraphProcessor.h"
+#include "../../engine/core/DynamicChannelFxLeaseBank.h"
 #include <cassert>
 #include <iostream>
 #include <array>
@@ -166,6 +167,72 @@ int main(int argc,char** argv){
     assert(host.render(l.data(),r.data(),64).result==Host::Result::fallback);
     exact(l,-.9375f);exact(r,.25f);
     assert(host.fault()==Host::Fault::missedDeadline);
+    // Exercise the SAME ChannelId lease bank and FxInstance::render used
+    // by the production mixer, not a second fixture renderer.
+    {
+        using Bank=armix::mixer::DynamicChannelFxLeaseBank;
+        using armix::mixer::ChannelId;
+        auto process=std::make_unique<RuntimeVst3Process>();
+        assert(process->start(workerExecutable,desc,48000.,64,captured));
+        await([&]{return process->serviceStartup();},15s);
+        auto proxy=RuntimeVst3GraphProcessor::create(workerExecutable,desc,48000.,64,
+                                                      captured,std::move(process));
+        assert(proxy&&proxy->getLatencySamples()==64);
+        auto* controlOwner=proxy.get();
+        auto lease=std::make_shared<Bank::FxGraph::FxInstance>(
+            std::move(proxy),"fixture.runtime","Runtime fixture",64);
+        Bank bank;
+        Bank::Assignment affected;affected.id=ChannelId{11};affected.inserts.push_back(lease);
+        Bank::Assignment healthy;healthy.id=ChannelId{12};
+        const std::array assignments{affected,healthy};
+        assert(Bank::prepare(1,1,assignments,bank)==Bank::Fault::none);
+        assert(bank.latencySamples(affected.id)==64&&bank.latencySamples(healthy.id)==0);
+        const auto tick=[&](float input){
+            l.fill(input);r.fill(-input);
+            bank(affected.id,l.data(),r.data(),64);
+            std::array<float,64> healthyL{},healthyR{};
+            healthyL.fill(.25f);healthyR.fill(-.5f);
+            bank(healthy.id,healthyL.data(),healthyR.data(),64);
+            exact(healthyL,.25f);exact(healthyR,-.5f);
+            for(std::size_t i=0;i<l.size();++i)
+                assert(std::isfinite(l[i])&&std::isfinite(r[i]));
+        };
+        const auto ready=[&]{
+            await([&]{return slotState(controlOwner->activeSharedForControl()->pcm,Box::ready);});
+        };
+        tick(.125f);ready();
+        tick(.125f);ready();
+        tick(.125f);ready();
+        tick(.9375f); // actual vendor hard-hang input
+        exact(l,.25f);exact(r,-.25f);
+        await([&]{return slotState(controlOwner->activeSharedForControl()->pcm,Box::processing);});
+        tick(.125f);
+        assert(controlOwner->fault()==Host::Fault::missedDeadline&&!lease->processFaulted());
+        assert(std::abs(l.front()-.25f)<.02f); // bounded transition, no step to .9375
+        for(int i=0;i<10000;++i)tick(.125f);
+        exact(l,.125f);exact(r,-.125f);
+        // State save must reject, not accidentally serialize stale checkpoint.
+        juce::MemoryBlock invalidState;
+        assert(!lease->tryCaptureState(invalidState)&&invalidState.isEmpty());
+        await([&]{controlOwner->serviceRecovery();return controlOwner->replacementOfferedForControl();},20s);
+        tick(.125f); // AUDIO accepts fresh mapping
+        controlOwner->serviceRecovery(); // retire old process/mapping after receipt
+        ready();
+        tick(.125f);ready();
+        tick(.125f);ready();
+        tick(.125f);ready();
+        exact(l,.25f);exact(r,-.25f);
+        assert(controlOwner->fault()==Host::Fault::none&&bank.latencySamples(affected.id)==64);
+        assert(bank.ownerForControl(affected.id,0)->get()==lease.get());
+        // Bypass stays continuous; re-enable does not revive stale PCM.
+        assert(bank.setInsertBypass(1,1,affected.id,0,lease->instanceId,true));
+        for(int i=0;i<16;++i){tick(.125f);ready();}
+        exact(l,.125f);exact(r,-.125f);
+        assert(bank.setInsertBypass(1,1,affected.id,0,lease->instanceId,false));
+        for(int i=0;i<16;++i){tick(.125f);ready();}
+        exact(l,.25f);exact(r,-.25f);
+        std::cout<<"PRODUCTION_CHANNELID_LEASE_WORKER_HANG_AUTORECOVERY_BYPASS_PASS\n";
+    }
     std::cout<<"REAL_VST3_DLL_STATE_PCM_HANG_CRASH_REPLACEMENT_PASS worker="
              <<workerExecutable.getFullPathName()<<std::endl;
 }

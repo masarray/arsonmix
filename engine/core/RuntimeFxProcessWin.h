@@ -63,6 +63,13 @@ public:
         }
         return true;
     }
+    // CONTROL: initiate termination, never wait on a hung vendor process.
+    // Keep process handle and parent mapping until observed exit/retirement.
+    void requestTermination() noexcept {
+        if(job_ && !TerminateJobObject(job_,77)){
+            CloseHandle(job_);job_=nullptr; // kill-on-close remains armed
+        }
+    }
     bool running() const noexcept {
         return process_&&WaitForSingleObject(process_,0)==WAIT_TIMEOUT;
     }

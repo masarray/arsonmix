@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+#include "RuntimeVst3Process.h"
+#include "../engine/core/RealtimeNativeFxControl.h"
+#include <stdexcept>
+
+namespace armix::vst {
+// Qualification adapter for the real mixer FxInstance/ChannelId graph.
+// Vendor code lives exclusively in a child. This object has the existing
+// AudioPluginInstance identity and lifetime, not a second render graph.
+// CONTROL creates and services workers; AUDIO alone owns host_, transition
+// and PCM. The generation pointer is published once and acknowledged before
+// the previous mapping can be destroyed. No refcount or OS wait on AUDIO.
+// Do not admit into ordinary user sessions until editor/automation/state
+// transactions are wired to the existing accepted-state authority.
+class RuntimeVst3GraphProcessor final : public juce::AudioPluginInstance,
+                                        public mixer::RealtimeNativeFxControl {
+public:
+    using Host=RuntimeFxHost<RuntimeVst3Shared::maxFrames>;
+    using Clock=std::chrono::steady_clock;
+    static std::unique_ptr<RuntimeVst3GraphProcessor> create(
+            const juce::File& executable,const juce::PluginDescription& description,
+            double rate,int frames,const juce::MemoryBlock& acceptedState,
+            std::unique_ptr<RuntimeVst3Process> prepared) {
+        if(!prepared||!prepared->ready()||acceptedState.isEmpty()||
+           prepared->shared()->rate!=rate||
+           prepared->shared()->frames!=static_cast<std::uint32_t>(frames)||
+           !Host::preparedLatency(static_cast<std::uint32_t>(frames),
+               prepared->shared()->latency.load(std::memory_order_acquire)))return {};
+        return std::unique_ptr<RuntimeVst3GraphProcessor>(
+            new RuntimeVst3GraphProcessor(executable,description,rate,frames,
+                                          acceptedState,std::move(prepared)));
+    }
+    const juce::String getName() const override{return description_.name;}
+    void fillInPluginDescription(juce::PluginDescription& out) const override {out=description_;}
+    bool isBusesLayoutSupported(const BusesLayout& layout) const override {
+        return layout.getMainInputChannelSet()==juce::AudioChannelSet::stereo()&&
+               layout.getMainOutputChannelSet()==juce::AudioChannelSet::stereo();
+    }
+    void prepareToPlay(double rate,int frames) override {
+        if(rate!=rate_||frames!=frames_)throw std::invalid_argument("Runtime VST3 requires new prepared owner");
+    }
+    void releaseResources() override {
+        // FxInstance retires only after the final reader. Worker teardown is
+        // the control-side owner destructor, never the audio callback.
+    }
+    bool acceptsMidi() const override{return false;}
+    bool producesMidi() const override{return false;}
+    bool isMidiEffect() const override{return false;}
+    double getTailLengthSeconds() const override{return 0.;}
+    int getNumPrograms() override{return 1;}
+    int getCurrentProgram() override{return 0;}
+    void setCurrentProgram(int) override{}
+    const juce::String getProgramName(int) override{return {};}
+    void changeProgramName(int,const juce::String&) override{}
+    bool hasEditor() const override{return false;}
+    juce::AudioProcessorEditor* createEditor() override{return nullptr;}
+    void getStateInformation(juce::MemoryBlock&) override {
+        // Never report the startup checkpoint as a fresh state capture.
+        throw std::runtime_error("Isolated live state capture not yet integrated");
+    }
+    void setStateInformation(const void*,int) override {
+        throw std::runtime_error("Isolated state restore requires a prepared worker");
+    }
+    void consumeRealtimeEdits() noexcept override{}
+    bool requiresContinuousBypassProcessing() const noexcept override{return true;}
+    bool stateSnapshotQuiescent() const noexcept override{return false;}
+    void processBlock(juce::AudioBuffer<float>& pcm,juce::MidiBuffer&) override {
+        if(pcm.getNumChannels()!=2||pcm.getNumSamples()!=frames_){
+            reprepare_.store(true,std::memory_order_release);pcm.clear();return;
+        }
+        if(reprepare_.load(std::memory_order_acquire)){pcm.clear();return;}
+        if(auto* next=offered_.exchange(nullptr,std::memory_order_acq_rel)){
+            const bool replaced=host_.replaceFaultedMailbox(next->pcm,vendorLatency_);
+            // Release receipt only after host has stopped using old mapping.
+            receipt_.store(replaced?1:2,std::memory_order_release);
+        }
+        auto* left=pcm.getWritePointer(0);auto* right=pcm.getWritePointer(1);
+        const auto rendered=host_.render(left,right,static_cast<std::uint32_t>(frames_));
+        if(rendered.result==Host::Result::reprepareRequired)
+            reprepare_.store(true,std::memory_order_release);
+        // A missed wet block cannot be reconstructed. Bridge from the last
+        // emitted sample with a bounded convex ramp, not stale vendor PCM.
+        // Recovery uses the same ramp after the parent-aligned delay warmup.
+        const bool wet=rendered.result==Host::Result::wet;
+        if(wet!=previousWet_){
+            anchorL_=lastL_;anchorR_=lastR_;remaining_=transitionSamples_;
+            previousWet_=wet;
+        }
+        for(int i=0;i<frames_&&remaining_>0;++i){
+            const float a=static_cast<float>(transitionSamples_-remaining_+1)/static_cast<float>(transitionSamples_);
+            left[i]=anchorL_*(1.f-a)+left[i]*a;
+            right[i]=anchorR_*(1.f-a)+right[i]*a;
+            --remaining_;
+        }
+        lastL_=left[frames_-1];lastR_=right[frames_-1];
+    }
+    bool needsReprepare() const noexcept{return reprepare_.load(std::memory_order_acquire);}
+    Host::Fault fault() const noexcept{return host_.fault();}
+    // CONTROL-only, nonwaiting; use the existing control tick. No per-FX
+    // timer/thread. Retry rate is bounded even for permanently broken DLLs.
+    void serviceRecovery() {
+        if(needsReprepare())return;
+        if(pending_){
+            const int receipt=receipt_.exchange(0,std::memory_order_acq_rel);
+            if(receipt==1){
+                active_=std::move(pending_); // old process exit was confirmed
+                offeredToAudio_=false;return;
+            }
+            if(receipt==2){
+                offeredToAudio_=false;pending_->requestTermination();
+                reprepare_.store(true,std::memory_order_release);return;
+            }
+            if(offeredToAudio_)return; // mapping lifetime fenced by AUDIO receipt
+            if(pending_->serviceStartup()){
+                if(pending_->shared()->latency.load(std::memory_order_acquire)!=vendorLatency_){
+                    pending_->requestTermination();
+                    reprepare_.store(true,std::memory_order_release);return;
+                }
+                offeredToAudio_=true;
+                offered_.store(pending_->shared(),std::memory_order_release);
+                return;
+            }
+            if(pending_->startupFailed()){
+                pending_->requestTermination();
+                if(!pending_->running()){
+                    pending_.reset();nextAttempt_=Clock::now()+std::chrono::seconds(2);
+                }
+            }
+            return;
+        }
+        if(fault()==Host::Fault::none)return;
+        active_->requestTermination();
+        if(active_->running()||Clock::now()<nextAttempt_)return;
+        nextAttempt_=Clock::now()+std::chrono::seconds(2);
+        auto candidate=std::make_unique<RuntimeVst3Process>();
+        if(candidate->start(executable_,description_,rate_,frames_,checkpoint_))
+            pending_=std::move(candidate);
+    }
+    // CONTROL visibility for exact generation regression; never expose
+    // worker mappings to the WebView or an external callback.
+    const RuntimeVst3Shared* activeSharedForControl() const noexcept{return active_->shared();}
+    bool replacementOfferedForControl() const noexcept{return offeredToAudio_;}
+private:
+    RuntimeVst3GraphProcessor(const juce::File& executable,
+            const juce::PluginDescription& description,double rate,int frames,
+            const juce::MemoryBlock& checkpoint,std::unique_ptr<RuntimeVst3Process> prepared)
+        : juce::AudioPluginInstance(BusesProperties()
+                .withInput("Input",juce::AudioChannelSet::stereo(),true)
+                .withOutput("Output",juce::AudioChannelSet::stereo(),true)),
+          executable_(executable),description_(description),rate_(rate),frames_(frames),
+          checkpoint_(checkpoint),active_(std::move(prepared)),
+          vendorLatency_(active_->shared()->latency.load(std::memory_order_acquire)),
+          host_(active_->shared()->pcm,static_cast<std::uint32_t>(frames_),
+                Host::Fallback::alignedDry,vendorLatency_),
+          transitionSamples_(std::clamp(static_cast<int>(rate_*0.0015),16,256)) {
+        setRateAndBufferSizeDetails(rate_,frames_);
+        setLatencySamples(static_cast<int>(host_.latencySamples()));
+    }
+    const juce::File executable_;
+    const juce::PluginDescription description_;
+    const double rate_;
+    const int frames_;
+    const juce::MemoryBlock checkpoint_; // last accepted state, not a fresh save
+    std::unique_ptr<RuntimeVst3Process> active_,pending_;
+    const std::uint32_t vendorLatency_;
+    Host host_;
+    std::atomic<RuntimeVst3Shared*> offered_{nullptr};
+    std::atomic<int> receipt_{0};
+    std::atomic<bool> reprepare_{false};
+    static_assert(std::atomic<RuntimeVst3Shared*>::is_always_lock_free);
+    static_assert(std::atomic<int>::is_always_lock_free);
+    bool offeredToAudio_=false;
+    Clock::time_point nextAttempt_{};
+    const int transitionSamples_;
+    int remaining_=0;
+    bool previousWet_=false;
+    float anchorL_=0.f,anchorR_=0.f,lastL_=0.f,lastR_=0.f;
+};
+} // namespace armix::vst
+#endif
