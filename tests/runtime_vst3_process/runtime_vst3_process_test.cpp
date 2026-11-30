@@ -36,12 +36,20 @@ static int prepareFixture(const juce::String& module,const juce::File& directory
     juce::AudioPluginFormatManager formats;
     formats.addFormat(std::make_unique<juce::VST3PluginFormat>());
     juce::OwnedArray<juce::PluginDescription> descriptions;
-    formats.getFormat(0)->findAllTypesForFile(descriptions,module);
+    const auto bundle=juce::File(module);
+    std::cerr<<"Fixture bundle: "<<bundle.getFullPathName()<<"\n";
+    assert(bundle.exists()&&bundle.hasFileExtension(".vst3"));
+    formats.getFormat(0)->findAllTypesForFile(descriptions,bundle.getFullPathName());
+    std::cerr<<"Discovered fixture descriptions: "<<descriptions.size()<<"\n";
     assert(descriptions.size()==1);
     const auto& desc=*descriptions[0];
     juce::String error;
     auto plugin=formats.createPluginInstance(desc,48000.,64,error);
-    assert(plugin&&prepareStereoEffectLayout(*plugin).isEmpty());
+    if(!plugin)std::cerr<<"Fixture instantiation error: "<<error<<"\n";
+    assert(plugin);
+    const auto layoutError=prepareStereoEffectLayout(*plugin);
+    if(layoutError.isNotEmpty())std::cerr<<"Fixture layout error: "<<layoutError<<"\n";
+    assert(layoutError.isEmpty());
     plugin->setRateAndBufferSizeDetails(48000.,64);
     plugin->prepareToPlay(48000.,64);
     auto& params=plugin->getParameters();
@@ -78,9 +86,18 @@ int main(int argc,char** argv){
     assert(dir.createDirectory().wasOk());
     struct Cleanup{juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{dir};
     juce::ChildProcess prepare;
-    assert(prepare.start({executable.getFullPathName(),"--prepare-fixture",args[0],dir.getFullPathName()},0));
+    // CTest supplies a path ending in /../.., which is not a VST3
+    // identifier. Resolve it before crossing the process/format boundary.
+    const auto bundle=juce::File(args[0]);
+    assert(bundle.exists()&&bundle.hasFileExtension(".vst3"));
+    assert(prepare.start({executable.getFullPathName(),"--prepare-fixture",
+        bundle.getFullPathName(),dir.getFullPathName()},
+        juce::ChildProcess::wantStdOut|juce::ChildProcess::wantStdErr));
     if(!prepare.waitForProcessToFinish(20000)){prepare.kill();assert(false&&"fixture preparation timed out");}
-    assert(prepare.getExitCode()==0);
+    std::cerr<<prepare.readAllProcessOutput()<<std::endl;
+    const auto exitCode=prepare.getExitCode();
+    if(exitCode!=0)std::cerr<<"Fixture preparation child exit code: "<<exitCode<<std::endl;
+    assert(exitCode==0);
     auto xml=juce::XmlDocument::parse(dir.getChildFile("description.xml"));
     juce::PluginDescription desc;
     assert(xml&&desc.loadFromXml(*xml));
