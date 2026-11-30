@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "../../engine/builtin_fx/enhancer/Core.h"
+#include "../../engine/builtin_fx/enhancer/Presets.h"
+#include <vector>
+#include <cstdio>
+#include <cstdlib>
+#include <complex>
+using namespace armix::builtin_fx::enhancer;
+constexpr double pi=3.14159265358979323846;
+static void require(bool ok,const char* name){if(!ok){std::fprintf(stderr,"FAIL %s\n",name);std::exit(1);}}
+static double mag(const std::vector<float>& x,double fs,double hz,std::size_t begin){
+ std::complex<double> s{};for(std::size_t i=begin;i<x.size();++i)s+=double(x[i])*std::polar(1.,-2*pi*hz*double(i)/fs);
+ return 2*std::abs(s)/double(x.size()-begin);
+}
+static double db(double a){return 20*std::log10(std::max(a,1e-12));}
+static std::vector<float> tone(double fs,double hz,float amp,Parameters p){
+ std::vector<float> x(static_cast<std::size_t>(fs*2));
+ for(std::size_t i=0;i<x.size();++i)x[i]=amp*float(std::sin(2*pi*hz*double(i)/fs));
+ Core c;require(c.prepare(fs,1,p),"prepare");require(c.process(x.data(),nullptr,x.size()),"render");return x;
+}
+int main(){
+ for(double fs:{44100.,48000.,96000.,192000.}){
+  const auto start=static_cast<std::size_t>(fs);
+  for(const auto& pr:presets)require(pr.params.valid(),"preset validity");
+  Parameters bass=Parameters::neutral();bass.amount=1;bass.bass=1;
+  Parameters body=Parameters::neutral();body.amount=1;body.body=1;
+  Parameters detail=Parameters::neutral();detail.amount=1;detail.detail=1;
+  auto b=tone(fs,80,.10f,bass),w=tone(fs,220,.10f,body),d=tone(fs,1700,.10f,detail);
+  double bassLift=db(mag(b,fs,80,start)/.1),bodyLift=db(mag(w,fs,220,start)/.1),detailLift=db(mag(d,fs,1700,start)/.1);
+  double h2=db(mag(b,fs,160,start)/mag(b,fs,80,start)),h2hi=db(mag(d,fs,3400,start)/mag(d,fs,1700,start));
+  auto quiet=tone(fs,80,.003f,bass);double quietH2=db(mag(quiet,fs,160,start)/mag(quiet,fs,80,start));
+  auto loud=tone(fs,80,.8f,bass);double loudH2=db(mag(loud,fs,160,start)/mag(loud,fs,80,start));
+  auto hf=tone(fs,18000,.25f,detail);const double aliasHz=std::abs(fs-36000.);
+  double alias=aliasHz<fs/2?db(mag(hf,fs,aliasHz,start)):-240;
+  std::printf("E2 rate=%.0f bass_db=%.3f body_db=%.3f detail_db=%.3f H2_bass_dbc=%.3f H2_detail_dbc=%.3f quiet_H2=%.3f loud_H2=%.3f 18k_H2_fold_dbfs=%.3f\n",fs,bassLift,bodyLift,detailLift,h2,h2hi,quietH2,loudH2,alias);
+  require(bassLift>2&&bassLift<6&&bodyLift>2&&bodyLift<6&&detailLift>.7&&detailLift<5,"lane authority");
+  require(h2>-45&&h2<-12&&h2hi>-55&&h2hi<-12,"meaningful bounded harmonic contribution");
+  require(quietH2>-65&&loudH2<-10,"level context");
+  require(alias<-62,"18k second-harmonic fold bound");
+  auto in=tone(fs,80,.9f,Parameters{});float peak=0;for(float v:in){require(std::isfinite(v),"finite hot");peak=std::max(peak,std::abs(v));}require(peak>1,"no hidden ceiling");
+ }
+ std::puts("PASS E2 spectral lane authority and high-frequency fold probe (not exhaustive alias qualification)");
+}

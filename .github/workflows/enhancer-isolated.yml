@@ -42,3 +42,14 @@ jobs:
           cmake -S tools/enhancer -B build-enhancer -DENHANCER_BENCHMARK=ON
           cmake --build build-enhancer --target enhancer_bench
           ./build-enhancer/enhancer_bench
+      - name: Render original audition and loudness measurements
+        if: matrix.compiler == 'g++'
+        run: |
+          command -v ffmpeg
+          python3 tools/enhancer/audition.py --renderer ./build-enhancer/enhancer_render --out enhancer-audition
+          ./build-enhancer/enhancer_render --manifest > enhancer-audition/presets.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: matrix.compiler == 'g++' && success()
+        with:
+          name: enhancer-E2-audition
+          path: enhancer-audition/

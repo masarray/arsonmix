@@ -27,26 +27,29 @@ class Core final {
         }
     };
     struct Lane {
-        Biquad low, body, presence, air, bassParticle, detailParticle;
+        Biquad low, body, chest, presence, air, bassParticle, detailSource, detailParticle;
         void prepare(double fs) noexcept {
-            low.band(fs,86,.72); body.band(fs,360,.70);
-            presence.band(fs,1800,.85); air.band(fs,9500,.72);
-            bassParticle.band(fs,210,.72); detailParticle.band(fs,4100,.82);
+            low.band(fs,78,.64); body.band(fs,390,.85); chest.band(fs,205,.87);
+            presence.band(fs,1600,.85); air.band(fs,9700,.70);
+            bassParticle.band(fs,195,.85); detailSource.band(fs,1650,1.1);
+            detailParticle.band(fs,4400,.85);
         }
-        void reset() noexcept {low.reset();body.reset();presence.reset();air.reset();bassParticle.reset();detailParticle.reset();}
+        void reset() noexcept {low.reset();body.reset();chest.reset();presence.reset();air.reset();bassParticle.reset();detailSource.reset();detailParticle.reset();}
     };
-    struct Taps{float lo,body,pres,air;};
+    struct Taps{float lo,body,chest,pres,air,detailSource;};
     struct Gains {
         float amount=0,bass=0,body=0,detail=0,width=0,trim=1,smart=1;
     };
     std::array<Lane,2> lanes_{};
-    Biquad sideBand_{};
+    Biquad sideBand_{},sideAir_{};
     Parameters target_{};
     Gains g_{}, to_{}, step_{};
     unsigned rampSamples_=1, remaining_=0;
-    float peakRelease_=0,powerA_=0,controlA_=0;
+    float peakRelease_=0,powerA_=0,controlA_=0,fastA_=0,phraseA_=0,hitAttack_=0,hitRelease_=0;
     float peak_=0,power_=0,lowPower_=0,highPower_=0,sidePower_=0;
+    float lowFast_=0,bodyPower_=0,chestPower_=0,presPower_=0,presFast_=0,detailPower_=0;
     float drive_=1,invDrive_=1,lowPermission_=1,detailPermission_=1,widthPermission_=1;
+    float bassNorm_=1,bassInv_=1,detailNorm_=1,detailInv_=1,kick_=0,bodyPermission_=1,articulation_=0;
     unsigned counter_=0,channels_=0;
     bool ready_=false;
     static float alpha(double fs,double seconds) noexcept {return float(-std::expm1(-1.0/(fs*seconds)));}
@@ -70,14 +73,20 @@ class Core final {
         g_.detail+=step_.detail;g_.width+=step_.width;g_.trim+=step_.trim;g_.smart+=step_.smart;
     }
     static Taps tap(Lane& s,float x) noexcept {
-        return {s.low.tick(x),s.body.tick(x),s.presence.tick(x),s.air.tick(x)};
+        const float pres=s.presence.tick(x);
+        return {s.low.tick(x),s.body.tick(x),s.chest.tick(x),pres,s.air.tick(x),s.detailSource.tick(pres)};
     }
     void context(float l,float r,const Taps& a,const Taps& b) noexcept {
         const float p=std::max(std::abs(l),std::abs(r));
         peak_=std::max(p,peak_*peakRelease_);
         const float e=.5f*(l*l+r*r);
         power_=follow(power_,e,powerA_);
-        lowPower_=follow(lowPower_,.5f*(a.lo*a.lo+b.lo*b.lo),powerA_);
+        const float lo=.5f*(a.lo*a.lo+b.lo*b.lo),pr=.5f*(a.pres*a.pres+b.pres*b.pres);
+        lowPower_=follow(lowPower_,lo,powerA_);lowFast_=follow(lowFast_,lo,fastA_);
+        bodyPower_=follow(bodyPower_,.5f*(a.body*a.body+b.body*b.body),phraseA_);
+        chestPower_=follow(chestPower_,.5f*(a.chest*a.chest+b.chest*b.chest),phraseA_);
+        presPower_=follow(presPower_,pr,powerA_);presFast_=follow(presFast_,pr,fastA_);
+        detailPower_=follow(detailPower_,.5f*(a.detailSource*a.detailSource+b.detailSource*b.detailSource),powerA_);
         highPower_=follow(highPower_,.5f*(a.air*a.air+b.air*b.air),powerA_);
         const float s=.5f*(l-r);
         sidePower_=follow(sidePower_,s*s,powerA_);
@@ -94,21 +103,39 @@ class Core final {
             drive_=goal<drive_?goal:follow(drive_,goal,controlA_);
             invDrive_=1.f/drive_;
             const float den=power_+1e-9f;
-            lowPermission_=follow(lowPermission_,1.f-.48f*unit((lowPower_/den-.42f)*2.f),controlA_);
-            detailPermission_=follow(detailPermission_,1.f-.62f*unit((highPower_/den-.20f)*2.5f),controlA_);
-            widthPermission_=follow(widthPermission_,1.f-.80f*unit((sidePower_/den-.35f)*1.5f),controlA_);
+            // Band-relative drive: weak musical notes retain proportional harmonic
+            // contribution, while the programme level itself is never modified.
+            const float bn=std::clamp(.22f/(std::sqrt(lowPower_+1e-10f)*drive_+.008f),.25f,12.f);
+            const float hn=std::clamp(.18f/(std::sqrt(detailPower_+1e-10f)*drive_+.006f),.25f,16.f);
+            bassNorm_=follow(bassNorm_,bn,controlA_);bassInv_=1.f/bassNorm_;
+            detailNorm_=follow(detailNorm_,hn,controlA_);detailInv_=1.f/detailNorm_;
+            lowPermission_=follow(lowPermission_,1.f-.40f*unit((lowPower_/den-.50f)*2.f),controlA_);
+            detailPermission_=follow(detailPermission_,1.f-.65f*unit((highPower_/den-.18f)*2.7f),controlA_);
+            widthPermission_=follow(widthPermission_,1.f-.85f*unit((sidePower_/den-.34f)*1.6f),controlA_);
+            // Fast/slow bass onset (not an envelope applied to the dry signal).
+            const float hit=unit((lowFast_/(lowPower_+1e-8f)-1.35f)*.6f);
+            kick_=follow(kick_,hit,hit>kick_?hitAttack_:hitRelease_);
+            const float bodyShare=(bodyPower_+.5f*chestPower_)/den;
+            const float centre=1.f-unit(sidePower_/den);
+            const float phrase=unit((presPower_+chestPower_)/(den+.000001f)*1.5f)*centre;
+            bodyPermission_=follow(bodyPermission_,std::clamp(1.f-.43f*unit((bodyShare-.62f)*1.8f)+.18f*phrase,.55f,1.18f),controlA_);
+            const float motion=unit((presFast_/(presPower_+1e-8f)-1.15f)*.7f);
+            articulation_=follow(articulation_,motion,motion>articulation_?hitAttack_:hitRelease_);
         }
     }
     float residual(Lane& s,const Taps& t) noexcept {
-        const float low=t.lo*drive_, pres=t.pres*drive_;
-        // Local polynomial particles; bounded internal drive, not a programme clipper.
-        const float u=std::clamp(low,-1.f,1.f),v=std::clamp(pres,-1.f,1.f);
-        const float lowTexture=s.bassParticle.tick((.55f*u*u-.20f*u*u*u)*invDrive_);
-        const float highTexture=s.detailParticle.tick((.50f*v*v-.18f*v*v*v)*invDrive_);
+        const float u=std::clamp(t.lo*drive_*bassNorm_,-1.f,1.f);
+        const float v=std::clamp(t.detailSource*drive_*detailNorm_,-1.f,1.f);
+        // A bounded polynomial on filtered, level-conditioned sources only.
+        // Postfilters remove DC and select the musically useful particle bands.
+        const float lowTexture=s.bassParticle.tick((.60f*u*u-.23f*u*u*u)*bassInv_*invDrive_);
+        const float highTexture=s.detailParticle.tick((.57f*v*v-.20f*v*v*v)*detailInv_*invDrive_);
         const float lp=1.f-g_.smart*(1.f-lowPermission_), hp=1.f-g_.smart*(1.f-detailPermission_);
-        return g_.bass*(.40f*t.lo+.55f*lowTexture*lp)
-             + g_.body*(.34f*t.body+.10f*t.pres)
-             + g_.detail*(.16f*t.pres+.36f*t.air+.80f*highTexture*hp);
+        const float bp=1.f+g_.smart*(bodyPermission_-1.f);
+        const float transient=kick_*g_.smart, motion=articulation_*g_.smart;
+        return g_.bass*(.61f*t.lo+lp*(.94f*lowTexture+.29f*transient*t.lo+.13f*transient*t.chest))
+             + g_.body*bp*(.29f*t.body+.38f*t.chest+.065f*t.pres)
+             + g_.detail*(.20f*t.pres+hp*(.53f*t.air+1.14f*highTexture*(1.f+.28f*motion)));
     }
     float finish(float dry,float wet) const noexcept {
         if(g_.amount==0&&g_.trim==1)return dry;
@@ -133,9 +160,9 @@ public:
     bool prepare(double fs,unsigned channels,Parameters p={}) noexcept {
         if(!std::isfinite(fs)||fs<44100||fs>192000||channels<1||channels>2||!p.valid())return false;
         for(auto& lane:lanes_)lane.prepare(fs);
-        sideBand_.band(fs,1800,.45);
+        sideBand_.band(fs,1700,.58);sideAir_.band(fs,7600,.63);
         rampSamples_=static_cast<unsigned>(std::ceil(fs*.022));peakRelease_=1.f-alpha(fs,.28);
-        powerA_=alpha(fs,.055);controlA_=alpha(fs/32.,.16);
+        powerA_=alpha(fs,.065);controlA_=alpha(fs/32.,.12);fastA_=alpha(fs,.004);phraseA_=alpha(fs,.16);hitAttack_=alpha(fs/32.,.005);hitRelease_=alpha(fs/32.,.027);
         PreparedTargets t; (void)prepareTargets(p,t);
         channels_=channels; target_=p;to_=gains(p,t.trim_);ready_=true;reset();return true;
     }
@@ -151,8 +178,10 @@ public:
     Parameters targets() const noexcept {return target_;}
     void reset() noexcept {
         for(auto& lane:lanes_)lane.reset();
-        sideBand_.reset();g_=to_;remaining_=0;
+        sideBand_.reset();sideAir_.reset();g_=to_;remaining_=0;
         peak_=power_=lowPower_=highPower_=sidePower_=0;
+        lowFast_=bodyPower_=chestPower_=presPower_=presFast_=detailPower_=0;
+        bassNorm_=bassInv_=detailNorm_=detailInv_=bodyPermission_=1;kick_=articulation_=0;
         drive_=invDrive_=lowPermission_=detailPermission_=widthPermission_=1;counter_=0;
     }
     bool process(float* left,float* right,std::size_t n) noexcept {
@@ -168,7 +197,8 @@ public:
             const float wl=residual(lanes_[0],a);
             if(channels_==1){left[i]=finish(l,wl);continue;}
             const float wr=residual(lanes_[1],b);
-            const float side=sideBand_.tick(.5f*(dl-dr))*g_.width*.42f*(1.f-g_.smart*(1.f-widthPermission_));
+            const float sd=.5f*(dl-dr);
+            const float side=(.46f*sideBand_.tick(sd)+.35f*sideAir_.tick(sd))*g_.width*(1.f-g_.smart*(1.f-widthPermission_));
             left[i]=finish(l,wl+side);right[i]=finish(r,wr-side);
         }
         return true;
