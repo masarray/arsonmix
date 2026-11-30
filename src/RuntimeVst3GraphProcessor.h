@@ -222,6 +222,52 @@ public:
         serviceRecovery();
         return requestFreshState();
     }
+    // Only the detached retained-owner transaction may call this method,
+    // with both graph render and processor permits held. A latency fault
+    // revokes PCM, not the authoritative worker's current binary state.
+    // Never relax the ordinary live Save/Show receipt gate.
+    FreshState captureDetachedState(juce::MemoryBlock& out) {
+        out.reset();
+        if(reprepare_.load(std::memory_order_acquire))return FreshState::rejected;
+        if(offeredToAudio_){
+            // No AUDIO reader can enter under the caller's permits. If
+            // still offered, revoke the unconsumed pointer before retiring
+            // its mapping; otherwise settle the exact adoption receipt.
+            if(offered_.exchange(nullptr,std::memory_order_acq_rel)){
+                offeredToAudio_=false;discardLatencyCandidate();
+            }else{
+                serviceRecovery();
+                if(offeredToAudio_)return FreshState::pending;
+            }
+        }
+        const bool latency=latencyReprepare_.load(std::memory_order_acquire)||
+            active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire);
+        if(!latency){
+            const auto status=prepareDetachedStateCapture();
+            if(status==FreshState::ready)getStateInformation(out);
+            return status;
+        }
+        latencyReprepare_.store(true,std::memory_order_release);
+        freshStateReady_=false;
+        if(latencyFromCheckpoint_||!active_->ready())return FreshState::rejected;
+        // A detached session restores at its newly verified device format.
+        // Do not start/retain a speculative worker at the obsolete format.
+        if(pending_)discardLatencyCandidate();
+        if(active_->shared()->editorOpen.load(std::memory_order_acquire))
+            requestEditorClose();
+        if(latencyStateReady_&&Clock::now()>=latencyStateExpires_)latencyStateReady_=false;
+        serviceLatencyStateCapture();
+        if(latencyFromCheckpoint_||!active_->ready())return FreshState::rejected;
+        if(!latencySourceCurrent())return FreshState::pending;
+        out=checkpoint_;
+        if(!latencySourceCurrent()||Clock::now()>=latencyStateExpires_||out.isEmpty()){
+            out.reset();latencyStateReady_=false;return FreshState::pending;
+        }
+        // Single-use receipt. Keep recovery checkpoint but require a new
+        // verified capture for any subsequent detached transaction.
+        latencyStateReady_=false;
+        return FreshState::ready;
+    }
     bool needsReprepare() const noexcept{return reprepare_.load(std::memory_order_acquire)||
         latencyReprepare_.load(std::memory_order_acquire);}
     Host::Fault fault() const noexcept{return host_.fault();}
@@ -450,6 +496,7 @@ private:
                !active_->shared()->editorOpen.load(std::memory_order_acquire)&&
                receipt.stateRevision==active_->shared()->parameterRevision.load(std::memory_order_acquire)){
                 checkpoint_=std::move(receipt.state);latencyStateRevision_=receipt.stateRevision;latencyStateReady_=true;
+                latencyStateExpires_=Clock::now()+std::chrono::seconds(10);
             }else{
                 latencyStateReady_=false;checkpointNotBefore_=Clock::now()+std::chrono::seconds(1);
             }
@@ -587,7 +634,7 @@ private:
     EditorResult editorResult_=EditorResult::idle;
     bool closeRequested_=false,captureAfterClose_=false,editorWasOpen_=false;
     bool freshStateReady_=false;
-    Clock::time_point freshStateExpires_{},checkpointNotBefore_{};
+    Clock::time_point freshStateExpires_{},checkpointNotBefore_{},latencyStateExpires_{};
     std::uint64_t freshStateRevision_=0,observedStateRevision_=0;
     std::vector<ParameterEdit> parameters_;
     std::size_t parameterCursor_=0,inflightParameter_=0;

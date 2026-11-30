@@ -1113,3 +1113,20 @@ test('logical output UI exposes live external clear only and revalidates confirm
  assert.match(ui,/if\(before!==draft\(\)\|\|!current\(\)\)return/);
  assert.match(ui,/disconnect\?"Clear output":"Apply output"/);
 });
+
+test('detached isolated latency state capture does not weaken live Show gate',()=>{
+ const proxy=read('src/RuntimeVst3GraphProcessor.h');
+ const detached=proxy.split('FreshState captureDetachedState(')[1].split('bool needsReprepare()')[0];
+ assert.match(detached,/if\(reprepare_\.load\(std::memory_order_acquire\)\)return FreshState::rejected/);
+ assert.match(detached,/if\(latencyFromCheckpoint_\|\|!active_->ready\(\)\)return FreshState::rejected/);
+ assert.match(detached,/if\(pending_\)discardLatencyCandidate\(\)/);
+ assert.match(detached,/serviceLatencyStateCapture\(\)/);
+ assert.match(detached,/if\(!latencySourceCurrent\(\)\|\|Clock::now\(\)>=latencyStateExpires_/);
+ assert.doesNotMatch(detached,/candidate->start|processBlock\(/);
+ const live=proxy.split('bool stateSnapshotQuiescent()')[1].split('enum class FreshState')[0];
+ assert.match(live,/!needsReprepare\(\)&&fault\(\)==Host::Fault::none/);
+ const step=read('src/LiveDryRoutingLab.h').split('juce::String stepRetainedMixerCapture(')[1].split('++c.slot;')[0];
+ assert.ok(step.indexOf('RealtimeRenderPermit permit(rendering_)')<step.indexOf('captureDetachedState(bytes)'));
+ assert.ok(step.indexOf('RealtimeRenderPermit processorPermit')<step.indexOf('captureDetachedState(bytes)'));
+ assert.ok(step.lastIndexOf('retainedCaptureCurrent(c)')>step.indexOf('captureDetachedState(bytes)'));
+});

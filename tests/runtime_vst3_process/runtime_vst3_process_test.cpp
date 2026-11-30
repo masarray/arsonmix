@@ -596,6 +596,30 @@ int main(int argc,char** argv){
         controlOwner->serviceRecovery();
         assert(controlOwner->needsReprepare()&&controlOwner->fault()==Host::Fault::latencyChanged);
         assert(bank.latencySamples(affected.id)==64);
+        // Device detaches here: no AUDIO callback can consume a new worker.
+        // Live Show must still fail closed; detached capture preserves the
+        // actual edited vendor state, then prepares at a different format.
+        assert(controlOwner->requestFreshState()==Fresh::rejected);
+        juce::MemoryBlock detachedLatency;
+        assert(!lease->tryCaptureState(detachedLatency));
+        await([&]{return controlOwner->captureDetachedState(detachedLatency)==Fresh::ready;},20s);
+        assert(!detachedLatency.isEmpty()&&!controlOwner->stateSnapshotQuiescent());
+        auto detachedWorker=std::make_unique<RuntimeVst3Process>();
+        assert(detachedWorker->start(workerExecutable,desc,44100.,128,detachedLatency));
+        await([&]{return detachedWorker->serviceStartup();},15s);
+        auto detachedProxy=RuntimeVst3GraphProcessor::create(workerExecutable,desc,44100.,128,
+            detachedLatency,std::move(detachedWorker),Host::Fallback::alignedDry);
+        assert(detachedProxy&&detachedProxy->getLatencySamples()==272);
+        juce::AudioBuffer<float> detachedPcm(2,128);juce::MidiBuffer detachedMidi;
+        for(int block=0;block<8;++block){
+            for(int i=0;i<128;++i){detachedPcm.setSample(0,i,.125f);detachedPcm.setSample(1,i,-.125f);}
+            detachedProxy->processBlock(detachedPcm,detachedMidi);
+            await([&]{return slotState(detachedProxy->activeSharedForControl()->pcm,Box::ready);});
+        }
+        assert(std::abs(detachedPcm.getSample(0,127)-.5f)<1.e-6f);
+        assert(std::abs(detachedPcm.getSample(1,127)+.5f)<1.e-6f);
+        detachedProxy.reset();
+        std::cout<<"DETACHED_CHANGED_VENDOR_LATENCY_FRESH_STATE_AND_FORMAT_PASS\n";
         std::unique_ptr<RuntimeVst3GraphProcessor> replacement;
         await([&]{
             controlOwner->serviceRecovery();
