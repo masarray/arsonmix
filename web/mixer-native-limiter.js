@@ -44,12 +44,12 @@ style.textContent=`
 #mxNativeLimiter .mx-lim-meter .meter-box .vu-scale{position:absolute!important;inset:0 0 0 calc(var(--lim-led-width) + 2px)!important;width:auto!important;min-width:0!important;max-width:none!important;height:auto!important;flex:none!important;margin:0!important;box-sizing:border-box!important}
 #mxNativeLimiter .mx-lim-meter .vu-tick .mx-lim-tick-label{position:absolute!important;display:block!important;left:5px!important;right:4px!important;top:-5px!important;width:auto!important;min-width:0!important;max-width:none!important;height:10px!important;line-height:10px!important;text-align:right!important;font:700 9px/10px var(--lim-ui)!important;letter-spacing:0!important;color:#b7cbd2!important;white-space:nowrap!important;overflow:visible!important;transform:none!important}
 #mxNativeLimiter .mx-lim-meter .meter-box .vu-bars{position:absolute!important;inset:0 auto 0 0!important;width:var(--lim-led-width)!important;min-width:var(--lim-led-width)!important;max-width:var(--lim-led-width)!important;height:auto!important;flex:none!important;justify-content:center!important;margin:0!important;box-sizing:border-box!important;border:0!important;border-radius:0!important;box-shadow:none!important;background:transparent!important}
-#mxNativeLimiter .mx-lim-meter output{color:#d7f1ed;font:700 10px/1.2 var(--lim-digital);font-variant-numeric:tabular-nums;white-space:nowrap}
+#mxNativeLimiter .mx-lim-meter output{color:#d7f1ed;font:700 10px/1.2 var(--lim-digital)!important;font-family:var(--lim-digital)!important;font-variant-numeric:tabular-nums;white-space:nowrap}
 #mxNativeLimiter .mx-lim-meter-read{display:flex;justify-content:center;gap:4px;white-space:nowrap}
 #mxNativeLimiter .mx-lim-meter small{font-size:9px;color:#9eb4bd;white-space:nowrap}
 #mxNativeLimiter .mx-lim-gr .meter-box{width:56px!important;min-width:56px!important;max-width:56px!important;--lim-led-width:24px}
 #mxNativeLimiter .mx-lim-gr .meter-lane{transform:rotate(180deg);--meter-led-ramp:linear-gradient(to top,#e6b279,#ec805c 56%,#e34d40)!important}
-#mxNativeLimiter .mx-lim-gr output{color:var(--amber);font-size:14px}
+#mxNativeLimiter .mx-lim-gr output{color:var(--amber);font-size:14px!important}
 #mxNativeLimiter .mx-lim-deck{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(70px,.85fr);align-items:start;gap:4px;padding:5px 0 0}
 #mxNativeLimiter .mx-lim-knob{--knob-light:var(--accent);display:grid;grid-template-rows:16px var(--dial-size) 25px;justify-items:center;align-items:center;gap:3px;min-width:0}
 #mxNativeLimiter .mx-lim-knob[data-knob=thresholdDb]{--knob-light:var(--amber)}
@@ -70,7 +70,8 @@ style.textContent=`
 #mxNativeLimiter .mx-lim-dial[aria-disabled=true]{cursor:default}
 #mxNativeLimiter .mx-lim-dial[aria-disabled=true] .mx-lim-arc-active,#mxNativeLimiter .mx-lim-dial[aria-disabled=true] .mx-lim-arc-core{opacity:.13}
 #mxNativeLimiter .mx-lim-readout{width:min(88px,100%);height:25px;display:flex;align-items:center;justify-content:center;gap:3px;padding:0 3px;border-radius:3px;background:linear-gradient(#080f13,#142127);border:1px solid #142129;box-shadow:inset 0 1px 3px #000b}
-#mxNativeLimiter .mx-lim-readout input{flex:0 1 auto;width:4.8ch;field-sizing:content;min-width:2ch;max-width:100%;height:23px!important;min-height:23px!important;appearance:textfield;text-align:center;font:700 13px/1.2 var(--lim-digital)!important;font-variant-numeric:tabular-nums;background:transparent!important;border:0!important;color:#dff5f2!important;padding:1px 0!important;box-shadow:none!important}
+#mxNativeLimiter .mx-lim-readout input{flex:0 1 auto;width:4.8ch;min-width:2ch;max-width:100%;height:23px!important;min-height:23px!important;appearance:textfield;text-align:center;font:700 13px/1.2 var(--lim-digital)!important;font-variant-numeric:tabular-nums;background:transparent!important;border:0!important;color:#dff5f2!important;padding:1px 0!important;box-shadow:none!important}
+@supports(field-sizing:content){#mxNativeLimiter .mx-lim-readout input{width:auto;field-sizing:content}}
 #mxNativeLimiter .mx-lim-readout input::-webkit-inner-spin-button,#mxNativeLimiter .mx-lim-readout input::-webkit-outer-spin-button{appearance:none;margin:0}
 #mxNativeLimiter [data-knob=gainDb] input{color:#a7f5e4!important;font-weight:700!important}
 #mxNativeLimiter [data-knob=thresholdDb] input{color:#f3c393!important}
@@ -104,12 +105,12 @@ style.textContent=`
 #mxNativeLimiter .mx-lim-loudness{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;background:#0a151a;border:0;border-radius:0;overflow:hidden}
 #mxNativeLimiter .mx-lim-main-readout .mx-lim-loudness{grid-column:1/-1}
 #mxNativeLimiter .mx-lim-reading{padding:5px 1px 3px;text-align:center;color:#b0c3cb;font-size:9px;white-space:nowrap}
-#mxNativeLimiter .mx-lim-reading output{display:block;color:#dbf0ed;font:700 14px/1.25 var(--lim-digital);font-variant-numeric:tabular-nums}
+#mxNativeLimiter .mx-lim-reading output{display:block;color:#dbf0ed;font:700 14px/1.25 var(--lim-digital)!important;font-family:var(--lim-digital)!important;font-variant-numeric:tabular-nums}
 #mxNativeLimiter .mx-lim-reading[data-key=s] output,#mxNativeLimiter .mx-lim-reading[data-key=i] output{color:#9deada}
 #mxNativeLimiter [data-maxgr]{font-size:10px;color:var(--amber);white-space:nowrap}
 #mxNativeLimiter .mx-lim-main-readout [data-reset]{min-height:20px!important;padding:2px 6px!important;font-size:10px!important}
 #mxNativeLimiter .mx-lim-advanced{flex:1;min-width:0;margin:0;border:0}
-#mxNativeLimiter .mx-lim-statusbar{display:flex;align-items:flex-start;gap:9px;padding:3px 10px;background:var(--lim-dark-metal);box-shadow:0 -2px 3px #0004;border:0}
+#mxNativeLimiter .mx-lim-statusbar{display:flex;align-items:flex-start;gap:9px;padding:3px 10px;background:var(--lim-dark-metal);box-shadow:none;border:0!important}
 #mxNativeLimiter .mx-lim-statusbar .mx-lim-meta{line-height:20px;flex:none}
 #mxNativeLimiter .mx-lim-advanced summary{font-size:10px;color:#b0c2c9;padding:4px 0;cursor:pointer}
 #mxNativeLimiter .mx-lim-options{display:grid;grid-template-columns:minmax(130px,1fr) minmax(0,1.5fr);gap:6px;padding:3px 0;color:#b4c2c3}

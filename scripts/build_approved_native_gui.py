@@ -434,6 +434,8 @@ def resource_header(files: list[Path], root: Path) -> str:
             mime = "text/javascript"
         elif file.suffix == ".css":
             mime = "text/css"
+        elif file.suffix == ".woff2":
+            mime = "font/woff2"
         condition = '(path == "/" || path == "/index.html")' if uri == "/index.html" else f"(path == {json.dumps(uri)})"
         lines.extend([
             f"    if {condition}",

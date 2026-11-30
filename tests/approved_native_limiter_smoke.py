@@ -96,6 +96,11 @@ def main():
               document.fonts.load('700 13px "Armix Limiter Digital"','-12.0')]);
               return f.every(xs=>xs.length===1&&xs[0].status==='loaded');}"""),"both embedded typefaces must load"
             assert panel.locator(".mx-lim-readout input").first.evaluate("e=>getComputedStyle(e).textAlign==='center' && getComputedStyle(e).fontFamily.includes('Armix Limiter Digital')")
+            assert panel.locator(".mx-lim-measure output").evaluate_all("es=>es.length===8&&es.every(e=>getComputedStyle(e).fontFamily.includes('Armix Limiter Digital'))"),"all meter and loudness numerals must use embedded digital face"
+            assert panel.locator(".mx-lim-readout").evaluate_all("""es=>es.every(e=>{
+              const r=e.getBoundingClientRect(),v=Array.from(e.children).filter(x=>!x.hidden).map(x=>x.getBoundingClientRect());
+              return v.length>0&&Math.abs((v[0].left+v.at(-1).right-r.left-r.right)/2)<=2;
+            })"""),"numeric value and unit group must be centered"
             assert panel.locator(".mx-lim-head").evaluate("e=>getComputedStyle(e).borderBottomWidth==='0px' && getComputedStyle(e).backgroundImage.includes('geq31-brushed-metal')")
             assert panel.locator(".mx-lim-statusbar .mx-lim-status").count()==1
             assert panel.locator(".mx-lim-style").evaluate("e=>getComputedStyle(e).columnGap==='1px' && getComputedStyle(e).paddingLeft==='1px'")
