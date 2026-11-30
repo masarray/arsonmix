@@ -4892,8 +4892,14 @@ private:
                 previousMonitor&&!operatorOutputMuted_};
         };
         const auto start=monotonicMilliseconds();
-        const auto finishApply=[this,send,typeName,start,previousMonitor,resumeStream]
+        const bool journaled=!Apply::isMappingOnly(prepared);
+        const bool priorDeviceQuarantine=startupDeviceQuarantined_;
+        const auto finishApply=[this,send,typeName,start,previousMonitor,resumeStream,
+                                journaled,priorDeviceQuarantine]
                 (const Apply::ApplyResult& result,bool readDevice=true) {
+            if(journaled&&result.state!=Apply::Outcome::deferred)
+                finishExplicitDeviceTransaction(result.state==Apply::Outcome::accepted||
+                    result.state==Apply::Outcome::restored,priorDeviceQuarantine||!readDevice);
             switch(result.state) {
             case Apply::Outcome::rejected:
                 return send(false,"REJECTED",result.error);
@@ -4937,15 +4943,7 @@ private:
             case Apply::Outcome::restored:
             case Apply::Outcome::recoveryRequired: {
                 const bool restored=result.state==Apply::Outcome::restored;
-                if(restored){
-                    asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
-                    // The old binding is positively verified, including the
-                    // rollback mixer; clear the journal only after its save.
-                    if(startupDeviceQuarantined_){
-                        deviceSettingsDirty_=true;
-                        startupDeviceRecoveryClearing_=true;
-                    }
-                }
+                if(restored)asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
                 diagnostics_.record("CUSTOM_AUDIO_APPLY_FAIL",result.error+" | rollback="+
                     (restored?"RESTORED":"RECOVERY_REQUIRED")+" | "+
                     juce::String(static_cast<int>(monotonicMilliseconds()-start))+" ms");
@@ -5001,7 +4999,7 @@ private:
         // Explicit Apply can hang in close/open/rollback just like automatic
         // recovery. Guard before the first driver mutation, including
         // abandonPendingDirectRestoreForSetup. Mapping-only never reopens.
-        if(!Apply::isMappingOnly(prepared)&&!armExplicitDeviceTransaction())
+        if(journaled&&!armExplicitDeviceTransaction())
             return send(false,"RECOVERY_REQUIRED",startupError_,false,false);
         const auto result=deviceApply_.execute(engine_.devices(),prepared,{
             [this] {
@@ -5012,7 +5010,7 @@ private:
             },
             [this] {engine_.beginManualAudioSetup();},
             [this,previousMixerBound,send,typeName,start,streamGeneration,prepared,
-             finishLiveApply,&liveApplyDeferred](MixerBindingMode mode) -> Apply::BindResult {
+             finishLiveApply,priorDeviceQuarantine,journaled,&liveApplyDeferred](MixerBindingMode mode) -> Apply::BindResult {
                 // Do not classify a new transaction using an old restore error.
                 mixerSessionError_.clear();
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
@@ -5039,8 +5037,9 @@ private:
                         prepared.requested.playback==prepared.before.outputDeviceName;
                     auto parked=sameAsio?retainedSecondaryContinuity():std::optional<SecondaryContinuity>{};
                     const auto error=startOfflineRuntimeRestore(mode,false,
-                        [this,send,typeName,start,streamGeneration,parked=std::move(parked)]
+                        [this,send,typeName,start,streamGeneration,priorDeviceQuarantine,journaled,parked=std::move(parked)]
                         (bool restored,const juce::String& failure) mutable {
+                            if(journaled)finishExplicitDeviceTransaction(restored,priorDeviceQuarantine);
                             if(restored){
                                 startupError_.clear();
                                 deviceSettingsDirty_=true;
@@ -5750,6 +5749,7 @@ private:
             return emitNotice("ASIO control panel unavailable · refresh Audio I/O and try again",true);
         auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::setupDialog);
         if(!lease)return emitNotice("Audio device is busy · try again",true);
+        const bool priorDeviceQuarantine=startupDeviceQuarantined_;
         if(!armExplicitDeviceTransaction())return emitNotice(startupError_,true);
         const bool resume=engine_.wantsMainContinuation()&&!operatorOutputMuted_;
         const auto driverName=device->getName();
@@ -5784,6 +5784,7 @@ private:
         const bool sameDriver=returned && returned->isOpen() &&
             manager.getCurrentAudioDeviceType()=="ASIO" && returned->getName()==driverName;
         const bool recovered=sameDriver && finishAudioSetupAndRecoverMixer();
+        finishExplicitDeviceTransaction(recovered,priorDeviceQuarantine);
         if(recovered){
             deviceSettingsDirty_=true;startupError_.clear();
             if(startupDeviceQuarantined_)startupDeviceRecoveryClearing_=true;
@@ -14172,6 +14173,20 @@ private:
         // Never clear evidence while the current device remains unverified.
         startupDeviceRecoveryClearing_=false;
         return true;
+    }
+    void finishExplicitDeviceTransaction(bool verified,bool preservePrior) {
+        if(verified){
+            // Even an exact rollback must persist the verified profile
+            // before releasing crash evidence.
+            deviceSettingsDirty_=true;
+            startupDeviceRecoveryClearing_=true;
+            return;
+        }
+        if(preservePrior||automaticDriverLifecycleBlocked())return;
+        // A normal returned error is not a crash. Keep automatic recovery
+        // available instead of requiring manual intervention forever.
+        if(startupDeviceGuard_.complete())startupDeviceQuarantined_=false;
+        else diagnostics_.record("EXPLICIT_DEVICE_JOURNAL_IO","Cannot clear returned driver transaction journal");
     }
     bool armStartupDeviceOpen() {
         if(startupDeviceGuard_.arm())return true;

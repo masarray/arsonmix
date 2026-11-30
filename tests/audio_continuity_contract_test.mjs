@@ -1053,8 +1053,12 @@ test('explicit device mutation journals before driver code and clears only after
  const guard=read('src/StartupVst3RecoveryGuard.h');
  assert.match(guard,/bool armExplicitRetry\(\) \{\s*if\(!safePaths\(\)\)return false;\s*if\(interrupted\(\)\)return marker_\.existsAsFile\(\);/);
  const apply=main.split('void applyCustomAudioDevice(')[1].split('// A Windows native Explorer picker')[0];
- assert.ok(apply.indexOf('!Apply::isMappingOnly(prepared)&&!armExplicitDeviceTransaction()')<apply.indexOf('deviceApply_.execute(engine_.devices(),prepared'));
- assert.match(apply,/if\(restored\)\{\s*asioRecoveryEpoch_=[\s\S]*?startupDeviceRecoveryClearing_=true;/);
+ assert.ok(apply.indexOf('if(journaled&&!armExplicitDeviceTransaction())')<apply.indexOf('deviceApply_.execute(engine_.devices(),prepared'));
+ assert.match(apply,/const bool journaled=!Apply::isMappingOnly\(prepared\)/);
+ assert.match(apply,/finishExplicitDeviceTransaction\(result.state==Apply::Outcome::accepted\|\|\s*result.state==Apply::Outcome::restored,priorDeviceQuarantine\|\|!readDevice\)/);
+ const finish=main.split('void finishExplicitDeviceTransaction(')[1].split('bool armStartupDeviceOpen()')[0];
+ assert.ok(finish.indexOf('if(preservePrior||automaticDriverLifecycleBlocked())return;')<finish.indexOf('startupDeviceGuard_.complete()'));
+ assert.match(finish,/if\(verified\)\{[\s\S]*?startupDeviceRecoveryClearing_=true;\s*return;/);
  assert.match(main,/if\(!armExplicitDeviceTransaction\(\)\)return emitNotice\(startupError_,true\);/);
  const save=main.split('void persistApprovedAudioSettings(')[1].split('void timerCallback() override')[0];
  assert.match(save,/profile\.loadFileAsString\(\)!=text\|\|!startupDeviceGuard_\.complete\(\)/);
