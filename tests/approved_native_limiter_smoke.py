@@ -79,6 +79,24 @@ def main():
             assert panel.locator("img").count()==4
             assert panel.locator("img").evaluate_all("imgs=>imgs.every(i=>i.complete&&i.naturalWidth>0)")
             assert panel.locator("canvas").evaluate("c=>c.width>100&&c.height>100")
+            # Geometry is a contract, not a visual guess: common dial, label and readout rows.
+            def aligned(selector):
+                boxes=panel.locator(selector).evaluate_all("es=>es.map(e=>{const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height]})")
+                assert len(boxes)==4,boxes
+                assert max(x[1] for x in boxes)-min(x[1] for x in boxes)<=1,boxes
+                return boxes
+            dial_boxes=aligned(".mx-lim-dial")
+            assert max(x[2] for x in dial_boxes)-min(x[2] for x in dial_boxes)<=1,dial_boxes
+            assert min(x[2] for x in dial_boxes)>=66,dial_boxes
+            aligned(".mx-lim-knob > label")
+            aligned(".mx-lim-knob input:not([hidden]), .mx-lim-auto-value:not([hidden])")
+            assert panel.locator(".mx-lim-arc-core").count()==4
+            assert panel.locator(".mx-lim-measure .mx-lim-loudness").count()==1
+            assert panel.evaluate("p=>p.scrollWidth<=p.clientWidth+1"),"no horizontal overflow"
+            # Verify native Canvas actually uses cubic drawing, not only a CSS skin.
+            page.evaluate("""()=>{const c=document.querySelector('#mxNativeLimiter canvas').getContext('2d');
+              const original=c.bezierCurveTo;window.__limCubicCalls=0;
+              c.bezierCurveTo=function(...args){window.__limCubicCalls++;return original.apply(this,args);};}""")
             library=request("nativeBuiltinFxUserPreset")
             assert library["operation"]=="list"
             emit(page,"arMixBuiltinFxPresetResult",{**library,"status":"OK","items":[{"id":user_id,"name":"Reference Clean","category":"My Presets"}]})
@@ -121,6 +139,7 @@ def main():
             # Capture the default operator surface before exercising secondary controls.
             for i in range(50):
                 reply(settings,batch=8)
+            assert page.evaluate("()=>window.__limCubicCalls>0"),"smooth peak path must render"
             panel.screenshot(path=f"limiter-hardware-primary-{width}-{dpr}.png")
             panel.locator(".mx-lim-advanced summary").click()
             panel.locator("[data-lock]").click()
