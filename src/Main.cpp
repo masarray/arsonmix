@@ -10,6 +10,7 @@
 #include "../integration/ApprovedNativeRuntimeSnapshot.h"
 #include "../integration/ApprovedNativeControlIntent.h"
 #include "LiveAudioEngine.h"
+#include "NativeSoundPadController.h"
 #include "../engine/builtin_fx/GuitarRigEditor.h"
 #include "NativeSessionToken.h"
 #include "ArSonMixStartupSplash.h"
@@ -813,6 +814,7 @@ public:
         hotkeys_.setHandler([this](const armix::hotkey::Mapping& mapping) {
             fireNativeHotkey(mapping);
         });
+        if(!updaterProbeMode_)soundPad_.restore(); // local pad bank, never autoplay
         restorePlayerLibrary(); // portable, local song paths only; NEVER autoplay on launch
         catalog_.onChanged = [this]
         {
@@ -1065,6 +1067,8 @@ public:
 #endif
         orbit_.stop();
         catalog_.onChanged = nullptr;
+        soundPadChooser_.reset();
+        soundPad_.finish();
         playerWindow_.reset(); // GUI only, before engine/relay teardown
         closeAllPluginEditors();
         // Shutdown is the ONE place where the mixer event relay is detached.
@@ -1126,6 +1130,10 @@ private:
     bool maximisedBeforeOperatorFullscreen_=false;
     bool topmostBeforeOperatorFullscreen_=false;
     LiveAudioEngine engine_;
+    armix::soundpad::NativeSoundPadController soundPad_{engine_,settingsDirectory().getChildFile("soundpad-bank-v1.json")};
+    std::unique_ptr<juce::FileChooser> soundPadChooser_;
+    std::uint64_t soundPadPublished_=0;
+    bool soundPadSubscribed_=false;
     VstOrbitController orbit_;
     // The exact native ChannelId/insert identity retains its VST3 owner
     // while Orbit's JUCE message-thread timer holds raw parameter pointers.
@@ -7947,9 +7955,42 @@ private:
         }
     }
 
+    void publishSoundPad(bool force=false){
+        if(!soundPadSubscribed_||!browser_.loaded)return;
+        if(force||soundPadPublished_!=soundPad_.revision()){
+            soundPadPublished_=soundPad_.revision();
+            browser_.emitEventIfBrowserIsVisible("arMixSoundPadState",soundPad_.snapshot(false));
+        }
+    }
+    void handleSoundPad(const juce::String& action,const juce::var& args){
+        if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
+        if(action=="soundPadQuery"){soundPadSubscribed_=true;publishSoundPad(true);return;}
+        if(action=="soundPadUnsubscribe"){soundPadSubscribed_=false;return;}
+        if(action=="soundPadLoad"){
+            const auto raw=args.getProperty("pad",{});
+            if(!raw.isInt()||static_cast<int>(raw)<0||static_cast<int>(raw)>=8||soundPadChooser_)return;
+            const auto pad=static_cast<std::size_t>(static_cast<int>(raw));
+            soundPadChooser_=std::make_unique<juce::FileChooser>("Load SoundPad sample",
+                juce::File::getSpecialLocation(juce::File::userMusicDirectory),
+                "*.wav;*.aif;*.aiff;*.mp3;*.flac;*.ogg",true);
+            soundPadChooser_->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,
+                [safe=juce::Component::SafePointer<ConsoleWindow>(this),pad](const juce::FileChooser& picker){
+                    if(!safe)return;
+                    const auto file=picker.getResult();
+                    if(file!=juce::File{})safe->soundPad_.load(pad,file);
+                    safe->publishSoundPad(true);
+                    juce::MessageManager::callAsync([safe]{if(safe)safe->soundPadChooser_.reset();});
+                });
+            return;
+        }
+        const bool allow=!operatorOutputMuted_&&!deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_;
+        (void)soundPad_.command(action,args,allow);
+        publishSoundPad();
+    }
     void onAction (const juce::var& args)
     {
         auto action = args.getProperty ("action", {}).toString();
+        if(action.startsWith("soundPad"))return handleSoundPad(action,args);
         if(pendingPhysicalBusPatch_&&(action=="monitor"||action=="secondaryOutputArm"||
            action=="secondaryOutputStop"||action=="audioDeviceApply"||action=="audioSetup"||
            action=="audioDriverPanel") &&
@@ -12828,6 +12869,7 @@ private:
         servicePendingPhysicalBusPatch();
         serviceRackTransition();
         if(deviceApply_.busy())return; // a vendor modal loop may re-enter JUCE
+        if(!updaterProbeMode_){soundPad_.service();publishSoundPad();}
         if(pendingSecondaryStop_) {
             auto stop=std::move(*pendingSecondaryStop_);
             pendingSecondaryStop_.reset();
