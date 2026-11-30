@@ -2374,7 +2374,21 @@ static void verifyNativeLimiterOrderedRack(){
         return l.back();
     };
     const float ceiling=static_cast<float>(armix::builtin_fx::limiter::Prepared::make({0,-6,180,armix::builtin_fx::limiter::Style::natural,true},48000)->ceiling());
-    assert(near(render(source,2),2*ceiling)&&near(render(ret,2),ceiling)&&near(render(main,2),ceiling));
+    // The moved owner retains its gain envelope, including the previous
+    // deeper GR after reordering behind the gain insert. Compare every
+    // sample to the already qualified core with the same chronological PCM.
+    armix::builtin_fx::limiter::Core expected;
+    const auto prepared=armix::builtin_fx::limiter::Prepared::make({0,-6,180,armix::builtin_fx::limiter::Style::natural,true},48000);
+    assert(prepared&&expected.prepare(*prepared));
+    auto compareMoved=[&](ChannelId id,float input,float upstreamGain,float downstreamGain){
+        std::array<float,128> l{},r{},el{},er{};
+        l.fill(input);r.fill(-input*.5f);el.fill(input*upstreamGain);er.fill(-input*.5f*upstreamGain);
+        expected.process(el.data(),er.data(),128);
+        const auto heaps=heapCalls.load();bank(id,l.data(),r.data(),128);assert(heapCalls.load()==heaps);
+        for(unsigned i=0;i<l.size();++i){assert(l[i]==el[i]*downstreamGain&&r[i]==er[i]*downstreamGain);}
+        return l.back();
+    };
+    assert(near(compareMoved(source,2,1,2),2*ceiling)&&near(render(ret,2),ceiling)&&near(render(main,2),ceiling));
     assert(near(render(other,.25f),.25f)&&bank.latencySamples(source)==0&&bank.latencySamples(main)==0);
     auto edit=[&](ChannelId from,std::size_t slot,const juce::String& token,ChannelId to,std::size_t pos){
         DynamicChannelRoster next;Bank candidate;
@@ -2382,9 +2396,14 @@ static void verifyNativeLimiterOrderedRack(){
         roster=std::move(next);bank=std::move(candidate);
     };
     edit(source,0,a->instanceId,source,1);
-    assert(bank.retainsEditor(a)&&near(render(source,2),ceiling));
+    assert(bank.retainsEditor(a)&&near(compareMoved(source,2,2,1),ceiling));
     edit(source,1,a->instanceId,other,0);
-    assert(near(render(source,2),4)&&near(render(other,2),ceiling)&&bank.retainsEditor(a));
+    assert(near(render(source,2),4)&&bank.retainsEditor(a));
+    const auto moved=compareMoved(other,2,1,1);
+    // A reset at MOVE would immediately jump to the ceiling and fail PCM parity.
+    assert(moved>0&&moved<ceiling);
+    for(int i=0;i<250;++i)compareMoved(other,2,1,1);
+    assert(near(compareMoved(other,2,1,1),ceiling));
     edit(other,0,a->instanceId,{},0);
     assert(!bank.retainsEditor(a)&&near(render(other,2),2));
     assert(near(render(ret,2),ceiling)&&near(render(main,2),ceiling));
