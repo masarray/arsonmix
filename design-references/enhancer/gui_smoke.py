@@ -64,7 +64,7 @@ with sync_playwright() as pw:
   page.wait_for_function("Number(document.querySelector('#amount button').getAttribute('aria-valuenow'))>0")
   page.locator("#close").click()
   assert page.locator(".unit").is_hidden() and page.locator("#closed-preview").is_visible()
-  assert page.locator("#reopen").is_focused()
+  assert page.locator("#reopen").evaluate("(e)=>document.activeElement===e")
   assert not errs,errs
   page.close()
  # Narrow viewport visual layout and no perpetual animation.
