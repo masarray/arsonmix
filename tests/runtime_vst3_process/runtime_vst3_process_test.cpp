@@ -5,6 +5,7 @@
 #include "../../src/RuntimeVst3GraphProcessor.h"
 #include "../../engine/core/DynamicChannelFxLeaseBank.h"
 #include "../../src/RuntimeVst3SessionRestoreBatch.h"
+#include "../../src/NativeMixerSessionStore.h"
 #include <cassert>
 #include <iostream>
 #include <array>
@@ -189,12 +190,53 @@ int main(int argc,char** argv){
         armix::session::StoredInsert insert;
         insert.channel=armix::mixer::ChannelId{11};insert.slot=0;insert.catalogId="fixture.runtime";
         insert.path=desc.fileOrIdentifier;insert.uid=desc.uniqueId;insert.name=desc.name;
-        insert.instanceId="fixture-session-owner";insert.sha256=binary.sha256;
+        insert.instanceId="g5c-11";insert.sha256=binary.sha256;
         doc.inserts.push_back(insert);
-        auto clone=insert;clone.slot=1;clone.instanceId="fixture-session-clone";
+        auto clone=insert;clone.slot=1;clone.instanceId="g5c-12";
         doc.inserts.push_back(clone); // identical blob, separate worker/owner
+        // Exact Show container round-trip with a real VST3 state, a dynamic
+        // group, and stable EdgeIds, before staging the actual worker owners.
+        using namespace armix::mixer;
+        doc.id="11111111-2222-4333-8444-555555555555";
+        doc.savedMs=1762520000000LL;doc.acceptedRevision=52;doc.resumeMain=false;
+        doc.binding={"ASIO","Fixture ASIO","Fixture ASIO","3","3",48000.,64};
+        doc.outputs={2,0,1,-1,-1,false};
+        doc.request.physicalInputs=2;doc.request.maxFrames=64;
+        doc.request.sources.push_back({{11},0,1,true});
+        ChannelStripDefinition input,group,main;
+        input.id={11};input.role=ChannelRole::input;input.name="Vocal";
+        input.format=ProcessingFormat::stereo;
+        input.insertCatalogIds={"fixture.runtime","fixture.runtime"};
+        input.sends.push_back({{12},1.f,false,0.f,true,100});
+        group.id={12};group.role=ChannelRole::group;group.name="Vocal Group";
+        group.format=ProcessingFormat::stereo;
+        group.sends.push_back({{15},1.f,false,0.f,true,101});
+        main.id={15};main.role=ChannelRole::main;main.name="MAIN";
+        main.format=ProcessingFormat::stereo;
+        doc.legacyIds.inputs[0]=input.id;doc.legacyIds.main=main.id;
+        const std::vector<ChannelStripDefinition> rows{input,group,main};
+        assert(doc.roster.restoreExact(doc.acceptedRevision,rows));
+        const auto showFolder=dir.getChildFile("Shows").getChildFile("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
+        armix::session::NativeMixerSessionStore showStore(showFolder);
+        juce::String originalGeneration,versionGeneration,readGeneration;
+        assert(showStore.commit(doc,{binary},&originalGeneration).isEmpty());
+        const auto original=armix::session::Codec::encode(doc);
+        auto changed=doc;changed.masterGain=.4f;changed.savedMs+=1000;
+        assert(showStore.commit(changed,{binary},&versionGeneration).isEmpty());
+        assert(versionGeneration!=originalGeneration);
+        armix::session::MixerSessionDocument inspected,restoredDocument;
+        std::vector<armix::shows::BinaryState> binaries;
+        assert(showStore.inspectGeneration(false,inspected).isEmpty()&&inspected.masterGain==.4f);
+        assert(showStore.load(restoredDocument,binaries,&readGeneration).isEmpty());
+        assert(readGeneration==versionGeneration&&restoredDocument.masterGain==.4f);
+        assert(showStore.recoverPrevious().isNotEmpty()); // valid HEAD wins
+        assert(showFolder.getChildFile("MixerSession").getChildFile("HEAD").replaceWithText("damaged"));
+        assert(showStore.recoverPrevious(restoredDocument,binaries).isEmpty());
+        assert(armix::session::Codec::encode(restoredDocument)==original);
+        assert(binaries.size()==1&&binaries.front().bytes==binary.bytes);
+        doc=std::move(restoredDocument); // actual recalled canonical state
+        std::cout<<"CANONICAL_CHANNELID_SHOW_GENERATION_RECOVERY_PASS\n";
         Restore batch;
-        const std::vector<armix::shows::BinaryState> binaries{binary};
         juce::String error;
         std::thread io([&]{error=batch.stage(doc,binaries,workerExecutable,48000.,64,
             [](const juce::String&){return false;},cache);});

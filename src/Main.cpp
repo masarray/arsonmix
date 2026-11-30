@@ -13584,14 +13584,19 @@ private:
         DeferredLiveApply complete;
         std::uint64_t startedMs=0;
     };
-    bool ownsLiveApplyCapture(const LiveApplyCapture& job) {
-        using Binding=armix::session::MixerDeviceBindingPolicy;
+    bool liveApplyCaptureCurrent(const LiveApplyCapture& job) const {
         auto stamp=engine_.sessionCheckpointStamp();
         stamp.resumeMain=job.stamp.resumeMain; // STOP is independent of the FX document
-        if(stamp!=job.stamp||!engine_.retainedCaptureAllowed()||
-           engine_.retainedNativeEpoch()!=job.capture.ownerEpoch||
-           !engine_.directRouteAuthorized()||engine_.isGraphSwitchPending()||
-           vendorSafeRecoveryActive()||automaticDriverLifecycleBlocked())return false;
+        // Cooperative polling uses accepted/atomic state only. Never query a
+        // vendor driver repeatedly while waiting for a plug-in state receipt.
+        return stamp==job.stamp&&engine_.retainedCaptureAllowed()&&
+           engine_.retainedNativeEpoch()==job.capture.ownerEpoch&&
+           engine_.directRouteAuthorized()&&!engine_.isGraphSwitchPending()&&
+           !vendorSafeRecoveryActive()&&!automaticDriverLifecycleBlocked();
+    }
+    bool ownsLiveApplyCapture(const LiveApplyCapture& job) {
+        using Binding=armix::session::MixerDeviceBindingPolicy;
+        if(!liveApplyCaptureCurrent(job))return false;
         LiveAudioEngine::MixerBindingInspection current;
         return engine_.inspectNativeMixerSessionBinding(job.capture.document,current,job.mode).isEmpty()&&
             current.epoch==job.binding.epoch&&Binding::sameBinding(current.live,job.binding.live)&&
@@ -13610,12 +13615,13 @@ private:
         if(!pendingLiveApplyLease_)return;
         // Keep the original transaction while the existing cooperative
         // capture obtains fresh isolated state. Never wait on vendor IPC.
-        if(!ownsLiveApplyCapture(*job)){
+        if(!liveApplyCaptureCurrent(*job)){
             job->complete("Audio binding changed during retained Apply capture",false);
             return;
         }
         if(monotonicMilliseconds()-job->startedMs>=8000||mixerSessionWorker_.busy()){
-            job->complete("Retained Apply state capture timed out or was superseded",true);
+            job->complete("Retained Apply state capture timed out or was superseded",
+                          ownsLiveApplyCapture(*job));
             return;
         }
         bool done=false;

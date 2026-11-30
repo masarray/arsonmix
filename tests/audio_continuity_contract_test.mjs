@@ -1010,7 +1010,10 @@ test('live Apply obtains fresh retained FX receipts cooperatively before isolate
  assert.match(start,/scheduleLiveApplyCapture\(std::move\(job\)\)/);
  const step=main.split('void serviceLiveApplyCapture(')[1].split('juce::String beginLiveApplyCapture(')[0];
  assert.match(step,/if\(!pendingLiveApplyLease_\)return/);
- assert.ok(step.indexOf('ownsLiveApplyCapture(*job)')<step.indexOf('engine_.stepRetainedMixerCapture'));
+ assert.ok(step.indexOf('liveApplyCaptureCurrent(*job)')<step.indexOf('engine_.stepRetainedMixerCapture'));
+ const poll=main.split('bool liveApplyCaptureCurrent(')[1].split('bool ownsLiveApplyCapture(')[0];
+ assert.doesNotMatch(poll,/inspectNativeMixerSessionBinding|devices\(\)|getCurrentAudioDevice/);
+ assert.match(step,/if\(!done\)\{scheduleLiveApplyCapture\(job\);return;\}\s*if\(!ownsLiveApplyCapture\(\*job\)\)/);
  assert.match(step,/monotonicMilliseconds\(\)-job->startedMs>=8000/);
  assert.match(step,/if\(!done\)\{scheduleLiveApplyCapture\(job\);return;\}/);
  assert.match(step,/restoreSavedMixerSession\(false,job->mode,false,job->complete,\s*&deferred,&job->capture\)/);

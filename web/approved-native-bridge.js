@@ -5764,7 +5764,9 @@
         status("Show confirmation timed out · Browse Shows to verify");
         nativeToast("Show confirmation timed out · verify before retrying");
         controller?.subscribe();showControls();
-      },15000);
+      // Canonical Show may wait for isolated state capture or worker staging
+      // before its verified disk/readback receipt. Never replay on timeout.
+      },action==="routingDryShowSave"||action==="routingDryShowRecall"?30000:15000);
       showControls();status(message);
       backend.emitEvent("arMixAction",{action,requestId,...(value===undefined?{}:{value})});
     }
