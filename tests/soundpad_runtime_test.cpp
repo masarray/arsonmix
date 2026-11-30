@@ -1,0 +1,34 @@
+#include "../engine/soundpad/SoundPadRuntime.h"
+#include <array>
+#include <cassert>
+#include <thread>
+using Runtime=armix::soundpad::SoundPadRuntime;
+using Result=Runtime::Result;
+static Runtime::Clip clip(float value=.25f){return {std::vector<float>(128,value),std::vector<float>(128,-value)};}
+int main(){
+    Runtime r(8192,4); std::array<float,64> l{},rr{}; Runtime::Status s;
+    auto c=clip();auto a=r.assign(0,c);assert(a.result==Result::accepted);
+    assert(r.trigger(0,a.sequence,1.f).result==Result::accepted);
+    assert(r.render(l.data(),rr.data(),64));assert(r.status(s)&&s.active==1&&s.lastTrigger[0]>a.sequence);
+    auto replacement=clip(.5f);auto b=r.assign(0,replacement);assert(b.result==Result::accepted);
+    assert(r.ownedBytes()==2048);r.collect();assert(r.ownedBytes()==2048);
+    assert(r.trigger(0,a.sequence,1.f).result==Result::stale);
+    assert(r.trigger(0,b.sequence,1.f).result==Result::accepted);
+    assert(r.render(l.data(),rr.data(),64));r.collect();assert(r.ownedBytes()==1024);
+    for(std::size_t i=0;i<Runtime::capacity;++i)assert(r.trigger(0,b.sequence,1.f).result==Result::accepted);
+    assert(r.trigger(0,b.sequence,1.f).result==Result::full);r.stopAll();
+    for(int i=0;i<4;++i)assert(r.render(l.data(),rr.data(),64));
+    assert(r.status(s)&&s.active==0);
+    auto t=r.trigger(0,b.sequence,1.f);assert(t.result==Result::accepted);
+    assert(r.render(l.data(),rr.data(),64));assert(r.status(s)&&s.active==1&&s.lastTrigger[0]==t.sequence);
+    r.stopAll();auto post=r.trigger(0,b.sequence,1.f);assert(post.result==Result::accepted);
+    assert(r.render(l.data(),rr.data(),64));assert(r.status(s)&&s.active==1&&s.lastTrigger[0]==post.sequence);
+    auto bad=clip(2.f);assert(r.assign(0,bad).result==Result::invalid&&r.generation(0)==b.sequence);
+    Runtime::Clip big{std::vector<float>(2048),std::vector<float>(2048)};assert(r.assign(0,big).result==Result::budget);
+    for(int i=0;i<2000;++i){auto x=clip();assert(r.assign(0,x).result==Result::accepted);assert(r.render(l.data(),rr.data(),64));r.collect();assert(r.ownedBytes()==1024);assert(r.clear(0).result==Result::accepted);assert(r.render(l.data(),rr.data(),64));r.collect();assert(r.ownedBytes()==0);}
+    r.resetQuiescent();assert(r.ownedBytes()==0&&r.status(s)&&!s.active);assert(r.trigger(0,b.sequence,1.f).result==Result::stale);
+    Runtime concurrent(128*1024,4);std::atomic<bool> done{false};
+    std::thread audio([&]{std::array<float,64> x{},y{};while(!done.load())concurrent.render(x.data(),y.data(),64);for(int i=0;i<8;++i)concurrent.render(x.data(),y.data(),64);});
+    for(int i=0;i<10000;++i){auto x=clip();auto p=concurrent.assign(i%8,x);if(p.result==Result::accepted)concurrent.trigger(i%8,p.sequence,.5f);else assert(p.result==Result::full||p.result==Result::budget);if(i%17==0)concurrent.stopAll();concurrent.collect();}
+    done.store(true);audio.join();concurrent.collect();concurrent.resetQuiescent();assert(concurrent.ownedBytes()==0);
+}
