@@ -6056,7 +6056,7 @@
       // Readback has already projected the true graph; only now draw
       // the ORIGINAL 330ms V66 wire until its dot returns to source OUT.
       const stillConnected=scope?.wireEdges?.some(edge=>edge.enabled &&
-        edge.sourceId===held.uiSource && edge.destId===held.oldDest);
+        edge.id===held.uiEdge && edge.sourceId===held.uiSource && edge.destId===held.oldDest);
       if(!stillConnected)
         scope?.animateAcceptedWireRetract?.(held.uiSource,held.point);
       pendingNativeWireRetract=null;
@@ -6065,7 +6065,7 @@
     if(!plug)return;
     const from=uiByNativeId.get(plug.from),to=uiByNativeId.get(plug.to);
     if(from===undefined||to===undefined||to===scope?.master?.id)return;
-    scope?.kickWireSpring?.(from,to);
+    scope?.playAcceptedWireSpring?.(from,to);
   }
   // The schema-v6 controller owns accepted snapshots. This single bridge
   // cleanup drops only outstanding WebView intents from an older device or
@@ -6458,6 +6458,8 @@
       if(extraPending){settleAdditionalOutput(extraLive);paintAdditionalOutput();}
       // Telemetry often advances without a structural graph revision.
       paintNativeMeters(next);
+      if(confirmed?.operation==="APPLY_WIRE_TRANSACTION")
+        playAcceptedWireImpact(confirmed.payload.changes);
       if(startupWire)window.queueMicrotask(flushStartupWire);
       return;
     }
@@ -7762,7 +7764,7 @@
       // Only detached-to-blank receive bay is a reel. A retarget gets the
       // existing accepted plug spring, not a misleading unplug impulse.
       pendingNativeWireRetract=removal?{
-        uiSource,oldDest:oldDestId,point:{x:releasePoint.x,y:releasePoint.y},
+        uiSource,uiEdge:edge.id,oldDest:oldDestId,point:{x:releasePoint.x,y:releasePoint.y},
         nativeSource:String(nativeSource),nativeEdge:String(nativeEdge),
         primary:edge.kind==="primary",createdAt:performance.now()
       }:null;
