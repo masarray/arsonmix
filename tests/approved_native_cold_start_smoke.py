@@ -443,26 +443,32 @@ def main():
                 "action":"diagnosticRoute","value":"TOGGLE_MAIN_OUTPUT_TONE"}
             page.locator("[data-audio-close]").click()
             select_ribbon_workflow(page,"scenes")
+            def show_ack(event,payload):
+                request=page.evaluate("()=>window.__events.filter(e=>e.payload?.action?.startsWith('routingDryShow')).at(-1).payload")
+                assert request["requestId"].startswith("show-")
+                emit(page,event,{**payload,"requestId":request["requestId"]})
             show_click("Browse Shows")
             assert page.evaluate("()=>window.__events.at(-1).payload.action")=="routingDryShowList"
-            emit(page,"arMixNativeShowListAck",{"ok":True,"items":[
+            show_ack("arMixNativeShowListAck",{"ok":True,"items":[
                 {"id":show_id,"name":"Valid Performance","hasPrevious":True,"needsRecovery":False},
                 {"id":corrupt_id,"name":"Damaged HEAD","hasPrevious":True,"needsRecovery":True}]})
             assert show_select(show_id)=={"recall":True,"recover":True}
             assert show_select(corrupt_id)=={"recall":False,"recover":True}
             show_click("Recover Last Good")
             recovery=page.evaluate("()=>window.__events.at(-1).payload")
-            assert recovery=={"action":"routingDryShowRecover","value":corrupt_id}
+            assert recovery["requestId"].startswith("show-")
+            assert {k:v for k,v in recovery.items() if k!="requestId"}=={"action":"routingDryShowRecover","value":corrupt_id}
             assert not page.evaluate("()=>window.__events.some(e=>e.payload?.action==='monitor')")
-            emit(page,"arMixNativeShowRecoverAck",{"ok":True,"showId":corrupt_id})
+            show_ack("arMixNativeShowRecoverAck",{"ok":True,"showId":corrupt_id})
             assert page.evaluate("()=>window.__events.at(-1).payload.action")=="routingDryShowList"
-            emit(page,"arMixNativeShowListAck",{"ok":True,"items":[
+            show_ack("arMixNativeShowListAck",{"ok":True,"items":[
                 {"id":corrupt_id,"name":"Recovered Performance","hasPrevious":True,"needsRecovery":False}]})
             assert show_select(corrupt_id)["recall"] is True
             show_click("Recall Show")
             recalled=page.evaluate("()=>window.__events.at(-1).payload")
-            assert recalled=={"action":"routingDryShowRecall","value":corrupt_id}
-            emit(page,"arMixNativeShowRecallAck",{"ok":False,"error":"DEVICE_REBIND_REQUIRED"})
+            assert recalled["requestId"].startswith("show-")
+            assert {k:v for k,v in recalled.items() if k!="requestId"}=={"action":"routingDryShowRecall","value":corrupt_id}
+            show_ack("arMixNativeShowRecallAck",{"ok":False,"error":"DEVICE_REBIND_REQUIRED"})
             # Clean menu omits operation status; rejection must remain actionable.
             rejected_text="Change not applied · Open Audio I/O and rebind the device"
             assert page.locator("#info").inner_text()==rejected_text
@@ -472,22 +478,24 @@ def main():
             assert not page.evaluate("()=>window.__events.some(e=>e.payload?.action==='monitor')")
             assert show_select(corrupt_id)=={"recall":True,"recover":True}
             show_click("Save New Version")
-            assert page.evaluate("()=>window.__events.at(-1).payload")=={
+            updated=page.evaluate("()=>window.__events.at(-1).payload")
+            assert updated["requestId"].startswith("show-")
+            assert {k:v for k,v in updated.items() if k!="requestId"}=={
                 "action":"routingDryShowSave","value":corrupt_id}
-            emit(page,"arMixNativeShowSaveAck",{"ok":True,"showId":corrupt_id})
+            show_ack("arMixNativeShowSaveAck",{"ok":True,"showId":corrupt_id})
             assert page.evaluate("()=>window.__events.at(-1).payload.action")=="routingDryShowList"
-            emit(page,"arMixNativeShowListAck",{"ok":True,"items":[
+            show_ack("arMixNativeShowListAck",{"ok":True,"items":[
                 {"id":corrupt_id,"name":"Recovered Performance","hasPrevious":True,"needsRecovery":False}]})
             show_click("Save Show")
             assert page.evaluate("()=>window.__events.at(-1).payload.action")=="routingDryShowSave"
-            emit(page,"arMixNativeShowSaveAck",{"ok":True,"showId":show_id})
+            show_ack("arMixNativeShowSaveAck",{"ok":True,"showId":show_id})
             assert page.evaluate("()=>window.__events.at(-1).payload.action")=="routingDryShowList"
-            emit(page,"arMixNativeShowListAck",{"ok":False,"error":"Show storage unavailable"})
+            show_ack("arMixNativeShowListAck",{"ok":False,"error":"Show storage unavailable"})
             assert page.locator("#info").inner_text()=="Browse rejected: Show storage unavailable"
             assert page.locator("#armixNativeToast").is_visible()
             assert show_select("")=={"recall":False,"recover":False}
             show_click("Browse Shows")
-            emit(page,"arMixNativeShowListAck",{"ok":True,"items":[]})
+            show_ack("arMixNativeShowListAck",{"ok":True,"items":[]})
             assert page.locator("#info").inner_text()=="0 saved Shows"
             assert not page.evaluate("()=>window.__events.some(e=>e.payload?.action==='monitor')")
             select_ribbon_workflow(page,"mixer")

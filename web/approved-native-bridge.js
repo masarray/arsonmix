@@ -1432,6 +1432,7 @@
   // user selects REAL JUCE active pin -> explicitly patches CH1 -> arms output.
   // No auto-arm, demo PCM, guessed physical port or second GUI.
   let hardware=null, inputSelect=null, routeBtn=null, armBtn=null, muteBtn=null, resumeOutputBtn=null, ribbonAudioSummary=null;
+  let syncNativeShowControls=()=>{};
   let lastM4Performance=null,m4PaintKey="";
   let externalSerial=0;
   const pendingExternal=new Map(); // each ChannelId independent; no mixer-wide lock
@@ -4025,6 +4026,7 @@
   function updateHardwarePanel(next,paintRouting=true) {
     const prev=hardware;
     hardware=next || null;
+    syncNativeShowControls();
     if(prev?.device?.epoch!==hardware?.device?.epoch||
        prev?.device?.outputArmed!==hardware?.device?.outputArmed||
        prev?.graph?.revision!==hardware?.graph?.revision||
@@ -5735,8 +5737,32 @@
     showSelect.hidden=true;showUpdate.hidden=true;
     showRecall.hidden=true;showRecover.hidden=true;
     const showUuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    let showBusy=false;
+    let showPending=null,showSerial=0;
     const showEntries=new Map();
+    const showBusy=()=>showPending!==null||hardware?.raw?.nativeShowBusy===true;
+    function beginShow(action,value,message){
+      if(showBusy())return;
+      const requestId="show-"+(++showSerial);
+      const pending={action,requestId,timer:0};
+      showPending=pending;
+      pending.timer=window.setTimeout(()=>{
+        if(showPending!==pending)return;
+        showPending=null;
+        // Lost confirmation is not failure and may already have committed.
+        // Never replay a save/recall. Native readback still owns its busy gate.
+        status("Show confirmation timed out · Browse Shows to verify");
+        nativeToast("Show confirmation timed out · verify before retrying");
+        controller?.subscribe();showControls();
+      },15000);
+      showControls();status(message);
+      backend.emitEvent("arMixAction",{action,requestId,...(value===undefined?{}:{value})});
+    }
+    function finishShow(action,ack){
+      if(showPending?.action!==action||ack?.requestId!==showPending.requestId)return false;
+      window.clearTimeout(showPending.timer);
+      showPending=null;
+      showControls();return true;
+    }
     const showOption=(name,value)=>{
       const option=document.createElement("option");
       option.textContent=name;option.value=value;return option;
@@ -5745,59 +5771,53 @@
       const entry=showEntries.get(showSelect.value);
       const muted=hardware?.device?.outputArmed===false &&
         hardware?.raw?.monitor!==true;
-      showSave.disabled=showBusy;
-      showBrowse.disabled=showBusy;
-      showUpdate.disabled=showBusy||!muted||!entry||entry.needsRecovery;
-      showRecall.disabled=showBusy||!muted||!entry||entry.needsRecovery;
-      showRecover.disabled=showBusy||!muted||!entry||!entry.hasPrevious;
+      const busy=showBusy();
+      for(const [button,disabled] of [
+        [showSave,busy],[showBrowse,busy],
+        [showUpdate,busy||!muted||!entry||entry.needsRecovery],
+        [showRecall,busy||!muted||!entry||entry.needsRecovery],
+        [showRecover,busy||!muted||!entry||!entry.hasPrevious]]){
+        if(button.disabled!==Boolean(disabled))button.disabled=Boolean(disabled);
+      }
     }
+    syncNativeShowControls=showControls;
     function showRejected(operation,ack,fallback){
       const message=operation+" rejected: "+String(ack?.error||fallback);
       status(message);
       nativeToast(message);
     }
     function showRefresh(){
-      showBusy=true;showControls();
-      status("Browsing saved Shows…");
-      backend.emitEvent("arMixAction",{action:"routingDryShowList"});
+      beginShow("routingDryShowList",undefined,"Browsing saved Shows…");
     }
     showSave.addEventListener("click",()=>{
-      if(showBusy)return;
+      if(showBusy())return;
       if(hardware?.device?.outputArmed!==false||hardware?.raw?.monitor===true){
         status("SHOW SAVE requires MUTED output");return;
       }
-      showBusy=true;showControls();
-      status("Saving Show…");
-      backend.emitEvent("arMixAction",{action:"routingDryShowSave"});
+      beginShow("routingDryShowSave",undefined,"Saving Show…");
     });
     showUpdate.addEventListener("click",()=>{
       const id=showSelect.value,entry=showEntries.get(id);
-      if(showBusy||!entry||entry.needsRecovery||!showUuid.test(id)||
+      if(showBusy()||!entry||entry.needsRecovery||!showUuid.test(id)||
          hardware?.device?.outputArmed!==false)return;
-      showBusy=true;showControls();
-      status("Saving new Show version…");
-      backend.emitEvent("arMixAction",{action:"routingDryShowSave",value:id});
+      beginShow("routingDryShowSave",id,"Saving new Show version…");
     });
-    showBrowse.addEventListener("click",()=>{if(!showBusy)showRefresh();});
+    showBrowse.addEventListener("click",()=>{if(!showBusy())showRefresh();});
     showSelect.addEventListener("change",showControls);
     showRecall.addEventListener("click",()=>{
       const id=showSelect.value,entry=showEntries.get(id);
-      if(showBusy||!entry||entry.needsRecovery||!showUuid.test(id)||
+      if(showBusy()||!entry||entry.needsRecovery||!showUuid.test(id)||
          hardware?.device?.outputArmed!==false)return;
-      showBusy=true;showControls();
-      status("Preparing Show · Output stays muted…");
-      backend.emitEvent("arMixAction",{action:"routingDryShowRecall",value:id});
+      beginShow("routingDryShowRecall",id,"Preparing Show · Output stays muted…");
     });
     showRecover.addEventListener("click",()=>{
       const id=showSelect.value,entry=showEntries.get(id);
-      if(showBusy||!entry?.hasPrevious||!showUuid.test(id)||
+      if(showBusy()||!entry?.hasPrevious||!showUuid.test(id)||
          hardware?.device?.outputArmed!==false)return;
-      showBusy=true;showControls();
-      status("Checking previous Show version…");
-      backend.emitEvent("arMixAction",{action:"routingDryShowRecover",value:id});
+      beginShow("routingDryShowRecover",id,"Checking previous Show version…");
     });
     backend.addEventListener("arMixNativeShowSaveAck",ack=>{
-      showBusy=false;showControls();
+      if(!finishShow("routingDryShowSave",ack))return;
       if(ack?.ok===true){
         status("SHOW SAVED · native verified state · OUTPUT MUTED");
         showRefresh();
@@ -5806,7 +5826,8 @@
       }
     });
     backend.addEventListener("arMixNativeShowListAck",ack=>{
-      showBusy=false;showEntries.clear();
+      if(!finishShow("routingDryShowList",ack))return;
+      showEntries.clear();
       showSelect.replaceChildren(showOption("Choose verified Show…",""));
       if(ack?.ok===true&&Array.isArray(ack.items)){
         for(const entry of ack.items.slice(0,64)){
@@ -5827,14 +5848,14 @@
       else showRejected("Browse",ack,"Show storage unavailable");
     });
     backend.addEventListener("arMixNativeShowRecallAck",ack=>{
-      showBusy=false;showControls();
+      if(!finishShow("routingDryShowRecall",ack))return;
       if(ack?.ok===true){
         controller?.subscribe();
         status("Show restored · Output muted; verify pins before enabling output");
       }else showRejected("Recall",ack,"Show route unchanged");
     });
     backend.addEventListener("arMixNativeShowRecoverAck",ack=>{
-      showBusy=false;showControls();
+      if(!finishShow("routingDryShowRecover",ack))return;
       if(ack?.ok===true){
         status("Last verified Show restored on disk · muted; recall explicitly");
         showRefresh();

@@ -129,10 +129,24 @@ private:
         // when JUCE queues an async callback on the message thread.
         auto delivered=std::make_shared<Result>(std::move(result));
         juce::MessageManager::callAsync(
-            [alive,done=std::move(done),delivered]() mutable {
-                if(alive->load(std::memory_order_acquire)&&done)
-                    done(std::move(*delivered));
+            [this,alive,done=std::move(done),delivered]() mutable {
+                if(alive->load(std::memory_order_acquire))
+                    deliverOnControl(std::move(done),std::move(delivered));
             });
+    }
+    void deliverOnControl(Completion done,std::shared_ptr<Result> delivered) {
+        // A save/recover ACK can immediately cause LIST in the WebView.
+        // JUCE may still own the previous thread handle when callAsync runs.
+        // Never advertise idle before that worker can really accept a job.
+        if(isThreadRunning()) {
+            juce::Timer::callAfterDelay(1,[this,alive=alive_,done=std::move(done),
+                                         delivered=std::move(delivered)]() mutable {
+                if(alive->load(std::memory_order_acquire))
+                    deliverOnControl(std::move(done),std::move(delivered));
+            });
+            return;
+        }
+        if(done)done(std::move(*delivered));
     }
     void save(NativeShowStore& store,Result& result) {
         result.snapshotId=snapshot_.id;

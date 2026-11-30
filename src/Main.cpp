@@ -3769,6 +3769,7 @@ private:
             obj->setProperty("operatorOutputMuted",operatorOutputMuted_);
             obj->setProperty("outputHoldReason",outputHoldReason_);
             obj->setProperty("outputArmRevision",juce::String(std::to_string(engine_.outputArmRevision())));
+            obj->setProperty("nativeShowBusy",nativeShowBusy_);
             obj->setProperty("channelAppearance",channelAppearance_.snapshot(accepted.getProperty("graph",{})));
             obj->setProperty("waitingAsioInputs",live.getProperty("waitingAsioInputs",0));
             obj->setProperty("externalOutputs",
@@ -11605,10 +11606,12 @@ private:
         }
         if (action == "routingDryShowSave")
         {
+            const auto requestId=args.getProperty("requestId",{});
             const auto updateShowId=value.isString()?value.toString():juce::String();
-            const auto reject=[this](const juce::String& reason) {
+            const auto reject=[this,requestId](const juce::String& reason) {
                 if(browser_.loaded) {
                     auto ack=std::make_unique<juce::DynamicObject>();
+                    ack->setProperty("requestId",requestId);
                     ack->setProperty("ok",false);
                     ack->setProperty("error",reason);
                     browser_.emitEventIfBrowserIsVisible("arMixNativeShowSaveAck",
@@ -11691,9 +11694,10 @@ private:
             }
             auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
             const bool started=nativeShowWorker_.launch(settingsDirectory(),
-                std::move(captured),std::move(blobs),[safe](armix::shows::NativeShowSaveWorker::Result result) {
+                std::move(captured),std::move(blobs),[safe,requestId](armix::shows::NativeShowSaveWorker::Result result) {
                     if(safe==nullptr)return;
                     safe->nativeShowBusy_=false;
+                    safe->emitApprovedNativeSnapshot();
                     if(!result.ok()) {
                         safe->diagnostics_.record("NATIVE_SHOW_SAVE_FAIL",result.error);
                         safe->emitNotice("Native Show not saved: "+result.error,true);
@@ -11705,6 +11709,7 @@ private:
                     }
                     if(safe->browser_.loaded) {
                         auto ack=std::make_unique<juce::DynamicObject>();
+                        ack->setProperty("requestId",requestId);
                         ack->setProperty("ok",result.ok());
                         ack->setProperty("error",result.error);
                         ack->setProperty("showId",result.ok()?result.showId:juce::String());
@@ -11719,9 +11724,11 @@ private:
         }
         if (action == "routingDryShowList")
         {
-            auto rejectList=[this](const juce::String& error) {
+            const auto requestId=args.getProperty("requestId",{});
+            auto rejectList=[this,requestId](const juce::String& error) {
                 if(browser_.loaded) {
                     auto ack=std::make_unique<juce::DynamicObject>();
+                    ack->setProperty("requestId",requestId);
                     ack->setProperty("ok",false);
                     ack->setProperty("error",error);
                     browser_.emitEventIfBrowserIsVisible(
@@ -11733,10 +11740,12 @@ private:
                 return rejectList("Finish current Show IO or USB backup first.");
             auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
             const auto started=nativeShowWorker_.list(settingsDirectory(),
-                [safe](armix::shows::NativeShowSaveWorker::Result result) {
+                [safe,requestId](armix::shows::NativeShowSaveWorker::Result result) {
                     if(safe==nullptr)return;
                     safe->nativeShowBusy_=false;
+                    safe->emitApprovedNativeSnapshot();
                     auto ack=std::make_unique<juce::DynamicObject>();
+                    ack->setProperty("requestId",requestId);
                     ack->setProperty("ok",result.ok());
                     ack->setProperty("error",result.error);
                     juce::Array<juce::var> items;
@@ -11763,10 +11772,12 @@ private:
         // recalls/arms audio and never overwrites a verified current Show.
         if (action == "routingDryShowRecover")
         {
+            const auto requestId=args.getProperty("requestId",{});
             const auto id=value.toString();
-            const auto reject=[this](const juce::String& error) {
+            const auto reject=[this,requestId](const juce::String& error) {
                 if(browser_.loaded) {
                     auto ack=std::make_unique<juce::DynamicObject>();
+                    ack->setProperty("requestId",requestId);
                     ack->setProperty("ok",false);
                     ack->setProperty("error",error);
                     browser_.emitEventIfBrowserIsVisible(
@@ -11781,14 +11792,16 @@ private:
                 return reject("MUTE both outputs and finish all Studio tasks before recovery.");
             auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
             const bool started=nativeShowWorker_.recover(settingsDirectory(),id,
-                [safe](armix::shows::NativeShowSaveWorker::Result result) {
+                [safe,requestId](armix::shows::NativeShowSaveWorker::Result result) {
                     if(safe==nullptr)return;
                     safe->nativeShowBusy_=false;
+                    safe->emitApprovedNativeSnapshot();
                     if(result.ok())
                         safe->diagnostics_.record("NATIVE_SHOW_LKG_RECOVERED",result.showId);
                     else safe->diagnostics_.record("NATIVE_SHOW_LKG_REJECTED",result.error);
                     if(safe->browser_.loaded) {
                         auto ack=std::make_unique<juce::DynamicObject>();
+                        ack->setProperty("requestId",requestId);
                         ack->setProperty("ok",result.ok());
                         ack->setProperty("error",result.error);
                         ack->setProperty("showId",result.showId);
@@ -11806,10 +11819,12 @@ private:
         }
         if (action == "routingDryShowRecall")
         {
+            const auto requestId=args.getProperty("requestId",{});
             const auto id=value.toString();
-            auto reject=[this](const juce::String& error) {
+            auto reject=[this,requestId](const juce::String& error) {
                 if(browser_.loaded) {
                     auto ack=std::make_unique<juce::DynamicObject>();
+                    ack->setProperty("requestId",requestId);
                     ack->setProperty("ok",false);
                     ack->setProperty("error",error);
                     browser_.emitEventIfBrowserIsVisible(
@@ -11833,7 +11848,7 @@ private:
             auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
             const bool started=nativeShowWorker_.read(settingsDirectory(),
                 id,epoch,revision,
-                [safe](armix::shows::NativeShowSaveWorker::Result result) {
+                [safe,requestId](armix::shows::NativeShowSaveWorker::Result result) {
                     if(safe==nullptr)return;
                     juce::String error=result.error;
                     juce::var command;
@@ -11920,7 +11935,9 @@ private:
                         }
                     }
                     safe->nativeShowBusy_=false;
+                    safe->emitApprovedNativeSnapshot();
                     auto ack=std::make_unique<juce::DynamicObject>();
+                    ack->setProperty("requestId",requestId);
                     ack->setProperty("ok",error.isEmpty());
                     ack->setProperty("error",error);
                     ack->setProperty("showId",result.showId);

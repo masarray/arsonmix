@@ -8877,7 +8877,7 @@ test("Catalog transaction rejection is terminal, retryable and preserves real sc
  assert.match(helper,/emitFxAddResult\(static_cast<int>\(args\.getProperty\("requestId",0\)\)/);
  assert.match(helper,/if\(!catalog_\.busy\(\)\)\{[\s\S]*?setProperty\("rejected",true\)/);
  assert.match(helper,/emitEventIfBrowserIsVisible\("arMixScanProgress",progress\)/);
- assert.match(helper,/action=="removeScanFolder"\|\|action=="setPluginFavorite"[\s\S]*?emitCatalog\(\)/);
+ assert.match(helper,/action=="removeScanFolder"\|\|action=="setSystemScanFolderEnabled"\|\|\s*action=="restoreScanFolders"\|\|action=="setPluginFavorite"[\s\S]*?emitCatalog\(\)/);
  assert.doesNotMatch(helper,/scanDefaults\(|tryBegin\(|setFavorite\(|removeDirectory\(|chooseImport\(/);
  const busy=native.slice(native.indexOf('if(deviceApply_.busy() && action!="audioDeviceApply" && !outputIntent)'),native.indexOf('// Graph/epoch checks also reject stale deferred recovery.'));
  assert.match(busy,/else if\(rejectPluginCatalogAction\(action,args,/);
@@ -9380,4 +9380,38 @@ test("integrated emergency output readback preserves hold attribution without st
  assert.equal(resume.getAttribute("aria-description"),"Verify the device and routing in Audio I/O");
  hold=null;sync({outputArmed:false});
  assert.equal(mute.dataset.emergencyMode,"stop");assert.equal(resume.hidden,true);
+});
+
+
+test("Show confirmations are correlated and bounded; worker completion waits for actual retirement",()=>{
+ const native=read("src/Main.cpp"),bridge=read("web/approved-native-bridge.js"),worker=read("src/NativeShowSaveWorker.h");
+ for(const action of ["Save","List","Recall","Recover"]){
+   const start=native.indexOf('if (action == "routingDryShow'+action+'")');
+   assert.ok(start>=0);
+   const block=native.slice(start,native.indexOf('return;',native.indexOf('nativeShowBusy_=true;',start)));
+   assert.match(block,/const auto requestId=args.getProperty\("requestId",\{\}\)/);
+   assert.equal((block.match(/setProperty\("requestId",requestId\)/g)||[]).length,2);
+ }
+ assert.match(worker,/if\(isThreadRunning\(\)\) \{\s*juce::Timer::callAfterDelay\(1,/);
+ assert.match(worker,/if\(done\)done\(std::move\(\*delivered\)\)/);
+ assert.match(bridge,/showPending!==null\|\|hardware\?\.raw\?\.nativeShowBusy===true/);
+ const start=bridge.indexOf("    let showPending=null,showSerial=0;");
+ const end=bridge.indexOf("    const showOption=",start);
+ const callbacks=new Map(),sent=[],messages=[];let serial=0;
+ const timers={setTimeout(fn){callbacks.set(++serial,fn);return serial;},clearTimeout(id){callbacks.delete(id);}};
+ const owner={raw:{nativeShowBusy:false}};
+ const create=new Function("window","backend","hardware","status","nativeToast","controller","showControls",
+   bridge.slice(start,end)+"\nreturn {beginShow,finishShow,showBusy};");
+ const tx=create(timers,{emitEvent:(name,payload)=>sent.push(payload)},owner,m=>messages.push(m),()=>{}, {subscribe(){}},()=>{});
+ tx.beginShow("routingDryShowSave","a","save");
+ const first=sent.at(-1).requestId;
+ tx.beginShow("routingDryShowSave","a","duplicate");assert.equal(sent.length,1);
+ assert.equal(tx.finishShow("routingDryShowSave",{requestId:"wrong"}),false);
+ callbacks.get(1)();assert.equal(tx.showBusy(),false);assert.equal(sent.length,1);
+ assert.match(messages.at(-1),/timed out/);
+ owner.raw.nativeShowBusy=true;tx.beginShow("routingDryShowList",undefined,"browse");assert.equal(sent.length,1);
+ owner.raw.nativeShowBusy=false;tx.beginShow("routingDryShowList",undefined,"browse");assert.equal(sent.length,2);
+ assert.equal(tx.finishShow("routingDryShowSave",{requestId:first}),false);
+ assert.equal(tx.finishShow("routingDryShowList",{requestId:sent.at(-1).requestId}),true);
+ assert.equal(tx.showBusy(),false);
 });
