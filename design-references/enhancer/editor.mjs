@@ -58,18 +58,25 @@ el("smart").addEventListener("click",()=>vm.edit({smart:!displayed.smart},true),
 // Preview-only graph state, through the same accepted-state transaction seam.
 // Native integration must use existing host rack/insert enabled readback, not this fixture.
 el("power").addEventListener("click",()=>{if(transport.native)transport.togglePower();else vm.edit({enabled:!vm.snapshot().accepted.enabled},true);},{signal});
-let lastMeter="";
+let lastMeter="",holdDb=[-60,-60],holdUntil=[0,0],clipUntil=[0,0];
 function paintMeter(m){
  const valid=!!(m&&Number.isFinite(m.peakL)&&Number.isFinite(m.peakR)&&m.peakL>=0&&m.peakR>=0&&!m.bypassed);
  const db=x=>x>0?Math.max(-60,20*Math.log10(x)):-60;
  const values=valid?[db(m.peakL),db(m.peakR)]:[-60,-60];
  const step=x=>Math.max(0,Math.min(10,Math.round((x+60)/60*10)));
  const format=x=>x<=-60?"−∞ dBFS":(x>0?"+":"")+x.toFixed(1).replace("-","−")+" dBFS";
- const signature=values.join(":")+":"+valid;if(signature===lastMeter)return;lastMeter=signature;
+ const now=performance.now();
+ for(let i=0;i<2;i++){
+  if(!valid){holdDb[i]=-60;holdUntil[i]=clipUntil[i]=0;continue;}
+  if(values[i]>=holdDb[i]||now>=holdUntil[i]){holdDb[i]=values[i];holdUntil[i]=now+600;}
+  if(values[i]>=0)clipUntil[i]=now+700;
+ }
+ const signature=values.join(":")+":"+holdDb.join(":")+":"+clipUntil.map(x=>x>now).join(":")+":"+valid;
+ if(signature===lastMeter)return;lastMeter=signature;
  for(const [i,id] of ["l","r"].entries()){
   el("meter-"+id).style.setProperty("--lit",step(values[i])*10+"%");
-  const hold=el("hold-"+id);hold.style.setProperty("--peak-extent",step(values[i])*14+"px");hold.style.opacity=valid&&step(values[i])>0?"1":"0";
-  scope.querySelectorAll(".peak-led")[i]?.classList.toggle("is-on",valid&&values[i]>=0);
+  const hold=el("hold-"+id);hold.style.setProperty("--peak-extent",step(holdDb[i])*14+"px");hold.style.opacity=valid&&step(holdDb[i])>0?"1":"0";
+  scope.querySelectorAll(".peak-led")[i]?.classList.toggle("is-on",valid&&clipUntil[i]>now);
  }
  el("meter-level").textContent=valid?format(Math.max(...values)):"— dBFS";
 }

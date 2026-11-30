@@ -72,6 +72,7 @@ jobs:
           python3 -m pip install playwright
           python3 -m playwright install --with-deps chromium
           python3 design-references/enhancer/gui_smoke.py enhancer-preview
+          python3 design-references/enhancer/native_smoke.py enhancer-preview/presets.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: matrix.compiler == 'g++' && success()
         with:

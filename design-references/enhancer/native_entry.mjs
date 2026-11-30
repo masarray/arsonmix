@@ -65,9 +65,10 @@ function open(track,slot){
  a.transport=transport;
  function tick(){
   if(active!==a)return;
+  if(root.hidden){close();return;}
   if(!current()||(a.write&&performance.now()-a.write.at>4000)||(a.read&&performance.now()-a.read.at>1500)){fault(a);return;}
   a.editor?.refreshPower();
-  if(a.editor&&performance.now()-a.lastMeter>350)a.editor.paintMeter(null);
+  if(a.editor&&(!a.transport.powerState().enabled||performance.now()-a.lastMeter>350))a.editor.paintMeter(null);
   if(!a.read&&!a.write){a.read=request("nativeEnhancerSnapshot",{includePresets:!a.editor});if(!a.read)fault(a);}
  }
  a.timer=setInterval(tick,50);tick();return active===a;
