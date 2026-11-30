@@ -4706,9 +4706,7 @@ private:
            !retainedOfflineFxActive_ && !engine_.hasPendingDirectRestore() &&
            !vendorSafeRecoveryActive() && !engine_.hasRuntimeFxFault() &&
            engine_.verifiedUnchangedLiveAsioBinding() &&
-           Apply::matchesRollback(prepared.before,prepared.previousBackend,
-               prepared.originalInputNames,prepared.originalOutputNames,
-               Apply::inspectRollback(engine_.devices()))) {
+           Apply::verifyUnchangedLiveSelection(engine_.devices(),prepared)) {
             diagnostics_.record("CUSTOM_AUDIO_UNCHANGED_LIVE",typeName);
             send(true,engine_.isMonitorEnabled()?"ACCEPTED_LIVE":"ACCEPTED_MUTED",{});
             return;

@@ -526,6 +526,13 @@ public:
             r.rate>0. && r.block>0. && sameInspectedAsioSetup(plan);
     }
 
+    static bool verifyUnchangedLiveSelection(juce::AudioDeviceManager& manager,
+                                             const ApplyPlan& plan) {
+        return isUnchangedLiveSelection(plan) &&
+            matchesRollback(plan.before,plan.previousBackend,
+                plan.originalInputNames,plan.originalOutputNames,inspectRollback(manager));
+    }
+
     enum class Outcome { rejected, accepted, needsRemap, topologyChanged, restored, recoveryRequired };
     struct ApplyResult {
         Outcome state;
