@@ -13,16 +13,48 @@ with sync_playwright() as pw:
   page.wait_for_function("document.querySelector('#amount output').textContent==='65%'")
   assert page.locator("#amount img").evaluate("(e)=>e.complete&&e.naturalWidth>0")
   assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+  page.wait_for_function("document.querySelector('#tube-module').dataset.hot==='true' && Number(getComputedStyle(document.querySelector('.tube-heat')).opacity)===1")
+  assert page.locator(".led-body").first.evaluate("(e)=>getComputedStyle(e).stroke==='rgb(44, 168, 247)'")
+  assert page.locator("#amount .knob-body").evaluate("(e)=>getComputedStyle(e).boxShadow.split('rgb').length>=4")
+  # Ring endpoint, pointer angle, and readout derive from one normalized value.
+  def check_arc(value):
+   result=page.locator("#amount button").evaluate("""(e,v)=>{
+     const arc=e.querySelector('.arc'),p=arc.querySelector('.led-core'), f=v/100;
+     const pt=p.getPointAtLength(p.getTotalLength()*f), a=(-135+270*f)*Math.PI/180;
+     return Math.abs(parseFloat(e.style.getPropertyValue('--angle'))-(-135+270*f))<.001 &&
+      Math.abs(parseFloat(arc.getAttribute('stroke-dasharray'))-v)<.001 &&
+      Math.hypot(pt.x-(50+46*Math.sin(a)),pt.y-(50-46*Math.cos(a)))<.12 &&
+      Number(getComputedStyle(arc).opacity)===(v===0?0:1)
+    }""",value)
+   assert result, f"arc alignment at {value}"
+  check_arc(65)
   page.locator(".unit").screenshot(path=str(root/f"enhancer-{int(scale*100)}dpi.png"))
   knob=page.get_by_role("slider",name="ENHANCE");knob.focus();knob.press("ArrowUp")
   page.wait_for_function("document.querySelector('#amount output').textContent==='70%'")
   page.locator("#preset").select_option("warm");page.wait_for_function("document.querySelector('#amount output').textContent==='72%'")
   page.locator("#smart").click();page.wait_for_function("document.querySelector('#smart').getAttribute('aria-pressed')==='false'")
   knob.press("Home");page.wait_for_function("document.querySelector('#amount output').textContent==='0%'")
+  check_arc(0)
+  page.wait_for_function("document.querySelector('#tube-module').dataset.hot==='false'")
+  knob.press("End");page.wait_for_function("document.querySelector('#amount output').textContent==='100%'");check_arc(100)
+  page.wait_for_function("document.querySelector('#tube-module').dataset.hot==='true'")
+  knob.press("Home");page.wait_for_function("document.querySelector('#amount output').textContent==='0%'")
+  for _ in range(10): knob.press("ArrowUp")
+  page.wait_for_function("document.querySelector('#amount output').textContent==='50%'");check_arc(50)
+  knob.press("Home");page.wait_for_function("document.querySelector('#amount output').textContent==='0%'")
   box=knob.bounding_box();page.mouse.move(box["x"]+box["width"]/2,box["y"]+box["height"]/2);page.mouse.down();page.mouse.move(box["x"]+box["width"]/2,box["y"]+box["height"]/2-60,steps=5);page.mouse.up()
   page.wait_for_function("Number(document.querySelector('#amount button').getAttribute('aria-valuenow'))>0")
   assert not errs,errs
   page.close()
+ # Narrow viewport visual layout and no perpetual animation.
+ page=browser.new_page(viewport={"width":400,"height":650},reduced_motion="reduce")
+ page.goto(f"http://127.0.0.1:{server.server_port}/index.html")
+ page.get_by_role("slider",name="ENHANCE").wait_for()
+ page.wait_for_function("document.querySelector('#tube-module').dataset.hot==='true'")
+ assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+ assert page.evaluate("document.getAnimations().length===0")
+ page.locator(".unit").screenshot(path=str(root/"enhancer-compact.png"))
+ page.close()
  browser.close()
 server.shutdown()
-print("PASS isolated GUI: PNG material loaded, preset/keyboard/drag/toggle, 100/125/150% DPR. Local simulated control only.")
+print("PASS isolated GUI: LED/pointer 0/50/65/100 alignment, depth layers, accepted-state heater, reduced motion, compact viewport, PNG material, preset/keyboard/drag/toggle, 100/125/150% DPR. Local simulated control only.")

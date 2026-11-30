@@ -16,7 +16,7 @@ const fmt=(key,v)=>key==="trimDb"?(v>0?"+":"")+v.toFixed(1)+" dB":Math.round(v*1
 const set=(key,v,done)=>vm.edit({[key]:v},done);
 for(const [key,label] of Object.entries(fields)){
  const root=el(key), isTrim=key==="trimDb", lo=isTrim?-12:0, hi=isTrim?6:1, step=isTrim?.1:.01;
- root.innerHTML='<button class="knob" role="slider"><span class="well"></span><img draggable="false" alt="" src="knob.png"><svg viewBox="0 0 100 100" aria-hidden="true"><path class="track" d="M 18 82 A 45.25 45.25 0 1 1 82 82" pathLength="100"/><path class="arc" d="M 18 82 A 45.25 45.25 0 1 1 82 82" pathLength="100" stroke-dasharray="0 100"/></svg><span class="pointer"></span></button><output class="read"></output><span class="dial-label"></span>';
+ root.innerHTML='<button class="knob" role="slider"><span class="well"></span><span class="knob-body"><span class="cap"><img draggable="false" alt="" src="knob.png"></span></span><svg viewBox="0 0 100 100" aria-hidden="true"><path class="track" d="M 17.473 82.527 A 46 46 0 1 1 82.527 82.527" pathLength="100"/><g class="arc" stroke-dasharray="0 100"><path class="led-halo" d="M 17.473 82.527 A 46 46 0 1 1 82.527 82.527" pathLength="100"/><path class="led-body" d="M 17.473 82.527 A 46 46 0 1 1 82.527 82.527" pathLength="100"/><path class="led-core" d="M 17.473 82.527 A 46 46 0 1 1 82.527 82.527" pathLength="100"/></g></svg><span class="pointer"></span></button><output class="read"></output><span class="dial-label"></span>';
  const btn=root.querySelector("button"),arc=root.querySelector(".arc"),read=root.querySelector("output");
  root.querySelector(".dial-label").textContent=label;
  btn.setAttribute("aria-label",label);btn.setAttribute("aria-valuemin",isTrim?lo:0);btn.setAttribute("aria-valuemax",isTrim?hi:100);
@@ -34,8 +34,11 @@ for(const [key,label] of Object.entries(fields)){
 function draw(s){
  displayed=s.display;
  for(const [key,k] of knobs){const v=displayed[key];if(v===k.last)continue;k.last=v;const pct=(v-k.lo)/(k.hi-k.lo);
-  k.btn.style.setProperty("--angle",(-135+270*pct)+"deg");k.arc.setAttribute("stroke-dasharray",(pct*100)+" 100");
+  k.btn.style.setProperty("--angle",(-135+270*pct)+"deg");k.arc.setAttribute("stroke-dasharray",(pct*100)+" 100");k.arc.style.opacity=pct>0?"1":"0";
   k.read.textContent=fmt(key,v);k.btn.setAttribute("aria-valuenow",key==="trimDb"?v:Math.round(v*100));k.btn.setAttribute("aria-valuetext",fmt(key,v));}
+ // Decorative heater follows accepted preview parameters, never audio activity or Smart.
+ const a=s.accepted, hot=a.amount>0&&[a.bass,a.body,a.detail,a.width].some(v=>v>0);
+ const tube=el("tube-module");if(tube.dataset.hot!==String(hot)){tube.dataset.hot=String(hot);el("tube-state").textContent=hot?"WARM · PREVIEW":"IDLE · PREVIEW";}
  el("smart").setAttribute("aria-pressed",String(displayed.smart));el("state").textContent=s.error?"PREVIEW ERROR":s.pending?"PREVIEW · EDIT":"DESIGN PREVIEW";
 }
 vm=createEnhancerViewModel({initial:{params:presets[current].params,revision:"0",identity},changed:draw,schedule:later,cancel,

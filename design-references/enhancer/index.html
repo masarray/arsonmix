@@ -5,9 +5,57 @@
 <section class="unit" aria-label="ArSonMix Enhancer design preview">
 <header class="head"><div class="brand"><span>ArSonMix</span><b>ENHANCER</b></div><div class="preset"><button id="prev" aria-label="Previous preset">‹</button><select id="preset" aria-label="Factory preset"></select><button id="next" aria-label="Next preset">›</button></div><div class="mark">MASTERING FX <i></i></div></header>
 <div class="face"><i class="screw tl"></i><i class="screw tr"></i><i class="screw bl"></i><i class="screw br"></i>
+<section class="tube-module" id="tube-module" data-hot="false" aria-label="Decorative vacuum tube display">
+<div class="engrave">HARMONIC</div>
+<svg class="tube-pair" viewBox="0 0 112 148" aria-hidden="true">
+<defs>
+ <linearGradient id="tube-rim" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#676967"/><stop offset=".25" stop-color="#2c2d2d"/><stop offset=".65" stop-color="#090a0a"/><stop offset="1" stop-color="#4c4d49"/></linearGradient>
+ <linearGradient id="tube-glass"><stop stop-color="#a7b5b6" stop-opacity=".32"/><stop offset=".14" stop-color="#78878a" stop-opacity=".08"/><stop offset=".48" stop-color="#0d1518" stop-opacity=".12"/><stop offset=".77" stop-color="#a1a5a1" stop-opacity=".09"/><stop offset="1" stop-color="#99a1a1" stop-opacity=".28"/></linearGradient>
+ <linearGradient id="tube-plate"><stop stop-color="#242729"/><stop offset=".15" stop-color="#717675"/><stop offset=".33" stop-color="#414545"/><stop offset=".72" stop-color="#262a2b"/><stop offset=".92" stop-color="#74716a"/><stop offset="1" stop-color="#252626"/></linearGradient>
+ <linearGradient id="tube-mica"><stop stop-color="#78746a"/><stop offset=".5" stop-color="#c2b8a2"/><stop offset="1" stop-color="#444039"/></linearGradient>
+ <linearGradient id="tube-getter" x1="0" x2="0" y1="0" y2="1"><stop stop-color="#b4b7b2" stop-opacity=".72"/><stop offset=".6" stop-color="#777c78" stop-opacity=".29"/><stop offset="1" stop-color="#292e30" stop-opacity="0"/></linearGradient>
+ <radialGradient id="heater-halo"><stop stop-color="#ffac49" stop-opacity=".83"/><stop offset=".23" stop-color="#ff792b" stop-opacity=".53"/><stop offset=".60" stop-color="#d44d18" stop-opacity=".19"/><stop offset="1" stop-color="#c14913" stop-opacity="0"/></radialGradient>
+ <radialGradient id="tube-ambient"><stop stop-color="#aa481d" stop-opacity=".3"/><stop offset="1" stop-color="#aa481d" stop-opacity="0"/></radialGradient>
+ <g id="tube-housing">
+ <rect x="3" y="3" width="48" height="140" rx="23" fill="url(#tube-rim)" stroke="#111313"/>
+ <rect x="6" y="6" width="42" height="134" rx="20" fill="#090b0b" stroke="#090909" stroke-width="2"/>
+ <rect x="9" y="10" width="36" height="124" rx="17" fill="#111616"/>
+ <path d="M14 117V33Q14 17 27 16Q40 17 40 33V117Z" fill="#202626" stroke="#66706e" stroke-width=".65"/>
+ <path d="M15 32Q16 19 27 18Q38 19 39 32V43H15Z" fill="url(#tube-getter)"/>
+ <path d="M20 38V105M34 38V105" stroke="#a19a86" stroke-width="1.2"/>
+ <ellipse cx="27" cy="41" rx="13.1" ry="3" fill="url(#tube-mica)" stroke="#423f37" stroke-width=".7"/>
+ <rect x="17" y="45" width="9" height="49" rx="1.4" fill="url(#tube-plate)" stroke="#111617" stroke-width=".7"/>
+ <rect x="28" y="45" width="9" height="49" rx="1.4" fill="url(#tube-plate)" stroke="#111617" stroke-width=".7"/>
+ <path d="M19 49H24M19 53H24M19 57H24M19 61H24M19 65H24M19 69H24M19 73H24M19 77H24M19 81H24M19 85H24M30 49H35M30 53H35M30 57H35M30 61H35M30 65H35M30 69H35M30 73H35M30 77H35M30 81H35M30 85H35" stroke="#161a1a" stroke-width=".8" opacity=".85"/>
+ <ellipse cx="27" cy="96" rx="13" ry="3.2" fill="url(#tube-mica)" stroke="#403c35" stroke-width=".7"/>
+ <path d="M22 98L18 114M25 98L24 115M30 98L30 115M33 98L37 114" stroke="#8d8472" stroke-width="1"/>
+ <path d="M27 36V101" stroke="#654e37" stroke-width="1.2"/>
+ <rect x="12" y="114" width="30" height="13" rx="2" fill="#171a19" stroke="#3a3b35"/>
+ <path d="M17 125H37M17 122H37" stroke="#5b5c51" stroke-width=".55"/>
+ </g>
+ <g id="tube-heater">
+ <ellipse cx="27" cy="42" rx="18" ry="20" fill="url(#heater-halo)"/>
+ <ellipse cx="27" cy="96" rx="18" ry="20" fill="url(#heater-halo)"/>
+ <path d="M26.3 37V47M27.7 93V103" stroke="#ff8c38" stroke-width="2.6" stroke-linecap="round"/>
+ <path d="M26.3 38V45M27.7 94V101" stroke="#ffe2a1" stroke-width=".9" stroke-linecap="round"/>
+ <path d="M27 48V92" stroke="#ad4c23" stroke-width=".75" opacity=".55"/>
+ </g>
+ <g id="tube-reflection">
+ <path d="M14 117V33Q14 17 27 16Q40 17 40 33V117Z" fill="url(#tube-glass)"/>
+ <path d="M17 33Q17 23 23 21M16 39V105" stroke="#e4eef0" stroke-opacity=".27" stroke-width="1.4" fill="none" stroke-linecap="round"/>
+ <path d="M38 40V108" stroke="#d9e2df" stroke-opacity=".14" stroke-width=".7"/>
+ <path d="M15 117Q27 121 39 117" stroke="#bec4bd" stroke-opacity=".23" fill="none"/>
+ </g>
+</defs>
+<g class="tube-ambient"><ellipse cx="56" cy="76" rx="56" ry="72" fill="url(#tube-ambient)"/></g>
+<use href="#tube-housing" x="0"/><use href="#tube-housing" x="58"/>
+<g class="tube-heat"><use href="#tube-heater" x="0"/><use href="#tube-heater" x="58"/></g>
+<use href="#tube-reflection" x="0"/><use href="#tube-reflection" x="58"/>
+</svg><span class="tube-caption">HEATER DISPLAY</span><span class="tube-state"><i></i> <span id="tube-state">PREVIEW</span></span>
+</section>
 <section class="main-control"><div class="engrave">MUSICAL FINISHER</div><div id="amount" class="dial hero"></div></section>
 <section class="tone"><div class="engrave rule">SIGNATURE VOICING</div><div class="tone-row"><div id="bass" class="dial"></div><div id="body" class="dial"></div><div id="detail" class="dial"></div><div id="width" class="dial"></div></div></section>
 <section class="output"><div class="engrave">OUTPUT</div><div class="meter" aria-label="No native audio connected"><div class="scale"><span>0</span><span>−6</span><span>−12</span><span>−24</span><span>−48</span></div><div class="meter-bar"></div><div class="meter-bar"></div></div><div class="meter-legend"><span>L</span><span>R</span></div><output class="level">— dBFS</output></section>
 </div><footer class="foot"><button id="smart" class="switch" aria-pressed="true"><span class="lamp"></span> SMART PROTECT</button><span id="state" role="status">DESIGN PREVIEW</span><div id="trimDb" class="dial trim"></div><button class="bypass" disabled title="Available only after native integration">BYPASS</button></footer>
-</section><p class="note">Isolated visual candidate · local control simulation only · no native audio or metering</p>
+</section><p class="note">Isolated preview · simulated control · decorative tube display · no native audio or metering</p>
 </main><script type="module" src="editor.mjs"></script></body></html>
