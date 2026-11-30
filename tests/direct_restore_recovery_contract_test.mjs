@@ -252,7 +252,12 @@ test('transient isolated quantum interruption replaces only the worker and never
   const proxy=read('src/RuntimeVst3GraphProcessor.h');
   const host=read('engine/core/RuntimeFxMailbox.h');
   assert.match(host,/bool interruptSilenceTimeline\(\) noexcept[\s\S]*?historyValid_=false;[\s\S]*?fault_.store\(Fault::interruptedQuantum/);
-  assert.match(proxy,/if\(pcm.getNumSamples\(\)!=frames_\)\{[\s\S]*?host_.interruptSilenceTimeline\(\)[\s\S]*?quantumMismatch_.store\(true/);
+  // In-range partitions remain on the same worker. Oversized periods
+  // revoke both the accumulated input and any queued old wet output.
+  assert.match(proxy,/if\(count>frames_\|\|\(!variable_&&count!=frames_\)\)\{[\s\S]*?quantumMismatch_.exchange\(true[\s\S]*?variable_->reset\(\)[\s\S]*?host_.interruptSilenceTimeline\(\)/);
+  assert.match(proxy,/variable_->render\(left,right,static_cast<std::uint32_t>\(count\)/);
+  assert.match(proxy,/QuantumAdapter::preparedLatency\(static_cast<std::uint32_t>\(frames_\),vendorLatency_\)/);
+  assert.match(host,/vendor<=Host::maxTotalLatency-2\*quantum\?2\*quantum\+vendor:0/);
   assert.match(proxy,/if\(active_->running\(\)\|\|quantumMismatch_.load\(std::memory_order_acquire\)\|\|/);
   assert.match(proxy,/quantumMismatch_.store\(false,std::memory_order_release\)/);
 });
