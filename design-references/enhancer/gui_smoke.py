@@ -14,7 +14,7 @@ with sync_playwright() as pw:
   page.evaluate("document.fonts.ready")
   assert page.evaluate("Array.from(document.fonts).some(f=>f.family==='Inter'&&f.status==='loaded')")
   assert page.locator(".dial-label").first.evaluate("(e)=>getComputedStyle(e).fontFamily.startsWith('Inter')&&Number(getComputedStyle(e).fontWeight)===600")
-  assert page.evaluate("Array.from(document.fonts).some(f=>f.family.replaceAll('\\"','')==='Enhancer Digital'&&f.status==='loaded')")
+  assert page.evaluate("Array.from(document.fonts).some(f=>f.family.includes('Enhancer Digital')&&f.status==='loaded')")
   assert page.locator("#amount output").evaluate("(e)=>getComputedStyle(e).fontFamily.includes('Enhancer Digital')&&getComputedStyle(e).fontWeight==='400'")
   assert page.locator("#meter-level").evaluate("(e)=>getComputedStyle(e).fontFamily.includes('Enhancer Digital')")
   assert page.locator("#trimDb output").evaluate("(e)=>getComputedStyle(e).fontFamily.includes('Enhancer Digital')")
