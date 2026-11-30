@@ -1,0 +1,25 @@
+name: Runtime FX mailbox real process isolation
+on:
+  pull_request:
+    paths:
+      - 'engine/core/RuntimeFxMailbox.h'
+      - 'tests/runtime_fx_mailbox/**'
+      - '.github/workflows/runtime-fx-mailbox.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  process-boundary:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: cmake -S tests/runtime_fx_mailbox -B build/runtime-fx-mailbox -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build/runtime-fx-mailbox --config Release --parallel
+      - run: ctest --test-dir build/runtime-fx-mailbox -C Release --output-on-failure --repeat until-fail:10

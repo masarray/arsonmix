@@ -1,0 +1,9 @@
+# Runtime VST3 fault boundary — transport milestone (NOT product integration)
+
+The production mixer still calls third-party VST3 in its primary callback. A permanently blocked vendor call cannot be safely interrupted by a thread watchdog. This draft adds a real two-slot, fixed-capacity shared PCM transport with an independent host-side dry history and sequence-exact receipts. The host never waits on a worker, and no worker writes the host's callback buffers.
+
+**Verified locally on Linux x64:** optimized C++20 real subprocess tests, 10 repeated CTest runs, AddressSanitizer/UBSan. The fixture exercises actual cross-process gain, hard hang across 10,000 host render calls, child termination, late receipt rejection, exception/silence fallback and quantum mismatch. Windows named mapping/CreateProcess fixture is in the same test; Windows qualification is pending. This is a crash boundary, not a privilege/security sandbox.
+
+**Not wired into the live mixer.** Native accepted FX and direct ASIO path are unchanged. No latency added to the current product. The isolated transport itself adds exactly one fixed block (before vendor latency); no same-block or zero-latency claim. E.g. 64 samples at 48 kHz adds 1.33 ms. Variable quantum requires new prepared owner; do not resize a running transport.
+
+Integration requires a real VST3 worker owning create/prepare/process/state/editor/release, a bounded child lifecycle/parent-death policy, parameter and state roundtrip, measured scheduling/headroom, click-free transition and end-to-end PDC/route parity. An ordinary stereo insert may use aligned dry only by an explicit host policy; generator or unqualified insert defaults to silence. No automatic fallback permission to override existing MUTE/physical authorization. ASIO driver isolation is distinct from VST3 DSP isolation. Do not promote this draft or label the production hard-hang bug fixed from this fixture.

@@ -1,0 +1,142 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include "RuntimeFxMailbox.h"
+#include <cassert>
+#include <chrono>
+#include <iostream>
+#include <new>
+#include <thread>
+#include <string>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <signal.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+using Box=armix::vst::RuntimeFxMailbox<64>;
+using Host=armix::vst::RuntimeFxHost<64>;
+using namespace std::chrono_literals;
+
+struct Shared final { Box box;std::atomic<std::uint32_t> release{0}; };
+static void work(Shared& shared,const std::string& mode) {
+    for(;;) {
+        if(shared.box.tryProcess([&](float* l,float* r,std::uint32_t n){
+            if(mode=="hang")for(;;)std::this_thread::sleep_for(1s);
+            if(mode=="late")while(!shared.release.load(std::memory_order_acquire))
+                std::this_thread::sleep_for(100us);
+            for(std::uint32_t i=0;i<n;++i){l[i]*=2;r[i]*=3;}
+        })) {
+            if(mode=="late")for(;;)std::this_thread::sleep_for(1s);
+        }else std::this_thread::sleep_for(100us);
+    }
+}
+
+struct Child final {
+    Shared* shared=nullptr;
+    Box* box=nullptr;
+#if defined(_WIN32)
+    HANDLE mapping=nullptr,process=nullptr;
+    Child(const char* mode) {
+        static unsigned id=0;
+        const auto name=std::string("Local\\ArSonMixMailboxTest-")+std::to_string(GetCurrentProcessId())+"-"+std::to_string(++id);
+        mapping=CreateFileMappingA(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,sizeof(Shared),name.c_str());
+        assert(mapping&&GetLastError()!=ERROR_ALREADY_EXISTS);
+        auto* view=MapViewOfFile(mapping,FILE_MAP_ALL_ACCESS,0,0,sizeof(Shared));
+        assert(view);shared=new(view) Shared;box=&shared->box;
+        char exe[32768]{};const auto n=GetModuleFileNameA(nullptr,exe,sizeof(exe));
+        assert(n>0&&n<sizeof(exe));
+        auto cmd=std::string("\"")+exe+"\" --worker "+name+" "+mode;
+        STARTUPINFOA si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
+        assert(CreateProcessA(exe,cmd.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi));
+        process=pi.hProcess;CloseHandle(pi.hThread);
+    }
+    void killWorker(){assert(TerminateProcess(process,77));assert(WaitForSingleObject(process,5000)==WAIT_OBJECT_0);CloseHandle(process);process=nullptr;}
+    ~Child(){if(process)killWorker();shared->~Shared();UnmapViewOfFile(shared);CloseHandle(mapping);}
+#else
+    pid_t pid=-1;
+    Child(const char* mode) {
+        auto* view=mmap(nullptr,sizeof(Shared),PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANONYMOUS,-1,0);
+        assert(view!=MAP_FAILED);shared=new(view) Shared;box=&shared->box;
+        pid=fork();assert(pid>=0);if(pid==0){work(*shared,mode);_exit(0);}
+    }
+    void killWorker(){assert(kill(pid,SIGKILL)==0);int status=0;assert(waitpid(pid,&status,0)==pid&&WIFSIGNALED(status));pid=-1;}
+    ~Child(){if(pid>0)killWorker();shared->~Shared();assert(munmap(shared,sizeof(Shared))==0);}
+#endif
+};
+static void await(Box& box,Box::State state) {
+    const auto until=std::chrono::steady_clock::now()+5s;
+    for(;;){
+        for(auto& s:box.slots)if(s.state.load(std::memory_order_acquire)==state)return;
+        assert(std::chrono::steady_clock::now()<until);
+        std::this_thread::sleep_for(1ms);
+    }
+}
+static void exact(const std::array<float,64>& v,float expected){for(float x:v)assert(x==expected);}
+int main(int argc,char** argv){
+#if defined(_WIN32)
+    if(argc==4&&std::string(argv[1])=="--worker") {
+        auto mapping=OpenFileMappingA(FILE_MAP_ALL_ACCESS,FALSE,argv[2]);assert(mapping);
+        auto* shared=static_cast<Shared*>(MapViewOfFile(mapping,FILE_MAP_ALL_ACCESS,0,0,sizeof(Shared)));assert(shared);
+        work(*shared,argv[3]);return 0;
+    }
+#else
+    (void)argc;(void)argv;
+#endif
+    std::array<float,64> l{},r{};
+    {
+        Child child("gain");Host host(*child.box,64,Host::Fallback::alignedDry);
+        assert(host.latencySamples()==64);l.fill(.125f);r.fill(-.125f);
+        assert(host.render(l.data(),r.data(),64).result==Host::Result::priming);exact(l,0);exact(r,0);
+        await(*child.box,Box::ready);l.fill(.25f);r.fill(-.25f);
+        assert(host.render(l.data(),r.data(),64).result==Host::Result::wet);exact(l,.25f);exact(r,-.375f);
+        await(*child.box,Box::ready);l.fill(.5f);r.fill(-.5f);
+        assert(host.render(l.data(),r.data(),64).result==Host::Result::wet);exact(l,.5f);exact(r,-.75f);
+        child.killWorker();
+        // First block may already be ready at death; all later blocks must
+        // remain aligned, never replay stale output and never wait on a PID.
+        l.fill(.75f);r.fill(-.75f);(void)host.render(l.data(),r.data(),64);
+        l.fill(.875f);r.fill(-.875f);
+        assert(host.render(l.data(),r.data(),64).result==Host::Result::fallback);exact(l,.75f);exact(r,-.75f);
+    }
+    {
+        Child child("hang");Host host(*child.box,64,Host::Fallback::alignedDry);
+        l.fill(.25f);r.fill(-.25f);host.render(l.data(),r.data(),64);await(*child.box,Box::processing);
+        const auto start=std::chrono::steady_clock::now();float prev=.25f;
+        for(int i=0;i<10000;++i){float next=(i&1)?.125f:.5f;l.fill(next);r.fill(-next);
+            assert(host.render(l.data(),r.data(),64).result==Host::Result::fallback);exact(l,prev);exact(r,-prev);prev=next;}
+        // A permanent vendor hang cannot stall the live graph. External test
+        // timeout is the actual fail-safe; this bound catches gross regressions.
+        assert(std::chrono::steady_clock::now()-start<5s);
+        await(*child.box,Box::processing);child.killWorker();
+        l.fill(.75f);r.fill(-.75f);
+        assert(host.render(l.data(),r.data(),64).result==Host::Result::fallback);exact(l,prev);exact(r,-prev);
+    }
+    {
+        Child child("late");Host host(*child.box,64,Host::Fallback::alignedDry);
+        l.fill(.125f);r.fill(-.125f);host.render(l.data(),r.data(),64);await(*child.box,Box::processing);
+        l.fill(.25f);r.fill(-.25f);
+        assert(host.render(l.data(),r.data(),64).result==Host::Result::fallback);exact(l,.125f);exact(r,-.125f);
+        l.fill(.5f);r.fill(-.5f);
+        assert(host.render(l.data(),r.data(),64).result==Host::Result::fallback);exact(l,.25f);exact(r,-.25f);
+        child.shared->release.store(1,std::memory_order_release);await(*child.box,Box::ready);
+        l.fill(.75f);r.fill(-.75f);
+        assert(host.render(l.data(),r.data(),64).result==Host::Result::fallback);exact(l,.5f);exact(r,-.5f);
+    }
+    {
+        Box box;Host host(box,64,Host::Fallback::silence);
+        l.fill(.25f);r.fill(-.25f);host.render(l.data(),r.data(),64);
+        assert(box.tryProcess([](float*,float*,std::uint32_t){throw 1;}));
+        l.fill(.5f);r.fill(-.5f);assert(host.render(l.data(),r.data(),64).result==Host::Result::fallback);exact(l,0);exact(r,0);
+        // Wrong block quantum latches reprepare. No old receipt or old state
+        // may be reused, even when the original period comes back.
+        assert(host.render(l.data(),r.data(),32).result==Host::Result::reprepareRequired);
+        assert(host.render(l.data(),r.data(),64).result==Host::Result::reprepareRequired);
+    }
+    std::cout<<"RUNTIME_FX_MAILBOX_REAL_PROCESS_HANG_CRASH_PASS\n";
+}
