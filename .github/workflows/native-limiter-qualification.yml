@@ -1,0 +1,81 @@
+name: Native Limiter remaining qualification
+on:
+  push:
+    branches: [feat/native-limiter-isolated-20261130]
+    paths:
+      - 'tests/limiter_qualification/**'
+      - '.github/workflows/native-limiter-qualification.yml'
+permissions:
+  contents: read
+jobs:
+  independent-measurement:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          cmake -S tools/native-limiter -B build-limiter -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-limiter --target native_limiter_lab --parallel 2
+          python3 tests/limiter_qualification/ffmpeg_check.py build-limiter/native_limiter_lab evidence
+          git rev-parse HEAD > evidence/source-sha.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: limiter-independent-measurement-${{ github.sha }}
+          path: evidence/*.json
+  sanitizers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [address,undefined,thread]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          clang++ --version
+          cmake -S tools/native-limiter -B build-san -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++ "-DCMAKE_CXX_FLAGS=-fsanitize=${{ matrix.sanitizer }} -fno-omit-frame-pointer"
+          cmake --build build-san --parallel 2
+          ctest --test-dir build-san --output-on-failure
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1
+          TSAN_OPTIONS: halt_on_error=1
+  host-profile:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - shell: pwsh
+        run: |
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfLogicalProcessors
+          cmake -S tests/limiter_qualification -B build-profile -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-profile --config Release --target limiter_host_profile --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Get-ChildItem build-profile -Recurse -Filter limiter_host_profile.exe | Select-Object -First 1
+          if (!$exe) { throw "Missing host profiler" }
+          & $exe.FullName | Tee-Object -FilePath host-profile.csv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git rev-parse HEAD | Set-Content -Encoding ascii source-sha.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: limiter-host-profile-${{ github.sha }}
+          path: |
+            host-profile.csv
+            source-sha.txt
