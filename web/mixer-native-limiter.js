@@ -70,30 +70,103 @@ style.textContent=
 "#mxNativeLimiter input[type=checkbox]{accent-color:#54a99e;margin:0}"+
 "#mxNativeLimiter .mx-lim-custom{display:flex;gap:4px;align-items:center}#mxNativeLimiter .mx-lim-custom input{width:56px}"+
 "@media(max-width:640px){#mxNativeLimiter .mx-lim-deck{grid-template-columns:92px 76px 76px minmax(105px,1fr);gap:5px}#mxNativeLimiter .mx-lim-delivery{grid-column:1/-1;grid-template-columns:auto minmax(0,1fr) auto;align-items:center}#mxNativeLimiter .mx-lim-lcd{grid-template-columns:minmax(0,1fr) 70px 70px 57px;gap:3px;margin:0 7px}#mxNativeLimiter .mx-lim-knob:first-child .mx-lim-dial{width:72px;height:72px}#mxNativeLimiter .mx-lim-loudness{margin:0 7px 6px}#mxNativeLimiter .mx-lim-meta{display:none}}";
+style.textContent+=`
+#mxNativeLimiter{background:linear-gradient(110deg,#101313dc,#090c0de8 60%,#111515e0),url('assets/geq31-brushed-metal.jpg') center/auto 100%;letter-spacing:0}
+#mxNativeLimiter .mx-lim-head{height:32px;padding:0 10px;gap:8px}
+#mxNativeLimiter .mx-lim-brand{font-size:13px;letter-spacing:.08em}
+#mxNativeLimiter .mx-lim-meta{font-size:10px;color:#909c9e;letter-spacing:.03em}
+#mxNativeLimiter .mx-lim-tools{min-height:32px;padding:4px 10px;gap:5px;flex-wrap:nowrap}
+#mxNativeLimiter .mx-lim-status{margin-left:auto;color:#98a6a8;font-size:10px}
+#mxNativeLimiter .mx-lim-workspace{display:grid;grid-template-columns:118px minmax(0,1fr);gap:8px;padding:4px 10px 0;align-items:stretch}
+#mxNativeLimiter .mx-lim-primary{display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:7px;min-width:0}
+#mxNativeLimiter .mx-lim-primary .mx-lim-knob{gap:2px}
+#mxNativeLimiter .mx-lim-primary .mx-lim-knob>label{font-size:11px;font-weight:600;letter-spacing:.05em;color:#dce5e4}
+#mxNativeLimiter .mx-lim-primary .mx-lim-knob:first-child .mx-lim-dial{width:90px;height:90px}
+#mxNativeLimiter .mx-lim-primary .mx-lim-knob:nth-child(2) .mx-lim-dial{width:58px;height:58px}
+#mxNativeLimiter .mx-lim-primary .mx-lim-knob:first-child input{font-size:19px;width:86px;min-height:26px!important;color:#d5f7ef!important}
+#mxNativeLimiter .mx-lim-drive{font-size:10px;color:#98aaa9;text-align:center;white-space:nowrap}
+#mxNativeLimiter .mx-lim-lcd{margin:0;grid-template-columns:minmax(0,1fr) 58px 70px;gap:7px;padding:7px}
+#mxNativeLimiter .mx-lim-lcd::after{background:none}
+#mxNativeLimiter .mx-lim-graph{gap:2px}
+#mxNativeLimiter .mx-lim-legend{font-size:10px;gap:11px;height:16px}
+#mxNativeLimiter canvas{height:218px}
+#mxNativeLimiter .mx-lim-meter .meter-box{height:218px!important}
+#mxNativeLimiter .mx-lim-meter output{font-size:17px}
+#mxNativeLimiter .mx-lim-lcdfoot{font-size:10px}
+#mxNativeLimiter .mx-lim-deck{grid-template-columns:80px minmax(132px,1fr) minmax(210px,1.4fr);gap:10px;padding:6px 10px 3px;align-items:center}
+#mxNativeLimiter .mx-lim-deck .mx-lim-dial{width:46px;height:46px}
+#mxNativeLimiter .mx-lim-deck .mx-lim-knob:first-child input{font-size:11px;width:65px}
+#mxNativeLimiter .mx-lim-style button[aria-pressed=true]{background:#29443f;color:#b2eee1;border-color:#72a99b}
+#mxNativeLimiter .mx-lim-main-readout{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px 8px;font-variant-numeric:tabular-nums}
+#mxNativeLimiter .mx-lim-main-readout .mx-lim-loudness{grid-column:1/-1;margin:0;grid-template-columns:repeat(2,minmax(0,1fr))}
+#mxNativeLimiter .mx-lim-reading{padding:3px 5px;font-size:10px}
+#mxNativeLimiter .mx-lim-reading output{font-size:17px}
+#mxNativeLimiter [data-maxgr]{font-size:11px;color:#edb18a;white-space:nowrap}
+#mxNativeLimiter .mx-lim-advanced{margin:0 10px 6px;border-top:1px solid #ffffff16}
+#mxNativeLimiter .mx-lim-advanced summary{font-size:11px;color:#afbcbd;padding:5px 0 2px;cursor:pointer}
+#mxNativeLimiter .mx-lim-options{display:grid;grid-template-columns:minmax(140px,1fr) minmax(0,1.5fr);gap:8px;padding:4px 0;color:#b4c2c3}
+#mxNativeLimiter .mx-lim-options .mx-lim-secondary{grid-column:1/-1;grid-template-columns:repeat(4,minmax(0,1fr));margin:0}
+#mxNativeLimiter .mx-lim-options .mx-lim-delivery{display:grid;grid-template-columns:1fr}
+@media(max-width:640px){#mxNativeLimiter .mx-lim-workspace{grid-template-columns:94px minmax(0,1fr);gap:4px;padding:3px 6px 0}#mxNativeLimiter .mx-lim-primary .mx-lim-knob:first-child .mx-lim-dial{width:72px;height:72px}#mxNativeLimiter .mx-lim-lcd{grid-template-columns:minmax(0,1fr) 54px 66px;gap:3px;padding:5px}#mxNativeLimiter .mx-lim-deck{grid-template-columns:66px minmax(112px,1fr) minmax(156px,1.3fr);gap:5px;padding:4px 6px}#mxNativeLimiter .mx-lim-legend{gap:6px;font-size:9px}#mxNativeLimiter .mx-lim-main-readout{gap:3px}#mxNativeLimiter .mx-lim-meta{display:none}}
+`;
 doc.head.append(style);
 const meterMarkup=(name,gr=false)=>{
  const ticks=gr?[0,6,12,18,24]:[0,-6,-12,-18,-24,-36,-48,-60];
  return '<div class="mx-lim-meter'+(gr?' mx-lim-gr':'')+'" data-meter="'+name+'"><span>'+name+'</span><div class="meter-box mono"><div class="vu-bars"><div class="meter-lane"><div class="meter-fill"></div><span class="meter-peak-hold"></span></div></div><div class="vu-scale"><div class="vu-scale-travel">'+ticks.map(v=>'<span class="vu-tick major'+(v===0?' zero':'')+'" style="top:'+(gr?v/24*100:-v/60*100)+'%"><span>'+v+'</span></span>').join("")+'</div></div></div><output>—</output><small>'+ (gr?'dB GR':'dBFS')+'</small></div>';
 };
-const knobs=[["gainDb","GAIN",-12,18,.1,"dB"],["ceilingDb","CEILING",-24,0,.1,"dBFS"],["releaseMs","RELEASE",20,1000,1,"ms"]];
+const knobs=[["gainDb","THRESHOLD",-19,11,.1,"dBFS"],["ceilingDb","CEILING",-24,0,.1,"dBFS"],["releaseMs","RELEASE",20,1000,1,"ms"]];
 const engrave=()=>'<svg class="mx-lim-scale" viewBox="0 0 100 100" aria-hidden="true">'+Array.from({length:19},(_,i)=>{
  const a=(-135+i*15)*Math.PI/180,x=Math.sin(a),y=-Math.cos(a),r=i%3===0?42:45;
  return '<line x1="'+(50+x*r)+'" y1="'+(50+y*r)+'" x2="'+(50+x*49)+'" y2="'+(50+y*49)+'" stroke="'+(i%3===0?"#b3beb8":"#77807e")+'" stroke-width="'+(i%3===0?1.1:.65)+'"/>';
 }).join("")+'</svg>';
-panel.innerHTML='<header class="mx-lim-head"><span class="mx-lim-brand">LIMITER</span><span class="mx-lim-channel"></span><span class="mx-lim-meta">0 SAMPLES · LINK 100%</span><span class="armix-fx-caption-pair"><button class="armix-builtin-fx-power" data-fx-state="unknown" aria-label="Limiter power">⏻</button><button class="armix-builtin-fx-close" aria-label="Close Limiter">×</button></span></header>'+
- '<div class="mx-lim-tools"><select data-preset aria-label="Limiter preset"><option value="CUSTOM">Custom</option></select><label class="mx-lim-check"><input type="checkbox" data-lock>Output lock</label><span class="mx-lim-status" role="status">Reading native state…</span></div>'+
- '<div class="mx-lim-lcd"><div class="mx-lim-graph"><div class="mx-lim-legend"><span>POST-DRIVE</span><span>POST-LIMIT</span><span>GAIN REDUCTION</span></div><canvas aria-label="Native peak envelope and gain reduction history"></canvas><div class="mx-lim-lcdfoot"><span>INSERT OUTPUT · SAMPLE CEILING</span><span data-history>8 s</span></div></div>'+meterMarkup("DRIVE")+meterMarkup("OUT")+meterMarkup("GR",true)+'</div>'+
+panel.innerHTML='<header class="mx-lim-head"><span class="mx-lim-brand">LIMITER</span><span class="mx-lim-channel"></span><span class="mx-lim-meta">ZERO LATENCY</span><span class="armix-fx-caption-pair"><button class="armix-builtin-fx-power" data-fx-state="unknown" aria-label="Limiter power">⏻</button><button class="armix-builtin-fx-close" aria-label="Close Limiter">×</button></span></header>'+
+ '<div class="mx-lim-tools"><select data-preset aria-label="Limiter preset"><option value="CUSTOM">Custom</option></select><span class="mx-lim-status" role="status">Reading native state…</span></div>'+
+ '<div class="mx-lim-lcd"><div class="mx-lim-graph"><div class="mx-lim-legend"><span>DRIVE</span><span>OUTPUT</span><span>REDUCTION</span></div><canvas aria-label="Native peak envelope and gain reduction history"></canvas><div class="mx-lim-lcdfoot"><span>INSERT PEAK · dBFS</span><span data-history>8 s</span></div></div>'+meterMarkup("GR",true)+meterMarkup("OUT")+'</div>'+
  '<div class="mx-lim-deck">'+knobs.map(([key,label,min,max,step,unit])=>'<div class="mx-lim-knob" data-knob="'+key+'"><label>'+label+'</label><div class="mx-lim-dial" role="slider" tabindex="0" aria-label="'+label+'" aria-valuemin="'+min+'" aria-valuemax="'+max+'"><img src="assets/mixer-gain-knob-brushed-steel.png" alt="" draggable="false"><span class="mx-lim-pointer"></span>'+engrave()+'</div><input type="number" aria-label="'+label+' value" min="'+min+'" max="'+max+'" step="'+step+'">'+(key==="releaseMs"?'<output class="mx-lim-auto-value" hidden>AUTO</output>':'')+'<span class="mx-lim-unit">'+unit+'</span></div>').join("")+
  '<div class="mx-lim-release"><span class="mx-lim-cap">RELEASE STYLE</span><div class="mx-lim-style"><button data-style="0">Natural</button><button data-style="1">Punch</button><button data-style="2">Smooth</button></div><label class="mx-lim-check"><input type="checkbox" data-auto>Auto release</label></div>'+
  '<div class="mx-lim-delivery"><span class="mx-lim-cap">DELIVERY TARGET · ADVISORY</span><select data-delivery aria-label="Delivery target"></select><span data-target>—</span><div class="mx-lim-custom" hidden><input type="number" min="-36" max="-6" step=".1" data-lufs aria-label="Target LUFS"><input type="number" min="-6" max="0" step=".1" data-tp aria-label="Target dBTP"></div></div></div>'+
  '<div class="mx-lim-loudness">'+[["m","M LUFS"],["s","S LUFS"],["i","I LUFS"],["lra","LRA LU"],["tp","TP dBTP"],["maxTp","MAX TP"]].map(([key,label])=>'<div class="mx-lim-reading" data-key="'+key+'">'+label+'<output>—</output></div>').join("")+'</div>'+
  '<footer class="mx-lim-foot"><span data-analysis>Analysis unavailable</span><span data-maxgr>MAX GR —</span><span><button data-reset>Reset</button> <label class="mx-lim-check"><input type="checkbox" data-pin>Pin analysis</label></span></footer>';
+// The main operating surface is threshold / ceiling, history, GR and output.
+const deck=panel.querySelector(".mx-lim-deck"),lcd=panel.querySelector(".mx-lim-lcd");
+const workspace=doc.createElement("div");workspace.className="mx-lim-workspace";
+const primary=doc.createElement("div");primary.className="mx-lim-primary";
+primary.append(deck.querySelector('[data-knob="gainDb"]'),deck.querySelector('[data-knob="ceilingDb"]'));
+const drive=doc.createElement("span");drive.className="mx-lim-drive";drive.title="Native drive = sample ceiling minus effective input threshold";drive.textContent="Drive —";primary.append(drive);
+lcd.before(workspace);workspace.append(primary,lcd);
+const deliveryBox=deck.querySelector(".mx-lim-delivery");
+const advanced=doc.createElement("details");advanced.className="mx-lim-advanced";
+advanced.innerHTML='<summary>Metering & options</summary><div class="mx-lim-options"></div>';
+const options=advanced.querySelector(".mx-lim-options");
+options.append(deliveryBox);
+const lock=doc.createElement("label");lock.className="mx-lim-check";
+lock.innerHTML='<input type="checkbox" data-lock>Lock gain &amp; ceiling on preset recall';options.append(lock);
+const loud=panel.querySelector(".mx-lim-loudness");
+const secondary=doc.createElement("div");secondary.className="mx-lim-loudness mx-lim-secondary";
+for(const key of ["m","s","lra","maxTp"])secondary.append(loud.querySelector('[data-key="'+key+'"]'));
+options.append(secondary);
+const foot=panel.querySelector(".mx-lim-foot");
+const pin=foot.querySelector("[data-pin]").closest("label");options.append(pin);
+const analysis=foot.querySelector("[data-analysis]");options.append(analysis);
+foot.before(advanced);
+const reset=foot.querySelector("[data-reset]");reset.textContent="Reset meters";
+const mainReadout=doc.createElement("div");mainReadout.className="mx-lim-main-readout";
+mainReadout.append(loud,foot.querySelector("[data-maxgr]"),reset);
+deck.append(mainReadout);
+foot.remove();
 doc.body.append(panel);
 const $=q=>panel.querySelector(q),canvas=$("canvas"),ctx=canvas.getContext("2d"),presetSelect=$("[data-preset]"),power=$(".armix-builtin-fx-power"),status=$(".mx-lim-status");
 const controls=knobs.map(([key,label,min,max,step])=>{
  const host=$('[data-knob="'+key+'"]');return {key,min,max,step,host,dial:host.querySelector(".mx-lim-dial"),input:host.querySelector("input")};
 });
-const meters=["DRIVE","OUT","GR"].map(name=>{const root=$('[data-meter="'+name+'"]');return {name,fill:root.querySelector(".meter-fill"),value:root.querySelector("output")};});
+const controlValue=(k,s)=>s?(k.key==="gainDb"?s.ceilingDb-s.gainDb:s[k.key]):undefined;
+function updateBounds(k,s){
+ if(k.key!=="gainDb"||!s)return;
+ k.min=Number((s.ceilingDb-18).toFixed(1));k.max=Number((s.ceilingDb+12).toFixed(1));
+ k.input.min=String(k.min);k.input.max=String(k.max);
+ k.dial.setAttribute("aria-valuemin",String(k.min));k.dial.setAttribute("aria-valuemax",String(k.max));
+}
+const meters=["GR","OUT"].map(name=>{const root=$('[data-meter="'+name+'"]');return {name,fill:root.querySelector(".meter-fill"),value:root.querySelector("output")};});
 let current=null,token="",timer=0,observer=null,hiddenObserver=null,raf=0,geometry=null,read=null,seq=0,
  accepted=null,draft=null,delivery=null,meta=null,selected=-1,pending=null,delayed=null,lease=null,lastMeterAt=0,lastMeterGen="",lastAnalysis=null,maxGr=0,latest=null,pinned=false,dirty=false,lastSnapshotAt=0;
 const history=new Array(400);let head=0,count=0,elapsed=0;
@@ -152,34 +225,34 @@ function resize(){
 function draw(){
  raf=0;if(!geometry||panel.hidden)return;
  const {w,h,dpr}=geometry;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
- const x0=4,x1=w-30,span=Math.max(1,x1-x0),grTop=13,grBottom=55,base=65,bottom=h-16;
+ const x0=4,x1=w-30,span=Math.max(1,x1-x0),grTop=16,grBottom=Math.round(h*.39),base=grBottom+19,bottom=h-18;
  if(x1<x0||bottom<=base)return;
  const py=v=>bottom-(clamp(v,-60,18)+60)/78*(bottom-base);
  const gy=v=>grTop+clamp(v,0,24)/24*(grBottom-grTop);
- ctx.font="9px Inter, Segoe UI, sans-serif";ctx.lineWidth=1;ctx.fillStyle="#8ba5b1";ctx.strokeStyle="#27404a";
- for(const d of [0,12,24]){const y=gy(d);ctx.beginPath();ctx.moveTo(x0,y+.5);ctx.lineTo(x1,y+.5);ctx.stroke();ctx.fillText(String(d),x1+5,y+3);}
- for(const d of [12,0,-12,-24,-36,-48,-60]){const y=py(d);ctx.beginPath();ctx.moveTo(x0,y+.5);ctx.lineTo(x1,y+.5);ctx.stroke();ctx.fillText(String(d),x1+5,y+3);}
+ ctx.font="10px Inter, Segoe UI, sans-serif";ctx.lineWidth=1;ctx.fillStyle="#a5b8bf";ctx.strokeStyle="#223941";
+ for(const d of [0,6,12,18,24]){const y=gy(d);ctx.beginPath();ctx.moveTo(x0,y+.5);ctx.lineTo(x1,y+.5);ctx.stroke();ctx.fillText(String(d),x1+5,y+3);}
+ for(const d of [12,0,-12,-24,-48,-60]){const y=py(d);ctx.beginPath();ctx.moveTo(x0,y+.5);ctx.lineTo(x1,y+.5);ctx.stroke();ctx.fillText(String(d),x1+5,y+3);}
  for(let t=0;t<=8;t+=2){const x=x1-t/8*span;ctx.strokeStyle="#1b333d";ctx.beginPath();ctx.moveTo(x+.5,grTop);ctx.lineTo(x+.5,bottom);ctx.stroke();ctx.fillText(t===0?"now":("-"+t+"s"),Math.min(x,x1-19),h-3);}
  if(accepted){ctx.strokeStyle="#dfc18b";ctx.setLineDash([3,3]);const y=py(accepted.ceilingDb);ctx.beginPath();ctx.moveTo(x0,y);ctx.lineTo(x1,y);ctx.stroke();ctx.setLineDash([]);}
  // Native callback-duration bins; never interpolate or invent PCM.
  for(let j=0;j<count;j++){
   const m=history[(head-count+j+history.length)%history.length],a=x1-(elapsed-m.end+m.dt)/8*span,z=x1-(elapsed-m.end)/8*span;
   if(z<x0)continue;const x=Math.max(x0,a),bw=Math.max(1,z-x);
-  if(Number.isFinite(m.driven)){ctx.fillStyle="#68838d99";const y=py(m.driven);ctx.fillRect(x,y,bw,bottom-y);}
-  if(Number.isFinite(m.output)){ctx.fillStyle="#50b7adba";const y=py(m.output);ctx.fillRect(x,y,bw,bottom-y);}
-  if(m.gr>0){ctx.fillStyle="#d98c50bc";ctx.fillRect(x,grTop,bw,gy(m.gr)-grTop);}
+  if(Number.isFinite(m.driven)){ctx.fillStyle="#9eaeb4";const y=py(m.driven);ctx.fillRect(x,y,bw,bottom-y);}
+  if(Number.isFinite(m.output)){ctx.fillStyle="#297e76";const y=py(m.output);ctx.fillRect(x,y,bw,bottom-y);}
+  if(m.gr>0){ctx.fillStyle="#bd714b90";ctx.fillRect(x,grTop,bw,gy(m.gr)-grTop);ctx.fillStyle="#f0ab76";ctx.fillRect(x,gy(m.gr),bw,1.5);}
  }
  if(latest&&latest.gr>0){ctx.fillStyle="#f0ad75";ctx.fillText("−"+fmt(latest.gr)+" dB",Math.max(x0,x1-60),10);}
 }
 function paintMeters(){
  const live=latest&&performance.now()-lastMeterAt<300&&power.dataset.fxState==="on";
  $("[data-history]").textContent=live?"8 s":latest?"8 s · paused":"8 s · waiting";
- const values=live?[latest.driven,latest.output,latest.gr]:[null,null,null];
+ const values=live?[latest.gr,latest.output]:[null,null];
  meters.forEach((m,i)=>{
   const db=values[i],value=Number.isFinite(db)?db:null;
-  const display=i===2?(value===null?-60:-60+clamp(value,0,24)*2.5):(value===null?-60:value);
+  const display=m.name==="GR"?(value===null?-60:-60+clamp(value,0,24)*2.5):(value===null?-60:value);
   scope.displayMeterDbfs(m.fill,display,performance.now(),token+":"+m.name);
-  m.value.textContent=live&&value===null&&i!==2?"−∞":fmt(value);
+  m.value.textContent=live&&value===null&&m.name!=="GR"?"−∞":fmt(value);
  });
  $("[data-maxgr]").textContent="MAX GR "+(lastMeterGen?fmt(maxGr)+" dB":"—");
 }
@@ -193,16 +266,17 @@ function paintPower(){
 function paintControls(){
  const usable=!!accepted&&!!context(),busy=!!pending;
  controls.forEach(k=>{
-  const v=draft?.[k.key];const off=!usable||(busy&&!pending.continuous)||(k.key==="releaseMs"&&draft?.autoRelease);
+  updateBounds(k,draft);const v=controlValue(k,draft);const off=!usable||(busy&&!pending.continuous)||(k.key==="releaseMs"&&draft?.autoRelease);
   k.input.disabled=off;k.dial.setAttribute("aria-disabled",String(off));
   if(k.key==="releaseMs"){k.input.hidden=!!draft?.autoRelease;k.host.querySelector(".mx-lim-auto-value").hidden=!draft?.autoRelease;k.host.querySelector(".mx-lim-unit").textContent=draft?.autoRelease?"PROGRAM":"ms";}
   if(Number.isFinite(v)){
    if(doc.activeElement!==k.input)k.input.value=String(Number(v.toFixed(k.key==="releaseMs"?0:1)));
    k.dial.setAttribute("aria-valuenow",String(v));
    k.dial.style.setProperty("--angle",(-135+(v-k.min)/(k.max-k.min)*270)+"deg");
-   k.dial.title=k.key==="releaseMs"&&draft?.autoRelease?"Auto release · stored manual "+v+" ms":k.key+" "+fmt(v);
+   k.dial.title=k.key==="releaseMs"&&draft?.autoRelease?"Auto release · stored manual "+v+" ms":(k.key==="gainDb"?"Effective input threshold":k.key)+" "+fmt(v);
   }else k.input.value="";
  });
+ drive.textContent=accepted?"Drive "+(accepted.gainDb>0?"+":"")+fmt(accepted.gainDb)+" dB":"Drive —";
  for(const el of panel.querySelectorAll("[data-style],[data-auto],[data-lock],[data-delivery],[data-lufs],[data-tp]"))el.disabled=!usable||busy;
  for(const btn of panel.querySelectorAll("[data-style]"))btn.setAttribute("aria-pressed",String(Number(btn.dataset.style)===draft?.style));
  $("[data-auto]").checked=!!draft?.autoRelease;
@@ -253,23 +327,23 @@ function edit(k,v,continuous){
  if(!draft||k.input.disabled||!Number.isFinite(v))return;
  if(pending?.continuous)continuous=true;
  v=clamp(Math.round(v/k.step)*k.step,k.min,k.max);v=Number(v.toFixed(2));
- applySettings({...draft,[k.key]:v},continuous);
+ applySettings(k.key==="gainDb"?{...draft,gainDb:Number(clamp(draft.ceilingDb-v,-12,18).toFixed(2))}:{...draft,[k.key]:v},continuous);
 }
 for(const k of controls){
  let drag=null;
  k.dial.addEventListener("pointerdown",e=>{
   if(e.button!==0||k.input.disabled||!draft)return;
-  drag={id:e.pointerId,y:e.clientY,v:draft[k.key]};k.dial.setPointerCapture(e.pointerId);e.preventDefault();k.dial.focus();
+  drag={id:e.pointerId,y:e.clientY,v:controlValue(k,draft)};k.dial.setPointerCapture(e.pointerId);e.preventDefault();k.dial.focus();
  });
  k.dial.addEventListener("pointermove",e=>{if(drag?.id!==e.pointerId)return;edit(k,drag.v+(drag.y-e.clientY)*(k.max-k.min)/(e.shiftKey?1200:180),true);});
  k.dial.addEventListener("pointerup",e=>{if(drag?.id===e.pointerId){drag=null;try{k.dial.releasePointerCapture(e.pointerId);}catch{}}});
  k.dial.addEventListener("pointercancel",()=>{drag=null;});
  k.dial.addEventListener("keydown",e=>{
   if(k.input.disabled||!draft||!["ArrowUp","ArrowRight","ArrowDown","ArrowLeft","Home","End"].includes(e.key))return;
-  e.preventDefault();e.stopPropagation();edit(k,e.key==="Home"?k.min:e.key==="End"?k.max:draft[k.key]+(["ArrowUp","ArrowRight"].includes(e.key)?1:-1)*k.step*(e.shiftKey?1:3),true);
+  e.preventDefault();e.stopPropagation();edit(k,e.key==="Home"?k.min:e.key==="End"?k.max:controlValue(k,draft)+(["ArrowUp","ArrowRight"].includes(e.key)?1:-1)*k.step*(e.shiftKey?1:3),true);
  });
- k.dial.addEventListener("dblclick",()=>{if(meta?.presets?.[0])edit(k,meta.presets[0].settings[k.key],false);});
- window.ArMixFxGesture?.bindRange(k.input,{target:k.dial,get:()=>draft?.[k.key],enabled:()=>!k.input.disabled,onChange:v=>edit(k,v,true)});
+ k.dial.addEventListener("dblclick",()=>{if(meta?.presets?.[0])edit(k,k.key==="gainDb"&&draft?draft.ceilingDb-meta.presets[0].settings.gainDb:meta.presets[0].settings[k.key],false);});
+ window.ArMixFxGesture?.bindRange(k.input,{target:k.dial,get:()=>controlValue(k,draft),enabled:()=>!k.input.disabled,onChange:v=>edit(k,v,true)});
  k.input.addEventListener("change",()=>edit(k,Number(k.input.value),false));
  k.input.addEventListener("keydown",e=>{if(e.key==="Enter")k.input.blur();});
 }
@@ -298,7 +372,7 @@ function close(){
  if(raf)cancelAnimationFrame(raf);raf=0;
  for(const m of meters)scope.releaseLimiterMeter?.(m.fill,token+":"+m.name);
  current=null;token="";read=pending=delayed=lease=null;accepted=draft=delivery=meta=null;lastAnalysis=null;
- panel.hidden=true;presetBar?.reset();clearHistory();
+ panel.hidden=true;advanced.open=false;presetBar?.reset();clearHistory();
 }
 $(".armix-builtin-fx-close").addEventListener("click",close);
 doc.addEventListener("visibilitychange",()=>{if(doc.hidden)close();});
@@ -342,12 +416,12 @@ backend.addEventListener("arMixBuiltinLimiterSnapshot",reply=>{
    p.op==="delivery"?Object.keys(p.expected).every(k=>delivery[k]===p.expected[k]||Math.abs(delivery[k]-p.expected[k])<.0001):
    p.op==="pin"?pinned===p.expected:true;
   pending=null;
-  if(ok){applied=p.id;notice("DSP accepted · 0 samples");if(p.op==="reset")clearHistory();}
+  if(ok){applied=p.id;notice("Ready");if(p.op==="reset")clearHistory();}
   else{delayed=null;presetBar?.rejectRecall(p.id,"Readback mismatch");notice("Accepted state differs · review");}
   const next=delayed;delayed=null;draft={...accepted};
   if(next&&ok){draft={...next.expected};send(next.op,next.extra,next.expected,next.continuous);}
   paintControls();
- }else if(!pending){draft={...accepted};if(changed)notice("DSP accepted · 0 samples");}
+ }else if(!pending){draft={...accepted};if(changed)notice("Ready");}
  if(changed||applied){presetBar?.onAccepted(accepted,applied);paintControls();}
 });
 window.ArSonMixNativeLimiter=Object.freeze({
