@@ -93,6 +93,14 @@ def main():
             assert panel.locator(".mx-lim-arc-core").count()==4
             assert panel.locator(".mx-lim-measure .mx-lim-loudness").count()==1
             assert panel.evaluate("p=>p.scrollWidth<=p.clientWidth+1"),"no horizontal overflow"
+            # Text bounds, not merely the ruler container: protect actual tick glyphs from clipping.
+            assert panel.locator(".mx-lim-tick-label").evaluate_all("""es=>es.length===21&&es.every(e=>{
+              const range=document.createRange();range.selectNodeContents(e);
+              const t=range.getBoundingClientRect(),scale=e.closest('.vu-scale').getBoundingClientRect();
+              const box=e.closest('.meter-box').getBoundingClientRect();
+              return t.width>0&&t.left>=scale.left-1&&t.right<=scale.right+1&&
+                     t.top>=box.top-1&&t.bottom<=box.bottom+1;
+            })"""),"meter tick glyphs must fit their ruler and housing"
             # Verify native Canvas actually uses cubic drawing, not only a CSS skin.
             page.evaluate("""()=>{const c=document.querySelector('#mxNativeLimiter canvas').getContext('2d');
               const original=c.bezierCurveTo;window.__limCubicCalls=0;

@@ -34,23 +34,23 @@ style.textContent=`
 #mxNativeLimiter .mx-lim-legend{height:16px;display:flex;align-items:center;gap:12px;font-size:10px;white-space:nowrap;color:#b3c4cc}
 #mxNativeLimiter .mx-lim-legend span::before{content:'';display:inline-block;width:9px;height:2px;margin-right:5px;vertical-align:middle;background:currentColor}
 #mxNativeLimiter .mx-lim-legend span:nth-child(2){color:#8de1cf}#mxNativeLimiter .mx-lim-legend span:nth-child(3){color:var(--amber)}
-#mxNativeLimiter canvas{display:block;width:100%;height:206px;min-width:0;background:#071117;border:0;image-rendering:auto}
+#mxNativeLimiter canvas{display:block;width:100%;height:194px;min-width:0;background:#071117;border:0;image-rendering:auto}
 #mxNativeLimiter .mx-lim-lcdfoot{display:flex;justify-content:space-between;gap:5px;color:#9fb3bc;font-size:10px;white-space:nowrap}
 #mxNativeLimiter .mx-lim-measure{display:grid;grid-template-columns:76px 58px 76px;gap:3px 4px;align-content:start;border-left:1px solid #344951;padding-left:5px;min-width:0}
-#mxNativeLimiter .mx-lim-meter{display:grid;grid-template-rows:15px 148px 18px 12px;justify-items:center;align-items:center;gap:2px;min-width:0;color:#b4c6cd;font:10px/1.2 Inter,'Segoe UI',sans-serif}
-#mxNativeLimiter .mx-lim-meter .meter-box{height:148px!important;margin:0!important;grid-column:auto!important;width:70px!important;min-width:70px!important;max-width:70px!important}
+#mxNativeLimiter .mx-lim-meter{display:grid;grid-template-rows:15px 140px 17px 12px;justify-items:center;align-items:center;gap:2px;min-width:0;color:#b4c6cd;font:10px/1.2 Inter,'Segoe UI',sans-serif}
+#mxNativeLimiter .mx-lim-meter .meter-box{height:140px!important;margin:0!important;grid-column:auto!important;width:70px!important;min-width:70px!important;max-width:70px!important}
 #mxNativeLimiter .mx-lim-meter .vu-scale{width:30px!important;min-width:30px!important;max-width:30px!important;flex:0 0 30px!important}
-#mxNativeLimiter .mx-lim-meter .vu-tick span{left:5px!important;right:3px!important;text-align:right;font-size:9px!important;white-space:nowrap}
+#mxNativeLimiter .mx-lim-meter .vu-tick .mx-lim-tick-label{position:absolute!important;display:block!important;left:5px!important;right:auto!important;top:-5px!important;width:21px!important;min-width:21px!important;max-width:21px!important;height:10px!important;line-height:10px!important;text-align:right!important;font:500 9px/10px Inter,'Segoe UI',sans-serif!important;letter-spacing:0!important;color:#b7cbd2!important;white-space:nowrap!important;overflow:visible!important;transform:none!important}
 #mxNativeLimiter .mx-lim-meter .vu-bars{width:36px!important;min-width:36px!important;max-width:36px!important;flex:0 0 36px!important;justify-content:center!important}
 #mxNativeLimiter .mx-lim-meter output{color:#d7f1ed;font:600 12px/1.2 Inter,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums}
 #mxNativeLimiter .mx-lim-meter-read{display:flex;justify-content:center;gap:5px;white-space:nowrap}
 #mxNativeLimiter .mx-lim-meter small{font-size:9px;color:#9eb4bd;white-space:nowrap}
-#mxNativeLimiter .mx-lim-gr .meter-box{width:54px!important;min-width:54px!important;max-width:54px!important}
+#mxNativeLimiter .mx-lim-gr .meter-box{width:56px!important;min-width:56px!important;max-width:56px!important}
 #mxNativeLimiter .mx-lim-gr .vu-bars{width:21px!important;min-width:21px!important;max-width:21px!important;flex-basis:21px!important}
 #mxNativeLimiter .mx-lim-gr .meter-lane{transform:rotate(180deg);--meter-led-ramp:linear-gradient(to top,#e6b279,#ec805c 56%,#e34d40)!important}
 #mxNativeLimiter .mx-lim-gr output{color:var(--amber);font-size:15px}
-#mxNativeLimiter .mx-lim-deck{display:grid;grid-template-columns:repeat(4,minmax(82px,1fr)) minmax(164px,1.8fr);align-items:start;gap:8px;padding:10px 11px 6px}
-#mxNativeLimiter .mx-lim-knob{--knob-light:var(--accent);display:grid;grid-template-rows:16px var(--dial-size) 25px 12px;justify-items:center;align-items:center;gap:5px;min-width:0}
+#mxNativeLimiter .mx-lim-deck{display:grid;grid-template-columns:repeat(4,minmax(82px,1fr)) minmax(164px,1.8fr);align-items:start;gap:8px;padding:8px 11px 5px}
+#mxNativeLimiter .mx-lim-knob{--knob-light:var(--accent);display:grid;grid-template-rows:16px var(--dial-size) 25px 12px;justify-items:center;align-items:center;gap:3px;min-width:0}
 #mxNativeLimiter .mx-lim-knob[data-knob=thresholdDb]{--knob-light:var(--amber)}
 #mxNativeLimiter .mx-lim-knob>label{font-size:10px;letter-spacing:.055em;color:#d9e4e7;font-weight:600;white-space:nowrap}
 #mxNativeLimiter .mx-lim-knob[data-knob=gainDb]>label{color:#adf3e5}
@@ -86,7 +86,10 @@ style.textContent=`
 #mxNativeLimiter .mx-lim-auto-switch input:checked+i{background:#9df1d7;border-color:#72b9a6;box-shadow:0 0 2px #79d6b9}
 #mxNativeLimiter .mx-lim-auto-switch:has(input:disabled){opacity:.45;cursor:default}
 #mxNativeLimiter .mx-lim-linknote{font-size:10px;color:#b1c1c5;line-height:1.3}
-#mxNativeLimiter .mx-lim-main-readout{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:3px;font-variant-numeric:tabular-nums;border-top:1px solid #354b53;padding-top:4px}
+#mxNativeLimiter .mx-lim-main-readout{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr);align-items:center;font-variant-numeric:tabular-nums;border-top:1px solid #354b53;padding-top:4px}
+#mxNativeLimiter .mx-lim-graph-actions{display:flex;align-items:center;gap:7px;white-space:nowrap}
+#mxNativeLimiter .mx-lim-lcdfoot{align-items:center}
+#mxNativeLimiter .mx-lim-lcdfoot [data-reset]{min-height:19px!important;padding:2px 6px!important;font-size:10px!important}
 #mxNativeLimiter .mx-lim-loudness{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:#101a1e;border:1px solid #263940;border-radius:3px;overflow:hidden}
 #mxNativeLimiter .mx-lim-main-readout .mx-lim-loudness{grid-column:1/-1}
 #mxNativeLimiter .mx-lim-reading{padding:2px 1px;text-align:center;color:#b0c3cb;font-size:9px;white-space:nowrap}
@@ -109,13 +112,13 @@ doc.head.append(style);
 const meterMarkup=(name,gr=false)=>{
  const ticks=gr?[0,6,12,18,24]:[0,-6,-12,-18,-24,-36,-48,-60];
  const lanes=gr?["gr"]:name==="IN"?["inputL","inputR"]:["outputL","outputR"];
- return '<div class="mx-lim-meter'+(gr?' mx-lim-gr':'')+'" data-meter="'+name+'"><span>'+name+(gr?'':' · L/R')+'</span><div class="meter-box '+(gr?'mono':'stereo')+'"><div class="vu-bars">'+lanes.map(k=>'<div class="meter-lane" data-lane="'+k+'"><div class="meter-fill"></div><span class="meter-peak-hold"></span></div>').join("")+'</div><div class="vu-scale"><div class="vu-scale-travel">'+ticks.map(v=>'<span class="vu-tick major'+(v===0?' zero':'')+'" style="top:'+(gr?v/24*100:-v/60*100)+'%"><span>'+v+'</span></span>').join("")+'</div></div></div><div class="mx-lim-meter-read">'+lanes.map(k=>'<output data-level="'+k+'" aria-label="'+k+' level">—</output>').join("")+'</div><small>'+(gr?'dB GR':'dBFS')+'</small></div>';
+ return '<div class="mx-lim-meter'+(gr?' mx-lim-gr':'')+'" data-meter="'+name+'"><span>'+name+(gr?'':' · L/R')+'</span><div class="meter-box '+(gr?'mono':'stereo')+'"><div class="vu-bars">'+lanes.map(k=>'<div class="meter-lane" data-lane="'+k+'"><div class="meter-fill"></div><span class="meter-peak-hold"></span></div>').join("")+'</div><div class="vu-scale"><div class="vu-scale-travel">'+ticks.map(v=>'<span class="vu-tick major'+(v===0?' zero':'')+'" style="top:'+(gr?v/24*100:-v/60*100)+'%"><span class="mx-lim-tick-label">'+v+'</span></span>').join("")+'</div></div></div><div class="mx-lim-meter-read">'+lanes.map(k=>'<output data-level="'+k+'" aria-label="'+k+' level">—</output>').join("")+'</div><small>'+(gr?'dB GR':'dBFS')+'</small></div>';
 };
 const knobs=[["gainDb","GAIN",-12,18,.1,"dB"],["thresholdDb","THRESHOLD",-19,11,.1,"dBFS"],["ceilingDb","CEILING",-24,0,.1,"dBFS"],["releaseMs","RELEASE",20,1000,1,"ms"]];
 const engrave=()=>'<svg class="mx-lim-scale" viewBox="0 0 100 100" aria-hidden="true"><path class="mx-lim-arc-track" d="M17.47 82.53 A46 46 0 1 1 82.53 82.53" fill="none" stroke-width="7" stroke-linecap="round"/><path class="mx-lim-arc-bed" d="M17.47 82.53 A46 46 0 1 1 82.53 82.53" fill="none" stroke-width="3.4" stroke-linecap="round"/><path class="mx-lim-arc-active" d="M17.47 82.53 A46 46 0 1 1 82.53 82.53" pathLength="100" fill="none" stroke-width="5.5" stroke-linecap="butt"/><path class="mx-lim-arc-core" d="M17.47 82.53 A46 46 0 1 1 82.53 82.53" pathLength="100" fill="none" stroke-width="2.5" stroke-linecap="butt"/></svg>';
 panel.innerHTML='<header class="mx-lim-head"><span class="mx-lim-brand">LIMITER</span><span class="mx-lim-channel"></span><span class="mx-lim-meta" title="0 added audio samples">0 SAMPLES</span><span class="armix-fx-caption-pair"><button class="armix-builtin-fx-power" data-fx-state="unknown" aria-label="Limiter power">⏻</button><button class="armix-builtin-fx-close" aria-label="Close Limiter">×</button></span></header>'+
  '<div class="mx-lim-tools"><select data-preset aria-label="Limiter preset"><option value="CUSTOM">Custom</option></select><span class="mx-lim-status" role="status">Reading native state…</span></div>'+
- '<div class="mx-lim-lcd"><div class="mx-lim-graph"><div class="mx-lim-legend"><span>DRIVEN</span><span>LIMITED</span><span title="Gain reduction history: smoothed between measured interval extrema; 0–12+ dB. Linked stereo meter: 0–24 dB.">GAIN REDUCTION</span></div><canvas aria-label="Native peak envelope and gain reduction history"></canvas><div class="mx-lim-lcdfoot"><span>PEAK ENVELOPE / GR</span><span data-history>3 s</span></div></div>'+meterMarkup("IN")+meterMarkup("GR",true)+meterMarkup("OUT")+'</div>'+
+ '<div class="mx-lim-lcd"><div class="mx-lim-graph"><div class="mx-lim-legend"><span>DRIVEN</span><span>LIMITED</span><span title="Gain reduction history: smoothed between measured interval extrema; 0–12+ dB. Linked stereo meter: 0–24 dB.">GAIN REDUCTION</span></div><canvas aria-label="Native peak envelope and gain reduction history"></canvas><div class="mx-lim-lcdfoot"><span>PEAK / GR</span><span data-history>3 s</span></div></div>'+meterMarkup("IN")+meterMarkup("GR",true)+meterMarkup("OUT")+'</div>'+
  '<div class="mx-lim-deck">'+knobs.map(([key,label,min,max,step,unit])=>'<div class="mx-lim-knob" data-knob="'+key+'"><label>'+label+'</label><div class="mx-lim-dial" role="slider" tabindex="0" aria-label="'+label+'" aria-valuemin="'+min+'" aria-valuemax="'+max+'"><img src="assets/mixer-gain-knob-brushed-steel.png" alt="" draggable="false"><span class="mx-lim-pointer"></span>'+engrave()+'</div><input type="number" aria-label="'+label+' value" min="'+min+'" max="'+max+'" step="'+step+'">'+(key==="releaseMs"?'<output class="mx-lim-auto-value" hidden>AUTO</output>':'')+'<span class="mx-lim-unit">'+unit+'</span></div>').join("")+
  '<div class="mx-lim-release"><span class="mx-lim-cap">RELEASE STYLE</span><div class="mx-lim-style"><button data-style="0">Natural</button><button data-style="1">Punch</button><button data-style="2">Smooth</button></div><label class="mx-lim-auto-switch"><input type="checkbox" data-auto aria-label="Auto release"><i aria-hidden="true"></i>AUTO RELEASE</label><span class="mx-lim-linknote" title="Effective threshold = ceiling minus gain">Gain ↔ Threshold · linked</span></div>'+
  '<div class="mx-lim-delivery"><span class="mx-lim-cap">DELIVERY TARGET · ADVISORY</span><select data-delivery aria-label="Delivery target"></select><span data-target>—</span><div class="mx-lim-custom" hidden><input type="number" min="-36" max="-6" step=".1" data-lufs aria-label="Target LUFS"><input type="number" min="-6" max="0" step=".1" data-tp aria-label="Target dBTP"></div></div></div>'+
@@ -141,7 +144,10 @@ const analysis=foot.querySelector("[data-analysis]");options.append(analysis);
 foot.before(advanced);
 const reset=foot.querySelector("[data-reset]");reset.textContent="Reset";
 const mainReadout=doc.createElement("div");mainReadout.className="mx-lim-main-readout";
-mainReadout.append(loud,foot.querySelector("[data-maxgr]"),reset);
+mainReadout.append(loud);
+const graphActions=doc.createElement("span");graphActions.className="mx-lim-graph-actions";
+graphActions.append(foot.querySelector("[data-maxgr]"),reset);
+panel.querySelector(".mx-lim-lcdfoot").insertBefore(graphActions,panel.querySelector("[data-history]"));
 const lcd=panel.querySelector(".mx-lim-lcd"),measure=doc.createElement("div");
 measure.className="mx-lim-measure";
 for(const meter of lcd.querySelectorAll(".mx-lim-meter"))measure.append(meter);
