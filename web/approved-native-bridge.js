@@ -5502,9 +5502,9 @@
       const next=deviceVM.setupProgress(deviceState,progress);
       if(next===deviceState)return;
       deviceState=next;
-      // Native batch budget is 12s; allow one bounded completion/readback
-      // interval. A duplicate progress message cannot extend it again.
-      scheduleDeviceApplyTimeout(progress.requestId,18000);
+      // Retained capture (8s) plus worker staging (12s) and final readback.
+      // A duplicate progress message cannot extend this bounded interval.
+      scheduleDeviceApplyTimeout(progress.requestId,30000);
     });
     backend.addEventListener("arMixAudioDeviceApplyAck",ack=>{
       if(!devicePanel)return;

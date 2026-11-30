@@ -1003,3 +1003,23 @@ test('formerly-live format Apply stages retained isolated owners with one termin
  assert.match(coordinator,/return rollbackVerified\(manager,plan,hooks\)/);
  assert.match(coordinator,/activePurpose\(\)!=Purpose::explicitApply \|\| isMappingOnly\(plan\)/);
 });
+
+test('live Apply obtains fresh retained FX receipts cooperatively before isolated staging',()=>{
+ const start=main.split('juce::String beginLiveApplyCapture(')[1].split('bool finishAudioSetupAndRecoverMixer(')[0];
+ assert.match(start,/engine_\.beginRetainedMixerCapture\(job->capture\)/);
+ assert.match(start,/scheduleLiveApplyCapture\(std::move\(job\)\)/);
+ const step=main.split('void serviceLiveApplyCapture(')[1].split('juce::String beginLiveApplyCapture(')[0];
+ assert.match(step,/if\(!pendingLiveApplyLease_\)return/);
+ assert.ok(step.indexOf('ownsLiveApplyCapture(*job)')<step.indexOf('engine_.stepRetainedMixerCapture'));
+ assert.match(step,/monotonicMilliseconds\(\)-job->startedMs>=8000/);
+ assert.match(step,/if\(!done\)\{scheduleLiveApplyCapture\(job\);return;\}/);
+ assert.match(step,/restoreSavedMixerSession\(false,job->mode,false,job->complete,\s*&deferred,&job->capture\)/);
+ assert.match(step,/if\(!deferred\)job->complete\(result,true\)/);
+ const read=main.split('doc,states,[this,capturedRetained]')[1].split('if(checkpoint.source')[0];
+ assert.match(read,/retainedDoc=std::move\(capturedRetained->document\)/);
+ assert.match(read,/retainedStates=std::move\(capturedRetained->states\)/);
+ assert.match(read,/retainedDoc.hotkeys=hotkeys_.sessionEntries\(\)/);
+ const outer=main.split('bool finishAudioSetupAndRecoverMixer(')[1].split('std::uint64_t asioRecoveryEpoch_')[0];
+ assert.match(outer,/beginLiveApplyCapture\(bindingMode,std::move\(liveApplyCompletion\)\)/);
+ assert.doesNotMatch(step,/Thread::sleep|sleep_for/);
+});
