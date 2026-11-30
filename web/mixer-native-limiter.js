@@ -5,7 +5,7 @@
 const ID="armix.builtin.limiter.v1",backend=window.__JUCE__?.backend,scope=window.__ARMIX_NATIVE_SCOPE__;
 if(!backend?.emitEvent||!backend?.addEventListener||!scope?.displayMeterDbfs)return;
 const doc=document,clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
-const eq=(a,b)=>a&&b&&["gainDb","ceilingDb","releaseMs","style","autoRelease"].every(k=>a[k]===b[k]);
+const eq=(a,b)=>a&&b&&["gainDb","ceilingDb","releaseMs"].every(k=>Math.fround(a[k])===Math.fround(b[k]))&&a.style===b.style&&a.autoRelease===b.autoRelease;
 const valid=s=>!!s&&Number.isFinite(s.gainDb)&&s.gainDb>=-12&&s.gainDb<=18&&
  Number.isFinite(s.ceilingDb)&&s.ceilingDb>=-24&&s.ceilingDb<=0&&
  Number.isFinite(s.releaseMs)&&s.releaseMs>=20&&s.releaseMs<=1000&&
@@ -54,7 +54,7 @@ style.textContent=
 "#mxNativeLimiter .mx-lim-knob input{width:67px;text-align:center;font-variant-numeric:tabular-nums;background:#0a1418!important;color:#b8e8df!important;min-height:21px!important;padding:2px 3px!important}"+
 "#mxNativeLimiter .mx-lim-knob:first-child input{font-size:14px;width:82px}"+
 "#mxNativeLimiter .mx-lim-unit{color:#9ca6a7;font-size:9px}"+
-"#mxNativeLimiter .mx-lim-release,.mx-lim-delivery{display:grid;gap:5px;min-width:0}"+
+"#mxNativeLimiter .mx-lim-release,#mxNativeLimiter .mx-lim-delivery{display:grid;gap:5px;min-width:0}"+
 "#mxNativeLimiter .mx-lim-cap{font-size:9px;letter-spacing:.12em;color:#adb6b3}"+
 "#mxNativeLimiter .mx-lim-style{display:flex;gap:3px;flex-wrap:wrap}#mxNativeLimiter .mx-lim-style button{flex:1;padding:4px 5px!important}"+
 "#mxNativeLimiter .mx-lim-delivery select{max-width:100%}"+
@@ -89,7 +89,7 @@ const controls=knobs.map(([key,label,min,max,step])=>{
 });
 const meters=["DRIVE","OUT","GR"].map(name=>{const root=$('[data-meter="'+name+'"]');return {name,fill:root.querySelector(".meter-fill"),value:root.querySelector("output")};});
 let current=null,token="",timer=0,observer=null,hiddenObserver=null,raf=0,geometry=null,read=null,seq=0,
- accepted=null,draft=null,delivery=null,meta=null,selected=-1,pending=null,delayed=null,lastMeterAt=0,lastMeterGen="",lastAnalysis=null,maxGr=0,latest=null,pinned=false,dirty=false;
+ accepted=null,draft=null,delivery=null,meta=null,selected=-1,pending=null,delayed=null,lastMeterAt=0,lastMeterGen="",lastAnalysis=null,maxGr=0,latest=null,pinned=false,dirty=false,lastSnapshotAt=0;
 const history=new Array(400);let head=0,count=0,elapsed=0;
 function notice(s){status.textContent=s;}
 function context(){
@@ -113,6 +113,7 @@ function clearHistory(){head=count=0;elapsed=0;latest=null;lastMeterAt=0;lastMet
 function addHistory(row,rate){
  if(!Number.isFinite(row.frames)||row.frames<=0||!Number.isFinite(rate)||rate<=0||!Number.isFinite(row.gr))return;
  if(lastMeterGen&&row.generation!==lastMeterGen)clearHistory();
+ else if(lastMeterAt&&performance.now()-lastMeterAt>300){head=count=0;elapsed=0;} // never join pre-gap and post-gap history
  lastMeterGen=row.generation;
  const dt=row.frames/rate;elapsed+=dt;
  latest={...row,end:elapsed,dt};
@@ -152,6 +153,7 @@ function draw(){
 }
 function paintMeters(){
  const live=latest&&performance.now()-lastMeterAt<300&&power.dataset.fxState==="on";
+ $("[data-history]").textContent=live?"8 s":latest?"8 s · paused":"8 s · waiting";
  const values=live?[latest.driven,latest.output,latest.gr]:[null,null,null];
  meters.forEach((m,i)=>{
   const db=values[i],value=Number.isFinite(db)?db:null;
@@ -164,17 +166,17 @@ function paintMeters(){
 function paintPower(){
  const c=context(),v=window.__ARMIX_NATIVE_M2__?.fxEditorState?.();
  const row=v?.graph?.channels?.find(x=>x.id===c?.channelId),insert=row?.inserts?.[c?.slot];
- const state=!insert?"unknown":row.fxRackBypassed||v.raw?.globalFxBypassed?"rack-off":insert.bypassed?"off":"on";
+ const state=!insert||typeof insert.bypassed!=="boolean"||typeof row.fxRackBypassed!=="boolean"?"unknown":row.fxRackBypassed||v.raw?.globalFxBypassed?"rack-off":insert.bypassed?"off":"on";
  power.dataset.fxState=state;power.disabled=state==="unknown"||state==="rack-off";
  power.setAttribute("aria-pressed",String(state==="on"));
 }
 function paintControls(){
  const usable=!!accepted&&!!context(),busy=!!pending;
  controls.forEach(k=>{
-  const v=draft?.[k.key];const off=!usable||(k.key==="releaseMs"&&draft?.autoRelease);
+  const v=draft?.[k.key];const off=!usable||(busy&&!pending.continuous)||(k.key==="releaseMs"&&draft?.autoRelease);
   k.input.disabled=off;k.dial.setAttribute("aria-disabled",String(off));
   if(Number.isFinite(v)){
-   if(doc.activeElement!==k.input)k.input.value=String(v);
+   if(doc.activeElement!==k.input)k.input.value=String(Number(v.toFixed(k.key==="releaseMs"?0:1)));
    k.dial.setAttribute("aria-valuenow",String(v));
    k.dial.style.setProperty("--angle",(-135+(v-k.min)/(k.max-k.min)*270)+"deg");
   }else k.input.value="";
@@ -207,7 +209,7 @@ function paintAnalysis(a){
 }
 function send(op,extra={},expected=null,continuous=false){
  const c=context();if(!c||!accepted)return null;
- if(pending){if(continuous&&pending.continuous)delayed={op,extra,expected,continuous};return null;}
+ if(pending){if(continuous&&pending.continuous)delayed=eq(expected,pending.expected)?null:{op,extra,expected,continuous};return null;}
  if(op==="settings"&&eq(extra.settings,accepted)&&!extra.recall)return null;
  const id="lim-w-"+Date.now()+"-"+(++seq);
  pending={id,c,op,extra,expected,continuous,ack:false,at:performance.now()};
@@ -227,6 +229,7 @@ const presetBar=window.ArSonMixBuiltinFxPresetBar?.create({
 });
 function edit(k,v,continuous){
  if(!draft||k.input.disabled||!Number.isFinite(v))return;
+ if(pending?.continuous)continuous=true;
  v=clamp(Math.round(v/k.step)*k.step,k.min,k.max);v=Number(v.toFixed(2));
  applySettings({...draft,[k.key]:v},continuous);
 }
@@ -285,7 +288,7 @@ function tick(){
  if(pending&&performance.now()-pending.at>3500){
   presetBar?.rejectRecall(pending.id,"Native readback timeout");pending=delayed=null;dirty=true;notice("Readback timeout · checking accepted state");
  }
- presetBar?.tick();paintPower();paintMeters();request();
+ presetBar?.tick();paintPower();paintMeters();if(lastAnalysis&&performance.now()-lastSnapshotAt>500)paintAnalysis({...lastAnalysis,state:"stale"});request();
 }
 backend.addEventListener("arMixBuiltinLimiterAck",reply=>{
  if(!pending||reply?.requestId!==pending.id||reply.editorToken!==token||!sameIdentity(pending.c,reply))return;
@@ -300,6 +303,7 @@ backend.addEventListener("arMixBuiltinLimiterSnapshot",reply=>{
  read=null;
  if(reply.status!=="ACCEPTED"||!valid(reply.settings)||reply.addedLatencySamples!==0){notice(reply.errorCode||"Native state unavailable");return;}
  if(!sameIdentity(context(),reply)){dirty=true;return;}
+ lastSnapshotAt=performance.now();
  if(reply.metadata&&!meta){
   meta=reply.metadata;
   presetSelect.replaceChildren(new Option("Custom","CUSTOM"),...meta.presets.map((p,i)=>new Option(p.name,"f:"+i)));

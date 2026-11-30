@@ -1,7 +1,8 @@
 """Actual assembled mixer WebGUI; test-only native contract fixture.
 No claim of native audio, WebView2 or listening from Chromium.
 """
-import copy, importlib.util, tempfile
+import base64, copy, importlib.util, io, tempfile
+from PIL import Image
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from approved_native_wire_gain_smoke import snapshot, emit, SOURCE
@@ -35,9 +36,12 @@ def main():
             emit(page,"arMixConsoleSnapshot",state)
             page.locator('.fxslot-row[data-insert-id="'+INSTANCE+'"] [data-action="openPlugin"]').click()
             panel=page.locator("#mxNativeLimiter");panel.wait_for(state="visible")
+            last_ids={}
             def request(kind):
-                page.wait_for_function("k=>window.__actions.some(x=>x.action===k)",kind)
-                return page.evaluate("k=>window.__actions.filter(x=>x.action===k).at(-1)",kind)
+                page.wait_for_function("p=>window.__actions.some(x=>x.action===p[0]&&x.requestId!==p[1]) && window.__actions.filter(x=>x.action===p[0]).at(-1).requestId!==p[1]",arg=[kind,last_ids.get(kind)])
+                action=page.evaluate("k=>window.__actions.filter(x=>x.action===k).at(-1)",kind)
+                last_ids[kind]=action["requestId"]
+                return action
             settings=copy.deepcopy(DEFAULT)
             def reply(values,gr=0):
                 read=request("nativeLimiterSnapshot")
@@ -68,7 +72,13 @@ def main():
                 page.wait_for_timeout(45);reply(settings,1+(i%6))
             assert panel.locator('[data-meter="GR"] output').inner_text()!="—"
             assert panel.locator('[data-key="i"] output').inner_text()=="-16.0"
-            panel.screenshot(path=f"limiter-hardware-{width}-{dpr}.png")
+            path=f"limiter-hardware-{width}-{dpr}.png"
+            panel.screenshot(path=path)
+            if dpr==1:
+                # Compact visual evidence for remote review; exact PNG also uploaded.
+                img=Image.open(path).convert("RGB");buf=io.BytesIO();img.save(buf,format="JPEG",quality=78,optimize=True)
+                encoded=base64.b64encode(buf.getvalue()).decode("ascii")
+                for i in range(0,len(encoded),4096):print("LIMITER_VISUAL_JPEG:"+encoded[i:i+4096],flush=True)
             panel.locator(".armix-builtin-fx-close").click()
             assert panel.is_hidden()
             before=page.evaluate("()=>window.__actions.filter(x=>x.action==='nativeLimiterSnapshot').length")
