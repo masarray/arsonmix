@@ -5,7 +5,7 @@ export function createEnhancerViewModel({initial,send,changed,schedule, cancel})
  let accepted=Object.freeze({...initial.params}), revision=BigInt(initial.revision);
  let draft=null,flight=null,timer=null,disposed=false,serial=0,error=null,final=false;
  const identity=Object.freeze({...initial.identity});
- const snapshot=()=>Object.freeze({accepted,draft,revision:String(revision),pending:!!flight,error});
+ const snapshot=()=>Object.freeze({accepted,draft,display:Object.freeze({...accepted,...flight?.params,...draft}),revision:String(revision),pending:!!flight,error});
  const publish=()=>{if(!disposed)changed(snapshot());};
  const stopTimer=()=>{if(timer!==null){cancel(timer);timer=null;}};
  function pump(){

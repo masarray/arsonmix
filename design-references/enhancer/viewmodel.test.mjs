@@ -7,7 +7,7 @@ const vm=createEnhancerViewModel({initial:{params:{amount:.65,bass:.55},revision
 for(let i=0;i<100;i++)vm.edit({amount:i/100});
 assert.equal(pending.size,1);assert.equal(writes.length,0);
 vm.edit({amount:1},true);assert.equal(pending.size,0);assert.equal(writes.length,1);
-assert.equal(vm.snapshot().accepted.amount,.65);
+assert.equal(vm.snapshot().accepted.amount,.65);assert.equal(vm.snapshot().display.amount,1);
 vm.edit({bass:.9},true);assert.equal(writes.length,1);
 assert.equal(vm.receive({identity:{...identity,epoch:"13"},requestId:"1",ok:true,revision:"2",params:{amount:1}}),false);
 assert.equal(vm.receive({identity,requestId:"1",ok:true,revision:"2",params:{amount:1,bass:.55}}),true);

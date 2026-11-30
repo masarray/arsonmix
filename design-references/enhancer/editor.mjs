@@ -1,0 +1,48 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+import {createEnhancerViewModel} from "./EnhancerViewModel.mjs";
+const manifest=await fetch("./presets.json").then(r=>{if(!r.ok)throw Error("manifest unavailable");return r.json();});
+const presets=manifest.presets;
+let current=presets.findIndex(p=>p.id==="signature"), revision=0,vm,disposed=false;
+const identity={instanceId:"design-preview",epoch:"1"};
+const controller=new AbortController(), signal=controller.signal, timers=new Set();
+const later=(fn,ms)=>{const t=setTimeout(()=>{timers.delete(t);if(!disposed)fn();},ms);timers.add(t);return t;};
+const cancel=t=>{clearTimeout(t);timers.delete(t);};
+const select=document.querySelector("#preset");
+for(const p of presets){const option=document.createElement("option");option.value=p.id;option.textContent=p.name;select.append(option);}
+const el=id=>document.getElementById(id), fields={amount:"ENHANCE",bass:"BASS",body:"BODY",detail:"DETAIL",width:"WIDTH",trimDb:"TRIM"};
+const knobs=new Map();
+let displayed=presets[current].params;
+const fmt=(key,v)=>key==="trimDb"?(v>0?"+":"")+v.toFixed(1)+" dB":Math.round(v*100)+"%";
+const set=(key,v,done)=>vm.edit({[key]:v},done);
+for(const [key,label] of Object.entries(fields)){
+ const root=el(key), isTrim=key==="trimDb", lo=isTrim?-12:0, hi=isTrim?6:1, step=isTrim?.1:.01;
+ root.innerHTML='<button class="knob" role="slider"><span class="well"></span><img draggable="false" alt="" src="knob.png"><svg viewBox="0 0 100 100" aria-hidden="true"><path class="track" d="M 18 82 A 45.25 45.25 0 1 1 82 82" pathLength="100"/><path class="arc" d="M 18 82 A 45.25 45.25 0 1 1 82 82" pathLength="100" stroke-dasharray="0 100"/></svg><span class="pointer"></span></button><output class="read"></output><span class="dial-label"></span>';
+ const btn=root.querySelector("button"),arc=root.querySelector(".arc"),read=root.querySelector("output");
+ root.querySelector(".dial-label").textContent=label;
+ btn.setAttribute("aria-label",label);btn.setAttribute("aria-valuemin",isTrim?lo:0);btn.setAttribute("aria-valuemax",isTrim?hi:100);
+ const clamp=v=>Math.min(hi,Math.max(lo,Math.round(v/step)*step));
+ let drag=null;
+ btn.addEventListener("pointerdown",e=>{if(e.button!==0)return;btn.setPointerCapture(e.pointerId);drag={id:e.pointerId,y:e.clientY,value:displayed[key],last:displayed[key]};e.preventDefault();btn.focus();},{signal});
+ btn.addEventListener("pointermove",e=>{if(!drag||drag.id!==e.pointerId)return;const v=clamp(drag.value+(drag.y-e.clientY)*(hi-lo)/(e.shiftKey?840:155));if(v!==drag.last){drag.last=v;set(key,v,false);}},{signal});
+ const end=e=>{if(!drag||drag.id!==e.pointerId)return;const last=drag.last;drag=null;set(key,last,true);};
+ for(const type of ["pointerup","pointercancel","lostpointercapture"])btn.addEventListener(type,end,{signal});
+ btn.addEventListener("keydown",e=>{let v=displayed[key];if(e.key==="ArrowUp"||e.key==="ArrowRight")v+=step*(e.shiftKey?1:5);else if(e.key==="ArrowDown"||e.key==="ArrowLeft")v-=step*(e.shiftKey?1:5);else if(e.key==="Home")v=lo;else if(e.key==="End")v=hi;else return;e.preventDefault();set(key,clamp(v),true);},{signal});
+ btn.addEventListener("wheel",e=>{if(e.ctrlKey||e.metaKey||Math.abs(e.deltaX)>Math.abs(e.deltaY))return;e.preventDefault();set(key,clamp(displayed[key]-Math.sign(e.deltaY)*step*(e.shiftKey?1:3)),false);},{passive:false,signal});
+ btn.addEventListener("dblclick",()=>set(key,presets[current].params[key],true),{signal});
+ knobs.set(key,{btn,arc,read,lo,hi,last:null});
+}
+function draw(s){
+ displayed=s.display;
+ for(const [key,k] of knobs){const v=displayed[key];if(v===k.last)continue;k.last=v;const pct=(v-k.lo)/(k.hi-k.lo);
+  k.btn.style.setProperty("--angle",(-135+270*pct)+"deg");k.arc.setAttribute("stroke-dasharray",(pct*100)+" 100");
+  k.read.textContent=fmt(key,v);k.btn.setAttribute("aria-valuenow",key==="trimDb"?v:Math.round(v*100));k.btn.setAttribute("aria-valuetext",fmt(key,v));}
+ el("smart").setAttribute("aria-pressed",String(displayed.smart));el("state").textContent=s.error?"PREVIEW ERROR":s.pending?"PREVIEW · EDIT":"DESIGN PREVIEW";
+}
+vm=createEnhancerViewModel({initial:{params:presets[current].params,revision:"0",identity},changed:draw,schedule:later,cancel,
+ send:m=>{later(()=>vm.receive({identity,requestId:m.requestId,ok:true,revision:String(++revision),params:m.params}),16);return true;}});
+function recall(index){current=(index+presets.length)%presets.length;select.value=presets[current].id;vm.edit(presets[current].params,true);}
+select.addEventListener("change",()=>recall(presets.findIndex(p=>p.id===select.value)),{signal});
+el("prev").addEventListener("click",()=>recall(current-1),{signal});el("next").addEventListener("click",()=>recall(current+1),{signal});
+el("smart").addEventListener("click",()=>vm.edit({smart:!displayed.smart},true),{signal});
+select.value=presets[current].id;draw(vm.snapshot());
+window.addEventListener("pagehide",()=>{disposed=true;vm.dispose();controller.abort();for(const t of timers)clearTimeout(t);timers.clear();},{once:true});
