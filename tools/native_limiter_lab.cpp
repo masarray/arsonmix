@@ -10,6 +10,14 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif defined(__linux__)
+#include <time.h>
+#endif
 using namespace armix::builtin_fx::limiter;
 static_assert(sizeof(float)==4 && std::numeric_limits<float>::is_iec559);
 static_assert(std::endian::native==std::endian::little);
@@ -60,9 +68,32 @@ static int render(int argc,char** argv){
     std::cout<<",\"analysis_gaps\":"<<reading.gaps<<"}\n";
     return 0;
 }
+// Profiling only: never in production callback. Windows reports thread
+// cycles, not fictional microseconds converted at a nominal CPU frequency.
+static std::uint64_t threadWork(){
+#if defined(_WIN32)
+    ULONG64 cycles=0;if(!QueryThreadCycleTime(GetCurrentThread(),&cycles))throw std::runtime_error("QueryThreadCycleTime failed");return cycles;
+#elif defined(__linux__)
+    timespec t{};if(clock_gettime(CLOCK_THREAD_CPUTIME_ID,&t)!=0)throw std::runtime_error("thread CPU clock failed");
+    return static_cast<std::uint64_t>(t.tv_sec)*1000000000ULL+static_cast<std::uint64_t>(t.tv_nsec);
+#else
+    return 0;
+#endif
+}
 static void benchmark(){
     using Clock=std::chrono::steady_clock;
-    std::cout<<"frames,instances,scenario,p50_us,p95_us,p99_us,max_us,p99_callback_percent\n";
+    #if defined(_WIN32)
+    constexpr const char* unit="cycles";
+#elif defined(__linux__)
+    constexpr const char* unit="cpu_ns";
+#else
+    constexpr const char* unit="unavailable";
+#endif
+    std::cout<<"frames,instances,scenario,p50_us,p95_us,p99_us,max_us,p99_callback_percent,thread_unit,thread_p50,thread_p95,thread_p99,thread_max\n";
+    std::vector<std::uint64_t> empty;empty.reserve(600);
+    for(unsigned j=0;j<600;++j){const auto a=threadWork();const auto b=threadWork();empty.push_back(b-a);}
+    std::sort(empty.begin(),empty.end());
+    std::cerr<<"thread_clock_pair_overhead "<<unit<<" p50="<<empty[299]<<" p99="<<empty[593]<<"\n";
     volatile double sink=0;
     for(unsigned n:{128u,480u})for(unsigned instances:{1u,32u,64u})for(unsigned mode=0;mode<4;++mode){
         std::vector<Core> cores(instances);const auto p=prepare({},48000);Settings changed{};changed.gainDb=6;const auto edit=prepare(changed,48000);
@@ -70,16 +101,17 @@ static void benchmark(){
         std::vector<float> input(n),l(n*instances),r(n*instances);
         for(unsigned i=0;i<n;++i)input[i]=mode==0?0:mode==1?0.2f:static_cast<float>(2*std::sin(i*0.17));
         std::vector<double> times;times.reserve(600);
+        std::vector<std::uint64_t> work;work.reserve(600);
         for(unsigned trial=0;trial<650;++trial){
             for(unsigned j=0;j<instances;++j){std::copy(input.begin(),input.end(),l.begin()+j*n);std::copy(input.begin(),input.end(),r.begin()+j*n);}
-            const auto start=Clock::now();double peak=0;
+            const auto cpuStart=threadWork();const auto start=Clock::now();double peak=0;
             for(unsigned j=0;j<instances;++j){if(mode==3)cores[j].apply(trial%2?p:edit);peak+=cores[j].process(l.data()+j*n,r.data()+j*n,n).outputPeak;}
-            const auto end=Clock::now();sink=peak;
-            if(trial>=50)times.push_back(std::chrono::duration<double,std::micro>(end-start).count());
+            const auto end=Clock::now();const auto cpuEnd=threadWork();sink=peak;
+            if(trial>=50){times.push_back(std::chrono::duration<double,std::micro>(end-start).count());work.push_back(cpuEnd-cpuStart);}
         }
-        std::sort(times.begin(),times.end());const auto percentile=[&](double q){return times[static_cast<std::size_t>(std::ceil(q*times.size()))-1];};
+        std::sort(times.begin(),times.end());std::sort(work.begin(),work.end());const auto percentile=[&](double q){return times[static_cast<std::size_t>(std::ceil(q*times.size()))-1];};
         constexpr const char* names[]{"silence","low","heavy","automation"};
-        std::cout<<n<<','<<instances<<','<<names[mode]<<','<<percentile(.5)<<','<<percentile(.95)<<','<<percentile(.99)<<','<<times.back()<<','<<percentile(.99)*4.8/n<<'\n';
+        std::cout<<n<<','<<instances<<','<<names[mode]<<','<<percentile(.5)<<','<<percentile(.95)<<','<<percentile(.99)<<','<<times.back()<<','<<percentile(.99)*4.8/n<<','<<unit<<','<<work[299]<<','<<work[569]<<','<<work[593]<<','<<work.back()<<'\n';
     }
     (void)sink;
 }

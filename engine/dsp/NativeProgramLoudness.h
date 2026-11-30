@@ -24,7 +24,7 @@ public:
     bool prepare(double rate,unsigned channels,std::uint64_t generation) noexcept {
         rateSupported_=(rate==44100||rate==48000||rate==88200||rate==96000||rate==176400||rate==192000) && (channels==1||channels==2);
         if(rateSupported_){
-            quarterLength_=static_cast<unsigned>(rate/10);
+            sliceLength_=static_cast<unsigned>(rate/50);
             for(auto& f:shelf_)f=transform(referenceShelf_,rate);
             for(auto& f:highpass_)f=transform(referenceHighpass_,rate);
             taps_=rate==44100?64:12;
@@ -55,14 +55,20 @@ public:
                 const double y=highpass_[c].step(shelf_[c].step(x));energy+=y*y;
             }
             stepPeak(l,r);
-            quarterEnergy_+=energy;++frames_;
-            if(++quarterFrames_==quarterLength_){
-                quarters_[quarterSlot_]=quarterEnergy_;quarterSlot_=(quarterSlot_+1)%quarters_.size();
-                if(completeQuarters_<quarters_.size())++completeQuarters_;
-                quarterEnergy_=0;quarterFrames_=0;
-                lastWindowPeak_=currentWindowPeak_;currentWindowPeak_=0;
-                if(completeQuarters_>=4){momentary_=windowEnergy(4);integratedHist_.add(momentary_);}
-                if(completeQuarters_>=30){shortTerm_=windowEnergy(30);rangeHist_.add(shortTerm_,true);}
+            sliceEnergy_+=energy;++frames_;
+            // 20 ms M/S update cadence captures shifted 400 ms bursts.
+            // Integrated/LRA retain the canonical 100 ms grid.
+            if(++sliceFrames_==sliceLength_){
+                slices_[sliceSlot_]=sliceEnergy_;sliceSlot_=(sliceSlot_+1)%slices_.size();
+                if(completeSlices_<slices_.size())++completeSlices_;
+                sliceEnergy_=0;sliceFrames_=0;
+                if(completeSlices_>=20)momentary_=windowEnergy(20);
+                if(completeSlices_>=150)shortTerm_=windowEnergy(150);
+                if(++hopSlices_==5){
+                    hopSlices_=0;lastWindowPeak_=currentWindowPeak_;currentWindowPeak_=0;
+                    if(completeSlices_>=20)integratedHist_.add(momentary_);
+                    if(completeSlices_>=150)rangeHist_.add(shortTerm_,true);
+                }
             }
         }
         return true;
@@ -77,7 +83,7 @@ public:
     Reading read() const noexcept {
         Reading r;r.supported=rateSupported_;r.generation=generation_;r.segment=segment_;r.gaps=gaps_;r.frames=frames_;
         if(!rateSupported_)return r;
-        r.momentaryValid=completeQuarters_>=4;r.shortTermValid=completeQuarters_>=30;
+        r.momentaryValid=completeSlices_>=20;r.shortTermValid=completeSlices_>=150;
         if(r.momentaryValid)r.momentary=lufs(momentary_);
         if(r.shortTermValid)r.shortTerm=lufs(shortTerm_);
         const auto i=integratedHist_.gated(10);
@@ -85,7 +91,7 @@ public:
         const auto s=rangeHist_.gated(20,true);
         if(s.count>=2){r.lraValid=true;r.lra=rangeHist_.percentile(s,0.95)-rangeHist_.percentile(s,0.10);}
         r.truePeakValid=frames_>=taps_||(finished_&&frames_>0);
-        r.windowPeakValid=completeQuarters_>0;
+        r.windowPeakValid=completeSlices_>=5;
         if(r.truePeakValid)r.truePeak=db(heldPeak_);
         if(r.windowPeakValid)r.windowPeak=db(lastWindowPeak_);
         return r;
@@ -180,25 +186,25 @@ private:
         write_=(write_+1)&63;heldPeak_=std::max(heldPeak_,peak);currentWindowPeak_=std::max(currentWindowPeak_,peak);
     }
     double windowEnergy(unsigned n) const noexcept {
-        double sum=0;for(unsigned i=0;i<n;++i)sum+=quarters_[(quarterSlot_+quarters_.size()-1-i)%quarters_.size()];
-        return sum/(static_cast<double>(quarterLength_)*n);
+        double sum=0;for(unsigned i=0;i<n;++i)sum+=slices_[(sliceSlot_+slices_.size()-1-i)%slices_.size()];
+        return sum/(static_cast<double>(sliceLength_)*n);
     }
     void clear() noexcept {
         for(auto& f:shelf_)f.reset();
         for(auto& f:highpass_)f.reset();
         for(auto& h:history_)h.fill(0);
-        quarters_.fill(0);integratedHist_=Histogram{};rangeHist_=Histogram{};
-        quarterSlot_=completeQuarters_=quarterFrames_=write_=0;
+        slices_.fill(0);integratedHist_=Histogram{};rangeHist_=Histogram{};
+        sliceSlot_=completeSlices_=sliceFrames_=hopSlices_=write_=0;
         frames_=nextFrame_=0;havePosition_=finished_=false;
-        quarterEnergy_=momentary_=shortTerm_=heldPeak_=currentWindowPeak_=lastWindowPeak_=0;
+        sliceEnergy_=momentary_=shortTerm_=heldPeak_=currentWindowPeak_=lastWindowPeak_=0;
     }
     Histogram integratedHist_{},rangeHist_{};
     std::array<std::array<double,64>,2> history_{};
     std::array<std::array<double,64>,8> sinc44100_{};
-    std::array<double,30> quarters_{};
-    double quarterEnergy_=0,momentary_=0,shortTerm_=0,heldPeak_=0,currentWindowPeak_=0,lastWindowPeak_=0;
-    unsigned quarterSlot_=0,completeQuarters_=0,quarterFrames_=0,write_=0,channels_=0;
-    unsigned quarterLength_=4800,taps_=12,phaseStride_=1;
+    std::array<double,150> slices_{};
+    double sliceEnergy_=0,momentary_=0,shortTerm_=0,heldPeak_=0,currentWindowPeak_=0,lastWindowPeak_=0;
+    unsigned sliceSlot_=0,completeSlices_=0,sliceFrames_=0,hopSlices_=0,write_=0,channels_=0;
+    unsigned sliceLength_=960,taps_=12,phaseStride_=1;
     std::uint64_t generation_=0,segment_=0,gaps_=0,frames_=0,nextFrame_=0;
     bool rateSupported_=false,havePosition_=false,finished_=false;
 };

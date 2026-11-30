@@ -7,6 +7,8 @@ on:
       - 'engine/builtin_fx/LimiterCore.h'
       - 'engine/dsp/NativeProgramLoudness.h'
       - 'tests/native_limiter_test.cpp'
+      - 'tests/native_limiter_stress_test.cpp'
+      - 'tests/native_program_loudness_reference_test.cpp'
       - 'tests/native_program_loudness_test.cpp'
       - 'tools/native_limiter_lab.cpp'
       - 'tools/native-limiter/**'
@@ -33,7 +35,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-limiter --config Release --parallel 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ctest --test-dir build-limiter -C Release --output-on-failure
+          ctest --test-dir build-limiter -C Release --verbose
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & build-limiter/Release/native_limiter_lab.exe benchmark | Set-Content -Encoding utf8 build-limiter/benchmark.csv
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -44,6 +46,31 @@ jobs:
           name: native-limiter-windows-lab-${{ github.sha }}
           path: |
             build-limiter/Release/native_limiter_lab.exe
+            build-limiter/benchmark.csv
+            build-limiter/source-sha.txt
+          if-no-files-found: error
+  linux-profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Compile and exercise exact sources
+        run: |
+          set -euo pipefail
+          lscpu
+          g++ --version
+          cmake -S tools/native-limiter -B build-limiter -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-limiter --parallel 2
+          ctest --test-dir build-limiter --verbose
+          build-limiter/native_limiter_lab benchmark | tee build-limiter/benchmark.csv
+          git rev-parse HEAD > build-limiter/source-sha.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-limiter-linux-profile-${{ github.sha }}
+          path: |
             build-limiter/benchmark.csv
             build-limiter/source-sha.txt
           if-no-files-found: error
