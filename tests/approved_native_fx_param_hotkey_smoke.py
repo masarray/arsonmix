@@ -143,8 +143,17 @@ def main():
 
         # A dropped ACK must not leave global shortcuts disabled or the
         # registry permanently locked. Use Chromium virtual time, no sleeps.
+        # Exercise the real cascading menu instead of clicking a hidden
+        # command in its inactive Scenes & Shows flyout.
+        page.locator("#moreTools > summary").click()
+        scenes=page.locator("#moreTools [data-menu-category=scenes]")
+        scenes.click()
+        assert scenes.get_attribute("aria-expanded")=="true"
+        open_register=page.locator("#armixHotkeyRegisterOpen")
+        assert open_register.is_visible()
+        open_register.click()
+        assert registry.is_visible()
         page.clock.install()
-        page.locator("#armixHotkeyRegisterOpen").click()
         registry.locator(".hk-row").first.get_by_role("button",name="Edit").click()
         page.keyboard.press("F10")
         card.locator("[data-hk-save]").click()
