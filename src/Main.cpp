@@ -4795,7 +4795,7 @@ private:
             armix::device::NativeDeviceApplyCoordinator::Purpose::explicitApply);
         if(!applying)return; // busy ACK already emitted above
         const auto oldGeneration=engine_.status().getProperty("deviceGeneration",0);
-        auto send=[&](bool ok,const juce::String& state,const juce::String& error,
+        auto send=[this,id](bool ok,const juce::String& state,const juce::String& error,
                       bool canReusePins=false)
         {
             auto ack=std::make_unique<juce::DynamicObject>();
@@ -4896,9 +4896,55 @@ private:
                 return true;
             },
             [this] {engine_.beginManualAudioSetup();},
-            [this,previousMixerBound](MixerBindingMode mode) -> Apply::BindResult {
+            [this,previousMixerBound,send,typeName,start,streamGeneration,prepared](MixerBindingMode mode) -> Apply::BindResult {
                 // Do not classify a new transaction using an old restore error.
                 mixerSessionError_.clear();
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+                // For an already-detached durable workspace the existing
+                // Apply failure policy retains the selected verified device.
+                // Do not claim success or roll back a pending worker batch.
+                // A formerly live graph still uses the existing rollback path.
+                if(mode!=MixerBindingMode::exact&&!previousMixerBound&&retainedOfflineFxActive_&&
+                   logicalMixer_.loaded()&&!logicalMixer_.readOnly()&&
+                   LiveAudioEngine::qualifiedRuntimeVst3Enabled()&&!vendorSafeRecoveryActive()&&
+                   std::any_of(logicalMixer_.workspace().document().inserts.begin(),
+                     logicalMixer_.workspace().document().inserts.end(),[](const auto& fx){
+                         return !armix::builtin_fx::findNativeBuiltInFx(fx.catalogId);
+                     })){
+                    if(!engine_.hasRetainedNativeSession()||
+                       engine_.retainedNativeEpoch()!=retainedOfflineOwnerEpoch_||
+                       !engine_.allOutputsDisarmed()||
+                       !engine_.finishManualAudioSetup(mode,true))
+                        return {"Offline mixer or device verification changed"};
+                    const bool sameAsio=prepared.previousBackend=="ASIO"&&
+                        prepared.requested.backend=="ASIO"&&
+                        prepared.requested.capture==prepared.before.inputDeviceName&&
+                        prepared.requested.playback==prepared.before.outputDeviceName;
+                    auto parked=sameAsio?retainedSecondaryContinuity():std::optional<SecondaryContinuity>{};
+                    const auto error=startOfflineRuntimeRestore(mode,false,
+                        [this,send,typeName,start,streamGeneration,parked=std::move(parked)]
+                        (bool restored,const juce::String& failure) mutable {
+                            if(restored){
+                                startupError_.clear();
+                                deviceSettingsDirty_=true;
+                                if(startupDeviceQuarantined_)startupDeviceRecoveryClearing_=true;
+                                asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
+                                wasapiRecovery_.recovered();
+                                resumeRecoveredOfflineStream(parked,streamGeneration,asioRecoveryEpoch_);
+                                diagnostics_.record("CUSTOM_AUDIO_APPLY_OK",
+                                    typeName+" | "+juce::String(static_cast<int>(monotonicMilliseconds()-start))+" ms");
+                                send(true,engine_.isMonitorEnabled()?"ACCEPTED_LIVE":"ACCEPTED_MUTED",{});
+                            } else {
+                                diagnostics_.record("CUSTOM_AUDIO_APPLY_FAIL",failure);
+                                send(false,"RECOVERY_REQUIRED",failure);
+                            }
+                            emitApprovedNativeSnapshot();
+                        });
+                    if(error.isEmpty())return {{},false,false,true};
+                    mixerSessionError_=error;
+                    return {error,true,false};
+                }
+#endif
                 if(finishAudioSetupAndRecoverMixer(mode))return {};
                 if(Apply::retainDeviceForRemap(mode,engine_.directRouteAuthorized(),
                    engine_.hasRetainedUnboundMixer() || mixerSessionRecoveryPending_,
@@ -4927,6 +4973,14 @@ private:
             asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
             diagnostics_.record("CUSTOM_AUDIO_NEEDS_REMAP",result.error);
             send(false,"NEEDS_REMAP",result.error,result.canReusePins);
+            break;
+        case Apply::Outcome::deferred:
+            // The IO worker owns the original correlated terminal ACK.
+            // No persistence or MAIN/STREAM admission before publication.
+            directRestore_.cancel();
+            verifiedWasapiSetup_.reset();
+            wasapiRecovery_.cancel();
+            asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
             break;
         case Apply::Outcome::accepted:
             startupError_.clear();
@@ -13252,11 +13306,41 @@ private:
         offlineAutoAttemptWorkspace_.clear();
     }
 
+    // Atomic callback observation continues while a worker is preparing.
+    // A count that advanced once twelve seconds ago is not current liveness.
+    void observeOfflineReturnProgress(std::uint64_t now,std::uint64_t epoch,std::uint64_t callbacks) {
+        if(offlineReturnEpoch_!=epoch) {
+            offlineReturnEpoch_=epoch;offlineReturnSinceMs_=now;
+            offlineReturnCallback_=callbacks;offlineReturnProgressMs_=0;
+            offlineAutoNextVerifyMs_=0;
+        } else if(callbacks!=offlineReturnCallback_) {
+            offlineReturnCallback_=callbacks;offlineReturnProgressMs_=now;
+        }
+    }
+    void resumeRecoveredOfflineStream(std::optional<SecondaryContinuity>& stream,
+                                      std::uint64_t streamGeneration,std::uint64_t epoch) {
+        if(stream&&streamGeneration==secondaryRetry_.generation()&&!pendingSecondaryStop_&&
+           engine_.retokenOfflineSecondaryIntent(stream->intent,stream->epoch,epoch)) {
+            pendingVendorStream_.reset();
+            stream->epoch=epoch;
+            stream->revision=engine_.outputArmRevision();
+            stream->offlineWorkspace.clear();
+            stream->waitForMain=stream->waitForMain||
+                (engine_.wantsMainContinuation()&&!operatorOutputMuted_);
+            secondaryContinuity_=std::move(*stream);
+            secondaryRetry_.fault(static_cast<std::uint64_t>(monotonicMilliseconds()));
+            diagnostics_.record("SECONDARY_OFFLINE_REBIND_PENDING","Same captured workspace and programme; waiting for PCM readback");
+        }
+    }
+
     // Auto-publish the newest *committed* offline document only when an
     // already-open, positively verified original callback is progressing.
     // Driver reopen/pin correction and in-process vendor creation remain
     // explicit Apply operations. Isolated workers may stage on existing IO.
     void serviceRetainedOfflineRecovery() {
+        if(retainedOfflineFxActive_)
+            observeOfflineReturnProgress(monotonicMilliseconds(),engine_.dryRoutingLabEpoch(),
+                                         engine_.directCallbackCount());
         if(!retainedOfflineFxActive_ || pendingRetainedFxCapture_ ||
            !logicalMixer_.loaded() || logicalMixer_.readOnly() ||
            !engine_.hasRetainedNativeSession() ||
@@ -13277,15 +13361,7 @@ private:
 #endif
         const auto now=monotonicMilliseconds(),epoch=engine_.dryRoutingLabEpoch();
         const auto callbacks=engine_.directCallbackCount();
-        if(offlineReturnEpoch_!=epoch) {
-            offlineReturnEpoch_=epoch;offlineReturnSinceMs_=now;
-            offlineReturnCallback_=callbacks;offlineReturnProgressMs_=0;
-            offlineAutoNextVerifyMs_=0;
-            return;
-        }
-        if(callbacks!=offlineReturnCallback_) {
-            offlineReturnCallback_=callbacks;offlineReturnProgressMs_=now;
-        }
+        observeOfflineReturnProgress(now,epoch,callbacks);
         // Observe fresh callback progress, not merely an open driver handle.
         if(!offlineReturnProgressMs_ || now-offlineReturnProgressMs_>500 ||
            now-offlineReturnSinceMs_<350 ||
@@ -13320,7 +13396,13 @@ private:
             // pins and MAIN; unavailable capture stays dormant. Changing
             // driver masks still requires explicit Audio I/O Apply.
             mode=MixerBindingMode::verifiedAsioRestart;
-        } else if(!engine_.verifiedRetainedWasapiReturn())return;
+        } else {
+            if(!engine_.verifiedRetainedWasapiReturn(true))return;
+            // Original stable MMDevice IDs and exact pin layout are proven.
+            // A changed rate needs newly prepared FX, not a pin remap.
+            if(workspace.document().binding.rate!=device->getCurrentSampleRate())
+                mode=MixerBindingMode::verifiedDeviceApply;
+        }
         // Consume one attempt per exact epoch/durable workspace commit.
         // The successful checkpoint callback invalidates this marker even
         // for FX binary state changes that do not advance roster revision.
@@ -13335,19 +13417,8 @@ private:
         if(restored) {
             asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
             wasapiRecovery_.recovered();
-            if(stream&&mode==MixerBindingMode::verifiedAsioRestart&&
-               streamGeneration==secondaryRetry_.generation()&&!pendingSecondaryStop_&&
-               engine_.retokenOfflineSecondaryIntent(stream->intent,stream->epoch,epoch)) {
-                pendingVendorStream_.reset();
-                stream->epoch=epoch;
-                stream->revision=engine_.outputArmRevision();
-                stream->offlineWorkspace.clear();
-                stream->waitForMain=stream->waitForMain||
-                    (engine_.wantsMainContinuation()&&!operatorOutputMuted_);
-                secondaryContinuity_=std::move(*stream);
-                secondaryRetry_.fault(static_cast<std::uint64_t>(monotonicMilliseconds()));
-                diagnostics_.record("SECONDARY_OFFLINE_REBIND_PENDING","Same captured workspace and programme; waiting for PCM readback");
-            }
+            if(mode==MixerBindingMode::verifiedAsioRestart)
+                resumeRecoveredOfflineStream(stream,streamGeneration,epoch);
             diagnostics_.record("OFFLINE_AUTO_REBIND_ACCEPTED","Verified original callback; latest mixer restored");
         } else {
             diagnostics_.record("OFFLINE_AUTO_REBIND_DEFERRED",mixerSessionError_);
@@ -13356,6 +13427,29 @@ private:
         };
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         if(vendor){
+            auto error=startOfflineRuntimeRestore(mode,true,
+                [finish](bool restored,const juce::String&) mutable {finish(restored);});
+            if(error.isNotEmpty()){mixerSessionError_=error;finish(false);}
+            return;
+        }
+#endif
+        finish(finishAudioSetupAndRecoverMixer(mode,true));
+    }
+
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+    // Both verified device-return and explicit Apply of a detached workspace
+    // use the same IO staging and single ChannelId publication authority.
+    juce::String startOfflineRuntimeRestore(MixerBindingMode mode,bool automatic,
+            std::function<void(bool,const juce::String&)> finish) {
+            if(!retainedOfflineFxActive_||!logicalMixer_.loaded()||logicalMixer_.readOnly()||
+               !engine_.hasRetainedNativeSession()||engine_.retainedNativeEpoch()!=retainedOfflineOwnerEpoch_||
+               !engine_.allOutputsDisarmed()||mixerSessionWorker_.busy()||
+               vendorSafeRecoveryActive()||logicalVendorEditor_)return "Offline mixer changed before preparation";
+            const auto& workspace=logicalMixer_.workspace();
+            const auto epoch=engine_.dryRoutingLabEpoch(),callbacks=engine_.directCallbackCount();
+            const auto revision=workspace.revision();
+            const auto token=workspace.workspaceToken();
+            observeOfflineReturnProgress(monotonicMilliseconds(),epoch,callbacks);
             using Restore=armix::session::NativeMixerSessionFxRestore;
             using Binding=armix::session::MixerDeviceBindingPolicy;
             struct OfflineRestore {
@@ -13375,9 +13469,9 @@ private:
                 error=Binding::apply(preflight,inspection.live,inspection.outputs,
                     inspection.callbackInputs,mode);
             }
-            if(error.isNotEmpty()){
-                mixerSessionError_=error;finish(false);return;
-            }
+            if(error.isNotEmpty())return error;
+            offlineAutoAttemptEpoch_=epoch;offlineAutoAttemptRevision_=revision;
+            offlineAutoAttemptWorkspace_=token;
             const auto owner=retainedOfflineOwnerEpoch_;
             const auto activity=retainedOfflineLastActivityMs_;
             const auto stamp=engine_.sessionCheckpointStamp();
@@ -13390,7 +13484,7 @@ private:
                 [job,executable,rate,frames]{
                     return job->batch.stage(job->doc,job->states,executable,rate,frames,
                         [](const juce::String& id){return armix::builtin_fx::findNativeBuiltInFx(id)!=nullptr;});
-                },[safe,job,owner,activity,stamp,binding,epoch,revision,token,callbacks,mode,finish](juce::String failure) mutable {
+                },[safe,job,owner,activity,stamp,binding,epoch,revision,token,callbacks,mode,automatic,finish](juce::String failure) mutable {
                     if(!safe||safe->sessionLifecycleShuttingDown_)return;
                     auto& live=safe->engine_;
                     const auto& currentWorkspace=safe->logicalMixer_.workspace();
@@ -13401,20 +13495,32 @@ private:
                        safe->retainedOfflineOwnerEpoch_!=owner||
                        currentWorkspace.workspaceToken()!=token||currentWorkspace.revision()!=revision||
                        safe->offlineAutoAttemptEpoch_!=epoch||safe->offlineAutoAttemptRevision_!=revision||
-                       safe->offlineAutoAttemptWorkspace_!=token)return;
+                       safe->offlineAutoAttemptWorkspace_!=token){
+                        if(!automatic)finish(false,"Offline mixer changed during preparation");
+                        return;
+                    }
+                    const auto now=safe->monotonicMilliseconds();
+                    safe->observeOfflineReturnProgress(now,live.dryRoutingLabEpoch(),live.directCallbackCount());
+                    const bool freshCallback=live.directCallbackCount()!=callbacks&&
+                        safe->offlineReturnProgressMs_&&now-safe->offlineReturnProgressMs_<=500;
                     if(failure.isEmpty()&&(safe->logicalMixer_.readOnly()||
                        safe->retainedOfflineLastActivityMs_!=activity||
                        stamp!=live.sessionCheckpointStamp()||!live.allOutputsDisarmed()||
-                       live.directCallbackCount()==callbacks||safe->directCallbackStalled_||
+                       !freshCallback||safe->directCallbackStalled_||
                        safe->pendingRetainedFxCapture_||safe->logicalVendorEditor_||
                        safe->nativeShowBusy_||safe->studioBackupBusy_||safe->catalog_.busy()||
                        safe->vendorSafeRecoveryActive()||live.isGraphSwitchPending()||
                        live.hasPendingDirectRestore()))
                         failure="Offline workspace or callback changed during isolated restore";
-                    if(safe->retainedOfflineLastActivityMs_!=activity)
-                        safe->invalidateOfflineAutoAttempt(); // wait for latest edit/quiet window
-                    auto applying=safe->deviceApply_.tryBegin(
-                        armix::device::NativeDeviceApplyCoordinator::Purpose::asioRecovery);
+                    if(automatic&&(safe->retainedOfflineLastActivityMs_!=activity||!freshCallback))
+                        safe->invalidateOfflineAutoAttempt(); // wait for fresh progress/quiet window
+                    auto applying=safe->deviceApply_.tryBegin(automatic?
+                        armix::device::NativeDeviceApplyCoordinator::Purpose::asioRecovery:
+                        armix::device::NativeDeviceApplyCoordinator::Purpose::explicitApply);
+                    if(failure.isEmpty()&&automatic&&
+                       (mode==MixerBindingMode::verifiedAsioRestart?!live.sameRetainedAsioDriver():
+                           !live.verifiedRetainedWasapiReturn(true)))
+                        failure="Original device identity changed during isolated offline restore";
                     if(failure.isEmpty()&&!applying)failure="Audio configuration changed during isolated restore";
                     LiveAudioEngine::MixerBindingInspection current;
                     if(failure.isEmpty())failure=live.inspectNativeMixerSessionBinding(job->doc,current,mode);
@@ -13434,19 +13540,16 @@ private:
                     }
                     const bool restored=safe->finishOfflineMixerRebind(failure,id,resume);
                     if(restored)safe->deviceSettingsDirty_=true;
-                    finish(restored);
+                    finish(restored,failure);
                 })){
-                mixerSessionError_="Mixer session IO worker unavailable";
                 invalidateOfflineAutoAttempt(); // scheduling failure is not a vendor attempt
-                finish(false);return;
+                return "Mixer session IO worker unavailable";
             }
             mixerSessionStatus_="OFFLINE_FX_PREPARING";
             emitApprovedNativeSnapshot();
-            return; // worker completion owns the single actual publication
-        }
-#endif
-        finish(finishAudioSetupAndRecoverMixer(mode,true));
+            return {}; // worker completion owns the single actual publication
     }
+#endif
 
     void serviceAsioMixerRestart() {
         if(pendingRetainedFxCapture_ || retainedOfflineFxActive_)return; // never rebind stale PCM over edited .smix

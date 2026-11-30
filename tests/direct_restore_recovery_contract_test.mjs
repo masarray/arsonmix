@@ -203,7 +203,8 @@ test('a held primary render defers even device and FX diagnostic readback',()=>{
   assert.match(service,/safe->offlineAutoAttemptWorkspace_!=token/);
   assert.match(service,/safe->retainedOfflineLastActivityMs_!=activity/);
   assert.match(service,/stamp!=live.sessionCheckpointStamp\(\)/);
-  assert.match(service,/live.directCallbackCount\(\)==callbacks/);
+  assert.match(service,/live.directCallbackCount\(\)!=callbacks/);
+  assert.match(service,/now-safe->offlineReturnProgressMs_<=500/);
   assert.match(service,/!Binding::sameBinding\(binding,current.live\)/);
   assert.ok(service.indexOf('job->batch.take(insert,state,out)')<service.indexOf('live.restoreNativeMixerSession(std::move(job->doc)'));
   assert.ok(service.indexOf('live.restoreNativeMixerSession(std::move(job->doc)')<service.indexOf('safe->finishOfflineMixerRebind(failure,id,resume)'));
@@ -218,4 +219,18 @@ test('fixed quantum isolated owners are never reused at incompatible device peri
   assert.equal([...lab.matchAll(/if\(!acceptsRetainedRuntimeQuantum\(deviceFrames\)\)return false;/g)].length,2);
   assert.match(lab,/isolated->prepareDetachedStateCapture\(\)/);
   assert.match(main,/if\(!engine_\.retainedFxSafeForAutomaticCapture\(\)\)return;/);
+});
+
+test('explicit detached Apply defers its terminal receipt until the same isolated publication',()=>{
+  const apply=main.slice(main.indexOf('void applyCustomAudioDevice('),main.indexOf('// A Windows native Explorer picker'));
+  assert.match(apply,/mode!=MixerBindingMode::exact&&!previousMixerBound&&retainedOfflineFxActive_/);
+  assert.match(apply,/startOfflineRuntimeRestore\(mode,false,/);
+  assert.match(apply,/if\(restored\)\{[\s\S]*?send\(true,engine_\.isMonitorEnabled\(\)\?/);
+  assert.match(apply,/if\(error.isEmpty\(\)\)return \{\{\},false,false,true\}/);
+  const deferred=apply.slice(apply.indexOf('case Apply::Outcome::deferred:'),apply.indexOf('case Apply::Outcome::accepted:'));
+  assert.doesNotMatch(deferred,/send\(|requestAutomaticMain\(|deviceSettingsDirty_/);
+  const stage=main.slice(main.indexOf('juce::String startOfflineRuntimeRestore('),main.indexOf('void serviceAsioMixerRestart()'));
+  assert.match(stage,/if\(!automatic\)finish\(false,"Offline mixer changed during preparation"\)/);
+  assert.match(stage,/finish\(restored,failure\)/);
+  assert.match(engine,/samePinLayout\(\*current\) &&\s*\(allowFormatChange\|\|acceptedWasapiBinding_->rate==current->rate\)/);
 });

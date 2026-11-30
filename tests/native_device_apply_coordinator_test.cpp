@@ -76,6 +76,16 @@ static void verifyTransactionOutcomes() {
     assert(result.state==Outcome::needsRemap && rollbackCalls==beforeRollback &&
            !result.canReusePins && result.error==missingMain);
 
+    // A verified driver with deferred mixer preparation is not accepted,
+    // and must not run synchronous rollback while its worker owns staging.
+    binding={{},false,false,true};
+    const auto beforeDeferredRollback=rollbackCalls;
+    result=Coordinator::complete({},false,bind,rollback);
+    assert(result.state==Outcome::deferred && rollbackCalls==beforeDeferredRollback);
+    binding={"Worker staging rejected",false,false,true};
+    result=Coordinator::complete({},false,bind,rollback);
+    assert(result.state==Outcome::recoveryRequired && rollbackCalls==beforeDeferredRollback+1);
+
     juce::BigInteger selected;
     selected.setBit(0);
     selected.setBit(1);

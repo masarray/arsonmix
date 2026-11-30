@@ -706,7 +706,7 @@ test('fenced callbacks publish liveness without PCM or bypassing endpoint author
  assert.doesNotMatch(suppressed,/dryRoutingLab_\.process|resumeVerifiedDirectRoute\(|setMonitorEnabled\(/);
  const offline=main.split('void serviceRetainedOfflineRecovery()')[1].split('void serviceAsioMixerRestart()')[0];
  assert.match(offline,/engine_\.directCallbackCount\(\)/);
- assert.match(offline,/!engine_\.verifiedRetainedWasapiReturn\(\)/);
+ assert.match(offline,/!engine_\.verifiedRetainedWasapiReturn\(true\)/);
 });
 
 test('spontaneous ASIO epoch loss parks STREAM only for the exact retained workspace/source and rekeys after verified reattach',()=>{
@@ -754,11 +754,13 @@ test('same durable offline workspace retains STREAM through edits, but replaceme
  const offline=main.split('void serviceRetainedOfflineRecovery()')[1].split('void serviceAsioMixerRestart()')[0];
  assert.ok(offline.indexOf('auto stream=retainedSecondaryContinuity()')<offline.indexOf('auto finish='));
  const finish=offline.slice(offline.indexOf('auto finish='),offline.indexOf('if(vendor){'));
- assert.ok(finish.indexOf('if(restored)')<finish.indexOf('retokenOfflineSecondaryIntent'));
+ assert.ok(finish.indexOf('if(restored)')<finish.indexOf('resumeRecoveredOfflineStream'));
+ const resume=main.split('void resumeRecoveredOfflineStream(')[1].split('void serviceRetainedOfflineRecovery()')[0];
+ assert.match(resume,/engine_\.retokenOfflineSecondaryIntent\(stream->intent,stream->epoch,epoch\)/);
+ assert.match(resume,/streamGeneration==secondaryRetry_\.generation\(\)&&!pendingSecondaryStop_/);
  assert.match(offline,/finish\(finishAudioSetupAndRecoverMixer\(mode,true\)\)/);
  assert.ok(offline.indexOf('live.restoreNativeMixerSession(std::move(job->doc)')<offline.indexOf('safe->finishOfflineMixerRebind(failure,id,resume)'));
- assert.match(offline,/const bool restored=safe->finishOfflineMixerRebind\(failure,id,resume\);[\s\S]*?finish\(restored\)/);
- assert.match(offline,/streamGeneration==secondaryRetry_\.generation\(\)&&!pendingSecondaryStop_/);
+ assert.match(offline,/const bool restored=safe->finishOfflineMixerRebind\(failure,id,resume\);[\s\S]*?finish\(restored,failure\)/);
  assert.doesNotMatch(offline,/restoreSecondaryOutput\(|enableSecondaryOutput\(/);
  const retoken=engine.split('bool retokenOfflineSecondaryIntent(')[1].split('bool verifiedMainPlaybackObserved()')[0];
  assert.match(retoken,/!sameRetainedAsioDriver\(\)/);

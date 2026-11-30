@@ -719,14 +719,14 @@ public:
     }
     // Inspect only the already-authorized callback; never open a driver or
     // approve a different WASAPI endpoint on behalf of the offline editor.
-    bool verifiedRetainedWasapiReturn() {
+    bool verifiedRetainedWasapiReturn(bool allowFormatChange=false) {
         if(!hasRetainedNativeSession() || !allOutputsDisarmed() || !acceptedWasapiBinding_)
             return false;
         if(!directFence_.permitted() && !authorizeRetainedWasapiReturn())return false;
         const auto current=inspectWasapiBinding();
         return current && acceptedWasapiBinding_->sameEndpoints(*current) &&
             acceptedWasapiBinding_->samePinLayout(*current) &&
-            acceptedWasapiBinding_->rate==current->rate;
+            (allowFormatChange||acceptedWasapiBinding_->rate==current->rate);
     }
     // The JUCE ASIO device may restart itself after a control panel change.
     // Reauthorize only the previously approved driver class and session.
