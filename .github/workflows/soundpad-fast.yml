@@ -1,0 +1,38 @@
+name: ArSon SoundPad (fast native contracts)
+on:
+  pull_request:
+    paths:
+      - 'engine/soundpad/**'
+      - 'tests/soundpad_*_test.cpp'
+      - '.github/workflows/soundpad-fast.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: soundpad-fast-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  portable:
+    name: SoundPad isolated PCM and ownership regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Strict optimized C++ contracts
+        run: |
+          set -eu
+          for test in prepared runtime; do
+            g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -pthread \
+              "tests/soundpad_${test}_test.cpp" -o "$RUNNER_TEMP/soundpad-$test"
+            "$RUNNER_TEMP/soundpad-$test"
+          done
+      - name: PCM lifetime and undefined-behavior sanitizer
+        run: |
+          set -eu
+          for test in prepared runtime; do
+            g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pthread \
+              -fsanitize=address,undefined -fno-omit-frame-pointer \
+              "tests/soundpad_${test}_test.cpp" -o "$RUNNER_TEMP/soundpad-san-$test"
+            ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
+              "$RUNNER_TEMP/soundpad-san-$test"
+          done
