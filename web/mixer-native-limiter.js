@@ -95,7 +95,7 @@ const controls=knobs.map(([key,label,min,max,step])=>{
 });
 const meters=["DRIVE","OUT","GR"].map(name=>{const root=$('[data-meter="'+name+'"]');return {name,fill:root.querySelector(".meter-fill"),value:root.querySelector("output")};});
 let current=null,token="",timer=0,observer=null,hiddenObserver=null,raf=0,geometry=null,read=null,seq=0,
- accepted=null,draft=null,delivery=null,meta=null,selected=-1,pending=null,delayed=null,lastMeterAt=0,lastMeterGen="",lastAnalysis=null,maxGr=0,latest=null,pinned=false,dirty=false,lastSnapshotAt=0;
+ accepted=null,draft=null,delivery=null,meta=null,selected=-1,pending=null,delayed=null,lease=null,lastMeterAt=0,lastMeterGen="",lastAnalysis=null,maxGr=0,latest=null,pinned=false,dirty=false,lastSnapshotAt=0;
 const history=new Array(400);let head=0,count=0,elapsed=0;
 function notice(s){status.textContent=s;}
 function context(){
@@ -105,12 +105,26 @@ function context(){
  if(!(v?.admitted||v?.logical)||v.retained||insert?.catalogId!==ID||insert.id!==current.instanceId)return null;
  return {channelId:id,deviceEpoch:v.logical?"0":v.device.epoch,graphRevision:v.graph.revision,instanceId:insert.id,slot:current.slot,...(v.logical?{workspaceToken:v.workspaceToken}:{})};
 }
-const sameIdentity=(a,b)=>a&&b&&["channelId","deviceEpoch","graphRevision","instanceId","slot"].every(k=>a[k]===b[k])&&(!a.workspaceToken||a.workspaceToken===b.workspaceToken);
+const sameIdentity=(a,b)=>a&&b&&["channelId","deviceEpoch","graphRevision","instanceId","slot"].every(k=>a[k]===b[k])&&(a.workspaceToken??"")===(b.workspaceToken??"");
 function emit(action,c,id,extra={}){
  backend.emitEvent("arMixAction",{...c,action,requestId:id,editorToken:token,...extra});
 }
+// The offline no-poll optimization is scoped to the exact accepted lease.
+function syncLease(){
+ const c=context();if(!c)return null;
+ if(lease&&!sameIdentity(lease,c)){
+  // Never replay commands or show cached readback across an authority/revision boundary.
+  read=pending=delayed=null;accepted=draft=delivery=meta=null;selected=-1;pinned=false;
+  lastAnalysis=null;lastSnapshotAt=0;dirty=true;clearHistory();
+  presetSelect.replaceChildren(new Option("Custom","CUSTOM"));
+  $("[data-delivery]").replaceChildren();$("[data-target]").textContent="—";
+  presetBar?.reset();notice("Mixer changed · reading native state…");
+  paintControls();paintAnalysis(null);paintMeters();
+ }
+ lease=c;return c;
+}
 function request(){
- const c=context();if(!c||read||!current)return;
+ const c=syncLease();if(!c||read||!current)return;
  if(c.deviceEpoch==="0"&&accepted&&!pending&&!dirty)return;
  const id="lim-r-"+Date.now()+"-"+(++seq);read={id,c,at:performance.now()};
  dirty=false;emit("nativeLimiterSnapshot",c,id,{metadata:!meta});
@@ -216,7 +230,7 @@ function paintAnalysis(a){
   a.state+" · "+fmt(a.seconds,0)+" s · segment "+a.segment+(a.gaps!=="0"?" · gaps "+a.gaps:""):"Analysis "+a.state;
 }
 function send(op,extra={},expected=null,continuous=false){
- const c=context();if(!c||!accepted)return null;
+ const c=syncLease();if(!c||!accepted)return null;
  if(pending){if(continuous&&pending.continuous)delayed=eq(expected,pending.expected)?null:{op,extra,expected,continuous};return null;}
  if(op==="settings"&&eq(extra.settings,accepted)&&!extra.recall)return null;
  const id="lim-w-"+Date.now()+"-"+(++seq);
@@ -283,7 +297,7 @@ function close(){
  clearInterval(timer);timer=0;observer?.disconnect();observer=null;hiddenObserver?.disconnect();hiddenObserver=null;
  if(raf)cancelAnimationFrame(raf);raf=0;
  for(const m of meters)scope.releaseLimiterMeter?.(m.fill,token+":"+m.name);
- current=null;token="";read=pending=delayed=null;accepted=draft=delivery=meta=null;lastAnalysis=null;
+ current=null;token="";read=pending=delayed=lease=null;accepted=draft=delivery=meta=null;lastAnalysis=null;
  panel.hidden=true;presetBar?.reset();clearHistory();
 }
 $(".armix-builtin-fx-close").addEventListener("click",close);
@@ -291,7 +305,7 @@ doc.addEventListener("visibilitychange",()=>{if(doc.hidden)close();});
 doc.addEventListener("keydown",e=>{if(e.key==="Escape"&&!panel.hidden&&!e.target.closest?.(".mx-fxp-form")&&panel.contains(doc.activeElement))close();});
 function tick(){
  if(!current||panel.hidden){close();return;}
- if(!context()){notice("FX changed · reopen");close();return;}
+ if(!syncLease()){notice("FX changed · reopen");close();return;}
  if(read&&performance.now()-read.at>1200){read=null;dirty=true;notice("Native readback delayed");}
  if(pending&&performance.now()-pending.at>3500){
   presetBar?.rejectRecall(pending.id,"Native readback timeout");pending=delayed=null;dirty=true;notice("Readback timeout · checking accepted state");
@@ -299,7 +313,7 @@ function tick(){
  presetBar?.tick();paintPower();paintMeters();if(lastAnalysis&&performance.now()-lastSnapshotAt>500)paintAnalysis({...lastAnalysis,state:"stale"});request();
 }
 backend.addEventListener("arMixBuiltinLimiterAck",reply=>{
- if(!pending||reply?.requestId!==pending.id||reply.editorToken!==token||!sameIdentity(pending.c,reply))return;
+ if(!pending||reply?.requestId!==pending.id||reply.editorToken!==token||!sameIdentity(pending.c,reply)||!sameIdentity(context(),reply))return;
  if(reply.status!=="APPLIED"&&reply.status!=="QUEUED"){
   presetBar?.rejectRecall(pending.id,reply.errorCode||"Rejected");pending=delayed=null;draft=accepted?{...accepted}:null;
   notice(reply.errorCode||"Limiter edit rejected");paintControls();
@@ -309,7 +323,7 @@ backend.addEventListener("arMixBuiltinLimiterAck",reply=>{
 backend.addEventListener("arMixBuiltinLimiterSnapshot",reply=>{
  if(!current||!read||reply?.requestId!==read.id||reply.editorToken!==token||!sameIdentity(read.c,reply))return;
  read=null;
- if(reply.status!=="ACCEPTED"||!valid(reply.settings)||reply.addedLatencySamples!==0){notice(reply.errorCode||"Native state unavailable");return;}
+ if(reply.status!=="ACCEPTED"||!valid(reply.settings)||reply.addedLatencySamples!==0){dirty=true;notice(reply.errorCode||"Native state unavailable");return;}
  if(!sameIdentity(context(),reply)){dirty=true;return;}
  lastSnapshotAt=performance.now();
  if(reply.metadata&&!meta){

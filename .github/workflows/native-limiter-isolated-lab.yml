@@ -32,7 +32,8 @@ permissions:
   contents: read
 concurrency:
   group: native-limiter-isolated-lab
-  cancel-in-progress: true
+  # Preserve an in-flight full Windows qualification when a verified defect needs a successor candidate.
+  cancel-in-progress: false
 jobs:
   standalone:
     runs-on: windows-latest

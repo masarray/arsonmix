@@ -6,6 +6,7 @@ from PIL import Image
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 from approved_native_wire_gain_smoke import snapshot, emit, SOURCE
+from approved_native_offline_logical_smoke import snapshot as logical_snapshot
 ROOT=Path(__file__).resolve().parents[1]
 ID="armix.builtin.limiter.v1"
 INSTANCE="limiter-native-1"
@@ -160,6 +161,40 @@ def main():
                 before=page.evaluate("()=>window.__actions.filter(x=>x.action==='nativeLimiterSnapshot').length")
                 page.wait_for_timeout(300)
                 assert page.evaluate("()=>window.__actions.filter(x=>x.action==='nativeLimiterSnapshot').length")==before
+                # An unchanged offline insert must refresh on graph revision change.
+                # No native PCM is implied by this logical fixture.
+                logical=logical_snapshot("1")
+                logical["logicalMixer"]["graph"]["channels"][0]["inserts"]=[
+                    {"id":INSTANCE,"catalogId":ID,"name":"Limiter","bypassed":False}]
+                emit(page,"arMixConsoleSnapshot",logical)
+                page.wait_for_function("()=>document.documentElement.dataset.armixNativeAuthority==='logical-editable'")
+                page.locator('.fxslot-row[data-insert-id="'+INSTANCE+'"] [data-action="openPlugin"]').click()
+                panel.wait_for(state="visible")
+                read=request("nativeLimiterSnapshot")
+                assert read["deviceEpoch"]=="0" and read["graphRevision"]=="1"
+                def offline_packet(req,gain_db):
+                    return {**req,"status":"ACCEPTED","settings":{**DEFAULT,"gainDb":gain_db},
+                            "preset":-1,"delivery":delivery,"pending":False,"pinned":False,
+                            "sampleRate":48000,"addedLatencySamples":0,
+                            "metadata":{"presets":PRESETS,"targets":[{"name":"Balanced","lufs":-16,"dbtp":-1}]}}
+                old=offline_packet(read,2)
+                emit(page,"arMixBuiltinLimiterSnapshot",old)
+                page.wait_for_function("()=>document.querySelector('#mxNativeLimiter [data-knob=gainDb] input').value==='2'")
+                before=page.evaluate("()=>window.__actions.filter(x=>x.action==='nativeLimiterSnapshot').length")
+                page.wait_for_timeout(200)
+                assert page.evaluate("()=>window.__actions.filter(x=>x.action==='nativeLimiterSnapshot').length")==before
+                logical["logicalMixer"]["revision"]="2"
+                logical["logicalMixer"]["graph"]["revision"]="2"
+                emit(page,"arMixConsoleSnapshot",logical)
+                fresh=request("nativeLimiterSnapshot")
+                assert fresh["graphRevision"]=="2" and fresh["deviceEpoch"]=="0",fresh
+                assert gain.is_disabled(),"old accepted settings must not authorize edits"
+                emit(page,"arMixBuiltinLimiterSnapshot",old)
+                assert gain.is_disabled(),"late old-revision snapshot must not re-enable controls"
+                emit(page,"arMixBuiltinLimiterSnapshot",offline_packet(fresh,4))
+                page.wait_for_function("()=>document.querySelector('#mxNativeLimiter [data-knob=gainDb] input').value==='4'")
+                assert gain.is_enabled() and panel.locator("[data-pin]").is_disabled()
+                panel.locator(".armix-builtin-fx-close").click()
             assert not errors,errors
             page.close()
         browser.close()
