@@ -24,7 +24,7 @@ style.textContent=`
 #mxNativeLimiter .mx-lim-brand{font-size:14px;font-weight:700;letter-spacing:.09em;color:#eff4f4;flex:none}
 #mxNativeLimiter .mx-lim-channel{max-width:80px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#a3b2b8}
 #mxNativeLimiter .mx-lim-meta{font-size:9px;color:#8e9fa6;white-space:nowrap}
-#mxNativeLimiter .mx-lim-tools{display:flex;align-items:center;gap:4px;flex:1 1 auto;min-width:0;margin-left:3px}
+#mxNativeLimiter .mx-lim-tools{display:flex;align-items:center;gap:4px;flex:1 1 auto;min-width:0;margin-left:11px}
 #mxNativeLimiter button:not(.armix-builtin-fx-power):not(.armix-builtin-fx-close),#mxNativeLimiter select,#mxNativeLimiter input[type=number]{font:700 11px/1.2 var(--lim-ui);color:#dbe5e7;background:linear-gradient(#344045,#1b2429);border:1px solid #445359;border-bottom-color:#111a1e;border-radius:3px;min-height:23px;padding:3px 7px;box-shadow:inset 0 1px #ffffff12,0 1px 1px #0006}
 #mxNativeLimiter select{max-width:144px;min-width:0}#mxNativeLimiter option{background:#182125;color:#e2e8e7}
 #mxNativeLimiter .mx-lim-tools [data-preset],#mxNativeLimiter .mx-lim-tools button.mx-fxp-button:not(.armix-builtin-fx-power):not(.armix-builtin-fx-close){background:#222b30!important;background-image:none!important;box-shadow:none!important;border:1px solid #36454c!important;border-radius:3px!important;text-shadow:none!important;font:700 11px/1.2 var(--lim-ui)!important;min-height:23px;white-space:nowrap}

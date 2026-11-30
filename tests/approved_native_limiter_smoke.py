@@ -118,6 +118,10 @@ def main():
             assert panel.locator(".mx-lim-head [data-style]").count()==3
             # Wide instrument: separate power (audio action) from close (editor action).
             header_geometry=panel.locator(".mx-lim-head").evaluate("""e=>{const r=s=>e.querySelector(s).getBoundingClientRect(),h=e.getBoundingClientRect(),st=r('.mx-lim-style'),p=r('.armix-builtin-fx-power'),c=r('.armix-builtin-fx-close');return {styleLeft:st.left-h.left,styleRight:st.right,powerLeft:p.left,gap:c.left-p.right,closeInset:h.right-c.right,aligned:Math.abs(p.top-c.top)<=1};}""")
+            # Owner-approved compact spacing: give the preset group breathing room,
+            # without moving the character selector or the caption buttons.
+            preset_gap=panel.locator(".mx-lim-head").evaluate("""e=>{const c=e.querySelector('.mx-lim-channel').getBoundingClientRect(),p=e.querySelector('[data-preset]').getBoundingClientRect();return p.left-c.right;}""")
+            assert 17<=preset_gap<=20,preset_gap
             assert 480<=header_geometry["styleLeft"]<=510 and header_geometry["styleRight"]<=header_geometry["powerLeft"],header_geometry
             assert 8<=header_geometry["gap"]<=12 and 0<=header_geometry["closeInset"]<=14 and header_geometry["aligned"],header_geometry
             assert panel.locator(".mx-lim-lcd .mx-lim-meter").count()==0
