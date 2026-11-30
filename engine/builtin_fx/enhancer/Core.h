@@ -27,16 +27,16 @@ class Core final {
         }
     };
     struct Lane {
-        Biquad low, body, chest, presence, air, bassParticle, detailSource, detailParticle;
+        Biquad low, body, chest, presence, clarity, air, bassParticle, detailSource, detailParticle;
         void prepare(double fs) noexcept {
             low.band(fs,78,.64); body.band(fs,390,.85); chest.band(fs,205,.87);
-            presence.band(fs,1600,.85); air.band(fs,9700,.70);
+            presence.band(fs,1600,.85); clarity.band(fs,4300,.68); air.band(fs,9700,.70);
             bassParticle.band(fs,195,.85); detailSource.band(fs,1650,1.1);
             detailParticle.band(fs,4400,.85);
         }
-        void reset() noexcept {low.reset();body.reset();chest.reset();presence.reset();air.reset();bassParticle.reset();detailSource.reset();detailParticle.reset();}
+        void reset() noexcept {low.reset();body.reset();chest.reset();presence.reset();clarity.reset();air.reset();bassParticle.reset();detailSource.reset();detailParticle.reset();}
     };
-    struct Taps{float lo,body,chest,pres,air,detailSource;};
+    struct Taps{float lo,body,chest,pres,clarity,air,detailSource;};
     struct Gains {
         float amount=0,bass=0,body=0,detail=0,width=0,trim=1,smart=1;
     };
@@ -74,7 +74,7 @@ class Core final {
     }
     static Taps tap(Lane& s,float x) noexcept {
         const float pres=s.presence.tick(x);
-        return {s.low.tick(x),s.body.tick(x),s.chest.tick(x),pres,s.air.tick(x),s.detailSource.tick(pres)};
+        return {s.low.tick(x),s.body.tick(x),s.chest.tick(x),pres,s.clarity.tick(x),s.air.tick(x),s.detailSource.tick(pres)};
     }
     void context(float l,float r,const Taps& a,const Taps& b) noexcept {
         const float p=std::max(std::abs(l),std::abs(r));
@@ -87,7 +87,7 @@ class Core final {
         chestPower_=follow(chestPower_,.5f*(a.chest*a.chest+b.chest*b.chest),phraseA_);
         presPower_=follow(presPower_,pr,powerA_);presFast_=follow(presFast_,pr,fastA_);
         detailPower_=follow(detailPower_,.5f*(a.detailSource*a.detailSource+b.detailSource*b.detailSource),powerA_);
-        highPower_=follow(highPower_,.5f*(a.air*a.air+b.air*b.air),powerA_);
+        highPower_=follow(highPower_,.5f*(a.air*a.air+b.air*b.air+.40f*(a.clarity*a.clarity+b.clarity*b.clarity)),powerA_);
         const float s=.5f*(l-r);
         sidePower_=follow(sidePower_,s*s,powerA_);
         // Peak immediately restricts nonlinear source, never programme gain.
@@ -110,7 +110,7 @@ class Core final {
             bassNorm_=follow(bassNorm_,bn,controlA_);bassInv_=1.f/bassNorm_;
             detailNorm_=follow(detailNorm_,hn,controlA_);detailInv_=1.f/detailNorm_;
             lowPermission_=follow(lowPermission_,1.f-.40f*unit((lowPower_/den-.50f)*2.f),controlA_);
-            detailPermission_=follow(detailPermission_,1.f-.65f*unit((highPower_/den-.18f)*2.7f),controlA_);
+            detailPermission_=follow(detailPermission_,1.f-.65f*unit((highPower_/den-.23f)*2.7f),controlA_);
             widthPermission_=follow(widthPermission_,1.f-.85f*unit((sidePower_/den-.34f)*1.6f),controlA_);
             // Fast/slow bass onset (not an envelope applied to the dry signal).
             const float hit=unit((lowFast_/(lowPower_+1e-8f)-1.35f)*.6f);
@@ -135,7 +135,7 @@ class Core final {
         const float transient=kick_*g_.smart, motion=articulation_*g_.smart;
         return g_.bass*(.61f*t.lo+lp*(.94f*lowTexture+.29f*transient*t.lo+.13f*transient*t.chest))
              + g_.body*bp*(.29f*t.body+.38f*t.chest+.065f*t.pres)
-             + g_.detail*(.20f*t.pres+hp*(.53f*t.air+1.14f*highTexture*(1.f+.28f*motion)));
+             + g_.detail*(.33f*t.pres+hp*(.78f*t.clarity+.90f*t.air+1.28f*highTexture*(1.f+.28f*motion)));
     }
     float finish(float dry,float wet) const noexcept {
         if(g_.amount==0&&g_.trim==1)return dry;

@@ -42,5 +42,12 @@ for k,p in paths.items():
  for suffix,gain in [("raw",common),("matched",target-metrics[k]["input_i"]+common)]:
   ff(*rawargs(p),"-af",f"volume={gain:.5f}dB","-c:a","pcm_s24le",out/f"{k}-{suffix}.wav")
  for v in [p]:v.unlink()
-(out/"measurements.json").write_text(json.dumps({"fixture":"authorized input" if a.input else "original synthetic instrumental/formant study","target_lufs_before_common_trim":target,"common_trim_db":common,"measurement":metrics,"note":"EBU R128 via ffmpeg; offline scalar matching only; listening NOT assessed"},indent=2))
+# Independently remeasure final matched WAV, not just calculated gain.
+matched={}
+for k in paths:
+ log=ff("-i",out/f"{k}-matched.wav","-af","loudnorm=I=-23:TP=-1:LRA=7:print_format=json","-f","null","-")
+ m=json.loads(re.findall(r'\{\s*"input_i".*?\}',log,re.S)[-1])
+ matched[k]={x:float(m[x]) for x in ("input_i","input_tp","input_lra")}
+assert max(abs(v["input_i"]-(target+common)) for v in matched.values())<=.10,matched
+(out/"measurements.json").write_text(json.dumps({"fixture":"authorized input" if a.input else "original synthetic instrumental/formant study","target_lufs_before_common_trim":target,"common_trim_db":common,"measurement":metrics,"matched_remeasured":matched,"note":"EBU R128 via ffmpeg; offline scalar matching only; listening NOT assessed"},indent=2))
 print(json.dumps(metrics,indent=2))

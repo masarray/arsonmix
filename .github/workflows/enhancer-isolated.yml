@@ -35,6 +35,9 @@ jobs:
       - run: cmake --build build-enhancer --parallel
       - run: ctest --test-dir build-enhancer --output-on-failure
       - run: node design-references/enhancer/viewmodel.test.mjs
+      - name: E2 spectral measurements
+        if: matrix.compiler == 'g++'
+        run: ./build-enhancer/enhancer_sonic_test
       - name: Advisory callback benchmark
         if: matrix.compiler == 'g++'
         run: |

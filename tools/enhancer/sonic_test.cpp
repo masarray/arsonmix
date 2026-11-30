@@ -25,8 +25,11 @@ int main(){
   Parameters bass=Parameters::neutral();bass.amount=1;bass.bass=1;
   Parameters body=Parameters::neutral();body.amount=1;body.body=1;
   Parameters detail=Parameters::neutral();detail.amount=1;detail.detail=1;
-  auto b=tone(fs,80,.10f,bass),w=tone(fs,220,.10f,body),d=tone(fs,1700,.10f,detail);
+  auto b=tone(fs,80,.10f,bass),w=tone(fs,220,.10f,body),d=tone(fs,1700,.10f,detail),c=tone(fs,4300,.10f,detail);
   double bassLift=db(mag(b,fs,80,start)/.1),bodyLift=db(mag(w,fs,220,start)/.1),detailLift=db(mag(d,fs,1700,start)/.1);
+  double clarityLift=db(mag(c,fs,4300,start)/.1);
+  std::printf("clarity_4300Hz_db=%.3f\n",clarityLift);
+  require(clarityLift>2.5&&clarityLift<7,"upper clarity lane authority");
   double h2=db(mag(b,fs,160,start)/mag(b,fs,80,start)),h2hi=db(mag(d,fs,3400,start)/mag(d,fs,1700,start));
   auto quiet=tone(fs,80,.003f,bass);double quietH2=db(mag(quiet,fs,160,start)/mag(quiet,fs,80,start));
   auto loud=tone(fs,80,.8f,bass);double loudH2=db(mag(loud,fs,160,start)/mag(loud,fs,80,start));
