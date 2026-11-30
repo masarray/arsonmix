@@ -154,3 +154,14 @@ test('isolated cold startup restores only after worker preparation and never aut
  assert.match(native,/if\(startupFxGuard_ && !startupIsolatedRestorePending_ && browser_\.loaded/);
  assert.match(native,/if\(mixerSessionRecoveryPending_\)return; \/\/ saved session has not been restored/);
 });
+
+test('canonical restore verifies each unique referenced state before constructing any owner',()=>{
+ const factory=readFileSync('src/NativeMixerSessionFxRestore.h','utf8');
+ const prepare=factory.slice(factory.indexOf('static juce::String prepare('));
+ const hash=prepare.indexOf('juce::SHA256(state.bytes)');
+ const construct=prepare.indexOf('(*external)(insert,state,processor)');
+ assert.ok(hash>=0&&construct>hash);
+ assert.match(prepare,/if\(!verified.insert\(found->first\).second\)continue;/);
+ assert.equal((prepare.match(/juce::SHA256\(state.bytes\)/g)||[]).length,1);
+ assert.match(readFileSync('tests/native_mixer_session_store_test.cpp','utf8'),/assert\(calls==0&&bank==prior\)/);
+});

@@ -3026,7 +3026,46 @@ static void checkLiveControlsCheckpoint() {
     assert(fresh.deleteRecursively());
 }
 
+// Canonical factory preflight: malformed later state must reject before
+// even the first external factory call, with the prior bank unchanged.
+static void verifySharedRestoreBlobPreflight(){
+    auto d=makeSession();
+    auto rows=d.roster.channels();
+    for(auto& row:rows)if(row.id.value==1||row.id.value==2)
+        row.insertCatalogIds.push_back("fixture.restore");
+    assert(d.roster.restoreExact(d.acceptedRevision,rows));
+    BinaryState state;const char first[]="fixture-state";
+    state.bytes.append(first,sizeof(first));
+    state.sha256=juce::SHA256(state.bytes).toHexString();
+    d.inserts.push_back({{1},0,"fixture.restore",{},state.sha256,"Fixture",0,false,"g5c-99001"});
+    d.inserts.push_back({{2},0,"fixture.restore",{},state.sha256,"Fixture",0,false,"g5c-99002"});
+    juce::AudioPluginFormatManager formats;
+    int calls=0;
+    NativeMixerSessionFxRestore::ExternalFactory factory=[&](const StoredInsert&,const BinaryState& binary,
+            std::unique_ptr<juce::AudioProcessor>& out)->juce::String{
+        ++calls;assert(binary.sha256==state.sha256);
+        out=armix::builtin_fx::prepareNativeBuiltInFx<armix::builtin_fx::ChannelEqProcessor>(
+            48000.,256,nullptr,0);
+        return out?juce::String{}:juce::String("Fixture prepare failed");
+    };
+    std::shared_ptr<DynamicChannelFxLeaseBank> bank;
+    assert(NativeMixerSessionFxRestore::prepare(d,{state},formats,48000.,256,7,1,bank,&factory).isEmpty());
+    assert(calls==2&&bank);
+    assert(bank->ownerForControl({1},0)->get()!=bank->ownerForControl({2},0)->get());
+    auto prior=bank;
+    BinaryState bad;const char second[]="other-state";
+    bad.bytes.append(second,sizeof(second));
+    bad.sha256=juce::SHA256(bad.bytes).toHexString();
+    d.inserts[1].sha256=bad.sha256;
+    bad.bytes.append(first,sizeof(first)); // digest no longer matches
+    calls=0;
+    assert(NativeMixerSessionFxRestore::prepare(d,{state,bad},formats,48000.,256,7,2,bank,&factory).isNotEmpty());
+    assert(calls==0&&bank==prior);
+    std::cout<<"SHARED_RESTORE_BLOB_PREFLIGHT_PASS\n";
+}
+
 int main(){
+    verifySharedRestoreBlobPreflight();
     checkLiveControlsCheckpoint();
     checkCheckpointCadenceAndRecoveredMute();
     verifyLiveInsertWithSecondaryMainTap();

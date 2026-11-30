@@ -12,6 +12,7 @@
 #include <atomic>
 #include <algorithm>
 #include <unordered_map>
+#include <unordered_set>
 #include <string>
 #include <vector>
 
@@ -87,6 +88,20 @@ public:
             if(!byHash.emplace(state.sha256.toStdString(),&state).second)
                 return "Duplicate mixer vendor-state blob identity";
         try {
+            // Validate each referenced blob once before any processor is
+            // constructed. Cloned racks share state bytes, not FX owners.
+            // Reject a corrupt later insert before entering vendor code.
+            std::unordered_set<std::string> verified;
+            verified.reserve(states.size());
+            for(const auto& insert:doc.inserts){
+                const auto found=byHash.find(insert.sha256.toStdString());
+                if(found==byHash.end())return "Missing saved VST3 state";
+                if(!verified.insert(found->first).second)continue;
+                const auto& state=*found->second;
+                if(state.bytes.getSize()>8U*1024U*1024U||
+                   juce::SHA256(state.bytes).toHexString()!=insert.sha256)
+                    return "Missing or corrupt saved VST3 state";
+            }
             for(const auto& ch:doc.roster.channels()) {
                 Bank::Assignment lane;
                 lane.id=ch.id;lane.format=ch.format;
@@ -103,9 +118,6 @@ public:
                     if(found==byHash.end())
                         return "Missing saved VST3 state";
                     const auto& state=*found->second;
-                    if(state.bytes.getSize()>8U*1024U*1024U||
-                       juce::SHA256(state.bytes).toHexString()!=insert.sha256)
-                        return "Missing or corrupt saved VST3 state";
                     std::unique_ptr<juce::AudioProcessor> processor;
                     const auto error=external&&!armix::builtin_fx::findNativeBuiltInFx(insert.catalogId)?
                         (*external)(insert,state,processor):
