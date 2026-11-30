@@ -94,7 +94,7 @@ style.textContent+=`
 #mxNativeLimiter .mx-lim-meter output{font-size:17px}
 #mxNativeLimiter .mx-lim-lcdfoot{font-size:10px}
 #mxNativeLimiter .mx-lim-deck{grid-template-columns:80px minmax(132px,1fr) minmax(210px,1.4fr);gap:10px;padding:6px 10px 3px;align-items:center}
-#mxNativeLimiter .mx-lim-deck .mx-lim-dial{width:46px;height:46px}
+#mxNativeLimiter .mx-lim-deck .mx-lim-knob:first-child .mx-lim-dial{width:46px;height:46px}
 #mxNativeLimiter .mx-lim-deck .mx-lim-knob:first-child input{font-size:11px;width:65px}
 #mxNativeLimiter .mx-lim-style button[aria-pressed=true]{background:#29443f;color:#b2eee1;border-color:#72a99b}
 #mxNativeLimiter .mx-lim-main-readout{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px 8px;font-variant-numeric:tabular-nums}
@@ -119,7 +119,7 @@ const engrave=()=>'<svg class="mx-lim-scale" viewBox="0 0 100 100" aria-hidden="
  const a=(-135+i*15)*Math.PI/180,x=Math.sin(a),y=-Math.cos(a),r=i%3===0?42:45;
  return '<line x1="'+(50+x*r)+'" y1="'+(50+y*r)+'" x2="'+(50+x*49)+'" y2="'+(50+y*49)+'" stroke="'+(i%3===0?"#b3beb8":"#77807e")+'" stroke-width="'+(i%3===0?1.1:.65)+'"/>';
 }).join("")+'</svg>';
-panel.innerHTML='<header class="mx-lim-head"><span class="mx-lim-brand">LIMITER</span><span class="mx-lim-channel"></span><span class="mx-lim-meta">ZERO LATENCY</span><span class="armix-fx-caption-pair"><button class="armix-builtin-fx-power" data-fx-state="unknown" aria-label="Limiter power">⏻</button><button class="armix-builtin-fx-close" aria-label="Close Limiter">×</button></span></header>'+
+panel.innerHTML='<header class="mx-lim-head"><span class="mx-lim-brand">LIMITER</span><span class="mx-lim-channel"></span><span class="mx-lim-meta" title="0 added audio samples">0 SAMPLES</span><span class="armix-fx-caption-pair"><button class="armix-builtin-fx-power" data-fx-state="unknown" aria-label="Limiter power">⏻</button><button class="armix-builtin-fx-close" aria-label="Close Limiter">×</button></span></header>'+
  '<div class="mx-lim-tools"><select data-preset aria-label="Limiter preset"><option value="CUSTOM">Custom</option></select><span class="mx-lim-status" role="status">Reading native state…</span></div>'+
  '<div class="mx-lim-lcd"><div class="mx-lim-graph"><div class="mx-lim-legend"><span>DRIVE</span><span>OUTPUT</span><span>REDUCTION</span></div><canvas aria-label="Native peak envelope and gain reduction history"></canvas><div class="mx-lim-lcdfoot"><span>INSERT PEAK · dBFS</span><span data-history>8 s</span></div></div>'+meterMarkup("GR",true)+meterMarkup("OUT")+'</div>'+
  '<div class="mx-lim-deck">'+knobs.map(([key,label,min,max,step,unit])=>'<div class="mx-lim-knob" data-knob="'+key+'"><label>'+label+'</label><div class="mx-lim-dial" role="slider" tabindex="0" aria-label="'+label+'" aria-valuemin="'+min+'" aria-valuemax="'+max+'"><img src="assets/mixer-gain-knob-brushed-steel.png" alt="" draggable="false"><span class="mx-lim-pointer"></span>'+engrave()+'</div><input type="number" aria-label="'+label+' value" min="'+min+'" max="'+max+'" step="'+step+'">'+(key==="releaseMs"?'<output class="mx-lim-auto-value" hidden>AUTO</output>':'')+'<span class="mx-lim-unit">'+unit+'</span></div>').join("")+
@@ -132,7 +132,7 @@ const deck=panel.querySelector(".mx-lim-deck"),lcd=panel.querySelector(".mx-lim-
 const workspace=doc.createElement("div");workspace.className="mx-lim-workspace";
 const primary=doc.createElement("div");primary.className="mx-lim-primary";
 primary.append(deck.querySelector('[data-knob="gainDb"]'),deck.querySelector('[data-knob="ceilingDb"]'));
-const drive=doc.createElement("span");drive.className="mx-lim-drive";drive.title="Native drive = sample ceiling minus effective input threshold";drive.textContent="Drive —";primary.append(drive);
+const drive=doc.createElement("span");drive.className="mx-lim-drive";drive.title="Native drive = ceiling minus effective input threshold. Changing ceiling retains drive; threshold follows.";drive.textContent="Drive —";primary.append(drive);
 lcd.before(workspace);workspace.append(primary,lcd);
 const deliveryBox=deck.querySelector(".mx-lim-delivery");
 const advanced=doc.createElement("details");advanced.className="mx-lim-advanced";

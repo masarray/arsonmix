@@ -94,6 +94,19 @@ def main():
             reply(settings,6)
             page.wait_for_function("()=>document.querySelector('#mxNativeLimiter .mx-lim-status').textContent==='Ready'")
             assert gain.input_value()=="-7.1"
+            # Changing ceiling retains native drive; threshold follows by the exact dB relation.
+            ceiling=panel.locator('[data-knob="ceilingDb"] input')
+            for ceiling_db,expected_threshold in [(-2,"-8.1"),(-1,"-7.1")]:
+                ceiling.fill(str(ceiling_db));ceiling.press("Enter")
+                command=request("nativeLimiterCommand")
+                assert command["settings"]["ceilingDb"]==ceiling_db
+                assert abs(command["settings"]["gainDb"]-6.1)<.001
+                emit(page,"arMixBuiltinLimiterAck",{**command,"status":"QUEUED"})
+                settings={**command["settings"]}
+                reply(settings)
+                page.wait_for_function("v=>document.querySelector('#mxNativeLimiter [data-knob=gainDb] input').value===v",arg=expected_threshold)
+                assert float(gain.get_attribute("min"))==ceiling_db-18
+                assert float(gain.get_attribute("max"))==ceiling_db+12
             panel.locator(".mx-lim-advanced summary").click()
             panel.locator("[data-lock]").click()
             lock=request("nativeLimiterCommand")
