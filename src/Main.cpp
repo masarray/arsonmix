@@ -4796,14 +4796,14 @@ private:
         if(!applying)return; // busy ACK already emitted above
         const auto oldGeneration=engine_.status().getProperty("deviceGeneration",0);
         auto send=[this,id](bool ok,const juce::String& state,const juce::String& error,
-                      bool canReusePins=false)
+                      bool canReusePins=false,bool readDevice=true)
         {
             auto ack=std::make_unique<juce::DynamicObject>();
             ack->setProperty("requestId",id);
             ack->setProperty("ok",ok);
             ack->setProperty("state",state);
             ack->setProperty("error",error);
-            ack->setProperty("active",currentDeviceSnapshot());
+            if(readDevice)ack->setProperty("active",currentDeviceSnapshot());
             ack->setProperty("outputMuted",engine_.isOutputMuted());
             ack->setProperty("mixerBound",engine_.hasBoundMixerRoute());
             ack->setProperty("canReusePins",canReusePins);
@@ -4936,9 +4936,11 @@ private:
                                 send(true,engine_.isMonitorEnabled()?"ACCEPTED_LIVE":"ACCEPTED_MUTED",{});
                             } else {
                                 diagnostics_.record("CUSTOM_AUDIO_APPLY_FAIL",failure);
-                                send(false,"RECOVERY_REQUIRED",failure);
+                                // A rejected late completion may not own
+                                // the driver lease. No driver/UI readback.
+                                send(false,"RECOVERY_REQUIRED",failure,false,false);
                             }
-                            emitApprovedNativeSnapshot();
+                            if(restored)emitApprovedNativeSnapshot();
                         });
                     if(error.isEmpty())return {{},false,false,true};
                     mixerSessionError_=error;
@@ -13423,7 +13425,9 @@ private:
         } else {
             diagnostics_.record("OFFLINE_AUTO_REBIND_DEFERRED",mixerSessionError_);
         }
-        emitApprovedNativeSnapshot();
+        // Normal control tick publishes failed/stale state; a late NACK
+        // cannot inspect a different transaction's driver.
+        if(restored)emitApprovedNativeSnapshot();
         };
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         if(vendor){
@@ -13474,6 +13478,7 @@ private:
             offlineAutoAttemptWorkspace_=token;
             const auto owner=retainedOfflineOwnerEpoch_;
             const auto activity=retainedOfflineLastActivityMs_;
+            const bool operatorMuted=operatorOutputMuted_;
             const auto stamp=engine_.sessionCheckpointStamp();
             const auto binding=inspection.live;
             const auto rate=binding.rate;
@@ -13484,7 +13489,7 @@ private:
                 [job,executable,rate,frames]{
                     return job->batch.stage(job->doc,job->states,executable,rate,frames,
                         [](const juce::String& id){return armix::builtin_fx::findNativeBuiltInFx(id)!=nullptr;});
-                },[safe,job,owner,activity,stamp,binding,epoch,revision,token,callbacks,mode,automatic,finish](juce::String failure) mutable {
+                },[safe,job,owner,activity,operatorMuted,stamp,binding,epoch,revision,token,callbacks,mode,automatic,finish](juce::String failure) mutable {
                     if(!safe||safe->sessionLifecycleShuttingDown_)return;
                     auto& live=safe->engine_;
                     const auto& currentWorkspace=safe->logicalMixer_.workspace();
@@ -13505,6 +13510,7 @@ private:
                         safe->offlineReturnProgressMs_&&now-safe->offlineReturnProgressMs_<=500;
                     if(failure.isEmpty()&&(safe->logicalMixer_.readOnly()||
                        safe->retainedOfflineLastActivityMs_!=activity||
+                       safe->operatorOutputMuted_!=operatorMuted||
                        stamp!=live.sessionCheckpointStamp()||!live.allOutputsDisarmed()||
                        !freshCallback||safe->directCallbackStalled_||
                        safe->pendingRetainedFxCapture_||safe->logicalVendorEditor_||
@@ -13512,16 +13518,17 @@ private:
                        safe->vendorSafeRecoveryActive()||live.isGraphSwitchPending()||
                        live.hasPendingDirectRestore()))
                         failure="Offline workspace or callback changed during isolated restore";
-                    if(automatic&&(safe->retainedOfflineLastActivityMs_!=activity||!freshCallback))
+                    if(automatic&&(safe->retainedOfflineLastActivityMs_!=activity||!freshCallback||
+                       safe->operatorOutputMuted_!=operatorMuted))
                         safe->invalidateOfflineAutoAttempt(); // wait for fresh progress/quiet window
                     auto applying=safe->deviceApply_.tryBegin(automatic?
                         armix::device::NativeDeviceApplyCoordinator::Purpose::asioRecovery:
                         armix::device::NativeDeviceApplyCoordinator::Purpose::explicitApply);
+                    if(failure.isEmpty()&&!applying)failure="Audio configuration changed during isolated restore";
                     if(failure.isEmpty()&&automatic&&
                        (mode==MixerBindingMode::verifiedAsioRestart?!live.sameRetainedAsioDriver():
                            !live.verifiedRetainedWasapiReturn(true)))
                         failure="Original device identity changed during isolated offline restore";
-                    if(failure.isEmpty()&&!applying)failure="Audio configuration changed during isolated restore";
                     LiveAudioEngine::MixerBindingInspection current;
                     if(failure.isEmpty())failure=live.inspectNativeMixerSessionBinding(job->doc,current,mode);
                     if(failure.isEmpty()&&(current.epoch!=epoch||

@@ -232,5 +232,8 @@ test('explicit detached Apply defers its terminal receipt until the same isolate
   const stage=main.slice(main.indexOf('juce::String startOfflineRuntimeRestore('),main.indexOf('void serviceAsioMixerRestart()'));
   assert.match(stage,/if\(!automatic\)finish\(false,"Offline mixer changed during preparation"\)/);
   assert.match(stage,/finish\(restored,failure\)/);
+  assert.match(stage,/safe->operatorOutputMuted_!=operatorMuted/);
+  assert.ok(stage.indexOf('if(failure.isEmpty()&&!applying)')<stage.indexOf('!live.verifiedRetainedWasapiReturn(true)'));
+  assert.match(apply,/send\(false,"RECOVERY_REQUIRED",failure,false,false\)/);
   assert.match(engine,/samePinLayout\(\*current\) &&\s*\(allowFormatChange\|\|acceptedWasapiBinding_->rate==current->rate\)/);
 });
