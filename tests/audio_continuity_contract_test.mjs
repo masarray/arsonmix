@@ -876,7 +876,10 @@ test('unchanged verified live ASIO Apply never interrupts MAIN or STREAM',()=>{
  assert.match(unchanged,/!engine_\.hasPendingDirectRestore\(\)/);
  assert.match(unchanged,/!engine_\.hasRuntimeFxFault\(\)/);
  assert.match(unchanged,/verifiedUnchangedLiveAsioBinding\(\)/);
- assert.match(unchanged,/Apply::matchesRollback/);
+ assert.match(unchanged,/Apply::verifyUnchangedLiveSelection/);
+ const verify=coordinator.split('static bool verifyUnchangedLiveSelection(')[1].split('enum class Outcome')[0];
+ assert.match(verify,/isUnchangedLiveSelection\(plan\)/);
+ assert.match(verify,/matchesRollback\(plan.before,plan.previousBackend,\s*plan.originalInputNames,plan.originalOutputNames,inspectRollback\(manager\)\)/);
  assert.match(unchanged,/send\(true,/);
  assert.doesNotMatch(unchanged,/beginManualAudioSetup|setOutputMuted|disarmSecondaryOutput|requestAutomaticMain|resumeStream|openSelected/);
  const proof=engine.split('bool verifiedUnchangedLiveAsioBinding()')[1].split('bool selectedRetainedAsioDriverForReopen()')[0];
