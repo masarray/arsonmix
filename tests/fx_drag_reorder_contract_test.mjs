@@ -134,3 +134,20 @@ test('isolated physical mixer Open stages workers before the canonical graph tra
  assert.match(engine,/qualifiedRuntimeVst3Enabled\(\)&&!external&&/);
  assert.match(engine,/document,states,formats_,inspected\.live\.rate,document\.request\.maxFrames,ep,next,bank,external/);
 });
+
+test('isolated cold startup restores only after worker preparation and never auto arms pending graph',()=>{
+ const start=native.indexOf('juce::String restoreSavedMixerSession(');
+ const end=native.indexOf('juce::String saveLiveMixerControls()',start);
+ const restore=native.slice(start,end);
+ assert.match(restore,/allowDeferredStartup&&startupFxGuard_&&LiveAudioEngine::qualifiedRuntimeVst3Enabled\(\)/);
+ assert.match(restore,/checkpoint\.source!=Recovery::Source::retained/);
+ assert.match(restore,/job->batch\.stage\(job->doc,job->states,executable,rate,frames/);
+ assert.match(restore,/stamp!=live\.sessionCheckpointStamp\(\)/);
+ assert.match(restore,/workspace!=safe->workspaceGeneration_/);
+ assert.match(restore,/!live\.allOutputsDisarmed\(\)/);
+ assert.match(restore,/plan\.replacePristineStartup,nullptr,plan\.bindingMode,&factory/);
+ assert.match(restore,/const auto result=finish\(failure\)/);
+ assert.match(restore,/startupIsolatedRestorePending_=true;\s*mixerSessionRecoveryPending_=true;/);
+ assert.match(native,/if\(startupFxGuard_ && !startupIsolatedRestorePending_ && browser_\.loaded/);
+ assert.match(native,/if\(mixerSessionRecoveryPending_\)return; \/\/ saved session has not been restored/);
+});
