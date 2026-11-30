@@ -1,0 +1,49 @@
+name: Native Limiter isolated Windows lab
+run-name: Native Limiter lab ${{ github.sha }}
+on:
+  push:
+    branches: [feat/native-limiter-isolated-20261130]
+    paths:
+      - 'engine/builtin_fx/LimiterCore.h'
+      - 'engine/dsp/NativeProgramLoudness.h'
+      - 'tests/native_limiter_test.cpp'
+      - 'tests/native_program_loudness_test.cpp'
+      - 'tools/native_limiter_lab.cpp'
+      - 'tools/native-limiter/**'
+      - '.github/workflows/native-limiter-isolated-lab.yml'
+permissions:
+  contents: read
+concurrency:
+  group: native-limiter-isolated-lab
+  cancel-in-progress: true
+jobs:
+  standalone:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build and test exact SHA isolated lab
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake -S tools/native-limiter -B build-limiter -A x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-limiter --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-limiter -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & build-limiter/Release/native_limiter_lab.exe benchmark | Set-Content -Encoding utf8 build-limiter/benchmark.csv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git rev-parse HEAD | Set-Content -Encoding ascii build-limiter/source-sha.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-limiter-windows-lab-${{ github.sha }}
+          path: |
+            build-limiter/Release/native_limiter_lab.exe
+            build-limiter/benchmark.csv
+            build-limiter/source-sha.txt
+          if-no-files-found: error

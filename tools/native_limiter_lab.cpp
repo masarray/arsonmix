@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "engine/builtin_fx/LimiterCore.h"
+#include "engine/dsp/NativeProgramLoudness.h"
 #include <bit>
 #include <chrono>
 #include <fstream>
@@ -31,6 +32,7 @@ static int render(int argc,char** argv){
     if(it==presets.end())throw std::runtime_error("unknown preset");
     auto s=it->settings;if(argc>6)s.gainDb=parseFloat(argv[6]);if(argc>7)s.ceilingDb=parseFloat(argv[7]);if(argc>8){s.releaseMs=parseFloat(argv[8]);s.autoRelease=false;}
     Core core;core.prepare(prepare(s,rate));
+    armix::dsp::NativeProgramLoudness meter;const bool measured=meter.prepare(rate,2,1);
     std::ifstream in(argv[2],std::ios::binary|std::ios::ate);if(!in)throw std::runtime_error("cannot open input");
     const auto size=in.tellg();if(size<0||size%8||size>0xffffffffLL-48)throw std::runtime_error("invalid input size (stereo float32 RIFF limit)");
     // Refuse existing output (also prevents destructive input/output aliasing).
@@ -44,12 +46,18 @@ static int render(int argc,char** argv){
         const auto n=static_cast<unsigned>(in.gcount()/8);
         for(unsigned i=0;i<n;++i){l[i]=pcm[2*i];r[i]=pcm[2*i+1];}
         const auto m=core.process(l.data(),r.data(),n);
+        if(measured&&!meter.process(l.data(),r.data(),n,frames))throw std::runtime_error("analysis continuity failure");
         for(unsigned i=0;i<n;++i){pcm[2*i]=l[i];pcm[2*i+1]=r[i];}
         out.write(reinterpret_cast<const char*>(pcm.data()),n*8);if(!out)throw std::runtime_error("output write error");
         frames+=n;total.drivenPeak=std::max(total.drivenPeak,m.drivenPeak);total.outputPeak=std::max(total.outputPeak,m.outputPeak);total.minimumGain=std::min(total.minimumGain,m.minimumGain);total.invalidSamples+=m.invalidSamples;
     }
     out.close();if(!out||frames*8!=static_cast<std::uint64_t>(size))throw std::runtime_error("incomplete render");
-    std::cout<<std::setprecision(10)<<"{\"frames\":"<<frames<<",\"rate\":"<<rate<<",\"latency_samples\":0,\"driven_dbfs\":";number(db(total.drivenPeak));std::cout<<",\"output_dbfs\":";number(db(total.outputPeak));std::cout<<",\"max_gr_db\":";number(-db(total.minimumGain));std::cout<<",\"invalid_samples\":"<<total.invalidSamples<<"}\n";
+    std::cout<<std::setprecision(10)<<"{\"frames\":"<<frames<<",\"rate\":"<<rate<<",\"latency_samples\":0,\"driven_dbfs\":";number(db(total.drivenPeak));std::cout<<",\"output_dbfs\":";number(db(total.outputPeak));std::cout<<",\"max_gr_db\":";number(-db(total.minimumGain));std::cout<<",\"invalid_samples\":"<<total.invalidSamples;
+    meter.finish();const auto reading=meter.read();
+    std::cout<<",\"analysis_supported\":"<<(reading.supported?"true":"false");
+    const auto field=[&](const char* name,bool valid,double value){std::cout<<",\""<<name<<"_valid\":"<<(valid?"true":"false")<<",\""<<name<<"\":";number(valid?value:armix::dsp::NativeProgramLoudness::unavailable);};
+    field("lufs_m",reading.momentaryValid,reading.momentary);field("lufs_s",reading.shortTermValid,reading.shortTerm);field("lufs_i",reading.integratedValid,reading.integrated);field("lra_lu",reading.lraValid,reading.lra);field("held_dbtp",reading.truePeakValid,reading.truePeak);
+    std::cout<<",\"analysis_gaps\":"<<reading.gaps<<"}\n";
     return 0;
 }
 static void benchmark(){
