@@ -14,126 +14,100 @@ const fmt=(x,d=1)=>Number.isFinite(x)?x.toFixed(d):"—";
 const panel=doc.createElement("section");panel.id="mxNativeLimiter";panel.hidden=true;
 panel.setAttribute("aria-label","Native Limiter editor");
 const style=doc.createElement("style");
-style.textContent=
-"#mxNativeLimiter{position:fixed;left:0;top:0;z-index:16000;width:min(760px,calc(100vw - 18px));max-height:calc(100vh - 12px);overflow:auto;box-sizing:border-box;color:#d3d7d7;font:11px/1.3 Inter,'Segoe UI',sans-serif;letter-spacing:.015em;border:1px solid #4b5050;border-bottom-color:#080b0c;border-radius:6px;background:linear-gradient(105deg,#141717a8,#070909df 55%,#171a1ac7),url('assets/geq31-brushed-metal.jpg') center/auto 100%;box-shadow:0 12px 32px #0009,inset 0 1px #ffffff24,inset 0 -2px #0008;isolation:isolate}"+
-"#mxNativeLimiter[hidden],#mxNativeLimiter [hidden]{display:none!important}"+
-"#mxNativeLimiter *{box-sizing:border-box}"+
-"#mxNativeLimiter .mx-lim-head{height:37px;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid #060808;box-shadow:0 1px #c6d0cf15;touch-action:none}"+
-"#mxNativeLimiter .mx-lim-brand{font-size:15px;letter-spacing:.12em;font-weight:650;color:#e7e9e7;white-space:nowrap;text-shadow:0 1px #000}"+
-"#mxNativeLimiter .mx-lim-channel{font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#a7b1b4;flex:1}"+
-"#mxNativeLimiter .mx-lim-meta{font-size:9px;color:#aab7b9;white-space:nowrap}"+
-"#mxNativeLimiter .mx-lim-tools{display:flex;align-items:center;gap:6px;padding:8px 12px;min-height:38px;flex-wrap:wrap}"+
-"#mxNativeLimiter button:not(.armix-builtin-fx-power):not(.armix-builtin-fx-close),#mxNativeLimiter select,#mxNativeLimiter input[type=number]{font:500 11px/1.2 Inter,'Segoe UI',sans-serif;color:#e2e8e7;background:linear-gradient(#3b4141,#202525 48%,#191d1e 52%,#252b2d);border:1px solid #080c0d;border-radius:3px;box-shadow:inset 0 1px #ffffff25,0 1px #ffffff12;min-height:24px;padding:3px 7px}"+
-"#mxNativeLimiter select{max-width:220px;min-width:0}#mxNativeLimiter option{background:#202728;color:#e2e8e7}"+
-"#mxNativeLimiter button:disabled,#mxNativeLimiter input:disabled,#mxNativeLimiter select:disabled{opacity:.44;cursor:default}"+
-"#mxNativeLimiter button:not(:disabled){cursor:pointer}#mxNativeLimiter button[aria-pressed=true]{color:#8de2d7;border-color:#4b9188;background:#223b37}"+
-"#mxNativeLimiter :focus-visible{outline:1px solid #72d8c8;outline-offset:2px}"+
-"#mxNativeLimiter .mx-lim-lcd{position:relative;margin:0 12px;display:grid;grid-template-columns:minmax(0,1fr) 70px 70px 57px;gap:6px;padding:9px 8px 7px;background:linear-gradient(115deg,#0c1d23,#040b10 46%,#08151b);border:1px solid #05090b;border-radius:5px;box-shadow:inset 0 2px 5px #000b,inset 0 0 0 1px #3a555e88,0 1px #87938d40;overflow:hidden}"+
-"#mxNativeLimiter .mx-lim-lcd::after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(110deg,#e3f6ff0a,transparent 40%);clip-path:polygon(0 0,100% 0,74% 32%,0 16%)}"+
-"#mxNativeLimiter .mx-lim-graph{min-width:0;display:flex;flex-direction:column;gap:2px}"+
-"#mxNativeLimiter .mx-lim-legend{height:15px;display:flex;align-items:center;gap:10px;white-space:nowrap;color:#aabdc4;font-size:9px;letter-spacing:.04em}"+
-"#mxNativeLimiter .mx-lim-legend span:nth-child(2){color:#72d7ca}#mxNativeLimiter .mx-lim-legend span:nth-child(3){color:#e9a05f}"+
-"#mxNativeLimiter canvas{display:block;width:100%;height:190px;min-width:0;background:#071219;border:0}"+
-"#mxNativeLimiter .mx-lim-lcdfoot{display:flex;justify-content:space-between;gap:5px;color:#9db4bf;font-size:9px;white-space:nowrap}"+
-"#mxNativeLimiter .mx-lim-meter{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0;color:#adbec4;font:10px/1.2 Inter,'Segoe UI',sans-serif}"+
-"#mxNativeLimiter .mx-lim-meter .meter-box{height:190px!important;margin:0!important;grid-column:auto!important}"+
-"#mxNativeLimiter .mx-lim-meter output{color:#d9efed;font:600 13px/1.2 Inter,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums}"+
-"#mxNativeLimiter .mx-lim-gr .meter-box{width:57px!important;min-width:57px!important;max-width:57px!important}"+
-"#mxNativeLimiter .mx-lim-gr .vu-bars{width:25px!important;min-width:25px!important;max-width:25px!important;flex-basis:25px!important}"+
-"#mxNativeLimiter .mx-lim-gr .meter-lane{transform:rotate(180deg);--meter-led-ramp:linear-gradient(to top,#d19b57,#dc754c 56%,#d03d36)!important}"+
-"#mxNativeLimiter .mx-lim-gr output{color:#f1b17b}"+
-" #mxNativeLimiter .mx-lim-deck{display:grid;grid-template-columns:118px 96px 96px minmax(120px,1fr) minmax(160px,1.15fr);align-items:center;gap:8px;padding:9px 12px 7px}"+
-"#mxNativeLimiter .mx-lim-knob{display:grid;justify-items:center;align-content:center;gap:3px;min-width:0}"+
-"#mxNativeLimiter .mx-lim-knob>label{font-size:10px;letter-spacing:.08em;color:#c4c9c8;text-shadow:0 1px #000}"+
-"#mxNativeLimiter .mx-lim-dial{position:relative;width:64px;height:64px;border-radius:50%;touch-action:none;cursor:ns-resize;background:conic-gradient(from 225deg,#555f5f 0deg,#313b3b 270deg,transparent 270deg);outline-offset:2px}"+
-"#mxNativeLimiter .mx-lim-knob:first-child .mx-lim-dial{width:84px;height:84px}"+
-"#mxNativeLimiter .mx-lim-dial::after{content:'';position:absolute;inset:5px;border-radius:50%;background:#171b1b;z-index:0}"+
-"#mxNativeLimiter .mx-lim-dial img{position:absolute;inset:8px;width:calc(100% - 16px);height:calc(100% - 16px);object-fit:contain;z-index:1;pointer-events:none;filter:none}"+
-"#mxNativeLimiter .mx-lim-pointer{position:absolute;inset:10px;z-index:2;transform:rotate(var(--angle,0deg));pointer-events:none}"+
-"#mxNativeLimiter .mx-lim-pointer::before{content:'';position:absolute;top:2px;left:calc(50% - 1px);width:2px;height:12px;background:#f0e6cf;border-radius:1px;box-shadow:0 1px 2px #000}"+
-"#mxNativeLimiter .mx-lim-knob input{width:67px;text-align:center;font-variant-numeric:tabular-nums;background:#0a1418!important;color:#b8e8df!important;min-height:21px!important;padding:2px 3px!important}"+
-"#mxNativeLimiter .mx-lim-knob:first-child input{font-size:14px;width:82px}"+
-"#mxNativeLimiter .mx-lim-auto-value{min-width:67px;height:21px;text-align:center;padding:3px;background:#0a1418;border:1px solid #0a0d0e;border-radius:3px;color:#82d7ca;font:600 11px/1.2 Inter,Segoe UI,sans-serif}#mxNativeLimiter .mx-lim-dial[aria-disabled=true]{opacity:.6;cursor:default}"+
-"#mxNativeLimiter .mx-lim-scale{position:absolute;inset:0;z-index:2;pointer-events:none;width:100%;height:100%}"+
-"#mxNativeLimiter .mx-lim-unit{color:#9ca6a7;font-size:9px}"+
-"#mxNativeLimiter .mx-lim-release,#mxNativeLimiter .mx-lim-delivery{display:grid;gap:5px;min-width:0}"+
-"#mxNativeLimiter .mx-lim-cap{font-size:9px;letter-spacing:.12em;color:#adb6b3}"+
-"#mxNativeLimiter .mx-lim-style{display:flex;gap:3px;flex-wrap:wrap}#mxNativeLimiter .mx-lim-style button{flex:1;padding:4px 5px!important}"+
-"#mxNativeLimiter .mx-lim-delivery select{max-width:100%}"+
-"#mxNativeLimiter .mx-lim-loudness{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:1px;margin:0 12px 6px;border:1px solid #0a0e10;border-radius:3px;background:#0a1115;overflow:hidden;box-shadow:inset 0 1px #000}"+
-"#mxNativeLimiter .mx-lim-reading{padding:4px 6px 5px;background:#101b20;text-align:center;color:#adbec6;font-size:9px;font-variant-numeric:tabular-nums}"+
-"#mxNativeLimiter .mx-lim-reading output{display:block;color:#d8eceb;font-size:15px;font-weight:550;line-height:1.25}"+
-"#mxNativeLimiter .mx-lim-reading[data-key=i] output{color:#86ddd1}"+
-"#mxNativeLimiter .mx-lim-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px 8px;color:#b6c2c2;font-size:10px;flex-wrap:wrap}"+
-"#mxNativeLimiter .mx-lim-status{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;color:#b5c8cc}"+
-"#mxNativeLimiter label.mx-lim-check{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;color:#bac5c4}"+
-"#mxNativeLimiter input[type=checkbox]{accent-color:#54a99e;margin:0}"+
-"#mxNativeLimiter .mx-lim-custom{display:flex;gap:4px;align-items:center}#mxNativeLimiter .mx-lim-custom input{width:56px}"+
-"@media(max-width:640px){#mxNativeLimiter .mx-lim-deck{grid-template-columns:92px 76px 76px minmax(105px,1fr);gap:5px}#mxNativeLimiter .mx-lim-delivery{grid-column:1/-1;grid-template-columns:auto minmax(0,1fr) auto;align-items:center}#mxNativeLimiter .mx-lim-lcd{grid-template-columns:minmax(0,1fr) 70px 70px 57px;gap:3px;margin:0 7px}#mxNativeLimiter .mx-lim-knob:first-child .mx-lim-dial{width:72px;height:72px}#mxNativeLimiter .mx-lim-loudness{margin:0 7px 6px}#mxNativeLimiter .mx-lim-meta{display:none}}";
-style.textContent+=`
-#mxNativeLimiter{background:linear-gradient(110deg,#101313dc,#090c0de8 60%,#111515e0),url('assets/geq31-brushed-metal.jpg') center/auto 100%;letter-spacing:0}
-#mxNativeLimiter .mx-lim-head{height:32px;padding:0 10px;gap:8px}
-#mxNativeLimiter .mx-lim-brand{font-size:13px;letter-spacing:.08em}
-#mxNativeLimiter .mx-lim-meta{font-size:10px;color:#909c9e;letter-spacing:.03em}
-#mxNativeLimiter .mx-lim-tools{min-height:32px;padding:4px 10px;gap:5px;flex-wrap:nowrap}
-#mxNativeLimiter .mx-lim-status{margin-left:auto;color:#98a6a8;font-size:10px}
-#mxNativeLimiter .mx-lim-workspace{display:grid;grid-template-columns:118px minmax(0,1fr);gap:8px;padding:4px 10px 0;align-items:stretch}
-#mxNativeLimiter .mx-lim-primary{display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:7px;min-width:0}
-#mxNativeLimiter .mx-lim-primary .mx-lim-knob{gap:2px}
-#mxNativeLimiter .mx-lim-primary .mx-lim-knob>label{font-size:11px;font-weight:600;letter-spacing:.05em;color:#dce5e4}
-#mxNativeLimiter .mx-lim-primary .mx-lim-knob:first-child .mx-lim-dial{width:90px;height:90px}
-#mxNativeLimiter .mx-lim-primary .mx-lim-knob:nth-child(2) .mx-lim-dial{width:58px;height:58px}
-#mxNativeLimiter .mx-lim-primary .mx-lim-knob:first-child input{font-size:19px;width:86px;min-height:26px!important;color:#d5f7ef!important}
-#mxNativeLimiter .mx-lim-drive{font-size:10px;color:#98aaa9;text-align:center;white-space:nowrap}
-#mxNativeLimiter .mx-lim-lcd{margin:0;grid-template-columns:minmax(0,1fr) 58px 70px;gap:7px;padding:7px}
-#mxNativeLimiter .mx-lim-lcd::after{background:none}
-#mxNativeLimiter .mx-lim-graph{gap:2px}
-#mxNativeLimiter .mx-lim-legend{font-size:10px;gap:11px;height:16px}
-#mxNativeLimiter canvas{height:218px}
-#mxNativeLimiter .mx-lim-meter .meter-box{height:218px!important}
-#mxNativeLimiter .mx-lim-meter output{font-size:17px}
-#mxNativeLimiter .mx-lim-lcdfoot{font-size:10px}
-#mxNativeLimiter .mx-lim-deck{grid-template-columns:80px minmax(132px,1fr) minmax(210px,1.4fr);gap:10px;padding:6px 10px 3px;align-items:center}
-#mxNativeLimiter .mx-lim-deck .mx-lim-knob:first-child .mx-lim-dial{width:46px;height:46px}
-#mxNativeLimiter .mx-lim-deck .mx-lim-knob:first-child input{font-size:11px;width:65px}
-#mxNativeLimiter .mx-lim-style button[aria-pressed=true]{background:#29443f;color:#b2eee1;border-color:#72a99b}
-#mxNativeLimiter .mx-lim-main-readout{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px 8px;font-variant-numeric:tabular-nums}
-#mxNativeLimiter .mx-lim-main-readout .mx-lim-loudness{grid-column:1/-1;margin:0;grid-template-columns:repeat(2,minmax(0,1fr))}
-#mxNativeLimiter .mx-lim-reading{padding:3px 5px;font-size:10px}
-#mxNativeLimiter .mx-lim-reading output{font-size:17px}
-#mxNativeLimiter [data-maxgr]{font-size:11px;color:#edb18a;white-space:nowrap}
-#mxNativeLimiter .mx-lim-advanced{margin:0 10px 6px;border-top:1px solid #ffffff16}
-#mxNativeLimiter .mx-lim-advanced summary{font-size:11px;color:#afbcbd;padding:5px 0 2px;cursor:pointer}
-#mxNativeLimiter .mx-lim-options{display:grid;grid-template-columns:minmax(140px,1fr) minmax(0,1.5fr);gap:8px;padding:4px 0;color:#b4c2c3}
-#mxNativeLimiter .mx-lim-options .mx-lim-secondary{grid-column:1/-1;grid-template-columns:repeat(4,minmax(0,1fr));margin:0}
-#mxNativeLimiter .mx-lim-options .mx-lim-delivery{display:grid;grid-template-columns:1fr}
-@media(max-width:640px){#mxNativeLimiter .mx-lim-workspace{grid-template-columns:94px minmax(0,1fr);gap:4px;padding:3px 6px 0}#mxNativeLimiter .mx-lim-primary .mx-lim-knob:first-child .mx-lim-dial{width:72px;height:72px}#mxNativeLimiter .mx-lim-lcd{grid-template-columns:minmax(0,1fr) 54px 66px;gap:3px;padding:5px}#mxNativeLimiter .mx-lim-deck{grid-template-columns:66px minmax(112px,1fr) minmax(156px,1.3fr);gap:5px;padding:4px 6px}#mxNativeLimiter .mx-lim-legend{gap:6px;font-size:9px}#mxNativeLimiter .mx-lim-main-readout{gap:3px}#mxNativeLimiter .mx-lim-meta{display:none}}
+style.textContent=`
+#mxNativeLimiter{position:fixed;left:0;top:0;z-index:16000;width:min(780px,calc(100vw - 18px));max-height:calc(100vh - 12px);overflow:auto;box-sizing:border-box;color:#d5dddf;font:11px/1.3 Inter,'Segoe UI',sans-serif;border:1px solid #485254;border-bottom-color:#080c0e;border-radius:6px;background:linear-gradient(108deg,#13191be8,#080d10ed 55%,#121819e8),url('assets/geq31-brushed-metal.jpg') center/auto 100%;box-shadow:0 12px 32px #0009,inset 0 1px #ffffff24;isolation:isolate}
+#mxNativeLimiter[hidden],#mxNativeLimiter [hidden]{display:none!important}
+#mxNativeLimiter *{box-sizing:border-box}
+#mxNativeLimiter .mx-lim-head{height:33px;display:flex;align-items:center;gap:9px;padding:0 11px;border-bottom:1px solid #ffffff12;touch-action:none}
+#mxNativeLimiter .mx-lim-brand{font-size:14px;font-weight:650;letter-spacing:.08em;color:#eff4f4}
+#mxNativeLimiter .mx-lim-channel{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#91a1a8}
+#mxNativeLimiter .mx-lim-meta{font-size:9px;color:#8a9da3;white-space:nowrap}
+#mxNativeLimiter .mx-lim-tools{display:flex;align-items:center;gap:5px;padding:5px 11px;min-height:31px}
+#mxNativeLimiter button:not(.armix-builtin-fx-power):not(.armix-builtin-fx-close),#mxNativeLimiter select,#mxNativeLimiter input[type=number]{font:500 11px/1.2 Inter,'Segoe UI',sans-serif;color:#dbe5e7;background:#182125;border:1px solid #37474d;border-radius:3px;min-height:23px;padding:3px 7px;box-shadow:inset 0 1px #ffffff0c}
+#mxNativeLimiter select{max-width:220px;min-width:0}#mxNativeLimiter option{background:#182125;color:#e2e8e7}
+#mxNativeLimiter button:disabled,#mxNativeLimiter input:disabled,#mxNativeLimiter select:disabled{opacity:.44;cursor:default}
+#mxNativeLimiter button:not(:disabled){cursor:pointer}
+#mxNativeLimiter button[aria-pressed=true]{color:#c0f9f0;border-color:#52998d;background:#1b3735}
+#mxNativeLimiter :focus-visible{outline:1px solid #79e7d5;outline-offset:2px}
+#mxNativeLimiter .mx-lim-status{margin-left:auto;color:#99acb2;font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#mxNativeLimiter .mx-lim-lcd{position:relative;margin:0 10px;display:grid;grid-template-columns:minmax(0,1fr) 70px 57px 70px;gap:5px;padding:7px;background:linear-gradient(115deg,#0a171d,#050d12 70%);border:1px solid #293e46;border-radius:4px;box-shadow:inset 0 1px 4px #000b;overflow:hidden}
+#mxNativeLimiter .mx-lim-graph{min-width:0;display:flex;flex-direction:column;gap:2px}
+#mxNativeLimiter .mx-lim-legend{height:15px;display:flex;align-items:center;gap:12px;font-size:10px;white-space:nowrap;color:#a5b8c1}
+#mxNativeLimiter .mx-lim-legend span:nth-child(2){color:#7cddcf}#mxNativeLimiter .mx-lim-legend span:nth-child(3){color:#ffc08d}
+#mxNativeLimiter canvas{display:block;width:100%;height:176px;min-width:0;background:#071117;border:0}
+#mxNativeLimiter .mx-lim-lcdfoot{display:flex;justify-content:space-between;gap:5px;color:#9fb3bc;font-size:10px;white-space:nowrap}
+#mxNativeLimiter .mx-lim-meter{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0;color:#b4c6cd;font:10px/1.2 Inter,'Segoe UI',sans-serif}
+#mxNativeLimiter .mx-lim-meter .meter-box{height:176px!important;margin:0!important;grid-column:auto!important}
+#mxNativeLimiter .mx-lim-meter output{color:#d7f1ed;font:600 11px/1.2 Inter,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums}
+#mxNativeLimiter .mx-lim-meter-read{display:flex;justify-content:center;gap:5px;white-space:nowrap}
+#mxNativeLimiter .mx-lim-meter small{font-size:9px;color:#91a6af}
+#mxNativeLimiter .mx-lim-gr .meter-box{width:57px!important;min-width:57px!important;max-width:57px!important}
+#mxNativeLimiter .mx-lim-gr .vu-bars{width:25px!important;min-width:25px!important;max-width:25px!important;flex-basis:25px!important}
+#mxNativeLimiter .mx-lim-gr .meter-lane{transform:rotate(180deg);--meter-led-ramp:linear-gradient(to top,#e6b279,#ec805c 56%,#e34d40)!important}
+#mxNativeLimiter .mx-lim-gr output{color:#ffc08d;font-size:16px}
+#mxNativeLimiter .mx-lim-deck{display:grid;grid-template-columns:100px 84px 84px 70px minmax(108px,1fr) minmax(170px,1.25fr);align-items:center;gap:6px;padding:8px 10px 5px}
+#mxNativeLimiter .mx-lim-knob{display:grid;justify-items:center;align-content:center;gap:3px;min-width:0}
+#mxNativeLimiter .mx-lim-knob>label{font-size:10px;letter-spacing:.06em;color:#d5e3e5;font-weight:600}
+#mxNativeLimiter .mx-lim-knob:first-child>label{font-size:12px;color:#b5fff0}
+#mxNativeLimiter .mx-lim-dial{position:relative;width:61px;height:61px;border-radius:50%;touch-action:none;cursor:ns-resize;background:radial-gradient(circle,#1d282b 55%,#080d10 71%);outline-offset:2px}
+#mxNativeLimiter [data-knob=gainDb] .mx-lim-dial{width:82px;height:82px}
+#mxNativeLimiter [data-knob=releaseMs] .mx-lim-dial{width:45px;height:45px}
+#mxNativeLimiter .mx-lim-dial img{position:absolute;inset:10px;width:calc(100% - 20px);height:calc(100% - 20px);object-fit:contain;z-index:1;pointer-events:none}
+#mxNativeLimiter [data-knob=releaseMs] .mx-lim-dial img{inset:7px;width:calc(100% - 14px);height:calc(100% - 14px)}
+#mxNativeLimiter .mx-lim-pointer{position:absolute;inset:11px;z-index:2;transform:rotate(var(--angle,0deg));pointer-events:none}
+#mxNativeLimiter .mx-lim-pointer::before{content:'';position:absolute;top:1px;left:calc(50% - 1px);width:2px;height:8px;background:#e9f7f3;border-radius:1px}
+#mxNativeLimiter [data-knob=releaseMs] .mx-lim-pointer{inset:8px}
+#mxNativeLimiter .mx-lim-scale{position:absolute;inset:0;z-index:3;pointer-events:none;width:100%;height:100%}
+#mxNativeLimiter .mx-lim-arc-track{stroke:#31474b}
+#mxNativeLimiter .mx-lim-arc-active{stroke:#81f8de;stroke-dasharray:var(--arc,0) 100}
+#mxNativeLimiter [data-knob=thresholdDb] .mx-lim-arc-active{stroke:#f0b47b}
+#mxNativeLimiter .mx-lim-dial[aria-disabled=true] .mx-lim-arc-active{opacity:.25}
+#mxNativeLimiter .mx-lim-dial[aria-disabled=true]{cursor:default;opacity:.65}
+#mxNativeLimiter .mx-lim-knob input{width:66px;text-align:center;font-variant-numeric:tabular-nums;background:#0a1418!important;border-color:#22363b!important;color:#dcf6f2!important;min-height:23px!important;padding:2px 3px!important}
+#mxNativeLimiter [data-knob=gainDb] input{font-size:19px;width:82px;min-height:27px!important;color:#b0f9e8!important}
+#mxNativeLimiter [data-knob=thresholdDb] input{color:#f7c798!important}
+#mxNativeLimiter .mx-lim-auto-value{min-width:55px;height:23px;text-align:center;padding:4px;background:#0a1418;border:1px solid #22363b;border-radius:3px;color:#8fdccd;font-size:10px}
+#mxNativeLimiter .mx-lim-unit{color:#92a7ad;font-size:9px}
+#mxNativeLimiter .mx-lim-release,#mxNativeLimiter .mx-lim-delivery{display:grid;gap:4px;min-width:0}
+#mxNativeLimiter .mx-lim-cap{font-size:9px;letter-spacing:.06em;color:#abbfc4}
+#mxNativeLimiter .mx-lim-style{display:grid;grid-template-columns:1fr;gap:3px}
+#mxNativeLimiter .mx-lim-style button{padding:3px 4px!important;min-height:21px!important}
+#mxNativeLimiter .mx-lim-main-readout{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px;font-variant-numeric:tabular-nums}
+#mxNativeLimiter .mx-lim-loudness{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:#101a1e;border:1px solid #263940;border-radius:3px;overflow:hidden}
+#mxNativeLimiter .mx-lim-main-readout .mx-lim-loudness{grid-column:1/-1}
+#mxNativeLimiter .mx-lim-reading{padding:4px 2px;text-align:center;color:#a5bbc3;font-size:9px;white-space:nowrap}
+#mxNativeLimiter .mx-lim-reading output{display:block;color:#dbf0ed;font-size:15px;font-weight:550;line-height:1.25}
+#mxNativeLimiter .mx-lim-reading[data-key=s] output,#mxNativeLimiter .mx-lim-reading[data-key=i] output{color:#8fe6d7}
+#mxNativeLimiter [data-maxgr]{font-size:10px;color:#ffc08d;white-space:nowrap}
+#mxNativeLimiter .mx-lim-advanced{margin:0 10px 5px;border-top:1px solid #ffffff13}
+#mxNativeLimiter .mx-lim-advanced summary{font-size:10px;color:#9eb2b8;padding:4px 0;cursor:pointer}
+#mxNativeLimiter .mx-lim-options{display:grid;grid-template-columns:minmax(130px,1fr) minmax(0,1.5fr);gap:6px;padding:3px 0;color:#b4c2c3}
+#mxNativeLimiter .mx-lim-options .mx-lim-secondary{grid-column:1/-1;grid-template-columns:repeat(3,minmax(0,1fr))}
+#mxNativeLimiter .mx-lim-delivery select{max-width:100%}
+#mxNativeLimiter label.mx-lim-check{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;color:#b9c8cc}
+#mxNativeLimiter input[type=checkbox]{accent-color:#62bdac;margin:0}
+#mxNativeLimiter .mx-lim-custom{display:flex;gap:4px;align-items:center}#mxNativeLimiter .mx-lim-custom input{width:56px}
+@media(max-width:680px){#mxNativeLimiter .mx-lim-lcd{margin:0 6px;grid-template-columns:minmax(0,1fr) 70px 57px 70px;gap:3px;padding:5px}#mxNativeLimiter .mx-lim-deck{grid-template-columns:78px 68px 68px 60px minmax(95px,1fr);gap:4px;padding:5px 6px}#mxNativeLimiter .mx-lim-main-readout{grid-column:1/-1;grid-template-columns:minmax(0,1fr) auto auto}#mxNativeLimiter .mx-lim-main-readout .mx-lim-loudness{grid-column:auto}#mxNativeLimiter [data-knob=gainDb] .mx-lim-dial{width:70px;height:70px}#mxNativeLimiter .mx-lim-dial{width:55px;height:55px}#mxNativeLimiter .mx-lim-meta{display:none}}
 `;
 doc.head.append(style);
 const meterMarkup=(name,gr=false)=>{
  const ticks=gr?[0,6,12,18,24]:[0,-6,-12,-18,-24,-36,-48,-60];
- return '<div class="mx-lim-meter'+(gr?' mx-lim-gr':'')+'" data-meter="'+name+'"><span>'+name+'</span><div class="meter-box mono"><div class="vu-bars"><div class="meter-lane"><div class="meter-fill"></div><span class="meter-peak-hold"></span></div></div><div class="vu-scale"><div class="vu-scale-travel">'+ticks.map(v=>'<span class="vu-tick major'+(v===0?' zero':'')+'" style="top:'+(gr?v/24*100:-v/60*100)+'%"><span>'+v+'</span></span>').join("")+'</div></div></div><output>—</output><small>'+ (gr?'dB GR':'dBFS')+'</small></div>';
+ const lanes=gr?["gr"]:name==="IN"?["inputL","inputR"]:["outputL","outputR"];
+ return '<div class="mx-lim-meter'+(gr?' mx-lim-gr':'')+'" data-meter="'+name+'"><span>'+name+(gr?'':' · L/R')+'</span><div class="meter-box '+(gr?'mono':'stereo')+'"><div class="vu-bars">'+lanes.map(k=>'<div class="meter-lane" data-lane="'+k+'"><div class="meter-fill"></div><span class="meter-peak-hold"></span></div>').join("")+'</div><div class="vu-scale"><div class="vu-scale-travel">'+ticks.map(v=>'<span class="vu-tick major'+(v===0?' zero':'')+'" style="top:'+(gr?v/24*100:-v/60*100)+'%"><span>'+v+'</span></span>').join("")+'</div></div></div><div class="mx-lim-meter-read">'+lanes.map(k=>'<output data-level="'+k+'" aria-label="'+k+' level">—</output>').join("")+'</div><small>'+(gr?'dB GR · linked':'dBFS')+'</small></div>';
 };
-const knobs=[["gainDb","THRESHOLD",-19,11,.1,"dBFS"],["ceilingDb","CEILING",-24,0,.1,"dBFS"],["releaseMs","RELEASE",20,1000,1,"ms"]];
-const engrave=()=>'<svg class="mx-lim-scale" viewBox="0 0 100 100" aria-hidden="true">'+Array.from({length:19},(_,i)=>{
- const a=(-135+i*15)*Math.PI/180,x=Math.sin(a),y=-Math.cos(a),r=i%3===0?42:45;
- return '<line x1="'+(50+x*r)+'" y1="'+(50+y*r)+'" x2="'+(50+x*49)+'" y2="'+(50+y*49)+'" stroke="'+(i%3===0?"#b3beb8":"#77807e")+'" stroke-width="'+(i%3===0?1.1:.65)+'"/>';
-}).join("")+'</svg>';
+const knobs=[["gainDb","GAIN",-12,18,.1,"dB"],["thresholdDb","THRESHOLD",-19,11,.1,"dBFS"],["ceilingDb","CEILING",-24,0,.1,"dBFS"],["releaseMs","RELEASE",20,1000,1,"ms"]];
+const engrave=()=>'<svg class="mx-lim-scale" viewBox="0 0 100 100" aria-hidden="true"><path class="mx-lim-arc-track" d="M17.47 82.53 A46 46 0 1 1 82.53 82.53" fill="none" stroke-width="4" stroke-linecap="round"/><path class="mx-lim-arc-active" d="M17.47 82.53 A46 46 0 1 1 82.53 82.53" pathLength="100" fill="none" stroke-width="4" stroke-linecap="round"/></svg>';
 panel.innerHTML='<header class="mx-lim-head"><span class="mx-lim-brand">LIMITER</span><span class="mx-lim-channel"></span><span class="mx-lim-meta" title="0 added audio samples">0 SAMPLES</span><span class="armix-fx-caption-pair"><button class="armix-builtin-fx-power" data-fx-state="unknown" aria-label="Limiter power">⏻</button><button class="armix-builtin-fx-close" aria-label="Close Limiter">×</button></span></header>'+
  '<div class="mx-lim-tools"><select data-preset aria-label="Limiter preset"><option value="CUSTOM">Custom</option></select><span class="mx-lim-status" role="status">Reading native state…</span></div>'+
- '<div class="mx-lim-lcd"><div class="mx-lim-graph"><div class="mx-lim-legend"><span>DRIVE</span><span>OUTPUT</span><span>REDUCTION</span></div><canvas aria-label="Native peak envelope and gain reduction history"></canvas><div class="mx-lim-lcdfoot"><span>INSERT PEAK · dBFS</span><span data-history>8 s</span></div></div>'+meterMarkup("GR",true)+meterMarkup("OUT")+'</div>'+
+ '<div class="mx-lim-lcd"><div class="mx-lim-graph"><div class="mx-lim-legend"><span>DRIVEN</span><span>LIMITED</span><span>GAIN REDUCTION</span></div><canvas aria-label="Native peak envelope and gain reduction history"></canvas><div class="mx-lim-lcdfoot"><span>INSERT PEAK HISTORY</span><span data-history>3 s</span></div></div>'+meterMarkup("IN")+meterMarkup("GR",true)+meterMarkup("OUT")+'</div>'+
  '<div class="mx-lim-deck">'+knobs.map(([key,label,min,max,step,unit])=>'<div class="mx-lim-knob" data-knob="'+key+'"><label>'+label+'</label><div class="mx-lim-dial" role="slider" tabindex="0" aria-label="'+label+'" aria-valuemin="'+min+'" aria-valuemax="'+max+'"><img src="assets/mixer-gain-knob-brushed-steel.png" alt="" draggable="false"><span class="mx-lim-pointer"></span>'+engrave()+'</div><input type="number" aria-label="'+label+' value" min="'+min+'" max="'+max+'" step="'+step+'">'+(key==="releaseMs"?'<output class="mx-lim-auto-value" hidden>AUTO</output>':'')+'<span class="mx-lim-unit">'+unit+'</span></div>').join("")+
  '<div class="mx-lim-release"><span class="mx-lim-cap">RELEASE STYLE</span><div class="mx-lim-style"><button data-style="0">Natural</button><button data-style="1">Punch</button><button data-style="2">Smooth</button></div><label class="mx-lim-check"><input type="checkbox" data-auto>Auto release</label></div>'+
  '<div class="mx-lim-delivery"><span class="mx-lim-cap">DELIVERY TARGET · ADVISORY</span><select data-delivery aria-label="Delivery target"></select><span data-target>—</span><div class="mx-lim-custom" hidden><input type="number" min="-36" max="-6" step=".1" data-lufs aria-label="Target LUFS"><input type="number" min="-6" max="0" step=".1" data-tp aria-label="Target dBTP"></div></div></div>'+
  '<div class="mx-lim-loudness">'+[["m","M LUFS"],["s","S LUFS"],["i","I LUFS"],["lra","LRA LU"],["tp","TP dBTP"],["maxTp","MAX TP"]].map(([key,label])=>'<div class="mx-lim-reading" data-key="'+key+'">'+label+'<output>—</output></div>').join("")+'</div>'+
  '<footer class="mx-lim-foot"><span data-analysis>Analysis unavailable</span><span data-maxgr>MAX GR —</span><span><button data-reset>Reset</button> <label class="mx-lim-check"><input type="checkbox" data-pin>Pin analysis</label></span></footer>';
-// The main operating surface is threshold / ceiling, history, GR and output.
-const deck=panel.querySelector(".mx-lim-deck"),lcd=panel.querySelector(".mx-lim-lcd");
-const workspace=doc.createElement("div");workspace.className="mx-lim-workspace";
-const primary=doc.createElement("div");primary.className="mx-lim-primary";
-primary.append(deck.querySelector('[data-knob="gainDb"]'),deck.querySelector('[data-knob="ceilingDb"]'));
-const drive=doc.createElement("span");drive.className="mx-lim-drive";drive.title="Native drive = ceiling minus effective input threshold. Changing ceiling retains drive; threshold follows.";drive.textContent="Drive —";primary.append(drive);
-lcd.before(workspace);workspace.append(primary,lcd);
+// Gain, threshold and ceiling stay on the primary operating surface. Gain and
+// effective threshold edit the same native gain field; ceiling is independent.
+const deck=panel.querySelector(".mx-lim-deck");
 const deliveryBox=deck.querySelector(".mx-lim-delivery");
 const advanced=doc.createElement("details");advanced.className="mx-lim-advanced";
 advanced.innerHTML='<summary>Metering & options</summary><div class="mx-lim-options"></div>';
@@ -143,13 +117,13 @@ const lock=doc.createElement("label");lock.className="mx-lim-check";
 lock.innerHTML='<input type="checkbox" data-lock>Lock gain &amp; ceiling on preset recall';options.append(lock);
 const loud=panel.querySelector(".mx-lim-loudness");
 const secondary=doc.createElement("div");secondary.className="mx-lim-loudness mx-lim-secondary";
-for(const key of ["m","s","lra","maxTp"])secondary.append(loud.querySelector('[data-key="'+key+'"]'));
+for(const key of ["m","lra","maxTp"])secondary.append(loud.querySelector('[data-key="'+key+'"]'));
 options.append(secondary);
 const foot=panel.querySelector(".mx-lim-foot");
 const pin=foot.querySelector("[data-pin]").closest("label");options.append(pin);
 const analysis=foot.querySelector("[data-analysis]");options.append(analysis);
 foot.before(advanced);
-const reset=foot.querySelector("[data-reset]");reset.textContent="Reset meters";
+const reset=foot.querySelector("[data-reset]");reset.textContent="Reset";
 const mainReadout=doc.createElement("div");mainReadout.className="mx-lim-main-readout";
 mainReadout.append(loud,foot.querySelector("[data-maxgr]"),reset);
 deck.append(mainReadout);
@@ -170,17 +144,18 @@ const $=q=>panel.querySelector(q),canvas=$("canvas"),ctx=canvas.getContext("2d")
 const controls=knobs.map(([key,label,min,max,step])=>{
  const host=$('[data-knob="'+key+'"]');return {key,min,max,step,host,dial:host.querySelector(".mx-lim-dial"),input:host.querySelector("input")};
 });
-const controlValue=(k,s)=>s?(k.key==="gainDb"?s.ceilingDb-s.gainDb:s[k.key]):undefined;
+const controlValue=(k,s)=>s?(k.key==="thresholdDb"?s.ceilingDb-s.gainDb:s[k.key]):undefined;
 function updateBounds(k,s){
- if(k.key!=="gainDb"||!s)return;
+ if(k.key!=="thresholdDb"||!s)return;
  k.min=Number((s.ceilingDb-18).toFixed(1));k.max=Number((s.ceilingDb+12).toFixed(1));
  k.input.min=String(k.min);k.input.max=String(k.max);
  k.dial.setAttribute("aria-valuemin",String(k.min));k.dial.setAttribute("aria-valuemax",String(k.max));
 }
-const meters=["GR","OUT"].map(name=>{const root=$('[data-meter="'+name+'"]');return {name,fill:root.querySelector(".meter-fill"),value:root.querySelector("output")};});
+const meters=["inputL","inputR","gr","outputL","outputR"].map(name=>({name,fill:$('[data-lane="'+name+'"] .meter-fill'),value:$('[data-level="'+name+'"]')}));
 let current=null,token="",timer=0,observer=null,hiddenObserver=null,raf=0,geometry=null,read=null,seq=0,
  accepted=null,draft=null,delivery=null,meta=null,selected=-1,pending=null,delayed=null,lease=null,lastMeterAt=0,lastMeterGen="",lastAnalysis=null,maxGr=0,latest=null,pinned=false,dirty=false,lastSnapshotAt=0;
-const history=new Array(400);let head=0,count=0,elapsed=0;
+const HISTORY_SECONDS=3;
+const history=new Array(150);let head=0,count=0,elapsed=0;
 function notice(s){status.textContent=s;}
 function context(){
  if(!current)return null;
@@ -236,35 +211,50 @@ function resize(){
 function draw(){
  raf=0;if(!geometry||panel.hidden)return;
  const {w,h,dpr}=geometry;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
- const x0=4,x1=w-30,span=Math.max(1,x1-x0),grTop=16,grBottom=Math.round(h*.39),base=grBottom+19,bottom=h-18;
- if(x1<x0||bottom<=base)return;
- const py=v=>bottom-(clamp(v,-60,18)+60)/78*(bottom-base);
- const gy=v=>grTop+clamp(v,0,24)/24*(grBottom-grTop);
- ctx.font="10px Inter, Segoe UI, sans-serif";ctx.lineWidth=1;ctx.fillStyle="#a5b8bf";ctx.strokeStyle="#223941";
- for(const d of [0,6,12,18,24]){const y=gy(d);ctx.beginPath();ctx.moveTo(x0,y+.5);ctx.lineTo(x1,y+.5);ctx.stroke();ctx.fillText(String(d),x1+5,y+3);}
- for(const d of [12,0,-12,-24,-48,-60]){const y=py(d);ctx.beginPath();ctx.moveTo(x0,y+.5);ctx.lineTo(x1,y+.5);ctx.stroke();ctx.fillText(String(d),x1+5,y+3);}
- for(let t=0;t<=8;t+=2){const x=x1-t/8*span;ctx.strokeStyle="#1b333d";ctx.beginPath();ctx.moveTo(x+.5,grTop);ctx.lineTo(x+.5,bottom);ctx.stroke();ctx.fillText(t===0?"now":("-"+t+"s"),Math.min(x,x1-19),h-3);}
- if(accepted){ctx.strokeStyle="#dfc18b";ctx.setLineDash([3,3]);const y=py(accepted.ceilingDb);ctx.beginPath();ctx.moveTo(x0,y);ctx.lineTo(x1,y);ctx.stroke();ctx.setLineDash([]);}
- // Native callback-duration bins; never interpolate or invent PCM.
+ const x0=4,x1=w-27,span=Math.max(1,x1-x0),top=9,grBottom=Math.round(h*.38),base=grBottom+17,bottom=h-15;
+ if(x1<=x0||bottom<=base)return;
+ const py=v=>bottom-(clamp(v,-60,18)+60)/78*(bottom-base),gy=v=>top+clamp(v,0,24)/24*(grBottom-top);
+ ctx.font="10px Inter, Segoe UI, sans-serif";ctx.lineWidth=1;ctx.fillStyle="#9cb2bd";
+ function ruler(values,map){for(const d of values){const y=map(d);ctx.strokeStyle="#1c313a";ctx.beginPath();ctx.moveTo(x0,y+.5);ctx.lineTo(x1,y+.5);ctx.stroke();ctx.fillText(String(d),x1+4,y+3);}}
+ ruler([0,12,24],gy);ruler([12,0,-24,-48,-60],py);
+ for(let t=0;t<=HISTORY_SECONDS;t++){const x=x1-t/HISTORY_SECONDS*span;ctx.strokeStyle="#192c34";ctx.beginPath();ctx.moveTo(x+.5,top);ctx.lineTo(x+.5,bottom);ctx.stroke();ctx.fillText(t===0?"now":("-"+t+"s"),Math.min(x,x1-19),h-2);}
+ const visible=[];
  for(let j=0;j<count;j++){
-  const m=history[(head-count+j+history.length)%history.length],a=x1-(elapsed-m.end+m.dt)/8*span,z=x1-(elapsed-m.end)/8*span;
-  if(z<x0)continue;const x=Math.max(x0,a),bw=Math.max(1,z-x);
-  if(Number.isFinite(m.driven)){ctx.fillStyle="#9eaeb4";const y=py(m.driven);ctx.fillRect(x,y,bw,bottom-y);}
-  if(Number.isFinite(m.output)){ctx.fillStyle="#297e76";const y=py(m.output);ctx.fillRect(x,y,bw,bottom-y);}
-  if(m.gr>0){ctx.fillStyle="#bd714b90";ctx.fillRect(x,grTop,bw,gy(m.gr)-grTop);ctx.fillStyle="#f0ab76";ctx.fillRect(x,gy(m.gr),bw,1.5);}
+  const m=history[(head-count+j+history.length)%history.length],a=x1-(elapsed-m.end+m.dt)/HISTORY_SECONDS*span,z=x1-(elapsed-m.end)/HISTORY_SECONDS*span;
+  if(z<x0)continue;visible.push({m,x:Math.max(x0,a),z:Math.max(x0,z)});
  }
- if(latest&&latest.gr>0){ctx.fillStyle="#f0ad75";ctx.fillText("−"+fmt(latest.gr)+" dB",Math.max(x0,x1-60),10);}
+ // Real callback-duration extrema only. Piecewise-constant envelope, no invented samples.
+ function envelope(key,color){
+  ctx.fillStyle=color;ctx.beginPath();let open=false,lastX=0;
+  for(const {m,x,z} of visible){
+   if(!Number.isFinite(m[key])){if(open){ctx.lineTo(lastX,bottom);ctx.closePath();open=false;}continue;}
+   const y=py(m[key]);if(!open){ctx.moveTo(x,bottom);ctx.lineTo(x,y);open=true;}else ctx.lineTo(x,y);
+   ctx.lineTo(z,y);lastX=z;
+  }
+  if(open){ctx.lineTo(lastX,bottom);ctx.closePath();}ctx.fill();
+ }
+ envelope("driven","#647b86");envelope("output","#287d78");
+ if(accepted){const y=py(accepted.ceilingDb);ctx.strokeStyle="#b5e1d2";ctx.setLineDash([3,3]);ctx.beginPath();ctx.moveTo(x0,y);ctx.lineTo(x1,y);ctx.stroke();ctx.setLineDash([]);}
+ if(visible.length){
+  ctx.beginPath();ctx.moveTo(visible[0].x,top);
+  for(const {m,x,z} of visible){ctx.lineTo(x,gy(m.gr));ctx.lineTo(z,gy(m.gr));}
+  ctx.lineTo(visible.at(-1).z,top);ctx.closePath();ctx.fillStyle="#c6764945";ctx.fill();
+  ctx.beginPath();let first=true;
+  for(const {m,x,z} of visible){const y=gy(m.gr);if(first){ctx.moveTo(x,y);first=false;}else ctx.lineTo(x,y);ctx.lineTo(z,y);}
+  ctx.strokeStyle="#ffc18c";ctx.lineWidth=1.5;ctx.stroke();
+ }
 }
 function paintMeters(){
  const live=latest&&performance.now()-lastMeterAt<300&&power.dataset.fxState==="on";
- $("[data-history]").textContent=live?"8 s":latest?"8 s · paused":"8 s · waiting";
- const values=live?[latest.gr,latest.output]:[null,null];
- meters.forEach((m,i)=>{
-  const db=values[i],value=Number.isFinite(db)?db:null;
-  const display=m.name==="GR"?(value===null?-60:-60+clamp(value,0,24)*2.5):(value===null?-60:value);
-  scope.displayMeterDbfs(m.fill,display,performance.now(),token+":"+m.name);
-  m.value.textContent=live&&value===null&&m.name!=="GR"?"−∞":fmt(value);
- });
+ $("[data-history]").textContent=live?"3 s":latest?"3 s · paused":"3 s · waiting";
+ const now=performance.now();
+ for(const m of meters){
+  const present=live&&Object.prototype.hasOwnProperty.call(latest,m.name);
+  const db=present?latest[m.name]:undefined,value=Number.isFinite(db)?db:null;
+  const display=m.name==="gr"?(value===null?-60:-60+clamp(value,0,24)*2.5):(value===null?-60:value);
+  scope.displayMeterDbfs(m.fill,display,now,token+":"+m.name);
+  m.value.textContent=present&&db===null&&m.name!=="gr"?"−∞":fmt(value);
+ }
  $("[data-maxgr]").textContent="MAX GR "+(lastMeterGen?fmt(maxGr)+" dB":"—");
 }
 function paintPower(){
@@ -283,11 +273,11 @@ function paintControls(){
   if(Number.isFinite(v)){
    if(doc.activeElement!==k.input)k.input.value=String(Number(v.toFixed(k.key==="releaseMs"?0:1)));
    k.dial.setAttribute("aria-valuenow",String(v));
-   k.dial.style.setProperty("--angle",(-135+(v-k.min)/(k.max-k.min)*270)+"deg");
-   k.dial.title=k.key==="releaseMs"&&draft?.autoRelease?"Auto release · stored manual "+v+" ms":(k.key==="gainDb"?"Effective input threshold":k.key)+" "+fmt(v);
-  }else k.input.value="";
+   const ratio=clamp((v-k.min)/(k.max-k.min),0,1);
+   k.dial.style.setProperty("--angle",(-135+ratio*270)+"deg");k.dial.style.setProperty("--arc",String(ratio*100));
+   k.dial.title=k.key==="releaseMs"&&draft?.autoRelease?"Auto release · stored manual "+v+" ms":(k.key==="thresholdDb"?"Effective input threshold · linked to gain":k.key==="gainDb"?"Pre-limiter gain · raises loudness":k.key)+" "+fmt(v);
+  }else{k.input.value="";k.dial.style.setProperty("--arc","0");k.dial.style.setProperty("--angle","-135deg");k.dial.removeAttribute("aria-valuenow");}
  });
- drive.textContent=accepted?"Drive "+(accepted.gainDb>0?"+":"")+fmt(accepted.gainDb)+" dB":"Drive —";
  for(const el of panel.querySelectorAll("[data-style],[data-auto],[data-lock],[data-delivery],[data-lufs],[data-tp]"))el.disabled=!usable||busy;
  for(const btn of panel.querySelectorAll("[data-style]"))btn.setAttribute("aria-pressed",String(Number(btn.dataset.style)===draft?.style));
  $("[data-auto]").checked=!!draft?.autoRelease;
@@ -335,10 +325,10 @@ const presetBar=window.ArSonMixBuiltinFxPresetBar?.create({
  notice,apply:s=>applySettings(locked(s),false,true)
 });
 function edit(k,v,continuous){
- if(!draft||k.input.disabled||!Number.isFinite(v))return;
+ if(!syncLease()||!draft||k.input.disabled||!Number.isFinite(v))return;
  if(pending?.continuous)continuous=true;
  v=clamp(Math.round(v/k.step)*k.step,k.min,k.max);v=Number(v.toFixed(2));
- applySettings(k.key==="gainDb"?{...draft,gainDb:Number(clamp(draft.ceilingDb-v,-12,18).toFixed(2))}:{...draft,[k.key]:v},continuous);
+ applySettings(k.key==="thresholdDb"?{...draft,gainDb:Number(clamp(draft.ceilingDb-v,-12,18).toFixed(2))}:{...draft,[k.key]:v},continuous);
 }
 for(const k of controls){
  let drag=null;
@@ -353,7 +343,7 @@ for(const k of controls){
   if(k.input.disabled||!draft||!["ArrowUp","ArrowRight","ArrowDown","ArrowLeft","Home","End"].includes(e.key))return;
   e.preventDefault();e.stopPropagation();edit(k,e.key==="Home"?k.min:e.key==="End"?k.max:controlValue(k,draft)+(["ArrowUp","ArrowRight"].includes(e.key)?1:-1)*k.step*(e.shiftKey?1:3),true);
  });
- k.dial.addEventListener("dblclick",()=>{if(meta?.presets?.[0])edit(k,k.key==="gainDb"&&draft?draft.ceilingDb-meta.presets[0].settings.gainDb:meta.presets[0].settings[k.key],false);});
+ k.dial.addEventListener("dblclick",()=>{if(meta?.presets?.[0])edit(k,k.key==="thresholdDb"&&draft?draft.ceilingDb-meta.presets[0].settings.gainDb:meta.presets[0].settings[k.key],false);});
  window.ArMixFxGesture?.bindRange(k.input,{target:k.dial,get:()=>controlValue(k,draft),enabled:()=>!k.input.disabled,onChange:v=>edit(k,v,true)});
  k.input.addEventListener("change",()=>edit(k,Number(k.input.value),false));
  k.input.addEventListener("keydown",e=>{if(e.key==="Enter")k.input.blur();});

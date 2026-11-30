@@ -36,6 +36,7 @@ public:
         std::uint64_t serial=0;
         std::uint64_t invalid=0;
         unsigned frames=0; // exact aggregated callback duration, not GUI polling time
+        float inputL=0,inputR=0,outputL=0,outputR=0;
     };
     LimiterProcessor():juce::AudioProcessor(BusesProperties()
         .withInput("Input",juce::AudioChannelSet::stereo(),true)
@@ -103,22 +104,28 @@ public:
         if(!fullyBypassed_)consumeRealtimeEdits();
         auto* l=pcm.getWritePointer(0);auto* r=pcm.getWritePointer(1);
         const auto n=static_cast<unsigned>(pcm.getNumSamples());
-        const auto block=core_.process(l,r,n);
+        const bool meterActive=!bypassRequested_&&!fullyBypassed_&&meterEnabled_.load(std::memory_order_acquire);
+        const auto meterGeneration=meterGeneration_.load(std::memory_order_acquire);
+        const auto block=core_.process(l,r,n,meterActive);
         if(bypassRequested_||fullyBypassed_)return;
         armix::dsp::NativeInsertAnalysisScope::publish(this,l,r,static_cast<int>(n));
-        if(!meterEnabled_.load(std::memory_order_acquire)){interval_={};intervalFrames_=0;return;}
-        const auto generation=meterGeneration_.load(std::memory_order_acquire);
+        if(!meterActive||!meterEnabled_.load(std::memory_order_acquire)||meterGeneration!=meterGeneration_.load(std::memory_order_acquire)){interval_={};intervalFrames_=0;return;}
+        const auto generation=meterGeneration;
         if(generation!=meterAudioGeneration_){meterAudioGeneration_=generation;interval_={};intervalFrames_=0;}
         // One bounded publication per >=20ms; keep extrema until consumed.
         interval_.drivenPeak=std::max(interval_.drivenPeak,block.drivenPeak);
         interval_.outputPeak=std::max(interval_.outputPeak,block.outputPeak);
         interval_.minimumGain=std::min(interval_.minimumGain,block.minimumGain);
+        interval_.inputL=std::max(interval_.inputL,block.inputL);interval_.inputR=std::max(interval_.inputR,block.inputR);
+        interval_.outputL=std::max(interval_.outputL,block.outputL);interval_.outputR=std::max(interval_.outputR,block.outputR);
         interval_.invalidSamples+=block.invalidSamples;
         intervalFrames_=std::min<std::uint64_t>(intervalFrames_+n,std::numeric_limits<unsigned>::max());
         if(intervalFrames_>=static_cast<unsigned>(acceptedSampleRate()/50)){
             Meter m{static_cast<float>(std::min(interval_.drivenPeak,double(std::numeric_limits<float>::max()))),
                     static_cast<float>(interval_.outputPeak),static_cast<float>(interval_.minimumGain),
-                    generation,interval_.invalidSamples,static_cast<unsigned>(intervalFrames_)};
+                    generation,interval_.invalidSamples,static_cast<unsigned>(intervalFrames_),
+                    static_cast<float>(interval_.inputL),static_cast<float>(interval_.inputR),
+                    static_cast<float>(interval_.outputL),static_cast<float>(interval_.outputR)};
             if(!meters_.push(m))return; // keep interval extrema until capacity returns
             interval_={};intervalFrames_=0;
         }

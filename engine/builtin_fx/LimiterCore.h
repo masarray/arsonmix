@@ -32,6 +32,8 @@ inline constexpr std::array<Preset,6> presets{{
 struct Summary {
     double drivenPeak=0, outputPeak=0, minimumGain=1;
     std::uint64_t invalidSamples=0;
+    // Actual pre-drive input and post-limiter output extrema; optional telemetry only.
+    double inputL=0,inputR=0,outputL=0,outputR=0;
 };
 class Core;
 class Prepared final {
@@ -86,7 +88,7 @@ public:
     double effectiveCeiling() const noexcept { return active_.ceiling_; }
     bool ready() const noexcept { return active_.rate_!=0; }
     // Non-overlapping stereo channel buffers; caller owns their lifetime.
-    Summary process(float* left,float* right,unsigned frames) noexcept {
+    Summary process(float* left,float* right,unsigned frames,bool stereoMeter=false) noexcept {
         Summary m;
         if (!ready() || !left || !right) return m;
         double drive=drive_, g=gain_, density=density_;
@@ -98,6 +100,7 @@ public:
             double l=left[i], r=right[i];
             if (!std::isfinite(l)) {l=0; ++m.invalidSamples;}
             if (!std::isfinite(r)) {r=0; ++m.invalidSamples;}
+            if(stereoMeter){m.inputL=std::max(m.inputL,std::abs(l));m.inputR=std::max(m.inputR,std::abs(r));}
             l*=drive; r*=drive; // double handles every finite float even at +18 dB
             const double peak=std::max(std::abs(l),std::abs(r));
             m.drivenPeak=std::max(m.drivenPeak,peak);
@@ -120,6 +123,7 @@ public:
             const float outR=static_cast<float>(std::clamp(r*g,-ceiling,ceiling));
             left[i]=outL; right[i]=outR;
             m.outputPeak=std::max(m.outputPeak,std::max(std::abs(double(outL)),std::abs(double(outR))));
+            if(stereoMeter){m.outputL=std::max(m.outputL,std::abs(double(outL)));m.outputR=std::max(m.outputR,std::abs(double(outR)));}
             m.minimumGain=std::min(m.minimumGain,g);
         }
         drive_=drive; gain_=g; density_=density; remaining_=remaining;

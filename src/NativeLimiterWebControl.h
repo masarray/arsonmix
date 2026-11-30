@@ -69,6 +69,8 @@ struct NativeLimiterWebControl final {
         for(unsigned i=0;i<8&&p.popMeter(m);++i){
             auto v=std::make_unique<juce::DynamicObject>();v->setProperty("driven",peak(m.driven));
             v->setProperty("output",peak(m.output));v->setProperty("gr",m.minimumGain>0?-20*std::log10(double(m.minimumGain)):300.);
+            v->setProperty("inputL",peak(m.inputL));v->setProperty("inputR",peak(m.inputR));
+            v->setProperty("outputL",peak(m.outputL));v->setProperty("outputR",peak(m.outputR));
             v->setProperty("frames",static_cast<juce::int64>(m.frames));
             v->setProperty("generation",juce::String(std::to_string(m.serial)));rows.append(juce::var(v.release()));
         }

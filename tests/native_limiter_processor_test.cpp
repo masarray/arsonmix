@@ -99,6 +99,9 @@ int main(){
         const auto row=meter[0];
         check(static_cast<juce::int64>(row.getProperty("frames",{}))==896&&
               row.getProperty("output",{}).isDouble()&&row.getProperty("gr",{}).isDouble(),"actual sample-duration native peaks");
+        for(const auto* key:{"inputL","inputR","outputL","outputR"})check(row.getProperty(key,{}).isDouble(),"stereo native peak field");
+        check(std::abs(double(row.getProperty("inputL",{}))-double(row.getProperty("inputR",{}))-6.0206)<.001,"actual asymmetric input stereo");
+        check(std::abs(double(row.getProperty("outputL",{}))-double(row.getProperty("outputR",{}))-6.0206)<.001,"actual asymmetric output stereo");
         restored.endMeterHistory();restored.closeAnalysis();check(!shared->active(),"close releases admission");
     }
     std::cout<<"PASS native processor ACK/coalescing/barriers/restart/cancel/Show/bypass/pin + WebGUI payloads and 200 actual native telemetry admission cycles\n";

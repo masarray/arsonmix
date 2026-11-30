@@ -47,6 +47,16 @@ int main(){
         unity.process(a.data(),b.data(),n);for(unsigned i=0;i<n;++i)check(std::bit_cast<unsigned>(a[i])==std::bit_cast<unsigned>(c[i])&&std::bit_cast<unsigned>(b[i])==std::bit_cast<unsigned>(d[i]),"bitwise unity");
         a.fill(0);b.fill(0);a[17]=2;unity.process(a.data(),b.data(),n);for(unsigned i=0;i<n;++i)check((a[i]!=0)==(i==17),"zero latency impulse");
     }
+    // Optional telemetry is independent per channel and must not alter PCM.
+    { Core off,on; auto p=prep({6,-1,180,Style::natural,true},48000);
+      check(off.prepare(p)&&on.prepare(p),"stereo meter prepare");
+      a.fill(.8f);b.fill(-.2f);c=a;d=b;
+      auto m=on.process(a.data(),b.data(),n,true);off.process(c.data(),d.data(),n);
+      check(a==c&&b==d,"meter enabled PCM identical");
+      check(std::abs(m.inputL-.8)<1e-6&&std::abs(m.inputR-.2)<1e-6,"independent input peaks");
+      check(std::abs(m.outputL-4*m.outputR)<1e-6&&m.outputL==m.outputPeak,"independent output peaks");
+      check(m.minimumGain<1,"shared limiting gain");
+    }
     check(allocations==0,"callback allocations");
     // Fixed release: 63.2% of the linear gain deficit after one time constant.
     Core release;Settings s{0,0,100,Style::natural,false};auto p=prep(s,48000);release.prepare(p);

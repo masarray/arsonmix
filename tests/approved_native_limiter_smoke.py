@@ -60,7 +60,7 @@ def main():
                         # Explicitly synthetic fixture envelopes, not measured audio.
                         driven=-28+35*abs(math.sin(bin_index*.151)*math.cos(bin_index*.393))
                         reduction=max(0,driven+1);output=driven-reduction
-                    rows.append({'driven':driven,'output':output,'gr':reduction,'frames':960,'generation':'1'})
+                    rows.append({'driven':driven,'output':output,'gr':reduction,'frames':960,'generation':'1','inputL':driven-values['gainDb'],'inputR':driven-values['gainDb']-5,'outputL':output,'outputR':output-5})
                 read=request("nativeLimiterSnapshot")
                 packet={**read,"status":"ACCEPTED","settings":values,"preset":preset_index,"delivery":delivery,
                         "pending":False,"pinned":pinned,"sampleRate":48000,"addedLatencySamples":0,
@@ -72,10 +72,11 @@ def main():
                 handler_times.append(elapsed)
                 return read
             reply(settings,0)
-            gain=panel.locator('[data-knob="gainDb"] input') # Effective threshold, stored native gain remains canonical
+            gain=panel.locator('[data-knob="thresholdDb"] input') # Effective threshold, stored native gain remains canonical
+            drive=panel.locator('[data-knob="gainDb"] input')
             gain.wait_for(state="visible")
-            page.wait_for_function("()=>document.querySelector('#mxNativeLimiter [data-knob=gainDb] input').value==='-1'")
-            assert panel.locator("img").count()==3
+            page.wait_for_function("()=>document.querySelector('#mxNativeLimiter [data-knob=thresholdDb] input').value==='-1'")
+            assert panel.locator("img").count()==4
             assert panel.locator("img").evaluate_all("imgs=>imgs.every(i=>i.complete&&i.naturalWidth>0)")
             assert panel.locator("canvas").evaluate("c=>c.width>100&&c.height>100")
             library=request("nativeBuiltinFxUserPreset")
@@ -93,7 +94,17 @@ def main():
             preset_index=-1
             reply(settings,6)
             page.wait_for_function("()=>document.querySelector('#mxNativeLimiter .mx-lim-status').textContent==='Ready'")
-            assert gain.input_value()=="-7.1"
+            assert gain.input_value()=="-7.1" and drive.input_value()=="6.1"
+            # Gain is a first-class mastering control, not an independent gain stage.
+            for db,threshold in [(9,"-10"),(6.1,"-7.1")]:
+                drive.fill(str(db));drive.press("Enter")
+                command=request("nativeLimiterCommand")
+                assert command["settings"]["gainDb"]==db and command["settings"]["ceilingDb"]==-1
+                assert "thresholdDb" not in command["settings"]
+                emit(page,"arMixBuiltinLimiterAck",{**command,"status":"QUEUED"})
+                settings={**command["settings"]};reply(settings)
+                page.wait_for_function("v=>document.querySelector(\'#mxNativeLimiter [data-knob=thresholdDb] input\').value===v",arg=threshold)
+                assert drive.input_value()==str(db)
             # Changing ceiling retains native drive; threshold follows by the exact dB relation.
             ceiling=panel.locator('[data-knob="ceilingDb"] input')
             for ceiling_db,expected_threshold in [(-2,"-8.1"),(-1,"-7.1")]:
@@ -104,7 +115,7 @@ def main():
                 emit(page,"arMixBuiltinLimiterAck",{**command,"status":"QUEUED"})
                 settings={**command["settings"]}
                 reply(settings)
-                page.wait_for_function("v=>document.querySelector('#mxNativeLimiter [data-knob=gainDb] input').value===v",arg=expected_threshold)
+                page.wait_for_function("v=>document.querySelector('#mxNativeLimiter [data-knob=thresholdDb] input').value===v",arg=expected_threshold)
                 assert float(gain.get_attribute("min"))==ceiling_db-18
                 assert float(gain.get_attribute("max"))==ceiling_db+12
             # Capture the default operator surface before exercising secondary controls.
@@ -155,6 +166,13 @@ def main():
             for i in range(50):
                 reply(settings,batch=8)
             assert panel.locator('[data-meter="GR"] output').inner_text()!="—"
+            assert panel.locator("[data-lane]").count()==5
+            for side in ["input","output"]:
+                left=float(panel.locator(f"[data-level={side}L]").inner_text())
+                right=float(panel.locator(f"[data-level={side}R]").inner_text())
+                assert abs(left-right-5)<.11,"stereo readbacks must remain independent"
+            assert panel.locator("[data-history]").inner_text()=="3 s"
+            assert float(panel.locator("[data-knob=gainDb] .mx-lim-dial").evaluate("e=>e.style.getPropertyValue('--arc')"))>0
             assert panel.locator('[data-key="i"] output').inner_text()=="-16.0"
             sorted_times=sorted(handler_times)
             print("WEBGUI_FIXTURE_SNAPSHOT_HANDLER_MS",width,dpr,"p50",sorted_times[len(sorted_times)//2],"p99",sorted_times[math.ceil(.99*len(sorted_times))-1],"max",max(sorted_times),flush=True)
@@ -205,12 +223,13 @@ def main():
                             "metadata":{"presets":PRESETS,"targets":[{"name":"Balanced","lufs":-16,"dbtp":-1}]}}
                 old=offline_packet(read,2)
                 emit(page,"arMixBuiltinLimiterSnapshot",old)
-                page.wait_for_function("()=>document.querySelector('#mxNativeLimiter [data-knob=gainDb] input').value==='-3'")
+                page.wait_for_function("()=>document.querySelector('#mxNativeLimiter [data-knob=thresholdDb] input').value==='-3'")
                 before=page.evaluate("()=>window.__actions.filter(x=>x.action==='nativeLimiterSnapshot').length")
                 page.wait_for_timeout(200)
                 assert page.evaluate("()=>window.__actions.filter(x=>x.action==='nativeLimiterSnapshot').length")==before
                 logical["logicalMixer"]["revision"]="2"
                 logical["logicalMixer"]["graph"]["revision"]="2"
+                logical["logicalMixer"]["graph"]["rosterRevision"]="2"
                 emit(page,"arMixConsoleSnapshot",logical)
                 fresh=request("nativeLimiterSnapshot")
                 assert fresh["graphRevision"]=="2" and fresh["deviceEpoch"]=="0",fresh
@@ -218,7 +237,7 @@ def main():
                 emit(page,"arMixBuiltinLimiterSnapshot",old)
                 assert gain.is_disabled(),"late old-revision snapshot must not re-enable controls"
                 emit(page,"arMixBuiltinLimiterSnapshot",offline_packet(fresh,4))
-                page.wait_for_function("()=>document.querySelector('#mxNativeLimiter [data-knob=gainDb] input').value==='-5'")
+                page.wait_for_function("()=>document.querySelector('#mxNativeLimiter [data-knob=thresholdDb] input').value==='-5'")
                 assert gain.is_enabled() and panel.locator("[data-pin]").is_disabled()
                 panel.locator(".armix-builtin-fx-close").click()
             assert not errors,errors
