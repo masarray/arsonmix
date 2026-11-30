@@ -680,7 +680,19 @@
         if(!hotkeyPending)requestHotkeyList();
         return;
       }
-      hotkeySession=String(state.sessionId||"");
+      const nextSession=String(state.sessionId||"");
+      // A new authoritative session supersedes an in-flight session edit.
+      // Do not let a late ACK or LIST confirm a mapping from the old mixer.
+      // An initially unsaved session may legitimately acquire its first ID
+      // in the matching REGISTER ACK; that is not a session replacement.
+      if(!state.requestId && hotkeyPending?.mapping?.scope==="SESSION" &&
+         hotkeyPending.mapping.sessionId && hotkeyPending.mapping.sessionId!==nextSession){
+        clearHotkeyPending();
+        closeHotkeyCapture();
+        hotkeyRegister.querySelector("[data-hk-feedback]").textContent=
+          "Mixer session changed · choose the shortcut in the current mixer";
+      }
+      hotkeySession=nextSession;
       hotkeyEntries=state.entries;
       if(!hotkeyPending&&!hotkeyCard.hidden&&hotkeyTarget?.scope==="SESSION"&&
          hotkeyTarget.sessionId!==hotkeySession){
