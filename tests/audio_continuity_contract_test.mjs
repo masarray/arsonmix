@@ -1103,3 +1103,13 @@ test('logical external NONE uses one existing PCM target and never requires glob
    assert.match(route,/!deviceApply_\.busy\(\)&&!retainedOfflineFxActive_/);
  }
 });
+
+test('logical output UI exposes live external clear only and revalidates confirmation',()=>{
+ const ui=read('web/approved-native-bridge.js').split('function renderLogicalOutputs(')[1].split('function settleIoDefaults(')[0];
+ assert.match(ui,/operation==="CLEAR"&&[\s\S]*?r\.role==="EXTERNAL"/);
+ assert.match(ui,/channel\.disabled=pending/);
+ assert.match(ui,/buttons\.CLEAR\.disabled=pending\|\|\(!muted\(next\)&&!externalClear\(next,"CLEAR"\)\)/);
+ assert.match(ui,/\(muted\(hardware\)\|\|externalClear\(hardware,operation\)\)/);
+ assert.match(ui,/if\(before!==draft\(\)\|\|!current\(\)\)return/);
+ assert.match(ui,/disconnect\?"Clear output":"Apply output"/);
+});

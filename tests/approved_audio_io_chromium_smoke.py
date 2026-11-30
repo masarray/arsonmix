@@ -636,6 +636,32 @@ def verify_logical_outputs(page,out):
     row=page.locator("[data-audio-output-grid] tbody tr").filter(has_text="CH03")
     assert row.get_by_label("CH03 assignment",exact=True).count()==0
     assert row.locator(".armix-patch-cell").nth(4).get_attribute("data-mark")=="L"
+    # A live logical disconnect must not require operator STOP. All operations
+    # that could energize a new destination remain locked while armed.
+    state["device"]["outputArmed"]=True
+    state["operatorOutputMuted"]=False
+    state["physicalBusSecondaryArmed"]=True
+    emit(page,"arMixConsoleSnapshot",state)
+    assert channel.is_enabled()
+    channel.select_option(SOURCE)
+    assert page.get_by_role("button",name="Assign to channel",exact=True).is_disabled()
+    assert page.get_by_role("button",name="Apply output pair",exact=True).is_disabled()
+    clear=page.get_by_role("button",name="Clear logical assignment",exact=True)
+    assert clear.is_enabled()
+    clear.click()
+    page.get_by_role("dialog",name="Logical output").get_by_role("button",name="Clear output",exact=True).click()
+    removed=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingLogicalOutputEdit').at(-1)")
+    assert removed["operation"]=="CLEAR" and removed["channelId"]==SOURCE and removed["confirmed"] is True
+    assert removed["graphRevision"]==new_rev and removed["logicalRevision"]=="4"
+    emit(page,"arMixLogicalOutputAck",{"requestId":removed["requestId"],"ok":True,
+        "logicalRevision":"5","graphRevision":new_rev})
+    assert "Stage Amp" in channel.locator("option[value='"+SOURCE+"']").inner_text()
+    state["logicalOutputRegistry"]={"revision":"5","ports":[port],"references":[]}
+    state["externalOutputs"]=[]
+    emit(page,"arMixConsoleSnapshot",state)
+    assert "Stage Amp" not in channel.locator("option[value='"+SOURCE+"']").inner_text()
+    assert clear.is_disabled()
+    assert not page.evaluate("()=>window.__actions.some(x=>x.action==='monitor'||x.action==='secondaryOutputEnable'||x.action==='audioDeviceApply')")
     assert not page.evaluate("()=>window.__actions.some(x=>x.action==='routingPhysicalExternalOutput')")
     assert not errors,errors
 
