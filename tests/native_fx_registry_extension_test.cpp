@@ -5,6 +5,7 @@
 #include "../src/NativeBuiltInFx.h"
 #include "../src/NativeFxControlRequest.h"
 #include "../src/DeEzzerNativeBridgeContract.h"
+#include "../src/EnhancerNativeBridgeContract.h"
 #include "../engine/core/LiveChannelFxGraph.h"
 #include <array>
 #include <cassert>
@@ -561,7 +562,17 @@ static void verifyEnhancerNativeInsert() {
         a=l;b=r;typed->requestObservation();assert(reference.process(a.data(),b.data(),a.size()));
         fx.render(l.data(),r.data(),128);assert(l==a&&r==b);
         enhancer::Insert::Observation o;assert(typed->pollObservation(o)&&o.peakL>0&&!o.bypassed);
-        assert(typed->queue({typed->epoch(),1,enhancer::Parameters::neutral()}));
+        auto cmd=std::make_unique<juce::DynamicObject>();
+        cmd->setProperty("instance",enhancer::bridge::decimal(typed->instance()));
+        cmd->setProperty("epoch",enhancer::bridge::decimal(typed->epoch()));
+        cmd->setProperty("baseRevision","0");
+        cmd->setProperty("params",enhancer::bridge::encode(enhancer::Parameters::neutral()));
+        const juce::var packet(cmd.release());
+        enhancer::Control::Command parsed{};
+        assert(enhancer::bridge::decodeCommand(juce::JSON::parse(juce::JSON::toString(packet)),*typed,parsed));
+        packet.getDynamicObject()->setProperty("baseRevision","18446744073709551616");
+        assert(!enhancer::bridge::decodeCommand(packet,*typed,parsed));
+        assert(typed->queue(parsed));
         juce::MemoryBlock state;assert(!fx.captureLiveState(state));
         fx.bypassFade.prepare(true,rate,0);fx.bypassRequested.store(true,std::memory_order_relaxed);
         l.fill(.2f);r.fill(-.2f);a=l;b=r;typed->requestObservation();fx.render(l.data(),r.data(),128);

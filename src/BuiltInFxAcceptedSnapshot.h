@@ -7,6 +7,7 @@
 #include "../engine/builtin_fx/ChannelHarmonyProcessor.h"
 #include "../engine/builtin_fx/VocalThrowProcessor.h"
 #include "../engine/builtin_fx/DeEzzerProcessor.h"
+#include "../engine/builtin_fx/EnhancerProcessor.h"
 #include "AntiNoizNativeBinding.h"
 
 // CONTROL THREAD ONLY. One portable, catalog-scoped snapshot adapter for all
@@ -45,6 +46,10 @@ struct BuiltInFxAcceptedSnapshot final {
         if(catalog==armix::builtin_fx::DeEzzerProcessor::catalogIdentity) {
             const auto* dez=dynamic_cast<armix::builtin_fx::DeEzzerProcessor*>(p);
             return dez&&dez->isReady();
+        }
+        if(catalog==armix::builtin_fx::EnhancerProcessor::catalogIdentity){
+            const auto* e=dynamic_cast<armix::builtin_fx::EnhancerProcessor*>(p);
+            return e&&e->isReady();
         }
         return false; // External VST3/factory identity is never admitted.
     }
@@ -126,6 +131,14 @@ struct BuiltInFxAcceptedSnapshot final {
             data->setProperty("rangeDb",v.rangeDb);
             data->setProperty("mode",v.mode==armix::builtin_fx::de_ezzer::Mode::Auto?"Auto":"Voice");
             data->setProperty("shape",v.shape==armix::builtin_fx::de_ezzer::Shape::Shelf?"Shelf":"Focused");
+        }else if(catalog==armix::builtin_fx::EnhancerProcessor::catalogIdentity){
+            auto* e=static_cast<armix::builtin_fx::EnhancerProcessor*>(p);
+            if(!e->stateSnapshotQuiescent())return {};
+            const auto v=e->accepted();
+            data->setProperty("amount",v.amount);data->setProperty("bass",v.bass);
+            data->setProperty("body",v.body);data->setProperty("detail",v.detail);
+            data->setProperty("width",v.width);data->setProperty("trimDb",v.trimDb);
+            data->setProperty("smart",v.smart);
         }else return {};
         const juce::var result(data.release());
         return BuiltInFxUserPresetStore::validateSettings(catalog,result)?
