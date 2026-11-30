@@ -305,6 +305,33 @@ int main(int argc,char** argv){
         assert(std::abs(smallPcm.getSample(0,15)-.25f)<1.e-6f);
         assert(std::abs(smallPcm.getSample(1,15)+.25f)<1.e-6f);
         std::cout<<"ISOLATED_EXACT_16_FRAME_RESTORE_PCM_PASS\n";
+        // An isolated worker with a brief different callback period must
+        // reject that block, not kill the accepted FX owner permanently.
+        juce::AudioBuffer<float> shortPcm(2,8);
+        for(int i=0;i<8;++i){shortPcm.setSample(0,i,.5f);shortPcm.setSample(1,i,-.5f);}
+        small->processBlock(shortPcm,midi);
+        assert(small->fault()==Host::Fault::interruptedQuantum&&!small->needsReprepare());
+        assert(shortPcm.getMagnitude(0,8)==0.f);
+        for(int i=0;i<10;++i){
+            small->serviceRecovery();
+            assert(!small->replacementOfferedForControl());
+        }
+        // Matching period returns; same existing owner replaces the worker
+        // generation with the last verified state and original PDC.
+        smallPcm.clear();small->processBlock(smallPcm,midi);
+        await([&]{small->serviceRecovery();return small->replacementOfferedForControl();},20s);
+        smallPcm.clear();small->processBlock(smallPcm,midi);
+        small->serviceRecovery();
+        await([&]{return slotState(small->activeSharedForControl()->pcm,Box::ready);});
+        for(int block=0;block<10;++block){
+            for(int i=0;i<16;++i){smallPcm.setSample(0,i,.125f);smallPcm.setSample(1,i,-.125f);}
+            small->processBlock(smallPcm,midi);
+            await([&]{return slotState(small->activeSharedForControl()->pcm,Box::ready);});
+        }
+        assert(small->fault()==Host::Fault::none&&small->getLatencySamples()==16);
+        assert(std::abs(smallPcm.getSample(0,15)-.25f)<1.e-6f);
+        assert(std::abs(smallPcm.getSample(1,15)+.25f)<1.e-6f);
+        std::cout<<"ISOLATED_TRANSIENT_QUANTUM_RECOVERY_PASS\n";
     }
     // Exercise the SAME ChannelId lease bank and FxInstance::render used
     // by the production mixer, not a second fixture renderer.

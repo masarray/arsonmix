@@ -57,7 +57,7 @@ public:
     using Mailbox=RuntimeFxMailbox<MaxFrames>;
     enum class Fallback { silence, alignedDry };
     enum class Result { priming, wet, fallback, reprepareRequired };
-    enum class Fault : std::uint32_t { none, missedDeadline, workerFailure, invalidPcm };
+    enum class Fault : std::uint32_t { none, missedDeadline, workerFailure, invalidPcm, interruptedQuantum };
     struct Receipt {Result result;bool submitted;};
     // CONTROL construction. Reuse the canonical graph delay for vendor PDC;
     // the transport itself adds exactly one fixed block. No RT allocation.
@@ -95,6 +95,15 @@ public:
             if(slot.state.load(std::memory_order_acquire)!=Mailbox::free)return false;
         mailbox_=&fresh;sequence_=1;warmupRemaining_=warmupBlocks();
         fault_.store(Fault::none,std::memory_order_release);
+        return true;
+    }
+    // AUDIO only: an unexpected period interrupts the vendor timeline.
+    // Silence policy has no dry delay history to rebuild. Never accept
+    // any outstanding wet receipt from that generation after this break.
+    bool interruptSilenceTimeline() noexcept {
+        if(invalid_||fallback_!=Fallback::silence)return false;
+        historyValid_=false;
+        fault_.store(Fault::interruptedQuantum,std::memory_order_release);
         return true;
     }
     Receipt render(float* left,float* right,std::uint32_t frames) noexcept {

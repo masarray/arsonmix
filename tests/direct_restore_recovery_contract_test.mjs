@@ -247,3 +247,12 @@ test('isolated restore uses exact physical period, never rounded graph capacity'
   assert.match(engine,/!proxy->preparedQuantumMatches\(frames\)/);
   assert.match(engine,/device->getCurrentBufferSizeSamples\(\)!=prepared.frames/);
 });
+
+test('transient isolated quantum interruption replaces only the worker and never replays wet data',()=>{
+  const proxy=read('src/RuntimeVst3GraphProcessor.h');
+  const host=read('engine/core/RuntimeFxMailbox.h');
+  assert.match(host,/bool interruptSilenceTimeline\(\) noexcept[\s\S]*?historyValid_=false;[\s\S]*?fault_.store\(Fault::interruptedQuantum/);
+  assert.match(proxy,/if\(pcm.getNumSamples\(\)!=frames_\)\{[\s\S]*?host_.interruptSilenceTimeline\(\)[\s\S]*?quantumMismatch_.store\(true/);
+  assert.match(proxy,/if\(active_->running\(\)\|\|quantumMismatch_.load\(std::memory_order_acquire\)\|\|/);
+  assert.match(proxy,/quantumMismatch_.store\(false,std::memory_order_release\)/);
+});

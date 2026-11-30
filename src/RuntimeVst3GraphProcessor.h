@@ -152,10 +152,20 @@ public:
     std::uint64_t rejectedParameterWrites() const noexcept{return rejectedParameterWrites_;}
     // Operator BYPASS and unknown vendor fault fallback are distinct.
     void processBlock(juce::AudioBuffer<float>& pcm,juce::MidiBuffer&) override {
-        if(pcm.getNumChannels()!=2||pcm.getNumSamples()!=frames_){
+        if(pcm.getNumChannels()!=2){
             reprepare_.store(true,std::memory_order_release);pcm.clear();return;
         }
+        if(pcm.getNumSamples()!=frames_){
+            // One anomalous callback must not permanently poison an
+            // otherwise compatible fixed-quantum isolated owner.
+            if(!host_.interruptSilenceTimeline())
+                reprepare_.store(true,std::memory_order_release);
+            quantumMismatch_.store(true,std::memory_order_release);
+            previousWet_=false;remaining_=0;lastL_=lastR_=0.f;
+            pcm.clear();return;
+        }
         if(reprepare_.load(std::memory_order_acquire)){pcm.clear();return;}
+        quantumMismatch_.store(false,std::memory_order_release);
         if(auto* next=offered_.exchange(nullptr,std::memory_order_acq_rel)){
             const bool replaced=host_.replaceFaultedMailbox(next->pcm,vendorLatency_);
             // Release receipt only after host has stopped using old mapping.
@@ -274,7 +284,11 @@ public:
         for(auto& p:parameters_)if(p.dirty){p.dirty=false;++rejectedParameterWrites_;}
         editorCommand_=0;closeRequested_=false;editorWasOpen_=false;captureAfterClose_=false;
         active_->requestTermination();
-        if(active_->running()||Clock::now()<nextAttempt_)return;
+        // Persistent incompatible callbacks stay fail-silent without
+        // launching workers repeatedly. A matching callback permits the
+        // normal checkpoint-based replacement, never a stale wet receipt.
+        if(active_->running()||quantumMismatch_.load(std::memory_order_acquire)||
+           Clock::now()<nextAttempt_)return;
         nextAttempt_=Clock::now()+std::chrono::seconds(2);
         auto candidate=std::make_unique<RuntimeVst3Process>();
         if(candidate->start(executable_,description_,rate_,frames_,checkpoint_))
@@ -385,7 +399,7 @@ private:
     Host host_;
     std::atomic<RuntimeVst3Shared*> offered_{nullptr};
     std::atomic<int> receipt_{0};
-    std::atomic<bool> reprepare_{false};
+    std::atomic<bool> reprepare_{false},quantumMismatch_{false};
     static_assert(std::atomic<RuntimeVst3Shared*>::is_always_lock_free);
     static_assert(std::atomic<int>::is_always_lock_free);
     bool offeredToAudio_=false;
