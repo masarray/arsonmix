@@ -109,8 +109,9 @@ def main():
               const t=range.getBoundingClientRect(),scale=e.closest('.vu-scale').getBoundingClientRect();
               const box=e.closest('.meter-box').getBoundingClientRect();
               return t.width>0&&t.left>=scale.left-1&&t.right<=scale.right+1&&
-                     t.top>=box.top-1&&t.bottom<=box.bottom+1;
+                     t.left>=box.left-1&&t.right<=box.right+1&&t.top>=box.top-1&&t.bottom<=box.bottom+1;
             })"""),"meter tick glyphs must fit their ruler and housing"
+            assert panel.locator(".meter-box").evaluate_all("""es=>es.every(e=>{const b=e.getBoundingClientRect(),l=e.querySelector('.vu-bars').getBoundingClientRect(),r=e.querySelector('.vu-scale').getBoundingClientRect();return l.left>=b.left-1&&l.right<=r.left+1&&r.right<=b.right+1&&r.width>=27;})"""),"LED and ruler rails must stay inside the physical housing"
             # Verify native Canvas actually uses cubic drawing, not only a CSS skin.
             page.evaluate("""()=>{const c=document.querySelector('#mxNativeLimiter canvas').getContext('2d');
               const original=c.bezierCurveTo;window.__limCubicCalls=0;
