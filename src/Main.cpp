@@ -3003,6 +3003,10 @@ private:
     bool fxParameterHotkeyAdmitted(const armix::hotkey::Mapping& mapping) {
         auto target=resolveFxHotkey(mapping.channelId,mapping.insertId,mapping.catalogId);
         if(!target.plugin)return false;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(target.plugin))
+            return isolated->parameterOperationAllowed(mapping.paramId,mapping.operation);
+#endif
         auto* parameter=armix::hotkey::FxParameterPolicy::find(
             target.plugin->getParameters(),mapping.paramId);
         return parameter&&armix::hotkey::FxParameterPolicy::operationAllowed(
@@ -3011,6 +3015,14 @@ private:
     bool applyFxParameterHotkey(const armix::hotkey::Mapping& mapping) {
         auto target=resolveFxHotkey(mapping.channelId,mapping.insertId,mapping.catalogId);
         if(!target.plugin)return false;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(target.plugin)){
+            const bool queued=isolated->queueParameterOperation(mapping.paramId,mapping.operation);
+            if(queued)diagnostics_.record("RUNTIME_VST3_PARAM_QUEUED",
+                mapping.channelId+" / "+mapping.insertId+" / "+mapping.paramId);
+            return queued; // worker readback, not a fabricated applied ACK
+        }
+#endif
         auto* parameter=armix::hotkey::FxParameterPolicy::find(
             target.plugin->getParameters(),mapping.paramId);
         float next=0.f;
@@ -3060,11 +3072,17 @@ private:
         if(current) {
             auto target=resolveFxHotkey(channelId,insertId,catalogId);
             if(target.plugin) {
-                const auto info=armix::hotkey::FxParameterPolicy::browse(
+                auto info=armix::hotkey::FxParameterPolicy::browse(
                     target.plugin->getParameters());
                 juce::Array<juce::var> listed;
-                const auto touched=target.owner->lastTouchedParameter.load(
+                auto touched=target.owner->lastTouchedParameter.load(
                     std::memory_order_acquire);
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+                if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(target.plugin)){
+                    info=isolated->browseParameters();
+                    touched=isolated->lastTouchedParameter();
+                }
+#endif
                 juce::String lastTouchedId;
                 for(const auto& p:info) {
                     auto item=juce::var(new juce::DynamicObject());

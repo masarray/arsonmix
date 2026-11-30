@@ -250,6 +250,31 @@ int main(int argc,char** argv){
         controlOwner->requestEditorClose();
         await([&]{controlOwner->serviceRecovery();return !controlOwner->activeSharedForControl()->editorOpen.load();});
         std::cout<<"FRESH_STATE_RECEIPT_SINGLE_USE_EDITOR_FENCE_PASS\n";
+        // Real vendor stable ID, not a fabricated host-side array index.
+        const auto params=controlOwner->browseParameters();
+        const auto gain=std::find_if(params.begin(),params.end(),[](const auto& p){return p.name=="Gain";});
+        assert(gain!=params.end()&&gain->id.isNotEmpty()&&gain->index==static_cast<int>(index));
+        assert(!controlOwner->queueParameterOperation("wrong-id","SET_FX_PARAM_UP"));
+        assert(!controlOwner->queueParameterOperation(gain->id,"SET_FX_PARAM_TOGGLE"));
+        const auto baseWrites=controlOwner->acceptedParameterWrites();
+        for(int i=0;i<5;++i)assert(controlOwner->queueParameterOperation(gain->id,"SET_FX_PARAM_UP"));
+        assert(controlOwner->requestFreshState()==Fresh::pending);
+        await([&]{controlOwner->serviceRecovery();return controlOwner->acceptedParameterWrites()>baseWrites;});
+        assert(controlOwner->acceptedParameterWrites()==baseWrites+1); // coalesced five presses
+        const auto read=controlOwner->browseParameters();
+        const auto gainRead=std::find_if(read.begin(),read.end(),[&](const auto& p){return p.id==gain->id;});
+        assert(gainRead!=read.end()&&std::abs(gainRead->normalized-.75f)<1.e-5f);
+        tick(.125f);ready();tick(.125f);ready();tick(.125f);ready();
+        exact(l,.375f);exact(r,-.375f);
+        await([&]{controlOwner->serviceRecovery();return controlOwner->requestFreshState()==Fresh::ready;});
+        juce::MemoryBlock edited;
+        assert(lease->tryCaptureState(edited)&&edited!=captured);
+        for(int i=0;i<5;++i)assert(controlOwner->queueParameterOperation(gain->id,"SET_FX_PARAM_DOWN"));
+        await([&]{controlOwner->serviceRecovery();return controlOwner->acceptedParameterWrites()==baseWrites+2;});
+        tick(.125f);ready();tick(.125f);ready();tick(.125f);ready();
+        exact(l,.25f);exact(r,-.25f);
+        assert(controlOwner->rejectedParameterWrites()==0);
+        std::cout<<"ISOLATED_STABLE_ID_HOTKEY_COALESCED_READBACK_PCM_STATE_PASS\n";
         // Bypass stays continuous; re-enable does not revive stale PCM.
         assert(bank.setInsertBypass(1,1,affected.id,0,lease->instanceId,true));
         for(int i=0;i<16;++i){tick(.125f);ready();}

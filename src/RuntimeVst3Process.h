@@ -6,6 +6,7 @@
 #include "VstBusLayout.h"
 #include "Vst3ScanIsolation.h"
 #include "NativePresetArchive.h"
+#include "NativeFxParameterHotkey.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <atomic>
 #include <chrono>
@@ -17,7 +18,7 @@ namespace armix::vst {
 // Actual VST3 worker transport. No device manager, secondary mixer, updater
 // or WebView in this process. This is not a privilege/security sandbox.
 struct RuntimeVst3Shared final {
-    static constexpr std::uint32_t protocol=0x41525833u;
+    static constexpr std::uint32_t protocol=0x41525834u;
     static constexpr std::size_t maxFrames=8192;
     enum Status : std::uint32_t { starting, ready, failed, stopped };
     std::uint32_t version=protocol,frames=0;
@@ -31,10 +32,25 @@ struct RuntimeVst3Shared final {
     std::atomic<std::uint32_t> messageHeartbeat{0},editorAvailable{0},editorOpen{0};
     std::uint32_t controlKind=readParameter,controlIndex=0;
     float controlValue=0.f,controlReadback=0.f;
-    std::uint64_t controlSequence=0,controlReceipt=0;
+    std::uint64_t controlSequence=0,controlReceipt=0,stateRevision=0;
+    // Parameter readbacks are scalar receipts, not PCM or a second command
+    // queue. Worker listeners may run on its DSP thread; lock-free stores only.
+    static constexpr int maxParameters=armix::hotkey::FxParameterPolicy::maxParameters;
+    std::array<std::atomic<float>,maxParameters> parameterValues{};
+    std::atomic<std::uint64_t> parameterRevision{0};
+    std::atomic<int> lastTouched{-1};
+    static_assert(std::atomic<float>::is_always_lock_free);
+    static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
+    static_assert(std::atomic<int>::is_always_lock_free);
     RuntimeFxMailbox<maxFrames> pcm;
 };
 using RuntimeVst3ProcessTransport=RuntimeFxProcessWin<RuntimeVst3Shared>;
+struct RuntimeParameterIdentity {
+    juce::String id,name;
+    int index=-1,steps=0;
+    bool discrete=false;
+    bool operator==(const RuntimeParameterIdentity&) const = default;
+};
 inline constexpr const char* runtimeVst3WorkerFlag="--arsonmix-vst3-runtime-worker";
 inline bool validRuntimeNonce(const juce::String& nonce) {
     return nonce.length()==32&&nonce.retainCharacters("0123456789abcdefABCDEF")==nonce;
@@ -126,7 +142,35 @@ public:
         std::uint64_t sequence=0;
         float value=0.f;
         juce::MemoryBlock state;
+        std::uint64_t stateRevision=0;
     };
+    // Startup metadata is read once per generation. Only the existing
+    // stable-ID hotkey surface is exposed (no invented vendor text/units).
+    bool readParameterIdentities(std::vector<RuntimeParameterIdentity>& out) const {
+        if(!ready())return false;
+        const auto file=directory_.getChildFile("parameters.xml");
+        juce::String xml;
+        if(file.isSymbolicLink()||!storage::BoundedDataInput::text(file,256*1024,xml)||xml.contains("<!"))return false;
+        auto root=juce::XmlDocument::parse(xml);
+        if(!root||!root->hasTagName("PARAMETERS")||
+           root->getNumChildElements()>RuntimeVst3Shared::maxParameters)return false;
+        const auto count=shared()->parameterCount.load(std::memory_order_acquire);
+        std::vector<RuntimeParameterIdentity> staged;
+        for(auto* node=root->getFirstChildElement();node;node=node->getNextElement()){
+            RuntimeParameterIdentity item{node->getStringAttribute("id"),node->getStringAttribute("name"),
+                node->getIntAttribute("index",-1),node->getIntAttribute("steps",0),
+                node->getBoolAttribute("discrete")};
+            if(!node->hasTagName("P")||node->getNumChildElements()!=0||
+               !armix::hotkey::FxParameterPolicy::validId(item.id)||item.name.length()>100||
+               item.index<0||item.index>=RuntimeVst3Shared::maxParameters||
+               static_cast<std::uint32_t>(item.index)>=count||item.steps<1||
+               std::any_of(staged.begin(),staged.end(),[&](const auto& p){return p.id==item.id||p.index==item.index;}))
+                return false;
+            staged.push_back(std::move(item));
+        }
+        out=std::move(staged);
+        return true;
+    }
     // CONTROL only, never wait on the worker or overwrite a pending command.
     // For a timeout, retire the generation before starting another worker.
     bool beginControl(RuntimeVst3Shared::Control kind,std::uint32_t index=0,float value=0.f) {
@@ -175,6 +219,7 @@ public:
                 if(file.isSymbolicLink()||!storage::BoundedDataInput::read(file,
                    static_cast<juce::int64>(storage::NativePresetArchive::maxStateBytes),out.state,true))
                     out.result=ControlResult::rejected;
+                out.stateRevision=s->stateRevision;
                 (void)file.deleteFile();
             }else if(controlKind_==RuntimeVst3Shared::readParameter||
                      controlKind_==RuntimeVst3Shared::writeParameter) {
@@ -221,7 +266,7 @@ private:
 // Worker lifetime: vendor construction, state, and teardown on its own
 // JUCE message thread; actual processBlock on its own DSP thread.
 // Parent may kill the whole job if any of these vendor calls never returns.
-class RuntimeVst3Worker final : private juce::Timer {
+class RuntimeVst3Worker final : private juce::Timer, private juce::AudioProcessorListener {
 public:
     static bool isWorker(const juce::StringArray& args) {
         return !args.isEmpty()&&args[0]==runtimeVst3WorkerFlag;
@@ -237,9 +282,41 @@ public:
         if(shared_)shared_->stopRequested.store(1,std::memory_order_release);
         if(dsp_.joinable())dsp_.join(); // child only; parent never joins vendor thread
         closeOwnedEditor(); // always before plugin release/destruction
+        if(plugin_&&listening_)plugin_->removeListener(this);
         if(plugin_)try{plugin_->releaseResources();}catch(...){}
     }
 private:
+    void audioProcessorParameterChanged(juce::AudioProcessor*,int index,float value) override {
+        if(index>=0&&index<RuntimeVst3Shared::maxParameters)
+            shared_->parameterValues[static_cast<std::size_t>(index)].store(value,std::memory_order_release);
+        shared_->parameterRevision.fetch_add(1,std::memory_order_release);
+    }
+    void audioProcessorChanged(juce::AudioProcessor*,const juce::AudioProcessorListener::ChangeDetails&) override {}
+    void audioProcessorParameterChangeGestureBegin(juce::AudioProcessor*,int index) override {
+        if(!hostWrite_.load(std::memory_order_relaxed))
+            shared_->lastTouched.store(index,std::memory_order_release);
+    }
+    bool publishParameterIdentities() {
+        const auto& params=plugin_->getParameters();
+        shared_->parameterCount.store(static_cast<std::uint32_t>(params.size()),std::memory_order_relaxed);
+        juce::XmlElement root("PARAMETERS");
+        // Match the existing hotkey budget and fail closed on ambiguous IDs.
+        if(params.size()<=RuntimeVst3Shared::maxParameters){
+            const auto browsed=armix::hotkey::FxParameterPolicy::browse(params);
+            for(const auto& p:browsed){
+                auto* node=root.createNewChildElement("P");
+                node->setAttribute("id",p.id);node->setAttribute("name",p.name);
+                node->setAttribute("index",p.index);node->setAttribute("steps",p.steps);
+                node->setAttribute("discrete",params[p.index]->isDiscrete());
+                shared_->parameterValues[static_cast<std::size_t>(p.index)].store(p.normalized,std::memory_order_relaxed);
+            }
+        }
+        const auto xml=root.toString();
+        if(xml.getNumBytesAsUTF8()>256*1024||
+           !directory_.getChildFile("parameters.xml").replaceWithText(xml))return false;
+        plugin_->addListener(this);listening_=true;
+        return true;
+    }
     class EditorWindow final : public juce::DocumentWindow {
     public:
         EditorWindow(const juce::String& name,juce::AudioProcessorEditor& editor,
@@ -317,7 +394,7 @@ private:
             if(latency<0||!RuntimeFxHost<RuntimeVst3Shared::maxFrames>::preparedLatency(
                     shared_->frames,static_cast<std::uint32_t>(latency)))return false;
             shared_->latency.store(static_cast<std::uint32_t>(latency),std::memory_order_relaxed);
-            shared_->parameterCount.store(static_cast<std::uint32_t>(plugin_->getParameters().size()),std::memory_order_relaxed);
+            if(!publishParameterIdentities())return false;
             shared_->editorAvailable.store(plugin_->hasEditor()?1u:0u,std::memory_order_relaxed);
             midi_.ensureSize(1024);
             dsp_=std::thread([this]{process();});
@@ -353,8 +430,11 @@ private:
             const auto kind=shared_->controlKind;
             if(kind==RuntimeVst3Shared::captureState){
                 juce::MemoryBlock state;
+                const auto revision=shared_->parameterRevision.load(std::memory_order_acquire);
                 plugin_->getStateInformation(state);
-                if(state.getSize()<=storage::NativePresetArchive::maxStateBytes) {
+                if(revision==shared_->parameterRevision.load(std::memory_order_acquire)&&
+                   state.getSize()<=storage::NativePresetArchive::maxStateBytes) {
+                    shared_->stateRevision=revision;
                     const auto file=directory_.getChildFile("captured-state.bin");
                     ok=!file.isSymbolicLink()&&file.replaceWithData(state.getData(),state.getSize());
                 }
@@ -369,11 +449,22 @@ private:
                     auto* parameter=params[static_cast<int>(index)];
                     if(parameter){
                         const auto value=shared_->controlValue;
-                        if(kind==RuntimeVst3Shared::writeParameter&&std::isfinite(value)&&value>=0.f&&value<=1.f)
+                        if(kind==RuntimeVst3Shared::writeParameter&&std::isfinite(value)&&value>=0.f&&value<=1.f){
+                            struct WriteGuard {
+                                std::atomic<bool>& flag;
+                                explicit WriteGuard(std::atomic<bool>& f):flag(f){flag.store(true,std::memory_order_relaxed);}
+                                ~WriteGuard(){flag.store(false,std::memory_order_relaxed);}
+                            } guard(hostWrite_);
                             parameter->setValueNotifyingHost(value);
+                            // Some vendors do not echo a host-originated setter
+                            // through AudioProcessorListener. Read back below.
+                            shared_->parameterRevision.fetch_add(1,std::memory_order_release);
+                        }
                         if(kind==RuntimeVst3Shared::readParameter||(std::isfinite(value)&&value>=0.f&&value<=1.f)){
                             shared_->controlReadback=parameter->getValue();
                             ok=std::isfinite(shared_->controlReadback)&&shared_->controlReadback>=0.f&&shared_->controlReadback<=1.f;
+                            if(ok&&index<RuntimeVst3Shared::maxParameters)
+                                shared_->parameterValues[index].store(shared_->controlReadback,std::memory_order_release);
                         }
                     }
                 }
@@ -406,7 +497,8 @@ private:
     std::unique_ptr<EditorWindow> editorWindow_;
     juce::MidiBuffer midi_;
     std::thread dsp_;
-    std::atomic<bool> finished_{false};
+    std::atomic<bool> finished_{false},hostWrite_{false};
+    bool listening_=false;
 };
 } // namespace armix::vst
 #endif
