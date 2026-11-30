@@ -91,7 +91,7 @@ def main():
             reply(settings,6)
             page.wait_for_function("()=>document.querySelector('#mxNativeLimiter .mx-lim-status').textContent.includes('accepted')")
             assert gain.input_value()=="6.1"
-            panel.locator("[data-lock]").check()
+            panel.locator("[data-lock]").click()
             lock=request("nativeLimiterCommand")
             assert lock["operation"]=="delivery" and lock["delivery"]["outputLock"]
             delivery["outputLock"]=True
@@ -120,14 +120,14 @@ def main():
             page.wait_for_function("id=>document.querySelector('#mxNativeLimiter [data-preset]').value==='user:'+id",arg=user_id)
             assert panel.locator('[data-knob="releaseMs"] input').is_visible()
             # Restore auto using real control; factory/user state remains accepted only on reply.
-            panel.locator("[data-auto]").check()
+            panel.locator("[data-auto]").click()
             auto=request("nativeLimiterCommand")
             assert auto["settings"]["autoRelease"]
             settings={**auto["settings"]};preset_index=-1
             emit(page,"arMixBuiltinLimiterAck",{**auto,"status":"QUEUED"})
             reply(settings)
             assert panel.locator(".mx-lim-auto-value").is_visible()
-            panel.locator("[data-pin]").check()
+            panel.locator("[data-pin]").click()
             pin=request("nativeLimiterCommand");assert pin["operation"]=="pin" and pin["value"]
             pinned=True;emit(page,"arMixBuiltinLimiterAck",{**pin,"status":"APPLIED"});reply(settings)
             assert panel.locator("[data-pin]").is_checked()
