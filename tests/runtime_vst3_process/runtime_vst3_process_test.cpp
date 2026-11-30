@@ -235,6 +235,17 @@ int main(int argc,char** argv){
         assert(showStore.load(restoredDocument,binaries,&readGeneration).isEmpty());
         assert(readGeneration==versionGeneration&&restoredDocument.masterGain==.4f);
         assert(showStore.recoverPrevious().isNotEmpty()); // valid HEAD wins
+        const auto generation=showFolder.getChildFile("MixerSession").getChildFile("versions")
+            .getChildFile(versionGeneration);
+        const auto blobRoot=generation.getChildFile("blobs");
+        const auto marker=generation.getChildFile("blob-layout");
+        const bool compact=blobRoot.getFullPathName().getNumBytesAsUTF8()+1u+68u+32u>=260u;
+        assert(marker.existsAsFile()==compact);
+        if(compact)assert(marker.loadFileAsString().trim()=="ordinal-v1");
+        const auto versionBlob=blobRoot.getChildFile(compact?juce::String("0.bin"):binary.sha256+".bin");
+        assert(versionBlob.existsAsFile()&&versionBlob.appendText("CORRUPTED"));
+        assert(showStore.load(restoredDocument,binaries).isNotEmpty());
+        assert(restoredDocument.masterGain==.4f&&binaries.size()==1&&binaries[0].bytes==binary.bytes);
         assert(showFolder.getChildFile("MixerSession").getChildFile("HEAD").replaceWithText("damaged"));
         assert(showStore.recoverPrevious(restoredDocument,binaries).isEmpty());
         assert(armix::session::Codec::encode(restoredDocument)==original);

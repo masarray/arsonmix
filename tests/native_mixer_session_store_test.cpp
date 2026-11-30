@@ -3692,9 +3692,12 @@ int main(){
     assert(head.loadFileAsString().trim()==firstId);
     assert(head.replaceWithText(secondId+"\n")); // restore original test pointer
     assert(store.load(loaded,readback).isEmpty()&&loaded.masterGain==.35f);
-    const auto vendor=studio.getChildFile("MixerSession").getChildFile("versions")
-        .getChildFile(secondId).getChildFile("blobs")
-        .getChildFile(binary.sha256+".bin");
+    const auto generationBlob=[&](const juce::File& root,const juce::String& id){
+        const auto gen=root.getChildFile("versions").getChildFile(id);
+        const bool compact=gen.getChildFile("blob-layout").existsAsFile();
+        return gen.getChildFile("blobs").getChildFile(compact?juce::String("0.bin"):binary.sha256+".bin");
+    };
+    const auto vendor=generationBlob(studio.getChildFile("MixerSession"),secondId);
     assert(vendor.appendText("CORRUPTED"));
     assert(store.load(loaded,readback).isNotEmpty());
     assert(loaded.masterGain==.35f); // rejection did not replace output
@@ -3710,8 +3713,7 @@ int main(){
     assert(readback[0].bytes==binary.bytes);
     assert(!store.recoverPrevious().isEmpty());
     // A broken PREVIOUS can neither publish HEAD nor replace caller state.
-    const auto oldVendor=studio.getChildFile("MixerSession").getChildFile("versions")
-        .getChildFile(firstId).getChildFile("blobs").getChildFile(binary.sha256+".bin");
+    const auto oldVendor=generationBlob(studio.getChildFile("MixerSession"),firstId);
     assert(oldVendor.appendText("CORRUPTED"));
     checkpoint=Recovery::read(store,false,rejectedRecovery,rejectedStates,failedRetainedRead);
     assert(checkpoint.source==Recovery::Source::head && checkpoint.error.isNotEmpty());
@@ -3726,8 +3728,7 @@ int main(){
     assert(archived.isDirectory()&&!store.exists());
     assert(archived.getChildFile("HEAD").loadFileAsString().trim()==firstId);
     assert(archived.getChildFile("PREVIOUS").existsAsFile());
-    assert(archived.getChildFile("versions").getChildFile(firstId).getChildFile("blobs")
-        .getChildFile(binary.sha256+".bin").existsAsFile());
+    assert(generationBlob(archived,firstId).existsAsFile());
     assert(keep.loadFileAsString()=="preserve");
     juce::File again;
     assert(store.quarantineForStartupRecovery(again).isEmpty()&&again==juce::File{});

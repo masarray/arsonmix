@@ -85,12 +85,35 @@ public:
         if(!stage.getChildFile("mixer.json").replaceWithText(json)||
            !stage.getChildFile("mixer.sha256").replaceWithText(checksum))
             return "Cannot write mixer document or checksum";
-        for(const auto& state:states) {
-            const auto path=payload.getChildFile(state.sha256.toLowerCase()+".bin");
-            if(!path.replaceWithData(state.bytes.getData(),state.bytes.getSize())||
-               path.getSize()!=static_cast<juce::int64>(state.bytes.getSize())||
+        // Legacy hash filenames remain unchanged for short paths. On deep
+        // Windows/portable roots the hash plus TemporaryFile suffix can
+        // exceed MAX_PATH even though the generation directory is valid.
+        // Use deterministic ordinals of the FULL sorted SHA manifest only
+        // when necessary; document/schema, hashes and atomic HEAD are unchanged.
+        const bool compact=needsCompactBlobPaths(payload);
+        if(compact&&!stage.getChildFile("blob-layout").replaceWithText("ordinal-v1\n"))
+            return "Cannot stage compact mixer blob layout";
+        std::vector<const armix::shows::BinaryState*> ordered;
+        ordered.reserve(states.size());
+        for(const auto& state:states)ordered.push_back(&state);
+        std::sort(ordered.begin(),ordered.end(),[](const auto* a,const auto* b){
+            return a->sha256<b->sha256;
+        });
+        for(std::size_t i=0;i<ordered.size();++i){
+            const auto& state=*ordered[i];
+            const auto path=payload.getChildFile(blobFileName(state.sha256,i,compact));
+            // The generation directory is private staging, not yet visible
+            // from HEAD. No extra TemporaryFile or duplicate copy is needed.
+            auto output=path.createOutputStream();
+            if(!output||!output->openedOk()||
+               !output->write(state.bytes.getData(),state.bytes.getSize()))
+                return "Cannot write staged vendor state; verify storage path and permissions";
+            output->flush();
+            if(output->getStatus().failed())return "Cannot flush staged vendor state";
+            output.reset();
+            if(path.getSize()!=static_cast<juce::int64>(state.bytes.getSize())||
                !juce::SHA256(path).toHexString().equalsIgnoreCase(state.sha256))
-                return "Cannot durably stage verified vendor state";
+                return "Cannot verify staged vendor state";
         }
         MixerSessionDocument reread;
         std::vector<armix::shows::BinaryState> copies;
@@ -428,6 +451,14 @@ private:
         doc=std::move(candidate);
         return OverlayResult::applied;
     }
+    static bool needsCompactBlobPaths(const juce::File& payload) noexcept {
+        // UTF-8 byte count is conservative for Windows UTF-16 path length.
+        // Allow room for the legacy name, separator and temporary suffix.
+        return payload.getFullPathName().getNumBytesAsUTF8()+1u+68u+32u>=260u;
+    }
+    static juce::String blobFileName(const juce::String& hash,std::size_t ordinal,bool compact) {
+        return compact?juce::String(static_cast<int>(ordinal))+".bin":hash+".bin";
+    }
     static bool safeHash(const juce::String& hash) {
         return hash.length()==64 && hash.containsOnly("0123456789abcdef");
     }
@@ -476,11 +507,20 @@ private:
         std::set<juce::String> hashes;
         for(const auto& insert:doc.inserts)hashes.insert(insert.sha256);
         if(hashes.size()>maxStates)return "Mixer vendor state reference count exceeded";
+        const auto layout=generation.getChildFile("blob-layout");
+        bool compact=false;
+        if(layout.exists()||layout.isSymbolicLink()){
+            juce::String mode;
+            if(!Input::managedPath(root,layout)||!Input::text(layout,32,mode)||
+                mode.trim()!="ordinal-v1")return "Invalid mixer blob layout";
+            compact=true;
+        }
         std::vector<armix::shows::BinaryState> binaries;
         juce::int64 total=0;
+        std::size_t ordinal=0;
         for(const auto& hash:hashes) {
             if(!safeHash(hash))return "Unsafe mixer state hash";
-            const auto file=generation.getChildFile("blobs").getChildFile(hash+".bin");
+            const auto file=generation.getChildFile("blobs").getChildFile(blobFileName(hash,ordinal++,compact));
             if(!file.existsAsFile()||file.getSize()<0||file.getSize()>maxState)
                 return "Mixer VST3 state missing or oversized";
             if(!Input::managedPath(root,file))return "Unsafe mixer blob path";

@@ -1071,3 +1071,14 @@ test('canonical session manifest validates each owner once and commit verifies w
  assert.match(store,/readGeneration\(versions\.getChildFile\(previous\),older,oldStates,true,false\)/);
  assert.match(store,/if\(retainBlobs\)binaries\.push_back\(std::move\(blob\)\)/);
 });
+
+test('deep Windows Show roots retain full SHA verification with bounded compact blob paths',()=>{
+ const store=read('src/NativeMixerSessionStore.h');
+ assert.match(store,/getNumBytesAsUTF8\(\)\+1u\+68u\+32u>=260u/);
+ assert.match(store,/stage\.getChildFile\("blob-layout"\)\.replaceWithText\("ordinal-v1\\n"\)/);
+ assert.match(store,/return a->sha256<b->sha256/);
+ assert.match(store,/blobFileName\(state.sha256,i,compact\)/);
+ assert.match(store,/blobFileName\(hash,ordinal\+\+,compact\)/);
+ assert.match(store,/mode.trim\(\)!="ordinal-v1"\)return "Invalid mixer blob layout"/);
+ assert.match(store,/juce::SHA256\(blob.bytes\).toHexString\(\)!=hash/);
+});
