@@ -3381,16 +3381,6 @@ public:
         if(fx.processFaulted())return DetachedMailbox::unsupported;
         if(!fx.nativeControl||fx.nativeControl->stateSnapshotQuiescent())
             return DetachedMailbox::ready;
-#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-        if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(fx.processor.get())){
-            using Fresh=armix::vst::RuntimeVst3GraphProcessor::FreshState;
-            try{
-                const auto result=isolated->prepareDetachedStateCapture();
-                return result==Fresh::ready?DetachedMailbox::ready:
-                    result==Fresh::pending?DetachedMailbox::retry:DetachedMailbox::unsupported;
-            }catch(...){return DetachedMailbox::unsupported;}
-        }
-#endif
         using namespace armix::builtin_fx;
         const bool supported=settleDetachedMailbox<ChannelEqProcessor>(fx) ||
             settleDetachedMailbox<GraphicEq31Processor>(fx) ||
@@ -3418,13 +3408,30 @@ public:
             if(!owner||!*owner||!(*owner)->processor||(*owner)->catalogId.isEmpty())
                 return "Native FX lease missing during capture";
             if(!retainedCaptureCurrent(c))return "Audio connection changed; retry offline FX";
-            const auto settlement=settleDetachedNativeFx(**owner);
-            if(settlement==DetachedMailbox::retry)return {}; // bounded next CONTROL turn
-            if(settlement==DetachedMailbox::unsupported)
-                return "FX state not safely quiescent: "+(*owner)->catalogId;
             juce::MemoryBlock bytes;
-            if(!(*owner)->tryCaptureState(bytes))
-                return "VST3 state not quiescent: "+(*owner)->catalogId;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+            if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>((*owner)->processor.get())){
+                // Both permits remain held across the receipt and binary
+                // copy. Only this detached path may capture a latency-
+                // revoked worker; live Save/Show still rejects its state.
+                armix::rt::RealtimeRenderPermit processorPermit((*owner)->processing);
+                if(!processorPermit)return {};
+                if((*owner)->processFaulted())return "FX process faulted: "+(*owner)->catalogId;
+                using Fresh=armix::vst::RuntimeVst3GraphProcessor::FreshState;
+                const auto state=isolated->captureDetachedState(bytes);
+                if(state==Fresh::pending)return {};
+                if(state!=Fresh::ready||bytes.isEmpty()||bytes.getSize()>8U*1024U*1024U)
+                    return "FX state not safely quiescent: "+(*owner)->catalogId;
+            }else
+#endif
+            {
+                const auto settlement=settleDetachedNativeFx(**owner);
+                if(settlement==DetachedMailbox::retry)return {}; // bounded next CONTROL turn
+                if(settlement==DetachedMailbox::unsupported)
+                    return "FX state not safely quiescent: "+(*owner)->catalogId;
+                if(!(*owner)->tryCaptureState(bytes))
+                    return "VST3 state not quiescent: "+(*owner)->catalogId;
+            }
             if(!retainedCaptureCurrent(c))return "Audio connection changed; retry offline FX";
             c.total+=static_cast<juce::int64>(bytes.getSize());
             if(c.total>128LL*1024LL*1024LL)return "Native mixer vendor-state budget exceeded";

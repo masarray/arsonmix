@@ -217,7 +217,12 @@ test('fixed quantum isolated owners are never reused at incompatible device peri
   const lab=read('src/LiveDryRoutingLab.h');
   assert.match(lab,/proxy&&!proxy->preparedQuantumMatches\(frames\)/);
   assert.equal([...lab.matchAll(/if\(!acceptsRetainedRuntimeQuantum\(deviceFrames\)\)return false;/g)].length,2);
-  assert.match(lab,/isolated->prepareDetachedStateCapture\(\)/);
+  assert.match(lab,/isolated->captureDetachedState\(bytes\)/);
+  const proxy=read('src/RuntimeVst3GraphProcessor.h');
+  const detached=proxy.split('FreshState captureDetachedState(')[1].split('bool needsReprepare()')[0];
+  assert.match(detached,/const auto status=prepareDetachedStateCapture\(\)/);
+  assert.match(detached,/if\(pending_\)discardLatencyCandidate\(\)/);
+  assert.match(detached,/latencyFromCheckpoint_\|\|!active_->ready\(\)/);
   assert.match(main,/if\(!engine_\.retainedFxSafeForAutomaticCapture\(\)\)return;/);
 });
 
