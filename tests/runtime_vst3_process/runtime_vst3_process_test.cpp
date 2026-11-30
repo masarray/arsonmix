@@ -592,18 +592,21 @@ int main(int argc,char** argv){
                 slotState(latencyShared->pcm,Box::ready)||slotState(latencyShared->pcm,Box::failed);});
             return latencyShared->pcm.latencyChanged.load(std::memory_order_acquire)!=0;
         });
+        // Device detaches immediately after the real worker notification,
+        // before AUDIO has observed the latency revocation. No new callback
+        // or speculative old-format worker is needed for fresh capture.
+        assert(controlOwner->fault()==Host::Fault::none);
+        juce::MemoryBlock detachedLatency;
+        await([&]{return controlOwner->captureDetachedState(detachedLatency)==Fresh::ready;},20s);
+        assert(!detachedLatency.isEmpty()&&!controlOwner->stateSnapshotQuiescent());
+        assert(controlOwner->requestFreshState()==Fresh::rejected);
+        juce::MemoryBlock liveRejected;
+        assert(!lease->tryCaptureState(liveRejected)&&liveRejected.isEmpty());
+        // Resume the old callback only for the existing live recovery test.
         tick(.125f);
         controlOwner->serviceRecovery();
         assert(controlOwner->needsReprepare()&&controlOwner->fault()==Host::Fault::latencyChanged);
         assert(bank.latencySamples(affected.id)==64);
-        // Device detaches here: no AUDIO callback can consume a new worker.
-        // Live Show must still fail closed; detached capture preserves the
-        // actual edited vendor state, then prepares at a different format.
-        assert(controlOwner->requestFreshState()==Fresh::rejected);
-        juce::MemoryBlock detachedLatency;
-        assert(!lease->tryCaptureState(detachedLatency));
-        await([&]{return controlOwner->captureDetachedState(detachedLatency)==Fresh::ready;},20s);
-        assert(!detachedLatency.isEmpty()&&!controlOwner->stateSnapshotQuiescent());
         auto detachedWorker=std::make_unique<RuntimeVst3Process>();
         assert(detachedWorker->start(workerExecutable,desc,44100.,128,detachedLatency));
         await([&]{return detachedWorker->serviceStartup();},15s);

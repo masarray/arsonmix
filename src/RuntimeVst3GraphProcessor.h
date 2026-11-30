@@ -230,20 +230,29 @@ public:
         out.reset();
         if(reprepare_.load(std::memory_order_acquire))return FreshState::rejected;
         if(offeredToAudio_){
-            // No AUDIO reader can enter under the caller's permits. If
-            // still offered, revoke the unconsumed pointer before retiring
-            // its mapping; otherwise settle the exact adoption receipt.
-            if(offered_.exchange(nullptr,std::memory_order_acq_rel)){
-                offeredToAudio_=false;discardLatencyCandidate();
-            }else{
+            // No AUDIO reader can enter under the caller's permits. Settle
+            // a completed adoption first. Otherwise only revoke a latency
+            // candidate if its ORIGINAL authoritative source is still
+            // healthy. Preserve a normal crash-recovery offer for reattach.
+            if(receipt_.load(std::memory_order_acquire)!=0){
                 serviceRecovery();
                 if(offeredToAudio_)return FreshState::pending;
+            }else{
+                if(!latencyReprepare_.load(std::memory_order_acquire)||
+                   latencyFromCheckpoint_||!active_->ready())return FreshState::rejected;
+                if(!offered_.exchange(nullptr,std::memory_order_acq_rel))return FreshState::pending;
+                offeredToAudio_=false;discardLatencyCandidate();
             }
         }
         const bool latency=latencyReprepare_.load(std::memory_order_acquire)||
             active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire);
         if(!latency){
             const auto status=prepareDetachedStateCapture();
+            // A vendor notification may have arrived during the control
+            // poll, after the initial latency test. Retry the detached path.
+            if(status==FreshState::rejected&&!reprepare_.load(std::memory_order_acquire)&&
+               latencyReprepare_.load(std::memory_order_acquire)&&active_->ready())
+                return FreshState::pending;
             if(status==FreshState::ready)getStateInformation(out);
             return status;
         }
