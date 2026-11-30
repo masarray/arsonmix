@@ -2351,8 +2351,9 @@ public:
             armix::mixer::ChannelId channel,int physicalLeft,
             int physicalRight,bool stereo,bool outputsDisarmed=false,
             const std::function<void()>& beforePublish={},
-            bool musicPlayer=false) {
+            std::uint64_t virtualDeckId=0) {
         using namespace armix::mixer;
+        const bool musicPlayer=virtualDeckId!=0; // legacy internal stereo PCM format
         NativeBusResult reply{};
         reply.pcmRevision=nativeAccepted_.pcmRevision;
         reply.rosterRevision=nativeAccepted_.graph.roster.revision();
@@ -2370,7 +2371,7 @@ public:
         // PLAYER A is an internal stereo PCM decoder, NOT a device ordinal.
         // The one accepted ChannelId source transaction replaces (never
         // sums with) the physical source on the requested INPUT channel.
-        if(musicPlayer && (physicalLeft!=-1 || physicalRight!=-1 || !stereo)) {
+        if(virtualDeckId>2 || (musicPlayer && (physicalLeft!=-1 || physicalRight!=-1 || !stereo))) {
             reply.error="PLAYER_SOURCE_REQUIRES_INTERNAL_STEREO";return reply;
         }
         const bool disconnect=!musicPlayer&&!stereo&&
@@ -2391,16 +2392,16 @@ public:
             auto request=nativeAccepted_.graph.request;
             auto& inputs=request.sources;
             inputs.erase(std::remove_if(inputs.begin(),inputs.end(),
-                [channel,musicPlayer](const auto& p) {
+                [channel,musicPlayer,virtualDeckId](const auto& p) {
                     // The decoder is pulled once per audio callback. Never
                     // leave a second PLAYER A source attached to MUSIC/MAIN.
                     return p.id==channel ||
                         (musicPlayer && p.kind==DynamicSourceKind::playerDeck &&
-                         p.deckId==1);
+                         p.deckId==virtualDeckId);
                 }),inputs.end());
             if(musicPlayer) {
                 inputs.push_back({channel,-1,-1,true,
-                    DynamicSourceKind::playerDeck,1});
+                    DynamicSourceKind::playerDeck,virtualDeckId});
             } else if(!disconnect) {
                 DynamicSourcePatch patch;
                 patch.id=channel;patch.inputL=l;patch.inputR=stereo?r:-1;

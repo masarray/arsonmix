@@ -3079,6 +3079,7 @@ private:
         if(mapping.operation=="PANIC_MUTE") {
             // PANIC is explicit user intent, unlike device stop/restart.
             operatorOutputMuted_=true;
+            engine_.soundPadStopAll();
             pendingVendorStream_.reset();
             cancelSecondaryContinuity();
             cancelStartupSecondaryPreparation();
@@ -10148,7 +10149,7 @@ private:
                 (mode=="NONE"||mode=="MONO"||mode=="STEREO"||player)&&
                 (mode!="NONE"||(left==-1&&right==-1))&&
                 (mode!="MONO"||right==-1)&&
-                (player?(left==-1&&right==-1&&deck=="1"):deck.isEmpty())&&
+                (player?(left==-1&&right==-1&&(deck=="1"||deck=="2")):deck.isEmpty())&&
                 input&&
                 snap.getProperty("device",{}).getProperty("epoch","").toString()==rawEp.toString()&&
                 graph.getProperty("revision","").toString()==rawRev.toString()&&
@@ -10163,7 +10164,7 @@ private:
                 result=withNativeTopologyContinuity(ep,rev,mode!="NONE",[&]{
                     return engine_.patchNativeInputSource(ep,rev,roster,
                         armix::mixer::ChannelId{id},left,right,
-                        mode=="STEREO"||player,player);
+                        mode=="STEREO"||player,player?(deck=="2"?2u:1u):0u);
                 });
             }
             auto ack=std::make_unique<juce::DynamicObject>();
@@ -12158,7 +12159,7 @@ private:
             if (fault.isEmpty()) {
                 operatorOutputMuted_=!arm; // an explicit user control, not setup mute
                 autoMainEpoch_=0;
-                if(!arm)engine_.cancelAsioResetMonitorIntent();
+                if(!arm){engine_.soundPadStopAll();engine_.cancelAsioResetMonitorIntent();}
                 engine_.setMonitorEnabled(arm);
                 diagnostics_.record("OUTPUT_MUTE",arm?"OFF":"ON");
             }

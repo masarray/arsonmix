@@ -189,7 +189,7 @@
         const port=logical?.ports?.find?.(p=>p.id===ref?.portId);
         const state=port?port.name+(ref.state==="NEEDS_REMAP"?" · Needs remap":""):
           src?.bindingState==="NEEDS_REMAP"?"Needs remap":
-          src?.sourceFormat==="PLAYER"?"Music Player":choice?"":"Other source";
+          src?.sourceFormat==="PLAYER"?(src.playerDeckId==="2"?"SoundPad":"Music Player"):choice?"":"Other source";
         rows.push({id:ch.id,name:ch.name,editable:true,
           format:ch.processingFormat,selected:choice?.label||null,
           cells:choice?map(choice.left,choice.right,choice.mode==="MONO"):map(-1,-1),state});

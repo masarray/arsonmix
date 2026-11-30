@@ -105,6 +105,13 @@ public:
         if(s.epoch!=ep){s.epoch=ep;s.active=0;s.lastTrigger.fill(0);}
         out=s;return true;
     }
+    // AUDIO only: idle branch avoids clearing unused PCM scratch, and still
+    // services epoch invalidation and a STOP even when no voice is active.
+    bool hasWork() const noexcept {
+        return rtMask_!=0 || rtEpoch_!=epoch() ||
+            read_.load(std::memory_order_relaxed)!=write_.load(std::memory_order_acquire) ||
+            seenStop_!=stopThrough_.load(std::memory_order_acquire);
+    }
     // AUDIO only. Return false for invalid scratch without consuming commands.
     bool render(float* left,float* right,std::size_t frames) noexcept {
         if(!left||!right||left==right||!frames)return false;
