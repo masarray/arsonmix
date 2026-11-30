@@ -4,6 +4,7 @@
 #include "RuntimeVst3Process.h"
 #include "../engine/core/RealtimeNativeFxControl.h"
 #include <stdexcept>
+#include <utility>
 
 namespace armix::vst {
 // Qualification adapter for the real mixer FxInstance/ChannelId graph.
@@ -101,6 +102,23 @@ public:
         }
         lastL_=left[frames_-1];lastR_=right[frames_-1];
     }
+    enum class EditorResult {idle,pending,accepted,rejected};
+    bool beginEditorOpen() {
+        if(editorCommand_||closeRequested_||pending_||needsReprepare()||
+           fault()!=Host::Fault::none||!active_->beginControl(RuntimeVst3Shared::openEditor))
+            return false;
+        editorCommand_=1;editorResult_=EditorResult::pending;
+        return true;
+    }
+    EditorResult pollEditorOpen() noexcept {
+        const auto result=editorResult_;
+        if(result!=EditorResult::pending)editorResult_=EditorResult::idle;
+        return result;
+    }
+    void requestEditorClose() noexcept {
+        closeRequested_=true;
+        if(editorResult_==EditorResult::pending)editorResult_=EditorResult::rejected;
+    }
     bool needsReprepare() const noexcept{return reprepare_.load(std::memory_order_acquire);}
     Host::Fault fault() const noexcept{return host_.fault();}
     // CONTROL-only, nonwaiting; use the existing control tick. No per-FX
@@ -137,9 +155,12 @@ public:
             return;
         }
         if(fault()==Host::Fault::none){
-            (void)active_->serviceMessageHealth();
+            if(active_->serviceMessageHealth())serviceEditorControl();
+            else if(editorResult_==EditorResult::pending)editorResult_=EditorResult::rejected;
             return;
         }
+        if(editorResult_==EditorResult::pending)editorResult_=EditorResult::rejected;
+        editorCommand_=0;closeRequested_=false;editorWasOpen_=false;captureAfterClose_=false;
         active_->requestTermination();
         if(active_->running()||Clock::now()<nextAttempt_)return;
         nextAttempt_=Clock::now()+std::chrono::seconds(2);
@@ -152,6 +173,33 @@ public:
     const RuntimeVst3Shared* activeSharedForControl() const noexcept{return active_->shared();}
     bool replacementOfferedForControl() const noexcept{return offeredToAudio_;}
 private:
+    void serviceEditorControl() {
+        using Result=RuntimeVst3Process::ControlResult;
+        if(editorCommand_){
+            auto receipt=active_->pollControl();
+            if(receipt.result==Result::pending)return;
+            const int command=std::exchange(editorCommand_,0);
+            if(command==1&&editorResult_==EditorResult::pending)
+                editorResult_=receipt.result==Result::accepted&&!closeRequested_&&
+                    active_->shared()->editorOpen.load(std::memory_order_acquire)?
+                    EditorResult::accepted:EditorResult::rejected;
+            if(receipt.result==Result::expired){active_->requestTermination();return;}
+            if(command==2&&receipt.result==Result::accepted)captureAfterClose_=true;
+            if(command==3&&receipt.result==Result::accepted&&!receipt.state.isEmpty())
+                checkpoint_=std::move(receipt.state);
+        }
+        const bool open=active_->shared()->editorOpen.load(std::memory_order_acquire)!=0;
+        if(editorWasOpen_&&!open)captureAfterClose_=true;
+        editorWasOpen_=open;
+        if(closeRequested_){
+            if(!open)closeRequested_=false;
+            else if(active_->beginControl(RuntimeVst3Shared::closeEditor)){
+                editorCommand_=2;closeRequested_=false;
+            }
+        }else if(captureAfterClose_&&active_->beginControl(RuntimeVst3Shared::captureState)){
+            editorCommand_=3;captureAfterClose_=false;
+        }
+    }
     RuntimeVst3GraphProcessor(const juce::File& executable,
             const juce::PluginDescription& description,double rate,int frames,
             const juce::MemoryBlock& checkpoint,std::unique_ptr<RuntimeVst3Process> prepared,
@@ -172,7 +220,7 @@ private:
     const juce::PluginDescription description_;
     const double rate_;
     const int frames_;
-    const juce::MemoryBlock checkpoint_; // last accepted state, not a fresh save
+    juce::MemoryBlock checkpoint_; // last verified worker binary, never a fresh save
     std::unique_ptr<RuntimeVst3Process> active_,pending_;
     const Host::Fallback fallback_;
     const std::uint32_t vendorLatency_;
@@ -183,6 +231,9 @@ private:
     static_assert(std::atomic<RuntimeVst3Shared*>::is_always_lock_free);
     static_assert(std::atomic<int>::is_always_lock_free);
     bool offeredToAudio_=false;
+    int editorCommand_=0;
+    EditorResult editorResult_=EditorResult::idle;
+    bool closeRequested_=false,captureAfterClose_=false,editorWasOpen_=false;
     Clock::time_point nextAttempt_{};
     const int transitionSamples_;
     int remaining_=0;

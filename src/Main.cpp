@@ -1080,6 +1080,9 @@ public:
 #endif
         sessionLifecycleShuttingDown_=true;
         engine_.cancelDeferredRetirement();pendingRetirementControl_.reset();
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        pendingRuntimeInsert_.reset();pendingRuntimeEditor_.reset();
+#endif
         hotkeyPollTimer_.stopTimer();
         hotkeys_.detach(); // stop observing before the JUCE HWND disappears
         stopTimer();
@@ -1428,6 +1431,19 @@ private:
     };
     struct PendingRetirementControl {juce::var request,command;std::optional<PendingDeleteControl> deletion;};
     std::optional<PendingRetirementControl> pendingRetirementControl_;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+    struct PendingRuntimeInsert {
+        juce::var request;
+        std::unique_ptr<LiveAudioEngine::PendingQualifiedRuntimeInsert> job;
+    };
+    std::optional<PendingRuntimeInsert> pendingRuntimeInsert_;
+    struct PendingRuntimeEditor {
+        juce::var request;
+        std::uint64_t epoch=0;
+        armix::mixer::LiveChannelFxGraph::InstanceLease owner;
+    };
+    std::optional<PendingRuntimeEditor> pendingRuntimeEditor_;
+#endif
     juce::StringArray acceptedAppearanceRequests_; // identity request replay fence
     bool webViewPeerWarmed_ = false;
     bool webViewStartupNoticeSent_ = false;
@@ -2042,6 +2058,9 @@ private:
 #endif
     }
     void closeAllPluginEditors() noexcept {
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        engine_.closeQualifiedRuntimeEditors();
+#endif
         closePluginEditor();
         closeImmerSIBEditor();
         floatingBuiltinFx_.clear(); // owned WebViews before PCM engine cleanup
@@ -3879,6 +3898,10 @@ private:
         // its one terminal ACK (the browser treats the first ACK as final).
         if(pendingRetirementControl_&&request.getProperty("requestId",{})==
            pendingRetirementControl_->request.getProperty("requestId",{}))return;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(pendingRuntimeInsert_&&request.getProperty("requestId",{})==
+           pendingRuntimeInsert_->request.getProperty("requestId",{}))return;
+#endif
         if(deviceApply_.busy()) {
             auto ack=std::make_unique<juce::DynamicObject>();
             ack->setProperty("requestId",request.getProperty("requestId",{}));
@@ -3931,6 +3954,22 @@ private:
                             command.getProperty("targetChannelId",{}),target)) {
                     nativeError="NATIVE_VST3_INVALID_SESSION_ID";
                 } else {
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+                    if(externalCatalog&&LiveAudioEngine::qualifiedRuntimeVst3Enabled()){
+                        if(pendingRuntimeInsert_)nativeError="RUNTIME_VST3_ADMISSION_PENDING";
+                        else {
+                            auto job=engine_.beginQualifiedRuntimeInsert(ep,rev,roster,
+                                armix::mixer::ChannelId{target},plugin->path,plugin->uid,
+                                plugin->key(),plugin->name,nativeError);
+                            if(job){
+                                pendingRuntimeInsert_.emplace(PendingRuntimeInsert{request,std::move(job)});
+                                return;
+                            }
+                        }
+                        finishApprovedNativeControl(request,before,id,replay,translated.error,false,nativeError);
+                        return; // never fall back to in-process vendor loading
+                    }
+#endif
                     const auto result=builtIn?
                         engine_.installNativeBuiltInFx(
                             *builtIn,ep,rev,roster,armix::mixer::ChannelId{target}):
@@ -3976,6 +4015,36 @@ private:
         finishApprovedNativeControl(request,before,id,replay,translated.error,applied,nativeError);
     }
 
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+    void serviceQualifiedRuntimeVst3() {
+        const bool busy=deviceApply_.busy()||sessionLifecycleShuttingDown_||
+                        nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy();
+        if(!busy)engine_.serviceQualifiedRuntimeProcessors();
+        if(pendingRuntimeInsert_){
+            const auto receipt=engine_.pollQualifiedRuntimeInsert(*pendingRuntimeInsert_->job,busy);
+            if(receipt){
+                auto request=pendingRuntimeInsert_->request;
+                pendingRuntimeInsert_.reset();
+                finishApprovedNativeControl(request,approvedNativeSnapshot(),
+                    request.getProperty("requestId",{}).toString(),false,{},
+                    receipt->accepted,juce::String(receipt->error?receipt->error:"RUNTIME_VST3_REJECTED"));
+            }
+        }
+        if(pendingRuntimeEditor_){
+            auto& job=*pendingRuntimeEditor_;
+            auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(job.owner->processor.get());
+            const bool current=!busy&&isolated&&engine_.retainsRoutedFxEditor(job.epoch,job.owner);
+            using Result=armix::vst::RuntimeVst3GraphProcessor::EditorResult;
+            const auto result=current?isolated->pollEditorOpen():Result::rejected;
+            if(result==Result::pending)return;
+            if(!current&&isolated)isolated->requestEditorClose();
+            auto request=job.request;
+            pendingRuntimeEditor_.reset();
+            emitRoutingFxEditorReceipt(request,result==Result::accepted,false,
+                result==Result::accepted?juce::String{}:juce::String("Isolated VST3 editor rejected or retired"));
+        }
+    }
+#endif
     void serviceDeferredRetirementControl(){
         if(!pendingRetirementControl_)return;
         using Fault=armix::mixer::DynamicNativeSessionPublisher::Fault;
@@ -11193,6 +11262,16 @@ private:
                 } else owner=engine_.leaseRoutedFxForEditor(lane,slot,epoch,revision,token);
                 if(owner && owner->processor) {
                     retryable=false; // plugin/window failures are not retryable admission races
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+                    if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(owner->processor.get())){
+                        if(!pendingRuntimeEditor_&&isolated->beginEditorOpen()){
+                            pendingRuntimeEditor_.emplace(PendingRuntimeEditor{args,retainedEpoch,owner});
+                            return;
+                        }
+                        emitRoutingFxEditorReceipt(args,false,false,"Isolated VST3 editor busy or unavailable");
+                        return;
+                    }
+#endif
 #if defined(ARMIX_IMMERSIB_RELEASE_CANDIDATE) && ARMIX_IMMERSIB_RELEASE_CANDIDATE
                     const bool dedicatedImmerSIB=dynamic_cast<
                         armix::builtin_fx::ImerSipP92Processor*>(owner->processor.get())!=nullptr;
@@ -13536,6 +13615,9 @@ private:
 #endif
         servicePendingPhysicalBusPatch();
         serviceRackTransition();
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(LiveAudioEngine::qualifiedRuntimeVst3Enabled())serviceQualifiedRuntimeVst3();
+#endif
         if(deviceApply_.busy()) {
             observeNativeCallbackHeartbeat(); // atomic-only during nested vendor dispatch
             return;

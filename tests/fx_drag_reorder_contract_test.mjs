@@ -88,3 +88,22 @@ test('premium fold and per-slot popover avoid rectangle border and global backdr
  assert.ok(b.includes('data-context-fx="delete"'));
  assert.match(b,/native-node\.has-orbit/);
 });
+
+test('isolated VST3 qualification uses the existing production transaction, not an alternate renderer',()=>{
+ const engine=readFileSync('src/LiveAudioEngine.h','utf8');
+ const proxy=readFileSync('src/RuntimeVst3GraphProcessor.h','utf8');
+ assert.match(engine,/getEnvironmentVariable\(\s*"ARSONMIX_QUALIFY_RUNTIME_VST3",\{\}\)=="1"/);
+ const start=engine.indexOf('beginQualifiedRuntimeInsert(');
+ const stop=engine.indexOf('void serviceQualifiedRuntimeProcessors()',start);
+ assert.ok(start>=0&&stop>start);
+ const admission=engine.slice(start,stop);
+ assert.match(admission,/DescriptionCache\{\}\.find\(path,uid,expectedName\)/);
+ assert.doesNotMatch(admission,/createPluginInstance|DescriptionCache::resolve/);
+ assert.match(admission,/outputArmRevision\(\)!=job\.outputRevision/);
+ assert.match(admission,/receipt\.result!=Process::ControlResult::accepted/);
+ assert.match(admission,/dryRoutingLab_\.attachNativeInsert\(job\.epoch,job\.revision,job\.roster/);
+ assert.match(native,/if\(externalCatalog&&LiveAudioEngine::qualifiedRuntimeVst3Enabled\(\)\)/);
+ assert.match(native,/return; \/\/ never fall back to in-process vendor loading/);
+ assert.match(native,/if\(LiveAudioEngine::qualifiedRuntimeVst3Enabled\(\)\)serviceQualifiedRuntimeVst3\(\)/);
+ assert.match(proxy,/stateSnapshotQuiescent\(\) const noexcept override\{return false;\}/);
+});

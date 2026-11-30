@@ -6,6 +6,7 @@
 #include "NativePresetArchive.h"
 #include "VstBusLayout.h"
 #include "RuntimeVendorCrashJournal.h"
+#include "RuntimeVst3GraphProcessor.h"
 #include "LiveGraphHandoff.h"
 #include "../engine/diagnostics/PhysicalLoopback.h"
 #include "LiveDryRoutingLab.h"
@@ -2777,6 +2778,105 @@ public:
     void forEachNativeProcessor(Callback&& visit) const {
         dryRoutingLab_.forEachNativeProcessor(std::forward<Callback>(visit));
     }
+
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+    // Qualification-only: never silently substitute a partially integrated
+    // isolated processor into an ordinary user's saved mixer.
+    static bool qualifiedRuntimeVst3Enabled() {
+        static const bool enabled=juce::SystemStats::getEnvironmentVariable(
+            "ARSONMIX_QUALIFY_RUNTIME_VST3",{})=="1";
+        return enabled;
+    }
+    struct PendingQualifiedRuntimeInsert final {
+        std::uint64_t epoch=0,revision=0,roster=0,outputRevision=0;
+        armix::mixer::ChannelId target{};
+        juce::String catalogId;
+        juce::PluginDescription description;
+        juce::File executable;
+        double rate=0.;
+        int frames=0;
+        bool captureStarted=false;
+        std::chrono::steady_clock::time_point deadline;
+        std::unique_ptr<armix::vst::RuntimeVst3Process> worker;
+        ~PendingQualifiedRuntimeInsert(){if(worker)worker->retireWithoutWait();}
+    };
+    std::unique_ptr<PendingQualifiedRuntimeInsert> beginQualifiedRuntimeInsert(
+            std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,armix::mixer::ChannelId target,
+            const juce::String& path,int uid,const juce::String& catalogId,
+            const juce::String& expectedName,juce::String& error) {
+        error="RUNTIME_VST3_STALE_TARGET";
+        if(!qualifiedRuntimeVst3Enabled()||!rackFileTargetAvailable(ep,rev,roster,target))return {};
+        auto* device=deviceManager_.getCurrentAudioDevice();
+        if(!device||!device->isOpen())return {};
+        try {
+            // Existing isolated catalog scan supplies exact identity; no
+            // synchronous scanning or in-process vendor DLL in this lane.
+            auto description=armix::vst::DescriptionCache{}.find(path,uid,expectedName);
+            if(!description){error="RUNTIME_VST3_SCAN_CACHE_REQUIRED";return {};}
+            auto job=std::make_unique<PendingQualifiedRuntimeInsert>();
+            job->epoch=ep;job->revision=rev;job->roster=roster;job->target=target;
+            job->outputRevision=outputArmRevision();job->catalogId=catalogId;
+            job->description=*description;job->rate=device->getCurrentSampleRate();
+            job->frames=device->getCurrentBufferSizeSamples();
+            job->executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
+            job->deadline=std::chrono::steady_clock::now()+std::chrono::seconds(12);
+            job->worker=std::make_unique<armix::vst::RuntimeVst3Process>();
+            if(!job->worker->start(job->executable,job->description,job->rate,job->frames)){
+                error="RUNTIME_VST3_WORKER_LAUNCH_FAILED";return {};
+            }
+            error.clear();return job;
+        }catch(...){error="RUNTIME_VST3_PREPARE_FAILED";return {};}
+    }
+    std::optional<LiveDryRoutingLab::NativeBusResult> pollQualifiedRuntimeInsert(
+            PendingQualifiedRuntimeInsert& job,bool cancel) {
+        using Process=armix::vst::RuntimeVst3Process;
+        using Shared=armix::vst::RuntimeVst3Shared;
+        using Proxy=armix::vst::RuntimeVst3GraphProcessor;
+        LiveDryRoutingLab::NativeBusResult fail;
+        fail.error="RUNTIME_VST3_STALE_TARGET";
+        auto* device=deviceManager_.getCurrentAudioDevice();
+        if(cancel||!rackFileTargetAvailable(job.epoch,job.revision,job.roster,job.target)||
+           outputArmRevision()!=job.outputRevision||!device||
+           device->getCurrentSampleRate()!=job.rate||device->getCurrentBufferSizeSamples()!=job.frames)
+            return fail;
+        fail.error="RUNTIME_VST3_WORKER_PREPARE_TIMEOUT";
+        if(std::chrono::steady_clock::now()>=job.deadline)return fail;
+        try {
+            if(!job.worker->serviceStartup()){
+                if(job.worker->startupFailed())return fail;
+                return std::nullopt;
+            }
+            if(!job.captureStarted){
+                if(!job.worker->beginControl(Shared::captureState))return fail;
+                job.captureStarted=true;return std::nullopt;
+            }
+            auto receipt=job.worker->pollControl();
+            if(receipt.result==Process::ControlResult::pending)return std::nullopt;
+            fail.error="RUNTIME_VST3_INITIAL_STATE_REJECTED";
+            if(receipt.result!=Process::ControlResult::accepted||receipt.state.isEmpty())return fail;
+            auto proxy=Proxy::create(job.executable,job.description,job.rate,job.frames,
+                receipt.state,std::move(job.worker),Proxy::Host::Fallback::silence);
+            if(!proxy)return fail;
+            auto lease=std::make_shared<armix::mixer::LiveChannelFxGraph::FxInstance>(
+                std::move(proxy),job.catalogId,job.description.name,LiveDryRoutingLab::Block::hardFrameLimit);
+            return dryRoutingLab_.attachNativeInsert(job.epoch,job.revision,job.roster,
+                job.target,job.catalogId,std::move(lease),true,allOutputsDisarmed());
+        }catch(...){fail.error="RUNTIME_VST3_GRAPH_ADMISSION_FAILED";return fail;}
+    }
+    void serviceQualifiedRuntimeProcessors() {
+        forEachNativeProcessor([](armix::mixer::ChannelId,juce::AudioProcessor* processor){
+            if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(processor))
+                try{isolated->serviceRecovery();}catch(...){/* retain bounded fallback */}
+        });
+    }
+    void closeQualifiedRuntimeEditors() noexcept {
+        if(!qualifiedRuntimeVst3Enabled())return;
+        forEachNativeProcessor([](armix::mixer::ChannelId,juce::AudioProcessor* processor){
+            if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(processor))
+                isolated->requestEditorClose();
+        });
+    }
+#endif
 
     // User-owned VST3 on a true dynamic ChannelId. Instantiation/scan/layout
     // work is CONTROL only; the callback receives an immutable fx lease.
