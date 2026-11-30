@@ -707,9 +707,39 @@ static void verifyAutoDuckerProcessor() {
     verifyFrame(full);verifyFrame(std::span<const std::uint64_t>(full).subspan(6,1));
     verifyFrame({});verifyFrame(full);
 }
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+static void verifyNativeLimiterRegistry(){
+    using P=armix::builtin_fx::LimiterProcessor;
+    const auto* descriptor=armix::builtin_fx::findNativeBuiltInFx(P::catalogIdentity);
+    assert(descriptor&&descriptor->showInPicker&&juce::String(descriptor->category)=="Dynamics");
+    for(double rate:{44100.,48000.,88200.,96000.,176400.,192000.}){
+        auto prepared=descriptor->prepare(rate,128,nullptr,0);
+        auto* p=dynamic_cast<P*>(prepared.get());assert(p&&p->isReady()&&p->getLatencySamples()==0);
+        auto next=p->accepted();next.settings.ceilingDb=-6;next.settings.gainDb=3;next.preset=-1;
+        assert(p->submit(next,false)==P::Submit::applied);
+        auto d=p->delivery();d.profile=5;d.customDbtp=-2;d.customLufs=-18;d.outputLock=true;assert(p->setDelivery(d));
+        juce::MemoryBlock state;p->getStateInformation(state);assert(state.getSize()==48);
+        auto cold=descriptor->prepare(rate,128,state.getData(),static_cast<int>(state.getSize()));
+        auto* restored=dynamic_cast<P*>(cold.get());assert(restored&&restored->accepted()==next);
+        assert(restored->delivery().outputLock&&restored->target().lufs==-18&&restored->target().dbtp==-2);
+        auto bad=state;bad[0]^=0xff;assert(!descriptor->prepare(rate,128,bad.getData(),48));
+        assert(!descriptor->prepare(rate,128,state.getData(),47));
+        armix::mixer::LiveChannelFxGraph::FxInstance fx(std::move(cold),P::catalogIdentity,"Limiter",128);
+        std::array<float,128> l{},rr{};l[0]=2;rr[0]=-1;
+        fx.render(l.data(),rr.data(),128);
+        const auto ceiling=armix::builtin_fx::limiter::Prepared::make(next.settings,rate)->ceiling();
+        assert(l[0]>0&&l[0]<=ceiling&&rr[0]==-.5f*l[0]&&l[1]==0);
+        juce::MemoryBlock accepted;assert(fx.tryCaptureState(accepted)&&accepted==state);
+    }
+    assert(!descriptor->prepare(384000.,128,nullptr,0));
+}
+#endif
 int main() {
     juce::ScopedJuceInitialiser_GUI init;
     verifyAutoDuckerProcessor();
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+    verifyNativeLimiterRegistry();
+#endif
     verifyVocalDelayNativeInsert();
     verifyDeEzzerNativeInsert();
     verifyGraphicEq31Processor();
