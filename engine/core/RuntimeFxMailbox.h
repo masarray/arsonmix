@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <cmath>
+
+namespace armix::vst {
+// Same-build x64 shared-memory ABI. Construct once in the parent before the
+// worker maps it; never reset or recycle a mapping while a worker owns it.
+// The host has exactly one RT caller; the worker has exactly one DSP caller.
+// No pointers, handles, mutexes, allocations or waits cross the PCM boundary.
+template<std::size_t MaxFrames>
+struct RuntimeFxMailbox final {
+    static_assert(MaxFrames>0 && MaxFrames<=8192);
+    static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
+    enum State : std::uint32_t { free, queued, processing, ready, failed };
+    struct alignas(64) Slot final {
+        std::atomic<std::uint32_t> state{free};
+        std::uint32_t frames=0;
+        std::uint64_t sequence=0;
+        std::array<float,MaxFrames> left{},right{};
+    };
+    std::array<Slot,2> slots{};
+
+    // Worker only. A hung DLL may retain this slot forever, but never owns
+    // the parent PCM buffers. No exception crosses this process boundary.
+    template<class Process>
+    bool tryProcess(Process&& process) noexcept {
+        for(auto& slot:slots) {
+            auto expected=static_cast<std::uint32_t>(queued);
+            if(!slot.state.compare_exchange_strong(expected,processing,
+                    std::memory_order_acquire,std::memory_order_relaxed))continue;
+            bool ok=slot.frames>0 && slot.frames<=MaxFrames && slot.sequence!=0;
+            if(ok)try {process(slot.left.data(),slot.right.data(),slot.frames);}
+            catch(...) {ok=false;}
+            slot.state.store(ok?ready:failed,std::memory_order_release);
+            return true;
+        }
+        return false;
+    }
+};
+
+// Parent-only adapter; one fixed quantum of transport latency. Its prepared
+// dry history is private to the parent, not trusted to the worker. Only the
+// previous block's exact receipt may reach output. Late/missing/failed work
+// never blocks the graph. Fallback is a prepared operator/host policy, not
+// automatic permission to bypass a generator, gate or safety processor.
+template<std::size_t MaxFrames>
+class RuntimeFxHost final {
+public:
+    using Mailbox=RuntimeFxMailbox<MaxFrames>;
+    enum class Fallback { silence, alignedDry };
+    enum class Result { priming, wet, fallback, reprepareRequired };
+    enum class Fault : std::uint32_t { none, missedDeadline, workerFailure, invalidPcm };
+    struct Receipt {Result result;bool submitted;};
+    RuntimeFxHost(Mailbox& mailbox,std::uint32_t frames,Fallback fallback) noexcept
+        : mailbox_(&mailbox),frames_(frames),fallback_(fallback),
+          invalid_(frames==0||frames>MaxFrames) {}
+    RuntimeFxHost(const RuntimeFxHost&)=delete;
+    RuntimeFxHost& operator=(const RuntimeFxHost&)=delete;
+    std::uint32_t latencySamples() const noexcept {return frames_;}
+    Fault fault() const noexcept {return fault_.load(std::memory_order_acquire);}
+    // AUDIO boundary only. CONTROL prepares a FRESH worker + mapping and
+    // publishes that owner through the existing graph lifetime mechanism.
+    // Old memory must remain mapped until readers retire; never recycle it.
+    // The private dry timeline continues across the replacement.
+    bool replaceFaultedMailbox(Mailbox& fresh) noexcept {
+        if(invalid_||fault()==Fault::none||&fresh==mailbox_)return false;
+        for(auto& slot:fresh.slots)
+            if(slot.state.load(std::memory_order_acquire)!=Mailbox::free)return false;
+        mailbox_=&fresh;sequence_=1;
+        fault_.store(Fault::none,std::memory_order_release);
+        return true;
+    }
+    Receipt render(float* left,float* right,std::uint32_t frames) noexcept {
+        if(invalid_||frames!=frames_||sequence_==std::numeric_limits<std::uint64_t>::max()) {
+            invalid_=true;
+            std::fill_n(left,frames,0.f);std::fill_n(right,frames,0.f);
+            return {Result::reprepareRequired,false};
+        }
+        const auto current=historyIndex_;
+        const auto previous=current^1u;
+        std::copy_n(left,frames,dry_[current][0].data());
+        std::copy_n(right,frames,dry_[current][1].data());
+        bool wet=false;
+        auto failure=Fault::none;
+        // Only the parent changes READY/FAILED to FREE. Never steal a
+        // processing slot; cancellation of queued work uses CAS.
+        if(fault()==Fault::none)for(auto& slot:mailbox_->slots) {
+            const auto state=slot.state.load(std::memory_order_acquire);
+            if(state==Mailbox::ready||state==Mailbox::failed) {
+                if(!wet&&state==Mailbox::ready&&sequence_>1&&
+                    slot.sequence==sequence_-1&&slot.frames==frames) {
+                    bool finite=true;
+                    for(std::uint32_t i=0;i<frames;++i)
+                        if(!std::isfinite(slot.left[i])||!std::isfinite(slot.right[i])){finite=false;break;}
+                    if(finite){
+                        std::copy_n(slot.left.data(),frames,left);
+                        std::copy_n(slot.right.data(),frames,right);
+                        wet=true;
+                    }else failure=Fault::invalidPcm;
+                }else if(state==Mailbox::failed&&sequence_>1&&slot.sequence==sequence_-1)
+                    failure=Fault::workerFailure;
+                slot.state.store(Mailbox::free,std::memory_order_release);
+            }else if(state==Mailbox::queued) {
+                auto expected=static_cast<std::uint32_t>(Mailbox::queued);
+                (void)slot.state.compare_exchange_strong(expected,Mailbox::free,
+                    std::memory_order_acq_rel,std::memory_order_relaxed);
+            }
+        }
+        // Missing a block breaks the stateful DSP timeline. Stop feeding
+        // this generation instead of allowing unsynchronised wet re-entry.
+        if(fault()==Fault::none&&sequence_>1&&!wet)
+            fault_.store(failure==Fault::none?Fault::missedDeadline:failure,std::memory_order_release);
+        bool submitted=false;
+        if(fault()==Fault::none)for(auto& slot:mailbox_->slots) {
+            if(slot.state.load(std::memory_order_acquire)!=Mailbox::free)continue;
+            slot.frames=frames;slot.sequence=sequence_;
+            std::copy_n(dry_[current][0].data(),frames,slot.left.data());
+            std::copy_n(dry_[current][1].data(),frames,slot.right.data());
+            slot.state.store(Mailbox::queued,std::memory_order_release);
+            submitted=true;break;
+        }
+        const bool priming=!historyValid_;
+        if(!wet) {
+            if(historyValid_&&fallback_==Fallback::alignedDry) {
+                std::copy_n(dry_[previous][0].data(),frames,left);
+                std::copy_n(dry_[previous][1].data(),frames,right);
+            }else {std::fill_n(left,frames,0.f);std::fill_n(right,frames,0.f);}
+        }
+        historyValid_=true;historyIndex_^=1u;
+        if(fault()==Fault::none)++sequence_;
+        return {priming?Result::priming:wet?Result::wet:Result::fallback,submitted};
+    }
+private:
+    Mailbox* mailbox_;
+    const std::uint32_t frames_;
+    const Fallback fallback_;
+    bool invalid_;
+    std::atomic<Fault> fault_{Fault::none};
+    static_assert(std::atomic<Fault>::is_always_lock_free);
+    std::uint64_t sequence_=1;
+    unsigned historyIndex_=0;
+    bool historyValid_=false;
+    std::array<std::array<std::array<float,MaxFrames>,2>,2> dry_{};
+};
+} // namespace armix::vst

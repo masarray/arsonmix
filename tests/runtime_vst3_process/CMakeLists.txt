@@ -1,0 +1,29 @@
+cmake_minimum_required(VERSION 3.22)
+project(ArSonMixRuntimeVst3Test VERSION 1.0.0 LANGUAGES C CXX)
+if(NOT WIN32 OR NOT DEFINED JUCE_ROOT)
+  message(FATAL_ERROR "Windows and pinned JUCE_ROOT required")
+endif()
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(MSVC AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+add_subdirectory("${JUCE_ROOT}" "${CMAKE_BINARY_DIR}/juce")
+enable_testing()
+juce_add_plugin(RuntimeVst3Fixture COMPANY_NAME "ArSonMix Test"
+  PLUGIN_MANUFACTURER_CODE ArMx PLUGIN_CODE RvFx BUNDLE_ID org.arsonmix.test.runtimefx
+  FORMATS VST3 PRODUCT_NAME "RuntimeVst3Fixture"
+  IS_SYNTH FALSE NEEDS_MIDI_INPUT FALSE NEEDS_MIDI_OUTPUT FALSE
+  COPY_PLUGIN_AFTER_BUILD FALSE)
+target_sources(RuntimeVst3Fixture PRIVATE runtime_vst3_fixture.cpp)
+target_compile_definitions(RuntimeVst3Fixture PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)
+target_link_libraries(RuntimeVst3Fixture PRIVATE juce::juce_audio_processors juce::juce_recommended_config_flags)
+juce_add_console_app(runtime_vst3_process_test PRODUCT_NAME "ArSonMix isolated VST3 test")
+target_sources(runtime_vst3_process_test PRIVATE runtime_vst3_process_test.cpp)
+target_compile_definitions(runtime_vst3_process_test PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(runtime_vst3_process_test PRIVATE juce::juce_audio_processors juce::juce_gui_basics juce::juce_cryptography juce::juce_recommended_config_flags ole32)
+add_dependencies(runtime_vst3_process_test RuntimeVst3Fixture_VST3)
+# JUCE bundle name is the target PRODUCT_NAME, not the DLL binary path.
+add_test(NAME RealVst3RuntimeProcessStateHangCrash
+  COMMAND runtime_vst3_process_test "$<TARGET_FILE_DIR:RuntimeVst3Fixture_VST3>/../..")
+set_tests_properties(RealVst3RuntimeProcessStateHangCrash PROPERTIES TIMEOUT 90)
