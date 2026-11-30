@@ -988,6 +988,8 @@ test('formerly-live format Apply stages retained isolated owners with one termin
  assert.ok(completion.indexOf('ownsBinding&&!automaticDriverLifecycleBlocked()')<completion.indexOf('rollbackVerified('));
  assert.ok(completion.indexOf('pendingLiveApplyLease_.reset()')<completion.indexOf('finishApply({Apply::Outcome::accepted'));
  assert.match(completion,/if\(restored\)/);
+ assert.match(completion,/Retained mixer rollback could not be verified/);
+ assert.match(completion,/mixerSessionStatus_="RESTORE_REJECTED"/);
  const stage=main.split('if(liveApplyCompletion&&liveApplyDeferred&&checkpoint.source==Recovery::Source::retained')[1]
     .split('if(allowDeferredStartup&&')[0];
  assert.match(stage,/Binding::apply\(preflight,inspection.live/);

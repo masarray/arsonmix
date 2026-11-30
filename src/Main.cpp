@@ -4961,8 +4961,10 @@ private:
                     {},
                     [this]{engine_.beginManualAudioSetup();},
                     [this](MixerBindingMode mode)->Apply::BindResult {
-                        return finishAudioSetupAndRecoverMixer(mode)?Apply::BindResult{}:
-                            Apply::BindResult{mixerSessionError_};
+                        mixerSessionError_.clear();
+                        if(finishAudioSetupAndRecoverMixer(mode))return {};
+                        return {mixerSessionError_.isNotEmpty()?mixerSessionError_:
+                            juce::String("Retained mixer rollback could not be verified")};
                     },
                     [this](const juce::String& key,const juce::String& value){
                         diagnostics_.record(key,value);
@@ -4976,7 +4978,9 @@ private:
             if(restored){
                 mixerSessionError_.clear();
                 mixerSessionStatus_="RESTORED_MUTED";
-            }else if(!ownsBinding){
+            }else{
+                mixerSessionError_=failure;
+                mixerSessionStatus_="RESTORE_REJECTED";
                 directRestore_.cancel();
                 verifiedWasapiSetup_.reset();
                 wasapiRecovery_.cancel();
