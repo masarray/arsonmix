@@ -50,7 +50,7 @@ def main():
             user_id="e5366247-716f-4bc4-9ee9-d631b5d0d8aa"
             bin_index=0
             handler_times=[]
-            def reply(values,gr=0,batch=1):
+            def reply(values,gr=0,batch=1,rows_override=None,tp=-.7,max_tp=-.4,segment="1",seconds=4):
                 nonlocal bin_index
                 rows=[]
                 for _ in range(batch):
@@ -61,12 +61,13 @@ def main():
                         driven=-28+35*abs(math.sin(bin_index*.151)*math.cos(bin_index*.393))
                         reduction=max(0,driven+1);output=driven-reduction
                     rows.append({'driven':driven,'output':output,'gr':reduction,'frames':960,'generation':'1','inputL':driven-values['gainDb'],'inputR':driven-values['gainDb']-5,'outputL':output,'outputR':output-5})
+                if rows_override is not None: rows=rows_override
                 read=request("nativeLimiterSnapshot")
                 packet={**read,"status":"ACCEPTED","settings":values,"preset":preset_index,"delivery":delivery,
                         "pending":False,"pinned":pinned,"sampleRate":48000,"addedLatencySamples":0,
                         "metadata":{"presets":PRESETS,"targets":[{"name":"Balanced","lufs":-16,"dbtp":-1}]},
                         "meter":rows,
-                        "analysis":{"state":"measured","segment":"1","gaps":"0","seconds":4,"m":-15,"s":-16,"i":-16,"tp":-.7,"maxTp":-.4,"lra":2,
+                        "analysis":{"state":"measured","generation":"1","segment":segment,"gaps":"0","seconds":seconds,"m":-15,"s":-16,"i":-16,"tp":tp,"maxTp":max_tp,"lra":2,
                                     **{k+"Valid":True for k in ["m","s","i","tp","maxTp","lra"]}}}
                 elapsed=page.evaluate("""p=>{const t=performance.now();window.__nativeListeners.get("arMixBuiltinLimiterSnapshot")(p);return performance.now()-t;}""",packet)
                 handler_times.append(elapsed)
@@ -278,6 +279,34 @@ def main():
                 img=Image.open(path).convert("RGB");buf=io.BytesIO();img.save(buf,format="JPEG",quality=78,optimize=True)
                 encoded=base64.b64encode(buf.getvalue()).decode("ascii")
                 for i in range(0,len(encoded),4096):print("LIMITER_VISUAL_JPEG:"+encoded[i:i+4096],flush=True)
+            # Verify held extrema, not just the last row of the received batch.
+            if dpr==1:
+                def meter_row(l,r,ol,orr,gr=0,generation="2"):
+                    return {"driven":l,"output":ol,"gr":gr,"frames":960,"generation":generation,
+                            "inputL":l,"inputR":r,"outputL":ol,"outputR":orr}
+                def level(key): return panel.locator(f'[data-level="{key}"]').inner_text()
+                def tp_level(key): return panel.locator(f'[data-key="{key}"] output').inner_text()
+                loud=meter_row(-2,-8,-1,-6,7)
+                quiet=meter_row(-24,-30,-18,-24,1)
+                reply(settings,rows_override=[loud,quiet],tp=.4,max_tp=.4,segment="2",seconds=5)
+                assert level("inputL")=="-2.0" and level("inputR")=="-8.0"
+                assert level("outputL")=="-1.0" and level("gr")=="7.0"
+                assert tp_level("tp")=="0.4" and tp_level("maxTp")=="0.4"
+                import time
+                start=time.monotonic()
+                while time.monotonic()-start<.65:
+                    reply(settings,rows_override=[quiet],tp=-10,max_tp=.4,segment="2",seconds=5+time.monotonic()-start)
+                    assert level("inputL")=="-2.0" and tp_level("tp")=="0.4"
+                while time.monotonic()-start<2.5:
+                    reply(settings,rows_override=[quiet],tp=-10,max_tp=.4,segment="2",seconds=5+time.monotonic()-start)
+                assert level("inputL")=="-24.0" and level("gr")=="1.0"
+                assert tp_level("tp")=="-10.0" and tp_level("maxTp")=="0.4"
+                silent=meter_row(None,None,None,None,generation="3")
+                reply(settings,rows_override=[silent],tp=None,max_tp=None,segment="3",seconds=.2)
+                assert level("inputL")=="−∞" and tp_level("tp")=="−∞" and tp_level("maxTp")=="−∞"
+                page.wait_for_function("()=>document.querySelector('#mxNativeLimiter [data-level=inputL]').textContent==='—'")
+                page.wait_for_function("()=>document.querySelector('#mxNativeLimiter [data-key=tp] output').textContent==='—'")
+                print("LIMITER_NUMERIC_PEAK_HOLD_LIFECYCLE_PASS",flush=True)
             panel.locator(".armix-builtin-fx-close").click()
             assert panel.is_hidden()
             before=page.evaluate("()=>window.__actions.filter(x=>x.action==='nativeLimiterSnapshot').length")

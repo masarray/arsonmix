@@ -205,7 +205,36 @@ function updateBounds(k,s){
  k.input.min=String(k.min);k.input.max=String(k.max);
  k.dial.setAttribute("aria-valuemin",String(k.min));k.dial.setAttribute("aria-valuemax",String(k.max));
 }
-const meters=["inputL","inputR","gr","outputL","outputR"].map(name=>({name,fill:$('[data-lane="'+name+'"] .meter-fill'),value:$('[data-level="'+name+'"]')}));
+// Peak presentation only: native measurement and loudness timing remain authoritative.
+const PEAK_HOLD_MS=1200,TP_HOLD_MS=2000,NUMERIC_MS=250;
+const setText=(el,s)=>{if(el.textContent!==s)el.textContent=s;};
+const peakState=()=>({held:undefined,until:0,next:0,shown:undefined});
+function resetPeak(p){p.held=p.shown=undefined;p.until=p.next=0;}
+function observePeak(p,v,now,hold){
+ if(v===null)v=-Infinity;
+ if(!Number.isFinite(v)&&v!==-Infinity)return;
+ if(p.held===undefined||now>=p.until||v>=p.held){p.held=v;p.until=now+hold;}
+}
+function renderPeak(p,el,now,overload=false){
+ if(p.held===undefined){setText(el,"—");return;}
+ const urgent=overload&&p.held>0&&!(p.shown>0);
+ if(p.shown!==undefined&&now<p.next&&!urgent)return;
+ p.shown=p.held;p.next=now+NUMERIC_MS;
+ setText(el,p.held===-Infinity?"−∞":fmt(p.held));
+}
+const meters=["inputL","inputR","gr","outputL","outputR"].map(name=>{
+ const value=$('[data-level="'+name+'"]');
+ value.title=(name==="gr"?"Recent maximum gain reduction":"Recent sample peak")+" · 1.2 s hold";
+ return {name,fill:$('[data-lane="'+name+'"] .meter-fill'),value,peak:peakState()};
+});
+const readings=Array.from(panel.querySelectorAll(".mx-lim-reading"),node=>({key:node.dataset.key,value:node.querySelector("output")}));
+const tpPeak=peakState();
+readings.find(r=>r.key==="tp").value.title="Recent measured true peak · 2 s hold; MAX TP is the native measurement-segment maximum";
+readings.find(r=>r.key==="maxTp").value.title="Maximum measured true peak since native measurement segment/reset";
+const historyLabel=$("[data-history]"),maxGrLabel=$("[data-maxgr]"),analysisLabel=$("[data-analysis]");
+let tpGeneration=null,tpSegment=null,tpGaps=null,tpWindow=-1,tpNativeMax=undefined;
+function resetTp(){resetPeak(tpPeak);tpGeneration=tpSegment=tpGaps=null;tpWindow=-1;tpNativeMax=undefined;}
+function resetMeterPeaks(){for(const m of meters)resetPeak(m.peak);}
 let current=null,token="",timer=0,observer=null,hiddenObserver=null,raf=0,geometry=null,read=null,seq=0,
  accepted=null,draft=null,delivery=null,meta=null,selected=-1,pending=null,delayed=null,lease=null,lastMeterAt=0,lastMeterGen="",lastAnalysis=null,maxGr=0,latest=null,pinned=false,dirty=false,lastSnapshotAt=0;
 const HISTORY_SECONDS=3;
@@ -246,16 +275,18 @@ function request(){
  const id="lim-r-"+Date.now()+"-"+(++seq);read={id,c,at:performance.now()};
  dirty=false;emit("nativeLimiterSnapshot",c,id,{metadata:!meta});
 }
-function clearHistory(){head=count=0;elapsed=0;latest=null;lastMeterAt=0;lastMeterGen="";maxGr=0;requestPaint();}
+function clearHistory(){head=count=0;elapsed=0;latest=null;lastMeterAt=0;lastMeterGen="";maxGr=0;resetMeterPeaks();requestPaint();}
 function addHistory(row,rate){
  if(!Number.isFinite(row.frames)||row.frames<=0||!Number.isFinite(rate)||rate<=0||!Number.isFinite(row.gr))return;
  if(lastMeterGen&&row.generation!==lastMeterGen)clearHistory();
- else if(lastMeterAt&&performance.now()-lastMeterAt>300){head=count=0;elapsed=0;} // never join pre-gap and post-gap history
+ else if(lastMeterAt&&performance.now()-lastMeterAt>300){head=count=0;elapsed=0;resetMeterPeaks();} // never join pre-gap and post-gap history
  lastMeterGen=row.generation;
  const dt=row.frames/rate;elapsed+=dt;
  latest={...row,end:elapsed,dt};
  history[head]=latest;head=(head+1)%history.length;count=Math.min(history.length,count+1);
  maxGr=Math.max(maxGr,row.gr);lastMeterAt=performance.now();
+ // All received interval extrema contribute, not only the last row.
+ for(const m of meters)observePeak(m.peak,row[m.name],lastMeterAt,PEAK_HOLD_MS);
 }
 function requestPaint(){if(!raf&&!panel.hidden&&!doc.hidden)raf=requestAnimationFrame(draw);}
 // One lazy font load for canvas labels, coalesced redraw after decode even without telemetry.
@@ -324,17 +355,17 @@ function draw(){
  ctx.restore();
 }
 function paintMeters(){
- const live=latest&&performance.now()-lastMeterAt<300&&power.dataset.fxState==="on";
- $("[data-history]").textContent=live?"3 s":latest?"3 s · paused":"3 s · waiting";
- const now=performance.now();
+ const now=performance.now(),live=latest&&now-lastMeterAt<300&&power.dataset.fxState==="on";
+ if(!live)resetMeterPeaks();
+ if(power.dataset.fxState!=="on"&&latest)clearHistory();
+ setText(historyLabel,live?"3 s":latest?"3 s · paused":"3 s · waiting");
  for(const m of meters){
-  const present=live&&Object.prototype.hasOwnProperty.call(latest,m.name);
-  const db=present?latest[m.name]:undefined,value=Number.isFinite(db)?db:null;
+  const db=live?latest[m.name]:undefined,value=Number.isFinite(db)?db:null;
   const display=m.name==="gr"?(value===null?-60:-60+clamp(value,0,24)*2.5):(value===null?-60:value);
   scope.displayMeterDbfs(m.fill,display,now,token+":"+m.name);
-  m.value.textContent=present&&db===null&&m.name!=="gr"?"−∞":fmt(value);
+  renderPeak(m.peak,m.value,now,m.name!=="gr");
  }
- $("[data-maxgr]").textContent="MAX GR "+(lastMeterGen?fmt(maxGr)+" dB":"—");
+ setText(maxGrLabel,"MAX GR "+(lastMeterGen?fmt(maxGr)+" dB":"—"));
 }
 function paintPower(){
  const c=context(),v=window.__ARMIX_NATIVE_M2__?.fxEditorState?.();
@@ -373,15 +404,36 @@ function paintControls(){
  $("[data-pin]").disabled=!live||busy;$("[data-reset]").disabled=!live||busy;
  $("[data-pin]").checked=pinned;paintPower();requestPaint();
 }
-function paintAnalysis(a){
+function paintAnalysis(a,ingest=true){
  lastAnalysis=a||null;
- const available=a&&["measured","warming","gap"].includes(a.state)&&power.dataset.fxState==="on";
- for(const node of panel.querySelectorAll(".mx-lim-reading")){
-  const key=node.dataset.key,valid=available&&a[key+"Valid"]===true;
-  node.querySelector("output").textContent=valid?(a[key]===null?"−∞":fmt(a[key])):"—";
+ const now=performance.now(),available=a&&["measured","warming","gap"].includes(a.state)&&power.dataset.fxState==="on";
+ if(!available)resetTp();
+ else{
+  if(tpGeneration!==a.generation||tpSegment!==a.segment||tpGaps!==a.gaps){
+   resetTp();tpGeneration=a.generation;tpSegment=a.segment;tpGaps=a.gaps;
+  }
+  if(ingest){
+   // Last completed 100 ms window; duplicate snapshots cannot renew an old hold.
+   const windowId=Math.floor((a.seconds+1e-9)*10);
+   if(a.tpValid===true&&windowId!==tpWindow){observePeak(tpPeak,a.tp,now,TP_HOLD_MS);tpWindow=windowId;}
+   // A newly increased native maximum can precede the completed window.
+   // Do not inject a historic maximum on editor open or segment change.
+   if(a.maxTpValid===true){
+    const v=a.maxTp===null?-Infinity:a.maxTp;
+    if(tpNativeMax!==undefined&&v>tpNativeMax)observePeak(tpPeak,v,now,TP_HOLD_MS);
+    tpNativeMax=v;
+   }
+  }
  }
- $("[data-analysis]").textContent=!a?"Offline · no audio measurement":available?
-  a.state+" · "+fmt(a.seconds,0)+" s · segment "+a.segment+(a.gaps!=="0"?" · gaps "+a.gaps:""):"Analysis "+a.state;
+ for(const {key,value} of readings){
+  const valid=available&&a[key+"Valid"]===true;
+  if(key==="tp"){
+   if(!valid){resetPeak(tpPeak);tpWindow=-1;setText(value,"—");}
+   else renderPeak(tpPeak,value,now,true);
+  }else setText(value,valid?(a[key]===null?"−∞":fmt(a[key])):"—");
+ }
+ setText(analysisLabel,!a?"Offline · no audio measurement":available?
+  a.state+" · "+fmt(a.seconds,0)+" s · segment "+a.segment+(a.gaps!=="0"?" · gaps "+a.gaps:""):"Analysis "+a.state);
 }
 function send(op,extra={},expected=null,continuous=false){
  const c=syncLease();if(!c||!accepted)return null;
@@ -452,7 +504,7 @@ function close(){
  if(raf)cancelAnimationFrame(raf);raf=0;
  for(const m of meters)scope.releaseLimiterMeter?.(m.fill,token+":"+m.name);
  current=null;token="";read=pending=delayed=lease=null;accepted=draft=delivery=meta=null;lastAnalysis=null;
- panel.hidden=true;advanced.open=false;presetBar?.reset();clearHistory();
+ panel.hidden=true;advanced.open=false;presetBar?.reset();clearHistory();resetTp();
 }
 $(".armix-builtin-fx-close").addEventListener("click",close);
 doc.addEventListener("visibilitychange",()=>{if(doc.hidden)close();});
@@ -464,7 +516,12 @@ function tick(){
  if(pending&&performance.now()-pending.at>3500){
   presetBar?.rejectRecall(pending.id,"Native readback timeout");pending=delayed=null;dirty=true;notice("Readback timeout · checking accepted state");
  }
- presetBar?.tick();paintPower();paintMeters();if(lastAnalysis&&performance.now()-lastSnapshotAt>500)paintAnalysis({...lastAnalysis,state:"stale"});request();
+ presetBar?.tick();paintPower();paintMeters();
+ if(lastAnalysis){
+  if(performance.now()-lastSnapshotAt>500&&lastAnalysis.state!=="stale")paintAnalysis({...lastAnalysis,state:"stale"},false);
+  else if(power.dataset.fxState!=="on")paintAnalysis(lastAnalysis,false);
+ }
+ request();
 }
 backend.addEventListener("arMixBuiltinLimiterAck",reply=>{
  if(!pending||reply?.requestId!==pending.id||reply.editorToken!==token||!sameIdentity(pending.c,reply)||!sameIdentity(context(),reply))return;
@@ -487,8 +544,11 @@ backend.addEventListener("arMixBuiltinLimiterSnapshot",reply=>{
  }
  const changed=!eq(accepted,reply.settings)||selected!==reply.preset||JSON.stringify(delivery)!==JSON.stringify(reply.delivery)||pinned!==reply.pinned;
  accepted={...reply.settings};delivery=reply.delivery;selected=reply.preset;pinned=reply.pinned;
- for(const row of reply.meter||[])addHistory(row,reply.sampleRate);
- paintPower();paintAnalysis(reply.analysis);paintMeters();requestPaint();
+ paintPower();
+ if(pending?.ack&&!reply.pending&&pending.op==="reset"){clearHistory();resetTp();}
+ if(power.dataset.fxState==="on")for(const row of reply.meter||[])addHistory(row,reply.sampleRate);
+ else if(latest)clearHistory();
+ paintAnalysis(reply.analysis);paintMeters();requestPaint();
  let applied="";
  if(pending?.ack&&!reply.pending){
   const p=pending;
@@ -496,7 +556,7 @@ backend.addEventListener("arMixBuiltinLimiterSnapshot",reply=>{
    p.op==="delivery"?Object.keys(p.expected).every(k=>delivery[k]===p.expected[k]||Math.abs(delivery[k]-p.expected[k])<.0001):
    p.op==="pin"?pinned===p.expected:true;
   pending=null;
-  if(ok){applied=p.id;notice("Ready");if(p.op==="reset")clearHistory();}
+  if(ok){applied=p.id;notice("Ready");}
   else{delayed=null;presetBar?.rejectRecall(p.id,"Readback mismatch");notice("Accepted state differs · review");}
   const next=delayed;delayed=null;draft={...accepted};
   if(next&&ok){draft={...next.expected};send(next.op,next.extra,next.expected,next.continuous);}

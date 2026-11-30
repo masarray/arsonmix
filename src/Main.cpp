@@ -14719,13 +14719,13 @@ private:
 #endif
         servicePendingPhysicalBusPatch();
         serviceRackTransition();
-#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
-        serviceLimiterWeb();
-#endif
         if(deviceApply_.busy()) {
             observeNativeCallbackHeartbeat(); // atomic-only during nested vendor dispatch
             return;
         }
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+        serviceLimiterWeb();
+#endif
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         if(LiveAudioEngine::qualifiedRuntimeVst3Enabled())serviceQualifiedRuntimeVst3();
 #endif
