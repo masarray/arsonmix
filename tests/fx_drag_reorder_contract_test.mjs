@@ -105,5 +105,9 @@ test('isolated VST3 qualification uses the existing production transaction, not 
  assert.match(native,/if\(externalCatalog&&LiveAudioEngine::qualifiedRuntimeVst3Enabled\(\)\)/);
  assert.match(native,/return; \/\/ never fall back to in-process vendor loading/);
  assert.match(native,/if\(LiveAudioEngine::qualifiedRuntimeVst3Enabled\(\)\)serviceQualifiedRuntimeVst3\(\)/);
- assert.match(proxy,/stateSnapshotQuiescent\(\) const noexcept override\{return false;\}/);
+ assert.match(proxy,/if\(!stateSnapshotQuiescent\(\)\)throw/);
+ assert.match(proxy,/out=checkpoint_;\s*freshStateReady_=false;/);
+ assert.match(proxy,/editorCommand_=4;/);
+ assert.match(engine,/prepareQualifiedRuntimeStateCapture\(\)/);
+ assert.match(native,/const auto preparation=engine_\.prepareQualifiedRuntimeStateCapture\(\);/);
 });

@@ -1081,7 +1081,7 @@ public:
         sessionLifecycleShuttingDown_=true;
         engine_.cancelDeferredRetirement();pendingRetirementControl_.reset();
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-        pendingRuntimeInsert_.reset();pendingRuntimeEditor_.reset();
+        pendingRuntimeInsert_.reset();pendingRuntimeEditor_.reset();pendingRuntimeSave_.reset();
 #endif
         hotkeyPollTimer_.stopTimer();
         hotkeys_.detach(); // stop observing before the JUCE HWND disappears
@@ -1443,6 +1443,12 @@ private:
         armix::mixer::LiveChannelFxGraph::InstanceLease owner;
     };
     std::optional<PendingRuntimeEditor> pendingRuntimeEditor_;
+    struct PendingRuntimeSave {
+        juce::File file;
+        std::uint64_t epoch=0,revision=0;
+        std::chrono::steady_clock::time_point deadline;
+    };
+    std::optional<PendingRuntimeSave> pendingRuntimeSave_;
 #endif
     juce::StringArray acceptedAppearanceRequests_; // identity request replay fence
     bool webViewPeerWarmed_ = false;
@@ -4020,6 +4026,19 @@ private:
         const bool busy=deviceApply_.busy()||sessionLifecycleShuttingDown_||
                         nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy();
         if(!busy)engine_.serviceQualifiedRuntimeProcessors();
+        if(pendingRuntimeSave_){
+            const auto job=*pendingRuntimeSave_;
+            juce::String error;
+            if(busy||job.epoch!=engine_.dryRoutingLabEpoch()||
+               job.revision!=engine_.outputArmRevision()||
+               std::chrono::steady_clock::now()>=job.deadline)
+                error="Mixer changed or isolated state capture timed out; prior file preserved";
+            else error=saveMixerSession(false,job.file);
+            if(error!="RUNTIME_VST3_STATE_PENDING"){
+                pendingRuntimeSave_.reset();
+                if(error.isNotEmpty())emitMixerSessionAck("SAVE",error);
+            }
+        }
         if(pendingRuntimeInsert_){
             const auto receipt=engine_.pollQualifiedRuntimeInsert(*pendingRuntimeInsert_->job,busy);
             if(receipt){
@@ -7047,6 +7066,15 @@ private:
         // Reject before temporary output mute; logical/offline export above
         // stays available and the last verified checkpoint is untouched.
         if(engine_.hasRuntimeFxFault())return "Faulted VST3: saved mixer checkpoint preserved";
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        // The worker captures off the mixer render gate. No transient mute
+        // while waiting for vendor state, and no stale recovery checkpoint.
+        if(LiveAudioEngine::qualifiedRuntimeVst3Enabled()){
+            if(automatic&&pendingRuntimeSave_)return "Explicit mixer save pending";
+            const auto preparation=engine_.prepareQualifiedRuntimeStateCapture();
+            if(preparation.isNotEmpty())return preparation;
+        }
+#endif
         // Only a CONTROL-approved installed session reaches the temporary
         // output capture fence; never move plugin capture to the audio callback.
         armix::session::MixerSessionDocument doc;
@@ -7617,6 +7645,9 @@ private:
         if(logicalVendorEditor_)return emitMixerSessionAck(save?"SAVE":"OPEN",
             "Close the vendor FX editor to save its settings first");
         if(mixerFileDialogOpen_||fxRackFileChooser_)return;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(pendingRuntimeSave_)return emitMixerSessionAck(save?"SAVE":"OPEN","Mixer file operation already in progress");
+#endif
         const auto operation=archived?"ARCHIVE":save?"SAVE":"OPEN";
         if(mixerSessionWorker_.busy()||nativeShowBusy_||studioBackupBusy_)
             return emitMixerSessionAck(operation,"Mixer file operation already in progress");
@@ -7642,6 +7673,14 @@ private:
                     return safe->emitMixerSessionAck(operation,"Use the .smix file extension");
                 safe->lastMixerFile_=file;
                 const auto error=safe->saveMixerSession(false,file);
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+                if(error=="RUNTIME_VST3_STATE_PENDING"){
+                    safe->pendingRuntimeSave_.emplace(PendingRuntimeSave{file,
+                        safe->engine_.dryRoutingLabEpoch(),safe->engine_.outputArmRevision(),
+                        std::chrono::steady_clock::now()+std::chrono::seconds(8)});
+                    return;
+                }
+#endif
                 if(error.isNotEmpty())safe->emitMixerSessionAck(operation,error);
             });
     }

@@ -61,16 +61,38 @@ public:
     void changeProgramName(int,const juce::String&) override{}
     bool hasEditor() const override{return false;}
     juce::AudioProcessorEditor* createEditor() override{return nullptr;}
-    void getStateInformation(juce::MemoryBlock&) override {
-        // Never report the startup checkpoint as a fresh state capture.
-        throw std::runtime_error("Isolated live state capture not yet integrated");
+    void getStateInformation(juce::MemoryBlock& out) override {
+        // A save consumes an explicitly requested worker receipt, NOT the
+        // last recovery checkpoint. No IPC, wait or vendor call here.
+        if(!stateSnapshotQuiescent())throw std::runtime_error("Isolated state receipt unavailable");
+        out=checkpoint_;
+        freshStateReady_=false;
     }
     void setStateInformation(const void*,int) override {
         throw std::runtime_error("Isolated state restore requires a prepared worker");
     }
     void consumeRealtimeEdits() noexcept override{}
     bool requiresContinuousBypassProcessing() const noexcept override{return true;}
-    bool stateSnapshotQuiescent() const noexcept override{return false;}
+    // CONTROL only. Ordinary vendor DSP snapshots are still not advertised
+    // as live-safe: the existing capture gate/transaction remains authoritative.
+    bool stateSnapshotQuiescent() const noexcept override {
+        return freshStateReady_&&!needsReprepare()&&fault()==Host::Fault::none&&
+            !pending_&&!editorCommand_&&!closeRequested_&&active_->ready()&&
+            !active_->shared()->editorOpen.load(std::memory_order_acquire)&&
+            Clock::now()<freshStateExpires_;
+    }
+    enum class FreshState {pending,ready,rejected};
+    FreshState requestFreshState() {
+        if(needsReprepare()||fault()!=Host::Fault::none||pending_||
+           !active_->ready()||active_->shared()->editorOpen.load(std::memory_order_acquire))
+            return FreshState::rejected;
+        if(stateSnapshotQuiescent())return FreshState::ready;
+        if(editorCommand_||closeRequested_)return FreshState::pending;
+        freshStateReady_=false;
+        if(!active_->beginControl(RuntimeVst3Shared::captureState))return FreshState::rejected;
+        editorCommand_=4;
+        return FreshState::pending;
+    }
     // Operator BYPASS and unknown vendor fault fallback are distinct.
     void processBlock(juce::AudioBuffer<float>& pcm,juce::MidiBuffer&) override {
         if(pcm.getNumChannels()!=2||pcm.getNumSamples()!=frames_){
@@ -107,6 +129,7 @@ public:
         if(editorCommand_||closeRequested_||pending_||needsReprepare()||
            fault()!=Host::Fault::none||!active_->beginControl(RuntimeVst3Shared::openEditor))
             return false;
+        freshStateReady_=false;
         editorCommand_=1;editorResult_=EditorResult::pending;
         return true;
     }
@@ -125,6 +148,7 @@ public:
     // timer/thread. Retry rate is bounded even for permanently broken DLLs.
     void serviceRecovery() {
         if(needsReprepare()){
+            freshStateReady_=false;
             if(editorResult_==EditorResult::pending)editorResult_=EditorResult::rejected;
             active_->requestTermination();
             if(pending_)pending_->requestTermination();
@@ -161,10 +185,14 @@ public:
         }
         if(fault()==Host::Fault::none){
             if(active_->serviceMessageHealth())serviceEditorControl();
-            else if(editorResult_==EditorResult::pending)editorResult_=EditorResult::rejected;
+            else {
+                freshStateReady_=false;
+                if(editorResult_==EditorResult::pending)editorResult_=EditorResult::rejected;
+            }
             return;
         }
         if(editorResult_==EditorResult::pending)editorResult_=EditorResult::rejected;
+        freshStateReady_=false;
         editorCommand_=0;closeRequested_=false;editorWasOpen_=false;captureAfterClose_=false;
         active_->requestTermination();
         if(active_->running()||Clock::now()<nextAttempt_)return;
@@ -190,10 +218,16 @@ private:
                     EditorResult::accepted:EditorResult::rejected;
             if(receipt.result==Result::expired){active_->requestTermination();return;}
             if(command==2&&receipt.result==Result::accepted)captureAfterClose_=true;
-            if(command==3&&receipt.result==Result::accepted&&!receipt.state.isEmpty())
+            if((command==3||command==4)&&receipt.result==Result::accepted&&!receipt.state.isEmpty()){
                 checkpoint_=std::move(receipt.state);
+                if(command==4){
+                    freshStateReady_=true;
+                    freshStateExpires_=Clock::now()+std::chrono::seconds(10);
+                }
+            }
         }
         const bool open=active_->shared()->editorOpen.load(std::memory_order_acquire)!=0;
+        if(open)freshStateReady_=false;
         if(editorWasOpen_&&!open)captureAfterClose_=true;
         editorWasOpen_=open;
         if(closeRequested_){
@@ -201,7 +235,7 @@ private:
             else if(active_->beginControl(RuntimeVst3Shared::closeEditor)){
                 editorCommand_=2;closeRequested_=false;
             }
-        }else if(captureAfterClose_&&active_->beginControl(RuntimeVst3Shared::captureState)){
+        }else if(captureAfterClose_&&!freshStateReady_&&active_->beginControl(RuntimeVst3Shared::captureState)){
             editorCommand_=3;captureAfterClose_=false;
         }
     }
@@ -239,6 +273,8 @@ private:
     int editorCommand_=0;
     EditorResult editorResult_=EditorResult::idle;
     bool closeRequested_=false,captureAfterClose_=false,editorWasOpen_=false;
+    bool freshStateReady_=false;
+    Clock::time_point freshStateExpires_{};
     Clock::time_point nextAttempt_{};
     const int transitionSamples_;
     int remaining_=0;

@@ -232,6 +232,24 @@ int main(int argc,char** argv){
         exact(l,.25f);exact(r,-.25f);
         assert(controlOwner->fault()==Host::Fault::none&&bank.latencySamples(affected.id)==64);
         assert(bank.ownerForControl(affected.id,0)->get()==lease.get());
+        // Explicit fresh receipt through the actual FxInstance state capture.
+        using Fresh=RuntimeVst3GraphProcessor::FreshState;
+        assert(!lease->tryCaptureState(invalidState)); // no implicit stale snapshot
+        assert(controlOwner->requestFreshState()==Fresh::pending);
+        await([&]{controlOwner->serviceRecovery();return controlOwner->requestFreshState()==Fresh::ready;});
+        juce::MemoryBlock fresh;
+        assert(lease->tryCaptureState(fresh)&&fresh==captured);
+        assert(!lease->tryCaptureState(invalidState)); // receipt is consumed
+        assert(controlOwner->requestFreshState()==Fresh::pending);
+        await([&]{controlOwner->serviceRecovery();return controlOwner->requestFreshState()==Fresh::ready;});
+        assert(controlOwner->beginEditorOpen());
+        assert(!lease->tryCaptureState(invalidState)); // editor invalidates receipt
+        using Editor=RuntimeVst3GraphProcessor::EditorResult;
+        await([&]{controlOwner->serviceRecovery();return controlOwner->pollEditorOpen()==Editor::accepted;});
+        assert(controlOwner->requestFreshState()==Fresh::rejected);
+        controlOwner->requestEditorClose();
+        await([&]{controlOwner->serviceRecovery();return !controlOwner->activeSharedForControl()->editorOpen.load();});
+        std::cout<<"FRESH_STATE_RECEIPT_SINGLE_USE_EDITOR_FENCE_PASS\n";
         // Bypass stays continuous; re-enable does not revive stale PCM.
         assert(bank.setInsertBypass(1,1,affected.id,0,lease->instanceId,true));
         for(int i=0;i<16;++i){tick(.125f);ready();}
