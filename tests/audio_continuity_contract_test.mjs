@@ -377,7 +377,11 @@ test('offline edited mixer recovery uses verified active pins rather than stale 
  const restore=main.split('bool finishAudioSetupAndRecoverMixer(')[1].split('const bool bound=engine_.finishManualAudioSetup')[0];
  assert.match(restore,/auto doc=logicalMixer_\.workspace\(\)\.document\(\)/);
  assert.match(restore,/engine_\.restoreNativeMixerSession\(std::move\(doc\),states,false,nullptr,bindingMode\)/);
- assert.match(restore,/if\(resume && !operatorOutputMuted_\)requestAutomaticMain\(false\)/);
+ assert.match(restore,/return finishOfflineMixerRebind\(error,id,resume\)/);
+ const accept=main.split('bool finishOfflineMixerRebind(')[1].split('bool finishAudioSetupAndRecoverMixer(')[0];
+ assert.ok(accept.indexOf('return false;')<accept.indexOf('retainedOfflineFxActive_=false'));
+ assert.match(accept,/if\(resume && !operatorOutputMuted_\)requestAutomaticMain\(false\)/);
+ assert.match(recovery,/safe->finishOfflineMixerRebind\(failure,id,resume\)/);
 });
 
 test('silent track and standalone AUX creation keep both output gates and existing secondary recovery lease',()=>{
@@ -748,8 +752,12 @@ test('same durable offline workspace retains STREAM through edits, but replaceme
  assert.match(policy,/sameWorkspace && capturedEpoch!=0 && capturedEpoch==retainedEpoch/);
  assert.match(policy,/source==0 \|\| sourceEligible/);
  const offline=main.split('void serviceRetainedOfflineRecovery()')[1].split('void serviceAsioMixerRestart()')[0];
- assert.ok(offline.indexOf('auto stream=retainedSecondaryContinuity()')<offline.indexOf('finishAudioSetupAndRecoverMixer(mode,true)'));
- assert.ok(offline.indexOf('finishAudioSetupAndRecoverMixer(mode,true)')<offline.indexOf('retokenOfflineSecondaryIntent'));
+ assert.ok(offline.indexOf('auto stream=retainedSecondaryContinuity()')<offline.indexOf('auto finish='));
+ const finish=offline.slice(offline.indexOf('auto finish='),offline.indexOf('if(vendor){'));
+ assert.ok(finish.indexOf('if(restored)')<finish.indexOf('retokenOfflineSecondaryIntent'));
+ assert.match(offline,/finish\(finishAudioSetupAndRecoverMixer\(mode,true\)\)/);
+ assert.ok(offline.indexOf('live.restoreNativeMixerSession(std::move(job->doc)')<offline.indexOf('safe->finishOfflineMixerRebind(failure,id,resume)'));
+ assert.match(offline,/const bool restored=safe->finishOfflineMixerRebind\(failure,id,resume\);[\s\S]*?finish\(restored\)/);
  assert.match(offline,/streamGeneration==secondaryRetry_\.generation\(\)&&!pendingSecondaryStop_/);
  assert.doesNotMatch(offline,/restoreSecondaryOutput\(|enableSecondaryOutput\(/);
  const retoken=engine.split('bool retokenOfflineSecondaryIntent(')[1].split('bool verifiedMainPlaybackObserved()')[0];
