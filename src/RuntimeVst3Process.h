@@ -80,7 +80,7 @@ public:
             stop();return false;
         }
         started_=lastHeartbeatAt_=std::chrono::steady_clock::now();
-        lastHeartbeat_=0;
+        lastHeartbeat_=0;heartbeatObserved_=false;
         return true;
     }
     RuntimeVst3Shared* shared() const noexcept {return transport_.shared();}
@@ -112,7 +112,9 @@ public:
         if(!ready())return false;
         const auto now=std::chrono::steady_clock::now();
         const auto beat=shared()->messageHeartbeat.load(std::memory_order_acquire);
-        if(beat!=lastHeartbeat_){lastHeartbeat_=beat;lastHeartbeatAt_=now;return true;}
+        if(!heartbeatObserved_||beat!=lastHeartbeat_){
+            heartbeatObserved_=true;lastHeartbeat_=beat;lastHeartbeatAt_=now;return true;
+        }
         if(now-lastHeartbeatAt_>=std::chrono::seconds(5)){
             requestTermination();return false;
         }
@@ -210,6 +212,7 @@ private:
     bool ownsDirectory_=false;
     std::chrono::steady_clock::time_point started_{},controlStarted_{},lastHeartbeatAt_{};
     std::uint32_t lastHeartbeat_=0;
+    bool heartbeatObserved_=false;
     RuntimeVst3Shared::Control controlKind_=RuntimeVst3Shared::readParameter;
     std::uint64_t controlSequence_=0;
     bool controlPending_=false,controlExpired_=false,terminationRequested_=false;

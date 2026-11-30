@@ -124,7 +124,12 @@ public:
     // CONTROL-only, nonwaiting; use the existing control tick. No per-FX
     // timer/thread. Retry rate is bounded even for permanently broken DLLs.
     void serviceRecovery() {
-        if(needsReprepare())return;
+        if(needsReprepare()){
+            if(editorResult_==EditorResult::pending)editorResult_=EditorResult::rejected;
+            active_->requestTermination();
+            if(pending_)pending_->requestTermination();
+            return;
+        }
         if(pending_){
             const int receipt=receipt_.exchange(0,std::memory_order_acq_rel);
             if(receipt==1){

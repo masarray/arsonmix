@@ -2058,11 +2058,11 @@ private:
 #endif
     }
     void closeAllPluginEditors() noexcept {
+        closePluginEditor();
+        closeImmerSIBEditor();
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         engine_.closeQualifiedRuntimeEditors();
 #endif
-        closePluginEditor();
-        closeImmerSIBEditor();
         floatingBuiltinFx_.clear(); // owned WebViews before PCM engine cleanup
         // DO NOT disable browser_.onNativeEvent here: this is a session-reset
         // helper used throughout the application's lifetime, not a destructor.
@@ -13615,13 +13615,13 @@ private:
 #endif
         servicePendingPhysicalBusPatch();
         serviceRackTransition();
-#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-        if(LiveAudioEngine::qualifiedRuntimeVst3Enabled())serviceQualifiedRuntimeVst3();
-#endif
         if(deviceApply_.busy()) {
             observeNativeCallbackHeartbeat(); // atomic-only during nested vendor dispatch
             return;
         }
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(LiveAudioEngine::qualifiedRuntimeVst3Enabled())serviceQualifiedRuntimeVst3();
+#endif
         if(pendingSecondaryStop_) {
             auto stop=std::move(*pendingSecondaryStop_);
             pendingSecondaryStop_.reset();
