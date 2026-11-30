@@ -254,7 +254,37 @@ int main(int argc,char** argv){
         }
         assert(std::abs(pcm.getSample(0,63)-.25f)<1.e-6f);
         assert(std::abs(pcm.getSample(1,63)+.25f)<1.e-6f);
+        assert(firstRack->preparedQuantumMatches(64)&&!firstRack->preparedQuantumMatches(128));
+        // A retained detached worker can capture current state with zero
+        // additional audio callbacks; use it to prepare a different quantum.
+        using Fresh=RuntimeVst3GraphProcessor::FreshState;
+        await([&]{return firstRack->prepareDetachedStateCapture()==Fresh::ready;});
+        juce::MemoryBlock detached;
+        firstRack->getStateInformation(detached);
+        assert(!detached.isEmpty());
+        armix::shows::BinaryState changed{juce::SHA256(detached).toHexString(),detached};
+        auto changedDoc=doc;
+        changedDoc.inserts.resize(1);changedDoc.inserts[0].sha256=changed.sha256;
+        Restore changedBatch;
+        const std::vector<armix::shows::BinaryState> changedStates{changed};
+        std::thread changedIo([&]{error=changedBatch.stage(changedDoc,changedStates,workerExecutable,
+            44100.,128,[](const juce::String&){return false;},cache);});
+        changedIo.join();assert(error.isEmpty());
+        std::unique_ptr<juce::AudioProcessor> changedOwner;
+        assert(changedBatch.take(changedDoc.inserts[0],changed,changedOwner).isEmpty());
+        auto* changedProxy=dynamic_cast<RuntimeVst3GraphProcessor*>(changedOwner.get());
+        assert(changedProxy&&changedProxy->preparedQuantumMatches(128)&&
+            changedProxy->getSampleRate()==44100.&&changedProxy->getLatencySamples()==128);
+        juce::AudioBuffer<float> changedPcm(2,128);
+        for(int block=0;block<4;++block){
+            for(int i=0;i<128;++i){changedPcm.setSample(0,i,.125f);changedPcm.setSample(1,i,-.125f);}
+            changedProxy->processBlock(changedPcm,midi);
+            await([&]{return slotState(changedProxy->activeSharedForControl()->pcm,Box::ready);});
+        }
+        assert(std::abs(changedPcm.getSample(0,127)-.25f)<1.e-6f);
+        assert(std::abs(changedPcm.getSample(1,127)+.25f)<1.e-6f);
         std::cout<<"ISOLATED_RACK_RESTORE_PCM_PASS\n";
+        std::cout<<"ISOLATED_DETACHED_CAPTURE_CHANGED_FORMAT_PCM_PASS\n";
     }
     // Exercise the SAME ChannelId lease bank and FxInstance::render used
     // by the production mixer, not a second fixture renderer.

@@ -199,6 +199,21 @@ public:
         closeRequested_=true;
         if(editorResult_==EditorResult::pending)editorResult_=EditorResult::rejected;
     }
+    bool preparedQuantumMatches(int frames) const noexcept {
+        return frames==frames_&&!needsReprepare();
+    }
+    // Detached graph capture has no AUDIO tick. Poll only this healthy
+    // worker's existing CONTROL protocol; never synthesize a PCM block.
+    FreshState prepareDetachedStateCapture() {
+        if(needsReprepare()||fault()!=Host::Fault::none||pending_)return FreshState::rejected;
+        if(active_->shared()->editorOpen.load(std::memory_order_acquire)){
+            requestEditorClose();
+            serviceRecovery();
+            return FreshState::pending;
+        }
+        serviceRecovery();
+        return requestFreshState();
+    }
     bool needsReprepare() const noexcept{return reprepare_.load(std::memory_order_acquire);}
     Host::Fault fault() const noexcept{return host_.fault();}
     // CONTROL-only, nonwaiting; use the existing control tick. No per-FX

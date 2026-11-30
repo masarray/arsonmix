@@ -161,7 +161,8 @@ test('retained workspace capture is bounded and independent of FX navigation',()
   const service=main.slice(start,end);
   assert.match(service,/engine_\.hasRetainedNativeSession\(\)/);
   assert.match(service,/offlineCaptureAttemptEpoch_==epoch && offlineCaptureAttemptOwner_==owner/);
-  assert.match(service,/findNativeBuiltInFx/);
+  assert.match(service,/retainedFxSafeForAutomaticCapture\(\)/);
+  assert.match(engine,/allAcceptedOwnedFx\([\s\S]*?findNativeBuiltInFx[\s\S]*?dynamic_cast<armix::vst::RuntimeVst3GraphProcessor\*>/);
   assert.match(service,/startRetainedWorkspaceCapture\(epoch,revision,\{\}\)/);
   assert.match(main,/serviceWasapiDeviceContinuity\(\);\s*serviceDetachedMixerWorkspace\(\);/);
   const capture=main.slice(main.indexOf('void serviceRetainedFxCapture()'),main.indexOf('void openRetainedFxOffline('));
@@ -210,3 +211,11 @@ test('a held primary render defers even device and FX diagnostic readback',()=>{
   assert.ok(finish.indexOf('return false;')<finish.indexOf('retainedOfflineFxActive_=false'));
   assert.match(finish,/if\(resume && !operatorOutputMuted_\)requestAutomaticMain\(false\)/);
  });
+
+test('fixed quantum isolated owners are never reused at incompatible device period',()=>{
+  const lab=read('src/LiveDryRoutingLab.h');
+  assert.match(lab,/proxy&&!proxy->preparedQuantumMatches\(frames\)/);
+  assert.equal([...lab.matchAll(/if\(!acceptsRetainedRuntimeQuantum\(deviceFrames\)\)return false;/g)].length,2);
+  assert.match(lab,/isolated->prepareDetachedStateCapture\(\)/);
+  assert.match(main,/if\(!engine_\.retainedFxSafeForAutomaticCapture\(\)\)return;/);
+});

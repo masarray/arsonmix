@@ -2083,6 +2083,17 @@ public:
             fxMovePhase_.load(std::memory_order_acquire)==0 &&
             diagnosticRoute_.load(std::memory_order_acquire)==armix::diagnostics::Route::normal;
     }
+    bool retainedFxSafeForAutomaticCapture() const {
+        return dryRoutingLab_.allAcceptedOwnedFx([](const auto& fx){
+            if(armix::builtin_fx::findNativeBuiltInFx(fx.catalogId))return true;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+            return qualifiedRuntimeVst3Enabled()&&
+                dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(fx.processor.get())!=nullptr;
+#else
+            return false;
+#endif
+        });
+    }
     juce::String beginRetainedMixerCapture(LiveDryRoutingLab::RetainedMixerCapture& capture) {
         // Read accepted binding data, never query an absent driver.
         if(!retainedCaptureAllowed())return "Retained mixer is not safely detached";

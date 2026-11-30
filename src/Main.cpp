@@ -3505,12 +3505,9 @@ private:
            !armix::console::approvedNativeId(graph.getProperty("revision",{}),revision) ||
            !rows.isArray())return;
         offlineCaptureAttemptEpoch_=epoch;offlineCaptureAttemptOwner_=owner;
-        for(const auto& row:*rows.getArray()) {
-            const auto inserts=row.getProperty("inserts",{});
-            if(const auto* list=inserts.getArray())for(const auto& fx:*list)
-                if(!armix::builtin_fx::findNativeBuiltInFx(fx.getProperty("catalogId",{}).toString()))
-                    return;
-        }
+        // Only built-ins and actual isolated owners can settle state
+        // unattended; a catalog label alone is not process isolation proof.
+        if(!engine_.retainedFxSafeForAutomaticCapture())return;
         const auto error=startRetainedWorkspaceCapture(epoch,revision,{});
         if(error.isNotEmpty())diagnostics_.record("OFFLINE_WORKSPACE_CAPTURE_DEFERRED",error);
     }
@@ -13397,13 +13394,15 @@ private:
                     if(!safe||safe->sessionLifecycleShuttingDown_)return;
                     auto& live=safe->engine_;
                     const auto& currentWorkspace=safe->logicalMixer_.workspace();
-                    if(failure.isEmpty()&&(!safe->retainedOfflineFxActive_||
-                       !safe->logicalMixer_.loaded()||safe->logicalMixer_.readOnly()||
+                    // An obsolete completion must not write into the newer
+                    // workspace, even if the old worker failed on its own.
+                    if(!safe->retainedOfflineFxActive_||!safe->logicalMixer_.loaded()||
                        !live.hasRetainedNativeSession()||live.retainedNativeEpoch()!=owner||
                        safe->retainedOfflineOwnerEpoch_!=owner||
                        currentWorkspace.workspaceToken()!=token||currentWorkspace.revision()!=revision||
                        safe->offlineAutoAttemptEpoch_!=epoch||safe->offlineAutoAttemptRevision_!=revision||
-                       safe->offlineAutoAttemptWorkspace_!=token||
+                       safe->offlineAutoAttemptWorkspace_!=token)return;
+                    if(failure.isEmpty()&&(safe->logicalMixer_.readOnly()||
                        safe->retainedOfflineLastActivityMs_!=activity||
                        stamp!=live.sessionCheckpointStamp()||!live.allOutputsDisarmed()||
                        live.directCallbackCount()==callbacks||safe->directCallbackStalled_||
@@ -13412,6 +13411,8 @@ private:
                        safe->vendorSafeRecoveryActive()||live.isGraphSwitchPending()||
                        live.hasPendingDirectRestore()))
                         failure="Offline workspace or callback changed during isolated restore";
+                    if(safe->retainedOfflineLastActivityMs_!=activity)
+                        safe->invalidateOfflineAutoAttempt(); // wait for latest edit/quiet window
                     auto applying=safe->deviceApply_.tryBegin(
                         armix::device::NativeDeviceApplyCoordinator::Purpose::asioRecovery);
                     if(failure.isEmpty()&&!applying)failure="Audio configuration changed during isolated restore";
