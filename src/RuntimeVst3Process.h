@@ -244,7 +244,8 @@ private:
                 if(state.getSize())plugin_->setStateInformation(state.getData(),static_cast<int>(state.getSize()));
             }
             const int latency=plugin_->getLatencySamples();
-            if(latency<0||latency>262144)return false;
+            if(latency<0||!RuntimeFxHost<RuntimeVst3Shared::maxFrames>::preparedLatency(
+                    shared_->frames,static_cast<std::uint32_t>(latency)))return false;
             shared_->latency.store(static_cast<std::uint32_t>(latency),std::memory_order_relaxed);
             shared_->parameterCount.store(static_cast<std::uint32_t>(plugin_->getParameters().size()),std::memory_order_relaxed);
             midi_.ensureSize(1024);

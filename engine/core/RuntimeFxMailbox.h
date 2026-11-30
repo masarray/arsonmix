@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <limits>
 #include <cmath>
+#include "StereoLatencyDelay.h"
 
 namespace armix::vst {
 // Same-build x64 shared-memory ABI. Construct once in the parent before the
@@ -57,22 +58,37 @@ public:
     enum class Result { priming, wet, fallback, reprepareRequired };
     enum class Fault : std::uint32_t { none, missedDeadline, workerFailure, invalidPcm };
     struct Receipt {Result result;bool submitted;};
-    RuntimeFxHost(Mailbox& mailbox,std::uint32_t frames,Fallback fallback) noexcept
+    // CONTROL construction. Reuse the canonical graph delay for vendor PDC;
+    // the transport itself adds exactly one fixed block. No RT allocation.
+    RuntimeFxHost(Mailbox& mailbox,std::uint32_t frames,Fallback fallback,
+                  std::uint32_t vendorLatency=0)
         : mailbox_(&mailbox),frames_(frames),fallback_(fallback),
-          invalid_(frames==0||frames>MaxFrames) {}
+          vendorLatency_(vendorLatency),totalLatency_(preparedLatency(frames,vendorLatency)),
+          invalid_(totalLatency_==0),warmupRemaining_(warmupBlocks()) {
+        if(!invalid_&&fallback_==Fallback::alignedDry&&vendorLatency_)
+            vendorDryDelay_.prepare(static_cast<int>(vendorLatency_));
+    }
+    static constexpr std::uint32_t maxTotalLatency=
+        static_cast<std::uint32_t>(armix::dsp::StereoLatencyDelay::maximumSamples);
+    static constexpr std::uint32_t preparedLatency(std::uint32_t frames,
+                                                    std::uint32_t vendor) noexcept {
+        return frames>0&&frames<=MaxFrames&&frames<=maxTotalLatency&&
+               vendor<=maxTotalLatency-frames?frames+vendor:0;
+    }
     RuntimeFxHost(const RuntimeFxHost&)=delete;
     RuntimeFxHost& operator=(const RuntimeFxHost&)=delete;
-    std::uint32_t latencySamples() const noexcept {return frames_;}
+    std::uint32_t latencySamples() const noexcept {return totalLatency_;}
     Fault fault() const noexcept {return fault_.load(std::memory_order_acquire);}
     // AUDIO boundary only. CONTROL prepares a FRESH worker + mapping and
     // publishes that owner through the existing graph lifetime mechanism.
     // Old memory must remain mapped until readers retire; never recycle it.
     // The private dry timeline continues across the replacement.
-    bool replaceFaultedMailbox(Mailbox& fresh) noexcept {
-        if(invalid_||fault()==Fault::none||&fresh==mailbox_)return false;
+    bool replaceFaultedMailbox(Mailbox& fresh,std::uint32_t vendorLatency=0) noexcept {
+        // A changed vendor latency requires the canonical graph/PDC reprepare.
+        if(invalid_||vendorLatency!=vendorLatency_||fault()==Fault::none||&fresh==mailbox_)return false;
         for(auto& slot:fresh.slots)
             if(slot.state.load(std::memory_order_acquire)!=Mailbox::free)return false;
-        mailbox_=&fresh;sequence_=1;
+        mailbox_=&fresh;sequence_=1;warmupRemaining_=warmupBlocks();
         fault_.store(Fault::none,std::memory_order_release);
         return true;
     }
@@ -86,22 +102,28 @@ public:
         const auto previous=current^1u;
         std::copy_n(left,frames,dry_[current][0].data());
         std::copy_n(right,frames,dry_[current][1].data());
-        bool wet=false;
+        bool wet=false,validReceipt=false;
         auto failure=Fault::none;
         // Only the parent changes READY/FAILED to FREE. Never steal a
         // processing slot; cancellation of queued work uses CAS.
         if(fault()==Fault::none)for(auto& slot:mailbox_->slots) {
             const auto state=slot.state.load(std::memory_order_acquire);
             if(state==Mailbox::ready||state==Mailbox::failed) {
-                if(!wet&&state==Mailbox::ready&&sequence_>1&&
+                if(!validReceipt&&state==Mailbox::ready&&sequence_>1&&
                     slot.sequence==sequence_-1&&slot.frames==frames) {
                     bool finite=true;
                     for(std::uint32_t i=0;i<frames;++i)
                         if(!std::isfinite(slot.left[i])||!std::isfinite(slot.right[i])){finite=false;break;}
                     if(finite){
-                        std::copy_n(slot.left.data(),frames,left);
-                        std::copy_n(slot.right.data(),frames,right);
-                        wet=true;
+                        validReceipt=true;
+                        // New vendor delay history must fill before wet
+                        // re-entry. Keep aligned dry/silence while feeding.
+                        if(warmupRemaining_)--warmupRemaining_;
+                        else {
+                            std::copy_n(slot.left.data(),frames,left);
+                            std::copy_n(slot.right.data(),frames,right);
+                            wet=true;
+                        }
                     }else failure=Fault::invalidPcm;
                 }else if(state==Mailbox::failed&&sequence_>1&&slot.sequence==sequence_-1)
                     failure=Fault::workerFailure;
@@ -114,7 +136,7 @@ public:
         }
         // Missing a block breaks the stateful DSP timeline. Stop feeding
         // this generation instead of allowing unsynchronised wet re-entry.
-        if(fault()==Fault::none&&sequence_>1&&!wet)
+        if(fault()==Fault::none&&sequence_>1&&!validReceipt)
             fault_.store(failure==Fault::none?Fault::missedDeadline:failure,std::memory_order_release);
         bool submitted=false;
         if(fault()==Fault::none)for(auto& slot:mailbox_->slots) {
@@ -125,6 +147,12 @@ public:
             slot.state.store(Mailbox::queued,std::memory_order_release);
             submitted=true;break;
         }
+        // Submit undelayed input to the worker first. Maintain a separate
+        // chronological dry timeline in the parent even while wet is healthy
+        // or the worker is dead. Previous block + vendor delay == total PDC.
+        if(vendorDryDelay_.active())
+            for(std::uint32_t i=0;i<frames;++i)
+                vendorDryDelay_.process(dry_[current][0][i],dry_[current][1][i]);
         const bool priming=!historyValid_;
         if(!wet) {
             if(historyValid_&&fallback_==Fallback::alignedDry) {
@@ -140,7 +168,13 @@ private:
     Mailbox* mailbox_;
     const std::uint32_t frames_;
     const Fallback fallback_;
+    const std::uint32_t vendorLatency_,totalLatency_;
     bool invalid_;
+    std::uint32_t warmupBlocks() const noexcept {
+        return totalLatency_?vendorLatency_/frames_+(vendorLatency_%frames_!=0):0;
+    }
+    std::uint32_t warmupRemaining_=0;
+    armix::dsp::StereoLatencyDelay vendorDryDelay_;
     std::atomic<Fault> fault_{Fault::none};
     static_assert(std::atomic<Fault>::is_always_lock_free);
     std::uint64_t sequence_=1;

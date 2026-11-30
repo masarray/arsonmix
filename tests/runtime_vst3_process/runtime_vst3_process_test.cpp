@@ -128,7 +128,8 @@ int main(int argc,char** argv){
     assert(captured.getSize()>0);
     assert(std::abs(control(first,RuntimeVst3Shared::writeParameter,.75f).value-.75f)<1.e-6f);
     assert(!first.beginControl(RuntimeVst3Shared::writeParameter,index,1.5f));
-    Host host(first.shared()->pcm,64,Host::Fallback::alignedDry);
+    Host host(first.shared()->pcm,64,Host::Fallback::alignedDry,first.shared()->latency.load());
+    assert(host.latencySamples()==64);
     std::array<float,64> l{},r{};
     l.fill(.125f);r.fill(-.125f);
     assert(host.render(l.data(),r.data(),64).result==Host::Result::priming);
@@ -151,7 +152,7 @@ int main(int argc,char** argv){
     assert(second.start(workerExecutable,desc,48000.,64,captured));
     await([&]{return second.serviceStartup();},15s);
     assert(std::abs(control(second,RuntimeVst3Shared::readParameter).value-.5f)<1.e-6f);
-    assert(host.replaceFaultedMailbox(second.shared()->pcm));
+    assert(host.replaceFaultedMailbox(second.shared()->pcm,second.shared()->latency.load()));
     l.fill(.125f);r.fill(-.125f);
     auto recovery=host.render(l.data(),r.data(),64);
     assert(recovery.result==Host::Result::fallback&&recovery.submitted);

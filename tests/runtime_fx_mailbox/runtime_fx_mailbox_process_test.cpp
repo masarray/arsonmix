@@ -165,5 +165,46 @@ int main(int argc,char** argv){
         assert(result.result==Host::Result::fallback&&!result.submitted);
         assert(host.fault()==Host::Fault::invalidPcm);exact(l,.125f);exact(r,-.125f);
     }
+    {
+        // Non-block-multiple vendor latency. The parent dry delay remains
+        // sample-exact through permanent failure and replacement warmup.
+        constexpr std::uint32_t quantum=64,vendorLatency=96,total=160;
+        Box first,fresh;
+        Host host(first,quantum,Host::Fallback::alignedDry,vendorLatency);
+        assert(host.latencySamples()==total);
+        armix::dsp::StereoLatencyDelay vendor, replacement;
+        assert(vendor.prepare(vendorLatency)&&replacement.prepare(vendorLatency));
+        std::uint32_t offset=0;
+        const auto render=[&]{
+            for(std::uint32_t i=0;i<quantum;++i){l[i]=static_cast<float>(offset+i+1);r[i]=-l[i];}
+            const auto receipt=host.render(l.data(),r.data(),quantum);
+            for(std::uint32_t i=0;i<quantum;++i){
+                const auto expected=offset+i<total?0.f:static_cast<float>(offset+i-total+1);
+                assert(l[i]==expected&&r[i]==-expected);
+            }
+            offset+=quantum;return receipt;
+        };
+        const auto process=[&](Box& box,armix::dsp::StereoLatencyDelay& delay){
+            assert(box.tryProcess([&](float* left,float* right,std::uint32_t n){
+                for(std::uint32_t i=0;i<n;++i)delay.process(left[i],right[i]);
+            }));
+        };
+        assert(render().result==Host::Result::priming);process(first,vendor);
+        assert(render().result==Host::Result::fallback);process(first,vendor);
+        assert(render().result==Host::Result::fallback);process(first,vendor);
+        assert(render().result==Host::Result::wet);process(first,vendor);
+        assert(render().result==Host::Result::wet); // submitted block never returns
+        assert(render().result==Host::Result::fallback);
+        assert(host.fault()==Host::Fault::missedDeadline);
+        assert(!host.replaceFaultedMailbox(fresh,vendorLatency+1));
+        assert(host.replaceFaultedMailbox(fresh,vendorLatency));
+        assert(render().result==Host::Result::fallback);process(fresh,replacement);
+        assert(render().result==Host::Result::fallback);process(fresh,replacement);
+        assert(render().result==Host::Result::fallback);process(fresh,replacement);
+        assert(render().result==Host::Result::wet);
+        assert(host.fault()==Host::Fault::none);
+        assert(Host::preparedLatency(quantum,Host::maxTotalLatency)==0);
+        assert(Host::preparedLatency(0,vendorLatency)==0);
+    }
     std::cout<<"RUNTIME_FX_MAILBOX_REAL_PROCESS_HANG_CRASH_RESTART_PASS\n";
 }
