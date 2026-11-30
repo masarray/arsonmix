@@ -308,6 +308,9 @@ function install(){
    addBus:'routing',addFx:'routing',addGroupBus:'routing',addGroupSelected:'routing',
    playerMini:'mixer',playerToggle:'player',moreTools:'all',mixContext:'all',ribbonEmergency:'all'
  };
+ // Static decoration only; the existing direct-child ordering owns it.
+ const crystalDivider=()=>{const el=document.createElement('span');el.className='armix-crystal-divider';el.setAttribute('aria-hidden','true');bar.append(el);return el;};
+ const sofDivider=crystalDivider(),addDivider=crystalDivider();
  function orderCommands(){
    // Maintain a single native command per action. DOM order also defines keyboard order.
    // Move existing commands, never clone listeners or add a second owner.
@@ -317,8 +320,8 @@ function install(){
    const io=bar.querySelector(':scope > [data-native-io]');
    const preferred=[more,$('bankPrev'),$('bankSelect'),$('bankNext'),$('densitySelect'),
      bar.querySelector(':scope > .strip-view-switch'),$('globalFxToggle'),$('wireNavigatorToggle'),
-     $('wireMatrixToggle'),$('wireConfigToggle'),$('sofToggle'),$('sofTarget'),$('clearCue'),$('viewFilter'),
-     $('sceneSelect'),$('recallScene'),$('saveScene'),scene,$('addTrack'),$('addBus'),$('addFx'),$('addGroupBus'),$('addGroupSelected'),$('pluginsButton'),
+     $('wireMatrixToggle'),$('wireConfigToggle'),sofDivider,$('sofToggle'),$('sofTarget'),$('clearCue'),$('viewFilter'),
+     $('sceneSelect'),$('recallScene'),$('saveScene'),scene,addDivider,$('addTrack'),$('addBus'),$('addFx'),$('addGroupBus'),$('addGroupSelected'),$('pluginsButton'),
      player,$('playerToggle'),$('playerMini'),bar.querySelector(':scope > [data-ribbon-audio-summary]'),io,$('ribbonMainMix')].filter(el=>el?.parentElement===bar);
    const known=new Set([...preferred,panicShortcut]),context=$('mixContext');
    const wanted=[...preferred,...Array.from(bar.children).filter(el=>!known.has(el)&&el!==context)];

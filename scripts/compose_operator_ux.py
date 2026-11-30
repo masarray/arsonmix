@@ -81,7 +81,7 @@ SATIN_CHASSIS_CSS = """
  /* V2.5 polished glass: separate reflection by aspect ratio, plus optical
     bevel and recessed seat. All layers are static; dark metal stays V2.4. */
  --armix-glass-reflection:linear-gradient(180deg,#f4f8ff4d 0px,#d9e5ed14 1px,transparent 3px);
- --armix-glass-ribbon-reflection:linear-gradient(180deg,transparent 0%,#e0edff12 25%,#e0edff08 55%,transparent 100%);
+ --armix-glass-ribbon-reflection:linear-gradient(180deg,#e0edff14 0px,#e0edff14 1px,transparent 1px);
  --armix-glass-panel:linear-gradient(180deg,#101519,#090c0e 75%,#0c0f11),#090c0e;
  --armix-glass-bevel:inset 0 1px #f0f5ff88,inset 1px 0 #d7eaff44,inset -1px 0 #050608e6,inset 0 -1px #96aec44d,inset 0 0 0 2px #b7ccdf19;
  --armix-glass-seat:inset 1px 2px 2px #000e,inset -1px -1px #757d8355;
@@ -304,7 +304,11 @@ html body :is(.armix-stream-dialog .armix-stream-controls,.armix-audio-dialog .a
 OPERATOR_CSS = """
 /* FX Rack V2 balanced processing/fader console, same rail/strip/Master tokens.
    At very short heights preserve minimum usable controls and scroll vertically. */
-.console-pane{overflow-y:auto!important;overflow-x:hidden!important}
+/* Use the complete mixer width on Windows classic-scrollbar and overlay
+   scrollbar platforms. Keep genuine vertical scrolling for short windows:
+   wheel, touch, keyboard focus and scrollIntoView still work. */
+.console-pane{overflow-y:auto!important;overflow-x:hidden!important;scrollbar-width:none}
+.console-pane::-webkit-scrollbar{width:0;height:0}
 .console-body{min-height:610px!important;
   --v13-fader-h:max(130px,calc(50% - var(--pan-h) - var(--switch-h) - var(--footer-h)))!important;
   --ux-fx-balanced-h:max(164px,calc(50% - var(--identity-h) - var(--route-h) - var(--send-h)));
@@ -740,12 +744,12 @@ function openChannelIdentity(t,anchor){""",
     chrome, removed = re.subn(r"\.plugin-footer button,\s*", "", chrome)
     if removed != 14:
         raise ValueError("Plugin Manager hardware key selector inventory drift")
-    # V2.11: compact nameplate and shared footer budget; retain the original
+    # Edge-to-edge: reclaim unused nameplate space within the existing 44px budget; retain the original
     # rail/strip/MAIN sizing contract and measured allocator.
     chrome = once(chrome, "--identity-h:25px!important;--footer-h:48px!important;",
         "--identity-h:25px!important;--footer-h:44px!important;", "compact footer budget")
     chrome = once(chrome, "height:33px!important;min-height:33px!important;flex:0 0 33px!important;",
-        "height:30px!important;min-height:30px!important;flex:0 0 30px!important;", "compact footer nameplate")
+        "height:auto!important;min-height:0!important;flex:1 1 0!important;", "full-height footer nameplate")
     # Replace the former dark-blue plate recipe in its existing owner.
     # Keep later hardware key, selection and WIRE rules intact; the final
     # material block follows them so the whole surface uses one grain.
