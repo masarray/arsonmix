@@ -31,6 +31,8 @@ ADAPTER_MARKER = ('<script defer src="assets/approved-native-contract.js"></scri
                   '<script defer src="assets/approved-wire-view-model.js"></script>\n'
                   '<script defer src="assets/approved-native-bridge.js"></script>\n'
                   '<script defer src="assets/anti-noiz-native.js"></script>\n'
+                  '<link rel="stylesheet" href="assets/limiter-mixer-meter.css">\n'
+                  '<script defer src="assets/mixer-native-limiter.js"></script>\n'
                   '<script defer src="assets/approved-native-context-menu.js"></script>\n'
                   '<script defer src="assets/approved-native-legal.js"></script>\n')
 SCHEMA = "arsonmix.approved-native-pages-bundle.v2"
@@ -254,6 +256,7 @@ NATIVE_EVENT_HOOKS = (
      "  return true;\n"
      " },\n"
      " make,render,findTrack,displayMeterDbfs,revealTrack,\n"
+     " releaseLimiterMeter(fill,key){const lane=fill?.parentElement;if(lane){meterObserver?.unobserve(lane);meterGeometry.delete(lane);}meterPeakHolds.delete(key);},\n"
      " openChannelIdentity,closeChannelIdentity,\n"
      " get identityTrackId(){return identityTrackId;},\n"
      " get identityColor(){return identityColor;},get identityIcon(){return identityIcon;},\n"
@@ -472,6 +475,13 @@ def stage(out: Path) -> dict:
                      out / "assets" / "approved-wire-view-model.js")
         shutil.copy2(ROOT / "web" / "approved-floating-fx-bridge.js",
                      out / "assets" / "approved-floating-fx-bridge.js")
+        # Project the original meter CSS owner onto the Limiter instrument only.
+        # Existing mixer selectors/geometry remain byte-identical; no fake strip wrappers.
+        meter = (CANONICAL / "assets" / "mixer-meter-display.css").read_text("utf-8")
+        meter = re.sub(r"\.console-body(?:\[data-density=\"compact\"\])?(?: \.strip)?", "#mxNativeLimiter", meter)
+        meter = re.sub(r"(?m)^(\.meter-box|\.meter-lane|\.meter-fill)", r"#mxNativeLimiter \1", meter)
+        (out / "assets" / "limiter-mixer-meter.css").write_text(meter, encoding="utf-8")
+        shutil.copy2(ROOT / "web" / "mixer-native-limiter.js", out / "assets" / "mixer-native-limiter.js")
         # One canonical Anti Noiz editor (also used by its isolated harness).
         # Bundle ES module exports as a classic script for the native resource
         # provider. Scope CSS to its panel; never modify approved Pages CSS.

@@ -1,0 +1,30 @@
+name: Native Limiter WebGUI qualification
+on:
+  push:
+    branches: [feat/native-limiter-isolated-20261130]
+    paths:
+      - 'web/mixer-native-limiter.js'
+      - 'tests/approved_native_limiter_smoke.py'
+      - 'src/NativeLimiterWebControl.h'
+      - '.github/workflows/native-limiter-webgui.yml'
+permissions:
+  contents: read
+jobs:
+  chromium:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          node --check web/mixer-native-limiter.js
+          python -m pip install playwright pillow
+          python -m playwright install --with-deps chromium
+          python tests/approved_native_limiter_smoke.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: limiter-hardware-screenshots-${{ github.sha }}
+          path: limiter-hardware-*.png
+          if-no-files-found: warn

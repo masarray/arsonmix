@@ -260,6 +260,7 @@ file(GLOB_RECURSE ARMIX_APPROVED_GUI_SOURCE_INPUTS CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/site/preview-buttons/assets/*")
 list(APPEND ARMIX_APPROVED_GUI_SOURCE_INPUTS
     "${CMAKE_CURRENT_SOURCE_DIR}/web/approved-native-bridge.js"
+    "${CMAKE_CURRENT_SOURCE_DIR}/web/mixer-native-limiter.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/approved-floating-fx-bridge.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/approved-native-context-menu.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/approved-native-legal.js"

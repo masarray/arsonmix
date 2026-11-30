@@ -1,0 +1,81 @@
+"""Actual assembled mixer WebGUI; test-only native contract fixture.
+No claim of native audio, WebView2 or listening from Chromium.
+"""
+import copy, importlib.util, tempfile
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+from approved_native_wire_gain_smoke import snapshot, emit, SOURCE
+ROOT=Path(__file__).resolve().parents[1]
+ID="armix.builtin.limiter.v1"
+INSTANCE="limiter-native-1"
+DEFAULT={"gainDb":0,"ceilingDb":-1,"releaseMs":180,"style":0,"autoRelease":True}
+PRESETS=[{"id":"balanced-live-stream","name":"Balanced Live Stream","settings":DEFAULT},
+         {"id":"punchy-drums","name":"Punchy Drums","settings":{**DEFAULT,"style":1,"releaseMs":100}}]
+def main():
+    spec=importlib.util.spec_from_file_location("bundle",ROOT/"scripts/build_approved_native_gui.py")
+    bundle=importlib.util.module_from_spec(spec);spec.loader.exec_module(bundle)
+    with tempfile.TemporaryDirectory(prefix="limiter-web-") as directory,sync_playwright() as pw:
+        out=Path(directory);bundle.stage(out)
+        browser=pw.chromium.launch(headless=True)
+        for width,height,dpr in [(1366,768,1),(1000,700,1.25),(820,650,1.5)]:
+            page=browser.new_page(viewport={"width":width,"height":height},device_scale_factor=dpr)
+            errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
+            page.add_init_script("""window.__nativeListeners=new Map();
+             window.__nativeIntents=[];window.__actions=[];
+             window.__JUCE__={backend:{
+               emitEvent(name,payload){if(name==='arMixAction')window.__actions.push(payload);if(name==='arMixConsoleIntent')window.__nativeIntents.push(payload);},
+               addEventListener(name,fn){const old=window.__nativeListeners.get(name);
+                window.__nativeListeners.set(name,old?p=>{old(p);fn(p);}:fn);}}};""")
+            page.goto((out/"index.html").as_uri())
+            page.wait_for_function("()=>window.ArSonMixNativeLimiter&&window.__ARMIX_NATIVE_M2__?.enabled")
+            state=snapshot()
+            state["graph"]["channels"][0]["fxRackBypassed"]=False
+            state["graph"]["channels"][0]["inserts"]=[{"id":INSTANCE,"catalogId":ID,"name":"Limiter","bypassed":False}]
+            state["mixerSession"]["channels"]=copy.deepcopy(state["graph"]["channels"])
+            emit(page,"arMixConsoleSnapshot",state)
+            page.locator('.fxslot-row[data-insert-id="'+INSTANCE+'"] [data-action="openPlugin"]').click()
+            panel=page.locator("#mxNativeLimiter");panel.wait_for(state="visible")
+            def request(kind):
+                page.wait_for_function("k=>window.__actions.some(x=>x.action===k)",kind)
+                return page.evaluate("k=>window.__actions.filter(x=>x.action===k).at(-1)",kind)
+            settings=copy.deepcopy(DEFAULT)
+            def reply(values,gr=0):
+                read=request("nativeLimiterSnapshot")
+                packet={**read,"status":"ACCEPTED","settings":values,"preset":0,"delivery":{"profile":0,"customLufs":-16,"customDbtp":-1,"outputLock":False},
+                        "pending":False,"pinned":False,"sampleRate":48000,"addedLatencySamples":0,
+                        "metadata":{"presets":PRESETS,"targets":[{"name":"Balanced","lufs":-16,"dbtp":-1}]},
+                        "meter":[{"driven":gr-1,"output":-1,"gr":gr,"frames":960,"generation":"1"}],
+                        "analysis":{"state":"measured","segment":"1","gaps":"0","seconds":4,"m":-15,"s":-16,"i":-16,"tp":-.7,"maxTp":-.4,"lra":2,
+                                    **{k+"Valid":True for k in ["m","s","i","tp","maxTp","lra"]}}}
+                emit(page,"arMixBuiltinLimiterSnapshot",packet)
+                return read
+            reply(settings,0)
+            gain=panel.locator('[data-knob="gainDb"] input')
+            gain.wait_for(state="visible")
+            page.wait_for_function("()=>document.querySelector('#mxNativeLimiter [data-knob=gainDb] input').value==='0'")
+            assert panel.locator("img").count()==3
+            assert panel.locator("img").evaluate_all("imgs=>imgs.every(i=>i.complete&&i.naturalWidth>0)")
+            assert panel.locator("canvas").evaluate("c=>c.width>100&&c.height>100")
+            gain.fill("6");gain.press("Enter")
+            edit=request("nativeLimiterCommand")
+            assert edit["settings"]["gainDb"]==6 and edit["instanceId"]==INSTANCE
+            emit(page,"arMixBuiltinLimiterAck",{**edit,"status":"QUEUED"})
+            page.wait_for_timeout(80)
+            settings["gainDb"]=6
+            reply(settings,6)
+            page.wait_for_function("()=>document.querySelector('#mxNativeLimiter .mx-lim-status').textContent.includes('accepted')")
+            for i in range(45):
+                page.wait_for_timeout(45);reply(settings,1+(i%6))
+            assert panel.locator('[data-meter="GR"] output').inner_text()!="—"
+            assert panel.locator('[data-key="i"] output').inner_text()=="-16.0"
+            panel.screenshot(path=f"limiter-hardware-{width}-{dpr}.png")
+            panel.locator(".armix-builtin-fx-close").click()
+            assert panel.is_hidden()
+            before=page.evaluate("()=>window.__actions.filter(x=>x.action==='nativeLimiterSnapshot').length")
+            page.wait_for_timeout(300)
+            assert page.evaluate("()=>window.__actions.filter(x=>x.action==='nativeLimiterSnapshot').length")==before
+            assert not errors,errors
+            page.close()
+        browser.close()
+    print("PASS assembled Limiter hardware editor, PNG decode, native fixture readback/ACK, actual mixer meter reuse and closed polling")
+if __name__=="__main__":main()

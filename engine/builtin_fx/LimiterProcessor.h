@@ -35,6 +35,7 @@ public:
         float driven=0,output=0,minimumGain=1;
         std::uint64_t serial=0;
         std::uint64_t invalid=0;
+        unsigned frames=0; // exact aggregated callback duration, not GUI polling time
     };
     LimiterProcessor():juce::AudioProcessor(BusesProperties()
         .withInput("Input",juce::AudioChannelSet::stereo(),true)
@@ -116,7 +117,7 @@ public:
         if(intervalFrames_>=static_cast<unsigned>(acceptedSampleRate()/50)){
             Meter m{static_cast<float>(std::min(interval_.drivenPeak,double(std::numeric_limits<float>::max()))),
                     static_cast<float>(interval_.outputPeak),static_cast<float>(interval_.minimumGain),
-                    generation,interval_.invalidSamples};
+                    generation,interval_.invalidSamples,static_cast<unsigned>(intervalFrames_)};
             if(!meters_.push(m))return; // keep interval extrema until capacity returns
             interval_={};intervalFrames_=0;
         }

@@ -8,6 +8,9 @@
 #include "../engine/builtin_fx/VocalThrowProcessor.h"
 #include "../engine/builtin_fx/DeEzzerProcessor.h"
 #include "AntiNoizNativeBinding.h"
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+#include "../engine/builtin_fx/LimiterProcessor.h"
+#endif
 
 // CONTROL THREAD ONLY. One portable, catalog-scoped snapshot adapter for all
 // built-in insert types. A native lease + quiescent accepted DSP state MUST be
@@ -18,6 +21,11 @@ namespace armix::storage {
 struct BuiltInFxAcceptedSnapshot final {
     static bool matchesReady(juce::AudioProcessor* p,const juce::String& catalog) noexcept {
         if(!p)return false;
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+        if(catalog==armix::builtin_fx::LimiterProcessor::catalogIdentity){
+            const auto* fx=dynamic_cast<armix::builtin_fx::LimiterProcessor*>(p);return fx&&fx->isReady();
+        }
+#endif
         if(catalog==armix::builtin_fx::AntiNoizProcessor::catalogIdentity) {
             const auto* an=dynamic_cast<armix::builtin_fx::AntiNoizProcessor*>(p);
             return an&&an->isReady();
@@ -56,6 +64,16 @@ struct BuiltInFxAcceptedSnapshot final {
             return armix::builtin_fx::AntiNoizNativeBinding::settings(
                 static_cast<armix::builtin_fx::AntiNoizProcessor*>(p)->acceptedSettings());
         auto data=std::make_unique<juce::DynamicObject>();
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+        if(catalog==armix::builtin_fx::LimiterProcessor::catalogIdentity){
+            const auto* fx=static_cast<armix::builtin_fx::LimiterProcessor*>(p);
+            if(!fx->stateSnapshotQuiescent())return {};
+            const auto v=fx->accepted().settings;
+            data->setProperty("gainDb",double(v.gainDb));data->setProperty("ceilingDb",double(v.ceilingDb));
+            data->setProperty("releaseMs",double(v.releaseMs));data->setProperty("style",static_cast<int>(v.style));
+            data->setProperty("autoRelease",v.autoRelease);
+        }else
+#endif
         if(catalog==armix::builtin_fx::ChannelEqProcessor::catalogIdentity) {
             const auto bands=static_cast<armix::builtin_fx::ChannelEqProcessor*>(p)
                 ->acceptedBands();
