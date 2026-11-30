@@ -4,6 +4,9 @@ on:
     paths:
       - 'engine/soundpad/**'
       - 'tests/soundpad_*_test.cpp'
+      - 'tests/soundpad_view_model.test.cjs'
+      - 'site/preview-v2/assets/soundpad*'
+      - 'src/NativeSoundPadController.h'
       - '.github/workflows/soundpad-fast.yml'
   workflow_dispatch:
 permissions:
@@ -36,3 +39,8 @@ jobs:
             ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 \
               "$RUNNER_TEMP/soundpad-san-$test"
           done
+
+      - name: SoundPad pure presentation and native gesture source parse
+        run: |
+          node --check site/preview-v2/assets/soundpad.js
+          node tests/soundpad_view_model.test.cjs

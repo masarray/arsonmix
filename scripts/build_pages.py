@@ -97,7 +97,7 @@ if not (buttons_dest/'assets'/probe).is_file():
 probe_tag='<script defer src="assets/gui-perf-probe.js?v=p0-stage-a-v1"></script>'
 if canonical_html.count('</body>')!=1 or probe_tag in canonical_html:
     raise SystemExit('Approved Pages profiler injection must have exactly one body')
-canonical_html=canonical_html.replace('</body>',probe_tag+'\n</body>',1)
+canonical_html=canonical_html.replace('</body>',probe_tag+'\n<script defer src="assets/soundpad-view-model.js"></script>\n<script defer src="assets/soundpad.js"></script>\n</body>',1)
 canonical_html=apply_authoritative_fx_power(canonical_html)
 canonical_html=apply_fx_rack_interaction(canonical_html,buttons_dest/'assets')
 canonical_html=apply_native_peq(canonical_html)

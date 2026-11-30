@@ -485,6 +485,7 @@ def stage(out: Path) -> dict:
         (out / "index.html").write_bytes(native)
         (out / "fx-window.html").write_text(floating_fx_html(),encoding="utf-8")
         (out / "player-window.html").write_text(floating_player_html(),encoding="utf-8")
+        (out / "assets" / "soundpad-window.html").write_text('''<!doctype html><html lang="en" data-soundpad-window="true"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SoundPad</title><script defer src="soundpad-view-model.js"></script><script defer src="soundpad.js"></script></head><body></body></html>''',encoding="utf-8")
     files = [out / "index.html", out / "fx-window.html", out / "player-window.html",
              *sorted(p for p in (out / "assets").rglob("*") if p.is_file())]
     if any(p.is_symlink() or p.relative_to(out).parts[0] not in ("index.html", "fx-window.html", "player-window.html", "assets") for p in files):

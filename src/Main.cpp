@@ -662,6 +662,43 @@ private:
     bool everPresented_=false;
 };
 
+// Same panel assets and native controller in a modeless child. Closing the
+// view returns it to the mixer; playback does not belong to the HWND.
+class SoundPadDesktopWindow final : public juce::DocumentWindow {
+public:
+    using Intent=std::function<void(const juce::var&)>;
+    SoundPadDesktopWindow(juce::Component& mixer,Intent intent,
+                          std::function<void()> sync,std::function<void()> hidden)
+        : DocumentWindow("ArSon SoundPad",juce::Colour(0xff17181a),closeButton),
+          mixer_(mixer),sync_(std::move(sync)),hidden_(std::move(hidden)),
+          browser_(webViewOptions().withNativeIntegrationEnabled()
+            .withEventListener("arMixSoundPadWindowReady",[this](juce::var){
+                browser_.loaded=true;if(isVisible()&&sync_)sync_();
+            })
+            .withEventListener("arMixAction",[this,intent=std::move(intent)](juce::var request){
+                if(browser_.loaded&&isVisible()&&request.getProperty("action","").toString().startsWith("soundPad")&&intent)
+                    intent(request);
+            }).withResourceProvider(assetFor)) {
+        setUsingNativeTitleBar(true);setResizable(false,false);
+        setContentNonOwned(&browser_,false);centreWithSize(230,420);
+        browser_.goToURL(juce::WebBrowserComponent::getResourceProviderRoot()+"assets/soundpad-window.html");
+    }
+    ~SoundPadDesktopWindow() override {clearContentComponent();}
+    void userTriedToCloseWindow() override {hide();}
+    void hide(){if(isVisible()){setVisible(false);if(hidden_)hidden_();}}
+    bool present(){
+        if(!armix::ui::attachOwnedFloatingWindow(*this,mixer_))return false;
+        armix::ui::placeFloatingEditor(*this,mixer_,!everPresented_);
+        everPresented_=true;setVisible(true);toFront(true);
+        if(browser_.loaded&&sync_)sync_();return true;
+    }
+    void emit(const juce::var& state){
+        if(browser_.loaded&&isVisible())browser_.emitEventIfBrowserIsVisible("arMixSoundPadState",state);
+    }
+private:
+    juce::Component& mixer_;std::function<void()> sync_,hidden_;Browser browser_;bool everPresented_=false;
+};
+
 // A post-install GUI probe must not open the owner's last audio interface,
 // restore or overwrite the last .smix, or automatically resume live output.
 // Only the supervisor creates the canonical 36-character GUID env token.
@@ -1068,6 +1105,7 @@ public:
         orbit_.stop();
         catalog_.onChanged = nullptr;
         soundPadChooser_.reset();
+        soundPadWindow_.reset();
         soundPad_.finish();
         playerWindow_.reset(); // GUI only, before engine/relay teardown
         closeAllPluginEditors();
@@ -1132,6 +1170,7 @@ private:
     LiveAudioEngine engine_;
     armix::soundpad::NativeSoundPadController soundPad_{engine_,settingsDirectory().getChildFile("soundpad-bank-v1.json")};
     std::unique_ptr<juce::FileChooser> soundPadChooser_;
+    std::unique_ptr<SoundPadDesktopWindow> soundPadWindow_;
     std::uint64_t soundPadPublished_=0;
     bool soundPadSubscribed_=false;
     VstOrbitController orbit_;
@@ -7956,16 +7995,30 @@ private:
     }
 
     void publishSoundPad(bool force=false){
-        if(!soundPadSubscribed_||!browser_.loaded)return;
+        const bool detached=soundPadWindow_&&soundPadWindow_->isVisible();
+        if(!soundPadSubscribed_&&!detached)return;
         if(force||soundPadPublished_!=soundPad_.revision()){
             soundPadPublished_=soundPad_.revision();
-            browser_.emitEventIfBrowserIsVisible("arMixSoundPadState",soundPad_.snapshot(false));
+            const auto state=soundPad_.snapshot(detached);
+            if(soundPadSubscribed_&&browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSoundPadState",state);
+            if(detached)soundPadWindow_->emit(state);
         }
     }
     void handleSoundPad(const juce::String& action,const juce::var& args){
         if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
         if(action=="soundPadQuery"){soundPadSubscribed_=true;publishSoundPad(true);return;}
         if(action=="soundPadUnsubscribe"){soundPadSubscribed_=false;return;}
+        if(action=="soundPadDetach"){
+#if JUCE_WINDOWS
+            if(!soundPadWindow_)soundPadWindow_=std::make_unique<SoundPadDesktopWindow>(*this,
+                [this](const juce::var& request){onAction(request);},
+                [this]{publishSoundPad(true);},[this]{soundPadSubscribed_=true;publishSoundPad(true);});
+            if(!soundPadWindow_->present())emitNotice("Unable to detach SoundPad",true);
+            publishSoundPad(true);
+#endif
+            return;
+        }
+        if(action=="soundPadDock"){if(soundPadWindow_)soundPadWindow_->hide();return;}
         if(action=="soundPadLoad"){
             const auto raw=args.getProperty("pad",{});
             if(!raw.isInt()||static_cast<int>(raw)<0||static_cast<int>(raw)>=8||soundPadChooser_)return;

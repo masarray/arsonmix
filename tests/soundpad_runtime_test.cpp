@@ -32,7 +32,7 @@ int main(){
     assert(r.trigger(0,latest.sequence,1.f).result==Result::accepted);
     r.invalidate();assert(r.render(l.data(),rr.data(),64)&&l[10]==0.f);
     assert(r.status(s)&&!s.active);
-    auto bad=clip(2.f);assert(r.assign(0,bad).result==Result::invalid&&r.generation(0)==latest.sequence);
+    auto bad=clip(5.f);assert(r.assign(0,bad).result==Result::invalid&&r.generation(0)==latest.sequence);
     Runtime::Clip big{std::vector<float>(2048),std::vector<float>(2048)};assert(r.assign(0,big).result==Result::budget);
     for(int i=0;i<2000;++i){auto x=clip();assert(r.assign(0,x).result==Result::accepted);assert(r.render(l.data(),rr.data(),64));r.collect();assert(r.ownedBytes()==1024);assert(r.clear(0).result==Result::accepted);assert(r.render(l.data(),rr.data(),64));r.collect();assert(r.ownedBytes()==0);}
     r.resetQuiescent();assert(r.ownedBytes()==0&&r.status(s)&&!s.active);assert(r.trigger(0,b.sequence,1.f).result==Result::stale);

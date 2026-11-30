@@ -17,7 +17,7 @@ public:
         : engine_(engine),bank_(std::move(bank)) {}
     void restore() {
         if(!bank_.existsAsFile())return;
-        if(bank_.getSize()>65536){error_="SoundPad bank too large";return;}
+        if(bank_.getSize()>65536){error_="SoundPad bank too large; original preserved";writable_=false;return;}
         auto doc=juce::JSON::parse(bank_.loadFileAsString());
         const auto rows=doc.getProperty("pads",{});const auto* a=rows.getArray();
         if(doc.getProperty("schema","").toString()!="arsonmix.soundpad.v1"||!a||a->size()!=8){
@@ -126,7 +126,7 @@ public:
             status_=next;engine_.soundPadCollect();changed();
         }
         const auto routed=engine_.soundPadCanTrigger();
-        if(routed!=routed_){routed_=routed;changed();}
+        if(routed!=routed_){if(!routed)engine_.soundPadStopAll();routed_=routed;changed();}
         serviceSave();
     }
     std::uint64_t revision()const noexcept{return revision_;}
@@ -218,12 +218,10 @@ private:
                 resampler.getNextAudioBlock({&target,i,std::min(512,output-i)});
             resampler.releaseResources();
         }
-        // Reject nonfinite PCM; headroom after a bandlimited resampler can
-        // exceed unity, so explicitly attenuate only that sample to fit.
-        float peak=1.f;
+        // Preserve sample gain and resampler overshoot, within a finite
+        // bounded float range. Never normalize or hard-clip the media.
         for(const auto* plane:{&result.clip.left,&result.clip.right})
-            for(float x:*plane){if(!std::isfinite(x)){result.error="Non-finite decoded audio";return result;}peak=std::max(peak,std::abs(x));}
-        if(peak>1.f)for(auto* plane:{&result.clip.left,&result.clip.right})for(auto& x:*plane)x/=peak;
+            for(float x:*plane)if(!std::isfinite(x)||std::abs(x)>4.f){result.error="Invalid decoded PCM range";return result;}
         return result;
     }
     juce::String encode()const{

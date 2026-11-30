@@ -48,7 +48,7 @@ public:
         const auto maxFloats=(budget_-owned_)/sizeof(float);
         if(clip.left.capacity()>maxFloats || clip.right.capacity()>maxFloats-clip.left.capacity())
             return {Result::budget};
-        const auto valid=[](float f){return std::isfinite(f) && std::abs(f)<=1.f;};
+        const auto valid=[](float f){return std::isfinite(f) && std::abs(f)<=4.f;};
         if(!std::all_of(clip.left.begin(),clip.left.end(),valid) ||
            !std::all_of(clip.right.begin(),clip.right.end(),valid))return {Result::invalid};
         auto* slot=freeLease();

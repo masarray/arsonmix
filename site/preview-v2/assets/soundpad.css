@@ -1,0 +1,22 @@
+/* Studio Noir RGB: static CSS layers, no idle animation. */
+.sp-bank{--sp-size:184px;box-sizing:border-box;flex:0 0 var(--sp-size);width:var(--sp-size);min-width:0;align-self:stretch;display:flex;flex-direction:column;gap:4px;padding:5px;background:repeating-linear-gradient(0deg,#ffffff03 0 1px,#00000005 1px 3px),linear-gradient(100deg,#26282a,#17181a 40%,#212224);border:1px solid #434548;border-bottom-color:#08090a;color:#e3e5e6;font:11px Inter,Segoe UI,sans-serif;overflow:hidden;user-select:none}
+.sp-bank[hidden],.sp-menu[hidden]{display:none!important}
+.sp-header{display:flex;align-items:center;gap:3px;min-height:19px;font-size:9px;font-weight:600;letter-spacing:.09em;color:#9ca0a4}
+.sp-header>span{margin-right:auto;white-space:nowrap}.sp-header button{appearance:none;background:none;color:#aeb2b6;border:0;padding:1px 3px;cursor:pointer;font-size:12px;line-height:16px}
+.sp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(4,minmax(0,1fr));gap:5px;flex:1;min-height:0;max-height:360px}
+.sp-pad{appearance:none;box-sizing:border-box;position:relative;min-width:0;min-height:0;border:1px solid #080809;border-radius:5px;background:#090a0b;box-shadow:0 1px 0 #ffffff18,inset 0 1px 4px #000;padding:3px 3px 5px;cursor:pointer;touch-action:none;color:#c9cbd0}
+.sp-cap{position:relative;isolation:isolate;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:100%;height:100%;border-radius:3px;overflow:hidden;border:1px solid #ffffff18;background:linear-gradient(165deg,#5f6262,#343637 52%,#202123);box-shadow:inset 0 1px 1px #ffffff33,inset 1px 0 2px #ffffff18,inset 0 -4px 5px #0005,0 3px 0 #101112,0 4px 3px #000;transform:translateY(0);transition:transform 75ms ease-out}
+.sp-cap:before{position:absolute;inset:0;content:"";z-index:-1;background:radial-gradient(ellipse at 46% 47%,rgb(var(--pad-rgb)/.95) 0,rgb(var(--pad-rgb)/.68) 34%,rgb(var(--pad-rgb)/.25) 70%,rgb(var(--pad-rgb)/.11) 100%),radial-gradient(ellipse at 42% 28%,#fff6,transparent 65%);opacity:0;transition:opacity 60ms linear}
+.sp-cap:after{position:absolute;inset:0;content:"";z-index:-1;background:linear-gradient(180deg,#ffffff2a,transparent 30%,transparent 68%,#0003),repeating-linear-gradient(135deg,#ffffff05 0 .6px,transparent .6px 2px);pointer-events:none}
+.sp-pad.sp-ready .sp-cap:before{opacity:.49}.sp-pad.sp-lit .sp-cap:before,.sp-pad.sp-ready.sp-down .sp-cap:before{opacity:1}
+.sp-pad.sp-lit .sp-cap{color:#fff;border-color:rgb(var(--pad-rgb)/.7);box-shadow:inset 0 1px 2px #ffffff5c,inset 0 -3px 7px #0004,0 3px 0 #131414,0 0 5px rgb(var(--pad-rgb)/.38)}
+.sp-pad.sp-down .sp-cap{transform:translateY(2px);transition-duration:18ms;box-shadow:inset 0 1px 2px #0007,0 1px 0 #101112}
+.sp-pad.sp-loading .sp-cap{border-color:#b88c42}.sp-pad:focus-visible{outline:1px solid #b8e1ff;outline-offset:1px}
+.sp-icon{width:23px;height:23px;filter:drop-shadow(0 1px 1px #0007)}.sp-icon svg,.sp-icons svg{display:block;width:100%;height:100%}
+.sp-label{max-width:100%;padding:0 3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;font-weight:600;text-shadow:0 1px 2px #000a}
+.sp-status{min-height:14px;font-size:9px;line-height:1.3;color:#a1a5a8;overflow-wrap:anywhere}
+.sp-menu{position:fixed;z-index:2147483000;display:flex;flex-direction:column;gap:2px;min-width:152px;padding:4px;background:#222428;color:#dfe2e6;border:1px solid #55585c;border-radius:4px;box-shadow:0 5px 16px #0008;font:12px Segoe UI,sans-serif}
+.sp-menu button{color:inherit;background:none;border:0;text-align:left;min-height:25px;padding:3px 6px;cursor:pointer}.sp-menu button:hover,.sp-menu button:focus-visible{background:#3b4148;outline:none}.sp-menu input{background:#121416;color:#eee;border:1px solid #585b60;padding:5px;max-width:170px}.sp-icons{display:grid;grid-template-columns:repeat(4,32px);gap:2px}.sp-icons button{height:32px;padding:5px}
+.sp-child{margin:0;background:#17181a;height:100vh;overflow:hidden}.sp-child .sp-bank{width:100%;height:100%;border:0;padding:6px}.sp-child .sp-grid{max-height:none}
+@media(max-width:950px){.sp-bank{--sp-size:148px}.sp-icon{width:19px;height:19px}.sp-label{font-size:9px}}
+@media(prefers-reduced-motion:reduce){.sp-cap,.sp-cap:before{transition:none}}
