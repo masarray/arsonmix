@@ -229,6 +229,42 @@ def assert_command_glass(page, width):
         page.screenshot(path="operator-ux-toolbar-liquid-glass-1366.png",clip={"x":0,"y":34,"width":width,"height":42})
 
 
+def assert_dropdown_chevrons(page):
+    # Test the assembled CSS and decoded vector, then measure painted pixels
+    # in the arrow's isolated right-hand slot at the actual control height.
+    controls=page.locator("#armix-ribbon-commands select.toolbar-select:visible, #armix-ribbon-commands select[data-audio-value=buffer]:visible")
+    for key in controls.all():
+        state=key.evaluate("""e=>{
+            const s=getComputedStyle(e);
+            return {id:e.id,appearance:s.appearance,positionX:s.backgroundPositionX,positionY:s.backgroundPositionY,
+                    size:s.backgroundSize,origin:s.backgroundOrigin,
+                    image:decodeURIComponent(s.backgroundImage),height:e.getBoundingClientRect().height};
+        }""")
+        assert state["appearance"]=="none" and state["positionX"]=="calc(100% - 8px)" and state["positionY"]=="50%",state
+        assert state["size"]=="12px 12px" and state["origin"]=="padding-box",state
+        assert "M3 4.5 6 7.5 9 4.5" in state["image"] and "stroke-width='1.5'" in state["image"],state
+        png=key.screenshot(scale="css")
+        pixels=key.evaluate("""async (e,png)=>{
+            const im=new Image();im.src='data:image/png;base64,'+png;await im.decode();
+            const c=document.createElement('canvas');c.width=im.width;c.height=im.height;
+            const ctx=c.getContext('2d');ctx.drawImage(im,0,0);
+            const d=ctx.getImageData(0,0,c.width,c.height).data;
+            const s=getComputedStyle(e),right=c.width-parseFloat(s.borderRightWidth)-8;
+            let lo=Infinity,hi=-Infinity,n=0;
+            for(let y=4;y<c.height-4;y++)for(let x=Math.max(0,Math.floor(right-11));x<right-1;x++){
+                const k=(y*c.width+x)*4;
+                if(Math.abs(d[k]-157)+Math.abs(d[k+1]-181)+Math.abs(d[k+2]-194)<95){
+                    lo=Math.min(lo,y+.5);hi=Math.max(hi,y+.5);n++;
+                }
+            }
+            return {n,dy:n?(lo+hi)/2-c.height/2:null};
+        }""",base64.b64encode(png).decode("ascii"))
+        # Disabled buffer can be dimmed by native appearance rules: vector
+        # geometry is still verified above; pixel gate applies to enabled keys.
+        if key.is_enabled():
+            assert pixels["n"]>=4 and abs(pixels["dy"])<=1,(state,pixels)
+
+
 def assert_bank_arrows(page, *, pixels=False, expected_disabled=None):
     """Validate actual CSS cascade and painted vector, including disabled state."""
     page.mouse.move(10, 100)
@@ -530,6 +566,7 @@ def main():
             assert ids.index("bankPrev")<ids.index("bankSelect")<ids.index("bankNext")<ids.index("viewFilter")<ids.index("addTrack")<ids.index("pluginsButton"),(width,ids)
             assert_bank_arrows(page,pixels=True)
             assert_command_glass(page,width)
+            assert_dropdown_chevrons(page)
             assert not page.locator("#playerToggle").is_visible()
             segment=page.locator(".strip-view-switch")
             assert segment.is_visible()
@@ -695,6 +732,7 @@ def main():
                         assert page.locator("[data-ribbon-audio-summary] span[data-audio-value]").all_text_contents()==["No device","—","—"]
                         buffer=page.locator("[data-ribbon-audio-summary] select[data-audio-value=buffer]")
                         assert buffer.is_disabled() and buffer.locator("option:checked").inner_text()=="—"
+                    assert_dropdown_chevrons(page)
                     page.screenshot(path=f"operator-ux-toolbar-{workflow}-1366.png")
                     assert_menu_color_role(page,workflow,False)
                     more.click()
@@ -719,6 +757,7 @@ def main():
             page.screenshot(path=f"operator-ux-toolbar-seam-dpi-{scale}.png",
                             clip={"x":0,"y":0,"width":310,"height":44})
             assert_bank_arrows(page,pixels=True)
+            assert_dropdown_chevrons(page)
             page.close()
         # Dedicated native roster fixture: do not perturb existing toolbar tests.
         for width,height in ((1366,768),(1084,634)):
