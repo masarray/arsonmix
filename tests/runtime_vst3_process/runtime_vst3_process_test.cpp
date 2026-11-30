@@ -80,8 +80,10 @@ int main(int argc,char** argv){
     }
     if(args.size()==3&&args[0]=="--prepare-fixture")
         return prepareFixture(args[1],juce::File(args[2]));
-    assert(args.size()==1);
+    assert(args.size()==1||args.size()==2);
     const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
+    const auto workerExecutable=args.size()==2?juce::File(args[1]):executable;
+    assert(workerExecutable.existsAsFile());
     auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
         .getChildFile("arsonmix-real-vst3-test-"+juce::Uuid().toString());
     assert(dir.createDirectory().wasOk());
@@ -106,7 +108,7 @@ int main(int argc,char** argv){
     assert(dir.getChildFile("state.bin").loadFileAsData(state)&&state.getSize()>0);
 
     RuntimeVst3Process first;
-    assert(first.start(executable,desc,48000.,64,state));
+    assert(first.start(workerExecutable,desc,48000.,64,state));
     await([&]{return first.serviceStartup();},15s);
     assert(first.shared()->latency.load()==0);
     const auto index=static_cast<std::uint32_t>(dir.getChildFile("parameter-index.txt").loadFileAsString().getIntValue());
@@ -146,7 +148,7 @@ int main(int argc,char** argv){
     assert(first.stopWorker()&&!first.running());
     // Replacement uses a fresh process, same logical host and dry timeline.
     RuntimeVst3Process second;
-    assert(second.start(executable,desc,48000.,64,captured));
+    assert(second.start(workerExecutable,desc,48000.,64,captured));
     await([&]{return second.serviceStartup();},15s);
     assert(std::abs(control(second,RuntimeVst3Shared::readParameter).value-.5f)<1.e-6f);
     assert(host.replaceFaultedMailbox(second.shared()->pcm));
@@ -163,5 +165,6 @@ int main(int argc,char** argv){
     assert(host.render(l.data(),r.data(),64).result==Host::Result::fallback);
     exact(l,-.9375f);exact(r,.25f);
     assert(host.fault()==Host::Fault::missedDeadline);
-    std::cout<<"REAL_VST3_DLL_STATE_PCM_HANG_CRASH_REPLACEMENT_PASS\n";
+    std::cout<<"REAL_VST3_DLL_STATE_PCM_HANG_CRASH_REPLACEMENT_PASS worker="
+             <<workerExecutable.getFullPathName()<<std::endl;
 }

@@ -583,6 +583,9 @@ target_link_libraries(ARMixConsole PRIVATE
 
 include(CTest)
 if(BUILD_TESTING)
+  if(WIN32)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime_vst3_process/targets.cmake")
+  endif()
   add_executable(ARMixAutoDuckerCoreTests tests/auto_ducker_core_test.cpp)
   target_compile_features(ARMixAutoDuckerCoreTests PRIVATE cxx_std_20)
   add_test(NAME NativeAutoDuckerCoreTimingStereoAndKeyLoss COMMAND ARMixAutoDuckerCoreTests)
