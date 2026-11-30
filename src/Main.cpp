@@ -1957,7 +1957,8 @@ private:
                 }
                 browser_.emitEventIfBrowserIsVisible("arMixScanProgress",progress);
             }
-        } else if(action=="removeScanFolder"||action=="setPluginFavorite"){
+        } else if(action=="removeScanFolder"||action=="setSystemScanFolderEnabled"||
+                   action=="restoreScanFolders"||action=="setPluginFavorite"){
             emitCatalog(); // authoritative rollback of any optimistic presentation
         } else if(action!="addScanFolder"&&action!="importVst3"&&
                   action!="importVst3InPlace"&&action!="importVst3Bundle"&&
@@ -8895,6 +8896,7 @@ private:
         if ((studioBackupBusy_ || nativeShowBusy_) && (action.startsWith ("preset") ||
             action.startsWith ("import") || action.startsWith ("fx") ||
             action == "addCatalog" || action == "addScanFolder" || action == "removeScanFolder" ||
+            action == "setSystemScanFolderEnabled" || action == "restoreScanFolders" ||
             action == "scanVst3" || action == "routingDryApply" ||
             action == "routingFxBypass" ||
             action == "routingNativeFxRackBypass" ||
@@ -12440,6 +12442,15 @@ private:
                 emitNotice (error, true);
                 emitCatalog(); // Return authoritative folders on rejection.
             }
+        }
+        else if (action == "setSystemScanFolderEnabled" || action == "restoreScanFolders")
+        {
+            const auto enabled = args.getProperty ("enabled", {});
+            const auto error = action == "restoreScanFolders" ? catalog_.restoreScanDirectories() :
+                (enabled.isBool() ? catalog_.setSystemDirectoryEnabled (
+                    args.getProperty ("path", {}).toString(), static_cast<bool>(enabled)) :
+                    juce::String ("Invalid system scan folder setting."));
+            if (error.isNotEmpty()) (void)rejectPluginCatalogAction (action, args, error);
         }
         else if (action == "importVst3")
         {

@@ -6995,7 +6995,9 @@
         row.dataset.available=String(folder.available===true);
         const info=document.createElement("div"),path=document.createElement("span"),kind=document.createElement("small");
         path.textContent=folder.path;path.ariaDescription=folder.path;
-        kind.textContent=(folder.custom===true?"Custom":"System")+(folder.available===true?"":" · Unavailable");
+        const enabled=folder.enabled!==false;
+        kind.textContent=(folder.custom===true?"Custom":"System")+
+          (enabled?"":" · Disabled")+(folder.available===true?"":" · Unavailable");
         info.append(path,kind);row.append(info);
         if(folder.custom===true){
           const remove=document.createElement("button");
@@ -7010,12 +7012,35 @@
           };
           if(previous===folder.path)refocus=remove;
           row.append(remove);
+        }else{
+          const toggle=document.createElement("button");
+          toggle.type="button";toggle.textContent=enabled?"✓":"–";
+          toggle.dataset.scanPath=folder.path;toggle.disabled=busy;
+          toggle.setAttribute("aria-label",(enabled?"Disable":"Enable")+" system scan folder "+folder.path);
+          toggle.onclick=()=>backend.emitEvent("arMixAction",{action:"setSystemScanFolderEnabled",
+            path:folder.path,enabled:!enabled});
+          if(previous===folder.path)refocus=toggle;
+          row.append(toggle);
         }
         rows.push(row);
       }
       host.replaceChildren(...rows);
       if(previous)(refocus&&!refocus.disabled?refocus:document.getElementById("pluginAddPath"))?.focus({preventScroll:true});
-      for(const id of ["pluginAddPath","pluginScan","pluginImport"]){
+      const add=document.getElementById("pluginAddPath");
+      let restore=document.getElementById("pluginRestoreScanFolders");
+      if(add&&!restore){
+        restore=document.createElement("button");
+        restore.id="pluginRestoreScanFolders";restore.type="button";
+        restore.className=add.className;restore.textContent="Restore Defaults";
+        restore.onclick=async()=>{
+          if(await confirmArson("Restore scan folders",
+            "Enable system folders and remove custom scan folders from future scans? Existing plug-ins and their files are kept.",
+            "Restore Defaults",host.closest("#pluginBrowser")))
+            backend.emitEvent("arMixAction",{action:"restoreScanFolders"});
+        };
+        add.insertAdjacentElement("afterend",restore);
+      }
+      for(const id of ["pluginAddPath","pluginScan","pluginImport","pluginRestoreScanFolders"]){
         const button=document.getElementById(id);
         if(button)button.disabled=busy;
       }
