@@ -7173,61 +7173,6 @@ private:
         return {};
     }
 
-    // Same physical Open acceptance/rollback for normal and staged FX.
-    void finishPhysicalMixerOpen(juce::String error,armix::session::MixerSessionDocument doc,
-            const std::vector<armix::shows::BinaryState>& states,const juce::File& file,
-            std::uint64_t chosenEpoch,
-            std::unique_ptr<armix::startup::Vst3RestoreCrashGuard> explicitRecovery,
-            bool hadPreviousCrashEvidence,
-            const armix::session::NativeMixerSessionFxRestore::ExternalFactory* external=nullptr) {
-        auto& engine=engine_;
-        const auto importedHotkeys=doc.hotkeys;
-        if(error.isEmpty()) {
-            const auto id=doc.id;
-            bool sameOutputs=false;
-            const bool monitoring=engine.isMonitorEnabled()&&!vendorSafeRecoveryActive();
-            error=engine.restoreNativeMixerSession(std::move(doc),states,true,&sameOutputs,
-                armix::session::MixerDeviceBindingPolicy::Mode::exact,external);
-            if(error.isEmpty()&&!sameOutputs)
-                engine.setMonitorEnabled(false); // revoke stale physical authorization
-            if(monitoring&&sameOutputs&&error.isEmpty()&&
-               chosenEpoch==engine.dryRoutingLabEpoch()&&engine.liveOutputArmFault(false).isEmpty())
-                engine.setMonitorEnabled(true);
-            if(error.isEmpty()) {
-                // Explicit verified physical .smix Open supersedes pending
-                // offline FX authority; a device reconnect cannot do so.
-                retainedOfflineFxActive_=false;
-                retainedOfflineEpoch_=0;
-                retainedOfflineOwnerEpoch_=0;
-                retainedOfflineRevision_=0;
-                closeAllPluginEditors();
-                stopOrbit();
-                ++workspaceGeneration_; // admitted physical Open commit
-                mixerSessionId_=id;
-                const auto keyError=hotkeys_.activateSession(id,&importedHotkeys);
-                if(keyError.isNotEmpty())emitNotice("Hotkey import: "+keyError,true);
-                mixerSessionRecoveryPending_=false;
-                lastMixerSessionFingerprint_.clear();
-                mixerSessionStatus_=engine.isMonitorEnabled()?"RESTORED_MONITORING":"RESTORED_MUTED";
-                mixerSessionError_.clear();
-                lastMixerFile_=file;
-                startupFxSafeMode_=false;
-                armix::startup::RuntimeVendorCrashJournal::process().acknowledgeExplicitRecovery();
-                startupFxGuard_=std::move(explicitRecovery);
-                startupFxGuardTick_=juce::Time::getMillisecondCounter();
-                diagnostics_.record("STARTUP_FX_EXPLICIT_RECOVERY_ACCEPTED",
-                    "Manual FX graph restored; pending 15s stability verification");
-                emitApprovedNativeSnapshot();
-            }
-        }
-        // A controlled rejection is not an abnormal process crash.
-        // Never erase an earlier failure marker if safe recovery existed.
-        if(error.isNotEmpty()&&explicitRecovery&&!hadPreviousCrashEvidence)
-            (void)explicitRecovery->complete();
-        emitMixerSessionAck("OPEN",error);
-
-    }
-
     void openMixerFile(const juce::File& file,bool archived=false,
                        juce::String archiveToken={},std::uint64_t archiveRevision=0) {
         if(archived && (!canCreateOfflineSession() ||
@@ -7342,7 +7287,8 @@ private:
                     const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
                     if(safe->mixerSessionWorker_.rackArchive(
                         [job,executable,rate,frames]{
-                            return job->batch.stage(job->doc,job->states,executable,rate,frames);
+                            return job->batch.stage(job->doc,job->states,executable,rate,frames,
+                                [](const juce::String& id){return armix::builtin_fx::findNativeBuiltInFx(id)!=nullptr;});
                         },[safe,job,file,chosenEpoch,stamp,rate,frames,hadPreviousCrashEvidence](juce::String failure){
                             if(!safe||safe->sessionLifecycleShuttingDown_)return;
                             auto& live=safe->engine_;
@@ -7377,6 +7323,61 @@ private:
             safe->finishPhysicalMixerOpen(error,std::move(doc),states,file,chosenEpoch,
                 std::move(explicitRecovery),hadPreviousCrashEvidence);
         }))emitMixerSessionAck(archived?"ARCHIVE":"OPEN","Mixer file operation already in progress");
+    }
+
+    // Same physical Open acceptance/rollback for normal and staged FX.
+    void finishPhysicalMixerOpen(juce::String error,armix::session::MixerSessionDocument doc,
+            const std::vector<armix::shows::BinaryState>& states,const juce::File& file,
+            std::uint64_t chosenEpoch,
+            std::unique_ptr<armix::startup::Vst3RestoreCrashGuard> explicitRecovery,
+            bool hadPreviousCrashEvidence,
+            const armix::session::NativeMixerSessionFxRestore::ExternalFactory* external=nullptr) {
+        auto& engine=engine_;
+        const auto importedHotkeys=doc.hotkeys;
+        if(error.isEmpty()) {
+            const auto id=doc.id;
+            bool sameOutputs=false;
+            const bool monitoring=engine.isMonitorEnabled()&&!vendorSafeRecoveryActive();
+            error=engine.restoreNativeMixerSession(std::move(doc),states,true,&sameOutputs,
+                armix::session::MixerDeviceBindingPolicy::Mode::exact,external);
+            if(error.isEmpty()&&!sameOutputs)
+                engine.setMonitorEnabled(false); // revoke stale physical authorization
+            if(monitoring&&sameOutputs&&error.isEmpty()&&
+               chosenEpoch==engine.dryRoutingLabEpoch()&&engine.liveOutputArmFault(false).isEmpty())
+                engine.setMonitorEnabled(true);
+            if(error.isEmpty()) {
+                // Explicit verified physical .smix Open supersedes pending
+                // offline FX authority; a device reconnect cannot do so.
+                retainedOfflineFxActive_=false;
+                retainedOfflineEpoch_=0;
+                retainedOfflineOwnerEpoch_=0;
+                retainedOfflineRevision_=0;
+                closeAllPluginEditors();
+                stopOrbit();
+                ++workspaceGeneration_; // admitted physical Open commit
+                mixerSessionId_=id;
+                const auto keyError=hotkeys_.activateSession(id,&importedHotkeys);
+                if(keyError.isNotEmpty())emitNotice("Hotkey import: "+keyError,true);
+                mixerSessionRecoveryPending_=false;
+                lastMixerSessionFingerprint_.clear();
+                mixerSessionStatus_=engine.isMonitorEnabled()?"RESTORED_MONITORING":"RESTORED_MUTED";
+                mixerSessionError_.clear();
+                lastMixerFile_=file;
+                startupFxSafeMode_=false;
+                armix::startup::RuntimeVendorCrashJournal::process().acknowledgeExplicitRecovery();
+                startupFxGuard_=std::move(explicitRecovery);
+                startupFxGuardTick_=juce::Time::getMillisecondCounter();
+                diagnostics_.record("STARTUP_FX_EXPLICIT_RECOVERY_ACCEPTED",
+                    "Manual FX graph restored; pending 15s stability verification");
+                emitApprovedNativeSnapshot();
+            }
+        }
+        // A controlled rejection is not an abnormal process crash.
+        // Never erase an earlier failure marker if safe recovery existed.
+        if(error.isNotEmpty()&&explicitRecovery&&!hadPreviousCrashEvidence)
+            (void)explicitRecovery->complete();
+        emitMixerSessionAck("OPEN",error);
+
     }
 
     // File paths never authorize loading executable code. Match the exact

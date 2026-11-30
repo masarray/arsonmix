@@ -121,8 +121,10 @@ test('isolated VST3 qualification uses the existing production transaction, not 
 
 test('isolated physical mixer Open stages workers before the canonical graph transaction',()=>{
  const engine=readFileSync('src/LiveAudioEngine.h','utf8');
- const restore=readFileSync('src/NativeMixerSessionFxRestore.h','utf8');
- assert.match(restore,/class IsolatedBatch final/);
+ const restore=readFileSync('src/RuntimeVst3SessionRestoreBatch.h','utf8');
+ const factory=readFileSync('src/NativeMixerSessionFxRestore.h','utf8');
+ assert.match(restore,/class RuntimeVst3SessionRestoreBatch final/);
+ assert.match(factory,/using IsolatedBatch=armix::vst::RuntimeVst3SessionRestoreBatch;/);
  assert.match(restore,/cache\.find\(insert\.path,insert\.uid,insert\.name\)/);
  assert.match(restore,/worker->start\(executable,\*desc,rate,frames,found->second->bytes\)/);
  assert.match(restore,/entries_\.erase\(found\)/);

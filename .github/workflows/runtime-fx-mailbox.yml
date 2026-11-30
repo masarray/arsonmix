@@ -7,6 +7,7 @@ on:
       - 'src/RuntimeVst3Process.h'
       - 'src/RuntimeVst3GraphProcessor.h'
       - 'src/NativeMixerSessionFxRestore.h'
+      - 'src/RuntimeVst3SessionRestoreBatch.h'
       - 'src/NativeFxParameterHotkey.h'
       - 'engine/core/LiveChannelFxGraph.h'
       - 'engine/core/DynamicChannelFxLeaseBank.h'

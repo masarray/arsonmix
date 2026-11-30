@@ -4,7 +4,7 @@
 #endif
 #include "../../src/RuntimeVst3GraphProcessor.h"
 #include "../../engine/core/DynamicChannelFxLeaseBank.h"
-#include "../../src/NativeMixerSessionFxRestore.h"
+#include "../../src/RuntimeVst3SessionRestoreBatch.h"
 #include <cassert>
 #include <iostream>
 #include <array>
@@ -179,7 +179,7 @@ int main(int argc,char** argv){
     // Restore through the actual session staging factory using a fixture
     // scan cache, with no vendor DLL admitted in the parent process.
     {
-        using Restore=armix::session::NativeMixerSessionFxRestore;
+        using Restore=armix::vst::RuntimeVst3SessionRestoreBatch;
         armix::vst::DescriptionCache cache(dir.getChildFile("cache"));
         juce::OwnedArray<juce::PluginDescription> descriptions;
         descriptions.add(new juce::PluginDescription(desc));cache.remember(descriptions);
@@ -191,10 +191,11 @@ int main(int argc,char** argv){
         insert.path=desc.fileOrIdentifier;insert.uid=desc.uniqueId;insert.name=desc.name;
         insert.instanceId="fixture-session-owner";insert.sha256=binary.sha256;
         doc.inserts.push_back(insert);
-        Restore::IsolatedBatch batch;
+        Restore batch;
         const std::vector<armix::shows::BinaryState> binaries{binary};
         juce::String error;
-        std::thread io([&]{error=batch.stage(doc,binaries,workerExecutable,48000.,64,cache);});
+        std::thread io([&]{error=batch.stage(doc,binaries,workerExecutable,48000.,64,
+            [](const juce::String&){return false;},cache);});
         io.join();assert(error.isEmpty());
         std::unique_ptr<juce::AudioProcessor> restored;
         auto wrong=insert;wrong.slot=1;
