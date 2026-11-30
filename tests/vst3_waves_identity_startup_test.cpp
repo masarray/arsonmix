@@ -38,6 +38,21 @@ int main(int argc,char** argv) {
     // arguments without opening the mixer or running the updater.
     if(argc==2) {
         assert(Isolation::launchAndWait({juce::String::fromUTF8(argv[1]),Isolation::workerFlag},5000)==Outcome::failed);
+#if defined(_WIN32)
+        // Production executable, not the standalone worker fixture. A
+        // malformed or orphaned runtime request must exit before normal UI.
+        const auto app=juce::String::fromUTF8(argv[1]);
+        for (const auto& args : {juce::StringArray{app,"--arsonmix-vst3-runtime-worker"},
+                                juce::StringArray{app,"--arsonmix-vst3-runtime-worker","invalid"},
+                                juce::StringArray{app,"--arsonmix-vst3-runtime-worker",
+                                    juce::Uuid().toString().removeCharacters("-{}")}}) {
+            juce::ChildProcess child;
+            assert(child.start(args,0));
+            const bool exited=child.waitForProcessToFinish(5000);
+            if (!exited) (void)child.kill();
+            assert(exited && child.getExitCode()==2);
+        }
+#endif
     }
     using armix::vst::DescriptionCache;
     DescriptionCache::Descriptions shell;

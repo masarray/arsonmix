@@ -38,6 +38,7 @@
 #include "PluginCatalog.h"
 #include "StartupVst3RecoveryGuard.h"
 #include "RuntimeVendorCrashJournal.h"
+#include "RuntimeVst3Process.h"
 #include "PortableWorkspace.h"
 #include "BuiltInFxUserPresetStore.h"
 #include "BuiltInFxAcceptedSnapshot.h"
@@ -14210,7 +14211,11 @@ public:
     const juce::String getApplicationVersion() override { return "0.5.0-native-catalog"; }
     // Prevent competing audio-device owners and WebView2 sessions.
     bool moreThanOneInstanceAllowed() override {
-        return armix::vst::ScanIsolation::isWorker(getCommandLineParameterArray());
+        const auto args=getCommandLineParameterArray();
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if (armix::vst::RuntimeVst3Worker::isWorker(args)) return true;
+#endif
+        return armix::vst::ScanIsolation::isWorker(args);
     }
     void anotherInstanceStarted (const juce::String&) override
     {
@@ -14236,6 +14241,24 @@ public:
             quit();
             return;
         }
+        // Runtime vendor worker is not a second mixer. Dispatch before any
+        // device, WebView, session IO, launcher or updater ownership.
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if (armix::vst::RuntimeVst3Worker::isWorker(args)) {
+            runtimeWorkerMode_=true;
+            ::SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+            runtimeWorkerCom_=::CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+            if (SUCCEEDED(runtimeWorkerCom_)) {
+                try { runtimeWorker_=armix::vst::RuntimeVst3Worker::start(args); }
+                catch (...) { runtimeWorker_.reset(); }
+            }
+            if (!runtimeWorker_) {
+                setApplicationReturnValue(2);
+                quit();
+            }
+            return; // JUCE message loop services the worker control plane.
+        }
+#endif
         if (armix::vst::ScanIsolation::isWorker(args)) {
             scanWorkerMode_=true;
 #if defined(_WIN32)
@@ -14431,6 +14454,13 @@ public:
     }
     void shutdown() override
     {
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if (runtimeWorkerMode_) {
+            runtimeWorker_.reset(); // vendor teardown only in child process
+            if (SUCCEEDED(runtimeWorkerCom_)) ::CoUninitialize();
+            return;
+        }
+#endif
         if (scanWorkerMode_) return; // no mixer session or updater on worker exit
         stopTimer();
         const bool hadMixerWindow=window_!=nullptr;
@@ -14470,6 +14500,11 @@ public:
     }
 private:
     bool scanWorkerMode_=false;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+    bool runtimeWorkerMode_=false;
+    HRESULT runtimeWorkerCom_=E_FAIL;
+    std::unique_ptr<armix::vst::RuntimeVst3Worker> runtimeWorker_;
+#endif
     void presentMixerOnStartup()
     {
         // GUI ready is the *only* normal-launch transition that may foreground
