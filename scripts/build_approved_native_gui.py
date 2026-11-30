@@ -489,10 +489,10 @@ def stage(out: Path) -> dict:
                      out / "assets" / "limiter-InterVariable.woff2")
         shutil.copy2(ROOT / "web" / "assets" / "fonts" / "OFL-LICENSE-Inter.txt",
                      out / "assets" / "limiter-OFL-Inter.txt")
-        shutil.copy2(ROOT / "web" / "assets" / "fonts" / "limiter-DSEG7Classic-Bold.woff2",
-                     out / "assets" / "limiter-DSEG7Classic-Bold.woff2")
-        shutil.copy2(ROOT / "web" / "assets" / "fonts" / "limiter-OFL-DSEG.txt",
-                     out / "assets" / "limiter-OFL-DSEG.txt")
+        shutil.copy2(ROOT / "web" / "assets" / "fonts" / "limiter-DotoVariable.woff2",
+                     out / "assets" / "limiter-DotoVariable.woff2")
+        shutil.copy2(ROOT / "web" / "assets" / "fonts" / "limiter-OFL-Doto.txt",
+                     out / "assets" / "limiter-OFL-Doto.txt")
         # One canonical Anti Noiz editor (also used by its isolated harness).
         # Bundle ES module exports as a classic script for the native resource
         # provider. Scope CSS to its panel; never modify approved Pages CSS.

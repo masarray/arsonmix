@@ -93,10 +93,10 @@ def main():
             # Real bundled fonts must load offline; merely naming a family is not proof.
             assert page.evaluate("""async()=>{const f=await Promise.all([
               document.fonts.load('700 11px "Armix Limiter Inter"','Limiter'),
-              document.fonts.load('700 13px "Armix Limiter Digital"','-12.0')]);
+              document.fonts.load('900 15px "Armix Limiter Doto"','-12.0 AUTO LUFS')]);
               return f.every(xs=>xs.length===1&&xs[0].status==='loaded');}"""),"both embedded typefaces must load"
-            assert panel.locator(".mx-lim-readout input").first.evaluate("e=>getComputedStyle(e).textAlign==='center' && getComputedStyle(e).fontFamily.includes('Armix Limiter Digital')")
-            assert panel.locator(".mx-lim-measure output").evaluate_all("es=>es.length===8&&es.every(e=>getComputedStyle(e).fontFamily.includes('Armix Limiter Digital'))"),"all meter and loudness numerals must use embedded digital face"
+            assert panel.locator(".mx-lim-readout input").first.evaluate("e=>getComputedStyle(e).textAlign==='center' && getComputedStyle(e).fontFamily.includes('Armix Limiter Doto')")
+            assert panel.locator(".mx-lim-measure output").evaluate_all("es=>es.length===8&&es.every(e=>getComputedStyle(e).fontFamily.includes('Armix Limiter Doto'))"),"all meter and loudness numerals must use embedded digital face"
             assert panel.locator(".mx-lim-readout").evaluate_all("""es=>es.every(e=>{
               const r=e.getBoundingClientRect(),v=Array.from(e.children).filter(x=>!x.hidden).map(x=>x.getBoundingClientRect());
               return v.length>0&&Math.abs((v[0].left+v.at(-1).right-r.left-r.right)/2)<=2;
@@ -104,6 +104,10 @@ def main():
             assert panel.locator(".mx-lim-head").evaluate("e=>getComputedStyle(e).borderBottomWidth==='0px' && getComputedStyle(e).backgroundImage.includes('geq31-brushed-metal')")
             assert panel.locator(".mx-lim-statusbar .mx-lim-status").count()==1
             assert panel.locator(".mx-lim-style").evaluate("e=>getComputedStyle(e).columnGap==='1px' && getComputedStyle(e).paddingLeft==='1px'")
+            assert panel.locator(".mx-lim-style").evaluate("""e=>{const b=e.getBoundingClientRect(),keys=Array.from(e.querySelectorAll('button')).map(x=>x.getBoundingClientRect());return keys.length===3&&keys.every(k=>k.top-b.top<=2.5&&b.bottom-k.bottom<=2.5)&&keys.slice(1).every((k,i)=>k.left-keys[i].right<=1.5);}"""),"mechanical caps stay close to bezel without lower cavity"
+            assert panel.locator(".mx-lim-tools [data-preset],.mx-lim-tools .mx-fxp-button").evaluate_all("es=>es.length===3&&es.every(e=>{const s=getComputedStyle(e);return s.boxShadow==='none'&&s.backgroundImage==='none'&&s.fontFamily.includes('Armix Limiter Inter');})"),"preset toolbar remains flat"
+            assert panel.locator(".mx-lim-legend,.mx-lim-lcdfoot,.mx-lim-reading,.mx-lim-tick-label,.mx-lim-unit").evaluate_all("es=>es.every(e=>getComputedStyle(e).fontFamily.includes('Armix Limiter Doto'))")
+            assert panel.locator(".mx-lim-auto-switch").evaluate("e=>getComputedStyle(e).paddingTop==='2px' && e.querySelector('.mx-lim-toggle-thumb').getBoundingClientRect().height===20")
             assert panel.locator(".mx-lim-auto-switch").evaluate("e=>getComputedStyle(e).boxShadow.startsWith('inset') || getComputedStyle(e).boxShadow.includes('inset')")
             assert panel.locator(".mx-lim-measure .meter-box").evaluate_all("es=>es.every(e=>getComputedStyle(e).borderTopWidth==='0px'&&getComputedStyle(e).borderRadius==='0px')")
             assert panel.locator(".mx-lim-main-readout").evaluate("e=>{const r=e.getBoundingClientRect(),p=e.closest('.mx-lim-measure').getBoundingClientRect();return p.bottom-r.bottom<=9&&p.bottom>=r.bottom;}")
