@@ -372,6 +372,18 @@ int main() {
     mapping.candidate=candidate;
     mapping.requested.assignMain=false;
     assert(!Coordinator::isMappingOnly(mapping));
+    mapping.requested.block=256.;
+    assert(Coordinator::isUnchangedLiveSelection(mapping));
+    mapping.requested.block=0.;
+    assert(!Coordinator::isUnchangedLiveSelection(mapping)); // AUTO is not a no-op
+    mapping.requested.block=256.;
+    mapping.requested.confirmRetainedPinMapping=true;
+    assert(!Coordinator::isUnchangedLiveSelection(mapping));
+    mapping.requested.confirmRetainedPinMapping=false;
+    mapping.candidate.outputChannels.setBit(3);
+    assert(!Coordinator::isUnchangedLiveSelection(mapping));
+    mapping.candidate=candidate;
+    assert(Coordinator::isUnchangedLiveSelection(mapping));
     mapping.requested.assignMain=true;
     mapping.recovery=armix::device::AudioSetupRecoveryPolicy::select(true,false,true,true);
     assert(!Coordinator::isMappingOnly(mapping));

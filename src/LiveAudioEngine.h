@@ -738,6 +738,28 @@ public:
         return registered.registration.ok() &&
             asioPinnedRegistration_.sameDriverClass(registered.registration.identity);
     }
+    // CONTROL: prove the *installed* native graph still owns this exact
+    // live ASIO configuration, not just a matching device selection name.
+    // No output gate, FX state call, or driver lifecycle operation here.
+    bool verifiedUnchangedLiveAsioBinding() {
+        if(!directFence_.permitted() || !dryRoutingLab_.ready() ||
+           !dryRoutingLab_.channelIdPhysicalPcmActive() ||
+           !dryRoutingLab_.nativeBusOutputObserved() || !sameRetainedAsioDriver())
+            return false;
+        auto* device=deviceManager_.getCurrentAudioDevice();
+        const auto ep=dryRoutingLab_.epoch();
+        armix::device::JuceActivePortSnapshot pins;
+        armix::device::JuceActivePortSnapshot::Fault fault{};
+        if(!device || !device->isOpen() || !acceptedMixerBinding_ ||
+           !armix::device::JuceActivePortSnapshot::capture(device,ep,pins,fault))return false;
+        const auto live=readMixerBinding(*device);
+        const auto& accepted=*acceptedMixerBinding_;
+        return armix::session::MixerDeviceBindingPolicy::sameBinding(accepted,live) &&
+            accepted.inputNames==live.inputNames && accepted.outputNames==live.outputNames &&
+            accepted.frames==live.frames && deviceManager_.getCurrentAudioDevice()==device &&
+            dryRoutingLab_.matchesSessionDevice(pins) && dryRoutingLab_.epoch()==ep &&
+            directFence_.permitted();
+    }
     // An ASIO driver restart can leave JUCE with NO current device object.
     // Only the previously selected, explicitly approved driver name and its
     // FULL registered CLSID may be reopened; never choose a default endpoint.

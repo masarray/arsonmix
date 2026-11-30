@@ -497,19 +497,33 @@ public:
     // Explicit MAIN confirmation is a mixer-binding operation when the
     // inspected hardware configuration is already installed. Never stop or
     // recreate a healthy ASIO callback solely to select its existing pair.
-    static bool isMappingOnly(const ApplyPlan& plan) noexcept {
+    static bool sameInspectedAsioSetup(const ApplyPlan& plan) noexcept {
         const auto& r=plan.requested;
         const auto& a=plan.before;
         const auto& b=plan.candidate;
-        return r.assignMain && r.backend=="ASIO" &&
+        return r.backend=="ASIO" &&
             plan.recovery.reuseActivePins && plan.recovery.priorKnownOpen &&
             plan.previousBackend==r.backend &&
             a.inputDeviceName==r.capture && a.outputDeviceName==r.playback &&
             a.inputChannels==b.inputChannels && a.outputChannels==b.outputChannels &&
-            b.outputChannels.countNumberOfSetBits()==2 &&
+            b.outputChannels.countNumberOfSetBits()>=2 &&
             !b.useDefaultInputChannels && !b.useDefaultOutputChannels &&
             (r.rate==0. || r.rate==a.sampleRate) &&
             (r.block==0. || r.block==a.bufferSize);
+    }
+
+    static bool isMappingOnly(const ApplyPlan& plan) noexcept {
+        return plan.requested.assignMain && sameInspectedAsioSetup(plan) &&
+            plan.candidate.outputChannels.countNumberOfSetBits()==2;
+    }
+    // Ordinary Apply with unchanged explicit settings is not a request to
+    // restart a working stream. AUTO may renegotiate, and explicit mapping
+    // or recovery still needs its own transaction. The host must separately
+    // prove the installed graph and physical readback before using this.
+    static bool isUnchangedLiveSelection(const ApplyPlan& plan) noexcept {
+        const auto& r=plan.requested;
+        return !r.assignMain && !r.confirmRetainedPinMapping &&
+            r.rate>0. && r.block>0. && sameInspectedAsioSetup(plan);
     }
 
     enum class Outcome { rejected, accepted, needsRemap, topologyChanged, restored, recoveryRequired };

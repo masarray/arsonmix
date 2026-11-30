@@ -862,3 +862,28 @@ test('explicit device operations cannot synchronously stop a confirmed stalled c
  assert.ok(afterModal.indexOf('if(automaticDriverLifecycleBlocked())')<afterModal.indexOf('manager.closeAudioDevice()'));
  assert.match(main,/const bool scanSafe=engine_.allOutputsDisarmed\(\)\s*&& !automaticDriverLifecycleBlocked\(\)/);
 });
+
+
+test('unchanged verified live ASIO Apply never interrupts MAIN or STREAM',()=>{
+ const apply=main.split('void applyCustomAudioDevice(')[1].split('void chooseImport')[0];
+ const start=apply.indexOf('if(Apply::isUnchangedLiveSelection(prepared)');
+ const end=apply.indexOf('const bool previousMixerBound=',start);
+ assert.ok(start>=0&&end>start);
+ const unchanged=apply.slice(start,end);
+ assert.match(unchanged,/!directCallbackStalled_/);
+ assert.match(unchanged,/!mixerSessionRecoveryPending_/);
+ assert.match(unchanged,/!retainedOfflineFxActive_/);
+ assert.match(unchanged,/!engine_\.hasPendingDirectRestore\(\)/);
+ assert.match(unchanged,/!engine_\.hasRuntimeFxFault\(\)/);
+ assert.match(unchanged,/verifiedUnchangedLiveAsioBinding\(\)/);
+ assert.match(unchanged,/Apply::matchesRollback/);
+ assert.match(unchanged,/send\(true,/);
+ assert.doesNotMatch(unchanged,/beginManualAudioSetup|setOutputMuted|disarmSecondaryOutput|requestAutomaticMain|resumeStream|openSelected/);
+ const proof=engine.split('bool verifiedUnchangedLiveAsioBinding()')[1].split('bool selectedRetainedAsioDriverForReopen()')[0];
+ assert.match(proof,/nativeBusOutputObserved\(\)/);
+ assert.match(proof,/sameRetainedAsioDriver\(\)/);
+ assert.match(proof,/accepted\.inputNames==live\.inputNames && accepted\.outputNames==live\.outputNames/);
+ assert.match(proof,/accepted\.frames==live\.frames/);
+ assert.match(proof,/matchesSessionDevice\(pins\)/);
+ assert.match(proof,/dryRoutingLab_\.epoch\(\)==ep/);
+});
