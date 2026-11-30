@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from stage_enhancer_native import stage_enhancer
 
 ROOT = Path(__file__).resolve().parents[1]
 CANONICAL = ROOT / "site" / "preview-v2"
@@ -28,6 +29,7 @@ ADAPTER_MARKER = ('<script defer src="assets/approved-native-contract.js"></scri
                   '<script defer src="assets/approved-wire-view-model.js"></script>\n'
                   '<script defer src="assets/approved-native-bridge.js"></script>\n'
                   '<script defer src="assets/anti-noiz-native.js"></script>\n'
+                  '<script defer src="assets/enhancer-native.js"></script>\n'
                   '<script defer src="assets/approved-native-context-menu.js"></script>\n'
                   '<script defer src="assets/approved-native-legal.js"></script>\n')
 SCHEMA = "arsonmix.approved-native-pages-bundle.v2"
@@ -481,6 +483,7 @@ def stage(out: Path) -> dict:
         (out / "assets" / "anti-noiz-native.js").write_text(
             "(()=>{\n'use strict';\nconst antiNoizStyle=" + style +
             ";\n" + code + "\n})();\n", encoding="utf-8")
+        stage_enhancer(out / "assets")
         native = native_html(approved.decode("utf-8")).encode("utf-8")
         (out / "index.html").write_bytes(native)
         (out / "fx-window.html").write_text(floating_fx_html(),encoding="utf-8")

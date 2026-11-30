@@ -330,7 +330,8 @@
   '#mxNativeComp':'ArSonMixNativeCompressor','#mxNativeHarmony':'ArSonMixNativeHarmony',
   '#mxNativeDucker':'ArSonMixNativeDucker',
   '#mxNativeVocalThrow':'ArSonMixNativeVocalThrow','#mxNativeSonKu':'ArSonMixNativeSonKu',
-  '#mxNativeAntiNoiz':'ArSonMixNativeAntiNoiz','#mxNativeDeEzzerHost':'ArSonMixNativeDeEzzer'
+  '#mxNativeAntiNoiz':'ArSonMixNativeAntiNoiz','#mxNativeDeEzzerHost':'ArSonMixNativeDeEzzer',
+  '#mxNativeEnhancerHost':'ArSonMixNativeEnhancer'
  });
  const selectors=Object.keys(owners),rootSelector=selectors.join(',');
  // Reserve 9000..9008 for FX; native context/hotkey panels start at

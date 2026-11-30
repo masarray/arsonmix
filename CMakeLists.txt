@@ -253,7 +253,8 @@ juce_add_gui_app(ARMixConsole
 set(ARMIX_APPROVED_GUI_DIR "${CMAKE_CURRENT_BINARY_DIR}/approved_gui")
 file(GLOB_RECURSE ARMIX_APPROVED_GUI_SOURCE_INPUTS CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/site/preview-v2/*"
-    "${CMAKE_CURRENT_SOURCE_DIR}/site/preview-buttons/assets/*")
+    "${CMAKE_CURRENT_SOURCE_DIR}/site/preview-buttons/assets/*"
+    "${CMAKE_CURRENT_SOURCE_DIR}/design-references/enhancer/*")
 list(APPEND ARMIX_APPROVED_GUI_SOURCE_INPUTS
     "${CMAKE_CURRENT_SOURCE_DIR}/web/approved-native-bridge.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/approved-floating-fx-bridge.js"
@@ -263,6 +264,7 @@ list(APPEND ARMIX_APPROVED_GUI_SOURCE_INPUTS
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/anti-noiz/web/editor.css"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/anti-noiz/web/native_transport.mjs"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/anti-noiz/web/native_entry.mjs"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/stage_enhancer_native.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build_approved_native_gui.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build_pages.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/compose_native_peq.py")
