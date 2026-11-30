@@ -59,7 +59,9 @@ public:
         const bool resumed=assigned&&ResumeThread(pi.hThread)!=static_cast<DWORD>(-1);
         CloseHandle(pi.hThread);
         if(!resumed){
-            TerminateProcess(process_,77);stop();return false;
+            // Assignment can fail before the job owns the suspended
+            // process. Terminate it explicitly, then release without wait.
+            TerminateProcess(process_,77);closeWithoutWait();return false;
         }
         return true;
     }

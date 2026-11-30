@@ -242,6 +242,13 @@ int main(int argc,char** argv){
         assert(!lease->tryCaptureState(invalidState)); // receipt is consumed
         assert(controlOwner->requestFreshState()==Fresh::pending);
         await([&]{controlOwner->serviceRecovery();return controlOwner->requestFreshState()==Fresh::ready;});
+        // Fresh receipt cannot survive a genuine later worker parameter
+        // revision (simulate its listener's lock-free notification).
+        auto* shared=const_cast<RuntimeVst3Shared*>(controlOwner->activeSharedForControl());
+        shared->parameterRevision.fetch_add(1,std::memory_order_release);
+        assert(!lease->tryCaptureState(invalidState));
+        assert(controlOwner->requestFreshState()==Fresh::pending);
+        await([&]{controlOwner->serviceRecovery();return controlOwner->requestFreshState()==Fresh::ready;});
         assert(controlOwner->beginEditorOpen());
         assert(!lease->tryCaptureState(invalidState)); // editor invalidates receipt
         using Editor=RuntimeVst3GraphProcessor::EditorResult;

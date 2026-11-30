@@ -1445,7 +1445,7 @@ private:
     std::optional<PendingRuntimeEditor> pendingRuntimeEditor_;
     struct PendingRuntimeSave {
         juce::File file;
-        std::uint64_t epoch=0,revision=0;
+        std::uint64_t epoch=0,revision=0,graphRevision=0;
         std::chrono::steady_clock::time_point deadline;
     };
     std::optional<PendingRuntimeSave> pendingRuntimeSave_;
@@ -4049,6 +4049,7 @@ private:
             juce::String error;
             if(busy||job.epoch!=engine_.dryRoutingLabEpoch()||
                job.revision!=engine_.outputArmRevision()||
+               job.graphRevision!=engine_.sessionCheckpointStamp().graph||
                std::chrono::steady_clock::now()>=job.deadline)
                 error="Mixer changed or isolated state capture timed out; prior file preserved";
             else error=saveMixerSession(false,job.file);
@@ -7695,6 +7696,7 @@ private:
                 if(error=="RUNTIME_VST3_STATE_PENDING"){
                     safe->pendingRuntimeSave_.emplace(PendingRuntimeSave{file,
                         safe->engine_.dryRoutingLabEpoch(),safe->engine_.outputArmRevision(),
+                        safe->engine_.sessionCheckpointStamp().graph,
                         std::chrono::steady_clock::now()+std::chrono::seconds(8)});
                     return;
                 }

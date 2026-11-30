@@ -106,7 +106,14 @@ test('isolated VST3 qualification uses the existing production transaction, not 
  assert.match(native,/return; \/\/ never fall back to in-process vendor loading/);
  assert.match(native,/if\(LiveAudioEngine::qualifiedRuntimeVst3Enabled\(\)\)serviceQualifiedRuntimeVst3\(\)/);
  assert.match(proxy,/if\(!stateSnapshotQuiescent\(\)\)throw/);
- assert.match(proxy,/out=checkpoint_;\s*freshStateReady_=false;/);
+ assert.match(proxy,/out=checkpoint_;[\s\S]*?if\(!stateSnapshotQuiescent\(\)\)\{\s*freshStateReady_=false;out\.reset\(\);/);
+ assert.match(proxy,/parameterRevision\.load\(std::memory_order_acquire\)==freshStateRevision_/);
+ assert.match(proxy,/p\.desired=next;p\.dirty=true;freshStateReady_=false;/);
+ assert.match(native,/isolated->queueParameterOperation\(mapping\.paramId,mapping\.operation\)/);
+ assert.match(native,/isolated->browseParameters\(\)/);
+ assert.match(native,/job\.graphRevision!=engine_\.sessionCheckpointStamp\(\)\.graph/);
+ const process=readFileSync('src/RuntimeVst3Process.h','utf8');
+ assert.match(process,/~RuntimeVst3Process\(\)\{ retireWithoutWait\(\); \}/);
  assert.match(proxy,/editorCommand_=4;/);
  assert.match(engine,/prepareQualifiedRuntimeStateCapture\(\)/);
  assert.match(native,/const auto preparation=engine_\.prepareQualifiedRuntimeStateCapture\(\);/);

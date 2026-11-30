@@ -68,6 +68,12 @@ public:
         // last recovery checkpoint. No IPC, wait or vendor call here.
         if(!stateSnapshotQuiescent())throw std::runtime_error("Isolated state receipt unavailable");
         out=checkpoint_;
+        // Vendor-originated scalar notifications may race the copy even
+        // with the editor closed. Never return a now-stale receipt.
+        if(!stateSnapshotQuiescent()){
+            freshStateReady_=false;out.reset();
+            throw std::runtime_error("Isolated state changed during capture");
+        }
         freshStateReady_=false;
     }
     void setStateInformation(const void*,int) override {
@@ -291,6 +297,13 @@ private:
             }
             if(receipt.result==Result::expired){active_->requestTermination();return;}
             if(command==2&&receipt.result==Result::accepted)captureAfterClose_=true;
+            if(command==3&&receipt.result==Result::accepted&&
+               receipt.stateRevision!=active_->shared()->parameterRevision.load(std::memory_order_acquire)){
+                // Coalesce a raced recovery checkpoint rather than treating
+                // it as accepted or hammering the vendor every control tick.
+                captureAfterClose_=true;
+                checkpointNotBefore_=Clock::now()+std::chrono::milliseconds(250);
+            }
             if((command==3||command==4)&&receipt.result==Result::accepted&&!receipt.state.isEmpty()&&
                receipt.stateRevision==active_->shared()->parameterRevision.load(std::memory_order_acquire)){
                 checkpoint_=std::move(receipt.state);

@@ -71,7 +71,10 @@ public:
     RuntimeVst3Process()=default;
     RuntimeVst3Process(const RuntimeVst3Process&)=delete;
     RuntimeVst3Process& operator=(const RuntimeVst3Process&)=delete;
-    ~RuntimeVst3Process(){ stop(); }
+    // Every failed, abandoned or retired prepared owner (including
+    // exceptions during graph construction) must be nonwaiting by default.
+    // Explicit stopWorker is reserved for attended shutdown/test control.
+    ~RuntimeVst3Process(){ retireWithoutWait(); }
     bool start(const juce::File& executable,const juce::PluginDescription& description,
                double rate,int frames,const juce::MemoryBlock& state={}) {
         if(transport_.shared()||!std::isfinite(rate)||rate<8000.||rate>384000.||
@@ -305,7 +308,7 @@ private:
             const auto browsed=armix::hotkey::FxParameterPolicy::browse(params);
             for(const auto& p:browsed){
                 auto* node=root.createNewChildElement("P");
-                node->setAttribute("id",p.id);node->setAttribute("name",p.name);
+                node->setAttribute("id",p.id);node->setAttribute("name",p.name.substring(0,100));
                 node->setAttribute("index",p.index);node->setAttribute("steps",p.steps);
                 node->setAttribute("discrete",params[p.index]->isDiscrete());
                 shared_->parameterValues[static_cast<std::size_t>(p.index)].store(p.normalized,std::memory_order_relaxed);
