@@ -12748,9 +12748,9 @@ private:
                 fault=engine_.liveOutputArmFault();
             if (fault.isNotEmpty())protectKnownFeedbackLoop(fault);
             if (fault.isEmpty()) {
+                setOutputHoldReason(arm?nullptr:"OPERATOR_STOP"); // explicit user control, not setup mute
                 if(arm && engine_.diagnosticRoute()==armix::diagnostics::Route::normal)
                     feedbackOutputTripNotified_=false;
-                setOutputHoldReason(arm?nullptr:"OPERATOR_STOP"); // explicit user control, not setup mute
                 autoMainEpoch_=0;
                 if(!arm)engine_.cancelAsioResetMonitorIntent();
                 engine_.setMonitorEnabled(arm);
