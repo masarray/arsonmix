@@ -22,7 +22,7 @@ public:
     static std::unique_ptr<RuntimeVst3GraphProcessor> create(
             const juce::File& executable,const juce::PluginDescription& description,
             double rate,int frames,const juce::MemoryBlock& acceptedState,
-            std::unique_ptr<RuntimeVst3Process> prepared) {
+            std::unique_ptr<RuntimeVst3Process> prepared,Host::Fallback fallback) {
         if(!prepared||!prepared->ready()||acceptedState.isEmpty()||
            prepared->shared()->rate!=rate||
            prepared->shared()->frames!=static_cast<std::uint32_t>(frames)||
@@ -30,7 +30,7 @@ public:
                prepared->shared()->latency.load(std::memory_order_acquire)))return {};
         return std::unique_ptr<RuntimeVst3GraphProcessor>(
             new RuntimeVst3GraphProcessor(executable,description,rate,frames,
-                                          acceptedState,std::move(prepared)));
+                                          acceptedState,std::move(prepared),fallback));
     }
     const juce::String getName() const override{return description_.name;}
     void fillInPluginDescription(juce::PluginDescription& out) const override {out=description_;}
@@ -66,6 +66,7 @@ public:
     void consumeRealtimeEdits() noexcept override{}
     bool requiresContinuousBypassProcessing() const noexcept override{return true;}
     bool stateSnapshotQuiescent() const noexcept override{return false;}
+    bool bypassToSilence() const noexcept override{return fallback_==Host::Fallback::silence;}
     void processBlock(juce::AudioBuffer<float>& pcm,juce::MidiBuffer&) override {
         if(pcm.getNumChannels()!=2||pcm.getNumSamples()!=frames_){
             reprepare_.store(true,std::memory_order_release);pcm.clear();return;
@@ -130,7 +131,10 @@ public:
             }
             return;
         }
-        if(fault()==Host::Fault::none)return;
+        if(fault()==Host::Fault::none){
+            (void)active_->serviceMessageHealth();
+            return;
+        }
         active_->requestTermination();
         if(active_->running()||Clock::now()<nextAttempt_)return;
         nextAttempt_=Clock::now()+std::chrono::seconds(2);
@@ -145,15 +149,16 @@ public:
 private:
     RuntimeVst3GraphProcessor(const juce::File& executable,
             const juce::PluginDescription& description,double rate,int frames,
-            const juce::MemoryBlock& checkpoint,std::unique_ptr<RuntimeVst3Process> prepared)
+            const juce::MemoryBlock& checkpoint,std::unique_ptr<RuntimeVst3Process> prepared,
+            Host::Fallback fallback)
         : juce::AudioPluginInstance(BusesProperties()
                 .withInput("Input",juce::AudioChannelSet::stereo(),true)
                 .withOutput("Output",juce::AudioChannelSet::stereo(),true)),
           executable_(executable),description_(description),rate_(rate),frames_(frames),
-          checkpoint_(checkpoint),active_(std::move(prepared)),
+          checkpoint_(checkpoint),active_(std::move(prepared)),fallback_(fallback),
           vendorLatency_(active_->shared()->latency.load(std::memory_order_acquire)),
           host_(active_->shared()->pcm,static_cast<std::uint32_t>(frames_),
-                Host::Fallback::alignedDry,vendorLatency_),
+                fallback_,vendorLatency_),
           transitionSamples_(std::clamp(static_cast<int>(rate_*0.0015),16,256)) {
         setRateAndBufferSizeDetails(rate_,frames_);
         setLatencySamples(static_cast<int>(host_.latencySamples()));
@@ -164,6 +169,7 @@ private:
     const int frames_;
     const juce::MemoryBlock checkpoint_; // last accepted state, not a fresh save
     std::unique_ptr<RuntimeVst3Process> active_,pending_;
+    const Host::Fallback fallback_;
     const std::uint32_t vendorLatency_;
     Host host_;
     std::atomic<RuntimeVst3Shared*> offered_{nullptr};

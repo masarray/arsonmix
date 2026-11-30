@@ -36,8 +36,8 @@ public:
     void setCurrentProgram(int) override{}
     const juce::String getProgramName(int) override{return {};}
     void changeProgramName(int,const juce::String&) override{}
-    bool hasEditor() const override{return false;}
-    juce::AudioProcessorEditor* createEditor() override{return nullptr;}
+    bool hasEditor() const override{return true;}
+    juce::AudioProcessorEditor* createEditor() override{return new juce::GenericAudioProcessorEditor(*this);}
     void getStateInformation(juce::MemoryBlock& out) override{
         juce::MemoryOutputStream stream(out,false);stream.writeFloat(gain_->get());
     }

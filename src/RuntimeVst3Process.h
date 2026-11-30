@@ -17,7 +17,7 @@ namespace armix::vst {
 // Actual VST3 worker transport. No device manager, secondary mixer, updater
 // or WebView in this process. This is not a privilege/security sandbox.
 struct RuntimeVst3Shared final {
-    static constexpr std::uint32_t protocol=0x41525832u;
+    static constexpr std::uint32_t protocol=0x41525833u;
     static constexpr std::size_t maxFrames=8192;
     enum Status : std::uint32_t { starting, ready, failed, stopped };
     std::uint32_t version=protocol,frames=0;
@@ -25,9 +25,10 @@ struct RuntimeVst3Shared final {
     std::atomic<std::uint32_t> status{starting},stopRequested{0},latency{0};
     // Single CONTROL request owner and single worker message-thread consumer.
     // The DSP thread never touches these fields or waits for a receipt.
-    enum Control : std::uint32_t { readParameter,writeParameter,captureState };
+    enum Control : std::uint32_t { readParameter,writeParameter,captureState,openEditor,closeEditor };
     enum ControlStatus : std::uint32_t { controlIdle,controlQueued,controlRunning,controlDone,controlRejected };
     std::atomic<std::uint32_t> controlStatus{controlIdle},parameterCount{0};
+    std::atomic<std::uint32_t> messageHeartbeat{0},editorAvailable{0},editorOpen{0};
     std::uint32_t controlKind=readParameter,controlIndex=0;
     float controlValue=0.f,controlReadback=0.f;
     std::uint64_t controlSequence=0,controlReceipt=0;
@@ -78,7 +79,8 @@ public:
         if(!transport_.launch(executable.getFullPathName().toWideCharPointer(),args.toWideCharPointer())){
             stop();return false;
         }
-        started_=std::chrono::steady_clock::now();
+        started_=lastHeartbeatAt_=std::chrono::steady_clock::now();
+        lastHeartbeat_=0;
         return true;
     }
     RuntimeVst3Shared* shared() const noexcept {return transport_.shared();}
@@ -104,6 +106,18 @@ public:
         if(shared())shared()->stopRequested.store(1,std::memory_order_release);
         transport_.requestTermination();
     }
+    // CONTROL poll only. A stuck editor/controller may leave DSP alive.
+    // A heartbeat timeout is independent of PCM receipt/deadline failures.
+    bool serviceMessageHealth() noexcept {
+        if(!ready())return false;
+        const auto now=std::chrono::steady_clock::now();
+        const auto beat=shared()->messageHeartbeat.load(std::memory_order_acquire);
+        if(beat!=lastHeartbeat_){lastHeartbeat_=beat;lastHeartbeatAt_=now;return true;}
+        if(now-lastHeartbeatAt_>=std::chrono::seconds(5)){
+            requestTermination();return false;
+        }
+        return true;
+    }
     enum class ControlResult { idle,pending,accepted,rejected,expired };
     struct ControlReceipt {
         ControlResult result=ControlResult::idle;
@@ -117,9 +131,13 @@ public:
         if(!ready()||controlPending_||controlSequence_==std::numeric_limits<std::uint64_t>::max())return false;
         auto* s=shared();
         if(s->controlStatus.load(std::memory_order_acquire)!=RuntimeVst3Shared::controlIdle)return false;
-        if(kind!=RuntimeVst3Shared::captureState &&
-           (index>=s->parameterCount.load(std::memory_order_acquire)||
+        const bool parameter=kind==RuntimeVst3Shared::readParameter||
+                             kind==RuntimeVst3Shared::writeParameter;
+        if(parameter&&(index>=s->parameterCount.load(std::memory_order_acquire)||
             !std::isfinite(value)||value<0.f||value>1.f))return false;
+        if(kind==RuntimeVst3Shared::openEditor&&!s->editorAvailable.load(std::memory_order_acquire))return false;
+        if(!parameter&&kind!=RuntimeVst3Shared::captureState&&
+           kind!=RuntimeVst3Shared::openEditor&&kind!=RuntimeVst3Shared::closeEditor)return false;
         if(kind==RuntimeVst3Shared::captureState) {
             const auto file=directory_.getChildFile("captured-state.bin");
             if(file.exists()&&!file.deleteFile())return false;
@@ -156,7 +174,8 @@ public:
                    static_cast<juce::int64>(storage::NativePresetArchive::maxStateBytes),out.state,true))
                     out.result=ControlResult::rejected;
                 (void)file.deleteFile();
-            }else {
+            }else if(controlKind_==RuntimeVst3Shared::readParameter||
+                     controlKind_==RuntimeVst3Shared::writeParameter) {
                 out.value=s->controlReadback;
                 if(!std::isfinite(out.value)||out.value<0.f||out.value>1.f)
                     out.result=ControlResult::rejected;
@@ -184,7 +203,8 @@ private:
     juce::String nonce_;
     juce::File directory_;
     bool ownsDirectory_=false;
-    std::chrono::steady_clock::time_point started_{},controlStarted_{};
+    std::chrono::steady_clock::time_point started_{},controlStarted_{},lastHeartbeatAt_{};
+    std::uint32_t lastHeartbeat_=0;
     RuntimeVst3Shared::Control controlKind_=RuntimeVst3Shared::readParameter;
     std::uint64_t controlSequence_=0;
     bool controlPending_=false,controlExpired_=false,terminationRequested_=false;
@@ -208,9 +228,44 @@ public:
         stopTimer();
         if(shared_)shared_->stopRequested.store(1,std::memory_order_release);
         if(dsp_.joinable())dsp_.join(); // child only; parent never joins vendor thread
+        closeOwnedEditor(); // always before plugin release/destruction
         if(plugin_)try{plugin_->releaseResources();}catch(...){}
     }
 private:
+    class EditorWindow final : public juce::DocumentWindow {
+    public:
+        EditorWindow(const juce::String& name,juce::AudioProcessorEditor& editor,
+                     std::atomic<std::uint32_t>& open)
+            : DocumentWindow(name,juce::Colours::black,juce::DocumentWindow::closeButton),
+              open_(open) {
+            setUsingNativeTitleBar(true);
+            setContentNonOwned(&editor,true);
+            setResizable(editor.isResizable(),false);
+            centreWithSize(juce::jmax(1,getWidth()),juce::jmax(1,getHeight()));
+        }
+        void closeButtonPressed() override {
+            setVisible(false);
+            open_.store(0,std::memory_order_release);
+        }
+    private:
+        std::atomic<std::uint32_t>& open_;
+    };
+    bool showOwnedEditor() {
+        if(!plugin_||!plugin_->hasEditor())return false;
+        if(!editorWindow_){
+            editor_.reset(plugin_->createEditorAndMakeActive());
+            if(!editor_)return false;
+            editorWindow_=std::make_unique<EditorWindow>(plugin_->getName(),*editor_,shared_->editorOpen);
+        }
+        editorWindow_->setVisible(true);editorWindow_->toFront(true);
+        shared_->editorOpen.store(1,std::memory_order_release);
+        return true;
+    }
+    void closeOwnedEditor() noexcept {
+        editorWindow_.reset(); // non-owned content detached first
+        editor_.reset();
+        if(shared_)shared_->editorOpen.store(0,std::memory_order_release);
+    }
     explicit RuntimeVst3Worker(const juce::String& nonce)
         : view_(runtimeMappingName(nonce)),shared_(view_.get()),directory_(runtimeRequestDirectory(nonce)) {}
     bool prepare(const juce::String& nonce) {
@@ -255,6 +310,7 @@ private:
                     shared_->frames,static_cast<std::uint32_t>(latency)))return false;
             shared_->latency.store(static_cast<std::uint32_t>(latency),std::memory_order_relaxed);
             shared_->parameterCount.store(static_cast<std::uint32_t>(plugin_->getParameters().size()),std::memory_order_relaxed);
+            shared_->editorAvailable.store(plugin_->hasEditor()?1u:0u,std::memory_order_relaxed);
             midi_.ensureSize(1024);
             dsp_=std::thread([this]{process();});
             shared_->status.store(RuntimeVst3Shared::ready,std::memory_order_release);
@@ -294,6 +350,10 @@ private:
                     const auto file=directory_.getChildFile("captured-state.bin");
                     ok=!file.isSymbolicLink()&&file.replaceWithData(state.getData(),state.getSize());
                 }
+            }else if(kind==RuntimeVst3Shared::openEditor){
+                ok=showOwnedEditor();
+            }else if(kind==RuntimeVst3Shared::closeEditor){
+                closeOwnedEditor();ok=true;
             }else if(kind==RuntimeVst3Shared::readParameter||kind==RuntimeVst3Shared::writeParameter){
                 const auto& params=plugin_->getParameters();
                 const auto index=shared_->controlIndex;
@@ -322,13 +382,20 @@ private:
             juce::MessageManager::getInstance()->stopDispatchLoop();
             return;
         }
-        if(!shared_->stopRequested.load(std::memory_order_acquire))serviceControl();
+        if(!shared_->stopRequested.load(std::memory_order_acquire)){
+            shared_->messageHeartbeat.fetch_add(1,std::memory_order_release);
+            serviceControl();
+            // Native title-bar close is acknowledged without a parent command.
+            if(editorWindow_&&!editorWindow_->isVisible())closeOwnedEditor();
+        }
     }
     RuntimeVst3ProcessTransport::WorkerView view_;
     RuntimeVst3Shared* shared_;
     const juce::File directory_;
     juce::AudioPluginFormatManager formats_;
     std::unique_ptr<juce::AudioPluginInstance> plugin_;
+    std::unique_ptr<juce::AudioProcessorEditor> editor_;
+    std::unique_ptr<EditorWindow> editorWindow_;
     juce::MidiBuffer midi_;
     std::thread dsp_;
     std::atomic<bool> finished_{false};

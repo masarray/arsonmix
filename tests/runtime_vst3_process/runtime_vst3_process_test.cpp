@@ -112,6 +112,7 @@ int main(int argc,char** argv){
     assert(first.start(workerExecutable,desc,48000.,64,state));
     await([&]{return first.serviceStartup();},15s);
     assert(first.shared()->latency.load()==0);
+    assert(first.shared()->editorAvailable.load()==1);
     const auto index=static_cast<std::uint32_t>(dir.getChildFile("parameter-index.txt").loadFileAsString().getIntValue());
     assert(index<first.shared()->parameterCount.load());
     using CR=RuntimeVst3Process::ControlResult;
@@ -123,6 +124,13 @@ int main(int argc,char** argv){
         assert(result.result==CR::accepted&&result.sequence>0);
         return result;
     };
+    assert(control(first,RuntimeVst3Shared::openEditor).result==CR::accepted);
+    assert(first.shared()->editorOpen.load()==1);
+    assert(control(first,RuntimeVst3Shared::openEditor).result==CR::accepted); // focus/reuse
+    assert(control(first,RuntimeVst3Shared::closeEditor).result==CR::accepted);
+    assert(first.shared()->editorOpen.load()==0);
+    assert(control(first,RuntimeVst3Shared::closeEditor).result==CR::accepted); // idempotent
+    assert(first.serviceMessageHealth());
     assert(std::abs(control(first,RuntimeVst3Shared::readParameter).value-.75f)<1.e-6f);
     assert(std::abs(control(first,RuntimeVst3Shared::writeParameter,.5f).value-.5f)<1.e-6f);
     auto captured=control(first,RuntimeVst3Shared::captureState).state;
@@ -176,7 +184,7 @@ int main(int argc,char** argv){
         assert(process->start(workerExecutable,desc,48000.,64,captured));
         await([&]{return process->serviceStartup();},15s);
         auto proxy=RuntimeVst3GraphProcessor::create(workerExecutable,desc,48000.,64,
-                                                      captured,std::move(process));
+                                                      captured,std::move(process),Host::Fallback::alignedDry);
         assert(proxy&&proxy->getLatencySamples()==64);
         auto* controlOwner=proxy.get();
         auto lease=std::make_shared<Bank::FxGraph::FxInstance>(
