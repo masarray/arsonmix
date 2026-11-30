@@ -331,6 +331,11 @@ private:
     }
     void serviceEditorControl() {
         using Result=RuntimeVst3Process::ControlResult;
+        // A stale single-use Save receipt must not suppress a later
+        // recovery checkpoint after expiry or a vendor revision change.
+        if(freshStateReady_&&(Clock::now()>=freshStateExpires_||
+           active_->shared()->parameterRevision.load(std::memory_order_acquire)!=freshStateRevision_))
+            freshStateReady_=false;
         if(editorCommand_){
             auto receipt=active_->pollControl();
             if(receipt.result==Result::pending)return;
@@ -348,15 +353,17 @@ private:
             }
             if(receipt.result==Result::expired){active_->requestTermination();return;}
             if(command==2&&receipt.result==Result::accepted)captureAfterClose_=true;
-            if(command==3&&receipt.result==Result::accepted&&
-               receipt.stateRevision!=active_->shared()->parameterRevision.load(std::memory_order_acquire)){
-                // Coalesce a raced recovery checkpoint rather than treating
-                // it as accepted or hammering the vendor every control tick.
+            const bool stateCommand=command==3||command==4;
+            const bool validState=stateCommand&&receipt.result==Result::accepted&&!receipt.state.isEmpty()&&
+                receipt.stateRevision==active_->shared()->parameterRevision.load(std::memory_order_acquire);
+            if(stateCommand&&!validState){
+                // A rejected/empty/raced capture is not a new checkpoint.
+                // Preserve the last good bytes and retry off AUDIO at a
+                // bounded rate; a returned error must not lose recovery intent.
                 captureAfterClose_=true;
-                checkpointNotBefore_=Clock::now()+std::chrono::milliseconds(250);
+                checkpointNotBefore_=Clock::now()+std::chrono::seconds(1);
             }
-            if((command==3||command==4)&&receipt.result==Result::accepted&&!receipt.state.isEmpty()&&
-               receipt.stateRevision==active_->shared()->parameterRevision.load(std::memory_order_acquire)){
+            if(validState){
                 checkpoint_=std::move(receipt.state);
                 captureAfterClose_=false;
                 if(command==4&&!parameterWorkPending()){

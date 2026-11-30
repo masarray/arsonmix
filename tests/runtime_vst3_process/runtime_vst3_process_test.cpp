@@ -508,6 +508,37 @@ int main(int argc,char** argv){
         assert(gainRead!=read.end()&&std::abs(gainRead->normalized-.75f)<1.e-5f);
         tick(.125f);ready();tick(.125f);ready();tick(.125f);ready();
         exact(l,.375f);exact(r,-.375f);
+        // Reject one real automatic checkpoint receipt at the transport
+        // boundary, after the worker has finished writing it. The next
+        // capture must be automatic (no explicit Save) and recover the
+        // edited gain rather than the earlier accepted checkpoint.
+        const auto editSequence=shared->controlSequence;
+        await([&]{
+            controlOwner->serviceRecovery();
+            return shared->controlSequence>editSequence&&
+                shared->controlKind==RuntimeVst3Shared::captureState;
+        });
+        await([&]{return shared->controlStatus.load(std::memory_order_acquire)==RuntimeVst3Shared::controlDone;});
+        const auto rejectedSequence=shared->controlSequence;
+        shared->controlStatus.store(RuntimeVst3Shared::controlRejected,std::memory_order_release);
+        controlOwner->serviceRecovery();
+        await([&]{
+            controlOwner->serviceRecovery();
+            return shared->controlSequence>rejectedSequence&&
+                shared->controlKind==RuntimeVst3Shared::captureState;
+        });
+        await([&]{return shared->controlStatus.load(std::memory_order_acquire)==RuntimeVst3Shared::controlDone;});
+        controlOwner->serviceRecovery();
+        tick(.9375f);
+        await([&]{return slotState(controlOwner->activeSharedForControl()->pcm,Box::processing);});
+        tick(.125f);
+        assert(controlOwner->fault()==Host::Fault::missedDeadline);
+        await([&]{controlOwner->serviceRecovery();return controlOwner->replacementOfferedForControl();},20s);
+        tick(.125f);controlOwner->serviceRecovery();ready();
+        for(int i=0;i<8;++i){tick(.125f);ready();}
+        exact(l,.375f);exact(r,-.375f);
+        assert(controlOwner->fault()==Host::Fault::none&&bank.latencySamples(affected.id)==64);
+        std::cout<<"ISOLATED_REJECTED_CHECKPOINT_RETRY_AND_EDITED_STATE_RECOVERY_PASS\n";
         await([&]{controlOwner->serviceRecovery();return controlOwner->requestFreshState()==Fresh::ready;});
         juce::MemoryBlock edited;
         assert(lease->tryCaptureState(edited)&&edited!=captured);
