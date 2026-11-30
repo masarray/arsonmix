@@ -65,7 +65,8 @@ jobs:
           cp site/preview-v2/assets/geq31-brushed-metal.jpg enhancer-preview/brushed-metal.jpg
           cp site/preview-v2/assets/{mixer-contextual-buttons.css,mixer-meter-display.css,mixer-fx-rack.css} enhancer-preview/
           cp site/fonts/InterVariable.woff2 enhancer-preview/
-          cp design-references/enhancer/fonts/{DSEG7Classic-Regular.woff2,DSEG-LICENSE.txt} enhancer-preview/
+          cp design-references/enhancer/fonts/{Doto.woff2,Doto-LICENSE.txt} enhancer-preview/
+          cp design-references/enhancer/assets/{kt88-cold.png,kt88-warm.png} enhancer-preview/
           cp web/assets/fonts/OFL-LICENSE-Inter.txt enhancer-preview/
           ./build-enhancer/enhancer_render --manifest > enhancer-preview/presets.json
           python3 -m pip install playwright
