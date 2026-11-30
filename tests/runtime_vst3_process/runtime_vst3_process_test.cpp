@@ -413,6 +413,7 @@ int main(int argc,char** argv){
         await([&]{controlOwner->serviceRecovery();return controlOwner->pollEditorOpen()==Editor::accepted;});
         assert(controlOwner->requestFreshState()==Fresh::rejected);
         controlOwner->requestEditorClose();
+        assert(controlOwner->requestFreshState()==Fresh::pending);
         await([&]{controlOwner->serviceRecovery();return !controlOwner->activeSharedForControl()->editorOpen.load();});
         std::cout<<"FRESH_STATE_RECEIPT_SINGLE_USE_EDITOR_FENCE_PASS\n";
         // Real vendor stable ID, not a fabricated host-side array index.

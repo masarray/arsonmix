@@ -190,10 +190,10 @@ private:
             result.error="Show identity already exists";return;
         }
         result.name=channelName(*channelDocument_);
-        result.error=store.commit(*channelDocument_,blobs_);
+        result.error=store.commit(*channelDocument_,blobs_,&result.snapshotId);
         // commit() validates staged canonical metadata + all binary hashes
         // before HEAD, preserving the verified previous generation.
-        if(result.ok())result.snapshotId=channelDocument_->id;
+        // Snapshot identity is the exact immutable generation, not session UUID.
     }
     void save(NativeShowStore& store,Result& result) {
         result.snapshotId=snapshot_.id;
@@ -312,11 +312,11 @@ private:
         if(folder.getChildFile("MixerSession").exists()){
             session::NativeMixerSessionStore canonical(folder);
             session::MixerSessionDocument doc;
-            result.error=canonical.load(doc,result.loadedStates);
+            result.error=canonical.load(doc,result.loadedStates,&result.snapshotId);
             if(result.ok()){
                 if(doc.logicalOnly){result.error="Show is not a physical mixer snapshot";return;}
                 doc.resumeMain=false;
-                result.name=channelName(doc);result.snapshotId=doc.id;
+                result.name=channelName(doc);
                 result.channelDocument.emplace(std::move(doc));
             }
             return;

@@ -92,8 +92,13 @@ public:
     }
     enum class FreshState {pending,ready,rejected};
     FreshState requestFreshState() {
-        if(needsReprepare()||fault()!=Host::Fault::none||pending_||
-           !active_->ready()||active_->shared()->editorOpen.load(std::memory_order_acquire))
+        if(needsReprepare()||fault()!=Host::Fault::none||pending_||!active_->ready())
+            return FreshState::rejected;
+        // An explicitly requested close already owns the CONTROL mailbox.
+        // Wait for its receipt, rather than rejecting the next Save/Show
+        // while the vendor HWND is asynchronously closing.
+        if(closeRequested_||editorCommand_==2)return FreshState::pending;
+        if(active_->shared()->editorOpen.load(std::memory_order_acquire))
             return FreshState::rejected;
         if(stateSnapshotQuiescent())return FreshState::ready;
         if(editorCommand_||closeRequested_||parameterWorkPending())return FreshState::pending;

@@ -7746,7 +7746,6 @@ private:
         {
             auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::mixerSessionCapture);
             if(!lease)return fail("Audio configuration is finishing");
-            closeAllPluginEditors();
             error=engine_.captureNativeMixerSession(doc,states);
         }
         if(error.isEmpty()&&!channelShowCurrent(stamp))error="Mixer changed during Show capture";
@@ -12378,6 +12377,10 @@ private:
                 const auto stamp=engine_.sessionCheckpointStamp();
                 if(!channelShowCurrent(stamp))return reject("MUTE MAIN/STREAM and finish mixer operations first");
                 nativeShowBusy_=true;
+                // Close once, before fresh state admission. Closing after a
+                // fresh receipt invalidates it even when the HWND is closed.
+                closeAllPluginEditors();
+                stopOrbit();
                 captureChannelShow(requestId,updateShowId,stamp,monotonicMilliseconds());
                 return;
             }
@@ -12596,14 +12599,17 @@ private:
                 return reject("Mute native output and finish ongoing Studio work.");
             const auto d=engine_.status().getProperty("dryRoutingLab",{});
             const auto ep=d.getProperty("epoch",{}),rev=d.getProperty("revision",{});
-            if(!static_cast<bool>(d.getProperty("ready",false)) ||
-               !(ep.isInt()||ep.isInt64()) ||
-               !(rev.isInt()||rev.isInt64()))
-                return reject("Current native Routing LAB must be active and ACK'd.");
             const auto stamp=engine_.sessionCheckpointStamp();
             const bool nativeActive=bool(d.getProperty("nativeChannelIdPcmActive",false));
-            const auto epoch=nativeActive?static_cast<juce::int64>(stamp.epoch):static_cast<juce::int64>(ep);
-            const auto revision=nativeActive?static_cast<juce::int64>(stamp.graph):static_cast<juce::int64>(rev);
+            const bool legacyIdentity=(ep.isInt()||ep.isInt64())&&(rev.isInt()||rev.isInt64())&&
+                static_cast<juce::int64>(ep)>0&&static_cast<juce::int64>(rev)>0;
+            if(!static_cast<bool>(d.getProperty("ready",false)) ||
+               (!legacyIdentity&&(!nativeActive||!stamp.epoch||!stamp.graph)))
+                return reject("Current native Routing LAB must be active and ACK'd.");
+            // Preserve exact legacy receipt for old ShowV2. Canonical Show
+            // uses CheckpointStamp independently of the legacy route counter.
+            const auto epoch=legacyIdentity?static_cast<juce::int64>(ep):static_cast<juce::int64>(stamp.epoch);
+            const auto revision=legacyIdentity?static_cast<juce::int64>(rev):static_cast<juce::int64>(stamp.graph);
             auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
             const bool started=nativeShowWorker_.read(settingsDirectory(),
                 id,epoch,revision,

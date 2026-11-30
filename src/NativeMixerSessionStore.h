@@ -37,7 +37,8 @@ public:
     static constexpr std::size_t maxStates=16384;
 
     juce::String commit(const MixerSessionDocument& doc,
-                        const std::vector<armix::shows::BinaryState>& states) const {
+                        const std::vector<armix::shows::BinaryState>& states,
+                        juce::String* committedGeneration=nullptr) const {
         const auto head=root_.getChildFile("HEAD");
         // A missing HEAD with PREVIOUS is recovery evidence, not a new
         // workspace. A directory or invalid pointer is likewise not fresh.
@@ -109,7 +110,9 @@ public:
             const auto backupError=writePointer(root_.getChildFile("PREVIOUS"),previous);
             if(backupError.isNotEmpty())return backupError;
         }
-        return writePointer(head,id);
+        const auto error=writePointer(head,id);
+        if(error.isEmpty()&&committedGeneration)*committedGeneration=id;
+        return error;
     }
 
     // Explicit NEW replaces HEAD only after archiving the independently
@@ -293,7 +296,8 @@ public:
 
     // Read normal HEAD only: no silent fallback to an older performance.
     juce::String load(MixerSessionDocument& out,
-                      std::vector<armix::shows::BinaryState>& states) const {
+                      std::vector<armix::shows::BinaryState>& states,
+                      juce::String* loadedGeneration=nullptr) const {
         const auto pointer=readPointer(root_.getChildFile("HEAD"));
         if(pointer.isEmpty())return "Mixer session HEAD missing or invalid";
         MixerSessionDocument doc;
@@ -317,6 +321,7 @@ public:
             if(recovered.isEmpty()||recovered==pointer)doc.resumeMain=false;
         }
         out=std::move(doc);states=std::move(binary);
+        if(loadedGeneration)*loadedGeneration=pointer;
         return {};
     }
     // Bounded metadata for Show browsing. No blob copies or vendor code;
