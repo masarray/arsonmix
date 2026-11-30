@@ -1082,3 +1082,24 @@ test('deep Windows Show roots retain full SHA verification with bounded compact 
  assert.match(store,/mode.trim\(\)!="ordinal-v1"\)return "Invalid mixer blob layout"/);
  assert.match(store,/juce::SHA256\(blob.bytes\).toHexString\(\)!=hash/);
 });
+
+test('logical external NONE uses one existing PCM target and never requires global STOP or inventory',()=>{
+ const lab=read('src/LiveDryRoutingLab.h');
+ const clear=lab.split('NativeBusResult clearExternalLogicalOutput(')[1].split('NativeBusResult editNativeLogicalOutput(')[0];
+ assert.match(clear,/!confirmed\|\|!nativeLogicalEditMatches\(ep,rev,roster,logical,true\)/);
+ assert.match(clear,/ref\.channel==channel&&ref\.role==Role::external/);
+ assert.ok(clear.indexOf('registry.clear(channel)')<clear.indexOf('nativePublisher_.setExternalOutput'));
+ assert.match(clear,/nativePublisher_\.setExternalOutput\(ep,rev,id,-1,-1,nativeAccepted_\.hardware\.activeOutputChannels\)/);
+ assert.ok(clear.indexOf('nativePublisher_.setExternalOutput')<clear.indexOf('++logicalOutputRevision_'));
+ assert.doesNotMatch(clear,/nativePublisher_\.commit|JuceActivePortSnapshot|setOutputMuted|disarmSecondary|allOutputsDisarmed\(/);
+ const host=engine.split('NativeBusResult editNativeLogicalOutput(')[1].split('NativeBusResult editNativeLogicalInput(')[0];
+ assert.ok(host.indexOf('clearExternalLogicalOutput(')<host.indexOf('if(!allOutputsDisarmed()'));
+ assert.match(host,/edit\.operation==Op::clear&&dryRoutingLab_\.externalLogicalOutputChannel/);
+ assert.ok(host.indexOf('clearExternalLogicalOutput(')<host.indexOf('JuceActivePortSnapshot'));
+ for(const [action,next,output] of [['routingLogicalInputEdit','routingLogicalOutputEdit',false],['routingLogicalOutputEdit','routingNativeSourcePatch',true]]){
+   const route=main.split('if(action=="'+action+'")').at(-1).split('if(action=="'+next+'")')[0];
+   assert.doesNotMatch(route,/approvedNativeSnapshot\(|engine_\.status\(/);
+   assert.ok(route.includes('engine_.nativeLogicalEditMatches(ep,rev,roster,logical,'+output+')'));
+   assert.match(route,/!deviceApply_\.busy\(\)&&!retainedOfflineFxActive_/);
+ }
+});

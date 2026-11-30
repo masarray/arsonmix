@@ -3401,6 +3401,10 @@ public:
                     true,beforePublish,musicPlayer);
             },lateSecondaryGate);
     }
+    bool nativeLogicalEditMatches(std::uint64_t ep,std::uint64_t rev,
+            std::uint64_t roster,std::uint64_t logical,bool output) const noexcept {
+        return dryRoutingLab_.nativeLogicalEditMatches(ep,rev,roster,logical,output);
+    }
     std::uint64_t logicalInputRevision() const noexcept {return dryRoutingLab_.logicalInputRevision();}
     std::uint64_t logicalOutputRevision() const noexcept {return dryRoutingLab_.logicalOutputRevision();}
     bool captureIoPortLayout(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
@@ -3425,11 +3429,19 @@ public:
     }
     LiveDryRoutingLab::NativeBusResult editNativeLogicalOutput(std::uint64_t ep,std::uint64_t rev,
             std::uint64_t roster,std::uint64_t logical,armix::session::LogicalOutputProjection::Edit edit){
-        LiveDryRoutingLab::NativeBusResult fail;fail.error="LOGICAL_OUTPUT_MUTE_MAIN_AND_STREAM";
-        if(!allOutputsDisarmed()||wantsMainContinuation()||independent_.active()||!attached_||
+        LiveDryRoutingLab::NativeBusResult fail;fail.error="LOGICAL_OUTPUT_STALE_OR_UNAVAILABLE";
+        if(independent_.active()||!attached_||
            !directFence_.permitted()||handoff_.busy()||savedDirectSetup_||savedLiveSetup_||
            routeReconfiguring_.load(std::memory_order_acquire)||fxMovePhase_.load(std::memory_order_acquire)!=0||
-           diagnosticRoute()!=armix::diagnostics::Route::normal||deviceManager_.getCurrentAudioDeviceType()!="ASIO")return fail;
+           diagnosticRoute()!=armix::diagnostics::Route::normal||deviceManager_.getCurrentAudioDeviceType()!="ASIO"||
+           !nativeLogicalEditMatches(ep,rev,roster,logical,true))return fail;
+        // A confirmed external disconnect cannot energize any pin. Use the
+        // same target slot as physical NONE without touching the driver.
+        using Op=armix::session::LogicalOutputProjection::Operation;
+        if(edit.operation==Op::clear&&dryRoutingLab_.externalLogicalOutputChannel({edit.channel}))
+            return dryRoutingLab_.clearExternalLogicalOutput(ep,rev,roster,logical,edit.channel,edit.confirmed);
+        fail.error="LOGICAL_OUTPUT_MUTE_MAIN_AND_STREAM";
+        if(!allOutputsDisarmed()||wantsMainContinuation())return fail;
         try{
             auto* device=deviceManager_.getCurrentAudioDevice();
             armix::device::JuceActivePortSnapshot pins;

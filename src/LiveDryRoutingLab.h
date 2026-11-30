@@ -2768,6 +2768,57 @@ public:
         nativeControlDirty_=true;nativeStructureLive_=true;
         return true;
     }
+    // CONTROL only: exact accepted identity, without serializing the entire
+    // diagnostics/device/FX projection on a matrix click.
+    bool nativeLogicalEditMatches(std::uint64_t ep,std::uint64_t rev,
+            std::uint64_t roster,std::uint64_t logical,bool output) const noexcept {
+        return ep==epoch()&&nativeTopologyMatches(ep,rev)&&
+            nativeAccepted_.graph.roster.revision()==roster&&
+            logical==(output?logicalOutputRevision_:logicalInputRevision_);
+    }
+    bool externalLogicalOutputChannel(armix::mixer::ChannelId id) const noexcept {
+        const auto* row=nativeAccepted_.graph.roster.find(id);
+        using Role=armix::mixer::ChannelRole;
+        return row&&(row->role==Role::input||row->role==Role::group||row->role==Role::fxReturn);
+    }
+    // A logical external CLEAR is a de-authorization, not a new physical
+    // binding. Keep the same PCM graph, delays and FX owners; the existing
+    // target fade owns the callback transition. Never re-project other ports.
+    NativeBusResult clearExternalLogicalOutput(std::uint64_t ep,std::uint64_t rev,
+            std::uint64_t roster,std::uint64_t logical,std::uint64_t channel,bool confirmed) {
+        NativeBusResult reply;reply.pcmRevision=nativeAccepted_.pcmRevision;
+        reply.rosterRevision=nativeAccepted_.graph.roster.revision();
+        reply.error="LOGICAL_OUTPUT_CLEAR_REJECTED";
+        const armix::mixer::ChannelId id{channel};
+        if(!confirmed||!nativeLogicalEditMatches(ep,rev,roster,logical,true)||
+           logicalOutputRevision_==std::numeric_limits<std::uint64_t>::max()||
+           !externalLogicalOutputChannel(id))return reply;
+        using Role=armix::device::LogicalOutputRegistry::Role;
+        const auto& refs=logicalOutputs_.references();
+        if(std::none_of(refs.begin(),refs.end(),[&](const auto& ref){
+            return ref.channel==channel&&ref.role==Role::external;
+        }))return reply;
+        try{
+            auto registry=logicalOutputs_;
+            auto assignments=externalOutputAssignments_;
+            auto verified=externalOutputVerified_;
+            if(!registry.clear(channel))return reply;
+            std::erase_if(assignments,[&](const auto& p){return p.channel==id;});
+            std::erase(verified,channel);
+            if(!nativePublisher_.setExternalOutput(ep,rev,id,-1,-1,nativeAccepted_.hardware.activeOutputChannels))
+                return reply;
+            // All potentially allocating preparation precedes the one atomic
+            // target write. No driver readback, no rearm, no PCM publication.
+            logicalOutputs_=std::move(registry);
+            externalOutputAssignments_=std::move(assignments);
+            externalOutputVerified_=std::move(verified);
+            if(externalOutputVerified_.empty())externalOutputEpoch_=0;
+            ++logicalOutputRevision_;
+            nativeControlDirty_=true;nativeStructureLive_=true;
+            reply.accepted=true;reply.error="";
+            return reply;
+        }catch(...){return reply;}
+    }
     // CONTROL only. The host proves all hardware output gates disarmed.
     NativeBusResult editNativeLogicalOutput(std::uint64_t ep,std::uint64_t rev,
             std::uint64_t rosterRev,std::uint64_t logicalRev,
