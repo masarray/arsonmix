@@ -236,11 +236,11 @@ def assert_dropdown_chevrons(page):
     for key in controls.all():
         state=key.evaluate("""e=>{
             const s=getComputedStyle(e);
-            return {id:e.id,appearance:s.appearance,position:s.backgroundPosition,
+            return {id:e.id,appearance:s.appearance,positionX:s.backgroundPositionX,positionY:s.backgroundPositionY,
                     size:s.backgroundSize,origin:s.backgroundOrigin,
                     image:decodeURIComponent(s.backgroundImage),height:e.getBoundingClientRect().height};
         }""")
-        assert state["appearance"]=="none" and state["position"]=="right 8px center",state
+        assert state["appearance"]=="none" and state["positionX"]=="calc(100% - 8px)" and state["positionY"]=="50%",state
         assert state["size"]=="12px 12px" and state["origin"]=="padding-box",state
         assert "M3 4.5 6 7.5 9 4.5" in state["image"] and "stroke-width='1.5'" in state["image"],state
         png=key.screenshot(scale="css")
