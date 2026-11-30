@@ -30,22 +30,40 @@ with sync_playwright() as pw:
      const pt=p.getPointAtLength(p.getTotalLength()*f), a=(-135+270*f)*Math.PI/180;
      return Math.abs(parseFloat(e.style.getPropertyValue('--angle'))-(-135+270*f))<.001 &&
       Math.abs(parseFloat(arc.getAttribute('stroke-dasharray'))-v)<.001 &&
-      Math.hypot(pt.x-(50+46*Math.sin(a)),pt.y-(50-46*Math.cos(a)))<.12 &&
+      Math.hypot(pt.x-(50+43*Math.sin(a)),pt.y-(50-43*Math.cos(a)))<.12 &&
       Number(getComputedStyle(arc).opacity)===(v===0?0:1)
     }""",value)
    assert result, f"arc alignment at {value}"
   check_arc(65)
+  # Actual bounds, not just declared CSS: one common mechanical centerline.
+  assert page.evaluate("""()=>{
+    const c=e=>{const r=e.getBoundingClientRect();return r.top+r.height/2};
+    const a=c(document.querySelector('#amount .knob'));
+    return [...document.querySelectorAll('.tone .knob,.tube-pair')].every(e=>Math.abs(c(e)-a)<1.5)
+  }""")
+  assert page.evaluate("""()=>{
+    const a=document.querySelector('#power').getBoundingClientRect(),b=document.querySelector('#close').getBoundingClientRect();
+    return Math.abs(b.left-a.right-5)<.5&&Math.abs(a.top-b.top)<.5
+  }""")
+  assert page.locator(".unit").inner_text().count("ARSONMIX")==1
+  assert all(x not in page.locator(".unit").inner_text() for x in ["DEMO","DESIGN PREVIEW","SMART PROTECT","ZERO ADDED LATENCY","ArSonMix"])
+  assert page.locator(".lcd-recess").count()==6
+  assert page.locator(".meter-recess .meter-glass .meter-box").count()==1
+  assert page.evaluate("""()=>[...document.querySelectorAll('.lcd-recess,.meter-recess')].every(e=>{
+    const g=e.firstElementChild,r=e.getBoundingClientRect(),s=g.getBoundingClientRect();
+    return s.left-r.left>=3&&r.right-s.right>=3&&getComputedStyle(g,'::after').pointerEvents==='none';
+  })""")
+  assert page.locator("#bypass-shade").is_hidden()
   page.locator("#power").click()
   page.wait_for_function("document.querySelector('#power').dataset.fxState==='off'&&document.querySelector('#tube-module').dataset.hot==='false'")
   assert page.locator("#amount output").text_content()=="65%"
+  assert page.locator("#bypass-shade").is_visible() and page.locator("#bypass-shade").inner_text()=="BYPASSED"
+  assert page.locator("#bypass-shade").evaluate("(e)=>getComputedStyle(e).fontSize==='51px'&&getComputedStyle(e).backgroundColor==='rgba(3, 6, 10, 0.72)'&&getComputedStyle(e).pointerEvents==='none'")
   page.wait_for_function("Number(getComputedStyle(document.querySelector('.tube-heat')).opacity)===0")
   page.locator(".unit").screenshot(path=str(root/f"enhancer-off-{int(scale*100)}dpi.png"))
   page.locator("#power").click()
   page.wait_for_function("document.querySelector('#power').dataset.fxState==='on'&&Number(getComputedStyle(document.querySelector('.tube-heat')).opacity)===1")
-  page.locator("#meter-demo").click()
-  assert page.locator("#meter-l").evaluate("(e)=>e.style.getPropertyValue('--lit')==='0%'")
-  page.locator("#meter-demo").click()
-  assert page.locator("#meter-l").evaluate("(e)=>e.style.getPropertyValue('--lit')==='80%'")
+  assert page.locator("#bypass-shade").is_hidden()
   page.locator(".unit").screenshot(path=str(root/f"enhancer-{int(scale*100)}dpi.png"))
   knob=page.get_by_role("slider",name="ENHANCE");knob.focus();knob.press("ArrowUp")
   page.wait_for_function("document.querySelector('#amount output').textContent==='70%'")
@@ -78,4 +96,4 @@ with sync_playwright() as pw:
  page.close()
  browser.close()
 server.shutdown()
-print("PASS isolated GUI: canonical Power/Close geometry and lifecycle, loaded Inter bold, brushed asset, demo meter on/off, LED/pointer 0/50/65/100 alignment, depth layers, accepted-state heater, reduced motion, compact viewport, PNG material, preset/keyboard/drag/toggle, 100/125/150% DPR. Local simulated control only.")
+print("PASS isolated GUI: canonical Power/Close geometry and lifecycle, loaded Inter bold, brushed asset, canonical BYPASSED shade, aligned instrument centers, 5px chrome gap, recessed glass and illustrative meter, LED/pointer 0/50/65/100 alignment, depth layers, accepted-state heater, reduced motion, compact viewport, PNG material, preset/keyboard/drag/toggle, 100/125/150% DPR. Local simulated control only.")
