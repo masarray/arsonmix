@@ -11439,19 +11439,14 @@ private:
                 edit.binding.left=static_cast<int>(l);edit.binding.right=static_cast<int>(r);
                 edit.binding.leftName=ln.toString().toStdString();edit.binding.rightName=rn.toString().toStdString();
             }
-            const auto snap=approvedNativeSnapshot();
-            const auto graph=snap.getProperty("graph",{});
             const bool valid=operation&&fields&&request.startsWith("logical-io-")&&request.length()<=64&&
                 !acceptedControlRequests_.contains(request)&&!nativeShowBusy_&&!studioBackupBusy_&&
-                !mixerSessionWorker_.busy()&&
+                !mixerSessionWorker_.busy()&&!deviceApply_.busy()&&!retainedOfflineFxActive_&&
                 armix::session::parseDecimal(args.getProperty("deviceEpoch",{}),ep)&&
                 armix::session::parseDecimal(args.getProperty("graphRevision",{}),rev)&&
                 armix::session::parseDecimal(args.getProperty("rosterRevision",{}),roster)&&
                 armix::session::parseDecimal(args.getProperty("logicalRevision",{}),logical)&&
-                snap.getProperty("device",{}).getProperty("epoch",{}).toString()==args.getProperty("deviceEpoch",{}).toString()&&
-                graph.getProperty("revision",{}).toString()==args.getProperty("graphRevision",{}).toString()&&
-                graph.getProperty("rosterRevision",{}).toString()==args.getProperty("rosterRevision",{}).toString()&&
-                snap.getProperty("mixerSession",{}).getProperty("authority",{}).toString()=="CHANNEL_ID";
+                engine_.nativeLogicalEditMatches(ep,rev,roster,logical,false);
             LiveDryRoutingLab::NativeBusResult result;result.error="LOGICAL_INPUT_NOT_ADMITTED";
             if(valid){
                 acceptedControlRequests_.add(request);
@@ -11502,19 +11497,14 @@ private:
                 edit.binding.leftName=ln.toString().toStdString();edit.binding.rightName=rn.toString().toStdString();
             }
             edit.confirmed=args.getProperty("confirmed",{})==juce::var(true);
-            const auto snap=approvedNativeSnapshot();
-            const auto graph=snap.getProperty("graph",{});
             const bool valid=operation&&fields&&request.startsWith("logical-io-")&&request.length()<=64&&
                 !acceptedControlRequests_.contains(request)&&!nativeShowBusy_&&!studioBackupBusy_&&
-                !mixerSessionWorker_.busy()&&
+                !mixerSessionWorker_.busy()&&!deviceApply_.busy()&&!retainedOfflineFxActive_&&
                 armix::session::parseDecimal(args.getProperty("deviceEpoch",{}),ep)&&
                 armix::session::parseDecimal(args.getProperty("graphRevision",{}),rev)&&
                 armix::session::parseDecimal(args.getProperty("rosterRevision",{}),roster)&&
                 armix::session::parseDecimal(args.getProperty("logicalRevision",{}),logical)&&
-                snap.getProperty("device",{}).getProperty("epoch",{}).toString()==args.getProperty("deviceEpoch",{}).toString()&&
-                graph.getProperty("revision",{}).toString()==args.getProperty("graphRevision",{}).toString()&&
-                graph.getProperty("rosterRevision",{}).toString()==args.getProperty("rosterRevision",{}).toString()&&
-                snap.getProperty("mixerSession",{}).getProperty("authority",{}).toString()=="CHANNEL_ID";
+                engine_.nativeLogicalEditMatches(ep,rev,roster,logical,true);
             LiveDryRoutingLab::NativeBusResult result;result.error="LOGICAL_OUTPUT_NOT_ADMITTED";
             if(valid){
                 acceptedControlRequests_.add(request);

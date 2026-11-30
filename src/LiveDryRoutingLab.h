@@ -1714,6 +1714,60 @@ public:
             reply.rosterRevision=nativeAccepted_.graph.roster.revision();return reply;
         }catch(...){reply.error="FX_RACK_PREPARE_FAILED";return reply;}
     }
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+    // CONTROL: only a genuinely different PDC reaches this graph path.
+    // Same-PDC recovery stays within its existing processor/PCM owner.
+    bool serviceRuntimeLatencyReplacement(bool outputsDisarmed) {
+        if(!outputsDisarmed)return false;
+        using namespace armix::mixer;
+        const auto ep=epoch(),rev=nativeAccepted_.pcmRevision,roster=nativeAccepted_.graph.roster.revision();
+        if(!channelIdPhysicalPcmActive()||!ready()||!nativeAccepted_.fxOwners)return false;
+        for(const auto& row:nativeAccepted_.graph.roster.channels()){
+            if(!rackFileTargetCurrent(ep,rev,roster,row.id))continue;
+            const auto count=nativeAccepted_.fxOwners->insertCount(row.id);
+            for(std::size_t slot=0;slot<count;++slot){
+                const auto* current=nativeAccepted_.fxOwners->ownerForControl(row.id,slot);
+                if(!current||!*current)continue;
+                auto old=*current;
+                auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(old->processor.get());
+                if(!proxy||!proxy->latencyReplacementRequired())continue;
+                try {
+                    auto replacement=proxy->takeLatencyReplacement(outputsDisarmed);
+                    if(!replacement)continue;
+                    auto lease=std::make_shared<FxGraph::FxInstance>(std::move(replacement),
+                        old->catalogId,old->name,Block::hardFrameLimit,old->instanceId);
+                    lease->bypassRequested.store(old->bypassRequested.load(std::memory_order_acquire),std::memory_order_release);
+                    DynamicChannelFxLeaseBank bank;
+                    if(DynamicChannelFxLeaseBank::replacePreparedOwner(ep,rev+1,*nativeAccepted_.fxOwners,
+                        row.id,slot,old,std::move(lease),bank)!=DynamicChannelFxLeaseBank::Fault::none)return false;
+                    auto owner=std::make_shared<DynamicChannelFxLeaseBank>(std::move(bank));
+                    owner->bindGlobalRackOverride(&globalFxBypassed_);
+                    DynamicNativeSessionPublisher::FxPlan fx;
+                    fx.owner=owner;fx.context=owner.get();fx.deviceEpoch=ep;fx.graphRevision=rev+1;
+                    fx.render=+[](void* p,ChannelId id,float* a,float* b,int n) noexcept{
+                        (*static_cast<DynamicChannelFxLeaseBank*>(p))(id,a,b,n);
+                    };
+                    fx.latency=+[](void* p,ChannelId id) noexcept{
+                        return static_cast<DynamicChannelFxLeaseBank*>(p)->latencySamples(id);
+                    };
+                    fx.sidechains=+[](void* p,std::vector<DynamicSidechainDependency>& routes){
+                        static_cast<DynamicChannelFxLeaseBank*>(p)->collectPostFaderSidechains(routes);
+                    };
+                    const auto committed=nativePublisher_.commit(nativeAccepted_.graph.roster,nativeAccepted_.graph.request,
+                        rev,ep,epoch(),outputsDisarmed,std::move(fx),false,!outputsDisarmed,nullptr,nullptr,
+                        !outputsDisarmed,{},0,{},false,false,false,
+                        RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
+                    if(!committed.ok())return false;
+                    nativeAccepted_.fxOwners=std::move(owner);nativeAccepted_.pcmRevision=committed.revision;
+                    reapplyExternalOutputsSameEpoch();nativeStructureLive_=true;
+                    nativeMeterEpoch_.store(0,std::memory_order_release);
+                    return true; // one canonical publication per control tick
+                }catch(...){return false;}
+            }
+        }
+        return false;
+    }
+#endif
     bool retainsFxEditor(std::uint64_t ep,const FxGraph::InstanceLease& owner) const noexcept {
         if(!owner||ep!=epoch()||!ready())return false;
         if(channelIdPhysicalPcmActive())return nativeAccepted_.fxOwners&&
@@ -2718,6 +2772,57 @@ public:
         // Authored metadata is durable, but no graph/FX/ARM state changes.
         nativeControlDirty_=true;nativeStructureLive_=true;
         return true;
+    }
+    // CONTROL only: exact accepted identity, without serializing the entire
+    // diagnostics/device/FX projection on a matrix click.
+    bool nativeLogicalEditMatches(std::uint64_t ep,std::uint64_t rev,
+            std::uint64_t roster,std::uint64_t logical,bool output) const noexcept {
+        return ep==epoch()&&nativeTopologyMatches(ep,rev)&&
+            nativeAccepted_.graph.roster.revision()==roster&&
+            logical==(output?logicalOutputRevision_:logicalInputRevision_);
+    }
+    bool externalLogicalOutputChannel(armix::mixer::ChannelId id) const noexcept {
+        const auto* row=nativeAccepted_.graph.roster.find(id);
+        using Role=armix::mixer::ChannelRole;
+        return row&&(row->role==Role::input||row->role==Role::group||row->role==Role::fxReturn);
+    }
+    // A logical external CLEAR is a de-authorization, not a new physical
+    // binding. Keep the same PCM graph, delays and FX owners; the existing
+    // target fade owns the callback transition. Never re-project other ports.
+    NativeBusResult clearExternalLogicalOutput(std::uint64_t ep,std::uint64_t rev,
+            std::uint64_t roster,std::uint64_t logical,std::uint64_t channel,bool confirmed) {
+        NativeBusResult reply;reply.pcmRevision=nativeAccepted_.pcmRevision;
+        reply.rosterRevision=nativeAccepted_.graph.roster.revision();
+        reply.error="LOGICAL_OUTPUT_CLEAR_REJECTED";
+        const armix::mixer::ChannelId id{channel};
+        if(!confirmed||!nativeLogicalEditMatches(ep,rev,roster,logical,true)||
+           logicalOutputRevision_==std::numeric_limits<std::uint64_t>::max()||
+           !externalLogicalOutputChannel(id))return reply;
+        using Role=armix::device::LogicalOutputRegistry::Role;
+        const auto& refs=logicalOutputs_.references();
+        if(std::none_of(refs.begin(),refs.end(),[&](const auto& ref){
+            return ref.channel==channel&&ref.role==Role::external;
+        }))return reply;
+        try{
+            auto registry=logicalOutputs_;
+            auto assignments=externalOutputAssignments_;
+            auto verified=externalOutputVerified_;
+            if(!registry.clear(channel))return reply;
+            std::erase_if(assignments,[&](const auto& p){return p.channel==id;});
+            std::erase(verified,channel);
+            if(!nativePublisher_.setExternalOutput(ep,rev,id,-1,-1,nativeAccepted_.hardware.activeOutputChannels))
+                return reply;
+            // All potentially allocating preparation precedes the one atomic
+            // target write. No driver readback, no rearm, no PCM publication.
+            logicalOutputs_=std::move(registry);
+            externalOutputAssignments_=std::move(assignments);
+            externalOutputVerified_=std::move(verified);
+            if(externalOutputVerified_.empty())externalOutputEpoch_=0;
+            ++logicalOutputRevision_;
+            nativeControlDirty_=true;nativeStructureLive_=true;
+            reply.accepted=true;reply.error="";
+            return reply;
+        }catch(...){return reply;}
     }
     // CONTROL only. The host proves all hardware output gates disarmed.
     NativeBusResult editNativeLogicalOutput(std::uint64_t ep,std::uint64_t rev,

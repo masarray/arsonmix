@@ -18,7 +18,7 @@ namespace armix::vst {
 // Actual VST3 worker transport. No device manager, secondary mixer, updater
 // or WebView in this process. This is not a privilege/security sandbox.
 struct RuntimeVst3Shared final {
-    static constexpr std::uint32_t protocol=0x41525834u;
+    static constexpr std::uint32_t protocol=0x41525835u;
     static constexpr std::size_t maxFrames=8192;
     enum Status : std::uint32_t { starting, ready, failed, stopped };
     std::uint32_t version=protocol,frames=0;
@@ -294,7 +294,15 @@ private:
             shared_->parameterValues[static_cast<std::size_t>(index)].store(value,std::memory_order_release);
         shared_->parameterRevision.fetch_add(1,std::memory_order_release);
     }
-    void audioProcessorChanged(juce::AudioProcessor*,const juce::AudioProcessorListener::ChangeDetails&) override {}
+    void audioProcessorChanged(juce::AudioProcessor* processor,const juce::AudioProcessorListener::ChangeDetails& details) override {
+        // JUCE updates its latency before notifying listeners. Use the
+        // notification rather than reading its non-atomic latency on DSP.
+        if(details.nonParameterStateChanged||details.latencyChanged)
+            shared_->parameterRevision.fetch_add(1,std::memory_order_release);
+        if(details.latencyChanged&&processor&&
+           processor->getLatencySamples()!=static_cast<int>(shared_->latency.load(std::memory_order_relaxed)))
+            shared_->pcm.latencyChanged.store(1,std::memory_order_release);
+    }
     void audioProcessorParameterChangeGestureBegin(juce::AudioProcessor*,int index) override {
         if(!hostWrite_.load(std::memory_order_relaxed))
             shared_->lastTouched.store(index,std::memory_order_release);
@@ -407,16 +415,18 @@ private:
             return true;
         }catch(...){return false;}
     }
+    bool latencyRevoked() const noexcept {
+        return shared_->pcm.latencyChanged.load(std::memory_order_acquire)!=0;
+    }
     void process() noexcept {
         while(!shared_->stopRequested.load(std::memory_order_acquire)){
             if(!shared_->pcm.tryProcess([this](float* left,float* right,std::uint32_t frames){
-                if(frames!=shared_->frames)throw 1;
+                if(frames!=shared_->frames||latencyRevoked())throw 1;
                 float* channels[]{left,right};
                 juce::AudioBuffer<float> pcm(channels,2,static_cast<int>(frames));
                 midi_.clear();
                 plugin_->processBlock(pcm,midi_);
-                if(plugin_->getLatencySamples()!=static_cast<int>(shared_->latency.load(std::memory_order_relaxed)))
-                    throw 1; // new latency requires a new prepared/PDC owner
+                if(latencyRevoked())throw 1; // reject this block, retain worker for state capture
             }))std::this_thread::sleep_for(std::chrono::microseconds(100));
         }
         finished_.store(true,std::memory_order_release);

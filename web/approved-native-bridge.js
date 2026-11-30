@@ -3477,7 +3477,7 @@
     const summary=document.createElement("summary");summary.textContent="Session logical outputs";
     bindLogicalDisclosure(section,summary,logicalOutEditorOpen,open=>{logicalOutEditorOpen=open;});
     const hint=document.createElement("span");hint.className="armix-device-note";
-    hint.textContent="Mute MAIN and STREAM first. MAIN/MONITOR aliases must match their verified physical pair. External remap updates all assigned channels.";
+    hint.textContent="External assignments can be cleared live. Mute MAIN and STREAM for other changes; MAIN/MONITOR aliases must match their verified physical pair.";
     const port=document.createElement("select");port.setAttribute("aria-label","Logical output port");
     port.append(new Option("New logical output",""));
     for(const p of data.ports){
@@ -3506,17 +3506,22 @@
     }
     const selected=()=>data.ports.find(p=>p.id===port.value);
     const used=()=>data.references.some(r=>r.portId===port.value);
-    const muted=()=>next.raw?.operatorOutputMuted===true&&next.device?.outputArmed===false&&next.raw?.physicalBusSecondaryArmed===false;
+    const muted=snapshot=>snapshot.raw?.operatorOutputMuted===true&&snapshot.device?.outputArmed===false&&snapshot.raw?.physicalBusSecondaryArmed===false;
+    const externalClear=(snapshot,operation)=>operation==="CLEAR"&&
+      snapshot.raw?.logicalOutputRegistry?.references?.some(r=>r.channelId===channel.value&&r.role==="EXTERNAL");
     const update=()=>{
-      const p=selected(),locked=busy||!!logicalIoPending||!muted();
-      for(const el of [port,name,pair,channel])el.disabled=locked;
+      const p=selected(),pending=busy||!!logicalIoPending,locked=pending||!muted(next);
+      for(const el of [port,name,pair])el.disabled=locked;
+      // A channel can be selected for a de-authorization even while armed.
+      channel.disabled=pending;
       buttons.ADD.disabled=locked||!!p||!name.value.trim();
       buttons.RENAME.disabled=locked||!p||!name.value.trim();
       buttons.REMOVE.disabled=locked||!p||used();
       buttons.BIND.disabled=locked||!p||!pairs.some(q=>String(q.l.port)===pair.value);
       buttons.UNBIND.disabled=locked||!p||!p.bound||data.references.some(r=>r.portId===p.id&&r.role!=="EXTERNAL");
       buttons.ASSIGN.disabled=locked||!p||!channel.value;
-      buttons.CLEAR.disabled=locked||!data.references.some(r=>r.channelId===channel.value);
+      buttons.CLEAR.disabled=pending||(!muted(next)&&!externalClear(next,"CLEAR"))||
+        !data.references.some(r=>r.channelId===channel.value);
     };
     const loadPort=()=>{
       const p=selected();logicalOutPort=port.value;name.value=p?.name||"";
@@ -3527,16 +3532,21 @@
     port.onchange=loadPort;name.oninput=pair.onchange=update;
     channel.onchange=()=>{logicalOutChannel=channel.value;update();};
     const send=async operation=>{
-      if(buttons[operation].disabled||busy||logicalIoPending||matrixBusy()||namedPatchPending||!matrixReady(hardware)||
-         hardware.device.epoch!==next.device.epoch||hardware.hardwareConfiguration!==next.hardwareConfiguration||
-         hardware.graph?.revision!==model.revision||hardware.graph?.rosterRevision!==model.roster||
-         hardware.raw?.logicalOutputRegistry?.revision!==data.revision||hardware.raw?.operatorOutputMuted!==true||
-         hardware.device.outputArmed!==false||hardware.raw?.physicalBusSecondaryArmed!==false)return;
+      const current=()=>!busy&&!logicalIoPending&&!matrixBusy()&&!namedPatchPending&&matrixReady(hardware)&&
+         hardware.device.epoch===next.device.epoch&&hardware.hardwareConfiguration===next.hardwareConfiguration&&
+         hardware.graph?.revision===model.revision&&hardware.graph?.rosterRevision===model.roster&&
+         hardware.raw?.logicalOutputRegistry?.revision===data.revision&&
+         (muted(hardware)||externalClear(hardware,operation));
+      if(buttons[operation].disabled||!current())return;
       const confirmed=["BIND","UNBIND","ASSIGN","CLEAR"].includes(operation);
       const draft=()=>JSON.stringify([port.value,channel.value,name.value,pair.value]);
       const before=draft();
-      if(confirmed&&!await confirmIo("Logical output","Confirm logical output change? Verify the exact hardware destination. MAIN and STREAM must remain muted.","Apply output"))return;
-      if(before!==draft()||!matrixReady(hardware))return;
+      const disconnect=externalClear(hardware,operation);
+      if(confirmed&&!await confirmIo("Logical output",disconnect?
+        "Clear only the selected channel's external destination? MAIN and STREAM will continue.":
+        "Confirm logical output change? Verify the exact hardware destination. MAIN and STREAM must remain muted.",
+        disconnect?"Clear output":"Apply output"))return;
+      if(before!==draft()||!current())return;
       const selectedPair=pairs.find(q=>String(q.l.port)===pair.value);
       const requestId="logical-io-"+(++logicalIoSerial);
       const payload={action:"routingLogicalOutputEdit",requestId,operation,confirmed,

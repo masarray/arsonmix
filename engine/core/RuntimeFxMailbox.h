@@ -28,6 +28,8 @@ struct RuntimeFxMailbox final {
         std::array<float,MaxFrames> left{},right{};
     };
     std::array<Slot,2> slots{};
+    // Sticky worker-owned revocation: changed vendor PDC cannot publish wet PCM.
+    std::atomic<std::uint32_t> latencyChanged{0};
 
     // Worker only. A hung DLL may retain this slot forever, but never owns
     // the parent PCM buffers. No exception crosses this process boundary.
@@ -58,7 +60,7 @@ public:
     using Mailbox=RuntimeFxMailbox<MaxFrames>;
     enum class Fallback { silence, alignedDry };
     enum class Result { priming, wet, fallback, reprepareRequired };
-    enum class Fault : std::uint32_t { none, missedDeadline, workerFailure, invalidPcm, interruptedQuantum };
+    enum class Fault : std::uint32_t { none, missedDeadline, workerFailure, invalidPcm, interruptedQuantum, latencyChanged };
     struct Receipt {Result result;bool submitted;};
     // CONTROL construction. Reuse the canonical graph delay for vendor PDC;
     // the transport itself adds exactly one fixed block. No RT allocation.
@@ -91,7 +93,8 @@ public:
     // The private dry timeline continues across the replacement.
     bool replaceFaultedMailbox(Mailbox& fresh,std::uint32_t vendorLatency=0) noexcept {
         // A changed vendor latency requires the canonical graph/PDC reprepare.
-        if(invalid_||vendorLatency!=vendorLatency_||fault()==Fault::none||&fresh==mailbox_)return false;
+        if(invalid_||vendorLatency!=vendorLatency_||fault()==Fault::none||&fresh==mailbox_||
+           fresh.latencyChanged.load(std::memory_order_acquire))return false;
         for(auto& slot:fresh.slots)
             if(slot.state.load(std::memory_order_acquire)!=Mailbox::free)return false;
         mailbox_=&fresh;sequence_=1;warmupRemaining_=warmupBlocks();
@@ -125,6 +128,8 @@ public:
         typename Mailbox::Slot* wetSlot=nullptr;
         bool validReceipt=false;
         auto failure=Fault::none;
+        if(fault()==Fault::none&&mailbox_->latencyChanged.load(std::memory_order_acquire))
+            fault_.store(Fault::latencyChanged,std::memory_order_release);
         // Only the parent changes READY/FAILED to FREE. Never steal a
         // processing slot; cancellation of queued work uses CAS.
         if(fault()==Fault::none)for(auto& slot:mailbox_->slots) {

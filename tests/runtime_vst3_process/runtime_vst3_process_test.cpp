@@ -556,6 +556,80 @@ int main(int argc,char** argv){
         for(int i=0;i<16;++i){tick(.125f);ready();}
         exact(l,.25f);exact(r,-.25f);
         std::cout<<"PRODUCTION_CHANNELID_LEASE_WORKER_HANG_AUTORECOVERY_BYPASS_PASS\n";
+        // A sticky notification can return to its original prepared PDC
+        // before the replacement starts. The old lease and parent history
+        // must survive; no graph transaction or fresh processor is needed.
+        const auto* samePdcWorker=controlOwner->activeSharedForControl();
+        const_cast<RuntimeVst3Shared*>(samePdcWorker)->pcm.latencyChanged.store(1,std::memory_order_release);
+        tick(.125f);controlOwner->serviceRecovery();
+        assert(controlOwner->fault()==Host::Fault::latencyChanged);
+        await([&]{
+            controlOwner->serviceRecovery();
+            assert(!controlOwner->latencyReplacementRequired());
+            return controlOwner->replacementOfferedForControl();
+        },20s);
+        for(int i=0;i<3;++i){ // no control adoption until exact AUDIO receipt
+            assert(controlOwner->activeSharedForControl()==samePdcWorker);
+            controlOwner->serviceRecovery();
+        }
+        tick(.125f);controlOwner->serviceRecovery();ready();
+        for(int i=0;i<8;++i){tick(.125f);ready();}
+        assert(controlOwner->activeSharedForControl()!=samePdcWorker&&
+            !controlOwner->needsReprepare()&&controlOwner->fault()==Host::Fault::none);
+        assert(bank.ownerForControl(affected.id,0)->get()==lease.get()&&bank.latencySamples(affected.id)==64);
+        exact(l,.25f);exact(r,-.25f);
+        std::cout<<"SAME_PDC_NOTIFICATION_MAILBOX_ONLY_RECOVERY_PASS\n";
+        // Real VST3 latency changes when the persisted gain crosses 3.5.
+        // Drive vendor PCM until JUCE forwards kLatencyChanged. The worker
+        // must retain its current state instead of restoring the old gain.
+        for(int i=0;i<10;++i)assert(controlOwner->queueParameterOperation(gain->id,"SET_FX_PARAM_UP"));
+        await([&]{controlOwner->serviceRecovery();return controlOwner->acceptedParameterWrites()==baseWrites+3;});
+        const auto* latencyShared=controlOwner->activeSharedForControl();
+        await([&]{
+            if(latencyShared->pcm.latencyChanged.load(std::memory_order_acquire))return true;
+            tick(.125f);
+            await([&]{return latencyShared->pcm.latencyChanged.load(std::memory_order_acquire)||
+                slotState(latencyShared->pcm,Box::ready)||slotState(latencyShared->pcm,Box::failed);});
+            return latencyShared->pcm.latencyChanged.load(std::memory_order_acquire)!=0;
+        });
+        tick(.125f);
+        controlOwner->serviceRecovery();
+        assert(controlOwner->needsReprepare()&&controlOwner->fault()==Host::Fault::latencyChanged);
+        assert(bank.latencySamples(affected.id)==64);
+        std::unique_ptr<RuntimeVst3GraphProcessor> replacement;
+        await([&]{
+            controlOwner->serviceRecovery();
+            replacement=controlOwner->takeLatencyReplacement();return !!replacement;
+        },20s);
+        assert(replacement->getLatencySamples()==80); // 64 transport + actual 16 vendor
+        auto* newProxy=replacement.get();
+        auto newLease=std::make_shared<Bank::FxGraph::FxInstance>(std::move(replacement),
+            lease->catalogId,lease->name,64,lease->instanceId);
+        Bank next;
+        assert(Bank::replacePreparedOwner(1,2,bank,affected.id,0,lease,newLease,next)==Bank::Fault::none);
+        assert(next.ownerForControl(affected.id,0)->get()==newLease.get()&&newLease->instanceId==lease->instanceId);
+        assert(next.latencySamples(affected.id)==80&&next.latencySamples(healthy.id)==0);
+        for(int i=0;i<12;++i){
+            l.fill(.125f);r.fill(-.125f);next(affected.id,l.data(),r.data(),64);
+            await([&]{return slotState(newProxy->activeSharedForControl()->pcm,Box::ready);});
+        }
+        exact(l,.5f);exact(r,-.5f);
+        // Measure the actual impulse position through the replacement PCM.
+        for(int i=0;i<3;++i){
+            l.fill(0.f);r.fill(0.f);next(affected.id,l.data(),r.data(),64);
+            await([&]{return slotState(newProxy->activeSharedForControl()->pcm,Box::ready);});
+        }
+        for(int block=0;block<3;++block){
+            l.fill(0.f);r.fill(0.f);if(block==0){l[0]=.125f;r[0]=-.125f;}
+            next(affected.id,l.data(),r.data(),64);
+            await([&]{return slotState(newProxy->activeSharedForControl()->pcm,Box::ready);});
+            for(int i=0;i<64;++i){
+                const auto expected=block==1&&i==16?.5f:0.f;
+                assert(std::abs(l[static_cast<std::size_t>(i)]-expected)<1.e-6f);
+                assert(std::abs(r[static_cast<std::size_t>(i)]+expected)<1.e-6f);
+            }
+        }
+        std::cout<<"REAL_VENDOR_LATENCY_CHANGE_STATE_AND_80_SAMPLE_PDC_PASS\n";
     }
     std::cout<<"REAL_VST3_DLL_STATE_PCM_HANG_CRASH_REPLACEMENT_PASS worker="
              <<workerExecutable.getFullPathName()<<std::endl;
