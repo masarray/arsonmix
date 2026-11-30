@@ -2244,7 +2244,8 @@ public:
             const std::vector<armix::shows::BinaryState>& states,
             bool replaceActive=false,bool* sameLiveOutputs=nullptr,
             armix::session::MixerDeviceBindingPolicy::Mode mode=
-                armix::session::MixerDeviceBindingPolicy::Mode::exact) {
+                armix::session::MixerDeviceBindingPolicy::Mode::exact,
+            const armix::session::NativeMixerSessionFxRestore::ExternalFactory* external=nullptr) {
         if((replaceActive?secondaryOutput_.armed():!allOutputsDisarmed())||
            independent_.active()||!attached_||
            !directFence_.permitted()||handoff_.busy()||
@@ -2281,8 +2282,17 @@ public:
             return "NEEDS_REMAP: device epoch changed before FX preparation";
         document.request.maxFrames=juce::jmax(32,inspected.live.frames);
         std::shared_ptr<armix::mixer::DynamicChannelFxLeaseBank> bank;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        // Never silently instantiate a vendor in the parent when isolated
+        // qualification is selected. Remaining synchronous restore callers
+        // must preserve their checkpoint until asynchronous preparation exists.
+        if(qualifiedRuntimeVst3Enabled()&&!external&&
+           std::any_of(document.inserts.begin(),document.inserts.end(),[](const auto& i){
+               return !armix::builtin_fx::findNativeBuiltInFx(i.catalogId);}))
+            return "Isolated VST3 restore requires prepared workers: open the saved .smix explicitly";
+#endif
         const auto error=armix::session::NativeMixerSessionFxRestore::prepare(
-            document,states,formats_,inspected.live.rate,document.request.maxFrames,ep,next,bank);
+            document,states,formats_,inspected.live.rate,document.request.maxFrames,ep,next,bank,external);
         if(error.isNotEmpty())return "FX_PREPARE_FAILED: "+error;
         if(!directFence_.permitted())
             return "NEEDS_REMAP: DIRECT authorization changed during FX preparation";

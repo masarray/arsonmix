@@ -4,6 +4,7 @@
 #endif
 #include "../../src/RuntimeVst3GraphProcessor.h"
 #include "../../engine/core/DynamicChannelFxLeaseBank.h"
+#include "../../src/NativeMixerSessionFxRestore.h"
 #include <cassert>
 #include <iostream>
 #include <array>
@@ -175,6 +176,43 @@ int main(int argc,char** argv){
     assert(host.render(l.data(),r.data(),64).result==Host::Result::fallback);
     exact(l,-.9375f);exact(r,.25f);
     assert(host.fault()==Host::Fault::missedDeadline);
+    // Restore through the actual session staging factory using a fixture
+    // scan cache, with no vendor DLL admitted in the parent process.
+    {
+        using Restore=armix::session::NativeMixerSessionFxRestore;
+        armix::vst::DescriptionCache cache(dir.getChildFile("cache"));
+        juce::OwnedArray<juce::PluginDescription> descriptions;
+        descriptions.add(new juce::PluginDescription(desc));cache.remember(descriptions);
+        armix::session::MixerSessionDocument doc;
+        armix::shows::BinaryState binary;
+        binary.bytes=captured;binary.sha256=juce::SHA256(binary.bytes).toHexString();
+        armix::session::StoredInsert insert;
+        insert.channel=armix::mixer::ChannelId{11};insert.slot=0;insert.catalogId="fixture.runtime";
+        insert.path=desc.fileOrIdentifier;insert.uid=desc.uniqueId;insert.name=desc.name;
+        insert.instanceId="fixture-session-owner";insert.sha256=binary.sha256;
+        doc.inserts.push_back(insert);
+        Restore::IsolatedBatch batch;
+        const std::vector<armix::shows::BinaryState> binaries{binary};
+        juce::String error;
+        std::thread io([&]{error=batch.stage(doc,binaries,workerExecutable,48000.,64,cache);});
+        io.join();assert(error.isEmpty());
+        std::unique_ptr<juce::AudioProcessor> restored;
+        auto wrong=insert;wrong.slot=1;
+        assert(batch.take(wrong,binary,restored).isNotEmpty()&&!restored);
+        assert(batch.take(insert,binary,restored).isEmpty()&&restored);
+        assert(batch.take(insert,binary,restored).isNotEmpty()); // one-use lease
+        auto* proxy=dynamic_cast<RuntimeVst3GraphProcessor*>(restored.get());
+        assert(proxy&&proxy->getLatencySamples()==64);
+        juce::AudioBuffer<float> pcm(2,64);juce::MidiBuffer midi;
+        for(int block=0;block<4;++block){
+            for(int i=0;i<64;++i){pcm.setSample(0,i,.125f);pcm.setSample(1,i,-.125f);}
+            proxy->processBlock(pcm,midi);
+            await([&]{return slotState(proxy->activeSharedForControl()->pcm,Box::ready);});
+        }
+        assert(std::abs(pcm.getSample(0,63)-.25f)<1.e-6f);
+        assert(std::abs(pcm.getSample(1,63)+.25f)<1.e-6f);
+        std::cout<<"ISOLATED_SESSION_PREPARED_IDENTITY_AND_RESTORED_PCM_PASS\n";
+    }
     // Exercise the SAME ChannelId lease bank and FxInstance::render used
     // by the production mixer, not a second fixture renderer.
     {

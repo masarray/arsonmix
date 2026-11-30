@@ -118,3 +118,17 @@ test('isolated VST3 qualification uses the existing production transaction, not 
  assert.match(engine,/prepareQualifiedRuntimeStateCapture\(\)/);
  assert.match(native,/const auto preparation=engine_\.prepareQualifiedRuntimeStateCapture\(\);/);
 });
+
+test('isolated physical mixer Open stages workers before the canonical graph transaction',()=>{
+ const engine=readFileSync('src/LiveAudioEngine.h','utf8');
+ const restore=readFileSync('src/NativeMixerSessionFxRestore.h','utf8');
+ assert.match(restore,/class IsolatedBatch final/);
+ assert.match(restore,/cache\.find\(insert\.path,insert\.uid,insert\.name\)/);
+ assert.match(restore,/worker->start\(executable,\*desc,rate,frames,found->second->bytes\)/);
+ assert.match(restore,/entries_\.erase\(found\)/);
+ assert.match(native,/mixerSessionWorker_\.rackArchive\(\s*\[job,executable,rate,frames\]/);
+ assert.match(native,/stamp!=live\.sessionCheckpointStamp\(\)/);
+ assert.match(native,/job->batch\.take\(insert,state,out\)/);
+ assert.match(engine,/qualifiedRuntimeVst3Enabled\(\)&&!external&&/);
+ assert.match(engine,/document,states,formats_,inspected\.live\.rate,document\.request\.maxFrames,ep,next,bank,external/);
+});
