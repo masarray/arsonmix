@@ -57,6 +57,7 @@ static int prepareFixture(const juce::String& module,const juce::File& directory
     juce::AudioProcessorParameter* gain=nullptr;
     for(auto* param:params)if(param->getName(128)=="Gain")gain=param;
     assert(gain);
+    assert(directory.getChildFile("parameter-index.txt").replaceWithText(juce::String(gain->getParameterIndex())));
     gain->setValueNotifyingHost(.75f);
     juce::MemoryBlock state;plugin->getStateInformation(state);
     assert(state.getSize()>0);
@@ -108,6 +109,23 @@ int main(int argc,char** argv){
     assert(first.start(executable,desc,48000.,64,state));
     await([&]{return first.serviceStartup();},15s);
     assert(first.shared()->latency.load()==0);
+    const auto index=static_cast<std::uint32_t>(dir.getChildFile("parameter-index.txt").loadFileAsString().getIntValue());
+    assert(index<first.shared()->parameterCount.load());
+    using CR=RuntimeVst3Process::ControlResult;
+    const auto control=[&](RuntimeVst3Process& worker,RuntimeVst3Shared::Control command,float value=0.f){
+        assert(worker.beginControl(command,index,value));
+        assert(!worker.beginControl(command,index,value)); // no overwrite
+        RuntimeVst3Process::ControlReceipt result;
+        await([&]{result=worker.pollControl();return result.result!=CR::pending;});
+        assert(result.result==CR::accepted&&result.sequence>0);
+        return result;
+    };
+    assert(std::abs(control(first,RuntimeVst3Shared::readParameter).value-.75f)<1.e-6f);
+    assert(std::abs(control(first,RuntimeVst3Shared::writeParameter,.5f).value-.5f)<1.e-6f);
+    auto captured=control(first,RuntimeVst3Shared::captureState).state;
+    assert(captured.getSize()>0);
+    assert(std::abs(control(first,RuntimeVst3Shared::writeParameter,.75f).value-.75f)<1.e-6f);
+    assert(!first.beginControl(RuntimeVst3Shared::writeParameter,index,1.5f));
     Host host(first.shared()->pcm,64,Host::Fallback::alignedDry);
     std::array<float,64> l{},r{};
     l.fill(.125f);r.fill(-.125f);
@@ -128,8 +146,9 @@ int main(int argc,char** argv){
     assert(first.stopWorker()&&!first.running());
     // Replacement uses a fresh process, same logical host and dry timeline.
     RuntimeVst3Process second;
-    assert(second.start(executable,desc,48000.,64,state));
+    assert(second.start(executable,desc,48000.,64,captured));
     await([&]{return second.serviceStartup();},15s);
+    assert(std::abs(control(second,RuntimeVst3Shared::readParameter).value-.5f)<1.e-6f);
     assert(host.replaceFaultedMailbox(second.shared()->pcm));
     l.fill(.125f);r.fill(-.125f);
     auto recovery=host.render(l.data(),r.data(),64);
@@ -138,7 +157,7 @@ int main(int argc,char** argv){
     await([&]{return slotState(second.shared()->pcm,Box::ready);});
     l.fill(-.9375f);r.fill(.25f);
     assert(host.render(l.data(),r.data(),64).result==Host::Result::wet);
-    exact(l,.375f);exact(r,-.375f);
+    exact(l,.25f);exact(r,-.25f); // actual captured worker state, restored in replacement
     await([&]{return !second.running();});
     l.fill(.25f);r.fill(-.25f);
     assert(host.render(l.data(),r.data(),64).result==Host::Result::fallback);

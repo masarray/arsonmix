@@ -17,12 +17,20 @@ namespace armix::vst {
 // Actual VST3 worker transport. No device manager, secondary mixer, updater
 // or WebView in this process. This is not a privilege/security sandbox.
 struct RuntimeVst3Shared final {
-    static constexpr std::uint32_t protocol=0x41525831u;
+    static constexpr std::uint32_t protocol=0x41525832u;
     static constexpr std::size_t maxFrames=8192;
     enum Status : std::uint32_t { starting, ready, failed, stopped };
     std::uint32_t version=protocol,frames=0;
     double rate=0.;
     std::atomic<std::uint32_t> status{starting},stopRequested{0},latency{0};
+    // Single CONTROL request owner and single worker message-thread consumer.
+    // The DSP thread never touches these fields or waits for a receipt.
+    enum Control : std::uint32_t { readParameter,writeParameter,captureState };
+    enum ControlStatus : std::uint32_t { controlIdle,controlQueued,controlRunning,controlDone,controlRejected };
+    std::atomic<std::uint32_t> controlStatus{controlIdle},parameterCount{0};
+    std::uint32_t controlKind=readParameter,controlIndex=0;
+    float controlValue=0.f,controlReadback=0.f;
+    std::uint64_t controlSequence=0,controlReceipt=0;
     RuntimeFxMailbox<maxFrames> pcm;
 };
 using RuntimeVst3ProcessTransport=RuntimeFxProcessWin<RuntimeVst3Shared>;
@@ -76,7 +84,7 @@ public:
     RuntimeVst3Shared* shared() const noexcept {return transport_.shared();}
     bool running() const noexcept {return transport_.running();}
     bool ready() const noexcept {
-        return running()&&shared()&&shared()->status.load(std::memory_order_acquire)==RuntimeVst3Shared::ready;
+        return !controlExpired_&&running()&&shared()&&shared()->status.load(std::memory_order_acquire)==RuntimeVst3Shared::ready;
     }
     // CONTROL polling only. A non-returning constructor/state restore is
     // bounded even before an audio owner exists.
@@ -89,6 +97,68 @@ public:
         }
         return false;
     }
+    enum class ControlResult { idle,pending,accepted,rejected,expired };
+    struct ControlReceipt {
+        ControlResult result=ControlResult::idle;
+        std::uint64_t sequence=0;
+        float value=0.f;
+        juce::MemoryBlock state;
+    };
+    // CONTROL only, never wait on the worker or overwrite a pending command.
+    // For a timeout, retire the generation before starting another worker.
+    bool beginControl(RuntimeVst3Shared::Control kind,std::uint32_t index=0,float value=0.f) {
+        if(!ready()||controlPending_||controlSequence_==std::numeric_limits<std::uint64_t>::max())return false;
+        auto* s=shared();
+        if(s->controlStatus.load(std::memory_order_acquire)!=RuntimeVst3Shared::controlIdle)return false;
+        if(kind!=RuntimeVst3Shared::captureState &&
+           (index>=s->parameterCount.load(std::memory_order_acquire)||
+            !std::isfinite(value)||value<0.f||value>1.f))return false;
+        if(kind==RuntimeVst3Shared::captureState) {
+            const auto file=directory_.getChildFile("captured-state.bin");
+            if(file.exists()&&!file.deleteFile())return false;
+        }
+        s->controlKind=kind;s->controlIndex=index;s->controlValue=value;
+        s->controlSequence=++controlSequence_;
+        controlKind_=kind;controlPending_=true;
+        controlStarted_=std::chrono::steady_clock::now();
+        s->controlStatus.store(RuntimeVst3Shared::controlQueued,std::memory_order_release);
+        return true;
+    }
+    ControlReceipt pollControl() {
+        ControlReceipt out;
+        if(!controlPending_)return out;
+        out.sequence=controlSequence_;
+        auto* s=shared();
+        if(!s||!running()||std::chrono::steady_clock::now()-controlStarted_>=std::chrono::seconds(5)){
+            controlPending_=false;controlExpired_=true;out.result=ControlResult::expired;
+            return out; // never reuse a slot that vendor code may still own
+        }
+        const auto status=s->controlStatus.load(std::memory_order_acquire);
+        if(status!=RuntimeVst3Shared::controlDone&&status!=RuntimeVst3Shared::controlRejected){
+            out.result=ControlResult::pending;return out;
+        }
+        if(s->controlReceipt!=controlSequence_){
+            controlPending_=false;controlExpired_=true;out.result=ControlResult::expired;
+            return out;
+        }
+        out.result=status==RuntimeVst3Shared::controlDone?ControlResult::accepted:ControlResult::rejected;
+        if(out.result==ControlResult::accepted){
+            if(controlKind_==RuntimeVst3Shared::captureState){
+                const auto file=directory_.getChildFile("captured-state.bin");
+                if(file.isSymbolicLink()||!storage::BoundedDataInput::read(file,
+                   static_cast<juce::int64>(storage::NativePresetArchive::maxStateBytes),out.state,true))
+                    out.result=ControlResult::rejected;
+                (void)file.deleteFile();
+            }else {
+                out.value=s->controlReadback;
+                if(!std::isfinite(out.value)||out.value<0.f||out.value>1.f)
+                    out.result=ControlResult::rejected;
+            }
+        }
+        controlPending_=false;
+        s->controlStatus.store(RuntimeVst3Shared::controlIdle,std::memory_order_release);
+        return out;
+    }
     // A stopped worker's mapping remains alive until this prepared owner
     // is retired. Never free it while the graph can still call render().
     bool stopWorker() noexcept {
@@ -100,13 +170,17 @@ public:
         (void)stopWorker();
         transport_.close();
         if(ownsDirectory_){directory_.deleteRecursively();ownsDirectory_=false;}
+        controlPending_=false;controlExpired_=false;controlSequence_=0;
     }
 private:
     RuntimeVst3ProcessTransport transport_;
     juce::String nonce_;
     juce::File directory_;
     bool ownsDirectory_=false;
-    std::chrono::steady_clock::time_point started_{};
+    std::chrono::steady_clock::time_point started_{},controlStarted_{};
+    RuntimeVst3Shared::Control controlKind_=RuntimeVst3Shared::readParameter;
+    std::uint64_t controlSequence_=0;
+    bool controlPending_=false,controlExpired_=false;
 };
 
 // Worker lifetime: vendor construction, state, and teardown on its own
@@ -131,7 +205,7 @@ public:
     }
 private:
     explicit RuntimeVst3Worker(const juce::String& nonce)
-        : view_(runtimeMappingName(nonce)),shared_(view_.get()) {}
+        : view_(runtimeMappingName(nonce)),shared_(view_.get()),directory_(runtimeRequestDirectory(nonce)) {}
     bool prepare(const juce::String& nonce) {
         if(!shared_||shared_->version!=RuntimeVst3Shared::protocol||
             shared_->frames<1||shared_->frames>RuntimeVst3Shared::maxFrames||
@@ -172,6 +246,7 @@ private:
             const int latency=plugin_->getLatencySamples();
             if(latency<0||latency>262144)return false;
             shared_->latency.store(static_cast<std::uint32_t>(latency),std::memory_order_relaxed);
+            shared_->parameterCount.store(static_cast<std::uint32_t>(plugin_->getParameters().size()),std::memory_order_relaxed);
             midi_.ensureSize(1024);
             dsp_=std::thread([this]{process();});
             shared_->status.store(RuntimeVst3Shared::ready,std::memory_order_release);
@@ -194,15 +269,56 @@ private:
         }
         finished_.store(true,std::memory_order_release);
     }
+    // VST3 controller/state operations run on the worker message thread
+    // per the vendor threading contract. No extra lock on either PCM thread.
+    // A vendor that blocks here is contained by the same process boundary.
+    void serviceControl() noexcept {
+        auto expected=static_cast<std::uint32_t>(RuntimeVst3Shared::controlQueued);
+        if(!shared_->controlStatus.compare_exchange_strong(expected,RuntimeVst3Shared::controlRunning,
+                std::memory_order_acquire,std::memory_order_relaxed))return;
+        bool ok=false;
+        try {
+            const auto kind=shared_->controlKind;
+            if(kind==RuntimeVst3Shared::captureState){
+                juce::MemoryBlock state;
+                plugin_->getStateInformation(state);
+                if(state.getSize()<=storage::NativePresetArchive::maxStateBytes) {
+                    const auto file=directory_.getChildFile("captured-state.bin");
+                    ok=!file.isSymbolicLink()&&file.replaceWithData(state.getData(),state.getSize());
+                }
+            }else if(kind==RuntimeVst3Shared::readParameter||kind==RuntimeVst3Shared::writeParameter){
+                const auto& params=plugin_->getParameters();
+                const auto index=shared_->controlIndex;
+                if(index<static_cast<std::uint32_t>(params.size())) {
+                    auto* parameter=params[static_cast<int>(index)];
+                    if(parameter){
+                        const auto value=shared_->controlValue;
+                        if(kind==RuntimeVst3Shared::writeParameter&&std::isfinite(value)&&value>=0.f&&value<=1.f)
+                            parameter->setValueNotifyingHost(value);
+                        if(kind==RuntimeVst3Shared::readParameter||(std::isfinite(value)&&value>=0.f&&value<=1.f)){
+                            shared_->controlReadback=parameter->getValue();
+                            ok=std::isfinite(shared_->controlReadback)&&shared_->controlReadback>=0.f&&shared_->controlReadback<=1.f;
+                        }
+                    }
+                }
+            }
+        }catch(...){ok=false;}
+        shared_->controlReceipt=shared_->controlSequence;
+        shared_->controlStatus.store(ok?RuntimeVst3Shared::controlDone:RuntimeVst3Shared::controlRejected,
+                                     std::memory_order_release);
+    }
     void timerCallback() override {
         if(finished_.load(std::memory_order_acquire)){
             stopTimer();
             shared_->status.store(RuntimeVst3Shared::stopped,std::memory_order_release);
             juce::MessageManager::getInstance()->stopDispatchLoop();
+            return;
         }
+        if(!shared_->stopRequested.load(std::memory_order_acquire))serviceControl();
     }
     RuntimeVst3ProcessTransport::WorkerView view_;
     RuntimeVst3Shared* shared_;
+    const juce::File directory_;
     juce::AudioPluginFormatManager formats_;
     std::unique_ptr<juce::AudioPluginInstance> plugin_;
     juce::MidiBuffer midi_;
