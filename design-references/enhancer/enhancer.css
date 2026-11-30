@@ -58,7 +58,7 @@ button,select{font:inherit;color:inherit}button{cursor:pointer}button:disabled{c
 .trim{--diameter:36px;display:grid;justify-self:end;grid-template-columns:auto auto;grid-template-rows:20px 12px;column-gap:5px;row-gap:0}.trim .knob{grid-row:1/3}.trim .read{font-size:10px;text-align:center;min-width:44px}.trim .dial-label{font-size:8px;letter-spacing:.08em}
 .note{margin:12px 0 0;text-align:center;color:#8d8d86;font-size:10px;letter-spacing:.04em}
 button:focus-visible,select:focus-visible{outline:1px solid #85d6ff}
-@media(max-width:780px){main{padding:10px}.face{grid-template-columns:88px 104px minmax(0,1fr) 92px;padding:19px 15px}.dial{--diameter:61px}.dial.hero{--diameter:92px}.tone{padding:0 8px}.head,.foot{padding-left:15px;padding-right:15px;gap:8px}.tone-notes{font-size:7px}.mark{font-size:8px}.trim{--diameter:36px}}
+@media(max-width:840px){main{padding:10px}.face{grid-template-columns:88px 104px minmax(0,1fr) 92px;padding:19px 15px}.dial{--diameter:61px}.dial.hero{--diameter:92px}.tone{padding:0 8px}.head,.foot{padding-left:15px;padding-right:15px;gap:8px}.tone-notes{font-size:7px}.mark{font-size:8px}.trim{--diameter:36px}}
 @media(max-width:630px){.head{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) auto;gap:7px}.mark{display:none}.face{grid-template-columns:100px 1fr 92px;gap:12px;min-height:0}.tube-module{grid-column:1;grid-row:1}.main-control{grid-column:2;grid-row:1;border:0;box-shadow:none}.tone{grid-row:2;grid-column:1/4;padding:0}.output{grid-column:3;grid-row:1}.tone-row,.tone-notes{gap:3px}.dial{--diameter:65px}.foot{grid-template-columns:1fr 1fr 1fr}.trim{--diameter:31px}.subline{white-space:normal}}
 
 @media(max-width:420px){.face{grid-template-columns:77px minmax(0,1fr) 86px;gap:8px;padding:17px 10px}.tube-module{padding-right:4px}.tube-pair{height:110px}.tone .dial{--diameter:59px}.foot{gap:5px;padding:0 10px}.switch,.bypass{padding:6px 7px}.brand b{font-size:12px;letter-spacing:.04em}.head{padding:0 10px}}
@@ -69,7 +69,7 @@ button:focus-visible,select:focus-visible{outline:1px solid #85d6ff}
 #closed-preview{display:flex;gap:15px;align-items:center;justify-content:center;padding:14px;color:#c5c9c9;font-size:12px}
 #reopen{background:#1f353f;border:1px solid #557d8e;border-radius:4px;padding:6px 10px}
 .unit[data-enabled=false] .tube-state i{background:#48433a;box-shadow:none}
-@media(max-width:780px){.header-actions .mark{display:none}}
+@media(max-width:840px){.header-actions .mark{display:none}}
 @media(max-width:420px){.foot-caption{font-size:7px;letter-spacing:0}.foot{grid-template-columns:1fr 1fr 1fr}.preset{grid-template-columns:18px minmax(0,1fr) 18px}.preset select{font-size:10px}.preset button{font-size:18px}.header-actions{gap:5px}}
 
 /* One physical centerline for the instrument row. Tube and rotary centers
@@ -95,6 +95,6 @@ button:focus-visible,select:focus-visible{outline:1px solid #85d6ff}
 .meter-glass .level{margin:2px 0 0;font-size:8px;color:#b9e4f5}
 .unit>.mx-geq31-bypass-overlay{top:51px}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
-@media(max-width:780px){.face{--instrument-row:112px;--lcd-row:29px;--caption-row:18px}.tube-pair{height:108px}.tone{padding:0 6px}}
+@media(max-width:840px){.face{--instrument-row:112px;--lcd-row:29px;--caption-row:18px}.tube-pair{height:108px}.tone{padding:0 6px}}
 @media(max-width:630px){.face{--instrument-row:112px;align-items:center}.tone{padding:0}.output{grid-row:1;align-self:center}.main-control,.tube-module{align-self:stretch}.unit>.mx-geq31-bypass-overlay{font-size:clamp(26px,7vw,51px)}}
 @media(max-width:420px){.face{--instrument-row:100px;--lcd-row:29px}.tube-pair{height:100px}.meter-recess{width:80px}.head{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) 55px}.foot{gap:4px}#state{font-size:10px;letter-spacing:.1em}.trim{--diameter:31px}}

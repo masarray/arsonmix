@@ -85,6 +85,17 @@ with sync_playwright() as pw:
   assert page.locator("#reopen").evaluate("(e)=>document.activeElement===e")
   assert not errs,errs
   page.close()
+ # Check the transition widths, not only ideal desktop and narrow endpoints.
+ for width in [640,800,841]:
+  page=browser.new_page(viewport={"width":width,"height":550},reduced_motion="reduce")
+  page.goto(f"http://127.0.0.1:{server.server_port}/index.html")
+  page.get_by_role("slider",name="ENHANCE").wait_for()
+  page.wait_for_function("document.querySelector('#amount output').textContent==='65%'")
+  assert page.evaluate("""()=>{
+    const nodes=[...document.querySelectorAll('.tone .knob')],r=nodes.map(e=>e.getBoundingClientRect()),t=document.querySelector('.tone').getBoundingClientRect();
+    return r[0].left>=t.left&&r.at(-1).right<=t.right&&r.every((x,i)=>!i||x.left>=r[i-1].right)&&document.documentElement.scrollWidth<=innerWidth;
+  }"""), f"rotary overlap at {width}"
+  page.close()
  # Narrow viewport visual layout and no perpetual animation.
  page=browser.new_page(viewport={"width":400,"height":650},reduced_motion="reduce")
  page.goto(f"http://127.0.0.1:{server.server_port}/index.html")
@@ -96,4 +107,4 @@ with sync_playwright() as pw:
  page.close()
  browser.close()
 server.shutdown()
-print("PASS isolated GUI: canonical Power/Close geometry and lifecycle, loaded Inter bold, brushed asset, canonical BYPASSED shade, aligned instrument centers, 5px chrome gap, recessed glass and illustrative meter, LED/pointer 0/50/65/100 alignment, depth layers, accepted-state heater, reduced motion, compact viewport, PNG material, preset/keyboard/drag/toggle, 100/125/150% DPR. Local simulated control only.")
+print("PASS isolated GUI: canonical Power/Close geometry and lifecycle, loaded Inter bold, brushed asset, canonical BYPASSED shade, aligned instrument centers, 5px chrome gap, recessed glass and illustrative meter, LED/pointer 0/50/65/100 alignment, depth layers, accepted-state heater, reduced motion, transition widths 640/800/841 and compact viewport, PNG material, preset/keyboard/drag/toggle, 100/125/150% DPR. Local simulated control only.")
