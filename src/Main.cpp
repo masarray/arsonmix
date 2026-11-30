@@ -4754,6 +4754,10 @@ private:
 
     using MixerBindingMode=armix::session::MixerDeviceBindingPolicy::Mode;
     armix::device::NativeDeviceApplyCoordinator deviceApply_; // one CONTROL-thread transaction owner
+    using DeferredLiveApply=std::function<void(juce::String,bool)>;
+    // Keep the SAME transaction through asynchronous FX preparation.
+    // Member destruction precedes deviceApply_; never own this lease on IO.
+    std::optional<armix::device::NativeDeviceApplyCoordinator::Lease> pendingLiveApplyLease_;
 
     juce::String openSelectedAudioDevice(const juce::String& backend,
         const juce::AudioDeviceManager::AudioDeviceSetup& setup,bool resetDefaults=false) {
@@ -4870,7 +4874,7 @@ private:
         // Apply is itself consent to the requested device transaction. Pause
         // the secondary sink inside the existing suspend hook, rather than
         // demanding a manual Stop/Apply/Enable sequence.
-        const auto resumeStream=[&](bool rollback) {
+        const auto resumeStream=[this,streamIntent,streamGeneration,prepared,previousMonitor](bool rollback) {
             if(!streamIntent||streamGeneration!=secondaryRetry_.generation()||pendingSecondaryStop_)return;
             const auto& requested=prepared.requested;
             const bool sameAsio=prepared.previousBackend=="ASIO"&&
@@ -4888,6 +4892,100 @@ private:
                 previousMonitor&&!operatorOutputMuted_};
         };
         const auto start=monotonicMilliseconds();
+        const auto finishApply=[this,send,typeName,start,previousMonitor,resumeStream]
+                (const Apply::ApplyResult& result,bool readDevice=true) {
+            switch(result.state) {
+            case Apply::Outcome::rejected:
+                return send(false,"REJECTED",result.error);
+            case Apply::Outcome::needsRemap:
+                // The requested driver passed native readback; only its mixer
+                // binding is unresolved. Old endpoint retries must not supersede
+                // this explicit selection. Do not persist or ARM an unbound route.
+                directRestore_.cancel();
+                verifiedWasapiSetup_.reset();
+                wasapiRecovery_.cancel();
+                asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
+                diagnostics_.record("CUSTOM_AUDIO_NEEDS_REMAP",result.error);
+                send(false,"NEEDS_REMAP",result.error,result.canReusePins);
+                break;
+            case Apply::Outcome::deferred:
+                // The IO worker owns the original correlated terminal ACK.
+                // No persistence or MAIN/STREAM admission before publication.
+                directRestore_.cancel();
+                verifiedWasapiSetup_.reset();
+                wasapiRecovery_.cancel();
+                asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
+                break;
+            case Apply::Outcome::accepted:
+                startupError_.clear();
+                deviceSettingsDirty_=true;
+                if(startupDeviceQuarantined_)startupDeviceRecoveryClearing_=true;
+                directRestore_.cancel();
+                asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
+                // New explicit selection supersedes any old automatic reopen.
+                verifiedWasapiSetup_.reset();
+                wasapiRecovery_.cancel();
+                diagnostics_.record("CUSTOM_AUDIO_APPLY_OK",
+                    typeName+" | "+juce::String(static_cast<int>(monotonicMilliseconds()-start))+" ms");
+                requestAutomaticMain(!previousMonitor);
+                resumeStream(false);
+                send(true,engine_.isMonitorEnabled()?"ACCEPTED_LIVE":"ACCEPTED_MUTED",{});
+                break;
+            case Apply::Outcome::topologyChanged:
+                diagnostics_.record("CUSTOM_AUDIO_ASIO_TOPOLOGY_CHANGED",result.error);
+                return send(false,"RECOVERY_REQUIRED",result.error);
+            case Apply::Outcome::restored:
+            case Apply::Outcome::recoveryRequired: {
+                const bool restored=result.state==Apply::Outcome::restored;
+                if(restored)asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
+                diagnostics_.record("CUSTOM_AUDIO_APPLY_FAIL",result.error+" | rollback="+
+                    (restored?"RESTORED":"RECOVERY_REQUIRED")+" | "+
+                    juce::String(static_cast<int>(monotonicMilliseconds()-start))+" ms");
+                // Rollback has restored the previously authorized endpoint. Its
+                // output intent is not conditional on a physical capture patch.
+                if(restored&&previousMonitor)requestAutomaticMain(false);
+                if(restored)resumeStream(true);
+                send(false,restored?(engine_.isMonitorEnabled()?"RESTORED_LIVE":"RESTORED_MUTED"):
+                    "RECOVERY_REQUIRED",result.error,false,readDevice);
+                break;
+            }
+            }
+            if(readDevice)emitApprovedNativeSnapshot();
+        };
+        const auto finishLiveApply=[this,prepared,finishApply](juce::String failure,bool ownsBinding) {
+            if(!pendingLiveApplyLease_)return;
+            bool restored=false;
+            const bool safeRollback=ownsBinding&&!automaticDriverLifecycleBlocked();
+            if(failure.isNotEmpty()&&safeRollback) {
+                restored=deviceApply_.rollbackVerified(engine_.devices(),prepared,{
+                    {},
+                    [this]{engine_.beginManualAudioSetup();},
+                    [this](MixerBindingMode mode)->Apply::BindResult {
+                        return finishAudioSetupAndRecoverMixer(mode)?Apply::BindResult{}:
+                            Apply::BindResult{mixerSessionError_};
+                    },
+                    [this](const juce::String& key,const juce::String& value){
+                        diagnostics_.record(key,value);
+                    }
+                });
+            }
+            // Release CONTROL ownership before automatic MAIN/STREAM
+            // admission and terminal readback. Explicit STOP is never undone.
+            pendingLiveApplyLease_.reset();
+            if(failure.isEmpty())return finishApply({Apply::Outcome::accepted,{}});
+            if(restored){
+                mixerSessionError_.clear();
+                mixerSessionStatus_="RESTORED_MUTED";
+            }else if(!ownsBinding){
+                directRestore_.cancel();
+                verifiedWasapiSetup_.reset();
+                wasapiRecovery_.cancel();
+                autoMainEpoch_=0;
+            }
+            finishApply({restored?Apply::Outcome::restored:Apply::Outcome::recoveryRequired,
+                         failure},safeRollback&&!automaticDriverLifecycleBlocked());
+        };
+        bool liveApplyDeferred=false;
         const auto result=deviceApply_.execute(engine_.devices(),prepared,{
             [this] {
                 if(engine_.hasPendingDirectRestore() &&
@@ -4896,14 +4994,16 @@ private:
                 return true;
             },
             [this] {engine_.beginManualAudioSetup();},
-            [this,previousMixerBound,send,typeName,start,streamGeneration,prepared](MixerBindingMode mode) -> Apply::BindResult {
+            [this,previousMixerBound,send,typeName,start,streamGeneration,prepared,
+             finishLiveApply,&liveApplyDeferred](MixerBindingMode mode) -> Apply::BindResult {
                 // Do not classify a new transaction using an old restore error.
                 mixerSessionError_.clear();
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
                 // For an already-detached durable workspace the existing
                 // Apply failure policy retains the selected verified device.
                 // Do not claim success or roll back a pending worker batch.
-                // A formerly live graph still uses the existing rollback path.
+                // A formerly live graph stages retained workers below and
+                // preserves the same verified rollback policy.
                 if(mode!=MixerBindingMode::exact&&!previousMixerBound&&retainedOfflineFxActive_&&
                    logicalMixer_.loaded()&&!logicalMixer_.readOnly()&&
                    LiveAudioEngine::qualifiedRuntimeVst3Enabled()&&!vendorSafeRecoveryActive()&&
@@ -4947,7 +5047,12 @@ private:
                     return {error,true,false};
                 }
 #endif
-                if(finishAudioSetupAndRecoverMixer(mode))return {};
+                const bool stageLive=previousMixerBound&&mode!=MixerBindingMode::exact&&
+                    !Apply::isMappingOnly(prepared);
+                if(finishAudioSetupAndRecoverMixer(mode,false,
+                    stageLive?DeferredLiveApply(finishLiveApply):DeferredLiveApply{},
+                    &liveApplyDeferred))
+                    return {{},false,false,liveApplyDeferred};
                 if(Apply::retainDeviceForRemap(mode,engine_.directRouteAuthorized(),
                    engine_.hasRetainedUnboundMixer() || mixerSessionRecoveryPending_,
                    previousMixerBound,mixerSessionError_)) {
@@ -4962,63 +5067,19 @@ private:
                 diagnostics_.record(key,value);
             }
         });
-        switch(result.state) {
-        case Apply::Outcome::rejected:
-            return send(false,"REJECTED",result.error);
-        case Apply::Outcome::needsRemap:
-            // The requested driver passed native readback; only its mixer
-            // binding is unresolved. Old endpoint retries must not supersede
-            // this explicit selection. Do not persist or ARM an unbound route.
-            directRestore_.cancel();
-            verifiedWasapiSetup_.reset();
-            wasapiRecovery_.cancel();
-            asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
-            diagnostics_.record("CUSTOM_AUDIO_NEEDS_REMAP",result.error);
-            send(false,"NEEDS_REMAP",result.error,result.canReusePins);
-            break;
-        case Apply::Outcome::deferred:
-            // The IO worker owns the original correlated terminal ACK.
-            // No persistence or MAIN/STREAM admission before publication.
-            directRestore_.cancel();
-            verifiedWasapiSetup_.reset();
-            wasapiRecovery_.cancel();
-            asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
-            break;
-        case Apply::Outcome::accepted:
-            startupError_.clear();
-            deviceSettingsDirty_=true;
-            if(startupDeviceQuarantined_)startupDeviceRecoveryClearing_=true;
-            directRestore_.cancel();
-            asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
-            // New explicit selection supersedes any old automatic reopen.
-            verifiedWasapiSetup_.reset();
-            wasapiRecovery_.cancel();
-            diagnostics_.record("CUSTOM_AUDIO_APPLY_OK",
-                typeName+" | "+juce::String(static_cast<int>(monotonicMilliseconds()-start))+" ms");
-            requestAutomaticMain(!previousMonitor);
-            resumeStream(false);
-            send(true,engine_.isMonitorEnabled()?"ACCEPTED_LIVE":"ACCEPTED_MUTED",{});
-            break;
-        case Apply::Outcome::topologyChanged:
-            diagnostics_.record("CUSTOM_AUDIO_ASIO_TOPOLOGY_CHANGED",result.error);
-            return send(false,"RECOVERY_REQUIRED",result.error);
-        case Apply::Outcome::restored:
-        case Apply::Outcome::recoveryRequired: {
-            const bool restored=result.state==Apply::Outcome::restored;
-            if(restored)asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
-            diagnostics_.record("CUSTOM_AUDIO_APPLY_FAIL",result.error+" | rollback="+
-                (restored?"RESTORED":"RECOVERY_REQUIRED")+" | "+
-                juce::String(static_cast<int>(monotonicMilliseconds()-start))+" ms");
-            // Rollback has restored the previously authorized endpoint. Its
-            // output intent is not conditional on a physical capture patch.
-            if(restored&&previousMonitor)requestAutomaticMain(false);
-            if(restored)resumeStream(true);
-            send(false,restored?(engine_.isMonitorEnabled()?"RESTORED_LIVE":"RESTORED_MUTED"):
-                "RECOVERY_REQUIRED",result.error);
-            break;
+        if(result.state==Apply::Outcome::deferred) {
+            if(liveApplyDeferred)pendingLiveApplyLease_.emplace(std::move(applying));
+            if(browser_.loaded) {
+                auto progress=std::make_unique<juce::DynamicObject>();
+                progress->setProperty("requestId",id);
+                browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyProgress",
+                    juce::var(progress.release()));
+            }
+            // Formerly-live Apply keeps its previous verified recovery
+            // profile until the worker publishes or rolls back.
+            if(liveApplyDeferred){emitApprovedNativeSnapshot();return;}
         }
-        }
-        emitApprovedNativeSnapshot();
+        finishApply(result);
     }
 
     // A Windows native Explorer picker cannot select ordinary files AND folders in
@@ -6926,7 +6987,8 @@ private:
     juce::String restoreSavedMixerSession(bool startupOnSavedDevice=false,
             armix::session::MixerDeviceBindingPolicy::Mode bindingMode=
                 armix::session::MixerDeviceBindingPolicy::Mode::exact,
-            bool allowDeferredStartup=false) {
+            bool allowDeferredStartup=false,DeferredLiveApply liveApplyCompletion={},
+            bool* liveApplyDeferred=nullptr) {
         if(vendorSafeRecoveryActive()||engine_.hasRuntimeFxFault()) {
             mixerSessionRecoveryPending_=true;
             mixerSessionStatus_="STARTUP_FX_SAFE_RECOVERY";
@@ -7066,6 +7128,78 @@ private:
             return {};
         };
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        // Explicit formerly-live Apply has already suspended the old
+        // graph and verified the new device. Reuse the same retained
+        // serialization authority and existing IO batch as Startup/Open.
+        if(liveApplyCompletion&&liveApplyDeferred&&checkpoint.source==Recovery::Source::retained&&
+           LiveAudioEngine::qualifiedRuntimeVst3Enabled()&&
+           std::any_of(doc.inserts.begin(),doc.inserts.end(),[](const auto& i){
+               return !armix::builtin_fx::findNativeBuiltInFx(i.catalogId);})) {
+            using Restore=armix::session::NativeMixerSessionFxRestore;
+            using Binding=armix::session::MixerDeviceBindingPolicy;
+            LiveAudioEngine::MixerBindingInspection inspection;
+            error=engine_.inspectNativeMixerSessionBinding(doc,inspection,plan.bindingMode);
+            if(error.isEmpty()){
+                auto preflight=doc;
+                error=Binding::apply(preflight,inspection.live,inspection.outputs,
+                    inspection.callbackInputs,plan.bindingMode);
+            }
+            if(error.isNotEmpty())return finish(error);
+            struct LiveApplyRestore {
+                armix::session::MixerSessionDocument doc;
+                std::vector<armix::shows::BinaryState> states;
+                Restore::IsolatedBatch batch;
+            };
+            auto job=std::make_shared<LiveApplyRestore>();
+            job->doc=std::move(doc);job->states=std::move(states);
+            const auto stamp=engine_.sessionCheckpointStamp();
+            const auto owner=engine_.retainedNativeEpoch();
+            const auto binding=inspection.live;
+            const auto outputs=inspection.outputs;
+            const auto epoch=inspection.epoch;
+            const auto rate=binding.rate;
+            const auto frames=binding.frames;
+            const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
+            auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+            if(!mixerSessionWorker_.rackArchive(
+                [job,executable,rate,frames]{
+                    return job->batch.stage(job->doc,job->states,executable,rate,frames,
+                        [](const juce::String& id){return armix::builtin_fx::findNativeBuiltInFx(id)!=nullptr;});
+                },[safe,job,stamp,owner,binding,outputs,epoch,plan,finish,liveApplyCompletion](juce::String failure) {
+                    if(!safe||safe->sessionLifecycleShuttingDown_||!safe->pendingLiveApplyLease_)return;
+                    auto& live=safe->engine_;
+                    auto currentStamp=live.sessionCheckpointStamp();
+                    // STOP may revoke MAIN intent while preparing; it is
+                    // not a graph edit. Terminal arm uses current intent.
+                    currentStamp.resumeMain=stamp.resumeMain;
+                    bool ownsBinding=currentStamp==stamp&&live.hasRetainedNativeSession()&&
+                        live.retainedNativeEpoch()==owner&&live.dryRoutingLabEpoch()==epoch&&
+                        live.allOutputsDisarmed()&&!live.isGraphSwitchPending()&&
+                        !safe->vendorSafeRecoveryActive()&&!safe->automaticDriverLifecycleBlocked();
+                    LiveAudioEngine::MixerBindingInspection current;
+                    if(ownsBinding)ownsBinding=live.inspectNativeMixerSessionBinding(
+                        job->doc,current,plan.bindingMode).isEmpty()&&current.epoch==epoch&&
+                        Binding::sameBinding(binding,current.live)&&binding.frames==current.live.frames&&
+                        binding.inputNames==current.live.inputNames&&binding.outputNames==current.live.outputNames&&
+                        Binding::sameOutputs(outputs,current.outputs);
+                    if(!ownsBinding){
+                        liveApplyCompletion("Audio binding changed during isolated Apply",false);
+                        return; // never roll back an obsolete driver or read stale state
+                    }
+                    if(failure.isEmpty()){
+                        Restore::ExternalFactory factory=[&](const auto& insert,const auto& state,auto& out){
+                            return job->batch.take(insert,state,out);
+                        };
+                        failure=live.restoreNativeMixerSession(std::move(job->doc),job->states,
+                            plan.replacePristineStartup,nullptr,plan.bindingMode,&factory);
+                    }
+                    const auto result=finish(failure);
+                    liveApplyCompletion(result,true);
+                }))return finish("Mixer session IO worker unavailable");
+            *liveApplyDeferred=true;
+            mixerSessionStatus_="LIVE_APPLY_FX_PREPARING";
+            return {}; // pending, never a successful terminal ACK
+        }
         if(allowDeferredStartup&&startupFxGuard_&&LiveAudioEngine::qualifiedRuntimeVst3Enabled()&&
            checkpoint.source!=Recovery::Source::retained&&
            std::any_of(doc.inserts.begin(),doc.inserts.end(),[](const auto& i){
@@ -13241,7 +13375,8 @@ private:
     }
 
     bool finishAudioSetupAndRecoverMixer(MixerBindingMode bindingMode=MixerBindingMode::exact,
-                                         bool verifiedReturn=false) {
+                                         bool verifiedReturn=false,DeferredLiveApply liveApplyCompletion={},
+                                         bool* liveApplyDeferred=nullptr) {
         if(pendingRetainedFxCapture_ || logicalVendorEditor_ || mixerSessionWorker_.busy())return false;
         if(retainedOfflineFxActive_) {
             // Do not first reattach old PCM and then acknowledge Apply. The
@@ -13291,7 +13426,9 @@ private:
         // The .smix document remains authoritative and is never reset here.
         if(bindingMode==MixerBindingMode::exact && engine_.sameRetainedAsioDriver())
             bindingMode=MixerBindingMode::verifiedAsioRestart;
-        const auto error=restoreSavedMixerSession(false,bindingMode);
+        const auto error=liveApplyCompletion?
+            restoreSavedMixerSession(false,bindingMode,false,std::move(liveApplyCompletion),liveApplyDeferred):
+            restoreSavedMixerSession(false,bindingMode);
         if(error.isNotEmpty()) {
             mixerSessionError_=error;
             emitNotice(error.startsWith("NEEDS_REMAP:")?error.fromFirstOccurrenceOf(": ",false,false):error,true);

@@ -978,3 +978,26 @@ test('a contained FX exception never revokes verified MAIN or STREAM continuatio
  assert.doesNotMatch(resume,/hasRuntimeFxFault\(\)/);
  assert.match(resume,/mayResumeCapturedMain\(monitoring,epoch,revision,operatorOutputMuted_\)/);
 });
+
+test('formerly-live format Apply stages retained isolated owners with one terminal receipt and verified rollback',()=>{
+ const apply=main.split('void applyCustomAudioDevice(')[1].split('void chooseImport')[0];
+ assert.match(apply,/previousMixerBound&&mode!=MixerBindingMode::exact&&\s*!Apply::isMappingOnly\(prepared\)/);
+ assert.match(apply,/pendingLiveApplyLease_\.emplace\(std::move\(applying\)\)/);
+ assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,/);
+ const completion=apply.split('const auto finishLiveApply=')[1].split('bool liveApplyDeferred=')[0];
+ assert.ok(completion.indexOf('ownsBinding&&!automaticDriverLifecycleBlocked()')<completion.indexOf('rollbackVerified('));
+ assert.ok(completion.indexOf('pendingLiveApplyLease_.reset()')<completion.indexOf('finishApply({Apply::Outcome::accepted'));
+ assert.match(completion,/if\(restored\)/);
+ const stage=main.split('if(liveApplyCompletion&&liveApplyDeferred&&checkpoint.source==Recovery::Source::retained')[1]
+    .split('if(allowDeferredStartup&&')[0];
+ assert.match(stage,/Binding::apply\(preflight,inspection.live/);
+ assert.match(stage,/mixerSessionWorker_\.rackArchive\(/);
+ assert.match(stage,/job->batch.stage\(job->doc,job->states,executable,rate,frames/);
+ assert.match(stage,/currentStamp.resumeMain=stamp.resumeMain/);
+ assert.match(stage,/liveApplyCompletion\("Audio binding changed during isolated Apply",false\)/);
+ assert.ok(stage.indexOf('if(!ownsBinding)')<stage.indexOf('live.restoreNativeMixerSession'));
+ assert.match(stage,/live.restoreNativeMixerSession\(std::move\(job->doc\),job->states,\s*plan.replacePristineStartup,nullptr,plan.bindingMode,&factory\)/);
+ assert.match(stage,/\*liveApplyDeferred=true/);
+ assert.match(coordinator,/return rollbackVerified\(manager,plan,hooks\)/);
+ assert.match(coordinator,/activePurpose\(\)!=Purpose::explicitApply \|\| isMappingOnly\(plan\)/);
+});

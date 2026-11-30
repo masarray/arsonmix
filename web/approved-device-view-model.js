@@ -621,6 +621,11 @@
     return {request,state:{phase:"APPLYING",pending,message:"",
       remapGeneration:null}};
   }
+  function setupProgress(state,progress) {
+    if(state.phase!=="APPLYING"||!state.pending||state.pending.ack||
+       state.pending.preparing||progress?.requestId!==state.pending.requestId)return state;
+    return {...state,pending:{...state.pending,preparing:true}};
+  }
   function setupAck(state,ack) {
     // G-MV21: first ACK wins while APPLYING. After a matching hardware
     // acceptance, the immutable ACK lease is verified only by an installed
@@ -831,7 +836,7 @@
   return Object.freeze({activeInputPins,inputChoices,inputLabel,inputLabelResolver,outputChoices,patchMatrix,matrixCrosspointChoice,physicalInputChoice,namedPatchChoices,busOutputChoices,
     externalPresentation,startupAudioSetupDecision,setupDraft,setupPresentation,setupLatencyReadback,setupEditDraft,setupRoutingReady,setupPinsApplied,setupMatrixDeviceMatches,
     pinInventory,setupSelectAllPins,setupBufferPeriod,setupHealthReadback,captureRecoveryDraft,signalPathHint,
-    setupInitial,setupBegin,setupAck,setupReadback,
+    setupInitial,setupBegin,setupProgress,setupAck,setupReadback,
     setupTimeout,setupClearResult,nativeLifecycleLease,nativeLifecycleDecision,
     nativeTransientReadbackPolicy});
 });

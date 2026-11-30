@@ -5312,6 +5312,9 @@
     };
     const fallback=window.setTimeout(submit,120);
     window.requestAnimationFrame(()=>window.requestAnimationFrame(submit));
+    scheduleDeviceApplyTimeout(requestId);
+  }
+  function scheduleDeviceApplyTimeout(requestId,timeout=12000){
     window.clearTimeout(deviceApplyTimer);
     deviceApplyTimer=window.setTimeout(()=>{
       const previous=deviceState;
@@ -5320,7 +5323,7 @@
       finishDeviceApplyUi();
       controller?.subscribe(); // authoritative current state, not retry Apply
       backend.emitEvent("arMixAction",{action:"audioDeviceInventory"});
-    },12000);
+    },timeout);
   }
   if(connected){
     const onLogicalIoAck=ack=>{
@@ -5494,6 +5497,14 @@
       if(!loopbackPending)loopbackField("confirmed").checked=false;
       for(const side of ["input","output"])loopbackField(side).disabled=loopbackPending;
       loopbackField("start").disabled=loopbackPending||!loopbackField("confirmed").checked;
+    });
+    backend.addEventListener("arMixAudioDeviceApplyProgress",progress=>{
+      const next=deviceVM.setupProgress(deviceState,progress);
+      if(next===deviceState)return;
+      deviceState=next;
+      // Native batch budget is 12s; allow one bounded completion/readback
+      // interval. A duplicate progress message cannot extend it again.
+      scheduleDeviceApplyTimeout(progress.requestId,18000);
     });
     backend.addEventListener("arMixAudioDeviceApplyAck",ack=>{
       if(!devicePanel)return;

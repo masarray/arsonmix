@@ -656,19 +656,30 @@ public:
             return hooks.bind(explicitPairStillIdentified?BindingMode::verifiedMainPinApply:
                                                          BindingMode::verifiedDeviceApply);
         },[&] {
-            hooks.suspend();
-            phase("ROLLBACK | "+plan.previousBackend);
-            if(!plan.recovery.priorKnownOpen || plan.previousBackend.isEmpty() ||
-               openSelected(manager,plan.previousBackend,plan.before,false,phase).isNotEmpty() ||
-               manager.getCurrentAudioDeviceType()!=plan.previousBackend)
-                return false;
-            return matchesRollback(plan.before,plan.previousBackend,plan.originalInputNames,
-                                    plan.originalOutputNames,inspectRollback(manager)) &&
-                   [&]{
-                       const auto bound=hooks.bind(BindingMode::exact);
-                       return bound.error.isEmpty()&&!bound.needsRemap&&!bound.deferred;
-                   }();
+            return rollbackVerified(manager,plan,hooks);
         });
+    }
+
+    // Only the existing explicit Apply lease can roll back a returned
+    // worker failure. No rollback/reopen for a mapping-only operation.
+    bool rollbackVerified(juce::AudioDeviceManager& manager,const ApplyPlan& plan,
+                          const ApplyHooks& hooks) {
+        if(activePurpose()!=Purpose::explicitApply || isMappingOnly(plan))return false;
+        const auto phase=[&](const juce::String& message) {
+            hooks.record("CUSTOM_AUDIO_PHASE",message);
+        };
+        hooks.suspend();
+        phase("ROLLBACK | "+plan.previousBackend);
+        if(!plan.recovery.priorKnownOpen || plan.previousBackend.isEmpty() ||
+           openSelected(manager,plan.previousBackend,plan.before,false,phase).isNotEmpty() ||
+           manager.getCurrentAudioDeviceType()!=plan.previousBackend)
+            return false;
+        return matchesRollback(plan.before,plan.previousBackend,plan.originalInputNames,
+                                plan.originalOutputNames,inspectRollback(manager)) &&
+               [&]{
+                   const auto bound=hooks.bind(BindingMode::exact);
+                   return bound.error.isEmpty()&&!bound.needsRemap&&!bound.deferred;
+               }();
     }
 
 private:
