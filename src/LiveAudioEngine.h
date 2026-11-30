@@ -2912,9 +2912,10 @@ public:
                     latencyPending|=isolated->latencyReplacementRequired();
                 }catch(...){/* retain bounded fallback */}
         });
-        // No second graph traversal in steady state; same-PDC continuity
-        // may recover live. Changed PDC is staged without forcing STOP.
-        if(latencyPending&&!independent_.active()&&attached_&&
+        // Same-PDC recovery is mailbox-only. A changed-PDC candidate is
+        // staged without forcing STOP; no graph traversal while still armed.
+        if(latencyPending&&allOutputsDisarmed()&&!wantsMainContinuation()&&
+           !independent_.active()&&attached_&&
            directFence_.permitted()&&!handoff_.busy()&&fxMovePhase_.load(std::memory_order_acquire)==0&&
            !routeReconfiguring_.load(std::memory_order_acquire)&&
            diagnosticRoute_.load(std::memory_order_acquire)==armix::diagnostics::Route::normal)

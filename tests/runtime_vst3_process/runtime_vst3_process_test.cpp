@@ -556,6 +556,29 @@ int main(int argc,char** argv){
         for(int i=0;i<16;++i){tick(.125f);ready();}
         exact(l,.25f);exact(r,-.25f);
         std::cout<<"PRODUCTION_CHANNELID_LEASE_WORKER_HANG_AUTORECOVERY_BYPASS_PASS\n";
+        // A sticky notification can return to its original prepared PDC
+        // before the replacement starts. The old lease and parent history
+        // must survive; no graph transaction or fresh processor is needed.
+        const auto* samePdcWorker=controlOwner->activeSharedForControl();
+        const_cast<RuntimeVst3Shared*>(samePdcWorker)->pcm.latencyChanged.store(1,std::memory_order_release);
+        tick(.125f);controlOwner->serviceRecovery();
+        assert(controlOwner->fault()==Host::Fault::latencyChanged);
+        await([&]{
+            controlOwner->serviceRecovery();
+            assert(!controlOwner->latencyReplacementRequired());
+            return controlOwner->replacementOfferedForControl();
+        },20s);
+        for(int i=0;i<3;++i){ // no control adoption until exact AUDIO receipt
+            assert(controlOwner->activeSharedForControl()==samePdcWorker);
+            controlOwner->serviceRecovery();
+        }
+        tick(.125f);controlOwner->serviceRecovery();ready();
+        for(int i=0;i<8;++i){tick(.125f);ready();}
+        assert(controlOwner->activeSharedForControl()!=samePdcWorker&&
+            !controlOwner->needsReprepare()&&controlOwner->fault()==Host::Fault::none);
+        assert(bank.ownerForControl(affected.id,0)->get()==lease.get()&&bank.latencySamples(affected.id)==64);
+        exact(l,.25f);exact(r,-.25f);
+        std::cout<<"SAME_PDC_NOTIFICATION_MAILBOX_ONLY_RECOVERY_PASS\n";
         // Real VST3 latency changes when the persisted gain crosses 3.5.
         // Drive vendor PCM until JUCE forwards kLatencyChanged. The worker
         // must retain its current state instead of restoring the old gain.

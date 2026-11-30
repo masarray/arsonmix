@@ -1710,9 +1710,10 @@ public:
         }catch(...){reply.error="FX_RACK_PREPARE_FAILED";return reply;}
     }
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-    // CONTROL: identical PDC can use the existing continuity proof; changed
-    // PDC uses the existing disarmed boundary. Never request STOP/disarm.
+    // CONTROL: only a genuinely different PDC reaches this graph path.
+    // Same-PDC recovery stays within its existing processor/PCM owner.
     bool serviceRuntimeLatencyReplacement(bool outputsDisarmed) {
+        if(!outputsDisarmed)return false;
         using namespace armix::mixer;
         const auto ep=epoch(),rev=nativeAccepted_.pcmRevision,roster=nativeAccepted_.graph.roster.revision();
         if(!channelIdPhysicalPcmActive()||!ready()||!nativeAccepted_.fxOwners)return false;

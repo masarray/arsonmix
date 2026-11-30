@@ -228,16 +228,43 @@ public:
     // CONTROL-only, nonwaiting; use the existing control tick. No per-FX
     // timer/thread. Retry rate is bounded even for permanently broken DLLs.
     void serviceRecovery() {
-        // A latency change is not a crashed vendor. Keep its message thread
-        // alive to capture the edited state; AUDIO retains the old PDC fallback.
-        if(latencyReprepare_.load(std::memory_order_acquire)){
-            if(!latencyFromCheckpoint_)serviceLatencyStateCapture();
+        // AUDIO owns the offered mapping until its exact receipt, including
+        // latency recovery. Never invalidate a candidate in that interval.
+        if(offeredToAudio_){
+            const int receipt=receipt_.exchange(0,std::memory_order_acq_rel);
+            if(!receipt)return;
+            offeredToAudio_=false;
+            if(receipt==1){
+                active_->retireWithoutWait();
+                active_=std::move(pending_);
+                observedStateRevision_=active_->shared()->parameterRevision.load(std::memory_order_acquire);
+                latencyFromCheckpoint_=false;latencyStateReady_=false;latencyCandidateVerified_=false;
+                captureAfterClose_=false;freshStateReady_=false;
+                latencyReprepare_.store(false,std::memory_order_release);
+                return;
+            }
+            // AUDIO rejected the offered mapping, so it was never adopted.
+            // The old mapping/PDC is still authoritative. Retry at a bounded
+            // rate (e.g. the candidate itself changed latency before adoption).
+            discardLatencyCandidate();
             return;
         }
-        if(!pending_&&active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)){
+        // A latency change is not a crashed vendor. Keep its message thread
+        // alive to capture the edited state; AUDIO retains the old PDC fallback.
+        if(!reprepare_.load(std::memory_order_acquire)&&
+           (latencyReprepare_.load(std::memory_order_acquire)||
+            (!pending_&&active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)))){
             latencyReprepare_.store(true,std::memory_order_release);
             freshStateReady_=false;
-            serviceLatencyStateCapture();return;
+            if(!latencyFromCheckpoint_){
+                // Invalidate BEFORE polling a newer receipt. Otherwise an
+                // updated checkpoint can accidentally authorize an older
+                // already-started candidate in the same CONTROL tick.
+                if(pending_&&!latencySourceCurrent())discardLatencyCandidate();
+                serviceLatencyStateCapture();
+            }
+            serviceLatencyCandidate();
+            return;
         }
         if(reprepare_.load(std::memory_order_acquire)){
             freshStateReady_=false;
@@ -247,18 +274,6 @@ public:
             return;
         }
         if(pending_){
-            const int receipt=receipt_.exchange(0,std::memory_order_acq_rel);
-            if(receipt==1){
-                active_->retireWithoutWait(); // old process exit was confirmed
-                active_=std::move(pending_);
-                observedStateRevision_=active_->shared()->parameterRevision.load(std::memory_order_acquire);
-                offeredToAudio_=false;return;
-            }
-            if(receipt==2){
-                offeredToAudio_=false;pending_->requestTermination();
-                reprepare_.store(true,std::memory_order_release);return;
-            }
-            if(offeredToAudio_)return; // mapping lifetime fenced by AUDIO receipt
             if(pending_->serviceStartup()){
                 std::vector<RuntimeParameterIdentity> identities;
                 const bool same=pending_->readParameterIdentities(identities)&&
@@ -273,6 +288,7 @@ public:
                     // Healthy replacement restored from verified checkpoint,
                     // but the immutable lease/PDC now needs a new owner.
                     latencyFromCheckpoint_=true;
+                    latencyCandidateVerified_=true;
                     latencyReprepare_.store(true,std::memory_order_release);return;
                 }
                 offeredToAudio_=true;
@@ -311,51 +327,21 @@ public:
         if(candidate->start(executable_,description_,rate_,frames_,checkpoint_))
             pending_=std::move(candidate);
     }
-    // CONTROL only. Caller must publish a fresh lease through canonical PDC.
-    // No consumption of a worker ever offered to AUDIO. A failed publication
-    // leaves this old owner and the last verified state available for retry.
+    // CONTROL only. Same-latency recovery swaps only the mailbox and
+    // preserves the existing dry history, variable quantum FIFO and lease.
+    // Only a genuinely different PDC needs canonical graph publication.
     bool latencyReplacementRequired() const noexcept {
-        return latencyReprepare_.load(std::memory_order_acquire);
+        return latencyReprepare_.load(std::memory_order_acquire)&&!offeredToAudio_&&
+            latencyCandidateVerified_&&pending_&&
+            pending_->shared()->latency.load(std::memory_order_acquire)!=vendorLatency_;
     }
     std::unique_ptr<RuntimeVst3GraphProcessor> takeLatencyReplacement(bool allowChangedPdc=true) {
-        if(!latencyReprepare_.load(std::memory_order_acquire)||offeredToAudio_||
-           reprepare_.load(std::memory_order_acquire))return {};
-        if(!latencyFromCheckpoint_&&(!latencyStateReady_||!active_->ready()||
-           active_->shared()->editorOpen.load(std::memory_order_acquire)||
-           active_->shared()->parameterRevision.load(std::memory_order_acquire)!=latencyStateRevision_)){
-            if(pending_)pending_.reset();
-            return {};
+        if(!allowChangedPdc||!latencyReplacementRequired()||reprepare_.load(std::memory_order_acquire))return {};
+        if(!pending_->ready()||pending_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)||
+           (!latencyFromCheckpoint_&&!latencySourceCurrent())){
+            discardLatencyCandidate();return {};
         }
-        if(!pending_){
-            if(Clock::now()<nextAttempt_)return {};
-            nextAttempt_=Clock::now()+std::chrono::seconds(2);
-            auto candidate=std::make_unique<RuntimeVst3Process>();
-            if(candidate->start(executable_,description_,rate_,frames_,checkpoint_))pending_=std::move(candidate);
-            return {};
-        }
-        if(!pending_->serviceStartup()){
-            if(pending_->startupFailed())pending_.reset();
-            return {};
-        }
-        if(!pending_->serviceMessageHealth()){
-            pending_.reset();nextAttempt_=Clock::now()+std::chrono::seconds(2);return {};
-        }
-        if(pending_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)){
-            pending_.reset();nextAttempt_=Clock::now()+std::chrono::seconds(2);return {};
-        }
-        // A live identical-delay replacement may use continuity. Keep a
-        // different-PDC candidate prepared until the existing gate allows it.
-        if(!allowChangedPdc&&pending_->shared()->latency.load(std::memory_order_acquire)!=vendorLatency_)return {};
-        std::vector<RuntimeParameterIdentity> identities;
-        const bool same=pending_->readParameterIdentities(identities)&&identities.size()==parameters_.size()&&
-            std::equal(identities.begin(),identities.end(),parameters_.begin(),
-                [](const auto& id,const auto& p){return id==p.identity;});
-        if(!same||pending_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)){
-            pending_.reset();nextAttempt_=Clock::now()+std::chrono::seconds(2);return {};
-        }
-        if(!latencyFromCheckpoint_&&active_->shared()->parameterRevision.load(std::memory_order_acquire)!=latencyStateRevision_){
-            pending_.reset();latencyStateReady_=false;return {};
-        }
+        latencyCandidateVerified_=false;
         nextAttempt_=Clock::now()+std::chrono::seconds(2);
         return create(executable_,description_,rate_,frames_,checkpoint_,std::move(pending_),fallback_,
             variable_?QuantumMode::variable:QuantumMode::fixed);
@@ -397,6 +383,52 @@ private:
     bool parameterWorkPending() const noexcept {
         return editorCommand_==5||std::any_of(parameters_.begin(),parameters_.end(),
             [](const auto& p){return p.dirty;});
+    }
+    bool latencySourceCurrent() const noexcept {
+        return latencyStateReady_&&active_->ready()&&!editorCommand_&&!closeRequested_&&
+            !parameterWorkPending()&&!active_->shared()->editorOpen.load(std::memory_order_acquire)&&
+            active_->shared()->parameterRevision.load(std::memory_order_acquire)==latencyStateRevision_;
+    }
+    void discardLatencyCandidate() noexcept {
+        // Caller has proven the mapping was never adopted by AUDIO.
+        pending_.reset();latencyCandidateVerified_=false;
+        nextAttempt_=Clock::now()+std::chrono::seconds(2);
+    }
+    void serviceLatencyCandidate() {
+        if(!latencyFromCheckpoint_&&!latencySourceCurrent())return;
+        if(!pending_){
+            if(Clock::now()<nextAttempt_)return;
+            nextAttempt_=Clock::now()+std::chrono::seconds(2);
+            auto candidate=std::make_unique<RuntimeVst3Process>();
+            if(candidate->start(executable_,description_,rate_,frames_,checkpoint_))pending_=std::move(candidate);
+            return;
+        }
+        if(!pending_->serviceStartup()){
+            if(pending_->startupFailed())discardLatencyCandidate();
+            return;
+        }
+        if(!pending_->serviceMessageHealth()||pending_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)){
+            discardLatencyCandidate();return;
+        }
+        // Read and validate immutable identity once, not on every UI tick
+        // while a different-PDC candidate waits for graph admission.
+        if(!latencyCandidateVerified_){
+            std::vector<RuntimeParameterIdentity> identities;
+            if(!pending_->readParameterIdentities(identities)||identities.size()!=parameters_.size()||
+               !std::equal(identities.begin(),identities.end(),parameters_.begin(),
+                   [](const auto& id,const auto& p){return id==p.identity;})){
+                discardLatencyCandidate();return;
+            }
+            latencyCandidateVerified_=true;
+        }
+        if(!latencyFromCheckpoint_&&!latencySourceCurrent()){
+            discardLatencyCandidate();return;
+        }
+        if(pending_->shared()->latency.load(std::memory_order_acquire)==vendorLatency_&&
+           fault()!=Host::Fault::none&&!quantumMismatch_.load(std::memory_order_acquire)){
+            offeredToAudio_=true;
+            offered_.store(pending_->shared(),std::memory_order_release);
+        }
     }
     void serviceLatencyStateCapture() {
         using Result=RuntimeVst3Process::ControlResult;
@@ -546,7 +578,7 @@ private:
     std::atomic<RuntimeVst3Shared*> offered_{nullptr};
     std::atomic<int> receipt_{0};
     std::atomic<bool> reprepare_{false},quantumMismatch_{false},latencyReprepare_{false};
-    bool latencyFromCheckpoint_=false,latencyStateReady_=false;
+    bool latencyFromCheckpoint_=false,latencyStateReady_=false,latencyCandidateVerified_=false;
     std::uint64_t latencyStateRevision_=0;
     static_assert(std::atomic<RuntimeVst3Shared*>::is_always_lock_free);
     static_assert(std::atomic<int>::is_always_lock_free);
