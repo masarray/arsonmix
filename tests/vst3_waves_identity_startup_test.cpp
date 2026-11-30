@@ -38,6 +38,21 @@ int main(int argc,char** argv) {
     // arguments without opening the mixer or running the updater.
     if(argc==2) {
         assert(Isolation::launchAndWait({juce::String::fromUTF8(argv[1]),Isolation::workerFlag},5000)==Outcome::failed);
+#if defined(_WIN32)
+        // Production executable, not the standalone worker fixture. A
+        // malformed or orphaned runtime request must exit before normal UI.
+        const auto app=juce::String::fromUTF8(argv[1]);
+        for (const auto& args : {juce::StringArray{app,"--arsonmix-vst3-runtime-worker"},
+                                juce::StringArray{app,"--arsonmix-vst3-runtime-worker","invalid"},
+                                juce::StringArray{app,"--arsonmix-vst3-runtime-worker",
+                                    juce::Uuid().toString().removeCharacters("-{}")}}) {
+            juce::ChildProcess child;
+            assert(child.start(args,0));
+            const bool exited=child.waitForProcessToFinish(5000);
+            if (!exited) (void)child.kill();
+            assert(exited && child.getExitCode()==2);
+        }
+#endif
     }
     using armix::vst::DescriptionCache;
     DescriptionCache::Descriptions shell;
@@ -113,11 +128,17 @@ int main(int argc,char** argv) {
     } // an ordinary recovery visit cannot erase evidence
     armix::startup::StartupDeviceOpenGuard explicitApply(deviceRoot);
     assert(explicitApply.interrupted());
+    const auto pending=deviceRoot.getChildFile("startup-device-open.pending");
+    const auto interruptedEvidence=pending.loadFileAsString();
+    assert(explicitApply.armExplicitRetry()&&pending.loadFileAsString()==interruptedEvidence);
+    assert(!explicitApply.arm()); // automatic still blocked during explicit retry
     assert(profile.replaceWithText("VERIFIED_REPLACEMENT"));
     assert(explicitApply.complete()&&!explicitApply.interrupted());
     assert(explicitApply.arm()&&explicitApply.complete()); // returned open, even failure
+    assert(explicitApply.armExplicitRetry()&&explicitApply.interrupted());
+    assert(!explicitApply.arm()&&explicitApply.complete());
     assert(deviceRoot.getChildFile("startup-device-open.pending").createDirectory().wasOk());
-    assert(explicitApply.interrupted()&&!explicitApply.arm()&&!explicitApply.complete());
+    assert(explicitApply.interrupted()&&!explicitApply.arm()&&!explicitApply.armExplicitRetry()&&!explicitApply.complete());
     // Machine-local quarantine survives a new object/process and is keyed
     // by module identity. A changed file can be scanned again.
     const auto module=temp.getChildFile("Synthetic plugin.vst3");

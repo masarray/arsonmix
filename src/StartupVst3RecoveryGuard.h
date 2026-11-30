@@ -49,6 +49,13 @@ public:
         return !interrupted()&&safePaths()&&root_.createDirectory().wasOk()&&
             marker_.replaceWithText("DEVICE_OPEN_IN_PROGRESS\n");
     }
+    // An explicitly chosen retry may use the existing journal, but never
+    // remove or overwrite interrupted evidence before verified persistence.
+    bool armExplicitRetry() {
+        if(!safePaths())return false;
+        if(interrupted())return marker_.existsAsFile();
+        return arm();
+    }
     // A returned failure is not an interrupted operation. For a prior
     // interrupted launch, call only after explicit verified profile save.
     bool complete() {

@@ -3776,16 +3776,16 @@
     if(side==="output"){
       const mon=protocol.secondaryOutputView(next,extraLive);
       const tr=body.insertRow();tr.dataset.secondaryEndpoint="true";
-      const name=tr.insertCell();name.textContent="MON / STREAM";
+      const name=tr.insertCell();name.textContent="STREAM";
       const pins=tr.insertCell();pins.colSpan=model.pins.length;
       pins.textContent=(mon.name||extraPreferred||(extraHasSaved?"Saved endpoint unavailable":"None"))+
         " · WASAPI · "+(mon.state==="DISCONNECTED"&&extraHasSaved?"SAVED / OFF":mon.state);
       pins.ariaDescription="Separate Windows playback endpoint, not an ASIO hardware pin";
       const mode=tr.insertCell();
       const endpoint=document.createElement("select");endpoint.dataset.mainMonitor="true";
-      endpoint.setAttribute("aria-label","MON / STREAM device");mode.append(endpoint);
+      endpoint.setAttribute("aria-label","STREAM playback device");mode.append(endpoint);
       const action=tr.insertCell(),settings=document.createElement("button");
-      settings.type="button";settings.textContent="MON settings";settings.disabled=busy||!!extraPending;
+      settings.type="button";settings.textContent="Playback settings";settings.disabled=busy||!!extraPending;
       settings.onclick=()=>openAdditionalOutput();
       action.append(settings);
     }
@@ -5313,6 +5313,9 @@
     };
     const fallback=window.setTimeout(submit,120);
     window.requestAnimationFrame(()=>window.requestAnimationFrame(submit));
+    scheduleDeviceApplyTimeout(requestId);
+  }
+  function scheduleDeviceApplyTimeout(requestId,timeout=12000){
     window.clearTimeout(deviceApplyTimer);
     deviceApplyTimer=window.setTimeout(()=>{
       const previous=deviceState;
@@ -5321,7 +5324,7 @@
       finishDeviceApplyUi();
       controller?.subscribe(); // authoritative current state, not retry Apply
       backend.emitEvent("arMixAction",{action:"audioDeviceInventory"});
-    },12000);
+    },timeout);
   }
   if(connected){
     const onLogicalIoAck=ack=>{
@@ -5495,6 +5498,14 @@
       if(!loopbackPending)loopbackField("confirmed").checked=false;
       for(const side of ["input","output"])loopbackField(side).disabled=loopbackPending;
       loopbackField("start").disabled=loopbackPending||!loopbackField("confirmed").checked;
+    });
+    backend.addEventListener("arMixAudioDeviceApplyProgress",progress=>{
+      const next=deviceVM.setupProgress(deviceState,progress);
+      if(next===deviceState)return;
+      deviceState=next;
+      // Retained capture (8s) plus worker staging (12s) and final readback.
+      // A duplicate progress message cannot extend this bounded interval.
+      scheduleDeviceApplyTimeout(progress.requestId,30000);
     });
     backend.addEventListener("arMixAudioDeviceApplyAck",ack=>{
       if(!devicePanel)return;
@@ -5754,7 +5765,9 @@
         status("Show confirmation timed out · Browse Shows to verify");
         nativeToast("Show confirmation timed out · verify before retrying");
         controller?.subscribe();showControls();
-      },15000);
+      // Canonical Show may wait for isolated state capture or worker staging
+      // before its verified disk/readback receipt. Never replay on timeout.
+      },action==="routingDryShowSave"||action==="routingDryShowRecall"?30000:15000);
       showControls();status(message);
       backend.emitEvent("arMixAction",{action,requestId,...(value===undefined?{}:{value})});
     }
@@ -6057,7 +6070,7 @@
       // Readback has already projected the true graph; only now draw
       // the ORIGINAL 330ms V66 wire until its dot returns to source OUT.
       const stillConnected=scope?.wireEdges?.some(edge=>edge.enabled &&
-        edge.sourceId===held.uiSource && edge.destId===held.oldDest);
+        edge.id===held.uiEdge && edge.sourceId===held.uiSource && edge.destId===held.oldDest);
       if(!stillConnected)
         scope?.animateAcceptedWireRetract?.(held.uiSource,held.point);
       pendingNativeWireRetract=null;
@@ -6066,7 +6079,7 @@
     if(!plug)return;
     const from=uiByNativeId.get(plug.from),to=uiByNativeId.get(plug.to);
     if(from===undefined||to===undefined||to===scope?.master?.id)return;
-    scope?.kickWireSpring?.(from,to);
+    scope?.playAcceptedWireSpring?.(from,to);
   }
   // The schema-v6 controller owns accepted snapshots. This single bridge
   // cleanup drops only outstanding WebView intents from an older device or
@@ -6459,6 +6472,8 @@
       if(extraPending){settleAdditionalOutput(extraLive);paintAdditionalOutput();}
       // Telemetry often advances without a structural graph revision.
       paintNativeMeters(next);
+      if(confirmed?.operation==="APPLY_WIRE_TRANSACTION")
+        playAcceptedWireImpact(confirmed.payload.changes);
       if(startupWire)window.queueMicrotask(flushStartupWire);
       return;
     }
@@ -7763,7 +7778,7 @@
       // Only detached-to-blank receive bay is a reel. A retarget gets the
       // existing accepted plug spring, not a misleading unplug impulse.
       pendingNativeWireRetract=removal?{
-        uiSource,oldDest:oldDestId,point:{x:releasePoint.x,y:releasePoint.y},
+        uiSource,uiEdge:edge.id,oldDest:oldDestId,point:{x:releasePoint.x,y:releasePoint.y},
         nativeSource:String(nativeSource),nativeEdge:String(nativeEdge),
         primary:edge.kind==="primary",createdAt:performance.now()
       }:null;

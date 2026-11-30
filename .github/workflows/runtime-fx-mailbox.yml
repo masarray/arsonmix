@@ -1,0 +1,53 @@
+name: Runtime FX mailbox real process isolation
+on:
+  pull_request:
+    paths:
+      - 'engine/core/RuntimeFxMailbox.h'
+      - 'engine/core/RuntimeFxProcessWin.h'
+      - 'src/RuntimeVst3Process.h'
+      - 'src/RuntimeVst3GraphProcessor.h'
+      - 'src/NativeMixerSessionFxRestore.h'
+      - 'src/RuntimeVst3SessionRestoreBatch.h'
+      - 'src/NativeFxParameterHotkey.h'
+      - 'engine/core/LiveChannelFxGraph.h'
+      - 'engine/core/DynamicChannelFxLeaseBank.h'
+      - 'engine/core/StereoLatencyDelay.h'
+      - 'tests/runtime_vst3_process/**'
+      - 'tests/runtime_fx_mailbox/**'
+      - '.github/workflows/runtime-fx-mailbox.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  process-boundary:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: cmake -S tests/runtime_fx_mailbox -B build/runtime-fx-mailbox -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build/runtime-fx-mailbox --config Release --parallel
+      - run: ctest --test-dir build/runtime-fx-mailbox -C Release --output-on-failure --repeat until-fail:10
+  real-vst3-worker:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Apply same WaveShell host correction as the product
+        run: python scripts/patch_juce_vst3_waveshell.py --juce-root third_party/JUCE
+      - run: cmake -S tests/runtime_vst3_process -B build/runtime-vst3 -A x64 "-DJUCE_ROOT=${{ github.workspace }}/third_party/JUCE"
+      - run: cmake --build build/runtime-vst3 --config Release --target runtime_vst3_process_test --parallel 2
+      - run: ctest --test-dir build/runtime-vst3 -C Release --output-on-failure --repeat until-fail:3

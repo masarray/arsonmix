@@ -870,3 +870,20 @@ test("P0 unknown ASIO4ALL MAIN remains a connected-device mapping operation",()=
   assert.equal(retry.request.expectedDeviceGeneration,42);
   assert.equal(vm.setupClearResult(state).mainRemapGeneration,null);
 });
+
+test("P0 deferred Apply progress extends only its own pending transaction, never acknowledges it",()=>{
+  const f=fixture(),begun=f.begin("live-format");
+  const progress={requestId:"live-format"};
+  assert.strictEqual(vm.setupProgress(begun.state,{requestId:"stale"}),begun.state);
+  const pending=vm.setupProgress(begun.state,progress);
+  assert.equal(pending.phase,"APPLYING");
+  assert.equal(pending.pending.preparing,true);
+  assert.strictEqual(vm.setupProgress(pending,progress),pending);
+  const verifying=vm.setupAck(pending,f.ack("live-format"));
+  assert.equal(verifying.phase,"VERIFYING");
+  assert.strictEqual(vm.setupProgress(verifying,progress),verifying);
+  const expired=vm.setupTimeout(pending,"live-format");
+  assert.equal(expired.phase,"TIMEOUT");
+  assert.strictEqual(vm.setupProgress(expired,progress),expired);
+  assert.strictEqual(vm.setupAck(expired,f.ack("live-format")),expired);
+});

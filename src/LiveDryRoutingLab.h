@@ -2,6 +2,7 @@
 #pragma once
 #include "Vst3DescriptionCache.h"
 #include "RuntimeVendorCrashJournal.h"
+#include "RuntimeVst3GraphProcessor.h"
 #include "../engine/core/PreparedMixerBlock.h"
 #include "../engine/core/MasterOutputMonoPolicy.h"
 #include "../engine/core/LiveChannelFxGraph.h"
@@ -1586,6 +1587,23 @@ public:
         const auto* row=nativeAccepted_.graph.roster.find(target);
         return row&&row->role!=armix::mixer::ChannelRole::monitor&&
             row->insertCatalogIds.size()==nativeAccepted_.fxOwners->insertCount(target);
+    }
+    // CONTROL-only selection for receipt preparation; never touch another rack.
+    template<class Visit>
+    bool visitRackFileProcessors(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
+            armix::mixer::ChannelId target,int slot,const juce::String& token,Visit&& visit) const {
+        if(!rackFileTargetCurrent(ep,rev,roster,target))return false;
+        const auto& owners=nativeAccepted_.fxOwners;
+        const auto count=owners->insertCount(target);
+        if(slot>=0&&(static_cast<std::size_t>(slot)>=count||token.isEmpty()))return false;
+        for(std::size_t i=0;i<count;++i){
+            if(slot>=0&&i!=static_cast<std::size_t>(slot))continue;
+            const auto* owner=owners->ownerForControl(target,i);
+            if(!owner||!*owner||!(*owner)->processor||
+               (slot>=0&&(*owner)->instanceId!=token))return false;
+            visit((*owner)->processor.get());
+        }
+        return true;
     }
     bool rackSupportsLiveSnapshot(armix::mixer::ChannelId target,int slot) const noexcept {
         const auto& owners=nativeAccepted_.fxOwners;
@@ -3258,6 +3276,16 @@ public:
         if(fx.processFaulted())return DetachedMailbox::unsupported;
         if(!fx.nativeControl||fx.nativeControl->stateSnapshotQuiescent())
             return DetachedMailbox::ready;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(fx.processor.get())){
+            using Fresh=armix::vst::RuntimeVst3GraphProcessor::FreshState;
+            try{
+                const auto result=isolated->prepareDetachedStateCapture();
+                return result==Fresh::ready?DetachedMailbox::ready:
+                    result==Fresh::pending?DetachedMailbox::retry:DetachedMailbox::unsupported;
+            }catch(...){return DetachedMailbox::unsupported;}
+        }
+#endif
         using namespace armix::builtin_fx;
         const bool supported=settleDetachedMailbox<ChannelEqProcessor>(fx) ||
             settleDetachedMailbox<GraphicEq31Processor>(fx) ||
@@ -3808,10 +3836,41 @@ public:
         return true;
     }
 
+    // Inspect exact retained leases, not a projected catalog name. No
+    // callback work and no vendor calls; shared by format and capture guards.
+    template<class Predicate>
+    bool allAcceptedOwnedFx(Predicate&& accept) const {
+        const auto& owners=nativeAccepted_.fxOwners;
+        if(!owners||owners->externalChannel().value)return false;
+        for(const auto& row:nativeAccepted_.graph.roster.channels())
+            for(std::size_t slot=0;slot<owners->insertCount(row.id);++slot){
+                const auto* owner=owners->ownerForControl(row.id,slot);
+                if(!owner||!*owner||!(*owner)->processor||!accept(**owner))return false;
+            }
+        return true;
+    }
+    bool acceptsRetainedRuntimeQuantum(int frames) const {
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        const auto& owners=nativeAccepted_.fxOwners;
+        if(!owners)return true;
+        // The borrowed legacy CH1 graph is not an isolated worker owner.
+        for(const auto& row:nativeAccepted_.graph.roster.channels())
+            for(std::size_t slot=0;slot<owners->insertCount(row.id);++slot){
+                const auto* owner=owners->ownerForControl(row.id,slot);
+                if(owner&&*owner)
+                    if(auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>((*owner)->processor.get());
+                       proxy&&!proxy->preparedQuantumMatches(frames))return false;
+            }
+#else
+        (void)frames;
+#endif
+        return true;
+    }
     bool rebindRetainedAsioSession(armix::session::MixerSessionDocument document,
             const armix::device::JuceActivePortSnapshot& pins,int deviceFrames) {
         const auto next=nativeGraphRevisionForRestore();
         const auto previous=document.request.maxFrames;
+        if(!acceptsRetainedRuntimeQuantum(deviceFrames))return false;
         // Existing processors can still use their prepared quantum. Larger
         // device blocks are split by the same render path used before reset.
         document.request.maxFrames=armix::device::retainedMixerQuantum(previous,
@@ -4448,6 +4507,7 @@ public:
             for(const auto& row:nativeAccepted_.graph.roster.channels())
                 if(nativeAccepted_.fxOwners->insertCount(row.id)>0){hasEffects=true;break;}
             auto request=nativeAccepted_.graph.request;
+            if(!acceptsRetainedRuntimeQuantum(deviceFrames))return false;
             request.maxFrames=armix::device::retainedMixerQuantum(
                 request.maxFrames,deviceFrames,Block::hardFrameLimit,rateChanged,hasEffects);
             if(request.maxFrames==0)return false;

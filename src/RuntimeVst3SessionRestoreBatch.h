@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+#include "RuntimeVst3GraphProcessor.h"
+#include "NativeMixerSessionDocument.h"
+#include "NativeFxRackArchive.h"
+#include "Vst3DescriptionCache.h"
+#include <unordered_map>
+#include <unordered_set>
+#include <string>
+
+namespace armix::vst {
+// Persisted external worker staging shared by the actual session factory
+// and the real DLL fixture, without depending on every built-in DSP target.
+class RuntimeVst3SessionRestoreBatch final {
+public:
+    // Existing mixer-session IO thread only. No main-process vendor
+    // instantiation, no callback and no additional host thread.
+    template<class Skip>
+    juce::String stage(const armix::session::MixerSessionDocument& doc,
+            const std::vector<armix::shows::BinaryState>& states,
+            const juce::File& executable,double rate,int frames,Skip&& skip,
+            const armix::vst::DescriptionCache& cache=armix::vst::DescriptionCache{}) {
+        if(!entries_.empty())return "Runtime restore batch already used";
+        rate_=rate;frames_=frames;executable_=executable;
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(12);
+        std::unordered_map<std::string,const armix::shows::BinaryState*> byHash;
+        for(const auto& state:states)
+            if(!byHash.emplace(state.sha256.toStdString(),&state).second)
+                return "Duplicate mixer vendor-state blob identity";
+        // Validate all identities and state receipts before launching any
+        // vendor. Shared state blobs are hashed once even for cloned racks.
+        struct Planned {
+            const armix::session::StoredInsert* insert;
+            const armix::shows::BinaryState* state;
+            juce::PluginDescription description;
+        };
+        std::vector<Planned> plan;
+        std::unordered_set<std::string> identities,verifiedHashes;
+        plan.reserve(doc.inserts.size());
+        for(const auto& insert:doc.inserts){
+            if(skip(insert.catalogId))continue;
+            if(std::chrono::steady_clock::now()>=deadline)return "Isolated VST3 restore timed out";
+            const auto found=byHash.find(insert.sha256.toStdString());
+            if(found==byHash.end()||found->second->bytes.isEmpty()||
+               found->second->bytes.getSize()>armix::storage::NativePresetArchive::maxStateBytes||
+               (verifiedHashes.insert(found->first).second&&
+                juce::SHA256(found->second->bytes).toHexString()!=insert.sha256))
+                return "Missing or corrupt isolated VST3 state: "+insert.catalogId;
+            const auto desc=cache.find(insert.path,insert.uid,insert.name);
+            if(!desc)return "Isolated VST3 scan cache required: "+insert.catalogId;
+            if(insert.instanceId.isEmpty()||!identities.insert(insert.instanceId.toStdString()).second)
+                return "Duplicate or missing isolated VST3 instance identity";
+            plan.push_back({&insert,found->second,*desc});
+        }
+        // Bound simultaneous cold starts (not total resident owners).
+        // All process preparation remains on the same existing IO thread.
+        // A failed batch destroys every staged process, never exposes a
+        // partially restored rack, and never waits on vendor termination.
+        decltype(entries_) staged;
+        constexpr std::size_t maxLaunching=4;
+        for(std::size_t base=0;base<plan.size();base+=maxLaunching){
+            const auto end=std::min(base+maxLaunching,plan.size());
+            std::vector<Entry> launching;
+            launching.reserve(end-base);
+            for(auto i=base;i<end;++i){
+                if(std::chrono::steady_clock::now()>=deadline)return "Isolated VST3 restore timed out";
+                const auto& p=plan[i];
+                auto worker=std::make_unique<armix::vst::RuntimeVst3Process>();
+                if(!worker->start(executable,p.description,rate,frames,p.state->bytes))
+                    return "Isolated VST3 worker launch failed: "+p.insert->catalogId;
+                launching.push_back({*p.insert,p.description,std::move(worker)});
+            }
+            while(!launching.empty()){
+                if(std::chrono::steady_clock::now()>=deadline)return "Isolated VST3 restore timed out";
+                for(auto i=launching.begin();i!=launching.end();){
+                    if(i->worker->serviceStartup()){
+                        const auto key=i->insert.instanceId.toStdString();
+                        staged.emplace(key,std::move(*i));i=launching.erase(i);
+                    }else{
+                        if(i->worker->startupFailed())
+                            return "Isolated VST3 restore failed: "+i->insert.catalogId;
+                        ++i;
+                    }
+                }
+                if(!launching.empty())std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        }
+        entries_=std::move(staged);
+        return {};
+    }
+    // Portable rack imports share the session worker preparation path.
+    // Rack files carry no owner IDs; staging assigns private one-use IDs.
+    template<class Skip>
+    juce::String stageRack(const armix::storage::FxRackFile& rack,
+            armix::mixer::ChannelId channel,const juce::File& executable,
+            double rate,int frames,Skip&& skip,
+            const armix::vst::DescriptionCache& cache=armix::vst::DescriptionCache{}) {
+        if(!rackInserts_.empty()||!entries_.empty()||rack.effects.size()>8||
+           (rack.single&&rack.effects.size()!=1))
+            return "Invalid isolated rack preparation";
+        armix::session::MixerSessionDocument doc;
+        std::vector<armix::shows::BinaryState> states;
+        std::unordered_set<std::string> hashes;
+        for(const auto& fx:rack.effects){
+            armix::session::StoredInsert insert;
+            insert.channel=channel;insert.slot=doc.inserts.size();
+            insert.catalogId=fx.catalogId;insert.path=fx.path;insert.uid=fx.uid;
+            insert.name=fx.name;insert.bypass=fx.bypass;
+            insert.instanceId=juce::Uuid().toDashedString().toLowerCase();
+            insert.sha256=juce::SHA256(fx.binary).toHexString();
+            if(!skip(insert.catalogId)&&hashes.insert(insert.sha256.toStdString()).second)
+                states.push_back({insert.sha256,fx.binary});
+            doc.inserts.push_back(std::move(insert));
+        }
+        const auto error=stage(doc,states,executable,rate,frames,skip,cache);
+        if(error.isEmpty())rackInserts_=std::move(doc.inserts);
+        return error;
+    }
+    juce::String takeRack(const armix::session::StoredInsert& insert,
+            const armix::shows::BinaryState& state,std::unique_ptr<juce::AudioProcessor>& out) {
+        if(insert.slot>=rackInserts_.size())return "Isolated rack slot missing";
+        const auto& staged=rackInserts_[insert.slot];
+        if(staged.bypass!=insert.bypass)return "Isolated rack bypass changed";
+        auto exact=insert;
+        exact.instanceId=staged.instanceId;
+        return take(exact,state,out);
+    }
+    // CONTROL only after IO completion. Consume one exact stable owner.
+    juce::String take(const armix::session::StoredInsert& insert,const armix::shows::BinaryState& state,
+            std::unique_ptr<juce::AudioProcessor>& out) {
+        const auto found=entries_.find(insert.instanceId.toStdString());
+        if(found==entries_.end())return "Isolated VST3 prepared owner missing";
+        auto& e=found->second;
+        if(e.insert.channel!=insert.channel||e.insert.slot!=insert.slot||
+           e.insert.catalogId!=insert.catalogId||e.insert.path!=insert.path||
+           e.insert.uid!=insert.uid||e.insert.name!=insert.name||
+           e.insert.sha256!=insert.sha256||state.sha256!=insert.sha256)
+            return "Isolated VST3 prepared identity changed";
+        using Proxy=armix::vst::RuntimeVst3GraphProcessor;
+        auto proxy=Proxy::create(executable_,e.description,rate_,frames_,state.bytes,
+            std::move(e.worker),Proxy::Host::Fallback::silence);
+        if(!proxy)return "Isolated VST3 prepared worker no longer ready";
+        entries_.erase(found);
+        out=std::move(proxy);return {};
+    }
+private:
+    struct Entry {
+        armix::session::StoredInsert insert;
+        juce::PluginDescription description;
+        std::unique_ptr<armix::vst::RuntimeVst3Process> worker;
+    };
+    std::unordered_map<std::string,Entry> entries_;
+    std::vector<armix::session::StoredInsert> rackInserts_;
+    juce::File executable_;
+    double rate_=0.;
+    int frames_=0;
+};
+} // namespace armix::vst
+#endif

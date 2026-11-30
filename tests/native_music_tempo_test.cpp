@@ -1,5 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+// The runtime worker transport includes windows.h before this core header.
+// Reproduce the legacy Windows near/far macro collision on every compiler.
+#ifndef near
+#define near
+#endif
+#ifndef far
+#define far
+#endif
 #include "../engine/core/NativeMusicTempoMonitor.h"
+#undef near
+#undef far
 #include "../engine/core/DynamicNativeSessionPublisher.h"
 #include <algorithm>
 #include <array>

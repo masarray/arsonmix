@@ -533,7 +533,7 @@ public:
                 plan.originalInputNames,plan.originalOutputNames,inspectRollback(manager));
     }
 
-    enum class Outcome { rejected, accepted, needsRemap, topologyChanged, restored, recoveryRequired };
+    enum class Outcome { rejected, accepted, needsRemap, topologyChanged, restored, recoveryRequired, deferred };
     struct ApplyResult {
         Outcome state;
         juce::String error;
@@ -543,6 +543,7 @@ public:
         juce::String error;
         bool needsRemap=false;
         bool canReusePins=false;
+        bool deferred=false; // actual terminal receipt belongs to prepared worker completion
     };
     struct ApplyHooks {
         std::function<bool()> prepareReplacement;
@@ -561,6 +562,7 @@ public:
         if(error.isEmpty()) {
             const auto bound=bind();
             if(bound.needsRemap)return {Outcome::needsRemap,bound.error,bound.canReusePins};
+            if(bound.deferred&&bound.error.isEmpty())return {Outcome::deferred,{}};
             if(bound.error.isEmpty())return {Outcome::accepted,{}};
             error=bound.error;
         }
@@ -596,6 +598,7 @@ public:
             // No driver transaction took place, so never replay/reopen it on
             // a graph/FX failure. Keep the existing device and retained mixer.
             if(result.needsRemap)return {Outcome::needsRemap,result.error,result.canReusePins};
+            if(result.deferred&&result.error.isEmpty())return {Outcome::deferred,{}};
             if(result.error.isNotEmpty())return {Outcome::recoveryRequired,result.error};
             return {Outcome::accepted,{}};
         }
@@ -653,16 +656,30 @@ public:
             return hooks.bind(explicitPairStillIdentified?BindingMode::verifiedMainPinApply:
                                                          BindingMode::verifiedDeviceApply);
         },[&] {
-            hooks.suspend();
-            phase("ROLLBACK | "+plan.previousBackend);
-            if(!plan.recovery.priorKnownOpen || plan.previousBackend.isEmpty() ||
-               openSelected(manager,plan.previousBackend,plan.before,false,phase).isNotEmpty() ||
-               manager.getCurrentAudioDeviceType()!=plan.previousBackend)
-                return false;
-            return matchesRollback(plan.before,plan.previousBackend,plan.originalInputNames,
-                                    plan.originalOutputNames,inspectRollback(manager)) &&
-                   hooks.bind(BindingMode::exact).error.isEmpty();
+            return rollbackVerified(manager,plan,hooks);
         });
+    }
+
+    // Only the existing explicit Apply lease can roll back a returned
+    // worker failure. No rollback/reopen for a mapping-only operation.
+    bool rollbackVerified(juce::AudioDeviceManager& manager,const ApplyPlan& plan,
+                          const ApplyHooks& hooks) {
+        if(activePurpose()!=Purpose::explicitApply || isMappingOnly(plan))return false;
+        const auto phase=[&](const juce::String& message) {
+            hooks.record("CUSTOM_AUDIO_PHASE",message);
+        };
+        hooks.suspend();
+        phase("ROLLBACK | "+plan.previousBackend);
+        if(!plan.recovery.priorKnownOpen || plan.previousBackend.isEmpty() ||
+           openSelected(manager,plan.previousBackend,plan.before,false,phase).isNotEmpty() ||
+           manager.getCurrentAudioDeviceType()!=plan.previousBackend)
+            return false;
+        return matchesRollback(plan.before,plan.previousBackend,plan.originalInputNames,
+                                plan.originalOutputNames,inspectRollback(manager)) &&
+               [&]{
+                   const auto bound=hooks.bind(BindingMode::exact);
+                   return bound.error.isEmpty()&&!bound.needsRemap&&!bound.deferred;
+               }();
     }
 
 private:

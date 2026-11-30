@@ -38,12 +38,16 @@ test('reconnect is to the exact previously selected endpoint without silent fall
   assert.doesNotMatch(main,/new juce::AudioDeviceManager/);
 });
 
-test('master mute is only automatic for a positively identified feedback self loop',()=>{
+test('feedback protection gates the unsafe primary endpoint without modifying authored controls or STREAM',()=>{
   const protector=main.split('void protectKnownFeedbackLoop(const juce::String& fault)')[1]
     .split('void changeListenerCallback')[0];
   assert.match(protector,/VB-Cable capture\/playback self-loop/);
-  assert.match(protector,/engine_\.setMasterMuted\(true\)/);
-  assert.doesNotMatch(protector,/engine_\.setOutputMuted\(true\)/);
+  assert.match(protector,/if\(engine_\.isMonitorEnabled\(\)\)engine_\.setOutputMuted\(true\)/);
+  assert.doesNotMatch(protector,/setMasterMuted|setMonitorEnabled|disarmSecondaryOutput|setOutputHoldReason/);
+  const gate=engine.split('void setOutputMuted (bool mute) noexcept')[1].split('bool isOutputMuted()')[0];
+  assert.match(gate,/monitor_\.store/);
+  assert.doesNotMatch(gate,/mainOutputIntent_|masterMute_|secondaryOutput_/);
+  assert.match(main,/feedbackOutputTripNotified_=false;\s*engine_\.setMonitorEnabled\(true\)/);
   const stopped=engine.split('void audioDeviceStopped() override')[1]
     .split('static void renderOriginalChannelOneGraph')[0];
   assert.doesNotMatch(stopped,/setMasterMuted/);
@@ -329,7 +333,7 @@ test('authorized MAIN rollback and saved explicit resume do not depend on captur
  assert.match(rollback,/if\(restored&&previousMonitor\)requestAutomaticMain\(false\)/);
  assert.match(rollback,/if\(restored\)resumeStream\(true\)/);
  const start=main.indexOf('const bool holdMain=usedPrevious');
- const end=main.indexOf('mixerSessionStatus_=engine_.isMonitorEnabled()',start);
+ const end=main.indexOf('juce::String saveLiveMixerControls()',start);
  const restore=main.slice(start,end);
  assert.match(restore,/const bool savedMainRequested=doc\.resumeMain\.value_or\(false\)/);
  assert.ok(restore.indexOf('savedMainRequested=')<restore.indexOf('std::move(doc)'));
@@ -338,6 +342,12 @@ test('authorized MAIN rollback and saved explicit resume do not depend on captur
  // existing ASIO4ALL exception) permits arming without capture.
  assert.match(restore,/const bool legacyAggregate=armix::session::MixerDeviceBindingPolicy::isAsio4All\(doc.binding\)/);
  assert.ok(restore.indexOf('legacyAggregate=')<restore.indexOf('std::move(doc)'));
+ // The shared completion must apply saved MAIN intent only after accepted
+ // publication, whether the synchronous or isolated path supplies the result.
+ assert.match(restore,/const auto finish=\[this,acceptSessionIdentity,holdMain,usedPrevious,plan,/);
+ assert.match(restore,/if\(error.isNotEmpty\(\)\)\s*\{[\s\S]*?return error;\s*\}\s*mixerSessionRecoveryPending_=false;/);
+ assert.match(restore,/failure=live\.restoreNativeMixerSession\([\s\S]*?&factory\);\s*\}\s*const auto result=finish\(failure\)/);
+ assert.match(restore,/error=engine_\.restoreNativeMixerSession\(std::move\(doc\),states,\s*plan\.replacePristineStartup,nullptr,plan\.bindingMode\);\s*return finish\(error\)/);
  assert.match(restore,/if\(plan.resumeMain\)\s*requestAutomaticMain\(!savedMainRequested &&\s*!\(legacyAggregate&&plan.bindingMode==MixerBindingMode::verifiedAsioRestart\)\)/);
  assert.match(restore,/if\(holdMain\)\s*\{[\s\S]*?engine_\.setMonitorEnabled\(false\)/);
  const auto=main.split('void serviceAutomaticMain()')[1].split('void requestAutomaticMain')[0];
@@ -367,7 +377,11 @@ test('offline edited mixer recovery uses verified active pins rather than stale 
  const restore=main.split('bool finishAudioSetupAndRecoverMixer(')[1].split('const bool bound=engine_.finishManualAudioSetup')[0];
  assert.match(restore,/auto doc=logicalMixer_\.workspace\(\)\.document\(\)/);
  assert.match(restore,/engine_\.restoreNativeMixerSession\(std::move\(doc\),states,false,nullptr,bindingMode\)/);
- assert.match(restore,/if\(resume && !operatorOutputMuted_\)requestAutomaticMain\(false\)/);
+ assert.match(restore,/return finishOfflineMixerRebind\(error,id,resume\)/);
+ const accept=main.split('bool finishOfflineMixerRebind(')[1].split('bool finishAudioSetupAndRecoverMixer(')[0];
+ assert.ok(accept.indexOf('return false;')<accept.indexOf('retainedOfflineFxActive_=false'));
+ assert.match(accept,/if\(resume && !operatorOutputMuted_\)requestAutomaticMain\(false\)/);
+ assert.match(recovery,/safe->finishOfflineMixerRebind\(failure,id,resume\)/);
 });
 
 test('silent track and standalone AUX creation keep both output gates and existing secondary recovery lease',()=>{
@@ -692,7 +706,7 @@ test('fenced callbacks publish liveness without PCM or bypassing endpoint author
  assert.doesNotMatch(suppressed,/dryRoutingLab_\.process|resumeVerifiedDirectRoute\(|setMonitorEnabled\(/);
  const offline=main.split('void serviceRetainedOfflineRecovery()')[1].split('void serviceAsioMixerRestart()')[0];
  assert.match(offline,/engine_\.directCallbackCount\(\)/);
- assert.match(offline,/!engine_\.verifiedRetainedWasapiReturn\(\)/);
+ assert.match(offline,/!engine_\.verifiedRetainedWasapiReturn\(true\)/);
 });
 
 test('spontaneous ASIO epoch loss parks STREAM only for the exact retained workspace/source and rekeys after verified reattach',()=>{
@@ -738,9 +752,15 @@ test('same durable offline workspace retains STREAM through edits, but replaceme
  assert.match(policy,/sameWorkspace && capturedEpoch!=0 && capturedEpoch==retainedEpoch/);
  assert.match(policy,/source==0 \|\| sourceEligible/);
  const offline=main.split('void serviceRetainedOfflineRecovery()')[1].split('void serviceAsioMixerRestart()')[0];
- assert.ok(offline.indexOf('auto stream=retainedSecondaryContinuity()')<offline.indexOf('finishAudioSetupAndRecoverMixer(mode,true)'));
- assert.ok(offline.indexOf('finishAudioSetupAndRecoverMixer(mode,true)')<offline.indexOf('retokenOfflineSecondaryIntent'));
- assert.match(offline,/streamGeneration==secondaryRetry_\.generation\(\)&&!pendingSecondaryStop_/);
+ assert.ok(offline.indexOf('auto stream=retainedSecondaryContinuity()')<offline.indexOf('auto finish='));
+ const finish=offline.slice(offline.indexOf('auto finish='),offline.indexOf('if(vendor){'));
+ assert.ok(finish.indexOf('if(restored)')<finish.indexOf('resumeRecoveredOfflineStream'));
+ const resume=main.split('void resumeRecoveredOfflineStream(')[1].split('void serviceRetainedOfflineRecovery()')[0];
+ assert.match(resume,/engine_\.retokenOfflineSecondaryIntent\(stream->intent,stream->epoch,epoch\)/);
+ assert.match(resume,/streamGeneration==secondaryRetry_\.generation\(\)&&!pendingSecondaryStop_/);
+ assert.match(offline,/finish\(finishAudioSetupAndRecoverMixer\(mode,true\)\)/);
+ assert.ok(offline.indexOf('live.restoreNativeMixerSession(std::move(job->doc)')<offline.indexOf('safe->finishOfflineMixerRebind(failure,id,resume)'));
+ assert.match(offline,/const bool restored=safe->finishOfflineMixerRebind\(failure,id,resume\);[\s\S]*?finish\(restored,failure\)/);
  assert.doesNotMatch(offline,/restoreSecondaryOutput\(|enableSecondaryOutput\(/);
  const retoken=engine.split('bool retokenOfflineSecondaryIntent(')[1].split('bool verifiedMainPlaybackObserved()')[0];
  assert.match(retoken,/!sameRetainedAsioDriver\(\)/);
@@ -957,4 +977,108 @@ test('a contained FX exception never revokes verified MAIN or STREAM continuatio
  const resume=save.split('const auto mayResume=[&]{')[1].split('};')[0];
  assert.doesNotMatch(resume,/hasRuntimeFxFault\(\)/);
  assert.match(resume,/mayResumeCapturedMain\(monitoring,epoch,revision,operatorOutputMuted_\)/);
+});
+
+test('formerly-live format Apply stages retained isolated owners with one terminal receipt and verified rollback',()=>{
+ const apply=main.split('void applyCustomAudioDevice(')[1].split('void chooseImport')[0];
+ assert.match(apply,/previousMixerBound&&mode!=MixerBindingMode::exact&&\s*!Apply::isMappingOnly\(prepared\)/);
+ assert.match(apply,/pendingLiveApplyLease_\.emplace\(std::move\(applying\)\)/);
+ assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,/);
+ const completion=apply.split('const auto finishLiveApply=')[1].split('bool liveApplyDeferred=')[0];
+ assert.ok(completion.indexOf('ownsBinding&&!automaticDriverLifecycleBlocked()')<completion.indexOf('rollbackVerified('));
+ assert.ok(completion.indexOf('pendingLiveApplyLease_.reset()')<completion.indexOf('finishApply({Apply::Outcome::accepted'));
+ assert.match(completion,/if\(restored\)/);
+ assert.match(completion,/Retained mixer rollback could not be verified/);
+ assert.match(completion,/mixerSessionStatus_="RESTORE_REJECTED"/);
+ const stage=main.split('if(liveApplyCompletion&&liveApplyDeferred&&checkpoint.source==Recovery::Source::retained')[1]
+    .split('if(allowDeferredStartup&&')[0];
+ assert.match(stage,/Binding::apply\(preflight,inspection.live/);
+ assert.match(stage,/mixerSessionWorker_\.rackArchive\(/);
+ assert.match(stage,/job->batch.stage\(job->doc,job->states,executable,rate,frames/);
+ assert.match(stage,/currentStamp.resumeMain=stamp.resumeMain/);
+ assert.match(stage,/liveApplyCompletion\("Audio binding changed during isolated Apply",false\)/);
+ assert.ok(stage.indexOf('if(!ownsBinding)')<stage.indexOf('live.restoreNativeMixerSession'));
+ assert.match(stage,/live.restoreNativeMixerSession\(std::move\(job->doc\),job->states,\s*plan.replacePristineStartup,nullptr,plan.bindingMode,&factory\)/);
+ assert.match(stage,/\*liveApplyDeferred=true/);
+ assert.match(coordinator,/return rollbackVerified\(manager,plan,hooks\)/);
+ assert.match(coordinator,/activePurpose\(\)!=Purpose::explicitApply \|\| isMappingOnly\(plan\)/);
+});
+
+test('live Apply obtains fresh retained FX receipts cooperatively before isolated staging',()=>{
+ const start=main.split('juce::String beginLiveApplyCapture(')[1].split('bool finishAudioSetupAndRecoverMixer(')[0];
+ assert.match(start,/engine_\.beginRetainedMixerCapture\(job->capture\)/);
+ assert.match(start,/scheduleLiveApplyCapture\(std::move\(job\)\)/);
+ const step=main.split('void serviceLiveApplyCapture(')[1].split('juce::String beginLiveApplyCapture(')[0];
+ assert.match(step,/if\(!pendingLiveApplyLease_\)return/);
+ assert.ok(step.indexOf('liveApplyCaptureCurrent(*job)')<step.indexOf('engine_.stepRetainedMixerCapture'));
+ const poll=main.split('bool liveApplyCaptureCurrent(')[1].split('bool ownsLiveApplyCapture(')[0];
+ assert.doesNotMatch(poll,/inspectNativeMixerSessionBinding|devices\(\)|getCurrentAudioDevice/);
+ assert.match(step,/if\(!done\)\{scheduleLiveApplyCapture\(job\);return;\}\s*if\(!ownsLiveApplyCapture\(\*job\)\)/);
+ assert.match(step,/monotonicMilliseconds\(\)-job->startedMs>=8000/);
+ assert.match(step,/if\(!done\)\{scheduleLiveApplyCapture\(job\);return;\}/);
+ assert.match(step,/restoreSavedMixerSession\(false,job->mode,false,job->complete,\s*&deferred,&job->capture\)/);
+ assert.match(step,/if\(!deferred\)job->complete\(result,true\)/);
+ const read=main.split('doc,states,[this,capturedRetained]')[1].split('if(checkpoint.source')[0];
+ assert.match(read,/retainedDoc=std::move\(capturedRetained->document\)/);
+ assert.match(read,/retainedStates=std::move\(capturedRetained->states\)/);
+ assert.match(read,/retainedDoc.hotkeys=hotkeys_.sessionEntries\(\)/);
+ const outer=main.split('bool finishAudioSetupAndRecoverMixer(')[1].split('std::uint64_t asioRecoveryEpoch_')[0];
+ assert.match(outer,/beginLiveApplyCapture\(bindingMode,std::move\(liveApplyCompletion\)\)/);
+ assert.doesNotMatch(step,/Thread::sleep|sleep_for/);
+});
+
+test('ChannelId Show uses canonical mixer document, exact binding and existing FX worker',()=>{
+ const worker=read('src/NativeShowSaveWorker.h'),store=read('src/NativeMixerSessionStore.h');
+ assert.match(worker,/launchChannel\(juce::File studio,session::MixerSessionDocument document/);
+ assert.match(worker,/store\.commit\(\*channelDocument_,blobs_,&result\.snapshotId\)/);
+ assert.match(worker,/canonical\.load\(doc,result\.loadedStates,&result\.snapshotId\)/);
+ assert.match(worker,/canonical\.recoverPrevious\(doc,result\.loadedStates\)/);
+ assert.match(store,/readGeneration\(root_\.getChildFile\("versions"\)\.getChildFile\(pointer\),doc,unused,false\)/);
+ const save=main.split('void captureChannelShow(')[1].split('void recallChannelShow(')[0];
+ assert.match(save,/engine_\.prepareQualifiedRuntimeStateCapture\(\)/);
+ assert.match(save,/engine_\.captureNativeMixerSession\(doc,states\)/);
+ assert.doesNotMatch(save,/closeAllPluginEditors\(/);
+ assert.match(main,/closeAllPluginEditors\(\);\s*stopOrbit\(\);\s*captureChannelShow\(/);
+ assert.match(save,/doc\.resumeMain=false/);
+ assert.match(save,/nativeShowWorker_\.launchChannel/);
+ const recall=main.split('void recallChannelShow(')[1].split('// File paths never authorize')[0];
+ assert.match(recall,/job->batch\.stage/);
+ assert.match(recall,/Binding::sameOutputs\(current\.outputs,binding\.outputs\)/);
+ assert.match(recall,/finishPhysicalMixerOpen\(error,std::move\(doc\),states/);
+ assert.match(main,/setOutputHoldReason\("SHOW_RECALL"\)/);
+ assert.match(main,/if\(result\.ok\(\)&&result\.channelDocument\)/);
+});
+
+test('explicit device mutation journals before driver code and clears only after verified profile readback',()=>{
+ const guard=read('src/StartupVst3RecoveryGuard.h');
+ assert.match(guard,/bool armExplicitRetry\(\) \{\s*if\(!safePaths\(\)\)return false;\s*if\(interrupted\(\)\)return marker_\.existsAsFile\(\);/);
+ const apply=main.split('void applyCustomAudioDevice(')[1].split('// A Windows native Explorer picker')[0];
+ assert.ok(apply.indexOf('if(journaled&&!armExplicitDeviceTransaction())')<apply.indexOf('deviceApply_.execute(engine_.devices(),prepared'));
+ assert.match(apply,/const bool journaled=!Apply::isMappingOnly\(prepared\)/);
+ assert.match(apply,/finishExplicitDeviceTransaction\(result.state==Apply::Outcome::accepted\|\|\s*result.state==Apply::Outcome::restored,priorDeviceQuarantine\|\|!readDevice\)/);
+ const finish=main.split('void finishExplicitDeviceTransaction(')[1].split('bool armStartupDeviceOpen()')[0];
+ assert.ok(finish.indexOf('if(preservePrior||automaticDriverLifecycleBlocked())return;')<finish.indexOf('startupDeviceGuard_.complete()'));
+ assert.match(finish,/if\(verified\)\{[\s\S]*?startupDeviceRecoveryClearing_=true;\s*return;/);
+ assert.match(main,/if\(!armExplicitDeviceTransaction\(\)\)return emitNotice\(startupError_,true\);/);
+ const save=main.split('void persistApprovedAudioSettings(')[1].split('void timerCallback() override')[0];
+ assert.match(save,/profile\.loadFileAsString\(\)!=text\|\|!startupDeviceGuard_\.complete\(\)/);
+});
+test('canonical session manifest validates each owner once and commit verifies without retaining redundant blob copies',()=>{
+ const doc=read('src/NativeMixerSessionDocument.h'),store=read('src/NativeMixerSessionStore.h');
+ assert.match(doc,/for\(const auto& fxRow:doc\.inserts\)\{\s*const auto\* ch=doc\.roster\.find\(fxRow\.channel\)/);
+ assert.match(doc,/auto& slot=slotCounts\[fxRow\.channel\.value\]/);
+ assert.match(store,/readGeneration\(stage,reread,copies,true,false\)/);
+ assert.match(store,/readGeneration\(versions\.getChildFile\(previous\),older,oldStates,true,false\)/);
+ assert.match(store,/if\(retainBlobs\)binaries\.push_back\(std::move\(blob\)\)/);
+});
+
+test('deep Windows Show roots retain full SHA verification with bounded compact blob paths',()=>{
+ const store=read('src/NativeMixerSessionStore.h');
+ assert.match(store,/getNumBytesAsUTF8\(\)\+1u\+68u\+32u>=260u/);
+ assert.match(store,/stage\.getChildFile\("blob-layout"\)\.replaceWithText\("ordinal-v1\\n"\)/);
+ assert.match(store,/return a->sha256<b->sha256/);
+ assert.match(store,/blobFileName\(state.sha256,i,compact\)/);
+ assert.match(store,/blobFileName\(hash,ordinal\+\+,compact\)/);
+ assert.match(store,/mode.trim\(\)!="ordinal-v1"\)return "Invalid mixer blob layout"/);
+ assert.match(store,/juce::SHA256\(blob.bytes\).toHexString\(\)!=hash/);
 });

@@ -1,0 +1,562 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include "../../src/RuntimeVst3GraphProcessor.h"
+#include "../../engine/core/DynamicChannelFxLeaseBank.h"
+#include "../../src/RuntimeVst3SessionRestoreBatch.h"
+#include "../../src/NativeMixerSessionStore.h"
+#include <cassert>
+#include <iostream>
+#include <array>
+#include <cmath>
+#include <objbase.h> // COM apartment API; not guaranteed by JUCE/lean Windows headers.
+
+using namespace armix::vst;
+using namespace std::chrono_literals;
+using Host=RuntimeFxHost<RuntimeVst3Shared::maxFrames>;
+using Box=RuntimeFxMailbox<RuntimeVst3Shared::maxFrames>;
+template<class Predicate>
+static void await(Predicate&& predicate,std::chrono::milliseconds budget=10s) {
+    const auto deadline=std::chrono::steady_clock::now()+budget;
+    while(!predicate()){
+        assert(std::chrono::steady_clock::now()<deadline);
+        std::this_thread::sleep_for(1ms);
+    }
+}
+static bool slotState(const Box& box,Box::State state){
+    for(const auto& slot:box.slots)
+        if(slot.state.load(std::memory_order_acquire)==state)return true;
+    return false;
+}
+static void exact(const std::array<float,64>& b,float value){
+    for(float sample:b)assert(std::abs(sample-value)<1.e-6f);
+}
+// Preparation also happens in a separate process. The test host itself
+// never instantiates the VST3 DLL. Use a real JUCE host state, not raw fixture
+// bytes, and validate its restoration in a different worker process.
+static int prepareFixture(const juce::String& module,const juce::File& directory){
+    juce::AudioPluginFormatManager formats;
+    formats.addFormat(std::make_unique<juce::VST3PluginFormat>());
+    juce::OwnedArray<juce::PluginDescription> descriptions;
+    const auto bundle=juce::File(module);
+    std::cerr<<"Fixture bundle: "<<bundle.getFullPathName()<<"\n";
+    assert(bundle.exists()&&bundle.hasFileExtension(".vst3"));
+    formats.getFormat(0)->findAllTypesForFile(descriptions,bundle.getFullPathName());
+    std::cerr<<"Discovered fixture descriptions: "<<descriptions.size()<<"\n";
+    assert(descriptions.size()==1);
+    const auto& desc=*descriptions[0];
+    juce::String error;
+    auto plugin=formats.createPluginInstance(desc,48000.,64,error);
+    if(!plugin)std::cerr<<"Fixture instantiation error: "<<error<<"\n";
+    assert(plugin);
+    const auto layoutError=prepareStereoEffectLayout(*plugin);
+    if(layoutError.isNotEmpty())std::cerr<<"Fixture layout error: "<<layoutError<<"\n";
+    assert(layoutError.isEmpty());
+    plugin->setRateAndBufferSizeDetails(48000.,64);
+    plugin->prepareToPlay(48000.,64);
+    auto& params=plugin->getParameters();
+    assert(params.size()>=1);
+    juce::AudioProcessorParameter* gain=nullptr;
+    for(auto* param:params)if(param->getName(128)=="Gain")gain=param;
+    assert(gain);
+    assert(directory.getChildFile("parameter-index.txt").replaceWithText(juce::String(gain->getParameterIndex())));
+    gain->setValueNotifyingHost(.75f);
+    juce::MemoryBlock state;plugin->getStateInformation(state);
+    assert(state.getSize()>0);
+    assert(directory.getChildFile("description.xml").replaceWithText(desc.createXml()->toString()));
+    assert(directory.getChildFile("state.bin").replaceWithData(state.getData(),state.getSize()));
+    plugin->releaseResources();
+    return 0;
+}
+int main(int argc,char** argv){
+    juce::ScopedJuceInitialiser_GUI gui;
+    const auto com=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+    struct Com {HRESULT hr;~Com(){if(SUCCEEDED(hr))CoUninitialize();}} apartment{com};
+    juce::StringArray args;
+    for(int i=1;i<argc;++i)args.add(juce::String::fromUTF8(argv[i]));
+    if(RuntimeVst3Worker::isWorker(args)){
+        auto worker=RuntimeVst3Worker::start(args);
+        if(!worker)return 2;
+        juce::MessageManager::getInstance()->runDispatchLoop();
+        return 0;
+    }
+    if(args.size()==3&&args[0]=="--prepare-fixture")
+        return prepareFixture(args[1],juce::File(args[2]));
+    assert(args.size()==1||args.size()==2);
+    const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
+    const auto workerExecutable=args.size()==2?juce::File(args[1]):executable;
+    assert(workerExecutable.existsAsFile());
+    auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getChildFile("arsonmix-real-vst3-test-"+juce::Uuid().toString());
+    assert(dir.createDirectory().wasOk());
+    struct Cleanup{juce::File dir;~Cleanup(){dir.deleteRecursively();}} cleanup{dir};
+    juce::ChildProcess prepare;
+    // CTest supplies a path ending in /../.., which is not a VST3
+    // identifier. Resolve it before crossing the process/format boundary.
+    const auto bundle=juce::File(args[0]);
+    assert(bundle.exists()&&bundle.hasFileExtension(".vst3"));
+    assert(prepare.start({executable.getFullPathName(),"--prepare-fixture",
+        bundle.getFullPathName(),dir.getFullPathName()},
+        juce::ChildProcess::wantStdOut|juce::ChildProcess::wantStdErr));
+    if(!prepare.waitForProcessToFinish(20000)){prepare.kill();assert(false&&"fixture preparation timed out");}
+    std::cerr<<prepare.readAllProcessOutput()<<std::endl;
+    const auto exitCode=prepare.getExitCode();
+    if(exitCode!=0)std::cerr<<"Fixture preparation child exit code: "<<exitCode<<std::endl;
+    assert(exitCode==0);
+    auto xml=juce::XmlDocument::parse(dir.getChildFile("description.xml"));
+    juce::PluginDescription desc;
+    assert(xml&&desc.loadFromXml(*xml));
+    juce::MemoryBlock state;
+    assert(dir.getChildFile("state.bin").loadFileAsData(state)&&state.getSize()>0);
+
+    RuntimeVst3Process first;
+    assert(first.start(workerExecutable,desc,48000.,64,state));
+    await([&]{return first.serviceStartup();},15s);
+    assert(first.shared()->latency.load()==0);
+    assert(first.shared()->editorAvailable.load()==1);
+    const auto index=static_cast<std::uint32_t>(dir.getChildFile("parameter-index.txt").loadFileAsString().getIntValue());
+    assert(index<first.shared()->parameterCount.load());
+    using CR=RuntimeVst3Process::ControlResult;
+    const auto control=[&](RuntimeVst3Process& worker,RuntimeVst3Shared::Control command,float value=0.f){
+        assert(worker.beginControl(command,index,value));
+        assert(!worker.beginControl(command,index,value)); // no overwrite
+        RuntimeVst3Process::ControlReceipt result;
+        await([&]{result=worker.pollControl();return result.result!=CR::pending;});
+        assert(result.result==CR::accepted&&result.sequence>0);
+        return result;
+    };
+    assert(control(first,RuntimeVst3Shared::openEditor).result==CR::accepted);
+    assert(first.shared()->editorOpen.load()==1);
+    assert(control(first,RuntimeVst3Shared::openEditor).result==CR::accepted); // focus/reuse
+    assert(control(first,RuntimeVst3Shared::closeEditor).result==CR::accepted);
+    assert(first.shared()->editorOpen.load()==0);
+    assert(control(first,RuntimeVst3Shared::closeEditor).result==CR::accepted); // idempotent
+    assert(first.serviceMessageHealth());
+    assert(std::abs(control(first,RuntimeVst3Shared::readParameter).value-.75f)<1.e-6f);
+    assert(std::abs(control(first,RuntimeVst3Shared::writeParameter,.5f).value-.5f)<1.e-6f);
+    auto captured=control(first,RuntimeVst3Shared::captureState).state;
+    assert(captured.getSize()>0);
+    assert(std::abs(control(first,RuntimeVst3Shared::writeParameter,.75f).value-.75f)<1.e-6f);
+    assert(!first.beginControl(RuntimeVst3Shared::writeParameter,index,1.5f));
+    Host host(first.shared()->pcm,64,Host::Fallback::alignedDry,first.shared()->latency.load());
+    assert(host.latencySamples()==64);
+    std::array<float,64> l{},r{};
+    l.fill(.125f);r.fill(-.125f);
+    assert(host.render(l.data(),r.data(),64).result==Host::Result::priming);
+    await([&]{return slotState(first.shared()->pcm,Box::ready);});
+    l.fill(.9375f);r.fill(-.25f);
+    assert(host.render(l.data(),r.data(),64).result==Host::Result::wet);
+    exact(l,.375f);exact(r,-.375f); // restored gain=3, not default gain=2
+    await([&]{return slotState(first.shared()->pcm,Box::processing);});
+    float prevL=.9375f,prevR=-.25f;
+    for(int i=0;i<10000;++i){
+        const float next=(i&1)?.125f:.5f;l.fill(next);r.fill(-next);
+        const auto receipt=host.render(l.data(),r.data(),64);
+        assert(receipt.result==Host::Result::fallback&&!receipt.submitted);
+        exact(l,prevL);exact(r,prevR);prevL=next;prevR=-next;
+    }
+    assert(host.fault()==Host::Fault::missedDeadline);
+    assert(first.stopWorker()&&!first.running());
+    // Replacement uses a fresh process, same logical host and dry timeline.
+    RuntimeVst3Process second;
+    assert(second.start(workerExecutable,desc,48000.,64,captured));
+    await([&]{return second.serviceStartup();},15s);
+    assert(std::abs(control(second,RuntimeVst3Shared::readParameter).value-.5f)<1.e-6f);
+    assert(host.replaceFaultedMailbox(second.shared()->pcm,second.shared()->latency.load()));
+    l.fill(.125f);r.fill(-.125f);
+    auto recovery=host.render(l.data(),r.data(),64);
+    assert(recovery.result==Host::Result::fallback&&recovery.submitted);
+    exact(l,prevL);exact(r,prevR);
+    await([&]{return slotState(second.shared()->pcm,Box::ready);});
+    l.fill(-.9375f);r.fill(.25f);
+    assert(host.render(l.data(),r.data(),64).result==Host::Result::wet);
+    exact(l,.25f);exact(r,-.25f); // actual captured worker state, restored in replacement
+    await([&]{return !second.running();});
+    l.fill(.25f);r.fill(-.25f);
+    assert(host.render(l.data(),r.data(),64).result==Host::Result::fallback);
+    exact(l,-.9375f);exact(r,.25f);
+    assert(host.fault()==Host::Fault::missedDeadline);
+    // Restore through the actual session staging factory using a fixture
+    // scan cache, with no vendor DLL admitted in the parent process.
+    {
+        using Restore=armix::vst::RuntimeVst3SessionRestoreBatch;
+        armix::vst::DescriptionCache cache(dir.getChildFile("cache"));
+        juce::OwnedArray<juce::PluginDescription> descriptions;
+        descriptions.add(new juce::PluginDescription(desc));cache.remember(descriptions);
+        armix::session::MixerSessionDocument doc;
+        armix::shows::BinaryState binary;
+        binary.bytes=captured;binary.sha256=juce::SHA256(binary.bytes).toHexString();
+        armix::session::StoredInsert insert;
+        insert.channel=armix::mixer::ChannelId{11};insert.slot=0;insert.catalogId="fixture.runtime";
+        insert.path=desc.fileOrIdentifier;insert.uid=desc.uniqueId;insert.name=desc.name;
+        insert.instanceId="g5c-11";insert.sha256=binary.sha256;
+        doc.inserts.push_back(insert);
+        auto clone=insert;clone.slot=1;clone.instanceId="g5c-12";
+        doc.inserts.push_back(clone); // identical blob, separate worker/owner
+        // Exact Show container round-trip with a real VST3 state, a dynamic
+        // group, and stable EdgeIds, before staging the actual worker owners.
+        using namespace armix::mixer;
+        doc.id="11111111-2222-4333-8444-555555555555";
+        doc.savedMs=1762520000000LL;doc.acceptedRevision=52;doc.resumeMain=false;
+        doc.binding={"ASIO","Fixture ASIO","Fixture ASIO","3","3",48000.,64};
+        doc.outputs={2,0,1,-1,-1,false};
+        doc.request.physicalInputs=2;doc.request.maxFrames=64;
+        doc.request.sources.push_back({{11},0,1,true});
+        ChannelStripDefinition input,group,main;
+        input.id={11};input.role=ChannelRole::input;input.name="Vocal";
+        input.format=ProcessingFormat::stereo;
+        input.insertCatalogIds={"fixture.runtime","fixture.runtime"};
+        input.sends.push_back({{12},1.f,false,0.f,true,100});
+        group.id={12};group.role=ChannelRole::group;group.name="Vocal Group";
+        group.format=ProcessingFormat::stereo;
+        group.sends.push_back({{15},1.f,false,0.f,true,101});
+        main.id={15};main.role=ChannelRole::main;main.name="MAIN";
+        main.format=ProcessingFormat::stereo;
+        doc.legacyIds.inputs[0]=input.id;doc.legacyIds.main=main.id;
+        const std::vector<ChannelStripDefinition> rows{input,group,main};
+        assert(doc.roster.restoreExact(doc.acceptedRevision,rows));
+        const auto showFolder=dir.getChildFile("Shows").getChildFile("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
+        armix::session::NativeMixerSessionStore showStore(showFolder);
+        juce::String originalGeneration,versionGeneration,readGeneration;
+        const auto showCommitError=showStore.commit(doc,{binary},&originalGeneration);
+        if(showCommitError.isNotEmpty())
+            std::cerr<<"Canonical Show commit: "<<showCommitError<<" | root="
+                     <<showFolder.getFullPathName()<<" | uid="<<insert.uid
+                     <<" | JSON="<<armix::session::Codec::encode(doc)<<std::endl;
+        assert(showCommitError.isEmpty());
+        const auto original=armix::session::Codec::encode(doc);
+        auto versionDocument=doc;versionDocument.masterGain=.4f;versionDocument.savedMs+=1000;
+        assert(showStore.commit(versionDocument,{binary},&versionGeneration).isEmpty());
+        assert(versionGeneration!=originalGeneration);
+        armix::session::MixerSessionDocument inspected,restoredDocument;
+        std::vector<armix::shows::BinaryState> binaries;
+        assert(showStore.inspectGeneration(false,inspected).isEmpty()&&inspected.masterGain==.4f);
+        assert(showStore.load(restoredDocument,binaries,&readGeneration).isEmpty());
+        assert(readGeneration==versionGeneration&&restoredDocument.masterGain==.4f);
+        assert(showStore.recoverPrevious().isNotEmpty()); // valid HEAD wins
+        const auto generation=showFolder.getChildFile("MixerSession").getChildFile("versions")
+            .getChildFile(versionGeneration);
+        const auto blobRoot=generation.getChildFile("blobs");
+        const auto marker=generation.getChildFile("blob-layout");
+        const bool compact=blobRoot.getFullPathName().getNumBytesAsUTF8()+1u+68u+32u>=260u;
+        assert(marker.existsAsFile()==compact);
+        if(compact)assert(marker.loadFileAsString().trim()=="ordinal-v1");
+        const auto versionBlob=blobRoot.getChildFile(compact?juce::String("0.bin"):binary.sha256+".bin");
+        assert(versionBlob.existsAsFile()&&versionBlob.appendText("CORRUPTED"));
+        assert(showStore.load(restoredDocument,binaries).isNotEmpty());
+        assert(restoredDocument.masterGain==.4f&&binaries.size()==1&&binaries[0].bytes==binary.bytes);
+        assert(showFolder.getChildFile("MixerSession").getChildFile("HEAD").replaceWithText("damaged"));
+        assert(showStore.recoverPrevious(restoredDocument,binaries).isEmpty());
+        assert(armix::session::Codec::encode(restoredDocument)==original);
+        assert(binaries.size()==1&&binaries.front().bytes==binary.bytes);
+        doc=std::move(restoredDocument); // actual recalled canonical state
+        std::cout<<"CANONICAL_CHANNELID_SHOW_GENERATION_RECOVERY_PASS\n";
+        Restore batch;
+        juce::String error;
+        std::thread io([&]{error=batch.stage(doc,binaries,workerExecutable,48000.,64,
+            [](const juce::String&){return false;},cache);});
+        io.join();assert(error.isEmpty());
+        std::unique_ptr<juce::AudioProcessor> restored,restoredClone;
+        auto wrong=insert;wrong.slot=1;
+        assert(batch.take(wrong,binary,restored).isNotEmpty()&&!restored);
+        assert(batch.take(insert,binary,restored).isEmpty()&&restored);
+        assert(batch.take(insert,binary,restored).isNotEmpty()); // one-use lease
+        assert(batch.take(clone,binary,restoredClone).isEmpty()&&restoredClone);
+        auto* cloneProxy=dynamic_cast<RuntimeVst3GraphProcessor*>(restoredClone.get());
+        assert(cloneProxy&&cloneProxy->activeSharedForControl()!=
+            dynamic_cast<RuntimeVst3GraphProcessor*>(restored.get())->activeSharedForControl());
+        Restore bad;
+        auto invalid=doc;invalid.inserts[1].instanceId=insert.instanceId;
+        assert(bad.stage(invalid,binaries,workerExecutable,48000.,64,
+            [](const juce::String&){return false;},cache).isNotEmpty());
+        std::unique_ptr<juce::AudioProcessor> absent;
+        assert(bad.take(insert,binary,absent).isNotEmpty()&&!absent);
+        auto* proxy=dynamic_cast<RuntimeVst3GraphProcessor*>(restored.get());
+        assert(proxy&&proxy->getLatencySamples()==128);
+        juce::AudioBuffer<float> pcm(2,64);juce::MidiBuffer midi;
+        for(int block=0;block<4;++block){
+            for(int i=0;i<64;++i){pcm.setSample(0,i,.125f);pcm.setSample(1,i,-.125f);}
+            proxy->processBlock(pcm,midi);
+            await([&]{return slotState(proxy->activeSharedForControl()->pcm,Box::ready);});
+        }
+        assert(std::abs(pcm.getSample(0,63)-.25f)<1.e-6f);
+        assert(std::abs(pcm.getSample(1,63)+.25f)<1.e-6f);
+        std::cout<<"ISOLATED_SESSION_PREPARED_IDENTITY_AND_RESTORED_PCM_PASS\n";
+        // Portable rack import must use the same isolated owner path, with
+        // distinct workers even when two slots contain the same state blob.
+        armix::storage::FxRackFile rack;
+        armix::storage::FxState fx;
+        fx.catalogId=insert.catalogId;fx.path=insert.path;fx.uid=insert.uid;
+        fx.name=insert.name;fx.binary=binary.bytes;
+        rack.effects.push_back(fx);rack.effects.push_back(fx);
+        Restore rackBatch;
+        std::thread rackIo([&]{error=rackBatch.stageRack(rack,insert.channel,
+            workerExecutable,48000.,64,[](const juce::String&){return false;},cache);});
+        rackIo.join();assert(error.isEmpty());
+        std::unique_ptr<juce::AudioProcessor> rackFirst,rackSecond;
+        auto rackInsert=insert; rackInsert.instanceId.clear();
+        auto wrongRack=rackInsert;wrongRack.bypass=true;
+        assert(rackBatch.takeRack(wrongRack,binary,rackFirst).isNotEmpty()&&!rackFirst);
+        assert(rackBatch.takeRack(rackInsert,binary,rackFirst).isEmpty()&&rackFirst);
+        assert(rackBatch.takeRack(rackInsert,binary,rackSecond).isNotEmpty()&&!rackSecond);
+        rackInsert.slot=1;
+        assert(rackBatch.takeRack(rackInsert,binary,rackSecond).isEmpty()&&rackSecond);
+        auto* firstRack=dynamic_cast<RuntimeVst3GraphProcessor*>(rackFirst.get());
+        auto* secondRack=dynamic_cast<RuntimeVst3GraphProcessor*>(rackSecond.get());
+        assert(firstRack&&secondRack&&firstRack->activeSharedForControl()!=secondRack->activeSharedForControl());
+        for(int block=0;block<4;++block){
+            for(int i=0;i<64;++i){pcm.setSample(0,i,.125f);pcm.setSample(1,i,-.125f);}
+            firstRack->processBlock(pcm,midi);
+            await([&]{return slotState(firstRack->activeSharedForControl()->pcm,Box::ready);});
+        }
+        assert(std::abs(pcm.getSample(0,63)-.25f)<1.e-6f);
+        assert(std::abs(pcm.getSample(1,63)+.25f)<1.e-6f);
+        assert(firstRack->preparedQuantumMatches(64)&&!firstRack->preparedQuantumMatches(128));
+        // A retained detached worker can capture current state with zero
+        // additional audio callbacks; use it to prepare a different quantum.
+        using Fresh=RuntimeVst3GraphProcessor::FreshState;
+        await([&]{return firstRack->prepareDetachedStateCapture()==Fresh::ready;});
+        juce::MemoryBlock detached;
+        firstRack->getStateInformation(detached);
+        assert(!detached.isEmpty());
+        armix::shows::BinaryState changed{juce::SHA256(detached).toHexString(),detached};
+        auto changedDoc=doc;
+        changedDoc.inserts.resize(1);changedDoc.inserts[0].sha256=changed.sha256;
+        Restore changedBatch;
+        const std::vector<armix::shows::BinaryState> changedStates{changed};
+        std::thread changedIo([&]{error=changedBatch.stage(changedDoc,changedStates,workerExecutable,
+            44100.,128,[](const juce::String&){return false;},cache);});
+        changedIo.join();assert(error.isEmpty());
+        std::unique_ptr<juce::AudioProcessor> changedOwner;
+        assert(changedBatch.take(changedDoc.inserts[0],changed,changedOwner).isEmpty());
+        auto* changedProxy=dynamic_cast<RuntimeVst3GraphProcessor*>(changedOwner.get());
+        assert(changedProxy&&changedProxy->preparedQuantumMatches(128)&&
+            changedProxy->getSampleRate()==44100.&&changedProxy->getLatencySamples()==256);
+        juce::AudioBuffer<float> changedPcm(2,128);
+        for(int block=0;block<4;++block){
+            for(int i=0;i<128;++i){changedPcm.setSample(0,i,.125f);changedPcm.setSample(1,i,-.125f);}
+            changedProxy->processBlock(changedPcm,midi);
+            await([&]{return slotState(changedProxy->activeSharedForControl()->pcm,Box::ready);});
+        }
+        assert(std::abs(changedPcm.getSample(0,127)-.25f)<1.e-6f);
+        assert(std::abs(changedPcm.getSample(1,127)+.25f)<1.e-6f);
+        std::cout<<"ISOLATED_RACK_RESTORE_PCM_PASS\n";
+        std::cout<<"ISOLATED_DETACHED_CAPTURE_CHANGED_FORMAT_PCM_PASS\n";
+        // 16-frame verified device: graph capacity remains >=32 while
+        // isolated transport and PDC must use the exact physical period.
+        Restore smallBatch;
+        std::thread smallIo([&]{error=smallBatch.stage(changedDoc,changedStates,workerExecutable,
+            48000.,16,[](const juce::String&){return false;},cache);});
+        smallIo.join();assert(error.isEmpty());
+        std::unique_ptr<juce::AudioProcessor> smallOwner;
+        assert(smallBatch.take(changedDoc.inserts[0],changed,smallOwner).isEmpty());
+        auto* smallQuantumProcessor=dynamic_cast<RuntimeVst3GraphProcessor*>(smallOwner.get());
+        assert(smallQuantumProcessor&&smallQuantumProcessor->preparedQuantumMatches(16)&&!smallQuantumProcessor->preparedQuantumMatches(32));
+        assert(smallQuantumProcessor->getLatencySamples()==32&&smallQuantumProcessor->getSampleRate()==48000.);
+        juce::AudioBuffer<float> smallPcm(2,16);
+        for(int block=0;block<10;++block){
+            for(int i=0;i<16;++i){smallPcm.setSample(0,i,.125f);smallPcm.setSample(1,i,-.125f);}
+            smallQuantumProcessor->processBlock(smallPcm,midi);
+            await([&]{return slotState(smallQuantumProcessor->activeSharedForControl()->pcm,Box::ready);});
+        }
+        assert(std::abs(smallPcm.getSample(0,15)-.25f)<1.e-6f);
+        assert(std::abs(smallPcm.getSample(1,15)+.25f)<1.e-6f);
+        std::cout<<"ISOLATED_EXACT_16_FRAME_RESTORE_PCM_PASS\n";
+        // The admitted variable callback path must keep the same worker
+        // and constant PDC through sub-blocks and quantum straddles.
+        const auto* unchangedWorker=smallQuantumProcessor->activeSharedForControl();
+        const std::array<int,7> periods{5,11,7,9,3,16,13};
+        int phase=0;
+        for(int cycle=0;cycle<6;++cycle)for(const auto frames:periods){
+            juce::AudioBuffer<float> part(2,frames);
+            for(int i=0;i<frames;++i){part.setSample(0,i,.125f);part.setSample(1,i,-.125f);}
+            smallQuantumProcessor->processBlock(part,midi);
+            if(phase+frames>=16)
+                await([&]{return slotState(smallQuantumProcessor->activeSharedForControl()->pcm,Box::ready);});
+            phase=(phase+frames)%16;
+            assert(smallQuantumProcessor->fault()==Host::Fault::none);
+            assert(smallQuantumProcessor->activeSharedForControl()==unchangedWorker);
+            for(int i=0;i<frames;++i){
+                assert(std::abs(part.getSample(0,i)-.25f)<1.e-6f);
+                assert(std::abs(part.getSample(1,i)+.25f)<1.e-6f);
+            }
+        }
+        assert(smallQuantumProcessor->getLatencySamples()==32);
+        // An actual oversized callback still revokes queued old wet PCM.
+        juce::AudioBuffer<float> oversizedPcm(2,17);
+        oversizedPcm.clear();smallQuantumProcessor->processBlock(oversizedPcm,midi);
+        assert(smallQuantumProcessor->fault()==Host::Fault::interruptedQuantum&&!smallQuantumProcessor->needsReprepare());
+        assert(oversizedPcm.getMagnitude(0,17)==0.f);
+        for(int i=0;i<10;++i){
+            smallQuantumProcessor->serviceRecovery();
+            assert(!smallQuantumProcessor->replacementOfferedForControl());
+        }
+        // Matching period returns; same existing owner replaces the worker
+        // generation with the last verified state and original PDC.
+        smallPcm.clear();smallQuantumProcessor->processBlock(smallPcm,midi);
+        await([&]{smallQuantumProcessor->serviceRecovery();return smallQuantumProcessor->replacementOfferedForControl();},20s);
+        smallPcm.clear();smallQuantumProcessor->processBlock(smallPcm,midi);
+        smallQuantumProcessor->serviceRecovery();
+        await([&]{return slotState(smallQuantumProcessor->activeSharedForControl()->pcm,Box::ready);});
+        for(int block=0;block<10;++block){
+            for(int i=0;i<16;++i){smallPcm.setSample(0,i,.125f);smallPcm.setSample(1,i,-.125f);}
+            smallQuantumProcessor->processBlock(smallPcm,midi);
+            await([&]{return slotState(smallQuantumProcessor->activeSharedForControl()->pcm,Box::ready);});
+        }
+        assert(smallQuantumProcessor->fault()==Host::Fault::none&&smallQuantumProcessor->getLatencySamples()==32);
+        assert(std::abs(smallPcm.getSample(0,15)-.25f)<1.e-6f);
+        assert(std::abs(smallPcm.getSample(1,15)+.25f)<1.e-6f);
+        std::cout<<"ISOLATED_VARIABLE_QUANTUM_AND_OVERSIZE_RECOVERY_PASS\n";
+    }
+    // Exercise the SAME ChannelId lease bank and FxInstance::render used
+    // by the production mixer, not a second fixture renderer.
+    {
+        using Bank=armix::mixer::DynamicChannelFxLeaseBank;
+        using armix::mixer::ChannelId;
+        auto process=std::make_unique<RuntimeVst3Process>();
+        assert(process->start(workerExecutable,desc,48000.,64,captured));
+        await([&]{return process->serviceStartup();},15s);
+        auto proxy=RuntimeVst3GraphProcessor::create(workerExecutable,desc,48000.,64,
+                                                      captured,std::move(process),Host::Fallback::alignedDry,RuntimeVst3GraphProcessor::QuantumMode::fixed);
+        assert(proxy&&proxy->getLatencySamples()==64);
+        auto* controlOwner=proxy.get();
+        auto lease=std::make_shared<Bank::FxGraph::FxInstance>(
+            std::move(proxy),"fixture.runtime","Runtime fixture",64);
+        Bank bank;
+        Bank::Assignment affected;affected.id=ChannelId{11};affected.inserts.push_back(lease);
+        Bank::Assignment healthy;healthy.id=ChannelId{12};
+        const std::array assignments{affected,healthy};
+        assert(Bank::prepare(1,1,assignments,bank)==Bank::Fault::none);
+        assert(bank.latencySamples(affected.id)==64&&bank.latencySamples(healthy.id)==0);
+        const auto tick=[&](float input){
+            l.fill(input);r.fill(-input);
+            bank(affected.id,l.data(),r.data(),64);
+            std::array<float,64> healthyL{},healthyR{};
+            healthyL.fill(.25f);healthyR.fill(-.5f);
+            bank(healthy.id,healthyL.data(),healthyR.data(),64);
+            exact(healthyL,.25f);exact(healthyR,-.5f);
+            for(std::size_t i=0;i<l.size();++i)
+                assert(std::isfinite(l[i])&&std::isfinite(r[i]));
+        };
+        const auto ready=[&]{
+            await([&]{return slotState(controlOwner->activeSharedForControl()->pcm,Box::ready);});
+        };
+        tick(.125f);ready();
+        tick(.125f);ready();
+        tick(.125f);ready();
+        tick(.9375f); // actual vendor hard-hang input
+        exact(l,.25f);exact(r,-.25f);
+        await([&]{return slotState(controlOwner->activeSharedForControl()->pcm,Box::processing);});
+        tick(.125f);
+        assert(controlOwner->fault()==Host::Fault::missedDeadline&&!lease->processFaulted());
+        assert(std::abs(l.front()-.25f)<.02f); // bounded transition, no step to .9375
+        for(int i=0;i<10000;++i)tick(.125f);
+        exact(l,.125f);exact(r,-.125f);
+        // State save must reject, not accidentally serialize stale checkpoint.
+        juce::MemoryBlock invalidState;
+        assert(!lease->tryCaptureState(invalidState)&&invalidState.isEmpty());
+        await([&]{controlOwner->serviceRecovery();return controlOwner->replacementOfferedForControl();},20s);
+        tick(.125f); // AUDIO accepts fresh mapping
+        controlOwner->serviceRecovery(); // retire old process/mapping after receipt
+        ready();
+        tick(.125f);ready();
+        tick(.125f);ready();
+        tick(.125f);ready();
+        exact(l,.25f);exact(r,-.25f);
+        assert(controlOwner->fault()==Host::Fault::none&&bank.latencySamples(affected.id)==64);
+        assert(bank.ownerForControl(affected.id,0)->get()==lease.get());
+        // Explicit fresh receipt through the actual FxInstance state capture.
+        using Fresh=RuntimeVst3GraphProcessor::FreshState;
+        assert(!lease->tryCaptureState(invalidState)); // no implicit stale snapshot
+        assert(controlOwner->requestFreshState()==Fresh::pending);
+        await([&]{controlOwner->serviceRecovery();return controlOwner->requestFreshState()==Fresh::ready;});
+        juce::MemoryBlock fresh;
+        assert(lease->tryCaptureState(fresh)&&fresh==captured);
+        assert(!lease->tryCaptureState(invalidState)); // receipt is consumed
+        assert(controlOwner->requestFreshState()==Fresh::pending);
+        await([&]{controlOwner->serviceRecovery();return controlOwner->requestFreshState()==Fresh::ready;});
+        // Fresh receipt cannot survive a genuine later worker parameter
+        // revision (simulate its listener's lock-free notification).
+        auto* shared=const_cast<RuntimeVst3Shared*>(controlOwner->activeSharedForControl());
+        shared->parameterRevision.fetch_add(1,std::memory_order_release);
+        assert(!lease->tryCaptureState(invalidState));
+        assert(controlOwner->requestFreshState()==Fresh::pending);
+        await([&]{controlOwner->serviceRecovery();return controlOwner->requestFreshState()==Fresh::ready;});
+        assert(controlOwner->beginEditorOpen());
+        assert(!lease->tryCaptureState(invalidState)); // editor invalidates receipt
+        using Editor=RuntimeVst3GraphProcessor::EditorResult;
+        await([&]{controlOwner->serviceRecovery();return controlOwner->pollEditorOpen()==Editor::accepted;});
+        assert(controlOwner->requestFreshState()==Fresh::rejected);
+        controlOwner->requestEditorClose();
+        assert(controlOwner->requestFreshState()==Fresh::pending);
+        await([&]{controlOwner->serviceRecovery();return !controlOwner->activeSharedForControl()->editorOpen.load();});
+        std::cout<<"FRESH_STATE_RECEIPT_SINGLE_USE_EDITOR_FENCE_PASS\n";
+        // Real vendor stable ID, not a fabricated host-side array index.
+        const auto params=controlOwner->browseParameters();
+        const auto gain=std::find_if(params.begin(),params.end(),[](const auto& p){return p.name=="Gain";});
+        assert(gain!=params.end()&&gain->id.isNotEmpty()&&gain->index==static_cast<int>(index));
+        assert(!controlOwner->queueParameterOperation("wrong-id","SET_FX_PARAM_UP"));
+        assert(!controlOwner->queueParameterOperation(gain->id,"SET_FX_PARAM_TOGGLE"));
+        const auto baseWrites=controlOwner->acceptedParameterWrites();
+        for(int i=0;i<5;++i)assert(controlOwner->queueParameterOperation(gain->id,"SET_FX_PARAM_UP"));
+        assert(controlOwner->requestFreshState()==Fresh::pending);
+        await([&]{controlOwner->serviceRecovery();return controlOwner->acceptedParameterWrites()>baseWrites;});
+        assert(controlOwner->acceptedParameterWrites()==baseWrites+1); // coalesced five presses
+        const auto read=controlOwner->browseParameters();
+        const auto gainRead=std::find_if(read.begin(),read.end(),[&](const auto& p){return p.id==gain->id;});
+        assert(gainRead!=read.end()&&std::abs(gainRead->normalized-.75f)<1.e-5f);
+        tick(.125f);ready();tick(.125f);ready();tick(.125f);ready();
+        exact(l,.375f);exact(r,-.375f);
+        // Reject one real automatic checkpoint receipt at the transport
+        // boundary, after the worker has finished writing it. The next
+        // capture must be automatic (no explicit Save) and recover the
+        // edited gain rather than the earlier accepted checkpoint.
+        const auto editSequence=shared->controlSequence;
+        await([&]{
+            controlOwner->serviceRecovery();
+            return shared->controlSequence>editSequence&&
+                shared->controlKind==RuntimeVst3Shared::captureState;
+        });
+        await([&]{return shared->controlStatus.load(std::memory_order_acquire)==RuntimeVst3Shared::controlDone;});
+        const auto rejectedSequence=shared->controlSequence;
+        shared->controlStatus.store(RuntimeVst3Shared::controlRejected,std::memory_order_release);
+        controlOwner->serviceRecovery();
+        await([&]{
+            controlOwner->serviceRecovery();
+            return shared->controlSequence>rejectedSequence&&
+                shared->controlKind==RuntimeVst3Shared::captureState;
+        });
+        await([&]{return shared->controlStatus.load(std::memory_order_acquire)==RuntimeVst3Shared::controlDone;});
+        controlOwner->serviceRecovery();
+        tick(.9375f);
+        await([&]{return slotState(controlOwner->activeSharedForControl()->pcm,Box::processing);});
+        tick(.125f);
+        assert(controlOwner->fault()==Host::Fault::missedDeadline);
+        await([&]{controlOwner->serviceRecovery();return controlOwner->replacementOfferedForControl();},20s);
+        tick(.125f);controlOwner->serviceRecovery();ready();
+        for(int i=0;i<8;++i){tick(.125f);ready();}
+        exact(l,.375f);exact(r,-.375f);
+        assert(controlOwner->fault()==Host::Fault::none&&bank.latencySamples(affected.id)==64);
+        std::cout<<"ISOLATED_REJECTED_CHECKPOINT_RETRY_AND_EDITED_STATE_RECOVERY_PASS\n";
+        await([&]{controlOwner->serviceRecovery();return controlOwner->requestFreshState()==Fresh::ready;});
+        juce::MemoryBlock edited;
+        assert(lease->tryCaptureState(edited)&&edited!=captured);
+        for(int i=0;i<5;++i)assert(controlOwner->queueParameterOperation(gain->id,"SET_FX_PARAM_DOWN"));
+        await([&]{controlOwner->serviceRecovery();return controlOwner->acceptedParameterWrites()==baseWrites+2;});
+        tick(.125f);ready();tick(.125f);ready();tick(.125f);ready();
+        exact(l,.25f);exact(r,-.25f);
+        assert(controlOwner->rejectedParameterWrites()==0);
+        std::cout<<"ISOLATED_STABLE_ID_HOTKEY_COALESCED_READBACK_PCM_STATE_PASS\n";
+        // Bypass stays continuous; re-enable does not revive stale PCM.
+        assert(bank.setInsertBypass(1,1,affected.id,0,lease->instanceId,true));
+        for(int i=0;i<16;++i){tick(.125f);ready();}
+        exact(l,.125f);exact(r,-.125f);
+        assert(bank.setInsertBypass(1,1,affected.id,0,lease->instanceId,false));
+        for(int i=0;i<16;++i){tick(.125f);ready();}
+        exact(l,.25f);exact(r,-.25f);
+        std::cout<<"PRODUCTION_CHANNELID_LEASE_WORKER_HANG_AUTORECOVERY_BYPASS_PASS\n";
+    }
+    std::cout<<"REAL_VST3_DLL_STATE_PCM_HANG_CRASH_REPLACEMENT_PASS worker="
+             <<workerExecutable.getFullPathName()<<std::endl;
+}

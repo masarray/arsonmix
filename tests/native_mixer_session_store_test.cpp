@@ -3026,7 +3026,46 @@ static void checkLiveControlsCheckpoint() {
     assert(fresh.deleteRecursively());
 }
 
+// Canonical factory preflight: malformed later state must reject before
+// even the first external factory call, with the prior bank unchanged.
+static void verifySharedRestoreBlobPreflight(){
+    auto d=makeSession();
+    auto rows=d.roster.channels();
+    for(auto& row:rows)if(row.id.value==1||row.id.value==2)
+        row.insertCatalogIds.push_back("fixture.restore");
+    assert(d.roster.restoreExact(d.acceptedRevision,rows));
+    BinaryState state;const char first[]="fixture-state";
+    state.bytes.append(first,sizeof(first));
+    state.sha256=juce::SHA256(state.bytes).toHexString();
+    d.inserts.push_back({{1},0,"fixture.restore",{},state.sha256,"Fixture",0,false,"g5c-99001"});
+    d.inserts.push_back({{2},0,"fixture.restore",{},state.sha256,"Fixture",0,false,"g5c-99002"});
+    juce::AudioPluginFormatManager formats;
+    int calls=0;
+    NativeMixerSessionFxRestore::ExternalFactory factory=[&](const StoredInsert&,const BinaryState& binary,
+            std::unique_ptr<juce::AudioProcessor>& out)->juce::String{
+        ++calls;assert(binary.sha256==state.sha256);
+        out=armix::builtin_fx::prepareNativeBuiltInFx<armix::builtin_fx::ChannelEqProcessor>(
+            48000.,256,nullptr,0);
+        return out?juce::String{}:juce::String("Fixture prepare failed");
+    };
+    std::shared_ptr<DynamicChannelFxLeaseBank> bank;
+    assert(NativeMixerSessionFxRestore::prepare(d,{state},formats,48000.,256,7,1,bank,&factory).isEmpty());
+    assert(calls==2&&bank);
+    assert(bank->ownerForControl({1},0)->get()!=bank->ownerForControl({2},0)->get());
+    auto prior=bank;
+    BinaryState bad;const char second[]="other-state";
+    bad.bytes.append(second,sizeof(second));
+    bad.sha256=juce::SHA256(bad.bytes).toHexString();
+    d.inserts[1].sha256=bad.sha256;
+    bad.bytes.append(first,sizeof(first)); // digest no longer matches
+    calls=0;
+    assert(NativeMixerSessionFxRestore::prepare(d,{state,bad},formats,48000.,256,7,2,bank,&factory).isNotEmpty());
+    assert(calls==0&&bank==prior);
+    std::cout<<"SHARED_RESTORE_BLOB_PREFLIGHT_PASS\n";
+}
+
 int main(){
+    verifySharedRestoreBlobPreflight();
     checkLiveControlsCheckpoint();
     checkCheckpointCadenceAndRecoveredMute();
     verifyLiveInsertWithSecondaryMainTap();
@@ -3598,6 +3637,34 @@ int main(){
     assert(NativeMixerSessionStore::readFile(portable,roundTrip,readback).isNotEmpty());
     assert(readback.size()==1&&readback[0].bytes==binary.bytes);
     assert(!Codec::decode(deep,roundTrip));
+    // The Show container reuses the exact session codec, graph and blob store
+    // with an independent root. Inspection never changes the live workspace.
+    {
+        const auto showFolder=studio.getChildFile("Shows").getChildFile(juce::Uuid().toDashedString());
+        NativeMixerSessionStore show(showFolder);
+        auto snapshot=d;snapshot.resumeMain=false;
+        juce::String firstGeneration,secondGeneration,loadedGeneration;
+        assert(show.commit(snapshot,{binary},&firstGeneration).isEmpty());
+        assert(armix::shows::detail::uuid(firstGeneration));
+        MixerSessionDocument meta,restored;
+        std::vector<BinaryState> showStates;
+        assert(show.inspectGeneration(false,meta).isEmpty());
+        assert(Codec::encode(meta)==Codec::encode(snapshot));
+        assert(show.load(restored,showStates,&loadedGeneration).isEmpty());
+        assert(loadedGeneration==firstGeneration);
+        assert(Codec::encode(restored)==Codec::encode(snapshot));
+        assert(showStates.size()==1&&showStates[0].bytes==binary.bytes);
+        snapshot.masterGain=.18f;snapshot.savedMs+=1000;
+        assert(show.commit(snapshot,{binary},&secondGeneration).isEmpty());
+        assert(secondGeneration!=firstGeneration&&armix::shows::detail::uuid(secondGeneration));
+        assert(show.inspectGeneration(true,meta).isEmpty()&&meta.masterGain==d.masterGain);
+        assert(show.inspectGeneration(false,meta).isEmpty()&&meta.masterGain==.18f);
+        const auto head=showFolder.getChildFile("MixerSession").getChildFile("HEAD");
+        assert(head.replaceWithText("invalid"));
+        assert(show.inspectGeneration(false,meta).isNotEmpty()&&meta.masterGain==.18f);
+        assert(show.recoverPrevious(restored,showStates).isEmpty());
+        assert(restored.masterGain==d.masterGain&&!restored.resumeMain.value_or(true));
+    }
     const auto firstId=studio.getChildFile("MixerSession").getChildFile("HEAD")
         .loadFileAsString().trim();
     assert(armix::shows::detail::uuid(firstId));
@@ -3625,9 +3692,12 @@ int main(){
     assert(head.loadFileAsString().trim()==firstId);
     assert(head.replaceWithText(secondId+"\n")); // restore original test pointer
     assert(store.load(loaded,readback).isEmpty()&&loaded.masterGain==.35f);
-    const auto vendor=studio.getChildFile("MixerSession").getChildFile("versions")
-        .getChildFile(secondId).getChildFile("blobs")
-        .getChildFile(binary.sha256+".bin");
+    const auto generationBlob=[&](const juce::File& root,const juce::String& id){
+        const auto gen=root.getChildFile("versions").getChildFile(id);
+        const bool compact=gen.getChildFile("blob-layout").existsAsFile();
+        return gen.getChildFile("blobs").getChildFile(compact?juce::String("0.bin"):binary.sha256+".bin");
+    };
+    const auto vendor=generationBlob(studio.getChildFile("MixerSession"),secondId);
     assert(vendor.appendText("CORRUPTED"));
     assert(store.load(loaded,readback).isNotEmpty());
     assert(loaded.masterGain==.35f); // rejection did not replace output
@@ -3643,8 +3713,7 @@ int main(){
     assert(readback[0].bytes==binary.bytes);
     assert(!store.recoverPrevious().isEmpty());
     // A broken PREVIOUS can neither publish HEAD nor replace caller state.
-    const auto oldVendor=studio.getChildFile("MixerSession").getChildFile("versions")
-        .getChildFile(firstId).getChildFile("blobs").getChildFile(binary.sha256+".bin");
+    const auto oldVendor=generationBlob(studio.getChildFile("MixerSession"),firstId);
     assert(oldVendor.appendText("CORRUPTED"));
     checkpoint=Recovery::read(store,false,rejectedRecovery,rejectedStates,failedRetainedRead);
     assert(checkpoint.source==Recovery::Source::head && checkpoint.error.isNotEmpty());
@@ -3659,8 +3728,7 @@ int main(){
     assert(archived.isDirectory()&&!store.exists());
     assert(archived.getChildFile("HEAD").loadFileAsString().trim()==firstId);
     assert(archived.getChildFile("PREVIOUS").existsAsFile());
-    assert(archived.getChildFile("versions").getChildFile(firstId).getChildFile("blobs")
-        .getChildFile(binary.sha256+".bin").existsAsFile());
+    assert(generationBlob(archived,firstId).existsAsFile());
     assert(keep.loadFileAsString()=="preserve");
     juce::File again;
     assert(store.quarantineForStartupRecovery(again).isEmpty()&&again==juce::File{});

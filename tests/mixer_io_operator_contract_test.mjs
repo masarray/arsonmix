@@ -247,7 +247,7 @@ test('explicit device Apply restores the authored mixer after driver readback an
  assert.match(owner,/output.getArray\(\)->size\(\)!=2/);
  assert.match(main,/restoreSavedMixerSession\(false,bindingMode\)/);
  assert.match(owner,/if\(refreshAsio4All\) \{[\s\S]*?openSelected\(manager,r.backend,candidate,true,phase\)/);
- assert.match(owner,/matchesRollback\(plan.before,[\s\S]*?inspectRollback\(manager\)\) &&\s*hooks.bind\(BindingMode::exact\)/);
+ assert.match(owner,/matchesRollback\(plan.before,[\s\S]*?inspectRollback\(manager\)\) &&\s*\[&\]\{\s*const auto bound=hooks.bind\(BindingMode::exact\);\s*return bound.error.isEmpty\(\)&&!bound.needsRemap&&!bound.deferred;/);
  assert.match(main,/epoch==asioRecoveryEpoch_/);
  assert.match(main,/authorizeRetainedAsioRestart\(\)[\s\S]*?reattachRetainedAsioMixer\(\)/);
  const auto=main.slice(main.indexOf('void serviceAsioMixerRestart()'),main.indexOf('void rememberSavedWasapiProfile('));

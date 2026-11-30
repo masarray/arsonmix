@@ -108,6 +108,7 @@ def verify_socket_impact(page, out):
     assert page.locator(selector).count() == 0
     assert page.evaluate("()=>window.__wireImpact.length") == 0
 
+    page.locator(".strip.master").click(position={"x":15,"y":15})
     drag()
     page.wait_for_function("()=>window.__nativeIntents.length===2")
     intent = page.evaluate("()=>window.__nativeIntents.at(-1)")
