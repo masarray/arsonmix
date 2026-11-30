@@ -1,0 +1,35 @@
+name: Enhancer isolated foundation
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    paths:
+      - 'engine/builtin_fx/enhancer/**'
+      - 'tools/enhancer/**'
+      - '.github/workflows/enhancer-isolated.yml'
+permissions:
+  contents: read
+concurrency:
+  group: enhancer-isolated-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  foundation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: g++
+            config: Release
+            sanitizers: 'OFF'
+          - compiler: clang++
+            config: Debug
+            sanitizers: 'ON'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - run: cmake -S tools/enhancer -B build-enhancer -DCMAKE_CXX_COMPILER=${{ matrix.compiler }} -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DENHANCER_SANITIZERS=${{ matrix.sanitizers }}
+      - run: cmake --build build-enhancer --parallel
+      - run: ctest --test-dir build-enhancer --output-on-failure

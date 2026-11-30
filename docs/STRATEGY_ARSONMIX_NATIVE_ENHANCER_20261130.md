@@ -1,21 +1,8 @@
-# Implementation strategy — native Enhancer / Sonic parity lock
-2026-11-30 | Revision 2 | Authoritative execution order for PRD/ARD/TRD
-Current status: NOT YET. Design and private source inventory only; no builds, renders, latency, CPU or listening tests executed.
-
-| Milestone | Deliverable | Exit condition |
-|---|---|---|
-| R0 Reference lock | Exact private source manifest, effective recipe ledger, lawful reference build and pre-safety/creative PCM fixtures, baseline CPU | Source and approved binary provenance reconciled, all active stages mapped; repeatable renders captured. |
-| R1 Exact creative port | Single native-ready core, minimal allowlisted exclusions, identical original control/profile mapping | Stage/PCM parity to pinned raw core, no limiter/denoise, zero added samples, exact documented differences vs full plugin. |
-| R2 Sound acceptance | Matched/unmatched A/B with owner and corpus, optional isolated density-off experiment | Owner accepts baseline sound, no unexplained thinning, harshness, punch or stereo regression. Freeze gold. |
-| R3 RT optimization | Profile measured hot spots, bounded parameter update and state, no callback alloc/lock; same recipe | Golden regression after every change; measured callback headroom on named hardware. No arbitrary performance target forcing sound degradation. |
-| R4 Mixer product admission | Thin native adapter, existing WebView, preset/state integration, regression and physical FAT | Integrated functional tests, actual hardware and listening gates pass. |
-
-## Implementation rules
-1. Do not start a new enhancer from theory; direct port or mechanical extraction only. Use source/header/presets pinned together. Never derive from old docs alone.
-2. Maintain an explicit stage inventory with source location, active runtime predicate, exact state dependencies, keep/remove decision, test case and difference. In private R0, freeze effective coefficients and scene/preset records; use source as single source of truth.
-3. Compare exact core output first, VST after latency alignment only at non-limiting settings. The final limiter and denoise delay must not be recreated. Measure hot-input delta; user controls headroom.
-4. Preserve internal density, serial EQ, generated Side and adaptive protections in baseline. Remove only independently prohibited stages. No arbitrary redesign of musical balance, preset mapping or macro curves.
-5. No extra product features, new general DSP architecture or parallel realtime oracle. Use existing test fixtures and mixer contracts; no unrelated core refactor. Keep current reliability closing stream separate.
-6. If benchmark fails, profile before changing math. If golden comparison fails, stop and identify first divergent stage; revert candidate optimization if necessary. Never lower parity bar to claim success. Improvements involving voicing require owner approval and before/after evidence.
-7. Private source/recipe audit already held in sibling audit branch. Public PR contains strategy only. Record owner public redistribution authorization and license provenance before publishing any exact source/recipe. Do not silently assume bundle permission covers source.
-8. Each milestone deliverable includes commit links, actual test results, remaining blockers. No merge, release or claim ALL FIXED without verified gates and owner approval.
+# Implementation strategy — Original native Enhancer
+Revision 3.0 | 2026-11-30 | supersedes port/parity strategy
+## Execution
+E1 isolated musical core and canonical parameters, deterministic tests and scoped CMake/CI. This commit begins E1, not a qualified final sound. No shared mixer files. E2 complete musical voicing: offline renderer, named corpus and fixtures, stage ablation, warm foundation/kick impact, phrase body, upper microdetail and spatial depth; compare ASKp as listening reference, not bit-null target. Tune default until obvious pleasing enhancement at matched level, avoid excessive conservative guards; owner audition. Add only evidence-backed lanes and profile each. E3 integrate native adapter, existing accepted snapshot/preset store and canonical native host; single C++ PCM owner. Implement pure JS ViewModel coalescing and lifecycle tests, then premium WebGUI on actual approved /preview/ assets. E4 integrated FIELD portable and physical qualification. No merge or release. 
+## Isolation
+Use existing draft PR #1036 and pinned parent, expected-SHA lease, add only feature-owned paths. Do not touch main, active reliability/limiter/academy threads, shared CMake/bridge/registry until integration. Scope CI to feature, no unrelated heavy runs. Reconcile latest main and changed-file overlap before native admission. No second public preview, duplicate engine or UI framework.
+## Deliverables and gates
+E1: code, standalone test suite, allocation/finite/partition checks, CI evidence; E2: real PCM renders, comparative listening evidence, CPU baseline and measured improvements; E3: accepted native state, bridge contract/ACK, true WebView UI and screenshot review, memory/lifecycle regression; E4: exact SHA FIELD build, physical tests, owner acceptance. Distinguish source, build, automated tests, audible evaluation and release. Never use historical benchmark as current performance. Stop adding compensating DSP stages when a lane is at fault; fix root and retest. No claims that this first candidate already matches ASKp or sounds superior.
