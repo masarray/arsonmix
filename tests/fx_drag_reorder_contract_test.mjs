@@ -57,7 +57,16 @@ test('native has six consistent empty inserts and one DSP reorder per drop',()=>
  // Unpatched channels must open a real input patch, not an inert FX picker.
  assert.match(bridge,/window\.__arMixOpenChannelPatch\?\.\(id,"input"\)/);
  assert.doesNotMatch(bridge,/openPicker\(el,id,Math.max\(0,slot\)\)/);
- assert.match(native,/moreThanOneInstanceAllowed\(\) override \{\s*return armix::vst::ScanIsolation::isWorker\(getCommandLineParameterArray\(\)\);\s*\}/);
+ // Only the two narrowly identified helpers may coexist with the mixer.
+ assert.match(native,/moreThanOneInstanceAllowed\(\) override \{\s*const auto args=getCommandLineParameterArray\(\);\s*#if defined\(_WIN32\) && JUCE_PLUGINHOST_VST3\s*if \(armix::vst::RuntimeVst3Worker::isWorker\(args\)\) return true;\s*#endif\s*return armix::vst::ScanIsolation::isWorker\(args\);\s*\}/);
+ const init=native.slice(native.indexOf('void initialise (const juce::String& commandLine) override'));
+ const helper=init.indexOf('if (armix::vst::RuntimeVst3Worker::isWorker(args))');
+ assert.ok(helper>=0&&helper<init.indexOf('if (armix::vst::ScanIsolation::isWorker(args))'));
+ assert.ok(helper<init.indexOf('const bool supervised=')&&helper<init.indexOf('updateRunningMutex_ = ::CreateMutexW'));
+ assert.match(init,/runtimeWorker_=armix::vst::RuntimeVst3Worker::start\(args\);/);
+ assert.match(init,/if \(!runtimeWorker_\) \{\s*setApplicationReturnValue\(2\);\s*quit\(\);\s*\}\s*return;/);
+ const shutdown=native.slice(native.indexOf('void shutdown() override'));
+ assert.match(shutdown,/if \(runtimeWorkerMode_\) \{\s*runtimeWorker_\.reset\(\);[^\n]*\s*if \(SUCCEEDED\(runtimeWorkerCom_\)\) ::CoUninitialize\(\);\s*return;\s*\}/);
 });
 
 
