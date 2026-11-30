@@ -13,6 +13,7 @@
 #include "../engine/builtin_fx/GuitarRigEditor.h"
 #include "../engine/builtin_fx/SonKuSpatialProcessor.h"
 #include "../engine/builtin_fx/DeEzzerProcessor.h"
+#include "../engine/builtin_fx/EnhancerProcessor.h"
 #if defined(ARMIX_IMMERSIB_RELEASE_CANDIDATE) && ARMIX_IMMERSIB_RELEASE_CANDIDATE
 #include "../engine/builtin_fx/ImerSipP92Processor.h"
 #endif
@@ -199,7 +200,13 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_DEZ_HOST_UNAVAILABLE","NATIVE_DEZ_DEVICE_CHANGED",
         "NATIVE_DEZ_UNSUPPORTED_AUDIO_FORMAT","NATIVE_DEZ_PREPARE_REJECTED",
         "NATIVE_DEZ_PREPARE_EXCEPTION","Saved de-Ezzer state rejected; graph unchanged",
-        prepareNativeBuiltInFx<DeEzzerProcessor>}
+        prepareNativeBuiltInFx<DeEzzerProcessor>},
+    // Hidden until approved /preview/ native editor, presets and product qualification land.
+    NativeBuiltInFx{EnhancerProcessor::catalogIdentity,"Enhancer","Utility",false,44100.,192000.,
+        "NATIVE_ENHANCER_HOST_UNAVAILABLE","NATIVE_ENHANCER_DEVICE_CHANGED",
+        "NATIVE_ENHANCER_UNSUPPORTED_AUDIO_FORMAT","NATIVE_ENHANCER_PREPARE_REJECTED",
+        "NATIVE_ENHANCER_PREPARE_EXCEPTION","Saved Enhancer state rejected; graph unchanged",
+        prepareNativeBuiltInFx<EnhancerProcessor>}
 };
 
 // Compile-time registration contract: one stable catalog identity per FX,

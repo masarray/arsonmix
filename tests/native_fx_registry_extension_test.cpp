@@ -543,6 +543,38 @@ static void verifyGraphicEq31Processor() {
         static_cast<int>(adjusted.getSize())));
 }
 
+static void verifyEnhancerNativeInsert() {
+    using namespace armix::builtin_fx;
+    const auto* d=findNativeBuiltInFx(EnhancerProcessor::catalogIdentity);
+    assert(d&&!d->showInPicker);
+    assert(!d->prepare(32000.,128,nullptr,0));
+    assert(!d->prepare(48000.,15,nullptr,0));
+    for(double rate:{44100.,48000.,96000.,192000.}){
+        auto processor=d->prepare(rate,128,nullptr,0);
+        assert(processor&&processor->getLatencySamples()==0);
+        auto* typed=dynamic_cast<EnhancerProcessor*>(processor.get());assert(typed&&typed->isReady());
+        armix::mixer::LiveChannelFxGraph::FxInstance fx(std::move(processor),d->id,d->name,128);
+        assert(fx.nativeControl&&fx.continuousBypassProcessing&&fx.supportsLiveStateSnapshot());
+        enhancer::Core reference;assert(reference.prepare(rate,2));
+        std::array<float,128> l{},r{},a{},b{};
+        for(int j=0;j<128;++j){l[j]=.15f*std::sin(float(j)*.12f);r[j]=-.1f*std::cos(float(j)*.14f);}
+        a=l;b=r;typed->requestObservation();assert(reference.process(a.data(),b.data(),a.size()));
+        fx.render(l.data(),r.data(),128);assert(l==a&&r==b);
+        enhancer::Insert::Observation o;assert(typed->pollObservation(o)&&o.peakL>0&&!o.bypassed);
+        assert(typed->queue({typed->epoch(),1,enhancer::Parameters::neutral()}));
+        juce::MemoryBlock state;assert(!fx.captureLiveState(state));
+        fx.bypassFade.prepare(true,rate,0);fx.bypassRequested.store(true,std::memory_order_relaxed);
+        l.fill(.2f);r.fill(-.2f);a=l;b=r;typed->requestObservation();fx.render(l.data(),r.data(),128);
+        assert(l==a&&r==b&&typed->pollObservation(o)&&o.bypassed&&o.peakL==0);
+        assert(!fx.captureLiveState(state));
+        enhancer::Control::Ack ack;assert(typed->pollAck(ack)&&ack.applied&&!typed->pollAck(ack));
+        assert(fx.captureLiveState(state)&&state.getSize()==32);
+        auto restored=d->prepare(rate,128,state.getData(),static_cast<int>(state.getSize()));assert(restored);
+        juce::MemoryBlock rt;restored->getStateInformation(rt);assert(rt==state);
+        assert(!typed->restoreUnpublishedState(state.getData(),static_cast<int>(state.getSize())));
+    }
+}
+
 static void verifyDeEzzerNativeInsert() {
     using namespace armix::builtin_fx;
     using namespace armix::builtin_fx::de_ezzer;
@@ -712,6 +744,7 @@ int main() {
     verifyAutoDuckerProcessor();
     verifyVocalDelayNativeInsert();
     verifyDeEzzerNativeInsert();
+    verifyEnhancerNativeInsert();
     verifyGraphicEq31Processor();
     verifySharedNativeFxControlRequest(); 
     verifyFirstSoundGuitarProcessor();

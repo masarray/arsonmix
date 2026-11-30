@@ -36,7 +36,11 @@ public:
         }
     }
     bool process(float* l,float* r,std::size_t n) noexcept {
-        consume();return core_.process(l,r,n);
+        consume();return render(l,r,n);
+    }
+    // Host calls consume exactly once, including its fully bypassed path.
+    bool render(float* l,float* r,std::size_t n) noexcept {
+        return ready_&&core_.process(l,r,n);
     }
     // CONTROL thread: publish accepted values only on matching terminal ACK.
     bool poll(Ack& a) noexcept {
