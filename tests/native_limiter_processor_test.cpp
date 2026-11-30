@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "engine/builtin_fx/LimiterProcessor.h"
+#include "engine/core/LiveChannelFxGraph.h"
 #include <cstdlib>
 #include <iostream>
 #include <thread>
@@ -58,6 +59,24 @@ int main(){
     auto slot=std::make_shared<LimiterProcessor::Analysis>();slot->setWorkerAvailable(true);slot->prepare(48000);
     p.bindAnalysis(slot);check(p.openAnalysis()&&p.pinAnalysis(true),"pin");
     p.closeAnalysis();check(slot->active(),"pinned after close");check(p.pinAnalysis(false),"unpin");p.closeAnalysis();check(!slot->active(),"released unpinned");
+    // Actual host lease render, including active and bypassed mailbox ownership.
+    auto owned=std::make_unique<LimiterProcessor>();
+    owned->setRateAndBufferSizeDetails(48000,128);owned->prepareToPlay(48000,128);
+    auto* host=owned.get();
+    armix::mixer::LiveChannelFxGraph::FxInstance fx(std::move(owned),LimiterProcessor::catalogIdentity,"Limiter",128);
+    std::array<float,128> l{},r{};
+    auto render=[&]{l.fill(1.5f);r.fill(-.75f);fx.render(l.data(),r.data(),128);};
+    auto edit=host->accepted();edit.settings.ceilingDb=-9;
+    check(host->submit(edit,false)==LimiterProcessor::Submit::queued,"host active submit");
+    render();host->serviceControl();check(host->accepted()==edit,"host active ACK");
+    check(std::abs(l.back())<=Prepared::make(edit.settings,48000)->ceiling(),"host active ceiling");
+    fx.bypassRequested.store(true);
+    for(int i=0;i<64;++i)render();
+    edit.settings.ceilingDb=-12;
+    check(host->submit(edit,false)==LimiterProcessor::Submit::queued,"host bypass submit");
+    render();host->serviceControl();check(host->accepted()==edit&&l.back()==1.5f,"host bypass ACK and dry");
+    fx.bypassRequested.store(false);for(int i=0;i<64;++i)render();
+    check(std::abs(l.back())<=Prepared::make(edit.settings,48000)->ceiling(),"host wet reentry");
     // Real JUCE editor construction/destruction, no mock UI or new DSP.
     for(unsigned i=0;i<200;++i){auto* editor=restored.createEditorIfNeeded();check(editor&&editor->getWidth()==640&&editor->getHeight()==384,"editor geometry");
         restored.editorBeingDeleted(editor);delete editor;}

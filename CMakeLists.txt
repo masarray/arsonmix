@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.22)
 project(ARMixConsole VERSION 0.5.0 LANGUAGES C CXX)
+option(ARMIX_NATIVE_LIMITER_CANDIDATE "Enable isolated native Limiter candidate (not release-qualified)" OFF)
+if(ARMIX_NATIVE_LIMITER_CANDIDATE)
+  add_compile_definitions(ARMIX_NATIVE_LIMITER_CANDIDATE=1)
+endif()
 # ImmerSIB is owner-listening-approved and shipped in Windows public alpha.26.
 # Official Windows releases explicitly enable this per-product flag; ordinary
 # local/research builds default OFF, preserving approved SonKu P9.9 behavior.

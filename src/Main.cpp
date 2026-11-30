@@ -2791,6 +2791,10 @@ private:
                         dynamic_cast<armix::builtin_fx::vocal_delay::SingerEditor*>(editor.get()));
                     const juce::Component::SafePointer<armix::builtin_fx::VocalReverbEditor> preparedReverb(
                         dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor.get()));
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+                    const juce::Component::SafePointer<armix::builtin_fx::LimiterEditor> preparedLimiter(
+                        dynamic_cast<armix::builtin_fx::LimiterEditor*>(editor.get()));
+#endif
                     prepared.window=std::make_unique<PluginEditorWindow>(
                         prepared.processor->getName(),std::move(editor),*this);
                     if(static_cast<bool>(request.getProperty("recenter",false)))
@@ -2799,6 +2803,16 @@ private:
                     prepared.instanceId=requestedInstance;
                     const bool visible=prepared.window->presentationConfirmed();
                     logicalVendorEditor_=std::move(prepared);
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+                    if(auto* limiter=preparedLimiter.getComponent()){
+                        auto* identity=logicalVendorEditor_->processor.get();
+                        limiter->bindHostAccess([this,identity]{return logicalVendorEditor_&&
+                            logicalVendorEditor_->processor.get()==identity&&
+                            logicalVendorEditor_->workspaceToken==logicalMixer_.workspace().workspaceToken()&&
+                            !mixerSessionWorker_.busy()&&!logicalMixer_.readOnly()&&
+                            !studioBackupBusy_&&!nativeShowBusy_&&logicalVendorSourceCurrent(*logicalVendorEditor_);});
+                    }
+#endif
                     if(auto* delay=preparedDelay.getComponent()) {
                         auto* identity=logicalVendorEditor_->processor.get();
                         const auto access=[this,identity]{return logicalVendorEditor_&&
@@ -11321,6 +11335,30 @@ private:
                                     return access()?dynamic_cast<armix::builtin_fx::vocal_delay::JuceVocalDelayProcessor*>(held->processor.get()):nullptr;
                                 });
                             }
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+                            if(auto* limiter=dynamic_cast<armix::builtin_fx::LimiterEditor*>(editor)){
+                                auto held=owner;
+                                limiter->bindHostAccess([this,held,retainedEpoch]{return held&&
+                                    !nativeShowBusy_&&!studioBackupBusy_&&!engine_.independentClockActive()&&
+                                    !engine_.isGraphSwitchPending()&&engine_.retainsRoutedFxEditor(retainedEpoch,held);});
+                                limiter->bindHostPower(
+                                    [this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
+                                        const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(
+                                            held,armix::mixer::ChannelId{nativeChannel},static_cast<std::size_t>(slot),token,bypass):
+                                            engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
+                                        if(ok)emitApprovedNativeSnapshot();
+                                        return ok;
+                                    },
+                                    [this,held,nativeTarget,nativeChannel,lane,slot,token]{
+                                        const auto current=nativeTarget?engine_.retainedNativeFxPower(
+                                            held,armix::mixer::ChannelId{nativeChannel},static_cast<std::size_t>(slot),token):
+                                            engine_.retainedRoutedFxPower(held,lane,slot,token);
+                                        return armix::builtin_fx::LimiterEditor::Power{
+                                            current.valid,current.slotBypassed,current.rackBypassed,current.globalBypassed};
+                                    });
+                                if(nativeTarget)limiter->bindAnalysis(engine_.limiterInsertAnalysis());
+                            }
+#endif
                             // REVERB-SIS uses the same retained lease readback
                             // as GEQ31. The indicator never owns another gate.
                             if(auto* reverb=dynamic_cast<
