@@ -1,7 +1,7 @@
 """Actual assembled mixer WebGUI; test-only native contract fixture.
 No claim of native audio, WebView2 or listening from Chromium.
 """
-import base64, copy, importlib.util, io, math, tempfile
+import base64, copy, importlib.util, io, math, struct, tempfile
 from PIL import Image
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -43,7 +43,12 @@ def main():
                 last_ids[kind]=action["requestId"]
                 return action
             settings=copy.deepcopy(DEFAULT)
+            delivery={"profile":0,"customLufs":-16,"customDbtp":-1,"outputLock":False}
+            preset_index=0
+            pinned=False
+            user_id="e5366247-716f-4bc4-9ee9-d631b5d0d8aa"
             bin_index=0
+            handler_times=[]
             def reply(values,gr=0,batch=1):
                 nonlocal bin_index
                 rows=[]
@@ -56,13 +61,14 @@ def main():
                         reduction=max(0,driven+1);output=driven-reduction
                     rows.append({'driven':driven,'output':output,'gr':reduction,'frames':960,'generation':'1'})
                 read=request("nativeLimiterSnapshot")
-                packet={**read,"status":"ACCEPTED","settings":values,"preset":0,"delivery":{"profile":0,"customLufs":-16,"customDbtp":-1,"outputLock":False},
-                        "pending":False,"pinned":False,"sampleRate":48000,"addedLatencySamples":0,
+                packet={**read,"status":"ACCEPTED","settings":values,"preset":preset_index,"delivery":delivery,
+                        "pending":False,"pinned":pinned,"sampleRate":48000,"addedLatencySamples":0,
                         "metadata":{"presets":PRESETS,"targets":[{"name":"Balanced","lufs":-16,"dbtp":-1}]},
                         "meter":rows,
                         "analysis":{"state":"measured","segment":"1","gaps":"0","seconds":4,"m":-15,"s":-16,"i":-16,"tp":-.7,"maxTp":-.4,"lra":2,
                                     **{k+"Valid":True for k in ["m","s","i","tp","maxTp","lra"]}}}
-                emit(page,"arMixBuiltinLimiterSnapshot",packet)
+                elapsed=page.evaluate("""p=>{const t=performance.now();window.__nativeListeners.get("arMixBuiltinLimiterSnapshot")(p);return performance.now()-t;}""",packet)
+                handler_times.append(elapsed)
                 return read
             reply(settings,0)
             gain=panel.locator('[data-knob="gainDb"] input')
@@ -71,19 +77,66 @@ def main():
             assert panel.locator("img").count()==3
             assert panel.locator("img").evaluate_all("imgs=>imgs.every(i=>i.complete&&i.naturalWidth>0)")
             assert panel.locator("canvas").evaluate("c=>c.width>100&&c.height>100")
-            gain.fill("6");gain.press("Enter")
+            library=request("nativeBuiltinFxUserPreset")
+            assert library["operation"]=="list"
+            emit(page,"arMixBuiltinFxPresetResult",{**library,"status":"OK","items":[{"id":user_id,"name":"Reference Clean","category":"My Presets"}]})
+            assert panel.locator(".mx-fxp-save-as").is_enabled()
+            gain.fill("6.1");gain.press("Enter")
             edit=request("nativeLimiterCommand")
-            assert edit["settings"]["gainDb"]==6 and edit["instanceId"]==INSTANCE
+            assert edit["settings"]["gainDb"]==6.1 and edit["instanceId"]==INSTANCE
             emit(page,"arMixBuiltinLimiterAck",{**edit,"status":"QUEUED"})
             page.wait_for_timeout(80)
-            settings["gainDb"]=6
+            settings["gainDb"]=struct.unpack("f",struct.pack("f",6.1))[0]
+            preset_index=-1
             reply(settings,6)
             page.wait_for_function("()=>document.querySelector('#mxNativeLimiter .mx-lim-status').textContent.includes('accepted')")
+            assert gain.input_value()=="6.1"
+            panel.locator("[data-lock]").check()
+            lock=request("nativeLimiterCommand")
+            assert lock["operation"]=="delivery" and lock["delivery"]["outputLock"]
+            delivery["outputLock"]=True
+            emit(page,"arMixBuiltinLimiterAck",{**lock,"status":"APPLIED"})
+            reply(settings)
+            page.wait_for_function("()=>document.querySelector('#mxNativeLimiter [data-lock]').checked && document.querySelector('#mxNativeLimiter [data-preset]').disabled===false")
+            panel.locator("[data-preset]").select_option("f:1")
+            factory=request("nativeLimiterCommand")
+            assert factory["operation"]=="preset" and factory["preset"]==1
+            settings={**PRESETS[1]["settings"],"gainDb":settings["gainDb"],"ceilingDb":settings["ceilingDb"]}
+            preset_index=1
+            emit(page,"arMixBuiltinLimiterAck",{**factory,"status":"QUEUED"})
+            reply(settings)
+            page.wait_for_function("()=>document.querySelector('#mxNativeLimiter [data-preset]').value==='f:1'")
+            assert gain.input_value()=="6.1"
+            panel.locator("[data-preset]").select_option("user:"+user_id)
+            recall=request("nativeBuiltinFxUserPreset")
+            assert recall["operation"]=="read" and recall["presetId"]==user_id
+            user_settings={**DEFAULT,"gainDb":-3,"ceilingDb":-8,"autoRelease":False}
+            emit(page,"arMixBuiltinFxPresetResult",{**recall,"status":"OK","settings":user_settings,"name":"Reference Clean"})
+            user_edit=request("nativeLimiterCommand")
+            assert user_edit["recall"] and abs(user_edit["settings"]["gainDb"]-6.1)<.001 and user_edit["settings"]["ceilingDb"]==-1
+            settings={**user_edit["settings"]};preset_index=-1
+            emit(page,"arMixBuiltinLimiterAck",{**user_edit,"status":"QUEUED"})
+            reply(settings)
+            page.wait_for_function("id=>document.querySelector('#mxNativeLimiter [data-preset]').value==='user:'+id",arg=user_id)
+            assert panel.locator('[data-knob="releaseMs"] input').is_visible()
+            # Restore auto using real control; factory/user state remains accepted only on reply.
+            panel.locator("[data-auto]").check()
+            auto=request("nativeLimiterCommand")
+            assert auto["settings"]["autoRelease"]
+            settings={**auto["settings"]};preset_index=-1
+            emit(page,"arMixBuiltinLimiterAck",{**auto,"status":"QUEUED"})
+            reply(settings)
             assert panel.locator(".mx-lim-auto-value").is_visible()
+            panel.locator("[data-pin]").check()
+            pin=request("nativeLimiterCommand");assert pin["operation"]=="pin" and pin["value"]
+            pinned=True;emit(page,"arMixBuiltinLimiterAck",{**pin,"status":"APPLIED"});reply(settings)
+            assert panel.locator("[data-pin]").is_checked()
             for i in range(50):
                 reply(settings,batch=8)
             assert panel.locator('[data-meter="GR"] output').inner_text()!="—"
             assert panel.locator('[data-key="i"] output').inner_text()=="-16.0"
+            sorted_times=sorted(handler_times)
+            print("WEBGUI_FIXTURE_SNAPSHOT_HANDLER_MS",width,dpr,"p50",sorted_times[len(sorted_times)//2],"p99",sorted_times[math.ceil(.99*len(sorted_times))-1],"max",max(sorted_times),flush=True)
             path=f"limiter-hardware-{width}-{dpr}.png"
             panel.screenshot(path=path)
             if dpr==1:

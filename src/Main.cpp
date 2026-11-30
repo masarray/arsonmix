@@ -8403,7 +8403,7 @@ private:
         if(limiterWebOwner_)if(auto* p=dynamic_cast<LimiterWeb::P*>(limiterWebOwner_->processor.get())){
             p->endMeterHistory();if(invalidate)p->pinAnalysis(false);p->closeAnalysis();
         }
-        limiterWebOwner_.reset();limiterWebIdentity_={};limiterWebToken_.clear();
+        limiterWebOwner_.reset();limiterWebIdentity_=juce::var{};limiterWebToken_.clear();
     }
     void serviceLimiterWeb(){
         if(!limiterWebOwner_)return;
@@ -8412,9 +8412,8 @@ private:
             closeLimiterWeb();return;
         }
         const auto req=armix::builtin_fx::NativeFxControlRequest::parse(limiterWebIdentity_,LiveDryRoutingLab::maxFxPerLane,true);
-        if(!req.valid||engine_.leaseNativeVst3Editor(req.epoch,req.revision,{req.channel},
-            static_cast<std::size_t>(req.slot),req.rawInstance.toString())!=limiterWebOwner_)
-            closeLimiterWeb(true);
+        if(!req.valid||!engine_.retainsRoutedFxEditor(req.epoch,limiterWebOwner_))
+            closeLimiterWeb(true); // do not unpin a retained owner on unrelated revision changes
     }
     void limiterWebReply(const juce::var& args,const char* event,const char* status,const juce::String& reason={}){
         auto o=std::make_unique<juce::DynamicObject>();
@@ -8452,6 +8451,8 @@ private:
                     closeLimiterWeb();limiterWebOwner_=owner;limiterWebToken_=token;
                     p->bindAnalysis(engine_.limiterInsertAnalysis());p->beginMeterHistory();p->openAnalysis();
                 }
+                // Idempotent retry permits a newly available shared analysis slot.
+                (void)p->openAnalysis();
                 limiterWebIdentity_=args;limiterWebTouched_=juce::Time::getMillisecondCounter();
             }else if(limiterWebOwner_!=owner||limiterWebToken_!=token)return reject("Reopen Limiter");
             p->serviceControl();
