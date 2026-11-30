@@ -92,13 +92,15 @@ public:
     bool stateSnapshotQuiescent() const noexcept override {
         return freshStateReady_&&!parameterWorkPending()&&!needsReprepare()&&fault()==Host::Fault::none&&
             !pending_&&!editorCommand_&&!closeRequested_&&active_->ready()&&
+            !active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)&&
             !active_->shared()->editorOpen.load(std::memory_order_acquire)&&
             active_->shared()->parameterRevision.load(std::memory_order_acquire)==freshStateRevision_&&
             Clock::now()<freshStateExpires_;
     }
     enum class FreshState {pending,ready,rejected};
     FreshState requestFreshState() {
-        if(needsReprepare()||fault()!=Host::Fault::none||pending_||!active_->ready())
+        if(needsReprepare()||fault()!=Host::Fault::none||pending_||!active_->ready()||
+           active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire))
             return FreshState::rejected;
         // An explicitly requested close already owns the CONTROL mailbox.
         // Wait for its receipt, rather than rejecting the next Save/Show
@@ -117,7 +119,8 @@ public:
     // parameters: vendor text conversion, gestures and Orbit are separate
     // contracts. Hotkeys use this same normalized policy and real readback.
     bool parameterControlReady() const noexcept {
-        return !needsReprepare()&&fault()==Host::Fault::none&&!pending_&&active_->ready();
+        return !needsReprepare()&&fault()==Host::Fault::none&&!pending_&&active_->ready()&&
+            !active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire);
     }
     std::vector<armix::hotkey::FxParameterTarget> browseParameters() const {
         std::vector<armix::hotkey::FxParameterTarget> result;
@@ -191,8 +194,8 @@ public:
     }
     enum class EditorResult {idle,pending,accepted,rejected};
     bool beginEditorOpen() {
-        if(editorCommand_||closeRequested_||pending_||needsReprepare()||
-           fault()!=Host::Fault::none||!active_->beginControl(RuntimeVst3Shared::openEditor))
+        if(editorCommand_||closeRequested_||!parameterControlReady()||
+           !active_->beginControl(RuntimeVst3Shared::openEditor))
             return false;
         freshStateReady_=false;
         editorCommand_=1;editorResult_=EditorResult::pending;
@@ -251,7 +254,8 @@ public:
             // A vendor notification may have arrived during the control
             // poll, after the initial latency test. Retry the detached path.
             if(status==FreshState::rejected&&!reprepare_.load(std::memory_order_acquire)&&
-               latencyReprepare_.load(std::memory_order_acquire)&&active_->ready())
+               active_->ready()&&(latencyReprepare_.load(std::memory_order_acquire)||
+                   active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)))
                 return FreshState::pending;
             if(status==FreshState::ready)getStateInformation(out);
             return status;
@@ -379,7 +383,7 @@ public:
            Clock::now()<nextAttempt_)return;
         nextAttempt_=Clock::now()+std::chrono::seconds(2);
         auto candidate=std::make_unique<RuntimeVst3Process>();
-        if(candidate->start(executable_,description_,rate_,frames_,checkpoint_))
+        if(candidate->start(executable_,description_,rate_,frames_,checkpoint_,vendorLatency_))
             pending_=std::move(candidate);
     }
     // CONTROL only. Same-latency recovery swaps only the mailbox and
@@ -455,7 +459,8 @@ private:
             if(Clock::now()<nextAttempt_)return;
             nextAttempt_=Clock::now()+std::chrono::seconds(2);
             auto candidate=std::make_unique<RuntimeVst3Process>();
-            if(candidate->start(executable_,description_,rate_,frames_,checkpoint_))pending_=std::move(candidate);
+            if(candidate->start(executable_,description_,rate_,frames_,checkpoint_,vendorLatency_))
+                pending_=std::move(candidate);
             return;
         }
         if(!pending_->serviceStartup()){

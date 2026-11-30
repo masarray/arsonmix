@@ -566,6 +566,8 @@
     },10000);
     return true;
   }
+  // Native replay fences and delayed ACKs outlive a WebView reload. Reuse
+  // this page identity for the I/O request families, not only logical edits.
   const logicalClientToken=Date.now().toString(36)+"-"+
     Math.random().toString(36).slice(2,10);
   // Human-facing presentation is isolated from native diagnostic state.
@@ -1755,7 +1757,7 @@
         continue; // stale source cannot starve an unrelated channel
       }
       const requestId=channelIdOwner?
-        "source-native-"+(++nativeSourceSerial):++sourceSerial;
+        "source-native-"+logicalClientToken+"-"+(++nativeSourceSerial):++sourceSerial;
       const lease=stripVM.sourceQueueRequestLease({
         authority,requestId,plan,hardware,native:current});
       if(!lease){
@@ -2944,7 +2946,7 @@
           nativeToast("Routing changed · review external output again");return true;
         }
         const {left,right,epoch,revision}=freshPlan;
-        const requestId="out-o-"+(++externalSerial);
+        const requestId="out-o-"+logicalClientToken+"-"+(++externalSerial);
         pendingExternal.set(id,{requestId,channelId:id,left,right,
           epoch,revision,acked:false});
         if(el)el.value=previous;el?.setAttribute("aria-busy","true");
@@ -3448,7 +3450,7 @@
          !await confirmIo("Logical input","Update every mixer channel using this logical input?","Update input"))return;
       if(before!==draft()||!matrixReady(hardware))return;
       const l=currentPin(left),r=format.value==="STEREO"?currentPin(right):null;
-      const requestId="logical-io-"+(++logicalIoSerial);
+      const requestId="logical-io-"+logicalClientToken+"-"+(++logicalIoSerial);
       const payload={action:"routingLogicalInputEdit",requestId,operation,
         deviceEpoch:next.device.epoch,graphRevision:model.revision,rosterRevision:model.roster,
         logicalRevision:data.revision,portId:port.value,channelId:channel.value,
@@ -3548,7 +3550,7 @@
         disconnect?"Clear output":"Apply output"))return;
       if(before!==draft()||!current())return;
       const selectedPair=pairs.find(q=>String(q.l.port)===pair.value);
-      const requestId="logical-io-"+(++logicalIoSerial);
+      const requestId="logical-io-"+logicalClientToken+"-"+(++logicalIoSerial);
       const payload={action:"routingLogicalOutputEdit",requestId,operation,confirmed,
         deviceEpoch:next.device.epoch,graphRevision:model.revision,rosterRevision:model.roster,
         logicalRevision:data.revision,portId:port.value,channelId:channel.value,
@@ -3609,7 +3611,7 @@
         const message=op==="SAVE"?"Use the current logical input and output port definitions for future empty mixers? Channel assignments, FX and output arm are not saved.":
           op==="LOAD"?"Load default port definitions into this empty muted mixer? No channel will be assigned or armed.":"Clear the saved I/O default? The current mixer will not change.";
         if(!await confirmIo("I/O defaults",message,label)||!matrixReady(hardware))return;
-        const requestId="io-default-"+(++ioDefaultsSerial);
+        const requestId="io-default-"+logicalClientToken+"-"+(++ioDefaultsSerial);
         ioDefaultsPending={requestId,op,epoch:next.device.epoch,config:next.hardwareConfiguration,
           revision:data.revision,inputRevision:ins.revision,outputRevision:outs.revision,
           inputs:ins.ports.length,outputs:outs.ports.length,ack:null};

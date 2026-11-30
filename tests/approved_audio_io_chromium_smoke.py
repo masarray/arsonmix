@@ -643,6 +643,21 @@ def verify_logical_outputs(page,out):
     state["physicalBusSecondaryArmed"]=True
     emit(page,"arMixConsoleSnapshot",state)
     assert channel.is_enabled()
+    # Native replay protection survives WebView recreation. Preserve the
+    # accepted live state, reload only the presentation, and make CLEAR the
+    # first logical-I/O request of the new page (old serial would be 1 again).
+    assert not page.evaluate("()=>window.__actions.some(x=>x.action==='monitor'||x.action==='secondaryOutputEnable'||x.action==='audioDeviceApply')")
+    page.reload()
+    page.wait_for_function("()=>window.__ARMIX_NATIVE_M2__?.enabled")
+    emit(page,"arMixConsoleSnapshot",state)
+    open_verified_audio_io(page,state,"routing")
+    tools=page.locator("[data-audio-output-grid] [data-io-matrix-tools]")
+    if not tools.evaluate("(e)=>e.open"):
+        tools.locator(":scope > summary").click()
+    disclosure=page.get_by_text(title,exact=True)
+    if not disclosure.evaluate("(e)=>e.parentElement.open"):
+        disclosure.click()
+    assert channel.is_enabled()
     channel.select_option(SOURCE)
     assert page.get_by_role("button",name="Assign to channel",exact=True).is_disabled()
     assert page.get_by_role("button",name="Apply output pair",exact=True).is_disabled()
@@ -653,6 +668,11 @@ def verify_logical_outputs(page,out):
     removed=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingLogicalOutputEdit').at(-1)")
     assert removed["operation"]=="CLEAR" and removed["channelId"]==SOURCE and removed["confirmed"] is True
     assert removed["graphRevision"]==new_rev and removed["logicalRevision"]=="4"
+    assert removed["requestId"].startswith("logical-io-") and len(removed["requestId"])<=64
+    assert removed["requestId"]!=req["requestId"],"new WebView must not replay the old first request"
+    # A late ACK from the destroyed page cannot settle the new request.
+    emit(page,"arMixLogicalOutputAck",{"requestId":req["requestId"],"ok":False,"error":"old page ACK"})
+    assert clear.is_disabled() and "Stage Amp" in channel.locator("option[value='"+SOURCE+"']").inner_text()
     emit(page,"arMixLogicalOutputAck",{"requestId":removed["requestId"],"ok":True,
         "logicalRevision":"5","graphRevision":new_rev})
     assert "Stage Amp" in channel.locator("option[value='"+SOURCE+"']").inner_text()

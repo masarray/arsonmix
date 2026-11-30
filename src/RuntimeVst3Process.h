@@ -18,12 +18,14 @@ namespace armix::vst {
 // Actual VST3 worker transport. No device manager, secondary mixer, updater
 // or WebView in this process. This is not a privilege/security sandbox.
 struct RuntimeVst3Shared final {
-    static constexpr std::uint32_t protocol=0x41525835u;
+    static constexpr std::uint32_t protocol=0x41525836u;
     static constexpr std::size_t maxFrames=8192;
     enum Status : std::uint32_t { starting, ready, failed, stopped };
-    std::uint32_t version=protocol,frames=0;
+    std::uint32_t version=protocol,frames=0,minimumLatency=0;
     double rate=0.;
-    std::atomic<std::uint32_t> status{starting},stopRequested{0},latency{0};
+    // Effective prepared latency includes an optional recovery-only pad.
+    // Native latency is published separately for diagnosis/verification.
+    std::atomic<std::uint32_t> status{starting},stopRequested{0},latency{0},nativeLatency{0};
     // Single CONTROL request owner and single worker message-thread consumer.
     // The DSP thread never touches these fields or waits for a receipt.
     enum Control : std::uint32_t { readParameter,writeParameter,captureState,openEditor,closeEditor };
@@ -76,9 +78,12 @@ public:
     // Explicit stopWorker is reserved for attended shutdown/test control.
     ~RuntimeVst3Process(){ retireWithoutWait(); }
     bool start(const juce::File& executable,const juce::PluginDescription& description,
-               double rate,int frames,const juce::MemoryBlock& state={}) {
+               double rate,int frames,const juce::MemoryBlock& state={},
+               std::uint32_t minimumLatency=0) {
         if(transport_.shared()||!std::isfinite(rate)||rate<8000.||rate>384000.||
             frames<1||frames>static_cast<int>(RuntimeVst3Shared::maxFrames)||
+            !RuntimeFxHost<RuntimeVst3Shared::maxFrames>::preparedLatency(
+                static_cast<std::uint32_t>(frames),minimumLatency)||
             state.getSize()>storage::NativePresetArchive::maxStateBytes||
             description.isInstrument||!juce::File::isAbsolutePath(description.fileOrIdentifier)||
             !ScanIsolation::validDescription(description,description.fileOrIdentifier)||
@@ -94,6 +99,7 @@ public:
             !transport_.create(runtimeMappingName(nonce_))) {stop();return false;}
         auto* shared=transport_.shared();
         shared->rate=rate;shared->frames=static_cast<std::uint32_t>(frames);
+        shared->minimumLatency=minimumLatency;
         auto args=juce::String(runtimeVst3WorkerFlag)+" "+nonce_;
         if(!transport_.launch(executable.getFullPathName().toWideCharPointer(),args.toWideCharPointer())){
             stop();return false;
@@ -300,7 +306,7 @@ private:
         if(details.nonParameterStateChanged||details.latencyChanged)
             shared_->parameterRevision.fetch_add(1,std::memory_order_release);
         if(details.latencyChanged&&processor&&
-           processor->getLatencySamples()!=static_cast<int>(shared_->latency.load(std::memory_order_relaxed)))
+           processor->getLatencySamples()!=preparedNativeLatency_)
             shared_->pcm.latencyChanged.store(1,std::memory_order_release);
     }
     void audioProcessorParameterChangeGestureBegin(juce::AudioProcessor*,int index) override {
@@ -367,6 +373,7 @@ private:
     bool prepare(const juce::String& nonce) {
         if(!shared_||shared_->version!=RuntimeVst3Shared::protocol||
             shared_->frames<1||shared_->frames>RuntimeVst3Shared::maxFrames||
+            !RuntimeFxHost<RuntimeVst3Shared::maxFrames>::preparedLatency(shared_->frames,shared_->minimumLatency)||
             !std::isfinite(shared_->rate)||shared_->rate<8000.||shared_->rate>384000.)return false;
         struct Fail {
             RuntimeVst3Shared& shared;bool ok=false;
@@ -402,9 +409,17 @@ private:
                 if(state.getSize())plugin_->setStateInformation(state.getData(),static_cast<int>(state.getSize()));
             }
             const int latency=plugin_->getLatencySamples();
-            if(latency<0||!RuntimeFxHost<RuntimeVst3Shared::maxFrames>::preparedLatency(
-                    shared_->frames,static_cast<std::uint32_t>(latency)))return false;
-            shared_->latency.store(static_cast<std::uint32_t>(latency),std::memory_order_relaxed);
+            if(latency<0)return false;
+            const auto nativeLatency=static_cast<std::uint32_t>(latency);
+            const auto effectiveLatency=std::max(nativeLatency,shared_->minimumLatency);
+            if(!RuntimeFxHost<RuntimeVst3Shared::maxFrames>::preparedLatency(shared_->frames,effectiveLatency)||
+               !recoveryPad_.prepare(static_cast<int>(effectiveLatency-nativeLatency)))return false;
+            // Prepared once, before adding listeners or starting DSP. Pad
+            // only latency decreases during recovery of an accepted owner;
+            // a new device/Show preparation requests no historical floor.
+            preparedNativeLatency_=latency;
+            shared_->nativeLatency.store(nativeLatency,std::memory_order_relaxed);
+            shared_->latency.store(effectiveLatency,std::memory_order_relaxed);
             if(!publishParameterIdentities())return false;
             shared_->editorAvailable.store(plugin_->hasEditor()?1u:0u,std::memory_order_relaxed);
             midi_.ensureSize(1024);
@@ -427,6 +442,9 @@ private:
                 midi_.clear();
                 plugin_->processBlock(pcm,midi_);
                 if(latencyRevoked())throw 1; // reject this block, retain worker for state capture
+                if(recoveryPad_.active())for(std::uint32_t i=0;i<frames;++i)
+                    recoveryPad_.process(left[i],right[i]);
+                if(latencyRevoked())throw 1;
             }))std::this_thread::sleep_for(std::chrono::microseconds(100));
         }
         finished_.store(true,std::memory_order_release);
@@ -509,6 +527,8 @@ private:
     std::unique_ptr<juce::AudioProcessorEditor> editor_;
     std::unique_ptr<EditorWindow> editorWindow_;
     juce::MidiBuffer midi_;
+    armix::dsp::StereoLatencyDelay recoveryPad_; // prepared on child CONTROL, consumed on child DSP
+    int preparedNativeLatency_=0;
     std::thread dsp_;
     std::atomic<bool> finished_{false},hostWrite_{false};
     bool listening_=false;

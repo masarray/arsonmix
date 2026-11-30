@@ -285,13 +285,16 @@ def main():
                     return {"driven":l,"output":ol,"gr":gr,"frames":960,"generation":generation,
                             "inputL":l,"inputR":r,"outputL":ol,"outputR":orr}
                 def level(key): return panel.locator(f'[data-level="{key}"]').inner_text()
-                def tp_level(key): return panel.locator(f'[data-key="{key}"] output').inner_text()
+                # MAX TP lives inside a collapsed details disclosure. Chromium
+                # innerText returns an empty string there even when the DOM value
+                # is correct; test the actual readout text, not its visibility.
+                def tp_level(key): return panel.locator(f'[data-key="{key}"] output').text_content()
                 loud=meter_row(-2,-8,-1,-6,7)
                 quiet=meter_row(-24,-30,-18,-24,1)
                 reply(settings,rows_override=[loud,quiet],tp=.4,max_tp=.4,segment="2",seconds=5)
                 assert level("inputL")=="-2.0" and level("inputR")=="-8.0"
                 assert level("outputL")=="-1.0" and level("gr")=="7.0"
-                assert tp_level("tp")=="0.4" and tp_level("maxTp")=="0.4"
+                assert tp_level("tp")=="0.4" and tp_level("maxTp")=="0.4",(tp_level("tp"),tp_level("maxTp"))
                 import time
                 start=time.monotonic()
                 while time.monotonic()-start<.65:

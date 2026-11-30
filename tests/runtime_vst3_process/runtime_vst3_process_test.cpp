@@ -657,6 +657,76 @@ int main(int argc,char** argv){
             }
         }
         std::cout<<"REAL_VENDOR_LATENCY_CHANGE_STATE_AND_80_SAMPLE_PDC_PASS\n";
+        // Lower native latency must not force a global graph rebuild or
+        // change the accepted 80-sample timeline. Child pads only the
+        // recovered worker; the old graph, lease and parent history survive.
+        const auto* beforeDecrease=newProxy->activeSharedForControl();
+        const auto writes=newProxy->acceptedParameterWrites();
+        for(int i=0;i<5;++i)assert(newProxy->queueParameterOperation(gain->id,"SET_FX_PARAM_DOWN"));
+        await([&]{newProxy->serviceRecovery();return newProxy->acceptedParameterWrites()==writes+1;});
+        auto tickNew=[&](float v){
+            l.fill(v);r.fill(-v);next(affected.id,l.data(),r.data(),64);
+        };
+        auto readyNew=[&]{await([&]{return slotState(newProxy->activeSharedForControl()->pcm,Box::ready);});};
+        await([&]{
+            if(beforeDecrease->pcm.latencyChanged.load(std::memory_order_acquire))return true;
+            tickNew(.125f);
+            await([&]{return beforeDecrease->pcm.latencyChanged.load(std::memory_order_acquire)||
+                slotState(beforeDecrease->pcm,Box::ready)||slotState(beforeDecrease->pcm,Box::failed);});
+            return beforeDecrease->pcm.latencyChanged.load(std::memory_order_acquire)!=0;
+        });
+        assert(newProxy->requestFreshState()==Fresh::rejected);
+        tickNew(.125f);newProxy->serviceRecovery();
+        await([&]{
+            newProxy->serviceRecovery();
+            assert(!newProxy->latencyReplacementRequired());
+            return newProxy->replacementOfferedForControl();
+        },20s);
+        tickNew(.125f);newProxy->serviceRecovery();readyNew();
+        for(int i=0;i<12;++i){tickNew(.125f);readyNew();}
+        assert(newProxy->activeSharedForControl()!=beforeDecrease);
+        assert(newProxy->activeSharedForControl()->nativeLatency.load()==0);
+        assert(newProxy->activeSharedForControl()->latency.load()==16);
+        assert(newProxy->fault()==Host::Fault::none&&!newProxy->needsReprepare());
+        assert(next.ownerForControl(affected.id,0)->get()==newLease.get()&&next.latencySamples(affected.id)==80);
+        exact(l,.375f);exact(r,-.375f);
+        for(int i=0;i<3;++i){tickNew(0.f);readyNew();}
+        for(int block=0;block<3;++block){
+            l.fill(0.f);r.fill(0.f);if(block==0){l[0]=.125f;r[0]=-.125f;}
+            next(affected.id,l.data(),r.data(),64);readyNew();
+            for(int i=0;i<64;++i){
+                const float expected=block==1&&i==16?.375f:0.f;
+                assert(std::abs(l[static_cast<std::size_t>(i)]-expected)<1.e-6f);
+                assert(std::abs(r[static_cast<std::size_t>(i)]+expected)<1.e-6f);
+            }
+        }
+        std::cout<<"REAL_VENDOR_LATENCY_DECREASE_IN_PLACE_ALIGNED_80_SAMPLES_PASS\n";
+        // A subsequent increase back to 16 is a genuine native notification
+        // even though the effective prepared latency remained 16 throughout.
+        const auto* padded=newProxy->activeSharedForControl();
+        for(int i=0;i<5;++i)assert(newProxy->queueParameterOperation(gain->id,"SET_FX_PARAM_UP"));
+        await([&]{newProxy->serviceRecovery();return newProxy->acceptedParameterWrites()==writes+2;});
+        await([&]{
+            if(padded->pcm.latencyChanged.load(std::memory_order_acquire))return true;
+            tickNew(.125f);
+            await([&]{return padded->pcm.latencyChanged.load(std::memory_order_acquire)||
+                slotState(padded->pcm,Box::ready)||slotState(padded->pcm,Box::failed);});
+            return padded->pcm.latencyChanged.load(std::memory_order_acquire)!=0;
+        });
+        tickNew(.125f);newProxy->serviceRecovery();
+        await([&]{
+            newProxy->serviceRecovery();
+            assert(!newProxy->latencyReplacementRequired());
+            return newProxy->replacementOfferedForControl();
+        },20s);
+        tickNew(.125f);newProxy->serviceRecovery();readyNew();
+        for(int i=0;i<12;++i){tickNew(.125f);readyNew();}
+        assert(newProxy->activeSharedForControl()->nativeLatency.load()==16);
+        assert(newProxy->activeSharedForControl()->latency.load()==16);
+        assert(next.ownerForControl(affected.id,0)->get()==newLease.get()&&next.latencySamples(affected.id)==80);
+        assert(newProxy->fault()==Host::Fault::none&&!newProxy->needsReprepare());
+        exact(l,.5f);exact(r,-.5f);
+        std::cout<<"REAL_VENDOR_LATENCY_RETURN_WITHIN_ACCEPTED_PDC_PASS\n";
     }
     std::cout<<"REAL_VST3_DLL_STATE_PCM_HANG_CRASH_REPLACEMENT_PASS worker="
              <<workerExecutable.getFullPathName()<<std::endl;
