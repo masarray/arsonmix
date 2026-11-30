@@ -12948,10 +12948,19 @@ private:
             const bool refreshWdm=setup.outputDeviceName.startsWithIgnoreCase("ASIO4ALL");
             setup.useDefaultInputChannels=refreshWdm && !setup.inputChannels.isZero();
             setup.useDefaultOutputChannels=refreshWdm;
+            // A hard-hung runtime reopen must not replay the same driver
+            // on the next launch. Reuse the startup journal, not another
+            // retry gate. Ordinary returned driver errors still auto-retry.
+            if(startupDeviceQuarantined_)return;
+            if(!armStartupDeviceOpen()) {
+                emitNotice(startupError_,true);
+                return;
+            }
             asioRecoveryGate_.driverTransaction(now);
             if(!device)diagnostics_.record("ASIO_DEVICE_MISSING",
                 "Reopening previously approved registered ASIO driver; no fallback");
             const auto error=openSelectedAudioDevice("ASIO",setup,true); // force fresh driver stream, not a no-op same setup
+            completeStartupDeviceOpen();
             asioRecoveryGate_.carryInternalEpoch(engine_.dryRoutingLabEpoch());
             device=engine_.devices().getCurrentAudioDevice();
             if(error.isNotEmpty() || !device || !device->isOpen()) {
@@ -13195,6 +13204,14 @@ private:
     void observeNativeCallbackHeartbeat() {
         const auto now=monotonicMilliseconds();
         const auto count=engine_.directCallbackCount();
+        // A vendor modal loop may re-enter this timer while the CONTROL
+        // transaction owns the driver. Observe only atomic render progress:
+        // no device/COM/plugin query, sink change or nested lifecycle call.
+        // The normal tick will publish liveness and recovery side effects.
+        if(deviceApply_.busy()) {
+            callbackProgressWatch_.observe(now,count,false,engine_.directCallbackInFlight());
+            return;
+        }
         const auto wasStalled=directCallbackStalled_;
         auto* device=engine_.devices().getCurrentAudioDevice();
         const bool eligible=device&&device->isOpen()&&engine_.directRouteAuthorized()&&
@@ -13285,10 +13302,12 @@ private:
         // render owner exits; an absent/idle callback can still auto-reopen.
         if(automaticDriverLifecycleBlocked())return;
         const auto wanted=*verifiedWasapiSetup_;
-        const bool coldOpen=pendingStartupWasapi_;
-        if(coldOpen&&!armStartupDeviceOpen()) {
+        // The same journal protects cold and runtime automatic reopen.
+        // An interrupted vendor call must not become a startup crash loop.
+        // Keep the verified profile and mixer intent for explicit recovery.
+        if(startupDeviceQuarantined_)return;
+        if(!armStartupDeviceOpen()) {
             pendingStartupWasapi_=false;
-            verifiedWasapiSetup_.reset();
             wasapiRecovery_.cancel();
             emitNotice(startupError_,true);
             return;
@@ -13315,7 +13334,7 @@ private:
             } else if(!finishAudioSetupAndRecoverMixer())
                 error="WASAPI reopened, but retained native mixer binding is not ready";
         }
-        if(coldOpen)completeStartupDeviceOpen();
+        completeStartupDeviceOpen();
         if(error.isEmpty()) {
             if(pendingStartupWasapi_) {
                 pendingStartupWasapi_=false;
@@ -13437,7 +13456,10 @@ private:
 #endif
         servicePendingPhysicalBusPatch();
         serviceRackTransition();
-        if(deviceApply_.busy())return; // a vendor modal loop may re-enter JUCE
+        if(deviceApply_.busy()) {
+            observeNativeCallbackHeartbeat(); // atomic-only during nested vendor dispatch
+            return;
+        }
         if(pendingSecondaryStop_) {
             auto stop=std::move(*pendingSecondaryStop_);
             pendingSecondaryStop_.reset();

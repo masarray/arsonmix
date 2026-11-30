@@ -275,7 +275,7 @@ test('physical bus remap waits for AUDIO fade receipt with bounded CONTROL lease
  assert.ok(engine.indexOf('busPatchEnvelope_.process(outputs,outputChannels')<engine.indexOf('secondaryOutput_.publish(secondaryTicket,nativeMain[0],nativeMain[1],samples)'));
  assert.ok(engine.indexOf('secondaryOutput_.publish(secondaryTicket,nativeMain[0],nativeMain[1],samples)')<engine.indexOf('busPatchEnvelope_.acknowledge(patchFade)'));
  // Service both transitions before the busy-lease return.
- assert.match(main,/servicePendingPhysicalBusPatch\(\);\s*serviceRackTransition\(\);\s*if\(deviceApply_\.busy\(\)\)return/);
+ assert.match(main,/servicePendingPhysicalBusPatch\(\);\s*serviceRackTransition\(\);\s*if\(deviceApply_\.busy\(\)\)\s*\{\s*observeNativeCallbackHeartbeat\(\);[^\n]*\n\s*return;/);
 });
 
 test('integrated FIELD serializes physical bus remap with FX rack file operations',()=>{
@@ -815,8 +815,8 @@ test('interrupted automatic device open cannot replay hardware or VST3 restore o
  assert.ok(retry.indexOf('if(!armStartupDeviceOpen())')<retry.indexOf('engine_.start(&settings,true)'));
  assert.ok(retry.indexOf('engine_.start(&settings,true)')<retry.indexOf('completeStartupDeviceOpen()'));
  const wasapi=main.split('void serviceWasapiDeviceContinuity()')[1].split('void protectKnownFeedbackLoop(')[0];
- assert.ok(wasapi.indexOf('if(coldOpen&&!armStartupDeviceOpen())')<wasapi.indexOf('engine_.beginManualAudioSetup(true)'));
- assert.match(wasapi,/if\(coldOpen\)completeStartupDeviceOpen\(\)/);
+ assert.ok(wasapi.indexOf('if(!armStartupDeviceOpen())')<wasapi.indexOf('engine_.beginManualAudioSetup(true)'));
+ assert.match(wasapi,/completeStartupDeviceOpen\(\)/);
  const save=main.split('void persistApprovedAudioSettings(')[1].split('void timerCallback() override')[0];
  assert.ok(save.indexOf('replaceWithText(text)')<save.indexOf('startupDeviceGuard_.complete()'));
  assert.match(save,/if\(startupDeviceRecoveryClearing_\)/);
@@ -889,4 +889,32 @@ test('unchanged verified live ASIO Apply never interrupts MAIN or STREAM',()=>{
  assert.match(proof,/accepted\.frames==live\.frames/);
  assert.match(proof,/matchesSessionDevice\(pins\)/);
  assert.match(proof,/dryRoutingLab_\.epoch\(\)==ep/);
+});
+
+test('nested vendor modal loop observes held render owner without reentering the driver',()=>{
+ const watch=main.split('void observeNativeCallbackHeartbeat()')[1].split('void serviceWasapiDeviceContinuity()')[0];
+ const busy=watch.split('if(deviceApply_.busy()) {')[1].split('const auto wasStalled=')[0];
+ assert.match(busy,/callbackProgressWatch_\.observe\(now,count,false,engine_\.directCallbackInFlight\(\)\)/);
+ assert.match(busy,/return;/);
+ assert.doesNotMatch(busy,/devices\(|isOpen\(|secondary|diagnostics_|directCallbackStalled_/);
+ assert.ok(watch.indexOf('if(deviceApply_.busy())')<watch.indexOf('engine_.devices()'));
+ assert.match(main,/if\(deviceApply_\.busy\(\)\)\s*\{\s*observeNativeCallbackHeartbeat\(\);[^\n]*\n\s*return;/);
+});
+
+test('automatic runtime device reopen preserves crash evidence without suppressing ordinary returned failures',()=>{
+ const asio=main.split('void serviceAsioMixerRestart()')[1].split('// Load only the previously committed device XML')[0];
+ const wasapi=main.split('void serviceWasapiDeviceContinuity()')[1].split('void protectKnownFeedbackLoop(')[0];
+ for(const [body,call] of [[asio,'openSelectedAudioDevice("ASIO",setup,true)'],[wasapi,'openSelectedAudioDevice("Windows Audio",wanted,']]){
+  const quarantine=body.indexOf('if(startupDeviceQuarantined_)return;');
+  const arm=body.indexOf('if(!armStartupDeviceOpen())');
+  const reopen=body.indexOf(call);
+  const complete=body.indexOf('completeStartupDeviceOpen();',reopen);
+  assert.ok(quarantine>=0&&arm>quarantine&&reopen>arm&&complete>reopen);
+  assert.ok(body.indexOf('if(automaticDriverLifecycleBlocked())')<arm);
+ }
+ assert.ok(asio.indexOf('completeStartupDeviceOpen();')<asio.indexOf('ASIO_REOPEN_FAILED'));
+ const complete=wasapi.indexOf('completeStartupDeviceOpen();');
+ assert.ok(complete>=0&&wasapi.indexOf('wasapiRecovery_.failed(now)',complete)>complete);
+ const reject=wasapi.split('if(!armStartupDeviceOpen())')[1].split('engine_.beginManualAudioSetup(true)')[0];
+ assert.doesNotMatch(reject,/verifiedWasapiSetup_\.reset\(/);
 });

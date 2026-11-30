@@ -208,6 +208,34 @@ def main():
         emit(page,"arMixHotkeyRegistry",{
             "schema":"arsonmix.hotkey-registry.v1",
             "sessionId":mapping["sessionId"],"entries":[committed]})
+        # A pending edit belongs to the session that authored it.
+        # An unsolicited new session must release the transaction immediately;
+        # its delayed ACK cannot replace the new authoritative projection.
+        registry.locator(".hk-row").first.get_by_role("button",name="Edit").click()
+        page.keyboard.press("F11")
+        card.locator("[data-hk-save]").click()
+        old_pending=page.evaluate("""()=>window.__events.filter(e=>
+            e.name==='arMixHotkeyIntent'&&e.payload.operation==='REGISTER').at(-1).payload""")
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1","sessionId":"another-session","entries":[]})
+        assert card.is_hidden()
+        assert "Mixer session changed" in registry.locator("[data-hk-feedback]").inner_text()
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1",
+            "sessionId":mapping["sessionId"],"entries":[committed],
+            "requestId":old_pending["requestId"],"status":"ACCEPTED"})
+        assert registry.locator(".hk-row").count()==0
+        # The next session can immediately edit a newly projected shortcut.
+        current={**committed,"id":"new-session-hotkey","sessionId":"another-session"}
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1","sessionId":"another-session","entries":[current]})
+        registry.locator(".hk-row").first.get_by_role("button",name="Edit").click()
+        assert card.is_visible()
+        emit(page,"arMixHotkeyCaptureRevoked",None)
+        assert card.is_hidden()
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1",
+            "sessionId":mapping["sessionId"],"entries":[committed]})
         registry.locator("[data-hk-register-close]").click()
 
         # Last Touched is NEVER fabricated: without a vendor gesture the
