@@ -1710,10 +1710,9 @@ public:
         }catch(...){reply.error="FX_RACK_PREPARE_FAILED";return reply;}
     }
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-    // CONTROL: service only a previously admitted isolated owner. Changed
-    // PDC uses the existing disarmed graph boundary; never request STOP or
-    // disarm a healthy route from this recovery path.
-    bool serviceRuntimeLatencyReplacement() {
+    // CONTROL: identical PDC can use the existing continuity proof; changed
+    // PDC uses the existing disarmed boundary. Never request STOP/disarm.
+    bool serviceRuntimeLatencyReplacement(bool outputsDisarmed) {
         using namespace armix::mixer;
         const auto ep=epoch(),rev=nativeAccepted_.pcmRevision,roster=nativeAccepted_.graph.roster.revision();
         if(!channelIdPhysicalPcmActive()||!ready()||!nativeAccepted_.fxOwners)return false;
@@ -1725,9 +1724,9 @@ public:
                 if(!current||!*current)continue;
                 auto old=*current;
                 auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(old->processor.get());
-                if(!proxy||!proxy->needsReprepare())continue;
+                if(!proxy||!proxy->latencyReplacementRequired())continue;
                 try {
-                    auto replacement=proxy->takeLatencyReplacement();
+                    auto replacement=proxy->takeLatencyReplacement(outputsDisarmed);
                     if(!replacement)continue;
                     auto lease=std::make_shared<FxGraph::FxInstance>(std::move(replacement),
                         old->catalogId,old->name,Block::hardFrameLimit,old->instanceId);
@@ -1749,7 +1748,8 @@ public:
                         static_cast<DynamicChannelFxLeaseBank*>(p)->collectPostFaderSidechains(routes);
                     };
                     const auto committed=nativePublisher_.commit(nativeAccepted_.graph.roster,nativeAccepted_.graph.request,
-                        rev,ep,epoch(),true,std::move(fx),false,false,nullptr,nullptr,false,{},0,{},false,false,false,
+                        rev,ep,epoch(),outputsDisarmed,std::move(fx),false,!outputsDisarmed,nullptr,nullptr,
+                        !outputsDisarmed,{},0,{},false,false,false,
                         RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
                     if(!committed.ok())return false;
                     nativeAccepted_.fxOwners=std::move(owner);nativeAccepted_.pcmRevision=committed.revision;

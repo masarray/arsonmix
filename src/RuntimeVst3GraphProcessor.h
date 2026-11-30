@@ -251,6 +251,7 @@ public:
             if(receipt==1){
                 active_->retireWithoutWait(); // old process exit was confirmed
                 active_=std::move(pending_);
+                observedStateRevision_=active_->shared()->parameterRevision.load(std::memory_order_acquire);
                 offeredToAudio_=false;return;
             }
             if(receipt==2){
@@ -313,7 +314,10 @@ public:
     // CONTROL only. Caller must publish a fresh lease through canonical PDC.
     // No consumption of a worker ever offered to AUDIO. A failed publication
     // leaves this old owner and the last verified state available for retry.
-    std::unique_ptr<RuntimeVst3GraphProcessor> takeLatencyReplacement() {
+    bool latencyReplacementRequired() const noexcept {
+        return latencyReprepare_.load(std::memory_order_acquire);
+    }
+    std::unique_ptr<RuntimeVst3GraphProcessor> takeLatencyReplacement(bool allowChangedPdc=true) {
         if(!latencyReprepare_.load(std::memory_order_acquire)||offeredToAudio_||
            reprepare_.load(std::memory_order_acquire))return {};
         if(!latencyFromCheckpoint_&&(!latencyStateReady_||!active_->ready()||
@@ -333,6 +337,15 @@ public:
             if(pending_->startupFailed())pending_.reset();
             return {};
         }
+        if(!pending_->serviceMessageHealth()){
+            pending_.reset();nextAttempt_=Clock::now()+std::chrono::seconds(2);return {};
+        }
+        if(pending_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)){
+            pending_.reset();nextAttempt_=Clock::now()+std::chrono::seconds(2);return {};
+        }
+        // A live identical-delay replacement may use continuity. Keep a
+        // different-PDC candidate prepared until the existing gate allows it.
+        if(!allowChangedPdc&&pending_->shared()->latency.load(std::memory_order_acquire)!=vendorLatency_)return {};
         std::vector<RuntimeParameterIdentity> identities;
         const bool same=pending_->readParameterIdentities(identities)&&identities.size()==parameters_.size()&&
             std::equal(identities.begin(),identities.end(),parameters_.begin(),
@@ -388,7 +401,14 @@ private:
     void serviceLatencyStateCapture() {
         using Result=RuntimeVst3Process::ControlResult;
         freshStateReady_=false;
-        if(!active_->serviceMessageHealth())return; // cannot invent newer state from a dead worker
+        if(!active_->serviceMessageHealth()){
+            // A later independent crash follows the normal last-verified
+            // checkpoint recovery policy, never claims a fresh receipt.
+            active_->requestTermination();
+            latencyFromCheckpoint_=true;editorCommand_=0;
+            if(editorResult_==EditorResult::pending)editorResult_=EditorResult::rejected;
+            return;
+        }
         if(editorCommand_==6){
             auto receipt=active_->pollControl();
             if(receipt.result==Result::pending)return;
@@ -413,6 +433,16 @@ private:
     }
     void serviceEditorControl() {
         using Result=RuntimeVst3Process::ControlResult;
+        const auto revision=active_->shared()->parameterRevision.load(std::memory_order_acquire);
+        if(revision!=observedStateRevision_){
+            observedStateRevision_=revision;
+            // Vendor-originated non-parameter/state edits also need a
+            // checkpoint. Coalesce without pushing an existing retry back.
+            if(!captureAfterClose_){
+                captureAfterClose_=true;
+                checkpointNotBefore_=Clock::now()+std::chrono::milliseconds(250);
+            }
+        }
         // A stale single-use Save receipt must not suppress a later
         // recovery checkpoint after expiry or a vendor revision change.
         if(freshStateReady_&&(Clock::now()>=freshStateExpires_||
@@ -495,6 +525,7 @@ private:
                 fallback_,vendorLatency_),
           variable_(mode==QuantumMode::variable?std::make_unique<QuantumAdapter>(static_cast<std::uint32_t>(frames_)):nullptr),
           transitionSamples_(std::clamp(static_cast<int>(rate_*0.0015),16,256)) {
+        observedStateRevision_=active_->shared()->parameterRevision.load(std::memory_order_acquire);
         parameters_.reserve(identities.size());
         for(auto& identity:identities)parameters_.push_back({std::move(identity)});
         setRateAndBufferSizeDetails(rate_,frames_);
@@ -525,7 +556,7 @@ private:
     bool closeRequested_=false,captureAfterClose_=false,editorWasOpen_=false;
     bool freshStateReady_=false;
     Clock::time_point freshStateExpires_{},checkpointNotBefore_{};
-    std::uint64_t freshStateRevision_=0;
+    std::uint64_t freshStateRevision_=0,observedStateRevision_=0;
     std::vector<ParameterEdit> parameters_;
     std::size_t parameterCursor_=0,inflightParameter_=0;
     std::uint64_t acceptedParameterWrites_=0,rejectedParameterWrites_=0;

@@ -2904,17 +2904,21 @@ public:
         }catch(...){fail.error="RUNTIME_VST3_GRAPH_ADMISSION_FAILED";return fail;}
     }
     void serviceQualifiedRuntimeProcessors() {
-        forEachNativeProcessor([](armix::mixer::ChannelId,juce::AudioProcessor* processor){
+        bool latencyPending=false;
+        forEachNativeProcessor([&](armix::mixer::ChannelId,juce::AudioProcessor* processor){
             if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(processor))
-                try{isolated->serviceRecovery();}catch(...){/* retain bounded fallback */}
+                try{
+                    isolated->serviceRecovery();
+                    latencyPending|=isolated->latencyReplacementRequired();
+                }catch(...){/* retain bounded fallback */}
         });
-        // Existing explicit disarm policy, not an automatic STOP. While
-        // armed only the affected isolated insert uses its old-PDC fallback.
-        if(allOutputsDisarmed()&&!wantsMainContinuation()&&!independent_.active()&&attached_&&
+        // No second graph traversal in steady state; same-PDC continuity
+        // may recover live. Changed PDC is staged without forcing STOP.
+        if(latencyPending&&!independent_.active()&&attached_&&
            directFence_.permitted()&&!handoff_.busy()&&fxMovePhase_.load(std::memory_order_acquire)==0&&
            !routeReconfiguring_.load(std::memory_order_acquire)&&
            diagnosticRoute_.load(std::memory_order_acquire)==armix::diagnostics::Route::normal)
-            (void)dryRoutingLab_.serviceRuntimeLatencyReplacement();
+            (void)dryRoutingLab_.serviceRuntimeLatencyReplacement(allOutputsDisarmed()&&!wantsMainContinuation());
     }
     // Poll all accepted isolated owners before taking any output/render
     // capture gate. A partially ready rack never starts a muted transaction.

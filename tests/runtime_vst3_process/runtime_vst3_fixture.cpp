@@ -4,6 +4,7 @@
 #include <thread>
 #include <chrono>
 #include <cstdlib>
+#include <array>
 
 class RuntimeFixture final : public juce::AudioProcessor {
 public:
@@ -13,7 +14,7 @@ public:
         addParameter(gain_=new juce::AudioParameterFloat(juce::ParameterID{"gain",1},"Gain",0.f,4.f,2.f));
     }
     const juce::String getName() const override{return "RuntimeVst3Fixture";}
-    void prepareToPlay(double,int) override{}
+    void prepareToPlay(double,int) override{updateLatency();}
     void releaseResources() override{}
     bool isBusesLayoutSupported(const BusesLayout& l) const override {
         return l.getMainInputChannelSet()==juce::AudioChannelSet::stereo()&&
@@ -25,7 +26,19 @@ public:
             if(b.getSample(0,0)==.9375f)for(;;)std::this_thread::sleep_for(std::chrono::seconds(1));
             if(b.getSample(0,0)==-.9375f)std::_Exit(79);
         }
-        b.applyGain(gain_->get());
+        const auto gain=gain_->get();
+        // Test-only mode switch using the existing persisted gain parameter.
+        // All earlier fixture gains <=3 retain exactly the original DSP.
+        updateLatency();
+        b.applyGain(gain);
+        if(getLatencySamples()!=0)
+            for(int i=0;i<b.getNumSamples();++i){
+                for(int c=0;c<2;++c){
+                    const auto x=b.getSample(c,i);b.setSample(c,i,delay_[static_cast<std::size_t>(c)][cursor_]);
+                    delay_[static_cast<std::size_t>(c)][cursor_]=x;
+                }
+                if(++cursor_==delayFrames)cursor_=0;
+            }
     }
     bool acceptsMidi() const override{return false;}
     bool producesMidi() const override{return false;}
@@ -45,8 +58,19 @@ public:
         if(bytes!=4)return;
         juce::MemoryInputStream stream(data,static_cast<std::size_t>(bytes),false);
         gain_->setValueNotifyingHost(gain_->convertTo0to1(stream.readFloat()));
+        updateLatency();
     }
 private:
+    void updateLatency(){
+        const int desired=gain_->get()>3.5f?static_cast<int>(delayFrames):0;
+        if(getLatencySamples()==desired)return;
+        for(auto& line:delay_)line.fill(0.f);
+        cursor_=0;
+        setLatencySamples(desired); // genuine JUCE/VST3 latency notification
+    }
+    static constexpr std::size_t delayFrames=16;
+    std::array<std::array<float,delayFrames>,2> delay_{};
+    std::size_t cursor_=0;
     juce::AudioParameterFloat* gain_=nullptr;
 };
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter(){return new RuntimeFixture;}

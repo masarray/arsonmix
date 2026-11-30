@@ -294,7 +294,15 @@ private:
             shared_->parameterValues[static_cast<std::size_t>(index)].store(value,std::memory_order_release);
         shared_->parameterRevision.fetch_add(1,std::memory_order_release);
     }
-    void audioProcessorChanged(juce::AudioProcessor*,const juce::AudioProcessorListener::ChangeDetails&) override {}
+    void audioProcessorChanged(juce::AudioProcessor* processor,const juce::AudioProcessorListener::ChangeDetails& details) override {
+        // JUCE updates its latency before notifying listeners. Use the
+        // notification rather than reading its non-atomic latency on DSP.
+        if(details.nonParameterStateChanged||details.latencyChanged)
+            shared_->parameterRevision.fetch_add(1,std::memory_order_release);
+        if(details.latencyChanged&&processor&&
+           processor->getLatencySamples()!=static_cast<int>(shared_->latency.load(std::memory_order_relaxed)))
+            shared_->pcm.latencyChanged.store(1,std::memory_order_release);
+    }
     void audioProcessorParameterChangeGestureBegin(juce::AudioProcessor*,int index) override {
         if(!hostWrite_.load(std::memory_order_relaxed))
             shared_->lastTouched.store(index,std::memory_order_release);
@@ -407,11 +415,8 @@ private:
             return true;
         }catch(...){return false;}
     }
-    bool latencyRevoked() noexcept {
-        if(shared_->pcm.latencyChanged.load(std::memory_order_acquire))return true;
-        if(plugin_->getLatencySamples()==static_cast<int>(shared_->latency.load(std::memory_order_relaxed)))return false;
-        shared_->pcm.latencyChanged.store(1,std::memory_order_release);
-        return true;
+    bool latencyRevoked() const noexcept {
+        return shared_->pcm.latencyChanged.load(std::memory_order_acquire)!=0;
     }
     void process() noexcept {
         while(!shared_->stopRequested.load(std::memory_order_acquire)){
@@ -491,7 +496,6 @@ private:
         }
         if(!shared_->stopRequested.load(std::memory_order_acquire)){
             shared_->messageHeartbeat.fetch_add(1,std::memory_order_release);
-            (void)latencyRevoked();
             serviceControl();
             // Native title-bar close is acknowledged without a parent command.
             if(editorWindow_&&!editorWindow_->isVisible())closeOwnedEditor();
