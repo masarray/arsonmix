@@ -293,14 +293,14 @@ int main(int argc,char** argv){
         smallIo.join();assert(error.isEmpty());
         std::unique_ptr<juce::AudioProcessor> smallOwner;
         assert(smallBatch.take(changedDoc.inserts[0],changed,smallOwner).isEmpty());
-        auto* small=dynamic_cast<RuntimeVst3GraphProcessor*>(smallOwner.get());
-        assert(small&&small->preparedQuantumMatches(16)&&!small->preparedQuantumMatches(32));
-        assert(small->getLatencySamples()==16&&small->getSampleRate()==48000.);
+        auto* smallQuantumProcessor=dynamic_cast<RuntimeVst3GraphProcessor*>(smallOwner.get());
+        assert(smallQuantumProcessor&&smallQuantumProcessor->preparedQuantumMatches(16)&&!smallQuantumProcessor->preparedQuantumMatches(32));
+        assert(smallQuantumProcessor->getLatencySamples()==16&&smallQuantumProcessor->getSampleRate()==48000.);
         juce::AudioBuffer<float> smallPcm(2,16);
         for(int block=0;block<10;++block){
             for(int i=0;i<16;++i){smallPcm.setSample(0,i,.125f);smallPcm.setSample(1,i,-.125f);}
-            small->processBlock(smallPcm,midi);
-            await([&]{return slotState(small->activeSharedForControl()->pcm,Box::ready);});
+            smallQuantumProcessor->processBlock(smallPcm,midi);
+            await([&]{return slotState(smallQuantumProcessor->activeSharedForControl()->pcm,Box::ready);});
         }
         assert(std::abs(smallPcm.getSample(0,15)-.25f)<1.e-6f);
         assert(std::abs(smallPcm.getSample(1,15)+.25f)<1.e-6f);
@@ -309,26 +309,26 @@ int main(int argc,char** argv){
         // reject that block, not kill the accepted FX owner permanently.
         juce::AudioBuffer<float> shortPcm(2,8);
         for(int i=0;i<8;++i){shortPcm.setSample(0,i,.5f);shortPcm.setSample(1,i,-.5f);}
-        small->processBlock(shortPcm,midi);
-        assert(small->fault()==Host::Fault::interruptedQuantum&&!small->needsReprepare());
+        smallQuantumProcessor->processBlock(shortPcm,midi);
+        assert(smallQuantumProcessor->fault()==Host::Fault::interruptedQuantum&&!smallQuantumProcessor->needsReprepare());
         assert(shortPcm.getMagnitude(0,8)==0.f);
         for(int i=0;i<10;++i){
-            small->serviceRecovery();
-            assert(!small->replacementOfferedForControl());
+            smallQuantumProcessor->serviceRecovery();
+            assert(!smallQuantumProcessor->replacementOfferedForControl());
         }
         // Matching period returns; same existing owner replaces the worker
         // generation with the last verified state and original PDC.
-        smallPcm.clear();small->processBlock(smallPcm,midi);
-        await([&]{small->serviceRecovery();return small->replacementOfferedForControl();},20s);
-        smallPcm.clear();small->processBlock(smallPcm,midi);
-        small->serviceRecovery();
-        await([&]{return slotState(small->activeSharedForControl()->pcm,Box::ready);});
+        smallPcm.clear();smallQuantumProcessor->processBlock(smallPcm,midi);
+        await([&]{smallQuantumProcessor->serviceRecovery();return smallQuantumProcessor->replacementOfferedForControl();},20s);
+        smallPcm.clear();smallQuantumProcessor->processBlock(smallPcm,midi);
+        smallQuantumProcessor->serviceRecovery();
+        await([&]{return slotState(smallQuantumProcessor->activeSharedForControl()->pcm,Box::ready);});
         for(int block=0;block<10;++block){
             for(int i=0;i<16;++i){smallPcm.setSample(0,i,.125f);smallPcm.setSample(1,i,-.125f);}
-            small->processBlock(smallPcm,midi);
-            await([&]{return slotState(small->activeSharedForControl()->pcm,Box::ready);});
+            smallQuantumProcessor->processBlock(smallPcm,midi);
+            await([&]{return slotState(smallQuantumProcessor->activeSharedForControl()->pcm,Box::ready);});
         }
-        assert(small->fault()==Host::Fault::none&&small->getLatencySamples()==16);
+        assert(smallQuantumProcessor->fault()==Host::Fault::none&&smallQuantumProcessor->getLatencySamples()==16);
         assert(std::abs(smallPcm.getSample(0,15)-.25f)<1.e-6f);
         assert(std::abs(smallPcm.getSample(1,15)+.25f)<1.e-6f);
         std::cout<<"ISOLATED_TRANSIENT_QUANTUM_RECOVERY_PASS\n";
