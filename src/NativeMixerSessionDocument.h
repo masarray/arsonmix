@@ -19,6 +19,7 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <unordered_map>
 #include <vector>
 
 // The logical session and its hardware binding are deliberately separate.
@@ -1349,39 +1350,33 @@ public:
                 doc.plannedSlotBypassed.push_back(p);
             }
         }
-        // Encode always emits in ChannelId/slot order. A manually shuffled or
-        // duplicated slot manifest is rejected; its vendor states must never
-        // attach to a different processor or channel.
-        for(const auto& ch:doc.roster.channels()) {
+        // Validate each stored owner once, then compare per-channel counts.
+        // Old validation scanned the full manifest for every channel
+        // (up to 2048 x 16384). Preserve per-channel ordering, sparse
+        // logical plans and the legacy AUX placeholder exactly.
+        std::unordered_map<std::uint64_t,std::size_t> slotCounts;
+        slotCounts.reserve(std::min(doc.inserts.size(),doc.roster.channels().size()));
+        for(const auto& fxRow:doc.inserts){
+            const auto* ch=doc.roster.find(fxRow.channel);
+            if(!ch)return false;
+            const bool legacyMarker=ch->insertCatalogIds.size()==1 &&
+                ch->insertCatalogIds[0]=="legacy:aux-rack";
+            auto& slot=slotCounts[fxRow.channel.value];
+            if((!doc.logicalOnly||legacyMarker)&&fxRow.slot!=slot)return false;
+            ++slot;
+            if(!legacyMarker&&(fxRow.slot>=ch->insertCatalogIds.size()||
+                ch->insertCatalogIds[fxRow.slot]!=fxRow.catalogId.toStdString()))return false;
+        }
+        for(const auto& ch:doc.roster.channels()){
             if(ch.role!=ChannelRole::fxReturn&&
                std::any_of(ch.insertCatalogIds.begin(),ch.insertCatalogIds.end(),
-                         armix::mixer::isWetReturnCatalog))
-                return false;
-            std::size_t slot=0;
-            const bool legacyMarker=ch.insertCatalogIds.size()==1 &&
+                           armix::mixer::isWetReturnCatalog))return false;
+            const auto found=slotCounts.find(ch.id.value);
+            const auto slot=found==slotCounts.end()?std::size_t{0}:found->second;
+            const bool legacyMarker=ch.insertCatalogIds.size()==1&&
                 ch.insertCatalogIds[0]=="legacy:aux-rack";
-            for(const auto& fxRow:doc.inserts)
-                if(fxRow.channel==ch.id) {
-                    if((!doc.logicalOnly || legacyMarker) && fxRow.slot!=slot)return false;
-                    ++slot;
-                    // A malformed, otherwise SHA-correct document can claim
-                    // more FX slots than the accepted roster's catalog.
-                    // Bound-check BEFORE indexing: never allow UB on restore.
-                    if(!legacyMarker &&
-                       (fxRow.slot>=ch.insertCatalogIds.size() ||
-                        ch.insertCatalogIds[fxRow.slot]!=fxRow.catalogId.toStdString()))
-                        return false;
-                }
-            // The old four AUX are declared as legacy:aux-rack placeholders
-            // even when no plugin is installed. They are NOT vendor leases.
-            // No orphan leases, and no phantom roster FX. In particular an
-            // empty catalog cannot authorize an installed vendor processor.
-            // Logical-only references are plans, not instantiated vendor
-            // processors. A stored FX state can be saved independently per slot; the
-            // remaining catalog references are deferred until physical bind.
-            if(!legacyMarker && (doc.logicalOnly?
-                slot>ch.insertCatalogIds.size():
-                slot!=ch.insertCatalogIds.size()))return false;
+            if(!legacyMarker&&(doc.logicalOnly?
+                slot>ch.insertCatalogIds.size():slot!=ch.insertCatalogIds.size()))return false;
         }
         output=std::move(doc);
         return true;

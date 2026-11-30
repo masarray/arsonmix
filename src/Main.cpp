@@ -4937,7 +4937,15 @@ private:
             case Apply::Outcome::restored:
             case Apply::Outcome::recoveryRequired: {
                 const bool restored=result.state==Apply::Outcome::restored;
-                if(restored)asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
+                if(restored){
+                    asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
+                    // The old binding is positively verified, including the
+                    // rollback mixer; clear the journal only after its save.
+                    if(startupDeviceQuarantined_){
+                        deviceSettingsDirty_=true;
+                        startupDeviceRecoveryClearing_=true;
+                    }
+                }
                 diagnostics_.record("CUSTOM_AUDIO_APPLY_FAIL",result.error+" | rollback="+
                     (restored?"RESTORED":"RECOVERY_REQUIRED")+" | "+
                     juce::String(static_cast<int>(monotonicMilliseconds()-start))+" ms");
@@ -4990,6 +4998,11 @@ private:
                          failure},safeRollback&&!automaticDriverLifecycleBlocked());
         };
         bool liveApplyDeferred=false;
+        // Explicit Apply can hang in close/open/rollback just like automatic
+        // recovery. Guard before the first driver mutation, including
+        // abandonPendingDirectRestoreForSetup. Mapping-only never reopens.
+        if(!Apply::isMappingOnly(prepared)&&!armExplicitDeviceTransaction())
+            return send(false,"RECOVERY_REQUIRED",startupError_,false,false);
         const auto result=deviceApply_.execute(engine_.devices(),prepared,{
             [this] {
                 if(engine_.hasPendingDirectRestore() &&
@@ -5737,6 +5750,7 @@ private:
             return emitNotice("ASIO control panel unavailable · refresh Audio I/O and try again",true);
         auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::setupDialog);
         if(!lease)return emitNotice("Audio device is busy · try again",true);
+        if(!armExplicitDeviceTransaction())return emitNotice(startupError_,true);
         const bool resume=engine_.wantsMainContinuation()&&!operatorOutputMuted_;
         const auto driverName=device->getName();
         diagnostics_.record("ASIO_PANEL_BEGIN",
@@ -5772,6 +5786,7 @@ private:
         const bool recovered=sameDriver && finishAudioSetupAndRecoverMixer();
         if(recovered){
             deviceSettingsDirty_=true;startupError_.clear();
+            if(startupDeviceQuarantined_)startupDeviceRecoveryClearing_=true;
             if(resume&&!operatorOutputMuted_&&engine_.wantsMainContinuation())requestAutomaticMain(false);
             if(streamIntent&&!panelError&&streamGeneration==secondaryRetry_.generation()&&!pendingSecondaryStop_)
                 pendingVendorStream_=PendingVendorStream{*streamIntent,engine_.dryRoutingLabEpoch(),
@@ -14146,6 +14161,18 @@ private:
 
     // Load only the previously committed device XML, even when hardware
     // is absent at cold start. A JUCE default is never an approved profile.
+    bool armExplicitDeviceTransaction() {
+        if(!startupDeviceGuard_.armExplicitRetry()){
+            startupError_="Cannot protect audio driver transaction. Verify machine settings permissions; mixer retained.";
+            diagnostics_.record("EXPLICIT_DEVICE_JOURNAL_IO",startupError_);
+            return false;
+        }
+        startupDeviceQuarantined_=true;
+        // A new explicit attempt supersedes an older pending profile save.
+        // Never clear evidence while the current device remains unverified.
+        startupDeviceRecoveryClearing_=false;
+        return true;
+    }
     bool armStartupDeviceOpen() {
         if(startupDeviceGuard_.arm())return true;
         startupDeviceQuarantined_=true;
@@ -14501,10 +14528,14 @@ private:
             auto xml=engine_.devices().createStateXml();
             if(!xml)return;
             const auto text=xml->toString();
-            if(text!=lastAudioXml_) {
-                const auto machineFolder=machineSettingsDirectory();
+            const auto machineFolder=machineSettingsDirectory();
+            const auto profile=machineFolder.getChildFile("audio-devices.xml");
+            // The cached XML is not disk evidence after an interrupted
+            // transaction. Restore the verified profile if missing/changed.
+            if(text!=lastAudioXml_||(startupDeviceRecoveryClearing_&&
+                profile.loadFileAsString()!=text)) {
                 if(machineFolder.createDirectory().failed()||
-                   !machineFolder.getChildFile("audio-devices.xml").replaceWithText(text)) {
+                   !profile.replaceWithText(text)) {
                     const bool firstFailure=deviceSettingsRetryAt_==0;
                     deviceSettingsRetryAt_=now+5000;
                     if(firstFailure||shutdown) {
@@ -14519,7 +14550,7 @@ private:
             // device opened: the next launch must use the saved verified
             // profile, not replay the old one after a failed disk write.
             if(startupDeviceRecoveryClearing_) {
-                if(!startupDeviceGuard_.complete()) {
+                if(profile.loadFileAsString()!=text||!startupDeviceGuard_.complete()) {
                     deviceSettingsRetryAt_=now+5000;
                     return;
                 }

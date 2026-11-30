@@ -94,8 +94,9 @@ public:
         }
         MixerSessionDocument reread;
         std::vector<armix::shows::BinaryState> copies;
-        if(readGeneration(stage,reread,copies).isNotEmpty()||
-           Codec::encode(reread)!=json)return "Staged session readback changed";
+        const auto stageError=readGeneration(stage,reread,copies,true,false);
+        if(stageError.isNotEmpty())return "Staged session verification failed: "+stageError;
+        if(Codec::encode(reread)!=json)return "Staged session document readback changed";
         const auto committed=versions.getChildFile(id);
         if(committed.exists()||!stage.moveFileTo(committed))
             return "Cannot publish immutable mixer generation";
@@ -104,7 +105,7 @@ public:
             if(previous.isEmpty())return "Current mixer HEAD invalid; recover explicitly";
             MixerSessionDocument older;
             std::vector<armix::shows::BinaryState> oldStates;
-            const auto error=readGeneration(versions.getChildFile(previous),older,oldStates);
+            const auto error=readGeneration(versions.getChildFile(previous),older,oldStates,true,false);
             if(error.isNotEmpty())
                 return "Current mixer generation invalid; preserve it for recovery: "+error;
             const auto backupError=writePointer(root_.getChildFile("PREVIOUS"),previous);
@@ -452,7 +453,7 @@ private:
     static juce::String readGeneration(const juce::File& generation,
                        MixerSessionDocument& out,
                        std::vector<armix::shows::BinaryState>& states,
-                       bool verifyBlobs=true) {
+                       bool verifyBlobs=true,bool retainBlobs=true) {
         const auto jsonFile=generation.getChildFile("mixer.json");
         const auto sumFile=generation.getChildFile("mixer.sha256");
         if(!generation.isDirectory()||!jsonFile.existsAsFile()||
@@ -495,7 +496,9 @@ private:
                juce::SHA256(blob.bytes).toHexString()!=hash)
                 return "Mixer vendor state changed on disk";
             total+=static_cast<juce::int64>(blob.bytes.getSize());
-            binaries.push_back(std::move(blob));
+            // Commit verification needs every hash, not another resident
+            // copy of the entire 128 MB generation. Load/recall retain bytes.
+            if(retainBlobs)binaries.push_back(std::move(blob));
         }
         out=std::move(doc);states=std::move(binaries);
         return {};

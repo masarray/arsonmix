@@ -128,11 +128,17 @@ int main(int argc,char** argv) {
     } // an ordinary recovery visit cannot erase evidence
     armix::startup::StartupDeviceOpenGuard explicitApply(deviceRoot);
     assert(explicitApply.interrupted());
+    const auto pending=deviceRoot.getChildFile("startup-device-open.pending");
+    const auto interruptedEvidence=pending.loadFileAsString();
+    assert(explicitApply.armExplicitRetry()&&pending.loadFileAsString()==interruptedEvidence);
+    assert(!explicitApply.arm()); // automatic still blocked during explicit retry
     assert(profile.replaceWithText("VERIFIED_REPLACEMENT"));
     assert(explicitApply.complete()&&!explicitApply.interrupted());
     assert(explicitApply.arm()&&explicitApply.complete()); // returned open, even failure
+    assert(explicitApply.armExplicitRetry()&&explicitApply.interrupted());
+    assert(!explicitApply.arm()&&explicitApply.complete());
     assert(deviceRoot.getChildFile("startup-device-open.pending").createDirectory().wasOk());
-    assert(explicitApply.interrupted()&&!explicitApply.arm()&&!explicitApply.complete());
+    assert(explicitApply.interrupted()&&!explicitApply.arm()&&!explicitApply.armExplicitRetry()&&!explicitApply.complete());
     // Machine-local quarantine survives a new object/process and is keyed
     // by module identity. A changed file can be scanned again.
     const auto module=temp.getChildFile("Synthetic plugin.vst3");

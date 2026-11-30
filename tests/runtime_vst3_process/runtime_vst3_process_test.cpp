@@ -219,7 +219,12 @@ int main(int argc,char** argv){
         const auto showFolder=dir.getChildFile("Shows").getChildFile("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
         armix::session::NativeMixerSessionStore showStore(showFolder);
         juce::String originalGeneration,versionGeneration,readGeneration;
-        assert(showStore.commit(doc,{binary},&originalGeneration).isEmpty());
+        const auto showCommitError=showStore.commit(doc,{binary},&originalGeneration);
+        if(showCommitError.isNotEmpty())
+            std::cerr<<"Canonical Show commit: "<<showCommitError<<" | root="
+                     <<showFolder.getFullPathName()<<" | uid="<<insert.uid
+                     <<" | JSON="<<armix::session::Codec::encode(doc)<<std::endl;
+        assert(showCommitError.isEmpty());
         const auto original=armix::session::Codec::encode(doc);
         auto versionDocument=doc;versionDocument.masterGain=.4f;versionDocument.savedMs+=1000;
         assert(showStore.commit(versionDocument,{binary},&versionGeneration).isEmpty());

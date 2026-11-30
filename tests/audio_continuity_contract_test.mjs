@@ -1048,3 +1048,22 @@ test('ChannelId Show uses canonical mixer document, exact binding and existing F
  assert.match(main,/setOutputHoldReason\("SHOW_RECALL"\)/);
  assert.match(main,/if\(result\.ok\(\)&&result\.channelDocument\)/);
 });
+
+test('explicit device mutation journals before driver code and clears only after verified profile readback',()=>{
+ const guard=read('src/StartupVst3RecoveryGuard.h');
+ assert.match(guard,/bool armExplicitRetry\(\) \{\s*if\(!safePaths\(\)\)return false;\s*if\(interrupted\(\)\)return marker_\.existsAsFile\(\);/);
+ const apply=main.split('void applyCustomAudioDevice(')[1].split('// A Windows native Explorer picker')[0];
+ assert.ok(apply.indexOf('!Apply::isMappingOnly(prepared)&&!armExplicitDeviceTransaction()')<apply.indexOf('deviceApply_.execute(engine_.devices(),prepared'));
+ assert.match(apply,/if\(restored\)\{\s*asioRecoveryEpoch_=[\s\S]*?startupDeviceRecoveryClearing_=true;/);
+ assert.match(main,/if\(!armExplicitDeviceTransaction\(\)\)return emitNotice\(startupError_,true\);/);
+ const save=main.split('void persistApprovedAudioSettings(')[1].split('void timerCallback() override')[0];
+ assert.match(save,/profile\.loadFileAsString\(\)!=text\|\|!startupDeviceGuard_\.complete\(\)/);
+});
+test('canonical session manifest validates each owner once and commit verifies without retaining redundant blob copies',()=>{
+ const doc=read('src/NativeMixerSessionDocument.h'),store=read('src/NativeMixerSessionStore.h');
+ assert.match(doc,/for\(const auto& fxRow:doc\.inserts\)\{\s*const auto\* ch=doc\.roster\.find\(fxRow\.channel\)/);
+ assert.match(doc,/auto& slot=slotCounts\[fxRow\.channel\.value\]/);
+ assert.match(store,/readGeneration\(stage,reread,copies,true,false\)/);
+ assert.match(store,/readGeneration\(versions\.getChildFile\(previous\),older,oldStates,true,false\)/);
+ assert.match(store,/if\(retainBlobs\)binaries\.push_back\(std::move\(blob\)\)/);
+});
