@@ -144,10 +144,11 @@ public:
         const auto index = customFolders_.indexOf (path, !juce::File::areFileNamesCaseSensitive());
         if (index < 0 || defaultFolders_.contains (path, !juce::File::areFileNamesCaseSensitive()))
             return "Only a registered custom scan folder can be removed.";
+        const auto registeredPath = customFolders_[index];
         customFolders_.remove (index);
         if (! save())
         {
-            customFolders_.insert (index, path);
+            customFolders_.insert (index, registeredPath);
             return "Could not save the scan folder settings.";
         }
         // Removal changes future scan scope. Existing rack, catalog and

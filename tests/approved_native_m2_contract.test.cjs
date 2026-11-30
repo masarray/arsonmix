@@ -9388,7 +9388,9 @@ test("Show confirmations are correlated and bounded; worker completion waits for
  for(const action of ["Save","List","Recall","Recover"]){
    const start=native.indexOf('if (action == "routingDryShow'+action+'")');
    assert.ok(start>=0);
-   const block=native.slice(start,native.indexOf('return;',native.indexOf('nativeShowBusy_=true;',start)));
+   const end=native.indexOf('\n        }',start);
+   assert.ok(end>start);
+   const block=native.slice(start,end);
    assert.match(block,/const auto requestId=args.getProperty\("requestId",\{\}\)/);
    assert.equal((block.match(/setProperty\("requestId",requestId\)/g)||[]).length,2);
  }
