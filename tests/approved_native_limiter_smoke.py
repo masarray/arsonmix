@@ -111,7 +111,12 @@ def main():
               return t.width>0&&t.left>=scale.left-1&&t.right<=scale.right+1&&
                      t.left>=box.left-1&&t.right<=box.right+1&&t.top>=box.top-1&&t.bottom<=box.bottom+1;
             })"""),"meter tick glyphs must fit their ruler and housing"
-            assert panel.locator(".meter-box").evaluate_all("""es=>es.every(e=>{const b=e.getBoundingClientRect(),l=e.querySelector('.vu-bars').getBoundingClientRect(),r=e.querySelector('.vu-scale').getBoundingClientRect();return l.left>=b.left-1&&l.right<=r.left+1&&r.right<=b.right+1&&r.width>=27;})"""),"LED and ruler rails must stay inside the physical housing"
+            rails=panel.locator(".mx-lim-measure .meter-box").evaluate_all("""es=>es.map(e=>{const rect=n=>{const r=n.getBoundingClientRect();return {left:r.left,right:r.right,width:r.width,top:r.top,bottom:r.bottom};};return {name:e.closest('[data-meter]').dataset.meter,box:rect(e),led:rect(e.querySelector('.vu-bars')),ruler:rect(e.querySelector('.vu-scale'))};})""")
+            assert len(rails)==3,rails
+            for rail in rails:
+                b,l,r=rail["box"],rail["led"],rail["ruler"]
+                assert l["left"]>=b["left"]-1 and l["right"]<=r["left"]+1 and r["right"]<=b["right"]+1 and r["width"]>=27,rail
+                assert abs(l["top"]-r["top"])<=1 and abs(l["bottom"]-r["bottom"])<=1,rail
             # Verify native Canvas actually uses cubic drawing, not only a CSS skin.
             page.evaluate("""()=>{const c=document.querySelector('#mxNativeLimiter canvas').getContext('2d');
               const original=c.bezierCurveTo;window.__limCubicCalls=0;
