@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ArSonMixRuntimeVst3Test LANGUAGES C CXX)
+project(ArSonMixRuntimeVst3Test VERSION 1.0.0 LANGUAGES C CXX)
 if(NOT WIN32 OR NOT DEFINED JUCE_ROOT)
   message(FATAL_ERROR "Windows and pinned JUCE_ROOT required")
 endif()
@@ -11,7 +11,7 @@ endif()
 add_subdirectory("${JUCE_ROOT}" "${CMAKE_BINARY_DIR}/juce")
 enable_testing()
 juce_add_plugin(RuntimeVst3Fixture COMPANY_NAME "ArSonMix Test"
-  PLUGIN_MANUFACTURER_CODE ArMx PLUGIN_CODE RvFx
+  PLUGIN_MANUFACTURER_CODE ArMx PLUGIN_CODE RvFx BUNDLE_ID org.arsonmix.test.runtimefx
   FORMATS VST3 PRODUCT_NAME "RuntimeVst3Fixture"
   IS_SYNTH FALSE NEEDS_MIDI_INPUT FALSE NEEDS_MIDI_OUTPUT FALSE
   COPY_PLUGIN_AFTER_BUILD FALSE)
