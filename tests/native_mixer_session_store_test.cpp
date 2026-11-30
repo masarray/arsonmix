@@ -3637,6 +3637,30 @@ int main(){
     assert(NativeMixerSessionStore::readFile(portable,roundTrip,readback).isNotEmpty());
     assert(readback.size()==1&&readback[0].bytes==binary.bytes);
     assert(!Codec::decode(deep,roundTrip));
+    // The Show container reuses the exact session codec, graph and blob store
+    // with an independent root. Inspection never changes the live workspace.
+    {
+        const auto showFolder=studio.getChildFile("Shows").getChildFile(juce::Uuid().toDashedString());
+        NativeMixerSessionStore show(showFolder);
+        auto snapshot=d;snapshot.resumeMain=false;
+        assert(show.commit(snapshot,{binary}).isEmpty());
+        MixerSessionDocument meta,restored;
+        std::vector<BinaryState> showStates;
+        assert(show.inspectGeneration(false,meta).isEmpty());
+        assert(Codec::encode(meta)==Codec::encode(snapshot));
+        assert(show.load(restored,showStates).isEmpty());
+        assert(Codec::encode(restored)==Codec::encode(snapshot));
+        assert(showStates.size()==1&&showStates[0].bytes==binary.bytes);
+        snapshot.masterGain=.18f;snapshot.savedMs+=1000;
+        assert(show.commit(snapshot,{binary}).isEmpty());
+        assert(show.inspectGeneration(true,meta).isEmpty()&&meta.masterGain==d.masterGain);
+        assert(show.inspectGeneration(false,meta).isEmpty()&&meta.masterGain==.18f);
+        const auto head=showFolder.getChildFile("MixerSession").getChildFile("HEAD");
+        assert(head.replaceWithText("invalid"));
+        assert(show.inspectGeneration(false,meta).isNotEmpty()&&meta.masterGain==.18f);
+        assert(show.recoverPrevious(restored,showStates).isEmpty());
+        assert(restored.masterGain==d.masterGain&&!restored.resumeMain.value_or(true));
+    }
     const auto firstId=studio.getChildFile("MixerSession").getChildFile("HEAD")
         .loadFileAsString().trim();
     assert(armix::shows::detail::uuid(firstId));

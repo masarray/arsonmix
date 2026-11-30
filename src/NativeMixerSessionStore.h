@@ -319,6 +319,20 @@ public:
         out=std::move(doc);states=std::move(binary);
         return {};
     }
+    // Bounded metadata for Show browsing. No blob copies or vendor code;
+    // full load/recovery still validates every hash before recall.
+    juce::String inspectGeneration(bool previous,MixerSessionDocument& out) const {
+        const auto file=root_.getChildFile(previous?"PREVIOUS":"HEAD");
+        if(!Input::managedPath(root_,file))return "Unsafe mixer generation pointer";
+        const auto pointer=readPointer(file);
+        if(pointer.isEmpty())return "Mixer generation pointer missing";
+        MixerSessionDocument doc;
+        std::vector<armix::shows::BinaryState> unused;
+        auto error=readGeneration(root_.getChildFile("versions").getChildFile(pointer),doc,unused,false);
+        if(error.isNotEmpty())return error;
+        if(readPointer(file)!=pointer)return "Mixer generation changed during inspection";
+        out=std::move(doc);return {};
+    }
     // Presence is distinct from validity; callers must load/recover.
     bool exists() const noexcept {
         return root_.getChildFile("HEAD").exists()||root_.getChildFile("PREVIOUS").exists();

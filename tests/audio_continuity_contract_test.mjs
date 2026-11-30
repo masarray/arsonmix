@@ -1023,3 +1023,23 @@ test('live Apply obtains fresh retained FX receipts cooperatively before isolate
  assert.match(outer,/beginLiveApplyCapture\(bindingMode,std::move\(liveApplyCompletion\)\)/);
  assert.doesNotMatch(step,/Thread::sleep|sleep_for/);
 });
+
+test('ChannelId Show uses canonical mixer document, exact binding and existing FX worker',()=>{
+ const worker=read('src/NativeShowSaveWorker.h'),store=read('src/NativeMixerSessionStore.h');
+ assert.match(worker,/launchChannel\(juce::File studio,session::MixerSessionDocument document/);
+ assert.match(worker,/store\.commit\(\*channelDocument_,blobs_\)/);
+ assert.match(worker,/canonical\.load\(doc,result\.loadedStates\)/);
+ assert.match(worker,/canonical\.recoverPrevious\(doc,result\.loadedStates\)/);
+ assert.match(store,/readGeneration\(root_\.getChildFile\("versions"\)\.getChildFile\(pointer\),doc,unused,false\)/);
+ const save=main.split('void captureChannelShow(')[1].split('void recallChannelShow(')[0];
+ assert.match(save,/engine_\.prepareQualifiedRuntimeStateCapture\(\)/);
+ assert.match(save,/engine_\.captureNativeMixerSession\(doc,states\)/);
+ assert.match(save,/doc\.resumeMain=false/);
+ assert.match(save,/nativeShowWorker_\.launchChannel/);
+ const recall=main.split('void recallChannelShow(')[1].split('// File paths never authorize')[0];
+ assert.match(recall,/job->batch\.stage/);
+ assert.match(recall,/Binding::sameOutputs\(current\.outputs,binding\.outputs\)/);
+ assert.match(recall,/finishPhysicalMixerOpen\(error,std::move\(doc\),states/);
+ assert.match(main,/setOutputHoldReason\("SHOW_RECALL"\)/);
+ assert.match(main,/if\(result\.ok\(\)&&result\.channelDocument\)/);
+});

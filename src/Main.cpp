@@ -7629,7 +7629,8 @@ private:
             std::uint64_t chosenEpoch,
             std::unique_ptr<armix::startup::Vst3RestoreCrashGuard> explicitRecovery,
             bool hadPreviousCrashEvidence,
-            const armix::session::NativeMixerSessionFxRestore::ExternalFactory* external=nullptr) {
+            const armix::session::NativeMixerSessionFxRestore::ExternalFactory* external=nullptr,
+            std::function<void(juce::String)> showCompletion={}) {
         auto& engine=engine_;
         const auto importedHotkeys=doc.hotkeys;
         if(error.isEmpty()) {
@@ -7661,6 +7662,15 @@ private:
                 mixerSessionStatus_=engine.isMonitorEnabled()?"RESTORED_MONITORING":"RESTORED_MUTED";
                 mixerSessionError_.clear();
                 lastMixerFile_=file;
+                if(showCompletion){
+                    // Show recall is an explicit muted transaction, not a
+                    // device interruption that should auto-resume MAIN/STREAM.
+                    setOutputHoldReason("SHOW_RECALL");
+                    autoMainEpoch_=0;
+                    pendingVendorStream_.reset();
+                    cancelSecondaryContinuity();
+                    engine_.setMonitorEnabled(false);
+                }
                 startupFxSafeMode_=false;
                 armix::startup::RuntimeVendorCrashJournal::process().acknowledgeExplicitRecovery();
                 startupFxGuard_=std::move(explicitRecovery);
@@ -7674,8 +7684,167 @@ private:
         // Never erase an earlier failure marker if safe recovery existed.
         if(error.isNotEmpty()&&explicitRecovery&&!hadPreviousCrashEvidence)
             (void)explicitRecovery->complete();
-        emitMixerSessionAck("OPEN",error);
+        if(showCompletion)showCompletion(error);
+        else emitMixerSessionAck("OPEN",error);
 
+    }
+
+    // ChannelId Show uses the exact accepted .smix graph + binary FX
+    // authority. Legacy fixed-lane Shows remain readable on their old path.
+    void finishChannelShow(const char* event,const juce::var& requestId,
+                           const juce::String& error,const juce::String& showId={},
+                           const juce::String& snapshotId={}) {
+        nativeShowBusy_=false;
+        emitApprovedNativeSnapshot();
+        auto ack=std::make_unique<juce::DynamicObject>();
+        ack->setProperty("requestId",requestId);
+        ack->setProperty("ok",error.isEmpty());
+        ack->setProperty("error",error);
+        ack->setProperty("showId",showId);
+        ack->setProperty("snapshotId",snapshotId);
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,juce::var(ack.release()));
+        emitNotice(error.isEmpty()?"Verified ChannelId Show operation complete · OUTPUT remains MUTED":
+                                  "ChannelId Show unchanged: "+error,error.isNotEmpty());
+    }
+    bool channelShowCurrent(const armix::session::CheckpointStamp& stamp) {
+        return !sessionLifecycleShuttingDown_&&!deviceApply_.busy()&&
+            !studioBackupBusy_&&!catalog_.busy()&&!mixerSessionWorker_.busy()&&
+            !logicalVendorEditor_&&!pendingRetainedFxCapture_&&!retainedOfflineFxActive_&&
+            engine_.allOutputsDisarmed()&&engine_.directRouteAuthorized()&&
+            !engine_.isGraphSwitchPending()&&!automaticDriverLifecycleBlocked()&&
+            engine_.sessionCheckpointStamp()==stamp;
+    }
+    void captureChannelShow(const juce::var& requestId,const juce::String& updateId,
+                           armix::session::CheckpointStamp stamp,std::uint64_t startedMs) {
+        const auto fail=[&](const juce::String& error){
+            finishChannelShow("arMixNativeShowSaveAck",requestId,error);
+        };
+        if(!channelShowCurrent(stamp)||vendorSafeRecoveryActive()||engine_.hasRuntimeFxFault())
+            return fail("Mixer changed or FX state unavailable; retry Show Save");
+        if(monotonicMilliseconds()-startedMs>=8000)
+            return fail("Show FX state capture timed out");
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(LiveAudioEngine::qualifiedRuntimeVst3Enabled()){
+            // The normal tick parks vendor service during Show IO. Advance
+            // the existing bounded CONTROL protocol only for this capture.
+            engine_.serviceQualifiedRuntimeProcessors();
+            const auto preparation=engine_.prepareQualifiedRuntimeStateCapture();
+            if(preparation=="RUNTIME_VST3_STATE_PENDING"){
+                juce::Timer::callAfterDelay(20,[safe=juce::Component::SafePointer<ConsoleWindow>(this),
+                    requestId,updateId,stamp,startedMs]{
+                    if(safe&&!safe->sessionLifecycleShuttingDown_)
+                        safe->captureChannelShow(requestId,updateId,stamp,startedMs);
+                });
+                return;
+            }
+            if(preparation.isNotEmpty())return fail(preparation);
+        }
+#endif
+        armix::session::MixerSessionDocument doc;
+        std::vector<armix::shows::BinaryState> states;
+        juce::String error;
+        {
+            auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::mixerSessionCapture);
+            if(!lease)return fail("Audio configuration is finishing");
+            closeAllPluginEditors();
+            error=engine_.captureNativeMixerSession(doc,states);
+        }
+        if(error.isEmpty()&&!channelShowCurrent(stamp))error="Mixer changed during Show capture";
+        if(error.isNotEmpty())return fail(error);
+        doc.id=mixerSessionId_.isNotEmpty()?mixerSessionId_:juce::Uuid().toDashedString().toLowerCase();
+        if(hotkeys_.activeSession()==doc.id)doc.hotkeys=hotkeys_.sessionEntries();
+        doc.savedMs=juce::Time::currentTimeMillis();
+        doc.resumeMain=false;
+        error=resolveMixerSessionCatalog(doc,true);
+        if(error.isNotEmpty())return fail(error);
+        auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+        if(!nativeShowWorker_.launchChannel(settingsDirectory(),std::move(doc),std::move(states),
+            [safe,requestId](armix::shows::NativeShowSaveWorker::Result result){
+                if(safe)safe->finishChannelShow("arMixNativeShowSaveAck",requestId,
+                    result.error,result.showId,result.snapshotId);
+            },updateId))return fail("Native Show IO worker unavailable");
+    }
+    void recallChannelShow(armix::shows::NativeShowSaveWorker::Result result,
+                           const juce::var& requestId,const armix::session::CheckpointStamp& stamp) {
+        const auto showId=result.showId,snapshotId=result.snapshotId;
+        auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+        const auto complete=[safe,requestId,showId,snapshotId](juce::String error){
+            if(safe)safe->finishChannelShow("arMixNativeShowRecallAck",requestId,error,showId,snapshotId);
+        };
+        if(!channelShowCurrent(stamp))return complete("Mixer changed during Show read");
+        auto doc=std::move(*result.channelDocument);
+        auto error=resolveMixerSessionCatalog(doc,false);
+        if(error.isNotEmpty())return complete(error);
+        using Guard=armix::startup::Vst3RestoreCrashGuard;
+        auto guard=std::make_unique<Guard>(settingsDirectory());
+        const bool hadPrevious=guard->interrupted();
+        if(!guard->armExplicitRetry())return complete("Cannot protect Show FX restore");
+        startupFxGuard_.reset();
+        using Restore=armix::session::NativeMixerSessionFxRestore;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(LiveAudioEngine::qualifiedRuntimeVst3Enabled()&&
+           std::any_of(doc.inserts.begin(),doc.inserts.end(),[](const auto& i){
+               return !armix::builtin_fx::findNativeBuiltInFx(i.catalogId);})){
+            LiveAudioEngine::MixerBindingInspection binding;
+            error=engine_.inspectNativeMixerSessionBinding(doc,binding,MixerBindingMode::exact);
+            if(error.isEmpty()){
+                struct Job {
+                    armix::session::MixerSessionDocument doc;
+                    std::vector<armix::shows::BinaryState> states;
+                    Restore::IsolatedBatch batch;
+                    std::unique_ptr<Guard> guard;
+                };
+                auto job=std::make_shared<Job>();
+                job->doc=std::move(doc);job->states=std::move(result.loadedStates);job->guard=std::move(guard);
+                const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
+                const auto rate=binding.live.rate;
+                const auto frames=binding.live.frames;
+                if(mixerSessionWorker_.rackArchive([job,executable,rate,frames]{
+                    return job->batch.stage(job->doc,job->states,executable,rate,frames,
+                        [](const juce::String& id){return armix::builtin_fx::findNativeBuiltInFx(id)!=nullptr;});
+                },[safe,job,stamp,complete,binding,hadPrevious](juce::String failure){
+                    if(!safe||safe->sessionLifecycleShuttingDown_)return;
+                    if(failure.isEmpty()&&!safe->channelShowCurrent(stamp))
+                        failure="Mixer changed during Show FX preparation";
+                    LiveAudioEngine::MixerBindingInspection current;
+                    if(failure.isEmpty())failure=safe->engine_.inspectNativeMixerSessionBinding(
+                        job->doc,current,MixerBindingMode::exact);
+                    using Binding=armix::session::MixerDeviceBindingPolicy;
+                    if(failure.isEmpty()&&(current.epoch!=binding.epoch||
+                        !Binding::sameBinding(current.live,binding.live)||
+                        current.live.frames!=binding.live.frames||
+                        current.live.inputNames!=binding.live.inputNames||
+                        current.live.outputNames!=binding.live.outputNames||
+                        !Binding::sameOutputs(current.outputs,binding.outputs)))
+                        failure="Audio binding changed during Show preparation";
+                    Restore::ExternalFactory factory=[&](const auto& insert,const auto& state,auto& out){
+                        return job->batch.take(insert,state,out);
+                    };
+                    safe->finishChannelShowRestore(failure,std::move(job->doc),job->states,
+                        stamp,std::move(job->guard),hadPrevious,&factory,complete);
+                }))return;
+                guard=std::move(job->guard);doc=std::move(job->doc);
+                result.loadedStates=std::move(job->states);
+                error="Mixer session IO worker unavailable";
+            }
+        }
+#endif
+        finishChannelShowRestore(error,std::move(doc),result.loadedStates,stamp,
+            std::move(guard),hadPrevious,nullptr,complete);
+    }
+    void finishChannelShowRestore(juce::String error,armix::session::MixerSessionDocument doc,
+            const std::vector<armix::shows::BinaryState>& states,
+            const armix::session::CheckpointStamp& stamp,
+            std::unique_ptr<armix::startup::Vst3RestoreCrashGuard> guard,bool hadPrevious,
+            const armix::session::NativeMixerSessionFxRestore::ExternalFactory* factory,
+            std::function<void(juce::String)> complete) {
+        if(error.isEmpty()&&!channelShowCurrent(stamp))error="Mixer changed before Show publication";
+        // Keep the existing CONTROL transaction during potentially reentrant
+        // vendor preparation. Output STOP/PANIC remains independently admitted.
+        auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::mixerSessionCapture);
+        if(!lease&&error.isEmpty())error="Audio configuration is finishing";
+        finishPhysicalMixerOpen(error,std::move(doc),states,{},stamp.epoch,
+            std::move(guard),hadPrevious,factory,std::move(complete));
     }
 
     // File paths never authorize loading executable code. Match the exact
@@ -12204,6 +12373,14 @@ private:
             if (nativeShowBusy_ || studioBackupBusy_ || catalog_.busy() ||
                 engine_.isGraphSwitchPending() || engine_.hasTemporaryDiagnosticDevice())
                 return reject("Finish the current Studio task before capturing a native Show.");
+            const auto current=engine_.status().getProperty("dryRoutingLab",{});
+            if(bool(current.getProperty("nativeChannelIdPcmActive",false))){
+                const auto stamp=engine_.sessionCheckpointStamp();
+                if(!channelShowCurrent(stamp))return reject("MUTE MAIN/STREAM and finish mixer operations first");
+                nativeShowBusy_=true;
+                captureChannelShow(requestId,updateShowId,stamp,monotonicMilliseconds());
+                return;
+            }
             // Never save the unacknowledged JS draft. Message-thread capture
             // reads the accepted LIVE graph, updated faders and exact device epoch.
             // VST3 is fail-closed until a quiescent vendor state capture gate exists.
@@ -12423,13 +12600,17 @@ private:
                !(ep.isInt()||ep.isInt64()) ||
                !(rev.isInt()||rev.isInt64()))
                 return reject("Current native Routing LAB must be active and ACK'd.");
-            const auto epoch=static_cast<juce::int64>(ep);
-            const auto revision=static_cast<juce::int64>(rev);
+            const auto stamp=engine_.sessionCheckpointStamp();
+            const bool nativeActive=bool(d.getProperty("nativeChannelIdPcmActive",false));
+            const auto epoch=nativeActive?static_cast<juce::int64>(stamp.epoch):static_cast<juce::int64>(ep);
+            const auto revision=nativeActive?static_cast<juce::int64>(stamp.graph):static_cast<juce::int64>(rev);
             auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
             const bool started=nativeShowWorker_.read(settingsDirectory(),
                 id,epoch,revision,
-                [safe,requestId](armix::shows::NativeShowSaveWorker::Result result) {
+                [safe,requestId,stamp](armix::shows::NativeShowSaveWorker::Result result) {
                     if(safe==nullptr)return;
+                    if(result.ok()&&result.channelDocument)
+                        return safe->recallChannelShow(std::move(result),requestId,stamp);
                     juce::String error=result.error;
                     juce::var command;
                     if(error.isEmpty()) {
