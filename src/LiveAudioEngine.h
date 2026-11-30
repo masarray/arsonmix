@@ -2994,7 +2994,8 @@ public:
     };
     juce::String prepareRackFile(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
             armix::mixer::ChannelId target,const armix::storage::FxRackFile& rack,
-            bool append,bool remove,PreparedRackFile& prepared) {
+            bool append,bool remove,PreparedRackFile& prepared,
+            const armix::session::NativeMixerSessionFxRestore::ExternalFactory* external=nullptr) {
         if(!rackFileTargetAvailable(ep,rev,roster,target))return "Device or rack changed";
         auto* device=deviceManager_.getCurrentAudioDevice();
         if(!device||!device->isOpen())return "Audio device unavailable";
@@ -3007,12 +3008,21 @@ public:
                    (append&&rack.effects.size()!=1))return "Choose matching rack or single FX file";
                 for(const auto& fx:rack.effects){
                     armix::session::StoredInsert insert;
+                    insert.channel=target;insert.slot=next.leases.size();insert.bypass=fx.bypass;
                     insert.catalogId=fx.catalogId;insert.path=fx.path;insert.uid=fx.uid;insert.name=fx.name;
                     armix::shows::BinaryState state;
                     state.bytes=fx.binary;state.sha256=juce::SHA256(state.bytes).toHexString();
+                    insert.sha256=state.sha256;
+                    const bool vendor=!armix::builtin_fx::findNativeBuiltInFx(insert.catalogId);
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+                    if(vendor&&qualifiedRuntimeVst3Enabled()&&!external)
+                        return "Isolated rack restore requires prepared workers";
+#endif
                     std::unique_ptr<juce::AudioProcessor> processor;
-                    if(auto error=armix::session::NativeMixerSessionFxRestore::prepareProcessor(
-                           insert,&state,formats_,rate,frames,processor);error.isNotEmpty())return error;
+                    const auto error=vendor&&external?(*external)(insert,state,processor):
+                        armix::session::NativeMixerSessionFxRestore::prepareProcessor(
+                            insert,&state,formats_,rate,frames,processor);
+                    if(error.isNotEmpty())return error;
                     if(!processor)return "FX preparation failed";
                     auto lease=std::make_shared<armix::mixer::LiveChannelFxGraph::FxInstance>(
                         std::move(processor),fx.catalogId,fx.name,LiveDryRoutingLab::Block::hardFrameLimit);

@@ -225,6 +225,36 @@ int main(int argc,char** argv){
         assert(std::abs(pcm.getSample(0,63)-.25f)<1.e-6f);
         assert(std::abs(pcm.getSample(1,63)+.25f)<1.e-6f);
         std::cout<<"ISOLATED_SESSION_PREPARED_IDENTITY_AND_RESTORED_PCM_PASS\n";
+        // Portable rack import must use the same isolated owner path, with
+        // distinct workers even when two slots contain the same state blob.
+        armix::storage::FxRackFile rack;
+        armix::storage::FxState fx;
+        fx.catalogId=insert.catalogId;fx.path=insert.path;fx.uid=insert.uid;
+        fx.name=insert.name;fx.binary=binary.bytes;
+        rack.effects.push_back(fx);rack.effects.push_back(fx);
+        Restore rackBatch;
+        std::thread rackIo([&]{error=rackBatch.stageRack(rack,insert.channel,
+            workerExecutable,48000.,64,[](const juce::String&){return false;},cache);});
+        rackIo.join();assert(error.isEmpty());
+        std::unique_ptr<juce::AudioProcessor> rackFirst,rackSecond;
+        auto rackInsert=insert; rackInsert.instanceId.clear();
+        auto wrongRack=rackInsert;wrongRack.bypass=true;
+        assert(rackBatch.takeRack(wrongRack,binary,rackFirst).isNotEmpty()&&!rackFirst);
+        assert(rackBatch.takeRack(rackInsert,binary,rackFirst).isEmpty()&&rackFirst);
+        assert(rackBatch.takeRack(rackInsert,binary,rackSecond).isNotEmpty()&&!rackSecond);
+        rackInsert.slot=1;
+        assert(rackBatch.takeRack(rackInsert,binary,rackSecond).isEmpty()&&rackSecond);
+        auto* firstRack=dynamic_cast<RuntimeVst3GraphProcessor*>(rackFirst.get());
+        auto* secondRack=dynamic_cast<RuntimeVst3GraphProcessor*>(rackSecond.get());
+        assert(firstRack&&secondRack&&firstRack->activeSharedForControl()!=secondRack->activeSharedForControl());
+        for(int block=0;block<4;++block){
+            for(int i=0;i<64;++i){pcm.setSample(0,i,.125f);pcm.setSample(1,i,-.125f);}
+            firstRack->processBlock(pcm,midi);
+            await([&]{return slotState(firstRack->activeSharedForControl()->pcm,Box::ready);});
+        }
+        assert(std::abs(pcm.getSample(0,63)-.25f)<1.e-6f);
+        assert(std::abs(pcm.getSample(1,63)+.25f)<1.e-6f);
+        std::cout<<"ISOLATED_RACK_RESTORE_PCM_PASS\n";
     }
     // Exercise the SAME ChannelId lease bank and FxInstance::render used
     // by the production mixer, not a second fixture renderer.

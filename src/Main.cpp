@@ -7691,9 +7691,13 @@ private:
                         if(!current())return finish("FAILED",deactivate?
                             "FX rack file: File saved; rack changed before deactivation":
                             "FX rack file: Device or rack changed; retry");
+                        using Restore=armix::session::NativeMixerSessionFxRestore;
+                        const auto publish=[safe,current,finish,ep,rev,roster,channel,token,slot,
+                                            deactivate,append,file,rack](const Restore::ExternalFactory* external){
+                        if(!current())return finish("FAILED","FX rack file: Device or rack changed; retry");
                         auto prepared=std::make_shared<LiveAudioEngine::PreparedRackFile>();
                         const auto error=safe->engine_.prepareRackFile(ep,rev,roster,channel,
-                            *rack,append,deactivate,*prepared);
+                            *rack,append,deactivate,*prepared,external);
                         if(error.isNotEmpty())return finish("FAILED","FX rack file: "+error);
                         safe->runRackFileOperation(ep,rev,true,true,
                             [safe,prepared,ep,rev,roster,channel,append,rack,deactivate,slot,token] {
@@ -7714,6 +7718,41 @@ private:
                                     (deactivate?juce::String("Saved and deactivated "):
                                      append?juce::String("Inserted "):juce::String("Opened "))+file.getFileName());
                             });
+                        };
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+                        if(!deactivate&&LiveAudioEngine::qualifiedRuntimeVst3Enabled()&&
+                           std::any_of(rack->effects.begin(),rack->effects.end(),[](const auto& fx){
+                               return !armix::builtin_fx::findNativeBuiltInFx(fx.catalogId);})) {
+                            auto* device=safe->engine_.devices().getCurrentAudioDevice();
+                            if(!device||!device->isOpen())
+                                return finish("FAILED","FX rack file: Audio device unavailable");
+                            const auto rate=device->getCurrentSampleRate();
+                            const auto frames=juce::jmax(32,device->getCurrentBufferSizeSamples());
+                            const auto outputRevision=safe->engine_.outputArmRevision();
+                            const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
+                            auto batch=std::make_shared<Restore::IsolatedBatch>();
+                            if(!safe->mixerSessionWorker_.rackArchive(
+                                [batch,rack,channel,executable,rate,frames]{
+                                    return batch->stageRack(*rack,channel,executable,rate,frames,
+                                        [](const juce::String& id){return armix::builtin_fx::findNativeBuiltInFx(id)!=nullptr;});
+                                },[safe,batch,current,finish,publish,device,rate,frames,outputRevision](juce::String failure){
+                                    if(!safe||safe->sessionLifecycleShuttingDown_)return;
+                                    if(failure.isNotEmpty())return finish("FAILED","FX rack file: "+failure);
+                                    auto* live=safe->engine_.devices().getCurrentAudioDevice();
+                                    if(!current()||!live||live!=device||!live->isOpen()||
+                                       live->getCurrentSampleRate()!=rate||
+                                       juce::jmax(32,live->getCurrentBufferSizeSamples())!=frames||
+                                       safe->engine_.outputArmRevision()!=outputRevision)
+                                        return finish("FAILED","FX rack file: Audio changed during isolated preparation; rack unchanged");
+                                    Restore::ExternalFactory factory=[&](const auto& insert,const auto& state,auto& out){
+                                        return batch->takeRack(insert,state,out);
+                                    };
+                                    publish(&factory);
+                                }))return finish("FAILED","FX rack file: Finish the current file operation first");
+                            return;
+                        }
+#endif
+                        publish(nullptr);
                     };
                     if(!save){
                         if(!safe->mixerSessionWorker_.rackArchive([file,rack]{return Archive::load(file,*rack);},

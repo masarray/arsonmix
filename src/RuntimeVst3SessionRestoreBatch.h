@@ -3,6 +3,7 @@
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
 #include "RuntimeVst3GraphProcessor.h"
 #include "NativeMixerSessionDocument.h"
+#include "NativeFxRackArchive.h"
 #include "Vst3DescriptionCache.h"
 #include <unordered_map>
 #include <unordered_set>
@@ -88,6 +89,43 @@ public:
         entries_=std::move(staged);
         return {};
     }
+    // Portable rack imports share the session worker preparation path.
+    // Rack files carry no owner IDs; staging assigns private one-use IDs.
+    template<class Skip>
+    juce::String stageRack(const armix::storage::FxRackFile& rack,
+            armix::mixer::ChannelId channel,const juce::File& executable,
+            double rate,int frames,Skip&& skip,
+            const armix::vst::DescriptionCache& cache=armix::vst::DescriptionCache{}) {
+        if(!rackInserts_.empty()||!entries_.empty()||rack.effects.size()>8||
+           (rack.single&&rack.effects.size()!=1))
+            return "Invalid isolated rack preparation";
+        armix::session::MixerSessionDocument doc;
+        std::vector<armix::shows::BinaryState> states;
+        std::unordered_set<std::string> hashes;
+        for(const auto& fx:rack.effects){
+            armix::session::StoredInsert insert;
+            insert.channel=channel;insert.slot=doc.inserts.size();
+            insert.catalogId=fx.catalogId;insert.path=fx.path;insert.uid=fx.uid;
+            insert.name=fx.name;insert.bypass=fx.bypass;
+            insert.instanceId=juce::Uuid().toDashedString().toLowerCase();
+            insert.sha256=juce::SHA256(fx.binary).toHexString();
+            if(!skip(insert.catalogId)&&hashes.insert(insert.sha256.toStdString()).second)
+                states.push_back({insert.sha256,fx.binary});
+            doc.inserts.push_back(std::move(insert));
+        }
+        const auto error=stage(doc,states,executable,rate,frames,skip,cache);
+        if(error.isEmpty())rackInserts_=std::move(doc.inserts);
+        return error;
+    }
+    juce::String takeRack(const armix::session::StoredInsert& insert,
+            const armix::shows::BinaryState& state,std::unique_ptr<juce::AudioProcessor>& out) {
+        if(insert.slot>=rackInserts_.size())return "Isolated rack slot missing";
+        const auto& staged=rackInserts_[insert.slot];
+        if(staged.bypass!=insert.bypass)return "Isolated rack bypass changed";
+        auto exact=insert;
+        exact.instanceId=staged.instanceId;
+        return take(exact,state,out);
+    }
     // CONTROL only after IO completion. Consume one exact stable owner.
     juce::String take(const armix::session::StoredInsert& insert,const armix::shows::BinaryState& state,
             std::unique_ptr<juce::AudioProcessor>& out) {
@@ -113,6 +151,7 @@ private:
         std::unique_ptr<armix::vst::RuntimeVst3Process> worker;
     };
     std::unordered_map<std::string,Entry> entries_;
+    std::vector<armix::session::StoredInsert> rackInserts_;
     juce::File executable_;
     double rate_=0.;
     int frames_=0;
