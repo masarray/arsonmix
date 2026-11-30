@@ -665,9 +665,17 @@
       active?.open===true&&active?.authorized===true&&
       Number.isSafeInteger(active.deviceGeneration)?
         active.deviceGeneration:null;
-    return {phase:ack.state==="RECOVERY_REQUIRED"?"RECOVERY_REQUIRED":"REJECTED",
+    const needsMain=ack.state==="NEEDS_REMAP"&&
+      ack.error==="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins"&&
+      active?.open===true&&active?.authorized===true&&
+      Number.isSafeInteger(active.deviceGeneration);
+    return {phase:ack.state==="RECOVERY_REQUIRED"?"RECOVERY_REQUIRED":
+      ack.state==="NEEDS_REMAP"?"NEEDS_REMAP":"REJECTED",
       pending:null,remapGeneration:remap,
-      message:ack.state==="NEEDS_REMAP"?
+      ...(needsMain?{mainRemapGeneration:active.deviceGeneration}:{}),
+      message:needsMain?
+        "Device connected · MAIN needs mapping. Select two playback pins and assign as MAIN. Mixer settings retained.":
+        ack.state==="NEEDS_REMAP"?
         String(ack.error||"Playback unavailable").replace(/^NEEDS_REMAP:\s*/,""):
         ack.state==="RESTORED_LIVE"||ack.state==="RESTORED_MUTED"?
           "New device rejected · Previous device restored":
@@ -723,7 +731,7 @@
   }
   function setupClearResult(state) {
     if(state.pending)return state;
-    return {...state,phase:"IDLE",message:"",remapGeneration:null};
+    return {...state,phase:"IDLE",message:"",remapGeneration:null,mainRemapGeneration:null};
   }
 
   // G-MV20: native schema-v6 normalizer publishes the *single* canonical

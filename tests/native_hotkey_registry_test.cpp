@@ -120,7 +120,13 @@ int main() {
         held=true;registry.pollKeys(6,key);registry.pollKeys(6,key);
         assert(firedCount==1);
         registry.setCaptureMode(true);registry.pollKeys(6,key);
-        registry.setCaptureMode(false);registry.pollKeys(6,key);
+        assert(registry.captureMode()&&!registry.hasActiveBindings());
+        assert(!registry.reconcileCaptureFocus(true));
+        assert(registry.captureMode());
+        assert(registry.reconcileCaptureFocus(false)); // lost WebView blur
+        assert(!registry.captureMode()&&registry.hasActiveBindings());
+        assert(!registry.reconcileCaptureFocus(false));
+        registry.pollKeys(6,key);
         assert(firedCount==1); // held on capture completion
         held=false;registry.pollKeys(6,key);
         held=true;registry.pollKeys(6,key);
@@ -289,12 +295,15 @@ int main() {
                 .getProperty("value",{})));
     assert(!static_cast<bool>(channel.getProperty("controls",{})
                 .getProperty("mute",{}))); // never optimistic native mutation
-    // Pure registration admission strips extra WebView fields and overrides a
-    // forged client session without touching native state or OS registration.
+    // Registration is tied to the expected session; a stale WebView cannot
+    // retarget a shortcut to a different Show with reused ChannelIds.
     auto forged=Registry::encode(largeMute);
     forged.getDynamicObject()->setProperty("sessionId","wrong-session");
     forged.getDynamicObject()->setProperty("unexpectedField","ignore-me");
     auto planned=Planner::planRegistration(forged,accepted,session);
+    assert(planned.error=="HOTKEY_SESSION_CHANGED");
+    forged.getDynamicObject()->setProperty("sessionId",session);
+    planned=Planner::planRegistration(forged,accepted,session);
     assert(planned.error.isEmpty());
     assert(planned.mapping.sessionId==session);
     assert(planned.mapping.channelId==largeId);
@@ -302,6 +311,12 @@ int main() {
     auto malformed=juce::var(new juce::DynamicObject());
     assert(Planner::planRegistration(malformed,accepted,session).error==
            "INVALID_HOTKEY_MAPPING");
+    assert(Planner::planRegistration(forged,accepted,"").error==
+           "HOTKEY_SESSION_CHANGED");
+    forged.getDynamicObject()->setProperty("sessionId","");
+    assert(!Planner::sessionExpectationMatches(forged,session));
+    assert(Planner::sessionExpectationMatches(forged,""));
+    assert(Planner::planRegistration(forged,accepted,session).error.isEmpty());
     assert(Planner::planRegistration(forged,accepted,"").error==
            "INVALID_HOTKEY_MAPPING");
     auto panicPlan=Planner::planRegistration(Registry::encode(panic),{},session);
@@ -329,6 +344,24 @@ int main() {
            "HOTKEY_FX_INSTANCE_NOT_ADMITTED");
     assert(Planner::dispatch(staleSlot,accepted,session,true,44).kind==
            Planner::Kind::ignore);
+    // Same exact instance moved within its channel: old positional hint
+    // does not redirect to the replacement at slot 2 or disable the mapping.
+    juce::Array<juce::var> moved;
+    moved.add(inserts.getReference(2));moved.add(inserts.getReference(0));
+    moved.add(inserts.getReference(1));
+    channel.getDynamicObject()->setProperty("inserts",juce::var(moved));
+    power=Planner::dispatch(largeSlot,accepted,session,true,49);
+    assert(power.kind==Planner::Kind::action);
+    assert(power.request.getProperty("slot",-1)==juce::var(0));
+    assert(power.request.getProperty("insertId","").toString()=="original-instance");
+    assert(!static_cast<bool>(power.request.getProperty("value",{})));
+    const auto reassign=Planner::planRegistration(Registry::encode(largeSlot),accepted,session);
+    assert(reassign.error.isEmpty()&&reassign.mapping.slot==0);
+    moved.add(inserts.getReference(2)); // duplicate token must not be guessed
+    channel.getDynamicObject()->setProperty("inserts",juce::var(moved));
+    assert(Planner::dispatch(largeSlot,accepted,session,true,50).kind==Planner::Kind::ignore);
+    assert(Planner::registrationError(Registry::encode(largeSlot),accepted)=="HOTKEY_FX_INSTANCE_NOT_ADMITTED");
+    channel.getDynamicObject()->setProperty("inserts",juce::var(inserts));
     auto badGraph=accepted;
     auto capsOff=juce::var(new juce::DynamicObject());
     capsOff.getDynamicObject()->setProperty("callbackOwnsChannelIds",false);

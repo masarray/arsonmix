@@ -165,6 +165,24 @@ public:
         capturing_=enabled;
         rebuildActive();
     }
+    bool captureMode() const noexcept {return capturing_;}
+    // CONTROL authority independent of WebView's blur delivery. Called only
+    // while capture is requested/active; no extra idle keyboard polling.
+    bool captureWindowForeground() const noexcept {
+#if defined(_WIN32)
+        if(!window_)return false;
+        const auto foreground=::GetForegroundWindow();
+        const auto root=::GetAncestor(window_,GA_ROOT);
+        return foreground&&root&&::GetAncestor(foreground,GA_ROOT)==root;
+#else
+        return false;
+#endif
+    }
+    bool reconcileCaptureFocus(bool foreground) {
+        if(!capturing_||foreground)return false;
+        setCaptureMode(false); // new edge baseline; held capture chord cannot fire
+        return true;
+    }
     // Import is explicit only for opening .smix. Implicit restart recovery
     // keeps the newer crash-safe local journal instead of overwriting it with
     // an older checkpoint. An empty imported list intentionally clears keys.
@@ -267,6 +285,7 @@ public:
         auto* newWindow=static_cast<HWND>(nativeWindow);
         if(newWindow==window_)return;
         window_=newWindow&&::IsWindow(newWindow)?newWindow:nullptr;
+        capturing_=false; // capture never survives replacement of its peer
         rebuildActive();
 #else
         (void)nativeWindow;
@@ -276,6 +295,7 @@ public:
 #if defined(_WIN32)
         window_=nullptr;
 #endif
+        capturing_=false;
         rebuildActive();
     }
     bool hasActiveBindings() const noexcept {return !registrations_.empty();}

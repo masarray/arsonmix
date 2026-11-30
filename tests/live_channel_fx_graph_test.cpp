@@ -2970,6 +2970,37 @@ int main(int argc,char** argv) {
         assert(std::all_of(right.begin(),right.end(),[](float x){return x==0.f;}));
         juce::MemoryBlock retained("safe",4);
         assert(!owner->tryCaptureState(retained)&&retained.getSize()==4);
+
+        // One exception cannot poison an unrelated channel's render lease.
+        // Remove the faulted owner from the next accepted FX bank without
+        // rebuilding or re-preparing the healthy processor.
+        using Bank=armix::mixer::DynamicChannelFxLeaseBank;
+        using Channel=armix::mixer::ChannelId;
+        auto healthyProcessor=std::make_unique<GainFx>(2.f);
+        auto* healthyRaw=healthyProcessor.get();
+        healthyProcessor->prepareToPlay(48000,32);
+        auto healthy=std::make_shared<LiveChannelFxGraph::FxInstance>(
+            std::move(healthyProcessor),"healthy-fixture","Healthy fixture",32);
+        Bank::Assignment failed,unaffected;
+        failed.id=Channel{23};failed.inserts.push_back(owner);
+        unaffected.id=Channel{24};unaffected.inserts.push_back(healthy);
+        const std::array<Bank::Assignment,2> rows{failed,unaffected};
+        Bank prior,next;
+        assert(Bank::prepare(17,1,rows,prior)==Bank::Fault::none);
+        left.fill(.25f);right.fill(.25f);
+        prior(unaffected.id,left.data(),right.data(),32);
+        assert(healthyRaw->renderCalls==1&&!healthy->processFaulted());
+        const auto expected=left;
+        left.fill(.25f);right.fill(.25f);
+        prior(failed.id,left.data(),right.data(),32);
+        assert(raw->renderCalls==1&&left.front()==0.f&&right.front()==0.f);
+        assert(Bank::reuseWithoutChannel(17,2,prior,failed.id,next)==Bank::Fault::none);
+        assert(next.insertCount(failed.id)==0&&prior.insertCount(failed.id)==1);
+        assert(next.ownerForControl(unaffected.id,0)->get()==healthy.get());
+        left.fill(.25f);right.fill(.25f);
+        next(unaffected.id,left.data(),right.data(),32);
+        assert(healthyRaw->renderCalls==2&&left==expected&&right==expected);
+        assert(!healthy->processFaulted());
     }
     // Tests above use a real JUCE AudioProcessor processing seam. Vendor
     // VST3 formats and sound quality require separate Windows hardware FAT.

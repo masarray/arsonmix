@@ -164,7 +164,8 @@ public:
                                     : deviceManager_.getCurrentAudioDevice();
     }
 
-    juce::String start (const juce::XmlElement* savedSettings = nullptr,bool retrySavedAsio=false)
+    juce::String start (const juce::XmlElement* savedSettings = nullptr,bool retrySavedAsio=false,
+                        bool deferPhysicalOpen=false)
     {
         if(!retrySavedAsio)startupAsioRetryIdentity_.reset();
         else if(!startupAsioRetryIdentity_||!attached_||directRouteAuthorized()||
@@ -187,6 +188,9 @@ public:
             deviceManager_.addAudioCallback (this);
             attached_ = true;
         }
+        // Recovery launch attaches the one callback for later explicit
+        // Audio I/O Apply, but does not initialise ANY physical device.
+        if(deferPhysicalOpen)return "Previous automatic audio device open was interrupted; choose Audio I/O";
         const bool savedRoute = savedSettings != nullptr
             && savedSettings->hasTagName ("DEVICESETUP");
         const auto expectedBackend = savedRoute
@@ -480,8 +484,8 @@ public:
         intent.workspace=dryRoutingLab_.programmeWorkspace();
         return epoch==dryRoutingLabEpoch();
     }
-    // Called only after a verified restore of the exact unchanged captured
-    // offline workspace. The old custom source token is not a new ARM.
+    // Called only after a verified restore of the same captured offline
+    // workspace and surviving programme. The old source token is not a new ARM.
     bool retokenOfflineSecondaryIntent(SecondaryResumeIntent& intent,
                                       std::uint64_t oldEpoch,std::uint64_t epoch) {
         if(epoch!=dryRoutingLabEpoch()||!directRouteAuthorized()||!hasBoundMixerRoute()||
@@ -657,7 +661,10 @@ public:
         // device-binding operation, not an implicit CLEAR MIXER command.
         // The JUCE selector may change the driver before its window closes.
     }
-    bool finishManualAudioSetup(bool reuseAsioBinding=true,bool deferRetainedRebind=false) {
+    bool finishManualAudioSetup(
+            armix::session::MixerDeviceBindingPolicy::Mode mode=
+                armix::session::MixerDeviceBindingPolicy::Mode::verifiedAsioRestart,
+            bool deferRetainedRebind=false) {
         if(!approveDirectRoute())return false;
         // Pending offline edits own the document. Verify the physical edge
         // only; the caller must publish that exact newer graph before MAIN.
@@ -670,8 +677,14 @@ public:
                 return true; // no-op dialog: keep the exact FX/WIRE/PCM graph
             case Decision::createFirstSilentMixer:
                 return startUnpatchedProductionSession().isEmpty();
-            case Decision::retainUnboundMixer:
-                return (reuseAsioBinding && reattachRetainedAsioMixer()) || rebindRetainedWasapiSession();
+            case Decision::retainUnboundMixer: {
+                using Mode=armix::session::MixerDeviceBindingPolicy::Mode;
+                // Explicit MAIN selection still uses the existing same-format
+                // retained FX owners. Only the mapping policy changes.
+                const auto retainedMode=mode==Mode::verifiedMainPinApply?
+                    mode:Mode::verifiedAsioRestart;
+                return reattachRetainedAsioMixer(retainedMode) || rebindRetainedWasapiSession();
+            }
             case Decision::rejectedDevice:
                 return false;
         }
@@ -724,6 +737,28 @@ public:
             std::wstring(device->getName().toWideCharPointer()));
         return registered.registration.ok() &&
             asioPinnedRegistration_.sameDriverClass(registered.registration.identity);
+    }
+    // CONTROL: prove the *installed* native graph still owns this exact
+    // live ASIO configuration, not just a matching device selection name.
+    // No output gate, FX state call, or driver lifecycle operation here.
+    bool verifiedUnchangedLiveAsioBinding() {
+        if(!directFence_.permitted() || !dryRoutingLab_.ready() ||
+           !dryRoutingLab_.channelIdPhysicalPcmActive() ||
+           !dryRoutingLab_.nativeBusOutputObserved() || !sameRetainedAsioDriver())
+            return false;
+        auto* device=deviceManager_.getCurrentAudioDevice();
+        const auto ep=dryRoutingLab_.epoch();
+        armix::device::JuceActivePortSnapshot pins;
+        armix::device::JuceActivePortSnapshot::Fault fault{};
+        if(!device || !device->isOpen() || !acceptedMixerBinding_ ||
+           !armix::device::JuceActivePortSnapshot::capture(device,ep,pins,fault))return false;
+        const auto live=readMixerBinding(*device);
+        const auto& accepted=*acceptedMixerBinding_;
+        return armix::session::MixerDeviceBindingPolicy::sameBinding(accepted,live) &&
+            accepted.inputNames==live.inputNames && accepted.outputNames==live.outputNames &&
+            accepted.frames==live.frames && deviceManager_.getCurrentAudioDevice()==device &&
+            dryRoutingLab_.matchesSessionDevice(pins) && dryRoutingLab_.epoch()==ep &&
+            directFence_.permitted();
     }
     // An ASIO driver restart can leave JUCE with NO current device object.
     // Only the previously selected, explicitly approved driver name and its
@@ -790,8 +825,12 @@ public:
         setup.useDefaultOutputChannels=false;
         return setup;
     }
-    bool reattachRetainedAsioMixer() {
+    bool reattachRetainedAsioMixer(
+            armix::session::MixerDeviceBindingPolicy::Mode mode=
+                armix::session::MixerDeviceBindingPolicy::Mode::verifiedAsioRestart) {
         using Policy=armix::session::MixerDeviceBindingPolicy;
+        if(mode!=Policy::Mode::verifiedAsioRestart &&
+           mode!=Policy::Mode::verifiedMainPinApply)return false;
         if(!acceptedMixerBinding_ || acceptedMixerBinding_->backend!="ASIO" ||
            !hasRetainedNativeSession() || !allOutputsDisarmed() ||
            !directFence_.permitted() || handoff_.busy() ||
@@ -807,7 +846,6 @@ public:
         document.binding=*acceptedMixerBinding_;
         const bool resetIndependent=document.request.monitorLatencyPolicy==armix::mixer::MonitorLatencyPolicy::independent;
         MixerBindingInspection inspected;
-        constexpr auto mode=Policy::Mode::verifiedAsioRestart;
         if(inspectNativeMixerSessionBinding(document,inspected,mode).isNotEmpty() ||
            inspected.live.rate!=document.binding.rate ||
            Policy::apply(document,inspected.live,inspected.outputs,inspected.callbackInputs,mode).isNotEmpty() ||

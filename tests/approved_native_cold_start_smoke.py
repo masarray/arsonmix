@@ -285,6 +285,55 @@ def main():
             assert progress.is_visible() and apply.is_disabled()
             emit_device_readback(main_active,'71')
             assert page.locator('.armix-audio-shade').is_hidden()
+            # P0 field replay: ASIO opens, but saved MAIN no longer matches.
+            # Discovery is not a failed driver. Expose the verified inventory
+            # and request explicit MAIN selection without changing the mixer.
+            open_audio_io_command(page)
+            aggregate='ASIO4ALL v2'
+            generic_active=dict(backend='ASIO',captureDevice=aggregate,
+                playbackDevice=aggregate,open=True,authorized=True,deviceGeneration=71,
+                inputNames=['Input 1','Input 2'],
+                outputNames=['HD Audio output 1','HD Audio output 2'],
+                enabledInputs=[0,1],enabledOutputs=[0,1],
+                rates=[48000],buffers=[256],rate=48000,buffer=256)
+            generic_inventory={'types':[dict(name='ASIO',separate=False,
+                inputs=[aggregate],outputs=[aggregate])],'active':generic_active}
+            emit(page,'arMixAudioDeviceInventory',generic_inventory)
+            page.get_by_role('tab',name='Audio Device').click()
+            apply.click()
+            wait_apply()
+            discovered=page.evaluate("""()=>window.__events.filter(e=>
+              e.payload?.action==='audioDeviceApply').at(-1)?.payload""")
+            assert 'assignSelectedPlaybackPinsToMain' not in discovered['config']
+            emit(page,'arMixAudioDeviceApplyAck',{
+                'requestId':discovered['requestId'],'ok':False,'state':'NEEDS_REMAP',
+                'error':'NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins',
+                'active':generic_active,'outputMuted':True,'mixerBound':False,'canReusePins':False})
+            assert progress.is_hidden() and page.locator('.armix-audio-shade').is_visible()
+            assert 'Device connected' in page.locator('[data-audio-active]').inner_text()
+            emit(page,'arMixAudioDeviceInventory',generic_inventory)
+            assert page.get_by_role('tab',name='Hardware Pins').get_attribute('aria-selected')=='true'
+            assert assign_main.is_visible() and assign_main.is_enabled()
+            # Inventory refresh must not repeatedly navigate away from operator.
+            page.get_by_role('tab',name='Audio Device').click()
+            emit(page,'arMixAudioDeviceInventory',generic_inventory)
+            assert page.get_by_role('tab',name='Audio Device').get_attribute('aria-selected')=='true'
+            page.get_by_role('tab',name='Hardware Pins').click()
+            assign_main.click()
+            wait_apply()
+            explicit_main=page.evaluate("""()=>window.__events.filter(e=>
+              e.payload?.action==='audioDeviceApply').at(-1)?.payload""")
+            assert explicit_main['config']['assignSelectedPlaybackPinsToMain'] is True
+            assert explicit_main['config']['enabledOutputs']==[0,1]
+            assert explicit_main['expectedDeviceGeneration']==71
+            # No real driver in this Chromium fixture. End the simulated
+            # transaction with a NACK, not a fabricated physical success.
+            emit(page,'arMixAudioDeviceApplyAck',{
+                'requestId':explicit_main['requestId'],'ok':False,'state':'REJECTED',
+                'error':'Fixture ends native transaction'})
+            assert progress.is_hidden()
+            close.click()
+
             # Optional calibration is a native request with an explicit
             # consent boundary. Browser fixtures never emit real PCM.
             open_audio_io_command(page)

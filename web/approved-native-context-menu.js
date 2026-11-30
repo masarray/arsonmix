@@ -297,6 +297,8 @@
     let hotkeyEntries=[],hotkeySession="",hotkeyPending=null,hotkeyEdit=null;
     let hotkeyChord=null,hotkeyTarget=null,dragHotkey=null;
     let hotkeySerial=0;
+    let hotkeyPendingTimer=0;
+    const hotkeyRequestTimeoutMs=5000;
     const nextHotkeyRequest=()=> "hotkey-ui-"+Date.now().toString(36)+"-"+(++hotkeySerial);
     const activeNative=()=>hooks.state?.()?.current;
     function eligibleHotkey(track,operation) {
@@ -336,7 +338,7 @@
           (m.insertId===target.insertId&&m.catalogId===target.catalogId&&
            m.paramId===target.paramId)) &&
         (target.operation!=="SET_FX_SLOT_BYPASS" ||
-         (m.slot===target.slot&&m.insertId===target.insertId));
+         m.insertId===target.insertId);
     }
     function fxParameterOwner(track,slot){
       const state=activeNative(),channelId=hooks.nativeIdFor?.(track);
@@ -446,16 +448,49 @@
     function requestHotkeyList(){
       backend.emitEvent("arMixHotkeyIntent",{operation:"LIST"});
     }
+    // One bounded transaction; a missing bridge ACK/readback never leaves
+    // keyboard capture or the mutation controls permanently locked.
+    function clearHotkeyPending(){
+      clearTimeout(hotkeyPendingTimer);hotkeyPendingTimer=0;hotkeyPending=null;
+    }
+    function unconfirmedHotkey(message){
+      const showRegistry=!hotkeyCard.hidden&&document.hasFocus();
+      clearHotkeyPending();
+      closeHotkeyCapture();
+      hotkeyRegister.querySelector("[data-hk-feedback]").textContent=message;
+      // Never replay an ambiguous mutation. The host may have committed it.
+      if(showRegistry)openHotkeyRegister();
+      else requestHotkeyList();
+    }
+    function submitHotkeyMutation(kind,mapping){
+      if(hotkeyPending)return;
+      const requestId=nextHotkeyRequest();
+      hotkeyPending={kind,requestId,mapping};
+      hotkeyPendingTimer=setTimeout(()=>{
+        if(hotkeyPending?.requestId===requestId)
+          unconfirmedHotkey("Confirmation unavailable · check refreshed shortcuts before retry");
+      },hotkeyRequestTimeoutMs);
+      try{
+        // Release capture immediately, not only after a native reply.
+        setHotkeyCapture(false);
+        backend.emitEvent("arMixHotkeyIntent",kind==="REGISTER"?
+          {operation:kind,requestId,mapping}:{operation:kind,requestId,mappingId:mapping.id});
+      }catch{
+        unconfirmedHotkey("Native connection interrupted · check shortcuts before retry");
+      }
+    }
     function hotkeyLabel(mapping){
       if(mapping.operation==="PANIC_MUTE")return "Emergency Output Mute";
-      const name=activeNative()?.graph?.channels?.find(c=>c.id===mapping.channelId)?.name;
+      const channel=activeNative()?.graph?.channels?.find(c=>c.id===mapping.channelId);
+      const name=channel?.name;
+      const liveSlot=channel?.inserts?.findIndex(ins=>ins.id===mapping.insertId)??-1;
       const suffix=mapping.operation.startsWith("SET_FX_PARAM_")?
           "VST3 · "+(mapping.paramName||mapping.paramId)+" · "+
           (mapping.operation==="SET_FX_PARAM_TOGGLE"?"Toggle":
            mapping.operation==="SET_FX_PARAM_UP"?"Step +":"Step −"):
         mapping.operation==="SET_FX_RACK_BYPASS"?"FX Rack Power":
         mapping.operation==="SET_FX_SLOT_BYPASS"?
-          "FX "+(Number(mapping.slot)+1)+" · Power":
+          "FX "+((liveSlot>=0?liveSlot:Number(mapping.slot))+1)+" · Power":
         mapping.operation==="SET_MUTE"?"Mute":"Solo";
       return (name||"Channel "+mapping.channelId)+" · "+suffix;
     }
@@ -521,9 +556,7 @@
               paramName:mapping.paramName,
               label:title,scope:mapping.scope},mapping);
             else {
-              hotkeyPending={requestId:nextHotkeyRequest(),kind:"DELETE",mapping};
-              backend.emitEvent("arMixHotkeyIntent",{
-                operation:"DELETE",requestId:hotkeyPending.requestId,mappingId:mapping.id});
+              submitHotkeyMutation("DELETE",mapping);
             }
           });
           actions.appendChild(button);
@@ -541,11 +574,13 @@
     }
     function closeHotkeyCapture(){
       hotkeyCard.hidden=true;hotkeyTarget=null;hotkeyEdit=null;hotkeyChord=null;
-      if(!hotkeyPending)setHotkeyCapture(false);
+      setHotkeyCapture(false);
     }
     function openHotkeyCapture(target,editing=null){
-      if(!target)return;
-      closeHotkeyCapture();hotkeyTarget={...target};hotkeyEdit=editing;
+      if(!target||hotkeyPending)return;
+      closeHotkeyCapture();
+      hotkeyTarget={...target,sessionId:target.scope==="SESSION"?hotkeySession:""};
+      hotkeyEdit=editing;
       hotkeyCard.querySelector("[data-hk-title]").textContent=
         editing?"CHANGE HOTKEY":"ASSIGN HOTKEY";
       hotkeyChord=editing?{vk:editing.vk,modifiers:editing.modifiers}:null;
@@ -575,9 +610,9 @@
       return specialKeys[code]?.[0]??null;
     }
     document.addEventListener("keydown",e=>{
-      if(hotkeyCard.hidden)return;
+      if(hotkeyCard.hidden||hotkeyPending)return;
       e.preventDefault();e.stopImmediatePropagation();
-      if(e.repeat||hotkeyPending)return;
+      if(e.repeat)return;
       // Modifier-only press is normal while composing a chord, not an error.
       if(/^(Control|Alt|Shift|Meta)(Left|Right)$/.test(e.code)||e.key==="AltGraph")return;
       const vk=keyToVk(e.code,e.key),modifiers=(e.altKey?1:0)|
@@ -592,16 +627,26 @@
       }
       hotkeyCard.querySelector("[data-hk-save]").disabled=!hotkeyChord;
     },true);
-    // Do not leave all shortcuts paused after switching to another app
-    // with a capture dialog open. Pending Save retains its native ACK.
-    window.addEventListener("blur",()=>{if(!hotkeyCard.hidden&&!hotkeyPending)closeHotkeyCapture();});
+    // Native focus revocation also works if WebView missed its blur event.
+    // Returning to the window never silently reacquires old capture authority.
+    backend.addEventListener("arMixHotkeyCaptureRevoked",()=>{
+      if(!hotkeyCard.hidden&&!hotkeyPending)closeHotkeyCapture();
+    });
+    window.addEventListener("focus",()=>{
+      if(!hotkeyCard.hidden&&!hotkeyPending)closeHotkeyCapture();
+    });
+    document.addEventListener("visibilitychange",()=>{
+      if(document.hidden&&!hotkeyCard.hidden)closeHotkeyCapture();
+    });
+    // Window blur below always releases capture; a pending mutation retains
+    // only its bounded confirmation state, not the keyboard.
     hotkeyCard.addEventListener("click",e=>{
       if(e.target.closest("[data-hk-cancel]"))return closeHotkeyCapture();
       if(!e.target.closest("[data-hk-save]")||!hotkeyTarget||!hotkeyChord||
          hotkeyPending)return;
       const mapping={
         id:hotkeyEdit?.id||"hk-"+Date.now().toString(36)+"-"+(++hotkeySerial),
-        scope:hotkeyTarget.scope,sessionId:hotkeyTarget.scope==="APP"?"":hotkeySession,
+        scope:hotkeyTarget.scope,sessionId:hotkeyTarget.sessionId,
         channelId:hotkeyTarget.channelId||"",operation:hotkeyTarget.operation,
         vk:hotkeyChord.vk,modifiers:hotkeyChord.modifiers,
         ...((hotkeyTarget.operation==="SET_FX_SLOT_BYPASS"||
@@ -611,11 +656,9 @@
           {catalogId:hotkeyTarget.catalogId,paramId:hotkeyTarget.paramId,
            paramName:hotkeyTarget.paramName}:{})
       };
-      hotkeyPending={kind:"REGISTER",requestId:nextHotkeyRequest(),mapping};
       $("armixHkError").textContent="Registering and saving in native host…";
       hotkeyCard.querySelector("[data-hk-save]").disabled=true;
-      backend.emitEvent("arMixHotkeyIntent",{
-        operation:"REGISTER",requestId:hotkeyPending.requestId,mapping});
+      submitHotkeyMutation("REGISTER",mapping);
     });
     hotkeyRegister.addEventListener("click",e=>{
       if(e.target.closest("[data-hk-register-close]")){
@@ -631,8 +674,32 @@
     backend.addEventListener("arMixHotkeyRegistry",state=>{
       if(state?.schema!=="arsonmix.hotkey-registry.v1"||
          !Array.isArray(state.entries))return;
-      hotkeySession=String(state.sessionId||"");
+      // An expired/foreign ACK is not a current registry projection.
+      // Query again only when no newer transaction owns confirmation.
+      if(state.requestId&&state.requestId!==hotkeyPending?.requestId){
+        if(!hotkeyPending)requestHotkeyList();
+        return;
+      }
+      const nextSession=String(state.sessionId||"");
+      // A new authoritative session supersedes an in-flight session edit.
+      // Do not let a late ACK or LIST confirm a mapping from the old mixer.
+      // An initially unsaved session may legitimately acquire its first ID
+      // in the matching REGISTER ACK; that is not a session replacement.
+      if(!state.requestId && hotkeyPending?.mapping?.scope==="SESSION" &&
+         hotkeyPending.mapping.sessionId && hotkeyPending.mapping.sessionId!==nextSession){
+        clearHotkeyPending();
+        closeHotkeyCapture();
+        hotkeyRegister.querySelector("[data-hk-feedback]").textContent=
+          "Mixer session changed · choose the shortcut in the current mixer";
+      }
+      hotkeySession=nextSession;
       hotkeyEntries=state.entries;
+      if(!hotkeyPending&&!hotkeyCard.hidden&&hotkeyTarget?.scope==="SESSION"&&
+         hotkeyTarget.sessionId!==hotkeySession){
+        closeHotkeyCapture();
+        hotkeyRegister.querySelector("[data-hk-feedback]").textContent=
+          "Mixer session changed · choose the shortcut in the current mixer";
+      }
       if(hotkeyPending&&state.requestId===hotkeyPending.requestId){
         if(state.status!=="ACCEPTED"){
           $("armixHkError").textContent=state.errorCode==="HOTKEY_ALREADY_MAPPED"?
@@ -641,7 +708,7 @@
           hotkeyRegister.querySelector("[data-hk-feedback]").textContent=
             state.errorCode||"Native registration rejected";
           hotkeyCard.querySelector("[data-hk-save]").disabled=!hotkeyChord;
-          hotkeyPending=null;
+          clearHotkeyPending();
           if(!hotkeyCard.hidden){
             if(document.hasFocus())setHotkeyCapture(true);
             else closeHotkeyCapture();
@@ -656,18 +723,20 @@
         const confirmed=p.kind==="DELETE"?!hotkeyEntries.some(m=>m.id===p.mapping.id):
           found&&found.vk===p.mapping.vk&&
           found.modifiers===p.mapping.modifiers&&found.operation===p.mapping.operation&&
-          found.channelId===p.mapping.channelId&&
+          found.channelId===p.mapping.channelId&&found.scope===p.mapping.scope&&
+          found.sessionId===(p.mapping.scope==="APP"?"":p.mapping.sessionId||hotkeySession)&&
           (found.operation!=="SET_FX_SLOT_BYPASS"||
-           (found.slot===p.mapping.slot&&found.insertId===p.mapping.insertId))&&
+           found.insertId===p.mapping.insertId)&&
           (!found.operation.startsWith("SET_FX_PARAM_")||
            (found.insertId===p.mapping.insertId&&
             found.catalogId===p.mapping.catalogId&&
             found.paramId===p.mapping.paramId));
         if(confirmed){
-          hotkeyPending=null;if(p.kind==="REGISTER")closeHotkeyCapture();
+          clearHotkeyPending();
+          if(p.kind==="REGISTER")closeHotkeyCapture();
+          hotkeyRegister.querySelector("[data-hk-feedback]").textContent="";
         }else{
-          hotkeyPending=null;
-          $("armixHkError").textContent="Native readback mismatch; refresh before retry";
+          unconfirmedHotkey("Native readback mismatch · check refreshed shortcuts before retry");
         }
       }
       paintHotkeyRegister();
@@ -777,9 +846,7 @@
          const existing=hotkeyEntries.find(m=>sameHotkeyTarget(m,selected));
          dismissMenu();
          if(existing&&!hotkeyPending){
-           hotkeyPending={requestId:nextHotkeyRequest(),kind:"DELETE",mapping:existing};
-           backend.emitEvent("arMixHotkeyIntent",{operation:"DELETE",
-             requestId:hotkeyPending.requestId,mappingId:existing.id});
+           submitHotkeyMutation("DELETE",existing);
          }
          return;
        }
@@ -872,7 +939,7 @@
     },true);
     window.addEventListener("blur",()=>{
       dismissMenu();
-      if(!hotkeyCard.hidden && !hotkeyPending)closeHotkeyCapture();
+      if(!hotkeyCard.hidden)closeHotkeyCapture();
     });
     window.addEventListener("resize",dismissMenu);
     document.addEventListener("scroll",dismissMenu,true);

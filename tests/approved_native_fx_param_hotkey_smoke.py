@@ -141,6 +141,100 @@ def main():
             "schema":"arsonmix.hotkey-registry.v1",
             "sessionId":mapping["sessionId"],"entries":[registered]})
 
+        # A dropped ACK must not leave global shortcuts disabled or the
+        # registry permanently locked. Use Chromium virtual time, no sleeps.
+        page.clock.install()
+        # Hotkeys is in the approved Application > Scenes flyout.
+        # Navigate as the operator; do not force-click a hidden control.
+        page.locator("#moreTools > summary").click()
+        page.locator('#moreTools [data-menu-category="scenes"]').hover()
+        page.locator("#armix-menu-scenes").wait_for(state="visible")
+        page.locator("#armixHotkeyRegisterOpen").click()
+        assert registry.is_visible()
+        registry.locator(".hk-row").first.get_by_role("button",name="Edit").click()
+        page.keyboard.press("F10")
+        card.locator("[data-hk-save]").click()
+        assert page.evaluate("""()=>window.__events.filter(e=>
+            e.name==='arMixHotkeyCapture').at(-1).payload.enabled""")==False
+        missing=page.evaluate("""()=>window.__events.filter(e=>
+            e.name==='arMixHotkeyIntent'&&e.payload.operation==='REGISTER').at(-1).payload""")
+        assert missing["mapping"]["vk"]==0x79
+        # Pending save does not consume keyboard input, and blur dismisses
+        # capture without discarding the transaction's confirmation state.
+        page.evaluate("""()=>{window.__hkKeySeen=0;document.addEventListener(
+            'keydown',()=>window.__hkKeySeen++); }""")
+        page.keyboard.press("F9")
+        assert page.evaluate("()=>window.__hkKeySeen")==1
+        page.evaluate("()=>window.dispatchEvent(new Event('blur'))")
+        assert card.is_hidden()
+        assert page.evaluate("""()=>window.__events.filter(e=>
+            e.name==='arMixHotkeyCapture').at(-1).payload.enabled""")==False
+        before=page.evaluate("""()=>window.__events.filter(e=>
+            e.name==='arMixHotkeyIntent'&&e.payload.operation==='REGISTER').length""")
+        page.clock.fast_forward(5100)
+        assert "Confirmation unavailable" in registry.locator("[data-hk-feedback]").inner_text()
+        assert page.evaluate("""()=>window.__events.filter(e=>
+            e.name==='arMixHotkeyIntent'&&e.payload.operation==='REGISTER').length""")==before
+        assert page.evaluate("""()=>window.__events.filter(e=>
+            e.name==='arMixHotkeyIntent').at(-1).payload.operation""")=="LIST"
+        # Host may have committed despite the lost ACK. Fresh authoritative
+        # readback must be visible; no duplicate save or optimistic success.
+        committed={**missing["mapping"],"status":"REGISTERED"}
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1",
+            "sessionId":mapping["sessionId"],"entries":[committed]})
+        assert "F10" in registry.locator(".hk-row").first.inner_text()
+        # A late ACK from the previous mutation must not roll back the
+        # authoritative list while a new capture is being edited.
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1",
+            "sessionId":mapping["sessionId"],"entries":[registered],
+            "requestId":reg["requestId"],"status":"ACCEPTED"})
+        assert "F10" in registry.locator(".hk-row").first.inner_text()
+        registry.locator(".hk-row").first.get_by_role("button",name="Edit").click()
+        assert card.is_visible()
+        # Native focus revocation dismisses capture even if the WebView
+        # did not receive a blur. A new session projection also revokes it.
+        emit(page,"arMixHotkeyCaptureRevoked",None)
+        assert card.is_hidden()
+        registry.locator(".hk-row").first.get_by_role("button",name="Edit").click()
+        assert card.is_visible()
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1","sessionId":"another-session","entries":[]})
+        assert card.is_hidden()
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1",
+            "sessionId":mapping["sessionId"],"entries":[committed]})
+        # A pending edit belongs to the session that authored it.
+        # An unsolicited new session must release the transaction immediately;
+        # its delayed ACK cannot replace the new authoritative projection.
+        registry.locator(".hk-row").first.get_by_role("button",name="Edit").click()
+        page.keyboard.press("F11")
+        card.locator("[data-hk-save]").click()
+        old_pending=page.evaluate("""()=>window.__events.filter(e=>
+            e.name==='arMixHotkeyIntent'&&e.payload.operation==='REGISTER').at(-1).payload""")
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1","sessionId":"another-session","entries":[]})
+        assert card.is_hidden()
+        assert "Mixer session changed" in registry.locator("[data-hk-feedback]").inner_text()
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1",
+            "sessionId":mapping["sessionId"],"entries":[committed],
+            "requestId":old_pending["requestId"],"status":"ACCEPTED"})
+        assert registry.locator(".hk-row").count()==0
+        # The next session can immediately edit a newly projected shortcut.
+        current={**committed,"id":"new-session-hotkey","sessionId":"another-session"}
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1","sessionId":"another-session","entries":[current]})
+        registry.locator(".hk-row").first.get_by_role("button",name="Edit").click()
+        assert card.is_visible()
+        emit(page,"arMixHotkeyCaptureRevoked",None)
+        assert card.is_hidden()
+        emit(page,"arMixHotkeyRegistry",{
+            "schema":"arsonmix.hotkey-registry.v1",
+            "sessionId":mapping["sessionId"],"entries":[committed]})
+        registry.locator("[data-hk-register-close]").click()
+
         # Last Touched is NEVER fabricated: without a vendor gesture the
         # browser offers a genuine parameter browse fallback.
         row.click(button="right")

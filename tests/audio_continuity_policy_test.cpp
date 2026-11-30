@@ -128,6 +128,16 @@ int main() {
     static_assert(!mayCarrySecondaryAcrossDeviceEpoch(0,0,19,3,3,42,42));
     static_assert(!mayCarrySecondaryAcrossDeviceEpoch(17,17,19,0,0,42,42));
 
+    // The offline document can be edited without replacing its identity.
+    // MAIN and a surviving custom ChannelId retain the previous permission.
+    static_assert(mayCarryOfflineSecondaryProgramme(true,17,17,0,false));
+    static_assert(mayCarryOfflineSecondaryProgramme(true,17,17,42,true));
+    static_assert(!mayCarryOfflineSecondaryProgramme(true,17,17,42,false));
+    static_assert(!mayCarryOfflineSecondaryProgramme(false,17,17,0,true));
+    static_assert(!mayCarryOfflineSecondaryProgramme(false,17,17,42,true));
+    static_assert(!mayCarryOfflineSecondaryProgramme(true,17,18,42,true));
+    static_assert(!mayCarryOfflineSecondaryProgramme(true,0,0,0,true));
+
     // Capture before render; disarm/re-arm during the render is a hard
     // session boundary even when the same WASAPI name/rate is selected.
     SecondaryOutputGeneration sink;

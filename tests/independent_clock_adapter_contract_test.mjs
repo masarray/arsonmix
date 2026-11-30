@@ -150,7 +150,13 @@ test('saved ASIO startup failure keeps the host callback registered for manual A
   const guard=engine.indexOf('if(!attached_) {');
   const saved=engine.indexOf('const bool savedRoute',registration);
   assert.ok(guard>=0&&guard<registration&&registration<saved&&saved<initialise);
-  assert.match(engine.slice(guard,saved),/if\(!attached_\)\s*\{\s*deviceManager_\.addAudioCallback \(this\);\s*attached_ = true;\s*\}\s*$/);
+  // Recovery-only start registers once, then returns BEFORE any device
+  // initialisation/preflight. The return must never remove the callback.
+  const defer=engine.indexOf('if(deferPhysicalOpen)return',registration);
+  assert.ok(registration<defer&&defer<saved);
+  assert.match(engine.slice(guard,defer),/if\(!attached_\)\s*\{\s*deviceManager_\.addAudioCallback \(this\);\s*attached_ = true;\s*\}/);
+  assert.match(engine.slice(defer,saved),/^if\(deferPhysicalOpen\)return "[^"]+";\s*$/);
+  assert.doesNotMatch(engine.slice(guard,saved),/removeAudioCallback|deviceManager_\.initialise|deviceManager_\.closeAudioDevice/);
   const failure=engine.indexOf('if (error.isNotEmpty()) {',initialise);
   const success=engine.indexOf('startupAsioRetryIdentity_.reset();',failure);
   assert.ok(failure>initialise&&success>failure);
@@ -177,7 +183,7 @@ test('P0 ASIO live direct route fence blocks hotplug substitution before DSP',()
   assert.match(engine,/directSuppressedFrames_\.fetch_add/);
   assert.match(engine,/directRouteProtection/);
   assert.match(host,/engine_\.beginManualAudioSetup\(\)/);
-  assert.match(host,/engine_\.finishManualAudioSetup\(bindingMode!=MixerBindingMode::verifiedMainPinApply\)/);
+  assert.match(host,/engine_\.finishManualAudioSetup\(bindingMode\)/);
   assert.match(host,/engine_\.directRouteAuthorized\(\)/);
 });
 

@@ -350,7 +350,7 @@ public:
           const juce::String& backend,
           const juce::AudioDeviceManager::AudioDeviceSetup& setup,
           bool resetDefaults,const RecordPhase& record) {
-        if(manager.getCurrentAudioDeviceType()==backend&&!resetDefaults) {
+        if(manager.getCurrentAudioDeviceType()==backend&&!resetDefaults&&manager.getCurrentAudioDevice()) {
             if(auto* device=manager.getCurrentAudioDevice();device&&!device->isOpen())
                 manager.closeAudioDevice();
             return manager.setAudioDeviceSetup(setup,true);
@@ -494,6 +494,45 @@ public:
         return plan;
     }
 
+    // Explicit MAIN confirmation is a mixer-binding operation when the
+    // inspected hardware configuration is already installed. Never stop or
+    // recreate a healthy ASIO callback solely to select its existing pair.
+    static bool sameInspectedAsioSetup(const ApplyPlan& plan) noexcept {
+        const auto& r=plan.requested;
+        const auto& a=plan.before;
+        const auto& b=plan.candidate;
+        return r.backend=="ASIO" &&
+            plan.recovery.reuseActivePins && plan.recovery.priorKnownOpen &&
+            plan.previousBackend==r.backend &&
+            a.inputDeviceName==r.capture && a.outputDeviceName==r.playback &&
+            a.inputChannels==b.inputChannels && a.outputChannels==b.outputChannels &&
+            b.outputChannels.countNumberOfSetBits()>=2 &&
+            !b.useDefaultInputChannels && !b.useDefaultOutputChannels &&
+            (r.rate==0. || r.rate==a.sampleRate) &&
+            (r.block==0. || r.block==a.bufferSize);
+    }
+
+    static bool isMappingOnly(const ApplyPlan& plan) noexcept {
+        return plan.requested.assignMain && sameInspectedAsioSetup(plan) &&
+            plan.candidate.outputChannels.countNumberOfSetBits()==2;
+    }
+    // Ordinary Apply with unchanged explicit settings is not a request to
+    // restart a working stream. AUTO may renegotiate, and explicit mapping
+    // or recovery still needs its own transaction. The host must separately
+    // prove the installed graph and physical readback before using this.
+    static bool isUnchangedLiveSelection(const ApplyPlan& plan) noexcept {
+        const auto& r=plan.requested;
+        return !r.assignMain && !r.confirmRetainedPinMapping &&
+            r.rate>0. && r.block>0. && sameInspectedAsioSetup(plan);
+    }
+
+    static bool verifyUnchangedLiveSelection(juce::AudioDeviceManager& manager,
+                                             const ApplyPlan& plan) {
+        return isUnchangedLiveSelection(plan) &&
+            matchesRollback(plan.before,plan.previousBackend,
+                plan.originalInputNames,plan.originalOutputNames,inspectRollback(manager));
+    }
+
     enum class Outcome { rejected, accepted, needsRemap, topologyChanged, restored, recoveryRequired };
     struct ApplyResult {
         Outcome state;
@@ -537,6 +576,29 @@ public:
                 juce::String("Retained pin confirmation requires the current device")};
         if(!hooks.prepareReplacement())
             return {Outcome::rejected,"Failed to prepare an explicit replacement for the missing device"};
+
+        // Check current hardware again after prepareReplacement and before
+        // the binding attempt. A changed inventory cannot inherit the old
+        // explicit selection. The engine performs its own callback/epoch
+        // readback before graph publication and output authorization.
+        if(isMappingOnly(plan)) {
+            const auto matches=[&] {
+                return matchesRollback(plan.before,plan.previousBackend,
+                    plan.originalInputNames,plan.originalOutputNames,inspectRollback(manager));
+            };
+            if(!matches())return {Outcome::topologyChanged,
+                "Audio pins changed. Refresh Audio I/O before assigning MAIN."};
+            hooks.suspend();
+            if(!matches())return {Outcome::topologyChanged,
+                "Audio pins changed during MAIN assignment. Output remains muted."};
+            hooks.record("CUSTOM_AUDIO_PHASE","BIND_EXISTING_MAIN | "+plan.requested.backend);
+            const auto result=hooks.bind(BindingMode::verifiedMainPinApply);
+            // No driver transaction took place, so never replay/reopen it on
+            // a graph/FX failure. Keep the existing device and retained mixer.
+            if(result.needsRemap)return {Outcome::needsRemap,result.error,result.canReusePins};
+            if(result.error.isNotEmpty())return {Outcome::recoveryRequired,result.error};
+            return {Outcome::accepted,{}};
+        }
 
         hooks.suspend();
         const auto& r=plan.requested;

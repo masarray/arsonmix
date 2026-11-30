@@ -216,7 +216,7 @@ test('DEVICE1 existing matrix drives real JUCE manager with gated native readbac
  assert.match(coordinator,/manager\.closeAudioDevice\(\);[\s\S]*manager\.initialise/);
  assert.doesNotMatch(coordinator,/manager\.setCurrentAudioDeviceType\(/);
  assert.match(native,/beginManualAudioSetup\(\)/);
- assert.match(native,/finishManualAudioSetup\(bindingMode!=MixerBindingMode::verifiedMainPinApply\)/);
+ assert.match(native,/finishManualAudioSetup\(bindingMode\)/);
  assert.match(native,/RESTORED_MUTED/);
  assert.match(native,/RECOVERY_REQUIRED/);
  assert.match(native,/arMixAudioDeviceApplyAck/);
