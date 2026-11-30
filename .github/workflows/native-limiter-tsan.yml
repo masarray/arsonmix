@@ -1,0 +1,31 @@
+name: Native Limiter threaded transport qualification
+on:
+  push:
+    branches: [feat/native-limiter-isolated-20261130]
+    paths:
+      - '.github/workflows/native-limiter-tsan.yml'
+      - 'engine/dsp/NativeInsertAnalysisSlot.h'
+      - 'engine/dsp/NativeMasterAnalysisTap.h'
+      - 'engine/dsp/MasterAnalysisQueue.h'
+      - 'engine/builtin_fx/FxSpsc.h'
+permissions:
+  contents: read
+jobs:
+  tsan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Threaded transport and shared analyzer only
+        run: |
+          clang++ --version
+          cmake -S tools/native-limiter -B build-tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++ "-DCMAKE_CXX_FLAGS=-fsanitize=thread -fno-omit-frame-pointer"
+          # The separate core allocation test deliberately replaces global
+          # new/delete and conflicts with LLVM TSan's own interceptors.
+          # ASan/LSan and UBSan retain the complete six-test suite.
+          cmake --build build-tsan --parallel 2 --target native_limiter_stress_test native_insert_analysis_test native_master_loudness_regression
+          ctest --test-dir build-tsan --output-on-failure -R '^(limiter_stress|limiter_shared_analysis|master_analysis_regression)$'
+        env:
+          TSAN_OPTIONS: halt_on_error=1
