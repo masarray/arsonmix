@@ -1082,6 +1082,7 @@ public:
         engine_.cancelDeferredRetirement();pendingRetirementControl_.reset();
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         pendingRuntimeInsert_.reset();pendingRuntimeEditor_.reset();pendingRuntimeSave_.reset();
+        pendingRuntimeRackCapture_.reset();
 #endif
         hotkeyPollTimer_.stopTimer();
         hotkeys_.detach(); // stop observing before the JUCE HWND disappears
@@ -1450,6 +1451,12 @@ private:
         std::chrono::steady_clock::time_point deadline;
     };
     std::optional<PendingRuntimeSave> pendingRuntimeSave_;
+    struct PendingRuntimeRackCapture {
+        std::function<juce::String()> prepare;
+        std::function<void(const juce::String&)> complete;
+        std::chrono::steady_clock::time_point deadline;
+    };
+    std::optional<PendingRuntimeRackCapture> pendingRuntimeRackCapture_;
 #endif
     juce::StringArray acceptedAppearanceRequests_; // identity request replay fence
     bool webViewPeerWarmed_ = false;
@@ -4057,6 +4064,17 @@ private:
             if(error!="RUNTIME_VST3_STATE_PENDING"){
                 pendingRuntimeSave_.reset();
                 if(error.isNotEmpty())emitMixerSessionAck("SAVE",error);
+            }
+        }
+        if(pendingRuntimeRackCapture_){
+            auto& job=*pendingRuntimeRackCapture_;
+            const auto error=busy||std::chrono::steady_clock::now()>=job.deadline?
+                juce::String("Isolated rack state capture cancelled or timed out; prior file preserved"):
+                job.prepare();
+            if(error!="RUNTIME_VST3_STATE_PENDING"){
+                auto complete=std::move(job.complete);
+                pendingRuntimeRackCapture_.reset();
+                complete(error);
             }
         }
         if(pendingRuntimeInsert_){
@@ -7173,7 +7191,7 @@ private:
         // The worker captures off the mixer render gate. No transient mute
         // while waiting for vendor state, and no stale recovery checkpoint.
         if(LiveAudioEngine::qualifiedRuntimeVst3Enabled()){
-            if(automatic&&pendingRuntimeSave_)return "Explicit mixer save pending";
+            if(automatic&&(pendingRuntimeSave_||fxRackFileChooser_))return "Explicit FX or mixer file operation pending";
             const auto preparation=engine_.prepareQualifiedRuntimeStateCapture();
             if(preparation.isNotEmpty())return preparation;
         }
@@ -7518,6 +7536,9 @@ private:
         publishFxRackFileReceipt(juce::var(receipt.release()));
     }
     bool rackFileOperationBusy() const {
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(pendingRuntimeSave_)return true;
+#endif
         return sessionLifecycleShuttingDown_||namedIoFileChooser_||mixerFileDialogOpen_||
             playerFileChooser_||deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||
             mixerSessionWorker_.busy()||catalog_.busy()||logicalVendorEditor_||
@@ -7767,6 +7788,11 @@ private:
                             }))return finish("FAILED","FX rack file: Finish the current file operation first");
                         return;
                     }
+                    const auto capture=[safe,current,finish,ep,rev,roster,channel,slot,token,rack,
+                                        file,deactivate,restore](const juce::String& preparation) {
+                    if(!safe||safe->sessionLifecycleShuttingDown_)return;
+                    if(preparation.isNotEmpty())return finish("FAILED","FX rack file: "+preparation);
+                    if(!current())return finish("FAILED","FX rack file: Device or rack changed; retry");
                     const bool needsQuiet=!safe->engine_.rackSupportsLiveSnapshot(channel,slot);
                     safe->runRackFileOperation(ep,rev,needsQuiet,false,
                         [safe,ep,rev,roster,channel,slot,token,rack] {
@@ -7785,6 +7811,26 @@ private:
                                     finish("COMPLETED","FX rack file: Saved "+file.getFileName());
                                 }))return finish("FAILED","FX rack file: Finish the current file operation first");
                         });
+                    };
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+                    if(LiveAudioEngine::qualifiedRuntimeVst3Enabled()){
+                        const auto outputRevision=safe->engine_.outputArmRevision();
+                        const auto prepare=[safe,current,ep,rev,roster,channel,slot,token,outputRevision]{
+                            if(!current()||safe->engine_.outputArmRevision()!=outputRevision)
+                                return juce::String("Audio or rack changed during isolated state capture");
+                            return safe->engine_.prepareQualifiedRuntimeRackStateCapture(
+                                ep,rev,roster,channel,slot,token);
+                        };
+                        const auto result=prepare();
+                        if(result=="RUNTIME_VST3_STATE_PENDING"){
+                            safe->pendingRuntimeRackCapture_.emplace(PendingRuntimeRackCapture{
+                                prepare,capture,std::chrono::steady_clock::now()+std::chrono::seconds(8)});
+                            return; // do not fade or mute while awaiting worker receipts
+                        }
+                        return capture(result);
+                    }
+#endif
+                    capture({});
                 });
             });
     }

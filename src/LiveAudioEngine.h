@@ -2895,6 +2895,24 @@ public:
         if(rejected)return "Isolated VST3 state unavailable: close vendor editors and verify worker health";
         return pending?juce::String("RUNTIME_VST3_STATE_PENDING"):juce::String{};
     }
+    juce::String prepareQualifiedRuntimeRackStateCapture(std::uint64_t ep,std::uint64_t rev,
+            std::uint64_t roster,armix::mixer::ChannelId target,int slot,const juce::String& token) {
+        if(!qualifiedRuntimeVst3Enabled())return {};
+        if(!rackFileTargetAvailable(ep,rev,roster,target))return "FX rack changed before state capture";
+        using Proxy=armix::vst::RuntimeVst3GraphProcessor;
+        bool pending=false,rejected=false;
+        const bool selected=dryRoutingLab_.visitRackFileProcessors(ep,rev,roster,target,slot,token,
+            [&](juce::AudioProcessor* processor){
+                if(auto* isolated=dynamic_cast<Proxy*>(processor)){
+                    const auto result=isolated->requestFreshState();
+                    pending|=result==Proxy::FreshState::pending;
+                    rejected|=result==Proxy::FreshState::rejected;
+                }
+            });
+        if(!selected)return "FX rack or instance changed before state capture";
+        if(rejected)return "Isolated rack state unavailable: close selected vendor editor and verify worker health";
+        return pending?juce::String("RUNTIME_VST3_STATE_PENDING"):juce::String{};
+    }
     void closeQualifiedRuntimeEditors() noexcept {
         if(!qualifiedRuntimeVst3Enabled())return;
         forEachNativeProcessor([](armix::mixer::ChannelId,juce::AudioProcessor* processor){

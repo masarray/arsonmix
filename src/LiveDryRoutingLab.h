@@ -1582,6 +1582,23 @@ public:
         return row&&row->role!=armix::mixer::ChannelRole::monitor&&
             row->insertCatalogIds.size()==nativeAccepted_.fxOwners->insertCount(target);
     }
+    // CONTROL-only selection for receipt preparation; never touch another rack.
+    template<class Visit>
+    bool visitRackFileProcessors(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
+            armix::mixer::ChannelId target,int slot,const juce::String& token,Visit&& visit) const {
+        if(!rackFileTargetCurrent(ep,rev,roster,target))return false;
+        const auto& owners=nativeAccepted_.fxOwners;
+        const auto count=owners->insertCount(target);
+        if(slot>=0&&(static_cast<std::size_t>(slot)>=count||token.isEmpty()))return false;
+        for(std::size_t i=0;i<count;++i){
+            if(slot>=0&&i!=static_cast<std::size_t>(slot))continue;
+            const auto* owner=owners->ownerForControl(target,i);
+            if(!owner||!*owner||!(*owner)->processor||
+               (slot>=0&&(*owner)->instanceId!=token))return false;
+            visit((*owner)->processor.get());
+        }
+        return true;
+    }
     bool rackSupportsLiveSnapshot(armix::mixer::ChannelId target,int slot) const noexcept {
         const auto& owners=nativeAccepted_.fxOwners;
         if(!owners)return false;
