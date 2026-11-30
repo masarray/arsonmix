@@ -206,5 +206,43 @@ int main(int argc,char** argv){
         assert(Host::preparedLatency(quantum,Host::maxTotalLatency)==0);
         assert(Host::preparedLatency(0,vendorLatency)==0);
     }
+    {
+        // Silence-policy hosts must never retain unused 4*MaxFrames floats.
+        // Use changing, nonuniform stereo input to prove submission precedes
+        // copying the previous wet receipt into the caller's PCM.
+        static_assert(sizeof(armix::vst::RuntimeFxHost<8192>)<1024);
+        Box box,fresh;Host host(box,64,Host::Fallback::silence);
+        for(int block=0;block<1024;++block){
+            for(int i=0;i<64;++i){l[i]=static_cast<float>(block*64+i+1);r[i]=-l[i]-.5f;}
+            const auto receipt=host.render(l.data(),r.data(),64);
+            assert(receipt.submitted&&receipt.result==(block==0?Host::Result::priming:Host::Result::wet));
+            for(int i=0;i<64;++i){
+                const float expected=static_cast<float>((block-1)*64+i+1);
+                assert(l[i]==(block==0?0.f:2.f*expected));
+                assert(r[i]==(block==0?0.f:3.f*(-expected-.5f)));
+            }
+            assert(box.tryProcess([&](float* a,float* b,std::uint32_t n){
+                for(std::uint32_t i=0;i<n;++i){
+                    assert(a[i]==static_cast<float>(block*64+i+1));
+                    assert(b[i]==-a[i]-.5f);
+                    a[i]*=2.f;b[i]*=3.f;
+                }
+            }));
+        }
+        l.fill(.125f);r.fill(-.125f);
+        assert(host.render(l.data(),r.data(),64).result==Host::Result::wet);
+        assert(host.render(l.data(),r.data(),64).result==Host::Result::fallback);
+        exact(l,0);exact(r,0);
+        assert(host.replaceFaultedMailbox(fresh));
+        l.fill(.25f);r.fill(-.25f);
+        assert(host.render(l.data(),r.data(),64).submitted);
+        exact(l,0);exact(r,0);
+        assert(fresh.tryProcess([](float* a,float* b,std::uint32_t n){
+            for(std::uint32_t i=0;i<n;++i){a[i]*=2.f;b[i]*=3.f;}
+        }));
+        assert(host.render(l.data(),r.data(),64).result==Host::Result::wet);
+        exact(l,.5f);exact(r,-.75f);
+        std::cout<<"SILENCE_POLICY_DIRECT_PCM_NO_DRY_HISTORY_PASS\n";
+    }
     std::cout<<"RUNTIME_FX_MAILBOX_REAL_PROCESS_HANG_CRASH_RESTART_PASS\n";
 }

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <limits>
 #include <cmath>
+#include <memory>
 #include "StereoLatencyDelay.h"
 
 namespace armix::vst {
@@ -65,8 +66,12 @@ public:
         : mailbox_(&mailbox),frames_(frames),fallback_(fallback),
           vendorLatency_(vendorLatency),totalLatency_(preparedLatency(frames,vendorLatency)),
           invalid_(totalLatency_==0),warmupRemaining_(warmupBlocks()) {
-        if(!invalid_&&fallback_==Fallback::alignedDry&&vendorLatency_)
-            vendorDryDelay_.prepare(static_cast<int>(vendorLatency_));
+        if(!invalid_&&fallback_==Fallback::alignedDry){
+            // Only aligned dry needs a private history. Silence-policy
+            // processors never allocate or copy these unused PCM buffers.
+            dry_=std::make_unique<DryHistory>();
+            if(vendorLatency_)vendorDryDelay_.prepare(static_cast<int>(vendorLatency_));
+        }
     }
     static constexpr std::uint32_t maxTotalLatency=
         static_cast<std::uint32_t>(armix::dsp::StereoLatencyDelay::maximumSamples);
@@ -100,9 +105,15 @@ public:
         }
         const auto current=historyIndex_;
         const auto previous=current^1u;
-        std::copy_n(left,frames,dry_[current][0].data());
-        std::copy_n(right,frames,dry_[current][1].data());
-        bool wet=false,validReceipt=false;
+        if(dry_){
+            std::copy_n(left,frames,(*dry_)[current][0].data());
+            std::copy_n(right,frames,(*dry_)[current][1].data());
+        }
+        // Keep a valid previous receipt owned until current input has been
+        // submitted. The other slot is free; the worker cannot touch READY.
+        // This removes the input->scratch->mailbox copy for silence policy.
+        typename Mailbox::Slot* wetSlot=nullptr;
+        bool validReceipt=false;
         auto failure=Fault::none;
         // Only the parent changes READY/FAILED to FREE. Never steal a
         // processing slot; cancellation of queued work uses CAS.
@@ -119,15 +130,11 @@ public:
                         // New vendor delay history must fill before wet
                         // re-entry. Keep aligned dry/silence while feeding.
                         if(warmupRemaining_)--warmupRemaining_;
-                        else {
-                            std::copy_n(slot.left.data(),frames,left);
-                            std::copy_n(slot.right.data(),frames,right);
-                            wet=true;
-                        }
+                        else wetSlot=&slot;
                     }else failure=Fault::invalidPcm;
                 }else if(state==Mailbox::failed&&sequence_>1&&slot.sequence==sequence_-1)
                     failure=Fault::workerFailure;
-                slot.state.store(Mailbox::free,std::memory_order_release);
+                if(wetSlot!=&slot)slot.state.store(Mailbox::free,std::memory_order_release);
             }else if(state==Mailbox::queued) {
                 auto expected=static_cast<std::uint32_t>(Mailbox::queued);
                 (void)slot.state.compare_exchange_strong(expected,Mailbox::free,
@@ -142,27 +149,29 @@ public:
         if(fault()==Fault::none)for(auto& slot:mailbox_->slots) {
             if(slot.state.load(std::memory_order_acquire)!=Mailbox::free)continue;
             slot.frames=frames;slot.sequence=sequence_;
-            std::copy_n(dry_[current][0].data(),frames,slot.left.data());
-            std::copy_n(dry_[current][1].data(),frames,slot.right.data());
+            std::copy_n(left,frames,slot.left.data());
+            std::copy_n(right,frames,slot.right.data());
             slot.state.store(Mailbox::queued,std::memory_order_release);
             submitted=true;break;
         }
         // Submit undelayed input to the worker first. Maintain a separate
         // chronological dry timeline in the parent even while wet is healthy
         // or the worker is dead. Previous block + vendor delay == total PDC.
-        if(vendorDryDelay_.active())
+        if(dry_&&vendorDryDelay_.active())
             for(std::uint32_t i=0;i<frames;++i)
-                vendorDryDelay_.process(dry_[current][0][i],dry_[current][1][i]);
+                vendorDryDelay_.process((*dry_)[current][0][i],(*dry_)[current][1][i]);
         const bool priming=!historyValid_;
-        if(!wet) {
-            if(historyValid_&&fallback_==Fallback::alignedDry) {
-                std::copy_n(dry_[previous][0].data(),frames,left);
-                std::copy_n(dry_[previous][1].data(),frames,right);
-            }else {std::fill_n(left,frames,0.f);std::fill_n(right,frames,0.f);}
-        }
+        if(wetSlot){
+            std::copy_n(wetSlot->left.data(),frames,left);
+            std::copy_n(wetSlot->right.data(),frames,right);
+            wetSlot->state.store(Mailbox::free,std::memory_order_release);
+        }else if(historyValid_&&dry_) {
+            std::copy_n((*dry_)[previous][0].data(),frames,left);
+            std::copy_n((*dry_)[previous][1].data(),frames,right);
+        }else {std::fill_n(left,frames,0.f);std::fill_n(right,frames,0.f);}
         historyValid_=true;historyIndex_^=1u;
         if(fault()==Fault::none)++sequence_;
-        return {priming?Result::priming:wet?Result::wet:Result::fallback,submitted};
+        return {priming?Result::priming:wetSlot?Result::wet:Result::fallback,submitted};
     }
 private:
     Mailbox* mailbox_;
@@ -180,6 +189,7 @@ private:
     std::uint64_t sequence_=1;
     unsigned historyIndex_=0;
     bool historyValid_=false;
-    std::array<std::array<std::array<float,MaxFrames>,2>,2> dry_{};
+    using DryHistory=std::array<std::array<std::array<float,MaxFrames>,2>,2>;
+    std::unique_ptr<DryHistory> dry_; // CONTROL allocation only when needed
 };
 } // namespace armix::vst
