@@ -192,3 +192,21 @@ test('a held primary render defers even device and FX diagnostic readback',()=>{
   const service=main.slice(main.indexOf('void serviceDirectRestore()'),main.indexOf('void emitNotice',main.indexOf('void serviceDirectRestore()')));
   assert.match(service,/return !automaticDriverLifecycleBlocked\(\)&&!engine_\.directCallbackInFlight\(\)/);
 });
+
+ test('isolated offline recovery stages workers before publication and retains newest workspace authority',()=>{
+  const service=main.slice(main.indexOf('void serviceRetainedOfflineRecovery()'),main.indexOf('void serviceAsioMixerRestart()'));
+  assert.match(service,/vendor&&\(!LiveAudioEngine::qualifiedRuntimeVst3Enabled\(\)\|\|vendorSafeRecoveryActive\(\)\)/);
+  assert.ok(service.indexOf('Binding::apply(preflight')<service.indexOf('mixerSessionWorker_.rackArchive('));
+  assert.match(service,/job->batch.stage\(job->doc,job->states/);
+  assert.match(service,/currentWorkspace.workspaceToken\(\)!=token\|\|currentWorkspace.revision\(\)!=revision/);
+  assert.match(service,/safe->offlineAutoAttemptWorkspace_!=token/);
+  assert.match(service,/safe->retainedOfflineLastActivityMs_!=activity/);
+  assert.match(service,/stamp!=live.sessionCheckpointStamp\(\)/);
+  assert.match(service,/live.directCallbackCount\(\)==callbacks/);
+  assert.match(service,/!Binding::sameBinding\(binding,current.live\)/);
+  assert.ok(service.indexOf('job->batch.take(insert,state,out)')<service.indexOf('live.restoreNativeMixerSession(std::move(job->doc)'));
+  assert.ok(service.indexOf('live.restoreNativeMixerSession(std::move(job->doc)')<service.indexOf('safe->finishOfflineMixerRebind(failure,id,resume)'));
+  const finish=main.slice(main.indexOf('bool finishOfflineMixerRebind('),main.indexOf('bool finishAudioSetupAndRecoverMixer('));
+  assert.ok(finish.indexOf('return false;')<finish.indexOf('retainedOfflineFxActive_=false'));
+  assert.match(finish,/if\(resume && !operatorOutputMuted_\)requestAutomaticMain\(false\)/);
+ });
