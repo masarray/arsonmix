@@ -2908,6 +2908,13 @@ public:
             if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(processor))
                 try{isolated->serviceRecovery();}catch(...){/* retain bounded fallback */}
         });
+        // Existing explicit disarm policy, not an automatic STOP. While
+        // armed only the affected isolated insert uses its old-PDC fallback.
+        if(allOutputsDisarmed()&&!wantsMainContinuation()&&!independent_.active()&&attached_&&
+           directFence_.permitted()&&!handoff_.busy()&&fxMovePhase_.load(std::memory_order_acquire)==0&&
+           !routeReconfiguring_.load(std::memory_order_acquire)&&
+           diagnosticRoute_.load(std::memory_order_acquire)==armix::diagnostics::Route::normal)
+            (void)dryRoutingLab_.serviceRuntimeLatencyReplacement();
     }
     // Poll all accepted isolated owners before taking any output/render
     // capture gate. A partially ready rack never starts a muted transaction.

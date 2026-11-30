@@ -1709,6 +1709,59 @@ public:
             reply.rosterRevision=nativeAccepted_.graph.roster.revision();return reply;
         }catch(...){reply.error="FX_RACK_PREPARE_FAILED";return reply;}
     }
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+    // CONTROL: service only a previously admitted isolated owner. Changed
+    // PDC uses the existing disarmed graph boundary; never request STOP or
+    // disarm a healthy route from this recovery path.
+    bool serviceRuntimeLatencyReplacement() {
+        using namespace armix::mixer;
+        const auto ep=epoch(),rev=nativeAccepted_.pcmRevision,roster=nativeAccepted_.graph.roster.revision();
+        if(!channelIdPhysicalPcmActive()||!ready()||!nativeAccepted_.fxOwners)return false;
+        for(const auto& row:nativeAccepted_.graph.roster.channels()){
+            if(!rackFileTargetCurrent(ep,rev,roster,row.id))continue;
+            const auto count=nativeAccepted_.fxOwners->insertCount(row.id);
+            for(std::size_t slot=0;slot<count;++slot){
+                const auto* current=nativeAccepted_.fxOwners->ownerForControl(row.id,slot);
+                if(!current||!*current)continue;
+                auto old=*current;
+                auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(old->processor.get());
+                if(!proxy||!proxy->needsReprepare())continue;
+                try {
+                    auto replacement=proxy->takeLatencyReplacement();
+                    if(!replacement)continue;
+                    auto lease=std::make_shared<FxGraph::FxInstance>(std::move(replacement),
+                        old->catalogId,old->name,Block::hardFrameLimit,old->instanceId);
+                    lease->bypassRequested.store(old->bypassRequested.load(std::memory_order_acquire),std::memory_order_release);
+                    DynamicChannelFxLeaseBank bank;
+                    if(DynamicChannelFxLeaseBank::replacePreparedOwner(ep,rev+1,*nativeAccepted_.fxOwners,
+                        row.id,slot,old,std::move(lease),bank)!=DynamicChannelFxLeaseBank::Fault::none)return false;
+                    auto owner=std::make_shared<DynamicChannelFxLeaseBank>(std::move(bank));
+                    owner->bindGlobalRackOverride(&globalFxBypassed_);
+                    DynamicNativeSessionPublisher::FxPlan fx;
+                    fx.owner=owner;fx.context=owner.get();fx.deviceEpoch=ep;fx.graphRevision=rev+1;
+                    fx.render=+[](void* p,ChannelId id,float* a,float* b,int n) noexcept{
+                        (*static_cast<DynamicChannelFxLeaseBank*>(p))(id,a,b,n);
+                    };
+                    fx.latency=+[](void* p,ChannelId id) noexcept{
+                        return static_cast<DynamicChannelFxLeaseBank*>(p)->latencySamples(id);
+                    };
+                    fx.sidechains=+[](void* p,std::vector<DynamicSidechainDependency>& routes){
+                        static_cast<DynamicChannelFxLeaseBank*>(p)->collectPostFaderSidechains(routes);
+                    };
+                    const auto committed=nativePublisher_.commit(nativeAccepted_.graph.roster,nativeAccepted_.graph.request,
+                        rev,ep,epoch(),true,std::move(fx),false,false,nullptr,nullptr,false,{},0,{},false,false,false,
+                        RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
+                    if(!committed.ok())return false;
+                    nativeAccepted_.fxOwners=std::move(owner);nativeAccepted_.pcmRevision=committed.revision;
+                    reapplyExternalOutputsSameEpoch();nativeStructureLive_=true;
+                    nativeMeterEpoch_.store(0,std::memory_order_release);
+                    return true; // one canonical publication per control tick
+                }catch(...){return false;}
+            }
+        }
+        return false;
+    }
+#endif
     bool retainsFxEditor(std::uint64_t ep,const FxGraph::InstanceLease& owner) const noexcept {
         if(!owner||ep!=epoch()||!ready())return false;
         if(channelIdPhysicalPcmActive())return nativeAccepted_.fxOwners&&

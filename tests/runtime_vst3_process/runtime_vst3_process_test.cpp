@@ -556,6 +556,35 @@ int main(int argc,char** argv){
         for(int i=0;i<16;++i){tick(.125f);ready();}
         exact(l,.25f);exact(r,-.25f);
         std::cout<<"PRODUCTION_CHANNELID_LEASE_WORKER_HANG_AUTORECOVERY_BYPASS_PASS\n";
+        // Inject the sticky vendor latency notification at the transport
+        // boundary. Real DLL state and owner replacement, not a claim of
+        // genuine vendor dynamic-latency notification or changed PDC.
+        for(int i=0;i<5;++i)assert(controlOwner->queueParameterOperation(gain->id,"SET_FX_PARAM_UP"));
+        await([&]{controlOwner->serviceRecovery();return controlOwner->acceptedParameterWrites()==baseWrites+3;});
+        auto* latencyShared=const_cast<RuntimeVst3Shared*>(controlOwner->activeSharedForControl());
+        latencyShared->pcm.latencyChanged.store(1,std::memory_order_release);
+        tick(.125f);
+        controlOwner->serviceRecovery();
+        assert(controlOwner->needsReprepare()&&controlOwner->fault()==Host::Fault::latencyChanged);
+        std::unique_ptr<RuntimeVst3GraphProcessor> replacement;
+        await([&]{
+            controlOwner->serviceRecovery();
+            replacement=controlOwner->takeLatencyReplacement();return !!replacement;
+        },20s);
+        assert(replacement->getLatencySamples()==64);
+        auto* newProxy=replacement.get();
+        auto newLease=std::make_shared<Bank::FxGraph::FxInstance>(std::move(replacement),
+            lease->catalogId,lease->name,64,lease->instanceId);
+        Bank next;
+        assert(Bank::replacePreparedOwner(1,2,bank,affected.id,0,lease,newLease,next)==Bank::Fault::none);
+        assert(next.ownerForControl(affected.id,0)->get()==newLease.get()&&newLease->instanceId==lease->instanceId);
+        assert(next.latencySamples(affected.id)==64&&next.latencySamples(healthy.id)==0);
+        for(int i=0;i<12;++i){
+            l.fill(.125f);r.fill(-.125f);next(affected.id,l.data(),r.data(),64);
+            await([&]{return slotState(newProxy->activeSharedForControl()->pcm,Box::ready);});
+        }
+        exact(l,.375f);exact(r,-.375f);
+        std::cout<<"INJECTED_LATENCY_NOTIFICATION_REAL_STATE_OWNER_REPREPARE_PASS\n";
     }
     std::cout<<"REAL_VST3_DLL_STATE_PCM_HANG_CRASH_REPLACEMENT_PASS worker="
              <<workerExecutable.getFullPathName()<<std::endl;

@@ -91,6 +91,22 @@ int main(int argc,char** argv){
 #endif
     std::array<float,64> l{},r{};
     {
+        Box box,fresh;Host host(box,64,Host::Fallback::alignedDry);
+        l.fill(.125f);r.fill(-.125f);assert(host.render(l.data(),r.data(),64).submitted);
+        assert(box.tryProcess([](float* a,float* b,std::uint32_t n){
+            for(std::uint32_t i=0;i<n;++i){a[i]*=2;b[i]*=2;}
+        }));
+        box.latencyChanged.store(1,std::memory_order_release);
+        l.fill(.25f);r.fill(-.25f);
+        const auto result=host.render(l.data(),r.data(),64);
+        assert(result.result==Host::Result::fallback&&!result.submitted);
+        assert(host.fault()==Host::Fault::latencyChanged&&host.latencySamples()==64);
+        exact(l,.125f);exact(r,-.125f); // stale ready wet receipt is revoked
+        fresh.latencyChanged.store(1,std::memory_order_release);
+        assert(!host.replaceFaultedMailbox(fresh));
+        std::cout<<"VENDOR_LATENCY_REVOKES_WET_WITH_OLD_PDC_PASS\n";
+    }
+    {
         // Different callback partitions must produce sample-identical PCM
         // with one constant prepared PDC, including vendor latency and
         // aligned dry during a held worker and a subsequent replacement.

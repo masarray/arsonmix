@@ -28,6 +28,7 @@ public:
             std::unique_ptr<RuntimeVst3Process> prepared,Host::Fallback fallback,
             QuantumMode mode=QuantumMode::variable) {
         if(!prepared||!prepared->ready()||acceptedState.isEmpty()||
+           prepared->shared()->pcm.latencyChanged.load(std::memory_order_acquire)||
            prepared->shared()->rate!=rate||
            prepared->shared()->frames!=static_cast<std::uint32_t>(frames)||
            !(mode==QuantumMode::variable?QuantumAdapter::preparedLatency(static_cast<std::uint32_t>(frames),
@@ -221,12 +222,24 @@ public:
         serviceRecovery();
         return requestFreshState();
     }
-    bool needsReprepare() const noexcept{return reprepare_.load(std::memory_order_acquire);}
+    bool needsReprepare() const noexcept{return reprepare_.load(std::memory_order_acquire)||
+        latencyReprepare_.load(std::memory_order_acquire);}
     Host::Fault fault() const noexcept{return host_.fault();}
     // CONTROL-only, nonwaiting; use the existing control tick. No per-FX
     // timer/thread. Retry rate is bounded even for permanently broken DLLs.
     void serviceRecovery() {
-        if(needsReprepare()){
+        // A latency change is not a crashed vendor. Keep its message thread
+        // alive to capture the edited state; AUDIO retains the old PDC fallback.
+        if(latencyReprepare_.load(std::memory_order_acquire)){
+            if(!latencyFromCheckpoint_)serviceLatencyStateCapture();
+            return;
+        }
+        if(!pending_&&active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)){
+            latencyReprepare_.store(true,std::memory_order_release);
+            freshStateReady_=false;
+            serviceLatencyStateCapture();return;
+        }
+        if(reprepare_.load(std::memory_order_acquire)){
             freshStateReady_=false;
             if(editorResult_==EditorResult::pending)editorResult_=EditorResult::rejected;
             active_->requestTermination();
@@ -251,9 +264,15 @@ public:
                     identities.size()==parameters_.size()&&
                     std::equal(identities.begin(),identities.end(),parameters_.begin(),
                         [](const auto& id,const auto& p){return id==p.identity;});
-                if(!same||pending_->shared()->latency.load(std::memory_order_acquire)!=vendorLatency_){
+                if(!same||pending_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)){
                     pending_->requestTermination();
                     reprepare_.store(true,std::memory_order_release);return;
+                }
+                if(pending_->shared()->latency.load(std::memory_order_acquire)!=vendorLatency_){
+                    // Healthy replacement restored from verified checkpoint,
+                    // but the immutable lease/PDC now needs a new owner.
+                    latencyFromCheckpoint_=true;
+                    latencyReprepare_.store(true,std::memory_order_release);return;
                 }
                 offeredToAudio_=true;
                 offered_.store(pending_->shared(),std::memory_order_release);
@@ -290,6 +309,43 @@ public:
         auto candidate=std::make_unique<RuntimeVst3Process>();
         if(candidate->start(executable_,description_,rate_,frames_,checkpoint_))
             pending_=std::move(candidate);
+    }
+    // CONTROL only. Caller must publish a fresh lease through canonical PDC.
+    // No consumption of a worker ever offered to AUDIO. A failed publication
+    // leaves this old owner and the last verified state available for retry.
+    std::unique_ptr<RuntimeVst3GraphProcessor> takeLatencyReplacement() {
+        if(!latencyReprepare_.load(std::memory_order_acquire)||offeredToAudio_||
+           reprepare_.load(std::memory_order_acquire))return {};
+        if(!latencyFromCheckpoint_&&(!latencyStateReady_||!active_->ready()||
+           active_->shared()->editorOpen.load(std::memory_order_acquire)||
+           active_->shared()->parameterRevision.load(std::memory_order_acquire)!=latencyStateRevision_)){
+            if(pending_)pending_.reset();
+            return {};
+        }
+        if(!pending_){
+            if(Clock::now()<nextAttempt_)return {};
+            nextAttempt_=Clock::now()+std::chrono::seconds(2);
+            auto candidate=std::make_unique<RuntimeVst3Process>();
+            if(candidate->start(executable_,description_,rate_,frames_,checkpoint_))pending_=std::move(candidate);
+            return {};
+        }
+        if(!pending_->serviceStartup()){
+            if(pending_->startupFailed())pending_.reset();
+            return {};
+        }
+        std::vector<RuntimeParameterIdentity> identities;
+        const bool same=pending_->readParameterIdentities(identities)&&identities.size()==parameters_.size()&&
+            std::equal(identities.begin(),identities.end(),parameters_.begin(),
+                [](const auto& id,const auto& p){return id==p.identity;});
+        if(!same||pending_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)){
+            pending_.reset();nextAttempt_=Clock::now()+std::chrono::seconds(2);return {};
+        }
+        if(!latencyFromCheckpoint_&&active_->shared()->parameterRevision.load(std::memory_order_acquire)!=latencyStateRevision_){
+            pending_.reset();latencyStateReady_=false;return {};
+        }
+        nextAttempt_=Clock::now()+std::chrono::seconds(2);
+        return create(executable_,description_,rate_,frames_,checkpoint_,std::move(pending_),fallback_,
+            variable_?QuantumMode::variable:QuantumMode::fixed);
     }
     // CONTROL visibility for exact generation regression; never expose
     // worker mappings to the WebView or an external callback.
@@ -328,6 +384,32 @@ private:
     bool parameterWorkPending() const noexcept {
         return editorCommand_==5||std::any_of(parameters_.begin(),parameters_.end(),
             [](const auto& p){return p.dirty;});
+    }
+    void serviceLatencyStateCapture() {
+        using Result=RuntimeVst3Process::ControlResult;
+        freshStateReady_=false;
+        if(!active_->serviceMessageHealth())return; // cannot invent newer state from a dead worker
+        if(editorCommand_==6){
+            auto receipt=active_->pollControl();
+            if(receipt.result==Result::pending)return;
+            editorCommand_=0;
+            if(receipt.result==Result::expired){active_->requestTermination();return;}
+            if(receipt.result==Result::accepted&&!receipt.state.isEmpty()&&
+               !active_->shared()->editorOpen.load(std::memory_order_acquire)&&
+               receipt.stateRevision==active_->shared()->parameterRevision.load(std::memory_order_acquire)){
+                checkpoint_=std::move(receipt.state);latencyStateRevision_=receipt.stateRevision;latencyStateReady_=true;
+            }else{
+                latencyStateReady_=false;checkpointNotBefore_=Clock::now()+std::chrono::seconds(1);
+            }
+            return;
+        }
+        if(editorCommand_||closeRequested_||parameterWorkPending()){
+            serviceEditorControl();return;
+        }
+        if(active_->shared()->editorOpen.load(std::memory_order_acquire))return; // preserve editor intent
+        if(latencyStateReady_&&active_->shared()->parameterRevision.load(std::memory_order_acquire)==latencyStateRevision_)return;
+        latencyStateReady_=false;
+        if(Clock::now()>=checkpointNotBefore_&&active_->beginControl(RuntimeVst3Shared::captureState))editorCommand_=6;
     }
     void serviceEditorControl() {
         using Result=RuntimeVst3Process::ControlResult;
@@ -394,7 +476,7 @@ private:
                 }
                 break;
             }
-        }else if(captureAfterClose_&&!freshStateReady_&&!open&&
+        }else if(!latencyReprepare_.load(std::memory_order_acquire)&&captureAfterClose_&&!freshStateReady_&&!open&&
                  Clock::now()>=checkpointNotBefore_&&active_->beginControl(RuntimeVst3Shared::captureState)){
             editorCommand_=3;captureAfterClose_=false;
         }
@@ -432,7 +514,9 @@ private:
     std::unique_ptr<QuantumAdapter> variable_; // prepared once on CONTROL
     std::atomic<RuntimeVst3Shared*> offered_{nullptr};
     std::atomic<int> receipt_{0};
-    std::atomic<bool> reprepare_{false},quantumMismatch_{false};
+    std::atomic<bool> reprepare_{false},quantumMismatch_{false},latencyReprepare_{false};
+    bool latencyFromCheckpoint_=false,latencyStateReady_=false;
+    std::uint64_t latencyStateRevision_=0;
     static_assert(std::atomic<RuntimeVst3Shared*>::is_always_lock_free);
     static_assert(std::atomic<int>::is_always_lock_free);
     bool offeredToAudio_=false;

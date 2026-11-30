@@ -18,7 +18,7 @@ namespace armix::vst {
 // Actual VST3 worker transport. No device manager, secondary mixer, updater
 // or WebView in this process. This is not a privilege/security sandbox.
 struct RuntimeVst3Shared final {
-    static constexpr std::uint32_t protocol=0x41525834u;
+    static constexpr std::uint32_t protocol=0x41525835u;
     static constexpr std::size_t maxFrames=8192;
     enum Status : std::uint32_t { starting, ready, failed, stopped };
     std::uint32_t version=protocol,frames=0;
@@ -407,16 +407,21 @@ private:
             return true;
         }catch(...){return false;}
     }
+    bool latencyRevoked() noexcept {
+        if(shared_->pcm.latencyChanged.load(std::memory_order_acquire))return true;
+        if(plugin_->getLatencySamples()==static_cast<int>(shared_->latency.load(std::memory_order_relaxed)))return false;
+        shared_->pcm.latencyChanged.store(1,std::memory_order_release);
+        return true;
+    }
     void process() noexcept {
         while(!shared_->stopRequested.load(std::memory_order_acquire)){
             if(!shared_->pcm.tryProcess([this](float* left,float* right,std::uint32_t frames){
-                if(frames!=shared_->frames)throw 1;
+                if(frames!=shared_->frames||latencyRevoked())throw 1;
                 float* channels[]{left,right};
                 juce::AudioBuffer<float> pcm(channels,2,static_cast<int>(frames));
                 midi_.clear();
                 plugin_->processBlock(pcm,midi_);
-                if(plugin_->getLatencySamples()!=static_cast<int>(shared_->latency.load(std::memory_order_relaxed)))
-                    throw 1; // new latency requires a new prepared/PDC owner
+                if(latencyRevoked())throw 1; // reject this block, retain worker for state capture
             }))std::this_thread::sleep_for(std::chrono::microseconds(100));
         }
         finished_.store(true,std::memory_order_release);
@@ -486,6 +491,7 @@ private:
         }
         if(!shared_->stopRequested.load(std::memory_order_acquire)){
             shared_->messageHeartbeat.fetch_add(1,std::memory_order_release);
+            (void)latencyRevoked();
             serviceControl();
             // Native title-bar close is acknowledged without a parent command.
             if(editorWindow_&&!editorWindow_->isVisible())closeOwnedEditor();
