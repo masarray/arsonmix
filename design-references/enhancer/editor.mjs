@@ -37,15 +37,34 @@ function draw(s){
   k.btn.style.setProperty("--angle",(-135+270*pct)+"deg");k.arc.setAttribute("stroke-dasharray",(pct*100)+" 100");k.arc.style.opacity=pct>0?"1":"0";
   k.read.textContent=fmt(key,v);k.btn.setAttribute("aria-valuenow",key==="trimDb"?v:Math.round(v*100));k.btn.setAttribute("aria-valuetext",fmt(key,v));}
  // Decorative heater follows accepted preview parameters, never audio activity or Smart.
- const a=s.accepted, hot=a.amount>0&&[a.bass,a.body,a.detail,a.width].some(v=>v>0);
+ const a=s.accepted, enabled=a.enabled===true, hot=enabled&&a.amount>0&&[a.bass,a.body,a.detail,a.width].some(v=>v>0);
  const tube=el("tube-module");if(tube.dataset.hot!==String(hot)){tube.dataset.hot=String(hot);el("tube-state").textContent=hot?"WARM · PREVIEW":"IDLE · PREVIEW";}
+ const power=el("power");power.disabled=s.pending&&s.display.enabled!==enabled;power.dataset.fxState=enabled?"on":"off";power.setAttribute("aria-pressed",String(enabled));power.title=enabled?"Enhancer enabled (preview)":"Enhancer bypassed (preview)";document.querySelector(".unit").dataset.enabled=String(enabled);
  el("smart").setAttribute("aria-pressed",String(displayed.smart));el("state").textContent=s.error?"PREVIEW ERROR":s.pending?"PREVIEW · EDIT":"DESIGN PREVIEW";
 }
-vm=createEnhancerViewModel({initial:{params:presets[current].params,revision:"0",identity},changed:draw,schedule:later,cancel,
+vm=createEnhancerViewModel({initial:{params:{...presets[current].params,enabled:true},revision:"0",identity},changed:draw,schedule:later,cancel,
  send:m=>{later(()=>vm.receive({identity,requestId:m.requestId,ok:true,revision:String(++revision),params:m.params}),16);return true;}});
 function recall(index){current=(index+presets.length)%presets.length;select.value=presets[current].id;vm.edit(presets[current].params,true);}
 select.addEventListener("change",()=>recall(presets.findIndex(p=>p.id===select.value)),{signal});
 el("prev").addEventListener("click",()=>recall(current-1),{signal});el("next").addEventListener("click",()=>recall(current+1),{signal});
 el("smart").addEventListener("click",()=>vm.edit({smart:!displayed.smart},true),{signal});
+// Preview-only graph state, through the same accepted-state transaction seam.
+// Native integration must use existing host rack/insert enabled readback, not this fixture.
+el("power").addEventListener("click",()=>vm.edit({enabled:!vm.snapshot().accepted.enabled},true),{signal});
+let demo=true;
+function paintDemo(){
+ // Fixed illustrative dBFS values; no PCM source or animation loop.
+ // Canonical optical travel: 140px = ten complete 14px cells.
+ const step=db=>Math.max(0,Math.min(10,Math.round((db+60)/60*10)));
+ for(const [id,db,peak] of [["l",-9.4,-3.0],["r",-15.2,-9.0]]){
+  el("meter-"+id).style.setProperty("--lit",demo?step(db)*10+"%":"0%");
+  const hold=el("hold-"+id);hold.style.setProperty("--peak-extent",step(peak)*14+"px");hold.style.opacity=demo?"1":"0";
+ }
+ el("meter-demo").setAttribute("aria-pressed",String(demo));el("meter-level").textContent=demo?"−9.4 dBFS":"— dBFS";
+}
+el("meter-demo").addEventListener("click",()=>{demo=!demo;paintDemo();},{signal});paintDemo();
+function dispose(){if(disposed)return;disposed=true;vm.dispose();controller.abort();for(const t of timers)clearTimeout(t);timers.clear();}
+el("close").addEventListener("click",()=>{dispose();document.querySelector(".unit").hidden=true;el("closed-preview").hidden=false;el("reopen").focus();},{signal});
+el("reopen").addEventListener("click",()=>location.reload(),{once:true});
 select.value=presets[current].id;draw(vm.snapshot());
-window.addEventListener("pagehide",()=>{disposed=true;vm.dispose();controller.abort();for(const t of timers)clearTimeout(t);timers.clear();},{once:true});
+window.addEventListener("pagehide",dispose,{once:true});

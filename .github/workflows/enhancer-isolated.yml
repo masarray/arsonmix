@@ -62,6 +62,10 @@ jobs:
           mkdir -p enhancer-preview
           cp design-references/enhancer/{index.html,enhancer.css,editor.mjs,EnhancerViewModel.mjs} enhancer-preview/
           cp site/preview-v2/assets/mixer-gain-knob-brushed-steel.png enhancer-preview/knob.png
+          cp site/preview-v2/assets/geq31-brushed-metal.jpg enhancer-preview/brushed-metal.jpg
+          cp site/preview-v2/assets/{mixer-contextual-buttons.css,mixer-meter-display.css} enhancer-preview/
+          cp site/fonts/InterVariable.woff2 enhancer-preview/
+          cp web/assets/fonts/OFL-LICENSE-Inter.txt enhancer-preview/
           ./build-enhancer/enhancer_render --manifest > enhancer-preview/presets.json
           python3 -m pip install playwright
           python3 -m playwright install --with-deps chromium
