@@ -10,6 +10,7 @@ class LimiterEditor final : public juce::AudioProcessorEditor, private juce::Tim
     private juce::ComponentListener {
 public:
     struct Power {bool valid=false,slot=false,rack=false,global=false;};
+    struct UserPresetEntry {juce::String id,name;};
     explicit LimiterEditor(LimiterProcessor& processor)
         : juce::AudioProcessorEditor(processor),p_(processor){
         setOpaque(true);
@@ -18,7 +19,7 @@ public:
                      static_cast<juce::Component*>(&ceiling_),static_cast<juce::Component*>(&release_),
                      static_cast<juce::Component*>(&automatic_),static_cast<juce::Component*>(&lock_),
                      static_cast<juce::Component*>(&pin_),static_cast<juce::Component*>(&reset_),
-                     static_cast<juce::Component*>(&power_),static_cast<juce::Component*>(&customLufs_),
+                     static_cast<juce::Component*>(&power_),static_cast<juce::Component*>(&user_),static_cast<juce::Component*>(&customLufs_),
                      static_cast<juce::Component*>(&customTp_)})addAndMakeVisible(c);
         preset_.addItem("Custom",1);
         for(unsigned i=0;i<limiter::presets.size();++i)preset_.addItem(limiter::presets[i].name,static_cast<int>(i)+2);
@@ -48,6 +49,7 @@ public:
         pin_.onClick=[this]{if(allowed()&&!p_.pinAnalysis(pin_.getToggleState()))message_="Analysis capacity occupied";refreshControls();};
         reset_.onClick=[this]{if(allowed()&&p_.resetAnalysis()){historyCount_=historyWrite_=0;maxGr_=0;message_="Measurement reset";}else message_="Analysis unavailable";repaint();};
         power_.onClick=[this]{if(allowed()&&readPower_&&setPower_){const auto state=readPower_();if(state.valid&&!state.rack&&!state.global)setPower_(!state.slot);}refreshControls();};
+        user_.setButtonText("My presets");user_.onClick=[this]{openUserPresets();};
         preset_.setTitle("Factory preset");style_.setTitle("Release style");delivery_.setTitle("Delivery target");
         setSize(640,384);refreshControls();
     }
@@ -58,6 +60,11 @@ public:
     void bindHostAccess(std::function<bool()> access){access_=std::move(access);refreshControls();}
     void bindHostPower(std::function<bool(bool)> set,std::function<Power()> read){setPower_=std::move(set);readPower_=std::move(read);refreshControls();}
     void bindAnalysis(std::shared_ptr<LimiterProcessor::Analysis> slot){p_.bindAnalysis(std::move(slot));if(active_)p_.openAnalysis();}
+    void bindUserPresetService(std::function<std::vector<UserPresetEntry>()> list,
+        std::function<juce::String(const juce::String&)> save,
+        std::function<std::optional<LimiterProcessor::Settings>(const juce::String&)> load){
+        listUser_=std::move(list);saveUser_=std::move(save);loadUser_=std::move(load);refreshControls();
+    }
     void visibilityChanged() override{syncVisibility();}
     void parentHierarchyChanged() override{
         auto* top=getTopLevelComponent();
@@ -68,7 +75,7 @@ public:
     void resized() override{
         auto area=getLocalBounds().reduced(12);
         auto head=area.removeFromTop(28);power_.setBounds(head.removeFromRight(58).reduced(2));
-        auto row=area.removeFromTop(28);preset_.setBounds(row.removeFromLeft(222).reduced(2));
+        auto row=area.removeFromTop(28);preset_.setBounds(row.removeFromLeft(142).reduced(2));user_.setBounds(row.removeFromLeft(80).reduced(2));
         lock_.setBounds(row.removeFromLeft(116));style_.setBounds(row.removeFromLeft(112).reduced(2));automatic_.setBounds(row);
         auto controls=area.removeFromTop(66);
         gain_.setBounds(controls.removeFromLeft(204).withTrimmedTop(17).reduced(2));
@@ -154,6 +161,36 @@ private:
         auto d=p_.delivery();d.customLufs=static_cast<float>(customLufs_.getValue());d.customDbtp=static_cast<float>(customTp_.getValue());
         if(allowed())p_.setDelivery(d);refreshControls();
     }
+    void openUserPresets(){
+        if(!allowed()||p_.pending()||!listUser_||!saveUser_||!loadUser_)return;
+        const auto items=listUser_();
+        juce::PopupMenu menu;menu.addItem(1,"Save accepted settings as...");menu.addSeparator();
+        for(std::size_t i=0;i<items.size();++i)menu.addItem(static_cast<int>(i)+2,items[i].name);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&user_),
+            [safe=juce::Component::SafePointer<LimiterEditor>(this),items](int result){
+                if(!safe||!safe->allowed()||safe->p_.pending()||result<=0)return;
+                if(result==1){
+                    auto* dialog=new juce::AlertWindow("Save Limiter preset","Save current confirmed sound",juce::MessageBoxIconType::NoIcon,safe.getComponent());
+                    dialog->addTextEditor("name","","Name");
+                    dialog->addButton("Save",1,juce::KeyPress(juce::KeyPress::returnKey));
+                    dialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
+                    dialog->enterModalState(true,juce::ModalCallbackFunction::create([safe,dialog](int choice){
+                        if(choice==1&&safe&&safe->allowed()&&!safe->p_.pending()){
+                            auto id=safe->saveUser_(dialog->getTextEditorContents("name").trim());
+                            safe->message_=id.isNotEmpty()?"User preset saved":"Preset save rejected";safe->refreshControls();
+                        }
+                    }),true);
+                    return;
+                }
+                const auto i=static_cast<std::size_t>(result-2);if(i>=items.size())return;
+                if(auto settings=safe->loadUser_(items[i].id)){
+                    if(safe->p_.delivery().outputLock){const auto current=safe->p_.accepted().settings;
+                        settings->gainDb=current.gainDb;settings->ceilingDb=current.ceilingDb;}
+                    safe->note(safe->p_.submit({*settings,-1},false));
+                }else safe->message_="Preset load rejected";
+                safe->refreshControls();
+            });
+    }
     void refreshControls(){
         const auto s=p_.desired();const auto d=p_.delivery();const auto on=juce::dontSendNotification;
         preset_.setSelectedId(s.preset+2,on);style_.setSelectedId(static_cast<int>(s.settings.style)+1,on);
@@ -162,6 +199,7 @@ private:
         pin_.setToggleState(p_.pinned(),on);delivery_.setSelectedId(d.profile+1,on);
         customLufs_.setValue(d.customLufs,on);customTp_.setValue(d.customDbtp,on);
         const bool can=allowed()&&p_.isReady(),discrete=can&&!p_.pending();
+        user_.setEnabled(discrete&&bool(listUser_)&&bool(saveUser_)&&bool(loadUser_));
         preset_.setEnabled(discrete);style_.setEnabled(discrete);automatic_.setEnabled(discrete);
         gain_.setEnabled(can&&!p_.timedOut());ceiling_.setEnabled(can&&!p_.timedOut());release_.setEnabled(can&&!p_.timedOut()&&!s.settings.autoRelease);
         for(auto* c:{static_cast<juce::Component*>(&lock_),static_cast<juce::Component*>(&pin_),static_cast<juce::Component*>(&reset_),
@@ -234,7 +272,10 @@ private:
     juce::ComboBox preset_,style_,delivery_;
     juce::Slider gain_,ceiling_,release_,customLufs_,customTp_;
     juce::ToggleButton automatic_,lock_,pin_;
-    juce::TextButton reset_,power_;
+    juce::TextButton reset_,power_,user_;
+    std::function<std::vector<UserPresetEntry>()> listUser_;
+    std::function<juce::String(const juce::String&)> saveUser_;
+    std::function<std::optional<LimiterProcessor::Settings>(const juce::String&)> loadUser_;
     juce::Rectangle<int> historyArea_,metersArea_,footer_;
     std::array<Point,180> history_{};std::size_t historyCount_=0,historyWrite_=0;
     double maxGr_=0;LimiterProcessor::Analysis::Reading reading_{};

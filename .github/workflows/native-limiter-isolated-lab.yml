@@ -5,6 +5,12 @@ on:
     branches: [feat/native-limiter-isolated-20261130]
     paths:
       - 'engine/builtin_fx/Limiter*.h'
+      - 'src/NativeBuiltInFx.h'
+      - 'src/LiveAudioEngine.h'
+      - 'src/LiveDryRoutingLab.h'
+      - 'src/Main.cpp'
+      - 'src/BuiltInFxUserPresetStore.h'
+      - 'CMakeLists.txt'
       - 'engine/dsp/MasterAnalysisQueue.h'
       - 'engine/dsp/NativeMasterAnalysisTap.h'
       - 'engine/dsp/NativeInsertAnalysisSlot.h'
@@ -102,3 +108,42 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir build-juce -C Release -R limiter_native_processor --verbose
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  mixer-candidate:
+    runs-on: windows-2022
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Install WebView2 SDK
+        run: nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory .deps -NonInteractive
+      - name: Build opt-in candidate and native regression suite
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" -DARMIX_NATIVE_LIMITER_CANDIDATE=ON -DBUILD_TESTING=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test tests/live_graph_contract_test.mjs tests/main_v08_native_integration_test.mjs tests/approved_native_m2_contract.test.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package private candidate only
+        shell: pwsh
+        run: |
+          & ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git rev-parse HEAD | Set-Content -Encoding ascii dist/source-sha.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-limiter-private-mixer-candidate-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
