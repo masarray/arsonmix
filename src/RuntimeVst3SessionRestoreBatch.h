@@ -5,6 +5,7 @@
 #include "NativeMixerSessionDocument.h"
 #include "Vst3DescriptionCache.h"
 #include <unordered_map>
+#include <unordered_set>
 #include <string>
 
 namespace armix::vst {
@@ -26,29 +27,65 @@ public:
         for(const auto& state:states)
             if(!byHash.emplace(state.sha256.toStdString(),&state).second)
                 return "Duplicate mixer vendor-state blob identity";
+        // Validate all identities and state receipts before launching any
+        // vendor. Shared state blobs are hashed once even for cloned racks.
+        struct Planned {
+            const armix::session::StoredInsert* insert;
+            const armix::shows::BinaryState* state;
+            juce::PluginDescription description;
+        };
+        std::vector<Planned> plan;
+        std::unordered_set<std::string> identities,verifiedHashes;
+        plan.reserve(doc.inserts.size());
         for(const auto& insert:doc.inserts){
             if(skip(insert.catalogId))continue;
             if(std::chrono::steady_clock::now()>=deadline)return "Isolated VST3 restore timed out";
             const auto found=byHash.find(insert.sha256.toStdString());
             if(found==byHash.end()||found->second->bytes.isEmpty()||
                found->second->bytes.getSize()>armix::storage::NativePresetArchive::maxStateBytes||
-               juce::SHA256(found->second->bytes).toHexString()!=insert.sha256)
+               (verifiedHashes.insert(found->first).second&&
+                juce::SHA256(found->second->bytes).toHexString()!=insert.sha256))
                 return "Missing or corrupt isolated VST3 state: "+insert.catalogId;
             const auto desc=cache.find(insert.path,insert.uid,insert.name);
             if(!desc)return "Isolated VST3 scan cache required: "+insert.catalogId;
-            if(insert.instanceId.isEmpty()||entries_.count(insert.instanceId.toStdString()))
+            if(insert.instanceId.isEmpty()||!identities.insert(insert.instanceId.toStdString()).second)
                 return "Duplicate or missing isolated VST3 instance identity";
-            auto worker=std::make_unique<armix::vst::RuntimeVst3Process>();
-            if(!worker->start(executable,*desc,rate,frames,found->second->bytes))
-                return "Isolated VST3 worker launch failed: "+insert.catalogId;
-            while(!worker->serviceStartup()){
-                if(worker->startupFailed()||std::chrono::steady_clock::now()>=deadline)
-                    return "Isolated VST3 restore failed or timed out: "+insert.catalogId;
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            }
-            if(std::chrono::steady_clock::now()>=deadline)return "Isolated VST3 restore timed out";
-            entries_.emplace(insert.instanceId.toStdString(),Entry{insert,*desc,std::move(worker)});
+            plan.push_back({&insert,found->second,*desc});
         }
+        // Bound simultaneous cold starts (not total resident owners).
+        // All process preparation remains on the same existing IO thread.
+        // A failed batch destroys every staged process, never exposes a
+        // partially restored rack, and never waits on vendor termination.
+        decltype(entries_) staged;
+        constexpr std::size_t maxLaunching=4;
+        for(std::size_t base=0;base<plan.size();base+=maxLaunching){
+            const auto end=std::min(base+maxLaunching,plan.size());
+            std::vector<Entry> launching;
+            launching.reserve(end-base);
+            for(auto i=base;i<end;++i){
+                if(std::chrono::steady_clock::now()>=deadline)return "Isolated VST3 restore timed out";
+                const auto& p=plan[i];
+                auto worker=std::make_unique<armix::vst::RuntimeVst3Process>();
+                if(!worker->start(executable,p.description,rate,frames,p.state->bytes))
+                    return "Isolated VST3 worker launch failed: "+p.insert->catalogId;
+                launching.push_back({*p.insert,p.description,std::move(worker)});
+            }
+            while(!launching.empty()){
+                if(std::chrono::steady_clock::now()>=deadline)return "Isolated VST3 restore timed out";
+                for(auto i=launching.begin();i!=launching.end();){
+                    if(i->worker->serviceStartup()){
+                        const auto key=i->insert.instanceId.toStdString();
+                        staged.emplace(key,std::move(*i));i=launching.erase(i);
+                    }else{
+                        if(i->worker->startupFailed())
+                            return "Isolated VST3 restore failed: "+i->insert.catalogId;
+                        ++i;
+                    }
+                }
+                if(!launching.empty())std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        }
+        entries_=std::move(staged);
         return {};
     }
     // CONTROL only after IO completion. Consume one exact stable owner.

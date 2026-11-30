@@ -126,7 +126,10 @@ test('isolated physical mixer Open stages workers before the canonical graph tra
  assert.match(restore,/class RuntimeVst3SessionRestoreBatch final/);
  assert.match(factory,/using IsolatedBatch=armix::vst::RuntimeVst3SessionRestoreBatch;/);
  assert.match(restore,/cache\.find\(insert\.path,insert\.uid,insert\.name\)/);
- assert.match(restore,/worker->start\(executable,\*desc,rate,frames,found->second->bytes\)/);
+ assert.match(restore,/worker->start\(executable,p.description,rate,frames,p.state->bytes\)/);
+ assert.match(restore,/verifiedHashes.insert\(found->first\).second/);
+ assert.match(restore,/constexpr std::size_t maxLaunching=4;/);
+ assert.match(restore,/entries_=std::move\(staged\)/);
  assert.match(restore,/entries_\.erase\(found\)/);
  assert.match(native,/mixerSessionWorker_\.rackArchive\(\s*\[job,executable,rate,frames\]/);
  assert.match(native,/stamp!=live\.sessionCheckpointStamp\(\)/);

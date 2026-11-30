@@ -3195,7 +3195,10 @@ test("P0 automatic cold-start Show replaces only pristine SOURCE NONE ChannelId"
     main.indexOf("juce::String saveMixerSession("));
  assert.doesNotMatch(restore,/mixerSessionId_=doc.id/);
  assert.match(restore,/if\(!isNativeMixerActive\(\)\)acceptSessionIdentity\(\);/);
- assert.match(restore,/restoreNativeMixerSession\(std::move\(doc\),states,[\s\S]*?return error;\s*\}\s*mixerSessionRecoveryPending_=false;\s*acceptSessionIdentity\(\);/);
+ const completion=restore.slice(restore.indexOf("const auto finish=[this,acceptSessionIdentity"),restore.indexOf("if(allowDeferredStartup"));
+ assert.match(completion,/if\(error.isNotEmpty\(\)\)\s*\{[\s\S]*?return error;\s*\}\s*mixerSessionRecoveryPending_=false;\s*acceptSessionIdentity\(\);/);
+ assert.match(restore,/failure=live\.restoreNativeMixerSession\([\s\S]*?&factory\);\s*\}\s*const auto result=finish\(failure\)/);
+ assert.match(restore,/error=engine_\.restoreNativeMixerSession\(std::move\(doc\),states,\s*plan\.replacePristineStartup,nullptr,plan\.bindingMode\);\s*return finish\(error\)/);
  assert.match(recovery,/context.nativeAlreadyActive && fromDisk &&/);
  assert.match(recovery,/Source::head && !doc.outputs.secondaryMain\(\) && doc.resumeMain.value_or\(true\)/);
  assert.match(engine,/dryRoutingLab_\.canReplacePristineStartupMixer\(\)/);

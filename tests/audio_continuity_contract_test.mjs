@@ -333,7 +333,7 @@ test('authorized MAIN rollback and saved explicit resume do not depend on captur
  assert.match(rollback,/if\(restored&&previousMonitor\)requestAutomaticMain\(false\)/);
  assert.match(rollback,/if\(restored\)resumeStream\(true\)/);
  const start=main.indexOf('const bool holdMain=usedPrevious');
- const end=main.indexOf('mixerSessionStatus_=engine_.isMonitorEnabled()',start);
+ const end=main.indexOf('juce::String saveLiveMixerControls()',start);
  const restore=main.slice(start,end);
  assert.match(restore,/const bool savedMainRequested=doc\.resumeMain\.value_or\(false\)/);
  assert.ok(restore.indexOf('savedMainRequested=')<restore.indexOf('std::move(doc)'));
@@ -342,6 +342,12 @@ test('authorized MAIN rollback and saved explicit resume do not depend on captur
  // existing ASIO4ALL exception) permits arming without capture.
  assert.match(restore,/const bool legacyAggregate=armix::session::MixerDeviceBindingPolicy::isAsio4All\(doc.binding\)/);
  assert.ok(restore.indexOf('legacyAggregate=')<restore.indexOf('std::move(doc)'));
+ // The shared completion must apply saved MAIN intent only after accepted
+ // publication, whether the synchronous or isolated path supplies the result.
+ assert.match(restore,/const auto finish=\[this,acceptSessionIdentity,holdMain,usedPrevious,plan,/);
+ assert.match(restore,/if\(error.isNotEmpty\(\)\)\s*\{[\s\S]*?return error;\s*\}\s*mixerSessionRecoveryPending_=false;/);
+ assert.match(restore,/failure=live\.restoreNativeMixerSession\([\s\S]*?&factory\);\s*\}\s*const auto result=finish\(failure\)/);
+ assert.match(restore,/error=engine_\.restoreNativeMixerSession\(std::move\(doc\),states,\s*plan\.replacePristineStartup,nullptr,plan\.bindingMode\);\s*return finish\(error\)/);
  assert.match(restore,/if\(plan.resumeMain\)\s*requestAutomaticMain\(!savedMainRequested &&\s*!\(legacyAggregate&&plan.bindingMode==MixerBindingMode::verifiedAsioRestart\)\)/);
  assert.match(restore,/if\(holdMain\)\s*\{[\s\S]*?engine_\.setMonitorEnabled\(false\)/);
  const auto=main.split('void serviceAutomaticMain()')[1].split('void requestAutomaticMain')[0];

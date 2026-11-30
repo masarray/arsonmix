@@ -191,17 +191,29 @@ int main(int argc,char** argv){
         insert.path=desc.fileOrIdentifier;insert.uid=desc.uniqueId;insert.name=desc.name;
         insert.instanceId="fixture-session-owner";insert.sha256=binary.sha256;
         doc.inserts.push_back(insert);
+        auto clone=insert;clone.slot=1;clone.instanceId="fixture-session-clone";
+        doc.inserts.push_back(clone); // identical blob, separate worker/owner
         Restore batch;
         const std::vector<armix::shows::BinaryState> binaries{binary};
         juce::String error;
         std::thread io([&]{error=batch.stage(doc,binaries,workerExecutable,48000.,64,
             [](const juce::String&){return false;},cache);});
         io.join();assert(error.isEmpty());
-        std::unique_ptr<juce::AudioProcessor> restored;
+        std::unique_ptr<juce::AudioProcessor> restored,restoredClone;
         auto wrong=insert;wrong.slot=1;
         assert(batch.take(wrong,binary,restored).isNotEmpty()&&!restored);
         assert(batch.take(insert,binary,restored).isEmpty()&&restored);
         assert(batch.take(insert,binary,restored).isNotEmpty()); // one-use lease
+        assert(batch.take(clone,binary,restoredClone).isEmpty()&&restoredClone);
+        auto* cloneProxy=dynamic_cast<RuntimeVst3GraphProcessor*>(restoredClone.get());
+        assert(cloneProxy&&cloneProxy->activeSharedForControl()!=
+            dynamic_cast<RuntimeVst3GraphProcessor*>(restored.get())->activeSharedForControl());
+        Restore bad;
+        auto invalid=doc;invalid.inserts[1].instanceId=insert.instanceId;
+        assert(bad.stage(invalid,binaries,workerExecutable,48000.,64,
+            [](const juce::String&){return false;},cache).isNotEmpty());
+        std::unique_ptr<juce::AudioProcessor> absent;
+        assert(bad.take(insert,binary,absent).isNotEmpty()&&!absent);
         auto* proxy=dynamic_cast<RuntimeVst3GraphProcessor*>(restored.get());
         assert(proxy&&proxy->getLatencySamples()==64);
         juce::AudioBuffer<float> pcm(2,64);juce::MidiBuffer midi;
