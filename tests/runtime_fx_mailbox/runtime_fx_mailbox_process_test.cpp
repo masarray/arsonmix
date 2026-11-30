@@ -9,6 +9,7 @@
 #include <new>
 #include <thread>
 #include <string>
+#include <limits>
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -109,7 +110,9 @@ int main(int argc,char** argv){
         l.fill(.25f);r.fill(-.25f);host.render(l.data(),r.data(),64);await(*child.box,Box::processing);
         const auto start=std::chrono::steady_clock::now();float prev=.25f;
         for(int i=0;i<10000;++i){float next=(i&1)?.125f:.5f;l.fill(next);r.fill(-next);
-            assert(host.render(l.data(),r.data(),64).result==Host::Result::fallback);exact(l,prev);exact(r,-prev);prev=next;}
+            const auto receipt=host.render(l.data(),r.data(),64);
+            assert(receipt.result==Host::Result::fallback&&!receipt.submitted);exact(l,prev);exact(r,-prev);prev=next;}
+        assert(host.fault()==Host::Fault::missedDeadline);
         // A permanent vendor hang cannot stall the live graph. External test
         // timeout is the actual fail-safe; this bound catches gross regressions.
         assert(std::chrono::steady_clock::now()-start<5s);
@@ -127,16 +130,40 @@ int main(int argc,char** argv){
         child.shared->release.store(1,std::memory_order_release);await(*child.box,Box::ready);
         l.fill(.75f);r.fill(-.75f);
         assert(host.render(l.data(),r.data(),64).result==Host::Result::fallback);exact(l,.5f);exact(r,-.5f);
+        assert(host.fault()==Host::Fault::missedDeadline);
+        // Fresh worker, same dry timeline. The late old receipt stays revoked.
+        Child fresh("gain");
+        assert(!host.replaceFaultedMailbox(*child.box));
+        assert(host.replaceFaultedMailbox(*fresh.box));
+        l.fill(.125f);r.fill(-.125f);
+        const auto recovery=host.render(l.data(),r.data(),64);
+        assert(recovery.result==Host::Result::fallback&&recovery.submitted);
+        exact(l,.75f);exact(r,-.75f);
+        await(*fresh.box,Box::ready);
+        l.fill(.25f);r.fill(-.25f);
+        assert(host.render(l.data(),r.data(),64).result==Host::Result::wet);
+        exact(l,.25f);exact(r,-.375f);
+        assert(host.fault()==Host::Fault::none);
     }
     {
         Box box;Host host(box,64,Host::Fallback::silence);
         l.fill(.25f);r.fill(-.25f);host.render(l.data(),r.data(),64);
         assert(box.tryProcess([](float*,float*,std::uint32_t){throw 1;}));
         l.fill(.5f);r.fill(-.5f);assert(host.render(l.data(),r.data(),64).result==Host::Result::fallback);exact(l,0);exact(r,0);
+        assert(host.fault()==Host::Fault::workerFailure);
         // Wrong block quantum latches reprepare. No old receipt or old state
         // may be reused, even when the original period comes back.
         assert(host.render(l.data(),r.data(),32).result==Host::Result::reprepareRequired);
         assert(host.render(l.data(),r.data(),64).result==Host::Result::reprepareRequired);
     }
-    std::cout<<"RUNTIME_FX_MAILBOX_REAL_PROCESS_HANG_CRASH_PASS\n";
+    {
+        Box box;Host host(box,64,Host::Fallback::alignedDry);
+        l.fill(.125f);r.fill(-.125f);host.render(l.data(),r.data(),64);
+        assert(box.tryProcess([](float* l,float*,std::uint32_t){l[0]=std::numeric_limits<float>::quiet_NaN();}));
+        l.fill(.25f);r.fill(-.25f);
+        const auto result=host.render(l.data(),r.data(),64);
+        assert(result.result==Host::Result::fallback&&!result.submitted);
+        assert(host.fault()==Host::Fault::invalidPcm);exact(l,.125f);exact(r,-.125f);
+    }
+    std::cout<<"RUNTIME_FX_MAILBOX_REAL_PROCESS_HANG_CRASH_RESTART_PASS\n";
 }
