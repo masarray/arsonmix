@@ -13584,7 +13584,7 @@ private:
         DeferredLiveApply complete;
         std::uint64_t startedMs=0;
     };
-    bool liveApplyCaptureCurrent(const LiveApplyCapture& job) const {
+    bool liveApplyCaptureCurrent(const LiveApplyCapture& job) {
         auto stamp=engine_.sessionCheckpointStamp();
         stamp.resumeMain=job.stamp.resumeMain; // STOP is independent of the FX document
         // Cooperative polling uses accepted/atomic state only. Never query a
