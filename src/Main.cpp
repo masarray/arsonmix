@@ -1328,7 +1328,10 @@ private:
         armix::builtin_fx::NativeFxControlRequest request;
         std::uint64_t instance=0,epoch=0,revision=0;
         juce::uint32 started=0;
-    } pendingNativeEnhancer_;
+        bool timeoutNotified=false;
+    };
+    // CONTROL only: one in-flight edit per actual processor, not one per FX type.
+    std::vector<PendingNativeEnhancer> pendingNativeEnhancers_;
     struct PendingNativeHarmony {
         armix::mixer::LiveChannelFxGraph::InstanceLease owner;
         juce::String request,channelId,deviceEpoch,revision,instanceId;
@@ -5647,19 +5650,27 @@ private:
         if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,juce::var(o.release()));
     }
     void servicePendingNativeEnhancer() {
-        auto& p=pendingNativeEnhancer_;
-        if(!p.owner)return;
-        auto* proc=dynamic_cast<armix::builtin_fx::EnhancerProcessor*>(p.owner->processor.get());
-        armix::builtin_fx::enhancer::Control::Ack ack{};
-        const bool completed=proc&&proc->pollAck(ack);
-        const bool same=proc&&proc->instance()==p.instance&&proc->epoch()==p.epoch;
-        if(!completed&&same&&(juce::Time::getMillisecondCounter()-p.started<3000u||
-                            enhancerLease(p.request)==p.owner))return;
-        const bool matched=completed&&same&&ack.applied&&ack.epoch==p.epoch&&ack.revision==p.revision&&
-                           enhancerLease(p.request)==p.owner;
-        emitEnhancerReply("arMixBuiltinEnhancerAck",p.request,matched,
-            matched?armix::builtin_fx::enhancer::bridge::snapshot(*proc,false):juce::var{});
-        p={};
+        // An inactive callback must not serialize unrelated inserts. Retain
+        // only the affected lease until its real receipt or stale ownership.
+        std::erase_if(pendingNativeEnhancers_,[this](auto& p){
+            auto* proc=dynamic_cast<armix::builtin_fx::EnhancerProcessor*>(p.owner->processor.get());
+            armix::builtin_fx::enhancer::Control::Ack ack{};
+            const bool completed=proc&&proc->pollAck(ack);
+            const bool same=proc&&proc->instance()==p.instance&&proc->epoch()==p.epoch;
+            const bool current=same&&enhancerLease(p.request)==p.owner;
+            if(!completed&&current){
+                if(!p.timeoutNotified&&juce::Time::getMillisecondCounter()-p.started>=3000u){
+                    p.timeoutNotified=true;
+                    emitEnhancerReply("arMixBuiltinEnhancerAck",p.request,false);
+                }
+                return false; // no invented cancellation of an audio-owned command
+            }
+            const bool matched=completed&&current&&ack.applied&&ack.epoch==p.epoch&&ack.revision==p.revision;
+            if(!p.timeoutNotified)
+                emitEnhancerReply("arMixBuiltinEnhancerAck",p.request,matched,
+                    matched?armix::builtin_fx::enhancer::bridge::snapshot(*proc,false):juce::var{});
+            return true;
+        });
     }
     // Anti Noiz uses the same exact native lease and one CONTROL producer.
     // No snapshot/ACK is constructed by the browser; telemetry is drained
@@ -8607,7 +8618,8 @@ private:
                     (catalog==armix::builtin_fx::DeEzzerProcessor::catalogIdentity&&
                          static_cast<bool>(pendingNativeDeEzzer_.owner))||
                     (catalog==armix::builtin_fx::EnhancerProcessor::catalogIdentity&&
-                         static_cast<bool>(pendingNativeEnhancer_.owner));
+                         std::any_of(pendingNativeEnhancers_.begin(),pendingNativeEnhancers_.end(),
+                             [processor](const auto& p){return p.owner->processor.get()==processor;}));
                 auto* realtime=dynamic_cast<armix::mixer::RealtimeNativeFxControl*>(processor);
                 // Logical processor is a detached, rehydrated CONTROL
                 // snapshot. Its settings were committed to .smix already;
@@ -8959,7 +8971,9 @@ private:
             auto owner=enhancerLease(request);
             auto* proc=owner?dynamic_cast<EnhancerProcessor*>(owner->processor.get()):nullptr;
             if(proc&&!proc->isReady())proc=nullptr;
-            if(proc&&pendingNativeEnhancer_.owner!=owner){
+            const bool pending=std::any_of(pendingNativeEnhancers_.begin(),pendingNativeEnhancers_.end(),
+                [&owner](const auto& p){return p.owner==owner;});
+            if(proc&&!pending){
                 enhancer::Control::Ack orphan{};(void)proc->pollAck(orphan);
             }
             if(action=="nativeEnhancerSnapshot"){
@@ -8969,10 +8983,12 @@ private:
                 return;
             }
             enhancer::Control::Command cmd{};
-            const bool queued=proc&&!pendingNativeEnhancer_.owner&&!nativeShowBusy_&&!studioBackupBusy_&&
+            if(proc&&!pending&&pendingNativeEnhancers_.capacity()<64)
+                pendingNativeEnhancers_.reserve(64);
+            const bool queued=proc&&!pending&&pendingNativeEnhancers_.size()<64&&!nativeShowBusy_&&!studioBackupBusy_&&
                 !engine_.independentClockActive()&&proc->stateSnapshotQuiescent()&&
                 enhancer::bridge::decodeCommand(args.getProperty("command",{}),*proc,cmd)&&proc->queue(cmd);
-            if(queued)pendingNativeEnhancer_={owner,request,proc->instance(),cmd.epoch,cmd.revision,juce::Time::getMillisecondCounter()};
+            if(queued)pendingNativeEnhancers_.push_back({owner,request,proc->instance(),cmd.epoch,cmd.revision,juce::Time::getMillisecondCounter(),false});
             emitEnhancerReply("arMixBuiltinEnhancerQueue",request,queued);
             return;
         }

@@ -38,5 +38,14 @@ int main(){
   i.onBypass(false,false);i.requestObservation();l.fill(.2f);r.fill(.3f);check(i.process(l.data(),r.data(),l.size()),"wake");
   check(i.pollObservation(o)&&!o.bypassed&&o.peakL>0&&o.frames==192,"wake meter");
  }
+ // A transient between GUI polls must not disappear from the meter.
+ Insert meter;check(meter.prepare(48000.,2,27,Parameters::neutral()),"meter prepare");
+ std::array<float,64> l{},r{};Insert::Observation observation{};
+ meter.requestObservation();check(meter.process(l.data(),r.data(),l.size())&&meter.pollObservation(observation),"meter subscribe");
+ l[3]=.85f;r[7]=.75f;check(meter.process(l.data(),r.data(),l.size()),"interpoll transient");
+ l.fill(0);r.fill(0);meter.requestObservation();
+ check(meter.process(l.data(),r.data(),l.size())&&meter.pollObservation(observation)&&observation.peakL==.85f&&observation.peakR==.75f,"interpoll peaks preserved");
+ for(int j=0;j<160;++j)check(meter.process(l.data(),r.data(),l.size()),"meter expiry");
+ meter.requestObservation();check(meter.process(l.data(),r.data(),l.size())&&meter.pollObservation(observation)&&observation.peakL==0&&observation.peakR==0,"expired peak cleared");
  std::puts("PASS native insert seam: accepted state, malformed restore, warm bypass ACK, request-driven PCM telemetry");
 }

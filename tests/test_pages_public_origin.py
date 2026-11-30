@@ -104,8 +104,9 @@ class PagesPublicOriginTest(unittest.TestCase):
                 self.assertTrue(guide["image"], "Missing FactoryFX visual reference")
         import re
         registry = (ROOT / "src/NativeBuiltInFx.h").read_text("utf-8")
-        # Hidden development-only Enhancer must not be marketed before qualification.
-        self.assertRegex(registry, r'NativeBuiltInFx\{EnhancerProcessor::catalogIdentity,"Enhancer","Utility",false,')
+        # Draft FIELD candidate: visible in the native picker for attended
+        # testing, deliberately absent from public marketing until acceptance.
+        self.assertRegex(registry, r'NativeBuiltInFx\{EnhancerProcessor::catalogIdentity,"Enhancer","Utility",true,')
         self.assertEqual(set(re.findall(r"NativeBuiltInFx\{([\w:]+),", registry)), set(NATIVE_FX_GUIDES)|{"EnhancerProcessor::catalogIdentity"})
         self.assertEqual(len(FX_GUIDE_SLUGS), 14)
         for slug in FX_GUIDE_SLUGS:

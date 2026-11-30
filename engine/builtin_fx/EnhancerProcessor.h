@@ -39,7 +39,12 @@ public:
         ++epoch_;setRateAndBufferSizeDetails(fs,frames);
     }
     void releaseResources() override{
-        if(insert_&&insert_->quiescent())saved_=insert_->accepted();
+        if(insert_){
+            // Host lifecycle is quiescent: retain an already-applied receipt
+            // even if the control timer has not polled it yet.
+            enhancer::Control::Ack ack{};(void)insert_->poll(ack);
+            saved_=insert_->accepted();
+        }
         insert_.reset();sealed_=false;
     }
     void processBlock(juce::AudioBuffer<float>& pcm,juce::MidiBuffer&) override{

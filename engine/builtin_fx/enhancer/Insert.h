@@ -20,7 +20,8 @@ public:
         if(sealed_||control_||!epoch||!p.valid())return false;
         control_.emplace();
         if(!control_->prepare(fs,channels,epoch,p)){control_.reset();return false;}
-        fs_=fs;channels_=channels;epoch_=epoch;return true;
+        fs_=fs;channels_=channels;epoch_=epoch;
+        observationBudget_=static_cast<std::size_t>(fs*.2);return true;
     }
     bool restore(const void* data,std::size_t size) noexcept {
         Parameters p;
@@ -39,7 +40,11 @@ public:
     std::uint64_t revision() const noexcept {return control_?control_->revision():0;}
     bool save(StateCodec::Bytes& out) const noexcept {return quiescent()&&StateCodec::encode(accepted(),out);}
     void consume() noexcept {if(control_)control_->consume();}
-    void onBypass(bool requested,bool fully) noexcept {bypassed_=requested||fully;fullyBypassed_=fully;}
+    void onBypass(bool requested,bool fully) noexcept {
+        const bool next=requested||fully;
+        if(next!=bypassed_)peakL_=peakR_=0;
+        bypassed_=next;fullyBypassed_=fully;
+    }
     void requestObservation() noexcept {requested_.store(true,std::memory_order_release);}
     bool pollObservation(Observation& out) noexcept {
         Observation v;bool ok=false;
@@ -52,16 +57,24 @@ public:
         if(!fullyBypassed_)consume(); // host already drains when fully bypassed
         if(!control_->render(l,r,n))return false;
         frames_+=static_cast<std::uint64_t>(n);
-        if(observations_.canPush()&&requested_.exchange(false,std::memory_order_acq_rel)){
-            Observation o{epoch_,frames_,0,0,bypassed_};
+        // Peak over the entire subscribed interval, not just one sampled
+        // callback. Auto-expire after 200 ms without GUI requests, so closed
+        // editors have no per-sample meter scan cost. No added PCM latency.
+        const bool publish=observations_.canPush()&&requested_.exchange(false,std::memory_order_acq_rel);
+        if(publish)observationRemaining_=observationBudget_;
+        if(observationRemaining_){
             if(!bypassed_){
                 for(std::size_t i=0;i<n;++i){
-                    o.peakL=std::max(o.peakL,std::abs(l[i]));
-                    o.peakR=std::max(o.peakR,std::abs(channels_==2?r[i]:l[i]));
+                    peakL_=std::max(peakL_,std::abs(l[i]));
+                    peakR_=std::max(peakR_,std::abs(channels_==2?r[i]:l[i]));
                 }
             }
-            (void)observations_.push(o);
+            observationRemaining_-=std::min(n,observationRemaining_);
         }
+        if(publish){
+            (void)observations_.push({epoch_,frames_,peakL_,peakR_,bypassed_});
+            peakL_=peakR_=0;
+        }else if(!observationRemaining_)peakL_=peakR_=0;
         return true;
     }
 private:
@@ -69,6 +82,8 @@ private:
     FxSpsc<Observation,2> observations_{};
     std::atomic<bool> requested_{false};
     double fs_=0;unsigned channels_=0;std::uint64_t epoch_=0,frames_=0;
+    std::size_t observationBudget_=0,observationRemaining_=0;
+    float peakL_=0,peakR_=0;
     bool sealed_=false,bypassed_=false,fullyBypassed_=false;
 };
 }

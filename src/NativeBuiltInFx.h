@@ -201,8 +201,9 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_DEZ_UNSUPPORTED_AUDIO_FORMAT","NATIVE_DEZ_PREPARE_REJECTED",
         "NATIVE_DEZ_PREPARE_EXCEPTION","Saved de-Ezzer state rejected; graph unchanged",
         prepareNativeBuiltInFx<DeEzzerProcessor>},
-    // Hidden until approved /preview/ native editor, presets and product qualification land.
-    NativeBuiltInFx{EnhancerProcessor::catalogIdentity,"Enhancer","Utility",false,44100.,192000.,
+    // Owner FIELD candidate: visible in this draft branch for attended listening.
+    // Do not merge/release until the owner accepts the candidate.
+    NativeBuiltInFx{EnhancerProcessor::catalogIdentity,"Enhancer","Utility",true,44100.,192000.,
         "NATIVE_ENHANCER_HOST_UNAVAILABLE","NATIVE_ENHANCER_DEVICE_CHANGED",
         "NATIVE_ENHANCER_UNSUPPORTED_AUDIO_FORMAT","NATIVE_ENHANCER_PREPARE_REJECTED",
         "NATIVE_ENHANCER_PREPARE_EXCEPTION","Saved Enhancer state rejected; graph unchanged",

@@ -547,7 +547,7 @@ static void verifyGraphicEq31Processor() {
 static void verifyEnhancerNativeInsert() {
     using namespace armix::builtin_fx;
     const auto* d=findNativeBuiltInFx(EnhancerProcessor::catalogIdentity);
-    assert(d&&!d->showInPicker);
+    assert(d&&d->showInPicker);
     assert(!d->prepare(32000.,128,nullptr,0));
     assert(!d->prepare(48000.,15,nullptr,0));
     for(double rate:{44100.,48000.,96000.,192000.}){
