@@ -7,6 +7,7 @@
 #include <iostream>
 #include <array>
 #include <cmath>
+#include <objbase.h> // COM apartment API; not guaranteed by JUCE/lean Windows headers.
 
 using namespace armix::vst;
 using namespace std::chrono_literals;
