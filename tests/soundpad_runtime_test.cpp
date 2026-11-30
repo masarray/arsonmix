@@ -36,6 +36,15 @@ int main(){
     Runtime::Clip big{std::vector<float>(2048),std::vector<float>(2048)};assert(r.assign(0,big).result==Result::budget);
     for(int i=0;i<2000;++i){auto x=clip();assert(r.assign(0,x).result==Result::accepted);assert(r.render(l.data(),rr.data(),64));r.collect();assert(r.ownedBytes()==1024);assert(r.clear(0).result==Result::accepted);assert(r.render(l.data(),rr.data(),64));r.collect();assert(r.ownedBytes()==0);}
     r.resetQuiescent();assert(r.ownedBytes()==0&&r.status(s)&&!s.active);assert(r.trigger(0,b.sequence,1.f).result==Result::stale);
+    // A full PCM bank must recover without needing a second bank's memory.
+    Runtime tight(1024,4);auto one=clip();auto first=tight.assign(0,one);
+    assert(first.result==Result::accepted&&tight.ownedBytes()==1024);
+    assert(tight.render(l.data(),rr.data(),64));
+    tight.invalidate();tight.collect();assert(tight.ownedBytes()==1024);
+    assert(tight.render(l.data(),rr.data(),64));tight.collect();assert(tight.ownedBytes()==0);
+    auto next=clip();assert(tight.assign(0,next,tight.epoch()).result==Result::accepted);
+    assert(tight.render(l.data(),rr.data(),64));
+    assert(tight.trigger(0,first.sequence,1.f).result==Result::stale);
     Runtime concurrent(128*1024,4);std::atomic<bool> done{false};
     std::thread audio([&]{std::array<float,64> x{},y{};while(!done.load())concurrent.render(x.data(),y.data(),64);for(int i=0;i<8;++i)concurrent.render(x.data(),y.data(),64);});
     for(int i=0;i<10000;++i){auto x=clip();auto p=concurrent.assign(i%8,x);if(p.result==Result::accepted)concurrent.trigger(i%8,p.sequence,.5f);else assert(p.result==Result::full||p.result==Result::budget);if(i%17==0)concurrent.stopAll();if(i%29==0)concurrent.invalidate();concurrent.collect();}

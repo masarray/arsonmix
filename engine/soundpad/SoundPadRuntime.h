@@ -93,6 +93,19 @@ public:
         for(auto& l:leases_)if(l.data && l.retireAt && l.retireAt<=applied){
             owned_-=l.bytes;l={};
         }
+        // Once AUDIO has reset its kernel/assignments and published the new
+        // epoch, a previous-epoch current lease can never be dereferenced.
+        // Queued old-epoch commands are discarded before touching ClipView.
+        // Reclaim these invalidated banks on CONTROL even if no replacement
+        // has been admitted yet (otherwise a full bank cannot reprepare).
+        const auto ep=epoch();
+        if(publishedEpoch_.load(std::memory_order_acquire)==ep){
+            for(std::size_t i=0;i<padCount;++i)
+                if(current_[i]&&assignmentEpoch_[i]<ep){
+                    auto* l=current_[i];current_[i]=nullptr;
+                    owned_-=l->bytes;*l={};
+                }
+        }
     }
     std::size_t ownedBytes() const noexcept {return owned_;}
     // Bounded snapshot; false means retry on the next normal CONTROL pass.
