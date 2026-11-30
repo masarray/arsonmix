@@ -20,20 +20,25 @@ class RuntimeVst3GraphProcessor final : public juce::AudioPluginInstance,
 public:
     using Host=RuntimeFxHost<RuntimeVst3Shared::maxFrames>;
     using Clock=std::chrono::steady_clock;
+    using QuantumAdapter=RuntimeFxQuantumAdapter<RuntimeVst3Shared::maxFrames>;
+    enum class QuantumMode { fixed, variable };
     static std::unique_ptr<RuntimeVst3GraphProcessor> create(
             const juce::File& executable,const juce::PluginDescription& description,
             double rate,int frames,const juce::MemoryBlock& acceptedState,
-            std::unique_ptr<RuntimeVst3Process> prepared,Host::Fallback fallback) {
+            std::unique_ptr<RuntimeVst3Process> prepared,Host::Fallback fallback,
+            QuantumMode mode=QuantumMode::variable) {
         if(!prepared||!prepared->ready()||acceptedState.isEmpty()||
            prepared->shared()->rate!=rate||
            prepared->shared()->frames!=static_cast<std::uint32_t>(frames)||
-           !Host::preparedLatency(static_cast<std::uint32_t>(frames),
-               prepared->shared()->latency.load(std::memory_order_acquire)))return {};
+           !(mode==QuantumMode::variable?QuantumAdapter::preparedLatency(static_cast<std::uint32_t>(frames),
+                prepared->shared()->latency.load(std::memory_order_acquire)):
+                Host::preparedLatency(static_cast<std::uint32_t>(frames),
+                prepared->shared()->latency.load(std::memory_order_acquire))))return {};
         std::vector<RuntimeParameterIdentity> identities;
         if(!prepared->readParameterIdentities(identities))return {};
         return std::unique_ptr<RuntimeVst3GraphProcessor>(
             new RuntimeVst3GraphProcessor(executable,description,rate,frames,
-                                          acceptedState,std::move(prepared),fallback,std::move(identities)));
+                                          acceptedState,std::move(prepared),fallback,std::move(identities),mode));
     }
     ~RuntimeVst3GraphProcessor() override {
         if(pending_)pending_->retireWithoutWait();
@@ -160,41 +165,28 @@ public:
         if(pcm.getNumChannels()!=2){
             reprepare_.store(true,std::memory_order_release);pcm.clear();return;
         }
-        if(pcm.getNumSamples()!=frames_){
-            // One anomalous callback must not permanently poison an
-            // otherwise compatible fixed-quantum isolated owner.
-            if(!host_.interruptSilenceTimeline())
-                reprepare_.store(true,std::memory_order_release);
-            quantumMismatch_.store(true,std::memory_order_release);
-            previousWet_=false;remaining_=0;lastL_=lastR_=0.f;
+        const auto count=pcm.getNumSamples();
+        if(count==0)return;
+        if(count>frames_||(!variable_&&count!=frames_)){
+            // An oversized period cannot inherit old queued wet PCM. Only
+            // a later compatible period may admit a fresh isolated owner.
+            if(!quantumMismatch_.exchange(true,std::memory_order_acq_rel)){
+                if(variable_)variable_->reset();
+                if(!host_.interruptSilenceTimeline())
+                    reprepare_.store(true,std::memory_order_release);
+                previousWet_=false;remaining_=0;lastL_=lastR_=0.f;
+            }
             pcm.clear();return;
         }
         if(reprepare_.load(std::memory_order_acquire)){pcm.clear();return;}
         quantumMismatch_.store(false,std::memory_order_release);
-        if(auto* next=offered_.exchange(nullptr,std::memory_order_acq_rel)){
-            const bool replaced=host_.replaceFaultedMailbox(next->pcm,vendorLatency_);
-            // Release receipt only after host has stopped using old mapping.
-            receipt_.store(replaced?1:2,std::memory_order_release);
-        }
         auto* left=pcm.getWritePointer(0);auto* right=pcm.getWritePointer(1);
-        const auto rendered=host_.render(left,right,static_cast<std::uint32_t>(frames_));
-        if(rendered.result==Host::Result::reprepareRequired)
-            reprepare_.store(true,std::memory_order_release);
-        // A missed wet block cannot be reconstructed. Bridge from the last
-        // emitted sample with a bounded convex ramp, not stale vendor PCM.
-        // Recovery uses the same ramp after the parent-aligned delay warmup.
-        const bool wet=rendered.result==Host::Result::wet;
-        if(wet!=previousWet_){
-            anchorL_=lastL_;anchorR_=lastR_;remaining_=transitionSamples_;
-            previousWet_=wet;
-        }
-        for(int i=0;i<frames_&&remaining_>0;++i){
-            const float a=static_cast<float>(transitionSamples_-remaining_+1)/static_cast<float>(transitionSamples_);
-            left[i]=anchorL_*(1.f-a)+left[i]*a;
-            right[i]=anchorR_*(1.f-a)+right[i]*a;
-            --remaining_;
-        }
-        lastL_=left[frames_-1];lastR_=right[frames_-1];
+        if(variable_){
+            if(!variable_->render(left,right,static_cast<std::uint32_t>(count),
+                [this](float* l,float* r) noexcept {renderQuantum(l,r);})){
+                reprepare_.store(true,std::memory_order_release);pcm.clear();
+            }
+        }else renderQuantum(left,right);
     }
     enum class EditorResult {idle,pending,accepted,rejected};
     bool beginEditorOpen() {
@@ -304,6 +296,31 @@ public:
     const RuntimeVst3Shared* activeSharedForControl() const noexcept{return active_->shared();}
     bool replacementOfferedForControl() const noexcept{return offeredToAudio_;}
 private:
+    void renderQuantum(float* left,float* right) noexcept {
+        if(auto* next=offered_.exchange(nullptr,std::memory_order_acq_rel)){
+            const bool replaced=host_.replaceFaultedMailbox(next->pcm,vendorLatency_);
+            // Release receipt only after host has stopped using old mapping.
+            receipt_.store(replaced?1:2,std::memory_order_release);
+        }
+        const auto rendered=host_.render(left,right,static_cast<std::uint32_t>(frames_));
+        if(rendered.result==Host::Result::reprepareRequired)
+            reprepare_.store(true,std::memory_order_release);
+        // A missed wet block cannot be reconstructed. Bridge from the last
+        // emitted sample with a bounded convex ramp, not stale vendor PCM.
+        // Recovery uses the same ramp after the parent-aligned delay warmup.
+        const bool wet=rendered.result==Host::Result::wet;
+        if(wet!=previousWet_){
+            anchorL_=lastL_;anchorR_=lastR_;remaining_=transitionSamples_;
+            previousWet_=wet;
+        }
+        for(int i=0;i<frames_&&remaining_>0;++i){
+            const float a=static_cast<float>(transitionSamples_-remaining_+1)/static_cast<float>(transitionSamples_);
+            left[i]=anchorL_*(1.f-a)+left[i]*a;
+            right[i]=anchorR_*(1.f-a)+right[i]*a;
+            --remaining_;
+        }
+        lastL_=left[frames_-1];lastR_=right[frames_-1];
+    }
     struct ParameterEdit {RuntimeParameterIdentity identity;float desired=0.f;bool dirty=false;};
     float parameterValue(const RuntimeParameterIdentity& identity) const noexcept {
         return active_->shared()->parameterValues[static_cast<std::size_t>(identity.index)].load(std::memory_order_acquire);
@@ -378,7 +395,7 @@ private:
     RuntimeVst3GraphProcessor(const juce::File& executable,
             const juce::PluginDescription& description,double rate,int frames,
             const juce::MemoryBlock& checkpoint,std::unique_ptr<RuntimeVst3Process> prepared,
-            Host::Fallback fallback,std::vector<RuntimeParameterIdentity> identities)
+            Host::Fallback fallback,std::vector<RuntimeParameterIdentity> identities,QuantumMode mode)
         : juce::AudioPluginInstance(BusesProperties()
                 .withInput("Input",juce::AudioChannelSet::stereo(),true)
                 .withOutput("Output",juce::AudioChannelSet::stereo(),true)),
@@ -387,11 +404,14 @@ private:
           vendorLatency_(active_->shared()->latency.load(std::memory_order_acquire)),
           host_(active_->shared()->pcm,static_cast<std::uint32_t>(frames_),
                 fallback_,vendorLatency_),
+          variable_(mode==QuantumMode::variable?std::make_unique<QuantumAdapter>(static_cast<std::uint32_t>(frames_)):nullptr),
           transitionSamples_(std::clamp(static_cast<int>(rate_*0.0015),16,256)) {
         parameters_.reserve(identities.size());
         for(auto& identity:identities)parameters_.push_back({std::move(identity)});
         setRateAndBufferSizeDetails(rate_,frames_);
-        setLatencySamples(static_cast<int>(host_.latencySamples()));
+        setLatencySamples(static_cast<int>(variable_?
+            QuantumAdapter::preparedLatency(static_cast<std::uint32_t>(frames_),vendorLatency_):
+            host_.latencySamples()));
     }
     const juce::File executable_;
     const juce::PluginDescription description_;
@@ -402,6 +422,7 @@ private:
     const Host::Fallback fallback_;
     const std::uint32_t vendorLatency_;
     Host host_;
+    std::unique_ptr<QuantumAdapter> variable_; // prepared once on CONTROL
     std::atomic<RuntimeVst3Shared*> offered_{nullptr};
     std::atomic<int> receipt_{0};
     std::atomic<bool> reprepare_{false},quantumMismatch_{false};

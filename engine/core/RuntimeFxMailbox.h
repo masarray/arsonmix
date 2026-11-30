@@ -8,6 +8,7 @@
 #include <limits>
 #include <cmath>
 #include <memory>
+#include <utility>
 #include "StereoLatencyDelay.h"
 
 namespace armix::vst {
@@ -200,5 +201,60 @@ private:
     bool historyValid_=false;
     using DryHistory=std::array<std::array<std::array<float,MaxFrames>,2>,2>;
     std::unique_ptr<DryHistory> dry_; // CONTROL allocation only when needed
+};
+
+// AUDIO-only segmentation of a variable callback into a fixed vendor
+// quantum. Two stereo blocks sized to the *prepared* period, not MaxFrames.
+// The extra block gives a real asynchronous worker one full quantum to
+// return its previous receipt even when the current callback straddles a
+// quantum boundary. No waits/allocations or sample-rate changes on AUDIO.
+template<std::size_t MaxFrames>
+class RuntimeFxQuantumAdapter final {
+public:
+    explicit RuntimeFxQuantumAdapter(std::uint32_t quantum)
+        : quantum_(quantum>0&&quantum<=MaxFrames?quantum:0),
+          storage_(quantum_?std::make_unique<float[]>(4u*quantum_):nullptr) {
+        if(quantum_){
+            inputL_=storage_.get();inputR_=inputL_+quantum_;
+            outputL_=inputR_+quantum_;outputR_=outputL_+quantum_;
+        }
+    }
+    static constexpr std::uint32_t preparedLatency(std::uint32_t quantum,
+                                                    std::uint32_t vendor) noexcept {
+        using Host=RuntimeFxHost<MaxFrames>;
+        return quantum>0&&quantum<=MaxFrames&&quantum<=Host::maxTotalLatency/2&&
+            vendor<=Host::maxTotalLatency-2*quantum?2*quantum+vendor:0;
+    }
+    // Only the negotiated maximum is admitted; larger calls require new
+    // graph preparation. A zero-length host callback does not alter time.
+    template<class RenderQuantum>
+    bool render(float* left,float* right,std::uint32_t frames,RenderQuantum&& renderQuantum) noexcept {
+        if(!quantum_||frames>quantum_)return false;
+        std::uint32_t cursor=0;
+        while(cursor<frames){
+            const auto count=std::min(frames-cursor,quantum_-position_);
+            // Store input before overwriting the caller's buffers.
+            std::copy_n(left+cursor,count,inputL_+position_);
+            std::copy_n(right+cursor,count,inputR_+position_);
+            std::copy_n(outputL_+position_,count,left+cursor);
+            std::copy_n(outputR_+position_,count,right+cursor);
+            cursor+=count;position_+=count;
+            if(position_==quantum_){
+                renderQuantum(inputL_,inputR_);
+                std::swap(inputL_,outputL_);std::swap(inputR_,outputR_);
+                position_=0;
+            }
+        }
+        return true;
+    }
+    void reset() noexcept {
+        if(storage_)std::fill_n(storage_.get(),4u*quantum_,0.f);
+        position_=0;
+    }
+private:
+    const std::uint32_t quantum_;
+    std::unique_ptr<float[]> storage_;
+    float *inputL_=nullptr,*inputR_=nullptr,*outputL_=nullptr,*outputR_=nullptr;
+    std::uint32_t position_=0;
 };
 } // namespace armix::vst

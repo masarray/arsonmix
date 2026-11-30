@@ -91,6 +91,58 @@ int main(int argc,char** argv){
 #endif
     std::array<float,64> l{},r{};
     {
+        // Different callback partitions must produce sample-identical PCM
+        // with one constant prepared PDC, including vendor latency and
+        // aligned dry during a held worker and a subsequent replacement.
+        using Adapter=armix::vst::RuntimeFxQuantumAdapter<64>;
+        constexpr std::uint32_t q=64,delay=96,total=2*q+delay;
+        Box box,fresh;
+        Host host(box,q,Host::Fallback::alignedDry,delay);
+        Adapter adapter(q);
+        assert(Adapter::preparedLatency(q,delay)==total);
+        assert(Adapter::preparedLatency(q,Host::maxTotalLatency)==0);
+        armix::dsp::StereoLatencyDelay vendor,replacement;
+        assert(vendor.prepare(delay)&&replacement.prepare(delay));
+        std::uint32_t absolute=0,completed=0;
+        bool failWorker=false,replaced=false;
+        const std::array<std::uint32_t,9> periods{1,63,7,31,64,3,5,17,43};
+        for(unsigned callback=0;callback<220;++callback){
+            const auto frames=periods[callback%periods.size()];
+            for(unsigned i=0;i<frames;++i){l[i]=static_cast<float>(absolute+i+1);r[i]=-l[i];}
+            assert(adapter.render(l.data(),r.data(),frames,[&](float* a,float* b) noexcept {
+                ++completed;
+                const auto receipt=host.render(a,b,q);
+                // Fixture consumes outside vendor IPC; deliberately retain
+                // one outstanding block to force the real host fallback.
+                if(completed==9)failWorker=true;
+                if(completed==15){
+                    assert(host.fault()==Host::Fault::missedDeadline);
+                    assert(host.replaceFaultedMailbox(fresh,delay));
+                    replaced=true;failWorker=false;
+                    // First new submission is at the following boundary.
+                    return;
+                }
+                if(!failWorker&&receipt.submitted){
+                    auto& target=replaced?fresh:box;
+                    auto& line=replaced?replacement:vendor;
+                    assert(target.tryProcess([&](float* x,float* y,std::uint32_t n){
+                        for(unsigned i=0;i<n;++i)line.process(x[i],y[i]);
+                    }));
+                }
+            }));
+            for(unsigned i=0;i<frames;++i){
+                const auto expected=absolute+i<total?0.f:static_cast<float>(absolute+i-total+1);
+                assert(l[i]==expected&&r[i]==-expected);
+            }
+            absolute+=frames;
+        }
+        assert(replaced&&host.fault()==Host::Fault::none);
+        assert(adapter.render(l.data(),r.data(),0,[](float*,float*) noexcept {assert(false);}));
+        Adapter smaller(16);
+        assert(!smaller.render(l.data(),r.data(),17,[](float*,float*) noexcept {assert(false);}));
+        std::cout<<"VARIABLE_CALLBACK_CONSTANT_PDC_AND_RECOVERY_PASS\n";
+    }
+    {
         Child child("gain");Host host(*child.box,64,Host::Fallback::alignedDry);
         assert(host.latencySamples()==64);l.fill(.125f);r.fill(-.125f);
         assert(host.render(l.data(),r.data(),64).result==Host::Result::priming);exact(l,0);exact(r,0);

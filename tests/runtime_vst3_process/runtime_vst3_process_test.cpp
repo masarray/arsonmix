@@ -262,7 +262,7 @@ int main(int argc,char** argv){
         std::unique_ptr<juce::AudioProcessor> absent;
         assert(bad.take(insert,binary,absent).isNotEmpty()&&!absent);
         auto* proxy=dynamic_cast<RuntimeVst3GraphProcessor*>(restored.get());
-        assert(proxy&&proxy->getLatencySamples()==64);
+        assert(proxy&&proxy->getLatencySamples()==128);
         juce::AudioBuffer<float> pcm(2,64);juce::MidiBuffer midi;
         for(int block=0;block<4;++block){
             for(int i=0;i<64;++i){pcm.setSample(0,i,.125f);pcm.setSample(1,i,-.125f);}
@@ -321,7 +321,7 @@ int main(int argc,char** argv){
         assert(changedBatch.take(changedDoc.inserts[0],changed,changedOwner).isEmpty());
         auto* changedProxy=dynamic_cast<RuntimeVst3GraphProcessor*>(changedOwner.get());
         assert(changedProxy&&changedProxy->preparedQuantumMatches(128)&&
-            changedProxy->getSampleRate()==44100.&&changedProxy->getLatencySamples()==128);
+            changedProxy->getSampleRate()==44100.&&changedProxy->getLatencySamples()==256);
         juce::AudioBuffer<float> changedPcm(2,128);
         for(int block=0;block<4;++block){
             for(int i=0;i<128;++i){changedPcm.setSample(0,i,.125f);changedPcm.setSample(1,i,-.125f);}
@@ -342,7 +342,7 @@ int main(int argc,char** argv){
         assert(smallBatch.take(changedDoc.inserts[0],changed,smallOwner).isEmpty());
         auto* smallQuantumProcessor=dynamic_cast<RuntimeVst3GraphProcessor*>(smallOwner.get());
         assert(smallQuantumProcessor&&smallQuantumProcessor->preparedQuantumMatches(16)&&!smallQuantumProcessor->preparedQuantumMatches(32));
-        assert(smallQuantumProcessor->getLatencySamples()==16&&smallQuantumProcessor->getSampleRate()==48000.);
+        assert(smallQuantumProcessor->getLatencySamples()==32&&smallQuantumProcessor->getSampleRate()==48000.);
         juce::AudioBuffer<float> smallPcm(2,16);
         for(int block=0;block<10;++block){
             for(int i=0;i<16;++i){smallPcm.setSample(0,i,.125f);smallPcm.setSample(1,i,-.125f);}
@@ -352,13 +352,31 @@ int main(int argc,char** argv){
         assert(std::abs(smallPcm.getSample(0,15)-.25f)<1.e-6f);
         assert(std::abs(smallPcm.getSample(1,15)+.25f)<1.e-6f);
         std::cout<<"ISOLATED_EXACT_16_FRAME_RESTORE_PCM_PASS\n";
-        // An isolated worker with a brief different callback period must
-        // reject that block, not kill the accepted FX owner permanently.
-        juce::AudioBuffer<float> shortPcm(2,8);
-        for(int i=0;i<8;++i){shortPcm.setSample(0,i,.5f);shortPcm.setSample(1,i,-.5f);}
-        smallQuantumProcessor->processBlock(shortPcm,midi);
+        // The admitted variable callback path must keep the same worker
+        // and constant PDC through sub-blocks and quantum straddles.
+        const auto* unchangedWorker=smallQuantumProcessor->activeSharedForControl();
+        const std::array<int,7> periods{5,11,7,9,3,16,13};
+        int phase=0;
+        for(int cycle=0;cycle<6;++cycle)for(const auto frames:periods){
+            juce::AudioBuffer<float> part(2,frames);
+            for(int i=0;i<frames;++i){part.setSample(0,i,.125f);part.setSample(1,i,-.125f);}
+            smallQuantumProcessor->processBlock(part,midi);
+            if(phase+frames>=16)
+                await([&]{return slotState(smallQuantumProcessor->activeSharedForControl()->pcm,Box::ready);});
+            phase=(phase+frames)%16;
+            assert(smallQuantumProcessor->fault()==Host::Fault::none);
+            assert(smallQuantumProcessor->activeSharedForControl()==unchangedWorker);
+            for(int i=0;i<frames;++i){
+                assert(std::abs(part.getSample(0,i)-.25f)<1.e-6f);
+                assert(std::abs(part.getSample(1,i)+.25f)<1.e-6f);
+            }
+        }
+        assert(smallQuantumProcessor->getLatencySamples()==32);
+        // An actual oversized callback still revokes queued old wet PCM.
+        juce::AudioBuffer<float> oversizedPcm(2,17);
+        oversizedPcm.clear();smallQuantumProcessor->processBlock(oversizedPcm,midi);
         assert(smallQuantumProcessor->fault()==Host::Fault::interruptedQuantum&&!smallQuantumProcessor->needsReprepare());
-        assert(shortPcm.getMagnitude(0,8)==0.f);
+        assert(oversizedPcm.getMagnitude(0,17)==0.f);
         for(int i=0;i<10;++i){
             smallQuantumProcessor->serviceRecovery();
             assert(!smallQuantumProcessor->replacementOfferedForControl());
@@ -375,10 +393,10 @@ int main(int argc,char** argv){
             smallQuantumProcessor->processBlock(smallPcm,midi);
             await([&]{return slotState(smallQuantumProcessor->activeSharedForControl()->pcm,Box::ready);});
         }
-        assert(smallQuantumProcessor->fault()==Host::Fault::none&&smallQuantumProcessor->getLatencySamples()==16);
+        assert(smallQuantumProcessor->fault()==Host::Fault::none&&smallQuantumProcessor->getLatencySamples()==32);
         assert(std::abs(smallPcm.getSample(0,15)-.25f)<1.e-6f);
         assert(std::abs(smallPcm.getSample(1,15)+.25f)<1.e-6f);
-        std::cout<<"ISOLATED_TRANSIENT_QUANTUM_RECOVERY_PASS\n";
+        std::cout<<"ISOLATED_VARIABLE_QUANTUM_AND_OVERSIZE_RECOVERY_PASS\n";
     }
     // Exercise the SAME ChannelId lease bank and FxInstance::render used
     // by the production mixer, not a second fixture renderer.
@@ -389,7 +407,7 @@ int main(int argc,char** argv){
         assert(process->start(workerExecutable,desc,48000.,64,captured));
         await([&]{return process->serviceStartup();},15s);
         auto proxy=RuntimeVst3GraphProcessor::create(workerExecutable,desc,48000.,64,
-                                                      captured,std::move(process),Host::Fallback::alignedDry);
+                                                      captured,std::move(process),Host::Fallback::alignedDry,RuntimeVst3GraphProcessor::QuantumMode::fixed);
         assert(proxy&&proxy->getLatencySamples()==64);
         auto* controlOwner=proxy.get();
         auto lease=std::make_shared<Bank::FxGraph::FxInstance>(
