@@ -3768,6 +3768,7 @@ private:
             obj->setProperty("retainedOfflineFxPending",retainedOfflineFxActive_);
             obj->setProperty("operatorOutputMuted",operatorOutputMuted_);
             obj->setProperty("outputHoldReason",outputHoldReason_);
+            obj->setProperty("outputArmRevision",juce::String(std::to_string(engine_.outputArmRevision())));
             obj->setProperty("channelAppearance",channelAppearance_.snapshot(accepted.getProperty("graph",{})));
             obj->setProperty("waitingAsioInputs",live.getProperty("waitingAsioInputs",0));
             obj->setProperty("externalOutputs",
@@ -12718,12 +12719,12 @@ private:
             if(arm && retainedOfflineFxActive_ && fault.isEmpty())
                 fault="Apply Audio I/O to restore the edited offline mixer before enabling output";
             if (arm && fault.isEmpty() && !expectedEpoch.isVoid() &&
-                static_cast<std::uint64_t>(static_cast<juce::int64>(expectedEpoch))
-                    !=engine_.dryRoutingLabEpoch())
+                (!armix::console::nativeSessionTokenValid(expectedEpoch) ||
+                 armix::console::nativeSessionTokenValue(expectedEpoch)!=engine_.dryRoutingLabEpoch()))
                 fault="Audio device changed during START AUDIO; recheck routing.";
             if (arm && fault.isEmpty() && !expectedRevision.isVoid() &&
-                static_cast<std::uint64_t>(static_cast<juce::int64>(expectedRevision))
-                    !=engine_.outputArmRevision())
+                (!armix::console::nativeSessionTokenValid(expectedRevision) ||
+                 armix::console::nativeSessionTokenValue(expectedRevision)!=engine_.outputArmRevision()))
                 fault="Native route revision changed; review hardware patch.";
             // Isolated output-tone testing remains supported in SIGNAL CHECK.
             if (arm && fault.isEmpty() &&

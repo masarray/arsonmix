@@ -2394,10 +2394,20 @@ test("P0 same-VB-Cable feedback is blocked before native MAIN arm",()=>{
  assert.match(engine,/currentSetup\.inputDeviceName/);
  assert.match(engine,/currentSetup\.outputDeviceName/);
  assert.match(engine,/MONITOR OFF: VB-Cable capture\/playback self-loop/);
- assert.match(bridge,/const virtualCableFeedbackPair=/);
+ assert.doesNotMatch(bridge,/virtualCableFeedbackPair/,"Only native admission owns feedback protection");
+ const begin=bridge.indexOf("  function nativeOutputArmTokens(snapshot){");
+ const end=bridge.indexOf("\n  }",begin)+4;
+ const tokens=new Function("protocol",bridge.slice(begin,end)+"\nreturn nativeOutputArmTokens;")(protocol);
+ assert.deepEqual(tokens({device:{epoch:"9007199254740993"},raw:{outputArmRevision:"18446744073709551615"}}),
+   {epoch:"9007199254740993",revision:"18446744073709551615"});
+ assert.equal(tokens({device:{epoch:"1"},raw:{outputArmRevision:"0"}}),null);
+ assert.equal(tokens({device:{epoch:"1"},raw:{outputArmRevision:2}}),null);
+ assert.equal(tokens({device:{epoch:"1"},raw:{mixerSession:{routeRevision:"2"}}}),null);
  const native=read("src/Main.cpp");
  assert.match(native,/const bool requireInput=autoMainRequiresInput_ &&\s*!engine_\.wantsMainContinuation\(\) &&\s*!engine_\.hasVerifiedExternalOutputIntent\(\)/);
   assert.ok(native.includes("const auto fault=engine_.liveOutputArmFault(requireInput);"));
+ assert.match(native,/setProperty\("outputArmRevision",juce::String\(std::to_string\(engine_\.outputArmRevision\(\)\)\)\)/);
+ assert.match(native,/nativeSessionTokenValue\(expectedRevision\)!=engine_\.outputArmRevision\(\)/);
   assert.ok(native.includes("protectKnownFeedbackLoop(fault);"));
  assert.match(native,/autoMainEpoch_!=engine_\.dryRoutingLabEpoch\(\)/);
 });

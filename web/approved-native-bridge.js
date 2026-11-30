@@ -2821,12 +2821,14 @@
     }
   }
 
-  const virtualCableFeedbackPair=()=>{
-    const capture=String(hardware?.device?.captureDevice||"").toLowerCase();
-    const playback=String(hardware?.device?.playbackDevice||"").toLowerCase();
-    return (capture.includes("vb-audio")||playback.includes("vb-audio")) &&
-      capture.includes("cable output") && playback.includes("cable input");
-  };
+  // The engine owns output admission (including feedback). Do not infer
+  // a rejection from display endpoint names or round uint64 tokens in JS.
+  function nativeOutputArmTokens(snapshot){
+    const epoch=protocol.decimal(snapshot?.device?.epoch);
+    const revision=protocol.decimal(snapshot?.raw?.outputArmRevision);
+    if(epoch===null||epoch==="0"||revision===null||revision==="0")return null;
+    return {epoch,revision};
+  }
   // ChannelId requires its installed accepted callback. Before the FIRST
   // source selection there is intentionally no ChannelId or M4 route yet:
   // authoritative SessionSnapshot is NONE, but legacyM4.active means the
@@ -5618,10 +5620,12 @@
     });
     armBtn=item("button","tool","Arm output");
     armBtn.addEventListener("click",()=>{
-      if(!deviceReady()||legacy()?.routeAccepted!==true)return;
-      const epoch=safeNativeCounter(hardware.device.epoch);
-      const revision=safeNativeCounter(legacy().routingRevision);
-      if(epoch===null||revision===null)return;
+      if(!deviceReady()||legacy()?.routeAccepted!==true){
+        nativeToast("Verify the device and routing in Audio I/O");return;
+      }
+      const tokens=nativeOutputArmTokens(hardware);
+      if(!tokens){nativeToast("Waiting for verified output mapping");controller?.subscribe();return;}
+      const {epoch,revision}=tokens;
       backend.emitEvent("arMixAction",{action:"monitor",value:true,
         expectedEpoch:epoch,expectedRevision:revision});
       status("NATIVE: output ARM requested; awaiting JUCE ACK.");
@@ -5635,14 +5639,12 @@
         status("Emergency stop requested");
         return;
       }
-      if(!deviceReady()||virtualCableFeedbackPair())return;
-      const ep=safeNativeCounter(hardware?.device?.epoch),
-        rev=safeNativeCounter(mixerSession()?.authority==="CHANNEL_ID"?
-          mixerSession()?.routeRevision:legacy()?.routingRevision);
-      if(ep===null||rev===null)return;
+      if(!deviceReady()){nativeToast("Verify the device and routing in Audio I/O");return;}
+      const tokens=nativeOutputArmTokens(hardware);
+      if(!tokens){nativeToast("Waiting for verified output mapping");controller?.subscribe();return;}
       backend.emitEvent("arMixAction",{action:"monitor",value:true,
         requestId:"emergency-resume-"+(++m4RequestSerial),
-        expectedEpoch:ep,expectedRevision:rev});
+        expectedEpoch:tokens.epoch,expectedRevision:tokens.revision});
       status("Verifying audio route before resuming");
     });
     const footer=document.querySelector("footer.status-bar");
