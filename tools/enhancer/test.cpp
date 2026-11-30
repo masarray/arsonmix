@@ -25,6 +25,11 @@ int main(){
         c.reset();a=l;b=r;check(c.process(a.data(),b.data(),n)&&a==x&&b==y,"reset deterministic");
         Parameters invalid;invalid.amount=std::numeric_limits<float>::quiet_NaN();check(!c.setTargets(invalid)&&c.targets().valid(),"atomic reject");
         check(!c.prepare(0,2),"invalid rate");
+        Parameters hot;hot.trimDb=5;check(c.setTargets(hot),"trim ramp");
+        a=l;b=r;check(c.process(a.data(),b.data(),n),"trim apply");
+        check(c.setTargets(Parameters::neutral()),"neutral ramp");
+        for(int k=0;k<2;++k){a=l;b=r;check(c.process(a.data(),b.data(),n),"ramp settle");}
+        a=l;b=r;check(c.process(a.data(),b.data(),n)&&a==l&&b==r,"exact dry after automation");
         a.fill(0);b.fill(0);a[0]=std::numeric_limits<float>::infinity();b[3]=std::numeric_limits<float>::quiet_NaN();
         check(c.process(a.data(),b.data(),n),"fault process");for(std::size_t i=0;i<n;++i)check(std::isfinite(a[i])&&std::isfinite(b[i]),"fault finite");
         check(c.prepare(fs,1)&&d.prepare(fs,2),"mono prepare");a=l;b=l;x=l;

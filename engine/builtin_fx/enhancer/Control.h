@@ -21,15 +21,17 @@ public:
     // CONTROL thread: one pending request, no overwrite of accepted state.
     bool submit(Command c) noexcept {
         if(!ready_||pending_||c.epoch!=epoch_||c.revision<=acceptedRevision_||!c.params.valid())return false;
-        if(!edits_.push(c))return false;
+        Core::PreparedTargets prepared;
+        if(!Core::prepareTargets(c.params,prepared)||!edits_.push({c,prepared}))return false;
         pendingCommand_=c;pending_=true;return true;
     }
     // AUDIO thread: at most one edit per block, ACK capacity checked first.
     void consume() noexcept {
         if(!ready_||!acks_.canPush())return;
-        Command c{};
-        if(edits_.pop(c)){
-            const bool ok=c.epoch==epoch_&&core_.setTargets(c.params);
+        PreparedEdit edit{};
+        if(edits_.pop(edit)){
+            const auto& c=edit.command;
+            const bool ok=c.epoch==epoch_&&core_.applyPrepared(edit.targets);
             (void)acks_.push({c.epoch,c.revision,ok});
         }
     }
@@ -50,7 +52,8 @@ public:
     std::uint64_t revision() const noexcept {return acceptedRevision_;}
 private:
     Core core_{};
-    FxSpsc<Command,2> edits_{};
+    struct PreparedEdit {Command command;Core::PreparedTargets targets;};
+    FxSpsc<PreparedEdit,2> edits_{};
     FxSpsc<Ack,2> acks_{};
     Parameters accepted_{};
     Command pendingCommand_{};

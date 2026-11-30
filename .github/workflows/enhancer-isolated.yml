@@ -35,3 +35,10 @@ jobs:
       - run: cmake --build build-enhancer --parallel
       - run: ctest --test-dir build-enhancer --output-on-failure
       - run: node design-references/enhancer/viewmodel.test.mjs
+      - name: Advisory callback benchmark
+        if: matrix.compiler == 'g++'
+        run: |
+          lscpu | grep -E 'Model name|CPU\(s\):' | head -5
+          cmake -S tools/enhancer -B build-enhancer -DENHANCER_BENCHMARK=ON
+          cmake --build build-enhancer --target enhancer_bench
+          ./build-enhancer/enhancer_bench

@@ -42,8 +42,9 @@ class Core final {
     std::array<Lane,2> lanes_{};
     Biquad sideBand_{};
     Parameters target_{};
-    Gains g_{}, to_{};
-    float smooth_=0, peakRelease_=0,powerA_=0,controlA_=0;
+    Gains g_{}, to_{}, step_{};
+    unsigned rampSamples_=1, remaining_=0;
+    float peakRelease_=0,powerA_=0,controlA_=0;
     float peak_=0,power_=0,lowPower_=0,highPower_=0,sidePower_=0;
     float drive_=1,invDrive_=1,lowPermission_=1,detailPermission_=1,widthPermission_=1;
     unsigned counter_=0,channels_=0;
@@ -53,18 +54,20 @@ class Core final {
     static float bounded(float x) noexcept {return std::clamp(x,-16.f,16.f);}
     static float unit(float x) noexcept {return std::clamp(x,0.f,1.f);}
     static float follow(float a,float b,float k) noexcept {const float v=a+k*(b-a);return std::abs(v)<1e-25f?0.f:v;}
-    static Gains gains(Parameters p) noexcept {
-        return {p.amount,p.bass,p.body,p.detail,p.width,std::pow(10.f,p.trimDb/20.f),p.smart?1.f:0.f};
+    static Gains gains(Parameters p,float trim) noexcept {
+        return {p.amount,p.bass,p.body,p.detail,p.width,trim,p.smart?1.f:0.f};
+    }
+    void beginRamp() noexcept {
+        const float k=1.f/float(rampSamples_);
+        step_={(to_.amount-g_.amount)*k,(to_.bass-g_.bass)*k,(to_.body-g_.body)*k,
+               (to_.detail-g_.detail)*k,(to_.width-g_.width)*k,(to_.trim-g_.trim)*k,(to_.smart-g_.smart)*k};
+        remaining_=rampSamples_;
     }
     void glide() noexcept {
-        g_.amount=follow(g_.amount,to_.amount,smooth_);g_.bass=follow(g_.bass,to_.bass,smooth_);
-        g_.body=follow(g_.body,to_.body,smooth_);g_.detail=follow(g_.detail,to_.detail,smooth_);
-        g_.width=follow(g_.width,to_.width,smooth_);g_.trim=follow(g_.trim,to_.trim,smooth_);
-        g_.smart=follow(g_.smart,to_.smart,smooth_);
-        // Exact endpoint after a bounded audible transition.
-        auto snap=[](float& a,float b){if(std::abs(a-b)<1e-6f)a=b;};
-        snap(g_.amount,to_.amount);snap(g_.bass,to_.bass);snap(g_.body,to_.body);
-        snap(g_.detail,to_.detail);snap(g_.width,to_.width);snap(g_.trim,to_.trim);snap(g_.smart,to_.smart);
+        if(remaining_==0)return;
+        if(--remaining_==0){g_=to_;return;}
+        g_.amount+=step_.amount;g_.bass+=step_.bass;g_.body+=step_.body;
+        g_.detail+=step_.detail;g_.width+=step_.width;g_.trim+=step_.trim;g_.smart+=step_.smart;
     }
     static Taps tap(Lane& s,float x) noexcept {
         return {s.low.tick(x),s.body.tick(x),s.presence.tick(x),s.air.tick(x)};
@@ -79,10 +82,13 @@ class Core final {
         const float s=.5f*(l-r);
         sidePower_=follow(sidePower_,s*s,powerA_);
         // Peak immediately restricts nonlinear source, never programme gain.
-        const float pg=std::clamp(.55f/(peak_+1e-9f),.04f,1.f);
-        if(pg<drive_){drive_=pg;invDrive_=1.f/drive_;}
+        if((peak_+1e-9f)*drive_>.55f){
+            const float pg=std::clamp(.55f/(peak_+1e-9f),.04f,1.f);
+            if(pg<drive_){drive_=pg;invDrive_=1.f/drive_;}
+        }
         if(++counter_==32){
             counter_=0;
+            const float pg=std::clamp(.55f/(peak_+1e-9f),.04f,1.f);
             const float rms=std::sqrt(std::max(power_,1e-12f));
             const float goal=std::clamp(std::min(pg,.20f/rms),.04f,1.f);
             drive_=goal<drive_?goal:follow(drive_,goal,controlA_);
@@ -110,24 +116,42 @@ class Core final {
         return std::isfinite(y)?y:dry;
     }
 public:
+    // Immutable prepared target record; conversion only on CONTROL or test caller.
+    class PreparedTargets {
+        friend class Core;
+        Parameters params_{};
+        float trim_=1;
+        bool valid_=false;
+    public:
+        PreparedTargets()=default;
+    };
+    static bool prepareTargets(Parameters p,PreparedTargets& out) noexcept {
+        if(!p.valid())return false;
+        out.params_=p;out.trim_=std::pow(10.f,p.trimDb/20.f);out.valid_=true;return true;
+    }
     static constexpr int latencySamples() noexcept {return 0;}
     bool prepare(double fs,unsigned channels,Parameters p={}) noexcept {
         if(!std::isfinite(fs)||fs<44100||fs>192000||channels<1||channels>2||!p.valid())return false;
         for(auto& lane:lanes_)lane.prepare(fs);
         sideBand_.band(fs,1800,.45);
-        smooth_=alpha(fs,.022);peakRelease_=1.f-alpha(fs,.28);
+        rampSamples_=static_cast<unsigned>(std::ceil(fs*.022));peakRelease_=1.f-alpha(fs,.28);
         powerA_=alpha(fs,.055);controlA_=alpha(fs/32.,.16);
-        channels_=channels; target_=p;to_=gains(p);ready_=true;reset();return true;
+        PreparedTargets t; (void)prepareTargets(p,t);
+        channels_=channels; target_=p;to_=gains(p,t.trim_);ready_=true;reset();return true;
     }
-    // Owner-thread only. dB-to-linear belongs to bounded block control, never sample loop.
+    // AUDIO owner: only prevalidated, preconverted control values.
+    bool applyPrepared(const PreparedTargets& t) noexcept {
+        if(!ready_||!t.valid_)return false;
+        target_=t.params_;to_=gains(target_,t.trim_);beginRamp();return true;
+    }
+    // Standalone test/setup convenience; host control uses prepareTargets off RT.
     bool setTargets(Parameters p) noexcept {
-        if(!ready_||!p.valid())return false;
-        target_=p;to_=gains(p);return true;
+        PreparedTargets t;return prepareTargets(p,t)&&applyPrepared(t);
     }
     Parameters targets() const noexcept {return target_;}
     void reset() noexcept {
         for(auto& lane:lanes_)lane.reset();
-        sideBand_.reset();g_=to_;
+        sideBand_.reset();g_=to_;remaining_=0;
         peak_=power_=lowPower_=highPower_=sidePower_=0;
         drive_=invDrive_=lowPermission_=detailPermission_=widthPermission_=1;counter_=0;
     }
