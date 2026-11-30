@@ -27,7 +27,7 @@ style.textContent=`
 #mxNativeLimiter select{max-width:220px;min-width:0}#mxNativeLimiter option{background:#182125;color:#e2e8e7}
 #mxNativeLimiter button:disabled,#mxNativeLimiter input:disabled,#mxNativeLimiter select:disabled{opacity:.44;cursor:default}
 #mxNativeLimiter button:not(:disabled){cursor:pointer}
-#mxNativeLimiter button[aria-pressed=true]{color:#c0f9f0;border-color:#52998d;background:#1b3735}
+#mxNativeLimiter .mx-lim-style button[aria-pressed=true]:not(.armix-builtin-fx-power):not(.armix-builtin-fx-close){color:#c0f9f0;border-color:#52998d;background:#1b3735;box-shadow:inset 2px 0 #81f8de}
 #mxNativeLimiter :focus-visible{outline:1px solid #79e7d5;outline-offset:2px}
 #mxNativeLimiter .mx-lim-status{margin-left:auto;color:#99acb2;font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #mxNativeLimiter .mx-lim-lcd{position:relative;margin:0 10px;display:grid;grid-template-columns:minmax(0,1fr) 70px 57px 70px;gap:5px;padding:7px;background:linear-gradient(115deg,#0a171d,#050d12 70%);border:1px solid #293e46;border-radius:4px;box-shadow:inset 0 1px 4px #000b;overflow:hidden}
@@ -45,6 +45,8 @@ style.textContent=`
 #mxNativeLimiter .mx-lim-gr .vu-bars{width:25px!important;min-width:25px!important;max-width:25px!important;flex-basis:25px!important}
 #mxNativeLimiter .mx-lim-gr .meter-lane{transform:rotate(180deg);--meter-led-ramp:linear-gradient(to top,#e6b279,#ec805c 56%,#e34d40)!important}
 #mxNativeLimiter .mx-lim-gr output{color:#ffc08d;font-size:16px}
+#mxNativeLimiter .mx-lim-gr .vu-scale{width:25px!important;min-width:25px!important;max-width:25px!important;flex-basis:25px!important}
+#mxNativeLimiter .mx-lim-meter small{white-space:nowrap}
 #mxNativeLimiter .mx-lim-deck{display:grid;grid-template-columns:100px 84px 84px 70px minmax(108px,1fr) minmax(170px,1.25fr);align-items:center;gap:6px;padding:8px 10px 5px}
 #mxNativeLimiter .mx-lim-knob{display:grid;justify-items:center;align-content:center;gap:3px;min-width:0}
 #mxNativeLimiter .mx-lim-knob>label{font-size:10px;letter-spacing:.06em;color:#d5e3e5;font-weight:600}
@@ -93,13 +95,13 @@ doc.head.append(style);
 const meterMarkup=(name,gr=false)=>{
  const ticks=gr?[0,6,12,18,24]:[0,-6,-12,-18,-24,-36,-48,-60];
  const lanes=gr?["gr"]:name==="IN"?["inputL","inputR"]:["outputL","outputR"];
- return '<div class="mx-lim-meter'+(gr?' mx-lim-gr':'')+'" data-meter="'+name+'"><span>'+name+(gr?'':' · L/R')+'</span><div class="meter-box '+(gr?'mono':'stereo')+'"><div class="vu-bars">'+lanes.map(k=>'<div class="meter-lane" data-lane="'+k+'"><div class="meter-fill"></div><span class="meter-peak-hold"></span></div>').join("")+'</div><div class="vu-scale"><div class="vu-scale-travel">'+ticks.map(v=>'<span class="vu-tick major'+(v===0?' zero':'')+'" style="top:'+(gr?v/24*100:-v/60*100)+'%"><span>'+v+'</span></span>').join("")+'</div></div></div><div class="mx-lim-meter-read">'+lanes.map(k=>'<output data-level="'+k+'" aria-label="'+k+' level">—</output>').join("")+'</div><small>'+(gr?'dB GR · linked':'dBFS')+'</small></div>';
+ return '<div class="mx-lim-meter'+(gr?' mx-lim-gr':'')+'" data-meter="'+name+'"><span>'+name+(gr?'':' · L/R')+'</span><div class="meter-box '+(gr?'mono':'stereo')+'"><div class="vu-bars">'+lanes.map(k=>'<div class="meter-lane" data-lane="'+k+'"><div class="meter-fill"></div><span class="meter-peak-hold"></span></div>').join("")+'</div><div class="vu-scale"><div class="vu-scale-travel">'+ticks.map(v=>'<span class="vu-tick major'+(v===0?' zero':'')+'" style="top:'+(gr?v/24*100:-v/60*100)+'%"><span>'+v+'</span></span>').join("")+'</div></div></div><div class="mx-lim-meter-read">'+lanes.map(k=>'<output data-level="'+k+'" aria-label="'+k+' level">—</output>').join("")+'</div><small>'+(gr?'dB GR':'dBFS')+'</small></div>';
 };
 const knobs=[["gainDb","GAIN",-12,18,.1,"dB"],["thresholdDb","THRESHOLD",-19,11,.1,"dBFS"],["ceilingDb","CEILING",-24,0,.1,"dBFS"],["releaseMs","RELEASE",20,1000,1,"ms"]];
 const engrave=()=>'<svg class="mx-lim-scale" viewBox="0 0 100 100" aria-hidden="true"><path class="mx-lim-arc-track" d="M17.47 82.53 A46 46 0 1 1 82.53 82.53" fill="none" stroke-width="4" stroke-linecap="round"/><path class="mx-lim-arc-active" d="M17.47 82.53 A46 46 0 1 1 82.53 82.53" pathLength="100" fill="none" stroke-width="4" stroke-linecap="round"/></svg>';
 panel.innerHTML='<header class="mx-lim-head"><span class="mx-lim-brand">LIMITER</span><span class="mx-lim-channel"></span><span class="mx-lim-meta" title="0 added audio samples">0 SAMPLES</span><span class="armix-fx-caption-pair"><button class="armix-builtin-fx-power" data-fx-state="unknown" aria-label="Limiter power">⏻</button><button class="armix-builtin-fx-close" aria-label="Close Limiter">×</button></span></header>'+
  '<div class="mx-lim-tools"><select data-preset aria-label="Limiter preset"><option value="CUSTOM">Custom</option></select><span class="mx-lim-status" role="status">Reading native state…</span></div>'+
- '<div class="mx-lim-lcd"><div class="mx-lim-graph"><div class="mx-lim-legend"><span>DRIVEN</span><span>LIMITED</span><span>GAIN REDUCTION</span></div><canvas aria-label="Native peak envelope and gain reduction history"></canvas><div class="mx-lim-lcdfoot"><span>INSERT PEAK HISTORY</span><span data-history>3 s</span></div></div>'+meterMarkup("IN")+meterMarkup("GR",true)+meterMarkup("OUT")+'</div>'+
+ '<div class="mx-lim-lcd"><div class="mx-lim-graph"><div class="mx-lim-legend"><span>DRIVEN</span><span>LIMITED</span><span title="Gain reduction history: 0–12+ dB; linked stereo attenuation meter: 0–24 dB">GAIN REDUCTION</span></div><canvas aria-label="Native peak envelope and gain reduction history"></canvas><div class="mx-lim-lcdfoot"><span>INSERT PEAK HISTORY</span><span data-history>3 s</span></div></div>'+meterMarkup("IN")+meterMarkup("GR",true)+meterMarkup("OUT")+'</div>'+
  '<div class="mx-lim-deck">'+knobs.map(([key,label,min,max,step,unit])=>'<div class="mx-lim-knob" data-knob="'+key+'"><label>'+label+'</label><div class="mx-lim-dial" role="slider" tabindex="0" aria-label="'+label+'" aria-valuemin="'+min+'" aria-valuemax="'+max+'"><img src="assets/mixer-gain-knob-brushed-steel.png" alt="" draggable="false"><span class="mx-lim-pointer"></span>'+engrave()+'</div><input type="number" aria-label="'+label+' value" min="'+min+'" max="'+max+'" step="'+step+'">'+(key==="releaseMs"?'<output class="mx-lim-auto-value" hidden>AUTO</output>':'')+'<span class="mx-lim-unit">'+unit+'</span></div>').join("")+
  '<div class="mx-lim-release"><span class="mx-lim-cap">RELEASE STYLE</span><div class="mx-lim-style"><button data-style="0">Natural</button><button data-style="1">Punch</button><button data-style="2">Smooth</button></div><label class="mx-lim-check"><input type="checkbox" data-auto>Auto release</label></div>'+
  '<div class="mx-lim-delivery"><span class="mx-lim-cap">DELIVERY TARGET · ADVISORY</span><select data-delivery aria-label="Delivery target"></select><span data-target>—</span><div class="mx-lim-custom" hidden><input type="number" min="-36" max="-6" step=".1" data-lufs aria-label="Target LUFS"><input type="number" min="-6" max="0" step=".1" data-tp aria-label="Target dBTP"></div></div></div>'+
@@ -213,10 +215,10 @@ function draw(){
  const {w,h,dpr}=geometry;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
  const x0=4,x1=w-27,span=Math.max(1,x1-x0),top=9,grBottom=Math.round(h*.38),base=grBottom+17,bottom=h-15;
  if(x1<=x0||bottom<=base)return;
- const py=v=>bottom-(clamp(v,-60,18)+60)/78*(bottom-base),gy=v=>top+clamp(v,0,24)/24*(grBottom-top);
+ const py=v=>bottom-(clamp(v,-60,18)+60)/78*(bottom-base),gy=v=>top+clamp(v,0,12)/12*(grBottom-top);
  ctx.font="10px Inter, Segoe UI, sans-serif";ctx.lineWidth=1;ctx.fillStyle="#9cb2bd";
- function ruler(values,map){for(const d of values){const y=map(d);ctx.strokeStyle="#1c313a";ctx.beginPath();ctx.moveTo(x0,y+.5);ctx.lineTo(x1,y+.5);ctx.stroke();ctx.fillText(String(d),x1+4,y+3);}}
- ruler([0,12,24],gy);ruler([12,0,-24,-48,-60],py);
+ function ruler(values,map){for(const d of values){const y=map(d);ctx.strokeStyle="#1c313a";ctx.beginPath();ctx.moveTo(x0,y+.5);ctx.lineTo(x1,y+.5);ctx.stroke();ctx.fillText(map===gy&&d===12?"12+":String(d),x1+4,y+3);}}
+ ruler([0,6,12],gy);ruler([12,0,-24,-48,-60],py);
  for(let t=0;t<=HISTORY_SECONDS;t++){const x=x1-t/HISTORY_SECONDS*span;ctx.strokeStyle="#192c34";ctx.beginPath();ctx.moveTo(x+.5,top);ctx.lineTo(x+.5,bottom);ctx.stroke();ctx.fillText(t===0?"now":("-"+t+"s"),Math.min(x,x1-19),h-2);}
  const visible=[];
  for(let j=0;j<count;j++){

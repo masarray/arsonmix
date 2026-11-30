@@ -179,6 +179,8 @@ def main():
             panel.locator(".mx-lim-advanced summary").click()
             assert panel.locator("[data-delivery]").is_hidden() and panel.locator("[data-pin]").is_hidden()
             assert gain.is_visible() and panel.locator('[data-meter="GR"]').is_visible()
+            # Explicitly synthetic active limiting readback for visual evidence.
+            reply(settings,gr=4.2)
             path=f"limiter-hardware-{width}-{dpr}.png"
             panel.screenshot(path=path)
             if dpr==1:
