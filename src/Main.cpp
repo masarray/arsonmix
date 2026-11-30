@@ -7083,7 +7083,7 @@ private:
             job->doc=std::move(doc);job->states=std::move(states);
             const auto stamp=engine_.sessionCheckpointStamp();
             const auto rate=inspection.live.rate;
-            const auto frames=juce::jmax(32,inspection.live.frames);
+            const auto frames=inspection.live.frames; // exact isolated callback period
             const auto workspace=workspaceGeneration_;
             const auto* guard=startupFxGuard_.get();
             const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
@@ -7108,7 +7108,7 @@ private:
                     if(failure.isEmpty())
                         failure=live.inspectNativeMixerSessionBinding(job->doc,current,plan.bindingMode);
                     if(failure.isEmpty()&&(current.live.rate!=rate||
-                       juce::jmax(32,current.live.frames)!=frames||
+                       current.live.frames!=frames||
                        (plan.replacePristineStartup&&!live.hasPristineStartupMixer())))
                         failure="Audio binding changed during isolated startup restore";
                     if(failure.isEmpty()){
@@ -7433,7 +7433,7 @@ private:
                     job->guard=std::move(explicitRecovery);
                     const auto stamp=engine.sessionCheckpointStamp();
                     const auto rate=inspection.live.rate;
-                    const auto frames=juce::jmax(32,inspection.live.frames);
+                    const auto frames=inspection.live.frames; // exact isolated callback period
                     const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
                     if(safe->mixerSessionWorker_.rackArchive(
                         [job,executable,rate,frames]{
@@ -7453,7 +7453,7 @@ private:
                                 failure=live.inspectNativeMixerSessionBinding(job->doc,current,
                                     armix::session::MixerDeviceBindingPolicy::Mode::exact);
                             if(failure.isEmpty()&&(current.live.rate!=rate||
-                               juce::jmax(32,current.live.frames)!=frames))
+                               current.live.frames!=frames))
                                 failure="Audio quantum changed during isolated Open";
                             Restore::ExternalFactory factory=[&](const auto& insert,const auto& state,auto& out){
                                 return job->batch.take(insert,state,out);
@@ -7801,7 +7801,7 @@ private:
                             if(!device||!device->isOpen())
                                 return finish("FAILED","FX rack file: Audio device unavailable");
                             const auto rate=device->getCurrentSampleRate();
-                            const auto frames=juce::jmax(32,device->getCurrentBufferSizeSamples());
+                            const auto frames=device->getCurrentBufferSizeSamples(); // exact isolated callback period
                             const auto outputRevision=safe->engine_.outputArmRevision();
                             const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
                             auto batch=std::make_shared<Restore::IsolatedBatch>();
@@ -7815,7 +7815,7 @@ private:
                                     auto* live=safe->engine_.devices().getCurrentAudioDevice();
                                     if(!current()||!live||live!=device||!live->isOpen()||
                                        live->getCurrentSampleRate()!=rate||
-                                       juce::jmax(32,live->getCurrentBufferSizeSamples())!=frames||
+                                       live->getCurrentBufferSizeSamples()!=frames||
                                        safe->engine_.outputArmRevision()!=outputRevision)
                                         return finish("FAILED","FX rack file: Audio changed during isolated preparation; rack unchanged");
                                     Restore::ExternalFactory factory=[&](const auto& insert,const auto& state,auto& out){
@@ -13482,7 +13482,7 @@ private:
             const auto stamp=engine_.sessionCheckpointStamp();
             const auto binding=inspection.live;
             const auto rate=binding.rate;
-            const auto frames=juce::jmax(32,binding.frames);
+            const auto frames=binding.frames; // exact isolated callback period
             const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
             auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
             if(!mixerSessionWorker_.rackArchive(

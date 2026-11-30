@@ -2302,8 +2302,27 @@ public:
                return !armix::builtin_fx::findNativeBuiltInFx(i.catalogId);}))
             return "Isolated VST3 restore requires prepared workers: open the saved .smix explicitly";
 #endif
+        // Graph capacity may be rounded up to 32, but an isolated worker
+        // has an exact transport quantum and PDC contract. Validate the
+        // consumed owner against actual device readback, not capacity.
+        auto checkedExternal=external;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        armix::session::NativeMixerSessionFxRestore::ExternalFactory verifiedFactory;
+        if(external){
+            verifiedFactory=[&](const auto& insert,const auto& state,auto& out){
+                const auto failure=(*external)(insert,state,out);
+                if(failure.isNotEmpty())return failure;
+                auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(out.get());
+                if(!proxy||proxy->getSampleRate()!=inspected.live.rate||
+                   !proxy->preparedQuantumMatches(inspected.live.frames))
+                    return juce::String("Isolated VST3 owner format changed before publication");
+                return juce::String{};
+            };
+            checkedExternal=&verifiedFactory;
+        }
+#endif
         const auto error=armix::session::NativeMixerSessionFxRestore::prepare(
-            document,states,formats_,inspected.live.rate,document.request.maxFrames,ep,next,bank,external);
+            document,states,formats_,inspected.live.rate,document.request.maxFrames,ep,next,bank,checkedExternal);
         if(error.isNotEmpty())return "FX_PREPARE_FAILED: "+error;
         if(!directFence_.permitted())
             return "NEEDS_REMAP: DIRECT authorization changed during FX preparation";
@@ -3029,7 +3048,7 @@ public:
         auto* device=deviceManager_.getCurrentAudioDevice();
         if(!device||!device->isOpen())return "Audio device unavailable";
         const double rate=device->getCurrentSampleRate();
-        const int frames=juce::jmax(32,device->getCurrentBufferSizeSamples());
+        const int frames=device->getCurrentBufferSizeSamples();
         try{
             PreparedRackFile next{device,rate,frames,{}};
             if(!remove){
@@ -3050,9 +3069,16 @@ public:
                     std::unique_ptr<juce::AudioProcessor> processor;
                     const auto error=vendor&&external?(*external)(insert,state,processor):
                         armix::session::NativeMixerSessionFxRestore::prepareProcessor(
-                            insert,&state,formats_,rate,frames,processor);
+                            insert,&state,formats_,rate,juce::jmax(32,frames),processor);
                     if(error.isNotEmpty())return error;
                     if(!processor)return "FX preparation failed";
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+                    if(vendor&&external){
+                        auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(processor.get());
+                        if(!proxy||proxy->getSampleRate()!=rate||!proxy->preparedQuantumMatches(frames))
+                            return "Isolated rack owner format changed before publication";
+                    }
+#endif
                     auto lease=std::make_shared<armix::mixer::LiveChannelFxGraph::FxInstance>(
                         std::move(processor),fx.catalogId,fx.name,LiveDryRoutingLab::Block::hardFrameLimit);
                     lease->bypassRequested.store(fx.bypass,std::memory_order_release);
@@ -3069,7 +3095,7 @@ public:
             bool rackBypassed,int removeSlot,const juce::String& token) {
         auto* device=deviceManager_.getCurrentAudioDevice();
         if(!device||device!=prepared.device||device->getCurrentSampleRate()!=prepared.rate||
-           juce::jmax(32,device->getCurrentBufferSizeSamples())!=prepared.frames||
+           device->getCurrentBufferSizeSamples()!=prepared.frames||
            !rackFileAllowed(ep,rev,roster,target))return "Device or rack changed before restore";
         const auto result=dryRoutingLab_.replaceRackFile(ep,rev,roster,target,std::move(prepared.leases),
             append,rackBypassed,removeSlot,token,true);

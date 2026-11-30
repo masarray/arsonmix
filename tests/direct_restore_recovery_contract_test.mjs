@@ -237,3 +237,13 @@ test('explicit detached Apply defers its terminal receipt until the same isolate
   assert.match(apply,/send\(false,"RECOVERY_REQUIRED",failure,false,false\)/);
   assert.match(engine,/samePinLayout\(\*current\) &&\s*\(allowFormatChange\|\|acceptedWasapiBinding_->rate==current->rate\)/);
 });
+
+test('isolated restore uses exact physical period, never rounded graph capacity',()=>{
+  assert.equal([...main.matchAll(/const auto frames=inspection\.live\.frames;/g)].length,2);
+  assert.match(main,/const auto frames=binding\.frames;/);
+  assert.doesNotMatch(main,/juce::jmax\(32,(?:inspection|current)\.live\.frames\)/);
+  assert.match(engine,/document.request.maxFrames=juce::jmax\(32,inspected.live.frames\)/);
+  assert.match(engine,/!proxy->preparedQuantumMatches\(inspected.live.frames\)/);
+  assert.match(engine,/!proxy->preparedQuantumMatches\(frames\)/);
+  assert.match(engine,/device->getCurrentBufferSizeSamples\(\)!=prepared.frames/);
+});

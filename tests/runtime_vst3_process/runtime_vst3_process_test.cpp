@@ -285,6 +285,26 @@ int main(int argc,char** argv){
         assert(std::abs(changedPcm.getSample(1,127)+.25f)<1.e-6f);
         std::cout<<"ISOLATED_RACK_RESTORE_PCM_PASS\n";
         std::cout<<"ISOLATED_DETACHED_CAPTURE_CHANGED_FORMAT_PCM_PASS\n";
+        // 16-frame verified device: graph capacity remains >=32 while
+        // isolated transport and PDC must use the exact physical period.
+        Restore smallBatch;
+        std::thread smallIo([&]{error=smallBatch.stage(changedDoc,changedStates,workerExecutable,
+            48000.,16,[](const juce::String&){return false;},cache);});
+        smallIo.join();assert(error.isEmpty());
+        std::unique_ptr<juce::AudioProcessor> smallOwner;
+        assert(smallBatch.take(changedDoc.inserts[0],changed,smallOwner).isEmpty());
+        auto* small=dynamic_cast<RuntimeVst3GraphProcessor*>(smallOwner.get());
+        assert(small&&small->preparedQuantumMatches(16)&&!small->preparedQuantumMatches(32));
+        assert(small->getLatencySamples()==16&&small->getSampleRate()==48000.);
+        juce::AudioBuffer<float> smallPcm(2,16);
+        for(int block=0;block<10;++block){
+            for(int i=0;i<16;++i){smallPcm.setSample(0,i,.125f);smallPcm.setSample(1,i,-.125f);}
+            small->processBlock(smallPcm,midi);
+            await([&]{return slotState(small->activeSharedForControl()->pcm,Box::ready);});
+        }
+        assert(std::abs(smallPcm.getSample(0,15)-.25f)<1.e-6f);
+        assert(std::abs(smallPcm.getSample(1,15)+.25f)<1.e-6f);
+        std::cout<<"ISOLATED_EXACT_16_FRAME_RESTORE_PCM_PASS\n";
     }
     // Exercise the SAME ChannelId lease bank and FxInstance::render used
     // by the production mixer, not a second fixture renderer.
