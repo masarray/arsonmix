@@ -97,8 +97,8 @@ public:
     }
     void processBlock(juce::AudioBuffer<float>& pcm,juce::MidiBuffer&) override{
         if(!isReady()||pcm.getNumChannels()!=2||pcm.getNumSamples()<=0)return;
-        // No second consume: the published host invokes the hook at its
-        // callback boundary. Unpublished lab/offline settings apply directly.
+        // Active render owns consumption; host consumes only when fully bypassed.
+        if(!fullyBypassed_)consumeRealtimeEdits();
         auto* l=pcm.getWritePointer(0);auto* r=pcm.getWritePointer(1);
         const auto n=static_cast<unsigned>(pcm.getNumSamples());
         const auto block=core_.process(l,r,n);

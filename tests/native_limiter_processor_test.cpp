@@ -11,7 +11,7 @@ static void check(bool ok,const char* msg){if(!ok){std::cerr<<"FAIL "<<msg<<'\n'
 static void process(LimiterProcessor& p,juce::AudioBuffer<float>& pcm){
     juce::MidiBuffer midi;
     for(int i=0;i<pcm.getNumSamples();++i){pcm.setSample(0,i,1.5f);pcm.setSample(1,i,-.75f);}
-    p.consumeRealtimeEdits();p.processBlock(pcm,midi);
+    p.processBlock(pcm,midi);
 }
 int main(){
     juce::ScopedJuceInitialiser_GUI init;

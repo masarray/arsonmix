@@ -52,10 +52,11 @@ int main(){
         if(block%8==0)std::this_thread::sleep_for(std::chrono::milliseconds(3));
     }
     auto deadline=Slot::Clock::now()+std::chrono::seconds(3);read=shared->read(&a);
-    while(read.frames!=frames&&Slot::Clock::now()<deadline){std::this_thread::sleep_for(std::chrono::milliseconds(2));read=shared->read(&a);}
+    auto main=tap.read();
+    while((read.frames!=frames||main.processedFrames!=frames)&&Slot::Clock::now()<deadline){std::this_thread::sleep_for(std::chrono::milliseconds(2));read=shared->read(&a);main=tap.read();}
     const auto expected=reference.read();
     check(read.frames==frames&&read.droppedFrames==0&&read.integratedValid&&read.truePeakValid,"shared worker coverage");
     check(read.integrated==expected.integrated&&read.truePeak==expected.truePeak,"canonical insert PCM parity");
-    const auto main=tap.read();check(main.integratedValid&&main.processedFrames==frames,"MAIN preserved concurrently");
+    check(main.integratedValid&&main.processedFrames==frames&&main.droppedFramesLifetime==0,"MAIN preserved concurrently");
     std::cout<<"PASS admission/overflow/reset/bypass/rate/identity + shared worker PCM parity; slot_bytes="<<sizeof(Slot)<<" frames="<<frames<<" drops="<<read.droppedFrames<<'\n';
 }
