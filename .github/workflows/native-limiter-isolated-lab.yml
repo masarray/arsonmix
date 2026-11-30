@@ -4,7 +4,12 @@ on:
   push:
     branches: [feat/native-limiter-isolated-20261130]
     paths:
-      - 'engine/builtin_fx/LimiterCore.h'
+      - 'engine/builtin_fx/Limiter*.h'
+      - 'engine/dsp/MasterAnalysisQueue.h'
+      - 'engine/dsp/NativeMasterAnalysisTap.h'
+      - 'engine/dsp/NativeInsertAnalysisSlot.h'
+      - 'tests/native_insert_analysis_test.cpp'
+      - 'tests/native_limiter_processor_test.cpp'
       - 'engine/dsp/NativeProgramLoudness.h'
       - 'tests/native_limiter_test.cpp'
       - 'tests/native_limiter_stress_test.cpp'
@@ -74,3 +79,26 @@ jobs:
             build-limiter/benchmark.csv
             build-limiter/source-sha.txt
           if-no-files-found: error
+  native-processor:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Actual JUCE processor and editor contract
+        shell: pwsh
+        run: |
+          cmake -S tools/native-limiter -B build-juce -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-juce --config Release --target native_limiter_processor_test --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-juce -C Release -R limiter_native_processor --verbose
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

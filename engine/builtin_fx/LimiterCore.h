@@ -14,6 +14,12 @@ struct Settings {
     bool autoRelease=true;
     bool operator==(const Settings&) const = default;
 };
+inline bool validSettings(const Settings& s) noexcept {
+    return std::isfinite(s.gainDb)&&s.gainDb>=-12&&s.gainDb<=18&&
+        std::isfinite(s.ceilingDb)&&s.ceilingDb>=-24&&s.ceilingDb<=0&&
+        std::isfinite(s.releaseMs)&&s.releaseMs>=20&&s.releaseMs<=1000&&
+        static_cast<unsigned>(s.style)<=static_cast<unsigned>(Style::smooth);
+}
 struct Preset { const char* id; const char* name; Settings settings; };
 inline constexpr std::array<Preset,6> presets{{
     {"balanced-live-stream","Balanced Live Stream",{0,-1,180,Style::natural,true}},
@@ -36,11 +42,7 @@ class Prepared final {
 public:
     // Preparation belongs to control, never to the render callback.
     static std::optional<Prepared> make(Settings s, double rate) noexcept {
-        if (!std::isfinite(rate) || rate<8000 || rate>192000 ||
-            !std::isfinite(s.gainDb) || s.gainDb< -12 || s.gainDb>18 ||
-            !std::isfinite(s.ceilingDb) || s.ceilingDb< -24 || s.ceilingDb>0 ||
-            !std::isfinite(s.releaseMs) || s.releaseMs<20 || s.releaseMs>1000 ||
-            static_cast<unsigned>(s.style)>static_cast<unsigned>(Style::smooth)) return std::nullopt;
+        if (!std::isfinite(rate)||rate<8000||rate>192000||!validSettings(s))return std::nullopt;
         Prepared p;
         p.settings_=s; p.rate_=rate;
         p.drive_=std::pow(10.0,s.gainDb/20.0);
