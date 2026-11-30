@@ -32,6 +32,10 @@ public:
             new RuntimeVst3GraphProcessor(executable,description,rate,frames,
                                           acceptedState,std::move(prepared),fallback));
     }
+    ~RuntimeVst3GraphProcessor() override {
+        if(pending_)pending_->retireWithoutWait();
+        if(active_)active_->retireWithoutWait();
+    }
     const juce::String getName() const override{return description_.name;}
     void fillInPluginDescription(juce::PluginDescription& out) const override {out=description_;}
     bool isBusesLayoutSupported(const BusesLayout& layout) const override {
@@ -66,7 +70,7 @@ public:
     void consumeRealtimeEdits() noexcept override{}
     bool requiresContinuousBypassProcessing() const noexcept override{return true;}
     bool stateSnapshotQuiescent() const noexcept override{return false;}
-    bool bypassToSilence() const noexcept override{return fallback_==Host::Fallback::silence;}
+    // Operator BYPASS and unknown vendor fault fallback are distinct.
     void processBlock(juce::AudioBuffer<float>& pcm,juce::MidiBuffer&) override {
         if(pcm.getNumChannels()!=2||pcm.getNumSamples()!=frames_){
             reprepare_.store(true,std::memory_order_release);pcm.clear();return;
@@ -106,7 +110,8 @@ public:
         if(pending_){
             const int receipt=receipt_.exchange(0,std::memory_order_acq_rel);
             if(receipt==1){
-                active_=std::move(pending_); // old process exit was confirmed
+                active_->retireWithoutWait(); // old process exit was confirmed
+                active_=std::move(pending_);
                 offeredToAudio_=false;return;
             }
             if(receipt==2){

@@ -86,6 +86,15 @@ public:
         CloseHandle(process_);process_=nullptr;
         return ended;
     }
+    // Final graph reader already retired; kernel retains the child's own
+    // mapped view until job termination. Never wait for vendor teardown.
+    void closeWithoutWait() noexcept {
+        requestTermination();
+        if(job_){CloseHandle(job_);job_=nullptr;}
+        if(process_){CloseHandle(process_);process_=nullptr;}
+        if(view_){UnmapViewOfFile(view_);view_=nullptr;}
+        if(mapping_){CloseHandle(mapping_);mapping_=nullptr;}
+    }
     void close() noexcept {
         (void)stop();
         if(view_){UnmapViewOfFile(view_);view_=nullptr;}

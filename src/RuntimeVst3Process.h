@@ -192,6 +192,11 @@ public:
         (void)transport_.waitForExit(200); // graceful vendor release or bounded job kill
         return transport_.stop();
     }
+    void retireWithoutWait() noexcept {
+        requestTermination();
+        transport_.closeWithoutWait();
+        if(ownsDirectory_){directory_.deleteRecursively();ownsDirectory_=false;}
+    }
     void stop() noexcept {
         (void)stopWorker();
         transport_.close();
