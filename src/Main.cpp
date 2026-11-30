@@ -664,12 +664,12 @@ private:
 
 // Same panel assets and native controller in a modeless child. Closing the
 // view returns it to the mixer; playback does not belong to the HWND.
-class SoundPadDesktopWindow final : public juce::DocumentWindow {
+class SoundPadDesktopWindow final : public juce::TopLevelWindow {
 public:
     using Intent=std::function<void(const juce::var&)>;
     SoundPadDesktopWindow(juce::Component& mixer,Intent intent,
                           std::function<void()> sync,std::function<void()> hidden)
-        : DocumentWindow("ArSon SoundPad",juce::Colour(0xff17181a),closeButton),
+        : TopLevelWindow("ArSon SoundPad",false),
           mixer_(mixer),sync_(std::move(sync)),hidden_(std::move(hidden)),
           browser_(webViewOptions().withNativeIntegrationEnabled()
             .withEventListener("arMixSoundPadWindowReady",[this](juce::var){
@@ -678,12 +678,21 @@ public:
             .withEventListener("arMixAction",[this,intent=std::move(intent)](juce::var request){
                 if(browser_.loaded&&isVisible()&&request.getProperty("action","").toString().startsWith("soundPad")&&intent)
                     intent(request);
+            })
+            .withEventListener("arMixSoundPadWindowDrag",[this](juce::var){
+#if JUCE_WINDOWS
+                if(!isVisible()||!(GetAsyncKeyState(VK_LBUTTON)&0x8000))return;
+                if(auto* peer=getPeer()){
+                    auto hwnd=static_cast<HWND>(peer->getNativeHandle());
+                    if(hwnd&&::IsWindow(hwnd)){::ReleaseCapture();::PostMessageW(hwnd,WM_SYSCOMMAND,SC_MOVE|HTCAPTION,0);}
+                }
+#endif
             }).withResourceProvider(assetFor)) {
-        setUsingNativeTitleBar(true);setResizable(false,false);
-        setContentNonOwned(&browser_,false);centreWithSize(230,420);
+        setUsingNativeTitleBar(false);setOpaque(true);addAndMakeVisible(browser_);
+        centreWithSize(208,382);addToDesktop();
         browser_.goToURL(juce::WebBrowserComponent::getResourceProviderRoot()+"assets/soundpad-window.html");
     }
-    ~SoundPadDesktopWindow() override {clearContentComponent();}
+    void resized() override {browser_.setBounds(getLocalBounds());}
     void userTriedToCloseWindow() override {hide();}
     void hide(){if(isVisible()){setVisible(false);if(hidden_)hidden_();}}
     bool present(){
@@ -694,6 +703,10 @@ public:
     }
     void emit(const juce::var& state){
         if(browser_.loaded&&isVisible())browser_.emitEventIfBrowserIsVisible("arMixSoundPadState",state);
+    }
+protected:
+    int getDesktopWindowStyleFlags() const override {
+        return juce::TopLevelWindow::getDesktopWindowStyleFlags() & ~juce::ComponentPeer::windowAppearsOnTaskbar;
     }
 private:
     juce::Component& mixer_;std::function<void()> sync_,hidden_;Browser browser_;bool everPresented_=false;

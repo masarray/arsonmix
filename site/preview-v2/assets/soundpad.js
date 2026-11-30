@@ -63,6 +63,7 @@
  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!menu.hidden){e.preventDefault();closeMenu(true);}});
  function open(value){opened=value;closeMenu();releaseAll();if(value)send("soundPadQuery");else send("soundPadUnsubscribe");paint();}
  if(toggle)toggle.onclick=()=>{if(model.detached){send("soundPadDetach");return;}open(!opened);};
+ if(child)header.addEventListener("pointerdown",e=>{if(e.button===0&&!e.target.closest("button")&&native)backend.emitEvent("arMixSoundPadWindowDrag",{});});
  header.addEventListener("click",e=>{const op=e.target.closest("button")?.dataset.op;if(op==="stop")send("soundPadStopAll");if(op==="dock")send(child?"soundPadDock":"soundPadDetach");if(op==="close"){if(child)send("soundPadDock");else open(false);}});
  if(native){
    backend.addEventListener("arMixSoundPadState",raw=>{const next=vm.accept(model,raw);if(next!==model){model=next;paint();}});

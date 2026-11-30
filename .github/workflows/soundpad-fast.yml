@@ -40,6 +40,10 @@ jobs:
               "$RUNNER_TEMP/soundpad-san-$test"
           done
 
+      - name: Native graph fanout with independent Music and SoundPad PCM
+        run: |
+          g++ -std=c++20 -O1 -Wall -Wextra -Werror -Wno-mismatched-new-delete tests/soundpad_graph_test.cpp -o "$RUNNER_TEMP/soundpad-graph"
+          "$RUNNER_TEMP/soundpad-graph"
       - name: SoundPad pure presentation and native gesture source parse
         run: |
           node --check site/preview-v2/assets/soundpad.js
