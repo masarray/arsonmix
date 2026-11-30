@@ -123,16 +123,22 @@ def run(page, width, height):
             assert abs(positions["fx"]["local"]-ref["local"])<=.6,(
                 width,state,"FX caption must share toolbar caption baseline",positions)
     check_fx_vertical_center("ON")
-    # Approved V6 uses a translucent green pill, not the retired metallic
-    # gradient. The full face and both child inks must follow accepted state.
-    on_face=toggle.evaluate("""el=>({
-      bg:getComputedStyle(el).backgroundColor,
-      ink:getComputedStyle(el).color,
-      label:getComputedStyle(el.querySelector('.global-fx-label')).color,
-      glyph:getComputedStyle(el.querySelector('svg.global-fx-power-icon')).color
-    })""")
-    assert on_face["bg"]=="rgba(70, 183, 137, 0.125)",on_face
-    assert on_face["ink"]==on_face["label"]==on_face["glyph"]=="rgb(166, 231, 202)",on_face
+    # The approved crystal face lives on ::after; the semantic hitbox is
+    # transparent. Verify the real opaque painted face and both child inks.
+    # Read at rest so pointer hover cannot change the sampled material.
+    def fx_face():
+        page.mouse.move(0,height-1)
+        return toggle.evaluate("""el=>{
+          const s=getComputedStyle(el),surface=getComputedStyle(el,'::after');
+          const face=surface.backgroundImage.split(/,\\s*linear-gradient\\(/)[0];
+          return {face,hitbox:s.backgroundColor,pointer:surface.pointerEvents,
+            ink:s.color,label:getComputedStyle(el.querySelector('.global-fx-label')).color,
+            glyph:getComputedStyle(el.querySelector('svg.global-fx-power-icon')).color};
+        }""")
+    on_face=fx_face()
+    assert on_face["face"]=="linear-gradient(rgb(25, 60, 47), rgb(25, 60, 47))",on_face
+    assert on_face["hitbox"]=="rgba(0, 0, 0, 0)" and on_face["pointer"]=="none",on_face
+    assert on_face["ink"]==on_face["label"]==on_face["glyph"]=="rgb(115, 245, 173)",on_face
     slot_power=page.locator('#tracks .strip[data-id="1"] [data-util-kind="fx-slot"]').first
     assert slot_power.evaluate("el=>getComputedStyle(el).getPropertyValue('--fx-led').trim()")=="#38f568"
     toggle.click()
@@ -140,14 +146,10 @@ def run(page, width, height):
     assert toggle.get_attribute("data-fx-power-state")=="bypassed"
     page.mouse.move(0,height-1)
     check_fx_vertical_center("BYPASS")
-    off_face=toggle.evaluate("""el=>({
-      bg:getComputedStyle(el).backgroundColor,
-      ink:getComputedStyle(el).color,
-      label:getComputedStyle(el.querySelector('.global-fx-label')).color,
-      glyph:getComputedStyle(el.querySelector('svg.global-fx-power-icon')).color
-    })""")
-    assert off_face["bg"]=="rgba(0, 0, 0, 0)" and off_face["bg"]!=on_face["bg"],off_face
-    assert off_face["ink"]==off_face["label"]==off_face["glyph"],off_face
+    off_face=fx_face()
+    assert off_face["face"]=="linear-gradient(rgb(23, 42, 52), rgb(23, 42, 52))" and off_face["face"]!=on_face["face"],off_face
+    assert off_face["hitbox"]==on_face["hitbox"] and off_face["pointer"]=="none",off_face
+    assert off_face["ink"]==off_face["label"]==off_face["glyph"]=="rgb(244, 250, 255)",off_face
     assert slot_power.evaluate("el=>getComputedStyle(el).getPropertyValue('--fx-led').trim()")=="#34393b"
     assert page.locator(".console-body").evaluate("el=>el.classList.contains('global-fx-bypassed')")
     during=rack(page,1)
@@ -163,7 +165,7 @@ def run(page, width, height):
     toggle.click()
     after=rack(page,1)
     assert after==ch_before | {"global":"true"},(ch_before,after)
-    assert toggle.evaluate("el=>getComputedStyle(el).backgroundColor")==on_face["bg"]
+    assert fx_face()==on_face,(on_face,fx_face())
     assert power.evaluate("el=>getComputedStyle(el).color")==on_face["glyph"]
     assert slot_power.evaluate("el=>getComputedStyle(el).getPropertyValue('--fx-led').trim()")=="#38f568"
     page.screenshot(path=f"arsonmix-global-fx-{width}-enabled.png")
