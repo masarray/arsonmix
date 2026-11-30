@@ -95,24 +95,27 @@ static void profile(int n,int count,bool analysis){
 int main(){try{
     juce::ScopedJuceInitialiser_GUI init;
     std::cout<<"resource,phase,private_bytes,working_set_bytes,handles\n";
-    // Warm up JUCE/font caches, then capture batch trends, not a claim
-    // that process working set must return to its startup value.
-    {auto fx=make(128);auto* e=processor(*fx).createEditorIfNeeded();check(e!=nullptr,"editor");
-    auto image=e->createComponentSnapshot(e->getLocalBounds());check(image.isValid(),"editor paint");delete e;}
+    // Warm the actual telemetry/control path; browser paint is qualified
+    // separately in the real assembled WebGUI, not an obsolete JUCE editor.
+    auto slot=std::make_shared<P::Analysis>();slot->setWorkerAvailable(true);slot->prepare(48000);
+    auto measure=[&](Fx& fx,P& p,std::array<float,128>& l,std::array<float,128>& r){
+        p.bindAnalysis(slot);check(p.openAnalysis(),"admission");
+        p.beginMeterHistory();for(int i=0;i<8;++i){l.fill(1.4f);r.fill(-.5f);fx.render(l.data(),r.data(),128);}
+        P::Meter m;check(p.popMeter(m)&&m.frames>0,"actual telemetry");
+        p.endMeterHistory();p.closeAnalysis();check(!slot->active(),"released analysis admission");
+    };
+    {auto fx=make(128);std::array<float,128> l{},r{};measure(*fx,processor(*fx),l,r);}
     resources("warm");
-    std::vector<double> paint;paint.reserve(200);
+    std::vector<double> admission;admission.reserve(200);
     for(int i=0;i<1000;++i){
         auto fx=make(128,i%2?44100:48000);auto& p=processor(*fx);
-        std::array<float,128> l{},r{};l.fill(1.4f);r.fill(-.5f);
-        fx->render(l.data(),r.data(),128);
-        if(i%5==0){auto* e=p.createEditorIfNeeded();check(e!=nullptr,"create editor");const auto start=Clock::now();
-            auto image=e->createComponentSnapshot(e->getLocalBounds());paint.push_back(us(Clock::now()-start));
-            check(image.isValid(),"paint");delete e;}
+        std::array<float,128> l{},r{};l.fill(1.4f);r.fill(-.5f);fx->render(l.data(),r.data(),128);
+        if(i%5==0){const auto start=Clock::now();measure(*fx,p,l,r);admission.push_back(us(Clock::now()-start));}
         if((i+1)%200==0)resources(("after_"+std::to_string(i+1)).c_str());
     }
-    std::cout<<"editor_offscreen_paint_us,p50="<<q(paint,.5)<<",p95="<<q(paint,.95)<<",p99="<<q(paint,.99)<<",max="<<q(paint,1)<<'\n';
+    std::cout<<"native_telemetry_admission_and_8_callbacks_us,p50="<<q(admission,.5)<<",p95="<<q(admission,.95)<<",p99="<<q(admission,.99)<<",max="<<q(admission,1)<<'\n';
     std::cout<<"profile,frames,instances,selected_analysis,p50_us,p95_us,p99_us,max_us,p99_callback_pct,thread_cycles_p50,thread_cycles_p99,thread_cycles_max,queue_high_water_observed,insert_drops,main_drops\n";
     for(int n:{128,480})for(int count:{1,32,64})for(bool analysis:{false,true})profile(n,count,analysis);
-    std::cout<<"PASS 1000 actual FX lease cycles, 200 offscreen editor paint cycles, PCM parity; timing and resource data are observations not physical FAT\n";
+    std::cout<<"PASS 1000 actual FX lease cycles, 200 native telemetry admission cycles, PCM parity; timing and resource data are observations not physical FAT\n";
     return 0;
 }catch(const std::exception& e){std::cerr<<"FAIL "<<e.what()<<'\n';return 1;}}

@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sanitizer: [address,undefined,thread]
+        sanitizer: [address,undefined] # TSan has its own allocator-independent workflow
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

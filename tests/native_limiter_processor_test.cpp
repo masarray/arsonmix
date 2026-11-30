@@ -1,3 +1,4 @@
+#include "../src/NativeLimiterWebControl.h"
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "engine/builtin_fx/LimiterProcessor.h"
 #include "engine/core/LiveChannelFxGraph.h"
@@ -7,7 +8,7 @@
 using armix::builtin_fx::LimiterProcessor;
 using armix::builtin_fx::limiter::Prepared;
 using armix::builtin_fx::limiter::Core;
-using armix::builtin_fx::LimiterEditor;
+using armix::builtin_fx::NativeLimiterWebControl;
 static void check(bool ok,const char* msg){if(!ok){std::cerr<<"FAIL "<<msg<<'\n';std::abort();}}
 static void process(LimiterProcessor& p,juce::AudioBuffer<float>& pcm){
     juce::MidiBuffer midi;
@@ -77,8 +78,28 @@ int main(){
     render();host->serviceControl();check(host->accepted()==edit&&l.back()==1.5f,"host bypass ACK and dry");
     fx.bypassRequested.store(false);for(int i=0;i<64;++i)render();
     check(std::abs(l.back())<=Prepared::make(edit.settings,48000)->ceiling(),"host wet reentry");
-    // Real JUCE editor construction/destruction, no mock UI or new DSP.
-    for(unsigned i=0;i<200;++i){auto* editor=restored.createEditorIfNeeded();check(editor&&editor->getWidth()==640&&editor->getHeight()==384,"editor geometry");
-        restored.editorBeingDeleted(editor);delete editor;}
-    std::cout<<"PASS native processor ACK/coalescing/barriers/restart/cancel/Show/bypass/pin + 200 actual JUCE editor cycles\n";
+    // Native WebGUI payloads use the actual prepared processor; no fake DSP.
+    using W=NativeLimiterWebControl;
+    check(!restored.hasEditor()&&!restored.createEditorIfNeeded(),"no competing JUCE editor");
+    check(W::parse(W::settings(restored.accepted().settings))==restored.accepted().settings,"native web settings roundtrip");
+    auto bad=W::settings(restored.accepted().settings);bad.getDynamicObject()->setProperty("gainDb",99.0);
+    check(!W::parse(bad),"reject out-of-range WebGUI command");
+    auto malformed=W::settings(restored.accepted().settings);malformed.getDynamicObject()->setProperty("autoRelease",1);
+    check(!W::parse(malformed),"reject mistyped WebGUI command");
+    const auto meta=W::metadata();check(meta.getProperty("presets",{}).size()==6&&meta.getProperty("targets",{}).size()==6,"canonical metadata");
+    auto delivery=W::parseDelivery(W::delivery(restored.delivery()));check(delivery&&delivery->outputLock&&delivery->customLufs==-18,"delivery transport");
+    auto shared=std::make_shared<LimiterProcessor::Analysis>();shared->setWorkerAvailable(true);shared->prepare(44100);
+    restored.bindAnalysis(shared);
+    for(unsigned i=0;i<200;++i){
+        check(restored.openAnalysis(),"open WebGUI analysis admission");
+        restored.beginMeterHistory();
+        for(int block=0;block<8;++block)process(restored,pcm);
+        const auto meter=W::meter(restored);
+        check(meter.size()==1,"bounded native meter packet");
+        const auto row=meter[0];
+        check(static_cast<juce::int64>(row.getProperty("frames",{}))==896&&
+              row.getProperty("output",{}).isDouble()&&row.getProperty("gr",{}).isDouble(),"actual sample-duration native peaks");
+        restored.endMeterHistory();restored.closeAnalysis();check(!shared->active(),"close releases admission");
+    }
+    std::cout<<"PASS native processor ACK/coalescing/barriers/restart/cancel/Show/bypass/pin + WebGUI payloads and 200 actual native telemetry admission cycles\n";
 }

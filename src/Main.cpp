@@ -2719,46 +2719,6 @@ private:
         });
     }
 
-#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
-    void bindLimiterUserPresets(armix::builtin_fx::LimiterEditor& editor,
-        std::function<armix::builtin_fx::LimiterProcessor*()> current){
-        using P=armix::builtin_fx::LimiterProcessor;
-        using Store=armix::storage::BuiltInFxUserPresetStore;
-        constexpr auto catalog=P::catalogIdentity;
-        editor.bindUserPresetService(
-            [this,current,catalog]{
-                std::vector<armix::builtin_fx::LimiterEditor::UserPresetEntry> result;
-                if(current())for(const auto& item:builtinFxUserPresets_.enumerate(catalog))result.push_back({item.id,item.name});
-                return result;
-            },
-            [this,current,catalog](const juce::String& name){
-                auto* fx=current();if(!fx||!fx->stateSnapshotQuiescent()||!Store::safeText(name,80))return juce::String{};
-                const auto s=fx->accepted().settings;
-                armix::storage::BuiltInFxUserPreset entry;
-                entry.catalogId=catalog;entry.category="My Presets";entry.name=name;
-                entry.settings=juce::var(new juce::DynamicObject());
-                auto* o=entry.settings.getDynamicObject();
-                o->setProperty("gainDb",double(s.gainDb));o->setProperty("ceilingDb",double(s.ceilingDb));
-                o->setProperty("releaseMs",double(s.releaseMs));o->setProperty("style",static_cast<int>(s.style));o->setProperty("autoRelease",s.autoRelease);
-                const auto error=builtinFxUserPresets_.saveNew(entry);
-                if(error.isNotEmpty()){emitNotice("Limiter preset not saved: "+error,true);return juce::String{};}
-                return entry.id;
-            },
-            [this,current,catalog](const juce::String& id)->std::optional<P::Settings>{
-                if(!current()||!Store::safeId(id))return {};
-                armix::storage::BuiltInFxUserPreset entry;
-                if(builtinFxUserPresets_.read(catalog,id,entry).isNotEmpty()||!Store::validateSettings(catalog,entry.settings))return {};
-                const auto& v=entry.settings;P::Settings s;
-                s.gainDb=static_cast<float>(double(v.getProperty("gainDb",0)));
-                s.ceilingDb=static_cast<float>(double(v.getProperty("ceilingDb",0)));
-                s.releaseMs=static_cast<float>(double(v.getProperty("releaseMs",0)));
-                s.style=static_cast<armix::builtin_fx::limiter::Style>(int(v.getProperty("style",0)));
-                s.autoRelease=bool(v.getProperty("autoRelease",false));
-                if(!armix::builtin_fx::limiter::validSettings(s))return {};
-                return s;
-            });
-    }
-#endif
     void bindDelayUserPresets(armix::builtin_fx::vocal_delay::SingerEditor& editor,
         std::function<armix::builtin_fx::vocal_delay::JuceVocalDelayProcessor*()> current) {
         using namespace armix::builtin_fx::vocal_delay;
@@ -2837,10 +2797,6 @@ private:
                         dynamic_cast<armix::builtin_fx::vocal_delay::SingerEditor*>(editor.get()));
                     const juce::Component::SafePointer<armix::builtin_fx::VocalReverbEditor> preparedReverb(
                         dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor.get()));
-#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
-                    const juce::Component::SafePointer<armix::builtin_fx::LimiterEditor> preparedLimiter(
-                        dynamic_cast<armix::builtin_fx::LimiterEditor*>(editor.get()));
-#endif
                     prepared.window=std::make_unique<PluginEditorWindow>(
                         prepared.processor->getName(),std::move(editor),*this);
                     if(static_cast<bool>(request.getProperty("recenter",false)))
@@ -2849,18 +2805,6 @@ private:
                     prepared.instanceId=requestedInstance;
                     const bool visible=prepared.window->presentationConfirmed();
                     logicalVendorEditor_=std::move(prepared);
-#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
-                    if(auto* limiter=preparedLimiter.getComponent()){
-                        auto* identity=logicalVendorEditor_->processor.get();
-                        const auto access=[this,identity]{return logicalVendorEditor_&&
-                            logicalVendorEditor_->processor.get()==identity&&
-                            logicalVendorEditor_->workspaceToken==logicalMixer_.workspace().workspaceToken()&&
-                            !mixerSessionWorker_.busy()&&!logicalMixer_.readOnly()&&
-                            !studioBackupBusy_&&!nativeShowBusy_&&logicalVendorSourceCurrent(*logicalVendorEditor_);};
-                        limiter->bindHostAccess(access);
-                        bindLimiterUserPresets(*limiter,[identity,access]{return access()?dynamic_cast<armix::builtin_fx::LimiterProcessor*>(identity):nullptr;});
-                    }
-#endif
                     if(auto* delay=preparedDelay.getComponent()) {
                         auto* identity=logicalVendorEditor_->processor.get();
                         const auto access=[this,identity]{return logicalVendorEditor_&&
@@ -8493,7 +8437,8 @@ private:
         if(!req.valid||token.length()!=40||!token.startsWith("lim-")||
            !token.substring(4).containsOnly("0123456789abcdefABCDEF-")||
            sessionLifecycleShuttingDown_||engine_.independentClockActive()||
-           deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_)
+           deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||engine_.isGraphSwitchPending()||
+           (req.unbound&&mixerSessionWorker_.busy()))
             return reject("Limiter unavailable or stale");
         armix::session::StoredInsert saved;
         auto offline=req.unbound?openLogicalBuiltinFx(args,saved,P::catalogIdentity):nullptr;
@@ -8526,7 +8471,7 @@ private:
             if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,juce::var(o.release()));
             return;
         }
-        if(p->pending()||mixerSessionWorker_.busy()||logicalMixer_.readOnly()&&req.unbound)
+        if(p->pending()||mixerSessionWorker_.busy()||(req.unbound&&logicalMixer_.readOnly()))
             return reject("Wait for accepted Limiter state");
         const auto op=args.getProperty("operation",{}).toString();
         P::Submit result=P::Submit::applied;
@@ -8546,7 +8491,7 @@ private:
             const auto d=LimiterWeb::parseDelivery(args.getProperty("delivery",{}));
             if(!d||!p->setDelivery(*d))return reject("Invalid delivery target");
         }else if(op=="reset"&&!req.unbound){
-            if(!p->resetAnalysis())return reject("Analysis unavailable");
+            (void)p->resetAnalysis(); // GR history resets even without the optional analysis slot
             p->beginMeterHistory();
         }else if(op=="pin"&&!req.unbound){
             const auto value=args.getProperty("value",{});
@@ -11507,32 +11452,6 @@ private:
                                     return access()?dynamic_cast<armix::builtin_fx::vocal_delay::JuceVocalDelayProcessor*>(held->processor.get()):nullptr;
                                 });
                             }
-#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
-                            if(auto* limiter=dynamic_cast<armix::builtin_fx::LimiterEditor*>(editor)){
-                                auto held=owner;
-                                const auto access=[this,held,retainedEpoch]{return held&&
-                                    !nativeShowBusy_&&!studioBackupBusy_&&!engine_.independentClockActive()&&
-                                    !engine_.isGraphSwitchPending()&&engine_.retainsRoutedFxEditor(retainedEpoch,held);};
-                                limiter->bindHostAccess(access);
-                                bindLimiterUserPresets(*limiter,[held,access]{return access()?dynamic_cast<armix::builtin_fx::LimiterProcessor*>(held->processor.get()):nullptr;});
-                                limiter->bindHostPower(
-                                    [this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
-                                        const bool ok=nativeTarget?engine_.bypassRetainedNativeFx(
-                                            held,armix::mixer::ChannelId{nativeChannel},static_cast<std::size_t>(slot),token,bypass):
-                                            engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
-                                        if(ok)emitApprovedNativeSnapshot();
-                                        return ok;
-                                    },
-                                    [this,held,nativeTarget,nativeChannel,lane,slot,token]{
-                                        const auto current=nativeTarget?engine_.retainedNativeFxPower(
-                                            held,armix::mixer::ChannelId{nativeChannel},static_cast<std::size_t>(slot),token):
-                                            engine_.retainedRoutedFxPower(held,lane,slot,token);
-                                        return armix::builtin_fx::LimiterEditor::Power{
-                                            current.valid,current.slotBypassed,current.rackBypassed,current.globalBypassed};
-                                    });
-                                if(nativeTarget)limiter->bindAnalysis(engine_.limiterInsertAnalysis());
-                            }
-#endif
                             // REVERB-SIS uses the same retained lease readback
                             // as GEQ31. The indicator never owns another gate.
                             if(auto* reverb=dynamic_cast<

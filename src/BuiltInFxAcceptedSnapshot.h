@@ -9,7 +9,7 @@
 #include "../engine/builtin_fx/DeEzzerProcessor.h"
 #include "AntiNoizNativeBinding.h"
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
-#include "../engine/builtin_fx/LimiterProcessor.h"
+#include "NativeLimiterWebControl.h"
 #endif
 
 // CONTROL THREAD ONLY. One portable, catalog-scoped snapshot adapter for all
@@ -68,10 +68,7 @@ struct BuiltInFxAcceptedSnapshot final {
         if(catalog==armix::builtin_fx::LimiterProcessor::catalogIdentity){
             const auto* fx=static_cast<armix::builtin_fx::LimiterProcessor*>(p);
             if(!fx->stateSnapshotQuiescent())return {};
-            const auto v=fx->accepted().settings;
-            data->setProperty("gainDb",double(v.gainDb));data->setProperty("ceilingDb",double(v.ceilingDb));
-            data->setProperty("releaseMs",double(v.releaseMs));data->setProperty("style",static_cast<int>(v.style));
-            data->setProperty("autoRelease",v.autoRelease);
+            return armix::builtin_fx::NativeLimiterWebControl::settings(fx->accepted().settings);
         }else
 #endif
         if(catalog==armix::builtin_fx::ChannelEqProcessor::catalogIdentity) {

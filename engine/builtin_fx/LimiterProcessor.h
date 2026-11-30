@@ -53,8 +53,9 @@ public:
     void setCurrentProgram(int) override{}
     const juce::String getProgramName(int) override{return "Current";}
     void changeProgramName(int,const juce::String&) override{}
-    bool hasEditor() const override{return true;}
-    juce::AudioProcessorEditor* createEditor() override;
+    // The mixer owns ONE approved WebGUI. No second JUCE editor path.
+    bool hasEditor() const override{return false;}
+    juce::AudioProcessorEditor* createEditor() override{return nullptr;}
     bool isBusesLayoutSupported(const BusesLayout& b) const override{
         return b.getMainInputChannelSet()==juce::AudioChannelSet::stereo()&&
                b.getMainOutputChannelSet()==juce::AudioChannelSet::stereo();
@@ -270,4 +271,3 @@ private:
     static_assert(std::atomic<double>::is_always_lock_free&&std::atomic<std::uint64_t>::is_always_lock_free&&std::atomic<bool>::is_always_lock_free);
 };
 } // namespace armix::builtin_fx
-#include "LimiterEditor.h"

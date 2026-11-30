@@ -1,7 +1,7 @@
 """Actual assembled mixer WebGUI; test-only native contract fixture.
 No claim of native audio, WebView2 or listening from Chromium.
 """
-import base64, copy, importlib.util, io, tempfile
+import base64, copy, importlib.util, io, math, tempfile
 from PIL import Image
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -43,12 +43,23 @@ def main():
                 last_ids[kind]=action["requestId"]
                 return action
             settings=copy.deepcopy(DEFAULT)
-            def reply(values,gr=0):
+            bin_index=0
+            def reply(values,gr=0,batch=1):
+                nonlocal bin_index
+                rows=[]
+                for _ in range(batch):
+                    bin_index+=1
+                    if batch==1: driven=gr-1; reduction=gr; output=-1
+                    else:
+                        # Explicitly synthetic fixture envelopes, not measured audio.
+                        driven=-28+35*abs(math.sin(bin_index*.151)*math.cos(bin_index*.393))
+                        reduction=max(0,driven+1);output=driven-reduction
+                    rows.append({'driven':driven,'output':output,'gr':reduction,'frames':960,'generation':'1'})
                 read=request("nativeLimiterSnapshot")
                 packet={**read,"status":"ACCEPTED","settings":values,"preset":0,"delivery":{"profile":0,"customLufs":-16,"customDbtp":-1,"outputLock":False},
                         "pending":False,"pinned":False,"sampleRate":48000,"addedLatencySamples":0,
                         "metadata":{"presets":PRESETS,"targets":[{"name":"Balanced","lufs":-16,"dbtp":-1}]},
-                        "meter":[{"driven":gr-1,"output":-1,"gr":gr,"frames":960,"generation":"1"}],
+                        "meter":rows,
                         "analysis":{"state":"measured","segment":"1","gaps":"0","seconds":4,"m":-15,"s":-16,"i":-16,"tp":-.7,"maxTp":-.4,"lra":2,
                                     **{k+"Valid":True for k in ["m","s","i","tp","maxTp","lra"]}}}
                 emit(page,"arMixBuiltinLimiterSnapshot",packet)
@@ -68,8 +79,9 @@ def main():
             settings["gainDb"]=6
             reply(settings,6)
             page.wait_for_function("()=>document.querySelector('#mxNativeLimiter .mx-lim-status').textContent.includes('accepted')")
-            for i in range(45):
-                page.wait_for_timeout(45);reply(settings,1+(i%6))
+            assert panel.locator(".mx-lim-auto-value").is_visible()
+            for i in range(50):
+                reply(settings,batch=8)
             assert panel.locator('[data-meter="GR"] output').inner_text()!="—"
             assert panel.locator('[data-key="i"] output').inner_text()=="-16.0"
             path=f"limiter-hardware-{width}-{dpr}.png"
@@ -84,6 +96,17 @@ def main():
             before=page.evaluate("()=>window.__actions.filter(x=>x.action==='nativeLimiterSnapshot').length")
             page.wait_for_timeout(300)
             assert page.evaluate("()=>window.__actions.filter(x=>x.action==='nativeLimiterSnapshot').length")==before
+            # Exercise actual browser editor lifecycle on the same admitted insert.
+            if dpr==1:
+                for i in range(200):
+                    assert page.evaluate("""()=>{const v=window.__ARMIX_NATIVE_M2__,s=window.__ARMIX_NATIVE_SCOPE__;
+                     const t=s.tracks.find(x=>v.nativeIdFor(x)==='SOURCE_PLACEHOLDER');return !!t&&window.ArSonMixNativeLimiter.open(t,0);}""".replace("SOURCE_PLACEHOLDER",SOURCE))
+                    page.evaluate("()=>window.ArSonMixNativeLimiter.close()")
+                assert panel.is_hidden()
+                assert page.locator("#mxNativeLimiter").count()==1
+                before=page.evaluate("()=>window.__actions.filter(x=>x.action==='nativeLimiterSnapshot').length")
+                page.wait_for_timeout(300)
+                assert page.evaluate("()=>window.__actions.filter(x=>x.action==='nativeLimiterSnapshot').length")==before
             assert not errors,errors
             page.close()
         browser.close()

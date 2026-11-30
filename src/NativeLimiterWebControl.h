@@ -15,8 +15,8 @@ struct NativeLimiterWebControl final {
     static std::optional<P::Settings> parse(const juce::var& v){
         if(!armix::storage::BuiltInFxUserPresetStore::validateSettings(P::catalogIdentity,v))return {};
         P::Settings s;
-        s.gainDb=static_cast<float>(double(v["gainDb"]));s.ceilingDb=static_cast<float>(double(v["ceilingDb"]));
-        s.releaseMs=static_cast<float>(double(v["releaseMs"]));s.style=static_cast<limiter::Style>(int(v["style"]));s.autoRelease=bool(v["autoRelease"]);
+        s.gainDb=static_cast<float>(double(v.getProperty("gainDb",{})));s.ceilingDb=static_cast<float>(double(v.getProperty("ceilingDb",{})));
+        s.releaseMs=static_cast<float>(double(v.getProperty("releaseMs",{})));s.style=static_cast<limiter::Style>(int(v.getProperty("style",{})));s.autoRelease=bool(v.getProperty("autoRelease",{}));
         return limiter::validSettings(s)?std::optional<P::Settings>{s}:std::nullopt;
     }
     static juce::var delivery(P::Delivery d){
@@ -25,11 +25,11 @@ struct NativeLimiterWebControl final {
         v->setProperty("outputLock",d.outputLock);return juce::var(v.release());
     }
     static std::optional<P::Delivery> parseDelivery(const juce::var& v){
-        if(!v.isObject()||!v["profile"].isInt()||!v["outputLock"].isBool())return {};
+        if(!v.isObject()||!v.getProperty("profile",{}).isInt()||!v.getProperty("outputLock",{}).isBool())return {};
         auto numeric=[](const juce::var& x){return (x.isDouble()||x.isInt())&&std::isfinite(double(x));};
-        if(!numeric(v["customLufs"])||!numeric(v["customDbtp"]))return {};
-        P::Delivery d;d.profile=int(v["profile"]);d.outputLock=bool(v["outputLock"]);
-        d.customLufs=static_cast<float>(double(v["customLufs"]));d.customDbtp=static_cast<float>(double(v["customDbtp"]));return d;
+        if(!numeric(v.getProperty("customLufs",{}))||!numeric(v.getProperty("customDbtp",{})))return {};
+        P::Delivery d;d.profile=int(v.getProperty("profile",{}));d.outputLock=bool(v.getProperty("outputLock",{}));
+        d.customLufs=static_cast<float>(double(v.getProperty("customLufs",{})));d.customDbtp=static_cast<float>(double(v.getProperty("customDbtp",{})));return d;
     }
     static juce::var metadata(){
         auto v=std::make_unique<juce::DynamicObject>();

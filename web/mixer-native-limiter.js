@@ -42,10 +42,10 @@ style.textContent=
 "#mxNativeLimiter .mx-lim-gr .vu-bars{width:25px!important;min-width:25px!important;max-width:25px!important;flex-basis:25px!important}"+
 "#mxNativeLimiter .mx-lim-gr .meter-lane{transform:rotate(180deg);--meter-led-ramp:linear-gradient(to top,#d19b57,#dc754c 56%,#d03d36)!important}"+
 "#mxNativeLimiter .mx-lim-gr output{color:#f1b17b}"+
-"#mxNativeLimiter .mx-lim-deck{display:grid;grid-template-columns:118px 96px 96px minmax(120px,1fr) minmax(160px,1.15fr);align-items:center;gap:8px;padding:9px 12px 7px}"+
+" #mxNativeLimiter .mx-lim-deck{display:grid;grid-template-columns:118px 96px 96px minmax(120px,1fr) minmax(160px,1.15fr);align-items:center;gap:8px;padding:9px 12px 7px}"+
 "#mxNativeLimiter .mx-lim-knob{display:grid;justify-items:center;align-content:center;gap:3px;min-width:0}"+
 "#mxNativeLimiter .mx-lim-knob>label{font-size:10px;letter-spacing:.08em;color:#c4c9c8;text-shadow:0 1px #000}"+
-"#mxNativeLimiter .mx-lim-dial{position:relative;width:64px;height:64px;border-radius:50%;touch-action:none;cursor:ns-resize;background:repeating-conic-gradient(from -138deg,#85908b 0deg 1deg,transparent 1deg 15deg);outline-offset:2px}"+
+"#mxNativeLimiter .mx-lim-dial{position:relative;width:64px;height:64px;border-radius:50%;touch-action:none;cursor:ns-resize;background:conic-gradient(from 225deg,#555f5f 0deg,#313b3b 270deg,transparent 270deg);outline-offset:2px}"+
 "#mxNativeLimiter .mx-lim-knob:first-child .mx-lim-dial{width:84px;height:84px}"+
 "#mxNativeLimiter .mx-lim-dial::after{content:'';position:absolute;inset:5px;border-radius:50%;background:#171b1b;z-index:0}"+
 "#mxNativeLimiter .mx-lim-dial img{position:absolute;inset:8px;width:calc(100% - 16px);height:calc(100% - 16px);object-fit:contain;z-index:1;pointer-events:none;filter:none}"+
@@ -53,6 +53,8 @@ style.textContent=
 "#mxNativeLimiter .mx-lim-pointer::before{content:'';position:absolute;top:2px;left:calc(50% - 1px);width:2px;height:12px;background:#f0e6cf;border-radius:1px;box-shadow:0 1px 2px #000}"+
 "#mxNativeLimiter .mx-lim-knob input{width:67px;text-align:center;font-variant-numeric:tabular-nums;background:#0a1418!important;color:#b8e8df!important;min-height:21px!important;padding:2px 3px!important}"+
 "#mxNativeLimiter .mx-lim-knob:first-child input{font-size:14px;width:82px}"+
+"#mxNativeLimiter .mx-lim-auto-value{min-width:67px;height:21px;text-align:center;padding:3px;background:#0a1418;border:1px solid #0a0d0e;border-radius:3px;color:#82d7ca;font:600 11px/1.2 Inter,Segoe UI,sans-serif}#mxNativeLimiter .mx-lim-dial[aria-disabled=true]{opacity:.6;cursor:default}"+
+"#mxNativeLimiter .mx-lim-scale{position:absolute;inset:0;z-index:2;pointer-events:none;width:100%;height:100%}"+
 "#mxNativeLimiter .mx-lim-unit{color:#9ca6a7;font-size:9px}"+
 "#mxNativeLimiter .mx-lim-release,#mxNativeLimiter .mx-lim-delivery{display:grid;gap:5px;min-width:0}"+
 "#mxNativeLimiter .mx-lim-cap{font-size:9px;letter-spacing:.12em;color:#adb6b3}"+
@@ -74,10 +76,14 @@ const meterMarkup=(name,gr=false)=>{
  return '<div class="mx-lim-meter'+(gr?' mx-lim-gr':'')+'" data-meter="'+name+'"><span>'+name+'</span><div class="meter-box mono"><div class="vu-bars"><div class="meter-lane"><div class="meter-fill"></div><span class="meter-peak-hold"></span></div></div><div class="vu-scale"><div class="vu-scale-travel">'+ticks.map(v=>'<span class="vu-tick major'+(v===0?' zero':'')+'" style="top:'+(gr?v/24*100:-v/60*100)+'%"><span>'+v+'</span></span>').join("")+'</div></div></div><output>—</output><small>'+ (gr?'dB GR':'dBFS')+'</small></div>';
 };
 const knobs=[["gainDb","GAIN",-12,18,.1,"dB"],["ceilingDb","CEILING",-24,0,.1,"dBFS"],["releaseMs","RELEASE",20,1000,1,"ms"]];
+const engrave=()=>'<svg class="mx-lim-scale" viewBox="0 0 100 100" aria-hidden="true">'+Array.from({length:19},(_,i)=>{
+ const a=(-135+i*15)*Math.PI/180,x=Math.sin(a),y=-Math.cos(a),r=i%3===0?42:45;
+ return '<line x1="'+(50+x*r)+'" y1="'+(50+y*r)+'" x2="'+(50+x*49)+'" y2="'+(50+y*49)+'" stroke="'+(i%3===0?"#b3beb8":"#77807e")+'" stroke-width="'+(i%3===0?1.1:.65)+'"/>';
+}).join("")+'</svg>';
 panel.innerHTML='<header class="mx-lim-head"><span class="mx-lim-brand">LIMITER</span><span class="mx-lim-channel"></span><span class="mx-lim-meta">0 SAMPLES · LINK 100%</span><span class="armix-fx-caption-pair"><button class="armix-builtin-fx-power" data-fx-state="unknown" aria-label="Limiter power">⏻</button><button class="armix-builtin-fx-close" aria-label="Close Limiter">×</button></span></header>'+
  '<div class="mx-lim-tools"><select data-preset aria-label="Limiter preset"><option value="CUSTOM">Custom</option></select><label class="mx-lim-check"><input type="checkbox" data-lock>Output lock</label><span class="mx-lim-status" role="status">Reading native state…</span></div>'+
  '<div class="mx-lim-lcd"><div class="mx-lim-graph"><div class="mx-lim-legend"><span>POST-DRIVE</span><span>POST-LIMIT</span><span>GAIN REDUCTION</span></div><canvas aria-label="Native peak envelope and gain reduction history"></canvas><div class="mx-lim-lcdfoot"><span>INSERT OUTPUT · SAMPLE CEILING</span><span data-history>8 s</span></div></div>'+meterMarkup("DRIVE")+meterMarkup("OUT")+meterMarkup("GR",true)+'</div>'+
- '<div class="mx-lim-deck">'+knobs.map(([key,label,min,max,step,unit])=>'<div class="mx-lim-knob" data-knob="'+key+'"><label>'+label+'</label><div class="mx-lim-dial" role="slider" tabindex="0" aria-label="'+label+'" aria-valuemin="'+min+'" aria-valuemax="'+max+'"><img src="assets/mixer-gain-knob-brushed-steel.png" alt="" draggable="false"><span class="mx-lim-pointer"></span></div><input type="number" aria-label="'+label+' value" min="'+min+'" max="'+max+'" step="'+step+'"><span class="mx-lim-unit">'+unit+'</span></div>').join("")+
+ '<div class="mx-lim-deck">'+knobs.map(([key,label,min,max,step,unit])=>'<div class="mx-lim-knob" data-knob="'+key+'"><label>'+label+'</label><div class="mx-lim-dial" role="slider" tabindex="0" aria-label="'+label+'" aria-valuemin="'+min+'" aria-valuemax="'+max+'"><img src="assets/mixer-gain-knob-brushed-steel.png" alt="" draggable="false"><span class="mx-lim-pointer"></span>'+engrave()+'</div><input type="number" aria-label="'+label+' value" min="'+min+'" max="'+max+'" step="'+step+'">'+(key==="releaseMs"?'<output class="mx-lim-auto-value" hidden>AUTO</output>':'')+'<span class="mx-lim-unit">'+unit+'</span></div>').join("")+
  '<div class="mx-lim-release"><span class="mx-lim-cap">RELEASE STYLE</span><div class="mx-lim-style"><button data-style="0">Natural</button><button data-style="1">Punch</button><button data-style="2">Smooth</button></div><label class="mx-lim-check"><input type="checkbox" data-auto>Auto release</label></div>'+
  '<div class="mx-lim-delivery"><span class="mx-lim-cap">DELIVERY TARGET · ADVISORY</span><select data-delivery aria-label="Delivery target"></select><span data-target>—</span><div class="mx-lim-custom" hidden><input type="number" min="-36" max="-6" step=".1" data-lufs aria-label="Target LUFS"><input type="number" min="-6" max="0" step=".1" data-tp aria-label="Target dBTP"></div></div></div>'+
  '<div class="mx-lim-loudness">'+[["m","M LUFS"],["s","S LUFS"],["i","I LUFS"],["lra","LRA LU"],["tp","TP dBTP"],["maxTp","MAX TP"]].map(([key,label])=>'<div class="mx-lim-reading" data-key="'+key+'">'+label+'<output>—</output></div>').join("")+'</div>'+
@@ -175,10 +181,12 @@ function paintControls(){
  controls.forEach(k=>{
   const v=draft?.[k.key];const off=!usable||(busy&&!pending.continuous)||(k.key==="releaseMs"&&draft?.autoRelease);
   k.input.disabled=off;k.dial.setAttribute("aria-disabled",String(off));
+  if(k.key==="releaseMs"){k.input.hidden=!!draft?.autoRelease;k.host.querySelector(".mx-lim-auto-value").hidden=!draft?.autoRelease;k.host.querySelector(".mx-lim-unit").textContent=draft?.autoRelease?"PROGRAM":"ms";}
   if(Number.isFinite(v)){
    if(doc.activeElement!==k.input)k.input.value=String(Number(v.toFixed(k.key==="releaseMs"?0:1)));
    k.dial.setAttribute("aria-valuenow",String(v));
    k.dial.style.setProperty("--angle",(-135+(v-k.min)/(k.max-k.min)*270)+"deg");
+   k.dial.title=k.key==="releaseMs"&&draft?.autoRelease?"Auto release · stored manual "+v+" ms":k.key+" "+fmt(v);
   }else k.input.value="";
  });
  for(const el of panel.querySelectorAll("[data-style],[data-auto],[data-lock],[data-delivery],[data-lufs],[data-tp]"))el.disabled=!usable||busy;
