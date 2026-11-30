@@ -631,7 +631,9 @@ test('verified MAIN authorization survives temporary publication mute but not ST
 test('late committed rack callback waits for exact native readback without clearing RUNNING',()=>{
  const s=main.split('void serviceRackTransition()')[1].split('void runRackFileOperation(')[0];
  const late=s.slice(s.indexOf('if(engine_.nativeTopologyMatches(job.epoch,job.revision)&&'),s.indexOf('setOutputHoldReason("FX_PLAYBACK_UNVERIFIED")'));
- assert.match(late,/!engine_\.hasRuntimeFxFault\(\)/);
+ assert.match(late,/!vendorSafeRecoveryActive\(\)/);
+ assert.doesNotMatch(late,/hasRuntimeFxFault\(\)/);
+ assert.match(s,/\(!job\.committed&&engine_\.hasRuntimeFxFault\(\)\)/);
  assert.match(late,/engine_\.setOutputMuted\(true\)/);
  assert.match(late,/if\(resume\)requestAutomaticMain\(false\)/);
  assert.match(late,/engine_\.finishPhysicalBusPatchFade\(resume\|\|stream.has_value\(\)\)/);
@@ -874,7 +876,8 @@ test('unchanged verified live ASIO Apply never interrupts MAIN or STREAM',()=>{
  assert.match(unchanged,/!mixerSessionRecoveryPending_/);
  assert.match(unchanged,/!retainedOfflineFxActive_/);
  assert.match(unchanged,/!engine_\.hasPendingDirectRestore\(\)/);
- assert.match(unchanged,/!engine_\.hasRuntimeFxFault\(\)/);
+ assert.match(unchanged,/!vendorSafeRecoveryActive\(\)/);
+ assert.doesNotMatch(unchanged,/hasRuntimeFxFault\(\)/);
  assert.match(unchanged,/verifiedUnchangedLiveAsioBinding\(\)/);
  assert.match(unchanged,/Apply::verifyUnchangedLiveSelection/);
  const verify=coordinator.split('static bool verifyUnchangedLiveSelection(')[1].split('enum class Outcome')[0];
@@ -931,4 +934,27 @@ test('independent recovery uses the same primary render and serialized device tr
  const clock=main.split('if (action == "smartClock")')[1].split('else if (action == "copyDiagnosticReport")')[0];
  assert.ok(clock.indexOf('engine_.directCallbackInFlight()')<clock.indexOf('engine_.setIndependentClockEnabled'));
  assert.ok(clock.indexOf('deviceApply_.tryBegin')<clock.indexOf('engine_.setIndependentClockEnabled'));
+});
+
+test('a contained FX exception never revokes verified MAIN or STREAM continuation',()=>{
+ const automatic=main.split('void serviceAutomaticMain()')[1].split('using MixerBindingMode=')[0];
+ assert.doesNotMatch(automatic,/hasRuntimeFxFault\(\)/);
+ assert.match(automatic,/vendorSafeRecoveryActive\(\)/);
+ assert.match(automatic,/operatorOutputMuted_/);
+ assert.match(automatic,/directCallbackStalled_/);
+ assert.match(automatic,/verifiedMainPlaybackObserved\(\)/);
+ const secondary=main.split('std::optional<SecondaryContinuity> retainedSecondaryContinuity()')[1].split('void showAsioControlPanel(')[0];
+ assert.doesNotMatch(secondary,/hasRuntimeFxFault\(\)/);
+ assert.match(secondary,/vendorSafeRecoveryActive\(\)/);
+ assert.match(secondary,/secondaryResumeReady\(\)/);
+ assert.match(secondary,/verifiedMainPlaybackObserved\(\)/);
+ assert.match(secondary,/secondaryRetry_\.generation\(\)/);
+ assert.match(secondary,/current\.selection\.id!=intent\.endpointId/);
+ const notice=main.split('if(faulted&&!runtimeFxFaultNoticeSent_)')[1].split('runtimeFxFaultNoticeSent_=faulted')[0];
+ assert.doesNotMatch(notice,/autoMainEpoch_|setMonitorEnabled|disarmSecondaryOutput/);
+ const save=main.split('juce::String saveMixerSession(bool resumeMain')[1].split('const auto pendingId=doc.id;')[0];
+ assert.ok(save.indexOf('if(engine_.hasRuntimeFxFault())return')<save.indexOf('if(monitoring)engine_.setOutputMuted(true)'));
+ const resume=save.split('const auto mayResume=[&]{')[1].split('};')[0];
+ assert.doesNotMatch(resume,/hasRuntimeFxFault\(\)/);
+ assert.match(resume,/mayResumeCapturedMain\(monitoring,epoch,revision,operatorOutputMuted_\)/);
 });

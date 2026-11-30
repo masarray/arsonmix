@@ -4558,8 +4558,11 @@ private:
     }
     std::optional<std::uint64_t> autoMainCheckedRevision_;
     void serviceAutomaticMain() {
+        // A returned DSP exception already mutes its own FX path. It is
+        // not a device fault, a new hardware binding or an operator STOP.
+        // Preserve RUNNING intent; the existing route/PCM fences below
+        // still authorize every physical output.
         if(vendorSafeRecoveryActive()){autoMainEpoch_=0;return;}
-        if(engine_.hasRuntimeFxFault()){autoMainEpoch_=0;return;}
         if(pendingRetainedFxCapture_ || retainedOfflineFxActive_)return; // never arm stale retained PCM
         if(mixerSessionRecoveryPending_)return; // saved session has not been restored
         if(operatorOutputMuted_){autoMainEpoch_=0;return;} // explicit emergency stop
@@ -4615,7 +4618,6 @@ private:
 
     void requestAutomaticMain(bool requireInput=true) {
         if(vendorSafeRecoveryActive()){autoMainEpoch_=0;return;}
-        if(engine_.hasRuntimeFxFault()){autoMainEpoch_=0;return;}
         if(operatorOutputMuted_){autoMainEpoch_=0;return;}
         autoMainRequiresInput_=requireInput;
         autoMainEpoch_=engine_.dryRoutingLabEpoch();
@@ -4726,7 +4728,7 @@ private:
            (engine_.isMonitorEnabled() || engine_.secondaryArmed()) &&
            !directCallbackStalled_ && !mixerSessionRecoveryPending_ &&
            !retainedOfflineFxActive_ && !engine_.hasPendingDirectRestore() &&
-           !vendorSafeRecoveryActive() && !engine_.hasRuntimeFxFault() &&
+           !vendorSafeRecoveryActive() &&
            engine_.verifiedUnchangedLiveAsioBinding() &&
            Apply::verifyUnchangedLiveSelection(engine_.devices(),prepared)) {
             diagnostics_.record("CUSTOM_AUDIO_UNCHANGED_LIVE",typeName);
@@ -5033,8 +5035,8 @@ private:
     void serviceStartupSecondaryPreparation() {
         if(!startupSecondaryPending_||!audioEngineStarted_||!mixerSessionStartupInspected_)return;
         loadSecondaryPreference();
-        if(!secondaryPreference_||!secondaryPreference_->prepare||vendorSafeRecoveryActive()||
-           engine_.hasRuntimeFxFault()) {cancelStartupSecondaryPreparation();return;}
+        if(!secondaryPreference_||!secondaryPreference_->prepare||vendorSafeRecoveryActive())
+            {cancelStartupSecondaryPreparation();return;}
         if(mixerSessionRecoveryPending_||startupFxGuard_||deviceApply_.busy()||catalog_.busy()||
            nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy()||logicalVendorEditor_||
            pendingRetainedFxCapture_||retainedOfflineFxActive_||directCallbackStalled_||
@@ -5330,7 +5332,7 @@ private:
     // edits in that workspace retain the same programme authorization.
     std::optional<SecondaryContinuity> retainedSecondaryContinuity() {
         if(nativeShowBusy_||studioBackupBusy_||pendingSecondaryStop_||
-           vendorSafeRecoveryActive()||engine_.hasRuntimeFxFault())return {};
+           vendorSafeRecoveryActive())return {};
         if(retainedOfflineFxActive_) {
             if(!secondaryContinuity_||!logicalMixer_.loaded()||logicalMixer_.readOnly())return {};
             const auto& parked=*secondaryContinuity_;
@@ -5375,7 +5377,7 @@ private:
         }
         if(secondaryContinuity_->epoch!=epoch||secondaryContinuity_->revision!=revision||
            nativeShowBusy_||studioBackupBusy_||retainedOfflineFxActive_||
-           pendingRetainedFxCapture_||engine_.hasRuntimeFxFault()||
+           pendingRetainedFxCapture_||vendorSafeRecoveryActive()||
            (!engine_.secondaryFaulted()&&!secondaryRetry_.pending())) {
             cancelSecondaryContinuity();
             return;
@@ -5429,7 +5431,7 @@ private:
         const auto& p=*pendingVendorStream_;
         if(engine_.dryRoutingLabEpoch()!=p.epoch||
            engine_.outputArmRevision()!=p.revision||nativeShowBusy_||studioBackupBusy_||
-           retainedOfflineFxActive_||pendingRetainedFxCapture_||engine_.hasRuntimeFxFault()){
+           retainedOfflineFxActive_||pendingRetainedFxCapture_||vendorSafeRecoveryActive()){
             pendingVendorStream_.reset();
             emitNotice("Additional output paused · enable it again when ready",true);
             return;
@@ -6968,6 +6970,10 @@ private:
             }))return "Mixer session IO worker unavailable";
             return {};
         }
+        // A known failed live FX cannot supply authoritative binary state.
+        // Reject before temporary output mute; logical/offline export above
+        // stays available and the last verified checkpoint is untouched.
+        if(engine_.hasRuntimeFxFault())return "Faulted VST3: saved mixer checkpoint preserved";
         // Only a CONTROL-approved installed session reaches the temporary
         // output capture fence; never move plugin capture to the audio callback.
         armix::session::MixerSessionDocument doc;
@@ -6987,7 +6993,7 @@ private:
             error=engine_.captureNativeMixerSession(doc,states);
             const auto mayResume=[&]{
                 return engine_.mayResumeCapturedMain(monitoring,epoch,revision,operatorOutputMuted_) &&
-                       !engine_.hasRuntimeFxFault();
+                       !vendorSafeRecoveryActive();
             };
             if(mayResume() && engine_.liveOutputArmFault(false).isEmpty() && mayResume())
                 engine_.setOutputMuted(false); // restore only the still-valid operator intent
@@ -7268,14 +7274,14 @@ private:
         auto& job=*pendingRackTransition_;
         if(!engine_.nativeTopologyMatches(job.epoch,job.revision)||
            static_cast<std::uint64_t>(monotonicMilliseconds())>=job.deadline||
-           engine_.hasRuntimeFxFault()){
+           (!job.committed&&engine_.hasRuntimeFxFault())){
             if(job.committed){
                 if(!engine_.allOutputsDisarmed()){
                     // A late callback receipt is not an operator STOP. Keep
                     // the installed revision, gate outputs and let the same
                     // verified MAIN/secondary continuation service resume.
                     if(engine_.nativeTopologyMatches(job.epoch,job.revision)&&
-                       !engine_.hasRuntimeFxFault()) {
+                       !vendorSafeRecoveryActive()) {
                         const bool resume=engine_.wantsMainContinuation()&&!operatorOutputMuted_;
                         const auto stream=engine_.captureSecondaryResumeIntent();
                         engine_.setOutputMuted(true);
@@ -13699,7 +13705,6 @@ private:
             runtimeFxFaultPollTick_=faultNow;
             const bool faulted=engine_.hasRuntimeFxFault();
             if(faulted&&!runtimeFxFaultNoticeSent_) {
-                autoMainEpoch_=0;
                 diagnostics_.record("VST3_RUNTIME_FAULT_LATCHED","Affected FX path muted; replace or remove the failed instance");
                 emitNotice("An FX threw during processing. Its path is muted. Remove/re-add the failed FX or open a verified mixer file; the saved checkpoint is preserved.",true);
             }
