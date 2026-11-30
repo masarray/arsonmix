@@ -221,8 +221,8 @@ int main(int argc,char** argv){
         juce::String originalGeneration,versionGeneration,readGeneration;
         assert(showStore.commit(doc,{binary},&originalGeneration).isEmpty());
         const auto original=armix::session::Codec::encode(doc);
-        auto changed=doc;changed.masterGain=.4f;changed.savedMs+=1000;
-        assert(showStore.commit(changed,{binary},&versionGeneration).isEmpty());
+        auto versionDocument=doc;versionDocument.masterGain=.4f;versionDocument.savedMs+=1000;
+        assert(showStore.commit(versionDocument,{binary},&versionGeneration).isEmpty());
         assert(versionGeneration!=originalGeneration);
         armix::session::MixerSessionDocument inspected,restoredDocument;
         std::vector<armix::shows::BinaryState> binaries;
