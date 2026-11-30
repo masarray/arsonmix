@@ -8044,7 +8044,14 @@ test("U2 physical bus candidates and overview respect existing logical reservati
  assert.deepEqual(deviceVM.outputChoices(snapshot).map(x=>x.left),[-1,2,6]);
  assert.equal(protocol.physicalOutputOverview(snapshot).find(x=>x.pair==="OUT 5/6").status,"RESERVED");
  const monitor=deviceVM.patchMatrix(snapshot,"output").rows.find(r=>r.name==="MONITOR");
- assert.equal(monitor.editable,false);assert.deepEqual(monitor.pair,[]);
+ assert.equal(monitor,undefined,"no unbound phantom physical MONITOR");
+ const savedMonitor={...snapshot,raw:{...raw,logicalOutputRegistry:{...raw.logicalOutputRegistry,
+   references:[{role:"MONITOR",portId:"8",state:"NEEDS_REMAP"}]}}};
+ const remap=deviceVM.patchMatrix(savedMonitor,"output").rows.find(r=>r.name==="MONITOR");
+ assert.equal(remap.editable,false);assert.deepEqual(remap.pair,[]);
+ assert.match(remap.state,/Broadcast · Needs remap/);
+ const physicalMonitor={...snapshot,raw:{...raw,physicalMonitorOutputs:[2,3]}};
+ assert.deepEqual(deviceVM.patchMatrix(physicalMonitor,"output").rows.find(r=>r.name==="MONITOR").pair,[2,3]);
  const installed={...snapshot,raw:{...raw,externalOutputs:[{channelId:"23",physicalLeft:4,physicalRight:5,status:"LIVE"}],
   logicalOutputRegistry:{...raw.logicalOutputRegistry,references:[{channelId:"23",portId:"8",role:"EXTERNAL",state:"RESOLVED"}]}}};
  const row=deviceVM.patchMatrix(installed,"output").rows.find(r=>r.id==="23");

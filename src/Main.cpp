@@ -1492,7 +1492,7 @@ private:
     std::optional<juce::AudioDeviceManager::AudioDeviceSetup> verifiedWasapiSetup_;
     armix::device::AudioContinuityRetry wasapiRecovery_;
     armix::device::CallbackProgressWatch callbackProgressWatch_;
-    bool directCallbackStalled_=false, feedbackMasterTripNotified_=false;
+    bool directCallbackStalled_=false, feedbackOutputTripNotified_=false;
 #if defined(_WIN32)
     HWND powerNoticeHwnd_=nullptr;
     bool actualSystemResumePending_=false;
@@ -4107,7 +4107,6 @@ private:
             engine_.setChannelMuted (bool (value));
         else if (name == "masterMute" && value.isBool()) {
             engine_.setMasterMuted (bool (value));
-            if (!bool(value)) feedbackMasterTripNotified_=false;
         }
         else if (name == "masterMono" && value.isBool())
             engine_.setMasterMono (bool (value));
@@ -4612,6 +4611,7 @@ private:
             return;
         }
         autoMainCheckedRevision_=revision;
+        feedbackOutputTripNotified_=false;
         engine_.setMonitorEnabled(true);
         mainAuthorizedEpoch_=engine_.dryRoutingLabEpoch();
         autoMainEpoch_=0;
@@ -10031,7 +10031,6 @@ private:
                 engine_.setMasterGainDb(static_cast<float>(numeric));
             else if(applied && name=="masterMute") {
                 engine_.setMasterMuted(bool(val));
-                if(!bool(val))feedbackMasterTripNotified_=false;
             }
             auto ack=std::make_unique<juce::DynamicObject>();
             ack->setProperty("requestId",requestId);
@@ -12749,6 +12748,8 @@ private:
                 fault=engine_.liveOutputArmFault();
             if (fault.isNotEmpty())protectKnownFeedbackLoop(fault);
             if (fault.isEmpty()) {
+                if(arm && engine_.diagnosticRoute()==armix::diagnostics::Route::normal)
+                    feedbackOutputTripNotified_=false;
                 setOutputHoldReason(arm?nullptr:"OPERATOR_STOP"); // explicit user control, not setup mute
                 autoMainEpoch_=0;
                 if(!arm)engine_.cancelAsioResetMonitorIntent();
@@ -13434,17 +13435,18 @@ private:
         }
     }
 
-    // Only a positively identified virtual-cable self-loop trips the true
-    // MASTER mute; an ordinary device/driver fault never touches that fader.
-    // Internal graph cycles are rejected by the existing native DAG compiler.
+    // A physical endpoint self-loop is an output admission failure, not
+    // an authored mixer control. Gate the unsafe primary endpoint only;
+    // preserve MASTER mute, desired RUNNING and independently admitted STREAM.
+    // The secondary endpoint has its own native feedback preflight.
     void protectKnownFeedbackLoop(const juce::String& fault) {
         if(!fault.contains("VB-Cable capture/playback self-loop"))return;
-        engine_.setMasterMuted(true);
-        if(!feedbackMasterTripNotified_) {
-            feedbackMasterTripNotified_=true;
-            diagnostics_.record("MASTER_FEEDBACK_AUTO_MUTE",
+        if(engine_.isMonitorEnabled())engine_.setOutputMuted(true);
+        if(!feedbackOutputTripNotified_) {
+            feedbackOutputTripNotified_=true;
+            diagnostics_.record("PRIMARY_FEEDBACK_OUTPUT_HELD",
                 "Identical VB-Cable capture/playback route detected");
-            emitNotice("Feedback loop detected. MASTER MUTE engaged; correct the input/output route.",true);
+            emitNotice("Feedback loop detected. Unsafe hardware output held; correct the input/output route.",true);
             emitApprovedNativeSnapshot();
         }
     }

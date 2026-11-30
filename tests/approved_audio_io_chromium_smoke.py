@@ -486,7 +486,9 @@ def verify_output_matrix_direct_patch(page,out):
     emit(page,"arMixStatus",{"secondaryOutputReady":True,"secondaryOutputArmed":True,
         "secondaryOutputName":"Realtek HD Audio","secondaryOutputFault":False})
     assert "Realtek HD Audio" in grid.locator("[data-secondary-endpoint]").inner_text()
-    assert grid.get_by_label("MON / STREAM device").input_value()=="Realtek HD Audio"
+    assert grid.locator("[data-secondary-endpoint] td").first.inner_text()=="STREAM"
+    assert "MONITOR" not in grid.locator("tbody tr > td:first-child").all_inner_texts()
+    assert grid.get_by_label("STREAM playback device").input_value()=="Realtek HD Audio"
     assert page.get_by_label("MAIN secondary monitor output").input_value()=="Realtek HD Audio"
     row=grid.locator("tbody tr").filter(has=page.get_by_label("CH03 assignment",exact=True))
     cells=row.locator(".armix-patch-cell")
@@ -896,7 +898,7 @@ def verify_main_monitor_shortcut(page,out):
     if latest and latest["requestId"]!=req["requestId"]:
         emit(page,"arMixSecondaryOutputInventory",{"requestId":latest["requestId"],
              "outputs":["CABLE Input","Speakers","USB DAC"]})
-    matrix_mon=page.get_by_label("MON / STREAM device",exact=True)
+    matrix_mon=page.get_by_label("STREAM playback device",exact=True)
     assert matrix_mon.input_value()=="USB DAC"
     matrix_mon.select_option("")
     stop=page.evaluate("()=>window.__actions.filter(a=>a.action==='secondaryOutputStop').at(-1)")

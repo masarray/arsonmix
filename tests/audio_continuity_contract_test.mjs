@@ -38,12 +38,16 @@ test('reconnect is to the exact previously selected endpoint without silent fall
   assert.doesNotMatch(main,/new juce::AudioDeviceManager/);
 });
 
-test('master mute is only automatic for a positively identified feedback self loop',()=>{
+test('feedback protection gates the unsafe primary endpoint without modifying authored controls or STREAM',()=>{
   const protector=main.split('void protectKnownFeedbackLoop(const juce::String& fault)')[1]
     .split('void changeListenerCallback')[0];
   assert.match(protector,/VB-Cable capture\/playback self-loop/);
-  assert.match(protector,/engine_\.setMasterMuted\(true\)/);
-  assert.doesNotMatch(protector,/engine_\.setOutputMuted\(true\)/);
+  assert.match(protector,/if\(engine_\.isMonitorEnabled\(\)\)engine_\.setOutputMuted\(true\)/);
+  assert.doesNotMatch(protector,/setMasterMuted|setMonitorEnabled|disarmSecondaryOutput|setOutputHoldReason/);
+  const gate=engine.split('void setOutputMuted (bool mute) noexcept')[1].split('bool isOutputMuted()')[0];
+  assert.match(gate,/monitor_\.store/);
+  assert.doesNotMatch(gate,/mainOutputIntent_|masterMute_|secondaryOutput_/);
+  assert.match(main,/feedbackOutputTripNotified_=false;\s*engine_\.setMonitorEnabled\(true\)/);
   const stopped=engine.split('void audioDeviceStopped() override')[1]
     .split('static void renderOriginalChannelOneGraph')[0];
   assert.doesNotMatch(stopped,/setMasterMuted/);

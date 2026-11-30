@@ -172,9 +172,11 @@
       const logical=snapshot.raw.logicalOutputRegistry;
       const ref=logical?.references?.find?.(r=>r.role==="MONITOR");
       const port=logical?.ports?.find?.(p=>p.id===ref?.portId);
-      rows.push({id:"physicalMonitorOutputs",name:"MONITOR",bus:true,editable:false,pending:false,
+      // Only a real saved logical MONITOR binding deserves a remap row.
+      // An unbound physical monitor is not a second playback destination.
+      if(port)rows.push({id:"physicalMonitorOutputs",name:"MONITOR",bus:true,editable:false,pending:false,
         choices:[],pair:[],cells:pins.map(()=>""),selected:"",
-        state:port?port.name+" · Needs remap":"No separate ASIO MON bus · see MON / STREAM endpoint"});
+        state:port.name+" · Needs remap"});
     }
     if(!input&&live&&snapshot.raw.secondaryMainOnly===true&&
        snapshot.raw.physicalMainOutputs?.length===0&&snapshot.raw.physicalMonitorOutputs?.length===2)

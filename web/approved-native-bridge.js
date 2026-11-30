@@ -3775,16 +3775,16 @@
     if(side==="output"){
       const mon=protocol.secondaryOutputView(next,extraLive);
       const tr=body.insertRow();tr.dataset.secondaryEndpoint="true";
-      const name=tr.insertCell();name.textContent="MON / STREAM";
+      const name=tr.insertCell();name.textContent="STREAM";
       const pins=tr.insertCell();pins.colSpan=model.pins.length;
       pins.textContent=(mon.name||extraPreferred||(extraHasSaved?"Saved endpoint unavailable":"None"))+
         " · WASAPI · "+(mon.state==="DISCONNECTED"&&extraHasSaved?"SAVED / OFF":mon.state);
       pins.ariaDescription="Separate Windows playback endpoint, not an ASIO hardware pin";
       const mode=tr.insertCell();
       const endpoint=document.createElement("select");endpoint.dataset.mainMonitor="true";
-      endpoint.setAttribute("aria-label","MON / STREAM device");mode.append(endpoint);
+      endpoint.setAttribute("aria-label","STREAM playback device");mode.append(endpoint);
       const action=tr.insertCell(),settings=document.createElement("button");
-      settings.type="button";settings.textContent="MON settings";settings.disabled=busy||!!extraPending;
+      settings.type="button";settings.textContent="Playback settings";settings.disabled=busy||!!extraPending;
       settings.onclick=()=>openAdditionalOutput();
       action.append(settings);
     }
