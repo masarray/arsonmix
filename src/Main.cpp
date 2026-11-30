@@ -13195,6 +13195,14 @@ private:
     void observeNativeCallbackHeartbeat() {
         const auto now=monotonicMilliseconds();
         const auto count=engine_.directCallbackCount();
+        // A vendor modal loop may re-enter this timer while the CONTROL
+        // transaction owns the driver. Observe only atomic render progress:
+        // no device/COM/plugin query, sink change or nested lifecycle call.
+        // The normal tick will publish liveness and recovery side effects.
+        if(deviceApply_.busy()) {
+            callbackProgressWatch_.observe(now,count,false,engine_.directCallbackInFlight());
+            return;
+        }
         const auto wasStalled=directCallbackStalled_;
         auto* device=engine_.devices().getCurrentAudioDevice();
         const bool eligible=device&&device->isOpen()&&engine_.directRouteAuthorized()&&
@@ -13437,7 +13445,10 @@ private:
 #endif
         servicePendingPhysicalBusPatch();
         serviceRackTransition();
-        if(deviceApply_.busy())return; // a vendor modal loop may re-enter JUCE
+        if(deviceApply_.busy()) {
+            observeNativeCallbackHeartbeat(); // atomic-only during nested vendor dispatch
+            return;
+        }
         if(pendingSecondaryStop_) {
             auto stop=std::move(*pendingSecondaryStop_);
             pendingSecondaryStop_.reset();

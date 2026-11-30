@@ -275,7 +275,7 @@ test('physical bus remap waits for AUDIO fade receipt with bounded CONTROL lease
  assert.ok(engine.indexOf('busPatchEnvelope_.process(outputs,outputChannels')<engine.indexOf('secondaryOutput_.publish(secondaryTicket,nativeMain[0],nativeMain[1],samples)'));
  assert.ok(engine.indexOf('secondaryOutput_.publish(secondaryTicket,nativeMain[0],nativeMain[1],samples)')<engine.indexOf('busPatchEnvelope_.acknowledge(patchFade)'));
  // Service both transitions before the busy-lease return.
- assert.match(main,/servicePendingPhysicalBusPatch\(\);\s*serviceRackTransition\(\);\s*if\(deviceApply_\.busy\(\)\)return/);
+ assert.match(main,/servicePendingPhysicalBusPatch\(\);\s*serviceRackTransition\(\);\s*if\(deviceApply_\.busy\(\)\)\s*\{\s*observeNativeCallbackHeartbeat\(\);[^\n]*\n\s*return;/);
 });
 
 test('integrated FIELD serializes physical bus remap with FX rack file operations',()=>{
@@ -889,4 +889,14 @@ test('unchanged verified live ASIO Apply never interrupts MAIN or STREAM',()=>{
  assert.match(proof,/accepted\.frames==live\.frames/);
  assert.match(proof,/matchesSessionDevice\(pins\)/);
  assert.match(proof,/dryRoutingLab_\.epoch\(\)==ep/);
+});
+
+test('nested vendor modal loop observes held render owner without reentering the driver',()=>{
+ const watch=main.split('void observeNativeCallbackHeartbeat()')[1].split('void serviceWasapiDeviceContinuity()')[0];
+ const busy=watch.split('if(deviceApply_.busy()) {')[1].split('const auto wasStalled=')[0];
+ assert.match(busy,/callbackProgressWatch_\.observe\(now,count,false,engine_\.directCallbackInFlight\(\)\)/);
+ assert.match(busy,/return;/);
+ assert.doesNotMatch(busy,/devices\(|isOpen\(|secondary|diagnostics_|directCallbackStalled_/);
+ assert.ok(watch.indexOf('if(deviceApply_.busy())')<watch.indexOf('engine_.devices()'));
+ assert.match(main,/if\(deviceApply_\.busy\(\)\)\s*\{\s*observeNativeCallbackHeartbeat\(\);[^\n]*\n\s*return;/);
 });
