@@ -196,6 +196,14 @@ class ApprovedNativeGuiBundleTests(unittest.TestCase):
                 self.assertEqual((out / "assets" / name).read_bytes(), button)
             # Stage D uses ONE compiled CSSOM for both Pages and WebView2.
             self.assertEqual(native.count('<link rel="stylesheet"'), 1)
+            # Limiter reuses the original meter rules in its native-only style,
+            # never as a second global stylesheet or modified approved Pages CSS.
+            self.assertFalse((out / "assets" / "limiter-mixer-meter.css").exists())
+            limiter = (out / "assets" / "mixer-native-limiter.js").read_text("utf-8")
+            self.assertIn('style.textContent=', limiter)
+            self.assertIn('#mxNativeLimiter .meter-box', limiter)
+            self.assertIn('assets/limiter-InterVariable.woff2', limiter)
+            self.assertNotIn("assets/mixer-native-limiter.js", approved)
             self.assertIn('assets/arsonmix-approved-runtime.css?sha=', native)
             self.assertNotIn('href="assets/mixer-control-keys.css', native)
             self.assertNotIn('href="assets/mixer-wire-dots.css', native)

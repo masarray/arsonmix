@@ -4,6 +4,8 @@ on:
     branches: [feat/native-limiter-isolated-20261130]
     paths:
       - 'web/mixer-native-limiter.js'
+      - 'scripts/build_approved_native_gui.py'
+      - 'tests/approved_native_gui_bundle_test.py'
       - 'tests/approved_native_limiter_smoke.py'
       - 'src/NativeLimiterWebControl.h'
       - '.github/workflows/native-limiter-webgui.yml'
