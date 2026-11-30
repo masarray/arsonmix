@@ -1857,6 +1857,9 @@ private:
         armix::device::NativeDirectRestoreCoordinator::service(
             directRestore_,lastDirectRestoreError_,deviceSettingsDirty_,
             monotonicMilliseconds(),engine_,
+            [this]() noexcept {
+                return !automaticDriverLifecycleBlocked()&&!engine_.directCallbackInFlight();
+            },
             [this]() -> std::optional<juce::String> {
                 // The independent fault can be latched by this very tick.
                 // Its render adapter stops admitting DSP once faulted, so

@@ -17,8 +17,10 @@ CANON=ROOT/'site/preview-v2/index.html'
 
 def css_for(el):
     return el.evaluate("""e=>{
-      const s=getComputedStyle(e),r=e.getBoundingClientRect();
+      const s=getComputedStyle(e),p=getComputedStyle(e,'::after'),r=e.getBoundingClientRect();
       return {background:s.backgroundImage, face:s.backgroundColor, shadow:s.boxShadow,transform:s.transform,
+        painted:p.backgroundImage, paintedShadow:p.boxShadow, travel:s.getPropertyValue('--glass-travel').trim(),
+        paintPointer:p.pointerEvents, paintTop:p.top, glass:s.getPropertyValue('--glass-fill').trim(),
         w:r.width,h:r.height,x:r.x,y:r.y,color:s.color,
         focus:document.activeElement===e,pressed:e.getAttribute('aria-pressed')};
     }""")
@@ -49,11 +51,16 @@ def check_page(browser,path,label):
     })""")
     bounds=action.bounding_box()
     page.mouse.move(bounds['x']+bounds['width']/2,bounds['y']+bounds['height']/2)
+    hover=css_for(action)
     page.mouse.down()
     during=css_for(action)
-    assert during['face']=='rgba(75, 182, 206, 0.15)',(
-        label,'momentary V6 cyan press missing',during)
-    assert during['face']!=before['face'],(label,'momentary press invisible',during)
+    # V6 premium ribbon paints the moving face on ::after. The semantic
+    # hit target stays stationary; compare against hover, not just rest.
+    assert during['face']==before['face'] and during['paintPointer']=='none', (label,during)
+    assert hover['travel']=='0px' and during['travel']!='0px' and during['paintTop']!=hover['paintTop'],(
+        label,'momentary tactile travel missing',hover,during)
+    assert during['painted']!=hover['painted'] and during['paintedShadow']!=hover['paintedShadow'],(
+        label,'momentary pressed face invisible',hover,during)
     assert during['transform']=='none',(label,'button moved on press',during)
     assert (during['w'],during['h'],during['x'],during['y'])==(
             before['w'],before['h'],before['x'],before['y']),(
@@ -61,7 +68,7 @@ def check_page(browser,path,label):
     page.mouse.up()
     page.mouse.move(10, 100)
     released=css_for(action)
-    assert released['background']==before['background'] and released['face']==before['face'],(
+    assert released['background']==before['background'] and released['face']==before['face'] and released['painted']==before['painted'] and released['travel']=='0px',(
         label,'action remained ON after mouse release',before,released)
     assert not released['focus'],(label,'mouse focus-scroll was not prevented')
     assert page.evaluate("""()=>({
@@ -70,9 +77,9 @@ def check_page(browser,path,label):
     })""")==position,(label,'viewport shifted after clicking action')
     page.locator('#ribbon-tab-mixer').click()
     fx_view=css_for(page.locator('#fxView'))
-    assert fx_view['pressed']=='true' and fx_view['face']=='rgb(65, 103, 118)',(label,fx_view)
+    assert fx_view['pressed']=='true' and fx_view['face']=='rgb(40, 73, 87)' and 'linear-gradient' in fx_view['background'],(label,fx_view)
     safety=css_for(page.locator('#globalFxToggle'))
-    assert safety['face']=='rgba(70, 183, 137, 0.125)',(label,safety)
+    assert safety['pressed']=='true' and safety['glass']=='#193c2f' and 'linear-gradient' in safety['painted'],(label,safety)
     # Real application latch with its REQUIRED WIRE source context; do not
     # weaken toggleDirectMain() or fake its aria-pressed state in the test.
     body=page.locator('.console-body')

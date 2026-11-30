@@ -30,10 +30,10 @@ public:
         obj->setProperty("directRestorePending",pending);
     }
 
-    template<class Engine,class Restore,class Diagnostic,class Notice>
+    template<class Engine,class CanAttempt,class Restore,class Diagnostic,class Notice>
     static void service(Gate& gate,juce::String& previousError,
                         bool& settingsDirty,std::uint64_t nowMs,
-                        Engine& engine,Restore&& restore,Diagnostic&& record,Notice&& notify) {
+                        Engine& engine,CanAttempt&& canAttempt,Restore&& restore,Diagnostic&& record,Notice&& notify) {
         // Control thread only. Polling observes independent callback atomic
         // progress but never executes or blocks inside either audio callback.
         engine.pollIndependentClockHealth(nowMs);
@@ -48,7 +48,10 @@ public:
                    juce::String(static_cast<juce::int64>(generation)));
             snapshot=gate.snapshot();
         }
-        if(!gate.due(snapshot.generation,nowMs))return;
+        if(!gate.due(snapshot.generation,nowMs)||!canAttempt())return;
+        // status() reads the native device and may reclaim retired FX.
+        // Never collect full diagnostics while a non-returning callback
+        // still owns vendor state. Recheck inside restore before mutation.
 
         const bool wasIndependent=engine.independentClockActive();
         const auto stateBeforeRestore=engine.status();

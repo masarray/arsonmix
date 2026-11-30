@@ -185,3 +185,10 @@ test('retained workspace authority is published only after durable HEAD commit',
   assert.match(main,/pendingRetainedFxCapture_ && !pendingRetainedFxCapture_->committing/);
   assert.match(main,/finishForShutdown\(logicalVendorEditor_\.has_value\(\) \|\|/);
 });
+
+test('a held primary render defers even device and FX diagnostic readback',()=>{
+  assert.ok(coordinator.indexOf('!canAttempt()')<coordinator.indexOf('engine.status()'));
+  assert.ok(coordinator.indexOf('engine.status()')<coordinator.indexOf('const auto attempted=restore()'));
+  const service=main.slice(main.indexOf('void serviceDirectRestore()'),main.indexOf('void emitNotice',main.indexOf('void serviceDirectRestore()')));
+  assert.match(service,/return !automaticDriverLifecycleBlocked\(\)&&!engine_\.directCallbackInFlight\(\)/);
+});
