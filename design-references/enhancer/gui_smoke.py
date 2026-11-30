@@ -13,7 +13,11 @@ with sync_playwright() as pw:
   page.wait_for_function("document.querySelector('#amount output').textContent==='65%'")
   page.evaluate("document.fonts.ready")
   assert page.evaluate("Array.from(document.fonts).some(f=>f.family==='Inter'&&f.status==='loaded')")
-  assert page.locator(".dial-label").first.evaluate("(e)=>getComputedStyle(e).fontFamily.startsWith('Inter')&&Number(getComputedStyle(e).fontWeight)>=700")
+  assert page.locator(".dial-label").first.evaluate("(e)=>getComputedStyle(e).fontFamily.startsWith('Inter')&&Number(getComputedStyle(e).fontWeight)===600")
+  assert page.evaluate("Array.from(document.fonts).some(f=>f.family.replaceAll('\\"','')==='Enhancer Digital'&&f.status==='loaded')")
+  assert page.locator("#amount output").evaluate("(e)=>getComputedStyle(e).fontFamily.includes('Enhancer Digital')&&getComputedStyle(e).fontWeight==='400'")
+  assert page.locator("#meter-level").evaluate("(e)=>getComputedStyle(e).fontFamily.includes('Enhancer Digital')")
+  assert page.locator("#trimDb output").evaluate("(e)=>getComputedStyle(e).fontFamily.includes('Enhancer Digital')")
   assert page.locator(".face").evaluate("(e)=>getComputedStyle(e).backgroundImage.includes('brushed-metal.jpg')")
   assert page.locator("#power").evaluate("(e)=>e.getBoundingClientRect().width===26&&e.getBoundingClientRect().height===24")
   assert page.locator("#close").evaluate("(e)=>e.getBoundingClientRect().width===24&&e.getBoundingClientRect().height===24")
@@ -43,7 +47,13 @@ with sync_playwright() as pw:
   }""")
   assert page.evaluate("""()=>{
     const a=document.querySelector('#power').getBoundingClientRect(),b=document.querySelector('#close').getBoundingClientRect();
-    return Math.abs(b.left-a.right-5)<.5&&Math.abs(a.top-b.top)<.5
+    return Math.abs(b.left-a.right-10)<.5&&Math.abs(a.top-b.top)<.5
+  }""")
+  assert page.evaluate("""()=>{
+    const b=s=>document.querySelector(s).getBoundingClientRect();
+    return b('.tube-module').right<=b('.tone').left+.5 &&
+      b('.tone').right<=b('.main-control').left+.5 &&
+      b('.main-control').right<=b('.output').left+.5;
   }""")
   assert page.locator(".unit").inner_text().count("ARSONMIX")==1
   assert all(x not in page.locator(".unit").inner_text() for x in ["DEMO","DESIGN PREVIEW","SMART PROTECT","ZERO ADDED LATENCY","ArSonMix"])
@@ -51,7 +61,7 @@ with sync_playwright() as pw:
   assert page.locator(".meter-recess .meter-glass .meter-box").count()==1
   assert page.evaluate("""()=>[...document.querySelectorAll('.lcd-recess,.meter-recess')].every(e=>{
     const g=e.firstElementChild,r=e.getBoundingClientRect(),s=g.getBoundingClientRect();
-    return s.left-r.left>=3&&r.right-s.right>=3&&getComputedStyle(g,'::after').pointerEvents==='none';
+    return s.left-r.left>=3&&r.right-s.right>=3&&getComputedStyle(g,'::after').pointerEvents==='none'&&getComputedStyle(g,'::after').backgroundImage==='none';
   })""")
   assert page.locator("#bypass-shade").is_hidden()
   page.locator("#power").click()
@@ -107,4 +117,4 @@ with sync_playwright() as pw:
  page.close()
  browser.close()
 server.shutdown()
-print("PASS isolated GUI: canonical Power/Close geometry and lifecycle, loaded Inter bold, brushed asset, canonical BYPASSED shade, aligned instrument centers, 5px chrome gap, recessed glass and illustrative meter, LED/pointer 0/50/65/100 alignment, depth layers, accepted-state heater, reduced motion, transition widths 640/800/841 and compact viewport, PNG material, preset/keyboard/drag/toggle, 100/125/150% DPR. Local simulated control only.")
+print("PASS isolated GUI: canonical Power/Close geometry and lifecycle, loaded Inter bold, brushed asset, canonical BYPASSED shade, aligned instrument centers, 10px chrome gap, right master, local digital font, clean glass, recessed glass and illustrative meter, LED/pointer 0/50/65/100 alignment, depth layers, accepted-state heater, reduced motion, transition widths 640/800/841 and compact viewport, PNG material, preset/keyboard/drag/toggle, 100/125/150% DPR. Local simulated control only.")

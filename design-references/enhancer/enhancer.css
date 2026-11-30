@@ -1,20 +1,21 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 @font-face{font-family:Inter;src:url("InterVariable.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
-:root{color-scheme:dark;font-family:Inter,"Segoe UI",Arial,sans-serif;font-weight:650;background:#17191a;color:#c8c3b7;font-synthesis:none}
+@font-face{font-family:"Enhancer Digital";src:url("DSEG7Classic-Regular.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap;unicode-range:U+002D,U+002E,U+0030-0039,U+2212}
+:root{color-scheme:dark;font-family:Inter,"Segoe UI",Arial,sans-serif;font-weight:550;background:#17191a;color:#c8c3b7;font-synthesis:none}
 *{box-sizing:border-box}body{margin:0;min-width:360px;min-height:100vh;display:grid;place-items:center}
 main{width:min(100%,900px);padding:18px}
 .unit{position:relative;isolation:isolate;border:1px solid #50504b;border-radius:7px;overflow:hidden;background:#151515;box-shadow:0 23px 65px #000b,0 2px 5px #000,inset 0 1px #777}
-.head{height:51px;display:grid;grid-template-columns:1fr minmax(170px,265px) 1fr;align-items:center;gap:16px;padding:0 23px;background:linear-gradient(#292a29,#151616);border-bottom:1px solid #000;box-shadow:inset 0 1px #50514e}
-.brand{display:flex;flex-direction:column;gap:2px;line-height:1}.brand span{font-size:10px;letter-spacing:.06em;color:#99998d}.brand b{font-size:18px;font-weight:800;letter-spacing:.09em;color:#e8d7ac;text-shadow:0 1px 1px #000}
+.head{height:51px;display:grid;grid-template-columns:1fr minmax(170px,265px) 1fr;align-items:center;gap:16px;padding:0 23px;background:linear-gradient(#202121,#101111);border-bottom:1px solid #000;box-shadow:inset 0 1px #3a3b38}
+.brand{display:flex;flex-direction:column;gap:2px;line-height:1}.brand span{font-size:10px;letter-spacing:.06em;color:#99998d}.brand b{font-size:18px;font-weight:650;letter-spacing:.09em;color:#e8d7ac;text-shadow:0 1px 1px #000}
 .preset{height:29px;display:grid;grid-template-columns:27px 1fr 27px;align-items:center;border:1px solid #927341;border-radius:3px;background:#0e0f0e;box-shadow:inset 0 1px 6px #000,0 1px #545147}
 button,select{font:inherit;color:inherit}button{cursor:pointer}button:disabled{cursor:default;opacity:.43}
 .preset button,.preset select{height:100%;min-width:0;border:0;background:transparent;color:#d1b77b}.preset button{font-size:22px;line-height:1}.preset select{appearance:none;text-align:center;font-size:12px;color:#eee6d5;padding:0 2px;cursor:pointer}.preset option{background:#181818;color:#e2d7be}
 .mark{justify-self:end;display:flex;align-items:center;gap:7px;font-size:9px;letter-spacing:.18em;color:#8f8c81}.mark i{height:5px;width:5px;border-radius:50%;background:#c6a46c;box-shadow:0 0 4px #c6a46c66}
-.face{position:relative;display:grid;grid-template-columns:116px 139px minmax(0,1fr) 96px;align-items:stretch;min-height:238px;padding:16px 23px 16px;background:linear-gradient(103deg,#050708e3,#0a0b0bc9 44%,#07090ad4 76%,#050607e9),url("brushed-metal.jpg") center/cover no-repeat,#111313;box-shadow:inset 0 1px #555,inset 0 -1px #090909}
+.face{position:relative;display:grid;grid-template-columns:116px minmax(0,1fr) 139px 96px;align-items:stretch;min-height:238px;padding:16px 23px 16px;background:linear-gradient(103deg,#050708e3,#0a0b0bc9 44%,#07090ad4 76%,#050607e9),url("brushed-metal.jpg") center/cover no-repeat,#111313;box-shadow:inset 0 1px #555,inset 0 -1px #090909}
 .screw{position:absolute;width:7px;height:7px;border-radius:50%;background:conic-gradient(from 25deg,#745321,#e9d69a,#6d4c20,#e9ce8a,#745321);box-shadow:0 1px 2px #000}.screw:after{content:"";position:absolute;left:1px;top:3px;width:5px;height:1px;background:#58401e;transform:rotate(-36deg)}.tl{top:8px;left:8px}.tr{top:8px;right:8px}.bl{bottom:8px;left:8px}.br{bottom:8px;right:8px}
 .tube-module,.main-control,.tone,.output{display:flex;flex-direction:column;align-items:center;min-width:0}
-.main-control{border-right:1px solid #0e0f0f;box-shadow:1px 0 #3b3b37}.tone{padding:0 12px}.tone-row{margin:0;transform:none}.output{border-left:1px solid #0e0f0f;box-shadow:-1px 0 #3b3b37}
-.engrave{font-size:9px;font-weight:700;letter-spacing:.10em;color:#c9c5bb;text-shadow:0 1px #000;white-space:nowrap;margin:0;align-self:center}
+.main-control{border-left:1px solid #0e0f0f;box-shadow:-1px 0 #3b3b37}.tone{padding:0 12px}.tone-row{margin:0;transform:none}.output{border-left:1px solid #0e0f0f;box-shadow:-1px 0 #3b3b37}
+.engrave{font-size:9px;font-weight:600;letter-spacing:.10em;color:#c9c5bb;text-shadow:0 1px #000;white-space:nowrap;margin:0;align-self:center}
 .rule{width:100%;display:flex;align-items:center;gap:9px}.rule:before,.rule:after{content:"";height:1px;background:#49443a;flex:1}
 .tone-row,.tone-notes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;gap:5px;align-items:center}
 .dial{--diameter:91px;display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}.dial.hero{--diameter:112px;margin:0}.knob{position:relative;width:var(--diameter);height:var(--diameter);flex:none;padding:0;border:0;background:transparent;touch-action:none;outline-offset:3px;cursor:ns-resize}
@@ -42,8 +43,8 @@ button,select{font:inherit;color:inherit}button{cursor:pointer}button:disabled{c
 .tube-state i{display:block;width:5px;height:5px;border-radius:50%;background:#48433a}
 .tube-module[data-hot="true"] .tube-state i{background:#e5a25b;box-shadow:0 0 4px #d77c41}
 @media(prefers-reduced-motion:reduce){.tube-heat,.tube-ambient{transition:none}}
-.read{display:block;font-size:13px;color:#90d3f9;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1;min-width:38px;text-align:center;letter-spacing:.035em}
-.hero .read{font-size:17px;font-weight:750;color:#b1e7ff}.dial-label{font-size:11px;font-weight:750;letter-spacing:.07em;color:#e2ded3;text-shadow:0 1px #000;line-height:1.1}.hero .dial-label{font-size:13px;letter-spacing:.14em}
+.read{display:block;font-family:"Enhancer Digital",Inter,sans-serif;font-size:15px;color:#90d3f9;font-weight:400;font-variant-numeric:tabular-nums;line-height:1.1;min-width:38px;text-align:center;letter-spacing:.035em}
+.hero .read{font-size:19px;font-weight:400;color:#b1e7ff}.dial-label{font-size:11px;font-weight:600;letter-spacing:.07em;color:#e2ded3;text-shadow:0 1px #000;line-height:1.1}.hero .dial-label{font-size:13px;letter-spacing:.14em}
 .subline{font-size:8px;color:#969185;letter-spacing:.11em;white-space:nowrap;text-shadow:0 1px #000;margin-top:auto;padding-top:10px;text-align:center}.tone-notes{padding-top:10px;margin-top: auto}
 /* Canonical mixer-meter-display.css owns the actual optical cells and color ramp.
    This feature owns only placement and clearly labeled illustrative values. */
@@ -51,26 +52,26 @@ button,select{font:inherit;color:inherit}button{cursor:pointer}button:disabled{c
 .meter-demo .strip{width:70px;display:block}
 .meter-demo .meter-box{height:165px!important;margin:0!important}
 .meter-legend{width:70px;display:flex;gap:8px;padding-left:9px;margin:4px 0 2px;font-size:9px;color:#c0cdd1}
-.level{font-size:9px;color:#b3d0dd;margin-top:3px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.foot{height:49px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:15px;padding:0 23px;align-items:center;border-top:1px solid #45443f;background:linear-gradient(#222322,#151615)}
+.level{font-family:"Enhancer Digital",Inter,sans-serif;font-weight:400;font-size:10px;color:#b3d0dd;margin-top:3px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.foot{height:49px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:15px;padding:0 23px;align-items:center;border-top:1px solid #363632;background:linear-gradient(#191a19,#101110)}
 .switch,.bypass{font-size:10px;letter-spacing:.08em;background:#121312;border:1px solid #4d4b43;border-radius:3px;padding:7px 10px;white-space:nowrap;box-shadow:inset 0 1px #000,0 1px #34352e}.switch{justify-self:start;color:#d9d1bd;display:flex;align-items:center;gap:5px;padding:5px 7px}.lamp{display:inline-block;width:7px;height:7px;margin-right:0;background:#3c3d36;border:1px solid #626052;border-radius:50%}.switch[aria-pressed=true] .lamp{background:#d1b36f;border-color:#e9c98a;box-shadow:0 0 5px #d1b36f88}
-#state{font-size:12px;font-weight:800;letter-spacing:.19em;color:#b5aea0;white-space:nowrap;text-align:center}
-.trim{--diameter:36px;display:grid;justify-self:end;grid-template-columns:auto auto;grid-template-rows:20px 12px;column-gap:5px;row-gap:0}.trim .knob{grid-row:1/3}.trim .read{font-size:10px;text-align:center;min-width:44px}.trim .dial-label{font-size:8px;letter-spacing:.08em}
+#state{font-size:12px;font-weight:650;letter-spacing:.19em;color:#b5aea0;white-space:nowrap;text-align:center}
+.trim{--diameter:36px;display:grid;justify-self:end;grid-template-columns:auto auto;grid-template-rows:20px 12px;column-gap:5px;row-gap:0}.trim .knob{grid-row:1/3}.trim .read{font-size:11px;text-align:center;min-width:44px}.trim .dial-label{font-size:8px;letter-spacing:.08em}
 .note{margin:12px 0 0;text-align:center;color:#8d8d86;font-size:10px;letter-spacing:.04em}
 button:focus-visible,select:focus-visible{outline:1px solid #85d6ff}
-@media(max-width:840px){main{padding:10px}.face{grid-template-columns:88px 104px minmax(0,1fr) 92px;padding:19px 15px}.dial{--diameter:61px}.dial.hero{--diameter:92px}.tone{padding:0 8px}.head,.foot{padding-left:15px;padding-right:15px;gap:8px}.tone-notes{font-size:7px}.mark{font-size:8px}.trim{--diameter:36px}}
-@media(max-width:630px){.head{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) auto;gap:7px}.mark{display:none}.face{grid-template-columns:100px 1fr 92px;gap:12px;min-height:0}.tube-module{grid-column:1;grid-row:1}.main-control{grid-column:2;grid-row:1;border:0;box-shadow:none}.tone{grid-row:2;grid-column:1/4;padding:0}.output{grid-column:3;grid-row:1}.tone-row,.tone-notes{gap:3px}.dial{--diameter:65px}.foot{grid-template-columns:1fr 1fr 1fr}.trim{--diameter:31px}.subline{white-space:normal}}
+@media(max-width:840px){main{padding:10px}.face{grid-template-columns:88px minmax(0,1fr) 104px 92px;padding:19px 15px}.dial{--diameter:61px}.dial.hero{--diameter:92px}.tone{padding:0 8px}.head,.foot{padding-left:15px;padding-right:15px;gap:8px}.tone-notes{font-size:7px}.mark{font-size:8px}.trim{--diameter:36px}}
+@media(max-width:630px){.head{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) auto;gap:7px}.mark{display:none}.face{grid-template-columns:100px 1fr 92px;gap:12px;min-height:0}.tube-module{grid-column:1;grid-row:2}.main-control{grid-column:2;grid-row:2;border:0;box-shadow:none}.tone{grid-row:1;grid-column:1/4;padding:0}.output{grid-column:3;grid-row:2}.tone-row,.tone-notes{gap:3px}.dial{--diameter:65px}.foot{grid-template-columns:1fr 1fr 1fr}.trim{--diameter:31px}.subline{white-space:normal}}
 
 @media(max-width:420px){.face{grid-template-columns:77px minmax(0,1fr) 86px;gap:8px;padding:17px 10px}.tube-module{padding-right:4px}.tube-pair{height:110px}.tone .dial{--diameter:59px}.foot{gap:5px;padding:0 10px}.switch,.bypass{padding:6px 7px}.brand b{font-size:12px;letter-spacing:.04em}.head{padding:0 10px}}
 
-.header-actions{display:flex;justify-self:end;flex:0 0 auto;width:55px;justify-content:flex-end;align-items:center;gap:5px;min-width:0}.header-actions .armix-builtin-fx-close{margin-inline-start:0!important}.header-actions .mark{margin-right:3px;white-space:nowrap;letter-spacing:.06em;font-weight:650}
+.header-actions{display:flex;justify-self:end;flex:0 0 auto;width:60px;justify-content:flex-end;align-items:center;gap:10px;min-width:0}.header-actions .armix-builtin-fx-close{margin-inline-start:0!important}.header-actions .mark{margin-right:3px;white-space:nowrap;letter-spacing:.06em;font-weight:650}
 .foot-caption{font-size:8px;letter-spacing:.05em;white-space:nowrap;color:#a6a49a;font-weight:650}
 .unit[hidden],#closed-preview[hidden]{display:none!important}
 #closed-preview{display:flex;gap:15px;align-items:center;justify-content:center;padding:14px;color:#c5c9c9;font-size:12px}
 #reopen{background:#1f353f;border:1px solid #557d8e;border-radius:4px;padding:6px 10px}
 .unit[data-enabled=false] .tube-state i{background:#48433a;box-shadow:none}
 @media(max-width:840px){.header-actions .mark{display:none}}
-@media(max-width:420px){.foot-caption{font-size:7px;letter-spacing:0}.foot{grid-template-columns:1fr 1fr 1fr}.preset{grid-template-columns:18px minmax(0,1fr) 18px}.preset select{font-size:10px}.preset button{font-size:18px}.header-actions{gap:5px}}
+@media(max-width:420px){.foot-caption{font-size:7px;letter-spacing:0}.foot{grid-template-columns:1fr 1fr 1fr}.preset{grid-template-columns:18px minmax(0,1fr) 18px}.preset select{font-size:10px}.preset button{font-size:18px}.header-actions{gap:10px}}
 
 /* One physical centerline for the instrument row. Tube and rotary centers
    share a fixed 132px row; display and engraving are independent rows. */
@@ -83,18 +84,18 @@ button:focus-visible,select:focus-visible{outline:1px solid #85d6ff}
 .tone-row{grid-template-rows:1fr;align-items:stretch}
 .output{justify-content:center;gap:7px}
 .output .engrave{margin:0}
-.lcd-recess,.meter-recess{position:relative;isolation:isolate;min-width:0;border:1px solid #080b0c;border-radius:4px;padding:3px;background:linear-gradient(155deg,#0a0c0d,#1b2021 55%,#363d3d);box-shadow:inset 1px 2px 3px #000d,0 1px 0 #a4aca24d}
-.lcd-glass,.meter-glass{position:relative;display:grid;place-items:center;min-width:0;isolation:isolate;border:1px solid #657b83;border-radius:2px;background:linear-gradient(#08151d,#0a2029);box-shadow:inset 0 1px 3px #000c,0 1px 1px #0009;overflow:hidden}
-.lcd-glass{min-width:48px;height:20px;padding:0 3px}
-.hero .lcd-glass{min-width:60px;height:23px}
-.lcd-glass::after,.meter-glass::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:7;border-radius:inherit;background:linear-gradient(180deg,#dff6ff17,transparent 23%,transparent 84%,#c0e9ef0b),linear-gradient(110deg,#d8f2f51c 0%,#e1f3f70b 18%,transparent 38%);box-shadow:inset 0 1px #e6f6ff69,inset 1px 0 #daeef32e,inset -1px 0 #0009,inset 0 -1px #bad9e62e}
-.lcd-glass .read{min-width:0;position:relative;z-index:1;line-height:1;color:#a9e7ff;text-shadow:0 0 4px #45b7ff39}
-.trim .lcd-recess{padding:2px}.trim .lcd-glass{height:15px;min-width:49px}.trim .knob{align-self:center}
+.lcd-recess,.meter-recess{position:relative;isolation:isolate;min-width:0;border:1px solid #080b0c;border-radius:4px;padding:3px;background:#171b1c;box-shadow:inset 0 1px 2px #000c,0 1px 0 #838a8040}
+.lcd-glass,.meter-glass{position:relative;display:grid;place-items:center;min-width:0;isolation:isolate;border:1px solid #34474f;border-radius:2px;background:#08171e;box-shadow:inset 0 1px 1px #000a,0 1px 1px #0008;overflow:hidden}
+.lcd-glass{min-width:52px;height:20px;padding:0 3px}
+.hero .lcd-glass{min-width:66px;height:23px}
+.lcd-glass::after,.meter-glass::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:7;border-radius:inherit;background:none;box-shadow:inset 0 1px #a5cad13d}
+.lcd-glass .read{min-width:0;position:relative;z-index:1;line-height:1;color:#a9e7ff;text-shadow:none}
+.trim .lcd-recess{padding:2px}.trim .lcd-glass{height:15px;min-width:53px}.trim .knob{align-self:center}
 .meter-recess{padding:3px;width:80px}.meter-glass{padding:3px 0 4px;gap:1px;background:#07131a}
 .meter-glass .meter-demo{width:70px}.meter-glass .meter-legend{margin:1px 0 0}
-.meter-glass .level{margin:2px 0 0;font-size:8px;color:#b9e4f5}
+.meter-glass .level{margin:2px 0 0;font-size:10px;color:#b9e4f5}
 .unit>.mx-geq31-bypass-overlay{top:51px}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 @media(max-width:840px){.face{--instrument-row:112px;--lcd-row:29px;--caption-row:18px}.tube-pair{height:108px}.tone{padding:0 6px}}
-@media(max-width:630px){.face{--instrument-row:112px;align-items:center}.tone{padding:0}.output{grid-row:1;align-self:center}.main-control,.tube-module{align-self:stretch}.unit>.mx-geq31-bypass-overlay{font-size:clamp(26px,7vw,51px)}}
-@media(max-width:420px){.face{--instrument-row:100px;--lcd-row:29px}.tube-pair{height:100px}.meter-recess{width:80px}.head{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) 55px}.foot{gap:4px}#state{font-size:10px;letter-spacing:.1em}.trim{--diameter:31px}}
+@media(max-width:630px){.face{--instrument-row:112px;align-items:center}.tone{padding:0}.output{grid-row:2;align-self:center}.main-control,.tube-module{align-self:stretch}.unit>.mx-geq31-bypass-overlay{font-size:clamp(26px,7vw,51px)}}
+@media(max-width:420px){.face{--instrument-row:100px;--lcd-row:29px}.tube-pair{height:100px}.meter-recess{width:80px}.head{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) 60px}.foot{gap:4px}#state{font-size:10px;letter-spacing:.1em}.trim{--diameter:31px}}
