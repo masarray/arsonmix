@@ -1849,10 +1849,29 @@ private:
     // One control owner; recovery policy, telemetry and bounded retries live
     // in the dedicated Native coordinator. No change to ASIO callback path.
     void serviceDirectRestore() {
-        if(pendingRetainedFxCapture_ || retainedOfflineFxActive_)return;
+        if(pendingRetainedFxCapture_ || retainedOfflineFxActive_ ||
+           startupDeviceQuarantined_ || automaticDriverLifecycleBlocked())return;
+        if(!engine_.independentClockActive()&&!engine_.hasPendingDirectRestore())return;
+        auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::wasapiRecovery);
+        if(!lease)return;
         armix::device::NativeDirectRestoreCoordinator::service(
             directRestore_,lastDirectRestoreError_,deviceSettingsDirty_,
             monotonicMilliseconds(),engine_,
+            [this]() -> std::optional<juce::String> {
+                // The independent fault can be latched by this very tick.
+                // Its render adapter stops admitting DSP once faulted, so
+                // wait for any existing primary callback to return BEFORE
+                // JUCE removes it. A deferred attempt spends no retry budget.
+                if(automaticDriverLifecycleBlocked()||engine_.directCallbackInFlight())
+                    return std::nullopt;
+                if(!armStartupDeviceOpen()) {
+                    emitNotice(startupError_,true);
+                    return std::nullopt;
+                }
+                const auto error=engine_.setIndependentClockEnabled(false);
+                completeStartupDeviceOpen();
+                return error;
+            },
             [this](const juce::String& code,const juce::String& detail) {
                 diagnostics_.record(code,detail);
             },
@@ -12115,8 +12134,11 @@ private:
         if (action == "smartClock")
         {
             if (!value.isBool()) return emitNotice ("Invalid smart clock command", true);
-            if(automaticDriverLifecycleBlocked())
+            if(automaticDriverLifecycleBlocked()||
+               (engine_.independentClockFaulted()&&engine_.directCallbackInFlight()))
                 return emitNotice("Audio callback has not returned. Clock change deferred; mixer retained.",true);
+            auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::explicitApply);
+            if(!lease)return emitNotice("Audio device is busy · try again",true);
             // Close third-party editors before device/processor preparation.
             stopOrbit();
             closeAllPluginEditors();
@@ -12195,6 +12217,15 @@ private:
         }
         else if (action == "audioSetup")
         {
+            // Opening the selector alone must remain available. Only its
+            // legacy clock/diagnostic cleanup needs the lifecycle guard.
+            if((engine_.independentClockActive()||engine_.hasPendingDirectRestore()||
+                engine_.hasTemporaryDiagnosticDevice())&&
+               (automaticDriverLifecycleBlocked()||
+                (engine_.independentClockFaulted()&&engine_.directCallbackInFlight())))
+                return emitNotice("Audio callback has not returned. Device change deferred; mixer retained.",true);
+            auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::setupDialog);
+            if(!lease)return emitNotice("Audio device is busy · try again",true);
             if (engine_.independentClockActive())
             {
                 const auto revert = engine_.setIndependentClockEnabled (false);
@@ -12237,6 +12268,12 @@ private:
         }
         else if (action == "diagnosticRoute")
         {
+            if((engine_.independentClockActive()||engine_.hasPendingDirectRestore())&&
+               (automaticDriverLifecycleBlocked()||
+                (engine_.independentClockFaulted()&&engine_.directCallbackInFlight())))
+                return emitNotice("Audio callback has not returned. Device test deferred; mixer retained.",true);
+            auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::explicitApply);
+            if(!lease)return emitNotice("Audio device is busy · try again",true);
             if (engine_.independentClockActive() || engine_.hasPendingDirectRestore())
             {
                 const auto revert = engine_.setIndependentClockEnabled (false);
@@ -13216,7 +13253,9 @@ private:
         auto* device=engine_.devices().getCurrentAudioDevice();
         const bool eligible=device&&device->isOpen()&&engine_.directRouteAuthorized()&&
             !engine_.independentClockActive()&&engine_.hasBoundMixerRoute();
-        const bool inFlight=!engine_.independentClockActive()&&engine_.directCallbackInFlight();
+        // Independent WASAPI render also enters the same primary PCM owner.
+        // Do not discard evidence merely because the clock backend changed.
+        const bool inFlight=engine_.directCallbackInFlight();
         directCallbackStalled_=callbackProgressWatch_.observe(now,count,eligible,inFlight);
         if(directCallbackStalled_&&!wasStalled)
             diagnostics_.record("PRIMARY_CALLBACK_STALLED","No completed direct audio block; preserving mixer intent");

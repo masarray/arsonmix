@@ -30,10 +30,10 @@ public:
         obj->setProperty("directRestorePending",pending);
     }
 
-    template<class Engine,class Diagnostic,class Notice>
+    template<class Engine,class Restore,class Diagnostic,class Notice>
     static void service(Gate& gate,juce::String& previousError,
                         bool& settingsDirty,std::uint64_t nowMs,
-                        Engine& engine,Diagnostic&& record,Notice&& notify) {
+                        Engine& engine,Restore&& restore,Diagnostic&& record,Notice&& notify) {
         // Control thread only. Polling observes independent callback atomic
         // progress but never executes or blocks inside either audio callback.
         engine.pollIndependentClockHealth(nowMs);
@@ -69,8 +69,11 @@ public:
             + stateBeforeRestore.getProperty("bridgeContinuityLossBp",0).toString()
             + " badWindows="
             + stateBeforeRestore.getProperty("bridgeContinuityBadWindows",0).toString();
-        // The actual restore call remains on the one existing engine owner.
-        const auto error=engine.setIndependentClockEnabled(false);
+        // Host owns the driver transaction and may defer while a callback
+        // still holds the render lease. Do not count a non-attempt as failure.
+        const auto attempted=restore();
+        if(!attempted)return;
+        const auto& error=*attempted;
         if(error.isEmpty()) {
             gate.recovered(snapshot.generation);
             previousError.clear();

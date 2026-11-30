@@ -23,7 +23,8 @@ test('actual device recoveries occur on message thread, not inside audio callbac
   assert.match(main.slice(timer,graphAck),/serviceDirectRestore\(\)/);
   assert.match(main.slice(runner,main.indexOf('void emitNotice',runner)),
     /NativeDirectRestoreCoordinator::service/);
-  assert.match(coordinator,/engine\.setIndependentClockEnabled\(false\)/);
+  assert.match(main.slice(runner,main.indexOf('void emitNotice',runner)),/engine_\.setIndependentClockEnabled\(false\)/);
+  assert.match(coordinator,/const auto attempted=restore\(\);[\s\S]*?if\(!attempted\)return;/);
   assert.match(coordinator,/engine\.independentClockFaulted\(\)/);
   assert.doesNotMatch(coordinator,/audioDeviceIOCallbackWithContext/);
   assert.match(engine,/hasPendingDirectRestore\(\) const noexcept/);

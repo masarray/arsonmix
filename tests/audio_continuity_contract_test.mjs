@@ -918,3 +918,17 @@ test('automatic runtime device reopen preserves crash evidence without suppressi
  const reject=wasapi.split('if(!armStartupDeviceOpen())')[1].split('engine_.beginManualAudioSetup(true)')[0];
  assert.doesNotMatch(reject,/verifiedWasapiSetup_\.reset\(/);
 });
+
+test('independent recovery uses the same primary render and serialized device transaction',()=>{
+ const service=main.split('void serviceDirectRestore()')[1].split('void emitNotice')[0];
+ assert.match(service,/startupDeviceQuarantined_ \|\| automaticDriverLifecycleBlocked\(\)/);
+ assert.match(service,/deviceApply_\.tryBegin/);
+ assert.ok(service.indexOf('engine_.directCallbackInFlight()')<service.indexOf('armStartupDeviceOpen()'));
+ assert.ok(service.indexOf('armStartupDeviceOpen()')<service.indexOf('engine_.setIndependentClockEnabled(false)'));
+ assert.ok(service.indexOf('engine_.setIndependentClockEnabled(false)')<service.indexOf('completeStartupDeviceOpen()'));
+ const watch=main.split('void observeNativeCallbackHeartbeat()')[1].split('void serviceWasapiDeviceContinuity()')[0];
+ assert.match(watch,/const bool inFlight=engine_\.directCallbackInFlight\(\);/);
+ const clock=main.split('if (action == "smartClock")')[1].split('else if (action == "copyDiagnosticReport")')[0];
+ assert.ok(clock.indexOf('engine_.directCallbackInFlight()')<clock.indexOf('engine_.setIndependentClockEnabled'));
+ assert.ok(clock.indexOf('deviceApply_.tryBegin')<clock.indexOf('engine_.setIndependentClockEnabled'));
+});

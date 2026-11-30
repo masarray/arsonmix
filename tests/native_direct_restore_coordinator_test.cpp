@@ -5,6 +5,7 @@
 #include <cassert>
 #include <vector>
 #include <utility>
+#include <optional>
 #include "../src/NativeDirectRestoreCoordinator.h"
 
 using Coordinator=armix::device::NativeDirectRestoreCoordinator;
@@ -52,13 +53,23 @@ int main() {
     auto notify=[&](const juce::String& message,bool isError) {
         assert(isError);notices.push_back(message);
     };
+    bool heldRender=false;
     auto tick=[&](std::uint64_t now) {
-        Coordinator::service(gate,lastError,dirty,now,engine,record,notify);
+        Coordinator::service(gate,lastError,dirty,now,engine,[&]() -> std::optional<juce::String> {
+            if(heldRender)return std::nullopt;
+            return engine.setIndependentClockEnabled(false);
+        },record,notify);
     };
     tick(100);
     assert(engine.polls==1 && engine.attempts==0);
     engine.active=true;engine.fault=true;engine.result="driver cannot reopen";
-    tick(200); // immediate first attempt, never in callback
+    heldRender=true;
+    tick(190); // independent fault detected; original callback still owns PCM
+    tick(195);
+    assert(engine.attempts==0 && gate.snapshot().attempts==0 && !dirty);
+    assert(events.size()==1 && notices.empty());
+    heldRender=false;
+    tick(200); // first actual attempt, never in callback
     assert(engine.attempts==1 && !dirty);
     assert(lastError=="driver cannot reopen");
     assert(gate.snapshot().state==Gate::State::waiting);
