@@ -11,7 +11,8 @@ namespace armix::builtin_fx::key_control {
 // CONTROL: prepare/release/destruction. AUDIO: setKey/process exclusively.
 // One linked stereo spectral engine; fixed 1:1 sample count and latency.
 // No FFT cold start on neutral/bypass, no changes to published topology.
-class Core final {
+template<int WindowMs=80,int HopMs=20>
+class BasicCore final {
 public:
     static constexpr bool validKey(int key) noexcept {return key>=-6&&key<=6;}
     static bool validFormat(double rate,int maxFrames) noexcept {
@@ -23,7 +24,8 @@ public:
         rate_=rate;maxFrames_=maxFrames;
         // Candidate balanced fixed profile: 80 ms window, 20 ms hop.
         // No user-facing quality control; measure before qualifying.
-        stretch_.configure(2,int(rate*.080),int(rate*.020),true);
+        static_assert(WindowMs>=80&&WindowMs<=120&&HopMs>0&&HopMs<=WindowMs/2);
+        stretch_.configure(2,int(rate*WindowMs/1000.),int(rate*HopMs/1000.),true);
         stretch_.reset();
         latency_=stretch_.inputLatency()+stretch_.outputLatency();
         hop_=stretch_.intervalSamples();
@@ -33,7 +35,7 @@ public:
             wet_[c].assign(maxFrames,0.f);
             delay_[c].assign(latency_,0.f);
         }
-        hopRemaining_=0;write_=0;faulted_=false;started_=false;
+        hopRemaining_=0;write_=0;faulted_=false;started_=false;neutralHold_=0;
         fadeStep_=1.f/std::max(1,int(rate*.012));
         keyAlpha_=1.f-std::exp(-float(hop_)/(float(rate)*.035f));
         target_=initialKey;current_=float(initialKey);mapped_=current_;
@@ -76,8 +78,8 @@ public:
                     input_[c][i]=std::isfinite(v)?v:0.f;
                 }
             // Split at the spectral hop boundary: hold a single frequency
-            // map throughout its distributed FFT steps. Upstream's silence
-            // shortcut can pause its internal hop; silence/wake is a gate.
+            // map throughout its distributed FFT steps. Opt out of the
+            // upstream silence shortcut so this clock never pauses.
             if(!faulted_){
                 try {
                     for(int at=0;at<n;){
@@ -93,7 +95,7 @@ public:
                         const int count=std::min(hopRemaining_,n-at);
                         const float* in[2]={input_[0].data()+at,input_[1].data()+at};
                         float* out[2]={wet_[0].data()+at,wet_[1].data()+at};
-                        stretch_.process(in,count,out,count);
+                        stretch_.process(in,count,out,count,false);
                         hopRemaining_-=count;at+=count;
                     }
                     for(int c=0;c<2&&!faulted_;++c)
@@ -103,8 +105,13 @@ public:
             }
             // Fixed latency dry path, even at key 0. Keep the wet engine
             // warm rather than running unbounded history priming on audio.
-            const float desired=(!faulted_&&(target_!=0||current_!=0.f))?1.f:0.f;
+            // On return to neutral, retain wet output until the last
+            // shifted analysis has left the pipeline, then fade to dry.
+            // Never abruptly reveal a different timeline at a key change.
+            if(target_!=0||current_!=0.f)neutralHold_=latency_+hop_;
             for(int i=0;i<n;++i){
+                const float desired=(!faulted_&&(target_!=0||current_!=0.f||neutralHold_>0))?1.f:0.f;
+                if(neutralHold_>0&&target_==0&&current_==0.f)--neutralHold_;
                 wetMix_+=std::clamp(desired-wetMix_,-fadeStep_,fadeStep_);
                 for(int c=0;c<2;++c){
                     const float dry=delay_[c][write_];
@@ -123,8 +130,10 @@ private:
     signalsmith::stretch::SignalsmithStretch<float> stretch_{23};
     std::array<std::vector<float>,2> input_,wet_,delay_;
     double rate_=0;
-    int maxFrames_=0,latency_=0,hop_=0,hopRemaining_=0,write_=0,target_=0;
+    int maxFrames_=0,latency_=0,hop_=0,hopRemaining_=0,write_=0,target_=0,neutralHold_=0;
     float current_=0.f,mapped_=0.f,wetMix_=0.f,fadeStep_=0.f,keyAlpha_=0.f;
     bool ready_=false,faulted_=false,started_=false;
 };
+// One shipping candidate profile, longer window only in sonic QA.
+using Core=BasicCore<>;
 } // namespace armix::builtin_fx::key_control

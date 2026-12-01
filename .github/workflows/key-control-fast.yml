@@ -5,6 +5,7 @@ on:
       - 'engine/builtin_fx/key_control/**'
       - 'engine/builtin_fx/KeyControlProcessor.h'
       - 'tests/key_control_core_test.cpp'
+      - 'tests/key_control_music_qualification.cpp'
       - 'third_party/signalsmith/**'
       - '.github/workflows/key-control-fast.yml'
   workflow_dispatch:
@@ -26,6 +27,18 @@ jobs:
         run: |
           g++ -std=c++20 -O2 -DNDEBUG tests/key_control_core_test.cpp -o "$RUNNER_TEMP/key-control"
           "$RUNNER_TEMP/key-control"
+      - name: Synthetic polyphonic music, silence timeline and A/B render
+        run: |
+          mkdir -p "$RUNNER_TEMP/key-control-listening"
+          g++ -std=c++20 -O2 -DNDEBUG tests/key_control_music_qualification.cpp -o "$RUNNER_TEMP/key-control-music"
+          "$RUNNER_TEMP/key-control-music" "$RUNNER_TEMP/key-control-listening"
+      - name: Preserve equal-length stereo A/B WAV evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: KeyControl-music-AB
+          path: ${{ runner.temp }}/key-control-listening
+          if-no-files-found: error
+          retention-days: 7
       - name: Memory and undefined behavior smoke (real vendored DSP)
         run: |
           g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/key_control_core_test.cpp -o "$RUNNER_TEMP/key-control-san"

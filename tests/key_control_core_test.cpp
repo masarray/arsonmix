@@ -60,16 +60,22 @@ static void pitch(int rate,int block,int key){
         times.push_back(std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-begin).count());
         pos+=count;
     }
-    int crossings=0;double energy=0,xy=0,x2=0,y2=0;
+    int crossings=0;double first=0,last=0,energy=0,xy=0,x2=0,y2=0;
     for(int i=rate;i<n;++i){
         assert(std::isfinite(l[i])&&std::isfinite(r[i]));
-        if(l[i]>0&&l[i-1]<=0)++crossings;
+        if(l[i]>0&&l[i-1]<=0){
+            const double crossing=i-1-double(l[i-1])/(double(l[i])-l[i-1]);
+            if(crossings++==0)first=crossing;
+            last=crossing;
+        }
         energy+=l[i]*l[i];xy+=l[i]*r[i];x2+=l[i]*l[i];y2+=r[i]*r[i];
     }
     const double expected=440*std::pow(2.,key/12.);
-    const double cents=1200*std::log2(crossings/expected);
+    assert(crossings>2&&last>first);
+    const double hz=rate*(crossings-1)/(last-first);
+    const double cents=1200*std::log2(hz/expected);
     const double correlation=xy/std::sqrt(x2*y2);
-    assert(energy>10&&std::abs(cents)<15&&correlation<-.9);
+    assert(energy>10&&std::abs(cents)<2&&correlation<-.9);
     std::sort(times.begin(),times.end());
     std::printf("pitch %d/%d %+d: %.2f cents, stereo %.5f, p99 %.1fus max %.1fus, deadline %.1fus (reference, not FAT)\n",
         rate,block,key,cents,correlation,times[times.size()*99/100],times.back(),1e6*block/rate);
