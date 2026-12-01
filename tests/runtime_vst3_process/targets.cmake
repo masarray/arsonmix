@@ -1,6 +1,6 @@
 juce_add_plugin(RuntimeVst3Fixture COMPANY_NAME "ArSonMix Test"
   PLUGIN_MANUFACTURER_CODE ArMx PLUGIN_CODE RvFx BUNDLE_ID org.arsonmix.test.runtimefx
-  FORMATS VST3 PRODUCT_NAME "RuntimeVst3Fixture"
+  FORMATS VST3 PRODUCT_NAME "RuntimeVst3Fixture dearVR PRO 2"
   IS_SYNTH FALSE NEEDS_MIDI_INPUT FALSE NEEDS_MIDI_OUTPUT FALSE
   COPY_PLUGIN_AFTER_BUILD FALSE)
 target_sources(RuntimeVst3Fixture PRIVATE "${CMAKE_CURRENT_LIST_DIR}/runtime_vst3_fixture.cpp")

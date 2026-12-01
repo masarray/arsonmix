@@ -7,6 +7,7 @@
 #include "Vst3ScanIsolation.h"
 #include "NativePresetArchive.h"
 #include "NativeFxParameterHotkey.h"
+#include "VstOrbitState.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <atomic>
 #include <chrono>
@@ -17,8 +18,24 @@
 namespace armix::vst {
 // Actual VST3 worker transport. No device manager, secondary mixer, updater
 // or WebView in this process. This is not a privilege/security sandbox.
+struct RuntimeOrbitRequest final {
+    enum Action : std::uint32_t { inspect,start,stop };
+    Action action=inspect;
+    int slot=-1,shape=-1,azimuth=-1,distance=-1,elevation=-1;
+    double seconds=20.,nearValue=20.,farValue=70.;
+    bool reverse=false,metres=false;
+    bool valid() const noexcept {
+        if(action!=inspect&&action!=start&&action!=stop)return false;
+        if(slot<0||slot>=8)return false;
+        if(action!=start)return shape==-1||armix::core::validOrbitShape(shape);
+        return armix::core::validOrbitShape(shape)&&azimuth>=0&&distance>=-1&&elevation>=-1&&
+            std::isfinite(seconds)&&seconds>=2.&&seconds<=180.&&
+            std::isfinite(nearValue)&&std::isfinite(farValue)&&
+            nearValue>=0.&&farValue>=nearValue&&farValue<=(metres?10000.:100.);
+    }
+};
 struct RuntimeVst3Shared final {
-    static constexpr std::uint32_t protocol=0x41525837u;
+    static constexpr std::uint32_t protocol=0x41525838u;
     static constexpr std::size_t maxFrames=8192;
     enum Status : std::uint32_t { starting, ready, failed, stopped };
     std::uint32_t version=protocol,frames=0,minimumLatency=0;
@@ -28,12 +45,14 @@ struct RuntimeVst3Shared final {
     std::atomic<std::uint32_t> status{starting},stopRequested{0},latency{0},nativeLatency{0};
     // Single CONTROL request owner and single worker message-thread consumer.
     // The DSP thread never touches these fields or waits for a receipt.
-    enum Control : std::uint32_t { readParameter,writeParameter,captureState,openEditor,closeEditor };
+    enum Control : std::uint32_t { readParameter,writeParameter,captureState,openEditor,closeEditor,orbitCommand };
     enum ControlStatus : std::uint32_t { controlIdle,controlQueued,controlRunning,controlDone,controlRejected };
     std::atomic<std::uint32_t> controlStatus{controlIdle},parameterCount{0};
     std::atomic<std::uint32_t> messageHeartbeat{0},editorAvailable{0},editorOpen{0};
     std::uint32_t controlKind=readParameter,controlIndex=0;
     float controlValue=0.f,controlReadback=0.f;
+    RuntimeOrbitRequest orbitRequest{};
+    std::atomic<std::uint32_t> orbitActive{0};
     std::uint64_t controlSequence=0,controlReceipt=0,stateRevision=0;
     // Parameter readbacks are scalar receipts, not PCM or a second command
     // queue. Worker listeners may run on its DSP thread; lock-free stores only.
@@ -157,6 +176,7 @@ public:
         std::uint64_t sequence=0;
         float value=0.f;
         juce::MemoryBlock state;
+        juce::var orbitState;
         std::uint64_t stateRevision=0;
     };
     // Startup metadata is read once per generation. Only the existing
@@ -188,7 +208,11 @@ public:
     }
     // CONTROL only, never wait on the worker or overwrite a pending command.
     // For a timeout, retire the generation before starting another worker.
-    bool beginControl(RuntimeVst3Shared::Control kind,std::uint32_t index=0,float value=0.f) {
+    bool beginOrbit(const RuntimeOrbitRequest& request) {
+        return beginControl(RuntimeVst3Shared::orbitCommand,0,0.f,&request);
+    }
+    bool beginControl(RuntimeVst3Shared::Control kind,std::uint32_t index=0,float value=0.f,
+                      const RuntimeOrbitRequest* orbit=nullptr) {
         if(!ready()||controlPending_||controlSequence_==std::numeric_limits<std::uint64_t>::max())return false;
         auto* s=shared();
         if(s->controlStatus.load(std::memory_order_acquire)!=RuntimeVst3Shared::controlIdle)return false;
@@ -198,7 +222,15 @@ public:
             !std::isfinite(value)||value<0.f||value>1.f))return false;
         if(kind==RuntimeVst3Shared::openEditor&&!s->editorAvailable.load(std::memory_order_acquire))return false;
         if(!parameter&&kind!=RuntimeVst3Shared::captureState&&
-           kind!=RuntimeVst3Shared::openEditor&&kind!=RuntimeVst3Shared::closeEditor)return false;
+           kind!=RuntimeVst3Shared::openEditor&&kind!=RuntimeVst3Shared::closeEditor&&
+           kind!=RuntimeVst3Shared::orbitCommand)return false;
+        if((kind==RuntimeVst3Shared::orbitCommand)!=(orbit!=nullptr))return false;
+        if(orbit){
+            if(!orbit->valid())return false;
+            const auto file=directory_.getChildFile("orbit-state.json");
+            if((file.exists()||file.isSymbolicLink())&&!file.deleteFile())return false;
+            s->orbitRequest=*orbit;
+        }
         if(kind==RuntimeVst3Shared::captureState) {
             const auto file=directory_.getChildFile("captured-state.bin");
             if(file.exists()&&!file.deleteFile())return false;
@@ -235,6 +267,19 @@ public:
                    static_cast<juce::int64>(storage::NativePresetArchive::maxStateBytes),out.state,true))
                     out.result=ControlResult::rejected;
                 out.stateRevision=s->stateRevision;
+                (void)file.deleteFile();
+            }else if(controlKind_==RuntimeVst3Shared::orbitCommand){
+                const auto file=directory_.getChildFile("orbit-state.json");
+                juce::String json;
+                if(file.isSymbolicLink()||!storage::BoundedDataInput::text(file,256*1024,json)){
+                    out.result=ControlResult::rejected;
+                }else{
+                    out.orbitState=juce::JSON::parse(json);
+                    if(!out.orbitState.isObject()||
+                       !out.orbitState.getProperty("active",{}).isBool()||
+                       !out.orbitState.getProperty("error",{}).isString())
+                        out.result=ControlResult::rejected;
+                }
                 (void)file.deleteFile();
             }else if(controlKind_==RuntimeVst3Shared::readParameter||
                      controlKind_==RuntimeVst3Shared::writeParameter) {
@@ -302,6 +347,7 @@ public:
             shared_->stopRequested.store(1,std::memory_order_release);
         }
         if(dsp_.joinable())dsp_.join(); // child only; parent never joins vendor thread
+        orbit_.stop(); // child-owned gestures end before vendor destruction
         closeOwnedEditor(); // always before plugin release/destruction
         if(plugin_&&listening_)plugin_->removeListener(this);
         if(plugin_)try{plugin_->releaseResources();}catch(...){}
@@ -465,6 +511,34 @@ private:
     // VST3 controller/state operations run on the worker message thread
     // per the vendor threading contract. No extra lock on either PCM thread.
     // A vendor that blocks here is contained by the same process boundary.
+    bool serviceOrbit() {
+        const auto request=shared_->orbitRequest;
+        if(!request.valid()||!plugin_||
+           !armix::core::isDearVrPro2(plugin_->getName().toStdString())||
+           plugin_->getParameters().size()>RuntimeVst3Shared::maxParameters)return false;
+        juce::String error;
+        if(request.action==RuntimeOrbitRequest::stop)orbit_.stop();
+        else if(request.action==RuntimeOrbitRequest::start){
+            float nearValue=static_cast<float>(request.nearValue/100.);
+            float farValue=static_cast<float>(request.farValue/100.);
+            if(request.metres){
+                const auto& params=plugin_->getParameters();
+                if(request.distance<0||request.distance>=params.size()||
+                   !metresToNormalized(params[request.distance],request.nearValue,nearValue)||
+                   !metresToNormalized(params[request.distance],request.farValue,farValue))
+                    error="Orbit metre setpoints do not match the vendor parameter.";
+            }
+            if(error.isEmpty())error=orbit_.start(plugin_.get(),request.slot,request.azimuth,
+                request.seconds,request.reverse,request.shape,request.distance,request.elevation,
+                nearValue,farValue);
+        }
+        shared_->orbitActive.store(orbit_.active()?1u:0u,std::memory_order_release);
+        auto state=orbitSnapshot(orbit_,plugin_.get(),request.slot,request.shape,orbit_.active());
+        state.getDynamicObject()->setProperty("error",error);
+        const auto json=juce::JSON::toString(state,true);
+        const auto file=directory_.getChildFile("orbit-state.json");
+        return json.getNumBytesAsUTF8()<=256*1024&&!file.isSymbolicLink()&&file.replaceWithText(json);
+    }
     void serviceControl() noexcept {
         auto expected=static_cast<std::uint32_t>(RuntimeVst3Shared::controlQueued);
         if(!shared_->controlStatus.compare_exchange_strong(expected,RuntimeVst3Shared::controlRunning,
@@ -482,6 +556,8 @@ private:
                     const auto file=directory_.getChildFile("captured-state.bin");
                     ok=!file.isSymbolicLink()&&file.replaceWithData(state.getData(),state.getSize());
                 }
+            }else if(kind==RuntimeVst3Shared::orbitCommand){
+                ok=serviceOrbit();
             }else if(kind==RuntimeVst3Shared::openEditor){
                 ok=showOwnedEditor();
             }else if(kind==RuntimeVst3Shared::closeEditor){
@@ -519,7 +595,12 @@ private:
                     }
                 }
             }
-        }catch(...){ok=false;}
+        }catch(...){
+            // A failed vendor gesture can leave an unknown controller state.
+            // Retire this worker, not the surviving mixer or another FX.
+            if(shared_->controlKind==RuntimeVst3Shared::orbitCommand)std::terminate();
+            ok=false;
+        }
         shared_->controlReceipt=shared_->controlSequence;
         shared_->controlStatus.store(ok?RuntimeVst3Shared::controlDone:RuntimeVst3Shared::controlRejected,
                                      std::memory_order_release);
@@ -533,6 +614,10 @@ private:
         }
         if(!shared_->stopRequested.load(std::memory_order_acquire)){
             shared_->messageHeartbeat.fetch_add(1,std::memory_order_release);
+            if(orbit_.active()&&shared_->pcm.latencyChanged.load(std::memory_order_acquire)){
+                orbit_.stop();
+                shared_->orbitActive.store(0,std::memory_order_release);
+            }
             serviceControl();
             // Native title-bar close is acknowledged without a parent command.
             if(editorWindow_&&!editorWindow_->isVisible())closeOwnedEditor();
@@ -550,6 +635,7 @@ private:
     int preparedNativeLatency_=0;
     std::thread dsp_;
     std::atomic<bool> finished_{false},hostWrite_{false};
+    VstOrbitController orbit_{&hostWrite_};
     bool listening_=false;
 };
 } // namespace armix::vst

@@ -18,6 +18,7 @@
 #include "ArSonWindowResizeGeometry.h"
 #include "NativeOwnedFloatingWindow.h"
 #include "VstOrbitController.h"
+#include "VstOrbitState.h"
 #include "../engine/core/OrbitDistanceMapping.h"
 #include "../engine/core/DearVrPolarPolicy.h"
 #include "DiagnosticsRecorder.h"
@@ -1152,6 +1153,10 @@ public:
         }
 #endif
         orbit_.stop();
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        stopRuntimeOrbit();
+        pendingRuntimeOrbit_.reset();activeRuntimeOrbit_.reset();stoppingRuntimeOrbit_.reset();
+#endif
         catalog_.onChanged = nullptr;
         soundPadChooser_.reset();
         soundPadWindow_.reset();
@@ -1228,6 +1233,21 @@ private:
     armix::mixer::LiveChannelFxGraph::InstanceLease nativeOrbitLease_;
     juce::String nativeOrbitChannelId_,nativeOrbitInstanceId_;
     std::uint64_t nativeOrbitEpoch_=0;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+    struct RuntimeOrbitTarget {
+        armix::mixer::LiveChannelFxGraph::InstanceLease owner;
+        std::uint64_t epoch=0;
+        int slot=-1;
+        juce::String channel,instance,revision;
+    };
+    struct RuntimeOrbitJob {
+        RuntimeOrbitTarget target;
+        armix::vst::RuntimeOrbitRequest::Action action;
+    };
+    std::optional<RuntimeOrbitJob> pendingRuntimeOrbit_;
+    std::optional<RuntimeOrbitTarget> activeRuntimeOrbit_,stoppingRuntimeOrbit_;
+    juce::var deferredRuntimeOrbitStart_,activeRuntimeOrbitState_;
+#endif
     juce::int64 fxGraphRevision_ = 1; // control-thread monotonic graph generation
     PluginCatalog catalog_;
     DiagnosticsRecorder diagnostics_;
@@ -2427,166 +2447,41 @@ private:
     }
 
     // Valid metre labels only. A naked "30" is NOT proof that VST3 represents metres.
-    static bool isMetreText(const juce::String& text)
-    {
-        const auto t=text.trim().toLowerCase();
-        return t.endsWith(" m") || t.endsWith(" meter") || t.endsWith(" meters")
-            || t.endsWith(" metre") || t.endsWith(" metres");
+    static bool distanceMeterBounds(juce::AudioProcessorParameter* p,double& minimum,double& maximum) {
+        return armix::vst::distanceMeterBounds(p,minimum,maximum);
     }
-
-    static bool distanceMeterBounds(juce::AudioProcessorParameter* p,double& minimum,double& maximum)
-    {
-        if(!p)return false;
-        const auto a=p->getText(0.f,48),b=p->getText(1.f,48);
-        const auto mid=p->getText(0.5f,48);
-        if(!isMetreText(a)||!isMetreText(b)||!isMetreText(mid))return false;
-        minimum=a.getDoubleValue();maximum=b.getDoubleValue();
-        const double middle=mid.getDoubleValue();
-        return std::isfinite(minimum)&&std::isfinite(maximum)&&
-            minimum>=0&&maximum>minimum&&maximum<=10000.0 &&
-            middle>minimum&&middle<maximum;
+    static bool metresToNormalized(juce::AudioProcessorParameter* p,double metres,float& normalized) {
+        return armix::vst::metresToNormalized(p,metres,normalized);
     }
-
-    // Converts a physical metre setpoint by inverting the plugin's own text display.
-    // Works with nonlinear vendor mappings; never invents a 0–30m linear scale.
-    static bool metresToNormalized(juce::AudioProcessorParameter* p,double metres,float& normalized)
-    {
-        double loMeters=0,hiMeters=0;
-        if(!distanceMeterBounds(p,loMeters,hiMeters)||
-           !std::isfinite(metres)||metres<loMeters||metres>hiMeters)return false;
-        return armix::core::normalizedForDisplayedSetpoint(
-            metres,loMeters,hiMeters,
-            [p](float value) {return p->getText(value,48).getDoubleValue();},
-            normalized);
-    }
-
     void emitOrbitState (int slot,int previewShape=-1,
                          juce::AudioPluginInstance* nativePlugin=nullptr,
                          const juce::String& channelId={},
                          const juce::String& nativeRevision={},
                          const juce::String& insertId={})
     {
-        auto event = std::make_unique<juce::DynamicObject>();
-        event->setProperty ("slot", slot);
-        event->setProperty ("revision", nativeRevision.isNotEmpty()?
-            nativeRevision:juce::String (fxGraphRevision_));
+        const bool activeTarget=orbit_.active()&&orbit_.slot()==slot&&
+            (channelId.isEmpty()?nativeOrbitChannelId_.isEmpty():
+             nativeOrbitChannelId_==channelId&&nativeOrbitInstanceId_==insertId);
+        auto* plugin=engine_.isGraphSwitchPending()?nullptr:
+            (nativePlugin?nativePlugin:engine_.pluginAt(slot));
+        auto state=armix::vst::orbitSnapshot(orbit_,plugin,slot,previewShape,activeTarget);
+        auto* event=state.getDynamicObject();
+        event->setProperty("revision",nativeRevision.isNotEmpty()?nativeRevision:juce::String(fxGraphRevision_));
         if(channelId.isNotEmpty()){
             event->setProperty("channelId",channelId);
             event->setProperty("instanceId",insertId);
         }
-        const bool activeTarget=orbit_.active()&&orbit_.slot()==slot&&
-            (channelId.isEmpty()?
-                nativeOrbitChannelId_.isEmpty():
-                nativeOrbitChannelId_==channelId&&nativeOrbitInstanceId_==insertId);
-        const auto& stats = orbit_.stats();
-        event->setProperty ("controlTicks", static_cast<juce::int64> (stats.ticks));
-        event->setProperty ("parameterWrites", static_cast<juce::int64> (stats.writes));
-        event->setProperty ("coalesced", static_cast<juce::int64> (stats.coalesced));
-        event->setProperty ("lateTicks", static_cast<juce::int64> (stats.lateTicks));
-        event->setProperty ("maxGapMs", stats.maxGapMs);
-        event->setProperty ("active", activeTarget);
-        event->setProperty ("activeSlot", orbit_.slot());
-        event->setProperty ("activeParameter", orbit_.parameterIndex());
-        event->setProperty ("periodSeconds", orbit_.secondsPerRevolution());
-        event->setProperty ("reverse", orbit_.reverse());
-        event->setProperty ("shape", orbit_.shape());
-        event->setProperty ("polarMode", orbit_.polarStatus());
-        event->setProperty ("distanceIndex", orbit_.distanceParameterIndex());
-        event->setProperty ("elevationIndex", orbit_.elevationParameterIndex());
-        event->setProperty ("phase", orbit_.phase());
-        event->setProperty("nearNormalized",orbit_.nearDistance());
-        event->setProperty("farNormalized",orbit_.farDistance());
-        event->setProperty("previewShape",previewShape);
-        const int pathShape=armix::core::validOrbitShape(previewShape)?previewShape:orbit_.shape();
-        // Sample the *same C++ pure trajectory* as the engine so the WebView
-        // draws matching paths without vendor calls or WebView events at 60Hz.
-        juce::Array<juce::var> path;
-        for(int i=0;i<=64;++i)
-        {
-            const auto p=armix::core::orbitMotionPoint(i/64.0,pathShape,
-                orbit_.nearDistance(),orbit_.farDistance());
-            auto pt=std::make_unique<juce::DynamicObject>();
-            pt->setProperty("x",p.x);
-            pt->setProperty("y",p.y);
-            pt->setProperty("z",p.z);
-            path.add(juce::var(pt.release()));
-        }
-        event->setProperty("motionPath",juce::var(path));
-
-        juce::Array<juce::var> listed;
-        int preferred = -1, preferredDistance = -1, preferredElevation = -1;
-        auto* plugin = engine_.isGraphSwitchPending() ? nullptr :
-            (nativePlugin ? nativePlugin : engine_.pluginAt (slot));
-        if (plugin != nullptr)
-        {
-            event->setProperty ("plugin", plugin->getName());
-            const auto& params = plugin->getParameters();
-            for (int i = 0; i < params.size(); ++i)
-            {
-                auto* param = params[i];
-                if (param == nullptr || !param->isAutomatable() || param->getNumSteps() < 72)
-                    continue;
-                const auto name = param->getName (100);
-                auto item = std::make_unique<juce::DynamicObject>();
-                item->setProperty ("index", i);
-                item->setProperty ("name", name);
-                item->setProperty ("minText", param->getText (0.f, 32));
-                item->setProperty ("maxText", param->getText (1.f, 32));
-                double minMetres=0,maxMetres=0;
-                item->setProperty("unit",distanceMeterBounds(param,minMetres,maxMetres)?"m":"%");
-                item->setProperty("minMetres",minMetres);
-                item->setProperty("maxMetres",maxMetres);
-                listed.add (juce::var (item.release()));
-                if (name.equalsIgnoreCase ("Azimuth"))
-                    preferred = i;
-                else if (preferred < 0 && name.containsIgnoreCase ("azimuth") &&
-                         !name.containsIgnoreCase ("scale"))
-                    preferred = i;
-                if (name.equalsIgnoreCase("Distance"))
-                    preferredDistance = i;
-                if (name.equalsIgnoreCase("Elevation"))
-                    preferredElevation = i;
-            }
-        }
-        event->setProperty ("preferredParameter",
-            activeTarget ? orbit_.parameterIndex() : preferred);
-        // Display near/far setpoints for the plugin parameter's *actual* units.
-        int setpointParam=activeTarget?
-            orbit_.distanceParameterIndex():preferredDistance;
-        auto* dist=setpointParam>=0&&plugin!=nullptr&&
-            setpointParam<plugin->getParameters().size()?
-            plugin->getParameters()[setpointParam]:nullptr;
-        double minMetres=0,maxMetres=0;
-        const bool metres=distanceMeterBounds(dist,minMetres,maxMetres);
-        event->setProperty("distanceUnit",metres?"m":"%");
-        event->setProperty("distanceMin",metres?minMetres:0.0);
-        event->setProperty("distanceMax",metres?maxMetres:100.0);
-        const double nearValue=activeTarget?orbit_.nearDistance():0.2;
-        const double farValue=activeTarget?orbit_.farDistance():0.7;
-        if(metres){
-            // Defaults are nearby audible positions, *not* the plugin's maximum range.
-            event->setProperty("nearSetpoint",activeTarget?
-                dist->getText(static_cast<float>(nearValue),48).getDoubleValue():
-                std::clamp(1.0,minMetres,maxMetres));
-            event->setProperty("farSetpoint",activeTarget?
-                dist->getText(static_cast<float>(farValue),48).getDoubleValue():
-                std::clamp(3.0,minMetres,maxMetres));
-        }else{
-            event->setProperty("nearSetpoint",nearValue*100.0);
-            event->setProperty("farSetpoint",farValue*100.0);
-        }
-        event->setProperty ("preferredDistance",preferredDistance);
-        event->setProperty ("preferredElevation",preferredElevation);
-        event->setProperty ("parameters", juce::var (listed));
-        if (browser_.loaded)
-            browser_.emitEventIfBrowserIsVisible (channelId.isEmpty()?
-                "arMixOrbitState":"arMixNativeOrbitState",juce::var(event.release()));
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(channelId.isEmpty()?
+            "arMixOrbitState":"arMixNativeOrbitState",state);
     }
 
     // Stop before releasing the lease referenced by Orbit's raw vendor
     // parameter pointers. The old legacy event remains unchanged.
     void stopOrbit()
     {
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        stopRuntimeOrbit();
+#endif
         const int previousSlot=orbit_.slot();
         const auto nativeId=nativeOrbitChannelId_,insertId=nativeOrbitInstanceId_;
         auto* nativePlugin=nativeOrbitLease_&&nativeOrbitLease_->processor?
@@ -4137,10 +4032,112 @@ private:
     }
 
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+    using RuntimeOrbitProxy=armix::vst::RuntimeVst3GraphProcessor;
+    using RuntimeOrbitRequest=armix::vst::RuntimeOrbitRequest;
+    static RuntimeOrbitProxy* runtimeOrbitProxy(const RuntimeOrbitTarget& target) noexcept {
+        return target.owner&&target.owner->processor?
+            dynamic_cast<RuntimeOrbitProxy*>(target.owner->processor.get()):nullptr;
+    }
+    void publishRuntimeOrbit(const RuntimeOrbitTarget& target,juce::var state) {
+        if(auto* event=state.getDynamicObject()){
+            event->setProperty("slot",target.slot);
+            event->setProperty("channelId",target.channel);
+            event->setProperty("instanceId",target.instance);
+            event->setProperty("revision",target.revision);
+            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixNativeOrbitState",state);
+        }
+    }
+    void stopRuntimeOrbit() {
+        deferredRuntimeOrbitStart_={};
+        if(pendingRuntimeOrbit_){
+            const auto target=pendingRuntimeOrbit_->target;
+            if(pendingRuntimeOrbit_->action==RuntimeOrbitRequest::start||
+               pendingRuntimeOrbit_->action==RuntimeOrbitRequest::stop){
+                if(auto* proxy=runtimeOrbitProxy(target)){
+                    proxy->requestOrbitStop();stoppingRuntimeOrbit_=target;
+                }
+            }
+            pendingRuntimeOrbit_.reset();
+        }
+        if(activeRuntimeOrbit_){
+            if(auto* proxy=runtimeOrbitProxy(*activeRuntimeOrbit_)){
+                proxy->requestOrbitStop();stoppingRuntimeOrbit_=*activeRuntimeOrbit_;
+            }
+        }
+    }
+    bool deferRuntimeOrbitStart(const juce::var& args,
+                                const armix::mixer::LiveChannelFxGraph::InstanceLease& next={}) {
+        if(stoppingRuntimeOrbit_||
+           (activeRuntimeOrbit_&&activeRuntimeOrbit_->owner!=next)||
+           (pendingRuntimeOrbit_&&pendingRuntimeOrbit_->action==RuntimeOrbitRequest::start&&
+            pendingRuntimeOrbit_->target.owner!=next)){
+            stopRuntimeOrbit();deferredRuntimeOrbitStart_=args;return true;
+        }
+        return false;
+    }
+    void serviceRuntimeOrbit(bool busy) {
+        if(stoppingRuntimeOrbit_){
+            auto target=*stoppingRuntimeOrbit_;
+            auto* proxy=runtimeOrbitProxy(target);
+            if(proxy&&engine_.retainsRoutedFxEditor(target.epoch,target.owner)&&proxy->orbitBusyOrActive())return;
+            stoppingRuntimeOrbit_.reset();
+            if(activeRuntimeOrbit_&&activeRuntimeOrbit_->owner==target.owner){
+                if(auto* state=activeRuntimeOrbitState_.getDynamicObject()){
+                    state->setProperty("active",false);
+                    publishRuntimeOrbit(target,activeRuntimeOrbitState_);
+                }
+                activeRuntimeOrbit_.reset();activeRuntimeOrbitState_={};
+            }
+        }
+        if(!deferredRuntimeOrbitStart_.isVoid()){
+            if(busy)return;
+            auto args=std::move(deferredRuntimeOrbitStart_);deferredRuntimeOrbitStart_={};
+            onAction(args);return; // revalidate current accepted identity before starting another owner
+        }
+        if(pendingRuntimeOrbit_){
+            auto job=*pendingRuntimeOrbit_;
+            auto* proxy=runtimeOrbitProxy(job.target);
+            if(!proxy||!engine_.retainsRoutedFxEditor(job.target.epoch,job.target.owner)){
+                if(proxy)proxy->requestOrbitStop();
+                pendingRuntimeOrbit_.reset();
+                emitNotice("Orbit target was retired; reopen the FX menu.",true);
+            }else{
+                juce::var state;
+                const auto result=proxy->pollOrbit(state);
+                if(result==RuntimeOrbitProxy::OrbitResult::pending)return;
+                pendingRuntimeOrbit_.reset();
+                if(result!=RuntimeOrbitProxy::OrbitResult::accepted){
+                    emitNotice("Isolated Orbit command rejected or worker retired.",true);
+                }else{
+                    const auto error=state.getProperty("error",{}).toString();
+                    if(error.isNotEmpty())emitNotice("Orbit: "+error,true);
+                    publishRuntimeOrbit(job.target,state);
+                    if(static_cast<bool>(state.getProperty("active",false))){
+                        activeRuntimeOrbit_=job.target;activeRuntimeOrbitState_=state;
+                    }else if(activeRuntimeOrbit_&&activeRuntimeOrbit_->owner==job.target.owner){
+                        activeRuntimeOrbit_.reset();activeRuntimeOrbitState_={};
+                    }
+                }
+            }
+        }
+        if(activeRuntimeOrbit_){
+            const auto target=*activeRuntimeOrbit_;
+            auto* proxy=runtimeOrbitProxy(target);
+            if(!proxy||!engine_.retainsRoutedFxEditor(target.epoch,target.owner)||!proxy->orbitActive()){
+                if(proxy)proxy->requestOrbitStop();
+                if(auto* state=activeRuntimeOrbitState_.getDynamicObject()){
+                    state->setProperty("active",false);
+                    publishRuntimeOrbit(target,activeRuntimeOrbitState_);
+                }
+                activeRuntimeOrbit_.reset();activeRuntimeOrbitState_={};
+            }
+        }
+    }
     void serviceQualifiedRuntimeVst3() {
         const bool busy=deviceApply_.busy()||sessionLifecycleShuttingDown_||
                         nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy();
         if(!busy)engine_.serviceQualifiedRuntimeProcessors(!retainedOfflineFxActive_);
+        serviceRuntimeOrbit(busy);
         if(pendingRuntimeSave_){
             const auto job=*pendingRuntimeSave_;
             juce::String error;
@@ -4241,6 +4238,9 @@ private:
         ack->setProperty("graphRevision",juce::String(std::to_string(result.pcmRevision)));
         if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixNativeTrackDeleteAck",juce::var(ack.release()));
         if(result.accepted&&orbit_.active()&&nativeOrbitChannelId_==rawId.toString())stopOrbit();
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(result.accepted&&activeRuntimeOrbit_&&activeRuntimeOrbit_->channel==rawId.toString())stopRuntimeOrbit();
+#endif
         if(result.accepted)diagnostics_.record(input?"NATIVE_DAW_TRACK_DELETE":"NATIVE_DAW_BUS_DELETE",
             "Removed one ChannelId with source, wires and FX leases");
         else emitNotice(juce::String(input?"Delete Audio Track rejected: ":"Delete BUS/AUX rejected: ")+
@@ -12239,6 +12239,44 @@ private:
                 emitNotice("Orbit requires the verified dearVR PRO 2 VST3 instance.",true);
                 return;
             }
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+            if(auto* isolated=dynamic_cast<RuntimeOrbitProxy*>(plugin)){
+                RuntimeOrbitRequest request;
+                request.slot=nativeSlot;
+                const bool start=action=="routingNativeOrbitStart"||action=="routingM4OrbitStart";
+                const bool stop=action=="routingNativeOrbitStop"||action=="routingM4OrbitStop";
+                request.action=start?RuntimeOrbitRequest::start:stop?RuntimeOrbitRequest::stop:RuntimeOrbitRequest::inspect;
+                const auto shapeArg=args.getProperty("shape",-1);
+                if(shapeArg.isInt())request.shape=static_cast<int>(shapeArg);
+                if(start){
+                    const auto az=args.getProperty("parameterIndex",-1),distance=args.getProperty("distanceIndex",-1),
+                        elevation=args.getProperty("elevationIndex",-1),near=args.getProperty("nearDistance",-1.),
+                        far=args.getProperty("farDistance",-1.),seconds=args.getProperty("seconds",20.),
+                        reverse=args.getProperty("reverse",false);
+                    const auto unit=args.getProperty("distanceUnit",{}).toString();
+                    if(!shapeArg.isInt()||!az.isInt()||!distance.isInt()||!elevation.isInt()||
+                       !(near.isDouble()||near.isInt())||!(far.isDouble()||far.isInt())||
+                       !(seconds.isDouble()||seconds.isInt())||!reverse.isBool()||(unit!="m"&&unit!="%")){
+                        emitNotice("Orbit settings are invalid.",true);return;
+                    }
+                    request.azimuth=static_cast<int>(az);request.distance=static_cast<int>(distance);
+                    request.elevation=static_cast<int>(elevation);request.nearValue=static_cast<double>(near);
+                    request.farValue=static_cast<double>(far);request.seconds=static_cast<double>(seconds);
+                    request.reverse=static_cast<bool>(reverse);request.metres=unit=="m";
+                }
+                if(!request.valid()){emitNotice("Orbit settings are invalid.",true);return;}
+                if(start&&deferRuntimeOrbitStart(args,lease))return;
+                if(pendingRuntimeOrbit_){
+                    emitNotice("Orbit command still pending.",true);return;
+                }
+                if(start&&orbit_.active())stopOrbit();
+                if(!isolated->beginOrbit(request)){
+                    emitNotice("Isolated Orbit control is busy or unavailable.",true);return;
+                }
+                pendingRuntimeOrbit_=RuntimeOrbitJob{RuntimeOrbitTarget{lease,ep,nativeSlot,idText,insertId,rawRev.toString()},request.action};
+                return;
+            }
+#endif
             if(action=="routingNativeOrbitInspect"||
                action=="routingM4OrbitInspect"){
                 const auto shapeArg=args.getProperty("shape",-1);
@@ -12303,6 +12341,9 @@ private:
                 emitNotice("Orbit Near cannot exceed Far.",true);return;
             }
             // Old VST3 instance must stop BEFORE its new lease is installed.
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+            if(deferRuntimeOrbitStart(args))return;
+#endif
             if(orbit_.active())stopOrbit();
             const auto error=orbit_.start(plugin,nativeSlot,az,
                 static_cast<double>(secondsArg),
@@ -13882,6 +13923,9 @@ private:
                 farValue=static_cast<float>(rawFar/100.0);
             }else return emitNotice("Unknown distance units.",true);
             if(nearValue>farValue)return emitNotice("Near must not exceed Far.",true);
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+            if(deferRuntimeOrbitStart(args))return;
+#endif
             if (orbit_.active() && orbit_.slot() != slot) stopOrbit();
             const auto error = orbit_.start(engine_.pluginAt(slot),slot,parameterIndex,
                 static_cast<double>(secondsValue),bool(reverseValue),shape,

@@ -6,6 +6,7 @@
 #include "../engine/core/OrbitMotion.h"
 #include "../engine/core/DearVrPolarPolicy.h"
 #include <cmath>
+#include <atomic>
 #include <utility>
 
 // Only the JUCE message thread owns the vendor parameter gestures and timer.
@@ -13,6 +14,7 @@
 class VstOrbitController final : private juce::Timer
 {
 public:
+    explicit VstOrbitController(std::atomic<bool>* hostWrite=nullptr) noexcept : hostWrite_(hostWrite) {}
     ~VstOrbitController() override { stop(); }
 
     juce::String start(juce::AudioPluginInstance* plugin,int slot,int azimuthIndex,
@@ -20,6 +22,7 @@ public:
                        int distanceIndex=-1,int elevationIndex=-1,
                        double nearDistance=0.2,double farDistance=0.7)
     {
+        HostWriteGuard guard(hostWrite_);
         if(!plugin) return "VST3 processor is no longer available";
         if(!armix::core::isDearVrPro2(plugin->getName().toStdString()))
             return "Auto Orbit is supported for dearVR PRO 2 only";
@@ -98,6 +101,7 @@ public:
 
     void stop()
     {
+        HostWriteGuard guard(hostWrite_);
         stopTimer();
         if(azimuth_)std::exchange(azimuth_,nullptr)->endChangeGesture();
         if(distance_)std::exchange(distance_,nullptr)->endChangeGesture();
@@ -132,9 +136,17 @@ public:
             period_,reverse_):phaseStart_;
     }
 private:
+    struct HostWriteGuard {
+        std::atomic<bool>* flag;bool previous=false;
+        explicit HostWriteGuard(std::atomic<bool>* f) noexcept : flag(f) {
+            if(flag)previous=flag->exchange(true,std::memory_order_relaxed);
+        }
+        ~HostWriteGuard(){if(flag)flag->store(previous,std::memory_order_relaxed);}
+    };
     void timerCallback() override
     {
         if(!active())return;
+        HostWriteGuard guard(hostWrite_);
         const auto now=juce::Time::getMillisecondCounterHiRes();
         dispatch_.observe(now-previousTickMs_);
         previousTickMs_=now;
@@ -178,6 +190,7 @@ private:
             mix*(pos.elevation-initialElevation_),lastElev_,false,0);
     }
 
+    std::atomic<bool>* hostWrite_=nullptr;
     juce::AudioPluginInstance* processor_=nullptr; // borrowed, stable while its FX exists
     juce::AudioProcessorParameter* azimuth_=nullptr;
     juce::AudioProcessorParameter* distance_=nullptr;

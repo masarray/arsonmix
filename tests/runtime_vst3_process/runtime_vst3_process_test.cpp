@@ -140,6 +140,46 @@ int main(int argc,char** argv){
     assert(captured.getSize()>0);
     assert(std::abs(control(first,RuntimeVst3Shared::writeParameter,.75f).value-.75f)<1.e-6f);
     assert(!first.beginControl(RuntimeVst3Shared::writeParameter,index,1.5f));
+    {
+        std::vector<RuntimeParameterIdentity> ids;
+        assert(first.readParameterIdentities(ids));
+        const auto find=[&](const juce::String& name){
+            const auto it=std::find_if(ids.begin(),ids.end(),[&](const auto& p){return p.name==name;});
+            assert(it!=ids.end());return it->index;
+        };
+        RuntimeOrbitRequest request;request.slot=0;request.shape=0;
+        const auto orbitControl=[&](){
+            assert(first.beginOrbit(request));
+            assert(!first.beginOrbit(request));
+            RuntimeVst3Process::ControlReceipt receipt;
+            await([&]{receipt=first.pollControl();return receipt.result!=CR::pending;});
+            assert(receipt.result==CR::accepted&&receipt.orbitState.isObject());
+            assert(receipt.orbitState.getProperty("error",{}).toString().isEmpty());
+            return receipt.orbitState;
+        };
+        const auto inspected=orbitControl();
+        assert(!static_cast<bool>(inspected.getProperty("active",true)));
+        assert(inspected.getProperty("distanceUnit",{}).toString()=="m");
+        request.action=RuntimeOrbitRequest::start;request.shape=3;request.seconds=2.;
+        request.azimuth=find("Azimuth");request.distance=find("Distance");request.elevation=find("Elevation");
+        request.metres=true;request.nearValue=1.;request.farValue=3.;
+        const int lastTouched=first.shared()->lastTouched.load();
+        const auto started=orbitControl();
+        assert(static_cast<bool>(started.getProperty("active",false)));
+        assert(started.getProperty("polarMode",{}).toString()=="AUTO_SWITCHED");
+        assert(std::abs(static_cast<double>(started.getProperty("nearSetpoint",0.))-1.)<.011);
+        assert(std::abs(static_cast<double>(started.getProperty("farSetpoint",0.))-3.)<.011);
+        const auto az=first.shared()->parameterValues[static_cast<std::size_t>(request.azimuth)].load();
+        await([&]{return std::abs(first.shared()->parameterValues[static_cast<std::size_t>(request.azimuth)].load()-az)>.02f;});
+        assert(first.shared()->lastTouched.load()==lastTouched);
+        request.action=RuntimeOrbitRequest::stop;request.shape=-1;
+        const auto stopped=orbitControl();
+        assert(!static_cast<bool>(stopped.getProperty("active",true))&&!first.shared()->orbitActive.load());
+        const auto frozen=first.shared()->parameterValues[static_cast<std::size_t>(request.azimuth)].load();
+        std::this_thread::sleep_for(100ms);
+        assert(first.shared()->parameterValues[static_cast<std::size_t>(request.azimuth)].load()==frozen);
+        assert(control(first,RuntimeVst3Shared::captureState).state.getSize()>0);
+    }
     Host host(first.shared()->pcm,64,Host::Fallback::alignedDry,first.shared()->latency.load());
     assert(host.latencySamples()==64);
     std::array<float,64> l{},r{};

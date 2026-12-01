@@ -223,6 +223,31 @@ public:
         closeRequested_=true;
         if(editorResult_==EditorResult::pending)editorResult_=EditorResult::rejected;
     }
+    enum class OrbitResult {idle,pending,accepted,rejected};
+    bool beginOrbit(const RuntimeOrbitRequest& request) {
+        if(editorCommand_||closeRequested_||orbitStopRequested_||
+           !parameterControlReady()||!active_->beginOrbit(request))return false;
+        freshStateReady_=false;
+        orbitState_={};orbitResult_=OrbitResult::pending;editorCommand_=7;
+        orbitSlot_=request.slot;
+        return true;
+    }
+    OrbitResult pollOrbit(juce::var& state) {
+        const auto result=orbitResult_;
+        if(result!=OrbitResult::pending){
+            state=std::move(orbitState_);orbitState_={};orbitResult_=OrbitResult::idle;
+        }
+        return result;
+    }
+    bool orbitActive() const noexcept {
+        return active_->ready()&&active_->shared()->orbitActive.load(std::memory_order_acquire)!=0;
+    }
+    bool orbitBusyOrActive() const noexcept {
+        return active_->ready()&&(orbitActive()||orbitStopRequested_||editorCommand_==7||editorCommand_==8);
+    }
+    void requestOrbitStop() noexcept {
+        if(orbitBusyOrActive())orbitStopRequested_=true;
+    }
     bool preparedQuantumMatches(int frames) const noexcept {
         return frames==frames_&&!needsReprepare();
     }
@@ -529,6 +554,8 @@ private:
     // Keep the last verified binary checkpoint, never a stale Save receipt.
     void abandonControlGeneration() noexcept {
         if(editorResult_==EditorResult::pending)editorResult_=EditorResult::rejected;
+        if(orbitResult_==OrbitResult::pending)orbitResult_=OrbitResult::rejected;
+        orbitStopRequested_=false;orbitState_={};
         freshStateReady_=false;
         if(editorCommand_==5)++rejectedParameterWrites_;
         for(auto& p:parameters_)if(p.dirty){p.dirty=false;++rejectedParameterWrites_;}
@@ -691,6 +718,19 @@ private:
                 editorResult_=receipt.result==Result::accepted&&!closeRequested_&&
                     active_->shared()->editorOpen.load(std::memory_order_acquire)?
                     EditorResult::accepted:EditorResult::rejected;
+            if(command==7){
+                orbitResult_=receipt.result==Result::accepted?OrbitResult::accepted:OrbitResult::rejected;
+                orbitState_=std::move(receipt.orbitState);
+                if(receipt.result!=Result::accepted&&orbitActive())orbitStopRequested_=true;
+                if(!orbitActive()){captureAfterClose_=true;checkpointNotBefore_=Clock::now()+std::chrono::milliseconds(250);}
+            }
+            if(command==8){
+                if(receipt.result!=Result::accepted||orbitActive()){
+                    abandonControlGeneration();active_->requestTermination();return;
+                }
+                orbitStopRequested_=false;captureAfterClose_=true;
+                checkpointNotBefore_=Clock::now()+std::chrono::milliseconds(250);
+            }
             if(command==5){
                 if(receipt.result==Result::accepted){
                     ++acceptedParameterWrites_;
@@ -725,7 +765,13 @@ private:
         if(open)freshStateReady_=false;
         if(editorWasOpen_&&!open)captureAfterClose_=true;
         editorWasOpen_=open;
-        if(closeRequested_){
+        if(orbitStopRequested_){
+            if(!orbitActive())orbitStopRequested_=false;
+            else{
+                RuntimeOrbitRequest request;request.action=RuntimeOrbitRequest::stop;request.slot=orbitSlot_;
+                if(active_->beginOrbit(request))editorCommand_=8;
+            }
+        }else if(closeRequested_){
             if(!open)closeRequested_=false;
             else if(active_->beginControl(RuntimeVst3Shared::closeEditor)){
                 editorCommand_=2;closeRequested_=false;
@@ -743,7 +789,7 @@ private:
                 }
                 break;
             }
-        }else if(!latencyReprepare_.load(std::memory_order_acquire)&&captureAfterClose_&&!freshStateReady_&&!open&&
+        }else if(!latencyReprepare_.load(std::memory_order_acquire)&&captureAfterClose_&&!freshStateReady_&&!open&&!orbitActive()&&
                  Clock::now()>=checkpointNotBefore_&&active_->beginControl(RuntimeVst3Shared::captureState)){
             editorCommand_=3;captureAfterClose_=false;
         }
@@ -795,6 +841,10 @@ private:
     bool offeredToAudio_=false;
     int editorCommand_=0;
     EditorResult editorResult_=EditorResult::idle;
+    OrbitResult orbitResult_=OrbitResult::idle;
+    juce::var orbitState_;
+    int orbitSlot_=-1;
+    bool orbitStopRequested_=false;
     bool closeRequested_=false,captureAfterClose_=false,editorWasOpen_=false;
     bool freshStateReady_=false;
     Clock::time_point freshStateExpires_{},checkpointNotBefore_{},latencyStateExpires_{};

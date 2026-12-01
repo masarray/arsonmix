@@ -12,8 +12,16 @@ public:
         .withInput("Input",juce::AudioChannelSet::stereo(),true)
         .withOutput("Output",juce::AudioChannelSet::stereo(),true)) {
         addParameter(gain_=new juce::AudioParameterFloat(juce::ParameterID{"gain",1},"Gain",0.f,4.f,2.f));
+        addParameter(azimuth_=new juce::AudioParameterFloat(juce::ParameterID{"azimuth",1},"Azimuth",0.f,1.f,.25f));
+        addParameter(distance_=new juce::AudioParameterFloat(juce::ParameterID{"distance",1},"Distance",
+            juce::NormalisableRange<float>{0.f,10.f,.01f,2.f},1.f,
+            juce::AudioParameterFloatAttributes{}.withLabel("m").withStringFromValueFunction(
+                [](float value,int){return juce::String(value,2)+" m";})));
+        addParameter(elevation_=new juce::AudioParameterFloat(juce::ParameterID{"elevation",1},"Elevation",0.f,1.f,.5f));
+        addParameter(mode_=new juce::AudioParameterChoice(juce::ParameterID{"coordinate",1},"Coordinate Mode",
+            juce::StringArray{"Cartesian","Polar"},0));
     }
-    const juce::String getName() const override{return "RuntimeVst3Fixture";}
+    const juce::String getName() const override{return "RuntimeVst3Fixture dearVR PRO 2";}
     void prepareToPlay(double,int) override{updateLatency();}
     void releaseResources() override{}
     bool isBusesLayoutSupported(const BusesLayout& l) const override {
@@ -71,6 +79,7 @@ private:
     static constexpr std::size_t delayFrames=16;
     std::array<std::array<float,delayFrames>,2> delay_{};
     std::size_t cursor_=0;
-    juce::AudioParameterFloat* gain_=nullptr;
+    juce::AudioParameterFloat *gain_=nullptr,*azimuth_=nullptr,*distance_=nullptr,*elevation_=nullptr;
+    juce::AudioParameterChoice* mode_=nullptr;
 };
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter(){return new RuntimeFixture;}
