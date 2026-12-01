@@ -7,6 +7,7 @@ if(parent===window)return;
 const origin=location.origin;
 const send=(type,data={})=>parent.postMessage({keycontrol:true,type,...data},origin);
 let accepted=0,available=false,applying=false;
+let intentSequence=0;
 const originalGo=go,originalReport=report;
 function paintAccepted(){
  const value=fmt(accepted),spoken=value+" semitones";
@@ -18,7 +19,7 @@ report=function(){originalReport();paintAccepted();};
 go=function(n,queued=true,kick=0){
  if(!available&&!applying)return;
  originalGo(n,queued,kick);
- if(!applying&&!drag)send("key",{semitones:command});
+ if(!applying&&!drag)send("key",{semitones:command,intentSequence:++intentSequence});
 };
 function sync(n,correct){
  accepted=n;paintAccepted();
@@ -40,7 +41,9 @@ window.addEventListener("message",e=>{
  const m=e.data;
  if(m.type==="state"&&Number.isInteger(m.semitones)&&m.semitones>=lo&&m.semitones<=hi){
   available=m.available===true;
-  sync(m.semitones,m.correct===true);
+  // A correction may cross an editor intent in transit. Always update
+  // accepted readback, but only reconcile a command the host has observed.
+  sync(m.semitones,m.correct===true&&m.intentSequence===intentSequence);
   const state=m.power==="ON"?"on":"off";
   power.dataset.fxState=state;
   power.setAttribute("aria-pressed",String(m.power==="ON"));

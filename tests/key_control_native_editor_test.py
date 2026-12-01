@@ -18,6 +18,13 @@ HARNESS="""<!doctype html><html><head><meta charset="utf-8"></head><body>
 <script>
 const listeners=new Map(), writes=[];
 let accepted=0,revision=0,queued=null,rejectNext=false;
+let heldKey=null,holdKey=false;
+window.addEventListener("message",event=>{
+ if(holdKey&&event.source===document.querySelector("#mxNativeKeyControlHost iframe")?.contentWindow
+    &&event.origin===location.origin&&event.data?.keycontrol&&event.data.type==="key"){
+  holdKey=false;heldKey=event;event.stopImmediatePropagation();
+ }
+},true);
 const track={id:"track"},insert={id:"instance-A",catalogId:"armix.builtin.key-control.v1",bypassed:false};
 const row={id:"1",inserts:[insert],fxRackBypassed:false};
 const view={admitted:true,retained:false,logical:false,device:{epoch:"1"},graph:{revision:"1",channels:[row]},raw:{globalFxBypassed:false}};
@@ -37,6 +44,8 @@ emitEvent:(event,p)=>{
 window.__ARMIX_NATIVE_M2__={fxEditorState:()=>view,nativeIdFor:t=>t===track?"1":null,
  consumeAction:(t,action)=>{if(t===track&&action==="slotPower")insert.bypassed=!insert.bypassed;return true;}};
 window.testPeer={open:()=>ArSonMixNativeKeyControl.open(track,0),writes:()=>writes.slice(),
+ holdNextKey:()=>{holdKey=true;},keyHeld:()=>!!heldKey,
+ deliverKey:()=>{const event=heldKey;heldKey=null;window.dispatchEvent(new MessageEvent("message",event));},
  accept:()=>{const p=queued;if(!p)throw Error("no queued edit");accepted=p.semitones;++revision;queued=null;reply("arMixBuiltinKeyControlAck",p,true,state());},
  stale:()=>{if(queued)reply("arMixBuiltinKeyControlAck",{...queued,instanceId:"retired"},true,{semitones:6,revision:"99",busy:false});},
  reject:()=>{rejectNext=true;},
@@ -77,8 +86,28 @@ with tempfile.TemporaryDirectory() as tmp:
             before=panel.bounding_box();master=direct.locator("#panel").bounding_box()
             assert before["width"]==master["width"]==680 and before["height"]==master["height"],(before,master)
             assert ImageChops.difference(panel_pixels(panel),panel_pixels(direct.locator("#panel"))).getbbox() is None,"hardware face pixel mismatch"
-            for _ in range(3):frame.locator("#sharp").click()
+            # Deliver a polling correction after the editor has stepped but
+            # before its postMessage reaches the host. The next click must
+            # increment the local intent, even while readback stays at zero.
+            page.evaluate("""() => {
+                const editor = document.querySelector('#mxNativeKeyControlHost iframe').contentWindow;
+                editor.addEventListener('message', function onState(event) {
+                    if (event.source===window && event.data?.type==='state' &&
+                        event.data.correct && testPeer.keyHeld()) {
+                        editor.removeEventListener('message', onState);
+                        window.commandAfterPoll = editor.keyControlDiagnostics().command;
+                    }
+                });
+                testPeer.holdNextKey();
+            }""")
+            frame.locator("#sharp").click()
+            page.wait_for_function("testPeer.keyHeld()")
+            page.wait_for_function("window.commandAfterPoll!==undefined")
+            assert page.evaluate("window.commandAfterPoll")==1,"polling rewound an intent in transit"
+            assert frame.locator("#readout").inner_text()=="0"
+            page.evaluate("testPeer.deliverKey()")
             page.wait_for_function("testPeer.writes().length===1")
+            for _ in range(2):frame.locator("#sharp").click()
             assert page.evaluate("testPeer.writes()")==[1]
             assert frame.locator("#readout").inner_text()=="0"
             page.evaluate("testPeer.stale()");page.wait_for_timeout(40)

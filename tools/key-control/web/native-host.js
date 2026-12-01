@@ -36,7 +36,7 @@ function paint(a,correct=false){
  if(!correct&&a.lastPaint===fingerprint)return;
  a.lastPaint=fingerprint;
  a.frame.contentWindow?.postMessage({keycontrol:true,type:"state",semitones:a.snapshot.semitones,
- available:!!c,power:c?.power||"UNAVAILABLE",powerPending:!!a.powerPending,correct},location.origin);
+ available:!!c,power:c?.power||"UNAVAILABLE",powerPending:!!a.powerPending,correct,intentSequence:a.intentSequence},location.origin);
 }
 function read(a){if(!a.read&&!a.write){a.read=request(a,"nativeKeyControlSnapshot");if(!a.read)close();}}
 function pump(a){
@@ -66,7 +66,7 @@ function open(track,slot){
  const frame=document.createElement("iframe");
  frame.title="KeyControl";frame.src="assets/keycontrol-native.html";
  Object.assign(frame.style,{width:"100%",height:"100%",border:"0",display:"block",visibility:"hidden"});
- const a={track,slot,binding:c.binding,frame,frameReady:false,snapshot:null,desired:null,
+ const a={track,slot,binding:c.binding,frame,frameReady:false,snapshot:null,desired:null,intentSequence:0,
  read:null,write:null,powerPending:null,lastRead:0,opened:performance.now(),timer:null};
  active=a;root.dataset.fxTrackId=String(track.id);root.dataset.fxSlot=String(slot);
  root.append(frame);root.hidden=false;
@@ -114,7 +114,9 @@ window.addEventListener("message",e=>{
  // The visible frame can finish a gesture while a reconciliation read
  // is in flight. Retain the latest intent, but pump only after snapshot.
  if(!a.frameReady||a.frame.style.visibility!=="visible")return;
- if(m.type==="key"&&validKey(m.semitones)){a.desired=m.semitones;pump(a);}
+ if(m.type==="key"&&validKey(m.semitones)&&Number.isSafeInteger(m.intentSequence)&&m.intentSequence>a.intentSequence){
+  a.intentSequence=m.intentSequence;a.desired=m.semitones;pump(a);
+ }
  if(!a.snapshot)return;
  if(m.type==="power"&&!a.powerPending&&["ON","SLOT"].includes(c.power)){
   a.powerPending={expected:c.power==="ON"?"SLOT":"ON",at:performance.now()};
