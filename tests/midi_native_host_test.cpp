@@ -65,9 +65,27 @@ struct Engine {
         if(id!=channel||!edge||eid!=edge||dest!=destination)return {};
         auto s=scalar;s.sendAvailable=true;s.sendLevel=sendLevel;s.sendOn=sendOn;return s;
     }
-    std::vector<armix::midi::FxParameterOption> nativeMidiFxParameterList(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t){return {};}
-    std::optional<armix::midi::Accepted> nativeMidiFxParameterRead(const armix::midi::Target&,uint64_t,uint64_t,uint64_t){return {};}
-    bool nativeMidiFxParameterWrite(const armix::midi::Target&,uint64_t,uint64_t,uint64_t,double,const std::shared_ptr<std::atomic<uint64_t>>&,uint64_t){return false;}
+    bool parameterReady=false;
+    Accepted fxState{.5,1};uint64_t fxSerial=0,fxGeneration=0;
+    std::shared_ptr<std::atomic<uint64_t>> fxFence;
+    static FxIdentity fxIdentity(){FxIdentity id;assert(FxIdentity::assign(id.parameter,"17")&&FxIdentity::assign(id.catalog,"fixture:vst3"));return id;}
+    std::vector<FxParameterOption> nativeMidiFxParameterList(uint64_t id,uint64_t i,uint64_t ep,uint64_t rev,uint64_t roster){
+        if(!parameterReady||id!=channel||i!=insert||ep!=scalar.epoch||rev!=scalar.graph||roster!=scalar.roster)return {};
+        return {{fxIdentity(),"Cutoff",false}};
+    }
+    std::optional<Accepted> nativeMidiFxParameterRead(const Target& t,uint64_t ep,uint64_t rev,uint64_t roster){
+        if(nativeMidiFxParameterList(t.channel,t.insert,ep,rev,roster).empty()||!(t.fx==fxIdentity())||t.param!=Param::fxParameter)return {};
+        return fxState;
+    }
+    bool nativeMidiFxParameterWrite(const Target& t,uint64_t ep,uint64_t rev,uint64_t roster,double x,const std::shared_ptr<std::atomic<uint64_t>>& fence,uint64_t generation){
+        if(!nativeMidiFxParameterRead(t,ep,rev,roster)||fence->load()!=generation)return false;
+        fxFence=fence;fxGeneration=generation;fxState.pendingValue=x;fxState.pendingTicket=++fxSerial;++writes;return true;
+    }
+    void settleFx(){
+        fxState.settledTicket=fxState.pendingTicket;fxState.pendingTicket=0;
+        fxState.settledOk=fxFence&&fxFence->load()==fxGeneration;
+        if(fxState.settledOk){fxState.value=fxState.pendingValue;fxState.settledValue=fxState.value;++fxState.revision;}
+    }
     bool setNativeMidiMain(uint64_t ep,uint64_t rev,uint64_t id,Param p,double x){
         if(!mainRole||id!=channel||ep!=scalar.epoch||rev!=scalar.graph)return false;
         if(p==Param::fader)scalar.gain=gainFromTravel(x);else if(p==Param::mute)scalar.mute=x>=.5;else return false;
@@ -263,7 +281,6 @@ int main(){
     {
         Rig r(home);r.uuid="cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee";r.start();
         r.e.mainRole=true;++r.e.scalar.roster;r.tick();
-        // MAIN now owns the actual host fader and mute as well as global FX.
         assert(!r.target("SET_GLOBAL_FX_BYPASS").isVoid()&&!r.target("SET_FADER").isVoid()&&
                !r.target("SET_MUTE").isVoid()&&r.target("SET_PAN").isVoid()&&r.target("SET_SOLO").isVoid());
         r.learn("SET_GLOBAL_FX_BYPASS");r.note(127);r.note(0);
@@ -346,6 +363,28 @@ int main(){
         r.cc(110);r.tick();assert(r.e.scalar.gain>1&&r.e.writes==2&&r.e.mainWrites==2&&r.e.scalar.mute);
         r.e.mainRole=false;++r.e.scalar.roster;r.tick();
         assert(r.target("SET_GLOBAL_FX_BYPASS").isVoid());
+    }
+    // Explicit isolated FX parameter browser, queued versus accepted
+    // readback, generation fence, and durable stable ParamID restoration.
+    {
+        Rig r(home);r.uuid="eeeeeeee-cccc-4ccc-8ddd-eeeeeeeeeeee";r.e.parameterReady=true;r.e.insert=42;r.start();
+        assert(r.target("SET_FX_PARAMETER").isVoid());
+        auto browse=object();put(browse,"target",r.target("SET_FX_SLOT_BYPASS"));r.cmd("fxBrowse",browse);
+        r.until([&]{return !r.target("SET_FX_PARAMETER").isVoid();});
+        auto learn=object();put(learn,"target",r.target("SET_FX_PARAMETER"));put(learn,"mode",1);r.cmd("learn",learn);
+        r.until([&]{return r.phase("armed");});r.cc(1);r.cc(1);
+        r.until([&]{return r.mappings()==1&&r.phase("idle");});r.now+=200;r.tick();
+        r.cc(1);r.tick();assert(r.e.fxState.value==.5&&r.e.writes==1);
+        r.cc(1);r.tick();assert(std::abs(r.e.fxState.pendingValue-(.5+2./127.))<1e-9);
+        r.e.settleFx();r.tick();assert(r.e.fxState.settledOk);
+        r.cc(1);r.tick();const auto prior=r.e.fxState.value;
+        ++r.workspace;r.tick();r.e.settleFx();assert(!r.e.fxState.settledOk&&r.e.fxState.value==prior);
+    }
+    {
+        Rig r(home);r.uuid="eeeeeeee-cccc-4ccc-8ddd-eeeeeeeeeeee";r.e.parameterReady=true;r.e.insert=42;r.start();
+        assert(r.mappings()==1&&!r.target("SET_FX_PARAMETER").isVoid());
+        r.cc(1);r.tick();assert(r.e.writes==1);
+        r.e.settleFx();r.e.insert=43;r.tick();r.cc(1);r.tick();assert(r.e.writes==1);
     }
     // Response configuration is a durable edit, not a physical Learn.
     {

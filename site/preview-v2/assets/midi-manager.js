@@ -152,7 +152,7 @@
    search.addEventListener("input",()=>{query=search.value;render();},{signal});
    enable.addEventListener("click",()=>send("enable",{device}),{signal});
    const learnPayload=p=>device?{...p,device}:p;
-   const newMode=()=>({...Number(encoder.value)?{mode:Number(encoder.value)}:{},...(+lo.value!==0||+hi.value!==100||invert.checked?range():{})});
+   const newMode=()=>({...(Number(encoder.value)?{mode:Number(encoder.value)}:{}),...(+lo.value!==0||+hi.value!==100||invert.checked?range():{})});
    profile.addEventListener("change",render,{signal});profileName.addEventListener("input",render,{signal});
    profileSave.addEventListener("click",()=>send("profileSave",{device,name:profileName.value}),{signal});
    profileLoad.addEventListener("click",()=>send("profileLoad",{device,name:profile.value}),{signal});

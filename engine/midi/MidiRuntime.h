@@ -213,7 +213,7 @@ public:
             // External changes above invalidate the previous pending anchor.
             const double base=s.pending?s.pending->value:effective;
             const auto r=s.map.response;
-            cmd.value=std::clamp(base+(r.inverted?-1.:1.)*double(delta)*(accepted->steps>1?1./(accepted->steps-1):r.span()/127.),r.lower(),r.upper());
+            cmd.value=std::clamp(base+(r.inverted?-1.:1.)*double(delta)*(accepted->steps>1&&accepted->steps<100000?1./(accepted->steps-1):r.span()/127.),r.lower(),r.upper());
         }else{
             const auto r=s.map.response;
             // If another owner put the value outside the selected range,
