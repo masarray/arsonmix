@@ -11,7 +11,7 @@ namespace armix::builtin_fx::key_control {
 // CONTROL: prepare/release/destruction. AUDIO: setKey/process exclusively.
 // One linked stereo spectral engine; fixed 1:1 sample count and latency.
 // No FFT cold start on neutral/bypass, no changes to published topology.
-template<int WindowMs=80,int HopMs=20>
+template<int WindowMs=80,int HopMs=20,bool RefinePeaks=true>
 class BasicCore final {
 public:
     static constexpr bool validKey(int key) noexcept {return key>=-6&&key<=6;}
@@ -27,6 +27,7 @@ public:
         static_assert(WindowMs>=80&&WindowMs<=120&&HopMs>0&&HopMs<=WindowMs/2);
         stretch_.configure(2,int(rate*WindowMs/1000.),int(rate*HopMs/1000.),true);
         stretch_.reset();
+        stretch_.setPhaseRefinedPeaks(RefinePeaks);
         latency_=stretch_.inputLatency()+stretch_.outputLatency();
         hop_=stretch_.intervalSamples();
         if(latency_<=0||hop_<=0||latency_>int(rate*.15))return false;
@@ -69,45 +70,35 @@ public:
         if(frames==0)return true;
         started_=true;
         for(int offset=0;offset<frames;){
-            const int n=std::min(maxFrames_,frames-offset);
+            // Slice both DSP and output mix at the SAME hop boundary.
+            // All smoothing, wet hold and crossfade now follow sample time,
+            // independent of the caller's callback partition.
+            if(hopRemaining_==0){
+                current_+=(float(target_)-current_)*keyAlpha_;
+                if(std::abs(float(target_)-current_)<.01f)current_=float(target_);
+                if(!faulted_&&current_!=mapped_){
+                    mapped_=current_;
+                    stretch_.setTransposeSemitones(mapped_,8000.f/float(rate_));
+                }
+                hopRemaining_=hop_;
+            }
+            const int n=std::min({maxFrames_,frames-offset,hopRemaining_});
             float* output[2]={left+offset,right+offset};
             for(int c=0;c<2;++c)
                 for(int i=0;i<n;++i){
                     const float v=output[c][i];
-                    // Corrupt upstream PCM is local to this insert.
                     input_[c][i]=std::isfinite(v)?v:0.f;
                 }
-            // Split at the spectral hop boundary: hold a single frequency
-            // map throughout its distributed FFT steps. Opt out of the
-            // upstream silence shortcut so this clock never pauses.
             if(!faulted_){
                 try {
-                    for(int at=0;at<n;){
-                        if(hopRemaining_==0){
-                            current_+=(float(target_)-current_)*keyAlpha_;
-                            if(std::abs(float(target_)-current_)<.01f)current_=float(target_);
-                            if(current_!=mapped_){
-                                mapped_=current_;
-                                stretch_.setTransposeSemitones(mapped_,8000.f/float(rate_));
-                            }
-                            hopRemaining_=hop_;
-                        }
-                        const int count=std::min(hopRemaining_,n-at);
-                        const float* in[2]={input_[0].data()+at,input_[1].data()+at};
-                        float* out[2]={wet_[0].data()+at,wet_[1].data()+at};
-                        stretch_.process(in,count,out,count,false);
-                        hopRemaining_-=count;at+=count;
-                    }
+                    const float* in[2]={input_[0].data(),input_[1].data()};
+                    float* out[2]={wet_[0].data(),wet_[1].data()};
+                    stretch_.process(in,n,out,n,false);
                     for(int c=0;c<2&&!faulted_;++c)
                         for(int i=0;i<n;++i)
                             if(!std::isfinite(wet_[c][i])){faulted_=true;break;}
                 } catch(...) {faulted_=true;}
             }
-            // Fixed latency dry path, even at key 0. Keep the wet engine
-            // warm rather than running unbounded history priming on audio.
-            // On return to neutral, retain wet output until the last
-            // shifted analysis has left the pipeline, then fade to dry.
-            // Never abruptly reveal a different timeline at a key change.
             if(target_!=0||current_!=0.f)neutralHold_=latency_+hop_;
             for(int i=0;i<n;++i){
                 const float desired=(!faulted_&&(target_!=0||current_!=0.f||neutralHold_>0))?1.f:0.f;
@@ -116,12 +107,12 @@ public:
                 for(int c=0;c<2;++c){
                     const float dry=delay_[c][write_];
                     delay_[c][write_]=input_[c][i];
-                    // Never combine invalid wet output, even at zero gain.
                     output[c][i]=(faulted_||wetMix_==0.f)?dry:
                         wetMix_==1.f?wet_[c][i]:dry+(wet_[c][i]-dry)*wetMix_;
                 }
                 if(++write_==latency_)write_=0;
             }
+            hopRemaining_-=n;
             offset+=n;
         }
         return !faulted_; // latched local fallback; recreate off RT to recover

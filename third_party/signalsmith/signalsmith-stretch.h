@@ -92,6 +92,8 @@ struct SignalsmithStretch {
 		tmpProcessBuffer.resize(blockSamples + intervalSamples);
 		tmpPreRollBuffer.resize(outputLatency()*channels);
 	}
+	// ArSonMix live-insert opt-in; default Player behavior is unchanged.
+	void setPhaseRefinedPeaks(bool enabled) { phaseRefinedPeaks = enabled; }
 	// For querying the existing config
 	int blockSamples() const {
 		return int(stft.blockSamples());
@@ -494,6 +496,7 @@ struct SignalsmithStretch {
 
 private:
 	bool _splitComputation = false;
+	bool phaseRefinedPeaks = false;
 	struct {
 		size_t samplesSinceLast = std::numeric_limits<size_t>::max();
 		size_t steps = 0;
@@ -872,7 +875,41 @@ private:
 					++end;
 				}
 				Sample avgBand = bandSum/energySum;
-				Sample avgFreq = bandToFreq(avgBand);
+                // A centroid is a robust region estimate, but its fractional
+                // bin can be biased by thresholding. For stable tonal peaks,
+                // phase advance across the analysis hop estimates frequency
+                // independently. prevInput has already been rotated by the
+                // nominal bin advance in processSpectrum().
+                if (phaseRefinedPeaks && blockProcess.newSpectrum) {
+                    int peakBin = start;
+                    for (int b = start + 1; b < end; ++b)
+                        if (energy[b] > energy[peakBin]) peakBin = b;
+                    if (peakBin > 0 && peakBin + 1 < bands &&
+                        energy[peakBin] > noiseFloor &&
+                        energy[peakBin] > smoothedEnergy[peakBin]*Sample(2)) {
+                        int channel = 0;
+                        for (int c = 1; c < channels; ++c)
+                            if (_impl::norm(bandsForChannel(c)[peakBin].input) >
+                                _impl::norm(bandsForChannel(channel)[peakBin].input)) channel = c;
+                        const auto &bin = bandsForChannel(channel)[peakBin];
+                        Sample a = _impl::norm(bin.input), p = _impl::norm(bin.prevInput);
+                        if (p > noiseFloor && a > p*Sample(.5) && a < p*Sample(2)) {
+                            const auto advance = _impl::mul<true>(bin.input, bin.prevInput);
+                            const Sample hop = Sample(stft.defaultInterval());
+                            const Sample residual = std::atan2(advance.imag(), advance.real())/(Sample(2*M_PI)*hop);
+                            const Sample nominal = bandToFreq(Sample(peakBin));
+                            const Sample centroid = bandToFreq(avgBand);
+                            const Sample refined = nominal + residual + std::round((centroid-nominal-residual)*hop)/hop;
+                            const Sample refinedBin = freqToBand(refined);
+                            // Reject ambiguous/noisy estimates, keep ordered,
+                            // non-overlapping peak regions and monotonic map.
+                            if (std::isfinite(refinedBin) && refinedBin >= start &&
+                                refinedBin < end && std::abs(refinedBin-avgBand) <= Sample(1))
+                                avgBand = refinedBin;
+                        }
+                    }
+                }
+                Sample avgFreq = bandToFreq(avgBand);
 				peaks.emplace_back(Peak{avgBand, freqToBand(mapFreq(avgFreq))});
 
 				start = end;

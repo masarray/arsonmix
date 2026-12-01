@@ -157,6 +157,36 @@ static void gestures(int rate,int block){
     core.release();assert(!core.ready()&&!process(core,l.data(),r.data(),block));
     assert(core.prepare(rate,block,-2));
 }
+static std::vector<float> automation(int block){
+    constexpr int rate=48000, length=rate*6;
+    Core core;assert(core.prepare(rate,block));
+    std::vector<float> l(length),r(length);
+    const int events[]={0,48000,96000,144000,192000,240000,length};
+    const int keys[]={0,4,-5,0,2,0};
+    for(int e=0;e<6;++e){
+        assert(core.setKey(keys[e]));
+        for(int at=events[e];at<events[e+1];){
+            const int n=std::min(block,events[e+1]-at);
+            for(int i=at;i<at+n;++i){
+                l[i]=float(.18*std::sin(2*pi*113*i/rate)+.1*std::sin(2*pi*391*i/rate));
+                r[i]=float(.13*std::cos(2*pi*196*i/rate)+.08*std::sin(2*pi*677*i/rate));
+            }
+            assert(process(core,l.data()+at,r.data()+at,n));at+=n;
+        }
+    }
+    l.insert(l.end(),r.begin(),r.end());return l;
+}
+static void automationPartition(){
+    const auto reference=automation(32);
+    for(int block:{128,511,2048}){
+        auto actual=automation(block);
+        double err=0,power=0;
+        for(size_t i=0;i<actual.size();++i){err+=std::pow(double(actual[i])-reference[i],2);power+=double(reference[i])*reference[i];}
+        const double rms=std::sqrt(err/power);
+        std::printf("automated pitch/reset partition %d vs 32: %.9f normalized RMS delta\n",block,rms);
+        assert(rms<.0001);
+    }
+}
 int main(int argc,char**){
     std::setvbuf(stdout,nullptr,_IONBF,0);
     // Candidate comparison, never used to hide the production profile gate.
@@ -177,6 +207,8 @@ int main(int argc,char**){
         for(int key:{-6,-3,1,3,6})pitchPassed=pitch(rate,128,key)&&pitchPassed;
         gestures(rate,128);
     }
+    assert(allocations==0);
+    automationPartition();
     assert(allocations==0);
     assert(pitchPassed);
     std::printf("KeyControl candidate real PCM PASS; ordinary C++ heap allocations in processing: %zu\n",allocations);

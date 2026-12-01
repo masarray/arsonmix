@@ -20,3 +20,5 @@ in `engine/player/PlayerPitchTempoProcessor.h` and
 `tests/player_pitch_tempo_test.cpp`.
 
 **Product boundary:** Player uses its decoder worker as before. KeyControl has a separately tested, unregistered live-insert candidate. No production callback admission is implied.
+
+KeyControl-only candidate additionally enables `setPhaseRefinedPeaks(true)`: stable peak phase advance refines the frequency estimate within its original peak region, with centroid fallback. Defaults unchanged. This is a local candidate DSP math change, subject to pitch, musical, allocation and Player nonregression gates; not an upstream claim.
