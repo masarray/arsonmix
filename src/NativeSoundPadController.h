@@ -247,7 +247,7 @@ private:
     static bool validColor(const juce::String& s){
         if(s.isEmpty())return true;
         if(s.length()!=7||s[0]!='#')return false;
-        for(int i=1;i<7;++i)if(!juce::CharacterFunctions::isHexDigit(s[i]))return false;
+        for(int i=1;i<7;++i)if(juce::CharacterFunctions::getHexDigitValue(s[i])<0)return false;
         return true;
     }
     void commitFile(Pad& p){
