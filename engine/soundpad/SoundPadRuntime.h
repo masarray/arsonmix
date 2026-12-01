@@ -14,6 +14,14 @@ public:
     static constexpr std::size_t capacity=64, maxPerBlock=16;
     static constexpr std::size_t padCount=PreparedSoundPad::pads;
     static constexpr std::size_t defaultBudget=128u*1024u*1024u;
+    static constexpr std::size_t nativeBankBudget=96u*1024u*1024u;
+    // Bound the final device-rate stereo PCM before allocating or casting.
+    static std::size_t preparedFrames(std::uint64_t input,double sourceRate,int deviceRate,std::size_t bytes) noexcept {
+        if(input<3||!std::isfinite(sourceRate)||sourceRate<8000||sourceRate>192000||deviceRate<8000||deviceRate>192000)return 0;
+        const double frames=std::ceil(static_cast<double>(input)*deviceRate/sourceRate);
+        if(frames<3||frames>static_cast<double>(bytes/(2*sizeof(float)))||frames>std::numeric_limits<int>::max())return 0;
+        return static_cast<std::size_t>(frames);
+    }
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
     enum class Result { accepted, invalid, full, budget, stale, empty, exhausted };
     struct Receipt { Result result; std::uint64_t sequence=0; };
@@ -108,6 +116,7 @@ public:
         }
     }
     std::size_t ownedBytes() const noexcept {return owned_;}
+    std::size_t availableBytes() const noexcept {return budget_-owned_;}
     // Bounded snapshot; false means retry on the next normal CONTROL pass.
     bool status(Status& out) const noexcept {
         const auto before=statusVersion_.load();if(before&1)return false;

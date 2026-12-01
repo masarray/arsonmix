@@ -2452,6 +2452,7 @@ public:
     SoundPadRuntime::Receipt soundPadStop(std::size_t pad) noexcept {return soundPad_.stop(pad);}
     void soundPadStopAll() noexcept {soundPad_.stopAll();}
     void soundPadCollect() noexcept {soundPad_.collect();}
+    std::size_t soundPadAvailableBytes() noexcept {soundPad_.collect();return soundPad_.availableBytes();}
     juce::String loadPlayerMusic(const juce::File& file,
                                  double cueIn=0.,double cueOut=0.) {
         if(!file.existsAsFile())return "Music file is missing";
@@ -4917,7 +4918,7 @@ private:
     bool attached_ = false;
     juce::AudioBuffer<float> scratch_;
     // Independent internal SFX source, consumed by the SAME primary graph.
-    armix::soundpad::SoundPadRuntime soundPad_{96u*1024u*1024u}; // reserve 32 MiB for media staging
+    armix::soundpad::SoundPadRuntime soundPad_{SoundPadRuntime::nativeBankBudget}; // reserve 32 MiB for bounded decoder scratch
     std::array<std::array<float,maxFrames>,2> soundPadScratch_{};
     std::atomic<int> soundPadRate_{0};
     armix::player::NativePlayerShowDeck playerDeck_; // A/B workers, ONE mixer PCM source

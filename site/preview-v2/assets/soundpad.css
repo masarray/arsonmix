@@ -18,14 +18,14 @@
    shares one light intensity. The dark socket is stationary. No filters,
    image textures or animation loops; native accepted state owns illumination. */
 .sp-pad{--rgb:255 174 36;--lit:0;--energy:calc(var(--lit)*var(--brightness));--ty:0px;position:relative;box-sizing:border-box;width:100%;height:100%;min-width:0;min-height:0;padding:0;appearance:none;border:0;border-radius:5px;background:#121415;box-shadow:inset 0 1px 3px #000d,0 1px 0 #fff1;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;isolation:isolate;outline-offset:3px}
-.sp-pad[data-lit=true]{--lit:.58}.sp-pad.sp-lit,.sp-pad.sp-pending,.sp-pad[data-down=true]{--energy:min(1,calc(var(--brightness)*1.18))}.sp-pad[data-down=true]{--ty:1.8px}
+.sp-pad[data-lit=true]{--lit:.06}.sp-pad.sp-lit,.sp-pad.sp-pending,.sp-pad[data-down=true]{--energy:min(1,calc(var(--brightness)*1.18))}.sp-pad[data-down=true]{--ty:1.8px}
 .sp-pad:focus-visible{outline:1px solid #d6e5f8;outline-offset:2px;z-index:2}
 .sp-pad::before{content:"";position:absolute;inset:2px;border-radius:5px;box-shadow:0 0 5px 1px rgb(var(--rgb) / .32);opacity:calc(var(--energy)*.36);pointer-events:none;transition:opacity 80ms linear}
-.sp-cap{position:absolute;inset:1px 2px 3px;border-radius:5px;overflow:hidden;background:linear-gradient(180deg,rgb(var(--rgb) / var(--energy)),rgb(var(--rgb) / var(--energy))),linear-gradient(#dfe4e5,#a0a7a9);box-shadow:0 1px 0 #25292a,0 2px 2px #0009;transform:translateY(var(--ty));transition:transform 80ms cubic-bezier(.2,.75,.2,1),box-shadow 80ms;pointer-events:none}
+.sp-cap{position:absolute;inset:1px 2px 3px;border-radius:5px;overflow:hidden;background:linear-gradient(180deg,rgb(var(--rgb) / var(--energy)),rgb(var(--rgb) / var(--energy))),linear-gradient(#b9bfc0,#858e90);box-shadow:0 1px 0 #25292a,0 2px 2px #0009;transform:translateY(var(--ty));transition:transform 80ms cubic-bezier(.2,.75,.2,1),box-shadow 80ms;pointer-events:none}
 .sp-pad[data-down=true] .sp-cap{transition-duration:24ms;box-shadow:0 1px 1px #000a}
-.sp-face{position:absolute;inset:0 0 2px;overflow:hidden;border-radius:4px;isolation:isolate;background:radial-gradient(ellipse at 40% 30%,#fff,#edf0f0 75%,#d8dddd);box-shadow:inset 0 1px 1px #fffd,inset 1px 0 1px #fff7,inset -1px -1px 2px #0003}
+.sp-face{position:absolute;inset:0 0 2px;overflow:hidden;border-radius:4px;isolation:isolate;background:radial-gradient(ellipse at 40% 30%,#cdd0d0,#bec3c3 75%,#a9b0b1);box-shadow:inset 0 1px 1px #fff8,inset 1px 0 1px #fff5,inset -1px -1px 2px #0003}
 .sp-emission{position:absolute;inset:0;opacity:var(--energy);transition:opacity 75ms linear;background:radial-gradient(ellipse at 20% 10%,#fff5,transparent 75%),radial-gradient(ellipse at 55% 48%,rgb(var(--rgb) / .18),transparent 100%),linear-gradient(160deg,rgb(var(--rgb)),rgb(var(--rgb)))}
-.sp-glaze{position:absolute;inset:0;border-radius:inherit;background:linear-gradient(155deg,#fff2,transparent 38%,#00000006 75%,#00000019);box-shadow:inset 0 1px 1px #fffc,inset 1px 0 1px #fff6,inset -1px 0 1px #fff3,inset 0 -1px 1px #0003}
+.sp-glaze{position:absolute;inset:0;border-radius:inherit;background:linear-gradient(155deg,#fff2,transparent 38%,#00000006 75%,#00000019);box-shadow:inset 0 1px 1px #fff8,inset 1px 0 1px #fff4,inset -1px 0 1px #fff3,inset 0 -1px 1px #0003}
 .sp-grain{position:absolute;inset:0;opacity:.06;background:repeating-linear-gradient(117deg,#fff1 0px,#0001 .6px,transparent 1.2px,transparent 2.3px);pointer-events:none}
 .sp-pad[data-down=true] .sp-glaze{box-shadow:inset 0 2px 3px #0003,inset 0 -1px 0 #fff4}
 @media(hover:hover){.sp-pad:not([data-down=true]):hover .sp-glaze{box-shadow:inset 0 1px 1px #fff,inset 0 0 0 1px #fff5}}

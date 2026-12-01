@@ -206,7 +206,7 @@ def exercise(browser,out,evidence,width,height):
     assert abs(grid["x"]+grid["width"]-tenth["x"]-tenth["width"]-1)<.6
     pad=page.locator('.sp-pad[data-pad="0"]')
     pad.scroll_into_view_if_needed()
-    page.wait_for_function("""()=>{const e=document.querySelector('.sp-pad[data-pad="0"] .sp-emission');return e&&Math.abs(Number(getComputedStyle(e).opacity)-.4988)<.01}""")
+    page.wait_for_function("""()=>{const e=document.querySelector('.sp-pad[data-pad="0"] .sp-emission');return e&&Math.abs(Number(getComputedStyle(e).opacity)-.0516)<.005}""")
     material=pad.evaluate("""e=>{const c=e.querySelector('.sp-cap'),f=e.querySelector('.sp-face'),l=e.querySelector('.sp-emission');
       return {aspect:e.offsetWidth/e.offsetHeight,gradient:getComputedStyle(l).backgroundImage,
         capShadow:getComputedStyle(c).boxShadow,faceShadow:getComputedStyle(f).boxShadow,
@@ -227,7 +227,7 @@ def exercise(browser,out,evidence,width,height):
             assert 8<=g["icon"]["width"]<=20.1 and 8<=g["icon"]["height"]<=20.1,g
             assert abs(g["svg"]["width"]-g["icon"]["width"])<.5 and abs(g["svg"]["height"]-g["icon"]["height"])<.5,g
             assert g["icon"]["top"]>=g["cap"]["top"]-.5 and g["icon"]["bottom"]<=g["label"]["top"]+.5,g
-    assert page.locator('.sp-pad[data-pad="15"] .sp-face').evaluate("e=>getComputedStyle(e).backgroundImage.includes('rgb(255, 255, 255)')"), "Empty silicone must have white base material"
+    assert page.locator('.sp-pad[data-pad="15"] .sp-face').evaluate("e=>getComputedStyle(e).backgroundImage.includes('rgb(205, 208, 208)')"), "Empty silicone must have white base material"
     assert pad.locator('.sp-label').evaluate('e=>e.scrollWidth<=e.clientWidth'), 'Sample label must remain readable inside the cap'
     page.screenshot(path=str(evidence/f"mixer-docked-{width}.png"))
     rect=pad.bounding_box()
@@ -277,6 +277,9 @@ def exercise(browser,out,evidence,width,height):
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     assert pad.get_attribute("aria-pressed")=="false"
     assert "sp-lit" not in pad.get_attribute("class")
+    page.wait_for_function("""()=>Math.abs(Number(getComputedStyle(document.querySelector('.sp-pad[data-pad="0"] .sp-emission')).opacity)-.0516)<.005""")
+    assert page.locator('.sp-pad[data-pad="15"] .sp-emission').evaluate("e=>Number(getComputedStyle(e).opacity)")==0
+    page.screenshot(path=str(evidence/f"mixer-return-idle-{width}.png"))
     last=page.locator('.sp-pad[data-pad="19"]')
     next_page=page.get_by_role("button",name="Next pad page")
     while not last.is_visible():

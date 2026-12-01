@@ -6,12 +6,19 @@ using Runtime=armix::soundpad::SoundPadRuntime;
 using Result=Runtime::Result;
 static Runtime::Clip clip(float value=.25f){return {std::vector<float>(128,value),std::vector<float>(128,-value)};}
 int main(){
+    constexpr auto bank=Runtime::nativeBankBudget;
+    assert(Runtime::preparedFrames(48000ull*180,48000,48000,bank)==48000ull*180);
+    assert(Runtime::preparedFrames(44100ull*240,44100,48000,bank)==48000ull*240);
+    assert(Runtime::preparedFrames(48000ull*300,48000,48000,bank)==0);
+    assert(Runtime::preparedFrames(48000ull*180,48000,48000,32u*1024u*1024u)==0);
+    assert(Runtime::preparedFrames(UINT64_MAX,8000,192000,bank)==0);
+    assert(Runtime::preparedFrames(100,0,48000,bank)==0);
     Runtime r(8192,4); std::array<float,64> l{},rr{}; Runtime::Status s;
     auto c=clip();auto a=r.assign(0,c);assert(a.result==Result::accepted);
     assert(r.trigger(0,a.sequence,1.f).result==Result::accepted);
     assert(r.render(l.data(),rr.data(),64));assert(r.status(s)&&s.active==1&&s.lastTrigger[0]>a.sequence);
     auto replacement=clip(.5f);auto b=r.assign(0,replacement);assert(b.result==Result::accepted);
-    assert(r.ownedBytes()==2048);r.collect();assert(r.ownedBytes()==2048);
+    assert(r.ownedBytes()==2048&&r.availableBytes()==6144);r.collect();assert(r.ownedBytes()==2048);
     assert(r.trigger(0,a.sequence,1.f).result==Result::stale);
     assert(r.trigger(0,b.sequence,1.f).result==Result::accepted);
     assert(r.render(l.data(),rr.data(),64));r.collect();assert(r.ownedBytes()==1024);

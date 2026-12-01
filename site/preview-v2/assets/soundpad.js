@@ -139,7 +139,7 @@
      const [r,g,blue]=rgb.split(" ").map(Number);const dark=String(.2126*r+.7152*g+.0722*blue<105);
      if(b.dataset.dark!==dark)b.dataset.dark=dark;
      if(icon.dataset.icon!==p.icon){icon.dataset.icon=p.icon;icon.innerHTML=svg(p.icon);}
-     b.classList.toggle("sp-ready",p.ready);const lit=String(p.active||pending.has(i)||p.ready),down=String(pressed.has(i));if(b.dataset.lit!==lit)b.dataset.lit=lit;if(b.dataset.down!==down)b.dataset.down=down;b.classList.toggle("sp-lit",p.active);b.classList.toggle("sp-pending",pending.has(i));b.classList.toggle("sp-down",pressed.has(i));b.classList.toggle("sp-loading",p.loading);
+     b.classList.toggle("sp-ready",p.ready);const lit=String(p.loaded),down=String(pressed.has(i));if(b.dataset.lit!==lit)b.dataset.lit=lit;if(b.dataset.down!==down)b.dataset.down=down;b.classList.toggle("sp-lit",p.active);b.classList.toggle("sp-pending",pending.has(i));b.classList.toggle("sp-down",pressed.has(i));b.classList.toggle("sp-loading",p.loading);
      const title=p.label+(p.active?" · playing":p.loading?" · preparing":p.ready?" · ready":p.loaded?" · waiting for audio device / sample preparation":" · right-click to load");
      describe(b,title);if(b.getAttribute("aria-label")!==title)b.setAttribute("aria-label",title);
      if(b.getAttribute("aria-pressed")!==String(p.active))b.setAttribute("aria-pressed",String(p.active));

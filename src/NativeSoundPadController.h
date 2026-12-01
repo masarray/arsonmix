@@ -8,8 +8,9 @@
 #include <array>
 
 namespace armix::soundpad {
-// One worker result at a time, with 32 MiB reserved independently of the
-// runtime's 96 MiB ownership budget. No IO or resampling in the callback.
+// One worker result at a time. Reserve final PCM from the existing 96 MiB
+// bank budget before decoding; the separate 32 MiB covers decoder scratch.
+// No file IO, allocation or resampling in the callback.
 class NativeSoundPadController final {
 public:
     using Runtime=LiveAudioEngine::SoundPadRuntime;
@@ -281,48 +282,68 @@ private:
         const auto rate=offline?48000:deviceRate;
         if(rate<8000||rate>192000||epoch!=engine_.soundPadEpoch()||load_.valid())return false;
         try{
-            auto next=std::async(std::launch::async,[file,rate]{return decode(file,rate);});
+            const auto available=offline?Runtime::nativeBankBudget:engine_.soundPadAvailableBytes();
+            auto next=std::async(std::launch::async,[file,rate,available,offline]{return decode(file,rate,available,offline);});
             jobPad_=pad;jobFile_=file;jobEpoch_=epoch;jobRate_=rate;jobManual_=manual;jobOffline_=offline;
             load_=std::move(next);changed();return true;
         }catch(...){return false;}
     }
-    static Loaded decode(const juce::File& file,int rate) {
+    // Sequential reader for the worker-only resampler. Do not silently
+    // accept a decoder failure as zero PCM; only the real EOF is padded.
+    class DecodeSource final : public juce::AudioSource {
+    public:
+        explicit DecodeSource(juce::AudioFormatReader& reader):reader_(reader){}
+        void prepareToPlay(int,double) override {position_=0;}
+        void releaseResources() override {}
+        void getNextAudioBlock(const juce::AudioSourceChannelInfo& info) override {
+            info.clearActiveBufferRegion();
+            const auto count=static_cast<int>(std::min<juce::int64>(info.numSamples,reader_.lengthInSamples-position_));
+            if(count<=0||failed)return;
+            if(!reader_.read(info.buffer,info.startSample,count,position_,true,true)){failed=true;return;}
+            if(reader_.numChannels==1)info.buffer->copyFrom(1,info.startSample,*info.buffer,0,info.startSample,count);
+            position_+=count;
+        }
+        bool failed=false;
+    private:
+        juce::AudioFormatReader& reader_;
+        juce::int64 position_=0;
+    };
+    static Loaded decode(const juce::File& file,int rate,std::size_t available,bool offline) {
         Loaded result;
         if(!file.existsAsFile()||file.getSize()>256ll*1024*1024){result.error="Missing or oversized audio file";return result;}
         juce::AudioFormatManager formats;formats.registerBasicFormats();
         std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
         if(!reader||!std::isfinite(reader->sampleRate)||reader->sampleRate<8000||reader->sampleRate>192000||
-           reader->numChannels<1||reader->numChannels>2||reader->lengthInSamples<3||
-           reader->lengthInSamples>30.0*reader->sampleRate){result.error="Use mono/stereo audio, 30 seconds maximum";return result;}
-        const auto input=static_cast<int>(reader->lengthInSamples);
-        const auto output=static_cast<int>(std::ceil(input*static_cast<double>(rate)/reader->sampleRate));
-        // 2 MiB reserve for decoder/resampler scratch; source and destination
-        // are both counted, even when the runtime owns other live leases.
-        const auto bytes=(static_cast<std::uint64_t>(input)+output)*2*sizeof(float);
-        if(output<3||bytes>30u*1024u*1024u){result.error="Sample exceeds preparation memory budget at this rate";return result;}
-        juce::AudioBuffer<float> source(2,input);
-        if(!reader->read(&source,0,input,0,true,true)){result.error="Audio decode failed";return result;}
-        if(reader->numChannels==1)source.copyFrom(1,0,source,0,0,input);
-        result.clip.left.resize(static_cast<std::size_t>(output));
-        result.clip.right.resize(static_cast<std::size_t>(output));
-        if(reader->sampleRate==rate){
-            std::copy_n(source.getReadPointer(0),output,result.clip.left.data());
-            std::copy_n(source.getReadPointer(1),output,result.clip.right.data());
-        }else{
-            juce::MemoryAudioSource memory(source,false,false);
-            juce::ResamplingAudioSource resampler(&memory,false,2);
-            resampler.setResamplingRatio(reader->sampleRate/rate);
-            resampler.prepareToPlay(512,rate);
-            float* planes[]={result.clip.left.data(),result.clip.right.data()};
-            juce::AudioBuffer<float> target(planes,2,output);
-            for(int i=0;i<output;i+=512)
-                resampler.getNextAudioBlock({&target,i,std::min(512,output-i)});
-            resampler.releaseResources();
+           reader->numChannels<1||reader->numChannels>2||reader->lengthInSamples<3){
+            result.error="Use valid mono/stereo audio";return result;}
+        const auto frames=Runtime::preparedFrames(static_cast<std::uint64_t>(reader->lengthInSamples),reader->sampleRate,rate,available);
+        if(!frames){result.error="Audio exceeds available SoundPad PCM memory; clear unused pads or use ArSon Player for longer tracks";return result;}
+        const auto output=static_cast<int>(frames);
+        // Decode in bounded chunks directly into the final owner. Offline
+        // validation uses the same decoder but retains only one scratch block.
+        constexpr int block=512;
+        if(!offline){result.clip.left.resize(frames);result.clip.right.resize(frames);}
+        juce::AudioBuffer<float> scratch(2,block);
+        DecodeSource source(*reader);
+        std::unique_ptr<juce::ResamplingAudioSource> resampler;
+        if(reader->sampleRate!=rate){
+            resampler=std::make_unique<juce::ResamplingAudioSource>(&source,false,2);
+            resampler->setResamplingRatio(reader->sampleRate/rate);
+            resampler->prepareToPlay(block,rate);
+        }else source.prepareToPlay(block,rate);
+        auto& decoder=resampler?static_cast<juce::AudioSource&>(*resampler):static_cast<juce::AudioSource&>(source);
+        for(int i=0;i<output;i+=block){
+            const int count=std::min(block,output-i);
+            decoder.getNextAudioBlock({&scratch,0,count});
+            if(source.failed){result.error="Audio decode failed";return result;}
+            for(int ch=0;ch<2;++ch){
+                const auto* pcm=scratch.getReadPointer(ch);
+                for(int j=0;j<count;++j)if(!std::isfinite(pcm[j])||std::abs(pcm[j])>4.f){
+                    result.error="Invalid decoded PCM range";return result;}
+                if(!offline)std::copy_n(pcm,count,(ch?result.clip.right:result.clip.left).data()+i);
+            }
         }
-        // Preserve sample gain and resampler overshoot, within a finite
-        // bounded float range. Never normalize or hard-clip the media.
-        for(const auto* plane:{&result.clip.left,&result.clip.right})
-            for(float x:*plane)if(!std::isfinite(x)||std::abs(x)>4.f){result.error="Invalid decoded PCM range";return result;}
+        decoder.releaseResources();
         return result;
     }
     juce::String encode()const{
