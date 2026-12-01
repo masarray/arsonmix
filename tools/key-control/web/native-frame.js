@@ -9,9 +9,10 @@ const send=(type,data={})=>parent.postMessage({keycontrol:true,type,...data},ori
 let accepted=0,available=false,applying=false;
 const originalGo=go,originalReport=report;
 function paintAccepted(){
- readout.textContent=fmt(accepted);
- wheel.setAttribute("aria-valuenow",accepted);
- wheel.setAttribute("aria-valuetext",fmt(accepted)+" semitones");
+ const value=fmt(accepted),spoken=value+" semitones";
+ if(readout.textContent!==value)readout.textContent=value;
+ if(wheel.getAttribute("aria-valuenow")!==String(accepted))wheel.setAttribute("aria-valuenow",accepted);
+ if(wheel.getAttribute("aria-valuetext")!==spoken)wheel.setAttribute("aria-valuetext",spoken);
 }
 report=function(){originalReport();paintAccepted();};
 go=function(n,queued=true,kick=0){
@@ -21,9 +22,11 @@ go=function(n,queued=true,kick=0){
 };
 function sync(n,correct){
  accepted=n;paintAccepted();
- if(correct&&command!==n){
+ // A receipt for an earlier edit may arrive during a NEW pointer gesture.
+ // It updates accepted readback but must not steal the current pointer capture.
+ // The new release will submit its own intent against the latest revision.
+ if(correct&&!drag&&command!==n){
   applying=true;
-  if(drag){drag=null;picker.classList.remove("is-dragging");}
   originalGo(n,true);
   applying=false;
  }

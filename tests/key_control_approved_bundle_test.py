@@ -10,7 +10,7 @@ from pathlib import Path
 import tempfile, threading
 from playwright.sync_api import sync_playwright
 from native_event_fixture import NATIVE_EVENTS
-from approved_native_wire_gain_smoke import snapshot, emit, SOURCE
+from approved_native_wire_gain_smoke import snapshot, emit, ack, SOURCE
 
 ROOT=Path(__file__).resolve().parents[1]
 CATALOG="armix.builtin.key-control.v1"
@@ -42,13 +42,30 @@ def main():
                 state=snapshot()
                 state["graph"]["capabilities"]["supportedOps"]+=["LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT","SET_FX_SLOT_BYPASS"]
                 for ch in state["graph"]["channels"]:ch["fxRackBypassed"]=False
-                state["graph"]["channels"][0]["inserts"]=[{"id":INSTANCE,"catalogId":CATALOG,"name":"KeyControl","bypassed":False}]
                 state["mixerSession"]["channels"]=copy.deepcopy(state["graph"]["channels"])
                 emit(page,"arMixConsoleSnapshot",state)
-                row=page.locator(f'#tracks .strip[data-id="1"] .fxslot-row[data-insert-id="{INSTANCE}"]')
-                row.wait_for(state="visible")
                 editor=page.locator("#mxNativeKeyControlHost")
                 assert editor.is_hidden()
+                strip=page.locator('#tracks .strip[data-id="1"]')
+                # Native catalog is authoritative. No fallback KeyControl before
+                # the private FIELD registry advertises the compiled processor.
+                strip.locator(".fx-pick.empty").first.click()
+                page.locator("#fastSearch").fill("KeyControl")
+                assert page.locator("#fastResults").get_by_role("button",name="KeyControl",exact=False).count()==0
+                emit(page,"arMixCatalog",{"items":[],"builtIns":[{"id":CATALOG,"name":"KeyControl","category":"Utility","showInPicker":True}]})
+                page.locator("#fastResults").get_by_role("button",name="KeyControl",exact=False).click()
+                page.wait_for_function("()=>window.__intents.some(x=>x.operation==='LOAD_INSERT')")
+                insert=page.evaluate("()=>window.__intents.filter(x=>x.operation==='LOAD_INSERT').at(-1)")
+                assert insert["payload"]["catalogId"]==CATALOG and insert["payload"]["slot"]==0,insert
+                row=page.locator(f'#tracks .strip[data-id="1"] .fxslot-row[data-insert-id="{INSTANCE}"]')
+                assert row.count()==0 and editor.is_hidden()
+                state["graph"].update(revision="3",rosterRevision="3")
+                state["graph"]["channels"][0]["inserts"]=[{"id":INSTANCE,"catalogId":CATALOG,"name":"KeyControl","bypassed":False}]
+                state["mixerSession"].update(routeRevision="3",rosterRevision="3",channels=copy.deepcopy(state["graph"]["channels"]))
+                ack(page,state,insert)
+                assert row.count()==0 and editor.is_hidden()
+                emit(page,"arMixConsoleSnapshot",state)
+                row.wait_for(state="visible")
                 def latest(action,after=0):
                     page.wait_for_function("([a,n])=>window.__actions.filter(x=>x.action===a).length>n",arg=[action,after])
                     return page.evaluate("a=>window.__actions.filter(x=>x.action===a).at(-1)",action)
@@ -57,7 +74,9 @@ def main():
                     packet={k:request[k] for k in ("requestId","channelId","deviceEpoch","graphRevision","instanceId","slot")}
                     packet.update(ok=True,snapshot={"semitones":key,"revision":str(revision),"busy":False})
                     emit(page,event,packet)
-                row.locator('[data-action="openPlugin"]').click()
+                # Native ACK + accepted graph may auto-open the same editor.
+                # Explicit open is also valid if the native picker keeps it closed.
+                if editor.is_hidden():row.locator('[data-action="openPlugin"]').click()
                 editor.wait_for(state="visible")
                 reply("arMixBuiltinKeyControlSnapshot",latest("nativeKeyControlSnapshot"),0,0)
                 frame=editor.frame_locator("iframe")
@@ -82,15 +101,28 @@ def main():
                 assert req["semitones"]==0 and req["baseRevision"]=="1"
                 reply("arMixBuiltinKeyControlAck",req,0,2)
                 page.wait_for_function("()=>document.querySelector('#mxNativeKeyControlHost iframe').contentDocument.querySelector('#readout').textContent==='0'")
+                # Actual shared rack authority: native Power is not a local
+                # iframe boolean, and ACK alone must not paint it.
+                for count,bypassed in enumerate((True,False)):
+                    frame.locator("#bypass").click()
+                    power=latest("routingNativeFxInsertBypass",count)
+                    assert power["channelId"]==SOURCE and power["insertId"]==INSTANCE and power["slot"]==0 and power["value"] is bypassed,power
+                    emit(page,"arMixNativeFxPowerAck",{"requestId":power["requestId"],"channelId":SOURCE,"insertId":INSTANCE,"ok":True,"bypassed":bypassed})
+                    assert frame.locator("#bypass").get_attribute("data-fx-state")==("on" if bypassed else "off")
+                    state["graph"]["channels"][0]["inserts"][0]["bypassed"]=bypassed
+                    state["mixerSession"]["channels"]=copy.deepcopy(state["graph"]["channels"])
+                    emit(page,"arMixConsoleSnapshot",state)
+                    page.wait_for_function("v=>document.querySelector('#mxNativeKeyControlHost iframe').contentDocument.querySelector('#bypass').dataset.fxState===v",arg="off" if bypassed else "on")
+                    page.wait_for_function("()=>!document.querySelector('#mxNativeKeyControlHost iframe').contentDocument.querySelector('#bypass').disabled")
                 # Retire exact instance through real accepted graph readback.
-                state["graph"].update(revision="3",rosterRevision="3")
+                state["graph"].update(revision="4",rosterRevision="4")
                 state["graph"]["channels"][0]["inserts"]=[]
-                state["mixerSession"].update(routeRevision="3",rosterRevision="3",channels=copy.deepcopy(state["graph"]["channels"]))
+                state["mixerSession"].update(routeRevision="4",rosterRevision="4",channels=copy.deepcopy(state["graph"]["channels"]))
                 emit(page,"arMixConsoleSnapshot",state)
                 editor.wait_for(state="hidden")
                 assert not errors,errors
                 browser.close()
-            print("KEYCONTROL_APPROVED_BUNDLE_FX_RACK_NAVIGATION_ACK_REOPEN_RETIREMENT_PASS (native peer fixture)")
+            print("KEYCONTROL_APPROVED_BUNDLE_CATALOG_INSERT_POWER_NAVIGATION_ACK_REOPEN_RETIREMENT_PASS (native peer fixture)")
         finally:
             server.shutdown();server.server_close();thread.join(timeout=2)
 

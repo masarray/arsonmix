@@ -39,7 +39,9 @@ window.__ARMIX_NATIVE_M2__={fxEditorState:()=>view,nativeIdFor:t=>t===track?"1":
 window.testPeer={open:()=>ArSonMixNativeKeyControl.open(track,0),writes:()=>writes.slice(),
  accept:()=>{const p=queued;if(!p)throw Error("no queued edit");accepted=p.semitones;++revision;queued=null;reply("arMixBuiltinKeyControlAck",p,true,state());},
  stale:()=>{if(queued)reply("arMixBuiltinKeyControlAck",{...queued,instanceId:"retired"},true,{semitones:6,revision:"99",busy:false});},
- reject:()=>{rejectNext=true;},rack:v=>{row.fxRackBypassed=v;},global:v=>{view.raw.globalFxBypassed=v;},
+ reject:()=>{rejectNext=true;},
+ rejectQueued:()=>{const p=queued;if(!p)throw Error("no queued edit");queued=null;reply("arMixBuiltinKeyControlAck",p,false);},
+ rack:v=>{row.fxRackBypassed=v;},global:v=>{view.raw.globalFxBypassed=v;},
  replace:()=>{insert.id="instance-B";}};
 </script><script src="assets/keycontrol-native-host.js"></script></body></html>"""
 
@@ -91,6 +93,28 @@ with tempfile.TemporaryDirectory() as tmp:
             page.wait_for_function("testPeer.writes().length===3")
             page.wait_for_function("document.querySelector('#mxNativeKeyControlHost iframe').contentWindow.keyControlDiagnostics().command===3")
             assert frame.locator("#readout").inner_text()=="+3"
+            # A rejected previous edit must not cancel a new held drag.
+            frame.locator("#flat").click()
+            page.wait_for_function("testPeer.writes().length===4")
+            wheel=frame.locator(".wheel").bounding_box()
+            x=wheel["x"]+wheel["width"]*.5;y=wheel["y"]+wheel["height"]*.5
+            page.mouse.move(x,y);page.mouse.down()
+            page.mouse.move(x-65,y,steps=5)
+            diagnostic="document.querySelector('#mxNativeKeyControlHost iframe').contentWindow.keyControlDiagnostics()"
+            page.wait_for_function(diagnostic+".dragging===true")
+            page.evaluate("testPeer.rejectQueued()")
+            page.wait_for_timeout(300)
+            assert page.evaluate(diagnostic+".dragging"),"old rejected ACK cancelled current pointer gesture"
+            assert frame.locator("#readout").inner_text()=="+3"
+            page.mouse.up()
+            page.wait_for_function(diagnostic+".dragging===false")
+            page.wait_for_function("testPeer.writes().length===5")
+            page.evaluate("testPeer.accept()")
+            page.wait_for_function("document.querySelector('#mxNativeKeyControlHost iframe').contentDocument.querySelector('#readout').textContent!=='+3'")
+            frame.locator("#reset").click()
+            page.wait_for_function("testPeer.writes().length===6")
+            page.evaluate("testPeer.accept()")
+            page.wait_for_function("document.querySelector('#mxNativeKeyControlHost iframe').contentDocument.querySelector('#readout').textContent==='0'")
             frame.locator("#bypass").click()
             page.wait_for_function("document.querySelector('#mxNativeKeyControlHost iframe').contentDocument.querySelector('#bypass').dataset.fxState==='off'")
             frame.locator("#bypass").click()
@@ -102,7 +126,7 @@ with tempfile.TemporaryDirectory() as tmp:
             frame.locator("#close").click()
             page.locator("#mxNativeKeyControlHost").wait_for(state="hidden")
             assert page.evaluate("testPeer.open()")
-            page.wait_for_function("document.querySelector('#mxNativeKeyControlHost iframe').contentDocument?.querySelector('#readout')?.textContent==='+3'")
+            page.wait_for_function("document.querySelector('#mxNativeKeyControlHost iframe').contentDocument?.querySelector('#readout')?.textContent==='0'")
             page.evaluate("testPeer.replace()")
             page.locator("#mxNativeKeyControlHost").wait_for(state="hidden")
             assert not errors,errors
