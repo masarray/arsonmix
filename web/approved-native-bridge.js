@@ -627,6 +627,13 @@
       document.documentElement.dataset.armixNativeAuthority = authority;
   };
   const nativeIdFor = t => nativeByUiId.get(t?.id) || null;
+  // Read-only projection of the existing mixer identity; never derive an
+  // ordinal from the uint64 ChannelId or create a second fader authority.
+  window.ArSonSoundPadChannelIdentity=id=>{
+    const local=uiByNativeId.get(id);
+    const track=local===undefined?null:scope?.tracks?.find(t=>t.id===local);
+    return track&&nativeIdFor(track)===id?{number:"CH "+String(local).padStart(2,"0"),name:track.name,color:track.color}:null;
+  };
   const activeView=()=>logicalView||controller?.state()?.current;
   // One exact handoff for retained FX actions. The selected operation is
   // immutable while waiting for ACK and an independently accepted workspace.
@@ -1092,6 +1099,7 @@
     // Retain object identity for surviving strips only after validation.
     const commitTrack=t=>previous.has(t.id)?Object.assign(previous.get(t.id),t,{sofDraft:null}):t;
     scope.installGraph(nextTracks.map(commitTrack),commitTrack(nextMaster),edges);
+    if(typeof window.Event==="function")window.dispatchEvent(new window.Event("arMixSoundPadIdentityChanged"));
     syncNativeSofAvailability(native);
     return true;
   }

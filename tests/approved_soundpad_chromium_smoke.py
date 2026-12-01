@@ -59,6 +59,12 @@ def exercise(browser,out,evidence,width,height):
     state["fader"]["db"]=-12;state["revision"]="2"
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     assert page.locator(".sp-level-value").inner_text()=="-12.0 dB"
+    # Exact native ID is deliberately not the visible mixer ordinal.
+    page.evaluate("""()=>{window.ArSonSoundPadChannelIdentity=id=>id==='22'?{number:'CH 03',name:'Sound FX',color:'#ac682c'}:null;
+        window.dispatchEvent(new Event('arMixSoundPadIdentityChanged'));}""")
+    assert page.locator(".sp-channel-number").inner_text()=="CH 03"
+    assert page.locator(".sp-channel-name").inner_text()=="Sound FX"
+    assert page.locator(".sp-footer").inner_text().startswith("Sound FX")
     assert page.locator(".sp-meter-fill").count()==2
     assert page.locator(".sp-meter-fill.left").evaluate("e=>e.style.getPropertyValue('--lit')")=="0.00%"
     state["fader"].update(meterValid=True,peakL=.5,peakR=.25)
