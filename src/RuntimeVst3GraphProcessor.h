@@ -116,8 +116,8 @@ public:
         return FreshState::pending;
     }
     // CONTROL-only stable-ID surface. Do not expose fake JUCE hosted
-    // parameters: vendor text conversion, gestures and Orbit are separate
-    // contracts. Hotkeys use this same normalized policy and real readback.
+    // parameters: vendor text conversion and sustained Orbit gestures are
+    // separate contracts. All scalar automation uses the same bounded queue.
     bool parameterControlReady() const noexcept {
         return !needsReprepare()&&fault()==Host::Fault::none&&!pending_&&active_->ready()&&
             !active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire);
@@ -158,6 +158,19 @@ public:
             if(!armix::hotkey::FxParameterPolicy::desiredNormalized(before,p.identity.steps,
                    p.identity.discrete,operation,next))return false;
             p.desired=next;p.dirty=true;freshStateReady_=false;
+            return true;
+        }
+        return false;
+    }
+    // Absolute automation and relative hotkeys share the same latest-value
+    // slot and correlated worker receipt. No new mailbox, timer or RT work.
+    // This is a CONTROL-only intent, not an acknowledgement or a fake JUCE
+    // parameter. The caller must still verify its leased ChannelId/instance.
+    bool queueParameterValue(const juce::String& id,float normalized) {
+        if(!std::isfinite(normalized)||normalized<0.f||normalized>1.f||
+           !parameterControlReady())return false;
+        for(auto& p:parameters_)if(p.identity.id==id){
+            p.desired=normalized;p.dirty=true;freshStateReady_=false;
             return true;
         }
         return false;
