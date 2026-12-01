@@ -27,6 +27,7 @@ def main():
         page.wait_for_function("()=>window.__ARMIX_NATIVE_M2__?.enabled")
         state=snapshot()
         state["graph"]["capabilities"]["supportedOps"]+=["SET_FADER","SET_PAN","SET_MUTE","SET_SOLO"]
+        state["graph"]["channels"][0]["fxRackBypassed"]=False
         emit(page,"arMixConsoleSnapshot",state)
         emit(page,"arMixHotkeyRegistry",{"schema":"arsonmix.hotkey-registry.v1","sessionId":"11111111-2222-4333-8444-555555555555","entries":[]})
         strip=page.locator('#tracks .strip[data-id="1"]')
@@ -36,12 +37,13 @@ def main():
         pan_surface=strip.locator(".pan-control")
         mute=strip.locator('[data-action="mute"]')
         solo=strip.locator('[data-action="solo"]')
+        rack_power=strip.locator('[data-action="fxOn"]')
         menu=page.locator("#armixContext")
         card=page.locator("#armixMidiLearn")
         # No capability advertisement: do not expose non-working mapping.
         fader_surface.click(button="right");expect(card).to_be_hidden()
         assert menu.get_by_role("menuitem",name="MIDI Learn…").count()==0
-        projection={"schema":"arsonmix.midi-projection.v1","sequence":"1","revision":"0","context":"1","session":"1","phase":"idle","target":"","message":"","devices":[{"id":"1","label":"Test MIDI","connected":True,"enabled":True}],"targets":[{"id":str(i+11),"channelId":SOURCE,"operation":op,"label":"CH03 · "+op[4:].title(),"admitted":True} for i,op in enumerate(["SET_FADER","SET_PAN","SET_MUTE","SET_SOLO"])],"mappings":[]}
+        projection={"schema":"arsonmix.midi-projection.v1","sequence":"1","revision":"0","context":"1","session":"1","phase":"idle","target":"","message":"","devices":[{"id":"1","label":"Test MIDI","connected":True,"enabled":True}],"targets":[{"id":str(i+11),"channelId":SOURCE,"operation":op,"label":"CH03 · "+op[4:].title(),"admitted":True} for i,op in enumerate(["SET_FADER","SET_PAN","SET_MUTE","SET_SOLO","SET_FX_RACK_BYPASS"])],"mappings":[]}
         def publish(**patch):
             projection.update(patch);projection["sequence"]=str(int(projection["sequence"])+1);emit(page,"arMixMidiProjection",projection)
         def last(action):
@@ -52,14 +54,14 @@ def main():
         publish()
         initial=fader.input_value()
         initial_pan=pan.input_value()
-        for obj,tid in [(fader_surface,"11"),(pan_surface,"12"),(mute,"13"),(solo,"14")]:
+        for obj,tid in [(fader_surface,"11"),(pan_surface,"12"),(mute,"13"),(solo,"14"),(rack_power,"15")]:
             obj.click(button="right")
             expect(menu.get_by_role("menuitem",name="MIDI Learn…")).to_be_visible()
             if tid in ("11","12"):
                 assert menu.get_attribute("data-kind")=="midi"
                 width=menu.bounding_box()["width"]
                 assert 65<=width<=140, f"Single-action MIDI menu width: {width}"
-            if tid in ("13","14"):
+            if tid in ("13","14","15"):
                 expect(menu.get_by_role("menuitem",name="Assign Hotkey…")).to_be_visible()
                 assert menu.get_attribute("data-kind")=="hotkey"
                 assert 85<=menu.bounding_box()["width"]<=260

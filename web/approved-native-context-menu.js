@@ -805,7 +805,7 @@
            menuTrack=scope.findTrack(power);menuSlot=selected.slot??-1;
            menuTarget=selected;requestHotkeyList();
            showMenu(e.clientX,e.clientY,"hotkey");
-         }
+         }else if(menuMidiTarget)showMenu(e.clientX,e.clientY,"midi");
          return;
        }
        const button=e.target.closest?.('.mx-hw-key[data-action="mute"],.mx-hw-key[data-action="solo"]');
@@ -963,6 +963,10 @@
             const track=scope.findTrack(e.target),id=eligibleHotkey(track,t.operation);
             if(id){menuTrack=track;menuTarget={kind:"hotkey",channelId:id,operation:t.operation,scope:"SESSION",label:track.name+" · "+t.operation.slice(4)};
               showMenu(r.left,r.bottom,"hotkey");return;}
+          }
+          if(t.operation==="SET_FX_RACK_BYPASS"){
+            const selected=nativeFxHotkeyTarget(t.control);
+            if(selected){menuTrack=scope.findTrack(t.control);menuSlot=selected.slot??-1;menuTarget=selected;requestHotkeyList();showMenu(r.left,r.bottom,"hotkey");return;}
           }
           showMenu(r.left,r.bottom,"midi");return;
         }

@@ -4,7 +4,7 @@
 // Until a real host advertises a valid projection, this surface stays hidden.
 (function(root){
  "use strict";
- const ops=Object.freeze({SET_FADER:".fader-box",SET_PAN:".pan-control",SET_MUTE:'.mx-hw-key[data-action="mute"]',SET_SOLO:'.mx-hw-key[data-action="solo"]'});
+ const ops=Object.freeze({SET_FADER:".fader-box",SET_PAN:".pan-control",SET_MUTE:'.mx-hw-key[data-action="mute"]',SET_SOLO:'.mx-hw-key[data-action="solo"]',SET_FX_RACK_BYPASS:'[data-action="fxOn"]'});
  const selector=Object.values(ops).join(",");
  const decimal=v=>typeof v==="string"&&/^[1-9]\d{0,19}$/.test(v)&&BigInt(v)<=18446744073709551615n;
  function mount({backend,hooks,scope}){
@@ -63,7 +63,7 @@
      const channelId=hooks.nativeIdFor?.(track);
      const row=current.graph?.channels?.find(c=>c.id===channelId);
      if(!decimal(channelId)||!row||!["INPUT","GROUP","FX_RETURN"].includes(row.role)||
-       !current.graph?.capabilities?.supportedOps?.includes(operation))return null;
+       (operation==="SET_FX_RACK_BYPASS"?typeof row.fxRackBypassed!=="boolean":!current.graph?.capabilities?.supportedOps?.includes(operation)))return null;
      const d=model.targets.find(t=>t.admitted&&t.channelId===channelId&&t.operation===operation);
      if(!d)return null;
      return {id:d.id,channelId,operation,control,label:d.label,session:model.session,context:model.context};
