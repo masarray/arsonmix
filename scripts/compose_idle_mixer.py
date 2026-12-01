@@ -53,4 +53,10 @@ def apply_idle_mixer_chrome(assets) -> None:
         if css.count(rule) != 1:
             raise ValueError("Passive mixer paint anchor drift: " + rule)
         css = css.replace(rule, "", 1)
+    # The copied production asset sizes tracks, MAIN and SoundPad from one
+    # channel unit. Keep the historical V28 relocation source byte-exact.
+    grid = ".console-body .tracks{grid-template-columns:repeat(var(--bank-columns,10),minmax(0,1fr))!important}"
+    if css.count(grid) != 1:
+        raise ValueError("Canonical channel-grid width anchor drift")
+    css = css.replace(grid, grid.replace("minmax(0,1fr)", "var(--channel-w)"), 1)
     path.write_text(css, encoding="utf-8")

@@ -28,13 +28,14 @@
    const midiCaption=make("span","more-tools-caption","MIDI CONTROLLERS");midiCaption.id="armixMidiMenuCaption";midiCaption.hidden=true;
    const toggle=make("button","tool","MIDI Learn");toggle.id="armixMidiLearnMode";toggle.setAttribute("aria-pressed","false");toggle.hidden=true;toggle.title="Enable global MIDI Learn mode";
    const open=make("button","tool","MIDI Manager…");open.id="armixMidiManagerOpen";open.hidden=true;open.title="Connected MIDI controllers and assignments";
+   for(const item of [midiCaption,open,toggle])item.dataset.armixMenuPage="settings";
    // Keep related commands together in the existing application menu.
    tools?.append(midiCaption,open,toggle);
    // Native-only, compact status/access affordance; no second mapping owner.
    const direct=make("button","am-midi-direct","MIDI");direct.id="armixMidiDirect";direct.type="button";direct.hidden=true;
    direct.setAttribute("aria-label","Open MIDI Manager");direct.setAttribute("aria-expanded","false");
    const dot=make("span","am-midi-direct-dot");dot.setAttribute("aria-hidden","true");direct.prepend(dot);
-   document.querySelector(".mixer-title")?.append(direct);
+   document.querySelector(".command-bar")?.append(direct);
    const style=make("style");style.textContent=
      "#armixMidiLearn[hidden],#armixMidiLearn [hidden], #armixMidiMenuCaption[hidden],#armixMidiLearnMode[hidden],#armixMidiManagerOpen[hidden],#armixMidiDirect[hidden]{display:none!important}"+
      "#armixMidiLearn{position:fixed;z-index:10029;width:278px;max-width:calc(100vw - 16px);box-sizing:border-box;background:#1b2b35;border:1px solid #637f8b;border-radius:5px;box-shadow:0 7px 20px #0008;color:#dce7eb;font:11px/1.35 'Segoe UI',Arial,sans-serif;overflow:hidden}"+

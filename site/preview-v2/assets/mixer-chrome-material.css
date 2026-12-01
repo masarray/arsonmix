@@ -187,7 +187,7 @@
 .console-body .section-rail .rail-cell.fader{min-height:145px}
 .console-body #master{flex:0 0 var(--channel-w)!important;width:var(--channel-w)!important;min-width:var(--channel-w)!important;max-width:var(--channel-w)!important}
 .console-body #master>.strip.master{width:100%!important;min-width:0!important;max-width:100%!important}
-.console-body .tracks{grid-template-columns:repeat(var(--bank-columns,10),var(--channel-w))!important}
+.console-body .tracks{grid-template-columns:repeat(var(--bank-columns,10),minmax(0,1fr))!important}
 .console-body .switch-section{height:var(--switch-h)!important;flex:0 0 var(--switch-h)!important;display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:5px!important;padding:5px 5px 6px!important}
 .console-body .switch.btn-180{
  width:100%!important;height:29px!important;min-height:29px!important;min-width:0!important;max-width:none!important;flex:none!important;

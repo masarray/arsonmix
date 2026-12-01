@@ -116,6 +116,7 @@ def main():
         # Test the real application-menu path, not a programmatic hidden click.
         more=page.locator("#moreTools")
         more.locator("summary").click()
+        more.get_by_role("button",name="Settings",exact=True).click()
         expect(page.locator("#armixMidiMenuCaption")).to_be_visible()
         expect(page.locator("#armixMidiManagerOpen")).to_be_visible()
         page.locator("#armixMidiManagerOpen").click()
