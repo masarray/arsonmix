@@ -2178,7 +2178,7 @@ public:
     // PATCH, MONITOR or ARM control is part of the ordinary user workflow.
     using SoundPadRuntime=armix::soundpad::SoundPadRuntime;
     static constexpr std::uint64_t soundPadDeckId=2;
-    // CONTROL only. Never open/arm a device or change routing on a pad hit.
+    // CONTROL only. Steady-state pad hits never open/arm a device or alter routing.
     bool soundPadCanTrigger() const noexcept {
         return attached_ && soundPadRate()>0 && !independent_.active() && directFence_.permitted() &&
             dryRoutingLab_.channelIdPhysicalPcmActive() &&
@@ -2200,10 +2200,10 @@ public:
         if(!dryRoutingLab_.channelIdPhysicalPcmActive()||liveOutputArmFault(false).isNotEmpty())
             return "Native MAIN routing is not ready";
         if(dryRoutingLab_.nativePlayerSource(soundPadDeckId).value)return "Check SoundPad routing";
-        const auto ep=dryRoutingLab_.epoch();
-        const auto result=editNativeInputTopology(ep,"SOUNDPAD_ROUTE_BUSY","SOUNDPAD_ROUTE_FAILED",[&](const auto& beforePublish){
-            return dryRoutingLab_.ensureNativeSoundPad(allOutputsDisarmed(),true,beforePublish);
-        });
+        // Same trusted internal-source publication as the existing Music
+        // Player; the physical MAIN and MON/STREAM bindings are unchanged.
+        // Do not use the physical-input edit gate, which rejects armed STREAM.
+        const auto result=dryRoutingLab_.ensureNativeSoundPad(allOutputsDisarmed(),true);
         if(!result.accepted)return juce::String(result.error?result.error:"SoundPad route rejected");
         return soundPadCanTrigger()?juce::String{}:juce::String("SoundPad route not ready; retry");
     }
@@ -4414,6 +4414,10 @@ private:
         const auto renderOwner=armix::mixer::NativeRenderAuthority::select(
             activeDiagnosticRoute==armix::diagnostics::Route::normal,
             dryRoutingLab_.active());
+        // Preparation receipts must progress even while the mixer is
+        // fail-silent/unpatched. PCM is exposed ONLY to an admitted graph.
+        const bool soundPadWork=samples<=maxFrames && soundPad_.hasWork();
+        if(soundPadWork)soundPad_.render(soundPadScratch_[0].data(),soundPadScratch_[1].data(),samples);
         const auto cycle = handoff_.beginCycle();
         // R0B B3: production NORMAL audio has a single native routing owner.
         // Until a device-epoch-validated 10CH/4AUX route is published, output
@@ -4529,10 +4533,8 @@ private:
             // SFX is prepared once, then borrowed by the same graph. Even
             // with no SFX channel bound, drain/retire admitted commands in
             // this native callback; no secondary audio output is created.
-            if(samples<=maxFrames && soundPad_.hasWork()) {
-                soundPad_.render(soundPadScratch_[0].data(),soundPadScratch_[1].data(),samples);
+            if(nativePcm && soundPadWork)
                 deckBlocks[deckCount++]={soundPadDeckId,soundPadScratch_[0].data(),soundPadScratch_[1].data()};
-            }
             const bool probing = probePermit && loopback_.captureInput(inputs,inputChannels,samples);
             const bool routed=dryRoutingLab_.process(inputs,inputChannels,outputs,
                      outputChannels,samples,

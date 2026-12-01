@@ -861,23 +861,27 @@ const DENSITY_WIDTH=Object.freeze({comfort:150,standard:134,compact:130});
 function bankGeometry(){
  const body=document.querySelector('.console-body');
  const panel=Number(body?.clientWidth)||0;
- // One budget for the section rail, source strips and pinned MAIN.
- // Floating Plugin Manager must never consume a mixer bank.
+ // One canonical budget: rail, fixed-width channel cells, pinned MAIN.
  const rail=Number(document.querySelector('.section-rail')?.clientWidth)||32;
  const full=Math.max(0,panel-rail);
- const pad=body?.querySelector?.('.sp-bank:not([hidden])');
- const reserved=pad?Math.ceil(pad.getBoundingClientRect?.().width||0):0;
- return {panel,usable:Math.max(0,full-reserved),full,reserved};
-}
-function bankCapacity(){
- const {panel,usable,full,reserved}=bankGeometry();
- const mode=document.querySelector('.console-body')?.dataset.density||'comfort';
+ const mode=body?.dataset?.density||'comfort';
  const minimum=DENSITY_WIDTH[mode]||DENSITY_WIDTH.comfort;
- // 2px subpixel grace prevents 1680px banks from losing a whole channel at 149.82px.
  const base=panel?Math.max(1,Math.min(10,Math.floor((full+2)/minimum)-1)):10;
- if(!reserved||!panel)return base;
- const unit=full/(base+1);
- return Math.max(1,Math.min(base,Math.floor((usable+0.5)/unit)-1));
+ const unit=panel?full/(base+1):minimum;
+ const pad=body?.querySelector?.('.sp-bank:not([hidden])');
+ // A docked SoundPad owns exactly one original channel cell, never a fraction
+ // of every strip. On very narrow windows use an overlay, not squeezed strips.
+ const dock=pad?(base>=2?'docked':'overlay'):'none';
+ return {panel,usable:full-(dock==='docked'?unit:0),unit,capacity:base-(dock==='docked'?1:0),dock};
+}
+function bankCapacity(){return bankGeometry().capacity;}
+function applyBankGeometry(root,geometry){
+ if(!geometry.panel||!root?.style?.setProperty)return;
+ const unit=geometry.unit.toFixed(3)+'px';
+ if(root.style.getPropertyValue?.('--channel-w')!==unit)root.style.setProperty('--channel-w',unit);
+ const pane=document.querySelector('.console-pane');
+ if(pane?.style?.setProperty&&pane.style.getPropertyValue?.('--master-w')!==unit)pane.style.setProperty('--master-w',unit);
+ if(root.dataset&&root.dataset.soundPadDock!==geometry.dock)root.dataset.soundPadDock=geometry.dock;
 }
 function render(pageOverride){
  if(faderGesture)cancelCapturedFader(); // never replay a detached gesture in a new context
@@ -895,15 +899,7 @@ function render(pageOverride){
  const root=document.querySelector('.console-body');
  if(root.style?.setProperty){
   root.style.setProperty('--bank-capacity',String(capacity));
-  const {panel,usable,full,reserved}=bankGeometry();
-  if(panel){
-   const mode=root.dataset.density||'comfort';
-   const base=Math.max(1,Math.min(10,Math.floor((full+2)/(DENSITY_WIDTH[mode]||DENSITY_WIDTH.comfort))-1));
-   const unit=(reserved?full/(base+1):usable/(capacity+1)).toFixed(3)+'px';
-   root.style.setProperty('--channel-w',unit);
-   const pane=document.querySelector('.console-pane');
-   if(pane?.style?.setProperty)pane.style.setProperty('--master-w',unit);
-  }
+  applyBankGeometry(root,bankGeometry());
  }
  if(tracksEl.style?.setProperty)tracksEl.style.setProperty('--bank-columns',String(capacity));
  // Release observers for detached bank DOM; never accumulate orphan lanes.
@@ -3587,11 +3583,10 @@ function scheduleWireGeometryReflow(){
   wireGeometryDirty=false;
   const root=document.querySelector('.console-body');
   const drawn=Number(root?.style.getPropertyValue('--bank-capacity'));
-  const required=bankCapacity();
   const geometry=bankGeometry();
-  const oldReserve=Number(root?.dataset.soundPadDrawnWidth||0);
-  if(drawn&&(required!==drawn||oldReserve!==geometry.reserved)){
-   if(root?.dataset)root.dataset.soundPadDrawnWidth=String(geometry.reserved);
+  const required=geometry.capacity;
+  const oldDock=root?.dataset?.soundPadDock||'none';
+  if(drawn&&(required!==drawn||oldDock!==geometry.dock)){
    // A bank rebuild destroys pointer-capture owners. Retire only in-flight
    // UI gestures BEFORE the strips are replaced; the committed WIRE graph,
    // route identities and accepted fader level never change on resize.
@@ -3613,6 +3608,7 @@ function scheduleWireGeometryReflow(){
    ++wireMotion.token;wireMotion.key=null;wireMotion.offset=0;
    render(); // structural bank change only
   }else{
+   applyBankGeometry(root,geometry);
    // Stop a still-running cable spring (its animation closes over old pixels).
    ++wireMotion.token;wireMotion.key=null;wireMotion.offset=0;
    wireFragmentGeometryDirty=true;

@@ -26,9 +26,10 @@ int main() {
     assert(m.stop(0) && m.activeMask()==1);
     assert(m.render(l.data(),r.data(),4) && !m.activeMask());
     assert(l[0]==.25f && l[3]==0.f && r[3]==0.f);
-    for(std::size_t i=0;i<8;++i)assert(m.trigger(i,clip));
+    for(std::size_t i=0;i<PreparedSoundPad::pads;++i)assert(m.trigger(i,clip));
+    assert(m.activeMask()==0xffffu);
     assert(m.render(l.data(),r.data(),12) && !m.activeMask());
-    assert(l[4]==2.f && r[4]==-4.f && l[11]==0.f); // no hidden clipping
+    assert(l[4]==4.f && r[4]==-8.f && l[11]==0.f); // all 16 voices; no hidden clipping
     assert(m.trigger(3,clip));m.stopAll();m.reset();assert(!m.activeMask());
     assert(!m.trigger(1,{a.data(),b.data(),1}));
     assert(m.trigger(1,{a.data(),b.data(),3}));

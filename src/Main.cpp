@@ -689,7 +689,9 @@ public:
 #endif
             }).withResourceProvider(assetFor)) {
         setUsingNativeTitleBar(false);setOpaque(true);addAndMakeVisible(browser_);
-        centreWithSize(208,382);addToDesktop();
+        const auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForRect(mixer.getScreenBounds());
+        const auto area=display?display->userArea:juce::Rectangle<int>(0,0,1366,768);
+        centreWithSize(184,juce::jmax(200,juce::jmin(720,area.getHeight()-24)));addToDesktop();
         browser_.goToURL(juce::WebBrowserComponent::getResourceProviderRoot()+"assets/soundpad-window.html");
     }
     void resized() override {browser_.setBounds(getLocalBounds());}

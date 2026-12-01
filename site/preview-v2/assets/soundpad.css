@@ -1,7 +1,11 @@
 /* Material geometry directly ported from owner-approved Illuminated Pad Study. */
 .sp-bank{--sp-size:184px;--brightness:.86;box-sizing:border-box;flex:0 0 var(--sp-size);width:var(--sp-size);min-width:0;align-self:stretch;display:flex;flex-direction:column;gap:5px;padding:6px;background:linear-gradient(155deg,#393a3d,#292a2d 42%,#252629);border:1px solid #535459;border-bottom-color:#17181a;box-shadow:inset 0 1px 0 #ffffff19,inset 0 -2px 2px #0007;color:#d1d2d4;font:11px Inter,Segoe UI,Arial,sans-serif;overflow:hidden;user-select:none}
 .sp-bank[hidden],.sp-menu[hidden]{display:none!important}
-.console-body.soundpad-open .tracks{grid-template-columns:repeat(var(--bank-columns,10),var(--channel-w))!important}
+.console-body[data-sound-pad-dock="docked"] .sp-bank{--sp-size:var(--channel-w,150px)}
+.console-body[data-sound-pad-dock="docked"] .tracks{grid-template-columns:repeat(var(--bank-columns,10),var(--channel-w))!important}
+.console-body[data-sound-pad-dock="overlay"]{position:relative}
+.console-body[data-sound-pad-dock="overlay"] .sp-bank{position:absolute;right:0;top:0;bottom:0;z-index:30;width:min(184px,100%);box-shadow:-4px 0 12px #0008}
+.console-body[data-sound-pad-dock="docked"] .sp-grid{width:100%;max-width:184px;align-self:center}
 .sp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:auto;align-content:start;gap:5px;padding:5px;border-radius:5px;background:linear-gradient(140deg,#101113,#1a1b1d 70%,#151618);border:1px solid #0b0c0d;box-shadow:0 1px 0 #ffffff1a,inset 0 2px 5px #000b,inset 0 -1px 0 #ffffff0c;min-height:0;overflow:auto;scrollbar-width:thin}
 .sp-pad{--rgb:255 174 36;--lit:0;--energy:calc(var(--lit)*var(--brightness));--tx:0px;--ty:0px;position:relative;box-sizing:border-box;width:100%;aspect-ratio:1;min-width:0;min-height:0;padding:0;appearance:none;border:0;border-radius:4px;background:linear-gradient(145deg,#050506,#141517);box-shadow:inset 0 2px 3px #000,0 1px 0 #fff1;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;isolation:isolate;outline-offset:3px}
 .sp-pad[data-lit=true]{--lit:.66}.sp-pad.sp-lit,.sp-pad.sp-pending{--lit:1}.sp-pad[data-down=true]{--ty:1.8px;--energy:min(1,calc(var(--brightness)*1.18))}
