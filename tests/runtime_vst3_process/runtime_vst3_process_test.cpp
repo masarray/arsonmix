@@ -1016,6 +1016,14 @@ int main(int argc,char** argv){
             await([&]{controlOwner->serviceRecovery();return controlOwner->acceptedParameterWrites()==count+2;});
             tick(.125f);ready();tick(.125f);ready();tick(.125f);ready();exact(l,.25f);exact(r,-.25f);
             assert(controlOwner->lastTouchedParameter()==touchedBefore);
+            // A hotkey must not compose against a fenced MIDI intent.
+            assert(controlOwner->queueMidiParameterValue(gain->id,false,.9f,fence,2));
+            fence->fetch_add(1);
+            assert(controlOwner->queueParameterOperation(gain->id,"SET_FX_PARAM_UP"));
+            await([&]{controlOwner->serviceRecovery();return controlOwner->acceptedParameterWrites()==count+3;});
+            assert(std::abs(controlOwner->midiParameterReadback(gain->id,false)->value-.55f)<1.e-5f);
+            assert(controlOwner->queueParameterValue(gain->id,.5f));
+            await([&]{controlOwner->serviceRecovery();return controlOwner->acceptedParameterWrites()==count+4;});
             std::cout<<"MIDI_ISOLATED_PARAMETER_RECEIPT_FENCE_REAL_PCM_PASS\n";
         }
         const auto baseWrites=controlOwner->acceptedParameterWrites();
@@ -1066,8 +1074,8 @@ int main(int argc,char** argv){
         await([&]{controlOwner->serviceRecovery();return controlOwner->acceptedParameterWrites()==baseWrites+2;});
         tick(.125f);ready();tick(.125f);ready();tick(.125f);ready();
         exact(l,.25f);exact(r,-.25f);
-        // Exactly one intentional MIDI fence cancellation, never a rejected hotkey write.
-        assert(controlOwner->rejectedParameterWrites()==1);
+        // Exactly two intentional MIDI fence cancellations, never a rejected hotkey write.
+        assert(controlOwner->rejectedParameterWrites()==2);
         std::cout<<"ISOLATED_STABLE_ID_HOTKEY_COALESCED_READBACK_PCM_STATE_PASS\n";
         // Bypass stays continuous; re-enable does not revive stale PCM.
         assert(bank.setInsertBypass(1,1,affected.id,0,lease->instanceId,true));

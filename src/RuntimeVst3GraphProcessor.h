@@ -155,11 +155,14 @@ public:
             auto& p=parameters_[i];if(p.identity.id!=id)continue;
             // Repeated presses compose against the pending intent, not a
             // stale readback. One latest scalar per stable parameter.
-            const auto before=p.dirty||(editorCommand_==5&&inflightParameter_==i)?
-                p.desired:parameterValue(p.identity);
+            const bool staleMidi=p.dirty&&p.midiTicket&&(!p.midiFence||
+                p.midiFence->load(std::memory_order_acquire)!=p.midiGeneration);
+            const auto before=(p.dirty&&!staleMidi)?p.desired:
+                (editorCommand_==5&&inflightParameter_==i?inflightMidiValue_:parameterValue(p.identity));
             float next=0.f;
             if(!armix::hotkey::FxParameterPolicy::desiredNormalized(before,p.identity.steps,
                    p.identity.discrete,operation,next))return false;
+            if(staleMidi)++rejectedParameterWrites_;
             p.desired=next;p.dirty=true;p.midiTicket=0;p.midiFence.reset();p.settledTicket=0;invalidateFreshState();
             return true;
         }
