@@ -27,6 +27,9 @@
    const bank=make("button","am-midi-btn native-btn","Bank"),prevBank=make("button","am-midi-btn native-btn","‹"),nextBank=make("button","am-midi-btn native-btn","›"),bankText=make("span","am-midi-hint","Fixed");
    bank.setAttribute("aria-label","Banked surface");prevBank.setAttribute("aria-label","Previous bank");nextBank.setAttribute("aria-label","Next bank");
    const bankNav=make("div","am-midi-bank-nav");bankNav.append(bank,prevBank,bankText,nextBank);encoderRow.append(bankNav);
+   const surfaceRow=make("div","am-midi-device-row am-midi-surface"),surface=make("select","am-midi-select"),useSelected=make("button","am-midi-btn native-btn","Use selected");
+   surface.setAttribute("aria-label","Selected channel layer");useSelected.setAttribute("aria-label","Use current mixer selection");
+   surfaceRow.append(make("span","am-midi-legend","LAYER"),surface,useSelected);
    const feedbackRow=make("div","am-midi-device-row"),output=make("select","am-midi-select"),feedbackChannel=make("select","am-midi-select"),feedbackToggle=make("button","am-midi-btn native-btn","LED ON");
    output.setAttribute("aria-label","MIDI feedback output");feedbackChannel.setAttribute("aria-label","Feedback-only MIDI channel");feedbackToggle.setAttribute("aria-label","Enable LED feedback");
    for(let i=0;i<16;i++){const o=make("option","","Ch "+(i+1));o.value=String(i);feedbackChannel.append(o);}feedbackChannel.value="15";
@@ -49,7 +52,7 @@
    const profileRow=make("div","am-midi-device-row"),profile=make("select","am-midi-select"),profileName=make("input","am-midi-select"),profileSave=make("button","am-midi-btn native-btn","Save"),profileLoad=make("button","am-midi-btn native-btn","Load");
    profile.setAttribute("aria-label","Controller profile");profileName.setAttribute("aria-label","New profile name");profileName.placeholder="New profile";profileName.maxLength=48;profileName.style.maxWidth="110px";
    profileRow.append(make("span","am-midi-legend","PROFILE"),profile,profileName,profileSave,profileLoad);
-   const bay=make("div","am-midi-bay"), registry=make("div","am-midi-registry");bay.append(deviceRow,learn,encoderRow,responseRow,feedbackRow,profileRow,notice);registry.append(tools,tableWrap);panel.append(bar,bay,registry,foot);host.append(panel);
+   const bay=make("div","am-midi-bay"), registry=make("div","am-midi-registry");bay.append(deviceRow,learn,encoderRow,surfaceRow,responseRow,feedbackRow,profileRow,notice);registry.append(tools,tableWrap);panel.append(bar,bay,registry,foot);host.append(panel);
    for(const button of [enable,arm,cancel,relearn,remove])button.classList.add("native-btn");
    const rows=new Map();
    const opts=(el,items,chosen,placeholder)=>{
@@ -76,7 +79,7 @@
      if(profile.dataset.key!==profileKey){const previous=profile.value;profile.replaceChildren();const placeholder=make("option","","Select profile");placeholder.value="";profile.append(placeholder);
        for(const name of model.profileNames??[]){const o=make("option","",name);o.value=name;profile.append(o);}profile.value=previous;profile.dataset.key=profileKey;}
      const profileReady=!pending&&!model.profileBusy&&model.phase==="idle"&&!!current?.enabled;
-     profileSave.disabled=!profileReady||!/^[A-Za-z0-9 _-]{1,48}$/.test(profileName.value)||profileName.value.trim()!==profileName.value||!model.mappings.some(m=>m.device===device&&model.targets.some(t=>t.id===m.target&&t.bankSlot>0));
+     profileSave.disabled=!profileReady||!/^[A-Za-z0-9 _-]{1,48}$/.test(profileName.value)||profileName.value.trim()!==profileName.value||!model.mappings.some(m=>m.device===device&&model.targets.some(t=>t.id===m.target&&(t.bankSlot>0||t.selectedScope===true)));
      profileLoad.disabled=!profileReady||!profile.value;
      const fb=model.feedback;
      feedbackRow.hidden=!fb||(!fb.active&&!fb.outputs.length);
@@ -94,7 +97,13 @@
      bank.setAttribute("aria-pressed",String(!!model.bankEnabled));bank.classList.toggle("on",!!model.bankEnabled);
      prevBank.disabled=bank.disabled||!model.bankEnabled||!model.bankPage;
      nextBank.disabled=bank.disabled||!model.bankEnabled||(model.bankPage??0)+1>=model.bankCount;
-     bankText.textContent=model.bankEnabled?String((model.bankPage??0)+1)+"/"+model.bankCount:"Fixed";
+     bankText.textContent=model.bankEnabled?String((model.bankPage??0)+1)+"/"+model.bankCount:model.selectedChannel&&model.selectedChannel!=="0"?"Sel":"Fixed";
+     surfaceRow.hidden=!Array.isArray(model.surfaceChannels);
+     opts(surface,[{id:"0",label:"Fixed controls"},...(model.surfaceChannels??[])],model.selectedChannel??"0","Select channel");
+     surface.disabled=!!pending||model.phase!=="idle"||!model.surfaceChannels?.length;
+     useSelected.hidden=typeof transport.selectedChannel!=="function";
+     useSelected.disabled=surface.disabled;
+     if(model.bankEnabled)surface.value="0";
      if(selected&&!vm.filter(model,query).some(m=>m.id===selected))selected="";
      const selectedTarget=model.targets.find(t=>t.id===target.value);
      const selectedMapping=model.mappings.find(m=>m.id===selected);
@@ -161,6 +170,8 @@
    profileLoad.addEventListener("click",()=>send("profileLoad",{device,name:profile.value}),{signal});
    output.addEventListener("change",render,{signal});
    feedbackToggle.addEventListener("click",()=>send("feedback",model.feedback?.active?{enabled:false}:{enabled:true,device,output:output.value,channel:Number(feedbackChannel.value)}),{signal});
+   surface.addEventListener("change",()=>send("selectChannel",{channel:surface.value||"0"}),{signal});
+   useSelected.addEventListener("click",()=>{const channel=transport.selectedChannel?.();if(!channel){notice.textContent="Select exactly one admitted mixer channel.";return;}send("selectChannel",{channel});},{signal});
    bank.addEventListener("click",()=>send("bank",{enabled:!model.bankEnabled,page:model.bankPage??0}),{signal});
    prevBank.addEventListener("click",()=>send("bank",{enabled:true,page:model.bankPage-1}),{signal});
    nextBank.addEventListener("click",()=>send("bank",{enabled:true,page:model.bankPage+1}),{signal});

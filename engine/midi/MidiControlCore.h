@@ -60,17 +60,21 @@ struct Target {
     FxIdentity fx{};
     uint64_t actionId=0; // explicit pad number, one-based; no FX-slot alias
     ShowIdentity show{};
+    bool selected=false; // explicit surface-selected channel, not a saved ChannelId
     bool operator==(const Target& b) const noexcept {
-        return session==b.session && channel==b.channel && param==b.param && insert==b.insert && banked==b.banked && edge==b.edge && destination==b.destination && fx==b.fx && actionId==b.actionId && show==b.show;
+        return session==b.session && channel==b.channel && param==b.param && insert==b.insert && banked==b.banked && edge==b.edge && destination==b.destination && fx==b.fx && actionId==b.actionId && show==b.show && selected==b.selected;
     }
 };
 inline bool triggerParam(Param p)noexcept{return p==Param::soundPadTrigger||p==Param::playerPlay||p==Param::playerPause||p==Param::playerStop||p==Param::playerNext||p==Param::panic||p==Param::streamArm||p==Param::streamDisarm||p==Param::showRecall;}
 inline bool binary(Param p) noexcept {return triggerParam(p)|| p==Param::mute||p==Param::solo||p==Param::fxRackBypass||p==Param::fxSlotBypass||p==Param::globalFxBypass||p==Param::sendEnabled||p==Param::fxParameterToggle;}
 inline bool send(Param p)noexcept{return p==Param::sendGain||p==Param::sendEnabled;}
 inline bool fxParameter(Param p)noexcept{return p==Param::fxParameter||p==Param::fxParameterToggle;}
+inline bool surfaceRelative(const Target& t)noexcept{return t.banked||t.selected;}
 inline bool valid(Target t) noexcept {
     if(t.param==Param::showRecall){if(!validShowIdentity(t.show))return false;}
     else if(t.show!=ShowIdentity{})return false;
+    if(t.selected)return t.session&&t.channel==1&&!t.banked&&!t.insert&&!t.edge&&!t.destination&&!t.actionId&&t.fx.empty()&&t.show==ShowIdentity{}&&
+        (t.param==Param::fader||t.param==Param::pan||t.param==Param::mute||t.param==Param::solo);
     if(triggerParam(t.param))return t.session&&t.channel&&!t.banked&&!t.insert&&!t.edge&&!t.destination&&t.fx.empty()&&(t.param==Param::soundPadTrigger?t.actionId>=1&&t.actionId<=64:t.actionId==0);
     if(t.actionId)return false;
     if(fxParameter(t.param))return t.session&&t.channel&&t.insert&&t.insert<=999999999999999999ULL&&!t.banked&&!t.edge&&!t.destination&&t.fx.valid();

@@ -342,6 +342,27 @@ int main(){
         r.note(127);r.tick();assert(r.e.sendOn&&r.e.writes==1);
         r.note(0);r.tick();r.e.destination=102;r.tick();r.note(127);r.tick();assert(r.e.writes==1);
     }
+    // The selected-channel layer uses a real ChannelId and fences the
+    // previous gesture, with fixed assignments still authoritative.
+    {
+        Rig r(home);r.uuid="abcdefab-1234-4234-8234-abcdefabcdef";r.e.surface=true;r.start();
+        auto choose=[&](uint64_t id){auto p=object();put(p,"channel",token(id));r.cmd("selectChannel",p);r.until([&]{return r.view.getProperty("selectedChannel",{}).toString()==token(id);});};
+        auto slot=[&](){const auto targets=r.view.getProperty("targets",{});for(const auto& t:*targets.getArray())
+            if(bool(t.getProperty("selectedScope",false))&&t.getProperty("operation",{}).toString()=="SET_FADER"&&bool(t.getProperty("admitted",false)))return t.getProperty("id",{});return juce::var{};};
+        choose(1);assert(!slot().isVoid());
+        auto p=object();put(p,"target",slot());put(p,"mode",1);r.cmd("learn",p);r.until([&]{return r.phase("armed");});
+        r.cc(1);r.cc(1);r.until([&]{return r.mappings()==1&&r.phase("idle");});
+        r.now+=200;r.tick();r.cc(1);r.tick();assert(r.e.writes==1&&r.e.lastWrite==1);
+        r.cc(1);choose(2);assert(r.e.writes==1);
+        r.cc(1);r.tick();assert(r.e.writes==2&&r.e.lastWrite==2);
+        choose(0);r.cc(1);r.tick();assert(r.e.writes==2);
+        choose(1);auto bank=object();put(bank,"enabled",true);put(bank,"page",0);r.cmd("bank",bank);
+        r.until([&]{return bool(r.view.getProperty("bankEnabled",false));});
+        r.cc(1);r.tick();assert(r.e.writes==2);
+        juce::var saved;assert(MappingStore::portableSnapshot(home,r.uuid,saved));
+        StoreReply read;assert(MappingStore::decode(saved,StoreJob{{},r.uuid,2,{},Registry{},Identities{}},read));
+        assert(read.rows.entries().size()==1&&read.rows.entries().front().target.selected);
+    }
     // A reusable profile is explicitly rebound to an enabled controller;
     // save/load never writes mixer controls or replaces fixed mappings.
     {

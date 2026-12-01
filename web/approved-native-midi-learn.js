@@ -21,8 +21,8 @@
    const target=make("div","am-midi-quick-target"),status=make("div","am-midi-quick-status");
    status.setAttribute("role","status");status.setAttribute("aria-live","polite");
    const chooseDevice=make("select","am-midi-quick-device");chooseDevice.setAttribute("aria-label","Select MIDI controller");
-   const enable=make("button","native-btn primary am-midi-quick-enable","Enable controller");
-   const replace=make("button","native-btn primary am-midi-quick-enable","Replace mapping");replace.hidden=true;
+   const enable=make("button","am-midi-quick-enable","Enable controller");
+   const replace=make("button","am-midi-quick-enable","Replace mapping");replace.hidden=true;
    card.append(title,target,status,chooseDevice,enable,replace);document.body.append(card);
    const more=document.querySelector("#moreTools"),tools=more?.querySelector(".more-tools-panel");
    const midiCaption=make("span","more-tools-caption","MIDI CONTROLLERS");midiCaption.id="armixMidiMenuCaption";midiCaption.hidden=true;
@@ -38,13 +38,13 @@
    document.querySelector(".command-bar")?.append(direct);
    const style=make("style");style.textContent=
      "#armixMidiLearn[hidden],#armixMidiLearn [hidden], #armixMidiMenuCaption[hidden],#armixMidiLearnMode[hidden],#armixMidiManagerOpen[hidden],#armixMidiDirect[hidden]{display:none!important}"+
-     "#armixMidiLearn{position:fixed;z-index:10029;width:278px;max-width:calc(100vw - 16px);box-sizing:border-box;background:#1b2b35;border:1px solid #637f8b;border-radius:5px;box-shadow:0 7px 20px #0008;color:#dce7eb;font:11px/1.35 'Segoe UI',Arial,sans-serif;overflow:hidden}"+
+     "#armixMidiLearn{position:fixed;z-index:10029;width:278px;max-width:calc(100vw - 16px);box-sizing:border-box;background:repeating-linear-gradient(0deg,#ffffff04 0px,#ffffff04 1px,transparent 1px,transparent 3px),#282b2e;border:1px solid #767e82;border-radius:5px;box-shadow:0 7px 20px #0008;color:#dce7eb;font:11px/1.35 'Segoe UI',Arial,sans-serif;overflow:hidden}"+
      "#armixMidiLearn .am-midi-quick-head{height:30px;padding:0 8px;display:flex;align-items:center;justify-content:space-between;background:linear-gradient(#393e41,#1e2327);border-bottom:1px solid #090c0e;font-size:10px;letter-spacing:.6px}"+
      "#armixMidiLearn .am-midi-quick-close{border:0;background:transparent;color:#dcecf2;font-size:19px;width:25px;height:25px;cursor:pointer}"+
      "#armixMidiLearn .am-midi-quick-target{padding:7px 9px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#dce7eb}"+
      "#armixMidiLearn .am-midi-quick-status{margin:7px 8px;padding:7px 8px;min-height:27px;background:#0b1a22;border:1px solid #46606e;border-radius:2px;box-shadow:inset 0 2px 4px #0008;color:#a6edf0}"+
      "#armixMidiLearn .am-midi-quick-device{margin:0 8px 7px;width:calc(100% - 16px);height:25px;background:#101c24;border:1px solid #4b6675;color:#d5e7ef;font:inherit}"+
-     "#armixMidiLearn .am-midi-quick-enable{margin:0 8px 8px;width:calc(100% - 16px);height:27px;border:1px solid #0b0d0f!important;border-radius:6px!important;background:linear-gradient(145deg,#777e83 0%,#4c5257 5%,#30363b 50%,#252a2f 95%)!important;box-shadow:inset 0 1px #d4d8db66,inset 1px 0 #ffffff22,inset -1px 0 #0007,inset 0 -3px #181c20,0 2px 3px #0008!important;color:#d9efeb!important;text-shadow:0 1px #000!important}"+
+     "#armixMidiLearn .am-midi-quick-enable{margin:0 8px 8px;width:calc(100% - 16px);height:27px;font:500 11px 'Segoe UI',Arial,sans-serif;cursor:pointer;border:1px solid #0b0d0f!important;border-radius:6px!important;background:linear-gradient(145deg,#777e83 0%,#4c5257 5%,#30363b 50%,#252a2f 95%)!important;box-shadow:inset 0 1px #d4d8db66,inset 1px 0 #ffffff22,inset -1px 0 #0007,inset 0 -3px #181c20,0 2px 3px #0008!important;color:#d9efeb!important;text-shadow:0 1px #000!important}"+
      ".am-midi-eligible{outline:1px solid #71b7c7!important;outline-offset:1px}"+
      ".am-midi-selected{outline:2px solid #a4f3ff!important;outline-offset:1px}"+
      /* Shared .tool owns all material, shape, font, height and interaction. */
@@ -74,7 +74,7 @@
        if(typeof insert?.id!=="string"||!/^g5c-[1-9][0-9]{0,17}$/.test(insert.id)||typeof insert.bypassed!=="boolean")return null;
        insertId=insert.id;
      }else if(!master&&(operation==="SET_FX_RACK_BYPASS"?typeof row.fxRackBypassed!=="boolean":!current.graph?.capabilities?.supportedOps?.includes(operation)))return null;
-     const d=model.targets.find(t=>t.admitted&&t.channelId===channelId&&t.operation===operation&&t.insertId===insertId&&t.bankSlot===undefined);
+     const d=model.targets.find(t=>t.admitted&&t.channelId===channelId&&t.operation===operation&&t.insertId===insertId&&t.bankSlot===undefined&&!t.selectedScope);
      if(!d)return null;
      return {id:d.id,channelId,operation,insertId,control,label:d.label,session:model.session,context:model.context};
    }
@@ -163,7 +163,7 @@
      if(!root.ArSonMidiView)return;
      if(!document.getElementById("armixMidiManagerStyle")){const css=make("link");css.id="armixMidiManagerStyle";css.rel="stylesheet";css.href="assets/midi-manager.css";document.head.append(css);}
      managerHost=make("div");managerHost.id="armixMidiManagerHost";document.body.append(managerHost);
-     manager=root.ArSonMidiView.mount(managerHost,{subscribe(fn){observers.add(fn);fn(model);return()=>observers.delete(fn);},send(cmd){return send(cmd.action,cmd.payload);},onClose(){root.ArSonMixFloatingWindows?.detach(managerHost);managerHost?.remove();managerHost=null;manager=null;direct.setAttribute("aria-expanded","false");direct.classList.remove("active");}});
+     manager=root.ArSonMidiView.mount(managerHost,{selectedChannel(){const selected=(scope.tracks||[]).filter(t=>t.selected);if(selected.length!==1)return null;const id=hooks.nativeIdFor?.(selected[0]);return model.surfaceChannels?.some(c=>c.id===id)?id:null;},subscribe(fn){observers.add(fn);fn(model);return()=>observers.delete(fn);},send(cmd){return send(cmd.action,cmd.payload);},onClose(){root.ArSonMixFloatingWindows?.detach(managerHost);managerHost?.remove();managerHost=null;manager=null;direct.setAttribute("aria-expanded","false");direct.classList.remove("active");}});
      root.ArSonMixFloatingWindows?.attach(managerHost);
      managerHost.querySelector(".am-midi-panel")?.focus({preventScroll:true});
      direct.setAttribute("aria-expanded","true");direct.classList.add("active");

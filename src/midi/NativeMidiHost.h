@@ -10,9 +10,9 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore,class Feedba
         uint64_t id=0;Target target;juce::String label;
         bool admitted=false,seen=false;double last=0;uint64_t revision=1;
     };
-    using Key=std::tuple<uint64_t,Param,uint64_t,bool,uint64_t,uint64_t,FxIdentity,uint64_t,ShowIdentity>;
-    static Key key(Target t){return {t.channel,t.param,t.insert,t.banked,t.edge,t.destination,t.fx,t.actionId,t.show};}
-    static Target target(uint64_t session,const Key& k){return {session,std::get<0>(k),std::get<1>(k),std::get<2>(k),std::get<3>(k),std::get<4>(k),std::get<5>(k),std::get<6>(k),std::get<7>(k),std::get<8>(k)};}
+    using Key=std::tuple<uint64_t,Param,uint64_t,bool,uint64_t,uint64_t,FxIdentity,uint64_t,ShowIdentity,bool>;
+    static Key key(Target t){return {t.channel,t.param,t.insert,t.banked,t.edge,t.destination,t.fx,t.actionId,t.show,t.selected};}
+    static Target target(uint64_t session,const Key& k){return {session,std::get<0>(k),std::get<1>(k),std::get<2>(k),std::get<3>(k),std::get<4>(k),std::get<5>(k),std::get<6>(k),std::get<7>(k),std::get<8>(k),std::get<9>(k)};}
     static uint64_t insertToken(const juce::var& v){
         if(!v.isString())return 0;
         const auto s=v.toString();if(!s.startsWith("g5c-"))return 0;
@@ -55,15 +55,23 @@ private:
     bool bankMode_=false;
     size_t bankPage_=0;
     std::vector<uint64_t> bankChannels_;
+    uint64_t selectedChannel_=0;
+    std::map<uint64_t,juce::String> surfaceChannels_;
     std::set<Key> fixedMapped_;
-    void rebuildFixed(){fixedMapped_.clear();for(const auto& m:coordinator_.accepted().entries())if(!m.target.banked)fixedMapped_.insert(key(m.target));}
+    void rebuildFixed(){fixedMapped_.clear();for(const auto& m:coordinator_.accepted().entries())if(!surfaceRelative(m.target))fixedMapped_.insert(key(m.target));}
     size_t bankCount()const noexcept{return (bankChannels_.size()+7)/8;}
     std::optional<Target> resolved(Target t)const {
-        if(!t.banked)return t;
-        if(!bankMode_||!valid(t))return {};
-        const auto pos=bankPage_*8+size_t(t.channel-1);
-        if(pos>=bankChannels_.size())return {};
-        t.channel=bankChannels_[pos];t.banked=false;
+        if(!surfaceRelative(t))return t;
+        if(!valid(t))return {};
+        if(t.selected){
+            if(bankMode_||!selectedChannel_)return {};
+            t.channel=selectedChannel_;t.selected=false;
+        }else{
+            if(!bankMode_)return {};
+            const auto pos=bankPage_*8+size_t(t.channel-1);
+            if(pos>=bankChannels_.size())return {};
+            t.channel=bankChannels_[pos];t.banked=false;
+        }
         if(fixedMapped_.count(key(t)))return {};
         return t;
     }
@@ -149,10 +157,10 @@ private:
             const auto result=coordinator_.complete(*r->ticket,r->ok);submitted_.reset();
             if(result==CommitResult::stale&&loadedUuid_==wantedUuid_)(void)coordinator_.reconcile(session_,context_);
             const bool ok=result==CommitResult::applied||result==CommitResult::stale;
-            if(ok){invalidateFx();const auto before=fixedMapped_;rebuildFixed();if(bankMode_&&before!=fixedMapped_)coordinator_.invalidateBankedSources();}
+            if(ok){invalidateFx();const auto before=fixedMapped_;rebuildFixed();if((bankMode_||selectedChannel_)&&before!=fixedMapped_)coordinator_.invalidateBankedSources();}
             if(profileApply_&&*profileApply_==*r->ticket){
                 profileApply_.reset();
-                if(result==CommitResult::applied&&loadedUuid_==wantedUuid_){bankMode_=true;bankPage_=0;bump();}
+                if(result==CommitResult::applied&&loadedUuid_==wantedUuid_){bankMode_=std::any_of(coordinator_.accepted().entries().begin(),coordinator_.accepted().entries().end(),[](const Mapping& m){return m.target.banked;});selectedChannel_=0;bankPage_=0;bump();}
             }
             note(ok?"Mapping saved.":"Mapping not saved. Previous assignment preserved.");
             ack(editRequest_,ok,message_);editRequest_.clear();
@@ -161,7 +169,7 @@ private:
             if(loaded_){
                 loadedUuid_=r->uuid;autoReconnect_=r->autoReconnect;rebuildFixed();
                 bankMode_=std::any_of(coordinator_.accepted().entries().begin(),coordinator_.accepted().entries().end(),[](const Mapping& m){return m.target.banked;});
-                bankPage_=0;bankChannels_.clear();
+                bankPage_=0;bankChannels_.clear();selectedChannel_=0;surfaceChannels_.clear();
                 autoAttempted_.clear();identities_.clear();
                 for(const auto& d:devices_)if(d.inbox&&d.inbox->ready())identities_.emplace(d.id,d.info);
                 // Loaded exact identity overrides any untrusted current port.
@@ -307,7 +315,7 @@ public:
         // IDs for live controls, durable mappings and an in-flight edit.
         std::map<Key,juce::String> liveTargets;
         std::vector<uint64_t> orderedInputs;
-        std::map<uint64_t,juce::String> names;
+        std::map<uint64_t,juce::String> names,surfaceChannels;
         const auto supported=cap.getProperty("supportedOps",{});const auto* ops=supported.getArray();
         if(ops)for(const auto& row:*arr){
             const auto id=parseToken(row.getProperty("id",{}));const auto role=row.getProperty("role",{}).toString();
@@ -326,7 +334,7 @@ public:
                 }
                 const auto global=engine.nativeMidiFxScalar(channel,Param::globalFxBypass,0);
                 if(fresh(global)&&global->fxBypassAvailable&&snapshot.getProperty("globalFxBypassed",{}).isBool())
-                    liveTargets.emplace(Key{*id,Param::globalFxBypass,0,false,0,0,{},0,{}},"Global FX Power");
+                    liveTargets.emplace(Key{*id,Param::globalFxBypass,0,false,0,0,{},0,{},false},"Global FX Power");
             }
             const auto inserts=row.getProperty("inserts",{});
             if(const auto* slots=inserts.getArray())for(const auto& slot:*slots){
@@ -334,7 +342,7 @@ public:
                 if(!insert||!slot.getProperty("bypassed",{}).isBool())continue;
                 const auto fx=engine.nativeMidiFxScalar(channel,Param::fxSlotBypass,insert);
                 if(fresh(fx)&&fx->fxBypassAvailable)
-                    liveTargets.emplace(Key{*id,Param::fxSlotBypass,insert,false,0,0,{},0,{}},
+                    liveTargets.emplace(Key{*id,Param::fxSlotBypass,insert,false,0,0,{},0,{},false},
                         (row.getProperty("name",{}).toString()+" · "+slot.getProperty("name",{}).toString()+" · Power").substring(0,128));
             }
             if(browseFx_&&browseFx_->channel==*id){
@@ -347,16 +355,17 @@ public:
             if(!live||live->epoch!=epoch_||live->graph!=graph_||live->roster!=roster_)continue;
             if(role=="MAIN"){
                 if(live->mainHost)for(auto p:{Param::fader,Param::mute})
-                    liveTargets.emplace(Key{*id,p,0,false,0,0,{},0,{}},juce::String("MAIN · ")+suffix(p));
+                    liveTargets.emplace(Key{*id,p,0,false,0,0,{},0,{},false},juce::String("MAIN · ")+suffix(p));
                 continue;
             }
             if(role=="INPUT")orderedInputs.push_back(*id);
+            surfaceChannels.emplace(*id,row.getProperty("name",{}).toString().substring(0,128));
             for(auto p:{Param::fader,Param::pan,Param::mute,Param::solo,Param::fxRackBypass,Param::inputTrim,Param::wireSum})if(
                 p==Param::fxRackBypass?(live->rackBypassAvailable&&row.getProperty("fxRackBypassed",{}).isBool()):
                 ops->contains(juce::var(op(p)))&&
                 (p!=Param::inputTrim||live->trimAvailable)&&(p!=Param::wireSum||live->sumAvailable)){
                 const auto label=(row.getProperty("name",{}).toString()+" · "+suffix(p)).substring(0,128);
-                liveTargets.emplace(Key{*id,p,0,false,0,0,{},0,{}},label);
+                liveTargets.emplace(Key{*id,p,0,false,0,0,{},0,{},false},label);
             }
         }
         // Retain durable FX targets even when their browser is closed.
@@ -380,6 +389,8 @@ public:
                 liveTargets.emplace(key(Target{session_,*from,p,0,false,*id,*to}),(label->second+" → "+destination->second+" · "+suffix(p)).substring(0,128));
             }
         }
+        if(surfaceChannels!=surfaceChannels_){surfaceChannels_=std::move(surfaceChannels);dirty_=true;}
+        if(selectedChannel_&&!surfaceChannels_.count(selectedChannel_)){selectedChannel_=0;bump();}
         if(orderedInputs!=bankChannels_){
             bankChannels_=std::move(orderedInputs);
             if(bankPage_>=bankCount())bankPage_=bankCount()?bankCount()-1:0;
@@ -390,6 +401,12 @@ public:
             if(!actual)continue;
             const auto found=liveTargets.find(key(*actual));if(found==liveTargets.end())continue;
             liveTargets.emplace(key(slot),"Bank "+token(i)+" · "+found->second);
+        }
+        if(selectedChannel_&&!bankMode_)for(auto p:{Param::fader,Param::pan,Param::mute,Param::solo}){
+            Target slot{session_,1,p};slot.selected=true;
+            const auto actual=resolved(slot);if(!actual)continue;
+            const auto found=liveTargets.find(key(*actual));if(found==liveTargets.end())continue;
+            liveTargets.emplace(key(slot),("Selected · "+found->second).substring(0,128));
         }
         std::set<Key> retained;
         const auto retain=[&](const Registry& r){for(const auto& m:r.entries())
@@ -537,12 +554,12 @@ public:
             const auto binding=parseToken(p.getProperty("device",{}));const auto name=p.getProperty("name",{}).toString();
             if(binding&&deviceReady(*binding)&&ProfileStore::validName(name)){
                 std::vector<Mapping> rows;
-                if(action=="profileSave")for(const auto& m:coordinator_.accepted().entries())if(m.target.banked&&m.source.binding==*binding)rows.push_back(m);
+                if(action=="profileSave")for(const auto& m:coordinator_.accepted().entries())if(surfaceRelative(m.target)&&m.source.binding==*binding)rows.push_back(m);
                 if((action=="profileLoad"||!rows.empty())&&profileDisk_.submit(ProfileJob{action=="profileSave"?ProfileJob::Kind::save:ProfileJob::Kind::load,home_,name,std::move(rows)})){
                     profileBusy_=true;profileRequest_=req;profileBinding_=*binding;profileSession_=session_;profileContext_=context_;profileRevision_=coordinator_.revision();dirty_=true;return;
                 }
             }
-            err="Select an enabled controller and a valid banked profile.";
+            err="Select an enabled controller and a valid surface profile.";
         }else if(action=="feedback"&&loaded_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
             const auto enabled=p.getProperty("enabled",{});
             if(enabled.isBool()&&!bool(enabled)&&feedback_.disable(req)){dirty_=true;return;}
@@ -554,10 +571,16 @@ public:
                 if(!used&&feedback_.configure(*input,*output,int(channel),req)){dirty_=true;return;}
                 err=used?"Feedback channel already has input mappings. Select another.":"MIDI output unavailable.";
             }
+        }else if(action=="selectChannel"&&loaded_&&allowed_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
+            const auto id=parseToken(p.getProperty("channel",{}));
+            if(id&&(!*id||surfaceChannels_.count(*id))){
+                if(selectedChannel_!=*id||bankMode_){selectedChannel_=*id;bankMode_=false;bump();}
+                ok=true;note(selectedChannel_?"Selected-channel layer active.":"Fixed controls selected.");
+            }
         }else if(action=="bank"&&loaded_&&allowed_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
             const auto page=p.getProperty("page",{}),enabled=p.getProperty("enabled",{});
             if(page.isInt()&&int(page)>=0&&size_t(int(page))<std::max(size_t{1},bankCount())&&enabled.isBool()){
-                bankMode_=bool(enabled);bankPage_=size_t(int(page));bump();ok=true;note(bankMode_?"Bank selected.":"Fixed controls selected.");
+                bankMode_=bool(enabled);selectedChannel_=0;bankPage_=size_t(int(page));bump();ok=true;note(bankMode_?"Bank selected.":"Fixed controls selected.");
             }
         }else if(action=="cancel"){
             ok=coordinator_.cancel();if(ok)note("Learning cancelled.");
@@ -609,7 +632,10 @@ public:
         put(feedback,"ready",feedback_.ready());put(feedback,"active",feedback_.active());put(feedback,"message",feedback_.message().substring(0,128));
         put(o,"feedback",feedback);
         juce::Array<juce::var> profiles;for(const auto& name:profileNames_)profiles.add(name);put(o,"profileNames",juce::var(profiles));put(o,"profileBusy",profileBusy_);
-        put(o,"showBrowse",true);put(o,"bankEnabled",bankMode_);put(o,"bankPage",int(bankPage_));put(o,"bankCount",int(bankCount()));
+        put(o,"showBrowse",true);put(o,"selectedChannel",token(selectedChannel_));
+        juce::Array<juce::var> choices;
+        for(const auto& [id,label]:surfaceChannels_){auto x=object();put(x,"id",token(id));put(x,"label",label);choices.add(x);}
+        put(o,"surfaceChannels",juce::var(choices));put(o,"bankEnabled",bankMode_);put(o,"bankPage",int(bankPage_));put(o,"bankCount",int(bankCount()));
         put(o,"message",(!loaded_&&wantedUuid_.isEmpty()?juce::String("Save your mixer once to enable MIDI mapping."):message_).substring(0,128));
         if(loaded_)for(const auto& m:coordinator_.accepted().entries())
             (void)ensure(m.target,"Unavailable · "+token(m.target.channel)+" · "+suffix(m.target.param));
@@ -628,6 +654,7 @@ public:
         for(const auto& [key,d]:targets_){
             auto x=object();put(x,"id",token(d.id));put(x,"channelId",token(d.target.channel));put(x,"operation",op(d.target.param));
             if(d.target.banked)put(x,"bankSlot",int(d.target.channel));
+            if(d.target.selected)put(x,"selectedScope",true);
             if(d.target.edge){put(x,"edgeId",token(d.target.edge));put(x,"destinationId",token(d.target.destination));}
             if(d.target.actionId)put(x,"actionId",token(d.target.actionId));
             if(d.target.param==Param::showRecall)put(x,"showId",juce::String(d.target.show.data()));

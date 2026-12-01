@@ -98,7 +98,7 @@ public:
     }
     Target learningTarget()const noexcept{return learn_.target();}
     bool tracking(Source source)const noexcept{return runtime_.tracking(source);}
-    void invalidateBankedSources()noexcept{for(const auto& m:accepted().entries())if(m.target.banked)runtime_.invalidate(m.source);}
+    void invalidateBankedSources()noexcept{for(const auto& m:accepted().entries())if(surfaceRelative(m.target))runtime_.invalidate(m.source);}
     uint64_t statusRevision()const noexcept{return runtime_.statusRevision();}
     bool detach(uint64_t binding,uint64_t generation)noexcept{
         auto* p=endpoint(binding);
@@ -160,11 +160,11 @@ public:
     std::optional<MappingTicket> applyProfile(const std::vector<Mapping>& rows,uint64_t binding,uint64_t expected){
         if(ticket_||needsReconcile_||quarantine_||learn_.phase()!=LearnPhase::idle||!binding||rows.empty()||rows.size()>32)return {};
         Registry candidate=accepted();std::vector<uint64_t> removeIds;
-        for(const auto& m:candidate.entries())if(m.target.banked&&m.source.binding==binding)removeIds.push_back(m.id);
+        for(const auto& m:candidate.entries())if(surfaceRelative(m.target)&&m.source.binding==binding)removeIds.push_back(m.id);
         for(auto id:removeIds)if(candidate.erase(id)!=Edit::ok)return {};
         auto next=serial_;
         for(auto m:rows){
-            if(!m.target.banked||next==UINT64_MAX)return {};
+            if(!surfaceRelative(m.target)||next==UINT64_MAX)return {};
             m.id=++next;m.source.binding=binding;m.target.session=session_;
             if(candidate.upsert(m,Conflict::reject)!=Edit::ok)return {};
         }

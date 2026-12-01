@@ -46,7 +46,7 @@
 .am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn:focus-visible{outline:1px solid #ffc16e!important;outline-offset:-3px!important}
 .am-midi-bank-nav{display:flex;align-items:center;gap:4px;flex:none}
 .am-midi-bank-nav .am-midi-hint{flex:none;min-width:36px;text-align:center;white-space:nowrap;color:#c3cdcf;font-variant-numeric:tabular-nums}
-.am-midi-bank-nav .am-midi-btn.native-btn[aria-label$="bank"]{min-width:26px;width:26px;padding:0!important;font-size:13px!important}
+.am-midi-panel#armixMidiManagerPanel .am-midi-bank-nav .am-midi-btn.native-btn[aria-label$="bank"]{min-width:26px!important;width:26px;padding:0!important;font-size:13px!important}
 @media(prefers-reduced-motion:reduce){.am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn{transition:none!important}}
 .am-midi-select,.am-midi-search{height:25px;min-width:0;flex:1;padding:0 7px;border:1px solid #515b60;border-radius:3px;background:#10191e;color:#d8e4e6;font:inherit;box-shadow:inset 0 2px 3px #060d13aa,0 1px #ffffff12}
 .am-midi-select{color-scheme:dark}
