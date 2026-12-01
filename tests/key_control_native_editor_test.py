@@ -99,20 +99,35 @@ with tempfile.TemporaryDirectory() as tmp:
             wheel=frame.locator(".wheel").bounding_box()
             x=wheel["x"]+wheel["width"]*.5;y=wheel["y"]+wheel["height"]*.5
             page.mouse.move(x,y);page.mouse.down()
-            page.mouse.move(x-65,y,steps=5)
+            page.mouse.move(x-220,y,steps=8)
             diagnostic="document.querySelector('#mxNativeKeyControlHost iframe').contentWindow.keyControlDiagnostics()"
             page.wait_for_function(diagnostic+".dragging===true")
             page.evaluate("testPeer.rejectQueued()")
             page.wait_for_timeout(300)
             assert page.evaluate(diagnostic+".dragging"),"old rejected ACK cancelled current pointer gesture"
             assert frame.locator("#readout").inner_text()=="+3"
+            assert page.evaluate(diagnostic+".pos")>4.0,"drag must land on a DIFFERENT accepted key"
             page.mouse.up()
             page.wait_for_function(diagnostic+".dragging===false")
             page.wait_for_function("testPeer.writes().length===5")
+            assert page.evaluate("testPeer.writes().at(-1)") in (4,5,6)
             page.evaluate("testPeer.accept()")
             page.wait_for_function("document.querySelector('#mxNativeKeyControlHost iframe').contentDocument.querySelector('#readout').textContent!=='+3'")
             frame.locator("#reset").click()
             page.wait_for_function("testPeer.writes().length===6")
+            page.evaluate("testPeer.accept()")
+            page.wait_for_function("document.querySelector('#mxNativeKeyControlHost iframe').contentDocument.querySelector('#readout').textContent==='0'")
+            # A newer coalesced edit must survive rejection of the first.
+            for _ in range(3):frame.locator("#sharp").click()
+            page.wait_for_function("testPeer.writes().length===7")
+            assert page.evaluate("testPeer.writes().at(-1)")==1
+            page.evaluate("testPeer.rejectQueued()")
+            page.wait_for_function("testPeer.writes().length===8")
+            assert page.evaluate("testPeer.writes().at(-1)")==3
+            page.evaluate("testPeer.accept()")
+            page.wait_for_function("document.querySelector('#mxNativeKeyControlHost iframe').contentDocument.querySelector('#readout').textContent==='+3'")
+            frame.locator("#reset").click()
+            page.wait_for_function("testPeer.writes().length===9")
             page.evaluate("testPeer.accept()")
             page.wait_for_function("document.querySelector('#mxNativeKeyControlHost iframe').contentDocument.querySelector('#readout').textContent==='0'")
             frame.locator("#bypass").click()

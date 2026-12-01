@@ -80,19 +80,25 @@ function receive(kind,p){
  if(!same(c.binding,pending.binding)){
   a.read=a.write=null;a.snapshot=null;a.desired=null;read(a);return;
  }
+ // Reject only the submitted intent, never a newer coalesced command.
+ // Refresh authoritative state before submitting a distinct newer intent;
+ // the rejected command itself is not automatically replayed.
+ function reconcileRejected(){
+  if(a.desired===pending.key)a.desired=null;
+  a.write=null;a.snapshot=null;read(a);
+ }
  if(kind==="queue"){
-  if(p.ok!==true){a.write=null;a.desired=null;a.snapshot=null;read(a);}
+  if(p.ok!==true)reconcileRejected();
   return;
  }
  if(kind==="snapshot")a.read=null;else a.write=null;
  if(p.ok!==true||!validSnapshot(p.snapshot)){
-  if(kind==="ack"){a.snapshot=null;a.desired=null;read(a);return;}
+  if(kind==="ack"){reconcileRejected();return;}
   close();return;
  }
- const initial=!a.snapshot;
  a.snapshot=p.snapshot;a.lastRead=performance.now();
  if(a.desired===a.snapshot.semitones)a.desired=null;
- paint(a,initial||a.desired===null);
+ paint(a,a.desired===null);
  if(a.frameReady)a.frame.style.visibility="visible";
  pump(a);
 }
@@ -105,8 +111,11 @@ window.addEventListener("message",e=>{
  if(m.type==="close"){close();return;}
  if(m.type==="raise"){window.ArSonMixFxWorkspace?.raise(root);return;}
  if(m.type==="move"&&Number.isFinite(m.dx)&&Number.isFinite(m.dy)){window.__ARMIX_NATIVE_INLINE_FX_CLIP__?.move(root,m.dx,m.dy);return;}
- if(!a.frameReady||!a.snapshot)return;
+ // The visible frame can finish a gesture while a reconciliation read
+ // is in flight. Retain the latest intent, but pump only after snapshot.
+ if(!a.frameReady||a.frame.style.visibility!=="visible")return;
  if(m.type==="key"&&validKey(m.semitones)){a.desired=m.semitones;pump(a);}
+ if(!a.snapshot)return;
  if(m.type==="power"&&!a.powerPending&&["ON","SLOT"].includes(c.power)){
   a.powerPending={expected:c.power==="ON"?"SLOT":"ON",at:performance.now()};
   window.__ARMIX_NATIVE_M2__?.consumeAction?.(a.track,"slotPower",{dataset:{slot:String(a.slot)},closest:()=>({dataset:{insertId:c.binding.instanceId}})});

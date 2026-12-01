@@ -52,7 +52,10 @@ def main():
                 strip.locator(".fx-pick.empty").first.click()
                 page.locator("#fastSearch").fill("KeyControl")
                 assert page.locator("#fastResults").get_by_role("button",name="KeyControl",exact=False).count()==0
+                page.locator("#fastClose").click()
                 emit(page,"arMixCatalog",{"items":[],"builtIns":[{"id":CATALOG,"name":"KeyControl","category":"Utility","showInPicker":True}]})
+                strip.locator(".fx-pick.empty").first.click()
+                page.locator("#fastSearch").fill("KeyControl")
                 page.locator("#fastResults").get_by_role("button",name="KeyControl",exact=False).click()
                 page.wait_for_function("()=>window.__intents.some(x=>x.operation==='LOAD_INSERT')")
                 insert=page.evaluate("()=>window.__intents.filter(x=>x.operation==='LOAD_INSERT').at(-1)")
