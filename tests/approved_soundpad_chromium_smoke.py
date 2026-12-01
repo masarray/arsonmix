@@ -81,6 +81,23 @@ def exercise(browser,out,evidence,width,height):
     state["revision"]="4";state["fader"]["db"]=0
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     assert page.locator(".sp-bank .fader-readout").inner_text()=="0.0 dB"
+    # Actual pointer interaction on the calibrated rail, not just synthetic
+    # assignment to input.value. End at the -24 dB physical tick.
+    rail=page.locator(".sp-bank .fader-travel").bounding_box()
+    page.keyboard.down("Alt")
+    page.mouse.move(rail["x"]+rail["width"]/2,rail["y"]+rail["height"]*.23)
+    page.mouse.down()
+    page.mouse.move(rail["x"]+rail["width"]/2,rail["y"]+rail["height"]*.61)
+    page.mouse.up()
+    page.keyboard.up("Alt")
+    gain=page.evaluate("()=>window.__padActions.filter(a=>a.action==='soundPadFader').at(-1)")
+    assert gain["channel"]=="22" and gain["deviceEpoch"]=="9" and abs(gain["db"]+24)<.5,gain
+    # Settle the real native readback before capture at unity.
+    state["revision"]="5";state["fader"]["db"]=gain["db"]
+    page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+    state["revision"]="6";state["fader"]["db"]=0
+    page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+    assert page.locator(".sp-bank .fader-readout").inner_text()=="0.0 dB"
     assert page.locator(".sp-metal-panel").bounding_box()["y"] < page.locator(".sp-bank .fader-section").bounding_box()["y"]
     page.wait_for_function("""()=>{const a=document.querySelector('#tracks .strip .fader-section'),b=document.querySelector('.sp-bank .fader-section');return a&&b&&Math.abs(a.getBoundingClientRect().top-b.getBoundingClientRect().top)<1}""")
     parity=page.evaluate("""()=>{const a=[...document.querySelectorAll('#tracks .strip')].find(s=>s.querySelector('.identity-number').textContent==='CH 03'),b=document.querySelector('.sp-bank');
@@ -93,10 +110,10 @@ def exercise(browser,out,evidence,width,height):
         for(const p of props)if(sx[p]!==sy[p])diffs.push([s,p,sx[p],sy[p]]);
       }return diffs;}""")
     assert not parity,(width,height,parity)
-    assert page.locator(".sp-pad:visible").count()==10
+    assert page.locator(".sp-pad:visible").count()==8
     assert page.locator(".sp-bank .sp-status").count()==0
     assert page.locator(".sp-pad-matrix").evaluate("e=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==2
-    assert page.locator(".sp-pad-matrix").evaluate("e=>getComputedStyle(e).gridTemplateRows.split(' ').length")==5
+    assert page.locator(".sp-pad-matrix").evaluate("e=>getComputedStyle(e).gridTemplateRows.split(' ').length")==4
     square=page.evaluate("""()=>{const g=document.querySelector('.sp-grid').getBoundingClientRect(),p=[...document.querySelectorAll('.sp-pad:not([hidden])')];
       const rects=p.map(e=>e.getBoundingClientRect()),size=rects[0].width;
       const faces=p.map(e=>e.querySelector('.sp-face').getBoundingClientRect());
@@ -106,9 +123,9 @@ def exercise(browser,out,evidence,width,height):
         faces:faces.every(r=>Math.abs(r.width-r.height)<.6&&r.width>0),
         contained:rects.every(r=>r.left>=g.left&&r.right<=g.right&&r.top>=g.top&&r.bottom<=g.bottom),
         centered:Math.abs((rects[0].left+rects[1].right)/2-(g.left+g.right)/2)<1 &&
-          Math.abs((rects[0].top+rects[9].bottom)/2-(g.top+g.bottom)/2)<1,
-        fit:Math.abs(size-Math.min((g.width-8-4)/2,(g.height-8-16)/5))<1};}""")
-    assert square["cols"]==2 and square["rows"]==5 and square["square"] and square["faces"] and square["contained"] and square["centered"] and square["fit"],(width,height,square)
+          Math.abs((rects[0].top+rects[7].bottom)/2-(g.top+g.bottom)/2)<1,
+        fit:Math.abs(size-Math.min((g.width-8-4)/2,(g.height-8-12)/4))<1};}""")
+    assert square["cols"]==2 and square["rows"]==4 and square["square"] and square["faces"] and square["contained"] and square["centered"] and square["fit"],(width,height,square)
     pad=page.locator('.sp-pad[data-pad="0"]')
     pad.scroll_into_view_if_needed()
     page.wait_for_function("""()=>{const e=document.querySelector('.sp-pad[data-pad="0"] .sp-emission');return e&&Math.abs(Number(getComputedStyle(e).opacity)-.86)<.01}""")
@@ -133,11 +150,29 @@ def exercise(browser,out,evidence,width,height):
     page.screenshot(path=str(evidence/f"mixer-pressed-{width}.png"))
     page.mouse.up()
     page.evaluate("a=>window.__nativeListeners.get('arMixSoundPadAck')(a)",dict(requestId=command["requestId"],ok=True,sequence="21"))
-    state.update(revision="5",routed=True,applied="21")
+    state.update(revision="7",routed=True,applied="21")
     state["pads"][0].update(active=True,lastTrigger="21")
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     assert pad.get_attribute("aria-pressed")=="true"
-    state.update(revision="6",applied="22")
+    # Release never sends STOP. Rapid same-pad hits are separate requests,
+    # and a previous ACK/readback cannot clear the newer pending indicator.
+    pad.click()
+    second=page.evaluate("()=>window.__padActions.filter(a=>a.action==='soundPadTrigger').at(-1)")
+    pad.click()
+    third=page.evaluate("()=>window.__padActions.filter(a=>a.action==='soundPadTrigger').at(-1)")
+    assert len({command["requestId"],second["requestId"],third["requestId"]})==3
+    page.evaluate("a=>window.__nativeListeners.get('arMixSoundPadAck')(a)",dict(requestId=second["requestId"],ok=True,sequence="22"))
+    state.update(revision="8",applied="22")
+    state["pads"][0]["lastTrigger"]="22"
+    page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+    assert "sp-pending" in pad.get_attribute("class")
+    page.evaluate("a=>window.__nativeListeners.get('arMixSoundPadAck')(a)",dict(requestId=third["requestId"],ok=True,sequence="23"))
+    state.update(revision="9",applied="23")
+    state["pads"][0]["lastTrigger"]="23"
+    page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+    assert "sp-pending" not in pad.get_attribute("class")
+    assert not page.evaluate("()=>window.__padActions.some(a=>a.action==='soundPadStop'||a.action==='soundPadStopAll')")
+    state.update(revision="10",applied="24")
     state["pads"][0]["active"]=False
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     assert pad.get_attribute("aria-pressed")=="false"
@@ -146,9 +181,12 @@ def exercise(browser,out,evidence,width,height):
     while not last.is_visible():
         assert next_page.is_enabled()
         next_page.click()
-    assert page.locator(".sp-pad:visible").count()==6
+    assert page.locator(".sp-pad:visible").count()==8
     assert abs(last.bounding_box()["width"]-square["size"])<1
     page.screenshot(path=str(evidence/f"mixer-page2-{width}.png"))
+    page.locator('.sp-pad[data-pad="8"]').click()
+    page8=page.evaluate("()=>window.__padActions.filter(a=>a.action==='soundPadTrigger').at(-1)")
+    assert page8["pad"]==8 and page8["generation"]=="9",page8
     last.click()
     assert page.evaluate("()=>window.__padActions.at(-1)") == dict(action="soundPadLoad",pad=15)
     prev_page=page.get_by_role("button",name="Previous pad page")
@@ -173,5 +211,5 @@ def main():
         for width,height in [(1100,930),(1366,768),(900,700)]:
             exercise(browser,out,evidence,width,height)
         browser.close()
-    print("SoundPad assembled GUI: preserved channel/MAIN widths, 10 square pads (2x5), 16 assignments, stereo unity visual parity, material layers, trigger/ACK and empty-load PASS")
+    print("SoundPad assembled GUI: preserved channel/MAIN widths, 8 square pads (2x4), 16 assignments, stereo unity visual parity, material layers, trigger/ACK and empty-load PASS")
 if __name__=="__main__": main()

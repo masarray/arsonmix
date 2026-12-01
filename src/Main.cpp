@@ -9390,7 +9390,17 @@ private:
     }
     void handleSoundPad(const juce::String& action,const juce::var& args){
         if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
-        if(action=="soundPadQuery"){soundPadSubscribed_=true;publishSoundPad(true);return;}
+        if(action=="soundPadQuery"){
+            soundPadSubscribed_=true;
+            // Opening the performance strip is an explicit first-use request.
+            // Prepare its native channel before the first hit, only on the
+            // already authorized MAIN. Never arm/start a device or replay a pad.
+            if(!engine_.soundPadFaderState().channel&&!operatorOutputMuted_&&
+               !deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&
+               engine_.prepareSoundPadRoute().isEmpty())
+                emitApprovedNativeSnapshot();
+            publishSoundPad(true);return;
+        }
         if(action=="soundPadUnsubscribe"){soundPadSubscribed_=false;return;}
         if(action=="soundPadDetach"){
 #if JUCE_WINDOWS
