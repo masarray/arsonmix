@@ -33,6 +33,8 @@ int main(){
     DynamicPreparedMixerBlock graph;DynamicGraphError err;assert(DynamicPreparedMixerBlock::compile(roster,request,graph,err));
     assert(graph.prepareLatency([](ChannelId)noexcept{return 0;},request.maxScratchBytes,err));
     Runtime runtime(8192,4);Runtime::Clip clip{std::vector<float>(256,.2f),std::vector<float>(256,-.1f)};
+    Runtime::Clip other{std::vector<float>(256,.1f),std::vector<float>(256,.15f)};
+    const auto b=runtime.assign(8,other);assert(b.result==Runtime::Result::accepted);
     const auto a=runtime.assign(0,clip);assert(a.result==Runtime::Result::accepted);
     assert(runtime.trigger(0,a.sequence,1.f).result==Runtime::Result::accepted);
     std::array<float,64> m{},ml{},mr{},sl{},sr{},l{},r{};m.fill(.2f);ml.fill(.3f);mr.fill(.1f);
@@ -61,6 +63,35 @@ int main(){
     assert(graph.process(pins,1,l.data(),r.data(),64,fx,nullptr,nullptr,peaksL,peaksR,sources));
     assert(near(l[63],micSide+.3f)&&near(r[63],micSide+.1f));
     assert(near(peaksL[2],0.f)&&near(peaksR[2],0.f));
+    assert(runtime.status(status)&&status.active==0&&!runtime.hasWork());
+    // Two banks of 8 are presentation only. Native playback stays polyphonic
+    // across pages, same-pad retriggers replace rather than stack, and the
+    // real SFX fader can silence and restore a playing sample.
+    assert(graph.setChannelMix(sfx,1.f,0.f));
+    const auto t0=runtime.trigger(0,a.sequence,1.f),t8=runtime.trigger(8,b.sequence,1.f);
+    assert(t0.result==Runtime::Result::accepted&&t8.result==Runtime::Result::accepted);
+    assert(runtime.render(sl.data(),sr.data(),64));
+    assert(graph.process(pins,1,l.data(),r.data(),64,fx,nullptr,nullptr,peaksL,peaksR,sources));
+    assert(near(l[63],micSide+.6f)&&near(r[63],micSide+.15f));
+    assert(runtime.status(status)&&status.active==257&&status.lastTrigger[8]==t8.sequence);
+    const auto retrigger=runtime.trigger(0,a.sequence,1.f);
+    assert(retrigger.result==Runtime::Result::accepted);
+    assert(runtime.render(sl.data(),sr.data(),64));
+    assert(graph.process(pins,1,l.data(),r.data(),64,fx,nullptr,nullptr,peaksL,peaksR,sources));
+    assert(near(l[63],micSide+.6f)&&near(r[63],micSide+.15f));
+    assert(runtime.status(status)&&status.active==257&&status.lastTrigger[0]==retrigger.sequence);
+    assert(runtime.stop(8).result==Runtime::Result::accepted);
+    assert(graph.setChannelMix(sfx,0.f,0.f));
+    assert(runtime.render(sl.data(),sr.data(),64));
+    assert(graph.process(pins,1,l.data(),r.data(),64,fx,nullptr,nullptr,peaksL,peaksR,sources));
+    assert(near(l[63],micSide+.3f)&&near(r[63],micSide+.1f));
+    assert(runtime.status(status)&&status.active==1);
+    assert(graph.setChannelMix(sfx,1.f,0.f));
+    assert(runtime.render(sl.data(),sr.data(),64));
+    assert(graph.process(pins,1,l.data(),r.data(),64,fx,nullptr,nullptr,peaksL,peaksR,sources));
+    assert(near(l[63],micSide+.5f)&&near(r[63],micSide));
+    assert(near(peaksL[2],.2f)&&near(peaksR[2],.1f));
+    runtime.stopAll();assert(runtime.render(sl.data(),sr.data(),64));
     assert(runtime.status(status)&&status.active==0&&!runtime.hasWork());
     assert(allocations==baseline);
 }

@@ -179,6 +179,15 @@ public:
            expectedRevision==std::numeric_limits<std::uint64_t>::max()) {
             report.fault=Fault::staleRevision;return report;
         }
+        // All armed graph publications share the retime boundary, including
+        // non-continuous internal edits. An explicit disarmed transaction may
+        // replace the graph, but an armed edit must not discard live history.
+        if(!allOutputsDisarmed){
+            const auto* current=publisher_.controlPrepared(proposedDeviceEpoch,expectedRevision);
+            if(current&&current->graph->retimePending()){
+                report.fault=Fault::continuityUnavailable;return report;
+            }
+        }
         // A latency-budgeted vendor FX lease can be prepared off-RT and
         // published on the SAME physical device/patch as the existing
         // ChannelId graph. Neither WIRE nor this in-place FX edit can

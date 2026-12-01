@@ -13,7 +13,8 @@
  // namespace even if the docked/desktop page starts in the same millisecond.
  const pending=new Map(),viewId=Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10)+(child?"f":"d");let serial=0,pendingTimer=null;
  function expirePending(){if(pendingTimer!==null){clearTimeout(pendingTimer);pendingTimer=null;}const now=performance.now();for(const [i,p] of pending)if(p.deadline<=now)pending.delete(i);if(pending.size)pendingTimer=setTimeout(expirePending,Math.max(1,Math.min(...[...pending.values()].map(p=>p.deadline))-now));paint();}
- function settlePending(){for(const [i,p] of pending)if(p.epoch!==model.epoch||(p.sequence&&BigInt(model.applied)>=BigInt(p.sequence))||(!p.sequence&&model.pads[i].lastTrigger!==p.lastTrigger))pending.delete(i);expirePending();}
+ // A previous retrigger's readback must not settle a newer request.
+ function settlePending(){for(const [i,p] of pending)if(p.epoch!==model.epoch||p.generation!==model.pads[i].generation||(p.sequence&&BigInt(model.applied)>=BigInt(p.sequence)))pending.delete(i);expirePending();}
  const shell=window.ArSonPadsStrip;if(!shell)return;
  const template=document.createElement("template");template.innerHTML=shell.create();
  const root=template.content.firstElementChild;root.classList.add("sp-bank");root.removeAttribute("data-id");root.setAttribute("aria-label","ArSon SoundPad");root.hidden=!child;
@@ -27,12 +28,12 @@
  const glyphs={wave:'<path d="M3 10v4m4-9v14m5-16v18m5-14v10m4-7v4"/>',laugh:'<circle cx="12" cy="12" r="9"/><path d="M7 13q5 8 10 0zM7 9l2-1m6 0 2 1"/>',clap:'<path d="m6 12-3-4m6 1-2-6m5 5V2m3 7 2-5m-1 8 4-3q4 3-3 10-5 5-11 0l-3-4q-1-3 2-2l4 3"/>',horn:'<path d="M3 9h5l9-5v16l-9-5H3zm17-1q4 4 0 8"/>',bell:'<path d="M4 17h16l-3-4V9a5 5 0 0 0-10 0v4zm6 3h4"/>',star:'<path d="m12 2 3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1z"/>',heart:'<path d="M12 21 3 12C-2 4 7 0 12 7 17 0 26 4 21 12z"/>',drum:'<ellipse cx="12" cy="7" rx="9" ry="4"/><path d="M3 7v10q9 8 18 0V7M4 10l4 10 4-9 4 9 4-10"/>'};
  const svg=n=>'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">'+glyphs[n]+'</svg>';
  const pads=palette.map((color,i)=>{const b=document.createElement("button");b.type="button";b.className="sp-pad";b.dataset.pad=String(i);b.style.setProperty("--rgb",color);b.innerHTML='<span class="sp-cap"><span class="sp-face"><span class="sp-emission"></span><span class="sp-glaze"></span><span class="sp-grain"></span><span class="sp-caption"><span class="sp-icon">'+svg("wave")+'</span><span class="sp-label">Pad '+(i+1)+'</span></span></span></span>';matrix.append(b);return b;});
- // Fixed two columns by five rows; keep all 16 assignments on two pages.
+ // Fixed two columns by four rows; keep all 16 assignments on two pages.
  const pager=document.createElement("div");pager.className="sp-pager";pager.innerHTML='<button type="button" aria-label="Previous pad page">‹</button><span>1 / 2</span><button type="button" aria-label="Next pad page">›</button><button type="button" data-op="stop" title="Stop all samples" aria-label="Stop all samples">■</button><button type="button" data-op="dock" aria-label="'+(child?'Dock SoundPad':'Detach SoundPad')+'">'+(child?'⇥':'↗')+'</button><button type="button" data-op="close" aria-label="Close SoundPad">×</button>';
  const [prevPad,nextPad]=pager.querySelectorAll("button"),pageLabel=pager.querySelector("span");
- let padPage=0;const padCapacity=10;
+ let padPage=0;const padCapacity=8;
  function drawPadPage(){const count=Math.ceil(pads.length/padCapacity);padPage=Math.max(0,Math.min(count-1,padPage));pads.forEach((b,i)=>{b.hidden=i<padPage*padCapacity||i>=(padPage+1)*padCapacity;});prevPad.disabled=padPage===0;nextPad.disabled=padPage===count-1;pageLabel.textContent=(padPage+1)+" / "+count;}
- prevPad.onclick=()=>{padPage--;drawPadPage();};nextPad.onclick=()=>{padPage++;drawPadPage();};
+ prevPad.onclick=()=>{releaseAll();padPage--;drawPadPage();};nextPad.onclick=()=>{releaseAll();padPage++;drawPadPage();};
  panel.append(grid,pager);drawPadPage();
  const lower=root.querySelector(".fader-section"),fader=lower.querySelector("input.fader"),readout=lower.querySelector(".fader-readout");
  fader.removeAttribute("data-field");fader.setAttribute("aria-label","SoundPad channel volume");fader.disabled=true;
@@ -75,7 +76,7 @@
  function clearVisual(){visual=null;if(settleTimer!==null){clearTimeout(settleTimer);settleTimer=null;}}
  function settleLevel(){if(settleTimer!==null)clearTimeout(settleTimer);settleTimer=setTimeout(()=>{settleTimer=null;visual=null;syncLevel();},1500);}
  function finishLevel(){dragging=false;flushLevel();if(visual)settleLevel();}
- function cancelLevel(){dragging=false;queued=null;if(levelTimer!==null){clearTimeout(levelTimer);levelTimer=null;}clearVisual();syncLevel();}
+ function cancelLevel(){const old=pointer;pointer=null;if(old!==null&&box.hasPointerCapture?.(old))box.releasePointerCapture(old);dragging=false;queued=null;if(levelTimer!==null){clearTimeout(levelTimer);levelTimer=null;}clearVisual();syncLevel();}
  // Canonical rail geometry and taper, independent of console gesture delegation.
  const box=lower.querySelector(".fader-box"),travel=box.querySelector(".fader-travel");
  let pointer=null,unity=false;
@@ -88,7 +89,7 @@
  box.addEventListener("lostpointercapture",e=>{if(pointer===e.pointerId){pointer=null;cancelLevel();}});
  fader.addEventListener("input",e=>{e.stopPropagation();inputLevel(Number(fader.value));});
  fader.addEventListener("change",e=>{e.stopPropagation();finishLevel();});fader.addEventListener("blur",finishLevel);
- function syncLevel(){const f=model.fader,key=lease(f);if(visual&&visual.lease!==key){clearVisual();queued=null;dragging=false;pointer=null;}if(visual&&!dragging&&Math.abs(visual.db-f.db)<.11)clearVisual();fader.disabled=f.channel==="0";if(!dragging&&!visual)paintLevel(f.db);}
+ function syncLevel(){const f=model.fader,key=lease(f);if(visual&&visual.lease!==key){const old=pointer;pointer=null;if(old!==null&&box.hasPointerCapture?.(old))box.releasePointerCapture(old);clearVisual();queued=null;dragging=false;}if(visual&&!dragging&&Math.abs(visual.db-f.db)<.11)clearVisual();fader.disabled=f.channel==="0";if(!dragging&&!visual)paintLevel(f.db);}
  // No existing mixer action may interpret this projection as a separate track.
  for(const event of ["click","dblclick","keydown","keyup","contextmenu"])root.addEventListener(event,e=>e.stopPropagation());
  if(child){document.body.classList.add("sp-child");const console=document.createElement("div");console.className="console-body";console.dataset.density="comfort";console.append(root);document.body.append(console);}else{const master=document.getElementById("master");if(!master)return;master.before(root);}
@@ -116,7 +117,7 @@
  }
  function releaseAll(){pressed.clear();pointerIds.clear();keys.clear();paint();}
  function hit(i){pressed.add(i);paint();const command=vm.trigger(model,i);
-   if(command&&native){const requestId="soundpad-trigger-"+viewId+"-"+(++serial);pending.set(i,{id:requestId,epoch:model.epoch,lastTrigger:model.pads[i].lastTrigger,sequence:null,deadline:performance.now()+1500});expirePending();backend.emitEvent("arMixAction",{...command,requestId});}
+   if(command&&native){const requestId="soundpad-trigger-"+viewId+"-"+(++serial);pending.set(i,{id:requestId,epoch:model.epoch,generation:model.pads[i].generation,sequence:null,deadline:performance.now()+1500});expirePending();backend.emitEvent("arMixAction",{...command,requestId});}
    else if(native&&!model.pads[i].loaded&&!model.pads[i].loading)send("soundPadLoad",{pad:i});
    else pads[i].title=model.pads[i].loading?"Preparing sample…":"Sample not ready";
  }
@@ -133,9 +134,12 @@
    menu.style.left=Math.max(4,Math.min(x,innerWidth-menu.offsetWidth-4))+"px";menu.style.top=Math.max(4,Math.min(y,innerHeight-menu.offsetHeight-4))+"px";menu.firstChild?.focus();
  }
  const index=e=>{const b=e.target.closest?.(".sp-pad");return b&&grid.contains(b)?Number(b.dataset.pad):-1;};
- grid.addEventListener("pointerdown",e=>{const i=index(e);if(i<0||e.button!==0)return;e.preventDefault();closeMenu();pads[i].focus({preventScroll:true});pads[i].setPointerCapture?.(e.pointerId);pointerIds.set(e.pointerId,i);hit(i);});
+ grid.addEventListener("pointerdown",e=>{const i=index(e);if(i<0||e.button!==0||pointerIds.has(e.pointerId))return;e.preventDefault();closeMenu();pads[i].focus({preventScroll:true});pads[i].setPointerCapture?.(e.pointerId);pointerIds.set(e.pointerId,i);hit(i);});
  for(const event of ["pointerup","pointercancel","lostpointercapture"])grid.addEventListener(event,e=>{const i=pointerIds.get(e.pointerId);if(i!==undefined){pointerIds.delete(e.pointerId);if(![...pointerIds.values()].includes(i)&&!keys.has(i))pressed.delete(i);paint();}});
  grid.addEventListener("contextmenu",e=>{const i=index(e);if(i<0)return;e.preventDefault();e.stopPropagation();showMenu(i,e.clientX,e.clientY);});
+ // Native/assistive activation without pointer or key events. Normal mouse
+ // clicks have detail>0; handled keyboard presses prevent synthesized clicks.
+ grid.addEventListener("click",e=>{const i=index(e);if(i>=0&&e.detail===0&&!pressed.has(i)){hit(i);pressed.delete(i);paint();}});
  grid.addEventListener("keydown",e=>{const i=index(e);if(i<0)return;if(e.key==="ContextMenu"||e.shiftKey&&e.key==="F10"){e.preventDefault();const r=pads[i].getBoundingClientRect();showMenu(i,r.left,r.bottom);return;}if(e.key===" "||e.key==="Enter"){e.preventDefault();if(!e.repeat&&!keys.has(i)){keys.add(i);hit(i);}}});
  grid.addEventListener("keyup",e=>{const i=index(e);if(i>=0&&(e.key===" "||e.key==="Enter")){e.preventDefault();keys.delete(i);if(![...pointerIds.values()].includes(i))pressed.delete(i);paint();}});
  grid.addEventListener("focusout",e=>{const i=index(e);if(i>=0&&keys.delete(i)){if(![...pointerIds.values()].includes(i))pressed.delete(i);paint();}});

@@ -8072,6 +8072,11 @@
   // Disable physical control gestures while G0 has no accepted ChannelId graph.
   // Presentation-only bank/selection remains available.
   document.addEventListener("pointerdown",event=>{
+    // Pads is a native ChannelId projection with its own epoch/revision
+    // readback and gesture handler. It is not a demo track. Let its local
+    // disabled state govern the gesture; NativeSoundPadController still
+    // validates every scalar intent against the live native lease.
+    if(event.target.closest?.(".sp-bank .fader-box"))return;
     if (flags.acceptedGraphConnected || logicalView) return;
     const t=scope?.findTrack?.(event.target);
     if(m4Verified() && (t?.kind==="audio"||t?.kind==="master"))return;
