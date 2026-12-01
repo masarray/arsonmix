@@ -62,7 +62,8 @@ def main():
             if tid in ("13","14"):
                 expect(menu.get_by_role("menuitem",name="Assign Hotkey…")).to_be_visible()
                 assert menu.get_attribute("data-kind")=="hotkey"
-                assert menu.bounding_box()["width"]>=188
+                assert 85<=menu.bounding_box()["width"]<=260
+                expect(menu.locator('[role="separator"]')).to_have_count(1)
             menu.get_by_role("menuitem",name="MIDI Learn…").click()
             req=last("learn");assert req["payload"]["target"]==tid
             accept(req,phase="armed",target=tid,message="")
@@ -137,6 +138,13 @@ def main():
         expect(manager.get_by_role("button",name="Learn",exact=True)).to_be_disabled()
         rows.last.click();expect(manager.get_by_role("button",name="Remove",exact=True)).to_be_enabled()
         manager.get_by_role("button",name="Close MIDI manager").click()
+        direct=page.locator("#armixMidiDirect")
+        expect(direct).to_be_visible()
+        expect(direct).to_have_attribute("data-ready","true")
+        direct.click();expect(manager).to_be_visible()
+        expect(direct).to_have_attribute("aria-expanded","true")
+        manager.get_by_role("button",name="Close MIDI manager").click()
+        expect(direct).to_have_attribute("aria-expanded","false")
         output=ROOT/"midi-visual-evidence";output.mkdir(exist_ok=True)
         page.screenshot(path=str(output/"approved-mixer-contextual-learn.png"))
         assert not errors,errors

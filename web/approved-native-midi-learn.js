@@ -30,8 +30,13 @@
    const open=make("button","tool","MIDI Manager…");open.id="armixMidiManagerOpen";open.hidden=true;open.title="Connected MIDI controllers and assignments";
    // Keep related commands together in the existing application menu.
    tools?.append(midiCaption,open,toggle);
+   // Native-only, compact status/access affordance; no second mapping owner.
+   const direct=make("button","am-midi-direct","MIDI");direct.id="armixMidiDirect";direct.type="button";direct.hidden=true;
+   direct.setAttribute("aria-label","Open MIDI Manager");direct.setAttribute("aria-expanded","false");
+   const dot=make("span","am-midi-direct-dot");dot.setAttribute("aria-hidden","true");direct.prepend(dot);
+   document.querySelector(".mixer-title")?.append(direct);
    const style=make("style");style.textContent=
-     "#armixMidiLearn[hidden],#armixMidiLearn [hidden], #armixMidiMenuCaption[hidden],#armixMidiLearnMode[hidden],#armixMidiManagerOpen[hidden]{display:none!important}"+
+     "#armixMidiLearn[hidden],#armixMidiLearn [hidden], #armixMidiMenuCaption[hidden],#armixMidiLearnMode[hidden],#armixMidiManagerOpen[hidden],#armixMidiDirect[hidden]{display:none!important}"+
      "#armixMidiLearn{position:fixed;z-index:10029;width:278px;max-width:calc(100vw - 16px);box-sizing:border-box;background:#1b2b35;border:1px solid #637f8b;border-radius:5px;box-shadow:0 7px 20px #0008;color:#dce7eb;font:11px/1.35 'Segoe UI',Arial,sans-serif;overflow:hidden}"+
      "#armixMidiLearn .am-midi-quick-head{height:30px;padding:0 8px;display:flex;align-items:center;justify-content:space-between;background:linear-gradient(#304653,#223844);border-bottom:1px solid #0d1921;font-size:10px;letter-spacing:.6px}"+
      "#armixMidiLearn .am-midi-quick-close{border:0;background:transparent;color:#dcecf2;font-size:19px;width:25px;height:25px;cursor:pointer}"+
@@ -41,6 +46,9 @@
      "#armixMidiLearn .am-midi-quick-enable{margin:0 8px 8px;width:calc(100% - 16px);height:27px}"+
      ".am-midi-eligible{outline:1px solid #71b7c7!important;outline-offset:1px}"+
      ".am-midi-selected{outline:2px solid #a4f3ff!important;outline-offset:1px}"+
+     "#armixMidiDirect{display:inline-flex;align-items:center;gap:5px;flex:none;margin-left:8px;height:19px;padding:0 6px;border:1px solid #526c7a;border-radius:3px;background:#192c36;color:#b8cbd4;font:10px/1 'Segoe UI',Arial,sans-serif;cursor:pointer}"+
+     "#armixMidiDirect:hover,#armixMidiDirect:focus-visible,#armixMidiDirect[aria-expanded=true]{background:#31515e;color:#effaff}"+
+     ".am-midi-direct-dot{width:6px;height:6px;border-radius:50%;background:#667982}#armixMidiDirect[data-ready=true] .am-midi-direct-dot{background:#70c99a}"+
      "#armixMidiManagerHost{position:fixed;z-index:10028;right:12px;top:90px;width:min(608px,calc(100vw - 24px));max-height:calc(100vh - 102px)}";
    document.head.append(style);
    function ready(){return model.devices.some(d=>d.connected&&d.enabled);}
@@ -94,9 +102,12 @@
      refreshMarks();
    }
    function paint(){
-     midiCaption.hidden=toggle.hidden=open.hidden=!advertised;
+     midiCaption.hidden=toggle.hidden=open.hidden=direct.hidden=!advertised;
      if(!advertised)return;
-     toggle.disabled=uncertain;open.disabled=uncertain;
+     toggle.disabled=uncertain;open.disabled=direct.disabled=uncertain;
+     direct.dataset.ready=String(ready());
+     const connected=model.devices.filter(d=>d.connected).length, enabled=model.devices.filter(d=>d.connected&&d.enabled).length;
+     direct.setAttribute("aria-label","Open MIDI Manager · "+enabled+" ready, "+connected+" connected");
      if(!card.hidden){
        target.textContent=chosen?.label||"MIDI controller";
        const available=model.devices.filter(d=>d.connected&&!d.enabled);
@@ -138,11 +149,12 @@
      resume=null;send(action,action==="relearn"?{mapping}:{target:now.id}).then(r=>{if(!r.ok&&!card.hidden)status.textContent=r.message||"Learn was rejected.";});
    }
    function openManager(t){
-     if(manager){if(t)manager.selectTarget?.(t.id);return;}
+     if(manager){if(t)manager.selectTarget?.(t.id);else managerHost?.querySelector(".am-midi-close")?.focus({preventScroll:true});return;}
      if(!root.ArSonMidiView)return;
      if(!document.getElementById("armixMidiManagerStyle")){const css=make("link");css.id="armixMidiManagerStyle";css.rel="stylesheet";css.href="assets/midi-manager.css";document.head.append(css);}
      managerHost=make("div");managerHost.id="armixMidiManagerHost";document.body.append(managerHost);
-     manager=root.ArSonMidiView.mount(managerHost,{subscribe(fn){observers.add(fn);fn(model);return()=>observers.delete(fn);},send(cmd){return send(cmd.action,cmd.payload);},onClose(){managerHost?.remove();managerHost=null;manager=null;}});
+     manager=root.ArSonMidiView.mount(managerHost,{subscribe(fn){observers.add(fn);fn(model);return()=>observers.delete(fn);},send(cmd){return send(cmd.action,cmd.payload);},onClose(){managerHost?.remove();managerHost=null;manager=null;direct.setAttribute("aria-expanded","false");}});
+     direct.setAttribute("aria-expanded","true");
      if(t)manager.selectTarget?.(t.id);
    }
    function choose(action,t){
@@ -196,6 +208,7 @@
    },{signal});
    toggle.addEventListener("click",()=>{if(more)more.open=false;if(globalLearn)cancel();else setMode(true);},{signal});
    open.addEventListener("click",()=>{if(more)more.open=false;openManager(null);},{signal});
+   direct.addEventListener("click",()=>{if(more)more.open=false;openManager(null);},{signal});
    // Capture before document-level mixer gesture owners ONLY while Learn
    // mode is active. Other controls/menus keep normal behaviour.
    function globalGesture(e){

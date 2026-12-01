@@ -9,11 +9,11 @@
   function install(){
     const css=document.createElement("style");
     css.textContent=[
-      "#armixContext{position:fixed;z-index:10020;min-width:188px;max-width:260px;padding:4px;background:#152732;border:1px solid #4a7181;border-radius:6px;box-shadow:0 12px 28px #000b;color:#dcebf1;font:12px Inter,system-ui,sans-serif}",
+      "#armixContext{position:fixed;z-index:10020;box-sizing:border-box;width:max-content;min-width:0;max-width:min(260px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;padding:3px;background:#182a35;border:1px solid #4a6574;border-radius:5px;box-shadow:0 6px 18px #0009;color:#dcebf1;font:11px/1.3 Inter,system-ui,sans-serif}",
       "#armixContext[hidden],#armixOrbit[hidden]{display:none!important}",
-      "#armixContext button{display:block;width:100%;padding:8px 10px;border:0;border-radius:4px;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer}",
-      "#armixContext[data-kind=midi]{box-sizing:border-box;width:max-content;min-width:0;max-width:min(260px,calc(100vw - 16px));padding:3px;border-radius:4px}",
-      "#armixContext[data-kind=midi] button{box-sizing:border-box;padding:5px 8px;min-height:25px;overflow-wrap:anywhere}",
+      "#armixContext button{display:block;box-sizing:border-box;width:100%;min-height:25px;padding:5px 9px;border:0;border-radius:3px;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer;overflow-wrap:anywhere}",
+      "#armixContext [role=separator]{height:1px;background:#3b515d;margin:3px 5px}",
+      "#armixContext .detail{max-width:220px;overflow-wrap:anywhere}",
       "#armixContext button:hover,#armixContext button:focus-visible{background:#2a4c5b;color:#fff;outline:none}",
       "#armixContext .danger{color:#ffc3bc}#armixContext .detail{font-size:10px;color:#a8bdc6;padding:5px 10px;line-height:1.5}",
       "#armixOrbit{position:fixed;z-index:10018;width:324px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow-y:auto;padding:13px;background:#142832;color:#e1eef3;border:1px solid #4b7081;border-radius:8px;box-shadow:0 16px 38px #000b;font:12px Inter,system-ui,sans-serif}",
@@ -197,7 +197,9 @@
       else menu.innerHTML='<button role="menuitem" data-menu="orbit">Orbit…</button>'+
           '<button role="menuitem" data-menu="hotkey-register">Hotkey Register…</button>';
       if(menuMidiTarget&&midi){
-        for(const item of midi.menuItems(menuMidiTarget)){
+        const items=midi.menuItems(menuMidiTarget);
+        if(items.length&&menu.childElementCount){const sep=document.createElement("div");sep.setAttribute("role","separator");menu.append(sep);}
+        for(const item of items){
           const b=document.createElement("button");b.type="button";b.setAttribute("role","menuitem");
           b.dataset.menu=item.action;b.textContent=item.label;menu.append(b);
         }
@@ -946,6 +948,12 @@
       if(!menu.hidden&&!menu.contains(e.target))dismissMenu();
     },true);
     document.addEventListener("keydown",e=>{
+      if(!menu.hidden&&["ArrowDown","ArrowUp","Home","End"].includes(e.key)){
+        const items=[...menu.querySelectorAll('[role=menuitem]:not(:disabled)')];
+        if(items.length){e.preventDefault();e.stopImmediatePropagation();const i=items.indexOf(document.activeElement);
+          const next=e.key==="Home"?0:e.key==="End"?items.length-1:e.key==="ArrowDown"?(i+1)%items.length:(i<=0?items.length-1:i-1);
+          items[next].focus({preventScroll:true});return;}
+      }
       if((e.key==="ContextMenu"||(e.key==="F10"&&e.shiftKey))&&!e.repeat){
         const t=midi?.resolve(e.target);
         if(t){e.preventDefault();e.stopImmediatePropagation();dismissMenu();
