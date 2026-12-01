@@ -4,17 +4,21 @@
  "use strict";
  const id=v=>typeof v==="string"&&/^(0|[1-9][0-9]{0,19})$/.test(v)&&BigInt(v)<=18446744073709551615n;
  const icons=Object.freeze(["wave","laugh","clap","horn","bell","star","heart","drum"]);
- const empty=()=>({revision:"0",epoch:"0",applied:"0",routed:false,detached:false,error:"",fader:{channel:"0",deviceEpoch:"0",graphRevision:"0",db:0,meterValid:false,peakL:0,peakR:0,mute:false,solo:false,pflAvailable:false,pflApplied:false,pflSettled:false},pads:Array.from({length:16},(_,i)=>({id:i,label:"Pad "+(i+1),icon:"wave",gain:.25,loaded:false,ready:false,loading:false,active:false,generation:"0",lastTrigger:"0"}))});
+ const palette=Object.freeze(["#00e1bc","#ffc420","#00dbb8","#ff793d","#ff7036","#ff6e41","#ff8035","#ff753a","#ffd314","#ff2b7f","#ff282d","#1cc1ff","#a270f2","#72d86d","#ffb718","#4a9eff"]);
+ const validColor=v=>typeof v==="string"&&(v===""||/^#[0-9a-f]{6}$/i.test(v));
+ const colorFor=(p,i)=>validColor(p?.color)&&p.color?p.color:palette[i];
+ const rgb=color=>[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)).join(" ");
+ const empty=()=>({revision:"0",epoch:"0",applied:"0",routed:false,detached:false,error:"",fader:{channel:"0",deviceEpoch:"0",graphRevision:"0",db:0,meterValid:false,peakL:0,peakR:0,mute:false,solo:false,pflAvailable:false,pflApplied:false,pflSettled:false},pads:Array.from({length:16},(_,i)=>({id:i,label:"Pad "+(i+1),icon:"wave",color:"",gain:.25,loaded:false,ready:false,loading:false,active:false,generation:"0",lastTrigger:"0"}))});
  function accept(old,raw){
    if(!raw||!id(raw.epoch)||!id(raw.revision)||!id(raw.applied)||!Array.isArray(raw.pads)||raw.pads.length!==16||BigInt(raw.epoch)<BigInt(old.epoch)||BigInt(raw.revision)<BigInt(old.revision))return old;
-   if(!raw.pads.every((p,i)=>p&&p.id===i&&typeof p.label==="string"&&p.label.length<=64&&icons.includes(p.icon)&&id(p.generation)&&id(p.lastTrigger)&&Number.isFinite(p.gain)&&p.gain>=0&&p.gain<=1))return old;
+   if(!raw.pads.every((p,i)=>p&&p.id===i&&typeof p.label==="string"&&p.label.length<=64&&icons.includes(p.icon)&&(p.color===undefined||validColor(p.color))&&id(p.generation)&&id(p.lastTrigger)&&Number.isFinite(p.gain)&&p.gain>=0&&p.gain<=1))return old;
    const f=raw.fader;const fader=f&&id(f.channel)&&id(f.deviceEpoch)&&id(f.graphRevision)&&Number.isFinite(f.db)&&f.db>=-60&&f.db<=10?{...f}:empty().fader;
    fader.meterValid=fader.channel!=="0"&&fader.meterValid===true&&
       Number.isFinite(fader.peakL)&&fader.peakL>=0&&Number.isFinite(fader.peakR)&&fader.peakR>=0;
    if(!fader.meterValid)fader.peakL=fader.peakR=0;
    for(const key of ['mute','solo','pflAvailable','pflApplied','pflSettled'])fader[key]=fader.channel!=="0"&&fader[key]===true;
    if(!fader.pflAvailable)fader.pflApplied=fader.pflSettled=false;
-   return {fader,epoch:raw.epoch,revision:raw.revision,applied:raw.applied,routed:raw.routed===true,detached:raw.detached===true,error:typeof raw.error==="string"?raw.error.slice(0,256):"",pads:raw.pads.map(p=>({...p,loaded:p.loaded===true,ready:p.ready===true,loading:p.loading===true,active:p.active===true}))};
+   return {fader,epoch:raw.epoch,revision:raw.revision,applied:raw.applied,routed:raw.routed===true,detached:raw.detached===true,error:typeof raw.error==="string"?raw.error.slice(0,256):"",pads:raw.pads.map(p=>({...p,color:p.color||"",loaded:p.loaded===true,ready:p.ready===true,loading:p.loading===true,active:p.active===true}))};
  }
  function trigger(model,i){const p=model.pads[i];return p?.ready?{action:"soundPadTrigger",pad:i,epoch:model.epoch,generation:p.generation}:null;}
  // Same calibrated travel as the current canonical mixer (parity test below).
@@ -26,5 +30,5 @@
  function switchIntent(model,kind){const f=model.fader;if(f.channel==="0"||!["mute","solo","pfl"].includes(kind)||kind==="pfl"&&(!f.pflAvailable||!f.pflSettled))return null;
    return {action:"soundPadSwitch",channel:f.channel,deviceEpoch:f.deviceEpoch,graphRevision:f.graphRevision,kind,enabled:!(kind==="pfl"?f.pflApplied:f[kind])};
  }
- return Object.freeze({empty,accept,trigger,icons,taper,toTravel,fromTravel,geometry,faderIntent,switchIntent});
+ return Object.freeze({empty,accept,trigger,icons,palette,validColor,colorFor,rgb,taper,toTravel,fromTravel,geometry,faderIntent,switchIntent});
 });

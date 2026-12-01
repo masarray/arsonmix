@@ -10,3 +10,10 @@ const staleMeter=vm.accept(metered,{...state,revision:"6",fader:{...live.fader,m
 assert.equal(staleMeter.fader.peakL,0);assert.equal(staleMeter.fader.peakR,0);
 const malformed=vm.accept(staleMeter,{...state,revision:"7",fader:{...live.fader,meterValid:true,peakL:-1,peakR:1}});
 assert.equal(malformed.fader.meterValid,false);
+
+const colored=vm.accept(malformed,{...state,revision:"8",pads:state.pads.map((p,i)=>i===0?{...p,color:"#3478ef"}:p)});
+assert.equal(vm.colorFor(colored.pads[0],0),"#3478ef");assert.equal(vm.rgb("#3478ef"),"52 120 239");
+assert.equal(vm.colorFor(empty.pads[0],0),vm.palette[0]);
+assert.equal(vm.accept(colored,{...state,revision:"9",pads:state.pads.map((p,i)=>i===0?{...p,color:"url(evil)"}:p)}),colored);
+assert.deepEqual(vm.switchIntent({...colored,fader:{...live.fader,mute:true}},"mute"),{action:"soundPadSwitch",channel:live.fader.channel,deviceEpoch:live.fader.deviceEpoch,graphRevision:live.fader.graphRevision,kind:"mute",enabled:false});
+assert.equal(vm.switchIntent(colored,"pfl"),null);

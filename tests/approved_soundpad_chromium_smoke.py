@@ -124,7 +124,7 @@ def exercise(browser,out,evidence,width,height):
     page.mouse.move(rail["x"]+rail["width"]/2,rail["y"]+rail["height"]*.23)
     page.mouse.down()
     assert fader.evaluate("e=>document.activeElement===e"),"Actual pointer focus required"
-    assert well_style(pads_strip)==unfocused,"Fader well changed on pointer focus"
+    assert well_style(pads_strip)==unfocused,("Fader well changed on pointer focus",unfocused,well_style(pads_strip))
     page.mouse.move(rail["x"]+rail["width"]/2,rail["y"]+rail["height"]*.61)
     assert well_style(pads_strip)==unfocused,"Fader well changed during drag"
     page.mouse.up()
@@ -204,6 +204,7 @@ def exercise(browser,out,evidence,width,height):
     state["pads"][0].update(active=True,lastTrigger="21")
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     assert pad.get_attribute("aria-pressed")=="true"
+    assert "sp-lit" in pad.get_attribute("class") and pad.get_attribute("data-down")=="false"
     # Release never sends STOP. Rapid same-pad hits are separate requests,
     # and a previous ACK/readback cannot clear the newer pending indicator.
     pad.click()
@@ -226,6 +227,7 @@ def exercise(browser,out,evidence,width,height):
     state["pads"][0]["active"]=False
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     assert pad.get_attribute("aria-pressed")=="false"
+    assert "sp-lit" not in pad.get_attribute("class")
     last=page.locator('.sp-pad[data-pad="15"]')
     next_page=page.get_by_role("button",name="Next pad page")
     while not last.is_visible():
@@ -244,8 +246,34 @@ def exercise(browser,out,evidence,width,height):
         assert prev_page.is_enabled()
         prev_page.click()
     pad.click(button="right")
-    assert page.get_by_role("button",name="Rename…",exact=True).is_visible()
-    page.keyboard.press("Escape")
+    assert page.get_by_role("button",name="Replace sample…",exact=True).is_visible()
+    page.get_by_role("button",name="Replace sample…",exact=True).click()
+    assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadLoad",pad=0)
+    pad.click(button="right")
+    page.get_by_role("button",name="Rename…",exact=True).click()
+    page.get_by_role("textbox",name="Pad name").fill("Custom SFX")
+    page.get_by_role("button",name="Apply",exact=True).click()
+    assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadRename",pad=0,value="Custom SFX")
+    pad.click(button="right")
+    page.get_by_role("button",name="Change icon…",exact=True).click()
+    page.get_by_role("button",name="star",exact=True).click()
+    assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadIcon",pad=0,value="star")
+    pad.click(button="right")
+    page.get_by_role("button",name="Change color…",exact=True).click()
+    page.get_by_role("textbox",name="Pad color (hex)").fill("#3478ef")
+    page.get_by_role("button",name="Apply",exact=True).click()
+    assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadColor",pad=0,value="#3478ef")
+    state["revision"]="11"
+    state["pads"][0].update(label="Custom SFX",icon="star",color="#3478ef")
+    page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+    assert pad.locator(".sp-label").inner_text()=="Custom SFX"
+    assert pad.locator(".sp-icon").get_attribute("data-icon")=="star"
+    assert pad.evaluate("e=>e.style.getPropertyValue('--rgb')")=="52 120 239"
+    page.screenshot(path=str(evidence/f"mixer-custom-{width}.png"))
+    pad.click(button="right")
+    page.get_by_role("button",name="Change color…",exact=True).click()
+    page.get_by_role("button",name="Default color",exact=True).click()
+    assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadColor",pad=0,value="")
     page.locator('.sp-pager [data-op="close"]').click()
     page.wait_for_function("()=>document.querySelector('.console-body').dataset.soundPadDock==='none'")
     restored=geometry(page)
