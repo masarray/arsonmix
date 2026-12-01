@@ -8468,6 +8468,135 @@ private:
         }
         return {};
     }
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+    // Legacy .armix is a CH1 rack + mixer scalars. Never replace hardware,
+    // unrelated channels, workspace, or call vendor DLLs in this process.
+    void finishLegacyPreset(const juce::String& name,const juce::String& error,
+            const armix::storage::Snapshot* recalled=nullptr) {
+        if(error.isNotEmpty()){
+            diagnostics_.record(recalled?"PRESET_LOAD_FAIL":"PRESET_SAVE_FAIL",name+" | "+error);
+            emitNotice(error,true);return;
+        }
+        if(!recalled){
+            diagnostics_.record("PRESET_SAVED",name);emitPresets();
+            emitNotice("Native VST3 preset saved: "+name);return;
+        }
+        ++fxGraphRevision_;retireStaleRoutedEditors();emitApprovedNativeSnapshot();
+        auto updated=std::make_unique<juce::DynamicObject>();
+        updated->setProperty("name",name);updated->setProperty("channelDb",recalled->channelDb);
+        updated->setProperty("masterDb",recalled->masterDb);updated->setProperty("pan",recalled->pan*100.f);
+        updated->setProperty("channelMute",recalled->channelMute);updated->setProperty("masterMute",recalled->masterMute);
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixNativePresetLoaded",juce::var(updated.release()));
+        diagnostics_.record("PRESET_GRAPH_ACK",name);emitNotice("Live sound recalled: "+name);
+    }
+    void legacyIsolatedPreset(const juce::String& requested,bool save) {
+        using Snapshot=armix::storage::Snapshot;
+        using Rack=armix::storage::FxRackFile;
+        using Restore=armix::session::NativeMixerSessionFxRestore;
+        const auto name=armix::storage::NativePresetArchive::cleanName(requested);
+        const auto target=engine_.legacyPresetTarget();
+        if(name.isEmpty()||!target||rackFileOperationBusy()||pendingRuntimeInsert_||
+           pendingRuntimeRackCapture_||pendingRackTransition_||
+           (save&&!engine_.allOutputsDisarmed()))
+            return emitNotice("CH1 preset needs a verified native rack and available host; MUTE output to save.",true);
+        const auto t=*target;
+        const auto stamp=engine_.sessionCheckpointStamp();
+        const auto outputRevision=engine_.outputArmRevision(),workspace=workspaceGeneration_;
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(save?8:16);
+        auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+        auto snapshot=std::make_shared<Snapshot>();snapshot->name=name;
+        const auto current=[safe,t,stamp,outputRevision,workspace,deadline] {
+            return safe&&!safe->rackFileOperationBusy()&&!safe->pendingRuntimeInsert_&&
+                safe->workspaceGeneration_==workspace&&safe->engine_.sessionCheckpointStamp()==stamp&&
+                safe->engine_.outputArmRevision()==outputRevision&&std::chrono::steady_clock::now()<deadline&&
+                safe->engine_.rackFileTargetAvailable(t.epoch,t.revision,t.roster,t.channel);
+        };
+        const auto fail=[safe,name,snapshot,save](const juce::String& error){
+            if(safe)safe->finishLegacyPreset(name,error,save?nullptr:snapshot.get());
+        };
+        auto archive=presets_; // directory/workspace identity only
+        if(save){
+            closeAllPluginEditors();
+            const auto prepare=[safe,current,t]()->juce::String{
+                if(!current()||!safe->engine_.allOutputsDisarmed())return "Mixer changed during legacy preset state capture";
+                return safe->engine_.prepareQualifiedRuntimeRackStateCapture(t.epoch,t.revision,t.roster,t.channel,-1,{});
+            };
+            const auto complete=[safe,current,t,snapshot,archive,fail,name](const juce::String& result) {
+                if(result.isNotEmpty())return fail(result);
+                if(!current()||!safe->engine_.allOutputsDisarmed())return fail("Mixer changed before preset capture");
+                Rack rack;juce::String error;
+                {
+                    auto lease=safe->deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::fxRackFile);
+                    if(!lease)return fail("Audio configuration is finishing");
+                    error=safe->engine_.captureLegacyChannelPreset(t,*snapshot,rack);
+                }
+                if(error.isEmpty())error=safe->resolveRackFileCatalog(rack,true);
+                if(error.isNotEmpty())return fail(error);
+                for(auto& fx:rack.effects){
+                    if(armix::builtin_fx::findNativeBuiltInFx(fx.catalogId))
+                        return fail("Legacy .armix stores VST3 only; use FX Rack or mixer session for built-ins");
+                    fx.bypass=fx.bypass||rack.rackBypassed;
+                }
+                snapshot->effects=std::move(rack.effects);
+                if(!safe->mixerSessionWorker_.rackArchive([archive,snapshot]() mutable{return archive.save(*snapshot);},
+                    [safe,fail,name](juce::String failure){
+                        if(failure.isNotEmpty())return fail(failure);
+                        if(safe)safe->finishLegacyPreset(name,{});
+                    }))return fail("Preset IO worker unavailable");
+            };
+            const auto preparation=prepare();
+            if(preparation=="RUNTIME_VST3_STATE_PENDING"){
+                pendingRuntimeRackCapture_.emplace(PendingRuntimeRackCapture{prepare,complete,deadline});
+                return;
+            }
+            return complete(preparation);
+        }
+        auto* device=engine_.devices().getCurrentAudioDevice();
+        if(!device||!device->isOpen())return fail("Audio device unavailable");
+        const auto rate=device->getCurrentSampleRate();
+        const auto frames=device->getCurrentBufferSizeSamples();
+        const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
+        if(!mixerSessionWorker_.rackArchive([archive,name,snapshot]{return archive.load(name,*snapshot);},
+            [safe,current,fail,t,snapshot,device,rate,frames,executable,name](juce::String error){
+                if(error.isNotEmpty())return fail(error);
+                if(!current())return fail("Mixer changed during preset read");
+                auto rack=std::make_shared<Rack>();rack->effects=snapshot->effects;
+                error=safe->resolveRackFileCatalog(*rack,false);
+                if(error.isNotEmpty())return fail(error);
+                auto batch=std::make_shared<Restore::IsolatedBatch>();
+                if(!safe->mixerSessionWorker_.rackArchive([batch,rack,t,executable,rate,frames]{
+                    return batch->stageRack(*rack,t.channel,executable,rate,frames,
+                        [](const juce::String& id){return armix::builtin_fx::findNativeBuiltInFx(id)!=nullptr;},
+                        armix::vst::DescriptionCache{},true);
+                },[safe,current,fail,t,snapshot,rack,batch,device,rate,frames,name](juce::String failure){
+                    if(failure.isNotEmpty())return fail(failure);
+                    if(!current())return fail("Mixer changed during isolated preset preparation");
+                    auto* live=safe->engine_.devices().getCurrentAudioDevice();
+                    if(!live||live!=device||!live->isOpen()||live->getCurrentSampleRate()!=rate||
+                       live->getCurrentBufferSizeSamples()!=frames)return fail("Audio binding changed during preset preparation");
+                    failure=safe->resolveRackFileCatalog(*rack,false);
+                    if(failure.isNotEmpty())return fail(failure);
+                    auto prepared=std::make_shared<LiveAudioEngine::PreparedRackFile>();
+                    Restore::ExternalFactory factory=[batch](const auto& insert,const auto& state,auto& out){
+                        return batch->takeRack(insert,state,out);
+                    };
+                    failure=safe->engine_.prepareRackFile(t.epoch,t.revision,t.roster,t.channel,*rack,
+                        false,false,*prepared,&factory);
+                    if(failure.isNotEmpty())return fail(failure);
+                    safe->runRackFileOperation(t.epoch,t.revision,true,true,
+                        [safe,t,prepared,snapshot]{
+                            if(!safe)return juce::String("Mixer is closing");
+                            return safe->engine_.applyRackFile(t.epoch,t.revision,t.roster,t.channel,*prepared,
+                                false,false,-1,{},snapshot.get());
+                        },[safe,fail,name,snapshot](const juce::String& result){
+                            if(!safe)return;
+                            if(result.isNotEmpty())return fail(result);
+                            safe->finishLegacyPreset(name,{},snapshot.get());
+                        });
+                }))return fail("Preset IO worker unavailable");
+            }))return fail("Preset IO worker unavailable");
+    }
+#endif
     static bool matchesFxRackFileReceipt(const juce::var& receipt,const juce::var& args) {
         return receipt.isObject()&&
             receipt.getProperty("requestId",{})==args.getProperty("requestId",{})&&
@@ -14203,6 +14332,9 @@ private:
                 args.getProperty ("name", {}).toString());
             if (name.isEmpty())
                 return emitNotice ("Choose a valid preset name", true);
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+            if(LiveAudioEngine::qualifiedRuntimeVst3Enabled())return legacyIsolatedPreset(name,true);
+#endif
             if (!engine_.allOutputsDisarmed())
                 return emitNotice ("Mute output in SIGNAL CHECK before saving a native sound preset. This avoids interrupting your live performance.", true);
             stopOrbit();
@@ -14228,6 +14360,9 @@ private:
             if (engine_.hasTemporaryDiagnosticDevice())
                 return emitNotice ("Return to NORMAL before recalling FX graphs.", true);
             const auto name = args.getProperty ("name", {}).toString();
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+            if(LiveAudioEngine::qualifiedRuntimeVst3Enabled())return legacyIsolatedPreset(name,false);
+#endif
             if (engine_.isGraphSwitchPending())
                 return emitNotice ("FX recall is already transitioning; retry shortly.", true);
             stopOrbit();

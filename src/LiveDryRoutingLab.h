@@ -1701,6 +1701,20 @@ public:
         return row&&row->role!=armix::mixer::ChannelRole::monitor&&
             row->insertCatalogIds.size()==nativeAccepted_.fxOwners->insertCount(target);
     }
+    struct LegacyPresetTarget final {
+        std::uint64_t epoch=0,revision=0,roster=0;
+        armix::mixer::ChannelId channel{};
+        float gain=1.f,pan=0.f;
+        bool mute=false;
+    };
+    std::optional<LegacyPresetTarget> legacyPresetTarget() const noexcept {
+        const auto ep=epoch(),rev=nativeAccepted_.pcmRevision,roster=nativeAccepted_.graph.roster.revision();
+        const auto id=nativeAccepted_.graph.ids.inputs[0];
+        if(!rackFileTargetCurrent(ep,rev,roster,id))return {};
+        const auto* row=nativeAccepted_.graph.roster.find(id);
+        if(!row||row->role!=armix::mixer::ChannelRole::input)return {};
+        return LegacyPresetTarget{ep,rev,roster,id,row->faderLinear,row->pan,row->mute};
+    }
     // CONTROL-only selection for receipt preparation; never touch another rack.
     template<class Visit>
     bool visitRackFileProcessors(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
@@ -1774,9 +1788,10 @@ public:
     NativeBusResult replaceRackFile(std::uint64_t ep,std::uint64_t rev,std::uint64_t rosterRev,
             armix::mixer::ChannelId target,std::vector<FxGraph::InstanceLease> fresh,
             bool append,bool rackBypassed,int removeSlot,const juce::String& token,
-            bool outputsDisarmed) {
+            bool outputsDisarmed,const armix::mixer::LegacyPresetMix* presetMix=nullptr) {
         using namespace armix::mixer;
         NativeBusResult reply;reply.error="FX_RACK_STALE_OR_OUTPUT_ARMED";
+        if(presetMix&&(append||removeSlot>=0||target!=nativeAccepted_.graph.ids.inputs[0]))return reply;
         if(!outputsDisarmed||!rackFileTargetCurrent(ep,rev,rosterRev,target))return reply;
         try{
             const auto& prior=*nativeAccepted_.fxOwners;
@@ -1799,7 +1814,7 @@ public:
             }
             DynamicChannelRoster roster;DynamicChannelFxLeaseBank prepared;
             if(!prepareNativeFxRackReplacement(ep,rev,rosterRev,nativeAccepted_.graph.roster,
-                 prior,target,std::move(fresh),rackBypassed,roster,prepared)){
+                 prior,target,std::move(fresh),rackBypassed,roster,prepared,presetMix)){
                 reply.error="FX_RACK_PREPARE_REJECTED";return reply;
             }
             auto owner=std::make_shared<DynamicChannelFxLeaseBank>(std::move(prepared));

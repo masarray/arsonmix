@@ -203,26 +203,35 @@ public:
     juce::String stageRack(const armix::storage::FxRackFile& rack,
             armix::mixer::ChannelId channel,const juce::File& executable,
             double rate,int frames,Skip&& skip,
-            const armix::vst::DescriptionCache& cache=armix::vst::DescriptionCache{}) {
+            const armix::vst::DescriptionCache& cache=armix::vst::DescriptionCache{},
+            bool legacyDefaultState=false) {
         if(!rackInserts_.empty()||!entries_.empty()||rack.effects.size()>8||
            (rack.single&&rack.effects.size()!=1))
             return "Invalid isolated rack preparation";
         armix::session::MixerSessionDocument doc;
         std::vector<armix::shows::BinaryState> states;
         std::unordered_set<std::string> hashes;
+        std::vector<armix::session::StoredInsert> defaults,all;
         for(const auto& fx:rack.effects){
             armix::session::StoredInsert insert;
-            insert.channel=channel;insert.slot=doc.inserts.size();
+            insert.channel=channel;insert.slot=all.size();
             insert.catalogId=fx.catalogId;insert.path=fx.path;insert.uid=fx.uid;
             insert.name=fx.name;insert.bypass=fx.bypass;
             insert.instanceId=juce::Uuid().toDashedString().toLowerCase();
             insert.sha256=juce::SHA256(fx.binary).toHexString();
+            all.push_back(insert);
+            if(legacyDefaultState&&!skip(insert.catalogId)&&fx.binary.isEmpty()){
+                // v1 permits empty binary state (factory default). Capture
+                // the receipt from the actual isolated worker used for PCM.
+                insert.sha256.clear();defaults.push_back(std::move(insert));continue;
+            }
             if(!skip(insert.catalogId)&&hashes.insert(insert.sha256.toStdString()).second)
                 states.push_back({insert.sha256,fx.binary});
             doc.inserts.push_back(std::move(insert));
         }
-        const auto error=stage(doc,states,executable,rate,frames,skip,cache);
-        if(error.isEmpty())rackInserts_=std::move(doc.inserts);
+        const auto error=defaults.empty()?stage(doc,states,executable,rate,frames,skip,cache):
+            stageImpl(doc,states,executable,rate,frames,skip,cache,defaults,nullptr,true);
+        if(error.isEmpty())rackInserts_=std::move(all);
         return error;
     }
     juce::String takeRack(const armix::session::StoredInsert& insert,
@@ -230,8 +239,21 @@ public:
         if(insert.slot>=rackInserts_.size())return "Isolated rack slot missing";
         const auto& staged=rackInserts_[insert.slot];
         if(staged.bypass!=insert.bypass)return "Isolated rack bypass changed";
+        if(staged.channel!=insert.channel||staged.catalogId!=insert.catalogId||
+           staged.path!=insert.path||staged.uid!=insert.uid||staged.name!=insert.name||
+           staged.sha256!=insert.sha256||state.sha256!=insert.sha256)
+            return "Isolated rack identity changed";
         auto exact=insert;
         exact.instanceId=staged.instanceId;
+        const auto found=entries_.find(slotKey(exact));
+        if(found!=entries_.end()&&found->second.defaultReceipt){
+            if(!state.bytes.isEmpty()||juce::SHA256(state.bytes).toHexString()!=state.sha256)
+                return "Isolated legacy default state changed";
+            std::unique_ptr<juce::AudioPluginInstance> owner;
+            const auto failure=takeRoutingDefault(exact,owner);
+            if(failure.isEmpty())out=std::move(owner);
+            return failure;
+        }
         return take(exact,state,out);
     }
     // CONTROL only after IO completion. Consume one exact stable owner.

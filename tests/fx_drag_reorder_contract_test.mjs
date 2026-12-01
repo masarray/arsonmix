@@ -248,3 +248,25 @@ test('explicit routing APPLY prepares missing isolated FX on IO and publishes on
  assert.ok(apply.indexOf('UnifiedLegacyProductionAdmission::compileAndCommit')<apply.indexOf('publisher_.publish('));
  assert.match(apply,/publisher_\.unpublish\(\);\s*return channelIdPhysicalPcmActive/);
 });
+
+test('legacy preset save and recall share isolated ChannelId rack and atomic candidate mix',()=>{
+ const engine=readFileSync('src/LiveAudioEngine.h','utf8');
+ const lab=readFileSync('src/LiveDryRoutingLab.h','utf8');
+ const core=readFileSync('engine/core/NativeFxRackTransaction.h','utf8');
+ const batch=readFileSync('src/RuntimeVst3SessionRestoreBatch.h','utf8');
+ const legacy=native.slice(native.indexOf('void legacyIsolatedPreset('),native.indexOf('static bool matchesFxRackFileReceipt'));
+ assert.match(legacy,/engine_\.legacyPresetTarget\(\)/);
+ assert.match(legacy,/engine_\.prepareQualifiedRuntimeRackStateCapture/);
+ assert.match(legacy,/engine_\.captureLegacyChannelPreset/);
+ assert.match(legacy,/stageRack\(\*rack,t\.channel/);
+ assert.match(legacy,/batch->takeRack\(insert,state,out\)/);
+ assert.match(legacy,/runRackFileOperation\(t\.epoch,t\.revision,true,true/);
+ assert.match(legacy,/engine_\.applyRackFile/);
+ assert.match(native,/qualifiedRuntimeVst3Enabled\(\)\)return legacyIsolatedPreset\(name,false\)/);
+ assert.match(native,/qualifiedRuntimeVst3Enabled\(\)\)return legacyIsolatedPreset\(name,true\)/);
+ assert.match(lab,/target!=nativeAccepted_\.graph\.ids\.inputs\[0\]/);
+ assert.match(core,/roster\.rememberLiveMix\(target,presetMix->gain,presetMix->pan\)/);
+ assert.match(core,/roster\.rememberLiveMuteSolo\(target,presetMix->mute,row->solo\)/);
+ assert.match(engine,/if\(result\.accepted&&preset\)/);
+ assert.match(batch,/legacyDefaultState&&!skip\(insert.catalogId\)&&fx.binary.isEmpty\(\)/);
+});

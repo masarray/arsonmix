@@ -1473,6 +1473,9 @@ public:
     juce::String restoreSnapshot (const armix::storage::Snapshot& snapshot)
     {
         if (dryRoutingLab_.hasExplicitRoute()) return "CLEAR PATCH before recalling CH1 native preset";
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(qualifiedRuntimeVst3Enabled())return "Isolated preset requires the canonical CH1 rack";
+#endif
         if (handoff_.busy())
             return "A live FX graph transition is already in progress";
         if (snapshot.effects.size() > maxFx) return "Too many plugins in preset";
@@ -3176,6 +3179,26 @@ public:
             diagnosticRoute_.load(std::memory_order_acquire)==armix::diagnostics::Route::normal&&
             dryRoutingLab_.rackFileTargetCurrent(ep,rev,roster,target);
     }
+    std::optional<LiveDryRoutingLab::LegacyPresetTarget> legacyPresetTarget() {
+        auto target=dryRoutingLab_.legacyPresetTarget();
+        if(!target||!rackFileTargetAvailable(target->epoch,target->revision,target->roster,target->channel))return {};
+        return target;
+    }
+    juce::String captureLegacyChannelPreset(const LiveDryRoutingLab::LegacyPresetTarget& target,
+            armix::storage::Snapshot& snapshot,armix::storage::FxRackFile& rack) {
+        if(!allOutputsDisarmed())return "MUTE output before saving a native sound preset";
+        const auto current=legacyPresetTarget();
+        if(!current||current->epoch!=target.epoch||current->revision!=target.revision||
+           current->roster!=target.roster||current->channel!=target.channel)
+            return "CH1 changed before preset capture";
+        snapshot.channelDb=juce::Decibels::gainToDecibels(current->gain,-60.f);
+        snapshot.pan=current->pan;snapshot.channelMute=current->mute;
+        snapshot.masterDb=juce::Decibels::gainToDecibels(masterGain_.load(std::memory_order_acquire),-60.f);
+        snapshot.masterMute=masterMute_.load(std::memory_order_acquire);
+        if(snapshot.channelDb>10.f||snapshot.masterDb>10.f)
+            return "Legacy preset gain range exceeded; use a mixer session instead";
+        return captureRackFile(target.epoch,target.revision,target.roster,target.channel,-1,{},rack);
+    }
     bool rackFileAllowed(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
             armix::mixer::ChannelId target) {
         return (busPatchEnvelope_.ready()||(allOutputsDisarmed()&&!wantsMainContinuation()))&&
@@ -3250,13 +3273,24 @@ public:
     }
     juce::String applyRackFile(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
             armix::mixer::ChannelId target,PreparedRackFile& prepared,bool append,
-            bool rackBypassed,int removeSlot,const juce::String& token) {
+            bool rackBypassed,int removeSlot,const juce::String& token,
+            const armix::storage::Snapshot* preset=nullptr) {
         auto* device=deviceManager_.getCurrentAudioDevice();
         if(!device||device!=prepared.device||device->getCurrentSampleRate()!=prepared.rate||
            device->getCurrentBufferSizeSamples()!=prepared.frames||
            !rackFileAllowed(ep,rev,roster,target))return "Device or rack changed before restore";
+        armix::mixer::LegacyPresetMix mix;
+        if(preset){
+            if(!std::isfinite(preset->channelDb)||preset->channelDb< -60.f||preset->channelDb>10.f||
+               !std::isfinite(preset->masterDb)||preset->masterDb< -60.f||preset->masterDb>10.f)
+                return "Invalid legacy preset gain";
+            mix={juce::Decibels::decibelsToGain(preset->channelDb),preset->pan,preset->channelMute};
+        }
         const auto result=dryRoutingLab_.replaceRackFile(ep,rev,roster,target,std::move(prepared.leases),
-            append,rackBypassed,removeSlot,token,true);
+            append,rackBypassed,removeSlot,token,true,preset?&mix:nullptr);
+        if(result.accepted&&preset){
+            setMasterGainDb(preset->masterDb);setMasterMuted(preset->masterMute);
+        }
         return result.accepted?juce::String{}:juce::String(result.error);
     }
     bool rackOutputRevisionObserved(std::uint64_t ep,std::uint64_t rev) const noexcept {

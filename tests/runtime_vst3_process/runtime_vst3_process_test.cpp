@@ -6,6 +6,7 @@
 #include "../../engine/core/DynamicChannelFxLeaseBank.h"
 #include "../../engine/core/DynamicNativeSessionPublisher.h"
 #include "../../engine/core/UnifiedLegacyProductionAdmission.h"
+#include "../../engine/core/NativeFxRackTransaction.h"
 #include "../../src/RuntimeVst3SessionRestoreBatch.h"
 #include "../../src/NativeMixerSessionStore.h"
 #include "../../src/NativeDryShowChannelMigration.h"
@@ -654,6 +655,54 @@ int main(int argc,char** argv){
         assert(std::abs(pcm.getSample(0,63)-.25f)<1.e-6f);
         assert(std::abs(pcm.getSample(1,63)+.25f)<1.e-6f);
         assert(firstRack->preparedQuantumMatches(64)&&!firstRack->preparedQuantumMatches(128));
+        {
+            using namespace armix::mixer;
+            auto legacyRack=rack;legacyRack.effects[1].binary.reset();
+            Restore legacyBatch;
+            std::thread io([&]{error=legacyBatch.stageRack(legacyRack,insert.channel,
+                workerExecutable,48000.,64,[](const juce::String&){return false;},cache,true);});
+            io.join();assert(error.isEmpty());
+            auto saved=insert;saved.slot=0;
+            std::unique_ptr<juce::AudioProcessor> wet,defaults;
+            assert(legacyBatch.takeRack(saved,binary,wet).isEmpty());
+            saved.slot=1;saved.sha256=juce::SHA256(legacyRack.effects[1].binary).toHexString();
+            armix::shows::BinaryState empty{saved.sha256,{}};
+            assert(legacyBatch.takeRack(saved,binary,defaults).isNotEmpty()&&!defaults);
+            assert(legacyBatch.takeRack(saved,empty,defaults).isEmpty()&&defaults);
+            auto* defaultProxy=dynamic_cast<RuntimeVst3GraphProcessor*>(defaults.get());
+            assert(defaultProxy&&defaultProxy->preparedQuantumMatches(64));
+            std::vector<DynamicChannelFxLeaseBank::Lease> owners;
+            owners.push_back(std::make_shared<LiveChannelFxGraph::FxInstance>(
+                std::move(wet),insert.catalogId,insert.name,64));
+            owners.push_back(std::make_shared<LiveChannelFxGraph::FxInstance>(
+                std::move(defaults),insert.catalogId,insert.name,64));
+            DynamicChannelRoster roster=doc.roster;
+            const auto* row=roster.find(insert.channel);assert(row);
+            std::vector<ChannelEdit> edits;
+            for(std::size_t i=row->insertCatalogIds.size();i>0;--i){
+                ChannelEdit remove;remove.kind=ChannelEdit::Kind::removeInsertReference;
+                remove.id=insert.channel;remove.position=i-1;edits.push_back(remove);
+            }
+            if(!edits.empty())assert(roster.edit(roster.revision(),edits).ok());
+            row=roster.find(insert.channel);
+            const auto oldGain=row->faderLinear;const bool oldSolo=row->solo;
+            DynamicChannelFxLeaseBank bank,nextBank;
+            const std::vector<DynamicChannelFxLeaseBank::Assignment> assignments{
+                {insert.channel,row->format,{}}};
+            assert(DynamicChannelFxLeaseBank::prepare(9,1,assignments,bank)==DynamicChannelFxLeaseBank::Fault::none);
+            DynamicChannelRoster next;
+            const LegacyPresetMix invalid{1.f,2.f,true};
+            assert(!prepareNativeFxRackReplacement(9,1,roster.revision(),roster,bank,
+                insert.channel,owners,false,next,nextBank,&invalid));
+            assert(roster.find(insert.channel)->faderLinear==oldGain&&bank.insertCount(insert.channel)==0);
+            const LegacyPresetMix mix{.5f,-.25f,true};
+            assert(prepareNativeFxRackReplacement(9,1,roster.revision(),roster,bank,
+                insert.channel,owners,false,next,nextBank,&mix));
+            const auto* accepted=next.find(insert.channel);
+            assert(accepted&&accepted->faderLinear==.5f&&accepted->pan==-.25f&&accepted->mute&&accepted->solo==oldSolo);
+            assert(nextBank.insertCount(insert.channel)==2&&bank.insertCount(insert.channel)==0);
+            std::cout<<"LEGACY_ARMIX_DEFAULT_WORKER_AND_CANONICAL_MIX_TRANSACTION_PASS\n";
+        }
         // A retained detached worker can capture current state with zero
         // additional audio callbacks; use it to prepare a different quantum.
         using Fresh=RuntimeVst3GraphProcessor::FreshState;
