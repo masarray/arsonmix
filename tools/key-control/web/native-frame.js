@@ -38,14 +38,15 @@ window.addEventListener("message",e=>{
  if(m.type==="state"&&Number.isInteger(m.semitones)&&m.semitones>=lo&&m.semitones<=hi){
   available=m.available===true;
   sync(m.semitones,m.correct===true);
-  const state=m.power==="ON"?"on":m.power==="SLOT"?"off":m.power==="RACK"?"rack-off":m.power==="GLOBAL"?"global-off":"unavailable";
+  const state=m.power==="ON"?"on":"off";
   power.dataset.fxState=state;
   power.setAttribute("aria-pressed",String(m.power==="ON"));
-  power.title=m.power==="ON"?"Bypass KeyControl":m.power==="SLOT"?"Enable KeyControl":"Upstream FX bypassed or unavailable";
+  power.title=({ON:"Bypass KeyControl",SLOT:"Enable KeyControl",RACK:"FX Rack bypassed",GLOBAL:"Global FX bypassed",UNAVAILABLE:"KeyControl unavailable"})[m.power]||"KeyControl unavailable";
   power.disabled=!available||m.powerPending===true||!["ON","SLOT"].includes(m.power);
   panel.classList.toggle("bypassed",m.power!=="ON");
   for(const id of ["flat","sharp","reset"])document.getElementById(id).disabled=!available;
   wheel.setAttribute("aria-disabled",String(!available));
+  wheel.tabIndex=available?0:-1;
   picker.style.pointerEvents=available?"":"none";
  }
 });

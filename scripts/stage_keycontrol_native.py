@@ -1,6 +1,6 @@
-"""Stage the owner-approved KeyControl V6.1 visual master without rewriting it.
+"""Stage exact V6.1 and native-only derived transport resources.
 
-Native resource only; not a registered audio effect or a native state bridge.
+The master remains immutable. No second renderer or standalone demo authority.
 """
 from pathlib import Path
 import hashlib
@@ -13,18 +13,18 @@ def stage_keycontrol(source: Path, assets: Path) -> Path:
     raw = source.read_bytes()
     if hashlib.sha256(raw).hexdigest() != KEYCONTROL_SHA256:
         raise ValueError("KeyControl V6.1 visual master SHA256 mismatch; owner approval required")
-    target = assets / KEYCONTROL_RESOURCE
-    if target.exists():
-        raise ValueError("KeyControl native resource collision")
-    target.write_bytes(raw)
-    # The immutable master remains exact; a derived document adds ONLY
-    # the native transport script, never a duplicate face or renderer.
     suffix = b"</body></html>"
     if not raw.endswith(suffix):
         raise ValueError("KeyControl master document suffix changed")
+    names = (KEYCONTROL_RESOURCE, "keycontrol-native.html",
+             "keycontrol-native-frame.js", "keycontrol-native-host.js")
+    if any((assets / name).exists() for name in names):
+        raise ValueError("KeyControl native resource collision")
     entry = b'<script src="keycontrol-native-frame.js"></script>'
-    (assets / "keycontrol-native.html").write_bytes(raw[:-len(suffix)] + entry + suffix)
-    for name in ("frame", "host"):
-        (assets / ("keycontrol-native-" + name + ".js")).write_bytes(
-            (source.parent / ("native-" + name + ".js")).read_bytes())
-    return target
+    # Read/validate all inputs before writing any part of the bundle.
+    contents = (raw, raw[:-len(suffix)] + entry + suffix,
+                (source.parent / "native-frame.js").read_bytes(),
+                (source.parent / "native-host.js").read_bytes())
+    for name, content in zip(names, contents):
+        (assets / name).write_bytes(content)
+    return assets / KEYCONTROL_RESOURCE

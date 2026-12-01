@@ -138,6 +138,16 @@ class PagesPublicOriginTest(unittest.TestCase):
             self.assertEqual(entries, [enhancer])
             self.assertNotIn(enhancer, NATIVE_FX_GUIDES)
             identities.remove(enhancer)
+        # KeyControl is likewise PRIVATE FIELD only. Do not silently
+        # weaken guide coverage for a publicly admitted native processor.
+        keycontrol = "KeyControlProcessor::catalogIdentity"
+        key_private = re.search(r'option\(ARMIX_NATIVE_KEYCONTROL_CANDIDATE\s+"[^"]+"\s+OFF\)', cmake)
+        if keycontrol in identities and key_private:
+            guarded = re.findall(r"#if defined\(ARMIX_NATIVE_KEYCONTROL_CANDIDATE\)\s*\n(.*?)\n#endif", registry, re.S)
+            entries = [identity for block in guarded for identity in re.findall(r"NativeBuiltInFx\{([\w:]+),", block)]
+            self.assertEqual(entries, [keycontrol])
+            self.assertNotIn(keycontrol, NATIVE_FX_GUIDES)
+            identities.remove(keycontrol)
         self.assertEqual(identities, set(NATIVE_FX_GUIDES))
         self.assertEqual(len(FX_GUIDE_SLUGS), 14)
         for slug in FX_GUIDE_SLUGS:

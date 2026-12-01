@@ -32,6 +32,9 @@ function request(a,action,extra={}){
 function paint(a,correct=false){
  if(active!==a||!a.frameReady||!a.snapshot)return;
  const c=current(a);
+ const fingerprint=JSON.stringify([a.snapshot.semitones,c?.power,!!c,!!a.powerPending]);
+ if(!correct&&a.lastPaint===fingerprint)return;
+ a.lastPaint=fingerprint;
  a.frame.contentWindow?.postMessage({keycontrol:true,type:"state",semitones:a.snapshot.semitones,
  available:!!c,power:c?.power||"UNAVAILABLE",powerPending:!!a.powerPending,correct},location.origin);
 }
@@ -48,6 +51,11 @@ function tick(a){
  if(root.hidden||!current(a)||(!a.frameReady&&performance.now()-a.opened>3000)||
     (a.read&&performance.now()-a.read.at>2000)||(a.write&&performance.now()-a.write.at>4000)){close();return;}
  const c=current(a);
+ // Do not wait for a stale graph request to time out. Re-read the new
+ // exact revision; the native mailbox still fences any unconsumed edit.
+ if((a.read&&!same(a.read.binding,c.binding))||(a.write&&!same(a.write.binding,c.binding))){
+  a.read=a.write=null;a.snapshot=null;a.desired=null;read(a);return;
+ }
  if(a.powerPending&&(c.power===a.powerPending.expected||performance.now()-a.powerPending.at>8000))a.powerPending=null;
  paint(a);pump(a);
  if(!a.read&&!a.write&&(!a.snapshot||a.snapshot.busy||performance.now()-a.lastRead>500))read(a);
