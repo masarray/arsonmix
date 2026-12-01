@@ -4,6 +4,7 @@
  "use strict";
  const id=v=>typeof v==="string"&&/^(0|[1-9][0-9]{0,19})$/.test(v)&&BigInt(v)<=18446744073709551615n;
  const label=v=>typeof v==="string"&&v.length<=128;
+ const validRange=(r)=>Number.isInteger(r.low)&&Number.isInteger(r.high)&&r.low>=0&&r.high<=100&&r.low<r.high&&typeof r.inverted==="boolean";
  const phases=["idle","armed","candidate","pending"];
  const modes=["Pickup","Toggle","Absolute","Relative","Trigger"];
  const states=["Active","Waiting for pickup","Disconnected","Target unavailable","Disabled"];
@@ -20,16 +21,18 @@
    const unique=a=>new Set(a.map(x=>x.id)).size===a.length;
    if(!raw.devices.every(d=>d&&id(d.id)&&d.id!=="0"&&label(d.label)&&typeof d.connected==="boolean"&&typeof d.enabled==="boolean")||!unique(raw.devices))return old;
    if(!raw.targets.every(t=>t&&id(t.id)&&t.id!=="0"&&label(t.label)&&typeof t.admitted==="boolean")||!unique(raw.targets))return old;
-   if(!raw.mappings.every(m=>m&&id(m.id)&&m.id!=="0"&&id(m.device)&&id(m.target)&&label(m.hardware)&&label(m.label)&&(m.deviceLabel===undefined||label(m.deviceLabel))&&modes.includes(m.mode)&&states.includes(m.status))||!unique(raw.mappings))return old;
+   if(!raw.mappings.every(m=>m&&id(m.id)&&m.id!=="0"&&id(m.device)&&id(m.target)&&label(m.hardware)&&label(m.label)&&(m.deviceLabel===undefined||label(m.deviceLabel))&&(m.low===undefined||validRange(m))&&modes.includes(m.mode)&&states.includes(m.status))||!unique(raw.mappings))return old;
    return {...raw,devices:raw.devices.map(x=>({...x})),targets:raw.targets.map(x=>({...x})),mappings:raw.mappings.map(x=>({...x}))};
  }
  function command(model,requestId,action,payload={}){
-   if(!id(requestId)||requestId==="0"||!["list","enable","learn","cancel","remove","relearn","replace","bank","feedback","profileSave","profileLoad"].includes(action))return null;
+   if(!id(requestId)||requestId==="0"||!["list","enable","learn","cancel","remove","relearn","replace","bank","feedback","profileSave","profileLoad","configure"].includes(action))return null;
    if(["profileSave","profileLoad"].includes(action)&&(model.phase!=="idle"||model.profileBusy||!model.devices.some(d=>d.id===payload.device&&d.enabled&&d.connected)||typeof payload.name!=="string"||!/^[A-Za-z0-9 _-]{1,48}$/.test(payload.name)||payload.name.trim()!==payload.name||(action==="profileLoad"&&!model.profileNames?.includes(payload.name))))return null;
    if(action==="feedback"&&(model.phase!=="idle"||typeof payload.enabled!=="boolean"||!model.feedback||(payload.enabled?(!model.devices.some(d=>d.id===payload.device&&d.enabled&&d.connected)||!model.feedback.outputs.some(o=>o.id===payload.output)||!Number.isInteger(payload.channel)||payload.channel<0||payload.channel>15||model.feedback.active):!model.feedback.ready)))return null;
    if(action==="bank"&&(model.phase!=="idle"||typeof payload.enabled!=="boolean"||!Number.isInteger(payload.page)||payload.page<0||payload.page>=Math.max(1,model.bankCount??0)))return null;
    if(action==="enable"&&!model.devices.some(d=>d.id===payload.device&&d.connected))return null;
    const capturing=action==="learn"||action==="relearn";
+   if((capturing||action==="configure")&&(payload.low!==undefined||payload.high!==undefined||payload.inverted!==undefined)&&!validRange(payload))return null;
+   if(action==="configure"&&(model.phase!=="idle"||!model.mappings.some(m=>m.id===payload.mapping)||!validRange(payload)||!Number.isInteger(payload.mode)||payload.mode<0||payload.mode>4))return null;
    if(capturing&&payload.mode!==undefined&&(!Number.isInteger(payload.mode)||payload.mode<0||payload.mode>4))return null;
    if(capturing&&(model.phase!=="idle"||!model.devices.some(d=>d.connected&&d.enabled&&(payload.device===undefined||d.id===payload.device))))return null;
    if(action==="learn"&&!model.targets.some(t=>t.id===payload.target&&t.admitted))return null;

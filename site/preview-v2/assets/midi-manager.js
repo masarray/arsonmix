@@ -35,12 +35,19 @@
    const tableWrap=make("div","am-midi-table-wrap"),table=make("table","am-midi-table"),thead=make("thead"),hr=make("tr");
    for(const h of ["Hardware","Target","Response","Status"])hr.append(make("th","",h));
    thead.append(hr);const tbody=make("tbody");table.append(thead,tbody);tableWrap.append(table);
+   const responseRow=make("div","am-midi-device-row am-midi-response"),lo=make("input","am-midi-select"),hi=make("input","am-midi-select"),invert=make("input",""),invLabel=make("label","am-midi-hint","Invert"),configure=make("button","am-midi-btn native-btn","Apply");
+   for(const [el,name,value] of [[lo,"Minimum travel (%)","0"],[hi,"Maximum travel (%)","100"]]){el.type="number";el.min="0";el.max="100";el.step="1";el.value=value;el.setAttribute("aria-label",name);}
+   invert.type="checkbox";invert.setAttribute("aria-label","Invert MIDI response");invLabel.prepend(invert);
+   responseRow.append(make("span","am-midi-legend","RANGE %"),lo,make("span","am-midi-hint","–"),hi,invLabel,configure);
+   const range=()=>({low:Number(lo.value),high:Number(hi.value),inverted:invert.checked});
+   const rangeOK=()=>lo.value!==""&&hi.value!==""&&Number.isInteger(+lo.value)&&Number.isInteger(+hi.value)&&+lo.value>=0&&+hi.value<=100&&+lo.value<+hi.value;
+   const setRange=m=>{lo.value=String(m?.low??0);hi.value=String(m?.high??100);invert.checked=!!m?.inverted;};
    const foot=make("footer","am-midi-foot"),relearn=make("button","am-midi-btn","Relearn"),remove=make("button","am-midi-btn","Remove");
    const hint=make("span","am-midi-hint","Select a mapping to edit");foot.append(hint,relearn,remove);
    const profileRow=make("div","am-midi-device-row"),profile=make("select","am-midi-select"),profileName=make("input","am-midi-select"),profileSave=make("button","am-midi-btn native-btn","Save"),profileLoad=make("button","am-midi-btn native-btn","Load");
    profile.setAttribute("aria-label","Controller profile");profileName.setAttribute("aria-label","New profile name");profileName.placeholder="New profile";profileName.maxLength=48;profileName.style.maxWidth="110px";
    profileRow.append(make("span","am-midi-legend","PROFILE"),profile,profileName,profileSave,profileLoad);
-   const bay=make("div","am-midi-bay"), registry=make("div","am-midi-registry");bay.append(deviceRow,learn,encoderRow,feedbackRow,profileRow,notice);registry.append(tools,tableWrap);panel.append(bar,bay,registry,foot);host.append(panel);
+   const bay=make("div","am-midi-bay"), registry=make("div","am-midi-registry");bay.append(deviceRow,learn,encoderRow,responseRow,feedbackRow,profileRow,notice);registry.append(tools,tableWrap);panel.append(bar,bay,registry,foot);host.append(panel);
    for(const button of [enable,arm,cancel,relearn,remove])button.classList.add("native-btn");
    const rows=new Map();
    const opts=(el,items,chosen,placeholder)=>{
@@ -91,8 +98,13 @@
      const operation=selectedTarget?.operation||model.targets.find(t=>t.id===selectedMapping?.target)?.operation;
      const discrete=!!operation&&/(MUTE|SOLO|BYPASS|SEND_ENABLED)$/.test(operation);
      encoder.disabled=!!pending||model.phase!=="idle"||discrete;
-     if(discrete)encoder.value="0";
-     arm.disabled=!!pending||model.phase!=="idle"||!model.targets.some(t=>t.id===target.value&&t.admitted)||!captureReady;
+     if(discrete){encoder.value="0";setRange(null);}
+     const responseDisabled=!!pending||model.phase!=="idle"||discrete;
+     lo.disabled=hi.disabled=invert.disabled=responseDisabled;
+     configure.disabled=responseDisabled||!rangeOK()||!selectedMapping||selectedMapping.target!==target.value;
+     responseRow.hidden=!model.mappings.some(m=>m.low!==undefined)&&!model.profileNames;
+     if(!rangeOK()&&!discrete)configure.disabled=true;
+     arm.disabled=!!pending||model.phase!=="idle"||!model.targets.some(t=>t.id===target.value&&t.admitted)||!captureReady||!rangeOK();
      cancel.disabled=!!pending||model.phase==="idle"||model.phase==="pending";
      replace.hidden=model.phase!=="candidate";replace.disabled=!!pending;
      arm.textContent=model.phase==="armed"?"Listening…":model.phase==="pending"?"Saving…":"Learn";
@@ -132,11 +144,13 @@
      },()=>{if(!signal.aborted&&pending===cmd.requestId){pending=null;render();notice.textContent="Host unavailable. Reopen MIDI settings to retry.";}});
    }
    dev.addEventListener("change",()=>{device=dev.value;render();},{signal});
-   target.addEventListener("change",render,{signal});
+   target.addEventListener("change",()=>{const m=model.mappings.find(x=>x.target===target.value);setRange(m);encoder.value=String(m?.encoderMode??0);render();},{signal});
+   for(const el of [lo,hi,invert])el.addEventListener("input",render,{signal});
+   configure.addEventListener("click",()=>send("configure",{mapping:selected,mode:Number(encoder.value),...range()}),{signal});
    search.addEventListener("input",()=>{query=search.value;render();},{signal});
    enable.addEventListener("click",()=>send("enable",{device}),{signal});
    const learnPayload=p=>device?{...p,device}:p;
-   const newMode=()=>Number(encoder.value)?{mode:Number(encoder.value)}:{};
+   const newMode=()=>({...Number(encoder.value)?{mode:Number(encoder.value)}:{},...(+lo.value!==0||+hi.value!==100||invert.checked?range():{})});
    profile.addEventListener("change",render,{signal});profileName.addEventListener("input",render,{signal});
    profileSave.addEventListener("click",()=>send("profileSave",{device,name:profileName.value}),{signal});
    profileLoad.addEventListener("click",()=>send("profileLoad",{device,name:profile.value}),{signal});
@@ -148,9 +162,9 @@
    arm.addEventListener("click",()=>send("learn",learnPayload({target:target.value,...newMode()})),{signal});
    cancel.addEventListener("click",()=>send("cancel",{}),{signal});
    replace.addEventListener("click",()=>send("replace",{}),{signal});
-   relearn.addEventListener("click",()=>send("relearn",learnPayload({mapping:selected,mode:Number(encoder.value)})),{signal});
+   relearn.addEventListener("click",()=>send("relearn",learnPayload({mapping:selected,mode:Number(encoder.value),...range()})),{signal});
    remove.addEventListener("click",()=>send("remove",{mapping:selected}),{signal});
-   function selectRow(e){const row=e.target.closest("tr[data-id]");if(row){selected=row.dataset.id;const m=model.mappings.find(x=>x.id===selected);if(m){encoder.value=String(m.encoderMode??0);target.value=m.target;}render();}}
+   function selectRow(e){const row=e.target.closest("tr[data-id]");if(row){selected=row.dataset.id;const m=model.mappings.find(x=>x.id===selected);if(m){encoder.value=String(m.encoderMode??0);target.value=m.target;setRange(m);}render();}}
    tbody.addEventListener("click",selectRow,{signal});
    tbody.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();selectRow(e);}},{signal});
    document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!pending&&(model.phase==="armed"||model.phase==="candidate")){e.preventDefault();e.stopPropagation();send("cancel",{});}},{signal,capture:true});
@@ -159,7 +173,7 @@
    close.addEventListener("click",()=>{if(pending||model.phase==="pending"){notice.textContent="Wait for the current host transaction to finish.";return;}if(model.phase==="armed"||model.phase==="candidate"){send("cancel",{});return;}dispose();transport.onClose?.();},{signal});
    render();return {dispose,selectTarget(id){
      const entry=model.mappings.find(m=>m.target===id);
-     if(entry){device=entry.device;selected=entry.id;target.value=entry.target;encoder.value=String(entry.encoderMode??0);query="";search.value="";render();}
+     if(entry){device=entry.device;selected=entry.id;target.value=entry.target;encoder.value=String(entry.encoderMode??0);setRange(entry);query="";search.value="";render();}
      else if(model.targets.some(t=>t.id===id)){target.value=id;render();}
    }};
  }

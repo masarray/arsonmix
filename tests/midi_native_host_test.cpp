@@ -324,6 +324,22 @@ int main(){
         assert(feedback.disable("2"));until([&]{return feedback.reservedChannel()<0;});
         assert(feedback.takeCompletion()->second&&!feedback.ready());
     }
+    // Response configuration is a durable edit, not a physical Learn.
+    {
+        Rig r(home);r.uuid="bbbbbbbb-cccc-4ccc-8ddd-eeeeeeeeeeee";r.start();
+        r.learn("SET_FADER");r.cc(20);r.cc(60);r.until([&]{return r.mappings()==1&&r.phase("idle");});
+        r.now+=200;r.tick();
+        auto p=object();const auto rows=r.view.getProperty("mappings",{});put(p,"mapping",rows.getArray()->getReference(0).getProperty("id",{}));
+        put(p,"mode",1);put(p,"low",20);put(p,"high",80);put(p,"inverted",true);
+        r.cmd("configure",p);
+        r.until([&]{const auto list=r.view.getProperty("mappings",{});return int(list.getArray()->getReference(0).getProperty("low",0))==20;});
+        assert(r.e.writes==0&&bool(r.acks.back().getProperty("ok",false)));
+    }
+    {
+        Rig r(home);r.uuid="bbbbbbbb-cccc-4ccc-8ddd-eeeeeeeeeeee";r.start();
+        const auto rows=r.view.getProperty("mappings",{});const auto m=rows.getArray()->getReference(0);
+        assert(int(m.getProperty("low",0))==20&&int(m.getProperty("high",0))==80&&bool(m.getProperty("inverted",false)));
+    }
     // Portable export/import uses the same strict codec and never overwrites
     // an existing local mapping store or authorizes automatic driver opening.
     {

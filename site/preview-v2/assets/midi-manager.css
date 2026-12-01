@@ -70,3 +70,5 @@
 
 .am-midi-device-row[hidden]{display:none}
 .am-midi-device-row [aria-label="Feedback-only MIDI channel"]{flex:none;width:72px}
+
+.am-midi-response input[type=number]{flex:none;width:54px;min-width:0;padding:0 4px;text-align:right}.am-midi-response label{display:flex;align-items:center;gap:4px;white-space:nowrap}.am-midi-response [aria-label="Invert MIDI response"]{margin:0}.am-midi-response button{margin-left:auto}
