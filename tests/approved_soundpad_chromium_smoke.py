@@ -60,7 +60,9 @@ def exercise(browser,out,evidence,width,height):
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     assert page.locator(".sp-bank .fader-readout").inner_text()=="-12.0 dB"
     # Exact native ID is deliberately not the visible mixer ordinal.
-    page.evaluate("""()=>{window.ArSonSoundPadChannelIdentity=id=>id==='22'?{number:'CH 03',name:'Sound FX',color:'#ac682c'}:null;
+    page.evaluate("""()=>{const source=[...document.querySelectorAll('#tracks .strip')].find(s=>s.querySelector('.identity-number').textContent==='CH 03');
+        if(!source)throw Error('Reference Sound FX strip not visible');
+        window.ArSonSoundPadChannelIdentity=id=>id==='22'?{number:'CH 03',name:'Sound FX',color:source.style.getPropertyValue('--track-color'),icon:source.querySelector('.identity-symbol').textContent}:null;
         window.dispatchEvent(new Event('arMixSoundPadIdentityChanged'));}""")
     assert page.locator(".sp-bank .identity-number").inner_text()=="CH 03"
     assert page.locator(".sp-bank .identity-name").inner_text()=="Sound FX"
@@ -74,21 +76,39 @@ def exercise(browser,out,evidence,width,height):
     state["fader"].update(meterValid=False)
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     assert page.locator(".sp-bank .meter-fill.left").evaluate("e=>e.style.getPropertyValue('--lit')")=="0%"
+    # Capture and compare the identical operating point shown by the owner:
+    # stereo Sound FX, same color/icon, unity gain, idle meter.
+    state["revision"]="4";state["fader"]["db"]=0
+    page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+    assert page.locator(".sp-bank .fader-readout").inner_text()=="0.0 dB"
     assert page.locator(".sp-metal-panel").bounding_box()["y"] < page.locator(".sp-bank .fader-section").bounding_box()["y"]
     page.wait_for_function("""()=>{const a=document.querySelector('#tracks .strip .fader-section'),b=document.querySelector('.sp-bank .fader-section');return a&&b&&Math.abs(a.getBoundingClientRect().top-b.getBoundingClientRect().top)<1}""")
-    parity=page.evaluate("""()=>{const a=document.querySelector('#tracks .strip'),b=document.querySelector('.sp-bank');
+    parity=page.evaluate("""()=>{const a=[...document.querySelectorAll('#tracks .strip')].find(s=>s.querySelector('.identity-number').textContent==='CH 03'),b=document.querySelector('.sp-bank');
       const props=['backgroundColor','backgroundImage','borderTopWidth','borderBottomWidth','boxShadow','paddingTop','paddingBottom','borderRadius'];
-      const selectors=['.fader-section','.fader-head','.fader-workspace','.fader-box','.meter-box','.fader-travel','.cap','.bottom-section','.strip-identity-top'];
+      const selectors=['.fader-section','.fader-head','.fader-workspace','.fader-box','.meter-box','.fader-travel','.cap','.bottom-section','.strip-identity-top','.footer-label','.meter-lane','.meter-fill','.vu-scale','.fader-scale'];
+      for(const p of props)if(getComputedStyle(a)[p]!==getComputedStyle(b)[p])throw Error('Chassis '+p+' differs');
       const diffs=[];for(const s of selectors){const x=a.querySelector(s),y=b.querySelector(s),r=x.getBoundingClientRect(),q=y.getBoundingClientRect(),sx=getComputedStyle(x),sy=getComputedStyle(y);
-        if(s!=='.cap'&&Math.abs(r.top-q.top)>1)diffs.push([s,'top',r.top,q.top]);
+        if(Math.abs(r.top-q.top)>1)diffs.push([s,'top',r.top,q.top]);
         if(Math.abs(r.height-q.height)>1||Math.abs(r.width-q.width)>1)diffs.push([s,'size',r.width,r.height,q.width,q.height]);
-        if(s!=='.strip-identity-top'&&s!=='.cap')for(const p of props)if(sx[p]!==sy[p])diffs.push([s,p,sx[p],sy[p]]);
+        for(const p of props)if(sx[p]!==sy[p])diffs.push([s,p,sx[p],sy[p]]);
       }return diffs;}""")
     assert not parity,(width,height,parity)
-    assert page.locator(".sp-pad:visible").count()==12
+    assert page.locator(".sp-pad:visible").count()==10
     assert page.locator(".sp-bank .sp-status").count()==0
-    assert page.locator(".sp-grid").evaluate("e=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==2
-    assert page.locator(".sp-grid").evaluate("e=>getComputedStyle(e).gridTemplateRows.split(' ').length")==6
+    assert page.locator(".sp-pad-matrix").evaluate("e=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==2
+    assert page.locator(".sp-pad-matrix").evaluate("e=>getComputedStyle(e).gridTemplateRows.split(' ').length")==5
+    square=page.evaluate("""()=>{const g=document.querySelector('.sp-grid').getBoundingClientRect(),p=[...document.querySelectorAll('.sp-pad:not([hidden])')];
+      const rects=p.map(e=>e.getBoundingClientRect()),size=rects[0].width;
+      const faces=p.map(e=>e.querySelector('.sp-face').getBoundingClientRect());
+      const cols=[...new Set(rects.map(r=>r.x))],rows=[...new Set(rects.map(r=>r.y))];
+      return {size,cols:cols.length,rows:rows.length,
+        square:rects.every(r=>Math.abs(r.width-r.height)<.6&&Math.abs(r.width-size)<.6),
+        faces:faces.every(r=>Math.abs(r.width-r.height)<.6&&r.width>0),
+        contained:rects.every(r=>r.left>=g.left&&r.right<=g.right&&r.top>=g.top&&r.bottom<=g.bottom),
+        centered:Math.abs((rects[0].left+rects[1].right)/2-(g.left+g.right)/2)<1 &&
+          Math.abs((rects[0].top+rects[9].bottom)/2-(g.top+g.bottom)/2)<1,
+        fit:Math.abs(size-Math.min((g.width-8-4)/2,(g.height-8-16)/5))<1};}""")
+    assert square["cols"]==2 and square["rows"]==5 and square["square"] and square["faces"] and square["contained"] and square["centered"] and square["fit"],(width,height,square)
     pad=page.locator('.sp-pad[data-pad="0"]')
     pad.scroll_into_view_if_needed()
     page.wait_for_function("""()=>{const e=document.querySelector('.sp-pad[data-pad="0"] .sp-emission');return e&&Math.abs(Number(getComputedStyle(e).opacity)-.86)<.01}""")
@@ -96,7 +116,7 @@ def exercise(browser,out,evidence,width,height):
       return {aspect:e.offsetWidth/e.offsetHeight,gradient:getComputedStyle(l).backgroundImage,
         capShadow:getComputedStyle(c).boxShadow,faceShadow:getComputedStyle(f).boxShadow,
         glaze:!!e.querySelector('.sp-glaze'),grain:!!e.querySelector('.sp-grain')};}""")
-    assert material["aspect"]>0 and material["glaze"] and material["grain"],material
+    assert .97<=material["aspect"]<=1.03 and material["glaze"] and material["grain"],material
     assert material["gradient"].count("radial-gradient")==2 and "linear-gradient" in material["gradient"],material
     assert material["capShadow"]!="none" and material["faceShadow"]!="none",material
     assert pad.locator('.sp-label').evaluate('e=>e.scrollWidth<=e.clientWidth'), 'Sample label must remain readable inside the cap'
@@ -113,11 +133,11 @@ def exercise(browser,out,evidence,width,height):
     page.screenshot(path=str(evidence/f"mixer-pressed-{width}.png"))
     page.mouse.up()
     page.evaluate("a=>window.__nativeListeners.get('arMixSoundPadAck')(a)",dict(requestId=command["requestId"],ok=True,sequence="21"))
-    state.update(revision="3",routed=True,applied="21")
+    state.update(revision="5",routed=True,applied="21")
     state["pads"][0].update(active=True,lastTrigger="21")
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     assert pad.get_attribute("aria-pressed")=="true"
-    state.update(revision="4",applied="22")
+    state.update(revision="6",applied="22")
     state["pads"][0]["active"]=False
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     assert pad.get_attribute("aria-pressed")=="false"
@@ -126,6 +146,9 @@ def exercise(browser,out,evidence,width,height):
     while not last.is_visible():
         assert next_page.is_enabled()
         next_page.click()
+    assert page.locator(".sp-pad:visible").count()==6
+    assert abs(last.bounding_box()["width"]-square["size"])<1
+    page.screenshot(path=str(evidence/f"mixer-page2-{width}.png"))
     last.click()
     assert page.evaluate("()=>window.__padActions.at(-1)") == dict(action="soundPadLoad",pad=15)
     prev_page=page.get_by_role("button",name="Previous pad page")
@@ -150,5 +173,5 @@ def main():
         for width,height in [(1100,930),(1366,768),(900,700)]:
             exercise(browser,out,evidence,width,height)
         browser.close()
-    print("SoundPad assembled GUI: preserved channel/MAIN widths, 16 square pads, material layers, trigger/ACK and empty-load PASS")
+    print("SoundPad assembled GUI: preserved channel/MAIN widths, 10 square pads (2x5), 16 assignments, stereo unity visual parity, material layers, trigger/ACK and empty-load PASS")
 if __name__=="__main__": main()

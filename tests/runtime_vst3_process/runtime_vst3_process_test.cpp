@@ -784,6 +784,24 @@ int main(int argc,char** argv){
         assert(bank.latencySamples(healthy.id)==0&&next.latencySamples(affected.id)==80);
         exact(l,.5f);exact(r,-.5f);
         std::cout<<"LATENCY_WORKER_LOSS_ABANDONS_UNACKNOWLEDGED_CONTROL_GENERATION_PASS\n";
+        auto* crashed=const_cast<RuntimeVst3Shared*>(newProxy->activeSharedForControl());
+        crashed->stopRequested.store(1,std::memory_order_release);
+        await([&]{return crashed->status.load(std::memory_order_acquire)==RuntimeVst3Shared::stopped;});
+        tickNew(.125f);tickNew(.125f);
+        assert(newProxy->fault()!=Host::Fault::none);
+        await([&]{newProxy->serviceRecovery();return newProxy->pendingSharedForControl()!=nullptr;},20s);
+        auto* candidate=const_cast<RuntimeVst3Shared*>(newProxy->pendingSharedForControl());
+        await([&]{return candidate->status.load(std::memory_order_acquire)==RuntimeVst3Shared::ready;},15s);
+        candidate->pcm.latencyChanged.store(1,std::memory_order_release);
+        newProxy->serviceRecovery();
+        assert(!newProxy->needsReprepare()&&!newProxy->replacementOfferedForControl()&&
+            !newProxy->pendingSharedForControl());
+        await([&]{newProxy->serviceRecovery();return newProxy->replacementOfferedForControl();},20s);
+        tickNew(.125f);newProxy->serviceRecovery();readyNew();
+        for(int i=0;i<12;++i){tickNew(.125f);readyNew();}
+        assert(newProxy->fault()==Host::Fault::none&&!newProxy->needsReprepare());
+        exact(l,.5f);exact(r,-.5f);
+        std::cout<<"REVOKED_STARTUP_REPLACEMENT_RETRIES_WITHOUT_PERMANENT_REPREPARE_PASS\n";
     }
     std::cout<<"REAL_VST3_DLL_STATE_PCM_HANG_CRASH_REPLACEMENT_PASS worker="
              <<workerExecutable.getFullPathName()<<std::endl;

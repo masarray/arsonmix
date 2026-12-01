@@ -132,8 +132,16 @@ public:
                         const std::function<bool()>& stillValid={},bool dormantRosterEdit=false,bool wireAddition=false,bool wireRemoval=false,
                         RetirementCommitMode retirementMode=RetirementCommitMode::synchronous,
                         const std::function<bool()>& beforePublish={},
-                        int sameEpochExternalCount=0) {
+                        int sameEpochExternalCount=0,
+                        const std::function<void(int)>& prepareRuntimeRetime={}) {
         CommitResult report;report.revision=publisher_.lastRevision();
+        const bool runtimeRetime=static_cast<bool>(prepareRuntimeRetime);
+        if(runtimeRetime&&(allOutputsDisarmed||!continuousFx||!verifiedInternalFxOnly||
+            verifiedInternalWireOnly||retiring.value||fadeFrames||dormantRosterEdit||wireAddition||wireRemoval||
+            qualifiedInputMap||initialExternal||beforePublish||retirementMode!=RetirementCommitMode::synchronous||
+            !canRetimeLatency(proposedDeviceEpoch,expectedRevision))){
+            report.fault=Fault::continuityUnavailable;return report;
+        }
         if(retirementMode==RetirementCommitMode::resume){
             report=pollDeferredRetirement();if(!report.ok())return report;
         }
@@ -193,7 +201,7 @@ public:
         const bool verifiedRetirement=retiring.value!=0&&fadeFrames>0&&
             !continuousFx&&!verifiedInternalWireOnly&&!verifiedInternalFxOnly;
         if(!allOutputsDisarmed && !dormantRosterEdit &&
-           ((!verifiedRetirement&&!wireAddition&&!wireRemoval&&(independentMonitorPublished_ ||
+           ((!runtimeRetime&&!verifiedRetirement&&!wireAddition&&!wireRemoval&&(independentMonitorPublished_ ||
              request.monitorLatencyPolicy!=MonitorLatencyPolicy::aligned)) ||
             (!verifiedInternalWireOnly && !verifiedInternalFxOnly && !verifiedRetirement))) {
             report.fault=Fault::outputArmed;return report;
@@ -329,9 +337,10 @@ public:
         if(continuous){
             if(!previous||!previous->adopted.load(std::memory_order_acquire)||
                previous->inputMap||qualifiedInputMap||initialExternal||
-               !prepared->graph->prepareContinuity(*previous->graph,retiring,prepared->continuity,dormantRosterEdit,wireAddition,wireRemoval)){
+               !prepared->graph->prepareContinuity(*previous->graph,retiring,prepared->continuity,dormantRosterEdit,wireAddition,wireRemoval,runtimeRetime)){
                 report.fault=Fault::continuityUnavailable;return report;
             }
+            if(runtimeRetime)prepareRuntimeRetime(prepared->continuity.retimeFrames);
             prepared->predecessor=previous->graph;
             prepared->adopted.store(false,std::memory_order_relaxed);
         }
@@ -806,6 +815,11 @@ public:
     }
 
     // CONTROL ONLY; never destroy the last live graph in a callback.
+    bool canRetimeLatency(std::uint64_t epoch,std::uint64_t revision) const noexcept {
+        const auto* p=publisher_.controlPrepared(epoch,revision);
+        return p&&p->adopted.load(std::memory_order_acquire)&&!p->inputMap&&
+            !pendingRetirement_&&!p->graph->retimePending();
+    }
     int latencySamples(std::uint64_t epoch,std::uint64_t revision) const noexcept {
         const auto* p=publisher_.controlPrepared(epoch,revision);
         return p?p->graph->latencySamples():0;

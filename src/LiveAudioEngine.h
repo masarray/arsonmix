@@ -2974,9 +2974,10 @@ public:
                     latencyPending|=isolated->latencyReplacementRequired();
                 }catch(...){/* retain bounded fallback */}
         });
-        // Same-PDC recovery is mailbox-only. A changed-PDC candidate is
-        // staged without forcing STOP; no graph traversal while still armed.
-        if(latencyPending&&allOutputsDisarmed()&&!wantsMainContinuation()&&
+        // Same-PDC recovery is mailbox-only. A changed-PDC candidate
+        // retimes the same direct ChannelId graph without forcing STOP.
+        // Unqualified input maps/ongoing retirement defer in the publisher.
+        if(latencyPending&&
            !independent_.active()&&attached_&&
            directFence_.permitted()&&!handoff_.busy()&&fxMovePhase_.load(std::memory_order_acquire)==0&&
            !routeReconfiguring_.load(std::memory_order_acquire)&&

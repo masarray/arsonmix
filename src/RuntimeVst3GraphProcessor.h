@@ -347,11 +347,18 @@ public:
         if(pending_){
             if(pending_->serviceStartup()){
                 std::vector<RuntimeParameterIdentity> identities;
-                const bool same=pending_->readParameterIdentities(identities)&&
-                    identities.size()==parameters_.size()&&
+                // A replacement that dies or revokes latency during startup
+                // is not a permanent incompatibility of the accepted owner.
+                // Retain the verified checkpoint and retry at bounded cadence.
+                if(!pending_->readParameterIdentities(identities)||
+                   !pending_->serviceMessageHealth()||
+                   pending_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)){
+                    discardLatencyCandidate();return;
+                }
+                const bool same=identities.size()==parameters_.size()&&
                     std::equal(identities.begin(),identities.end(),parameters_.begin(),
                         [](const auto& id,const auto& p){return id==p.identity;});
-                if(!same||pending_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)){
+                if(!same){
                     pending_->requestTermination();
                     reprepare_.store(true,std::memory_order_release);return;
                 }
@@ -410,10 +417,18 @@ public:
         return create(executable_,description_,rate_,frames_,checkpoint_,std::move(pending_),fallback_,
             variable_?QuantumMode::variable:QuantumMode::fixed);
     }
+    // CONTROL, fresh unpublished replacement only. Continue feeding the
+    // worker but hold its output locally while the canonical PDC migrates.
+    // A finite sample countdown (not a retained graph pointer) also works
+    // if an explicit stopped edit supersedes this graph.
+    void prepareRecoveryRetimeHold(int frames) noexcept {
+        recoveryHoldFrames_=std::max(0,frames);
+    }
     // CONTROL visibility for exact generation regression; never expose
     // worker mappings to the WebView or an external callback.
     const RuntimeVst3Shared* activeSharedForControl() const noexcept{return active_->shared();}
     bool replacementOfferedForControl() const noexcept{return offeredToAudio_;}
+    const RuntimeVst3Shared* pendingSharedForControl() const noexcept{return pending_?pending_->shared():nullptr;}
 private:
     void renderQuantum(float* left,float* right) noexcept {
         if(auto* next=offered_.exchange(nullptr,std::memory_order_acq_rel)){
@@ -427,6 +442,12 @@ private:
         // A missed wet block cannot be reconstructed. Bridge from the last
         // emitted sample with a bounded convex ramp, not stale vendor PCM.
         // Recovery uses the same ramp after the parent-aligned delay warmup.
+        if(recoveryHoldFrames_>0){
+            recoveryHoldFrames_=std::max(0,recoveryHoldFrames_-frames_);
+            std::fill_n(left,frames_,0.f);std::fill_n(right,frames_,0.f);
+            previousWet_=false;remaining_=0;lastL_=lastR_=0.f;
+            return;
+        }
         const bool wet=rendered.result==Host::Result::wet;
         if(wet!=previousWet_){
             anchorL_=lastL_;anchorR_=lastR_;remaining_=transitionSamples_;
@@ -674,7 +695,7 @@ private:
     std::uint64_t acceptedParameterWrites_=0,rejectedParameterWrites_=0;
     Clock::time_point nextAttempt_{};
     const int transitionSamples_;
-    int remaining_=0;
+    int remaining_=0,recoveryHoldFrames_=0;
     bool previousWet_=false;
     float anchorL_=0.f,anchorR_=0.f,lastL_=0.f,lastR_=0.f;
 };

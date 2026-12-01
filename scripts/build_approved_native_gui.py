@@ -548,7 +548,7 @@ def stage(out: Path) -> dict:
             start = source.index(first)
             return source[start:source.index(last, start)]
         pads_shell = (
-            "(()=>{const sofEnabled=false;const iconFor=()=> '♩';"
+            "(()=>{const sofEnabled=false;const iconFor=()=> '♬';"
             "const escapeHtml=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\\x22/g,'&quot;');\n"
             + pads_block("function formatDb(n)", "function panLabel(n)")
             + pads_block("const METER_DBFS_MIN=", "/* Safe read-only calibration probe")

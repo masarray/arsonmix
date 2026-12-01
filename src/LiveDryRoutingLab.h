@@ -1718,10 +1718,10 @@ public:
     // CONTROL: only a genuinely different PDC reaches this graph path.
     // Same-PDC recovery stays within its existing processor/PCM owner.
     bool serviceRuntimeLatencyReplacement(bool outputsDisarmed) {
-        if(!outputsDisarmed)return false;
         using namespace armix::mixer;
         const auto ep=epoch(),rev=nativeAccepted_.pcmRevision,roster=nativeAccepted_.graph.roster.revision();
         if(!channelIdPhysicalPcmActive()||!ready()||!nativeAccepted_.fxOwners)return false;
+        if(!outputsDisarmed&&!nativePublisher_.canRetimeLatency(ep,rev))return false;
         for(const auto& row:nativeAccepted_.graph.roster.channels()){
             if(!rackFileTargetCurrent(ep,rev,roster,row.id))continue;
             const auto count=nativeAccepted_.fxOwners->insertCount(row.id);
@@ -1732,8 +1732,9 @@ public:
                 auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(old->processor.get());
                 if(!proxy||!proxy->latencyReplacementRequired())continue;
                 try {
-                    auto replacement=proxy->takeLatencyReplacement(outputsDisarmed);
+                    auto replacement=proxy->takeLatencyReplacement();
                     if(!replacement)continue;
+                    auto* recovery=replacement.get();
                     auto lease=std::make_shared<FxGraph::FxInstance>(std::move(replacement),
                         old->catalogId,old->name,Block::hardFrameLimit,old->instanceId);
                     lease->bypassRequested.store(old->bypassRequested.load(std::memory_order_acquire),std::memory_order_release);
@@ -1756,7 +1757,9 @@ public:
                     const auto committed=nativePublisher_.commit(nativeAccepted_.graph.roster,nativeAccepted_.graph.request,
                         rev,ep,epoch(),outputsDisarmed,std::move(fx),false,!outputsDisarmed,nullptr,nullptr,
                         !outputsDisarmed,{},0,{},false,false,false,
-                        RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
+                        RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep),
+                        outputsDisarmed?std::function<void(int)>{}:
+                            std::function<void(int)>{[recovery](int frames){recovery->prepareRecoveryRetimeHold(frames);}});
                     if(!committed.ok())return false;
                     nativeAccepted_.fxOwners=std::move(owner);nativeAccepted_.pcmRevision=committed.revision;
                     reapplyExternalOutputsSameEpoch();nativeStructureLive_=true;

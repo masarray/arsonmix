@@ -632,7 +632,7 @@
   window.ArSonSoundPadChannelIdentity=id=>{
     const local=uiByNativeId.get(id);
     const track=local===undefined?null:scope?.tracks?.find(t=>t.id===local);
-    return track&&nativeIdFor(track)===id?{number:"CH "+String(local).padStart(2,"0"),name:track.name,color:track.color}:null;
+    return track&&nativeIdFor(track)===id?{number:"CH "+String(local).padStart(2,"0"),name:track.name,color:track.color,icon:track.icon||"♬"}:null;
   };
   const activeView=()=>logicalView||controller?.state()?.current;
   // One exact handoff for retained FX actions. The selected operation is
