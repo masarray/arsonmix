@@ -274,13 +274,14 @@ public:
                 if(drain.fenced)note("MIDI controller disconnected or overloaded. Enable it again.");
                 if(coordinator_.phase()!=before){
                     dirty_=true;
-                    if(coordinator_.phase()==LearnPhase::candidate)note("Already assigned. Replace or cancel.");
+                    if(coordinator_.phase()==LearnPhase::candidate){lastArmMs_=now;note("Already assigned. Replace or cancel.");}
                 }
             }
         }else {
             if(pump_.discard(now).fenced)note("MIDI controller disconnected or overloaded. Enable it again.");
         }
-        if(coordinator_.phase()==LearnPhase::armed&&now>=lastArmMs_&&now-lastArmMs_>30000){
+        if((coordinator_.phase()==LearnPhase::armed||coordinator_.phase()==LearnPhase::candidate)&&
+           now>=lastArmMs_&&now-lastArmMs_>30000){
             (void)coordinator_.cancel();note("MIDI Learn timed out. Try again.");
         }
         savePending();
@@ -322,13 +323,20 @@ public:
                 Descriptor* d=nullptr;uint64_t replace=0;
                 if(action=="learn"){if(auto t=parseToken(p.getProperty("target",{})))d=descriptor(*t);}
                 else if(mapping)for(const auto& m:coordinator_.accepted().entries())if(m.id==*mapping){d=descriptor(m.target);replace=m.id;break;}
-                if(allowed_&&d&&d->admitted&&coordinator_.phase()==LearnPhase::idle){
-                    ok=coordinator_.arm(d->target,pump_.watermarks(),replace);if(ok){lastArmMs_=now;note("Move your controller.");}
+                const auto rawDevice=p.getProperty("device",{});
+                const auto selected=parseToken(rawDevice);
+                const bool validSelection=rawDevice.isVoid()||(selected&&*selected&&deviceReady(*selected));
+                if(validSelection&&allowed_&&d&&d->admitted&&coordinator_.phase()==LearnPhase::idle){
+                    ok=coordinator_.arm(d->target,pump_.watermarks(),replace,selected.value_or(0));
+                    if(ok){lastArmMs_=now;note("Move your controller.");}
                 }err="Move ended or controller unavailable. Try again.";
             }else if(action=="remove"&&mapping){
                 if(coordinator_.remove(*mapping,coordinator_.revision())){editRequest_=req;savePending();return;}
             }else if(action=="replace"){
-                if(coordinator_.replaceConflict()==LearnCoordinator::Result::pending){editRequest_=req;savePending();return;}
+                const auto* d=descriptor(coordinator_.learningTarget());
+                if(allowed_&&d&&d->admitted&&coordinator_.replaceConflict()==LearnCoordinator::Result::pending){
+                    editRequest_=req;savePending();return;
+                }
             }
         }
         ack(req,ok,ok?message_:err);dirty_=true;
@@ -362,6 +370,8 @@ public:
             auto* d=descriptor(m.target);if(!d)d=ensure(m.target,"Unavailable · "+token(m.target.channel)+" · "+suffix(m.target.param));
             if(!d)continue;
             auto x=object();put(x,"id",token(m.id));put(x,"device",token(m.source.binding));put(x,"target",token(d->id));
+            const auto identity=identities_.find(m.source.binding);
+            if(identity!=identities_.end())put(x,"deviceLabel",identity->second.name.substring(0,128));
             put(x,"label",d->label);put(x,"hardware",juce::String(m.source.family==Family::cc?"CC ":"Note ")+juce::String(int(m.source.number))+" · Ch "+juce::String(int(m.source.channel)+1));
             put(x,"mode",binary(m.target.param)?"Toggle":"Pickup");
             put(x,"status",!d->admitted?"Target unavailable":!deviceReady(m.source.binding)?"Disconnected":coordinator_.tracking(m.source)?"Active":"Waiting for pickup");ms.add(x);

@@ -17,18 +17,22 @@
    const unique=a=>new Set(a.map(x=>x.id)).size===a.length;
    if(!raw.devices.every(d=>d&&id(d.id)&&d.id!=="0"&&label(d.label)&&typeof d.connected==="boolean"&&typeof d.enabled==="boolean")||!unique(raw.devices))return old;
    if(!raw.targets.every(t=>t&&id(t.id)&&t.id!=="0"&&label(t.label)&&typeof t.admitted==="boolean")||!unique(raw.targets))return old;
-   if(!raw.mappings.every(m=>m&&id(m.id)&&m.id!=="0"&&id(m.device)&&id(m.target)&&label(m.hardware)&&label(m.label)&&modes.includes(m.mode)&&states.includes(m.status))||!unique(raw.mappings))return old;
+   if(!raw.mappings.every(m=>m&&id(m.id)&&m.id!=="0"&&id(m.device)&&id(m.target)&&label(m.hardware)&&label(m.label)&&(m.deviceLabel===undefined||label(m.deviceLabel))&&modes.includes(m.mode)&&states.includes(m.status))||!unique(raw.mappings))return old;
    return {...raw,devices:raw.devices.map(x=>({...x})),targets:raw.targets.map(x=>({...x})),mappings:raw.mappings.map(x=>({...x}))};
  }
  function command(model,requestId,action,payload={}){
    if(!id(requestId)||requestId==="0"||!["list","enable","learn","cancel","remove","relearn","replace"].includes(action))return null;
    if(action==="enable"&&!model.devices.some(d=>d.id===payload.device&&d.connected))return null;
-   if(action==="learn"&&(!model.targets.some(t=>t.id===payload.target&&t.admitted)||model.phase==="pending"||!model.devices.some(d=>d.connected&&d.enabled)))return null;
-   if(["remove","relearn"].includes(action)&&(!model.mappings.some(m=>m.id===payload.mapping)||model.phase==="pending"))return null;
+   const capturing=action==="learn"||action==="relearn";
+   if(capturing&&(model.phase!=="idle"||!model.devices.some(d=>d.connected&&d.enabled&&(payload.device===undefined||d.id===payload.device))))return null;
+   if(action==="learn"&&!model.targets.some(t=>t.id===payload.target&&t.admitted))return null;
+   if(["remove","relearn"].includes(action)&&(!model.mappings.some(m=>m.id===payload.mapping)||model.phase!=="idle"))return null;
+   if(action==="relearn"&&!model.targets.some(t=>t.id===model.mappings.find(m=>m.id===payload.mapping)?.target&&t.admitted))return null;
    if(action==="cancel"&&model.phase==="pending")return null;
    if(action==="replace"&&model.phase!=="candidate")return null;
    return {schemaVersion:1,requestId,action,expectedSessionId:model.session,expectedMappingRevision:model.revision,expectedContextEpoch:model.context,payload};
  }
- const filter=(model,query,device="")=>{const q=query.trim().toLowerCase();return model.mappings.filter(m=>(!device||m.device===device)&&[m.hardware,m.label,m.mode,m.status].some(s=>s.toLowerCase().includes(q)));};
- return Object.freeze({empty,accept,command,filter});
+ const deviceName=(model,m)=>m.deviceLabel||model.devices.find(d=>d.id===m.device)?.label||"Unknown controller";
+ const filter=(model,query,device="")=>{const q=query.trim().toLowerCase();return model.mappings.filter(m=>(!device||m.device===device)&&[m.hardware,m.label,m.mode,m.status,deviceName(model,m)].some(s=>s.toLowerCase().includes(q)));};
+ return Object.freeze({empty,accept,command,filter,deviceName});
 });

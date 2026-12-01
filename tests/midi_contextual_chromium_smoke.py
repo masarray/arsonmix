@@ -97,6 +97,33 @@ def main():
         req=last("enable");accept(req,devices=[{"id":"1","label":"Test MIDI","connected":True,"enabled":True}])
         req=last("learn");assert req["payload"]["target"]=="11"
         accept(req,phase="armed",target="11")
+        # Close quick Learn, then exercise actual manager with two devices.
+        page.keyboard.press("Escape");req=last("cancel");accept(req,phase="idle",target="")
+        expect(card).to_be_hidden()
+        publish(devices=[{"id":"1","label":"Controller A","connected":True,"enabled":True},{"id":"2","label":"Controller B","connected":True,"enabled":True}],
+                mappings=[{"id":"51","device":"1","target":"11","hardware":"CC 7","label":"CH03 Fader","mode":"Pickup","status":"Active"},
+                          {"id":"52","device":"2","target":"13","hardware":"Note 48","label":"CH03 Mute","mode":"Toggle","status":"Active"}])
+        page.locator("#armixMidiManagerOpen").evaluate("(el)=>el.click()")
+        manager=page.locator("#armixMidiManagerHost")
+        expect(manager).to_be_visible()
+        rows=manager.locator("tbody tr")
+        expect(rows).to_have_count(2)
+        manager.get_by_label("MIDI device").select_option("2")
+        expect(rows).to_have_count(2)
+        manager.get_by_label("Find mapping").fill("Controller A")
+        expect(rows).to_have_count(1)
+        manager.get_by_label("Find mapping").fill("")
+        manager.get_by_label("Mixer target").select_option("12")
+        manager.get_by_role("button",name="Learn",exact=True).click()
+        req=last("learn");assert req["payload"]=={"target":"12","device":"2"}
+        accept(req,phase="armed",target="12")
+        manager.get_by_role("button",name="Cancel",exact=True).click()
+        req=last("cancel");accept(req,phase="idle",target="")
+        publish(devices=[{"id":"1","label":"Controller A","connected":True,"enabled":True},{"id":"2","label":"Controller B","connected":False,"enabled":False}])
+        expect(rows).to_have_count(2)
+        expect(manager.get_by_role("button",name="Learn",exact=True)).to_be_disabled()
+        rows.last.click();expect(manager.get_by_role("button",name="Remove",exact=True)).to_be_enabled()
+        manager.get_by_role("button",name="Close MIDI manager").click()
         output=ROOT/"midi-visual-evidence";output.mkdir(exist_ok=True)
         page.screenshot(path=str(output/"approved-mixer-contextual-learn.png"))
         assert not errors,errors

@@ -130,7 +130,7 @@
      });
    }
    function arm(t,action="learn",mapping=""){
-     const now=currentTarget(t);if(!now||pending||uncertain||model.phase==="pending")return;
+     const now=currentTarget(t);if(!now||pending||uncertain||model.phase!=="idle")return;
      show(now);
      if(!ready()){resume={target:now,action,mapping};paint();return;}
      resume=null;send(action,action==="relearn"?{mapping}:{target:now.id}).then(r=>{if(!r.ok&&!card.hidden)status.textContent=r.message||"Learn was rejected.";});
@@ -172,7 +172,7 @@
      }
      if(old.phase!=="idle"&&model.phase==="idle"&&!resume){
        // A successful durable native readback ends the capture without Apply.
-       if(!model.message.startsWith("Mapping not saved"))hide();
+       if(!model.message.startsWith("Mapping not saved")&&!model.message.startsWith("MIDI Learn timed out"))hide();
      }
      for(const fn of observers)fn(model);
      if(resume&&!pending&&ready()&&!uncertain){const r=resume;resume=null;arm(r.target,r.action,r.mapping);}

@@ -101,7 +101,11 @@ int main(){
     const auto home=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("arsonmix-midi-host","",false);
     assert(home.createDirectory().wasOk());
     {
-        Rig r(home);r.start();r.learn("SET_FADER");
+        Rig r(home);r.start();
+        auto unavailable=object();put(unavailable,"target",r.target("SET_FADER"));put(unavailable,"device",token(999));
+        r.cmd("learn",unavailable);r.tick();assert(r.phase("idle")&&!r.acks.empty()&&!bool(r.acks.back().getProperty("ok",false)));
+        auto input=object();put(input,"target",r.target("SET_FADER"));put(input,"device",token(deviceBinding(info)));
+        r.cmd("learn",input);r.until([&]{return r.phase("armed");});
         r.cc(20);r.cc(30);r.until([&]{return r.mappings()==1&&r.phase("idle");});
         assert(r.e.writes==0&&r.e.scalar.gain==1);
         assert(home.getChildFile("midi-local-sessions").getChildFile(r.uuid+".json").existsAsFile());
@@ -112,7 +116,9 @@ int main(){
         r.note(0);r.tick();
         const auto before=r.e.scalar.gain;r.learn("SET_PAN");r.cc(40);r.cc(50);
         r.until([&]{return r.phase("candidate");});assert(r.e.scalar.gain==before&&r.e.scalar.pan==0);
-        r.cmd("cancel");r.until([&]{return r.phase("idle");});assert(r.mappings()==2);
+        // A forgotten conflict prompt expires, without replacing either map.
+        r.now+=30001;r.tick();assert(r.phase("idle")&&r.mappings()==2);
+        assert(r.view.getProperty("message",{}).toString().contains("timed out"));
         // Old queued fader event during temporary device/graph transition
         // must be discarded without closing the MIDI port or altering gain.
         r.cc(127);r.allowed=false;r.tick();r.allowed=true;r.tick();

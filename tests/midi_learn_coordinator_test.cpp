@@ -63,5 +63,32 @@ int main(){
     assert(held.receive({m,1,4,127},1,4,q)==R::ignored&&q.writes==0);
     assert(held.receive({m,1,5,0},1,5,q)==R::ignored);
     assert(held.receive({m,1,6,127},1,6,q)==R::performed&&q.writes==1);
+    // Explicit Learn input: B's live mapped controls are not captured by A.
+    LearnCoordinator selected;Registry two;Port live;
+    Source b{2,0,10,Family::cc},late{3,0,7,Family::cc};
+    assert(two.upsert({1,b,live.pan})==Edit::ok);
+    assert(selected.activate(1,1,0,two)&&selected.attach(1,1)&&selected.attach(2,2));
+    assert(!selected.arm(live.fader,{{1,1,0},{2,2,0}},0,99));
+    assert(selected.arm(live.fader,{{1,1,0},{2,2,0}},0,1));
+    assert(!selected.arm(live.mute,{{1,1,0},{2,2,0}},0,2));
+    assert(selected.attach(3,3));
+    assert(selected.receive({late,3,1,20},1,1,live)==R::performed);
+    assert(selected.receive({late,3,2,40},1,2,live)==R::performed);
+    assert(selected.phase()==LearnPhase::armed);
+    assert(selected.receive({b,2,1,0},1,3,live)==R::performed);
+    assert(selected.receive({b,2,2,64},1,4,live)==R::performed);
+    selected.flush(live);
+    assert(selected.receive({b,2,3,127},1,5,live)==R::performed);
+    selected.flush(live);assert(live.p.value==1);
+    assert(selected.receive({f,1,1,20},1,6,live)==R::observing);
+    assert(selected.receive({f,1,2,40},1,7,live)==R::pending);
+    const auto captured=selected.candidate(*selected.ticket());
+    assert(captured&&std::any_of(captured->entries().begin(),captured->entries().end(),[&](const Mapping& m){return m.source==f&&m.target==live.fader;}));
+    assert(selected.complete(*selected.ticket(),true)==CommitResult::applied);
+    selected.tick(200);
+    assert(selected.arm(live.mute,{{1,1,2},{2,2,3},{3,3,2}},0,1));
+    assert(selected.detach(1,1)&&selected.phase()==LearnPhase::idle);
+    assert(selected.arm(live.mute,{{2,2,3},{3,3,2}},0,2));
+    assert(selected.attach(2,4)&&selected.phase()==LearnPhase::idle);
     std::cout<<"MIDI Learn coordinator transaction and performance contracts PASS\n";
 }

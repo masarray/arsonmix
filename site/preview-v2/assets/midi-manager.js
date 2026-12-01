@@ -37,33 +37,40 @@
      const d=model.devices.find(x=>x.id===device);
      if(!d&&model.devices.length===1)device=model.devices[0].id;
      else if(!d)device="";
-     opts(dev,model.devices,device,"Select controller");
+     opts(dev,model.devices,device,"Any enabled controller");
      const current=model.devices.find(x=>x.id===device);
-     status.textContent=current?(current.connected?(current.enabled?"Ready":"Detected"):"Disconnected"):"No device";
-     status.dataset.ready=String(!!(current?.connected&&current.enabled));
+     const captureReady=device?!!(current?.connected&&current.enabled):model.devices.some(x=>x.connected&&x.enabled);
+     status.textContent=current?(current.connected?(current.enabled?"Ready":"Detected"):"Disconnected"):captureReady?"Any ready":"No device";
+     status.dataset.ready=String(captureReady);
      enable.disabled=!!pending||!current?.connected||current.enabled;
      enable.textContent=current?.enabled?"Enabled":"Enable";
      const remembered=target.value;opts(target,model.targets,remembered,"Select mixer control");
-     arm.disabled=!!pending||model.phase!=="idle"||!target.value||!model.devices.some(x=>x.connected&&x.enabled);
+     arm.disabled=!!pending||model.phase!=="idle"||!model.targets.some(t=>t.id===target.value&&t.admitted)||!captureReady;
      cancel.disabled=!!pending||model.phase==="idle"||model.phase==="pending";
      replace.hidden=model.phase!=="candidate";replace.disabled=!!pending;
      arm.textContent=model.phase==="armed"?"Listening…":model.phase==="pending"?"Saving…":"Learn";
      panel.dataset.phase=model.phase;arm.classList.toggle("on",model.phase==="armed");arm.classList.toggle("primary",model.phase==="idle"&&!arm.disabled);enable.classList.toggle("on",!!current?.enabled);
      const fallback=model.phase==="armed"?"Move a fader, knob or button":model.phase==="pending"?"Saving mapping…":"Select a control, then move your hardware.";
      notice.textContent=pending?"Waiting for host…":model.message||fallback;
-     const visible=vm.filter(model,query,device);
+     // Device selects Learn input, not registry visibility. Search may
+     // include the controller name; disconnected assignments stay editable.
+     const visible=vm.filter(model,query);
+     const multi=new Set([...model.devices.map(d=>d.id),...model.mappings.map(m=>m.device)]).size>1;
      count.textContent=visible.length+" mapping"+(visible.length===1?"":"s");
      const wanted=new Set(visible.map(m=>m.id));
      for(const [id,row] of rows)if(!wanted.has(id)){row.remove();rows.delete(id);}
      let position=tbody.firstElementChild;
      for(const m of visible){
        let row=rows.get(m.id);if(!row){row=make("tr");row.dataset.id=m.id;row.tabIndex=0;for(let i=0;i<4;i++)row.append(make("td"));rows.set(m.id,row);}
-       [m.hardware,m.label,m.mode,m.status].forEach((s,i)=>{if(row.cells[i].textContent!==s)row.cells[i].textContent=s;});
-       row.cells[3].dataset.state=m.status;row.cells[0].title=m.hardware;row.cells[1].title=m.label;row.cells[3].title=m.status;row.dataset.selected=String(selected===m.id);row.setAttribute("aria-selected",String(selected===m.id));
+       const source=vm.deviceName(model,m),hardware=multi?m.hardware+" · "+source:m.hardware;
+       [hardware,m.label,m.mode,m.status].forEach((s,i)=>{if(row.cells[i].textContent!==s)row.cells[i].textContent=s;});
+       row.cells[3].dataset.state=m.status;row.cells[0].title=source+" · "+m.hardware;row.cells[1].title=m.label;row.cells[3].title=m.status;row.dataset.selected=String(selected===m.id);row.setAttribute("aria-selected",String(selected===m.id));
        if(row!==position)tbody.insertBefore(row,position);position=row.nextElementSibling;
      }
      if(!wanted.has(selected))selected="";
-     relearn.disabled=remove.disabled=!!pending||!selected||model.phase!=="idle";
+     remove.disabled=!!pending||!selected||model.phase!=="idle";
+     const entry=model.mappings.find(m=>m.id===selected);
+     relearn.disabled=remove.disabled||!captureReady||!model.targets.some(t=>t.id===entry?.target&&t.admitted);
      hint.textContent=selected?"Mapping selected":"Select a mapping to edit";
    }
    function send(action,payload){
@@ -77,14 +84,15 @@
        if(!result||result.ok!==true)notice.textContent=result?.message||"Request not applied. Refresh and retry.";
      },()=>{if(!signal.aborted&&pending===cmd.requestId){pending=null;render();notice.textContent="Host unavailable. Reopen MIDI settings to retry.";}});
    }
-   dev.addEventListener("change",()=>{device=dev.value;selected="";render();},{signal});
+   dev.addEventListener("change",()=>{device=dev.value;render();},{signal});
    target.addEventListener("change",render,{signal});
    search.addEventListener("input",()=>{query=search.value;render();},{signal});
    enable.addEventListener("click",()=>send("enable",{device}),{signal});
-   arm.addEventListener("click",()=>send("learn",{target:target.value}),{signal});
+   const learnPayload=p=>device?{...p,device}:p;
+   arm.addEventListener("click",()=>send("learn",learnPayload({target:target.value})),{signal});
    cancel.addEventListener("click",()=>send("cancel",{}),{signal});
    replace.addEventListener("click",()=>send("replace",{}),{signal});
-   relearn.addEventListener("click",()=>send("relearn",{mapping:selected}),{signal});
+   relearn.addEventListener("click",()=>send("relearn",learnPayload({mapping:selected})),{signal});
    remove.addEventListener("click",()=>send("remove",{mapping:selected}),{signal});
    function selectRow(e){const row=e.target.closest("tr[data-id]");if(row){selected=row.dataset.id;render();}}
    tbody.addEventListener("click",selectRow,{signal});

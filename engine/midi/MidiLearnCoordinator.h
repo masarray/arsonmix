@@ -11,7 +11,7 @@ public:
     enum class Result { ignored, performed, observing, captured, conflict, pending, rejected };
     struct Fence {uint64_t binding=0,generation=0,sequence=0;};
 private:
-    struct Endpoint {uint64_t binding=0,generation=0,last=0,floor=0;bool online=false;};
+    struct Endpoint {uint64_t binding=0,generation=0,last=0,floor=0;bool online=false,learnEligible=false;};
     std::array<Endpoint,16> endpoints_{};
     Learn learn_;
     Runtime runtime_;
@@ -24,6 +24,11 @@ private:
     Endpoint* endpoint(uint64_t binding)noexcept{
         for(auto& p:endpoints_)if(p.binding==binding)return &p;
         return nullptr;
+    }
+    void cancelIfNoEligibleEndpoint()noexcept{
+        if(!ticket_&&learn_.phase()==LearnPhase::armed&&
+           std::none_of(endpoints_.begin(),endpoints_.end(),[](const Endpoint& e){return e.online&&e.learnEligible;}))
+            learn_.cancel();
     }
     void release()noexcept{
         quarantine_.reset();quarantineGeneration_=0;releaseObserved_=false;runtime_.suppress({});
@@ -79,7 +84,8 @@ public:
         if(!p)for(auto& x:endpoints_)if(!x.binding){p=&x;break;}
         if(!p||generation<=p->generation||!runtime_.connect(binding,generation))return false;
         if(quarantine_&&quarantine_->binding==binding){if(!ticket_)learn_.cancel();release();}
-        *p={binding,generation,0,0,true};return true;
+        *p={binding,generation,0,0,true,false};
+        cancelIfNoEligibleEndpoint();return true;
     }
     // Context/STOP boundary: packets already queued under the old authority
     // are never replayed into a new session or device/graph context.
@@ -95,25 +101,34 @@ public:
         if(!p||!p->online||p->generation!=generation||!runtime_.fenceEndpoint(binding,generation))return false;
         *p={};
         if(quarantine_&&quarantine_->binding==binding){if(!ticket_)learn_.cancel();release();}
-        if(!ticket_&&learn_.phase()==LearnPhase::armed&&
-           std::none_of(endpoints_.begin(),endpoints_.end(),[](const Endpoint& e){return e.online;}))
-            learn_.cancel();
+        cancelIfNoEligibleEndpoint();
         return true;
     }
     // The endpoint owner takes the sequence watermark at the user's arm
     // request, so already-queued pre-Learn input cannot become a mapping.
-    bool arm(Target target,const std::vector<Fence>& floors,uint64_t replaceId=0)noexcept{
-        if(ticket_||needsReconcile_||quarantine_||target.session!=session_||!valid(target)||floors.size()>16)return false;
+    bool arm(Target target,const std::vector<Fence>& floors,uint64_t replaceId=0,uint64_t selectedBinding=0)noexcept{
+        if(ticket_||needsReconcile_||quarantine_||learn_.phase()!=LearnPhase::idle||
+           target.session!=session_||!valid(target)||floors.size()>16)return false;
+        // Snapshot eligible endpoint generations at arm time. A device
+        // connected/reopened later cannot steal a capture already in flight.
+        // Zero means any currently enabled controller (context menu).
         bool any=false;
-        for(auto& p:endpoints_)if(p.online){
+        for(const auto& p:endpoints_)if(p.online&&(!selectedBinding||p.binding==selectedBinding)){
             const auto it=std::find_if(floors.begin(),floors.end(),[&](const Fence& f){return f.binding==p.binding&&f.generation==p.generation;});
             if(it==floors.end())return false;
-            p.floor=std::max(p.last,it->sequence);any=true;
+            any=true;
         }
         if(!any)return false;
         if(replaceId&&std::none_of(accepted().entries().begin(),accepted().entries().end(),[&](const Mapping& m){
             return m.id==replaceId&&m.target==target;}))return false;
         if(!learn_.arm(target,context_,learnSerial_))return false;
+        for(auto& p:endpoints_){
+            p.learnEligible=p.online&&(!selectedBinding||p.binding==selectedBinding);
+            if(p.learnEligible){
+                const auto it=std::find_if(floors.begin(),floors.end(),[&](const Fence& f){return f.binding==p.binding&&f.generation==p.generation;});
+                p.floor=std::max(p.last,it->sequence);
+            }
+        }
         replacing_=replaceId;return true;
     }
     bool cancel()noexcept{
@@ -181,7 +196,7 @@ public:
             return Result::ignored;
         }
         if(needsReconcile_)return Result::ignored;
-        if(learn_.phase()==LearnPhase::armed&&compatible(e)){
+        if(learn_.phase()==LearnPhase::armed&&p->learnEligible&&compatible(e)){
             if(e.sequence<=p->floor||learnSerial_==UINT64_MAX)return Result::ignored;
             auto learned=e;learned.sequence=++learnSerial_;
             if(!learn_.observe(learned,context_))return Result::observing;
