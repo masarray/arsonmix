@@ -26,6 +26,12 @@ int main() {
         0x74,6,2,"original-instance","vendor-vst3-class|uid",
         "vst3-param-id-27","Stereo Width"};
     assert(Registry::valid(param));
+    Mapping pad{"pad-20","APP","","","TRIGGER_SOUND_PAD",0x7b,0};
+    pad.pad=19;
+    auto padPlan=armix::hotkey::NativeHotkeyCommandPlan::planRegistration(Registry::encode(pad),{},{});
+    assert(padPlan.error.isEmpty() && padPlan.mapping.pad==19);
+    pad.vk=0x20;assert(!Registry::valid(pad));
+    pad.vk=0x7b;pad.pad=20;assert(!Registry::valid(pad));
     Mapping decodedParam;
     assert(Registry::decode(Registry::encode(param),decodedParam));
     assert(decodedParam.catalogId==param.catalogId);

@@ -20,6 +20,15 @@ function Classify-StartupEvidence([string]$evidence, [string]$osSupport,
             Action='Use Start Menu > ArSonMix Support > Repair ArSonMix or reinstall the verified x64 setup. Keep Studio/.smix data.'
         }
     }
+    # STATUS_ILLEGAL_INSTRUCTION is evidence of an invalid instruction, not
+    # proof of an unsupported CPU: the faulting module may be a plug-in,
+    # driver, browser or host. Never gate launch on this diagnostic.
+    if ($evidence -match '(?i)\b(?:0x)?c000001d\b|\bSTATUS_ILLEGAL_INSTRUCTION\b') {
+        return [pscustomobject]@{
+            Code='ILLEGAL_INSTRUCTION_SUSPECTED'
+            Action='Match event timestamp and faulting module with this executable SHA256. Record CPU model and architecture; support must check host and dependency instruction-set compatibility. Do not assume a CPU upgrade is required.'
+        }
+    }
     # An error mentioning VCRUNTIME is not proof that the statically linked
     # ArSonMix EXE needs VC++ redistributables. Record the exact fault module.
     if ($evidence -match '(?i)(?:vcruntime\d*[a-z0-9_-]*|msvcp\d+[a-z0-9_-]*|ucrtbased)\.dll|Microsoft\.VC\d+\.CRT') {
@@ -81,6 +90,10 @@ if ($PolicySelfTest) {
     # network, VST, installer or user documents are accessed here.
     Assert-DiagnosticCategory '' 'UNSUPPORTED' $true $true '' 'UNSUPPORTED_WINDOWS'
     Assert-DiagnosticCategory '' 'SUPPORTED' $false $true '' 'HOST_EXE_MISSING'
+    Assert-DiagnosticCategory 'Faulting application name: ArSonMix.exe, Exception code: 0xc000001d' 'SUPPORTED' $true $true '' 'ILLEGAL_INSTRUCTION_SUSPECTED'
+    Assert-DiagnosticCategory 'Faulting module: Vendor.vst3, Exception code: C000001D' 'SUPPORTED' $true $true '' 'ILLEGAL_INSTRUCTION_SUSPECTED'
+    Assert-DiagnosticCategory 'STATUS_ILLEGAL_INSTRUCTION' 'SUPPORTED' $true $false '' 'ILLEGAL_INSTRUCTION_SUSPECTED'
+    Assert-DiagnosticCategory 'Exception code: 0xc000001d' 'UNSUPPORTED' $true $true '' 'UNSUPPORTED_WINDOWS'
     Assert-DiagnosticCategory 'Faulting module name: VCRUNTIME140_1.dll' 'SUPPORTED' $true $true '' 'VC_RUNTIME_RELATED_ERROR'
     Assert-DiagnosticCategory 'Dependent assembly Microsoft.VC140.CRT missing' 'SUPPORTED' $true $true '' 'VC_RUNTIME_RELATED_ERROR'
     Assert-DiagnosticCategory 'Faulting module: C:\VST3\Vendor.vst3\Contents\x86_64-win\Vendor.dll' 'SUPPORTED' $true $true '' 'THIRD_PARTY_PLUGIN_CRASH_SUSPECTED'
@@ -119,6 +132,22 @@ $lines = @(
     "Minimum Windows x64 build: 17763"
     "OS support: $osSupport"
 )
+# Informational only: no CPU model, core-count or memory admission gate.
+# Queries are bounded, best-effort, and occur only in this support tool.
+try {
+    $processors = @(Get-CimInstance -ClassName Win32_Processor -Property Name,Architecture,NumberOfCores,NumberOfLogicalProcessors -OperationTimeoutSec 5 -ErrorAction Stop)
+    foreach ($cpu in $processors) {
+        $lines += "CPU: $($cpu.Name.Trim()) | Architecture code: $($cpu.Architecture) | Cores: $($cpu.NumberOfCores) | Logical processors: $($cpu.NumberOfLogicalProcessors)"
+    }
+    if (-not $processors.Count) { $lines += 'CPU information: UNAVAILABLE' }
+} catch { $lines += 'CPU information: UNAVAILABLE' }
+try {
+    $computer = Get-CimInstance -ClassName Win32_ComputerSystem -Property TotalPhysicalMemory -OperationTimeoutSec 5 -ErrorAction Stop
+    if ($computer.TotalPhysicalMemory -gt 0) {
+        $lines += "Physical RAM (MiB): $([math]::Round($computer.TotalPhysicalMemory / 1MB))"
+    } else { $lines += 'Physical RAM: UNAVAILABLE' }
+} catch { $lines += 'Physical RAM: UNAVAILABLE' }
+$lines += 'CPU and RAM values are diagnostic observations, not launch eligibility thresholds.'
 if ($exe) {
     $lines += "Executable SHA256: $((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash)"
 } else {

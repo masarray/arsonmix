@@ -12,7 +12,7 @@
 namespace armix::midi {
 // Transport-neutral, non-PCM control plane. Device generation never reused.
 enum class Family : uint8_t { cc, note };
-enum class Param : uint8_t { fader, pan, mute, solo };
+enum class Param : uint8_t { fader, pan, mute, solo, fxRackBypass, fxSlotBypass, globalFxBypass };
 struct Source {
     uint64_t binding=0;
     uint8_t channel=0, number=0;
@@ -24,13 +24,15 @@ struct Source {
 struct Target {
     uint64_t session=0, channel=0;
     Param param=Param::fader;
+    uint64_t insert=0; // exact durable g5c numeric identity, never a slot
     bool operator==(const Target& b) const noexcept {
-        return session==b.session && channel==b.channel && param==b.param;
+        return session==b.session && channel==b.channel && param==b.param && insert==b.insert;
     }
 };
-inline bool binary(Param p) noexcept {return p==Param::mute||p==Param::solo;}
+inline bool binary(Param p) noexcept {return p==Param::mute||p==Param::solo||p==Param::fxRackBypass||p==Param::fxSlotBypass||p==Param::globalFxBypass;}
 inline bool valid(Target t) noexcept {
-    return t.session&&t.channel&&(t.param==Param::fader||t.param==Param::pan||binary(t.param));
+    return t.session&&t.channel&&(t.param==Param::fader||t.param==Param::pan||binary(t.param))&&
+        (t.param==Param::fxSlotBypass?t.insert>0&&t.insert<=999999999999999999ULL:t.insert==0);
 }
 inline bool valid(Source s) noexcept {
     return s.binding&&s.channel<16&&s.number<128&&

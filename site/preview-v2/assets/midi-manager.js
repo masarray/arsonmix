@@ -9,6 +9,7 @@
    const make=(tag,cls,txt)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(txt!==undefined)el.textContent=txt;return el;};
    const panel=make("section","am-midi-panel");panel.setAttribute("aria-label","MIDI & Control Surfaces");
    const bar=make("header","am-midi-head");bar.append(make("span","am-midi-accent"),make("span","am-midi-title","MIDI & Control Surfaces"),make("span","am-midi-caption-tag","REMOTE CONTROL"));
+   const summary=bar.querySelector(".am-midi-caption-tag");
    const close=make("button","am-midi-btn am-midi-close","×");close.setAttribute("aria-label","Close MIDI manager");bar.append(close);
    const deviceRow=make("div","am-midi-device-row"), dev=make("select","am-midi-select");dev.setAttribute("aria-label","MIDI device");
    const status=make("span","am-midi-device-status"),enable=make("button","am-midi-btn","Enable");
@@ -34,10 +35,12 @@
      }el.value=chosen;
    };
    function render(){
+     const connected=model.devices.filter(x=>x.connected).length, ready=model.devices.filter(x=>x.connected&&x.enabled).length;
+     summary.textContent=ready+" READY / "+connected+" CONNECTED";
      const d=model.devices.find(x=>x.id===device);
      if(!d&&model.devices.length===1)device=model.devices[0].id;
      else if(!d)device="";
-     opts(dev,model.devices,device,"Any enabled controller");
+     opts(dev,model.devices.map(x=>({...x,label:x.label+" · "+(!x.connected?"Disconnected":x.enabled?"Ready":"Detected")})),device,"Any enabled controller");
      const current=model.devices.find(x=>x.id===device);
      const captureReady=device?!!(current?.connected&&current.enabled):model.devices.some(x=>x.connected&&x.enabled);
      status.textContent=current?(current.connected?(current.enabled?"Ready":"Detected"):"Disconnected"):captureReady?"Any ready":"No device";

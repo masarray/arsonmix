@@ -8,7 +8,14 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
         uint64_t id=0;Target target;juce::String label;
         bool admitted=false,seen=false;double last=0;uint64_t revision=1;
     };
-    using Key=std::pair<uint64_t,Param>;
+    using Key=std::tuple<uint64_t,Param,uint64_t>;
+    static Key key(Target t){return {t.channel,t.param,t.insert};}
+    static Target target(uint64_t session,const Key& k){return {session,std::get<0>(k),std::get<1>(k),std::get<2>(k)};}
+    static uint64_t insertToken(const juce::var& v){
+        if(!v.isString())return 0;
+        const auto s=v.toString();if(!s.startsWith("g5c-"))return 0;
+        const auto n=parseToken(juce::var(s.substring(4)));return n&&*n<=999999999999999999ULL?*n:0;
+    }
     juce::File home_;
     LearnCoordinator coordinator_;
     EndpointPump pump_{coordinator_};
@@ -25,10 +32,11 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
     std::optional<MappingTicket> submitted_;
     std::optional<DeviceJob> queuedEnable_;
     std::set<uint64_t> autoAttempted_;
-    bool outputHold_=false;
+    bool outputHold_=false,autoReconnect_=true;
+    juce::String seedUuid_;juce::var seed_;
     std::vector<juce::var> acks_;
-    static const char* op(Param p){switch(p){case Param::fader:return "SET_FADER";case Param::pan:return "SET_PAN";case Param::mute:return "SET_MUTE";case Param::solo:return "SET_SOLO";}return "";}
-    static const char* suffix(Param p){switch(p){case Param::fader:return "Fader";case Param::pan:return "Pan";case Param::mute:return "Mute";case Param::solo:return "Solo";}return "";}
+    static const char* op(Param p){switch(p){case Param::fader:return "SET_FADER";case Param::pan:return "SET_PAN";case Param::mute:return "SET_MUTE";case Param::solo:return "SET_SOLO";case Param::fxRackBypass:return "SET_FX_RACK_BYPASS";case Param::fxSlotBypass:return "SET_FX_SLOT_BYPASS";case Param::globalFxBypass:return "SET_GLOBAL_FX_BYPASS";}return "";}
+    static const char* suffix(Param p){switch(p){case Param::fader:return "Fader";case Param::pan:return "Pan";case Param::mute:return "Mute";case Param::solo:return "Solo";case Param::fxRackBypass:return "FX Rack Power";case Param::fxSlotBypass:return "FX Insert Power";case Param::globalFxBypass:return "Global FX Power";}return "";}
     static const char* phase(LearnPhase p){switch(p){case LearnPhase::armed:return "armed";case LearnPhase::candidate:return "candidate";case LearnPhase::pending:return "pending";default:return "idle";}}
     void note(const juce::String& msg){message_=msg;dirty_=true;}
     void ack(const juce::String& request,bool ok,const juce::String& msg={}){
@@ -45,19 +53,19 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
     }
     Descriptor* descriptor(Target t){
         if(t.session!=session_)return nullptr;
-        const auto it=targets_.find({t.channel,t.param});return it==targets_.end()?nullptr:&it->second;
+        const auto it=targets_.find(key(t));return it==targets_.end()?nullptr:&it->second;
     }
     Descriptor* descriptor(uint64_t id){
         const auto it=targetIds_.find(id);if(it==targetIds_.end())return nullptr;
-        return descriptor(Target{session_,it->second.first,it->second.second});
+        return descriptor(target(session_,it->second));
     }
     Descriptor* ensure(Target t,const juce::String& label){
         if(auto* d=descriptor(t))return d;
         if(targets_.size()>=2048)return nullptr;
-        Key key{t.channel,t.param};
-        auto [it,ok]=targets_.emplace(key,Descriptor{++descriptorSerial_,t,label});
+        const auto k=key(t);
+        auto [it,ok]=targets_.emplace(k,Descriptor{++descriptorSerial_,t,label});
         if(!ok)return nullptr;
-        targetIds_.emplace(it->second.id,key);dirty_=true;return &it->second;
+        targetIds_.emplace(it->second.id,k);dirty_=true;return &it->second;
     }
     bool trusted(const DeviceRow& d)const{
         const auto it=identities_.find(d.id);return it==identities_.end()||sameDevice(it->second,d.info);
@@ -114,7 +122,7 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
         }else if(r->uuid==wantedUuid_&&r->session==session_){
             loadFailed_=!r->ok;loaded_=r->ok&&coordinator_.activate(session_,context_,r->revision,r->rows);
             if(loaded_){
-                loadedUuid_=r->uuid;
+                loadedUuid_=r->uuid;autoReconnect_=r->autoReconnect;
                 autoAttempted_.clear();identities_.clear();
                 for(const auto& d:devices_)if(d.inbox&&d.inbox->ready())identities_.emplace(d.id,d.info);
                 // Loaded exact identity overrides any untrusted current port.
@@ -141,7 +149,9 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
         std::optional<MixerScalar> scalar(Target t){
             auto* d=host.descriptor(t);
             if(!host.allowed_||!host.loaded_||!d||!d->admitted)return {};
-            auto s=engine.nativeMidiScalar(typename Engine::MidiChannelId{t.channel});
+            auto s=(t.param==Param::fxSlotBypass||t.param==Param::globalFxBypass)?
+                engine.nativeMidiFxScalar(typename Engine::MidiChannelId{t.channel},t.param,t.insert):
+                engine.nativeMidiScalar(typename Engine::MidiChannelId{t.channel});
             if(!s||s->epoch!=host.epoch_||s->graph!=host.graph_||s->roster!=host.roster_)return {};
             return s;
         }
@@ -165,6 +175,13 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
 public:
     explicit BasicNativeMidiHost(juce::File home):home_(std::move(home)){acks_.reserve(32);}
     ~BasicNativeMidiHost(){shutdown();}
+    void importPortable(const juce::String& uuid,const juce::var& data){
+        // Only called after the workspace Open has committed. Disk validation
+        // and missing-file seed happen on the existing serialized I/O lane.
+        if(!shutdown_&&sessionUuid(uuid)&&data.isObject()){
+            requested_=true;seedUuid_=uuid;seed_=data;loadFailed_=false;
+        }
+    }
     bool requested()const noexcept{return requested_;}
     bool active()const noexcept{return requested_&&!shutdown_;}
     int cadenceMs()const noexcept{return pump_.active()||storeBusy_||queuedEnable_||!enableRequest_.isEmpty()?10:100;}
@@ -195,21 +212,39 @@ public:
         const auto supported=cap.getProperty("supportedOps",{});const auto* ops=supported.getArray();
         if(ops)for(const auto& row:*arr){
             const auto id=parseToken(row.getProperty("id",{}));const auto role=row.getProperty("role",{}).toString();
-            if(!id||!*id||(role!="INPUT"&&role!="GROUP"&&role!="FX_RETURN"))continue;
-            const auto live=engine.nativeMidiScalar(typename Engine::MidiChannelId{*id});
+            if(!id||!*id||(role!="INPUT"&&role!="GROUP"&&role!="FX_RETURN"&&role!="MAIN"))continue;
+            const auto channel=typename Engine::MidiChannelId{*id};
+            const auto fresh=[&](const auto& s){return s&&s->epoch==epoch_&&s->graph==graph_&&s->roster==roster_;};
+            if(role=="MAIN"){
+                const auto global=engine.nativeMidiFxScalar(channel,Param::globalFxBypass,0);
+                if(fresh(global)&&global->fxBypassAvailable&&snapshot.getProperty("globalFxBypassed",{}).isBool())
+                    liveTargets.emplace(Key{*id,Param::globalFxBypass,0},"Global FX Power");
+            }
+            const auto inserts=row.getProperty("inserts",{});
+            if(const auto* slots=inserts.getArray())for(const auto& slot:*slots){
+                const auto insert=insertToken(slot.getProperty("id",{}));
+                if(!insert||!slot.getProperty("bypassed",{}).isBool())continue;
+                const auto fx=engine.nativeMidiFxScalar(channel,Param::fxSlotBypass,insert);
+                if(fresh(fx)&&fx->fxBypassAvailable)
+                    liveTargets.emplace(Key{*id,Param::fxSlotBypass,insert},
+                        (row.getProperty("name",{}).toString()+" · "+slot.getProperty("name",{}).toString()+" · Power").substring(0,128));
+            }
+            if(role=="MAIN")continue;
+            const auto live=engine.nativeMidiScalar(channel);
             if(!live||live->epoch!=epoch_||live->graph!=graph_||live->roster!=roster_)continue;
-            for(auto p:{Param::fader,Param::pan,Param::mute,Param::solo})if(ops->contains(juce::var(op(p)))){
+            for(auto p:{Param::fader,Param::pan,Param::mute,Param::solo,Param::fxRackBypass})if(
+                p==Param::fxRackBypass?(live->rackBypassAvailable&&row.getProperty("fxRackBypassed",{}).isBool()):ops->contains(juce::var(op(p)))){
                 const auto label=(row.getProperty("name",{}).toString()+" · "+suffix(p)).substring(0,128);
-                liveTargets.emplace(Key{*id,p},label);
+                liveTargets.emplace(Key{*id,p,0},label);
             }
         }
         std::set<Key> retained;
         const auto retain=[&](const Registry& r){for(const auto& m:r.entries())
-            retained.emplace(m.target.channel,m.target.param);};
+            retained.insert(key(m.target));};
         retain(coordinator_.accepted());
         if(auto ticket=coordinator_.ticket())if(const auto* candidate=coordinator_.candidate(*ticket))retain(*candidate);
         if(coordinator_.phase()!=LearnPhase::idle){
-            const auto t=coordinator_.learningTarget();retained.emplace(t.channel,t.param);
+            const auto t=coordinator_.learningTarget();retained.insert(key(t));
         }
         for(auto it=targets_.begin();it!=targets_.end();){
             if(!liveTargets.count(it->first)&&!retained.count(it->first)){
@@ -220,9 +255,9 @@ public:
             }
         }
         // Restore mapped descriptors first. Never recycle a descriptor ID.
-        for(const auto& key:retained)(void)ensure({session_,key.first,key.second},
-            "Unavailable · "+token(key.first)+" · "+suffix(key.second));
-        for(const auto& [key,label]:liveTargets)if(auto* d=ensure({session_,key.first,key.second},label)){
+        for(const auto& k:retained)(void)ensure(target(session_,k),
+            "Unavailable · "+token(std::get<0>(k))+" · "+suffix(std::get<1>(k)));
+        for(const auto& [k,label]:liveTargets)if(auto* d=ensure(target(session_,k),label)){
             if(!d->admitted||d->label!=label)dirty_=true;
             d->admitted=true;d->label=label;
         }
@@ -236,20 +271,24 @@ public:
         }
         // A pending store completion belongs to the old UUID. Never dispatch
         // from it while a different workspace is active.
-        if(loaded_&&loadedUuid_!=wantedUuid_&&!storeBusy_&&!coordinator_.ticket()){
+        const bool seedWanted=seed_.isObject()&&seedUuid_==wantedUuid_;
+        if(seed_.isObject()&&!seedWanted){seed_=juce::var{};seedUuid_.clear();}
+        if(loaded_&&(loadedUuid_!=wantedUuid_||seedWanted)&&!storeBusy_&&!coordinator_.ticket()){
             loaded_=false;loadedUuid_.clear();targets_.clear();targetIds_.clear();
             ++session_;bump();loadFailed_=false;message_="Loading MIDI mappings…";
         }
+        if(seedWanted&&!storeBusy_)loadFailed_=false;
         if(!loaded_&&!storeBusy_&&!coordinator_.ticket()&&!loadFailed_&&sessionUuid(wantedUuid_)){
             if(!session_)++session_;
-            if(disk_.submit(StoreJob{home_,wantedUuid_,session_,{},Registry{},Identities{}})){
+            if(disk_.submit(StoreJob{home_,wantedUuid_,session_,{},Registry{},Identities{},seedWanted?seed_:juce::var{}})){
+                if(seedWanted){seed_=juce::var{};seedUuid_.clear();}
                 storeBusy_=true;dirty_=true;
             }
         }
         // Restore a previously mapped stable Windows interface once, using
         // the exact persisted identity. A missing/ambiguous fallback never
         // opens silently and a driver error never creates a retry storm.
-        if(loaded_&&loadedUuid_==wantedUuid_&&!queuedEnable_&&!scanBusy_&&enableRequest_.isEmpty()){
+        if(autoReconnect_&&loaded_&&loadedUuid_==wantedUuid_&&!queuedEnable_&&!scanBusy_&&enableRequest_.isEmpty()){
             for(const auto& d:devices_)if(!deviceReady(d.id)&&trusted(d)&&d.info.stable()&&!autoAttempted_.count(d.id)&&
                std::any_of(coordinator_.accepted().entries().begin(),coordinator_.accepted().entries().end(),[&](const Mapping& m){return m.source.binding==d.id;})){
                 autoAttempted_.insert(d.id);queuedEnable_=DeviceJob{d.id,++generation_,d.info};break;
@@ -258,7 +297,7 @@ public:
         if(!scanBusy_&&queuedEnable_){
             if(submitScan(*queuedEnable_)){queuedEnable_.reset();nextScan_=now+1000;}
         }else if(!scanBusy_&&now>=nextScan_&&submitScan())nextScan_=now+1000;
-        if(loaded_&&loadedUuid_==wantedUuid_&&allowed_&&epoch_&&graph_&&roster_){
+        if(!seedWanted&&loaded_&&loadedUuid_==wantedUuid_&&allowed_&&epoch_&&graph_&&roster_){
             // Readback is also fenced immediately by the actual producer,
             // not just the 12 Hz UI snapshot. No stale pending input survives.
             if(e.dryRoutingLabEpoch()!=epoch_||e.outputArmRevision()!=graph_){bump();epoch_=graph_=roster_=0;}
@@ -364,6 +403,7 @@ public:
         }
         for(const auto& [key,d]:targets_){
             auto x=object();put(x,"id",token(d.id));put(x,"channelId",token(d.target.channel));put(x,"operation",op(d.target.param));
+            if(d.target.insert)put(x,"insertId","g5c-"+token(d.target.insert));
             put(x,"label",d.label);put(x,"admitted",loaded_&&allowed_&&d.admitted);ts.add(x);
         }
         if(loaded_&&loadedUuid_==wantedUuid_)for(const auto& m:coordinator_.accepted().entries()){

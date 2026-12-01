@@ -2,6 +2,7 @@
 """Actual approved assembled mixer: object-first MIDI Learn native bridge contract.
 Only the MIDI host and native audio snapshot are emulated; no PCM claim."""
 import importlib.util
+import copy
 import tempfile
 import shutil
 from pathlib import Path
@@ -27,6 +28,10 @@ def main():
         page.wait_for_function("()=>window.__ARMIX_NATIVE_M2__?.enabled")
         state=snapshot()
         state["graph"]["capabilities"]["supportedOps"]+=["SET_FADER","SET_PAN","SET_MUTE","SET_SOLO"]
+        state["graph"]["channels"][0]["fxRackBypassed"]=False
+        state["globalFxBypassed"]=False
+        state["graph"]["channels"][0]["inserts"]=[{"id":"g5c-42","catalogId":"vendor-vst3|class-7","name":"Test FX","bypassed":False,"latencySamples":0}]
+        state["mixerSession"]["channels"]=copy.deepcopy(state["graph"]["channels"])
         emit(page,"arMixConsoleSnapshot",state)
         emit(page,"arMixHotkeyRegistry",{"schema":"arsonmix.hotkey-registry.v1","sessionId":"11111111-2222-4333-8444-555555555555","entries":[]})
         strip=page.locator('#tracks .strip[data-id="1"]')
@@ -36,12 +41,16 @@ def main():
         pan_surface=strip.locator(".pan-control")
         mute=strip.locator('[data-action="mute"]')
         solo=strip.locator('[data-action="solo"]')
+        rack_power=strip.locator('[data-action="fxOn"]')
+        slot_power=strip.locator('.fxslot-row[data-slot="0"] [data-action="slotPower"]')
         menu=page.locator("#armixContext")
         card=page.locator("#armixMidiLearn")
         # No capability advertisement: do not expose non-working mapping.
         fader_surface.click(button="right");expect(card).to_be_hidden()
         assert menu.get_by_role("menuitem",name="MIDI Learn…").count()==0
-        projection={"schema":"arsonmix.midi-projection.v1","sequence":"1","revision":"0","context":"1","session":"1","phase":"idle","target":"","message":"","devices":[{"id":"1","label":"Test MIDI","connected":True,"enabled":True}],"targets":[{"id":str(i+11),"channelId":SOURCE,"operation":op,"label":"CH03 · "+op[4:].title(),"admitted":True} for i,op in enumerate(["SET_FADER","SET_PAN","SET_MUTE","SET_SOLO"])],"mappings":[]}
+        projection={"schema":"arsonmix.midi-projection.v1","sequence":"1","revision":"0","context":"1","session":"1","phase":"idle","target":"","message":"","devices":[{"id":"1","label":"Test MIDI","connected":True,"enabled":True}],"targets":[{"id":str(i+11),"channelId":SOURCE,"operation":op,"label":"CH03 · "+op[4:].title(),"admitted":True} for i,op in enumerate(["SET_FADER","SET_PAN","SET_MUTE","SET_SOLO","SET_FX_RACK_BYPASS"])],"mappings":[]}
+        projection["targets"].append({"id":"16","channelId":state["graph"]["mainChannelId"],"operation":"SET_GLOBAL_FX_BYPASS","label":"Global FX Power","admitted":True})
+        projection["targets"].append({"id":"17","channelId":SOURCE,"operation":"SET_FX_SLOT_BYPASS","insertId":"g5c-42","label":"CH03 · Test FX · Power","admitted":True})
         def publish(**patch):
             projection.update(patch);projection["sequence"]=str(int(projection["sequence"])+1);emit(page,"arMixMidiProjection",projection)
         def last(action):
@@ -52,10 +61,18 @@ def main():
         publish()
         initial=fader.input_value()
         initial_pan=pan.input_value()
-        for obj,tid in [(fader_surface,"11"),(pan_surface,"12"),(mute,"13"),(solo,"14")]:
+        for obj,tid in [(fader_surface,"11"),(pan_surface,"12"),(mute,"13"),(solo,"14"),(rack_power,"15"),(page.locator("#globalFxToggle"),"16"),(slot_power,"17")]:
             obj.click(button="right")
             expect(menu.get_by_role("menuitem",name="MIDI Learn…")).to_be_visible()
-            if tid in ("13","14"):expect(menu.get_by_role("menuitem",name="Assign Hotkey…")).to_be_visible()
+            if tid in ("11","12"):
+                assert menu.get_attribute("data-kind")=="midi"
+                width=menu.bounding_box()["width"]
+                assert 65<=width<=140, f"Single-action MIDI menu width: {width}"
+            if tid in ("13","14","15","17"):
+                expect(menu.get_by_role("menuitem",name="Assign Hotkey…")).to_be_visible()
+                assert menu.get_attribute("data-kind")=="hotkey"
+                assert 85<=menu.bounding_box()["width"]<=260
+                expect(menu.locator('[role="separator"]')).to_have_count(1)
             menu.get_by_role("menuitem",name="MIDI Learn…").click()
             req=last("learn");assert req["payload"]["target"]==tid
             accept(req,phase="armed",target=tid,message="")
@@ -67,6 +84,16 @@ def main():
             publish(phase="idle",target="",revision=str(int(projection["revision"])+1),mappings=[*projection["mappings"],mapping],message="Mapping saved")
             expect(card).to_be_hidden()
             expect(page.locator("#armixMidiManagerHost")).to_have_count(0)
+        # The exact owner token, not the visible slot, determines mapping.
+        replaced=copy.deepcopy(state)
+        replaced["graph"]["revision"]="3"
+        replaced["graph"]["channels"][0]["inserts"][0]["id"]="g5c-43"
+        replaced["mixerSession"]["routeRevision"]="3"
+        replaced["mixerSession"]["channels"]=copy.deepcopy(replaced["graph"]["channels"])
+        emit(page,"arMixConsoleSnapshot",replaced)
+        slot_power.click(button="right")
+        assert menu.get_by_role("menuitem",name="Relearn MIDI…").count()==0
+        assert menu.get_by_role("menuitem",name="MIDI Learn…").count()==0
         fader_surface.click(button="right")
         expect(menu.get_by_role("menuitem",name="Relearn MIDI…")).to_be_visible()
         expect(menu.get_by_role("menuitem",name="Edit MIDI Mapping…")).to_be_visible()
@@ -103,7 +130,14 @@ def main():
         publish(devices=[{"id":"1","label":"Controller A","connected":True,"enabled":True},{"id":"2","label":"Controller B","connected":True,"enabled":True}],
                 mappings=[{"id":"51","device":"1","target":"11","hardware":"CC 7","label":"CH03 Fader","mode":"Pickup","status":"Active"},
                           {"id":"52","device":"2","target":"13","hardware":"Note 48","label":"CH03 Mute","mode":"Toggle","status":"Active"}])
-        page.locator("#armixMidiManagerOpen").evaluate("(el)=>el.click()")
+        # Test the real application-menu path, not a programmatic hidden click.
+        more=page.locator("#moreTools")
+        more.locator("summary").click()
+        more.get_by_role("button",name="Settings",exact=True).click()
+        expect(page.locator("#armixMidiMenuCaption")).to_be_visible()
+        expect(page.locator("#armixMidiManagerOpen")).to_be_visible()
+        page.locator("#armixMidiManagerOpen").click()
+        assert not more.evaluate("(el)=>el.open")
         manager=page.locator("#armixMidiManagerHost")
         expect(manager).to_be_visible()
         rows=manager.locator("tbody tr")
@@ -124,6 +158,13 @@ def main():
         expect(manager.get_by_role("button",name="Learn",exact=True)).to_be_disabled()
         rows.last.click();expect(manager.get_by_role("button",name="Remove",exact=True)).to_be_enabled()
         manager.get_by_role("button",name="Close MIDI manager").click()
+        direct=page.locator("#armixMidiDirect")
+        expect(direct).to_be_visible()
+        expect(direct).to_have_attribute("data-ready","true")
+        direct.click();expect(manager).to_be_visible()
+        expect(direct).to_have_attribute("aria-expanded","true")
+        manager.get_by_role("button",name="Close MIDI manager").click()
+        expect(direct).to_have_attribute("aria-expanded","false")
         output=ROOT/"midi-visual-evidence";output.mkdir(exist_ok=True)
         page.screenshot(path=str(output/"approved-mixer-contextual-learn.png"))
         assert not errors,errors

@@ -392,6 +392,10 @@ static void nativeDeviceRecovery() {
         assert(mixed.roster.restoreExact(mixed.acceptedRevision,channels));
         auto second=mixed.inserts.front();second.slot=1;
         using Owner=armix::mixer::LiveChannelFxGraph::FxInstance;
+        const auto namespaceNext=Owner::nextId.load();
+        assert(namespaceNext>=(std::uint64_t{1}<<58)&&namespaceNext<1000000000000000000ULL);
+        Owner::reserveRestoredInstanceId("g5c-42");
+        assert(Owner::nextId.load()==namespaceNext); // no legacy token reuse on a new process
         second.instanceId="g5c-"+juce::String(static_cast<juce::int64>(Owner::nextId.load()));
         mixed.inserts.push_back(second);
         MixerSessionDocument decoded;assert(Codec::decode(Codec::encode(mixed),decoded));
@@ -1155,6 +1159,25 @@ static void verifyOfflineLogicalSessionAndFile() {
     std::vector<BinaryState> states;
     assert(NativeMixerSessionStore::readFile(file,restored,states).isEmpty());
     assert(restored.logicalOnly && states.empty());
+    // Portable MIDI metadata is additive, validated and round-trips through
+    // the real .smix codec without any driver or audio callback access.
+    {
+        auto portable=workspace.document();
+        using namespace armix::midi;
+        DeviceIdentity device{"Test controller","fixture:portable"};
+        StoreJob job{folder,portable.id,1,{},Registry{},Identities{}};
+        const auto binding=deviceBinding(device);job.identities.emplace(binding,device);
+        assert(job.rows.upsert({1,{binding,0,48,Family::note},{1,1,Param::globalFxBypass}})==Edit::ok);
+        portable.midiMappings=MappingStore::encode(job,1,false);
+        const auto path=folder.getChildFile("midi-portable.smix");
+        assert(NativeMixerSessionStore::writeFile(path,portable,{}).isEmpty());
+        MixerSessionDocument reopened;std::vector<BinaryState> noBlobs;
+        assert(NativeMixerSessionStore::readFile(path,reopened,noBlobs).isEmpty());
+        assert(noBlobs.empty()&&juce::JSON::toString(reopened.midiMappings,false)==juce::JSON::toString(portable.midiMappings,false));
+        auto wrong=juce::JSON::parse(Codec::encode(portable));
+        wrong.getProperty("midiMappings",{}).getDynamicObject()->setProperty("session","not-this-session");
+        assert(!Codec::decode(juce::JSON::toString(wrong,false),reopened));
+    }
     // The automatic HEAD generation must accept the identical unbound
     // file; re-open cannot depend on an installed ASIO/WASAPI device.
     NativeMixerSessionStore liveStore(folder);

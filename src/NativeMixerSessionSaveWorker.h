@@ -83,7 +83,11 @@ private:
             if(rackWork_)error=rackWork_();
             else {
                 NativeMixerSessionStore store(studio_);
-                if(readDone_)error=NativeMixerSessionStore::readFile(exportFile_,doc_,states_);
+                if(!readDone_&&exportFile_!=juce::File{}&&
+                   !armix::midi::MappingStore::portableSnapshot(studio_,doc_.id,doc_.midiMappings))
+                    error="Cannot export durable MIDI mappings";
+                if(error.isNotEmpty()){} // do not write a partial portable document
+                else if(readDone_)error=NativeMixerSessionStore::readFile(exportFile_,doc_,states_);
                 else if(liveControlsOnly_) {
                     if(exportFile_!=juce::File{}||archiveMode_!=NativeMixerSessionStore::ArchiveMode::none||!states_.empty())
                         error="Invalid live checkpoint worker request";

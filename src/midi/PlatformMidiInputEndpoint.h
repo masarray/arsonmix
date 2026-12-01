@@ -2,6 +2,7 @@
 #pragma once
 #include <juce_core/juce_core.h>
 #include "../../engine/midi/MidiEndpointPump.h"
+#include "NativeMidiMappingStore.h"
 #include <vector>
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -16,15 +17,6 @@
 #endif
 
 namespace armix::midi {
-struct DeviceIdentity {
-    juce::String name,identifier;
-    // Only a Windows device interface path can authorize automatic reopen.
-    // Fallback human-readable names require explicit Enable, never guessing.
-    bool stable()const noexcept{return identifier.startsWith("winmm-interface:");}
-};
-inline bool sameDevice(const DeviceIdentity& a,const DeviceIdentity& b){
-    return a.identifier==b.identifier&&a.name==b.name;
-}
 // JUCE 8.0.15's MidiDeviceListConnectionBroadcaster explicitly asserts
 // message-thread access in getAvailableDevices()/openDevice(). Those calls
 // cannot safely move to a worker. On the Windows product use WinMM directly,

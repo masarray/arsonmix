@@ -7648,11 +7648,11 @@
               // G-MV approved lease stays native-authoritative; no nested
               // WebView2/child HWND or FX DOM outside this mixer viewport.
               const view=activeView();
-              const safe=fxRackVM.editorNavigationLeaseMatches(view,editor,{
+              const fresh=fxRackVM.refreshEditorNavigationLease(view,editor,{
                 hardwareConfiguration:protocol.nativeHardwareConfiguration(view?.device)});
               const host=window[surface.windowKey];
-              if(!safe||!inlineFxClip?.openExact(
-                 host,surface.windowKey,t,slot,editor.instanceId,editor))
+              if(!fresh||!inlineFxClip?.openExact(
+                 host,surface.windowKey,t,slot,fresh.instanceId,fresh))
                 nativeToast("Built-in FX editor unavailable · reopen current FX Rack");
               else inlineFxClip.syncBypass(view);
             }else if(surface.kind==="LOGICAL_VENDOR"){

@@ -24,9 +24,10 @@ def exercise(browser,out,evidence,width,height):
     page=browser.new_page(viewport={"width":width,"height":height})
     errors=[]
     page.on("pageerror",lambda error:errors.append(str(error)))
-    page.add_init_script(NATIVE_EVENTS+"""window.__padActions=[];
+    page.add_init_script(NATIVE_EVENTS+"""window.__padActions=[];window.__hotkeyActions=[];
       window.__JUCE__={backend:{emitEvent(name,payload){
         if(name==='arMixAction'&&String(payload.action).startsWith('soundPad'))window.__padActions.push(payload);
+        if(name==='arMixHotkeyIntent')window.__hotkeyActions.push(payload);
       },...window.__nativeListenerMethods}};""")
     page.goto((out/"index.html").as_uri())
     page.wait_for_function("()=>window.__nativeListeners.has('arMixSoundPadState')")
@@ -51,18 +52,19 @@ def exercise(browser,out,evidence,width,height):
     page.wait_for_function("()=>document.querySelector('.console-body').dataset.soundPadDock==='docked'")
     after=geometry(page)
     assert after["capacity"]==before["capacity"]-1,(width,before,after)
-    assert abs(after["strip"]-before["strip"])<=1,(width,before,after)
-    assert abs(after["main"]-before["main"])<=1,(width,before,after)
+    assert abs(after["strip"]-before["strip"])<=.05,(width,before,after)
+    assert abs(after["main"]-before["main"])<=.05,(width,before,after)
     assert abs(after["strip"]-after["main"])<=1.2,(width,after)
     assert after["bank"]==before["bank"][:after["capacity"]],(width,before,after)
     assert after["pages"]>=before["pages"],(width,before,after)
-    assert page.locator(".sp-pad").count()==16
+    assert page.locator(".sp-pad").count()==20
+    assert abs(page.locator(".sp-bank").bounding_box()["width"]-after["strip"])<=.05
     # The actual rubber surface has all layers and real gradient diffusion.
     state=dict(epoch="1",revision="1",applied="20",routed=False,detached=False,error="",fader=dict(channel="22",deviceEpoch="9",graphRevision="31",db=0),
        pads=[dict(id=i,label=["Applause","Laugh","Air Horn","Bell"][i%4] if i<12 else f"Pad {i+1}",
           icon=["clap","laugh","horn","bell"][i%4] if i<12 else "wave",gain=.25,
           loaded=i<12,ready=i<12,loading=False,active=False,generation=str(i+1) if i<12 else "0",lastTrigger="0")
-          for i in range(16)])
+          for i in range(20)])
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     fader=page.locator(".sp-bank input.fader")
     assert fader.is_enabled()
@@ -177,23 +179,15 @@ def exercise(browser,out,evidence,width,height):
         for(const p of props)if(sx[p]!==sy[p])diffs.push([s,p,sx[p],sy[p]]);
       }return diffs;}""")
     assert not parity,(width,height,parity)
-    page.wait_for_function("()=>parseFloat(document.querySelector('.sp-pad-matrix').style.getPropertyValue('--pad-size'))>0")
-    assert page.locator(".sp-pad:visible").count()>=8
+    assert page.locator(".sp-pad:visible").count()==10
+    assert page.locator('[data-pad="9"]').is_visible()
     assert page.locator(".sp-bank .sp-status").count()==0
-    assert page.locator(".sp-pad-matrix").evaluate("e=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==2
-    assert page.locator(".sp-pad-matrix").evaluate("e=>getComputedStyle(e).gridTemplateRows.split(' ').length")>=4
-    square=page.evaluate("""()=>{const g=document.querySelector('.sp-grid').getBoundingClientRect(),p=[...document.querySelectorAll('.sp-pad:not([hidden])')];
-      const rects=p.map(e=>e.getBoundingClientRect()),size=rects[0].width;
-      const faces=p.map(e=>e.querySelector('.sp-face').getBoundingClientRect());
-      const cols=[...new Set(rects.map(r=>r.x))],rows=[...new Set(rects.map(r=>r.y))];
-      return {size,cols:cols.length,rows:rows.length,
-        square:rects.every(r=>Math.abs(r.width-r.height)<.6&&Math.abs(r.width-size)<.6),
-        faces:faces.every(r=>Math.abs(r.width-r.height)<.6&&r.width>0),
-        contained:rects.every(r=>r.left>=g.left&&r.right<=g.right&&r.top>=g.top&&r.bottom<=g.bottom),
-        centered:Math.abs((rects[0].left+rects[1].right)/2-(g.left+g.right)/2)<1 &&
-          Math.abs(rects[0].top-g.top-1)<1,
-        fit:Math.abs(size-Math.min((g.width-2-4)/2,(g.height-2-12)/4))<1 && rows.length===Math.min(8,Math.floor((g.height-2+4+.01)/(size+4)))};}""")
-    assert square["cols"]==2 and square["rows"]>=4 and square["square"] and square["faces"] and square["contained"] and square["centered"] and square["fit"],(width,height,square)
+    grid=page.locator(".sp-grid").bounding_box()
+    first=page.locator('[data-pad="0"]').bounding_box()
+    tenth=page.locator('[data-pad="9"]').bounding_box()
+    assert first["width"]>0 and first["height"]>0
+    assert abs(grid["y"]+grid["height"]-tenth["y"]-tenth["height"]-1)<.6
+    assert abs(grid["x"]+grid["width"]-tenth["x"]-tenth["width"]-1)<.6
     pad=page.locator('.sp-pad[data-pad="0"]')
     pad.scroll_into_view_if_needed()
     page.wait_for_function("""()=>{const e=document.querySelector('.sp-pad[data-pad="0"] .sp-emission');return e&&Math.abs(Number(getComputedStyle(e).opacity)-.1892)<.01}""")
@@ -201,7 +195,7 @@ def exercise(browser,out,evidence,width,height):
       return {aspect:e.offsetWidth/e.offsetHeight,gradient:getComputedStyle(l).backgroundImage,
         capShadow:getComputedStyle(c).boxShadow,faceShadow:getComputedStyle(f).boxShadow,
         glaze:!!e.querySelector('.sp-glaze'),grain:!!e.querySelector('.sp-grain')};}""")
-    assert .97<=material["aspect"]<=1.03 and material["glaze"] and material["grain"],material
+    assert material["aspect"]>0 and material["glaze"] and material["grain"],material
     assert material["gradient"].count("radial-gradient")==2 and "linear-gradient" in material["gradient"],material
     assert material["capShadow"]!="none" and material["faceShadow"]!="none",material
     assert page.locator('.sp-pad[data-pad="15"] .sp-face').evaluate("e=>getComputedStyle(e).backgroundImage.includes('rgb(255, 255, 255)')"), "Empty silicone must have white base material"
@@ -251,16 +245,29 @@ def exercise(browser,out,evidence,width,height):
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     assert pad.get_attribute("aria-pressed")=="false"
     assert "sp-lit" not in pad.get_attribute("class")
-    last=page.locator('.sp-pad[data-pad="15"]')
+    last=page.locator('.sp-pad[data-pad="19"]')
     next_page=page.get_by_role("button",name="Next pad page")
     while not last.is_visible():
         assert next_page.is_enabled()
         next_page.click()
-    assert 1<=page.locator(".sp-pad:visible").count()<=square["rows"]*2
-    assert abs(last.bounding_box()["width"]-square["size"])<1
+    assert page.locator(".sp-pad:visible").count()==10
+    assert last.bounding_box()==tenth
     page.screenshot(path=str(evidence/f"mixer-page2-{width}.png"))
     last.click()
-    assert page.evaluate("()=>window.__padActions.at(-1)") == dict(action="soundPadLoad",pad=15)
+    assert page.evaluate("()=>window.__padActions.at(-1)") == dict(action="soundPadLoad",pad=19)
+    last.click(button="right")
+    page.get_by_role("button",name="Assign hotkey…",exact=True).click()
+    assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadAssignHotkey",pad=19)
+    if width==1366:
+        page.evaluate("()=>window.__nativeListeners.get('arMixSoundPadAssignHotkey')(19)")
+        target=page.locator("#armixHkTarget")
+        assert target.is_visible() and target.inner_text()=="SoundPad · Pad 20"
+        page.keyboard.press("Space")
+        assert page.locator("[data-hk-save]").is_disabled()
+        page.keyboard.press("F12")
+        page.locator("[data-hk-save]").click()
+        mapping=page.evaluate("()=>window.__hotkeyActions.find(x=>x.operation==='REGISTER').mapping")
+        assert (mapping["scope"],mapping["operation"],mapping["pad"],mapping["vk"],mapping["modifiers"])==("APP","TRIGGER_SOUND_PAD",19,123,0)
     page8pad=page.locator('.sp-pad[data-pad="8"]')
     while not page8pad.is_visible():
         page.get_by_role('button',name='Previous pad page').click()
@@ -317,5 +324,5 @@ def main():
         for width,height in [(1100,930),(1366,768),(900,700),(1666,896)]:
             exercise(browser,out,evidence,width,height)
         browser.close()
-    print("SoundPad assembled GUI: preserved channel/MAIN widths, adaptive two-column square pads, 16 assignments, stereo unity visual parity, material layers, trigger/ACK and empty-load PASS")
+    print("SoundPad assembled GUI: preserved channel/MAIN widths, two full pages of 10 pads and shortcut intent, stereo unity visual parity, material layers, trigger/ACK and empty-load PASS")
 if __name__=="__main__": main()

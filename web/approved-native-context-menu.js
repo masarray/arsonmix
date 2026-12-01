@@ -9,9 +9,11 @@
   function install(){
     const css=document.createElement("style");
     css.textContent=[
-      "#armixContext{position:fixed;z-index:10020;min-width:188px;max-width:260px;padding:4px;background:#152732;border:1px solid #4a7181;border-radius:6px;box-shadow:0 12px 28px #000b;color:#dcebf1;font:12px Inter,system-ui,sans-serif}",
+      "#armixContext{position:fixed;z-index:10020;box-sizing:border-box;width:max-content;min-width:0;max-width:min(260px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:auto;padding:3px;background:#182a35;border:1px solid #4a6574;border-radius:5px;box-shadow:0 6px 18px #0009;color:#dcebf1;font:11px/1.3 Inter,system-ui,sans-serif}",
       "#armixContext[hidden],#armixOrbit[hidden]{display:none!important}",
-      "#armixContext button{display:block;width:100%;padding:8px 10px;border:0;border-radius:4px;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer}",
+      "#armixContext button{display:block;box-sizing:border-box;width:100%;min-height:25px;padding:5px 9px;border:0;border-radius:3px;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer;overflow-wrap:anywhere}",
+      "#armixContext [role=separator]{height:1px;background:#3b515d;margin:3px 5px}",
+      "#armixContext .detail{max-width:220px;overflow-wrap:anywhere}",
       "#armixContext button:hover,#armixContext button:focus-visible{background:#2a4c5b;color:#fff;outline:none}",
       "#armixContext .danger{color:#ffc3bc}#armixContext .detail{font-size:10px;color:#a8bdc6;padding:5px 10px;line-height:1.5}",
       "#armixOrbit{position:fixed;z-index:10018;width:324px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow-y:auto;padding:13px;background:#142832;color:#e1eef3;border:1px solid #4b7081;border-radius:8px;box-shadow:0 16px 38px #000b;font:12px Inter,system-ui,sans-serif}",
@@ -136,6 +138,7 @@
       el.style.top=Math.max(6,Math.min(y,window.innerHeight-(el.offsetHeight||130)-8))+"px";
     }
     function showMenu(x,y,kind){
+      menu.dataset.kind=kind;
       menu.hidden=false;
       if(kind==="strip"){
         const kindName=menuTrack?.kind==="audio"?"Track":
@@ -194,7 +197,9 @@
       else menu.innerHTML='<button role="menuitem" data-menu="orbit">Orbit…</button>'+
           '<button role="menuitem" data-menu="hotkey-register">Hotkey Register…</button>';
       if(menuMidiTarget&&midi){
-        for(const item of midi.menuItems(menuMidiTarget)){
+        const items=midi.menuItems(menuMidiTarget);
+        if(items.length&&menu.childElementCount){const sep=document.createElement("div");sep.setAttribute("role","separator");menu.append(sep);}
+        for(const item of items){
           const b=document.createElement("button");b.type="button";b.setAttribute("role","menuitem");
           b.dataset.menu=item.action;b.textContent=item.label;menu.append(b);
         }
@@ -342,6 +347,7 @@
       return target && m.scope===target.scope &&
         m.operation===target.operation &&
         m.channelId===(target.channelId||"") &&
+        (target.operation!=="TRIGGER_SOUND_PAD"||m.pad===target.pad) &&
         (!target.operation.startsWith("SET_FX_PARAM_") ||
           (m.insertId===target.insertId&&m.catalogId===target.catalogId&&
            m.paramId===target.paramId)) &&
@@ -489,6 +495,7 @@
     }
     function hotkeyLabel(mapping){
       if(mapping.operation==="PANIC_MUTE")return "Emergency Output Mute";
+      if(mapping.operation==="TRIGGER_SOUND_PAD")return "SoundPad · Pad "+(mapping.pad+1);
       const channel=activeNative()?.graph?.channels?.find(c=>c.id===mapping.channelId);
       const name=channel?.name;
       const liveSlot=channel?.inserts?.findIndex(ins=>ins.id===mapping.insertId)??-1;
@@ -541,7 +548,7 @@
         if(!(title+" "+chord+" "+mapping.scope).toLowerCase().includes(filter))continue;
         const row=document.createElement("div");row.className="hk-row";
         const mappingStatus=mapping.status==="SHADOWED_BY_PANIC"?"PANIC priority":
-          mapping.status||"UNAVAILABLE";
+          mapping.status==="SHADOWED_BY_SOUND_PAD"?"SoundPad priority":mapping.status||"UNAVAILABLE";
         for(const [index,value] of [chord,title,mapping.scope,mappingStatus].entries()){
           const cell=document.createElement("span");cell.textContent=value;
           if(index===3){
@@ -561,7 +568,7 @@
               channelId:mapping.channelId,operation:mapping.operation,
               slot:mapping.slot,insertId:mapping.insertId,
               catalogId:mapping.catalogId,paramId:mapping.paramId,
-              paramName:mapping.paramName,
+              paramName:mapping.paramName,pad:mapping.pad,
               label:title,scope:mapping.scope},mapping);
             else {
               submitHotkeyMutation("DELETE",mapping);
@@ -625,6 +632,13 @@
       if(/^(Control|Alt|Shift|Meta)(Left|Right)$/.test(e.code)||e.key==="AltGraph")return;
       const vk=keyToVk(e.code,e.key),modifiers=(e.altKey?1:0)|
         (e.ctrlKey?2:0)|(e.shiftKey?4:0)|(e.metaKey?8:0);
+      if(hotkeyTarget?.operation==="TRIGGER_SOUND_PAD"&&!modifiers&&(vk===32||vk===13)){
+        hotkeyChord=null;
+        $("armixHkChord").textContent="Press any key or combination";
+        $("armixHkError").textContent="Space and Enter activate the focused pad · choose another shortcut";
+        hotkeyCard.querySelector("[data-hk-save]").disabled=true;
+        return;
+      }
       if(!vk){
         $("armixHkError").textContent="Key not recognized · press another key";
         return;
@@ -657,6 +671,7 @@
         scope:hotkeyTarget.scope,sessionId:hotkeyTarget.sessionId,
         channelId:hotkeyTarget.channelId||"",operation:hotkeyTarget.operation,
         vk:hotkeyChord.vk,modifiers:hotkeyChord.modifiers,
+        ...(hotkeyTarget.operation==="TRIGGER_SOUND_PAD"?{pad:hotkeyTarget.pad}:{}),
         ...((hotkeyTarget.operation==="SET_FX_SLOT_BYPASS"||
              hotkeyTarget.operation.startsWith("SET_FX_PARAM_"))?
           {slot:hotkeyTarget.slot,insertId:hotkeyTarget.insertId}:{}),
@@ -679,6 +694,11 @@
     });
     hotkeyRegister.querySelector("[data-hk-search]").addEventListener("input",paintHotkeyRegister);
     $("armixHotkeyRegisterOpen")?.addEventListener("click",openHotkeyRegister);
+    backend.addEventListener("arMixSoundPadAssignHotkey",pad=>{
+      if(!Number.isInteger(pad)||pad<0||pad>=(window.ArSonSoundPadVM?.palette.length??0))return;
+      const target={scope:"APP",operation:"TRIGGER_SOUND_PAD",pad,label:"SoundPad · Pad "+(pad+1)};
+      openHotkeyCapture(target,hotkeyEntries.find(m=>sameHotkeyTarget(m,target))||null);
+    });
     backend.addEventListener("arMixHotkeyRegistry",state=>{
       if(state?.schema!=="arsonmix.hotkey-registry.v1"||
          !Array.isArray(state.entries))return;
@@ -732,6 +752,7 @@
           found&&found.vk===p.mapping.vk&&
           found.modifiers===p.mapping.modifiers&&found.operation===p.mapping.operation&&
           found.channelId===p.mapping.channelId&&found.scope===p.mapping.scope&&
+          (found.operation!=="TRIGGER_SOUND_PAD"||found.pad===p.mapping.pad)&&
           found.sessionId===(p.mapping.scope==="APP"?"":p.mapping.sessionId||hotkeySession)&&
           (found.operation!=="SET_FX_SLOT_BYPASS"||
            found.insertId===p.mapping.insertId)&&
@@ -774,7 +795,7 @@
       e.preventDefault();
       dismissMenu();
       menuMidiTarget=midi?.resolve(e.target)||null;
-      if(menuMidiTarget&&["SET_FADER","SET_PAN"].includes(menuMidiTarget.operation)){
+      if(menuMidiTarget&&["SET_FADER","SET_PAN","SET_GLOBAL_FX_BYPASS"].includes(menuMidiTarget.operation)){
         showMenu(e.clientX,e.clientY,"midi");return;
       }
       const power=e.target.closest?.('[data-action="slotPower"],[data-action="fxOn"]');
@@ -784,7 +805,7 @@
            menuTrack=scope.findTrack(power);menuSlot=selected.slot??-1;
            menuTarget=selected;requestHotkeyList();
            showMenu(e.clientX,e.clientY,"hotkey");
-         }
+         }else if(menuMidiTarget)showMenu(e.clientX,e.clientY,"midi");
          return;
        }
        const button=e.target.closest?.('.mx-hw-key[data-action="mute"],.mx-hw-key[data-action="solo"]');
@@ -927,6 +948,12 @@
       if(!menu.hidden&&!menu.contains(e.target))dismissMenu();
     },true);
     document.addEventListener("keydown",e=>{
+      if(!menu.hidden&&["ArrowDown","ArrowUp","Home","End"].includes(e.key)){
+        const items=[...menu.querySelectorAll('[role=menuitem]:not(:disabled)')];
+        if(items.length){e.preventDefault();e.stopImmediatePropagation();const i=items.indexOf(document.activeElement);
+          const next=e.key==="Home"?0:e.key==="End"?items.length-1:e.key==="ArrowDown"?(i+1)%items.length:(i<=0?items.length-1:i-1);
+          items[next].focus({preventScroll:true});return;}
+      }
       if((e.key==="ContextMenu"||(e.key==="F10"&&e.shiftKey))&&!e.repeat){
         const t=midi?.resolve(e.target);
         if(t){e.preventDefault();e.stopImmediatePropagation();dismissMenu();
@@ -936,6 +963,10 @@
             const track=scope.findTrack(e.target),id=eligibleHotkey(track,t.operation);
             if(id){menuTrack=track;menuTarget={kind:"hotkey",channelId:id,operation:t.operation,scope:"SESSION",label:track.name+" · "+t.operation.slice(4)};
               showMenu(r.left,r.bottom,"hotkey");return;}
+          }
+          if(["SET_FX_RACK_BYPASS","SET_FX_SLOT_BYPASS"].includes(t.operation)){
+            const selected=nativeFxHotkeyTarget(t.control);
+            if(selected){menuTrack=scope.findTrack(t.control);menuSlot=selected.slot??-1;menuTarget=selected;requestHotkeyList();showMenu(r.left,r.bottom,"hotkey");return;}
           }
           showMenu(r.left,r.bottom,"midi");return;
         }

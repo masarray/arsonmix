@@ -7081,7 +7081,12 @@ test("G-MV38 editor surface routing has one allowlisted browser owner; future FX
     ["armix.builtin.channel-compressor.v1","ArSonMixNativeCompressor"],
     ["armix.builtin.arson-harmony.v1","ArSonMixNativeHarmony"],
     ["armix.builtin.vocal-throw.v1","ArSonMixNativeVocalThrow"],
-    ["armix.builtin.8d-sonku.v1","ArSonMixNativeSonKu"]
+    ["armix.builtin.8d-sonku.v1","ArSonMixNativeSonKu"],
+    ["armix.builtin.limiter.v1","ArSonMixNativeLimiter"],
+    ["armix.builtin.auto-ducker.v1","ArSonMixNativeDucker"],
+    ["armix.builtin.anti-noiz.v1","ArSonMixNativeAntiNoiz"],
+    ["armix.builtin.de-ezzer.v1","ArSonMixNativeDeEzzer"],
+    ["armix.builtin.enhancer.v1","ArSonMixNativeEnhancer"]
   ];
   for(const [id,windowKey] of allowlisted){
     const {result}=project(id);
@@ -7116,6 +7121,40 @@ test("G-MV38 editor surface routing has one allowlisted browser owner; future FX
   assert.deepEqual(fxRackVM.editorSurfacePlan(offline,builtInLogical),
     {kind:"BROWSER",windowKey:"ArSonMixNativeHarmony"},
     "existing offline built-in editor remains available");
+  for(const [id,windowKey] of allowlisted){
+    assert.deepEqual(project(id,offline,undefined).result,{kind:"BROWSER",windowKey});
+  }
+  // All browser surfaces must refresh only the exact owner after a benign
+  // revision bump. A duplicate catalog at a different slot is not authority.
+  for(const [catalogId,windowKey] of allowlisted){
+    for(const logical of [false,true]){
+      const snapshot=clone(logical?offline:view);
+      const options=logical?{}:{hardwareConfiguration};
+      const row=snapshot.graph.channels[0];
+      row.inserts=[
+        {id:"original-instance",catalogId},
+        {id:"duplicate-instance",catalogId}
+      ];
+      const original=fxRackVM.editorNavigationPlan(snapshot,{channelId,slot:0,...options}).lease;
+      assert.ok(original,catalogId);
+      snapshot.graph.revision="74";
+      snapshot.graph.rosterRevision="12";
+      const fresh=fxRackVM.refreshEditorNavigationLease(snapshot,original,options);
+      assert.ok(fresh,catalogId+" revision-only refresh");
+      assert.equal(fresh.graphRevision,"74");
+      assert.equal(fresh.instanceId,"original-instance");
+      assert.deepEqual(fxRackVM.editorSurfacePlan(snapshot,fresh,options),{kind:"BROWSER",windowKey});
+      assert.deepEqual(fxRackVM.editorSurfacePlan(snapshot,original,options),{kind:"UNAVAILABLE"});
+      const wrongOwner=clone(snapshot);
+      if(logical)wrongOwner.workspaceToken="another-workspace";
+      else wrongOwner.device.epoch="54";
+      assert.equal(fxRackVM.refreshEditorNavigationLease(wrongOwner,original,options),null,
+        catalogId+" changed workspace/device");
+      row.inserts.reverse();
+      assert.equal(fxRackVM.refreshEditorNavigationLease(snapshot,original,options),null,
+        catalogId+" moved or duplicate instance must never substitute");
+    }
+  }
   assert.deepEqual(fxRackVM.editorSurfacePlan(null,lease),
     {kind:"UNAVAILABLE"});
   const bridge=read("web/approved-native-bridge.js");

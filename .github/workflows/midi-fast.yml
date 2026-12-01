@@ -58,6 +58,15 @@ jobs:
           g++ "${flags[@]}" -c _midi_juce_sdk/modules/juce_core/juce_core_CompilationTime.cpp -o "$RUNNER_TEMP/midi-juce-time.o"
           g++ "${flags[@]}" -Wall -Wextra -Werror tests/midi_native_host_test.cpp "$RUNNER_TEMP/midi-juce-core.o" "$RUNNER_TEMP/midi-juce-time.o" -ldl -lrt -o "$RUNNER_TEMP/midi-native-host"
           "$RUNNER_TEMP/midi-native-host"
+      - name: Verify actual portable smix codec and MIDI import
+        run: |
+          flags=(-std=c++20 -O1 -pthread -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 -DJUCE_USE_CURL=0 -DJUCE_STANDALONE_APPLICATION=1 -isystem _midi_juce_sdk/modules)
+          g++ "${flags[@]}" -c _midi_juce_sdk/modules/juce_cryptography/juce_cryptography.cpp -o "$RUNNER_TEMP/midi-juce-crypto.o"
+          # The session headers transitively instantiate JUCE colour constants.
+          # Link their actual pinned implementation, without the audio/UI SDK.
+          g++ "${flags[@]}" -include juce_graphics/juce_graphics.h -c _midi_juce_sdk/modules/juce_graphics/colour/juce_Colour.cpp -o "$RUNNER_TEMP/midi-juce-colour.o"
+          g++ "${flags[@]}" -Wall -Wextra tests/midi_portable_smix_test.cpp "$RUNNER_TEMP/midi-juce-core.o" "$RUNNER_TEMP/midi-juce-time.o" "$RUNNER_TEMP/midi-juce-crypto.o" "$RUNNER_TEMP/midi-juce-colour.o" -ldl -lrt -o "$RUNNER_TEMP/midi-portable-smix"
+          "$RUNNER_TEMP/midi-portable-smix" "$GITHUB_WORKSPACE/site/academy-native/first-mix.smix"
       - name: Check presentation contracts
         run: |
           node --check site/preview-v2/assets/midi-manager.js
