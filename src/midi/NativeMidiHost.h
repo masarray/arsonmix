@@ -272,7 +272,7 @@ public:
         // A pending store completion belongs to the old UUID. Never dispatch
         // from it while a different workspace is active.
         const bool seedWanted=seed_.isObject()&&seedUuid_==wantedUuid_;
-        if(seed_.isObject()&&!seedWanted){seed_={};seedUuid_.clear();}
+        if(seed_.isObject()&&!seedWanted){seed_=juce::var{};seedUuid_.clear();}
         if(loaded_&&(loadedUuid_!=wantedUuid_||seedWanted)&&!storeBusy_&&!coordinator_.ticket()){
             loaded_=false;loadedUuid_.clear();targets_.clear();targetIds_.clear();
             ++session_;bump();loadFailed_=false;message_="Loading MIDI mappings…";
@@ -281,7 +281,7 @@ public:
         if(!loaded_&&!storeBusy_&&!coordinator_.ticket()&&!loadFailed_&&sessionUuid(wantedUuid_)){
             if(!session_)++session_;
             if(disk_.submit(StoreJob{home_,wantedUuid_,session_,{},Registry{},Identities{},seedWanted?seed_:juce::var{}})){
-                if(seedWanted){seed_={};seedUuid_.clear();}
+                if(seedWanted){seed_=juce::var{};seedUuid_.clear();}
                 storeBusy_=true;dirty_=true;
             }
         }

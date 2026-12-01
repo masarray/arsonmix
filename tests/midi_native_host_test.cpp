@@ -29,7 +29,7 @@ struct Engine {
     uint64_t dryRoutingLabEpoch()const{return scalar.epoch;}
     uint64_t outputArmRevision()const{return scalar.graph;}
     std::optional<MixerScalar> nativeMidiScalar(uint64_t id){return id==channel?std::optional<MixerScalar>{scalar}:std::nullopt;}
-    bool globalFx=false,slotFx=false;uint64_t insert=0;size_t slot=0;
+    bool globalFx=false,slotFx=false,mainRole=false;uint64_t insert=0;size_t slot=0;
     std::optional<MixerScalar> nativeMidiFxScalar(uint64_t id,Param p,uint64_t i){
         if(id!=channel)return {};
         auto s=scalar;
@@ -63,7 +63,8 @@ static juce::var snapshot(Engine& e){
     put(s,"authority","CHANNEL_ID");put(c,"callbackOwnsChannelIds",true);
     juce::Array<juce::var> ops;for(const char* op:{"SET_FADER","SET_PAN","SET_MUTE","SET_SOLO"})ops.add(juce::var(op));
     put(c,"supportedOps",juce::var(ops));put(g,"capabilities",c);
-    put(row,"id",token(e.channel));put(row,"name","Vocal");put(row,"role","INPUT");
+    put(row,"id",token(e.channel));put(row,"name","Vocal");put(row,"role",e.mainRole?"MAIN":"INPUT");
+    if(e.mainRole)put(o,"globalFxBypassed",e.globalFx);
     if(e.scalar.rackBypassAvailable)put(row,"fxRackBypassed",e.scalar.rackBypassed);
     if(e.insert){auto fx=object();put(fx,"id","g5c-"+token(e.insert));put(fx,"name","Test FX");put(fx,"bypassed",e.slotFx);
         juce::Array<juce::var> list;list.add(fx);put(row,"inserts",juce::var(list));}
@@ -209,6 +210,16 @@ int main(){
         Rig r(home);r.uuid=insertUuid;r.e.insert=42;r.e.slot=2;r.start();assert(r.mappings()==1);
         r.note(0);r.tick();r.note(127);r.tick();assert(r.e.slotFx&&r.e.writes==1);
     }
+    {
+        Rig r(home);r.uuid="cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee";r.start();
+        r.e.mainRole=true;++r.e.scalar.roster;r.tick();
+        assert(!r.target("SET_GLOBAL_FX_BYPASS").isVoid()&&r.target("SET_FADER").isVoid());
+        r.learn("SET_GLOBAL_FX_BYPASS");r.note(127);r.note(0);
+        r.until([&]{return r.mappings()==1&&r.phase("idle");});
+        assert(!r.e.globalFx&&r.e.writes==0);
+        r.note(127);r.tick();assert(r.e.globalFx&&r.e.writes==1&&!r.e.slotFx&&!r.e.scalar.rackBypassed);
+        r.note(0);r.tick();r.note(127);r.tick();assert(!r.e.globalFx&&r.e.writes==2);
+    }
     // Portable export/import uses the same strict codec and never overwrites
     // an existing local mapping store or authorizes automatic driver opening.
     {
@@ -225,7 +236,7 @@ int main(){
         auto existing=store.execute(StoreJob{home,insertUuid,9,{},Registry{},Identities{},portable});
         assert(existing.ok&&existing.autoReconnect&&existing.rows.entries().size()==1);
         Rig r(other);r.uuid=insertUuid;r.e.insert=42;r.host.importPortable(insertUuid,portable);
-        r.until([&]{return r.mappings()==1&&!r.target("SET_FX_SLOT_BYPASS").isVoid();});
+        r.until([&]{const auto devices=r.view.getProperty("devices",{});return r.mappings()==1&&!r.target("SET_FX_SLOT_BYPASS").isVoid()&&devices.getArray()&&devices.getArray()->size()==1;});
         assert(!r.ready());r.enable();r.note(0);r.tick();r.note(127);r.tick();assert(r.e.slotFx);
     }
     assert(home.deleteRecursively());
