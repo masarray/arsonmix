@@ -2,7 +2,7 @@
 from pathlib import Path
 import json, re, sys, hashlib, shutil, tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
-from compile_approved_css import LINK, optimize_css, compile_runtime_bundle, link_runtime_bundle, RUNTIME_CSS
+from compile_approved_css import LINK, optimize_css, compile_runtime_bundle, link_runtime_bundle, RUNTIME_CSS, RUNTIME_TAIL_OWNERS
 from approved_fx_rack_power import apply_authoritative_fx_power
 from approved_fx_rack_interaction import apply_fx_rack_interaction
 from compose_native_peq import apply_native_peq
@@ -95,7 +95,15 @@ def css_rewrite(match):
 expected=LINK.sub(css_rewrite,expected)
 # Stage D: exactly ONE CSS link used by the Pages/Windows WebView2 runtime,
 # while 18 source owners remain ordered and inspectable (not 18 CSSOM sheets).
-runtime=compile_runtime_bundle([(name,compiled[name]) for name in linked])
+tail=[(name,(ROOT/'site/preview-v2/assets'/name).read_text(encoding='utf-8'))
+      for name in RUNTIME_TAIL_OWNERS]
+require(record.get('runtimeTailOwners')=={
+    name:hashlib.sha256(css.encode('utf-8')).hexdigest()[:16] for name,css in tail},
+    'Runtime feature CSS ownership mismatch')
+for name,css in tail:
+    require((gui/'assets'/name).read_bytes()==css.encode('utf-8'),
+            'Runtime feature CSS source drift: '+name)
+runtime=compile_runtime_bundle([(name,compiled[name]) for name in linked]+tail)
 digest=hashlib.sha256(runtime.encode('utf-8')).hexdigest()[:16]
 require((gui/'assets'/RUNTIME_CSS).read_bytes()==runtime.encode('utf-8'),
         'actual runtime stylesheet differs from source-owned winner sequence')
@@ -103,7 +111,7 @@ require(record.get('runtimeBundleCssSHA256')==digest and
         record.get('runtimeBundleBytes')==len(runtime.encode('utf-8')),
         'runtime stylesheet integrity/provenance mismatch')
 require(record.get('runtimeStylesheetCount')==1 and
-        record.get('removedStylesheetRequests')==17 and
+        record.get('removedStylesheetRequests')==len(linked)+len(tail)-1 and
         record.get('addedOverrideStylesheets')==0,
         'Stage D loaded an extra CSS layer or a second renderer')
 expected=link_runtime_bundle(expected,digest)

@@ -5,8 +5,8 @@
  const child=document.documentElement.dataset.soundpadWindow==="true";
  const body=document.querySelector(".console-body"),toolbar=document.querySelector(".command-bar");
  if(!child&&(!body||!toolbar))return;
- const base=document.currentScript?.src||document.baseURI;
- const style=document.createElement("link");style.rel="stylesheet";style.href=new URL("soundpad.css",base).href;document.head.append(style);
+ // SoundPad CSS is the final owner in the shared content-addressed
+ // runtime stylesheet (including detached native window). No late CSSOM.
  const send=(action,extra={})=>{if(native)backend.emitEvent("arMixAction",{action,...extra});};
  // Match the approved idle mixer policy: no native hover tooltips, no
  // repeated accessibility attribute writes for unchanged readback.
