@@ -3583,7 +3583,7 @@ private:
             offlineCaptureObservedEpoch_=epoch;offlineCaptureSinceMs_=now;
             return;
         }
-        const bool attempted=offlineCaptureAttemptEpoch_==epoch&&offlineCaptureAttemptOwner_==owner;
+        const bool attempted=offlineCaptureAttemptEpoch_==epoch && offlineCaptureAttemptOwner_==owner;
         if(now-offlineCaptureSinceMs_<750 ||
            (attempted&&(!offlineCaptureNextRetryMs_||now<offlineCaptureNextRetryMs_)))return;
         const auto snapshot=approvedNativeSnapshot();
