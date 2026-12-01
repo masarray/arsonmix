@@ -100,7 +100,14 @@ test('isolated VST3 qualification uses the existing production transaction, not 
  assert.match(admission,/DescriptionCache\{\}\.find\(path,uid,expectedName\)/);
  assert.doesNotMatch(admission,/createPluginInstance|DescriptionCache::resolve/);
  assert.match(admission,/outputArmRevision\(\)!=job\.outputRevision/);
- assert.match(admission,/receipt\.result!=Process::ControlResult::accepted/);
+ assert.match(admission,/if\(!job\.worker->initialStateReceiptCurrent\(receipt\)\)return fail;/);
+ assert.ok(admission.indexOf('initialStateReceiptCurrent(receipt)')<admission.indexOf('Proxy::create('));
+ const processSource=readFileSync('src/RuntimeVst3Process.h','utf8');
+ const receiptFence=processSource.slice(processSource.indexOf('bool initialStateReceiptCurrent('),processSource.indexOf('// Startup metadata'));
+ assert.match(receiptFence,/receipt\.result==ControlResult::accepted/);
+ assert.match(receiptFence,/receipt\.sequence==controlSequence_/);
+ assert.match(receiptFence,/receipt\.stateRevision==shared\(\)->parameterRevision\.load/);
+ assert.match(receiptFence,/!controlPending_&&!receipt\.state\.isEmpty\(\)&&ready\(\)/);
  assert.match(admission,/dryRoutingLab_\.attachNativeInsert\(job\.epoch,job\.revision,job\.roster/);
  assert.match(native,/if\(externalCatalog&&LiveAudioEngine::qualifiedRuntimeVst3Enabled\(\)\)/);
  assert.match(native,/return; \/\/ never fall back to in-process vendor loading/);
