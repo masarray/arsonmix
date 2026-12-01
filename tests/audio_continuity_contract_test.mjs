@@ -1290,3 +1290,26 @@ test('unattended detached receipt timeout can recover without replaying a reject
  assert.ok(auto.indexOf('offlineCaptureNextRetryMs_=0;',auto.indexOf('offlineCaptureAttemptEpoch_=epoch'))<auto.indexOf('startRetainedWorkspaceCapture(epoch,revision,{})'));
  assert.ok(auto.indexOf('retainedFxSafeForAutomaticCapture()')<auto.indexOf('startRetainedWorkspaceCapture(epoch,revision,{})'));
 });
+
+test('same verified device format change stages retained FX through existing owner and never reopens on failed preparation',()=>{
+ const stage=main.split('juce::String beginLiveApplyCapture(')[1].split('bool finishAudioSetupAndRecoverMixer(')[0];
+ assert.match(stage,/requireChangedFormat&&job->capture.document.binding.rate==job->binding.live.rate&&\s*job->capture.document.binding.frames==job->binding.live.frames/);
+ assert.ok(stage.indexOf('MixerDeviceBindingPolicy::apply(preflight')<stage.indexOf('scheduleLiveApplyCapture(std::move(job))'));
+ const asio=main.split('void serviceAsioMixerRestart()')[1].split('// Load only the previously committed device XML')[0];
+ const change=asio.split('const auto error=engine_.reattachRetainedAsioMixer()')[1].split('// A native graph/FX lease may become ready')[0];
+ assert.match(change,/engine_\.retainedFxSafeForAutomaticCapture\(\)/);
+ assert.match(change,/beginLiveApplyCapture\(MixerBindingMode::verifiedAsioRestart/);
+ assert.match(change,/pendingLiveApplyLease_\.emplace\(std::move\(applying\)\)/);
+ assert.match(change,/if\(failure.isNotEmpty\(\)\|\|!ownsBinding\)/);
+ assert.match(change,/resumeRecoveredOfflineStream\(stream,streamGeneration,asioRecoveryEpoch_\)/);
+ assert.match(change,/!operatorOutputMuted_/);
+ assert.doesNotMatch(change,/openSelectedAudioDevice|restartLastAudioDevice|closeAudioDevice|createPluginInstance/);
+ const wasapi=main.split('void serviceWasapiDeviceContinuity()')[1].split('juce::AudioDeviceManager::AudioDeviceSetup live;')[0];
+ assert.ok(wasapi.indexOf('engine_.verifiedRetainedWasapiReturn(true)')<wasapi.indexOf('beginLiveApplyCapture(MixerBindingMode::verifiedDeviceApply'));
+ assert.match(wasapi,/pendingLiveApplyLease_\.emplace\(std::move\(applying\)\)/);
+ assert.doesNotMatch(wasapi,/openSelectedAudioDevice|closeAudioDevice|createPluginInstance/);
+ const panel=main.split('void showAsioControlPanel(')[1].split('void chooseStudioBackup()')[0];
+ assert.match(panel,/if\(sameDriver&&LiveAudioEngine::qualifiedRuntimeVst3Enabled\(\)\)/);
+ assert.match(panel,/finishPanel\(failure.isEmpty\(\)&&ownsBinding,ownsBinding\)/);
+ assert.match(panel,/pendingLiveApplyLease_\.emplace\(std::move\(lease\)\)/);
+});

@@ -6117,8 +6117,14 @@ private:
         auto* returned=manager.getCurrentAudioDevice();
         const bool sameDriver=returned && returned->isOpen() &&
             manager.getCurrentAudioDeviceType()=="ASIO" && returned->getName()==driverName;
-        const bool recovered=sameDriver && finishAudioSetupAndRecoverMixer();
-        finishExplicitDeviceTransaction(recovered,priorDeviceQuarantine);
+        const auto finishPanel=[this,priorDeviceQuarantine,resume,streamIntent,streamGeneration,panelError,sameDriver]
+            (bool recovered,bool ownsBinding) {
+        finishExplicitDeviceTransaction(recovered,priorDeviceQuarantine||!ownsBinding);
+        if(!ownsBinding){
+            diagnostics_.record("ASIO_PANEL_RECOVERY_REQUIRED","Audio binding changed during isolated restore");
+            emitNotice("Audio binding changed · mixer settings retained",true);
+            return;
+        }
         if(recovered){
             deviceSettingsDirty_=true;startupError_.clear();
             if(startupDeviceQuarantined_)startupDeviceRecoveryClearing_=true;
@@ -6139,6 +6145,28 @@ private:
             emitNotice("ASIO settings returned · check Audio I/O; mixer settings retained",true);
         else if(streamIntent)
             emitNotice("ASIO settings updated · restoring Additional Output",false);
+        };
+        bool deferred=false;
+        bool recovered=false;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(sameDriver&&LiveAudioEngine::qualifiedRuntimeVst3Enabled()){
+            // Reuse the same Apply capture/restore lease for vendor panel
+            // format changes; no synchronous vendor fallback.
+            recovered=finishAudioSetupAndRecoverMixer(MixerBindingMode::exact,false,
+                [this,finishPanel](juce::String failure,bool ownsBinding){
+                    if(!pendingLiveApplyLease_)return;
+                    pendingLiveApplyLease_.reset();
+                    finishPanel(failure.isEmpty()&&ownsBinding,ownsBinding);
+                },&deferred);
+            if(deferred){
+                pendingLiveApplyLease_.emplace(std::move(lease));
+                emitApprovedNativeSnapshot();
+                return;
+            }
+        }else
+#endif
+            recovered=sameDriver && finishAudioSetupAndRecoverMixer();
+        finishPanel(recovered,true);
     }
 
     void chooseStudioBackup()
@@ -14359,12 +14387,21 @@ private:
                                                     &deferred,&job->capture);
         if(!deferred)job->complete(result,true);
     }
-    juce::String beginLiveApplyCapture(MixerBindingMode mode,DeferredLiveApply complete) {
+    juce::String beginLiveApplyCapture(MixerBindingMode mode,DeferredLiveApply complete,
+                                       bool requireChangedFormat=false) {
         auto job=std::make_shared<LiveApplyCapture>();
         job->mode=mode;job->complete=std::move(complete);
         auto error=engine_.beginRetainedMixerCapture(job->capture);
         if(error.isEmpty())error=engine_.inspectNativeMixerSessionBinding(
             job->capture.document,job->binding,mode);
+        if(error.isNotEmpty())return error;
+        if(requireChangedFormat&&job->capture.document.binding.rate==job->binding.live.rate&&
+           job->capture.document.binding.frames==job->binding.live.frames)
+            return "Retained mixer format unchanged";
+        // Reject an incompatible pin map before requesting vendor state.
+        auto preflight=job->capture.document;
+        error=armix::session::MixerDeviceBindingPolicy::apply(preflight,job->binding.live,
+            job->binding.outputs,job->binding.callbackInputs,mode);
         if(error.isNotEmpty())return error;
         job->stamp=engine_.sessionCheckpointStamp();
         job->startedMs=monotonicMilliseconds();
@@ -14834,6 +14871,41 @@ private:
         const auto error=engine_.reattachRetainedAsioMixer()?juce::String{}:
             juce::String("Retained mixer needs verified Audio I/O Apply");
         if(error.isNotEmpty()) {
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+            // A different callback quantum/rate cannot reuse fixed-format FX.
+            // The existing detached capture and IO stage own the replacement.
+            // No synchronous vendor creation and no driver reopen here.
+            if(LiveAudioEngine::qualifiedRuntimeVst3Enabled()&&
+               engine_.retainedFxSafeForAutomaticCapture()&&!vendorSafeRecoveryActive()&&
+               !logicalVendorEditor_&&!engine_.hasRuntimeFxFault()) {
+                const auto prepare=beginLiveApplyCapture(MixerBindingMode::verifiedAsioRestart,
+                    [this,epoch,stream,streamGeneration](juce::String failure,bool ownsBinding) mutable {
+                        if(!pendingLiveApplyLease_)return;
+                        pendingLiveApplyLease_.reset();
+                        if(failure.isNotEmpty()||!ownsBinding){
+                            if(epoch==engine_.dryRoutingLabEpoch())asioRecoveryGate_.bindFailed(monotonicMilliseconds());
+                            diagnostics_.record("ASIO_FORMAT_REBIND_DEFERRED",failure);
+                            if(ownsBinding&&!automaticDriverLifecycleBlocked())emitApprovedNativeSnapshot();
+                            return;
+                        }
+                        asioRecoveryEpoch_=engine_.dryRoutingLabEpoch();
+                        asioRecoveryGate_.carryInternalEpoch(asioRecoveryEpoch_);
+                        asioRecoveryGate_.recovered();
+                        const bool previousMain=engine_.takeAsioResetMonitorIntent();
+                        if((previousMain||engine_.wantsMainContinuation())&&!operatorOutputMuted_)
+                            requestAutomaticMain(false);
+                        resumeRecoveredOfflineStream(stream,streamGeneration,asioRecoveryEpoch_);
+                        deviceSettingsDirty_=true;
+                        diagnostics_.record("ASIO_FORMAT_REBOUND","Verified same driver; restored new FX quantum");
+                        emitApprovedNativeSnapshot();
+                    },true);
+                if(prepare.isEmpty()){
+                    pendingLiveApplyLease_.emplace(std::move(applying));
+                    emitApprovedNativeSnapshot();
+                    return;
+                }
+            }
+#endif
             // A native graph/FX lease may become ready after the driver's
             // current epoch; retry without reopening hardware at an
             // exponentially bounded CONTROL cadence.
@@ -15114,7 +15186,42 @@ private:
                 if(engine_.wantsMainContinuation() && !operatorOutputMuted_)
                     requestAutomaticMain(false);
                 emitApprovedNativeSnapshot();
-            } else wasapiRecovery_.failed(now);
+            } else {
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+                if(device&&device->isOpen()&&!directCallbackStalled_&&
+                   LiveAudioEngine::qualifiedRuntimeVst3Enabled()&&
+                   engine_.retainedFxSafeForAutomaticCapture()&&!vendorSafeRecoveryActive()&&
+                   !logicalVendorEditor_&&!engine_.hasRuntimeFxFault()){
+                    auto applying=deviceApply_.tryBegin(
+                        armix::device::NativeDeviceApplyCoordinator::Purpose::wasapiRecovery);
+                    if(applying&&!automaticDriverLifecycleBlocked()&&engine_.verifiedRetainedWasapiReturn(true)){
+                        const auto epoch=engine_.dryRoutingLabEpoch();
+                        const auto prepare=beginLiveApplyCapture(MixerBindingMode::verifiedDeviceApply,
+                            [this,epoch](juce::String failure,bool ownsBinding){
+                                if(!pendingLiveApplyLease_)return;
+                                pendingLiveApplyLease_.reset();
+                                if(failure.isNotEmpty()||!ownsBinding){
+                                    if(epoch==engine_.dryRoutingLabEpoch())wasapiRecovery_.failed(monotonicMilliseconds());
+                                    diagnostics_.record("WASAPI_FORMAT_REBIND_DEFERRED",failure);
+                                    if(ownsBinding&&!automaticDriverLifecycleBlocked())emitApprovedNativeSnapshot();
+                                    return;
+                                }
+                                wasapiRecovery_.recovered();
+                                if(engine_.wantsMainContinuation()&&!operatorOutputMuted_)requestAutomaticMain(false);
+                                deviceSettingsDirty_=true;
+                                diagnostics_.record("WASAPI_FORMAT_REBOUND","Verified same endpoint; restored new FX quantum");
+                                emitApprovedNativeSnapshot();
+                            },true);
+                        if(prepare.isEmpty()){
+                            pendingLiveApplyLease_.emplace(std::move(applying));
+                            emitApprovedNativeSnapshot();
+                            return;
+                        }
+                    }
+                }
+#endif
+                wasapiRecovery_.failed(now);
+            }
             return;
         }
         juce::AudioDeviceManager::AudioDeviceSetup live;
