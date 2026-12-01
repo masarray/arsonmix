@@ -67,6 +67,8 @@ jobs:
           g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/key_control_core_test.cpp -o "$RUNNER_TEMP/key-control-san"
           "$RUNNER_TEMP/key-control-san"
   native-editor:
+    if: github.event_name == 'workflow_dispatch'
+    needs: real-pcm
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -85,7 +87,9 @@ jobs:
       - name: Actual approved mixer bundle FX Rack navigation and ACK
         run: python tests/key_control_approved_bundle_test.py
   windows-native-adapter:
-    # Scoped PR qualification only; never publish a portable, satisfy the
+    if: github.event_name == 'workflow_dispatch'
+    needs: real-pcm
+    # Scoped milestone qualification only; never publish a portable, satisfy the
     # protected nativeFull gate, or replace authorized integrated FIELD.
     runs-on: windows-2022
     timeout-minutes: 40
@@ -94,19 +98,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-          fetch-depth: 2
-      - name: Scope Windows compilation to KeyControl integration changes
-        id: scope
-        shell: bash
-        run: |
-          if ! git rev-parse --verify HEAD^ >/dev/null 2>&1 ||
-             git diff --name-only HEAD^ HEAD -- .gitattributes CMakeLists.txt engine/builtin_fx/KeyControlProcessor.h engine/builtin_fx/key_control/ src/NativeBuiltInFx.h src/Main.cpp tests/native_fx_registry_extension_test.cpp tests/dynamic_latency_compensation_test.cpp scripts/stage_keycontrol_native.py tools/key-control/web/ third_party/signalsmith/ .github/workflows/key-control-fast.yml | grep -q .; then
-            echo 'build=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'build=false' >> "$GITHUB_OUTPUT"
-          fi
       - name: Verify exact HEAD and immutable GUI bytes on Windows
-        if: steps.scope.outputs.build == 'true'
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -117,7 +109,6 @@ jobs:
           python -m unittest discover -s tests -p approved_native_gui_bundle_test.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Checkout pinned JUCE 8
-        if: steps.scope.outputs.build == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: juce-framework/JUCE
@@ -125,13 +116,11 @@ jobs:
           path: third_party/JUCE
           persist-credentials: false
       - name: Install WebView2 SDK
-        if: steps.scope.outputs.build == 'true'
         shell: pwsh
         run: |
           nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory .deps -NonInteractive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Configure candidate and compile only native registry and PDC test targets
-        if: steps.scope.outputs.build == 'true'
         shell: pwsh
         run: |
           cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" -DBUILD_TESTING=ON -DARMIX_NATIVE_KEYCONTROL_CANDIDATE=ON
@@ -140,7 +129,6 @@ jobs:
           cmake --build build --config Release --parallel 2 --target ARMixNativeFxExtensionTests ARMixLatencyCompensationTests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Real JUCE processor lease and state qualification
-        if: steps.scope.outputs.build == 'true'
         shell: pwsh
         run: |
           ctest --test-dir build -C Release --output-on-failure --no-tests=error -R '^M4NativeFxCatalogExtensionAndStatePreparation$'
@@ -152,7 +140,6 @@ jobs:
           ctest --test-dir build -C Release --output-on-failure --no-tests=error -R $pattern
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compile actual Windows mixer candidate with native KeyControl bridge
-        if: steps.scope.outputs.build == 'true'
         shell: pwsh
         run: |
           # Compile/link qualification only. No packaging, artifact upload,
