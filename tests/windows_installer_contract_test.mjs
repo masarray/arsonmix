@@ -15,7 +15,7 @@ test('per-user Inno Setup upgrades the same app and retains private Studio data'
     'AppId=ArSonMix.LiveStudio', 'PrivilegesRequired=lowest',
     'AppVersion={#SourceAppVersion}', 'AppVerName=ArSonMix {#SourceAppVersion}',
     'DefaultDirName={localappdata}', 'UsePreviousAppDir=yes',
-    'ArchitecturesAllowed=x64compatible', 'MinVersion=10.0.17763',
+    'ArchitecturesAllowed=x64compatible',
     'DisableWelcomePage=yes', 'DisableDirPage=yes',
     'DisableReadyPage=yes', 'DisableFinishedPage=yes',
     'SetupMutex=ArSonMix.PerUserInstaller.SingleInstance',
@@ -23,6 +23,10 @@ test('per-user Inno Setup upgrades the same app and retains private Studio data'
     'THIRD_PARTY_8D_SONKU_HRTF.md'
   ]) assert.ok(iss.includes(item), item);
 
+  // x64 payload compatibility is real; product-specific OS build gating is not.
+  assert.doesNotMatch(iss, /^\s*MinVersion\s*=/im);
+  assert.doesNotMatch(read('installer/ArSonMixWebView2Prerequisite.ps1'), /CurrentBuildNumber|Is64BitOperatingSystem/);
+  assert.match(read('installer/ArSonMixStartupDiagnostics.ps1'), /if \(\$SafeWebViewProfile -and \$exe\)/);
   assert.doesNotMatch(iss, /^\[UninstallDelete\]/m);
   assert.doesNotMatch(iss, /^Source:.*portable_mode\.txt/m);
   assert.doesNotMatch(iss, /taskkill|Stop-Process|TerminateProcess|CloseApplications=force/i);
