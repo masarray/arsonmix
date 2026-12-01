@@ -292,6 +292,8 @@ list(APPEND ARMIX_APPROVED_GUI_SOURCE_INPUTS
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/anti-noiz/web/editor.css"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/anti-noiz/web/native_transport.mjs"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/anti-noiz/web/native_entry.mjs"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/key-control/web/ArSonMix_KeyControl_V6.html"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/stage_keycontrol_native.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/stage_enhancer_native.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build_approved_native_gui.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build_pages.py"

@@ -1,7 +1,7 @@
 # KeyControl — V6.1 optical refinement of owner-approved V6
 
 Status: **UI baseline only, not an installed or live DSP effect.**
-Owner approved V6 on 2026-12-01 and then requested a narrower editor, optical step alignment and a matching 3D Reset. V6.1 is the current visual review candidate. The immutable original V6 remains at commit `8baea910da64b429e816a63182626caa93abf461` (blob `dd985f5d27f73ccb531e6f8d04c9566d7f51353a`).
+Owner approved V6 on 2026-12-01 and then requested a narrower editor, optical step alignment and a matching 3D Reset. V6.1 is owner-approved as the final visual master. The immutable original V6 remains at commit `8baea910da64b429e816a63182626caa93abf461` (blob `dd985f5d27f73ccb531e6f8d04c9566d7f51353a`).
 
 - Source: `ArSonMix_KeyControl_V6.html` (82,422 bytes).
 - SHA-256: `1355ac38a4f50fe1767c05e7acecb7f7ab77af6dee44be195a7ed42a9a9aea0d`
@@ -20,4 +20,7 @@ Do not redraw the hardware face, picker, grip, glyphs, colors, typography, spaci
 4. Compare screenshots at identical viewport, DPI, font and state (-6,0,+2,+6, bypass and intermediate detent/grip frames); check geometry, input parity, host ACK rejection/timeout, reopen and workspace recall. Run full native/Windows integration and physical listening/latency/stress qualification before declaring ready.
 5. No changes to qualification, main, release, or existing mixer behavior until separately approved.
 
-The standalone HTML and smoke test are deliberately not registered in the operator FX picker. Byte parity is verified; native visual/runtime parity remains pending.
+## Native packaging parity gate
+The exact V6.1 source is now a configure dependency and staged as `assets/keycontrol-v61.html` by the approved native GUI assembler. The hash-pinned stage fails closed on any altered visual master or resource collision. The existing resource map, manifest and JUCE BinaryData embedding include the staged HTML; the existing executable verifier requires those bytes in the Windows EXE. Bundle tests assert source/resource equality, manifest digest, resource route and rejection of altered source. The operator FX picker remains unchanged until a native processor and identity-fenced bridge are implemented. The resource is a visual master, not a live editor. Full assembled bundle, Windows executable byte proof and actual WebView2 screenshot parity must pass before claiming installed application parity.
+
+Existing Signalsmith Stretch 1.3.2 / Linear are already MIT-vendored under `third_party/signalsmith` for `engine/player/PlayerPitchTempoProcessor.h`. That processor is explicitly worker-only: do not put it directly in the primary audio callback. Qualify a live insert-specific RT contract first.

@@ -21,6 +21,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 # Both CLI execution and importlib-based native source contracts load this file.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from compose_idle_mixer import without_mixer_tooltips
+from stage_keycontrol_native import stage_keycontrol
 
 ROOT = Path(__file__).resolve().parents[1]
 CANONICAL = ROOT / "site" / "preview-v2"
@@ -477,6 +478,10 @@ def stage(out: Path) -> dict:
             shutil.rmtree(out)
         out.mkdir(parents=True)
         shutil.copytree(pages / "assets", out / "assets")
+        # Immutable owner-approved KeyControl V6.1. Included in the manifest,
+        # JUCE BinaryData and EXE byte verifier; no operator registration yet.
+        stage_keycontrol(ROOT / "tools/key-control/web/ArSonMix_KeyControl_V6.html",
+                         out / "assets")
         shutil.copy2(NATIVE_ADAPTER, out / "assets" / "approved-native-bridge.js")
         # Native-only MIDI presentation; never install or simulate a host in public Pages.
         for name in ("midi-view-model.js", "midi-manager.js", "midi-manager.css"):
