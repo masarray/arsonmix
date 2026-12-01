@@ -323,7 +323,7 @@
    Real out-of-mixer popout requires a JUCE-owned separate HWND. */
 (()=>{
  'use strict';
- // One bounded layer range for the nine approved inline editor surfaces.
+ // One bounded layer range for all registered inline editor surfaces.
  // Native leases and audio state remain exclusively in their existing owners.
  const owners=Object.freeze({
   '#mxNativeGeq31':'ArSonMixGraphicEq31','#mxNativePeq':'ArSonMixNativeEq',
@@ -331,10 +331,11 @@
   '#mxNativeDucker':'ArSonMixNativeDucker',
   '#mxNativeVocalThrow':'ArSonMixNativeVocalThrow','#mxNativeSonKu':'ArSonMixNativeSonKu',
   '#mxNativeAntiNoiz':'ArSonMixNativeAntiNoiz','#mxNativeDeEzzerHost':'ArSonMixNativeDeEzzer',
-  '#mxNativeEnhancerHost':'ArSonMixNativeEnhancer'
+  '#mxNativeEnhancerHost':'ArSonMixNativeEnhancer',
+  '#mxNativeLimiter':'ArSonMixNativeLimiter'
  });
  const selectors=Object.keys(owners),rootSelector=selectors.join(',');
- // Reserve 9000..9008 for FX; native context/hotkey panels start at
+ // Reserve a bounded layer per registered FX from 9000; native context/hotkey panels start at
  // 10018 and modal/confirmation surfaces remain above this band.
  const layerBase=9000;
  let order=[];
