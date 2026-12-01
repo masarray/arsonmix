@@ -3817,6 +3817,55 @@ public:
            diagnosticRoute_.load(std::memory_order_acquire)!=armix::diagnostics::Route::normal)return {};
         return dryRoutingLab_.nativeMidiFxScalar(id,param,insert);
     }
+    // Only the existing isolated VST3 control mailbox is admitted. Vendor
+    // calls never run on the MIDI timer or PCM callback.
+    armix::mixer::LiveChannelFxGraph::InstanceLease nativeMidiFxOwner(MidiChannelId id,uint64_t insert,uint64_t ep,uint64_t rev,uint64_t roster)const noexcept{
+        const auto s=nativeMidiFxScalar(id,armix::midi::Param::fxSlotBypass,insert);
+        if(!s||s->epoch!=ep||s->graph!=rev||s->roster!=roster)return {};
+        return leaseNativeVst3Editor(ep,rev,id,s->fxSlot,"g5c-"+juce::String(static_cast<juce::int64>(insert)));
+    }
+    std::vector<armix::midi::FxParameterOption> nativeMidiFxParameterList(MidiChannelId id,uint64_t insert,uint64_t ep,uint64_t rev,uint64_t roster)const{
+        std::vector<armix::midi::FxParameterOption> result;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        const auto owner=nativeMidiFxOwner(id,insert,ep,rev,roster);
+        if(!owner||!owner->processor)return result;
+        const auto* proxy=dynamic_cast<const armix::vst::RuntimeVst3GraphProcessor*>(owner->processor.get());
+        if(!proxy)return result;
+        for(const auto& p:proxy->browseParameters()){
+            armix::midi::FxParameterOption item;
+            if(!armix::midi::FxIdentity::assign(item.identity.parameter,p.id.toStdString())||
+               !armix::midi::FxIdentity::assign(item.identity.catalog,owner->catalogId.toStdString()))continue;
+            item.label=p.name.toStdString();item.toggle=p.toggle;result.push_back(std::move(item));
+        }
+#else
+        (void)id;(void)insert;(void)ep;(void)rev;(void)roster;
+#endif
+        return result;
+    }
+    std::optional<armix::midi::Accepted> nativeMidiFxParameterRead(const armix::midi::Target& t,uint64_t ep,uint64_t rev,uint64_t roster)const{
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        const auto owner=nativeMidiFxOwner(MidiChannelId{t.channel},t.insert,ep,rev,roster);
+        if(!owner||!owner->processor||owner->catalogId!=juce::String(t.fx.catalog.data()))return {};
+        const auto* proxy=dynamic_cast<const armix::vst::RuntimeVst3GraphProcessor*>(owner->processor.get());
+        if(!proxy)return {};
+        const auto s=proxy->midiParameterReadback(juce::String(t.fx.parameter.data()),t.param==armix::midi::Param::fxParameterToggle);
+        if(s)return armix::midi::Accepted{s->value,1,s->pendingTicket,s->settledTicket,s->pendingValue,s->settledValue,s->settledOk,s->steps};
+#else
+        (void)t;(void)ep;(void)rev;(void)roster;
+#endif
+        return {};
+    }
+    bool nativeMidiFxParameterWrite(const armix::midi::Target& t,uint64_t ep,uint64_t rev,uint64_t roster,double value,
+            const std::shared_ptr<std::atomic<uint64_t>>& fence,uint64_t generation){
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        const auto owner=nativeMidiFxOwner(MidiChannelId{t.channel},t.insert,ep,rev,roster);
+        if(!owner||!owner->processor||owner->catalogId!=juce::String(t.fx.catalog.data()))return false;
+        auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(owner->processor.get());
+        return proxy&&proxy->queueMidiParameterValue(juce::String(t.fx.parameter.data()),t.param==armix::midi::Param::fxParameterToggle,static_cast<float>(value),fence,generation);
+#else
+        (void)t;(void)ep;(void)rev;(void)roster;(void)value;(void)fence;(void)generation;return false;
+#endif
+    }
     bool setNativeMidiFxSlot(uint64_t ep,uint64_t rev,MidiChannelId id,size_t slot,uint64_t insert,bool bypass) noexcept {
         if(!nativeMidiFxScalar(id,armix::midi::Param::fxSlotBypass,insert))return false;
         return bypassNativeVst3(ep,rev,id,slot,"g5c-"+juce::String(static_cast<juce::int64>(insert)),bypass);

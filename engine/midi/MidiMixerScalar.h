@@ -2,7 +2,9 @@
 #pragma once
 #include "MidiRuntime.h"
 #include <limits>
+#include <string>
 namespace armix::midi {
+struct FxParameterOption {FxIdentity identity;std::string label;bool toggle=false;};
 // Read-only accepted scalar, not another audio state or graph owner.
 struct MixerScalar {
     uint64_t epoch=0,graph=0,roster=0;

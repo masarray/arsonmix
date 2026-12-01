@@ -160,7 +160,7 @@ public:
             float next=0.f;
             if(!armix::hotkey::FxParameterPolicy::desiredNormalized(before,p.identity.steps,
                    p.identity.discrete,operation,next))return false;
-            p.desired=next;p.dirty=true;invalidateFreshState();
+            p.desired=next;p.dirty=true;p.midiTicket=0;p.midiFence.reset();p.settledTicket=0;invalidateFreshState();
             return true;
         }
         return false;
@@ -173,8 +173,47 @@ public:
         if(!std::isfinite(normalized)||normalized<0.f||normalized>1.f||
            !parameterControlReady())return false;
         for(auto& p:parameters_)if(p.identity.id==id){
-            p.desired=normalized;p.dirty=true;invalidateFreshState();
+            p.desired=normalized;p.dirty=true;p.midiTicket=0;p.midiFence.reset();p.settledTicket=0;invalidateFreshState();
             return true;
+        }
+        return false;
+    }
+    // Real worker readback and pending intent are deliberately separate.
+    struct MidiParameterReadback {
+        float value=0,pendingValue=0,settledValue=0;
+        uint64_t pendingTicket=0,settledTicket=0;bool settledOk=false;int steps=0;
+    };
+    std::optional<MidiParameterReadback> midiParameterReadback(const juce::String& id,bool toggle)const{
+        if(!parameterControlReady())return {};
+        for(size_t i=0;i<parameters_.size();++i){
+            const auto& p=parameters_[i];if(p.identity.id!=id)continue;
+            if(toggle!=(p.identity.discrete&&p.identity.steps==2))return {};
+            MidiParameterReadback s;s.value=parameterValue(p.identity);
+            if(!std::isfinite(s.value)||s.value<0||s.value>1)return {};
+            s.steps=p.identity.discrete?p.identity.steps:0;
+            s.settledTicket=p.settledTicket;s.settledOk=p.settledOk;s.settledValue=p.settledValue;
+            if(p.dirty){
+                if(!p.midiTicket||!p.midiFence||p.midiFence->load(std::memory_order_acquire)!=p.midiGeneration)return {};
+                s.pendingTicket=p.midiTicket;s.pendingValue=p.desired;
+            }else if(editorCommand_==5&&inflightParameter_==i){
+                if(!inflightMidiTicket_)return {};
+                s.pendingTicket=inflightMidiTicket_;s.pendingValue=inflightMidiValue_;
+            }
+            return s;
+        }
+        return {};
+    }
+    bool queueMidiParameterValue(const juce::String& id,bool toggle,float normalized,
+            const std::shared_ptr<std::atomic<uint64_t>>& fence,uint64_t generation){
+        const auto current=midiParameterReadback(id,toggle);
+        if(!current||!fence||fence->load(std::memory_order_acquire)!=generation||
+           !std::isfinite(normalized)||normalized<0||normalized>1||midiSerial_==UINT64_MAX)return false;
+        for(auto& p:parameters_)if(p.identity.id==id){
+            if(current->steps>1&&current->steps<100000){
+                const auto steps=float(current->steps-1);normalized=std::round(normalized*steps)/steps;
+            }
+            p.desired=normalized;p.dirty=true;p.midiTicket=++midiSerial_;p.midiFence=fence;p.midiGeneration=generation;
+            invalidateFreshState();return true;
         }
         return false;
     }
@@ -544,7 +583,11 @@ private:
         }
         lastL_=left[frames_-1];lastR_=right[frames_-1];
     }
-    struct ParameterEdit {RuntimeParameterIdentity identity;float desired=0.f;bool dirty=false;};
+    struct ParameterEdit {
+        RuntimeParameterIdentity identity;float desired=0.f;bool dirty=false;
+        uint64_t midiTicket=0,midiGeneration=0,settledTicket=0;bool settledOk=false;float settledValue=0;
+        std::shared_ptr<std::atomic<uint64_t>> midiFence{};
+    };
     float parameterValue(const RuntimeParameterIdentity& identity) const noexcept {
         return active_->shared()->parameterValues[static_cast<std::size_t>(identity.index)].load(std::memory_order_acquire);
     }
@@ -566,7 +609,11 @@ private:
         orbitStopRequested_=false;queuedOrbit_.reset();orbitState_=juce::var();
         invalidateFreshState();
         if(editorCommand_==5)++rejectedParameterWrites_;
-        for(auto& p:parameters_)if(p.dirty){p.dirty=false;++rejectedParameterWrites_;}
+        inflightMidiTicket_=0;
+        for(auto& p:parameters_){
+            if(p.dirty){p.dirty=false;++rejectedParameterWrites_;}
+            p.midiTicket=0;p.midiFence.reset();p.settledTicket=0;p.settledOk=false;
+        }
         editorCommand_=0;closeRequested_=false;editorWasOpen_=false;captureAfterClose_=false;
         latencyStateReady_=false;
     }
@@ -740,6 +787,11 @@ private:
                 checkpointNotBefore_=Clock::now()+std::chrono::milliseconds(250);
             }
             if(command==5){
+                auto& parameter=parameters_[inflightParameter_];
+                parameter.settledTicket=inflightMidiTicket_;
+                parameter.settledOk=inflightMidiTicket_&&receipt.result==Result::accepted;
+                parameter.settledValue=parameterValue(parameter.identity);
+                inflightMidiTicket_=0;
                 if(receipt.result==Result::accepted){
                     ++acceptedParameterWrites_;
                     captureAfterClose_=true;
@@ -800,9 +852,14 @@ private:
             for(std::size_t n=0;n<parameters_.size();++n){
                 const auto i=(parameterCursor_+n)%parameters_.size();
                 auto& p=parameters_[i];if(!p.dirty)continue;
+                if(p.midiTicket&&(!p.midiFence||p.midiFence->load(std::memory_order_acquire)!=p.midiGeneration)){
+                    p.settledTicket=p.midiTicket;p.settledOk=false;p.midiTicket=0;p.midiFence.reset();p.dirty=false;
+                    ++rejectedParameterWrites_;continue;
+                }
                 if(active_->beginControl(RuntimeVst3Shared::writeParameter,
                        static_cast<std::uint32_t>(p.identity.index),p.desired)){
                     p.dirty=false;inflightParameter_=i;editorCommand_=5;
+                    inflightMidiTicket_=p.midiTicket;inflightMidiValue_=p.desired;p.midiTicket=0;p.midiFence.reset();
                     parameterCursor_=(i+1)%parameters_.size();
                 }
                 break;
@@ -870,7 +927,8 @@ private:
     std::uint64_t freshStateRevision_=0,observedStateRevision_=0;
     std::vector<ParameterEdit> parameters_;
     std::size_t parameterCursor_=0,inflightParameter_=0;
-    std::uint64_t acceptedParameterWrites_=0,rejectedParameterWrites_=0;
+    std::uint64_t acceptedParameterWrites_=0,rejectedParameterWrites_=0,midiSerial_=0,inflightMidiTicket_=0;
+    float inflightMidiValue_=0;
     Clock::time_point nextAttempt_{};
     const int transitionSamples_;
     int remaining_=0,recoveryHoldFrames_=0;
