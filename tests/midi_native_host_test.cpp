@@ -60,7 +60,7 @@ struct Engine {
         if(p==Param::globalFxBypass&&!i){s.fxBypassAvailable=true;s.fxBypassed=globalFx;return s;}
         return {};
     }
-    uint64_t edge=0,destination=0;float sendLevel=1;bool sendOn=false;
+    uint64_t edge=0,destination=0;float sendLevel=1;bool sendOn=false,monitorDestination=false;
     std::optional<MixerScalar> nativeMidiSendScalar(uint64_t id,uint64_t eid,uint64_t dest){
         if(id!=channel||!edge||eid!=edge||dest!=destination)return {};
         auto s=scalar;s.sendAvailable=true;s.sendLevel=sendLevel;s.sendOn=sendOn;return s;
@@ -133,7 +133,7 @@ static juce::var snapshot(Engine& e){
         juce::Array<juce::var> list;list.add(fx);put(row,"inserts",juce::var(list));}
     juce::Array<juce::var> rows;rows.add(row);
     if(e.surface)for(uint64_t i=1;i<=8;++i){auto x=object();put(x,"id",token(i));put(x,"name","Input "+token(i));put(x,"role","INPUT");rows.add(x);}
-    if(e.edge){auto x=object();put(x,"id",token(e.destination));put(x,"name","Send target");put(x,"role","GROUP");rows.add(x);
+    if(e.edge){auto x=object();put(x,"id",token(e.destination));put(x,"name",e.monitorDestination?"MONITOR":"Send target");put(x,"role",e.monitorDestination?"MONITOR":"GROUP");rows.add(x);
         auto wire=object();put(wire,"edgeId",token(e.edge));put(wire,"from",token(e.channel));put(wire,"to",token(e.destination));put(wire,"primaryOutput",false);
         juce::Array<juce::var> wires;wires.add(wire);put(g,"edges",juce::var(wires));}
     put(g,"channels",juce::var(rows));
@@ -318,6 +318,27 @@ int main(){
         r.learn("SET_SEND_ENABLED");r.note(127);r.note(0);r.until([&]{return r.mappings()==1&&r.phase("idle");});
         r.note(127);r.tick();assert(r.e.sendOn&&r.e.writes==1);
         r.note(0);r.tick();r.e.destination=100;r.tick();r.note(127);r.tick();assert(r.e.writes==1); // no retarget
+    }
+    // A real MONITOR destination is not a synthetic fader; its existing
+    // EdgeId SEND enable uses the exact same native owner as GROUP sends.
+    {
+        Rig r(home);r.uuid="cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        r.e.edge=43;r.e.destination=101;r.e.monitorDestination=true;r.start();
+        assert(!r.target("SET_WIRE_GAIN").isVoid()&&!r.target("SET_SEND_ENABLED").isVoid());
+        const auto targets=r.view.getProperty("targets",{});
+        bool monitorSend=false;
+        for(const auto& t:*targets.getArray()){
+            const auto label=t.getProperty("label",{}).toString();
+            if(label.contains("MONITOR")){
+                const auto op=t.getProperty("operation",{}).toString();
+                assert(op=="SET_WIRE_GAIN"||op=="SET_SEND_ENABLED");
+                monitorSend=true;
+            }
+        }
+        assert(monitorSend);
+        r.learn("SET_SEND_ENABLED");r.note(127);r.note(0);r.until([&]{return r.mappings()==1&&r.phase("idle");});
+        r.note(127);r.tick();assert(r.e.sendOn&&r.e.writes==1);
+        r.note(0);r.tick();r.e.destination=102;r.tick();r.note(127);r.tick();assert(r.e.writes==1);
     }
     // A reusable profile is explicitly rebound to an enabled controller;
     // save/load never writes mixer controls or replaces fixed mappings.

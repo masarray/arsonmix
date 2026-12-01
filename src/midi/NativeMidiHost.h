@@ -305,8 +305,12 @@ public:
         const auto supported=cap.getProperty("supportedOps",{});const auto* ops=supported.getArray();
         if(ops)for(const auto& row:*arr){
             const auto id=parseToken(row.getProperty("id",{}));const auto role=row.getProperty("role",{}).toString();
-            if(!id||!*id||(role!="INPUT"&&role!="GROUP"&&role!="FX_RETURN"&&role!="MAIN"))continue;
+            if(!id||!*id||(role!="INPUT"&&role!="GROUP"&&role!="FX_RETURN"&&role!="MAIN"&&role!="MONITOR"))continue;
             names.emplace(*id,row.getProperty("name",{}).toString());
+            // MONITOR has no admitted channel fader/pan owner. Its accepted
+            // parallel SEND EdgeIds use the existing native wire authority.
+            // Include the destination identity without fabricating controls.
+            if(role=="MONITOR")continue;
             const auto channel=typename Engine::MidiChannelId{*id};
             const auto fresh=[&](const auto& s){return s&&s->epoch==epoch_&&s->graph==graph_&&s->roster==roster_;};
             if(role=="MAIN"){
