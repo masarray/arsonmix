@@ -11,7 +11,7 @@ function Classify-StartupEvidence([string]$evidence, [string]$osSupport,
     if ($osSupport -eq 'UNSUPPORTED') {
         return [pscustomobject]@{
             Code='UNSUPPORTED_WINDOWS'
-            Action='Use Windows 10 build 17763 or newer (x64), or Windows 11 x64. Windows 7/x86 are unsupported.'
+            Action='Outside the tested Windows x64 baseline; advisory only. Inspect actual loader, runtime and faulting module; try the compatible installed build.'
         }
     }
     if (-not $exePresent) {
@@ -129,7 +129,7 @@ $lines = @(
     "Observed: $([DateTimeOffset]::Now.ToString('o'))"
     "Windows build: $(if($os){$build.ToString()+'.'+[string]$os.UBR}else{'UNAVAILABLE'})"
     "64-bit OS: $([Environment]::Is64BitOperatingSystem)"
-    "Minimum Windows x64 build: 17763"
+    "Tested Windows x64 baseline: 17763 (advisory only)"
     "OS support: $osSupport"
 )
 # Informational only: no CPU model, core-count or memory admission gate.
@@ -243,7 +243,7 @@ $lines += "STARTUP_DIAGNOSIS: $($category.Code)"
 $lines += "RECOMMENDED_ACTION: $($category.Action)"
 $lines += 'This is a local clue, not a proven root cause. No diagnostics are uploaded.'
 $lines += 'Do not send licences, plugin serials, saved .smix content or personal Windows paths.'
-if ($SafeWebViewProfile -and $exe -and $build -ge 17763 -and [Environment]::Is64BitOperatingSystem) {
+if ($SafeWebViewProfile -and $exe) {
     try {
         Start-Process -FilePath $exe -ArgumentList '--safe-webview-profile' -WorkingDirectory $PSScriptRoot
         $lines += 'Recovery requested with a separate WebView2 profile. Check the native trace for GUI_READY.'

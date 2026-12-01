@@ -207,7 +207,7 @@ struct SignalsmithStretch {
 	}
 
 	template<class Inputs, class Outputs>
-	void process(Inputs &&inputs, int inputSamples, Outputs &&outputs, int outputSamples) {
+	void process(Inputs &&inputs, int inputSamples, Outputs &&outputs, int outputSamples, bool silenceShortcut=true) {
 #ifdef SIGNALSMITH_STRETCH_PROFILE_PROCESS_START
 		SIGNALSMITH_STRETCH_PROFILE_PROCESS_START(inputSamples, outputSamples);
 #endif
@@ -237,7 +237,9 @@ struct SignalsmithStretch {
 			}
 		}
 
-		if (totalEnergy < noiseFloor) {
+		// ArSonMix live insert opt-out: preserve the spectral clock through silence.
+		// Default remains upstream behavior for all other callers.
+		if (silenceShortcut && totalEnergy < noiseFloor) {
 			if (silenceCounter >= 2*stft.blockSamples()) {
 				if (silenceFirst) { // first block of silence processing
 					silenceFirst = false;

@@ -149,7 +149,7 @@ def main():
         manager.get_by_label("Find mapping").fill("")
         manager.get_by_label("Mixer target").select_option("12")
         manager.get_by_role("button",name="Learn",exact=True).click()
-        req=last("learn");assert req["payload"]=={"target":"12","device":"2"}
+        req=last("learn");assert req["payload"]=={"target":"12","device":"2","mode":0}
         accept(req,phase="armed",target="12")
         manager.get_by_role("button",name="Cancel",exact=True).click()
         req=last("cancel");accept(req,phase="idle",target="")

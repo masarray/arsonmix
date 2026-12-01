@@ -3,6 +3,7 @@
 #undef NDEBUG
 #endif
 #include "../src/NativeBuiltInFx.h"
+#include "../engine/builtin_fx/KeyControlProcessor.h"
 #include "../src/NativeFxControlRequest.h"
 #include "../src/DeEzzerNativeBridgeContract.h"
 #include "../src/EnhancerNativeBridgeContract.h"
@@ -784,8 +785,67 @@ static void verifyNativeLimiterRegistry(){
     assert(!descriptor->prepare(384000.,128,nullptr,0));
 }
 #endif
+static void verifyKeyControlCandidateLease() {
+    using K=armix::builtin_fx::KeyControlProcessor;
+    using Lease=armix::mixer::LiveChannelFxGraph::FxInstance;
+    // Test through the real prepared host lease without production admission.
+#if defined(ARMIX_NATIVE_KEYCONTROL_CANDIDATE)
+    const auto* descriptor=armix::builtin_fx::findNativeBuiltInFx(K::catalogIdentity);
+    assert(descriptor&&descriptor->showInPicker&&descriptor->minimumLiveRate==44100.);
+#else
+    assert(!armix::builtin_fx::findNativeBuiltInFx(K::catalogIdentity));
+#endif
+    assert(!prepareNativeBuiltInFx<K>(32000.,128,nullptr,0));
+    constexpr int block=128,rate=48000;
+    auto p=prepareNativeBuiltInFx<K>(rate,block,nullptr,0);
+    auto* k=dynamic_cast<K*>(p.get());assert(k&&k->isReady());
+    const int delay=k->getLatencySamples();assert(delay>0);
+    juce::MemoryBlock initial;k->getStateInformation(initial);assert(initial.getSize()==8);
+    Lease lease(std::move(p),K::catalogIdentity,"KeyControl test candidate",block);
+    assert(lease.continuousBypassProcessing&&lease.latencySamples==delay);
+    assert(!k->restoreUnpublishedState(initial.getData(),int(initial.getSize())));
+    std::array<float,block> l{},r{};
+    // Neutral PCM and host declared latency must agree exactly, not twice.
+    for(int pos=0;pos<delay+block;pos+=block){
+        l.fill(0);r.fill(0);if(pos==0){l[0]=.25f;r[0]=-.125f;}
+        lease.render(l.data(),r.data(),block);
+        for(int i=0;i<block;++i){
+            assert(l[i]==(pos+i==delay?.25f:0.f));
+            assert(r[i]==(pos+i==delay?-.125f:0.f));
+        }
+    }
+    K::Completion ack;
+    juce::MemoryBlock saved;
+    assert(!k->queueKey(7,1)&&!k->queueKey(2,0));
+    assert(k->queueKey(3,1)&&!k->queueKey(4,2));
+    assert(k->acceptedKey()==0&&!lease.tryCaptureState(saved));
+    l.fill(0);r.fill(0);lease.render(l.data(),r.data(),block);
+    assert(k->pollCompletion(ack)&&ack.requestId==1&&ack.applied&&ack.semitones==3);
+    assert(k->acceptedKey()==3&&k->acceptedRevision()==1&&lease.tryCaptureState(saved)&&saved.getSize()==8);
+    auto restored=prepareNativeBuiltInFx<K>(rate,block,saved.getData(),int(saved.getSize()));
+    auto* restoredK=dynamic_cast<K*>(restored.get());
+    assert(restoredK&&restoredK->acceptedKey()==3);
+    assert(!prepareNativeBuiltInFx<K>(rate,block,saved.getData(),7));
+    juce::MemoryBlock roundTrip;restoredK->getStateInformation(roundTrip);assert(saved==roundTrip);
+    // Settle bypass, then test a queued edit and the host's aligned dry path.
+    for(int pos=0;pos<rate/4;pos+=block){l.fill(0);r.fill(0);lease.render(l.data(),r.data(),block,true);}
+    assert(k->queueKey(-4,2));
+    l.fill(0);r.fill(0);lease.render(l.data(),r.data(),block,true);
+    assert(k->pollCompletion(ack)&&ack.requestId==2&&ack.applied&&ack.semitones==-4);
+    for(int pos=0;pos<delay+block;pos+=block){
+        l.fill(0);r.fill(0);if(pos==0){l[0]=.125f;r[0]=-.25f;}
+        lease.render(l.data(),r.data(),block,true);
+        for(int i=0;i<block;++i){
+            assert(l[i]==(pos+i==delay?.125f:0.f));
+            assert(r[i]==(pos+i==delay?-.25f:0.f));
+        }
+    }
+    assert(k->getLatencySamples()==delay&&!k->faulted());
+}
+
 int main() {
     juce::ScopedJuceInitialiser_GUI init;
+    verifyKeyControlCandidateLease();
     verifyAutoDuckerProcessor();
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
     verifyNativeLimiterRegistry();

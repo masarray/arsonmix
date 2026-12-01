@@ -24,7 +24,7 @@ PrivilegesRequired=lowest
 DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-MinVersion=10.0.17763
+; No product-specific Windows build floor; installer compiler and payload determine executable compatibility.
 WizardStyle=modern
 OutputDir={#OutputRoot}
 OutputBaseFilename=ArSonMix-Windows-x64-Setup-Preview
