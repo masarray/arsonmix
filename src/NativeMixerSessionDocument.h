@@ -12,6 +12,7 @@
 #include "NativeShowStore.h"
 #include "BoundedDataInput.h"
 #include "NativeHotkeyRegistry.h"
+#include "midi/NativeMidiMappingStore.h"
 #include <charconv>
 #include <cmath>
 #include <limits>
@@ -84,6 +85,7 @@ struct MixerSessionDocument final {
     std::vector<PlannedSlotBypass> plannedSlotBypassed;
     // Session-specific global shortcuts; app-wide keys live in native settings.
     std::vector<armix::hotkey::Mapping> hotkeys;
+    juce::var midiMappings; // optional durable portable mapping snapshot; no driver authorization
     float masterGain=1.f;
     bool masterMute=false,masterMono=false;
     // Internal checkpoint preference, distinct from the hardware monitor pair.
@@ -829,6 +831,7 @@ public:
             for(const auto& mapping:d.hotkeys)hotkeys.add(armix::hotkey::Registry::encode(mapping));
             set(root,"hotkeys",juce::var(hotkeys));
         }
+        if(d.midiMappings.isObject())set(root,"midiMappings",d.midiMappings);
         auto bind=object();
         set(bind,"backend",d.binding.backend);
         set(bind,"capture",d.binding.capture);
@@ -1140,6 +1143,11 @@ public:
                     return false;
                 doc.hotkeys.push_back(std::move(mapping));
             }
+        }
+        const auto midi=get(root,"midiMappings");
+        if(!midi.isVoid()){
+            if(!armix::midi::MappingStore::validatePortable(midi,doc.id))return false;
+            doc.midiMappings=midi;
         }
         const auto seek=[&doc](ChannelId id,ChannelRole role){
             const auto* row=doc.roster.find(id);

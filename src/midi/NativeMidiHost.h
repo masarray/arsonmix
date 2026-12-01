@@ -32,7 +32,8 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
     std::optional<MappingTicket> submitted_;
     std::optional<DeviceJob> queuedEnable_;
     std::set<uint64_t> autoAttempted_;
-    bool outputHold_=false;
+    bool outputHold_=false,autoReconnect_=true;
+    juce::String seedUuid_;juce::var seed_;
     std::vector<juce::var> acks_;
     static const char* op(Param p){switch(p){case Param::fader:return "SET_FADER";case Param::pan:return "SET_PAN";case Param::mute:return "SET_MUTE";case Param::solo:return "SET_SOLO";case Param::fxRackBypass:return "SET_FX_RACK_BYPASS";case Param::fxSlotBypass:return "SET_FX_SLOT_BYPASS";case Param::globalFxBypass:return "SET_GLOBAL_FX_BYPASS";}return "";}
     static const char* suffix(Param p){switch(p){case Param::fader:return "Fader";case Param::pan:return "Pan";case Param::mute:return "Mute";case Param::solo:return "Solo";case Param::fxRackBypass:return "FX Rack Power";case Param::fxSlotBypass:return "FX Insert Power";case Param::globalFxBypass:return "Global FX Power";}return "";}
@@ -121,7 +122,7 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
         }else if(r->uuid==wantedUuid_&&r->session==session_){
             loadFailed_=!r->ok;loaded_=r->ok&&coordinator_.activate(session_,context_,r->revision,r->rows);
             if(loaded_){
-                loadedUuid_=r->uuid;
+                loadedUuid_=r->uuid;autoReconnect_=r->autoReconnect;
                 autoAttempted_.clear();identities_.clear();
                 for(const auto& d:devices_)if(d.inbox&&d.inbox->ready())identities_.emplace(d.id,d.info);
                 // Loaded exact identity overrides any untrusted current port.
@@ -174,6 +175,13 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
 public:
     explicit BasicNativeMidiHost(juce::File home):home_(std::move(home)){acks_.reserve(32);}
     ~BasicNativeMidiHost(){shutdown();}
+    void importPortable(const juce::String& uuid,const juce::var& data){
+        // Only called after the workspace Open has committed. Disk validation
+        // and missing-file seed happen on the existing serialized I/O lane.
+        if(!shutdown_&&sessionUuid(uuid)&&data.isObject()){
+            requested_=true;seedUuid_=uuid;seed_=data;loadFailed_=false;
+        }
+    }
     bool requested()const noexcept{return requested_;}
     bool active()const noexcept{return requested_&&!shutdown_;}
     int cadenceMs()const noexcept{return pump_.active()||storeBusy_||queuedEnable_||!enableRequest_.isEmpty()?10:100;}
@@ -263,20 +271,23 @@ public:
         }
         // A pending store completion belongs to the old UUID. Never dispatch
         // from it while a different workspace is active.
-        if(loaded_&&loadedUuid_!=wantedUuid_&&!storeBusy_&&!coordinator_.ticket()){
+        const bool seedWanted=seed_.isObject()&&seedUuid_==wantedUuid_;
+        if(seed_.isObject()&&!seedWanted){seed_={};seedUuid_.clear();}
+        if(loaded_&&(loadedUuid_!=wantedUuid_||seedWanted)&&!storeBusy_&&!coordinator_.ticket()){
             loaded_=false;loadedUuid_.clear();targets_.clear();targetIds_.clear();
             ++session_;bump();loadFailed_=false;message_="Loading MIDI mappings…";
         }
         if(!loaded_&&!storeBusy_&&!coordinator_.ticket()&&!loadFailed_&&sessionUuid(wantedUuid_)){
             if(!session_)++session_;
-            if(disk_.submit(StoreJob{home_,wantedUuid_,session_,{},Registry{},Identities{}})){
+            if(disk_.submit(StoreJob{home_,wantedUuid_,session_,{},Registry{},Identities{},seedWanted?seed_:juce::var{}})){
+                if(seedWanted){seed_={};seedUuid_.clear();}
                 storeBusy_=true;dirty_=true;
             }
         }
         // Restore a previously mapped stable Windows interface once, using
         // the exact persisted identity. A missing/ambiguous fallback never
         // opens silently and a driver error never creates a retry storm.
-        if(loaded_&&loadedUuid_==wantedUuid_&&!queuedEnable_&&!scanBusy_&&enableRequest_.isEmpty()){
+        if(autoReconnect_&&loaded_&&loadedUuid_==wantedUuid_&&!queuedEnable_&&!scanBusy_&&enableRequest_.isEmpty()){
             for(const auto& d:devices_)if(!deviceReady(d.id)&&trusted(d)&&d.info.stable()&&!autoAttempted_.count(d.id)&&
                std::any_of(coordinator_.accepted().entries().begin(),coordinator_.accepted().entries().end(),[&](const Mapping& m){return m.source.binding==d.id;})){
                 autoAttempted_.insert(d.id);queuedEnable_=DeviceJob{d.id,++generation_,d.info};break;
