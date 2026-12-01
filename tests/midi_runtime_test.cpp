@@ -117,5 +117,25 @@ int main(){
         assert(!valid(Mapping{2,m,v.mute,Mode::pickup,{10,90,false}}));
         assert(!valid(Mapping{2,f,v.fader,Mode::pickup,{90,10,false}}));
     }
+    {
+        struct AsyncPort {
+            Accepted state{.25,1};uint64_t serial=0;unsigned writes=0;
+            std::optional<Accepted> read(Target){return state;}
+            std::optional<Accepted> apply(ControlWrite w){
+                if(w.expectedRevision!=state.revision)return {};
+                state.pendingTicket=++serial;state.pendingValue=w.value;++writes;return state;
+            }
+            void settle(bool ok){state.settledTicket=state.pendingTicket;state.settledOk=ok;state.pendingTicket=0;
+                if(ok){state.value=state.pendingValue;state.settledValue=state.value;++state.revision;}}
+        } a;
+        Runtime rr;Registry maps;Target target{1,10,Param::fader};
+        assert(maps.upsert({1,f,target,Mode::relativeTwosComplement})==Edit::ok);
+        assert(rr.setContext(1,1)&&rr.publish(maps,1,1)&&rr.connect(1,1));
+        rr.receive({f,1,1,1},1,a);rr.flush(a);assert(a.state.value==.25&&a.state.pendingTicket);
+        rr.receive({f,1,2,1},1,a);rr.flush(a);assert(std::abs(a.state.pendingValue-(.25+2./127.))<1e-9&&a.state.value==.25);
+        a.settle(true);rr.receive({f,1,3,1},1,a);rr.flush(a);assert(std::abs(a.state.pendingValue-(.25+3./127.))<1e-9);
+        a.settle(false);rr.receive({f,1,4,1},1,a);rr.flush(a);assert(std::abs(a.state.pendingValue-(.25+3./127.))<1e-9);
+        assert(rr.setContext(1,2));rr.receive({f,1,5,1},2,a);rr.flush(a);assert(a.writes==4);
+    }
     std::cout<<"MIDI runtime admission, pickup and context contracts PASS\n";
 }

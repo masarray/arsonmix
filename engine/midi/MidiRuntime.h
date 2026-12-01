@@ -6,13 +6,18 @@ namespace armix::midi {
 // Control-owner runtime. The target port MUST provide cheap readback, never
 // build the entire mixer snapshot for each event. apply() is synchronous
 // admission/readback at the existing native control owner; no PCM API here.
-// Asynchronous native operations are NOT supported by this adapter.
+// Async operations expose a separate queued intent and correlated receipt.
+// value is always actual accepted readback.
 struct Accepted {
     double value=0;
     uint64_t revision=0;
+    uint64_t pendingTicket=0,settledTicket=0;
+    double pendingValue=0,settledValue=0;
+    bool settledOk=false;
+    int steps=0;
 };
 inline bool valid(Accepted a) noexcept {
-    return a.revision&&std::isfinite(a.value)&&a.value>=0&&a.value<=1;
+    return a.revision&&std::isfinite(a.value)&&a.value>=0&&a.value<=1&&(!a.pendingTicket||(std::isfinite(a.pendingValue)&&a.pendingValue>=0&&a.pendingValue<=1));
 }
 struct ControlWrite {
     Target target;
@@ -24,7 +29,7 @@ class Runtime {
         Mapping map;
         Pickup pickup{};
         Toggle toggle{};
-        uint64_t revision=0;
+        uint64_t revision=0,asyncTicket=0;
         std::optional<ControlWrite> pending{};
         bool queued=false;
         uint8_t msb=0,lsb=0;bool haveMsb=false,haveLsb=false;
@@ -47,7 +52,7 @@ class Runtime {
         s.pickup.reset();
     }
     void reset(Slot& s) noexcept {
-        resetPickup(s);s.toggle.reset();s.revision=0;s.pending.reset();s.haveMsb=s.haveLsb=false;
+        resetPickup(s);s.toggle.reset();s.revision=0;s.asyncTicket=0;s.pending.reset();s.haveMsb=s.haveLsb=false;
     }
     void clearPending() noexcept {
         for(auto& s:slots_){reset(s);s.queued=false;}
@@ -72,6 +77,8 @@ class Runtime {
             reset(s);return;
         }
         s.revision=applied->revision;
+        if(applied->pendingTicket){s.asyncTicket=applied->pendingTicket;return;}
+        s.asyncTicket=0;
         if(std::abs(applied->value-cmd.value)>1e-6)resetPickup(s);
     }
 public:
@@ -182,16 +189,21 @@ public:
         if(binary(s.map.target.param))flush(port);
         auto accepted=port.read(s.map.target);
         if(!accepted||!valid(*accepted)){reset(s);return;}
-        if(s.revision&&s.revision!=accepted->revision){
+        const bool ownPending=s.asyncTicket&&accepted->pendingTicket==s.asyncTicket;
+        const bool ownSettled=s.asyncTicket&&accepted->settledTicket==s.asyncTicket&&accepted->settledOk&&std::abs(accepted->settledValue-accepted->value)<1e-6;
+        if(accepted->pendingTicket&&!ownPending){reset(s);return;}
+        if((s.asyncTicket&&!ownPending&&!ownSettled)||(s.revision&&s.revision!=accepted->revision&&!ownPending&&!ownSettled)){
             // Another control owner (mouse/scene/etc.) moved the target.
             // Discard staged write, re-arm pickup, preserve binary edge state.
             s.pending.reset();resetPickup(s);
         }
+        if(!ownPending)s.asyncTicket=0;
         s.revision=accepted->revision;
+        const auto effective=ownPending?accepted->pendingValue:accepted->value;
         ControlWrite cmd{s.map.target,context_,accepted->revision,e.source.binding,e.generation,0};
         if(binary(s.map.target.param)){
             if(s.toggle.feed(e.value,e.source.family)){
-                cmd.value=accepted->value>=.5?0.:1.;write(s,cmd,port);
+                cmd.value=effective>=.5?0.:1.;write(s,cmd,port);
             }
             return;
         }
@@ -199,17 +211,17 @@ public:
             const auto delta=relativeDelta(s.map.mode,static_cast<uint8_t>(e.value));if(!delta)return;
             // Accumulate all encoder increments in this drain interval.
             // External changes above invalidate the previous pending anchor.
-            const double base=s.pending?s.pending->value:accepted->value;
+            const double base=s.pending?s.pending->value:effective;
             const auto r=s.map.response;
-            cmd.value=std::clamp(base+(r.inverted?-1.:1.)*double(delta)*r.span()/127.,r.lower(),r.upper());
+            cmd.value=std::clamp(base+(r.inverted?-1.:1.)*double(delta)*(accepted->steps>1?1./(accepted->steps-1):r.span()/127.),r.lower(),r.upper());
         }else{
             const auto r=s.map.response;
             // If another owner put the value outside the selected range,
             // do not jump on pickup. Require that owner to return in range.
-            if(accepted->value<r.lower()-1e-7||accepted->value>r.upper()+1e-7){resetPickup(s);return;}
+            if(effective<r.lower()-1e-7||effective>r.upper()+1e-7){resetPickup(s);return;}
             const bool wasTracking=s.pickup.tracking();
             const auto v=s.pickup.feed(r.inverted?uint16_t(max-travel):travel,
-                std::clamp((accepted->value-r.lower())/r.span(),0.,1.),max);
+                std::clamp((effective-r.lower())/r.span(),0.,1.),max);
             if(wasTracking!=s.pickup.tracking())++statusRevision_;
             if(!v)return;
             cmd.value=std::clamp(r.lower()+*v*r.span(),r.lower(),r.upper());

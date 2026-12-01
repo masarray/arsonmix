@@ -6,13 +6,14 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 
 namespace armix::midi {
 // Transport-neutral, non-PCM control plane. Device generation never reused.
 enum class Family : uint8_t { cc, note, pitchBend };
-enum class Param : uint8_t { fader, pan, mute, solo, fxRackBypass, fxSlotBypass, globalFxBypass, inputTrim, wireSum, sendGain, sendEnabled };
+enum class Param : uint8_t { fader, pan, mute, solo, fxRackBypass, fxSlotBypass, globalFxBypass, inputTrim, wireSum, sendGain, sendEnabled, fxParameter, fxParameterToggle };
 struct Source {
     uint64_t binding=0;
     uint8_t channel=0, number=0;
@@ -21,19 +22,41 @@ struct Source {
         return binding==b.binding && channel==b.channel && number==b.number && family==b.family;
     }
 };
+// Exact bounded identities; no persisted vendor parameter ordinal.
+struct FxIdentity {
+    std::array<char,97> parameter{};
+    std::array<char,257> catalog{};
+    bool operator==(const FxIdentity& b)const noexcept{return parameter==b.parameter&&catalog==b.catalog;}
+    bool operator<(const FxIdentity& b)const noexcept{return parameter==b.parameter?catalog<b.catalog:parameter<b.parameter;}
+    bool empty()const noexcept{return std::all_of(parameter.begin(),parameter.end(),[](char c){return !c;})&&std::all_of(catalog.begin(),catalog.end(),[](char c){return !c;});}
+    template<size_t N> static bool assign(std::array<char,N>& out,std::string_view in)noexcept{
+        if(in.empty()||in.size()>=N||std::any_of(in.begin(),in.end(),[](char c){return c<32||c>126;}))return false;
+        out.fill(0);std::copy(in.begin(),in.end(),out.begin());return true;
+    }
+    template<size_t N> static bool checked(const std::array<char,N>& a)noexcept{
+        const auto end=std::find(a.begin(),a.end(),char{0});
+        return end!=a.begin()&&end!=a.end()&&std::all_of(a.begin(),end,[](char c){return c>=32&&c<=126;})&&
+            std::all_of(end,a.end(),[](char c){return c==0;});
+    }
+    bool valid()const noexcept{return checked(parameter)&&checked(catalog);}
+};
 struct Target {
     uint64_t session=0, channel=0;
     Param param=Param::fader;
     uint64_t insert=0; // exact durable g5c numeric identity, never a slot
     bool banked=false; // explicit surface-relative input slot (1..8)
     uint64_t edge=0,destination=0; // exact parallel SEND identity
+    FxIdentity fx{};
     bool operator==(const Target& b) const noexcept {
-        return session==b.session && channel==b.channel && param==b.param && insert==b.insert && banked==b.banked && edge==b.edge && destination==b.destination;
+        return session==b.session && channel==b.channel && param==b.param && insert==b.insert && banked==b.banked && edge==b.edge && destination==b.destination && fx==b.fx;
     }
 };
-inline bool binary(Param p) noexcept {return p==Param::mute||p==Param::solo||p==Param::fxRackBypass||p==Param::fxSlotBypass||p==Param::globalFxBypass||p==Param::sendEnabled;}
+inline bool binary(Param p) noexcept {return p==Param::mute||p==Param::solo||p==Param::fxRackBypass||p==Param::fxSlotBypass||p==Param::globalFxBypass||p==Param::sendEnabled||p==Param::fxParameterToggle;}
 inline bool send(Param p)noexcept{return p==Param::sendGain||p==Param::sendEnabled;}
+inline bool fxParameter(Param p)noexcept{return p==Param::fxParameter||p==Param::fxParameterToggle;}
 inline bool valid(Target t) noexcept {
+    if(fxParameter(t.param))return t.session&&t.channel&&t.insert&&t.insert<=999999999999999999ULL&&!t.banked&&!t.edge&&!t.destination&&t.fx.valid();
+    if(!t.fx.empty())return false;
     if(send(t.param))return t.session&&t.channel&&!t.banked&&!t.insert&&t.edge&&t.destination&&t.destination!=t.channel;
     if(t.edge||t.destination)return false;
     if(t.banked)return t.session&&t.channel>=1&&t.channel<=8&&!t.insert&&
