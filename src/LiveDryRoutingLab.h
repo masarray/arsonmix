@@ -2290,9 +2290,11 @@ public:
         float gain=1.f,pan=0.f;
         bool meterValid=false;
         float peakL=0.f,peakR=0.f;
+        bool mute=false,solo=false,pflAvailable=false,pflApplied=false,pflSettled=false;
         bool operator==(const SoundPadFaderState& o)const noexcept {
             return channel==o.channel&&deviceEpoch==o.deviceEpoch&&graphRevision==o.graphRevision&&gain==o.gain&&pan==o.pan&&
-                meterValid==o.meterValid&&peakL==o.peakL&&peakR==o.peakR;
+                meterValid==o.meterValid&&peakL==o.peakL&&peakR==o.peakR&&
+                mute==o.mute&&solo==o.solo&&pflAvailable==o.pflAvailable&&pflApplied==o.pflApplied&&pflSettled==o.pflSettled;
         }
     };
     SoundPadFaderState soundPadFaderState() const noexcept {
@@ -2300,6 +2302,12 @@ public:
         const auto* row=id.value?nativeAccepted_.graph.roster.find(id):nullptr;
         if(!row)return {};
         SoundPadFaderState state{id.value,epoch(),nativeAccepted_.pcmRevision,row->faderLinear,row->pan};
+        state.mute=row->mute;state.solo=row->solo;
+        const auto route=nativePflRoute(state.deviceEpoch,state.graphRevision);
+        if(route&&nativePublisher_.pflEligible(state.deviceEpoch,state.graphRevision,id)){
+            const auto cue=nativePublisher_.pflState(state.deviceEpoch,state.graphRevision,route);
+            state.pflAvailable=true;state.pflApplied=cue.applied==id;state.pflSettled=cue.settled;
+        }
         // Same callback-observed post-fader meter taps as the ordinary strip.
         // No additional PCM scan, graph render, gain owner or audio-thread work.
         if(channelIdPhysicalPcmActive()&&

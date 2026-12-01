@@ -4,7 +4,7 @@
  "use strict";
  const id=v=>typeof v==="string"&&/^(0|[1-9][0-9]{0,19})$/.test(v)&&BigInt(v)<=18446744073709551615n;
  const icons=Object.freeze(["wave","laugh","clap","horn","bell","star","heart","drum"]);
- const empty=()=>({revision:"0",epoch:"0",applied:"0",routed:false,detached:false,error:"",fader:{channel:"0",deviceEpoch:"0",graphRevision:"0",db:0,meterValid:false,peakL:0,peakR:0},pads:Array.from({length:16},(_,i)=>({id:i,label:"Pad "+(i+1),icon:"wave",gain:.25,loaded:false,ready:false,loading:false,active:false,generation:"0",lastTrigger:"0"}))});
+ const empty=()=>({revision:"0",epoch:"0",applied:"0",routed:false,detached:false,error:"",fader:{channel:"0",deviceEpoch:"0",graphRevision:"0",db:0,meterValid:false,peakL:0,peakR:0,mute:false,solo:false,pflAvailable:false,pflApplied:false,pflSettled:false},pads:Array.from({length:16},(_,i)=>({id:i,label:"Pad "+(i+1),icon:"wave",gain:.25,loaded:false,ready:false,loading:false,active:false,generation:"0",lastTrigger:"0"}))});
  function accept(old,raw){
    if(!raw||!id(raw.epoch)||!id(raw.revision)||!id(raw.applied)||!Array.isArray(raw.pads)||raw.pads.length!==16||BigInt(raw.epoch)<BigInt(old.epoch)||BigInt(raw.revision)<BigInt(old.revision))return old;
    if(!raw.pads.every((p,i)=>p&&p.id===i&&typeof p.label==="string"&&p.label.length<=64&&icons.includes(p.icon)&&id(p.generation)&&id(p.lastTrigger)&&Number.isFinite(p.gain)&&p.gain>=0&&p.gain<=1))return old;
@@ -12,6 +12,8 @@
    fader.meterValid=fader.channel!=="0"&&fader.meterValid===true&&
       Number.isFinite(fader.peakL)&&fader.peakL>=0&&Number.isFinite(fader.peakR)&&fader.peakR>=0;
    if(!fader.meterValid)fader.peakL=fader.peakR=0;
+   for(const key of ['mute','solo','pflAvailable','pflApplied','pflSettled'])fader[key]=fader.channel!=="0"&&fader[key]===true;
+   if(!fader.pflAvailable)fader.pflApplied=fader.pflSettled=false;
    return {fader,epoch:raw.epoch,revision:raw.revision,applied:raw.applied,routed:raw.routed===true,detached:raw.detached===true,error:typeof raw.error==="string"?raw.error.slice(0,256):"",pads:raw.pads.map(p=>({...p,loaded:p.loaded===true,ready:p.ready===true,loading:p.loading===true,active:p.active===true}))};
  }
  function trigger(model,i){const p=model.pads[i];return p?.ready?{action:"soundPadTrigger",pad:i,epoch:model.epoch,generation:p.generation}:null;}
@@ -21,5 +23,8 @@
  const toTravel=db=>convert(db,0,1),fromTravel=pct=>convert(pct,1,0);
  function geometry(width,height,total=16){const gap=4,min=49;const cols=Math.max(1,Math.min(4,Math.floor((width+gap)/(min+gap))));const size=Math.max(1,(width-(cols-1)*gap)/cols);const rows=Math.max(1,Math.floor((height+gap)/(size+gap)));return {cols,capacity:Math.min(total,cols*rows)};}
  function faderIntent(model,db){const f=model.fader;return f.channel!=="0"&&Number.isFinite(db)&&db>=-60&&db<=10?{action:"soundPadFader",channel:f.channel,deviceEpoch:f.deviceEpoch,graphRevision:f.graphRevision,db}:null;}
- return Object.freeze({empty,accept,trigger,icons,taper,toTravel,fromTravel,geometry,faderIntent});
+ function switchIntent(model,kind){const f=model.fader;if(f.channel==="0"||!["mute","solo","pfl"].includes(kind)||kind==="pfl"&&(!f.pflAvailable||!f.pflSettled))return null;
+   return {action:"soundPadSwitch",channel:f.channel,deviceEpoch:f.deviceEpoch,graphRevision:f.graphRevision,kind,enabled:!(kind==="pfl"?f.pflApplied:f[kind])};
+ }
+ return Object.freeze({empty,accept,trigger,icons,taper,toTravel,fromTravel,geometry,faderIntent,switchIntent});
 });

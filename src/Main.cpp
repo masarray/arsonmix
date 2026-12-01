@@ -9439,6 +9439,16 @@ private:
         }
         const bool allow=!operatorOutputMuted_&&!deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_;
         if(action=="soundPadFader"&&(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_))return;
+        if(action=="soundPadSwitch"){
+            // Same session safety boundary as the ordinary native PFL key.
+            // No independent mute/solo/PFL DSP or monitor path is created.
+            if(!deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_.busy()&&
+               !retainedOfflineFxActive_&&!pendingRetainedFxCapture_&&!vendorSafeRecoveryActive()){
+                if(args.getProperty("kind","").toString()=="pfl")cancelPhysicalLoopback();
+                (void)soundPad_.command(action,args,allow);
+            }
+            publishSoundPad(true);return;
+        }
         if(action=="soundPadTrigger"){
             const auto id=args.getProperty("requestId","").toString();
             bool ok=false;

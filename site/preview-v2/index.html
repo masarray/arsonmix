@@ -820,10 +820,26 @@ function sectionFader(t){
 function sectionFooter(t){
  return '<div class="bottom-section"><div class="db-value">'+(!t.padsVariant&&sofEnabled&&isSofSource(t)?'S ': '')+formatDb(!t.padsVariant&&sofEnabled&&isSofSource(t)?getSofLevel(t):t.level)+'</div><div class="footer-label '+(t.kind==='master'?'master-label':t.kind==='bus'?'bus-label':'')+'"><span class="name" data-action="rename" title="Double-click to edit name, icon and color · F2" tabindex="0" role="button">'+escapeHtml(t.name)+'</span><span class="footer-icon" aria-hidden="true">'+escapeHtml(iconFor(t))+'</span><div class="color-strip"></div></div></div>';
 }
+function sectionSwitches(t){
+ // Approved v9 physical row: MUTE / SOLO / PFL on every non-MASTER strip
+ // in MAIN MIX and SOF. Send tap belongs to the selected WIRE EdgeId
+ // inspector (and the contextual SOF send panel), never this key row.
+ const showPfl=t.kind!=='master';
+ const isNative=!!window.__JUCE__?.backend;
+ const pflTitle=isNative?(t.nativePflAvailable?'PFL · private pre-fader MONITOR audition':
+   'PFL unavailable · independent native MONITOR L/R not admitted'):
+   'PFL · visual audition request only; no monitoring audio in browser preview';
+ let code='<div class="section switch-section mx-hw-row" role="group" data-tap-applicable="false" data-pfl-applicable="'+showPfl+'" aria-label="Channel Mute Solo'+(showPfl?' and PFL':'')+'">'
+   +'<button type="button" class="mx-hw-key" data-hw-kind="mute" data-action="mute" title="Mute channel" aria-label="Mute channel" aria-pressed="'+t.mute+'"><span class="mx-hw-fallback">MUTE</span></button>'
+   +'<button type="button" class="mx-hw-key" data-hw-kind="solo" data-action="solo" title="Solo channel" aria-label="Solo channel" aria-pressed="'+t.solo+'"><span class="mx-hw-fallback">SOLO</span></button>';
+ if(showPfl)code+='<button type="button" class="mx-hw-key" data-hw-kind="pfl" data-action="cue" title="'+escapeHtml(pflTitle)+'" aria-label="'+escapeHtml(t.name+' '+pflTitle)+'" aria-pressed="'+Boolean(isNative?t.nativePflApplied:t.cue)+'" '+(isNative&&!t.nativePflAvailable?'disabled':'')+'><span class="mx-hw-fallback">PFL</span></button>';
+ code+='</div>';
+ return code;
+}
 function strip(t){
  let code='<article class="strip '+t.kind+(t.selected?' selected':'')+'" data-id="'+t.id+'" data-native-role="'+escapeHtml(t.nativeRole||'')+'" style="--track-color:'+t.color+';--ch:'+t.color+'" aria-label="'+escapeHtml(t.name)+' channel">';
  code+='<button type="button" class="strip-identity-top" '+(t.kind==='master'?'':'draggable="true" ')+'data-action="editIdentity" title="'+(t.kind==='master'?'Double-click to edit channel identity':'Drag to arrange · Alt+arrows move · double-click/F2 edit')+'" aria-label="Double-click to edit '+escapeHtml(t.name)+' channel identity"><span class="identity-number">'+(t.kind==='master'?'MASTER':t.nativeRole==='MONITOR'?'MONITOR':'CH '+String(t.id).padStart(2,'0'))+'</span><span class="identity-name">'+escapeHtml(t.name)+'</span><span class="identity-symbol" aria-hidden="true">'+escapeHtml(iconFor(t))+'</span></button>';
- if(t.padsVariant)return code+'<div class="section sp-metal-panel"></div>'+sectionFader(t)+sectionFooter(t)+'</article>';
+ if(t.padsVariant)return code+'<div class="section sp-metal-panel"></div>'+sectionSwitches(t)+sectionFader(t)+sectionFooter(t)+'</article>';
  code+='<div class="section route-section"><div class="route-top"><span class="route-indicator">'+(t.kind==='audio'?'▥':t.kind==='bus'?'↪':t.kind==='fx'?'∿':'➜')+'</span>'+(t.safe?'<span class="safe-marker" title="Snapshot safe · recall protected">SAFE</span>':'')+(t.group?'<span class="group-indicator" title="Linked group '+escapeHtml(t.group)+'">'+escapeHtml(t.group)+'</span>':'')+(t.kind==='audio'?'<button class="mx-util-key" data-util-kind="format" data-action="format" aria-label="Toggle mono stereo processing width" aria-pressed="'+(t.format==='stereo')+'" title="Processing width M/ST (preserves physical input source)">'+(t.format==='mono'?'M':'ST')+'</button>':'')+(t.kind!=='master'&&wireOutgoingCount(t.id)?'<span class="split-count" title="GUI-only routing destinations · no native PCM">⇢'+wireOutgoingCount(t.id)+'</span>':'')+'<button class="mx-util-key" data-util-kind="phase" data-action="phase" aria-label="Reverse polarity" aria-pressed="'+Boolean(t.phase)+'" title="Reverse polarity">'+materialIcon("swap_horiz")+'</button></div>';
  if(t.nativeRole==='MONITOR')code+='<div class="route-field"><span class="route-caption">IN</span><span class="route-identity">MONITOR SUM</span></div>';
  else if(t.kind==='audio')code+='<div class="route-field"><span class="route-caption">IN</span><select class="route-select" data-field="input" title="Input source (demo choices)" aria-label="'+escapeHtml(t.name)+' input">'+option(channelOptions(t,'input'),t.input)+'</select></div>';
@@ -845,19 +861,7 @@ function strip(t){
  code+=sectionFx(t)+sectionSend(t);
  code+='<div class="section pan-section"><span class="pan-icon" title="Pan / Balance">PAN</span><span class="pan-control '+(t.pan===0?'is-centered':'')+'" style="'+panStyle(t.pan)+'"><input class="center-pan" type="range" min="-100" max="100" step="1" value="'+t.pan+'" data-field="pan" title="PAN center detent: capture ±7, hold ±12; release snaps center; double-click resets" aria-label="Channel pan; center detent" aria-valuetext="'+(t.pan===0?'Center':t.pan<0?'Left '+Math.abs(t.pan):'Right '+t.pan)+'"></span><output>'+panLabel(t.pan)+'</output></div>';
 
- // Approved v9 physical row: MUTE / SOLO / PFL on every non-MASTER strip
- // in MAIN MIX and SOF. Send tap belongs to the selected WIRE EdgeId
- // inspector (and the contextual SOF send panel), never this key row.
- const showPfl=t.kind!=='master';
- const isNative=!!window.__JUCE__?.backend;
- const pflTitle=isNative?(t.nativePflAvailable?'PFL · private pre-fader MONITOR audition':
-   'PFL unavailable · independent native MONITOR L/R not admitted'):
-   'PFL · visual audition request only; no monitoring audio in browser preview';
- code+='<div class="section switch-section mx-hw-row" role="group" data-tap-applicable="false" data-pfl-applicable="'+showPfl+'" aria-label="Channel Mute Solo'+(showPfl?' and PFL':'')+'">'
-   +'<button type="button" class="mx-hw-key" data-hw-kind="mute" data-action="mute" title="Mute channel" aria-label="Mute channel" aria-pressed="'+t.mute+'"><span class="mx-hw-fallback">MUTE</span></button>'
-   +'<button type="button" class="mx-hw-key" data-hw-kind="solo" data-action="solo" title="Solo channel" aria-label="Solo channel" aria-pressed="'+t.solo+'"><span class="mx-hw-fallback">SOLO</span></button>';
- if(showPfl)code+='<button type="button" class="mx-hw-key" data-hw-kind="pfl" data-action="cue" title="'+escapeHtml(pflTitle)+'" aria-label="'+escapeHtml(t.name+' '+pflTitle)+'" aria-pressed="'+Boolean(isNative?t.nativePflApplied:t.cue)+'" '+(isNative&&!t.nativePflAvailable?'disabled':'')+'><span class="mx-hw-fallback">PFL</span></button>';
- code+='</div>';
+ code+=sectionSwitches(t);
   code+=sectionFader(t);
  code+=sectionFooter(t)+'</article>';
  return code;
@@ -865,7 +869,7 @@ function strip(t){
 // Pads is a real channel-strip variant, not a parallel skin. Same HTML,
  // CSS, fader travel and meter renderer as all other input channels.
 window.ArSonPadsStrip=Object.freeze({
- create:()=>strip({id:0,kind:'audio',name:'Sound FX',color:'#cf6b1e',format:'stereo',icon:'♬',level:0,clip:false,padsVariant:true}),
+ create:()=>strip({id:0,kind:'audio',name:'Sound FX',color:'#cf6b1e',format:'stereo',icon:'♬',level:0,clip:false,mute:false,solo:false,cue:false,nativePflAvailable:false,padsVariant:true}),
  level:(root,db)=>syncFaderVisual({padsVariant:true,level:db},root,db),
  meter:(fill,db,ts,key)=>displayMeterDbfs(fill,db,ts,key),
  clearMeter:(fill,key)=>{meterPeakHolds.delete(key);if(fill){fill.style.setProperty('--lit','0%');const hold=fill.parentElement?.querySelector('.meter-peak-hold');if(hold)hold.style.opacity='0';}}
