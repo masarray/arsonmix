@@ -4,7 +4,7 @@
  "use strict";
  const backend=window.__JUCE__?.backend,host=document.getElementById("midiDesktopHost");
  if(!backend||!host||!window.ArSonMidiView)return;
- let view=null,model=null,selected="0",target="",lastTarget="",pending=null,serial=0n;
+ let view=null,model=null,selected="0",target="",lastTarget="",pending=null,serial=0n,generation=0,closedGeneration=0;
  const observers=new Set();
  function mount(){
    if(view)return;
@@ -19,10 +19,12 @@
          pending={requestId,resolve,timeout};backend.emitEvent("arMixMidiWindowIntent",{...cmd,requestId});
        });
      },
-     onClose(){view=null;lastTarget="";backend.emitEvent("arMixMidiWindowHide",{});}
+     onClose(){view=null;lastTarget="";closedGeneration=generation;backend.emitEvent("arMixMidiWindowHide",{});}
    });
  }
  backend.addEventListener("arMixMidiWindowState",state=>{
+   if(!Number.isSafeInteger(state?.generation)||state.generation<=closedGeneration||state.generation<generation)return;
+   generation=state.generation;
    const next=window.ArSonMidiVM.accept(model||window.ArSonMidiVM.empty(),state?.model);
    model=next;selected=state?.selectedChannel||"0";target=state?.target||"";
    mount();for(const fn of observers)fn(model);

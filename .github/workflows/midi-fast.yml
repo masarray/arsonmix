@@ -70,6 +70,7 @@ jobs:
       - name: Check presentation contracts
         run: |
           node --check site/preview-v2/assets/midi-manager.js
+          node --check site/preview-v2/assets/midi-window.js
           node --check web/approved-native-midi-learn.js
           node --check web/approved-native-context-menu.js
           node tests/midi_view_model.test.cjs

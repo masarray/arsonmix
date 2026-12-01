@@ -10,7 +10,7 @@
  function mount({backend,hooks,scope}){
    const vm=root.ArSonMidiVM;if(!vm)return null;
    let model=vm.empty(),advertised=false,serial=0n,pending=null,uncertain=false;
-   let globalLearn=false,anchor=null,chosen=null,resume=null,manager=null,managerHost=null,desktopVisible=false,desktopTarget="";
+   let globalLearn=false,anchor=null,chosen=null,resume=null,manager=null,managerHost=null,desktopVisible=false,desktopTarget="",desktopGeneration=0;
    const observers=new Set(),marked=new Set();
    let watch=null,frame=0;
    const abort=new AbortController(),signal=abort.signal;
@@ -170,11 +170,13 @@
        expectedSessionId:model.session,payload:{channel,followToken:model.followToken}});
    }
    function desktopState(){
-     if(desktopVisible)backend.emitEvent("arMixMidiWindowState",{model,selectedChannel:selectedChannel()||"0",target:desktopTarget});
+     if(desktopVisible)backend.emitEvent("arMixMidiWindowState",{model,selectedChannel:selectedChannel()||"0",target:desktopTarget,generation:desktopGeneration});
    }
    root.addEventListener("armix-mixer-selection-changed",()=>{syncSelection();desktopState();},{signal});
    backend.addEventListener("arMixMidiWindowVisibility",value=>{
+     const wasVisible=desktopVisible;
      desktopVisible=value?.visible===true;
+     if(desktopVisible&&!wasVisible)desktopGeneration++;
      direct.setAttribute("aria-expanded",String(desktopVisible));direct.classList.toggle("active",desktopVisible);
      if(desktopVisible)desktopState();else desktopTarget="";
    });
