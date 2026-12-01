@@ -386,7 +386,110 @@ static void verifyWireAdditionWithPdc(){
     std::puts("LIVE_WIRE_RETIREMENT_NONZERO_PDC_PCM_PASS");
 }
 
+static void verifyLiveRuntimeLatencyRetime(){
+    // Every partition uses the same transition timeline, with no RT heap
+    // work. Cover expansion, contraction, and zero-delay endpoints.
+    for(const auto lengths: {std::pair{7,23},std::pair{23,7},std::pair{0,23},std::pair{23,0}}){
+        const auto [from,to]=lengths;
+        armix::dsp::StereoRetimeDelay old,next;
+        assert(old.prepare(from)&&next.prepare(to));
+        auto x=[](int n){return .1f+static_cast<float>((n%37+37)%37)*.003f;};
+        for(int i=-64;i<0;++i){float l=x(i),r=-l;old.process(l,r);}
+        const auto before=allocations;next.adoptHistory(old,to);
+        for(int i=0;i<to+64+31;++i){
+            float l=x(i),r=-l;next.process(l,r);
+            const float alpha=static_cast<float>(std::clamp(i-to+1,0,64))/64.f;
+            const float expected=x(i-from)*(1.f-alpha)+x(i-to)*alpha;
+            assert(std::abs(l-expected)<1.e-6f&&std::abs(r+expected)<1.e-6f);
+        }
+        assert(!next.transitioning()&&allocations==before);
+    }
+    constexpr std::uint64_t ep=71;
+    DynamicChannelRoster roster;
+    auto add=[](int pos,ChannelRole role,const char* name){
+        ChannelEdit e;e.kind=ChannelEdit::Kind::add;e.position=pos;e.role=role;
+        e.format=ProcessingFormat::stereo;e.text=name;return e;
+    };
+    const std::array creates{add(0,ChannelRole::input,"HEALTHY"),add(1,ChannelRole::input,"RECOVERY"),
+        add(2,ChannelRole::main,"MAIN"),add(3,ChannelRole::monitor,"MON")};
+    const auto made=roster.edit(0,creates);assert(made.ok());
+    const auto dry=made.createdIds[0],latent=made.createdIds[1],main=made.createdIds[2],mon=made.createdIds[3];
+    auto route=[](ChannelId from,ChannelId to,bool primary){
+        ChannelEdit e;e.kind=primary?ChannelEdit::Kind::setPrimaryOutput:ChannelEdit::Kind::addSendReference;
+        e.id=from;e.target=to;e.value=1.f;e.preFader=!primary;return e;
+    };
+    const std::array links{route(dry,main,true),route(latent,main,true),route(dry,mon,false)};
+    assert(roster.edit(1,links).ok());
+    struct Fx {
+        ChannelId id{};int latency=0;
+        armix::dsp::StereoLatencyDelay delay;
+        int hold=0;
+        void render(ChannelId target,float* l,float* r,int n) noexcept{
+            if(target!=id)return;
+            for(int i=0;i<n;++i){delay.process(l[i],r[i]);if(hold>0){--hold;l[i]=r[i]=0.f;}}
+        }
+    };
+    auto makeFx=[&](int latency){auto fx=std::make_shared<Fx>();fx->id=latent;fx->latency=latency;
+        assert(fx->delay.prepare(latency));return fx;};
+    auto planFor=[&](std::shared_ptr<Fx> fx,std::uint64_t rev){
+        DynamicNativeSessionPublisher::FxPlan p;
+        p.owner=fx;p.context=fx.get();p.deviceEpoch=ep;p.graphRevision=rev;
+        p.render=+[](void* q,ChannelId id,float* l,float* r,int n) noexcept{static_cast<Fx*>(q)->render(id,l,r,n);};
+        p.latency=+[](void* q,ChannelId id) noexcept{const auto& f=*static_cast<Fx*>(q);return id==f.id?f.latency:0;};
+        return p;
+    };
+    DynamicGraphRequest req;req.physicalInputs=4;req.maxFrames=64;
+    req.sources={{dry,0,1,true},{latent,2,3,true}};
+    req.monitorLatencyPolicy=MonitorLatencyPolicy::independent;
+    DynamicNativeSessionPublisher pub;
+    auto first=makeFx(7),second=makeFx(23);
+    assert(pub.commit(roster,req,0,ep,ep,true,planFor(first,1)).ok());
+    assert(pub.setExternalOutput(ep,1,dry,2,3,4));
+    std::array<std::array<float,64>,4> in{};
+    std::array<std::array<float,64>,6> out{};
+    const float* pins[]{in[0].data(),in[1].data(),in[2].data(),in[3].data()};
+    float* hw[]{out[0].data(),out[1].data(),out[4].data(),out[5].data()};
+    auto render=[&](int n){
+        const auto before=allocations;
+        assert(pub.render(ep,pins,4,out[0].data(),out[1].data(),n,false,
+            [](ChannelId,float*,float*,int) noexcept{},out[2].data(),out[3].data(),{},{},{},hw,4));
+        assert(allocations==before);
+    };
+    in[0].fill(.25f);in[1].fill(.125f);render(64);render(64);
+    auto p=planFor(second,2);
+    assert(!pub.commit(roster,req,1,ep,ep,false,p,false,true,nullptr,nullptr,true).ok());
+    assert(pub.acceptedRevision()==1);
+    assert(pub.canRetimeLatency(ep,1));
+    assert(pub.commit(roster,req,1,ep,ep,false,p,false,true,nullptr,nullptr,true,
+        {},0,{},false,false,false,RetirementCommitMode::synchronous,{},4,
+        [&](int frames){second->hold=frames;}).ok());
+    assert(second->hold==23+64+23);
+    assert(pub.latencyPlanSummary(ep,2).retiming);
+    assert(!pub.canRetimeLatency(ep,2));
+    for(int n:{3,17,39,31,20,64}){
+        render(n);
+        for(int i=0;i<n;++i){
+            assert(std::abs(out[0][i]-.25f)<1.e-6f&&std::abs(out[1][i]-.125f)<1.e-6f);
+            assert(std::abs(out[2][i]-.25f)<1.e-6f&&std::abs(out[3][i]-.125f)<1.e-6f);
+            assert(std::abs(out[4][i]-.25f)<1.e-6f&&std::abs(out[5][i]-.125f)<1.e-6f);
+        }
+    }
+    assert(pub.canRetimeLatency(ep,2)&&!pub.latencyPlanSummary(ep,2).retiming&&pub.latencySamples(ep,2)==23);
+    for(auto& channel:in)channel.fill(0.f);
+    render(64);render(64);
+    in[0][0]=in[2][0]=.125f;in[1][0]=in[3][0]=-.125f;
+    render(64);
+    for(int i=0;i<64;++i){
+        assert(std::abs(out[0][i]-(i==23?.25f:0.f))<1.e-6f);
+        assert(std::abs(out[1][i]-(i==23?-.25f:0.f))<1.e-6f);
+        assert(std::abs(out[4][i]-(i==23?.125f:0.f))<1.e-6f);
+        assert(std::abs(out[2][i]-(i==0?.125f:0.f))<1.e-6f);
+    }
+    std::puts("LIVE_ABOVE_FLOOR_PDC_RETIME_HEALTHY_MAIN_MON_EXT_NO_ALLOC_PASS");
+}
+
 int main(){
+    verifyLiveRuntimeLatencyRetime();
     verifyWireAdditionWithPdc();
     verifyExactHistoryAndSend();
     verifyLiveDuckerCausalTiming();
