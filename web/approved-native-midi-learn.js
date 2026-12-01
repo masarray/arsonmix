@@ -24,12 +24,14 @@
    const enable=make("button","native-btn primary am-midi-quick-enable","Enable controller");
    const replace=make("button","native-btn primary am-midi-quick-enable","Replace mapping");replace.hidden=true;
    card.append(title,target,status,chooseDevice,enable,replace);document.body.append(card);
-   const tools=document.querySelector("#moreTools .more-tools-panel");
-   const toggle=make("button","tool","MIDI Learn");toggle.id="armixMidiLearnMode";toggle.setAttribute("aria-pressed","false");toggle.hidden=true;
-   const open=make("button","tool","MIDI Manager…");open.id="armixMidiManagerOpen";open.hidden=true;
-   tools?.append(toggle,open);
+   const more=document.querySelector("#moreTools"),tools=more?.querySelector(".more-tools-panel");
+   const midiCaption=make("span","more-tools-caption","MIDI CONTROLLERS");midiCaption.id="armixMidiMenuCaption";midiCaption.hidden=true;
+   const toggle=make("button","tool","MIDI Learn");toggle.id="armixMidiLearnMode";toggle.setAttribute("aria-pressed","false");toggle.hidden=true;toggle.title="Enable global MIDI Learn mode";
+   const open=make("button","tool","MIDI Manager…");open.id="armixMidiManagerOpen";open.hidden=true;open.title="Connected MIDI controllers and assignments";
+   // Keep related commands together in the existing application menu.
+   tools?.append(midiCaption,open,toggle);
    const style=make("style");style.textContent=
-     "#armixMidiLearn[hidden],#armixMidiLearn [hidden],#armixMidiLearnMode[hidden],#armixMidiManagerOpen[hidden]{display:none!important}"+
+     "#armixMidiLearn[hidden],#armixMidiLearn [hidden], #armixMidiMenuCaption[hidden],#armixMidiLearnMode[hidden],#armixMidiManagerOpen[hidden]{display:none!important}"+
      "#armixMidiLearn{position:fixed;z-index:10029;width:278px;max-width:calc(100vw - 16px);box-sizing:border-box;background:#1b2b35;border:1px solid #637f8b;border-radius:5px;box-shadow:0 7px 20px #0008;color:#dce7eb;font:11px/1.35 'Segoe UI',Arial,sans-serif;overflow:hidden}"+
      "#armixMidiLearn .am-midi-quick-head{height:30px;padding:0 8px;display:flex;align-items:center;justify-content:space-between;background:linear-gradient(#304653,#223844);border-bottom:1px solid #0d1921;font-size:10px;letter-spacing:.6px}"+
      "#armixMidiLearn .am-midi-quick-close{border:0;background:transparent;color:#dcecf2;font-size:19px;width:25px;height:25px;cursor:pointer}"+
@@ -92,7 +94,7 @@
      refreshMarks();
    }
    function paint(){
-     toggle.hidden=open.hidden=!advertised;
+     midiCaption.hidden=toggle.hidden=open.hidden=!advertised;
      if(!advertised)return;
      toggle.disabled=uncertain;open.disabled=uncertain;
      if(!card.hidden){
@@ -192,8 +194,8 @@
    close.addEventListener("click",cancel,{signal});enable.addEventListener("click",()=>{
      if(resume&&chooseDevice.value)send("enable",{device:chooseDevice.value});
    },{signal});
-   toggle.addEventListener("click",()=>{if(globalLearn)cancel();else setMode(true);},{signal});
-   open.addEventListener("click",()=>openManager(null),{signal});
+   toggle.addEventListener("click",()=>{if(more)more.open=false;if(globalLearn)cancel();else setMode(true);},{signal});
+   open.addEventListener("click",()=>{if(more)more.open=false;openManager(null);},{signal});
    // Capture before document-level mixer gesture owners ONLY while Learn
    // mode is active. Other controls/menus keep normal behaviour.
    function globalGesture(e){

@@ -55,7 +55,14 @@ def main():
         for obj,tid in [(fader_surface,"11"),(pan_surface,"12"),(mute,"13"),(solo,"14")]:
             obj.click(button="right")
             expect(menu.get_by_role("menuitem",name="MIDI Learn…")).to_be_visible()
-            if tid in ("13","14"):expect(menu.get_by_role("menuitem",name="Assign Hotkey…")).to_be_visible()
+            if tid in ("11","12"):
+                assert menu.get_attribute("data-kind")=="midi"
+                width=menu.bounding_box()["width"]
+                assert 65<=width<=140, f"Single-action MIDI menu width: {width}"
+            if tid in ("13","14"):
+                expect(menu.get_by_role("menuitem",name="Assign Hotkey…")).to_be_visible()
+                assert menu.get_attribute("data-kind")=="hotkey"
+                assert menu.bounding_box()["width"]>=188
             menu.get_by_role("menuitem",name="MIDI Learn…").click()
             req=last("learn");assert req["payload"]["target"]==tid
             accept(req,phase="armed",target=tid,message="")
@@ -103,7 +110,13 @@ def main():
         publish(devices=[{"id":"1","label":"Controller A","connected":True,"enabled":True},{"id":"2","label":"Controller B","connected":True,"enabled":True}],
                 mappings=[{"id":"51","device":"1","target":"11","hardware":"CC 7","label":"CH03 Fader","mode":"Pickup","status":"Active"},
                           {"id":"52","device":"2","target":"13","hardware":"Note 48","label":"CH03 Mute","mode":"Toggle","status":"Active"}])
-        page.locator("#armixMidiManagerOpen").evaluate("(el)=>el.click()")
+        # Test the real application-menu path, not a programmatic hidden click.
+        more=page.locator("#moreTools")
+        more.locator("summary").click()
+        expect(page.locator("#armixMidiMenuCaption")).to_be_visible()
+        expect(page.locator("#armixMidiManagerOpen")).to_be_visible()
+        page.locator("#armixMidiManagerOpen").click()
+        assert not more.evaluate("(el)=>el.open")
         manager=page.locator("#armixMidiManagerHost")
         expect(manager).to_be_visible()
         rows=manager.locator("tbody tr")

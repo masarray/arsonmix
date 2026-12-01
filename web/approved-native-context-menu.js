@@ -12,6 +12,8 @@
       "#armixContext{position:fixed;z-index:10020;min-width:188px;max-width:260px;padding:4px;background:#152732;border:1px solid #4a7181;border-radius:6px;box-shadow:0 12px 28px #000b;color:#dcebf1;font:12px Inter,system-ui,sans-serif}",
       "#armixContext[hidden],#armixOrbit[hidden]{display:none!important}",
       "#armixContext button{display:block;width:100%;padding:8px 10px;border:0;border-radius:4px;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer}",
+      "#armixContext[data-kind=midi]{box-sizing:border-box;width:max-content;min-width:0;max-width:min(260px,calc(100vw - 16px));padding:3px;border-radius:4px}",
+      "#armixContext[data-kind=midi] button{box-sizing:border-box;padding:5px 8px;min-height:25px;overflow-wrap:anywhere}",
       "#armixContext button:hover,#armixContext button:focus-visible{background:#2a4c5b;color:#fff;outline:none}",
       "#armixContext .danger{color:#ffc3bc}#armixContext .detail{font-size:10px;color:#a8bdc6;padding:5px 10px;line-height:1.5}",
       "#armixOrbit{position:fixed;z-index:10018;width:324px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow-y:auto;padding:13px;background:#142832;color:#e1eef3;border:1px solid #4b7081;border-radius:8px;box-shadow:0 16px 38px #000b;font:12px Inter,system-ui,sans-serif}",
@@ -136,6 +138,7 @@
       el.style.top=Math.max(6,Math.min(y,window.innerHeight-(el.offsetHeight||130)-8))+"px";
     }
     function showMenu(x,y,kind){
+      menu.dataset.kind=kind;
       menu.hidden=false;
       if(kind==="strip"){
         const kindName=menuTrack?.kind==="audio"?"Track":
