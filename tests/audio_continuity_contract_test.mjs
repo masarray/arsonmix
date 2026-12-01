@@ -1312,4 +1312,5 @@ test('same verified device format change stages retained FX through existing own
  assert.match(panel,/if\(sameDriver&&LiveAudioEngine::qualifiedRuntimeVst3Enabled\(\)\)/);
  assert.match(panel,/finishPanel\(failure.isEmpty\(\)&&ownsBinding,ownsBinding\)/);
  assert.match(panel,/pendingLiveApplyLease_\.emplace\(std::move\(lease\)\)/);
+ assert.match(panel,/retokenOfflineSecondaryIntent\(intent,streamEpoch,epoch\)/);
 });

@@ -6094,6 +6094,7 @@ private:
         pendingVendorStream_.reset();
         const auto streamIntent=engine_.captureSecondaryResumeIntent();
         const auto streamGeneration=secondaryRetry_.generation();
+        const auto streamEpoch=engine_.dryRoutingLabEpoch();
         autoMainEpoch_=0;
         engine_.beginManualAudioSetup(true);
         bool panelError=false;
@@ -6117,7 +6118,7 @@ private:
         auto* returned=manager.getCurrentAudioDevice();
         const bool sameDriver=returned && returned->isOpen() &&
             manager.getCurrentAudioDeviceType()=="ASIO" && returned->getName()==driverName;
-        const auto finishPanel=[this,priorDeviceQuarantine,resume,streamIntent,streamGeneration,panelError,sameDriver]
+        const auto finishPanel=[this,priorDeviceQuarantine,resume,streamIntent,streamGeneration,streamEpoch,panelError,sameDriver]
             (bool recovered,bool ownsBinding) {
         finishExplicitDeviceTransaction(recovered,priorDeviceQuarantine||!ownsBinding);
         if(!ownsBinding){
@@ -6129,9 +6130,14 @@ private:
             deviceSettingsDirty_=true;startupError_.clear();
             if(startupDeviceQuarantined_)startupDeviceRecoveryClearing_=true;
             if(resume&&!operatorOutputMuted_&&engine_.wantsMainContinuation())requestAutomaticMain(false);
-            if(streamIntent&&!panelError&&streamGeneration==secondaryRetry_.generation()&&!pendingSecondaryStop_)
-                pendingVendorStream_=PendingVendorStream{*streamIntent,engine_.dryRoutingLabEpoch(),
-                    engine_.outputArmRevision(),static_cast<std::uint64_t>(monotonicMilliseconds()+5000),resume};
+            if(streamIntent&&!panelError&&streamGeneration==secondaryRetry_.generation()&&!pendingSecondaryStop_){
+                auto intent=*streamIntent;
+                const auto epoch=engine_.dryRoutingLabEpoch();
+                if(engine_.retokenReattachedSecondaryIntent(intent,epoch)||
+                   engine_.retokenOfflineSecondaryIntent(intent,streamEpoch,epoch))
+                    pendingVendorStream_=PendingVendorStream{std::move(intent),epoch,
+                        engine_.outputArmRevision(),static_cast<std::uint64_t>(monotonicMilliseconds()+5000),resume};
+            }
         }
         diagnostics_.record(recovered&&!panelError?"ASIO_PANEL_RETURN":"ASIO_PANEL_RECOVERY_REQUIRED",
             juce::String(recovered?"Vendor panel returned; verified device and mixer binding":"Vendor panel returned; mixer retained for recovery")+

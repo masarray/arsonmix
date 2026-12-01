@@ -385,6 +385,29 @@ int main(int argc,char** argv){
         assert(std::abs(pcm.getSample(0,63)-.25f)<1.e-6f);
         assert(std::abs(pcm.getSample(1,63)+.25f)<1.e-6f);
         std::cout<<"ISOLATED_SESSION_PREPARED_IDENTITY_AND_RESTORED_PCM_PASS\n";
+        {
+            Restore changed;
+            std::thread changeIo([&]{error=changed.stage(doc,binaries,workerExecutable,44100.,128,
+                [](const juce::String&){return false;},cache);});
+            changeIo.join();assert(error.isEmpty());
+            std::unique_ptr<juce::AudioProcessor> rebound,reboundClone;
+            assert(changed.take(insert,binary,rebound).isEmpty()&&rebound);
+            assert(changed.take(clone,binary,reboundClone).isEmpty()&&reboundClone);
+            auto* next=dynamic_cast<RuntimeVst3GraphProcessor*>(rebound.get());
+            assert(next&&next->getSampleRate()==44100.&&next->preparedQuantumMatches(128));
+            assert(next->getLatencySamples()==256&&!next->preparedQuantumMatches(64));
+            assert(proxy->getSampleRate()==48000.&&proxy->preparedQuantumMatches(64));
+            assert(next->activeSharedForControl()!=proxy->activeSharedForControl());
+            juce::AudioBuffer<float> newPcm(2,128);
+            for(int block=0;block<4;++block){
+                for(int i=0;i<128;++i){newPcm.setSample(0,i,.125f);newPcm.setSample(1,i,-.125f);}
+                next->processBlock(newPcm,midi);
+                await([&]{return slotState(next->activeSharedForControl()->pcm,Box::ready);});
+            }
+            assert(std::abs(newPcm.getSample(0,127)-.25f)<1.e-6f);
+            assert(std::abs(newPcm.getSample(1,127)+.25f)<1.e-6f);
+            std::cout<<"RETAINED_FORMAT_REBIND_STATE_AND_NEW_QUANTUM_PCM_PASS\n";
+        }
         // Portable rack import must use the same isolated owner path, with
         // distinct workers even when two slots contain the same state blob.
         armix::storage::FxRackFile rack;
