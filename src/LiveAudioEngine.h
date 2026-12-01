@@ -3812,15 +3812,29 @@ public:
     }
     void pollDryRoutingLab() noexcept {dryRoutingLab_.poll();}
 
+    // CONTROL only: the existing callback watchdog owns this observation.
+    // It is not a new RT fence or hardware authorization.
+    void setDriverReadbackBlocked(bool blocked) noexcept { driverReadbackBlocked_=blocked; }
     juce::var status()
     {
         dryRoutingLab_.poll(); // off-RT reclaim after callback quiescence
         auto o = std::make_unique<juce::DynamicObject>();
         const bool dual = independent_.active();
-        auto* d = dual ? independent_.renderDevice()
-                       : deviceManager_.getCurrentAudioDevice();
-        auto* capture = dual ? independent_.captureDevice() : d;
-        const auto nativeRoutingStatus = dryRoutingLab_.status(capture);
+        const auto startGeneration=deviceStartCount_.load();
+        const auto stopGeneration=deviceStopCount_.load();
+        const auto routeEpoch=dryRoutingLab_.epoch();
+        const bool blocked=driverReadbackBlocked_;
+        auto* d = blocked ? nullptr : (dual ? independent_.renderDevice()
+                       : deviceManager_.getCurrentAudioDevice());
+        auto* capture = blocked ? nullptr : (dual ? independent_.captureDevice() : d);
+        const bool cached=blocked&&driverReadbackCache_.isObject()&&
+            driverReadbackStart_==startGeneration&&driverReadbackStop_==stopGeneration&&
+            driverReadbackEpoch_==routeEpoch;
+        auto nativeRoutingStatus = dryRoutingLab_.status(capture);
+        if(cached)nativeRoutingStatus.getDynamicObject()->setProperty("ports",
+            driverReadbackCache_.getProperty("ports",{}));
+        o->setProperty("driverReadbackStale",blocked);
+        o->setProperty("driverReadbackCached",cached);
         o->setProperty ("dryRoutingLab", nativeRoutingStatus);
         // INT-1B: native DRY is an accepted DSP fact, NOT the legacy
         // dryTest_ UI flag (which only tracks operator intent).
@@ -4109,7 +4123,8 @@ public:
         o->setProperty ("adaptiveClockFaulted", dual && independent_.faulted());
         o->setProperty ("adaptiveClockMode", dual ? "INDEPENDENT_WASAPI_RENDER_MASTER" : "DIRECT");
         const auto backend = dual ? juce::String ("Windows Audio")
-                                  : deviceManager_.getCurrentAudioDeviceType();
+                                  : blocked ? (cached?driverReadbackCache_.getProperty("driver",{}).toString():juce::String{})
+                                            : deviceManager_.getCurrentAudioDeviceType();
         o->setProperty ("directRouteAuthorized", directFence_.permitted());
         o->setProperty ("directRouteFault",
             armix::device::DirectRouteFence::reason (directFence_.fault()));
@@ -4131,7 +4146,7 @@ public:
             : backend == "ASIO" ? "ASIO_DIRECT_ZERO_EXTRA_FIFO"
             : backend.startsWith ("Windows Audio") ? "WASAPI_DIRECT_ZERO_EXTRA_FIFO"
             : "OTHER_DIRECT");
-        o->setProperty ("asioFirstBootEligible", deviceManager_.singleAsioPreferred());
+        o->setProperty ("asioFirstBootEligible", !blocked&&deviceManager_.singleAsioPreferred());
         o->setProperty ("startupFallbackReason", startupFallbackReason_);
         o->setProperty ("driverReportedInputLatencyFrames",
             capture ? juce::var (capture->getInputLatencyInSamples()) : juce::var());
@@ -4139,8 +4154,8 @@ public:
             d ? juce::var (d->getOutputLatencyInSamples()) : juce::var());
         o->setProperty ("driverLatencyProvenance",
             "DRIVER_HINT_NOT_MEASURED_ROUND_TRIP");
-        o->setProperty ("driver", dual ? "Windows Audio / dual independent clocks"
-                                         : deviceManager_.getCurrentAudioDeviceType());
+        o->setProperty ("driver", dual ? juce::String("Windows Audio / dual independent clocks")
+                                         : backend);
         o->setProperty ("captureRate", capture ? capture->getCurrentSampleRate() : 0.0);
         o->setProperty ("renderRate", d ? d->getCurrentSampleRate() : 0.0);
         o->setProperty ("device", d ? d->getName() : "No device");
@@ -4190,13 +4205,12 @@ public:
         // Pinned JUCE WASAPI reports input capture discontinuity flags only.
         const int reported = capture != nullptr ? capture->getXRunCount() : -1;
         o->setProperty ("backendXrunCount", reported >= 0 ? juce::var (reported) : juce::var());
-        const auto type = dual ? juce::String ("Windows Audio")
-                               : deviceManager_.getCurrentAudioDeviceType();
+        const auto type = backend;
         o->setProperty ("backendXrunMeaning", reported < 0 ? "UNAVAILABLE"
             : type.startsWith ("Windows Audio") ? "WASAPI_CAPTURE_DISCONTINUITIES_ONLY"
             : "DRIVER_DEFINED");
         juce::AudioDeviceManager::AudioDeviceSetup setup;
-        deviceManager_.getAudioDeviceSetup (setup);
+        if(!blocked)deviceManager_.getAudioDeviceSetup (setup);
         o->setProperty ("inputDevice", dual && capture ? capture->getName() : setup.inputDeviceName);
         o->setProperty ("outputDevice", dual && d ? d->getName() : setup.outputDeviceName);
         o->setProperty ("deviceInputChannels", capture ? capture->getActiveInputChannels().countNumberOfSetBits() : 0);
@@ -4392,10 +4406,32 @@ public:
             o->setProperty ("bridgeContinuityWindowFrames",
                 static_cast<double> (continuity.windowFrames));
         }
+        // Preserve last observed identity/format/pins only for the exact
+        // same device/route generation. Never replay xrun or latency receipts.
+        static constexpr const char* hardwareKeys[]={"connected","driver","device",
+            "captureRate","renderRate","rate","buffer","inputDevice","outputDevice",
+            "deviceInputChannels","deviceOutputChannels","activeInputMaskHex",
+            "activeOutputMaskHex","periodUs","liveBackendClass","asioFirstBootEligible"};
+        if(cached){
+            for(const auto* key:hardwareKeys)o->setProperty(key,driverReadbackCache_.getProperty(key,{}));
+        }else if(!blocked&&startGeneration==deviceStartCount_.load()&&
+                 stopGeneration==deviceStopCount_.load()&&routeEpoch==dryRoutingLab_.epoch()){
+            auto snapshot=std::make_unique<juce::DynamicObject>();
+            for(const auto* key:hardwareKeys)snapshot->setProperty(key,o->getProperty(key));
+            snapshot->setProperty("ports",nativeRoutingStatus.getProperty("ports",{}));
+            driverReadbackCache_=juce::var(snapshot.release());
+            driverReadbackStart_=startGeneration;driverReadbackStop_=stopGeneration;
+            driverReadbackEpoch_=routeEpoch;
+        }
+        if(blocked&&!cached)o->setProperty("device","Device readback unavailable");
         return juce::var (o.release());
     }
 
 private:
+    // Message-thread presentation cache only; never used to authorize hardware.
+    bool driverReadbackBlocked_=false;
+    juce::var driverReadbackCache_;
+    std::uint64_t driverReadbackStart_=0,driverReadbackStop_=0,driverReadbackEpoch_=0;
     armix::session::HardwareBinding readMixerBinding(juce::AudioIODevice& device) {
         juce::AudioDeviceManager::AudioDeviceSetup setup;
         deviceManager_.getAudioDeviceSetup(setup);

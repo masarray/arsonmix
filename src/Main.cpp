@@ -4659,8 +4659,35 @@ private:
         }
     }
 
+    juce::var lastDeviceSnapshot_; // CONTROL-only presentation, never a fresh ACK
     juce::var currentDeviceSnapshot()
     {
+        if(automaticDriverLifecycleBlocked()){
+            auto snapshot=std::make_unique<juce::DynamicObject>();
+            const auto live=engine_.status();
+            const auto generation=live.getProperty("deviceGeneration",{});
+            const auto epoch=live.getProperty("dryRoutingLab",{}).getProperty("epoch",{});
+            // Copy only same-generation device information; no vendor getter.
+            if(lastDeviceSnapshot_.isObject()&&
+               lastDeviceSnapshot_.getProperty("deviceGeneration",{})==generation&&
+               lastDeviceSnapshot_.getProperty("readbackRouteEpoch",{})==epoch&&
+               live.getProperty("driverReadbackCached",false)==juce::var(true)){
+                const auto& properties=lastDeviceSnapshot_.getDynamicObject()->getProperties();
+                for(int i=0;i<properties.size();++i)
+                    snapshot->setProperty(properties.getName(i),properties.getValueAt(i));
+            }
+            snapshot->setProperty("deviceGeneration",generation);
+            snapshot->setProperty("readbackRouteEpoch",epoch);
+            snapshot->setProperty("driverReadbackStale",true);
+            snapshot->setProperty("authorized",false); // no fresh device proof
+            snapshot->setProperty("outputMuted",engine_.isOutputMuted());
+            snapshot->setProperty("audioPathCode","DRIVER_READBACK_STALLED");
+            snapshot->setProperty("hasControlPanel",false);
+            for(const char* key:{"physicalLoopback","driverInputLatencyFrames",
+                                 "driverOutputLatencyFrames","backendXrunCount"})
+                snapshot->removeProperty(key);
+            return juce::var(snapshot.release());
+        }
         // This readback is used for UI and ACK, never to claim that a staged
         // select value is already open/playing on hardware.
         auto o=std::make_unique<juce::DynamicObject>();
@@ -4746,7 +4773,10 @@ private:
         }
         o->setProperty("rates",juce::var(rates));
         o->setProperty("buffers",juce::var(buffers));
-        return juce::var(o.release());
+        o->setProperty("driverReadbackStale",false);
+        o->setProperty("readbackRouteEpoch",live.getProperty("dryRoutingLab",{}).getProperty("epoch",{}));
+        lastDeviceSnapshot_=juce::var(o.release());
+        return lastDeviceSnapshot_.clone();
     }
 
     // One-shot on a verified setup or startup, including the first input
@@ -5983,6 +6013,7 @@ private:
     juce::String lastAudioPathSignature_;
     juce::String audioPathCode(const juce::var& live) const
     {
+        if(bool(live.getProperty("driverReadbackStale",false)))return "DRIVER_READBACK_STALLED";
         if(!bool(live.getProperty("connected",false)))return "NO_DEVICE";
         if(!bool(live.getProperty("directRouteAuthorized",false)))return "ROUTE_FENCE";
         if(live.getProperty("inputDevice",{}).toString().isNotEmpty()&&
@@ -14712,6 +14743,7 @@ private:
         // The normal tick will publish liveness and recovery side effects.
         if(deviceApply_.busy()) {
             callbackProgressWatch_.observe(now,count,false,engine_.directCallbackInFlight());
+            engine_.setDriverReadbackBlocked(automaticDriverLifecycleBlocked());
             return;
         }
         const auto wasStalled=directCallbackStalled_;
@@ -14723,6 +14755,7 @@ private:
         // Do not discard evidence merely because the clock backend changed.
         const bool inFlight=engine_.directCallbackInFlight();
         directCallbackStalled_=callbackProgressWatch_.observe(now,count,eligible,inFlight);
+        engine_.setDriverReadbackBlocked(automaticDriverLifecycleBlocked());
         if(directCallbackStalled_&&!wasStalled)
             diagnostics_.record("PRIMARY_CALLBACK_STALLED","No completed direct audio block; preserving mixer intent");
         if(!directCallbackStalled_&&wasStalled&&eligible) {
@@ -14851,6 +14884,7 @@ private:
             wasapiRecovery_.recovered();
             directCallbackStalled_=false;
             callbackProgressWatch_.reset();
+            engine_.setDriverReadbackBlocked(false);
             if(engine_.wantsMainContinuation() && !operatorOutputMuted_)
                 requestAutomaticMain(false);
             diagnostics_.record("WASAPI_CONTINUITY_RESTORED",

@@ -1173,3 +1173,24 @@ test('stalled driver ownership fences profile persistence and loopback inspectio
  assert.ok(service.indexOf('automaticDriverLifecycleBlocked()')<service.indexOf('engine_.inspectLoopback('));
  assert.ok(service.indexOf('engine_.inspectLoopback(')<service.indexOf('file.replaceWithText('));
 });
+
+
+test('stalled driver readback never calls vendor telemetry and cached identity cannot authorize edits',()=>{
+ const status=engine.split('juce::var status()')[1].split('armix::session::HardwareBinding readMixerBinding')[0];
+ assert.match(status,/auto\* d = blocked \? nullptr/);
+ assert.match(status,/auto\* capture = blocked \? nullptr/);
+ assert.match(status,/dryRoutingLab_\.status\(capture\)/);
+ assert.match(status,/if\(!blocked\)deviceManager_\.getAudioDeviceSetup/);
+ assert.match(status,/driverReadbackStart_==startGeneration&&driverReadbackStop_==stopGeneration&&\s*driverReadbackEpoch_==routeEpoch/);
+ assert.match(status,/if\(cached\)\{\s*for\(const auto\* key:hardwareKeys\)/);
+ const keys=status.split('hardwareKeys[]={')[1].split('};')[0];
+ assert.doesNotMatch(keys,/Xrun|Latency|authorized|monitor/);
+ const snapshot=main.split('juce::var currentDeviceSnapshot()')[1].split('// One-shot on a verified setup')[0];
+ assert.ok(snapshot.indexOf('if(automaticDriverLifecycleBlocked())')<snapshot.indexOf('engine_.devices()'));
+ assert.match(snapshot,/snapshot->setProperty\("authorized",false\)/);
+ assert.match(snapshot,/snapshot->setProperty\("driverReadbackStale",true\)/);
+ assert.match(main,/engine_\.setDriverReadbackBlocked\(automaticDriverLifecycleBlocked\(\)\)/);
+ const named=read('src/NativeNamedPatchStore.h');
+ assert.match(named,/return !bool\(active.getProperty\("driverReadbackStale",false\)\)/);
+ assert.match(named,/if\(bool\(active.getProperty\("driverReadbackStale",false\)\)\|\|/);
+});
