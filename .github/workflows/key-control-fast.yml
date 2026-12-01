@@ -1,0 +1,32 @@
+name: KeyControl live insert DSP qualification
+on:
+  pull_request:
+    paths:
+      - 'engine/builtin_fx/key_control/**'
+      - 'engine/builtin_fx/KeyControlProcessor.h'
+      - 'tests/key_control_core_test.cpp'
+      - 'third_party/signalsmith/**'
+      - '.github/workflows/key-control-fast.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: key-control-dsp-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  real-pcm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Real stereo PCM, transitions, fixed delay and heap audit
+        run: |
+          g++ -std=c++20 -O2 -DNDEBUG tests/key_control_core_test.cpp -o "$RUNNER_TEMP/key-control"
+          "$RUNNER_TEMP/key-control"
+      - name: Memory and undefined behavior smoke (real vendored DSP)
+        run: |
+          g++ -std=c++20 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tests/key_control_core_test.cpp -o "$RUNNER_TEMP/key-control-san"
+          "$RUNNER_TEMP/key-control-san"
