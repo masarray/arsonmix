@@ -2997,6 +2997,7 @@ public:
                 if(job.worker->startupFailed())return fail;
                 return std::nullopt;
             }
+            if(!job.worker->serviceMessageHealth())return fail;
             if(!job.captureStarted){
                 if(!job.worker->beginControl(Shared::captureState))return fail;
                 job.captureStarted=true;return std::nullopt;
@@ -3004,7 +3005,7 @@ public:
             auto receipt=job.worker->pollControl();
             if(receipt.result==Process::ControlResult::pending)return std::nullopt;
             fail.error="RUNTIME_VST3_INITIAL_STATE_REJECTED";
-            if(receipt.result!=Process::ControlResult::accepted||receipt.state.isEmpty())return fail;
+            if(!job.worker->initialStateReceiptCurrent(receipt))return fail;
             auto proxy=Proxy::create(job.executable,job.description,job.rate,job.frames,
                 receipt.state,std::move(job.worker),Proxy::Host::Fallback::silence);
             if(!proxy)return fail;

@@ -213,7 +213,8 @@ public:
                         juce::AudioPluginFormatManager& formats,
                         double sampleRate,int deviceFrames,bool explicitSelection=true,
                         const FxRestores* restores=nullptr,
-                        const std::function<void()>& beforePublish={}) {
+                        const std::function<void()>& beforePublish={},
+                        bool reuseOnly=false) {
         // E5: the M4 compiler cannot encode an admitted native GROUP/FX RETURN.
         // An M4 APPLY, Show recall or structural SOURCE/AUX edit must not
         // erase native BUS PCM while its ChannelId graph owns the callback.
@@ -410,6 +411,10 @@ public:
                         }
                 }
                 if(reused)continue; // DO NOT restart unchanged vendor/Orbit/tail.
+                // SOURCE/OUT/AUX topology edits never create a vendor owner.
+                // An unavailable lease is a stale graph, not permission to
+                // synchronously scan/load a DLL on the mixer message thread.
+                if(reuseOnly)return label+": accepted FX lease changed; previous mix preserved";
                 if(!(sampleRate>0.0) || deviceFrames<=0)
                     return "Audio device sample rate or buffer size is invalid";
                 auto* fmt=formats.getFormat(0);
@@ -900,7 +905,7 @@ public:
             return "CHANNEL PATCH: device changed; previous mix preserved";
         return apply(staged,directPermitted,independentClock,occupiedCh1Fx,
                      acceptedFxSelections_,formats,sampleRate,deviceFrames,true,
-                     nullptr,beforePublish);
+                     nullptr,beforePublish,true);
     }
 
     // Native live control path. Only the JUCE message thread writes. No

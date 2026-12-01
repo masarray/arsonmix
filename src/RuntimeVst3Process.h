@@ -143,8 +143,7 @@ public:
         for(;;){
             auto receipt=worker.pollControl();
             if(receipt.result!=ControlResult::pending){
-                if(receipt.result!=ControlResult::accepted||receipt.state.isEmpty()||
-                   !worker.ready()||receipt.stateRevision!=worker.shared()->parameterRevision.load(std::memory_order_acquire))
+                if(!worker.initialStateReceiptCurrent(receipt))
                     return "Isolated VST3 initial state receipt rejected";
                 out=std::move(receipt.state);return {};
             }
@@ -206,6 +205,16 @@ public:
         juce::var orbitState;
         std::uint64_t stateRevision=0;
     };
+    // Initial state must belong to the same live worker generation and
+    // parameter revision. All new-owner admission paths share this fence;
+    // never seed recovery with bytes captured before a vendor parameter edit.
+    bool initialStateReceiptCurrent(const ControlReceipt& receipt) const noexcept {
+        return receipt.result==ControlResult::accepted&&receipt.sequence!=0&&
+            receipt.sequence==controlSequence_&&controlKind_==RuntimeVst3Shared::captureState&&
+            !controlPending_&&!receipt.state.isEmpty()&&ready()&&
+            !shared()->pcm.latencyChanged.load(std::memory_order_acquire)&&
+            receipt.stateRevision==shared()->parameterRevision.load(std::memory_order_acquire);
+    }
     // Startup metadata is read once per generation. Only the existing
     // stable-ID hotkey surface is exposed (no invented vendor text/units).
     bool readParameterIdentities(std::vector<RuntimeParameterIdentity>& out) const {

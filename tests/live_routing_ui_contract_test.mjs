@@ -417,3 +417,14 @@ test('ZBSH09 caught DSP exceptions permanently mute the faulty owner instead of 
   assert.match(main,/VST3_RUNTIME_FAULT_LATCHED/);
   assert.match(main,/if\(automatic && engine_\.hasRuntimeFxFault\(\)\)/);
 });
+
+test("routing-only recompilation cannot instantiate a vendor DLL on lease loss",()=>{
+  const apply=lab.slice(lab.indexOf("juce::String apply ("),lab.indexOf("juce::String fxInsertPreflight"));
+  const reuse=apply.indexOf("if(reused)continue;");
+  const fence=apply.indexOf("if(reuseOnly)return");
+  const load=apply.indexOf("formats.createPluginInstance");
+  assert.ok(reuse>=0&&fence>reuse&&load>fence);
+  const topology=lab.slice(lab.indexOf("juce::String publishRevisedTopology("),
+    lab.indexOf("// Native live control path."));
+  assert.match(topology,/nullptr,beforePublish,true\);/);
+});

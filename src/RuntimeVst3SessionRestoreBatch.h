@@ -138,8 +138,7 @@ private:
                             }
                             auto receipt=i->worker->pollControl();
                             if(receipt.result==Result::pending){++i;continue;}
-                            if(receipt.result!=Result::accepted||receipt.state.isEmpty()||
-                               receipt.stateRevision!=i->worker->shared()->parameterRevision.load(std::memory_order_acquire)||
+                            if(!i->worker->initialStateReceiptCurrent(receipt)||
                                !candidate->saveFx(i->insert,std::move(receipt.state)))
                                 return "Invalid isolated default state: "+i->insert.catalogId;
                             const auto* accepted=candidate->storedFx(i->insert.channel,i->insert.slot);

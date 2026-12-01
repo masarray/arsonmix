@@ -138,6 +138,22 @@ int main(int argc,char** argv){
         RuntimeVst3Process::ControlReceipt captured;
         await([&]{captured=offline.pollControl();return captured.result!=RuntimeVst3Process::ControlResult::pending;});
         assert(captured.result==RuntimeVst3Process::ControlResult::accepted&&!captured.state.isEmpty());
+        assert(offline.initialStateReceiptCurrent(captured));
+        auto stale=captured;
+        ++stale.stateRevision;
+        assert(!offline.initialStateReceiptCurrent(stale));
+        stale=captured;++stale.sequence;
+        assert(!offline.initialStateReceiptCurrent(stale));
+        stale=captured;stale.state.reset();
+        assert(!offline.initialStateReceiptCurrent(stale));
+        // A newer control request invalidates the old receipt even when
+        // it does not change a parameter. Never seed a new owner from it.
+        assert(offline.beginControl(RuntimeVst3Shared::captureState));
+        assert(!offline.initialStateReceiptCurrent(captured));
+        RuntimeVst3Process::ControlReceipt fresh;
+        await([&]{fresh=offline.pollControl();return fresh.result!=RuntimeVst3Process::ControlResult::pending;});
+        assert(offline.initialStateReceiptCurrent(fresh));
+        std::cout<<"ISOLATED_INITIAL_STATE_RECEIPT_FENCE_PASS\n";
         std::cout<<"ISOLATED_OFFLINE_DEFAULT_EDITOR_STATE_PASS\n";
     }
     const auto index=static_cast<std::uint32_t>(dir.getChildFile("parameter-index.txt").loadFileAsString().getIntValue());
