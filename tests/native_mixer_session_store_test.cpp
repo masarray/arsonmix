@@ -1155,6 +1155,25 @@ static void verifyOfflineLogicalSessionAndFile() {
     std::vector<BinaryState> states;
     assert(NativeMixerSessionStore::readFile(file,restored,states).isEmpty());
     assert(restored.logicalOnly && states.empty());
+    // Portable MIDI metadata is additive, validated and round-trips through
+    // the real .smix codec without any driver or audio callback access.
+    {
+        auto portable=workspace.document();
+        using namespace armix::midi;
+        DeviceIdentity device{"Test controller","fixture:portable"};
+        StoreJob job{folder,portable.id,1,{},Registry{},Identities{}};
+        const auto binding=deviceBinding(device);job.identities.emplace(binding,device);
+        assert(job.rows.upsert({1,{binding,0,48,Family::note},{1,1,Param::globalFxBypass}})==Edit::ok);
+        portable.midiMappings=MappingStore::encode(job,1,false);
+        const auto path=folder.getChildFile("midi-portable.smix");
+        assert(NativeMixerSessionStore::writeFile(path,portable,{}).isEmpty());
+        MixerSessionDocument reopened;std::vector<BinaryState> noBlobs;
+        assert(NativeMixerSessionStore::readFile(path,reopened,noBlobs).isEmpty());
+        assert(noBlobs.empty()&&juce::JSON::toString(reopened.midiMappings,false)==juce::JSON::toString(portable.midiMappings,false));
+        auto wrong=juce::JSON::parse(Codec::encode(portable));
+        wrong.getProperty("midiMappings",{}).getDynamicObject()->setProperty("session","not-this-session");
+        assert(!Codec::decode(juce::JSON::toString(wrong,false),reopened));
+    }
     // The automatic HEAD generation must accept the identical unbound
     // file; re-open cannot depend on an installed ASIO/WASAPI device.
     NativeMixerSessionStore liveStore(folder);
