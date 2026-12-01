@@ -803,7 +803,7 @@ public:
                   handleLogicalMixerIntent(args);
               })
               .withEventListener ("arMixMidiIntent", [this] (juce::var args) {
-                  if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
+                  if(!armix::midi::PlatformMidiInputEndpoint::supported||updaterProbeMode_||sessionLifecycleShuttingDown_)return;
                   serviceMidi();
                   midi_.intent(args,monotonicMilliseconds());
                   serviceMidi();

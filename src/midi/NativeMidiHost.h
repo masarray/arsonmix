@@ -24,6 +24,7 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
     bool requested_=false,loaded_=false,allowed_=false,dirty_=false,scanBusy_=false,storeBusy_=false,loadFailed_=false,shutdown_=false;
     std::optional<MappingTicket> submitted_;
     std::optional<DeviceJob> queuedEnable_;
+    std::set<uint64_t> autoAttempted_;
     bool outputHold_=false;
     std::vector<juce::var> acks_;
     static const char* op(Param p){switch(p){case Param::fader:return "SET_FADER";case Param::pan:return "SET_PAN";case Param::mute:return "SET_MUTE";case Param::solo:return "SET_SOLO";}return "";}
@@ -103,7 +104,7 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
             loadFailed_=!r->ok;loaded_=r->ok&&coordinator_.activate(session_,context_,r->revision,r->rows);
             if(loaded_){
                 loadedUuid_=r->uuid;
-                identities_.clear();
+                autoAttempted_.clear();identities_.clear();
                 for(const auto& d:devices_)if(d.inbox&&d.inbox->ready())identities_.emplace(d.id,d.info);
                 // Loaded exact identity overrides any untrusted current port.
                 for(const auto& [id,info]:r->identities)identities_.insert_or_assign(id,info);
@@ -214,6 +215,15 @@ public:
                 storeBusy_=true;dirty_=true;
             }
         }
+        // Restore a previously mapped stable Windows interface once, using
+        // the exact persisted identity. A missing/ambiguous fallback never
+        // opens silently and a driver error never creates a retry storm.
+        if(loaded_&&loadedUuid_==wantedUuid_&&!queuedEnable_&&!scanBusy_&&enableRequest_.isEmpty()){
+            for(const auto& d:devices_)if(!deviceReady(d.id)&&trusted(d)&&d.info.stable()&&!autoAttempted_.count(d.id)&&
+               std::any_of(coordinator_.accepted().entries().begin(),coordinator_.accepted().entries().end(),[&](const Mapping& m){return m.source.binding==d.id;})){
+                autoAttempted_.insert(d.id);queuedEnable_=DeviceJob{d.id,++generation_,d.info};break;
+            }
+        }
         if(!scanBusy_&&queuedEnable_){
             if(submitScan(*queuedEnable_)){queuedEnable_.reset();nextScan_=now+1000;}
         }else if(!scanBusy_&&now>=nextScan_&&submitScan())nextScan_=now+1000;
@@ -266,7 +276,7 @@ public:
             if(idValue&&enableRequest_.isEmpty()&&!queuedEnable_){
                 auto it=std::find_if(devices_.begin(),devices_.end(),[&](const DeviceRow& d){return d.id==*idValue&&trusted(d);});
                 if(it!=devices_.end()&&!deviceReady(it->id)){
-                    queuedEnable_=DeviceJob{it->id,++generation_,it->info};enableRequest_=req;return;
+                    autoAttempted_.insert(it->id);queuedEnable_=DeviceJob{it->id,++generation_,it->info};enableRequest_=req;return;
                 }
             }
         }else if(action=="cancel"){

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
-#include "JuceMidiInputEndpoint.h"
+#include "PlatformMidiInputEndpoint.h"
 #include <condition_variable>
 #include <mutex>
 #include <thread>
@@ -19,7 +19,7 @@ inline std::optional<uint64_t> parseToken(const juce::var& v){
 }
 inline juce::var object(){return juce::var(new juce::DynamicObject());}
 inline void put(juce::var& o,const char* k,const juce::var& v){o.getDynamicObject()->setProperty(k,v);}
-inline uint64_t deviceBinding(const juce::MidiDeviceInfo& d){
+inline uint64_t deviceBinding(const DeviceIdentity& d){
     // Persist exact identifier AND name in addition to this compact key.
     // Hash is an index, never evidence of identity or permission to reconnect.
     uint64_t h=14695981039346656037ULL;
@@ -29,13 +29,10 @@ inline uint64_t deviceBinding(const juce::MidiDeviceInfo& d){
     }
     return h;
 }
-inline bool sameDevice(const juce::MidiDeviceInfo& a,const juce::MidiDeviceInfo& b){
-    return a.identifier==b.identifier&&a.name==b.name;
+inline bool validDevice(const DeviceIdentity& d){
+    return d.identifier.isNotEmpty()&&d.name.isNotEmpty()&&d.identifier.length()<=2048&&d.name.length()<=512;
 }
-inline bool validDevice(const juce::MidiDeviceInfo& d){
-    return d.identifier.isNotEmpty()&&d.name.isNotEmpty()&&d.identifier.length()<=512&&d.name.length()<=512;
-}
-using Identities=std::map<uint64_t,juce::MidiDeviceInfo>;
+using Identities=std::map<uint64_t,DeviceIdentity>;
 // Separate bounded serialized lanes for driver I/O and disk I/O. CONTROL
 // only try-locks; no callbacks capture ConsoleWindow or audio engine.
 // Worker-local state (including MIDI handles) dies on its own thread.
@@ -77,16 +74,19 @@ private:
         }
     }
 };
-struct DeviceRow {uint64_t id=0;juce::MidiDeviceInfo info;std::shared_ptr<EndpointInbox> inbox;};
-struct DeviceJob {uint64_t enable=0,generation=0;juce::MidiDeviceInfo expected;};
+struct DeviceRow {uint64_t id=0;DeviceIdentity info;std::shared_ptr<EndpointInbox> inbox;};
+struct DeviceJob {uint64_t enable=0,generation=0;DeviceIdentity expected;};
 struct DeviceReply {std::vector<DeviceRow> rows;uint64_t enable=0;bool ok=false;};
 struct DeviceIo {
-    struct Open {juce::MidiDeviceInfo info;std::shared_ptr<EndpointInbox> inbox;std::unique_ptr<JuceMidiInputEndpoint> port;};
+    struct Open {DeviceIdentity info;std::shared_ptr<EndpointInbox> inbox;std::unique_ptr<PlatformMidiInputEndpoint> port;};
     std::map<uint64_t,Open> opened;
+    Identities authorized;
+    std::set<uint64_t> reconnect,blocked;
+    uint64_t generation=0;
     DeviceReply failed(const DeviceJob& j){return {{},j.enable,false};}
     DeviceReply execute(const DeviceJob& j){
         Identities found;std::set<uint64_t> ambiguous;
-        for(const auto& info:JuceMidiInputEndpoint::enumerate())if(validDevice(info)){
+        for(const auto& info:PlatformMidiInputEndpoint::enumerate())if(validDevice(info)){
             auto id=deviceBinding(info);if(!id)continue;
             if(!found.emplace(id,info).second)ambiguous.insert(id);
         }
@@ -94,18 +94,40 @@ struct DeviceIo {
         for(auto it=opened.begin();it!=opened.end();){
             const auto match=found.find(it->first);
             if(match==found.end()||!sameDevice(match->second,it->second.info)||!it->second.inbox->ready()){
-                it->second.inbox->closeAdmission();it=opened.erase(it);
+                const auto id=it->first;
+                const bool vanished=match==found.end()&&it->second.info.stable()&&!it->second.inbox->poisoned();
+                it->second.inbox->closeAdmission();
+                if(!it->second.port->close()){blocked.insert(id);reconnect.erase(id);}
+                else if(vanished&&authorized.count(id))reconnect.insert(id);
+                else reconnect.erase(id);
+                it=opened.erase(it);
             }else ++it;
         }
-        bool ok=!j.enable;
-        const auto foundEnable=found.find(j.enable);
-        if(j.enable&&foundEnable!=found.end()&&sameDevice(foundEnable->second,j.expected)&&opened.size()<16){
-            if(opened.count(j.enable))ok=true;
-            else {
-                auto inbox=std::make_shared<EndpointInbox>(j.enable,j.generation);
-                auto port=JuceMidiInputEndpoint::openExplicit(foundEnable->second,inbox);
-                if(port){opened.emplace(j.enable,Open{foundEnable->second,inbox,std::move(port)});ok=true;}
-            }
+        generation=std::max(generation,j.generation);
+        const auto open=[&](uint64_t id,const DeviceIdentity& expected){
+            const auto it=found.find(id);
+            if(it==found.end()||!sameDevice(it->second,expected)||blocked.count(id)||blocked.size()>=16||opened.size()>=16)return false;
+            if(opened.count(id))return true;
+            if(generation==UINT64_MAX)return false;
+            auto inbox=std::make_shared<EndpointInbox>(id,++generation);
+            bool quarantined=false;
+            auto port=PlatformMidiInputEndpoint::openExplicit(it->second,inbox,quarantined);
+            if(quarantined)blocked.insert(id);
+            if(!port)return false;
+            opened.emplace(id,Open{it->second,inbox,std::move(port)});
+            if(it->second.stable())authorized.insert_or_assign(id,it->second);
+            return true;
+        };
+        const bool ok=!j.enable||open(j.enable,j.expected);
+        if(j.enable)reconnect.erase(j.enable);
+        // At most one automatic reopen attempt per verified disappearance.
+        // Never reopen an overloaded/poisoned endpoint or a name-only device.
+        for(auto it=reconnect.begin();it!=reconnect.end();){
+            const auto id=*it;
+            if(!found.count(id)){++it;continue;}
+            const auto saved=authorized.find(id);
+            if(saved!=authorized.end())(void)open(id,saved->second);
+            it=reconnect.erase(it);
         }
         DeviceReply result;result.enable=j.enable;result.ok=ok;
         // Expose already-open devices first; hard cap is reflected in native UI.
@@ -156,7 +178,7 @@ struct MappingStore {
             if(!id||!ch||!b||!*id||!*ch||!*b||!ids.insert(*id).second||!param.isInt()||!family.isInt()||!mc.isInt()||!number.isInt())return false;
             const int p=int(param),f=int(family),c=int(mc),n=int(number);
             if(p<0||p>3||f<0||f>1||c<0||c>15||n<0||n>127)return false;
-            juce::MidiDeviceInfo d{row.getProperty("name",{}).toString(),row.getProperty("port",{}).toString()};
+            DeviceIdentity d{row.getProperty("name",{}).toString(),row.getProperty("port",{}).toString()};
             if(!validDevice(d)||deviceBinding(d)!=*b)return false;
             const auto [it,added]=identities.emplace(*b,d);if(!added&&!sameDevice(it->second,d))return false;
             if(next.upsert({*id,{*b,static_cast<uint8_t>(c),static_cast<uint8_t>(n),static_cast<Family>(f)},

@@ -27,6 +27,7 @@ public:
     bool poisoned()const noexcept{return poisoned_.load(std::memory_order_acquire);}
     bool ready()const noexcept{return accepting_.load(std::memory_order_acquire)&&!poisoned();}
     void closeAdmission()noexcept{accepting_.store(false,std::memory_order_release);}
+    void poison()noexcept{poisoned_.store(true,std::memory_order_release);}
     // Return false on unsupported/closed/overload. Overflow or concurrent
     // producer contention poisons this generation; no guessed lost edges.
     // Sequence allocation and queue publication share one producer gate,

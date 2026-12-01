@@ -61,3 +61,5 @@
  .am-midi-device-status{min-width:0;max-width:70px;overflow:hidden;text-overflow:ellipsis}
  .am-midi-table th,.am-midi-table td{padding-left:4px;padding-right:4px}
 }
+
+.am-midi-panel [hidden]{display:none!important}

@@ -29,7 +29,7 @@
    const open=make("button","tool","MIDI Manager…");open.id="armixMidiManagerOpen";open.hidden=true;
    tools?.append(toggle,open);
    const style=make("style");style.textContent=
-     "#armixMidiLearn[hidden],#armixMidiLearnMode[hidden],#armixMidiManagerOpen[hidden]{display:none!important}"+
+     "#armixMidiLearn[hidden],#armixMidiLearn [hidden],#armixMidiLearnMode[hidden],#armixMidiManagerOpen[hidden]{display:none!important}"+
      "#armixMidiLearn{position:fixed;z-index:10029;width:278px;max-width:calc(100vw - 16px);box-sizing:border-box;background:#1b2b35;border:1px solid #637f8b;border-radius:5px;box-shadow:0 7px 20px #0008;color:#dce7eb;font:11px/1.35 'Segoe UI',Arial,sans-serif;overflow:hidden}"+
      "#armixMidiLearn .am-midi-quick-head{height:30px;padding:0 8px;display:flex;align-items:center;justify-content:space-between;background:linear-gradient(#304653,#223844);border-bottom:1px solid #0d1921;font-size:10px;letter-spacing:.6px}"+
      "#armixMidiLearn .am-midi-quick-close{border:0;background:transparent;color:#dcecf2;font-size:19px;width:25px;height:25px;cursor:pointer}"+

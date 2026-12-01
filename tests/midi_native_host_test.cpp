@@ -5,7 +5,7 @@
 #include <cassert>
 #include <iostream>
 using namespace armix::midi;
-static const juce::MidiDeviceInfo info{"Test MIDI Controller","fixture:input"};
+static const DeviceIdentity info{"Test MIDI Controller","fixture:input"};
 struct FakeDevice {
     static inline std::atomic<std::shared_ptr<EndpointInbox>> current;
     std::shared_ptr<EndpointInbox> inbox;
