@@ -10,7 +10,7 @@
    const panel=make("section","am-midi-panel");panel.setAttribute("aria-label","MIDI & Control Surfaces");
    const bar=make("header","am-midi-head");bar.append(make("span","am-midi-accent"),make("span","am-midi-title","MIDI & Control Surfaces"),make("span","am-midi-caption-tag","REMOTE CONTROL"));
    const summary=bar.querySelector(".am-midi-caption-tag");
-   const close=make("button","am-midi-btn am-midi-close","×");close.setAttribute("aria-label","Close MIDI manager");bar.append(close);
+   const close=make("button","am-midi-btn am-midi-close armix-floating-close","×");close.setAttribute("aria-label","Close MIDI manager");bar.append(close);
    const deviceRow=make("div","am-midi-device-row"), dev=make("select","am-midi-select");dev.setAttribute("aria-label","MIDI device");
    const status=make("span","am-midi-device-status"),enable=make("button","am-midi-btn","Enable");
    deviceRow.append(make("span","am-midi-legend","DEVICE"),dev,status,enable);
@@ -87,7 +87,7 @@
      feedbackToggle.textContent=fb?.active?"LED OFF":"LED ON";
      feedbackToggle.setAttribute("aria-label",fb?.active?"Disable LED feedback":"Enable LED feedback");
      feedbackToggle.classList.toggle("on",!!fb?.ready);
-     feedbackRow.title="Generic LED feedback · reserve a channel with no input mappings";
+     feedbackRow.setAttribute("aria-label","Generic LED feedback · reserve a channel with no input mappings");
      const remembered=target.value;opts(target,model.targets,remembered,"Select mixer control");
      bank.disabled=!!pending||model.phase!=="idle"||!model.bankCount;
      bank.setAttribute("aria-pressed",String(!!model.bankEnabled));bank.classList.toggle("on",!!model.bankEnabled);
@@ -125,14 +125,14 @@
        let row=rows.get(m.id);if(!row){row=make("tr");row.dataset.id=m.id;row.tabIndex=0;for(let i=0;i<4;i++)row.append(make("td"));rows.set(m.id,row);}
        const source=vm.deviceName(model,m),hardware=multi?m.hardware+" · "+source:m.hardware;
        [hardware,m.label,m.mode,m.status].forEach((s,i)=>{if(row.cells[i].textContent!==s)row.cells[i].textContent=s;});
-       row.cells[3].dataset.state=m.status;row.cells[0].title=source+" · "+m.hardware;row.cells[1].title=m.label;row.cells[3].title=m.status;row.dataset.selected=String(selected===m.id);row.setAttribute("aria-selected",String(selected===m.id));
+       row.cells[3].dataset.state=m.status;row.setAttribute("aria-label",[source,m.hardware,m.label,m.mode,m.status].join(" · "));row.dataset.selected=String(selected===m.id);row.setAttribute("aria-selected",String(selected===m.id));
        if(row!==position)tbody.insertBefore(row,position);position=row.nextElementSibling;
      }
      if(!wanted.has(selected))selected="";
      remove.disabled=!!pending||!selected||model.phase!=="idle";
      const entry=model.mappings.find(m=>m.id===selected);
      relearn.disabled=remove.disabled||!captureReady||!model.targets.some(t=>t.id===entry?.target&&t.admitted);
-     hint.textContent=selected?"Mapping selected":"Select a mapping to edit";
+     hint.textContent=entry?vm.deviceName(model,entry)+" · "+entry.hardware+" → "+entry.label:"Select a mapping to edit";
    }
    function send(action,payload){
      if(pending)return;
@@ -170,7 +170,7 @@
    function selectRow(e){const row=e.target.closest("tr[data-id]");if(row){selected=row.dataset.id;const m=model.mappings.find(x=>x.id===selected);if(m){encoder.value=String(m.encoderMode??0);target.value=m.target;setRange(m);}render();}}
    tbody.addEventListener("click",selectRow,{signal});
    tbody.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();selectRow(e);}},{signal});
-   document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!pending&&(model.phase==="armed"||model.phase==="candidate")){e.preventDefault();e.stopPropagation();send("cancel",{});}},{signal,capture:true});
+   document.addEventListener("keydown",e=>{if(panel.contains(e.target)&&e.key==="Escape"&&!pending&&(model.phase==="armed"||model.phase==="candidate")){e.preventDefault();e.stopPropagation();send("cancel",{});}},{signal,capture:true});
    const unsub=transport.subscribe(raw=>{if(signal.aborted)return;const next=vm.accept(model,raw);if(next!==model){model=next;render();}});
    function dispose(){if(signal.aborted)return;abort.abort();if(typeof unsub==="function")unsub();rows.clear();panel.remove();}
    close.addEventListener("click",()=>{if(pending||model.phase==="pending"){notice.textContent="Wait for the current host transaction to finish.";return;}if(model.phase==="armed"||model.phase==="candidate"){send("cancel",{});return;}dispose();transport.onClose?.();},{signal});

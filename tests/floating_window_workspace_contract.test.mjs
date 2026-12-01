@@ -17,7 +17,7 @@ test('All approved modeless tool windows share one drag source',()=>{
     '.armix-audio-dialog','#arIOOverlay .arIOWindow','#arSendEditor',
     '.arSourceChooser','#arRoutingLabPanel','#nativeFxSelector .native-dialog',
     '#nativePluginManager .native-dialog','#nativeMySounds .native-dialog',
-    '#nativeOrbit .native-dialog'])
+    '#nativeOrbit .native-dialog','#armixMidiManagerHost'])
     assert.ok(controller.includes("'"+id+"'"),'missing floating contract for '+id);
   assert.match(controller,/event\.button!==0\|\|event\.isPrimary===false/);
   assert.match(controller,/event\.target\.closest\?\.\(blocked\)/);

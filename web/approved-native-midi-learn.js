@@ -50,7 +50,7 @@
      /* Shared .tool owns all material, shape, font, height and interaction. */
      "#armixMidiDirect{gap:4px;flex:none}"+
      ".am-midi-direct-dot{display:block;flex:0 0 5px;width:5px;height:5px;border-radius:50%;background:#74848c}#armixMidiDirect[data-ready=true] .am-midi-direct-dot{background:#70c99a}"+
-     "#armixMidiManagerHost{position:fixed;z-index:10028;right:12px;top:90px;width:min(608px,calc(100vw - 24px));max-height:calc(100vh - 102px)}";
+     "#armixMidiManagerHost{position:fixed;z-index:10028;right:12px;top:90px;width:min(608px,calc(100vw - 24px));max-height:calc(100dvh - 16px)}";
    document.head.append(style);
    function ready(){return model.devices.some(d=>d.connected&&d.enabled);}
    function descriptor(id){return model.targets.find(t=>t.id===id&&t.admitted);}
@@ -163,7 +163,8 @@
      if(!root.ArSonMidiView)return;
      if(!document.getElementById("armixMidiManagerStyle")){const css=make("link");css.id="armixMidiManagerStyle";css.rel="stylesheet";css.href="assets/midi-manager.css";document.head.append(css);}
      managerHost=make("div");managerHost.id="armixMidiManagerHost";document.body.append(managerHost);
-     manager=root.ArSonMidiView.mount(managerHost,{subscribe(fn){observers.add(fn);fn(model);return()=>observers.delete(fn);},send(cmd){return send(cmd.action,cmd.payload);},onClose(){managerHost?.remove();managerHost=null;manager=null;direct.setAttribute("aria-expanded","false");direct.classList.remove("active");}});
+     manager=root.ArSonMidiView.mount(managerHost,{subscribe(fn){observers.add(fn);fn(model);return()=>observers.delete(fn);},send(cmd){return send(cmd.action,cmd.payload);},onClose(){root.ArSonMixFloatingWindows?.detach(managerHost);managerHost?.remove();managerHost=null;manager=null;direct.setAttribute("aria-expanded","false");direct.classList.remove("active");}});
+     root.ArSonMixFloatingWindows?.attach(managerHost);
      direct.setAttribute("aria-expanded","true");direct.classList.add("active");
      if(t)manager.selectTarget?.(t.id);
    }
@@ -245,7 +246,7 @@
      }
    },{capture:true,signal});
    root.addEventListener("resize",place,{signal});root.addEventListener("scroll",place,{capture:true,signal});
-   root.addEventListener("pagehide",()=>{abort.abort();watch?.disconnect();if(frame)cancelAnimationFrame(frame);if(pending)clearTimeout(pending.timeout);manager?.dispose();},{once:true});
+   root.addEventListener("pagehide",()=>{abort.abort();watch?.disconnect();if(frame)cancelAnimationFrame(frame);if(pending)clearTimeout(pending.timeout);if(managerHost)root.ArSonMixFloatingWindows?.detach(managerHost);manager?.dispose();},{once:true});
    // Capability handshake, no GUI shown if host lacks MIDI implementation.
    backend.emitEvent("arMixMidiIntent",{schemaVersion:1,action:"list",requestId:String(++serial)});
    return Object.freeze({resolve,menuItems,choose});

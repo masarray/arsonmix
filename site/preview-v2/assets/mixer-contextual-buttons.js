@@ -119,7 +119,8 @@
     ['#nativeFxSelector .native-dialog','.native-dialog-header'],
     ['#nativePluginManager .native-dialog','.native-dialog-header'],
     ['#nativeMySounds .native-dialog','.native-dialog-header'],
-    ['#nativeOrbit .native-dialog','.native-dialog-header']
+    ['#nativeOrbit .native-dialog','.native-dialog-header'],
+    ['#armixMidiManagerHost','.am-midi-head']
   ];
   if(document.documentElement?.dataset?.armixPlayerWindow==="true")return;
   const gap=8, blocked='button,input,textarea,select,a,summary,[contenteditable="true"],[role="button"]';
@@ -136,7 +137,10 @@
     return {width:r.width,height:r.height,headX:h.left-r.left,
       headY:h.top-r.top,headW:h.width,headH:h.height};
   };
+  const midiWindow=panel=>panel.id==='armixMidiManagerHost';
+  const midiPositionKey='armix.midi.manager.position.v1';
   const place=(panel,left,top,g,fit=false)=>{
+    fit=fit||midiWindow(panel);
     const size=viewport(),gx=Math.min(g.headW,130,Math.max(56,Math.floor(size.width*.22)));
     const gy=Math.min(g.headH,24);
     const x=fit?clamp(left,gap,size.width-g.width-gap):
@@ -173,6 +177,33 @@
         }
       }
     }):null;
+  const observe=panel=>{
+    if(sizeObserver&&!observed.has(panel)){observed.add(panel);sizeObserver.observe(panel);}
+  };
+  const saveMidi=panel=>{
+    if(!midiWindow(panel))return;
+    const {left,top}=panel.getBoundingClientRect();
+    try{window.localStorage.setItem(midiPositionKey,JSON.stringify({left,top}));}catch{}
+  };
+  // MIDI is remounted on close/reopen. Reuse this controller and explicitly
+  // release its observation; stored geometry is presentation-only.
+  window.ArSonMixFloatingWindows=Object.freeze({
+    attach(panel){
+      if(!midiWindow(panel))return;
+      const handle=handleFor(panel);if(!handle)return;
+      const rect=panel.getBoundingClientRect();let left=rect.left,top=rect.top;
+      try{const saved=JSON.parse(window.localStorage.getItem(midiPositionKey));
+        if(Number.isFinite(saved?.left)&&Number.isFinite(saved?.top)){left=saved.left;top=saved.top;}}catch{}
+      panel.classList.add('armix-floating-moved');
+      panel.style.setProperty('right','auto','important');
+      place(panel,left,top,geometry(panel,handle),true);observe(panel);
+    },
+    detach(panel){
+      if(!midiWindow(panel))return;
+      if(moving?.panel===panel)finish();
+      if(observed.has(panel)){sizeObserver?.unobserve(panel);observed.delete(panel);}
+    }
+  });
   document.addEventListener('pointerdown',event=>{
     if(event.button!==0||event.isPrimary===false||event.target.closest?.(blocked)||moving)return;
     const item=windows.find(([selector,handle])=>{
@@ -184,15 +215,13 @@
     const rect=panel.getBoundingClientRect();
     if(!rect.width||!rect.height)return;
     panel.classList.add('armix-floating-moved');
-    if(sizeObserver&&!observed.has(panel)){
-      observed.add(panel);sizeObserver.observe(panel);
-    }
+    observe(panel);
     panel.style.setProperty('position','fixed','important');
     panel.style.setProperty('right','auto','important');
     panel.style.setProperty('bottom','auto','important');
     panel.style.setProperty('transform','none','important');
     panel.style.setProperty('margin','0','important');
-    panel.style.setProperty('z-index',String(++layer),'important');
+    if(!midiWindow(panel))panel.style.setProperty('z-index',String(++layer),'important');
     const g=geometry(panel,handle);
     place(panel,rect.left,rect.top,g);
     moving={panel,handle,g,id:event.pointerId,dx:event.clientX-rect.left,dy:event.clientY-rect.top};
@@ -209,6 +238,7 @@
     const drag=moving;
     if(!drag||(event&&event.pointerId!==drag.id))return;
     moving=null;
+    saveMidi(drag.panel);
     try{
       if(drag.handle.hasPointerCapture?.(drag.id))
         drag.handle.releasePointerCapture?.(drag.id);
@@ -227,6 +257,7 @@
     const panel=event.target.closest(item[0]);
     if(!panel.classList.contains('armix-floating-moved'))return;
     recover(panel,panel.querySelector(item[1]),true);
+    saveMidi(panel);
     event.preventDefault();
   });
   window.addEventListener('blur',()=>finish());
