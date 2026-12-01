@@ -30,7 +30,8 @@ void operator delete[](void* p,std::size_t) noexcept{std::free(p);}
 
 using Core=armix::builtin_fx::key_control::Core;
 constexpr double pi=std::numbers::pi;
-static bool process(Core& core,float* l,float* r,int n){
+template<class DSP>
+static bool process(DSP& core,float* l,float* r,int n){
     onAudio=true;const bool ok=core.process(l,r,n);onAudio=false;
     return ok;
 }
