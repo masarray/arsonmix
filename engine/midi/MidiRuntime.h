@@ -235,6 +235,15 @@ public:
             if(!v)return;
             cmd.value=std::clamp(r.lower()+*v*r.span(),r.lower(),r.upper());
         }
+        // Preserve pickup for native stepped parameters and keep every
+        // transmitted value representable within the configured range.
+        if(accepted->steps>1&&accepted->steps<100000){
+            const auto n=double(accepted->steps-1);
+            const auto lo=std::ceil(s.map.response.lower()*n-1e-8);
+            const auto hi=std::floor(s.map.response.upper()*n+1e-8);
+            if(lo>hi)return;
+            cmd.value=std::clamp(std::round(cmd.value*n),lo,hi)/n;
+        }
         const auto index=static_cast<size_t>(it-slots_.begin());
         // dirty list is bounded and unique even when an external change
         // invalidated pending after this slot was enqueued.

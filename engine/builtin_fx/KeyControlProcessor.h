@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 
 namespace armix::builtin_fx {
 // Unregistered candidate adapter. Host admission/ACK bridge remain separate;
@@ -17,6 +18,7 @@ class KeyControlProcessor final : public juce::AudioProcessor,
 public:
     static constexpr const char* catalogIdentity="armix.builtin.key-control.v1";
     struct Completion {std::uint64_t requestId=0;int semitones=0;bool applied=false;};
+    struct MidiReceipt {int accepted=0,pending=0,settled=0;std::uint64_t pendingTicket=0,settledTicket=0;bool settledOk=false;};
     KeyControlProcessor():juce::AudioProcessor(BusesProperties()
         .withInput("Input",juce::AudioChannelSet::stereo(),true)
         .withOutput("Output",juce::AudioChannelSet::stereo(),true)){}
@@ -68,15 +70,44 @@ public:
     void consumeRealtimeEdits() noexcept override {
         Edit e;
         if(!ready_||!completion_.canPush()||!queue_.pop(e))return;
-        const bool ok=!core_.faulted()&&core_.setKey(e.key);
+        const bool ok=(!e.fence||e.fence->load(std::memory_order_acquire)==e.generation)&&!core_.faulted()&&core_.setKey(e.key);
         (void)completion_.push({e.id,core_.targetKey(),ok});
     }
     bool pollCompletion(Completion& out) noexcept {
         if(!settleControlEdit(completion_.pop(out)))return false;
         if(out.applied){accepted_=out.semitones;++acceptedRevision_;}
         else out.semitones=accepted_;
+        // One native completion consumer; GUI orphan drain and MIDI service
+        // both settle the same receipt, never a second parameter owner.
+        if(midiFlight_){
+            const auto completed=midiFlight_;midiFlight_=0;
+            const bool current=midiFence_&&midiFence_->load(std::memory_order_acquire)==midiGeneration_;
+            if(current&&midiPending_!=completed&&midiDesired_!=accepted_&&enqueueMidi())return true;
+            midiSettled_=midiPending_;midiSettledKey_=accepted_;
+            midiSettledOk_=current&&out.applied&&out.requestId==completed&&accepted_==midiDesired_;
+            midiPending_=0;midiFence_.reset();
+        }
         return true;
     }
+    // CONTROL-only; keep one in-flight callback edit plus latest intent.
+    // AUDIO reads only a retained raw atomic fence, no shared_ptr operations.
+    bool queueMidiKey(int key,const std::shared_ptr<std::atomic<std::uint64_t>>& fence,std::uint64_t generation) noexcept {
+        if(!ready_||faulted()||!key_control::Core::validKey(key)||!fence||
+           fence->load(std::memory_order_acquire)!=generation)return false;
+        if(midiFlight_){
+            if(fence!=midiFence_||generation!=midiGeneration_)return false;
+            if(key!=midiDesired_){midiDesired_=key;midiPending_=++midiSerial_;}
+            return true;
+        }
+        if(!controlEditsSettled())return false;
+        if(key==accepted_)return true;
+        midiFence_=fence;midiGeneration_=generation;midiDesired_=key;midiPending_=++midiSerial_;
+        if(enqueueMidi())return true;
+        midiPending_=0;midiFence_.reset();return false;
+    }
+    bool midiPending() const noexcept {return midiFlight_!=0;}
+    void serviceMidiKey() noexcept {if(midiFlight_){Completion ignored{};(void)pollCompletion(ignored);}}
+    MidiReceipt midiReceipt() const noexcept {return {accepted_,midiDesired_,midiSettledKey_,midiPending_,midiSettled_,midiSettledOk_};}
     int acceptedKey() const noexcept {return accepted_;}
     std::uint64_t acceptedRevision() const noexcept {return acceptedRevision_;}
     bool stateSnapshotQuiescent() const noexcept override {return controlEditsSettled();}
@@ -100,7 +131,16 @@ public:
     }
     void setStateInformation(const void* p,int size) override {(void)restoreUnpublishedState(p,size);}
 private:
-    struct Edit {std::uint64_t id=0;int key=0;};
+    struct Edit {std::uint64_t id=0;int key=0;const std::atomic<std::uint64_t>* fence=nullptr;std::uint64_t generation=0;};
+    bool enqueueMidi() noexcept {
+        if(!ready_||faulted()||!midiFence_||midiFence_->load(std::memory_order_acquire)!=midiGeneration_||
+           !trackControlEdit(queue_.push({midiPending_,midiDesired_,midiFence_.get(),midiGeneration_})))return false;
+        midiFlight_=midiPending_;return true;
+    }
+    std::shared_ptr<std::atomic<std::uint64_t>> midiFence_;
+    std::uint64_t midiGeneration_=0,midiSerial_=0,midiFlight_=0,midiPending_=0,midiSettled_=0;
+    int midiDesired_=0,midiSettledKey_=0;
+    bool midiSettledOk_=false;
     key_control::Core core_;
     FxSpsc<Edit,4> queue_;
     FxSpsc<Completion,4> completion_;

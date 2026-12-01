@@ -4179,6 +4179,7 @@ private:
         // Existing mixer checkpoint owns the persistent UUID. Do not mint
         // a competing session id in the MIDI lane or force a vendor save.
         midi_.tick(engine_,mixerSessionId_,workspaceGeneration_,permitted,now,operatorOutputMuted_);
+        engine_.serviceNativeMidiBuiltinFx();
         // Dispatch outside MIDI iteration: the authoritative action handlers
         // may publish a new snapshot or invalidate the entire graph.
         for(const auto& a:midi_.takeActions()){
@@ -16199,6 +16200,7 @@ private:
         servicePendingNativeDeEzzer();
         servicePendingNativeEnhancer();
         servicePendingNativeKeyControl();
+        engine_.serviceNativeMidiBuiltinFx();
         servicePendingNativeAntiNoiz();
         servicePendingNativeSonKu();
         servicePendingNativeHarmony();

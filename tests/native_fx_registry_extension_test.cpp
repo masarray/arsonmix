@@ -838,6 +838,20 @@ static void verifyKeyControlCandidateLease() {
     assert(k->queueKey(-4,2));
     l.fill(0);r.fill(0);lease.render(l.data(),r.data(),block,true);
     assert(k->pollCompletion(ack)&&ack.requestId==2&&ack.applied&&ack.semitones==-4);
+    // MIDI uses the real prepared native lease and the same callback ACK.
+    auto fence=std::make_shared<std::atomic<std::uint64_t>>(1);
+    assert(k->queueMidiKey(-3,fence,1)&&k->queueMidiKey(-2,fence,1));
+    auto queued=k->midiReceipt();assert(queued.accepted==-4&&queued.pending==-2&&queued.pendingTicket);
+    assert(!k->queueKey(0,10)&&!lease.tryCaptureState(saved));
+    l.fill(0);r.fill(0);lease.render(l.data(),r.data(),block,true);k->serviceMidiKey();
+    auto intermediate=k->midiReceipt();assert(intermediate.accepted==-3&&intermediate.pendingTicket==queued.pendingTicket);
+    l.fill(0);r.fill(0);lease.render(l.data(),r.data(),block,true);k->serviceMidiKey();
+    auto done=k->midiReceipt();assert(done.accepted==-2&&!done.pendingTicket&&done.settledTicket==queued.pendingTicket&&done.settledOk);
+    assert(k->queueMidiKey(5,fence,1));auto stale=k->midiReceipt();fence->store(2);
+    l.fill(0);r.fill(0);lease.render(l.data(),r.data(),block,true);k->serviceMidiKey();
+    done=k->midiReceipt();assert(done.accepted==-2&&!done.pendingTicket&&done.settledTicket==stale.pendingTicket&&!done.settledOk);
+    assert(k->queueKey(-4,3));l.fill(0);r.fill(0);lease.render(l.data(),r.data(),block,true);
+    assert(k->pollCompletion(ack)&&ack.applied&&k->acceptedKey()==-4);
     for(int pos=0;pos<delay+block;pos+=block){
         l.fill(0);r.fill(0);if(pos==0){l[0]=.125f;r[0]=-.25f;}
         lease.render(l.data(),r.data(),block,true);

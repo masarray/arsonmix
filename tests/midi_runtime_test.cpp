@@ -81,6 +81,24 @@ int main(){
         assert(std::abs(v.a.value-(.6+1./127.))<1e-9&&v.writes==2);
         rr.receive({f,1,5,plus},1,v);assert(rr.setContext(1,2));rr.flush(v);assert(v.writes==2);
     }
+    // Native semitones / stepped VST parameters retain pickup.
+    {
+        Runtime rr;FakePort v;Registry stepped;v.a.value=.5;v.a.steps=13;
+        assert(stepped.upsert({1,f,v.fader})==Edit::ok);
+        assert(rr.setContext(1,1)&&rr.publish(stepped,1,1)&&rr.connect(1,1));
+        rr.receive({f,1,1,0},1,v);rr.receive({f,1,2,64},1,v);rr.flush(v);
+        assert(rr.tracking(f)&&v.a.value==.5);
+        rr.receive({f,1,3,76},1,v);rr.flush(v);
+        assert(rr.tracking(f)&&std::abs(v.a.value-7./12)<1e-9);
+        rr.receive({f,1,4,85},1,v);rr.flush(v);
+        assert(rr.tracking(f)&&std::abs(v.a.value-8./12)<1e-9);
+        assert(stepped.upsert({1,f,v.fader,Mode::relativeTwosComplement,{20,70,false}})==Edit::ok);
+        assert(rr.publish(stepped,1,1));
+        rr.receive({f,1,5,1},1,v);rr.flush(v);
+        assert(std::abs(v.a.value-8./12)<1e-9);
+        rr.receive({f,1,6,127},1,v);rr.flush(v);
+        assert(std::abs(v.a.value-7./12)<1e-9);
+    }
     // Native high-resolution messages share pickup but retain all 14 bits.
     {
         Runtime rr;FakePort v;Registry high;
