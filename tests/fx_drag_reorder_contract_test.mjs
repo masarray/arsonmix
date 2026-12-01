@@ -122,7 +122,12 @@ test('isolated VST3 qualification uses the existing production transaction, not 
  assert.match(proxy,/parameterRevision\.load\(std::memory_order_acquire\)==freshStateRevision_/);
  assert.match(proxy,/void invalidateFreshState\(\) noexcept \{\s*freshStateReady_=false;\s*if\(active_\)active_->releaseOrbitCaptureHold\(\);/);
  assert.match(proxy,/active_->beginFreshStateCapture\(\)/);
- assert.match(proxy,/p\.desired=next;p\.dirty=true;invalidateFreshState\(\);/);
+ // A hotkey or absolute edit must retire MIDI ownership before invalidating the checkpoint.
+ assert.match(proxy,/p\.desired=next;p\.dirty=true;p\.midiTicket=0;p\.midiFence\.reset\(\);p\.settledTicket=0;invalidateFreshState\(\);/);
+ assert.match(proxy,/p\.desired=normalized;p\.dirty=true;p\.midiTicket=0;p\.midiFence\.reset\(\);p\.settledTicket=0;invalidateFreshState\(\);/);
+ const midi=proxy.slice(proxy.indexOf('bool queueMidiParameterValue('));
+ assert.match(midi,/fence->load\(std::memory_order_acquire\)!=generation/);
+ assert.match(midi,/p\.midiTicket=\+\+midiSerial_;p\.midiFence=fence;p\.midiGeneration=generation;\s*invalidateFreshState\(\);return true;/);
  assert.match(native,/isolated->queueParameterOperation\(mapping\.paramId,mapping\.operation\)/);
  assert.match(native,/isolated->browseParameters\(\)/);
  assert.match(native,/job\.graphRevision!=engine_\.sessionCheckpointStamp\(\)\.graph/);
