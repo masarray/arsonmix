@@ -90,7 +90,11 @@
    const unsub=transport.subscribe(raw=>{if(signal.aborted)return;const next=vm.accept(model,raw);if(next!==model){model=next;render();}});
    function dispose(){if(signal.aborted)return;abort.abort();if(typeof unsub==="function")unsub();rows.clear();panel.remove();}
    close.addEventListener("click",()=>{if(pending||model.phase==="pending"){notice.textContent="Wait for the current host transaction to finish.";return;}if(model.phase==="armed"||model.phase==="candidate"){send("cancel",{});return;}dispose();transport.onClose?.();},{signal});
-   render();return {dispose};
+   render();return {dispose,selectTarget(id){
+     const entry=model.mappings.find(m=>m.target===id);
+     if(entry){device=entry.device;selected=entry.id;query="";search.value="";render();}
+     else if(model.targets.some(t=>t.id===id)){target.value=id;render();}
+   }};
  }
  root.ArSonMidiView=Object.freeze({mount});
 })(globalThis);

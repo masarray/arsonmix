@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// One object-first MIDI presentation owner, installed by the existing native
+// context menu. No browser MIDI, fake mapping, PCM intent or target ordinal.
+// Until a real host advertises a valid projection, this surface stays hidden.
+(function(root){
+ "use strict";
+ const ops=Object.freeze({SET_FADER:".fader-box",SET_PAN:".pan-control",SET_MUTE:'.mx-hw-key[data-action="mute"]',SET_SOLO:'.mx-hw-key[data-action="solo"]'});
+ const selector=Object.values(ops).join(",");
+ const decimal=v=>typeof v==="string"&&/^[1-9]\d{0,19}$/.test(v)&&BigInt(v)<=18446744073709551615n;
+ function mount({backend,hooks,scope}){
+   const vm=root.ArSonMidiVM;if(!vm)return null;
+   let model=vm.empty(),advertised=false,serial=0n,pending=null,uncertain=false;
+   let globalLearn=false,anchor=null,chosen=null,resume=null,manager=null,managerHost=null;
+   const observers=new Set(),marked=new Set();
+   let watch=null,frame=0;
+   const abort=new AbortController(),signal=abort.signal;
+   const make=(tag,cls,label)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(label!==undefined)e.textContent=label;return e;};
+   const card=make("section","am-midi-quick");card.id="armixMidiLearn";card.hidden=true;
+   card.setAttribute("role","dialog");card.setAttribute("aria-label","MIDI Learn");
+   const title=make("header","am-midi-quick-head","MIDI LEARN"),close=make("button","am-midi-quick-close","×");close.setAttribute("aria-label","Cancel MIDI Learn");title.append(close);
+   const target=make("div","am-midi-quick-target"),status=make("div","am-midi-quick-status");
+   status.setAttribute("role","status");status.setAttribute("aria-live","polite");
+   const chooseDevice=make("select","am-midi-quick-device");chooseDevice.setAttribute("aria-label","Select MIDI controller");
+   const enable=make("button","native-btn primary am-midi-quick-enable","Enable controller");
+   card.append(title,target,status,chooseDevice,enable);document.body.append(card);
+   const tools=document.querySelector("#moreTools .more-tools-panel");
+   const toggle=make("button","tool","MIDI Learn");toggle.id="armixMidiLearnMode";toggle.setAttribute("aria-pressed","false");toggle.hidden=true;
+   const open=make("button","tool","MIDI Manager…");open.id="armixMidiManagerOpen";open.hidden=true;
+   tools?.append(toggle,open);
+   const style=make("style");style.textContent=
+     "#armixMidiLearn[hidden],#armixMidiLearnMode[hidden],#armixMidiManagerOpen[hidden]{display:none!important}"+
+     "#armixMidiLearn{position:fixed;z-index:10029;width:278px;max-width:calc(100vw - 16px);box-sizing:border-box;background:#1b2b35;border:1px solid #637f8b;border-radius:5px;box-shadow:0 7px 20px #0008;color:#dce7eb;font:11px/1.35 'Segoe UI',Arial,sans-serif;overflow:hidden}"+
+     "#armixMidiLearn .am-midi-quick-head{height:30px;padding:0 8px;display:flex;align-items:center;justify-content:space-between;background:linear-gradient(#304653,#223844);border-bottom:1px solid #0d1921;font-size:10px;letter-spacing:.6px}"+
+     "#armixMidiLearn .am-midi-quick-close{border:0;background:transparent;color:#dcecf2;font-size:19px;width:25px;height:25px;cursor:pointer}"+
+     "#armixMidiLearn .am-midi-quick-target{padding:7px 9px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#dce7eb}"+
+     "#armixMidiLearn .am-midi-quick-status{margin:7px 8px;padding:7px 8px;min-height:27px;background:#0b1a22;border:1px solid #46606e;border-radius:2px;box-shadow:inset 0 2px 4px #0008;color:#a6edf0}"+
+     "#armixMidiLearn .am-midi-quick-device{margin:0 8px 7px;width:calc(100% - 16px);height:25px;background:#101c24;border:1px solid #4b6675;color:#d5e7ef;font:inherit}"+
+     "#armixMidiLearn .am-midi-quick-enable{margin:0 8px 8px;width:calc(100% - 16px);height:27px}"+
+     ".am-midi-eligible{outline:1px solid #71b7c7!important;outline-offset:1px}"+
+     ".am-midi-selected{outline:2px solid #a4f3ff!important;outline-offset:1px}"+
+     "#armixMidiManagerHost{position:fixed;z-index:10028;right:12px;top:90px;width:min(608px,calc(100vw - 24px));max-height:calc(100vh - 102px)}";
+   document.head.append(style);
+   function ready(){return model.devices.some(d=>d.connected&&d.enabled);}
+   function descriptor(id){return model.targets.find(t=>t.id===id&&t.admitted);}
+   function resolve(el){
+     if(!advertised||uncertain||!(el instanceof Element))return null;
+     const control=el.closest(selector);if(!control||control.matches(":disabled")||control.querySelector("input:disabled"))return null;
+     const operation=Object.keys(ops).find(op=>control.matches(ops[op]));
+     const track=scope.findTrack(control),current=hooks.state?.()?.current;
+     if(!track||track.kind==="master"||track.padsVariant||!current?.admitted||current.retained||
+       (operation==="SET_FADER"&&scope.sofEnabled))return null;
+     const channelId=hooks.nativeIdFor?.(track);
+     const row=current.graph?.channels?.find(c=>c.id===channelId);
+     if(!decimal(channelId)||!row||!["INPUT","GROUP","FX_RETURN"].includes(row.role)||
+       !current.graph?.capabilities?.supportedOps?.includes(operation))return null;
+     const d=model.targets.find(t=>t.admitted&&t.channelId===channelId&&t.operation===operation);
+     if(!d)return null;
+     return {id:d.id,channelId,operation,control,label:d.label,session:model.session,context:model.context};
+   }
+   function currentTarget(t){
+     if(!t||t.session!==model.session||t.context!==model.context||!t.control.isConnected)return null;
+     const now=resolve(t.control);return now?.id===t.id&&now.channelId===t.channelId&&now.operation===t.operation?now:null;
+   }
+   function menuItems(t){
+     if(!currentTarget(t))return [];
+     const mapped=model.mappings.find(m=>m.target===t.id);
+     return mapped?[{action:"midi-relearn",label:"Relearn MIDI…"},{action:"midi-edit",label:"Edit MIDI Mapping…"},{action:"midi-remove",label:"Remove MIDI Mapping"}]:
+       [{action:"midi-learn",label:"MIDI Learn…"}];
+   }
+   function place(){
+     if(card.hidden)return;
+     const r=anchor?.isConnected?anchor.getBoundingClientRect():null;
+     const x=r?r.right+6:Math.max(8,(innerWidth-card.offsetWidth)/2);
+     const y=r?r.top:Math.max(8,(innerHeight-card.offsetHeight)/2);
+     card.style.left=Math.max(8,Math.min(x,innerWidth-card.offsetWidth-8))+"px";
+     card.style.top=Math.max(8,Math.min(y,innerHeight-card.offsetHeight-8))+"px";
+   }
+   function mark(){
+     frame=0;for(const el of marked){el.classList.remove("am-midi-eligible","am-midi-selected");}marked.clear();
+     if(globalLearn)for(const el of document.querySelectorAll(selector)){
+       const t=resolve(el);if(t){el.classList.add("am-midi-eligible");marked.add(el);}
+     }
+     if(chosen?.control.isConnected&&!card.hidden){chosen.control.classList.add("am-midi-selected");marked.add(chosen.control);}
+   }
+   function refreshMarks(){if(!frame&&(globalLearn||marked.size||!card.hidden))frame=requestAnimationFrame(mark);}
+   function setMode(on){
+     globalLearn=!!on&&advertised&&!uncertain;toggle.setAttribute("aria-pressed",String(globalLearn));toggle.classList.toggle("active",globalLearn);
+     toggle.textContent=globalLearn?"MIDI Learn · ON":"MIDI Learn";
+     if(globalLearn&&!watch){watch=new MutationObserver(refreshMarks);const tracks=document.querySelector("#tracks");if(tracks)watch.observe(tracks,{childList:true});}
+     else if(!globalLearn&&watch){watch.disconnect();watch=null;}
+     refreshMarks();
+   }
+   function paint(){
+     toggle.hidden=open.hidden=!advertised;
+     if(!advertised)return;
+     toggle.disabled=uncertain;open.disabled=uncertain;
+     if(!card.hidden){
+       target.textContent=chosen?.label||"MIDI controller";
+       const available=model.devices.filter(d=>d.connected&&!d.enabled);
+       const need=!!resume&&!ready()&&!uncertain;
+       const sig=JSON.stringify(available.map(d=>[d.id,d.label]));
+       if(chooseDevice.dataset.sig!==sig){chooseDevice.dataset.sig=sig;chooseDevice.replaceChildren();for(const d of available){const o=make("option","",d.label);o.value=d.id;chooseDevice.append(o);}}
+       chooseDevice.hidden=!need||available.length<2;enable.hidden=!need||!available.length;
+       enable.disabled=!!pending;close.disabled=!!pending||model.phase==="pending";
+       status.textContent=uncertain?"Host response uncertain. Waiting for fresh state…":pending?"Waiting for host…":need?(available.length?"Enable your MIDI controller first.":"Connect a MIDI controller to continue."):
+          model.phase==="armed"?"Move a fader, knob or button · Esc to cancel":model.message||"Choose a mixer control.";
+       place();
+     }
+     refreshMarks();
+   }
+   function show(t){chosen=t;anchor=t.control;card.hidden=false;paint();}
+   function hide(){card.hidden=true;chosen=null;anchor=null;resume=null;refreshMarks();}
+   // One request owner for contextual, global and manager entry points.
+   // ACK alone is not a durable mapping result: only projection renders it.
+   function send(action,payload={}){
+     if(pending||uncertain||!advertised)return Promise.resolve({ok:false,message:"MIDI host busy"});
+     const cmd=vm.command(model,String(++serial),action,payload);
+     if(!cmd)return Promise.resolve({ok:false,message:"Target or device unavailable"});
+     return new Promise(resolveResult=>{
+       const timeout=setTimeout(()=>{
+         if(pending?.id!==cmd.requestId)return;
+         pending=null;uncertain=true;resume=null;setMode(false);paint();
+         backend.emitEvent("arMixMidiIntent",{schemaVersion:1,action:"list",requestId:String(++serial)});
+         resolveResult({ok:false,message:"MIDI host did not acknowledge the request"});
+       },5000);
+       pending={id:cmd.requestId,action,resolve:resolveResult,timeout,session:model.session,context:model.context};
+       paint();backend.emitEvent("arMixMidiIntent",cmd);
+     });
+   }
+   function arm(t,action="learn",mapping=""){
+     const now=currentTarget(t);if(!now||pending||uncertain||model.phase==="pending")return;
+     show(now);
+     if(!ready()){resume={target:now,action,mapping};paint();return;}
+     resume=null;send(action,action==="relearn"?{mapping}:{target:now.id}).then(r=>{if(!r.ok&&!card.hidden)status.textContent=r.message||"Learn was rejected.";});
+   }
+   function openManager(t){
+     if(manager){if(t)manager.selectTarget?.(t.id);return;}
+     if(!root.ArSonMidiView)return;
+     if(!document.getElementById("armixMidiManagerStyle")){const css=make("link");css.id="armixMidiManagerStyle";css.rel="stylesheet";css.href="assets/midi-manager.css";document.head.append(css);}
+     managerHost=make("div");managerHost.id="armixMidiManagerHost";document.body.append(managerHost);
+     manager=root.ArSonMidiView.mount(managerHost,{subscribe(fn){observers.add(fn);fn(model);return()=>observers.delete(fn);},send(cmd){return send(cmd.action,cmd.payload);},onClose(){managerHost?.remove();managerHost=null;manager=null;}});
+     if(t)manager.selectTarget?.(t.id);
+   }
+   function choose(action,t){
+     const now=currentTarget(t);if(!now)return;
+     const mapped=model.mappings.find(m=>m.target===now.id);
+     if(action==="midi-learn")arm(now);
+     else if(action==="midi-relearn"&&mapped)arm(now,"relearn",mapped.id);
+     else if(action==="midi-edit")openManager(now);
+     else if(action==="midi-remove"&&mapped)send("remove",{mapping:mapped.id});
+   }
+   function cancel(){
+     if(pending||model.phase==="pending")return;
+     if(model.phase==="armed"||model.phase==="candidate"){
+       send("cancel").then(r=>{if(r.ok)hide();});
+     }else hide();
+     setMode(false);
+   }
+   backend.addEventListener("arMixMidiProjection",raw=>{
+     if(raw?.schema!=="arsonmix.midi-projection.v1"||!Array.isArray(raw.targets)||!raw.targets.every(t=>t&&decimal(t.channelId)&&Object.hasOwn(ops,t.operation)))return;
+     const next=vm.accept(model,raw);if(next===model)return;
+     const old=model;model=next;advertised=true;uncertain=false;
+     if(old.session!=="0"&&(old.session!==model.session||old.context!==model.context)){
+       resume=null;setMode(false);hide();
+     }
+     if(chosen&&!currentTarget(chosen)&&!resume){hide();}
+     if(old.phase!=="idle"&&model.phase==="idle"&&!resume){
+       // A successful durable native readback ends the capture without Apply.
+       hide();
+     }
+     for(const fn of observers)fn(model);
+     if(resume&&!pending&&ready()&&!uncertain){const r=resume;resume=null;arm(r.target,r.action,r.mapping);}
+     else paint();
+   });
+   backend.addEventListener("arMixMidiAck",ack=>{
+     if(!pending||ack?.requestId!==pending.id)return;
+     const p=pending;pending=null;clearTimeout(p.timeout);
+     const ok=ack.ok===true&&p.session===model.session&&p.context===model.context;
+     p.resolve({ok,message:typeof ack.message==="string"?ack.message.slice(0,128):""});
+     if(p.action==="enable"&&resume&&ok&&ready()){
+       const r=resume;resume=null;arm(r.target,r.action,r.mapping);
+     }else paint();
+   });
+   close.addEventListener("click",cancel,{signal});enable.addEventListener("click",()=>{
+     if(resume&&chooseDevice.value)send("enable",{device:chooseDevice.value});
+   },{signal});
+   toggle.addEventListener("click",()=>{if(globalLearn)cancel();else setMode(true);},{signal});
+   open.addEventListener("click",()=>openManager(null),{signal});
+   // Capture before document-level mixer gesture owners ONLY while Learn
+   // mode is active. Other controls/menus keep normal behaviour.
+   function globalGesture(e){
+     if(!globalLearn||e.button!==0)return;
+     const t=resolve(e.target);if(!t)return;
+     e.preventDefault();e.stopImmediatePropagation();
+     if(e.type==="click"&&!pending&&model.phase==="idle")arm(t);
+   }
+   for(const name of ["pointerdown","pointerup","mousedown","mouseup","click","dblclick"])
+     root.addEventListener(name,globalGesture,{capture:true,signal});
+   root.addEventListener("keydown",e=>{
+     if(e.key==="Escape"&&(globalLearn||!card.hidden)&&!pending&&model.phase!=="pending"){e.preventDefault();e.stopImmediatePropagation();cancel();return;}
+     if(globalLearn&&["Enter"," ","ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End","PageUp","PageDown"].includes(e.key)){
+       const t=resolve(e.target);if(t){e.preventDefault();e.stopImmediatePropagation();if(["Enter"," "].includes(e.key)&&model.phase==="idle")arm(t);}
+     }
+   },{capture:true,signal});
+   root.addEventListener("resize",place,{signal});root.addEventListener("scroll",place,{capture:true,signal});
+   root.addEventListener("pagehide",()=>{abort.abort();watch?.disconnect();if(frame)cancelAnimationFrame(frame);if(pending)clearTimeout(pending.timeout);manager?.dispose();},{once:true});
+   // Capability handshake, no GUI shown if host lacks MIDI implementation.
+   backend.emitEvent("arMixMidiIntent",{schemaVersion:1,action:"list",requestId:String(++serial)});
+   return Object.freeze({resolve,menuItems,choose});
+ }
+ root.ArSonMidiLearn=Object.freeze({mount});
+})(globalThis);
