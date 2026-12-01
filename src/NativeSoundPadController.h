@@ -251,7 +251,7 @@ private:
         float gain=.25f;
         std::uint64_t generation=0,preparedEpoch=0,attemptedEpoch=0;
     };
-    struct Loaded {Runtime::Clip clip;juce::String error;};
+    struct Loaded {Runtime::ValidatedClip clip;juce::String error;};
     static juce::String decimal(std::uint64_t v){return juce::String(std::to_string(v));}
     static bool validIcon(const juce::String& s){return s=="wave"||s=="laugh"||s=="clap"||s=="horn"||s=="bell"||s=="star"||s=="heart"||s=="drum";}
     // Empty means the slot's original palette color (v1 bank compatibility).
@@ -322,7 +322,8 @@ private:
         // Decode in bounded chunks directly into the final owner. Offline
         // validation uses the same decoder but retains only one scratch block.
         constexpr int block=512;
-        if(!offline){result.clip.left.resize(frames);result.clip.right.resize(frames);}
+        Runtime::Clip pcm;
+        if(!offline){pcm.left.resize(frames);pcm.right.resize(frames);}
         juce::AudioBuffer<float> scratch(2,block);
         DecodeSource source(*reader);
         std::unique_ptr<juce::ResamplingAudioSource> resampler;
@@ -337,13 +338,18 @@ private:
             decoder.getNextAudioBlock({&scratch,0,count});
             if(source.failed){result.error="Audio decode failed";return result;}
             for(int ch=0;ch<2;++ch){
-                const auto* pcm=scratch.getReadPointer(ch);
-                for(int j=0;j<count;++j)if(!std::isfinite(pcm[j])||std::abs(pcm[j])>4.f){
-                    result.error="Invalid decoded PCM range";return result;}
-                if(!offline)std::copy_n(pcm,count,(ch?result.clip.right:result.clip.left).data()+i);
+                const auto* samples=scratch.getReadPointer(ch);
+                if(offline){
+                    for(int j=0;j<count;++j)if(!std::isfinite(samples[j])||std::abs(samples[j])>4.f){
+                        result.error="Invalid decoded PCM range";return result;}
+                }else std::copy_n(samples,count,(ch?pcm.right:pcm.left).data()+i);
             }
         }
         decoder.releaseResources();
+        if(!offline){
+            result.clip=Runtime::ValidatedClip::seal(pcm);
+            if(!result.clip)result.error="Invalid decoded PCM range";
+        }
         return result;
     }
     juce::String encode()const{

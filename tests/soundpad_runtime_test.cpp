@@ -60,6 +60,31 @@ int main(){
     auto next=clip();assert(tight.assign(0,next,tight.epoch()).result==Result::accepted);
     assert(tight.render(l.data(),rr.data(),64));
     assert(tight.trigger(0,first.sequence,1.f).result==Result::stale);
+    // A worker-sealed clip remains exclusively owned until accepted, even
+    // after budget/stale rejection. Its samples are checked before publication.
+    {
+        Runtime sealed(1024,4);
+        auto invalid=clip(5.f);
+        auto rejected=Runtime::ValidatedClip::seal(invalid);
+        assert(!rejected&&invalid.left.size()==128);
+        auto original=clip(.75f);
+        auto prepared=Runtime::ValidatedClip::seal(original);
+        assert(prepared);
+        Runtime::ValidatedClip empty;
+        assert(sealed.assign(0,empty,sealed.epoch()).result==Result::invalid);
+        assert(sealed.assign(0,prepared,sealed.epoch()+1).result==Result::stale&&prepared);
+        auto assigned=sealed.assign(0,prepared,sealed.epoch());
+        assert(assigned.result==Result::accepted&&!prepared);
+        assert(sealed.trigger(0,assigned.sequence,1.f).result==Result::accepted);
+        assert(sealed.render(l.data(),rr.data(),64)&&l[10]==.75f&&rr[10]==-.75f);
+        auto other=clip();
+        auto nextPrepared=Runtime::ValidatedClip::seal(other);
+        assert(sealed.assign(0,nextPrepared,sealed.epoch()).result==Result::budget&&nextPrepared);
+        assert(sealed.clear(0).result==Result::accepted);
+        assert(sealed.render(l.data(),rr.data(),64));
+        sealed.collect();
+        assert(sealed.assign(0,nextPrepared,sealed.epoch()).result==Result::accepted&&!nextPrepared);
+    }
     Runtime concurrent(128*1024,4);std::atomic<bool> done{false};
     std::thread audio([&]{std::array<float,64> x{},y{};while(!done.load())concurrent.render(x.data(),y.data(),64);for(int i=0;i<8;++i)concurrent.render(x.data(),y.data(),64);});
     for(int i=0;i<10000;++i){auto x=clip();auto p=concurrent.assign(i%Runtime::padCount,x);if(p.result==Result::accepted)concurrent.trigger(i%Runtime::padCount,p.sequence,.5f);else assert(p.result==Result::full||p.result==Result::budget);if(i%17==0)concurrent.stopAll();if(i%29==0)concurrent.invalidate();concurrent.collect();}

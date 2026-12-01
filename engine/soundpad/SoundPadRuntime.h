@@ -28,6 +28,28 @@ public:
     struct Clip {
         std::vector<float> left,right;
     };
+    // Move-only validation receipt; the producer hands off exclusive PCM
+    // ownership, not a caller-set "validated" bit. No sample scan or second
+    // allocation is needed at CONTROL publication after worker preparation.
+    class ValidatedClip final {
+    public:
+        ValidatedClip()=default;
+        ValidatedClip(ValidatedClip&&) noexcept=default;
+        ValidatedClip& operator=(ValidatedClip&&) noexcept=default;
+        explicit operator bool() const noexcept {return bool(data_);}
+        static ValidatedClip seal(Clip& clip) {
+            ValidatedClip result;
+            const auto valid=[](float f){return std::isfinite(f)&&std::abs(f)<=4.f;};
+            if(clip.left.size()!=clip.right.size()||clip.left.size()<3||
+               !std::all_of(clip.left.begin(),clip.left.end(),valid)||
+               !std::all_of(clip.right.begin(),clip.right.end(),valid))return result;
+            result.data_=std::make_unique<Clip>(std::move(clip));
+            return result;
+        }
+    private:
+        friend class SoundPadRuntime;
+        std::unique_ptr<Clip> data_;
+    };
     struct Status {
         std::uint64_t applied=0,epoch=0;
         PreparedSoundPad::ActiveMask active=0;
@@ -47,28 +69,18 @@ public:
     void invalidate() noexcept {epoch_.fetch_add(1,std::memory_order_acq_rel);}
     Receipt assign(std::size_t pad,Clip& clip) {return assign(pad,clip,epoch());}
     Receipt assign(std::size_t pad,Clip& clip,std::uint64_t expectedEpoch) {
+        const auto check=checkAssignment(pad,clip,expectedEpoch);
+        if(check!=Result::accepted)return {check};
+        auto validated=ValidatedClip::seal(clip);
+        if(!validated)return {Result::invalid};
+        return publishAssignment(pad,validated,expectedEpoch);
+    }
+    Receipt assign(std::size_t pad,ValidatedClip& clip,std::uint64_t expectedEpoch) {
         if(expectedEpoch!=epoch())return {Result::stale};
-        if(pad>=padCount || clip.left.size()!=clip.right.size() || clip.left.size()<3)
-            return {Result::invalid};
-        collect();
-        if(!room())return {Result::full};
-        if(next_==std::numeric_limits<std::uint64_t>::max())return {Result::exhausted};
-        const auto maxFloats=(budget_-owned_)/sizeof(float);
-        if(clip.left.capacity()>maxFloats || clip.right.capacity()>maxFloats-clip.left.capacity())
-            return {Result::budget};
-        const auto valid=[](float f){return std::isfinite(f) && std::abs(f)<=4.f;};
-        if(!std::all_of(clip.left.begin(),clip.left.end(),valid) ||
-           !std::all_of(clip.right.begin(),clip.right.end(),valid))return {Result::invalid};
-        auto* slot=freeLease();
-        if(!slot)return {Result::full}; // bounded by queued replacements + live pads
-        const auto bytes=(clip.left.capacity()+clip.right.capacity())*sizeof(float);
-        auto data=std::make_unique<Clip>(std::move(clip)); // CONTROL only
-        const auto seq=next_++;
-        retire(pad,seq);
-        slot->data=std::move(data);slot->bytes=bytes;slot->retireAt=0;
-        owned_+=bytes;current_[pad]=slot;generation_[pad]=seq;assignmentEpoch_[pad]=expectedEpoch;
-        push({Kind::assign,pad,seq,seq,expectedEpoch,{slot->data->left.data(),slot->data->right.data(),slot->data->left.size()},1.f});
-        return {Result::accepted,seq};
+        if(!clip)return {Result::invalid};
+        const auto check=checkAssignment(pad,*clip.data_,expectedEpoch);
+        if(check!=Result::accepted)return {check};
+        return publishAssignment(pad,clip,expectedEpoch);
     }
     Receipt clear(std::size_t pad) noexcept {
         if(pad>=padCount)return {Result::invalid};
@@ -193,6 +205,28 @@ public:
         statusVersion_.store(0); // next_ deliberately never reset: stale generation cannot alias
     }
 private:
+    Result checkAssignment(std::size_t pad,const Clip& clip,std::uint64_t expectedEpoch) {
+        if(expectedEpoch!=epoch())return Result::stale;
+        if(pad>=padCount||clip.left.size()!=clip.right.size()||clip.left.size()<3)
+            return Result::invalid;
+        collect();
+        if(!room()||!freeLease())return Result::full;
+        if(next_==std::numeric_limits<std::uint64_t>::max())return Result::exhausted;
+        const auto maxFloats=(budget_-owned_)/sizeof(float);
+        if(clip.left.capacity()>maxFloats||clip.right.capacity()>maxFloats-clip.left.capacity())
+            return Result::budget;
+        return Result::accepted;
+    }
+    Receipt publishAssignment(std::size_t pad,ValidatedClip& validated,std::uint64_t ep) noexcept {
+        auto* slot=freeLease();
+        const auto bytes=(validated.data_->left.capacity()+validated.data_->right.capacity())*sizeof(float);
+        const auto seq=next_++;
+        retire(pad,seq);
+        slot->data=std::move(validated.data_);slot->bytes=bytes;slot->retireAt=0;
+        owned_+=bytes;current_[pad]=slot;generation_[pad]=seq;assignmentEpoch_[pad]=ep;
+        push({Kind::assign,pad,seq,seq,ep,{slot->data->left.data(),slot->data->right.data(),slot->data->left.size()},1.f});
+        return {Result::accepted,seq};
+    }
     enum class Kind {assign,trigger,stop};
     struct Command {Kind kind=Kind::assign;std::size_t pad=0;std::uint64_t seq=0,generation=0,epoch=0;ClipView clip{};float gain=1.f;};
     struct Lease {std::unique_ptr<Clip> data;std::size_t bytes=0;std::uint64_t retireAt=0;};
