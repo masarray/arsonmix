@@ -3793,6 +3793,17 @@ public:
            diagnosticRoute_.load(std::memory_order_acquire)!=armix::diagnostics::Route::normal)return {};
         return dryRoutingLab_.nativeMidiScalar(id);
     }
+    std::optional<armix::midi::MixerScalar> nativeMidiFxScalar(MidiChannelId id,
+            armix::midi::Param param,uint64_t insert) const noexcept {
+        if(independent_.active()||!directFence_.permitted()||
+           routeReconfiguring_.load(std::memory_order_acquire)||
+           diagnosticRoute_.load(std::memory_order_acquire)!=armix::diagnostics::Route::normal)return {};
+        return dryRoutingLab_.nativeMidiFxScalar(id,param,insert);
+    }
+    bool setNativeMidiFxSlot(uint64_t ep,uint64_t rev,MidiChannelId id,size_t slot,uint64_t insert,bool bypass) noexcept {
+        if(!nativeMidiFxScalar(id,armix::midi::Param::fxSlotBypass,insert))return false;
+        return bypassNativeVst3(ep,rev,id,slot,"g5c-"+juce::String(static_cast<juce::int64>(insert)),bypass);
+    }
     bool setNativeInputMix(std::uint64_t epoch,std::uint64_t rev,
                            armix::mixer::ChannelId id,float gain,float pan) noexcept {
         if(independent_.active()||!directFence_.permitted()||

@@ -3339,6 +3339,32 @@ public:
             row->faderLinear,row->pan,row->role!=Role::input,row->mute,row->solo,
             nativeAccepted_.fxOwners!=nullptr,nativeAccepted_.fxOwners&&nativeAccepted_.fxOwners->rackBypassed(id)};
     }
+    // Exact current insert identity, resolved within its ChannelId at readback.
+    // No slot ordinal is persisted. A missing owner never falls back to another FX.
+    std::optional<armix::midi::MixerScalar> nativeMidiFxScalar(
+            armix::mixer::ChannelId id,armix::midi::Param param,uint64_t insert) const noexcept {
+        using namespace armix::midi;
+        const auto ep=epoch(),rev=nativeAccepted_.pcmRevision;
+        if(!nativeStructureLive_||!nativeTopologyMatches(ep,rev)||!nativeAccepted_.fxOwners)return {};
+        const auto* row=nativeAccepted_.graph.roster.find(id);
+        using Role=armix::mixer::ChannelRole;
+        if(!row||(row->role!=Role::input&&row->role!=Role::group&&row->role!=Role::fxReturn&&row->role!=Role::main))return {};
+        MixerScalar s{};s.epoch=ep;s.graph=rev;s.roster=nativeAccepted_.graph.roster.revision();
+        if(param==Param::globalFxBypass&&row->role==Role::main&&!insert){
+            s.fxBypassAvailable=true;s.fxBypassed=globalFxBypassed();return s;
+        }
+        if(param!=Param::fxSlotBypass||!insert)return {};
+        const auto token="g5c-"+juce::String(static_cast<juce::int64>(insert));
+        const auto count=nativeAccepted_.fxOwners->insertCount(id);
+        for(size_t slot=0;slot<count;++slot){
+            const auto* owner=nativeAccepted_.fxOwners->ownerForControl(id,slot);
+            if(owner&&*owner&&(*owner)->instanceId==token){
+                s.fxBypassAvailable=true;s.fxBypassed=(*owner)->bypassRequested.load(std::memory_order_acquire);
+                s.fxSlot=slot;return s;
+            }
+        }
+        return {};
+    }
     bool setNativeInputMix(std::uint64_t epochValue,std::uint64_t revision,
                            armix::mixer::ChannelId id,float gain,float pan) noexcept {
         if(!channelIdPhysicalPcmActive()||
