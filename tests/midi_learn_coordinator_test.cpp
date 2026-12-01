@@ -51,5 +51,17 @@ int main(){
     assert(c.reconcile(1,2));
     assert(c.detach(1,1)&&c.attach(1,2));
     assert(c.receive({m,1,999,127},2,500,port)==R::ignored);
+    // Button release followed by a second held press DURING disk commit:
+    // commit must not turn a repeated held message into an extra toggle.
+    LearnCoordinator held;Registry empty;Port q;
+    assert(held.activate(1,1,0,empty)&&held.attach(1,1));
+    assert(held.arm(q.mute,{{1,1,0}}));
+    assert(held.receive({m,1,1,127},1,1,q)==R::pending);
+    assert(held.receive({m,1,2,0},1,2,q)==R::ignored);
+    assert(held.receive({m,1,3,127},1,3,q)==R::ignored);
+    assert(held.complete(*held.ticket(),true)==CommitResult::applied);
+    assert(held.receive({m,1,4,127},1,4,q)==R::ignored&&q.writes==0);
+    assert(held.receive({m,1,5,0},1,5,q)==R::ignored);
+    assert(held.receive({m,1,6,127},1,6,q)==R::performed&&q.writes==1);
     std::cout<<"MIDI Learn coordinator transaction and performance contracts PASS\n";
 }

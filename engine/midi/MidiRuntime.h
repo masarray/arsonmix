@@ -32,7 +32,7 @@ class Runtime {
     std::vector<Slot> slots_;
     std::vector<size_t> dirty_;
     std::array<Endpoint,16> endpoints_{};
-    uint64_t session_=0,context_=0;
+    uint64_t session_=0,context_=0,highestGeneration_=0,statusRevision_=0;
     std::optional<Source> suppressed_;
     static auto key(Source s) noexcept {
         return std::make_tuple(s.binding,s.channel,s.family,s.number);
@@ -41,8 +41,12 @@ class Runtime {
         for(auto& e:endpoints_)if(e.binding==binding)return &e;
         return nullptr;
     }
+    void resetPickup(Slot& s) noexcept {
+        if(s.pickup.tracking())++statusRevision_;
+        s.pickup.reset();
+    }
     void reset(Slot& s) noexcept {
-        s.pickup.reset();s.toggle.reset();s.revision=0;s.pending.reset();
+        resetPickup(s);s.toggle.reset();s.revision=0;s.pending.reset();
     }
     void clearPending() noexcept {
         for(auto& s:slots_){reset(s);s.queued=false;}
@@ -67,11 +71,12 @@ class Runtime {
             reset(s);return;
         }
         s.revision=applied->revision;
-        if(std::abs(applied->value-cmd.value)>1e-6)s.pickup.reset();
+        if(std::abs(applied->value-cmd.value)>1e-6)resetPickup(s);
     }
 public:
     Runtime(){slots_.reserve(2048);dirty_.reserve(2048);}
     uint64_t context()const noexcept{return context_;}
+    uint64_t statusRevision()const noexcept{return statusRevision_;}
     bool tracking(Source s)const noexcept{
         const auto it=std::lower_bound(slots_.begin(),slots_.end(),key(s),
             [](const Slot& a,const auto& k){return key(a.map.source)<k;});
@@ -111,23 +116,21 @@ public:
         for(size_t i=0;i<slots_.size();++i){slots_[i].queued=slots_[i].pending.has_value();if(slots_[i].queued)dirty_.push_back(i);}
         return true;
     }
-    // Connection identity supplied by endpoint owner after explicit admission.
-    // Generation must increase on every open, disconnect, or overflow fence.
+    // A single endpoint owner allocates globally increasing generations.
+    // Its high-water mark survives detach/context changes; 16 slots bound
+    // concurrent devices, not the lifetime number of controllers connected.
     bool connect(uint64_t binding,uint64_t generation) noexcept {
-        if(!binding||!generation)return false;
+        if(!binding||!generation||generation<=highestGeneration_)return false;
         auto* ep=endpoint(binding);
-        if(ep&&generation<=ep->generation)return false;
         if(!ep)for(auto& e:endpoints_)if(!e.binding){ep=&e;break;}
         if(!ep)return false;
-        resetEndpoint(binding);*ep={binding,generation,0};return true;
+        resetEndpoint(binding);*ep={binding,generation,0};
+        highestGeneration_=generation;return true;
     }
-    // Disconnect / loss clears pending work. Retain a tombstone so stale
-    // endpoint generations cannot be reopened accidentally. 16 known slots
-    // per runtime; explicit replacement requires a new runtime/session owner.
     bool fenceEndpoint(uint64_t binding,uint64_t generation) noexcept {
         auto* ep=endpoint(binding);
         if(!ep||ep->generation!=generation)return false;
-        resetEndpoint(binding);ep->lastSequence=UINT64_MAX;return true;
+        resetEndpoint(binding);*ep={};return true;
     }
     void primeReleased(Source source) noexcept {
         const auto it=std::lower_bound(slots_.begin(),slots_.end(),key(source),
@@ -166,7 +169,7 @@ public:
         if(s.revision&&s.revision!=accepted->revision){
             // Another control owner (mouse/scene/etc.) moved the target.
             // Discard staged write, re-arm pickup, preserve binary edge state.
-            s.pending.reset();s.pickup.reset();
+            s.pending.reset();resetPickup(s);
         }
         s.revision=accepted->revision;
         ControlWrite cmd{s.map.target,context_,accepted->revision,e.source.binding,e.generation,0};
@@ -176,7 +179,9 @@ public:
             }
             return;
         }
+        const bool wasTracking=s.pickup.tracking();
         const auto v=s.pickup.feed(e.value,accepted->value);
+        if(wasTracking!=s.pickup.tracking())++statusRevision_;
         if(!v)return;
         cmd.value=*v;
         const auto index=static_cast<size_t>(it-slots_.begin());

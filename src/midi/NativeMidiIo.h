@@ -76,14 +76,14 @@ private:
 };
 struct DeviceRow {uint64_t id=0;DeviceIdentity info;std::shared_ptr<EndpointInbox> inbox;};
 struct DeviceJob {uint64_t enable=0,generation=0;DeviceIdentity expected;};
-struct DeviceReply {std::vector<DeviceRow> rows;uint64_t enable=0;bool ok=false;};
+struct DeviceReply {std::vector<DeviceRow> rows;uint64_t enable=0;bool ok=false,scanValid=true;};
 struct DeviceIo {
     struct Open {DeviceIdentity info;std::shared_ptr<EndpointInbox> inbox;std::unique_ptr<PlatformMidiInputEndpoint> port;};
     std::map<uint64_t,Open> opened;
     Identities authorized;
     std::set<uint64_t> reconnect,blocked;
     uint64_t generation=0;
-    DeviceReply failed(const DeviceJob& j){return {{},j.enable,false};}
+    DeviceReply failed(const DeviceJob& j){return {{},j.enable,false,false};}
     DeviceReply execute(const DeviceJob& j){
         Identities found;std::set<uint64_t> ambiguous;
         for(const auto& info:PlatformMidiInputEndpoint::enumerate())if(validDevice(info)){

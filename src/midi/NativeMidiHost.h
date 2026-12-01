@@ -72,6 +72,17 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
     void collectDevices(){
         auto r=device_.take();if(!r)return;
         scanBusy_=false;
+        if(!r->scanValid){
+            if(r->enable){note("MIDI controller scan failed. Try again.");ack(enableRequest_,false,message_);enableRequest_.clear();}
+            return; // preserve unrelated healthy admitted endpoints
+        }
+        // Worker can reconnect several ports in one scan. Admit fresh
+        // leases in allocation order, not hash/device-name order.
+        std::sort(r->rows.begin(),r->rows.end(),[](const DeviceRow& a,const DeviceRow& b){
+            const auto ag=a.inbox?a.inbox->generation():UINT64_MAX;
+            const auto bg=b.inbox?b.inbox->generation():UINT64_MAX;
+            return ag!=bg?ag<bg:a.id<b.id;
+        });
         for(const auto& old:devices_)if(old.inbox&&std::none_of(r->rows.begin(),r->rows.end(),[&](const DeviceRow& d){return d.inbox==old.inbox;}))
             pump_.detach(old.id,old.inbox->generation());
         for(auto& d:r->rows)if(d.inbox){
@@ -177,10 +188,10 @@ public:
             if(epoch_||graph_||roster_){bump();epoch_=graph_=roster_=0;}return;
         }
         if(epoch_!=*ep||graph_!=*gr||roster_!=*rr){bump();epoch_=*ep;graph_=*gr;roster_=*rr;}
-        // Reserve descriptor identity for stored mappings before new targets.
-        for(const auto& m:coordinator_.accepted().entries())
-            (void)ensure(m.target,"Unavailable · "+token(m.target.channel)+" · "+suffix(m.target.param));
-        std::set<Key> seen;
+        // Reconcile the bounded descriptor pool against the actual roster.
+        // Deleted, unmapped targets cannot consume capacity forever. Keep
+        // IDs for live controls, durable mappings and an in-flight edit.
+        std::map<Key,juce::String> liveTargets;
         const auto supported=cap.getProperty("supportedOps",{});const auto* ops=supported.getArray();
         if(ops)for(const auto& row:*arr){
             const auto id=parseToken(row.getProperty("id",{}));const auto role=row.getProperty("role",{}).toString();
@@ -188,13 +199,33 @@ public:
             const auto live=engine.nativeMidiScalar(typename Engine::MidiChannelId{*id});
             if(!live||live->epoch!=epoch_||live->graph!=graph_||live->roster!=roster_)continue;
             for(auto p:{Param::fader,Param::pan,Param::mute,Param::solo})if(ops->contains(juce::var(op(p)))){
-                Target t{session_,*id,p};const auto label=(row.getProperty("name",{}).toString()+" · "+suffix(p)).substring(0,128);
-                if(auto* d=ensure(t,label)){seen.emplace(*id,p);if(!d->admitted||d->label!=label)dirty_=true;d->admitted=true;d->label=label;}
+                const auto label=(row.getProperty("name",{}).toString()+" · "+suffix(p)).substring(0,128);
+                liveTargets.emplace(Key{*id,p},label);
             }
         }
-        for(auto& [key,d]:targets_)if(d.admitted&&!seen.count(key)){d.admitted=false;dirty_=true;}
-        for(const auto& m:coordinator_.accepted().entries())
-            (void)ensure(m.target,"Unavailable · "+token(m.target.channel)+" · "+suffix(m.target.param));
+        std::set<Key> retained;
+        const auto retain=[&](const Registry& r){for(const auto& m:r.entries())
+            retained.emplace(m.target.channel,m.target.param);};
+        retain(coordinator_.accepted());
+        if(auto ticket=coordinator_.ticket())if(const auto* candidate=coordinator_.candidate(*ticket))retain(*candidate);
+        if(coordinator_.phase()!=LearnPhase::idle){
+            const auto t=coordinator_.learningTarget();retained.emplace(t.channel,t.param);
+        }
+        for(auto it=targets_.begin();it!=targets_.end();){
+            if(!liveTargets.count(it->first)&&!retained.count(it->first)){
+                targetIds_.erase(it->second.id);it=targets_.erase(it);dirty_=true;
+            }else{
+                if(!liveTargets.count(it->first)&&it->second.admitted){it->second.admitted=false;dirty_=true;}
+                ++it;
+            }
+        }
+        // Restore mapped descriptors first. Never recycle a descriptor ID.
+        for(const auto& key:retained)(void)ensure({session_,key.first,key.second},
+            "Unavailable · "+token(key.first)+" · "+suffix(key.second));
+        for(const auto& [key,label]:liveTargets)if(auto* d=ensure({session_,key.first,key.second},label)){
+            if(!d->admitted||d->label!=label)dirty_=true;
+            d->admitted=true;d->label=label;
+        }
     }
     template<class Engine> void tick(Engine& e,const juce::String& uuid,uint64_t workspace,bool allowed,uint64_t now,bool outputHold=false){
         if(!active())return;
@@ -234,8 +265,12 @@ public:
             else {
                 Port<Engine> port{*this,e};
                 const auto before=coordinator_.phase();
+                const auto status=coordinator_.statusRevision();
                 const auto drain=pump_.drain(context_,now,port);
-                if(drain.events)dirty_=true;
+                // Mixer scalar readback already has its own publication.
+                // MIDI projection changes only on pickup/admission/edit,
+                // not on every received fader sample.
+                if(status!=coordinator_.statusRevision())dirty_=true;
                 if(drain.fenced)note("MIDI controller disconnected or overloaded. Enable it again.");
                 if(coordinator_.phase()!=before){
                     dirty_=true;

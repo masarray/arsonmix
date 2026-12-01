@@ -89,10 +89,11 @@ public:
     }
     Target learningTarget()const noexcept{return learn_.target();}
     bool tracking(Source source)const noexcept{return runtime_.tracking(source);}
+    uint64_t statusRevision()const noexcept{return runtime_.statusRevision();}
     bool detach(uint64_t binding,uint64_t generation)noexcept{
         auto* p=endpoint(binding);
         if(!p||!p->online||p->generation!=generation||!runtime_.fenceEndpoint(binding,generation))return false;
-        p->online=false;
+        *p={};
         if(quarantine_&&quarantine_->binding==binding){if(!ticket_)learn_.cancel();release();}
         if(!ticket_&&learn_.phase()==LearnPhase::armed&&
            std::none_of(endpoints_.begin(),endpoints_.end(),[](const Endpoint& e){return e.online;}))
@@ -167,12 +168,15 @@ public:
                 return Result::performed;
             }
             lastGestureMs_=nowMs;
-            if(binary(learn_.target().param)&&e.value<=
-               (e.source.family==Family::note?0:32)){
-                // Runtime has not observed the press; release re-arms the
-                // toggle on the next real press after commit.
-                releaseObserved_=true;
-                if(learn_.phase()==LearnPhase::idle){release();runtime_.receive(e,context_,port);}
+            if(binary(learn_.target().param)){
+                const auto low=e.source.family==Family::note?0:32;
+                const auto high=e.source.family==Family::note?1:64;
+                if(e.value<=low){
+                    // A genuine release re-arms the new mapping, but only
+                    // if it remains released through durable completion.
+                    releaseObserved_=true;
+                    if(learn_.phase()==LearnPhase::idle){release();runtime_.receive(e,context_,port);}
+                }else if(e.value>=high)releaseObserved_=false;
             }
             return Result::ignored;
         }

@@ -8,10 +8,12 @@ using namespace armix::midi;
 static const DeviceIdentity info{"Test MIDI Controller","fixture:input"};
 struct FakeDevice {
     static inline std::atomic<std::shared_ptr<EndpointInbox>> current;
+    static inline std::atomic<bool> failScan{false};
     std::shared_ptr<EndpointInbox> inbox;
     ~FakeDevice(){if(inbox)inbox->closeAdmission();}
-    DeviceReply failed(const DeviceJob& j){return {{},j.enable,false};}
+    DeviceReply failed(const DeviceJob& j){return {{},j.enable,false,false};}
     DeviceReply execute(const DeviceJob& j){
+        if(failScan.exchange(false))return failed(j);
         const auto id=deviceBinding(info);
         if(j.enable==id&&sameDevice(j.expected,info)){
             inbox=std::make_shared<EndpointInbox>(id,j.generation);
@@ -23,16 +25,17 @@ struct FakeDevice {
 struct Engine {
     using MidiChannelId=uint64_t;
     MixerScalar scalar{1,2,3,1,0,false,false,false};unsigned writes=0;
+    uint64_t channel=UINT64_MAX;
     uint64_t dryRoutingLabEpoch()const{return scalar.epoch;}
     uint64_t outputArmRevision()const{return scalar.graph;}
-    std::optional<MixerScalar> nativeMidiScalar(uint64_t id){return id==UINT64_MAX?std::optional<MixerScalar>{scalar}:std::nullopt;}
+    std::optional<MixerScalar> nativeMidiScalar(uint64_t id){return id==channel?std::optional<MixerScalar>{scalar}:std::nullopt;}
     bool setNativeInputMix(uint64_t ep,uint64_t rev,uint64_t id,float g,float p){
-        if(ep!=scalar.epoch||rev!=scalar.graph||id!=UINT64_MAX)return false;
+        if(ep!=scalar.epoch||rev!=scalar.graph||id!=channel)return false;
         ++writes;scalar.gain=g;scalar.pan=p;return true;
     }
     bool setNativeBusMix(uint64_t ep,uint64_t rev,uint64_t id,float g,float p){return setNativeInputMix(ep,rev,id,g,p);}
     bool setNativeInputMuteSolo(uint64_t ep,uint64_t rev,uint64_t id,bool m,bool s){
-        if(ep!=scalar.epoch||rev!=scalar.graph||id!=UINT64_MAX)return false;
+        if(ep!=scalar.epoch||rev!=scalar.graph||id!=channel)return false;
         ++writes;scalar.mute=m;scalar.solo=s;return true;
     }
     bool setNativeBusMuteSolo(uint64_t ep,uint64_t rev,uint64_t id,bool m,bool s){return setNativeInputMuteSolo(ep,rev,id,m,s);}
@@ -43,7 +46,7 @@ static juce::var snapshot(Engine& e){
     put(s,"authority","CHANNEL_ID");put(c,"callbackOwnsChannelIds",true);
     juce::Array<juce::var> ops;for(const char* op:{"SET_FADER","SET_PAN","SET_MUTE","SET_SOLO"})ops.add(juce::var(op));
     put(c,"supportedOps",juce::var(ops));put(g,"capabilities",c);
-    put(row,"id",token(UINT64_MAX));put(row,"name","Vocal");put(row,"role","INPUT");
+    put(row,"id",token(e.channel));put(row,"name","Vocal");put(row,"role","INPUT");
     juce::Array<juce::var> rows;rows.add(row);put(g,"channels",juce::var(rows));
     put(o,"graph",g);put(o,"device",d);put(o,"mixerSession",s);return o;
 }
@@ -128,6 +131,23 @@ int main(){
         MappingStore store;StoreJob bad{home,r.uuid,99,MappingTicket{1,99,1,0},Registry{},Identities{}};
         assert(!store.execute(bad).ok&&path.loadFileAsString()==before);
         assert(!store.execute(StoreJob{home,"../bad",99,{},Registry{},Identities{}}).ok);
+        // Enumeration failure is not physical disconnect. The healthy
+        // controller must remain admitted and able to operate.
+        FakeDevice::failScan.store(true);r.now+=1100;
+        r.until([&]{return !FakeDevice::failScan.load();});
+        for(int i=0;i<8;++i){r.tick();std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+        assert(r.ready());r.note(0);r.note(127);r.tick();assert(!r.e.scalar.mute);
+        // Simulate more than the descriptor capacity of cumulative channel
+        // replacement while preserving the two existing orphan mappings.
+        const auto first=r.target("SET_FADER").toString();
+        for(uint64_t i=1;i<=530;++i){
+            r.e.channel=i;++r.e.scalar.graph;++r.e.scalar.roster;r.tick();
+            assert(!r.target("SET_FADER").isVoid()&&r.target("SET_FADER").toString()!=first);
+            const auto rows=r.view.getProperty("targets",{});assert(rows.getArray()&&rows.getArray()->size()<=6);
+            assert(r.mappings()==2);
+        }
+        // Stale descriptor id cannot resolve to a replacement channel.
+        auto payload=object();put(payload,"target",first);r.cmd("learn",payload);r.tick();assert(r.phase("idle"));
     }
     assert(home.deleteRecursively());
     std::cout<<"Native MIDI host async endpoint, actual disk persistence, restore and mixer readback PASS\n";

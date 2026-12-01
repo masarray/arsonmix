@@ -30,11 +30,14 @@ int main(){
     auto send=[&](Source s,uint8_t v){r.receive({s,1,++seq,v},1,p);};
     send(f,100);send(f,90);r.flush(p);assert(p.writes==0);
     send(f,20);r.flush(p);assert(p.a.value==.25&&p.writes==1);
+    const auto tracked=r.statusRevision();assert(r.tracking(f)&&tracked>0);
     send(f,0);send(f,127);r.flush(p);assert(p.a.value==1&&p.writes==2);
+    assert(r.statusRevision()==tracked);
     send(m,0);send(m,127);send(m,127);send(m,0);send(m,127);
     assert(p.b.value==0&&p.writes==4);
     // GUI moves target externally. Existing hardware cannot jump.
     p.a={.1,p.a.revision+1};send(f,100);send(f,90);r.flush(p);assert(p.a.value==.1&&p.writes==4);
+    assert(!r.tracking(f)&&r.statusRevision()>tracked);
     send(f,0);r.flush(p);assert(p.a.value==.1&&p.writes==5);
     send(f,80); // pending; invalidate old context before dispatch
     assert(r.setContext(1,2));r.flush(p);assert(p.writes==5);
