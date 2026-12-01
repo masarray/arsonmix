@@ -3,7 +3,7 @@
 #include "NativeMidiIo.h"
 #include "../../engine/midi/MidiMixerScalar.h"
 namespace armix::midi {
-class NativeMidiHost {
+template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class BasicNativeMidiHost {
     struct Descriptor {
         uint64_t id=0;Target target;juce::String label;
         bool admitted=false,seen=false;double last=0;uint64_t revision=1;
@@ -12,8 +12,8 @@ class NativeMidiHost {
     juce::File home_;
     LearnCoordinator coordinator_;
     EndpointPump pump_{coordinator_};
-    Lane<DeviceIo,DeviceJob,DeviceReply> device_;
-    Lane<MappingStore,StoreJob,StoreReply> disk_;
+    Lane<DeviceWorker,DeviceJob,DeviceReply> device_;
+    Lane<StoreWorker,StoreJob,StoreReply> disk_;
     std::vector<DeviceRow> devices_;
     Identities identities_;
     std::map<Key,Descriptor> targets_;
@@ -23,6 +23,8 @@ class NativeMidiHost {
     uint64_t workspace_=0,epoch_=0,graph_=0,roster_=0,lastArmMs_=0;
     bool requested_=false,loaded_=false,allowed_=false,dirty_=false,scanBusy_=false,storeBusy_=false,loadFailed_=false,shutdown_=false;
     std::optional<MappingTicket> submitted_;
+    std::optional<DeviceJob> queuedEnable_;
+    bool outputHold_=false;
     std::vector<juce::var> acks_;
     static const char* op(Param p){switch(p){case Param::fader:return "SET_FADER";case Param::pan:return "SET_PAN";case Param::mute:return "SET_MUTE";case Param::solo:return "SET_SOLO";}return "";}
     static const char* suffix(Param p){switch(p){case Param::fader:return "Fader";case Param::pan:return "Pan";case Param::mute:return "Mute";case Param::solo:return "Solo";}return "";}
@@ -75,7 +77,10 @@ class NativeMidiHost {
             if(!trusted(d)){d.inbox->closeAdmission();d.inbox.reset();continue;}
             const bool existing=std::any_of(devices_.begin(),devices_.end(),[&](const DeviceRow& o){return o.inbox==d.inbox;});
             if(!existing&&!pump_.attach(d.inbox)){d.inbox->closeAdmission();d.inbox.reset();}
-            else identities_.emplace(d.id,d.info);
+            else {
+                identities_.emplace(d.id,d.info);
+                if(!existing)coordinator_.fenceQueued({{d.id,d.inbox->generation(),d.inbox->watermark()}});
+            }
         }
         bool changed=devices_.size()!=r->rows.size();
         if(!changed)for(size_t i=0;i<devices_.size();++i)
@@ -98,6 +103,8 @@ class NativeMidiHost {
             loadFailed_=!r->ok;loaded_=r->ok&&coordinator_.activate(session_,context_,r->revision,r->rows);
             if(loaded_){
                 loadedUuid_=r->uuid;
+                identities_.clear();
+                for(const auto& d:devices_)if(d.inbox&&d.inbox->ready())identities_.emplace(d.id,d.info);
                 // Loaded exact identity overrides any untrusted current port.
                 for(const auto& [id,info]:r->identities)identities_.insert_or_assign(id,info);
                 for(auto& d:devices_)if(d.inbox&&!trusted(d)){pump_.detach(d.id,d.inbox->generation());d.inbox.reset();}
@@ -118,7 +125,7 @@ class NativeMidiHost {
     // A per-target revision, derived from real accepted raw value, not the
     // roster-wide live revision (which would reset unrelated pickup).
     template<class Engine> struct Port {
-        NativeMidiHost& host;Engine& engine;
+        BasicNativeMidiHost& host;Engine& engine;
         std::optional<MixerScalar> scalar(Target t){
             auto* d=host.descriptor(t);
             if(!host.allowed_||!host.loaded_||!d||!d->admitted)return {};
@@ -144,10 +151,11 @@ class NativeMidiHost {
         }
     };
 public:
-    explicit NativeMidiHost(juce::File home):home_(std::move(home)){acks_.reserve(32);}
-    ~NativeMidiHost(){shutdown();}
+    explicit BasicNativeMidiHost(juce::File home):home_(std::move(home)){acks_.reserve(32);}
+    ~BasicNativeMidiHost(){shutdown();}
     bool requested()const noexcept{return requested_;}
     bool active()const noexcept{return requested_&&!shutdown_;}
+    int cadenceMs()const noexcept{return pump_.active()||storeBusy_||queuedEnable_||!enableRequest_.isEmpty()?10:100;}
     void shutdown(){
         if(shutdown_)return;
         shutdown_=true;
@@ -156,8 +164,8 @@ public:
         disk_.shutdown();device_.shutdown();
     }
     // Called from existing accepted console projection only, not MIDI ingress.
-    void observe(const juce::var& snapshot){
-        if(!requested_||!loaded_||!allowed_)return;
+    template<class Engine> void observe(const juce::var& snapshot,Engine& engine){
+        if(!requested_||!loaded_||loadedUuid_!=wantedUuid_||!allowed_)return;
         const auto g=snapshot.getProperty("graph",{}),dev=snapshot.getProperty("device",{});
         const auto cap=g.getProperty("capabilities",{});
         const auto authority=snapshot.getProperty("mixerSession",{}).getProperty("authority",{}).toString();
@@ -168,11 +176,16 @@ public:
             if(epoch_||graph_||roster_){bump();epoch_=graph_=roster_=0;}return;
         }
         if(epoch_!=*ep||graph_!=*gr||roster_!=*rr){bump();epoch_=*ep;graph_=*gr;roster_=*rr;}
+        // Reserve descriptor identity for stored mappings before new targets.
+        for(const auto& m:coordinator_.accepted().entries())
+            (void)ensure(m.target,"Unavailable · "+token(m.target.channel)+" · "+suffix(m.target.param));
         std::set<Key> seen;
         const auto supported=cap.getProperty("supportedOps",{});const auto* ops=supported.getArray();
         if(ops)for(const auto& row:*arr){
             const auto id=parseToken(row.getProperty("id",{}));const auto role=row.getProperty("role",{}).toString();
             if(!id||!*id||(role!="INPUT"&&role!="GROUP"&&role!="FX_RETURN"))continue;
+            const auto live=engine.nativeMidiScalar(typename Engine::MidiChannelId{*id});
+            if(!live||live->epoch!=epoch_||live->graph!=graph_||live->roster!=roster_)continue;
             for(auto p:{Param::fader,Param::pan,Param::mute,Param::solo})if(ops->contains(juce::var(op(p)))){
                 Target t{session_,*id,p};const auto label=(row.getProperty("name",{}).toString()+" · "+suffix(p)).substring(0,128);
                 if(auto* d=ensure(t,label)){seen.emplace(*id,p);if(!d->admitted||d->label!=label)dirty_=true;d->admitted=true;d->label=label;}
@@ -182,23 +195,28 @@ public:
         for(const auto& m:coordinator_.accepted().entries())
             (void)ensure(m.target,"Unavailable · "+token(m.target.channel)+" · "+suffix(m.target.param));
     }
-    template<class Engine> void tick(Engine& e,const juce::String& uuid,uint64_t workspace,bool allowed,uint64_t now){
+    template<class Engine> void tick(Engine& e,const juce::String& uuid,uint64_t workspace,bool allowed,uint64_t now,bool outputHold=false){
         if(!active())return;
         collectDevices();collectStore();
-        if(uuid!=wantedUuid_||workspace!=workspace_||allowed!=allowed_){
+        if(uuid!=wantedUuid_||workspace!=workspace_||allowed!=allowed_||outputHold!=outputHold_){
             if(uuid!=wantedUuid_)loadFailed_=false;
-            wantedUuid_=uuid;workspace_=workspace;allowed_=allowed;bump();
+            wantedUuid_=uuid;workspace_=workspace;allowed_=allowed;outputHold_=outputHold;bump();
         }
         // A pending store completion belongs to the old UUID. Never dispatch
         // from it while a different workspace is active.
-        if(loadedUuid_!=wantedUuid_&&!storeBusy_&&!coordinator_.ticket()){
-            if(loaded_){loaded_=false;targets_.clear();targetIds_.clear();++session_;bump();loadFailed_=false;}
-            if(!loaded_&&!loadFailed_&&sessionUuid(wantedUuid_)){
-                if(!session_)++session_;
-                if(disk_.submit(StoreJob{home_,wantedUuid_,session_,{},Registry{},Identities{}}))storeBusy_=true;
+        if(loaded_&&loadedUuid_!=wantedUuid_&&!storeBusy_&&!coordinator_.ticket()){
+            loaded_=false;loadedUuid_.clear();targets_.clear();targetIds_.clear();
+            ++session_;bump();loadFailed_=false;message_="Loading MIDI mappings…";
+        }
+        if(!loaded_&&!storeBusy_&&!coordinator_.ticket()&&!loadFailed_&&sessionUuid(wantedUuid_)){
+            if(!session_)++session_;
+            if(disk_.submit(StoreJob{home_,wantedUuid_,session_,{},Registry{},Identities{}})){
+                storeBusy_=true;dirty_=true;
             }
         }
-        if(!scanBusy_&&now>=nextScan_&&submitScan())nextScan_=now+1000;
+        if(!scanBusy_&&queuedEnable_){
+            if(submitScan(*queuedEnable_)){queuedEnable_.reset();nextScan_=now+1000;}
+        }else if(!scanBusy_&&now>=nextScan_&&submitScan())nextScan_=now+1000;
         if(loaded_&&loadedUuid_==wantedUuid_&&allowed_&&epoch_&&graph_&&roster_){
             // Readback is also fenced immediately by the actual producer,
             // not just the 12 Hz UI snapshot. No stale pending input survives.
@@ -214,7 +232,9 @@ public:
                     if(coordinator_.phase()==LearnPhase::candidate)note("Already assigned. Replace or cancel.");
                 }
             }
-        }else coordinator_.fenceQueued(pump_.watermarks());
+        }else {
+            if(pump_.discard(now).fenced)note("MIDI controller disconnected or overloaded. Enable it again.");
+        }
         if(coordinator_.phase()==LearnPhase::armed&&now>=lastArmMs_&&now-lastArmMs_>30000){
             (void)coordinator_.cancel();note("MIDI Learn timed out. Try again.");
         }
@@ -225,7 +245,7 @@ public:
         const auto id=request.getProperty("requestId",{});const auto req=id.toString();
         if(!parseToken(id)||req=="0")return;
         const auto action=request.getProperty("action",{}).toString();
-        if(action=="list"){requested_=true;dirty_=true;return;}
+        if(action=="list"){requested_=true;dirty_=true;loadFailed_=false;return;}
         if(!active())return;
         auto same=[&](const char* k,uint64_t n){return parseToken(request.getProperty(k,{}))==std::optional<uint64_t>{n};};
         if(!same("expectedSessionId",session_)||!same("expectedContextEpoch",context_)||
@@ -236,21 +256,21 @@ public:
         bool ok=false;juce::String err="MIDI action unavailable.";
         if(action=="enable"){
             const auto idValue=parseToken(p.getProperty("device",{}));
-            if(idValue&&!scanBusy_&&enableRequest_.isEmpty()){
+            if(idValue&&enableRequest_.isEmpty()&&!queuedEnable_){
                 auto it=std::find_if(devices_.begin(),devices_.end(),[&](const DeviceRow& d){return d.id==*idValue&&trusted(d);});
-                if(it!=devices_.end()&&!deviceReady(it->id)&&submitScan({it->id,++generation_,it->info})){
-                    enableRequest_=req;return;
+                if(it!=devices_.end()&&!deviceReady(it->id)){
+                    queuedEnable_=DeviceJob{it->id,++generation_,it->info};enableRequest_=req;return;
                 }
             }
         }else if(action=="cancel"){
             ok=coordinator_.cancel();if(ok)note("Learning cancelled.");
-        }else if(loaded_&&loadedUuid_==wantedUuid_&&allowed_&&!storeBusy_&&!coordinator_.ticket()){
+        }else if(loaded_&&loadedUuid_==wantedUuid_&&!storeBusy_&&!coordinator_.ticket()){
             const auto mapping=parseToken(p.getProperty("mapping",{}));
             if(action=="learn"||action=="relearn"){
                 Descriptor* d=nullptr;uint64_t replace=0;
                 if(action=="learn"){if(auto t=parseToken(p.getProperty("target",{})))d=descriptor(*t);}
                 else if(mapping)for(const auto& m:coordinator_.accepted().entries())if(m.id==*mapping){d=descriptor(m.target);replace=m.id;break;}
-                if(d&&d->admitted&&coordinator_.phase()==LearnPhase::idle){
+                if(allowed_&&d&&d->admitted&&coordinator_.phase()==LearnPhase::idle){
                     ok=coordinator_.arm(d->target,pump_.watermarks(),replace);if(ok){lastArmMs_=now;note("Move your controller.");}
                 }err="Move ended or controller unavailable. Try again.";
             }else if(action=="remove"&&mapping){
@@ -274,6 +294,14 @@ public:
         for(const auto& d:devices_)if(trusted(d)){
             auto x=object();put(x,"id",token(d.id));put(x,"label",d.info.name.substring(0,128));put(x,"connected",true);put(x,"enabled",deviceReady(d.id));ds.add(x);
         }
+        if(loaded_)for(const auto& [id,info]:identities_){
+            if(ds.size()>=16)break;
+            if(std::none_of(devices_.begin(),devices_.end(),[&](const DeviceRow& d){return d.id==id&&trusted(d);})&&
+               std::any_of(coordinator_.accepted().entries().begin(),coordinator_.accepted().entries().end(),[&](const Mapping& m){return m.source.binding==id;})){
+                auto x=object();put(x,"id",token(id));put(x,"label",info.name.substring(0,128));
+                put(x,"connected",false);put(x,"enabled",false);ds.add(x);
+            }
+        }
         for(const auto& [key,d]:targets_){
             auto x=object();put(x,"id",token(d.id));put(x,"channelId",token(d.target.channel));put(x,"operation",op(d.target.param));
             put(x,"label",d.label);put(x,"admitted",loaded_&&allowed_&&d.admitted);ts.add(x);
@@ -284,10 +312,11 @@ public:
             auto x=object();put(x,"id",token(m.id));put(x,"device",token(m.source.binding));put(x,"target",token(d->id));
             put(x,"label",d->label);put(x,"hardware",juce::String(m.source.family==Family::cc?"CC ":"Note ")+juce::String(int(m.source.number))+" · Ch "+juce::String(int(m.source.channel)+1));
             put(x,"mode",binary(m.target.param)?"Toggle":"Pickup");
-            put(x,"status",!d->admitted?"Target unavailable":!deviceReady(m.source.binding)?"Disconnected":coordinator_.tracking(m.target)?"Active":"Waiting for pickup");ms.add(x);
+            put(x,"status",!d->admitted?"Target unavailable":!deviceReady(m.source.binding)?"Disconnected":coordinator_.tracking(m.source)?"Active":"Waiting for pickup");ms.add(x);
         }
         put(o,"devices",juce::var(ds));put(o,"targets",juce::var(ts));put(o,"mappings",juce::var(ms));return o;
     }
     std::vector<juce::var> takeAcks(){auto a=std::move(acks_);acks_.clear();acks_.reserve(32);return a;}
 };
+using NativeMidiHost=BasicNativeMidiHost<>;
 } // namespace armix::midi

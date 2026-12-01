@@ -72,9 +72,11 @@ class Runtime {
 public:
     Runtime(){slots_.reserve(2048);dirty_.reserve(2048);}
     uint64_t context()const noexcept{return context_;}
-    bool tracking(Target t)const noexcept{
-        for(const auto& s:slots_)if(s.map.target==t)return binary(t.param)||s.pickup.tracking();
-        return false;
+    bool tracking(Source s)const noexcept{
+        const auto it=std::lower_bound(slots_.begin(),slots_.end(),key(s),
+            [](const Slot& a,const auto& k){return key(a.map.source)<k;});
+        return it!=slots_.end()&&it->map.source==s&&
+            (binary(it->map.target.param)||it->pickup.tracking());
     }
     // Host supplies opaque runtime session token for the real native UUID.
     // A change invalidates pending events; persistent IDs are not guessed.

@@ -11,5 +11,5 @@ struct FakeEngine {
     bool setNativeBusMuteSolo(uint64_t,uint64_t,uint64_t,bool,bool){return true;}
 };
 void instantiate(armix::midi::NativeMidiHost& h,FakeEngine& e){
-    h.tick(e,{},1,true,1);h.intent({},1);h.observe({});(void)h.projection();(void)h.takeAcks();
+    h.tick(e,{},1,true,1);h.intent({},1);h.observe({},e);(void)h.projection();(void)h.takeAcks();
 }

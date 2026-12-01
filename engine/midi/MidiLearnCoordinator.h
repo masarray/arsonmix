@@ -88,7 +88,7 @@ public:
             p->last=std::max(p->last,f.sequence);
     }
     Target learningTarget()const noexcept{return learn_.target();}
-    bool tracking(Target target)const noexcept{return runtime_.tracking(target);}
+    bool tracking(Source source)const noexcept{return runtime_.tracking(source);}
     bool detach(uint64_t binding,uint64_t generation)noexcept{
         auto* p=endpoint(binding);
         if(!p||!p->online||p->generation!=generation||!runtime_.fenceEndpoint(binding,generation))return false;

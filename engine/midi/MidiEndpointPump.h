@@ -94,6 +94,19 @@ public:
             result.push_back({p->binding(),p->generation(),p->watermark()});
         return result;
     }
+    Drain discard(uint64_t monotonicMs) {
+        Drain result;coordinator_.tick(monotonicMs);
+        coordinator_.fenceQueued(watermarks());
+        result.fenced=fenceBad();
+        // Drain without interpreting old gestures during an unavailable
+        // mixer epoch. Keep a healthy connected MIDI device open.
+        size_t empty=0;
+        while(result.events<256&&empty<ports_.size()){
+            auto& p=ports_[cursor_];cursor_=(cursor_+1)%ports_.size();
+            if(p&&p->pop()){++result.events;empty=0;}else ++empty;
+        }
+        result.fenced+=fenceBad();return result;
+    }
     template<class Port> Drain drain(uint64_t context,uint64_t monotonicMs,Port& port,
                                      size_t maxEvents=256,
                                      std::chrono::microseconds budget=std::chrono::microseconds{1000}){

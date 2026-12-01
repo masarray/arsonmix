@@ -807,7 +807,7 @@ public:
                   serviceMidi();
                   midi_.intent(args,monotonicMilliseconds());
                   serviceMidi();
-                  if(midi_.active()&&!midiPollTimer_.isTimerRunning())midiPollTimer_.startTimer(10);
+                  if(midi_.active()&&!midiPollTimer_.isTimerRunning())midiPollTimer_.startTimer(midi_.cadenceMs());
               })
               .withEventListener ("arMixHotkeyIntent", [this] (juce::var args) {
                   handleNativeHotkeyIntent(args);
@@ -3995,7 +3995,7 @@ private:
     {
         if (consoleSubscribed_ && browser_.loaded){
             const auto snapshot=approvedNativeSnapshot();
-            midi_.observe(snapshot);
+            midi_.observe(snapshot,engine_);
             browser_.emitEventIfBrowserIsVisible("arMixConsoleSnapshot",snapshot);
         }
     }
@@ -4005,8 +4005,12 @@ private:
         const bool permitted=audioEngineStarted_&&mixerSessionStartupInspected_&&
             !mixerSessionRecoveryPending_&&!deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&
             !retainedOfflineFxActive_&&!engine_.isGraphSwitchPending()&&
-            !operatorOutputMuted_&&engine_.directRouteAuthorized()&&!directCallbackStalled_;
-        midi_.tick(engine_,mixerSessionId_,workspaceGeneration_,permitted,now);
+            engine_.directRouteAuthorized()&&!directCallbackStalled_;
+        // Existing mixer checkpoint owns the persistent UUID. Do not mint
+        // a competing session id in the MIDI lane or force a vendor save.
+        midi_.tick(engine_,mixerSessionId_,workspaceGeneration_,permitted,now,operatorOutputMuted_);
+        const auto cadence=midi_.cadenceMs();
+        if(midiPollTimer_.getTimerInterval()!=cadence)midiPollTimer_.startTimer(cadence);
         // Native GUI projection at the normal console cadence, ACKs promptly.
         // MIDI scalar state is read by the existing 12 Hz mixer publication.
         if(browser_.loaded&&browser_.isShowing()){
@@ -15673,7 +15677,7 @@ private:
         {
             const double snapshotStart = timing ? juce::Time::getMillisecondCounterHiRes() : 0.0;
             const auto snapshot=approvedNativeSnapshot(state);
-            midi_.observe(snapshot);
+            midi_.observe(snapshot,engine_);
             browser_.emitEventIfBrowserIsVisible("arMixConsoleSnapshot",snapshot);
             if (timing)
             {

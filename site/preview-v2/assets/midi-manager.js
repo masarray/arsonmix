@@ -14,8 +14,8 @@
    const status=make("span","am-midi-device-status"),enable=make("button","am-midi-btn","Enable");
    deviceRow.append(make("span","am-midi-legend","DEVICE"),dev,status,enable);
    const learn=make("div","am-midi-learn"), target=make("select","am-midi-select");target.setAttribute("aria-label","Mixer target");
-   const arm=make("button","am-midi-btn am-midi-primary","Learn"),cancel=make("button","am-midi-btn","Cancel");
-   learn.append(make("span","am-midi-legend","TARGET"),target,arm,cancel);
+   const arm=make("button","am-midi-btn am-midi-primary","Learn"),cancel=make("button","am-midi-btn","Cancel"),replace=make("button","am-midi-btn native-btn primary","Replace");replace.hidden=true;
+   learn.append(make("span","am-midi-legend","TARGET"),target,arm,replace,cancel);
    const notice=make("div","am-midi-notice");notice.setAttribute("role","status");notice.setAttribute("aria-live","polite");
    const tools=make("div","am-midi-tools"), search=make("input","am-midi-search");search.type="search";search.placeholder="Find mapping…";search.setAttribute("aria-label","Find mapping");
    const count=make("span","am-midi-count");tools.append(make("span","am-midi-section-label","ASSIGNMENTS"),search,count);
@@ -36,6 +36,7 @@
    function render(){
      const d=model.devices.find(x=>x.id===device);
      if(!d&&model.devices.length===1)device=model.devices[0].id;
+     else if(!d)device="";
      opts(dev,model.devices,device,"Select controller");
      const current=model.devices.find(x=>x.id===device);
      status.textContent=current?(current.connected?(current.enabled?"Ready":"Detected"):"Disconnected"):"No device";
@@ -45,6 +46,7 @@
      const remembered=target.value;opts(target,model.targets,remembered,"Select mixer control");
      arm.disabled=!!pending||model.phase!=="idle"||!target.value||!model.devices.some(x=>x.connected&&x.enabled);
      cancel.disabled=!!pending||model.phase==="idle"||model.phase==="pending";
+     replace.hidden=model.phase!=="candidate";replace.disabled=!!pending;
      arm.textContent=model.phase==="armed"?"Listening…":model.phase==="pending"?"Saving…":"Learn";
      panel.dataset.phase=model.phase;arm.classList.toggle("on",model.phase==="armed");arm.classList.toggle("primary",model.phase==="idle"&&!arm.disabled);enable.classList.toggle("on",!!current?.enabled);
      const fallback=model.phase==="armed"?"Move a fader, knob or button":model.phase==="pending"?"Saving mapping…":"Select a control, then move your hardware.";
@@ -81,6 +83,7 @@
    enable.addEventListener("click",()=>send("enable",{device}),{signal});
    arm.addEventListener("click",()=>send("learn",{target:target.value}),{signal});
    cancel.addEventListener("click",()=>send("cancel",{}),{signal});
+   replace.addEventListener("click",()=>send("replace",{}),{signal});
    relearn.addEventListener("click",()=>send("relearn",{mapping:selected}),{signal});
    remove.addEventListener("click",()=>send("remove",{mapping:selected}),{signal});
    function selectRow(e){const row=e.target.closest("tr[data-id]");if(row){selected=row.dataset.id;render();}}
