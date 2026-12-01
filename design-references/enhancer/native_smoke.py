@@ -55,9 +55,10 @@ with tempfile.TemporaryDirectory() as tmp:
    def chrome(state,color):
     power=host.locator("#power")
     assert power.get_attribute("data-fx-state")==state
-    assert power.evaluate("(e)=>{const s=getComputedStyle(e);return [s.width,s.height,s.color,s.opacity]}")==["26px","24px",color,"1"]
+    assert power.evaluate("(e)=>{const s=getComputedStyle(e);return [s.width,s.height,s.color,s.opacity]}")==["24px","24px",color,"1"]
     assert power.evaluate("(e)=>getComputedStyle(e).backgroundImage.startsWith('linear-gradient')")
-   chrome("on","rgb(118, 240, 185)")
+   chrome("on","rgb(56, 245, 104)")
+   assert host.locator(".armix-fx-caption-pair").evaluate("(g)=>{const a=g.querySelector('#power').getBoundingClientRect(),b=g.querySelector('#close').getBoundingClientRect();return Math.abs(b.left-a.right-4)<.6&&Math.abs(g.getBoundingClientRect().width-52)<.6&&a.width===24&&b.width===24}")
    assert host.locator("#close").evaluate("(e)=>{const s=getComputedStyle(e),p=getComputedStyle(e,'::after');return s.width==='24px'&&s.height==='24px'&&s.fontSize==='0px'&&p.backgroundImage.includes('data:image/svg+xml')}")
    assert host.locator(".brand b").evaluate("(e)=>getComputedStyle(e).fontFamily.includes('Georgia')")
    host.locator("#amount button").press("End")
@@ -67,7 +68,7 @@ with tempfile.TemporaryDirectory() as tmp:
    # No optimistic blackout before canonical graph readback.
    page.wait_for_function("fixture.fx.bypassed===true")
    page.wait_for_function("document.getElementById('mxNativeEnhancerHost').shadowRoot.querySelector('.unit').dataset.enabled==='false'")
-   chrome("off","rgb(233, 155, 159)")
+   chrome("off","rgb(155, 168, 174)")
    assert host.locator(".read").first.evaluate("(e)=>getComputedStyle(e).visibility==='hidden'")
    assert host.locator("#meter-l").evaluate("(e)=>getComputedStyle(e).visibility==='hidden'")
    assert host.locator(".tube-light").first.evaluate("(e)=>getComputedStyle(e).opacity==='0'")
