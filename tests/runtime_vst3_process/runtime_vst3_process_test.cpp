@@ -727,6 +727,37 @@ int main(int argc,char** argv){
         assert(newProxy->fault()==Host::Fault::none&&!newProxy->needsReprepare());
         exact(l,.5f);exact(r,-.5f);
         std::cout<<"REAL_VENDOR_LATENCY_RETURN_WITHIN_ACCEPTED_PDC_PASS\n";
+        // A latency-revoked worker can independently die before dispatching
+        // a queued parameter intent. The replacement uses the last verified
+        // checkpoint, NOT a delayed setter from the dead control generation.
+        // Real DLL shutdown, with a deterministic sticky notification at the
+        // transport boundary (same notification path as the tests above).
+        auto* lost=const_cast<RuntimeVst3Shared*>(newProxy->activeSharedForControl());
+        const auto acceptedBeforeLoss=newProxy->acceptedParameterWrites();
+        const auto rejectedBeforeLoss=newProxy->rejectedParameterWrites();
+        assert(newProxy->queueParameterOperation(gain->id,"SET_FX_PARAM_DOWN"));
+        lost->pcm.latencyChanged.store(1,std::memory_order_release);
+        lost->stopRequested.store(1,std::memory_order_release);
+        await([&]{return lost->status.load(std::memory_order_acquire)==RuntimeVst3Shared::stopped;});
+        tickNew(.125f);newProxy->serviceRecovery();
+        assert(newProxy->rejectedParameterWrites()==rejectedBeforeLoss+1);
+        await([&]{
+            newProxy->serviceRecovery();
+            assert(!newProxy->latencyReplacementRequired());
+            return newProxy->replacementOfferedForControl();
+        },20s);
+        tickNew(.125f);newProxy->serviceRecovery();readyNew();
+        for(int i=0;i<12;++i){
+            newProxy->serviceRecovery();tickNew(.125f);readyNew();
+        }
+        assert(newProxy->activeSharedForControl()!=lost);
+        assert(newProxy->fault()==Host::Fault::none&&!newProxy->needsReprepare());
+        assert(newProxy->acceptedParameterWrites()==acceptedBeforeLoss);
+        assert(newProxy->rejectedParameterWrites()==rejectedBeforeLoss+1);
+        assert(newProxy->activeSharedForControl()->controlSequence==0);
+        assert(bank.latencySamples(healthy.id)==0&&next.latencySamples(affected.id)==80);
+        exact(l,.5f);exact(r,-.5f);
+        std::cout<<"LATENCY_WORKER_LOSS_ABANDONS_UNACKNOWLEDGED_CONTROL_GENERATION_PASS\n";
     }
     std::cout<<"REAL_VST3_DLL_STATE_PCM_HANG_CRASH_REPLACEMENT_PASS worker="
              <<workerExecutable.getFullPathName()<<std::endl;

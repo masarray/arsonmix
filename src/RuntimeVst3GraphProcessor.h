@@ -326,8 +326,7 @@ public:
             return;
         }
         if(reprepare_.load(std::memory_order_acquire)){
-            freshStateReady_=false;
-            if(editorResult_==EditorResult::pending)editorResult_=EditorResult::rejected;
+            abandonControlGeneration();
             active_->requestTermination();
             if(pending_)pending_->requestTermination();
             return;
@@ -364,17 +363,10 @@ public:
         }
         if(fault()==Host::Fault::none){
             if(active_->serviceMessageHealth())serviceEditorControl();
-            else {
-                freshStateReady_=false;
-                if(editorResult_==EditorResult::pending)editorResult_=EditorResult::rejected;
-            }
+            else abandonControlGeneration();
             return;
         }
-        if(editorResult_==EditorResult::pending)editorResult_=EditorResult::rejected;
-        freshStateReady_=false;
-        if(editorCommand_==5)++rejectedParameterWrites_;
-        for(auto& p:parameters_)if(p.dirty){p.dirty=false;++rejectedParameterWrites_;}
-        editorCommand_=0;closeRequested_=false;editorWasOpen_=false;captureAfterClose_=false;
+        abandonControlGeneration();
         active_->requestTermination();
         // Persistent incompatible callbacks stay fail-silent without
         // launching workers repeatedly. A matching callback permits the
@@ -443,6 +435,18 @@ private:
         return editorCommand_==5||std::any_of(parameters_.begin(),parameters_.end(),
             [](const auto& p){return p.dirty;});
     }
+    // Unacknowledged commands belong to the dead CONTROL generation.
+    // Do not replay a setter whose delivery is unknown, even when the
+    // replacement has the same stable parameter IDs and accepted PDC.
+    // Keep the last verified binary checkpoint, never a stale Save receipt.
+    void abandonControlGeneration() noexcept {
+        if(editorResult_==EditorResult::pending)editorResult_=EditorResult::rejected;
+        freshStateReady_=false;
+        if(editorCommand_==5)++rejectedParameterWrites_;
+        for(auto& p:parameters_)if(p.dirty){p.dirty=false;++rejectedParameterWrites_;}
+        editorCommand_=0;closeRequested_=false;editorWasOpen_=false;captureAfterClose_=false;
+        latencyStateReady_=false;
+    }
     bool latencySourceCurrent() const noexcept {
         return latencyStateReady_&&active_->ready()&&!editorCommand_&&!closeRequested_&&
             !parameterWorkPending()&&!active_->shared()->editorOpen.load(std::memory_order_acquire)&&
@@ -496,9 +500,9 @@ private:
         if(!active_->serviceMessageHealth()){
             // A later independent crash follows the normal last-verified
             // checkpoint recovery policy, never claims a fresh receipt.
+            abandonControlGeneration();
             active_->requestTermination();
-            latencyFromCheckpoint_=true;editorCommand_=0;
-            if(editorResult_==EditorResult::pending)editorResult_=EditorResult::rejected;
+            latencyFromCheckpoint_=true;
             return;
         }
         if(editorCommand_==6){
@@ -556,7 +560,9 @@ private:
                     checkpointNotBefore_=Clock::now()+std::chrono::milliseconds(250);
                 }else ++rejectedParameterWrites_;
             }
-            if(receipt.result==Result::expired){active_->requestTermination();return;}
+            if(receipt.result==Result::expired){
+                abandonControlGeneration();active_->requestTermination();return;
+            }
             if(command==2&&receipt.result==Result::accepted)captureAfterClose_=true;
             const bool stateCommand=command==3||command==4;
             const bool validState=stateCommand&&receipt.result==Result::accepted&&!receipt.state.isEmpty()&&
