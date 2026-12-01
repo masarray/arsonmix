@@ -2,6 +2,7 @@
 #include "../engine/core/DynamicNativeSessionPublisher.h"
 #include "../engine/core/FxRackCatalogReplacement.h"
 #include "../engine/core/MonitorTimingEdit.h"
+#include "../engine/builtin_fx/key_control/KeyControlCore.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -183,7 +184,110 @@ static void verifyLiveDuckerCausalTiming(){
     std::puts("PASS: live causal post-fader Ducker, 1408-sample source latency, stable PDC and cycle rollback");
 }
 
+// Actual KeyControl core, not a synthetic latency-only substitute.
+// A dedicated mic-only independent MONITOR must stay at zero added PDC;
+// the same mic in MAIN aligns to the music insert's declared latency.
+static void verifyKeyControlMonitorPdc(){
+    using Core=armix::builtin_fx::key_control::Core;
+    constexpr int rate=48000, block=128;
+    constexpr double musicFrequency=.031;
+    const double shiftedFrequency=musicFrequency*std::exp2(3./12.);
+    for(bool independent:{false,true}){
+        DynamicChannelRoster roster;
+        std::array<ChannelEdit,4> edits{};
+        for(int i=0;i<4;++i){
+            auto& e=edits[i];e.kind=ChannelEdit::Kind::add;e.position=i;
+            e.role=i==2?ChannelRole::main:i==3?ChannelRole::monitor:ChannelRole::input;
+            e.format=ProcessingFormat::stereo;e.text=i==0?"MUSIC":i==1?"MIC":i==2?"MAIN":"MON";
+        }
+        const auto made=roster.edit(0,edits);assert(made.ok());
+        const auto music=made.createdIds[0],mic=made.createdIds[1],
+            main=made.createdIds[2],mon=made.createdIds[3];
+        auto send=[](ChannelId from,ChannelId to){
+            ChannelEdit e;e.kind=ChannelEdit::Kind::addSendReference;
+            e.id=from;e.target=to;e.value=1.f;return e;
+        };
+        const std::array links{send(music,main),send(mic,main),send(mic,mon)};
+        assert(roster.edit(1,links).ok());
+        struct FX {ChannelId music{};Core core;};
+        auto fx=std::make_shared<FX>();fx->music=music;assert(fx->core.prepare(rate,block));
+        const int delay=fx->core.latency();
+        assert(delay>0);
+        DynamicGraphRequest req;req.physicalInputs=4;req.maxFrames=block;
+        req.sources={{music,0,1,true},{mic,2,3,true}};
+        req.monitorLatencyPolicy=independent?MonitorLatencyPolicy::independent:MonitorLatencyPolicy::aligned;
+        DynamicNativeSessionPublisher pub;
+        DynamicNativeSessionPublisher::FxPlan plan;
+        plan.owner=fx;plan.context=fx.get();plan.deviceEpoch=71;plan.graphRevision=1;
+        plan.latency=+[](void* p,ChannelId id) noexcept {
+            auto& f=*static_cast<FX*>(p);return id==f.music?f.core.latency():0;
+        };
+        plan.render=+[](void* p,ChannelId id,float* l,float* r,int n) noexcept {
+            auto& f=*static_cast<FX*>(p);if(id==f.music)assert(f.core.process(l,r,n));
+        };
+        assert(pub.commit(roster,req,0,71,71,true,plan).ok());
+        const auto summary=pub.latencyPlanSummary(71,1);
+        assert(summary.valid&&summary.mainBeforeAlignment==delay);
+        assert(summary.monitorOutputSamples==(independent?0:delay));
+        std::array<float,block> a{},ar{},b{},br{},l{},r{},ml{},mr{};
+        const float* pins[]{a.data(),ar.data(),b.data(),br.data()};
+        int time=0;
+        for(int stage=0;stage<3;++stage){
+            double wetReal=0,wetImag=0,dryReal=0,dryImag=0;
+            if(stage==1)assert(fx->core.setKey(3));
+            if(stage==2)assert(fx->core.setKey(0));
+            for(int j=0;j<rate;j+=block){
+                const int n=std::min(block,rate-j);
+                for(int i=0;i<n;++i){
+                    const int at=time+i;
+                    a[i]=stage==0?(at==0?.25f:0.f):float(.1*std::sin(musicFrequency*at));
+                    ar[i]=-a[i];
+                    b[i]=at==0?.125f:stage==0?0.f:float(.08*std::sin(.017*at));
+                    br[i]=b[i]*.5f;
+                }
+                const auto before=allocations;
+                assert(pub.render(71,pins,4,l.data(),r.data(),n,false,
+                    [](ChannelId,float*,float*,int) noexcept{},ml.data(),mr.data()));
+                assert(allocations==before);
+                for(int i=0;i<n;++i){
+                    const int at=time+i;
+                    if(stage==0){
+                        assert(std::abs(l[i]-(at==delay?.375f:0.f))<1.e-6f);
+                        assert(std::abs(r[i]-(at==delay?-.1875f:0.f))<1.e-6f);
+                    }
+                    const int micAt=at-(independent?0:delay);
+                    const float expected=micAt==0?.125f:micAt<rate?0.f:float(.08*std::sin(.017*micAt));
+                    assert(std::abs(ml[i]-expected)<1.e-6f);
+                    assert(std::abs(mr[i]-expected*.5f)<1.e-6f);
+                    assert(std::isfinite(l[i])&&std::isfinite(r[i]));
+                    if(stage==1&&j+i>=rate/2){
+                        // Remove the known aligned mic contribution and test the music
+                        // heard at MAIN, after both pitch settling and the graph's PDC.
+                        const double phase=2.*std::acos(-1.)*(j+i-rate/2)/(rate/2-1);
+                        const double pcm=(l[i]-r[i]-.04*std::sin(.017*(at-delay)))*(.5-.5*std::cos(phase));
+                        wetReal+=pcm*std::cos(shiftedFrequency*at);
+                        wetImag+=pcm*std::sin(shiftedFrequency*at);
+                        dryReal+=pcm*std::cos(musicFrequency*at);
+                        dryImag+=pcm*std::sin(musicFrequency*at);
+                    }
+                }
+                time+=n;
+            }
+            assert(pub.latencySamples(71,1)==delay&&!fx->core.faulted());
+            if(stage==1){
+                const double wet=wetReal*wetReal+wetImag*wetImag;
+                const double dry=dryReal*dryReal+dryImag*dryImag;
+                assert(wet>10000&&dry<wet*.0001);
+                std::printf("KEYCONTROL_MAIN shifted vs original %.1f dB separation\n",10*std::log10(wet/std::max(dry,1e-24)));
+            }
+        }
+        std::printf("KEYCONTROL_REAL_PCM_PDC_PASS policy=%s music=%d monitor=%d\n",independent?"independent":"aligned",delay,summary.monitorOutputSamples);
+    }
+}
+
+
 int main(){
+    verifyKeyControlMonitorPdc();
     verifyExactHistoryAndSend();
     verifyLiveDuckerCausalTiming();
     {

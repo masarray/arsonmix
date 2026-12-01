@@ -17,6 +17,7 @@
 #include "../engine/builtin_fx/SonKuSpatialProcessor.h"
 #include "../engine/builtin_fx/DeEzzerProcessor.h"
 #include "../engine/builtin_fx/EnhancerProcessor.h"
+#include "../engine/builtin_fx/KeyControlProcessor.h"
 #if defined(ARMIX_IMMERSIB_RELEASE_CANDIDATE) && ARMIX_IMMERSIB_RELEASE_CANDIDATE
 #include "../engine/builtin_fx/ImerSipP92Processor.h"
 #endif
@@ -125,6 +126,13 @@ inline std::unique_ptr<juce::AudioProcessor> prepareNativeVocalDelayReturn(
 }
 
 inline constexpr std::array nativeBuiltInFx{
+#if defined(ARMIX_NATIVE_KEYCONTROL_CANDIDATE)
+    NativeBuiltInFx{KeyControlProcessor::catalogIdentity,"KeyControl","Utility",true,44100.,96000.,
+        "NATIVE_KEYCONTROL_HOST_UNAVAILABLE","NATIVE_KEYCONTROL_DEVICE_CHANGED",
+        "NATIVE_KEYCONTROL_UNSUPPORTED_AUDIO_FORMAT","NATIVE_KEYCONTROL_PREPARE_OR_PDC_REJECTED",
+        "NATIVE_KEYCONTROL_PREPARE_EXCEPTION","Saved KeyControl state rejected; graph unchanged",
+        prepareNativeBuiltInFx<KeyControlProcessor>},
+#endif
     NativeBuiltInFx{ChannelEqProcessor::catalogIdentity,"Parametric EQ","EQ",true,8000.,384000.,
         "NATIVE_EQ_HOST_UNAVAILABLE","NATIVE_EQ_DEVICE_CHANGED",
         "NATIVE_EQ_UNSUPPORTED_AUDIO_FORMAT","NATIVE_EQ_PREPARE_REJECTED",

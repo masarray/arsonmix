@@ -17,6 +17,22 @@ class ApprovedNativeGuiBundleTests(unittest.TestCase):
             source = bundle.build_public_pages(published)
             manifest = bundle.stage(out)
             self.assertEqual(manifest["authoritativePagesRoute"], "/preview/")
+            # KeyControl must use exactly the reviewed source, not a second skin.
+            master = ROOT / "tools/key-control/web/ArSonMix_KeyControl_V6.html"
+            resource = "assets/keycontrol-v61.html"
+            self.assertEqual((out / resource).read_bytes(), master.read_bytes())
+            self.assertEqual(bundle.sha256(master.read_bytes()), "1355ac38a4f50fe1767c05e7acecb7f7ab77af6dee44be195a7ed42a9a9aea0d")
+            self.assertIn({"path": resource, "sha256": "1355ac38a4f50fe1767c05e7acecb7f7ab77af6dee44be195a7ed42a9a9aea0d"}, manifest["files"])
+            self.assertIn('"/assets/keycontrol-v61.html"', (out / "ApprovedGuiResources.h").read_text("utf-8"))
+            self.assertFalse((source / resource).exists())
+            native_key = (out / "assets/keycontrol-native.html").read_bytes()
+            self.assertEqual(native_key.replace(b'<script src="keycontrol-native-frame.js"></script>', b'', 1), master.read_bytes())
+            for name in ("frame", "host"):
+                path = "assets/keycontrol-native-" + name + ".js"
+                self.assertEqual((out / path).read_bytes(), (master.parent / ("native-" + name + ".js")).read_bytes())
+                self.assertFalse((source / path).exists())
+                self.assertIn(path, {f["path"] for f in manifest["files"]})
+            self.assertFalse((source / "assets/keycontrol-native.html").exists())
             child = (out / "player-window.html").read_text("utf-8")
             self.assertIn('data-armix-player-window="true"', child)
             self.assertIn("assets/mixer-contextual-buttons.js", child)
@@ -212,6 +228,23 @@ class ApprovedNativeGuiBundleTests(unittest.TestCase):
             (a / "index.html").write_text("WRONG GUI", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "STALE OR WRONG APPROVED GUI BUNDLE"):
                 bundle.verify(a)
+
+    def test_keycontrol_rejects_unapproved_visual_and_resource_collision(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            source = folder / "source.html"
+            source.write_bytes(b"unapproved design")
+            with self.assertRaisesRegex(ValueError, "KeyControl V6.1 visual master SHA256 mismatch"):
+                bundle.stage_keycontrol(source, folder)
+            self.assertFalse((folder / "keycontrol-v61.html").exists())
+            master = ROOT / "tools/key-control/web/ArSonMix_KeyControl_V6.html"
+            source.write_bytes(master.read_bytes())
+            for name in ("frame", "host"):
+                (folder / ("native-" + name + ".js")).write_bytes((master.parent / ("native-" + name + ".js")).read_bytes())
+            target = bundle.stage_keycontrol(source, folder)
+            self.assertEqual(target.read_bytes(), source.read_bytes())
+            with self.assertRaisesRegex(ValueError, "resource collision"):
+                bundle.stage_keycontrol(source, folder)
 
     def test_native_binary_never_routes_to_another_renderer(self):
         cmake = (ROOT / "CMakeLists.txt").read_text("utf-8")
