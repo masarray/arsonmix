@@ -6,7 +6,12 @@ using namespace armix::midi;
 struct E {
     using MidiChannelId=uint64_t;
     unsigned writes=0;float gain=1,pan=.3f;bool mute=false,solo=true;
-    bool rackBypassed=false,globalBypassed=false,slotBypassed=false;
+    bool rackBypassed=false,globalBypassed=false,slotBypassed=false,sendOn=false;
+    float trim=1,sum=1,sendLevel=1;
+    bool setNativeInputGain(uint64_t,uint64_t,uint64_t,float g){++writes;trim=g;return true;}
+    bool setNativeWireSumGain(uint64_t,uint64_t,uint64_t,float g){++writes;sum=g;return true;}
+    bool setNativeWireGain(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t edge,float g){assert(edge==42);++writes;sendLevel=g;return true;}
+    bool setNativeWireEnabled(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t edge,bool on){assert(edge==42);++writes;sendOn=on;return true;}
     bool setGlobalFxBypassed(uint64_t ep,uint64_t rev,bool b){assert(ep==1&&rev==2);++writes;globalBypassed=b;return true;}
     bool setNativeMidiFxSlot(uint64_t ep,uint64_t rev,uint64_t id,size_t slot,uint64_t insert,bool b){assert(ep==1&&rev==2&&id==3&&slot==4&&insert==42);++writes;slotBypassed=b;return true;}
     bool bypassNativeFxRack(uint64_t ep,uint64_t rev,uint64_t id,bool b){assert(ep==1&&rev==2&&id==3);++writes;rackBypassed=b;return true;}
@@ -41,5 +46,13 @@ int main(){
     s.fxBypassAvailable=true;s.fxSlot=4;
     assert(applyScalar(e,{1,3,Param::fxSlotBypass,42},s,1)&&e.slotBypassed);
     assert(applyScalar(e,{1,3,Param::globalFxBypass},s,1)&&e.globalBypassed);
+    assert(!applyScalar(e,{1,3,Param::inputTrim},s,1));
+    s.trimAvailable=s.sumAvailable=s.sendAvailable=true;
+    assert(applyScalar(e,{1,3,Param::inputTrim},s,1)&&std::abs(20*std::log10(e.trim)-24)<1e-4);
+    assert(applyScalar(e,{1,3,Param::wireSum},s,0)&&e.sum==0);
+    const Target send{1,3,Param::sendGain,0,false,42,9};
+    assert(valid(send)&&applyScalar(e,send,s,1)&&std::abs(20*std::log10(e.sendLevel)-6)<1e-4);
+    assert(applyScalar(e,{1,3,Param::sendEnabled,0,false,42,9},s,1)&&e.sendOn);
+    assert(!valid(Target{1,3,Param::sendGain,0,false,42,3}));
     std::cout<<"MIDI canonical scalar and fader travel contracts PASS\n";
 }

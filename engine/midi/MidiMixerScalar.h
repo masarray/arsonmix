@@ -11,6 +11,8 @@ struct MixerScalar {
     bool rackBypassAvailable=false,rackBypassed=false;
     bool fxBypassAvailable=false,fxBypassed=false;
     size_t fxSlot=0;
+    bool trimAvailable=false,sumAvailable=false,sendAvailable=false,sendOn=false;
+    float trim=1,sum=1,sendLevel=1;
 };
 // Same normalized physical travel as approved console FADER_TAPER.
 // Native bus +12 dB is outside the approved physical +10 dB fader;
@@ -32,15 +34,26 @@ inline float gainFromTravel(double x) noexcept {
     }
     return static_cast<float>(std::pow(10.,.5));
 }
+inline double dbTravel(double gain,double lo,double hi)noexcept{
+    const auto db=gain>0?std::clamp(20*std::log10(gain),lo,hi):lo;return (db-lo)/(hi-lo);
+}
+inline float dbGain(double x,double lo,double hi,bool zero)noexcept{
+    if(zero&&x<=0)return 0;
+    return static_cast<float>(std::pow(10.,(lo+(hi-lo)*x)/20.));
+}
 inline double normalized(MixerScalar s,Param p) noexcept {
     switch(p){case Param::fader:return travelFromGain(s.gain);case Param::pan:return (s.pan+1.)*.5;
         case Param::mute:return s.mute?1.:0.;case Param::solo:return s.solo?1.:0.;
         case Param::fxRackBypass:return s.rackBypassAvailable?(s.rackBypassed?1.:0.):std::numeric_limits<double>::quiet_NaN();
-        case Param::fxSlotBypass:case Param::globalFxBypass:return s.fxBypassAvailable?(s.fxBypassed?1.:0.):std::numeric_limits<double>::quiet_NaN();}
+        case Param::fxSlotBypass:case Param::globalFxBypass:return s.fxBypassAvailable?(s.fxBypassed?1.:0.):std::numeric_limits<double>::quiet_NaN();
+        case Param::inputTrim:return s.trimAvailable?dbTravel(s.trim,-24,24):std::numeric_limits<double>::quiet_NaN();
+        case Param::wireSum:return s.sumAvailable?dbTravel(s.sum,-60,6):std::numeric_limits<double>::quiet_NaN();
+        case Param::sendGain:return s.sendAvailable?dbTravel(s.sendLevel,-60,6):std::numeric_limits<double>::quiet_NaN();
+        case Param::sendEnabled:return s.sendAvailable?(s.sendOn?1.:0.):std::numeric_limits<double>::quiet_NaN();}
     return 0;
 }
 inline double rawScalar(MixerScalar s,Param p) noexcept {
-    return p==Param::fader?s.gain:p==Param::pan?s.pan:normalized(s,p);
+    return p==Param::fader?s.gain:p==Param::pan?s.pan:p==Param::inputTrim&&s.trimAvailable?s.trim:p==Param::wireSum&&s.sumAvailable?s.sum:p==Param::sendGain&&s.sendAvailable?s.sendLevel:normalized(s,p);
 }
 // This is the same accepted typed engine setter used by the native GUI
 // dispatcher. No graph rebuild, device open, output arm or plugin call.
@@ -48,12 +61,17 @@ template<class Engine> bool applyScalar(Engine& e,Target t,MixerScalar s,double 
     if(!std::isfinite(x)||x<0||x>1)return false;
     if(t.param==Param::fxRackBypass&&!s.rackBypassAvailable)return false;
     if((t.param==Param::fxSlotBypass||t.param==Param::globalFxBypass)&&!s.fxBypassAvailable)return false;
-    if(std::abs(normalized(s,t.param)-x)<1e-7)return true;
+    const auto current=normalized(s,t.param);if(!std::isfinite(current))return false;
+    if(std::abs(current-x)<1e-7)return true;
     using Id=typename Engine::MidiChannelId;
     const Id id{t.channel};
     if(t.param==Param::fxRackBypass)return e.bypassNativeFxRack(s.epoch,s.graph,id,x>=.5);
     if(t.param==Param::globalFxBypass)return e.setGlobalFxBypassed(s.epoch,s.graph,x>=.5);
     if(t.param==Param::fxSlotBypass)return e.setNativeMidiFxSlot(s.epoch,s.graph,id,s.fxSlot,t.insert,x>=.5);
+    if(t.param==Param::inputTrim)return e.setNativeInputGain(s.epoch,s.graph,id,dbGain(x,-24,24,false));
+    if(t.param==Param::wireSum)return e.setNativeWireSumGain(s.epoch,s.graph,id,dbGain(x,-60,6,true));
+    if(t.param==Param::sendGain)return e.setNativeWireGain(s.epoch,s.graph,s.roster,id,t.edge,dbGain(x,-60,6,true));
+    if(t.param==Param::sendEnabled)return e.setNativeWireEnabled(s.epoch,s.graph,s.roster,id,t.edge,x>=.5);
     if(binary(t.param)){
         const bool mute=t.param==Param::mute?x>=.5:s.mute;
         const bool solo=t.param==Param::solo?x>=.5:s.solo;

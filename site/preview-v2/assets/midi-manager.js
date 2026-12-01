@@ -64,7 +64,7 @@
      const selectedTarget=model.targets.find(t=>t.id===target.value);
      const selectedMapping=model.mappings.find(m=>m.id===selected);
      const operation=selectedTarget?.operation||model.targets.find(t=>t.id===selectedMapping?.target)?.operation;
-     const discrete=!!operation&&/(MUTE|SOLO|BYPASS)$/.test(operation);
+     const discrete=!!operation&&/(MUTE|SOLO|BYPASS|SEND_ENABLED)$/.test(operation);
      encoder.disabled=!!pending||model.phase!=="idle"||discrete;
      if(discrete)encoder.value="0";
      arm.disabled=!!pending||model.phase!=="idle"||!model.targets.some(t=>t.id===target.value&&t.admitted)||!captureReady;

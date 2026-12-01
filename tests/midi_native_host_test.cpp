@@ -43,6 +43,15 @@ struct Engine {
         if(p==Param::globalFxBypass&&!i){s.fxBypassAvailable=true;s.fxBypassed=globalFx;return s;}
         return {};
     }
+    uint64_t edge=0,destination=0;float sendLevel=1;bool sendOn=false;
+    std::optional<MixerScalar> nativeMidiSendScalar(uint64_t id,uint64_t eid,uint64_t dest){
+        if(id!=channel||!edge||eid!=edge||dest!=destination)return {};
+        auto s=scalar;s.sendAvailable=true;s.sendLevel=sendLevel;s.sendOn=sendOn;return s;
+    }
+    bool setNativeInputGain(uint64_t,uint64_t,uint64_t,float g){++writes;scalar.trim=g;return true;}
+    bool setNativeWireSumGain(uint64_t,uint64_t,uint64_t,float g){++writes;scalar.sum=g;return true;}
+    bool setNativeWireGain(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t eid,float g){if(eid!=edge)return false;++writes;sendLevel=g;return true;}
+    bool setNativeWireEnabled(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t eid,bool on){if(eid!=edge)return false;++writes;sendOn=on;return true;}
     bool setGlobalFxBypassed(uint64_t ep,uint64_t rev,bool b){if(ep!=scalar.epoch||rev!=scalar.graph)return false;++writes;globalFx=b;return true;}
     bool setNativeMidiFxSlot(uint64_t ep,uint64_t rev,uint64_t id,size_t s,uint64_t i,bool b){
         if(ep!=scalar.epoch||rev!=scalar.graph||id!=channel||s!=slot||i!=insert||!i)return false;
@@ -70,6 +79,9 @@ static juce::var snapshot(Engine& e){
     put(d,"epoch",token(e.scalar.epoch));put(g,"revision",token(e.scalar.graph));put(g,"rosterRevision",token(e.scalar.roster));
     put(s,"authority","CHANNEL_ID");put(c,"callbackOwnsChannelIds",true);
     juce::Array<juce::var> ops;for(const char* op:{"SET_FADER","SET_PAN","SET_MUTE","SET_SOLO"})ops.add(juce::var(op));
+    if(e.scalar.trimAvailable)ops.add("SET_INPUT_GAIN");
+    if(e.scalar.sumAvailable)ops.add("SET_WIRE_SUM_GAIN");
+    if(e.edge){ops.add("SET_WIRE_GAIN");ops.add("SET_SEND_ENABLED");}
     put(c,"supportedOps",juce::var(ops));put(g,"capabilities",c);
     put(row,"id",token(e.channel));put(row,"name","Vocal");put(row,"role",e.mainRole?"MAIN":"INPUT");
     if(e.mainRole)put(o,"globalFxBypassed",e.globalFx);
@@ -78,6 +90,9 @@ static juce::var snapshot(Engine& e){
         juce::Array<juce::var> list;list.add(fx);put(row,"inserts",juce::var(list));}
     juce::Array<juce::var> rows;rows.add(row);
     if(e.surface)for(uint64_t i=1;i<=8;++i){auto x=object();put(x,"id",token(i));put(x,"name","Input "+token(i));put(x,"role","INPUT");rows.add(x);}
+    if(e.edge){auto x=object();put(x,"id",token(e.destination));put(x,"name","Send target");put(x,"role","GROUP");rows.add(x);
+        auto wire=object();put(wire,"edgeId",token(e.edge));put(wire,"from",token(e.channel));put(wire,"to",token(e.destination));put(wire,"primaryOutput",false);
+        juce::Array<juce::var> wires;wires.add(wire);put(g,"edges",juce::var(wires));}
     put(g,"channels",juce::var(rows));
     put(o,"graph",g);put(o,"device",d);put(o,"mixerSession",s);return o;
 }
@@ -249,6 +264,14 @@ int main(){
         Rig r(home);r.uuid="aaaaaaaa-cccc-4ccc-8ddd-eeeeeeeeeeee";r.e.surface=true;r.start();
         assert(r.mappings()==1&&bool(r.view.getProperty("bankEnabled",false)));
         r.cc(1);r.tick();assert(r.e.lastWrite==r.e.channel);
+    }
+    {
+        Rig r(home);r.uuid="cccccccc-aaaa-4ccc-8ddd-eeeeeeeeeeee";
+        r.e.edge=42;r.e.destination=99;r.e.scalar.trimAvailable=true;r.e.scalar.sumAvailable=true;r.start();
+        assert(!r.target("SET_INPUT_GAIN").isVoid()&&!r.target("SET_WIRE_SUM_GAIN").isVoid()&&!r.target("SET_WIRE_GAIN").isVoid());
+        r.learn("SET_SEND_ENABLED");r.note(127);r.note(0);r.until([&]{return r.mappings()==1&&r.phase("idle");});
+        r.note(127);r.tick();assert(r.e.sendOn&&r.e.writes==1);
+        r.note(0);r.tick();r.e.destination=100;r.tick();r.note(127);r.tick();assert(r.e.writes==1); // no retarget
     }
     // Portable export/import uses the same strict codec and never overwrites
     // an existing local mapping store or authorizes automatic driver opening.

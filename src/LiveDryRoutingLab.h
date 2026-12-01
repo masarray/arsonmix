@@ -3335,9 +3335,21 @@ public:
         using Role=armix::mixer::ChannelRole;
         if(!row||(row->role!=Role::input&&row->role!=Role::group&&row->role!=Role::fxReturn)||
            (row->role!=Role::input&&originalM4Aux(id)))return {};
-        return armix::midi::MixerScalar{ep,rev,nativeAccepted_.graph.roster.revision(),
+        armix::midi::MixerScalar s{ep,rev,nativeAccepted_.graph.roster.revision(),
             row->faderLinear,row->pan,row->role!=Role::input,row->mute,row->solo,
             nativeAccepted_.fxOwners!=nullptr,nativeAccepted_.fxOwners&&nativeAccepted_.fxOwners->rackBypassed(id)};
+        s.trimAvailable=row->role==Role::input;s.trim=row->inputGainLinear;
+        s.sumAvailable=true;s.sum=row->wireSumGainLinear;return s;
+    }
+    std::optional<armix::midi::MixerScalar> nativeMidiSendScalar(armix::mixer::ChannelId id,uint64_t edge,uint64_t dest)const noexcept{
+        const auto ep=epoch(),rev=nativeAccepted_.pcmRevision;
+        if(!nativeStructureLive_||!nativeTopologyMatches(ep,rev)||!ready())return {};
+        const auto* row=nativeAccepted_.graph.roster.find(id);if(!row)return {};
+        for(const auto& wire:row->sends)if(wire.edgeId==edge&&!wire.primaryOutput&&wire.destination.value==dest){
+            armix::midi::MixerScalar s{};s.epoch=ep;s.graph=rev;s.roster=nativeAccepted_.graph.roster.revision();
+            s.sendAvailable=true;s.sendLevel=wire.gain;s.sendOn=wire.enabled;return s;
+        }
+        return {};
     }
     // Exact current insert identity, resolved within its ChannelId at readback.
     // No slot ordinal is persisted. A missing owner never falls back to another FX.

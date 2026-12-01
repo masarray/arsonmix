@@ -8,9 +8,9 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
         uint64_t id=0;Target target;juce::String label;
         bool admitted=false,seen=false;double last=0;uint64_t revision=1;
     };
-    using Key=std::tuple<uint64_t,Param,uint64_t,bool>;
-    static Key key(Target t){return {t.channel,t.param,t.insert,t.banked};}
-    static Target target(uint64_t session,const Key& k){return {session,std::get<0>(k),std::get<1>(k),std::get<2>(k),std::get<3>(k)};}
+    using Key=std::tuple<uint64_t,Param,uint64_t,bool,uint64_t,uint64_t>;
+    static Key key(Target t){return {t.channel,t.param,t.insert,t.banked,t.edge,t.destination};}
+    static Target target(uint64_t session,const Key& k){return {session,std::get<0>(k),std::get<1>(k),std::get<2>(k),std::get<3>(k),std::get<4>(k),std::get<5>(k)};}
     static uint64_t insertToken(const juce::var& v){
         if(!v.isString())return 0;
         const auto s=v.toString();if(!s.startsWith("g5c-"))return 0;
@@ -50,8 +50,8 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
         if(fixedMapped_.count(key(t)))return {};
         return t;
     }
-    static const char* op(Param p){switch(p){case Param::fader:return "SET_FADER";case Param::pan:return "SET_PAN";case Param::mute:return "SET_MUTE";case Param::solo:return "SET_SOLO";case Param::fxRackBypass:return "SET_FX_RACK_BYPASS";case Param::fxSlotBypass:return "SET_FX_SLOT_BYPASS";case Param::globalFxBypass:return "SET_GLOBAL_FX_BYPASS";}return "";}
-    static const char* suffix(Param p){switch(p){case Param::fader:return "Fader";case Param::pan:return "Pan";case Param::mute:return "Mute";case Param::solo:return "Solo";case Param::fxRackBypass:return "FX Rack Power";case Param::fxSlotBypass:return "FX Insert Power";case Param::globalFxBypass:return "Global FX Power";}return "";}
+    static const char* op(Param p){switch(p){case Param::fader:return "SET_FADER";case Param::pan:return "SET_PAN";case Param::mute:return "SET_MUTE";case Param::solo:return "SET_SOLO";case Param::fxRackBypass:return "SET_FX_RACK_BYPASS";case Param::fxSlotBypass:return "SET_FX_SLOT_BYPASS";case Param::globalFxBypass:return "SET_GLOBAL_FX_BYPASS";case Param::inputTrim:return "SET_INPUT_GAIN";case Param::wireSum:return "SET_WIRE_SUM_GAIN";case Param::sendGain:return "SET_WIRE_GAIN";case Param::sendEnabled:return "SET_SEND_ENABLED";}return "";}
+    static const char* suffix(Param p){switch(p){case Param::fader:return "Fader";case Param::pan:return "Pan";case Param::mute:return "Mute";case Param::solo:return "Solo";case Param::fxRackBypass:return "FX Rack Power";case Param::fxSlotBypass:return "FX Insert Power";case Param::globalFxBypass:return "Global FX Power";case Param::inputTrim:return "Input Gain";case Param::wireSum:return "WIRE Sum Gain";case Param::sendGain:return "Send Level";case Param::sendEnabled:return "Send ON";}return "";}
     static const char* phase(LearnPhase p){switch(p){case LearnPhase::armed:return "armed";case LearnPhase::candidate:return "candidate";case LearnPhase::pending:return "pending";default:return "idle";}}
     void note(const juce::String& msg){message_=msg;dirty_=true;}
     void ack(const juce::String& request,bool ok,const juce::String& msg={}){
@@ -168,7 +168,8 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
             auto* d=host.descriptor(t);
             if(!host.allowed_||!host.loaded_||!d||!d->admitted)return {};
             const auto actual=host.resolved(t);if(!actual)return {};t=*actual;
-            auto s=(t.param==Param::fxSlotBypass||t.param==Param::globalFxBypass)?
+            auto s=send(t.param)?engine.nativeMidiSendScalar(typename Engine::MidiChannelId{t.channel},t.edge,t.destination):
+                (t.param==Param::fxSlotBypass||t.param==Param::globalFxBypass)?
                 engine.nativeMidiFxScalar(typename Engine::MidiChannelId{t.channel},t.param,t.insert):
                 engine.nativeMidiScalar(typename Engine::MidiChannelId{t.channel});
             if(!s||s->epoch!=host.epoch_||s->graph!=host.graph_||s->roster!=host.roster_)return {};
@@ -232,16 +233,18 @@ public:
         // IDs for live controls, durable mappings and an in-flight edit.
         std::map<Key,juce::String> liveTargets;
         std::vector<uint64_t> orderedInputs;
+        std::map<uint64_t,juce::String> names;
         const auto supported=cap.getProperty("supportedOps",{});const auto* ops=supported.getArray();
         if(ops)for(const auto& row:*arr){
             const auto id=parseToken(row.getProperty("id",{}));const auto role=row.getProperty("role",{}).toString();
             if(!id||!*id||(role!="INPUT"&&role!="GROUP"&&role!="FX_RETURN"&&role!="MAIN"))continue;
+            names.emplace(*id,row.getProperty("name",{}).toString());
             const auto channel=typename Engine::MidiChannelId{*id};
             const auto fresh=[&](const auto& s){return s&&s->epoch==epoch_&&s->graph==graph_&&s->roster==roster_;};
             if(role=="MAIN"){
                 const auto global=engine.nativeMidiFxScalar(channel,Param::globalFxBypass,0);
                 if(fresh(global)&&global->fxBypassAvailable&&snapshot.getProperty("globalFxBypassed",{}).isBool())
-                    liveTargets.emplace(Key{*id,Param::globalFxBypass,0,false},"Global FX Power");
+                    liveTargets.emplace(Key{*id,Param::globalFxBypass,0,false,0,0},"Global FX Power");
             }
             const auto inserts=row.getProperty("inserts",{});
             if(const auto* slots=inserts.getArray())for(const auto& slot:*slots){
@@ -249,17 +252,32 @@ public:
                 if(!insert||!slot.getProperty("bypassed",{}).isBool())continue;
                 const auto fx=engine.nativeMidiFxScalar(channel,Param::fxSlotBypass,insert);
                 if(fresh(fx)&&fx->fxBypassAvailable)
-                    liveTargets.emplace(Key{*id,Param::fxSlotBypass,insert,false},
+                    liveTargets.emplace(Key{*id,Param::fxSlotBypass,insert,false,0,0},
                         (row.getProperty("name",{}).toString()+" · "+slot.getProperty("name",{}).toString()+" · Power").substring(0,128));
             }
             if(role=="MAIN")continue;
             const auto live=engine.nativeMidiScalar(channel);
             if(!live||live->epoch!=epoch_||live->graph!=graph_||live->roster!=roster_)continue;
             if(role=="INPUT")orderedInputs.push_back(*id);
-            for(auto p:{Param::fader,Param::pan,Param::mute,Param::solo,Param::fxRackBypass})if(
-                p==Param::fxRackBypass?(live->rackBypassAvailable&&row.getProperty("fxRackBypassed",{}).isBool()):ops->contains(juce::var(op(p)))){
+            for(auto p:{Param::fader,Param::pan,Param::mute,Param::solo,Param::fxRackBypass,Param::inputTrim,Param::wireSum})if(
+                p==Param::fxRackBypass?(live->rackBypassAvailable&&row.getProperty("fxRackBypassed",{}).isBool()):
+                ops->contains(juce::var(op(p)))&&
+                (p!=Param::inputTrim||live->trimAvailable)&&(p!=Param::wireSum||live->sumAvailable)){
                 const auto label=(row.getProperty("name",{}).toString()+" · "+suffix(p)).substring(0,128);
-                liveTargets.emplace(Key{*id,p,0,false},label);
+                liveTargets.emplace(Key{*id,p,0,false,0,0},label);
+            }
+        }
+        const auto edges=g.getProperty("edges",{});
+        if(ops&&edges.isArray())for(const auto& edge:*edges.getArray()){
+            if(!edge.getProperty("primaryOutput",{}).isBool()||bool(edge.getProperty("primaryOutput",true)))continue;
+            const auto id=parseToken(edge.getProperty("edgeId",{})),from=parseToken(edge.getProperty("from",{})),to=parseToken(edge.getProperty("to",{}));
+            if(!id||!*id||!from||!*from||!to||!*to)continue;
+            const auto s=engine.nativeMidiSendScalar(typename Engine::MidiChannelId{*from},*id,*to);
+            if(!s||!s->sendAvailable||s->epoch!=epoch_||s->graph!=graph_||s->roster!=roster_)continue;
+            for(auto p:{Param::sendGain,Param::sendEnabled})if(ops->contains(juce::var(op(p)))){
+                const auto label=names.find(*from),destination=names.find(*to);
+                if(label==names.end()||destination==names.end())continue;
+                liveTargets.emplace(key(Target{session_,*from,p,0,false,*id,*to}),(label->second+" → "+destination->second+" · "+suffix(p)).substring(0,128));
             }
         }
         if(orderedInputs!=bankChannels_){
@@ -448,6 +466,7 @@ public:
         for(const auto& [key,d]:targets_){
             auto x=object();put(x,"id",token(d.id));put(x,"channelId",token(d.target.channel));put(x,"operation",op(d.target.param));
             if(d.target.banked)put(x,"bankSlot",int(d.target.channel));
+            if(d.target.edge){put(x,"edgeId",token(d.target.edge));put(x,"destinationId",token(d.target.destination));}
             if(d.target.insert)put(x,"insertId","g5c-"+token(d.target.insert));
             put(x,"label",d.label);put(x,"admitted",loaded_&&allowed_&&d.admitted);ts.add(x);
         }

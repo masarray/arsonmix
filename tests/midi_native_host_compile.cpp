@@ -6,6 +6,11 @@ struct FakeEngine {
     uint64_t dryRoutingLabEpoch()const{return 1;}
     uint64_t outputArmRevision()const{return 2;}
     std::optional<armix::midi::MixerScalar> nativeMidiFxScalar(MidiChannelId,armix::midi::Param,uint64_t){return {};}
+    std::optional<armix::midi::MixerScalar> nativeMidiSendScalar(MidiChannelId,uint64_t,uint64_t){return {};}
+    bool setNativeInputGain(uint64_t,uint64_t,uint64_t,float){return true;}
+    bool setNativeWireSumGain(uint64_t,uint64_t,uint64_t,float){return true;}
+    bool setNativeWireGain(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,float){return true;}
+    bool setNativeWireEnabled(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,bool){return true;}
     bool setGlobalFxBypassed(uint64_t,uint64_t,bool){return true;}
     bool setNativeMidiFxSlot(uint64_t,uint64_t,uint64_t,size_t,uint64_t,bool){return true;}
     bool bypassNativeFxRack(uint64_t,uint64_t,uint64_t,bool){return true;}

@@ -3793,6 +3793,12 @@ public:
            diagnosticRoute_.load(std::memory_order_acquire)!=armix::diagnostics::Route::normal)return {};
         return dryRoutingLab_.nativeMidiScalar(id);
     }
+    std::optional<armix::midi::MixerScalar> nativeMidiSendScalar(MidiChannelId id,uint64_t edge,uint64_t dest)const noexcept{
+        if(independent_.active()||!directFence_.permitted()||
+           routeReconfiguring_.load(std::memory_order_acquire)||
+           diagnosticRoute_.load(std::memory_order_acquire)!=armix::diagnostics::Route::normal)return {};
+        return dryRoutingLab_.nativeMidiSendScalar(id,edge,dest);
+    }
     std::optional<armix::midi::MixerScalar> nativeMidiFxScalar(MidiChannelId id,
             armix::midi::Param param,uint64_t insert) const noexcept {
         if(independent_.active()||!directFence_.permitted()||
