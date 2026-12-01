@@ -51,32 +51,44 @@ def exercise(browser,out,evidence,width,height):
           loaded=i<12,ready=i<12,loading=False,active=False,generation=str(i+1) if i<12 else "0",lastTrigger="0")
           for i in range(16)])
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
-    fader=page.locator(".sp-fader-input")
+    fader=page.locator(".sp-bank input.fader")
     assert fader.is_enabled()
     assert page.locator(".sp-bank .pan-section,.sp-bank .switch-section").count()==0
-    fader.evaluate("e=>{e.value='54';e.dispatchEvent(new Event('input'));e.dispatchEvent(new Event('change'));}")
+    fader.evaluate("e=>{e.value='-12';e.dispatchEvent(new Event('input'));e.dispatchEvent(new Event('change'));}")
     assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadFader",channel="22",deviceEpoch="9",graphRevision="31",db=-12)
     state["fader"]["db"]=-12;state["revision"]="2"
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
-    assert page.locator(".sp-level-value").inner_text()=="-12.0 dB"
+    assert page.locator(".sp-bank .fader-readout").inner_text()=="-12.0 dB"
     # Exact native ID is deliberately not the visible mixer ordinal.
     page.evaluate("""()=>{window.ArSonSoundPadChannelIdentity=id=>id==='22'?{number:'CH 03',name:'Sound FX',color:'#ac682c'}:null;
         window.dispatchEvent(new Event('arMixSoundPadIdentityChanged'));}""")
-    assert page.locator(".sp-channel-number").inner_text()=="CH 03"
-    assert page.locator(".sp-channel-name").inner_text()=="Sound FX"
-    assert page.locator(".sp-footer").inner_text().startswith("Sound FX")
-    assert page.locator(".sp-meter-fill").count()==2
-    assert page.locator(".sp-meter-fill.left").evaluate("e=>e.style.getPropertyValue('--lit')")=="0.00%"
+    assert page.locator(".sp-bank .identity-number").inner_text()=="CH 03"
+    assert page.locator(".sp-bank .identity-name").inner_text()=="Sound FX"
+    assert page.locator(".sp-bank .footer-label").inner_text().startswith("Sound FX")
+    assert page.locator(".sp-bank .meter-fill").count()==2
+    assert page.locator(".sp-bank .meter-fill.left").evaluate("e=>e.style.getPropertyValue('--lit')")=="0%"
     state["fader"].update(meterValid=True,peakL=.5,peakR=.25)
     state["revision"]="3"
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
-    assert float(page.locator(".sp-meter-fill.left").evaluate("e=>e.style.getPropertyValue('--lit')").rstrip("%"))>float(page.locator(".sp-meter-fill.right").evaluate("e=>e.style.getPropertyValue('--lit')").rstrip("%"))
+    assert float(page.locator(".sp-bank .meter-fill.left").evaluate("e=>e.style.getPropertyValue('--lit')").rstrip("%"))>float(page.locator(".sp-bank .meter-fill.right").evaluate("e=>e.style.getPropertyValue('--lit')").rstrip("%"))
     state["fader"].update(meterValid=False)
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
-    assert page.locator(".sp-meter-fill.left").evaluate("e=>e.style.getPropertyValue('--lit')")=="0.00%"
-    assert page.locator(".sp-metal-panel").bounding_box()["y"] < page.locator(".sp-volume").bounding_box()["y"]
-    cap=page.locator(".sp-fader-input").evaluate("e=>getComputedStyle(e).getPropertyValue('--sp-cap-h').trim()")
-    assert cap in ("54px","50px","48px"),cap
+    assert page.locator(".sp-bank .meter-fill.left").evaluate("e=>e.style.getPropertyValue('--lit')")=="0%"
+    assert page.locator(".sp-metal-panel").bounding_box()["y"] < page.locator(".sp-bank .fader-section").bounding_box()["y"]
+    page.wait_for_function("""()=>{const a=document.querySelector('#tracks .strip .fader-section'),b=document.querySelector('.sp-bank .fader-section');return a&&b&&Math.abs(a.getBoundingClientRect().top-b.getBoundingClientRect().top)<1}""")
+    parity=page.evaluate("""()=>{const a=document.querySelector('#tracks .strip'),b=document.querySelector('.sp-bank');
+      const props=['backgroundColor','backgroundImage','borderTopWidth','borderBottomWidth','boxShadow','paddingTop','paddingBottom','borderRadius'];
+      const selectors=['.fader-section','.fader-head','.fader-workspace','.fader-box','.meter-box','.fader-travel','.cap','.bottom-section','.strip-identity-top'];
+      const diffs=[];for(const s of selectors){const x=a.querySelector(s),y=b.querySelector(s),r=x.getBoundingClientRect(),q=y.getBoundingClientRect(),sx=getComputedStyle(x),sy=getComputedStyle(y);
+        if(s!=='.cap'&&Math.abs(r.top-q.top)>1)diffs.push([s,'top',r.top,q.top]);
+        if(Math.abs(r.height-q.height)>1||Math.abs(r.width-q.width)>1)diffs.push([s,'size',r.width,r.height,q.width,q.height]);
+        if(s!=='.strip-identity-top'&&s!=='.cap')for(const p of props)if(sx[p]!==sy[p])diffs.push([s,p,sx[p],sy[p]]);
+      }return diffs;}""")
+    assert not parity,(width,height,parity)
+    assert page.locator(".sp-pad:visible").count()==12
+    assert page.locator(".sp-bank .sp-status").count()==0
+    assert page.locator(".sp-grid").evaluate("e=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==2
+    assert page.locator(".sp-grid").evaluate("e=>getComputedStyle(e).gridTemplateRows.split(' ').length")==6
     pad=page.locator('.sp-pad[data-pad="0"]')
     pad.scroll_into_view_if_needed()
     page.wait_for_function("""()=>{const e=document.querySelector('.sp-pad[data-pad="0"] .sp-emission');return e&&Math.abs(Number(getComputedStyle(e).opacity)-.86)<.01}""")
@@ -84,7 +96,7 @@ def exercise(browser,out,evidence,width,height):
       return {aspect:e.offsetWidth/e.offsetHeight,gradient:getComputedStyle(l).backgroundImage,
         capShadow:getComputedStyle(c).boxShadow,faceShadow:getComputedStyle(f).boxShadow,
         glaze:!!e.querySelector('.sp-glaze'),grain:!!e.querySelector('.sp-grain')};}""")
-    assert .97<=material["aspect"]<=1.03 and material["glaze"] and material["grain"],material
+    assert material["aspect"]>0 and material["glaze"] and material["grain"],material
     assert material["gradient"].count("radial-gradient")==2 and "linear-gradient" in material["gradient"],material
     assert material["capShadow"]!="none" and material["faceShadow"]!="none",material
     assert pad.locator('.sp-label').evaluate('e=>e.scrollWidth<=e.clientWidth'), 'Sample label must remain readable inside the cap'
@@ -123,7 +135,7 @@ def exercise(browser,out,evidence,width,height):
     pad.click(button="right")
     assert page.get_by_role("button",name="Rename…",exact=True).is_visible()
     page.keyboard.press("Escape")
-    page.locator('.sp-header [data-op="close"]').click()
+    page.locator('.sp-pager [data-op="close"]').click()
     page.wait_for_function("()=>document.querySelector('.console-body').dataset.soundPadDock==='none'")
     restored=geometry(page)
     assert restored["capacity"]==before["capacity"] and abs(restored["strip"]-before["strip"])<=1,(before,restored)

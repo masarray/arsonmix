@@ -14,76 +14,88 @@
  const pending=new Map(),viewId=Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10)+(child?"f":"d");let serial=0,pendingTimer=null;
  function expirePending(){if(pendingTimer!==null){clearTimeout(pendingTimer);pendingTimer=null;}const now=performance.now();for(const [i,p] of pending)if(p.deadline<=now)pending.delete(i);if(pending.size)pendingTimer=setTimeout(expirePending,Math.max(1,Math.min(...[...pending.values()].map(p=>p.deadline))-now));paint();}
  function settlePending(){for(const [i,p] of pending)if(p.epoch!==model.epoch||(p.sequence&&BigInt(model.applied)>=BigInt(p.sequence))||(!p.sequence&&model.pads[i].lastTrigger!==p.lastTrigger))pending.delete(i);expirePending();}
- const root=document.createElement("aside");root.className="sp-bank";root.setAttribute("aria-label","ArSon SoundPad");root.hidden=!child;
- const header=document.createElement("div");header.className="sp-header";header.innerHTML='<span class="sp-channel-number" title="Native ChannelId">SFX</span><span class="sp-channel-name">Sound FX</span><button type="button" data-op="stop" title="Stop all samples" aria-label="Stop all samples">■</button><button type="button" data-op="dock" aria-label="'+(child?'Dock SoundPad':'Detach SoundPad')+'">'+(child?'⇥':'↗')+'</button><button type="button" data-op="close" aria-label="Close SoundPad">×</button>';
- const grid=document.createElement("div");grid.className="sp-grid";
+ const shell=window.ArSonPadsStrip;if(!shell)return;
+ const template=document.createElement("template");template.innerHTML=shell.create();
+ const root=template.content.firstElementChild;root.classList.add("sp-bank");root.removeAttribute("data-id");root.setAttribute("aria-label","ArSon SoundPad");root.hidden=!child;
+ const header=root.querySelector(".strip-identity-top");
+ header.removeAttribute("draggable");header.removeAttribute("data-action");header.removeAttribute("title");header.setAttribute("aria-label","SoundPad channel");
+ header.querySelector(".identity-number").textContent="SFX";
+ const panel=root.querySelector(".sp-metal-panel"),grid=document.createElement("div");grid.className="sp-grid";
+ const footer=root.querySelector(".footer-label .name");footer.removeAttribute("data-action");footer.removeAttribute("role");footer.removeAttribute("tabindex");footer.removeAttribute("title");
  const palette=["0 225 188","255 196 32","0 219 184","255 121 61","255 112 54","255 110 65","255 128 53","255 117 58","255 211 20","255 43 127","255 40 45","28 193 255","162 112 242","114 216 109","255 183 24","74 158 255"];
  const glyphs={wave:'<path d="M3 10v4m4-9v14m5-16v18m5-14v10m4-7v4"/>',laugh:'<circle cx="12" cy="12" r="9"/><path d="M7 13q5 8 10 0zM7 9l2-1m6 0 2 1"/>',clap:'<path d="m6 12-3-4m6 1-2-6m5 5V2m3 7 2-5m-1 8 4-3q4 3-3 10-5 5-11 0l-3-4q-1-3 2-2l4 3"/>',horn:'<path d="M3 9h5l9-5v16l-9-5H3zm17-1q4 4 0 8"/>',bell:'<path d="M4 17h16l-3-4V9a5 5 0 0 0-10 0v4zm6 3h4"/>',star:'<path d="m12 2 3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1z"/>',heart:'<path d="M12 21 3 12C-2 4 7 0 12 7 17 0 26 4 21 12z"/>',drum:'<ellipse cx="12" cy="7" rx="9" ry="4"/><path d="M3 7v10q9 8 18 0V7M4 10l4 10 4-9 4 9 4-10"/>'};
  const svg=n=>'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">'+glyphs[n]+'</svg>';
  const pads=palette.map((color,i)=>{const b=document.createElement("button");b.type="button";b.className="sp-pad";b.dataset.pad=String(i);b.style.setProperty("--rgb",color);b.innerHTML='<span class="sp-cap"><span class="sp-face"><span class="sp-emission"></span><span class="sp-glaze"></span><span class="sp-grain"></span><span class="sp-caption"><span class="sp-icon">'+svg("wave")+'</span><span class="sp-label">Pad '+(i+1)+'</span></span></span></span>';grid.append(b);return b;});
- const status=document.createElement("div");status.className="sp-status";status.setAttribute("role","status");
- // Performance area uses real available dimensions, not a hard-coded row count.
- const panel=document.createElement("div");panel.className="sp-metal-panel";
- const pager=document.createElement("div");pager.className="sp-pager";pager.innerHTML='<button type="button" aria-label="Previous pad page">‹</button><span>1 / 1</span><button type="button" aria-label="Next pad page">›</button>';
- const [prevPad,nextPad]=pager.querySelectorAll("button");const pageLabel=pager.querySelector("span");
- let padPage=0,padCapacity=16,padFrame=0;
- function drawPadPage(){const count=Math.ceil(pads.length/padCapacity);padPage=Math.max(0,Math.min(count-1,padPage));pads.forEach((b,i)=>{const hide=i<padPage*padCapacity||i>=(padPage+1)*padCapacity;if(b.hidden!==hide)b.hidden=hide;});prevPad.disabled=padPage===0;nextPad.disabled=padPage===count-1;pageLabel.textContent=(padPage+1)+" / "+count;}
- function sizePads(){padFrame=0;if(root.hidden||grid.clientWidth<=8||grid.clientHeight<=8)return;const g=vm.geometry(grid.clientWidth-8,grid.clientHeight-8,pads.length);const first=padPage*padCapacity;padCapacity=g.capacity;padPage=Math.floor(first/padCapacity);grid.style.setProperty("--sp-cols",String(g.cols));drawPadPage();}
- function queueSize(){if(!padFrame)padFrame=requestAnimationFrame(sizePads);}
+ // Fixed two columns by six rows; keep all 16 assignments on two pages.
+ const pager=document.createElement("div");pager.className="sp-pager";pager.innerHTML='<button type="button" aria-label="Previous pad page">‹</button><span>1 / 2</span><button type="button" aria-label="Next pad page">›</button><button type="button" data-op="stop" title="Stop all samples" aria-label="Stop all samples">■</button><button type="button" data-op="dock" aria-label="'+(child?'Dock SoundPad':'Detach SoundPad')+'">'+(child?'⇥':'↗')+'</button><button type="button" data-op="close" aria-label="Close SoundPad">×</button>';
+ const [prevPad,nextPad]=pager.querySelectorAll("button"),pageLabel=pager.querySelector("span");
+ let padPage=0;const padCapacity=12;
+ function drawPadPage(){const count=Math.ceil(pads.length/padCapacity);padPage=Math.max(0,Math.min(count-1,padPage));pads.forEach((b,i)=>{b.hidden=i<padPage*padCapacity||i>=(padPage+1)*padCapacity;});prevPad.disabled=padPage===0;nextPad.disabled=padPage===count-1;pageLabel.textContent=(padPage+1)+" / "+count;}
  prevPad.onclick=()=>{padPage--;drawPadPage();};nextPad.onclick=()=>{padPage++;drawPadPage();};
- panel.append(grid,pager,status);
- // Actual SFX ChannelId fader, same gain owner in docked and detached views.
- const lower=document.createElement("div");lower.className="sp-volume";
- lower.innerHTML='<div class="sp-level-head"><output class="sp-level-value">0.0 dB</output><button type="button" class="sp-clip" aria-label="Reset SoundPad clip indication" title="Reset observed clip">CLIP</button></div><div class="sp-fader-work"><div class="sp-meter" role="img" aria-label="SoundPad stereo post-fader meter unavailable"><div class="sp-meter-bars"><div class="sp-meter-lane"><div class="sp-meter-fill left"></div></div><div class="sp-meter-lane"><div class="sp-meter-fill right"></div></div></div><div class="sp-meter-scale">'+[0,-12,-24,-36,-48,-60].map(db=>'<span style="top:'+(-db/60*100)+'%">'+db+'</span>').join("")+'</div></div><div class="sp-fader-slot"><input class="sp-fader-input" type="range" min="0" max="100" step=".01" value="77" aria-label="SoundPad channel volume" disabled></div><div class="sp-fader-scale">'+vm.taper.map(([db,pct])=>'<span style="top:'+(100-pct)+'%">'+(db>0?"+":"")+db+'</span>').join("")+'</div></div><div class="sp-footer"><span>Sound FX</span><span aria-hidden="true">♫</span></div>';
- const fader=lower.querySelector(".sp-fader-input"),readout=lower.querySelector(".sp-level-value");
+ panel.append(grid,pager);drawPadPage();
+ const lower=root.querySelector(".fader-section"),fader=lower.querySelector("input.fader"),readout=lower.querySelector(".fader-readout");
+ fader.removeAttribute("data-field");fader.setAttribute("aria-label","SoundPad channel volume");fader.disabled=true;
  let dragging=false,levelTimer=null,settleTimer=null,queued=null,visual=null;
- const meter=lower.querySelector(".sp-meter"),meterFills=[...meter.querySelectorAll(".sp-meter-fill")],clip=lower.querySelector(".sp-clip");
+ const meter=lower.querySelector(".meter-box"),meterFills=[...meter.querySelectorAll(".meter-fill")],clip=lower.querySelector(".clip-indicator"),peakLamp=meter.querySelector(".peak");
+ clip.removeAttribute("data-action");clip.title="Reset observed clip";clip.setAttribute("aria-label","Reset SoundPad clip indication");
  let meterLease="",clipped=false;
- clip.onclick=()=>{clipped=false;clip.classList.remove("clipping");};
+ clip.onclick=()=>{clipped=false;clip.classList.remove("clipping");peakLamp.classList.remove("clipping");};
  function paintMeter(f){
    const key=lease(f);
-   if(meterLease!==key){meterLease=key;clipped=false;}
+   const changedLease=meterLease!==key;
+   if(changedLease){meterLease=key;clipped=false;}
    const measured=f.meterValid===true;
    if(!measured)clipped=false;
    const peaks=measured?[f.peakL,f.peakR]:[0,0];
    for(let i=0;i<2;i++){
-     const db=peaks[i]>0?20*Math.log10(peaks[i]):-60;
-     const pct=Math.max(0,Math.min(100,(db+60)/60*100));
-     const lit=pct.toFixed(2)+"%";
-     if(meterFills[i].style.getPropertyValue("--lit")!==lit)meterFills[i].style.setProperty("--lit",lit);
+     const k="soundpad:"+i;
+     if(changedLease||!measured)shell.clearMeter(meterFills[i],k);
+     if(measured)shell.meter(meterFills[i],peaks[i]>0?20*Math.log10(peaks[i]):-90,performance.now(),k);
    }
    if(measured&&peaks.some(p=>p>=1))clipped=true;
-   clip.classList.toggle("clipping",clipped);
+   clip.classList.toggle("clipping",clipped);peakLamp.classList.toggle("clipping",clipped);
    meter.setAttribute("aria-label",measured?"SoundPad stereo post-fader dBFS meter":"SoundPad stereo post-fader meter unavailable");
    const identity=window.ArSonSoundPadChannelIdentity?.(f.channel);
-   const number=header.querySelector(".sp-channel-number"),name=header.querySelector(".sp-channel-name");
-   const footer=lower.querySelector(".sp-footer span");
+   const number=header.querySelector(".identity-number"),name=header.querySelector(".identity-name");
    const label=identity?.name||"Sound FX",caption=identity?.number||(f.channel==="0"?"SFX":"ID "+f.channel);
    if(number.textContent!==caption)number.textContent=caption;
    if(name.textContent!==label)name.textContent=label;
    if(footer.textContent!==label)footer.textContent=label;
-   if(identity?.color&&/^#[0-9a-f]{6}$/i.test(identity.color)){
-     root.style.setProperty("--sp-identity-color",identity.color);
-   }else root.style.removeProperty("--sp-identity-color");
+   const color=identity?.color&&/^#[0-9a-f]{6}$/i.test(identity.color)?identity.color:"#ac682c";
+   root.style.setProperty("--track-color",color);root.style.setProperty("--ch",color);
  }
  const lease=f=>f.channel+"/"+f.deviceEpoch+"/"+f.graphRevision;
- function paintLevel(db){readout.textContent=db<=-60?"−∞ dB":db.toFixed(1)+" dB";fader.setAttribute("aria-valuetext",readout.textContent);}
+ function paintLevel(db){shell.level(root,db);fader.setAttribute("aria-valuetext",readout.textContent);}
  function flushLevel(){if(levelTimer!==null){clearTimeout(levelTimer);levelTimer=null;}const q=queued;queued=null;if(q&&q.lease===lease(model.fader)){const intent=vm.faderIntent(model,q.db);if(intent){const {action,...payload}=intent;send(action,payload);}}}
  function clearVisual(){visual=null;if(settleTimer!==null){clearTimeout(settleTimer);settleTimer=null;}}
  function settleLevel(){if(settleTimer!==null)clearTimeout(settleTimer);settleTimer=setTimeout(()=>{settleTimer=null;visual=null;syncLevel();},1500);}
  function finishLevel(){dragging=false;flushLevel();if(visual)settleLevel();}
  function cancelLevel(){dragging=false;queued=null;if(levelTimer!==null){clearTimeout(levelTimer);levelTimer=null;}clearVisual();syncLevel();}
- fader.addEventListener("pointerdown",()=>{dragging=true;});
- fader.addEventListener("input",()=>{const db=Math.round(vm.fromTravel(Number(fader.value))*10)/10;visual={db,lease:lease(model.fader)};paintLevel(db);queued=visual;if(levelTimer===null)levelTimer=setTimeout(flushLevel,50);});
- fader.addEventListener("change",finishLevel);fader.addEventListener("pointerup",finishLevel);fader.addEventListener("pointercancel",cancelLevel);fader.addEventListener("blur",finishLevel);
- function syncLevel(){const f=model.fader,key=lease(f);if(visual&&visual.lease!==key){clearVisual();queued=null;dragging=false;}if(visual&&!dragging&&Math.abs(visual.db-f.db)<.11)clearVisual();fader.disabled=f.channel==="0";if(!dragging&&!visual){const val=String(vm.toTravel(f.db));if(fader.value!==val)fader.value=val;paintLevel(f.db);}}
- root.append(header,panel,lower);
- if(typeof ResizeObserver==="function"){const observer=new ResizeObserver(queueSize);observer.observe(grid);}
- if(child){document.body.classList.add("sp-child");document.body.append(root);}else{const master=document.getElementById("master");if(!master)return;master.before(root);}
+ // Canonical rail geometry and taper, independent of console gesture delegation.
+ const box=lower.querySelector(".fader-box"),travel=box.querySelector(".fader-travel");
+ let pointer=null,unity=false;
+ function inputLevel(db){db=Math.round(db*10)/10;visual={db,lease:lease(model.fader)};paintLevel(db);queued=visual;if(levelTimer===null)levelTimer=setTimeout(flushLevel,50);}
+ function fromPointer(e){const r=travel.getBoundingClientRect();if(r.height<=0)return;const y=e.clientY-r.top;let db=vm.fromTravel(100*(1-y/r.height));if(!e.altKey&&Math.abs(y-r.height*(1-vm.toTravel(0)/100))<=(unity?12:7)){db=0;unity=true;}else unity=false;inputLevel(db);}
+ box.addEventListener("pointerdown",e=>{e.stopPropagation();if(e.button!==0||fader.disabled)return;e.preventDefault();fader.focus({preventScroll:true});pointer=e.pointerId;dragging=true;unity=false;box.setPointerCapture?.(pointer);fromPointer(e);});
+ box.addEventListener("pointermove",e=>{if(pointer===e.pointerId){e.stopPropagation();fromPointer(e);}});
+ box.addEventListener("pointerup",e=>{if(pointer===e.pointerId){e.stopPropagation();fromPointer(e);pointer=null;finishLevel();}});
+ box.addEventListener("pointercancel",e=>{if(pointer===e.pointerId){pointer=null;cancelLevel();}});
+ box.addEventListener("lostpointercapture",e=>{if(pointer===e.pointerId){pointer=null;cancelLevel();}});
+ fader.addEventListener("input",e=>{e.stopPropagation();inputLevel(Number(fader.value));});
+ fader.addEventListener("change",e=>{e.stopPropagation();finishLevel();});fader.addEventListener("blur",finishLevel);
+ function syncLevel(){const f=model.fader,key=lease(f);if(visual&&visual.lease!==key){clearVisual();queued=null;dragging=false;pointer=null;}if(visual&&!dragging&&Math.abs(visual.db-f.db)<.11)clearVisual();fader.disabled=f.channel==="0";if(!dragging&&!visual)paintLevel(f.db);}
+ // No existing mixer action may interpret this projection as a separate track.
+ for(const event of ["click","dblclick","keydown","keyup","contextmenu"])root.addEventListener(event,e=>e.stopPropagation());
+ if(child){document.body.classList.add("sp-child");const console=document.createElement("div");console.className="console-body";console.dataset.density="comfort";console.append(root);document.body.append(console);}else{const master=document.getElementById("master");if(!master)return;master.before(root);}
+ // Canonical fader may expand in collapsed layouts. Observe the actual adjacent
+ // strip and match its section height; no independent height heuristic.
+ let reference=null,alignmentObserver=null;
+ function align(){if(child||root.hidden)return;const neighbor=body.querySelector("#tracks .strip .fader-section")||body.querySelector("#master .fader-section");if(!neighbor)return;if(reference!==neighbor){alignmentObserver?.disconnect();reference=neighbor;alignmentObserver?.observe(neighbor);}const h=neighbor.getBoundingClientRect().height;if(h>0)root.style.setProperty("--sp-aligned-fader-h",h+"px");}
+ if(!child&&typeof ResizeObserver==="function"){alignmentObserver=new ResizeObserver(align);alignmentObserver.observe(body);new MutationObserver(align).observe(document.getElementById("tracks"),{childList:true});}
  let toggle=null;if(!child){toggle=document.createElement("button");toggle.type="button";toggle.className="tool";toggle.textContent="SoundPad";toggle.setAttribute("aria-expanded","false");toolbar.append(toggle);}
  const menu=document.createElement("div");menu.className="sp-menu";menu.hidden=true;menu.setAttribute("role","dialog");menu.setAttribute("aria-label","SoundPad options");document.body.append(menu);
  function paint(){
-   const hide=!opened||(!child&&model.detached);if(root.hidden!==hide){root.hidden=hide;if(hide){cancelLevel();}else queueSize();if(!child){body.classList.toggle("soundpad-open",!hide);window.dispatchEvent(new Event("resize"));}}
+   const hide=!opened||(!child&&model.detached);if(root.hidden!==hide){root.hidden=hide;if(hide){cancelLevel();}else requestAnimationFrame(align);if(!child){body.classList.toggle("soundpad-open",!hide);window.dispatchEvent(new Event("resize"));}}
    if(toggle)toggle.setAttribute("aria-expanded",String(opened));
    syncLevel();paintMeter(model.fader);
    pads.forEach((b,i)=>{const p=model.pads[i],label=b.querySelector(".sp-label"),icon=b.querySelector(".sp-icon");
@@ -94,14 +106,14 @@
      if(b.title!==title){b.title=title;b.setAttribute("aria-label",title);}
      if(b.getAttribute("aria-pressed")!==String(p.active))b.setAttribute("aria-pressed",String(p.active));
    });
-   const msg=model.error||(!native?"Desktop app required":!model.pads.some(p=>p.loaded)?"Click a pad to load a sample":!model.routed?"Connect verified MAIN · play loaded pad":"Right-click to configure");
-   if(status.textContent!==msg)status.textContent=msg;
+   // Diagnostic detail only on hover, never a permanent text row.
+   grid.title=model.error||"";
  }
  function releaseAll(){pressed.clear();pointerIds.clear();keys.clear();paint();}
  function hit(i){pressed.add(i);paint();const command=vm.trigger(model,i);
    if(command&&native){const requestId="soundpad-trigger-"+viewId+"-"+(++serial);pending.set(i,{id:requestId,epoch:model.epoch,lastTrigger:model.pads[i].lastTrigger,sequence:null,deadline:performance.now()+1500});expirePending();backend.emitEvent("arMixAction",{...command,requestId});}
    else if(native&&!model.pads[i].loaded&&!model.pads[i].loading)send("soundPadLoad",{pad:i});
-   else status.textContent=model.pads[i].loading?"Preparing sample…":"Sample not ready · right-click to replace";
+   else pads[i].title=model.pads[i].loading?"Preparing sample…":"Sample not ready";
  }
  function closeMenu(focus=false){const old=menuPad;menuPad=-1;menu.hidden=true;menu.replaceChildren();if(focus&&old>=0)pads[old].focus();}
  function menuButton(label,fn){const b=document.createElement("button");b.type="button";b.textContent=label;b.onclick=fn;menu.append(b);return b;}
@@ -127,13 +139,13 @@
  document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!menu.hidden){e.preventDefault();closeMenu(true);}});
  function open(value){opened=value;closeMenu();releaseAll();if(value)send("soundPadQuery");else {pending.clear();expirePending();send("soundPadUnsubscribe");}paint();}
  if(toggle)toggle.onclick=()=>{if(model.detached){send("soundPadDetach");return;}open(!opened);};
- if(child)header.addEventListener("pointerdown",e=>{if(e.button===0&&!e.target.closest("button")&&native)backend.emitEvent("arMixSoundPadWindowDrag",{});});
- header.addEventListener("click",e=>{const op=e.target.closest("button")?.dataset.op;if(op==="stop")send("soundPadStopAll");if(op==="dock")send(child?"soundPadDock":"soundPadDetach");if(op==="close"){if(child)send("soundPadDock");else open(false);}});
+ if(child)header.addEventListener("pointerdown",e=>{if(e.button===0&&native)backend.emitEvent("arMixSoundPadWindowDrag",{});});
+ pager.addEventListener("click",e=>{const op=e.target.closest("button")?.dataset.op;if(op==="stop")send("soundPadStopAll");if(op==="dock")send(child?"soundPadDock":"soundPadDetach");if(op==="close"){if(child)send("soundPadDock");else open(false);}});
  if(native){
    backend.addEventListener("arMixSoundPadState",raw=>{const next=vm.accept(model,raw);if(next!==model){model=next;if(model.error&&!dragging){clearVisual();queued=null;}settlePending();}});
    backend.addEventListener("arMixSoundPadAck",ack=>{for(const [i,p] of pending)if(p.id===ack?.requestId){if(ack.ok===true&&typeof ack.sequence==="string"&&/^[1-9][0-9]{0,19}$/.test(ack.sequence))p.sequence=ack.sequence;else pending.delete(i);settlePending();break;}});
    if(child){backend.emitEvent("arMixSoundPadWindowReady",{});send("soundPadQuery");}
  }
  window.addEventListener("arMixSoundPadIdentityChanged",()=>{if(!root.hidden)paintMeter(model.fader);});
- paint();queueSize();
+ paint();requestAnimationFrame(align);
 })();
