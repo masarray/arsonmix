@@ -52,6 +52,11 @@ class Runtime {
         dirty_.erase(std::remove_if(dirty_.begin(),dirty_.end(),[&](size_t i){
             return slots_[i].map.source.binding==binding;}),dirty_.end());
     }
+    void resetSource(Source source) noexcept {
+        for(auto& s:slots_)if(s.map.source==source)reset(s);
+        dirty_.erase(std::remove_if(dirty_.begin(),dirty_.end(),[&](size_t i){
+            return slots_[i].map.source==source;}),dirty_.end());
+    }
     template<class Port> void write(Slot& s,ControlWrite cmd,Port& port){
         const auto* ep=endpoint(cmd.binding);
         if(!ep||ep->generation!=cmd.generation||context_!=cmd.context||
@@ -110,9 +115,9 @@ public:
     }
     // Learn coordinator uses suppression until gesture release/settle.
     void suppress(std::optional<Source> s) noexcept {
-        if(suppressed_)resetEndpoint(suppressed_->binding);
+        if(suppressed_)resetSource(*suppressed_);
         suppressed_=s;
-        if(suppressed_)resetEndpoint(suppressed_->binding);
+        if(suppressed_)resetSource(*suppressed_);
     }
     template<class Port> void flush(Port& port){
         for(auto i:dirty_){

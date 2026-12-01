@@ -49,5 +49,18 @@ int main(){
     assert(!r.setContext(1,1));assert(!r.setContext(2,2));assert(r.setContext(2,3));
     assert(!r.publish(maps,1,3)&&!r.publish(maps,2,3));
     r.receive({m,2,8,0},3,p);r.receive({m,2,9,127},3,p);assert(p.writes==7);
+    // Learning a button must not reset another fader on the same device.
+    Runtime independent;FakePort q;
+    assert(independent.setContext(1,1)&&independent.publish(maps,1,1)&&independent.connect(1,1));
+    independent.receive({f,1,1,0},1,q);
+    independent.receive({f,1,2,32},1,q);
+    independent.flush(q);
+    assert(q.writes==1);
+    independent.suppress(m);
+    independent.receive({f,1,3,127},1,q);independent.flush(q);
+    assert(q.writes==2&&q.a.value==1);
+    independent.suppress({});
+    independent.receive({f,1,4,0},1,q);independent.flush(q);
+    assert(q.writes==3&&q.a.value==0);
     std::cout<<"MIDI runtime admission, pickup and context contracts PASS\n";
 }

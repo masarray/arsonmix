@@ -84,7 +84,7 @@
    function selectRow(e){const row=e.target.closest("tr[data-id]");if(row){selected=row.dataset.id;render();}}
    tbody.addEventListener("click",selectRow,{signal});
    tbody.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();selectRow(e);}},{signal});
-   panel.addEventListener("keydown",e=>{if(e.key==="Escape"&&model.phase!=="idle"){e.preventDefault();send("cancel",{});}},{signal});
+   document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!pending&&(model.phase==="armed"||model.phase==="candidate")){e.preventDefault();e.stopPropagation();send("cancel",{});}},{signal,capture:true});
    const unsub=transport.subscribe(raw=>{if(signal.aborted)return;const next=vm.accept(model,raw);if(next!==model){model=next;render();}});
    function dispose(){if(signal.aborted)return;abort.abort();if(typeof unsub==="function")unsub();rows.clear();panel.remove();}
    close.addEventListener("click",()=>{if(pending||model.phase==="pending"){notice.textContent="Wait for the current host transaction to finish.";return;}if(model.phase==="armed"||model.phase==="candidate"){send("cancel",{});return;}dispose();transport.onClose?.();},{signal});
