@@ -2457,7 +2457,9 @@ public:
     SoundPadRuntime::Receipt soundPadStop(std::size_t pad) noexcept {return soundPad_.stop(pad);}
     void soundPadStopAll() noexcept {soundPad_.stopAll();}
     void soundPadCollect() noexcept {soundPad_.collect();}
-    std::size_t soundPadAvailableBytes() noexcept {soundPad_.collect();return soundPad_.availableBytes();}
+    bool soundPadPreparationBudget(std::uint64_t ep,std::size_t& bytes) noexcept {
+        return soundPad_.preparationBudget(ep,bytes);
+    }
     juce::String loadPlayerMusic(const juce::File& file,
                                  double cueIn=0.,double cueOut=0.) {
         if(!file.existsAsFile())return "Music file is missing";

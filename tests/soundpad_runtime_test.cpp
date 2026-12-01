@@ -56,7 +56,11 @@ int main(){
     assert(first.result==Result::accepted&&tight.ownedBytes()==1024);
     assert(tight.render(l.data(),rr.data(),64));
     tight.invalidate();tight.collect();assert(tight.ownedBytes()==1024);
-    assert(tight.render(l.data(),rr.data(),64));tight.collect();assert(tight.ownedBytes()==0);
+    std::size_t available=123;
+    assert(!tight.preparationBudget(tight.epoch(),available)&&available==123);
+    assert(tight.render(l.data(),rr.data(),64));
+    assert(tight.preparationBudget(tight.epoch(),available)&&available==1024&&tight.ownedBytes()==0);
+    assert(!tight.preparationBudget(tight.epoch()-1,available));
     auto next=clip();assert(tight.assign(0,next,tight.epoch()).result==Result::accepted);
     assert(tight.render(l.data(),rr.data(),64));
     assert(tight.trigger(0,first.sequence,1.f).result==Result::stale);
@@ -84,6 +88,26 @@ int main(){
         assert(sealed.render(l.data(),rr.data(),64));
         sealed.collect();
         assert(sealed.assign(0,nextPrepared,sealed.epoch()).result==Result::accepted&&!nextPrepared);
+    }
+    // Retired leases can outlive the first epoch ACK if pending old
+    // commands exceed the callback's bounded drain.
+    {
+        Runtime banked(2048,4);
+        auto x=clip();auto old=banked.assign(0,x);
+        assert(old.result==Result::accepted);
+        assert(banked.render(l.data(),rr.data(),64));
+        for(std::size_t i=0;i<Runtime::maxPerBlock+1;++i)
+            assert(banked.trigger(0,old.sequence,1.f).result==Result::accepted);
+        auto y=clip();assert(banked.assign(0,y).result==Result::accepted);
+        banked.invalidate();
+        std::size_t bytes=0;
+        assert(!banked.preparationBudget(banked.epoch(),bytes));
+        assert(banked.render(l.data(),rr.data(),64));
+        assert(!banked.preparationBudget(banked.epoch(),bytes));
+        assert(banked.render(l.data(),rr.data(),64));
+        assert(banked.preparationBudget(banked.epoch(),bytes)&&bytes==2048);
+        banked.invalidate();
+        assert(banked.preparationBudget(banked.epoch(),bytes)&&bytes==2048);
     }
     Runtime concurrent(128*1024,4);std::atomic<bool> done{false};
     std::thread audio([&]{std::array<float,64> x{},y{};while(!done.load())concurrent.render(x.data(),y.data(),64);for(int i=0;i<8;++i)concurrent.render(x.data(),y.data(),64);});

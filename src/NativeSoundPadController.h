@@ -3,6 +3,7 @@
 #include "LiveAudioEngine.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <future>
+#include <optional>
 #include <chrono>
 #include <cmath>
 #include <array>
@@ -49,7 +50,7 @@ public:
     }
     bool load(std::size_t pad,const juce::File& file) {
         if(pad>=padCount||file==juce::File{})return false;
-        if(load_.valid()){setError("Another sample is preparing");return false;}
+        if(preparing()){setError("Another sample is preparing");return false;}
         if(!start(pad,file,true)){setError("Unable to prepare sample");return false;}
         return true;
     }
@@ -119,7 +120,7 @@ public:
             return true;
         }
         if(action=="soundPadClear"){
-            if(load_.valid()&&jobPad_==i){setError("Sample preparing; retry Clear");return false;}
+            if(preparing()&&jobPad_==i){setError("Sample preparing; retry Clear");return false;}
             if(engine_.soundPadClear(i).result!=Runtime::Result::accepted){setError("Clear queue busy");return false;}
             p=Pad{};dirty();return true;
         }
@@ -154,8 +155,13 @@ public:
         const auto ep=engine_.soundPadEpoch();
         if(lastEpoch_!=ep){lastEpoch_=ep;changed();}
         if(load_.valid()&&load_.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+            try {staged_.emplace(load_.get());}
+            catch(...){setError("Sample preparation failed; previous assignment preserved");changed();}
+        }
+        if(staged_){
+            bool complete=true;
             try {
-                auto r=load_.get();auto& p=pads_[jobPad_];
+                auto& r=*staged_;auto& p=pads_[jobPad_];
                 if(r.error.isNotEmpty())setError(r.error);
                 else if(jobOffline_){
                     // Validated file selected without a live device. Commit only
@@ -167,7 +173,10 @@ public:
                 else if(jobEpoch_!=ep||jobRate_!=engine_.soundPadRate())setError("Audio device changed; sample preserved");
                 else {
                     const auto receipt=engine_.soundPadAssign(jobPad_,r.clip,jobEpoch_,jobRate_);
-                    if(receipt.result!=Runtime::Result::accepted)setError("PCM budget or queue rejected sample; previous assignment preserved");
+                    if(receipt.result==Runtime::Result::full){
+                        // Retry admission of the same validated PCM, not disk decode.
+                        complete=false;
+                    }else if(receipt.result!=Runtime::Result::accepted)setError("PCM budget or queue rejected sample; previous assignment preserved");
                     else {
                         p.generation=receipt.sequence;p.preparedEpoch=jobEpoch_;
                         if(jobManual_)commitFile(p);
@@ -175,13 +184,14 @@ public:
                     }
                 }
             }catch(...){setError("Sample preparation failed; previous assignment preserved");}
-            changed();
+            if(complete){staged_.reset();changed();}
         }
-        if(!load_.valid()&&engine_.soundPadRate()>0){
+        if(!preparing()&&engine_.soundPadRate()>0){
             for(std::size_t i=0;i<padCount;++i){
                 auto& p=pads_[i];
                 if(p.file!=juce::File{}&&p.preparedEpoch!=ep&&p.attemptedEpoch!=ep){
-                    p.attemptedEpoch=ep;start(i,p.file,false);break;
+                    if(start(i,p.file,false))p.attemptedEpoch=jobEpoch_;
+                    break;
                 }
             }
         }
@@ -232,7 +242,7 @@ public:
             row->setProperty("gain",static_cast<double>(p.gain));
             row->setProperty("loaded",p.file!=juce::File{});
             row->setProperty("ready",ready(i));
-            row->setProperty("loading",load_.valid()&&jobPad_==i);
+            row->setProperty("loading",preparing()&&jobPad_==i);
             row->setProperty("active",status_.epoch==engine_.soundPadEpoch()&&(status_.active&(1u<<i))!=0);
             row->setProperty("generation",decimal(p.generation));
             row->setProperty("lastTrigger",decimal(status_.lastTrigger[i]));
@@ -276,13 +286,18 @@ private:
         return p.generation&&p.preparedEpoch==engine_.soundPadEpoch()&&
             status_.epoch==p.preparedEpoch&&status_.applied>=p.generation;
     }
+    bool preparing()const noexcept{return load_.valid()||staged_.has_value();}
     bool start(std::size_t pad,const juce::File& file,bool manual){
         const auto epoch=engine_.soundPadEpoch();const auto deviceRate=engine_.soundPadRate();
-        const bool offline=manual&&deviceRate==0;
-        const auto rate=offline?48000:deviceRate;
-        if(rate<8000||rate>192000||epoch!=engine_.soundPadEpoch()||load_.valid())return false;
+        if(preparing())return false;
+        std::size_t available=0;
+        const bool budgetReady=deviceRate>0&&engine_.soundPadPreparationBudget(epoch,available);
+        const bool offline=manual&&!budgetReady;
+        if(!offline&&!budgetReady)return false;
+        const auto rate=deviceRate>0?deviceRate:48000;
+        if(rate<8000||rate>192000||epoch!=engine_.soundPadEpoch())return false;
+        if(offline)available=Runtime::nativeBankBudget;
         try{
-            const auto available=offline?Runtime::nativeBankBudget:engine_.soundPadAvailableBytes();
             auto next=std::async(std::launch::async,[file,rate,available,offline]{return decode(file,rate,available,offline);});
             jobPad_=pad;jobFile_=file;jobEpoch_=epoch;jobRate_=rate;jobManual_=manual;jobOffline_=offline;
             load_=std::move(next);changed();return true;
@@ -383,7 +398,7 @@ private:
     std::uint64_t lastEpoch_=0,revision_=1,jobEpoch_=0,lastAdmittedSequence_=0;
     std::size_t jobPad_=0;int jobRate_=0;bool jobManual_=false,jobOffline_=false,routed_=false;
     juce::File jobFile_;juce::String error_;
-    std::future<Loaded> load_;std::future<bool> save_;
+    std::future<Loaded> load_;std::optional<Loaded> staged_;std::future<bool> save_;
     bool dirty_=false,writable_=true;std::chrono::steady_clock::time_point dirtyAt_{};
 };
 } // namespace armix::soundpad

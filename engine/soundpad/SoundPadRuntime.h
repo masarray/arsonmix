@@ -129,6 +129,17 @@ public:
     }
     std::size_t ownedBytes() const noexcept {return owned_;}
     std::size_t availableBytes() const noexcept {return budget_-owned_;}
+    // Old device-rate leases are a temporary shortage, not a failed load.
+    // CONTROL only, no wait; an empty bank can prepare before callback ACK.
+    bool preparationBudget(std::uint64_t expectedEpoch,std::size_t& bytes) noexcept {
+        if(expectedEpoch!=epoch())return false;
+        collect();
+        for(const auto& l:leases_)
+            if(l.data&&l.epoch!=expectedEpoch)return false;
+        if(expectedEpoch!=epoch())return false;
+        bytes=availableBytes();
+        return true;
+    }
     // Bounded snapshot; false means retry on the next normal CONTROL pass.
     bool status(Status& out) const noexcept {
         const auto before=statusVersion_.load();if(before&1)return false;
@@ -222,14 +233,14 @@ private:
         const auto bytes=(validated.data_->left.capacity()+validated.data_->right.capacity())*sizeof(float);
         const auto seq=next_++;
         retire(pad,seq);
-        slot->data=std::move(validated.data_);slot->bytes=bytes;slot->retireAt=0;
+        slot->data=std::move(validated.data_);slot->bytes=bytes;slot->retireAt=0;slot->epoch=ep;
         owned_+=bytes;current_[pad]=slot;generation_[pad]=seq;assignmentEpoch_[pad]=ep;
         push({Kind::assign,pad,seq,seq,ep,{slot->data->left.data(),slot->data->right.data(),slot->data->left.size()},1.f});
         return {Result::accepted,seq};
     }
     enum class Kind {assign,trigger,stop};
     struct Command {Kind kind=Kind::assign;std::size_t pad=0;std::uint64_t seq=0,generation=0,epoch=0;ClipView clip{};float gain=1.f;};
-    struct Lease {std::unique_ptr<Clip> data;std::size_t bytes=0;std::uint64_t retireAt=0;};
+    struct Lease {std::unique_ptr<Clip> data;std::size_t bytes=0;std::uint64_t retireAt=0,epoch=0;};
     struct Assignment {ClipView clip{};std::uint64_t generation=0;};
     bool room() const noexcept {return write_.load(std::memory_order_relaxed)-read_.load(std::memory_order_acquire)<capacity;}
     void push(Command c) noexcept {const auto w=write_.load(std::memory_order_relaxed);commands_[w%capacity]=c;write_.store(w+1,std::memory_order_release);}
