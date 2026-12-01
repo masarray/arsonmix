@@ -10,10 +10,10 @@ const revision=v=>v==="0"||id(v);
 const validParams=p=>p&&["amount","bass","body","detail","width"].every(k=>Number.isFinite(p[k])&&p[k]>=0&&p[k]<=1)&&Number.isFinite(p.trimDb)&&p.trimDb>=-12&&p.trimDb<=6&&typeof p.smart==="boolean";
 function context(track,slot){
  const n=window.__ARMIX_NATIVE_M2__,view=n?.fxEditorState?.(),channelId=n?.nativeIdFor?.(track);
- if(!(view?.admitted||view?.logical)||view.retained||!id(channelId)||(!view.logical&&!id(view.device?.epoch))||!id(view.graph?.revision)||!Number.isInteger(slot)||slot<0||slot>=8)return null;
+ if(!(view?.admitted||view?.logical)||view.retained||!id(channelId)||(view.logical?typeof view.workspaceToken!=="string"||!view.workspaceToken:!id(view.device?.epoch))||!id(view.graph?.revision)||!Number.isInteger(slot)||slot<0||slot>=8)return null;
  const row=view.graph.channels?.find(c=>c.id===channelId),fx=row?.inserts?.[slot];
- if(!fx||fx.catalogId!==catalog||typeof fx.id!=="string"||!fx.id||typeof fx.bypassed!=="boolean"||typeof row.fxRackBypassed!=="boolean"||typeof view.raw?.globalFxBypassed!=="boolean")return null;
- const upstream=view.raw.globalFxBypassed||row.fxRackBypassed;
+ if(!fx||fx.catalogId!==catalog||typeof fx.id!=="string"||!fx.id||typeof fx.bypassed!=="boolean"||typeof row.fxRackBypassed!=="boolean"||(!view.logical&&typeof view.raw?.globalFxBypassed!=="boolean"))return null;
+ const upstream=view.raw?.globalFxBypassed===true||row.fxRackBypassed;
  return {binding:{channelId,deviceEpoch:view.logical?"0":view.device.epoch,graphRevision:view.graph.revision,instanceId:fx.id,slot,...(view.logical?{workspaceToken:view.workspaceToken}:{})},enabled:!upstream&&!fx.bypassed,canToggle:!upstream};
 }
 const root=document.createElement("div");root.id="mxNativeEnhancerHost";root.hidden=true;

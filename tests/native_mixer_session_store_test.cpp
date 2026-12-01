@@ -385,6 +385,22 @@ static void nativeDeviceRecovery() {
     std::vector<BinaryState> blobs{binary};
     juce::AudioPluginFormatManager formats;
     {
+        // Historical state: first slot has no durable identity, later slot
+        // owns exactly the ID the fresh allocator would otherwise issue.
+        auto mixed=verified;auto channels=mixed.roster.channels();
+        channels.front().insertCatalogIds.push_back(eqId);
+        assert(mixed.roster.restoreExact(mixed.acceptedRevision,channels));
+        auto second=mixed.inserts.front();second.slot=1;
+        using Owner=armix::mixer::LiveChannelFxGraph::FxInstance;
+        second.instanceId="g5c-"+juce::String(static_cast<juce::int64>(Owner::nextId.load()));
+        mixed.inserts.push_back(second);
+        MixerSessionDocument decoded;assert(Codec::decode(Codec::encode(mixed),decoded));
+        std::shared_ptr<DynamicChannelFxLeaseBank> restored;
+        assert(NativeMixerSessionFxRestore::prepare(decoded,blobs,formats,48000.,480,1,1,restored).isEmpty());
+        const auto* first=restored->ownerForControl({1},0);const auto* durable=restored->ownerForControl({1},1);
+        assert(first&&durable&&*first&&*durable&&(*first)->instanceId!=second.instanceId&&(*durable)->instanceId==second.instanceId);
+    }
+    {
         LiveDryRoutingLab fresh;
         fresh.prepareDevice(&device);
         assert(fresh.startUnpatchedSession(true,false,0,formats,48000.,480).isEmpty());

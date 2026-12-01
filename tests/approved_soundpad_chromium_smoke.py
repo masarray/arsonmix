@@ -166,6 +166,7 @@ def exercise(browser,out,evidence,width,height):
         for(const p of props)if(sx[p]!==sy[p])diffs.push([s,p,sx[p],sy[p]]);
       }return diffs;}""")
     assert not parity,(width,height,parity)
+    page.wait_for_function("()=>parseFloat(document.querySelector('.sp-pad-matrix').style.getPropertyValue('--pad-size'))>0")
     assert page.locator(".sp-pad:visible").count()>=8
     assert page.locator(".sp-bank .sp-status").count()==0
     assert page.locator(".sp-pad-matrix").evaluate("e=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==2
@@ -192,6 +193,7 @@ def exercise(browser,out,evidence,width,height):
     assert .97<=material["aspect"]<=1.03 and material["glaze"] and material["grain"],material
     assert material["gradient"].count("radial-gradient")==2 and "linear-gradient" in material["gradient"],material
     assert material["capShadow"]!="none" and material["faceShadow"]!="none",material
+    assert page.locator('.sp-pad[data-pad="15"] .sp-face').evaluate("e=>getComputedStyle(e).backgroundImage.includes('rgb(255, 255, 255)')"), "Empty silicone must have white base material"
     assert pad.locator('.sp-label').evaluate('e=>e.scrollWidth<=e.clientWidth'), 'Sample label must remain readable inside the cap'
     page.screenshot(path=str(evidence/f"mixer-docked-{width}.png"))
     rect=pad.bounding_box()
