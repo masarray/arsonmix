@@ -48,6 +48,16 @@ inline bool sessionUuid(const juce::String& s){
         else if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')||(c>='A'&&c<='F')))return false;
     }return true;
 }
+// Single strict codec shared by local mappings, portable .smix and profiles.
+inline std::optional<Response> readResponse(const juce::var& row,Response defaults={}){
+    const auto lo=row.getProperty("low",{}),hi=row.getProperty("high",{}),inv=row.getProperty("inverted",{});
+    if((!lo.isVoid()&&!lo.isInt())||(!hi.isVoid()&&!hi.isInt())||(!inv.isVoid()&&!inv.isBool()))return {};
+    Response r{lo.isVoid()?defaults.low:int(lo),hi.isVoid()?defaults.high:int(hi),inv.isVoid()?defaults.inverted:bool(inv)};
+    return valid(r)?std::optional<Response>{r}:std::nullopt;
+}
+inline void putResponse(juce::var& row,Response r){
+    if(r!=Response{}){put(row,"low",r.low);put(row,"high",r.high);put(row,"inverted",r.inverted);}
+}
 struct StoreJob {
     juce::File home;juce::String uuid;uint64_t session=0;
     std::optional<MappingTicket> ticket;Registry rows;Identities identities;juce::var seed{};
@@ -68,6 +78,7 @@ struct MappingStore {
             auto r=object();put(r,"id",token(m.id));put(r,"channel",token(m.target.channel));put(r,"parameter",int(m.target.param));if(m.target.insert)put(r,"insert",token(m.target.insert));if(m.target.banked)put(r,"banked",true);if(m.target.edge){put(r,"edge",token(m.target.edge));put(r,"destination",token(m.target.destination));}
             put(r,"binding",token(m.source.binding));put(r,"port",d->second.identifier);put(r,"name",d->second.name);
             if(m.mode!=Mode::pickup)put(r,"mode",int(m.mode));
+            putResponse(r,m.response);
             put(r,"family",int(m.source.family));put(r,"midiChannel",int(m.source.channel));put(r,"number",int(m.source.number));rows.add(r);
         }put(out,"rows",juce::var(rows));return out;
     }
@@ -97,9 +108,9 @@ struct MappingStore {
             if(!rawMode.isVoid()&&(!rawMode.isInt()||int(rawMode)<0||int(rawMode)>int(Mode::cc14)))return false;
             const auto mode=rawMode.isVoid()?Mode::pickup:static_cast<Mode>(int(rawMode));
             const auto readOptional=[&](const char* key){const auto v=row.getProperty(key,{});return v.isVoid()?std::optional<uint64_t>{0}:parseToken(v);};
-            const auto edge=readOptional("edge"),dest=readOptional("destination");if(!edge||!dest)return false;
+            const auto edge=readOptional("edge"),dest=readOptional("destination");const auto response=readResponse(row);if(!edge||!dest||!response)return false;
             if(next.upsert({*id,{*b,static_cast<uint8_t>(c),static_cast<uint8_t>(n),static_cast<Family>(f)},
-                             {j.session,*ch,static_cast<Param>(p),*insert,!banked.isVoid()&&bool(banked),*edge,*dest},mode})!=Edit::ok)return false;
+                             {j.session,*ch,static_cast<Param>(p),*insert,!banked.isVoid()&&bool(banked),*edge,*dest},mode,*response})!=Edit::ok)return false;
         }
         r.rows=std::move(next);r.identities=std::move(identities);r.revision=*rev;return true;
     }

@@ -33,7 +33,7 @@ class ProfileStore {
             auto profile=object();put(profile,"name",name);juce::Array<juce::var> values;
             for(const auto& m:rows){
                 auto x=object();put(x,"channel",int(m.source.channel));put(x,"family",int(m.source.family));put(x,"number",int(m.source.number));
-                put(x,"slot",int(m.target.channel));put(x,"parameter",int(m.target.param));put(x,"mode",int(m.mode));values.add(x);
+                put(x,"slot",int(m.target.channel));put(x,"parameter",int(m.target.param));put(x,"mode",int(m.mode));putResponse(x,m.response);values.add(x);
             }
             put(profile,"rows",juce::var(values));profiles.add(profile);
         }
@@ -53,8 +53,9 @@ class ProfileStore {
                 if(!c.isInt()||!f.isInt()||!n.isInt()||!s.isInt()||!p.isInt()||!m.isInt()||
                    int(c)<0||int(c)>15||int(f)<0||int(f)>int(Family::pitchBend)||int(n)<0||int(n)>127||
                    int(s)<1||int(s)>8||int(p)<0||int(p)>int(Param::solo)||int(m)<0||int(m)>int(Mode::cc14))return false;
+                const auto response=readResponse(row);if(!response)return false;
                 values.push_back({uint64_t(values.size()+1),{1,uint8_t(int(c)),uint8_t(int(n)),static_cast<Family>(int(f))},
-                    {1,uint64_t(int(s)),static_cast<Param>(int(p)),0,true},static_cast<Mode>(int(m))});
+                    {1,uint64_t(int(s)),static_cast<Param>(int(p)),0,true},static_cast<Mode>(int(m)),*response});
             }
             if(!validRows(values)||!next.emplace(name.toString(),std::move(values)).second)return false;
         }

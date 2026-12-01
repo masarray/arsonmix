@@ -107,7 +107,7 @@ public:
             // Preserve unrelated controls across a mapping transaction.
             // No reset or loss of a queued final value for unchanged targets.
             if(it!=slots_.end()&&it->map.source==m.source&&
-               it->map.id==m.id&&it->map.target==m.target&&it->map.mode==m.mode)
+               it->map.id==m.id&&it->map.target==m.target&&it->map.mode==m.mode&&it->map.response==m.response)
                 next.push_back(*it);
             else next.push_back(Slot{m});
         }
@@ -200,13 +200,19 @@ public:
             // Accumulate all encoder increments in this drain interval.
             // External changes above invalidate the previous pending anchor.
             const double base=s.pending?s.pending->value:accepted->value;
-            cmd.value=std::clamp(base+double(delta)/127.,0.,1.);
+            const auto r=s.map.response;
+            cmd.value=std::clamp(base+(r.inverted?-1.:1.)*double(delta)*r.span()/127.,r.lower(),r.upper());
         }else{
+            const auto r=s.map.response;
+            // If another owner put the value outside the selected range,
+            // do not jump on pickup. Require that owner to return in range.
+            if(accepted->value<r.lower()-1e-7||accepted->value>r.upper()+1e-7){resetPickup(s);return;}
             const bool wasTracking=s.pickup.tracking();
-            const auto v=s.pickup.feed(travel,accepted->value,max);
+            const auto v=s.pickup.feed(r.inverted?uint16_t(max-travel):travel,
+                std::clamp((accepted->value-r.lower())/r.span(),0.,1.),max);
             if(wasTracking!=s.pickup.tracking())++statusRevision_;
             if(!v)return;
-            cmd.value=*v;
+            cmd.value=std::clamp(r.lower()+*v*r.span(),r.lower(),r.upper());
         }
         const auto index=static_cast<size_t>(it-slots_.begin());
         // dirty list is bounded and unique even when an external change

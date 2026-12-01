@@ -100,5 +100,22 @@ int main(){
         rr.receive({pb,1,1,0},1,v);rr.receive({pb,1,2,4096},1,v);rr.flush(v);assert(rr.tracking(pb));
         rr.receive({pb,1,3,16383},1,v);rr.flush(v);assert(v.a.value==1);
     }
+    // Range and inversion use the same accepted readback and never jump
+    // during pickup, even when another owner moves outside the range.
+    {
+        Runtime rr;FakePort v;Registry ranges;v.a.value=.5;
+        assert(ranges.upsert({1,f,v.fader,Mode::pickup,{25,75,true}})==Edit::ok);
+        assert(rr.setContext(1,1)&&rr.publish(ranges,1,1)&&rr.connect(1,1));
+        rr.receive({f,1,1,0},1,v);rr.receive({f,1,2,64},1,v);rr.flush(v);
+        assert(std::abs(v.a.value-.5)<1e-9);
+        rr.receive({f,1,3,127},1,v);rr.flush(v);assert(std::abs(v.a.value-.25)<1e-9);
+        v.a={.9,v.a.revision+1};const auto writes=v.writes;
+        rr.receive({f,1,4,0},1,v);rr.receive({f,1,5,127},1,v);rr.flush(v);assert(v.writes==writes);
+        assert(ranges.upsert({1,f,v.fader,Mode::relativeTwosComplement,{25,75,true}})==Edit::ok);
+        assert(rr.publish(ranges,1,1));v.a={.5,v.a.revision+1};
+        rr.receive({f,1,6,1},1,v);rr.flush(v);assert(std::abs(v.a.value-(.5-.5/127.))<1e-9);
+        assert(!valid(Mapping{2,m,v.mute,Mode::pickup,{10,90,false}}));
+        assert(!valid(Mapping{2,f,v.fader,Mode::pickup,{90,10,false}}));
+    }
     std::cout<<"MIDI runtime admission, pickup and context contracts PASS\n";
 }

@@ -108,10 +108,19 @@ inline int relativeDelta(Mode mode,uint8_t value) noexcept {
     }
     return 0;
 }
-struct Mapping {uint64_t id=0; Source source; Target target;Mode mode=Mode::pickup;};
+// Integer percentages keep portable profile/session codecs exact.
+struct Response {
+    int low=0,high=100;bool inverted=false;
+    bool operator==(const Response&)const noexcept=default;
+    double lower()const noexcept{return low*.01;}
+    double upper()const noexcept{return high*.01;}
+    double span()const noexcept{return (high-low)*.01;}
+};
+inline bool valid(Response r)noexcept{return r.low>=0&&r.high<=100&&r.low<r.high;}
+struct Mapping {uint64_t id=0; Source source; Target target;Mode mode=Mode::pickup;Response response{};};
 inline bool valid(const Mapping& m) noexcept {
     return m.id&&valid(m.source)&&valid(m.target)&&
-        (m.source.family==Family::cc||(m.source.family==Family::note?binary(m.target.param):!binary(m.target.param)))&&valid(m.mode)&&
+        (m.source.family==Family::cc||(m.source.family==Family::note?binary(m.target.param):!binary(m.target.param)))&&valid(m.mode)&&valid(m.response)&&(!binary(m.target.param)||m.response==Response{})&&
         (m.mode==Mode::pickup||(m.source.family==Family::cc&&!binary(m.target.param)&&(m.mode!=Mode::cc14||m.source.number<32)));
 }
 enum class Edit { ok, invalid, conflict, full, missing };

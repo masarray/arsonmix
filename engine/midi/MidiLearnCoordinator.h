@@ -14,6 +14,7 @@ private:
     struct Endpoint {uint64_t binding=0,generation=0,last=0,floor=0;bool online=false,learnEligible=false;};
     std::array<Endpoint,16> endpoints_{};
     Learn learn_;
+    Response response_{};
     Runtime runtime_;
     MappingTransaction mappings_;
     std::optional<MappingTicket> ticket_;
@@ -46,7 +47,7 @@ private:
         if(!captured||learn_.phase()!=LearnPhase::candidate||ticket_)return Result::rejected;
         const auto id=replacing_?replacing_:serial_==UINT64_MAX?0:++serial_;
         if(!id)return Result::rejected;
-        Mapping m{id,captured->source,learn_.target(),learn_.mode()};
+        Mapping m{id,captured->source,learn_.target(),learn_.mode(),response_};
         const auto& accepted=mappings_.accepted().entries();
         if(policy==Conflict::reject&&std::any_of(accepted.begin(),accepted.end(),[&](const Mapping& x){
             auto l=m.source;l.number=static_cast<uint8_t>(l.number+32);auto h=x.source;h.number=static_cast<uint8_t>(h.number+32);
@@ -109,7 +110,7 @@ public:
     }
     // The endpoint owner takes the sequence watermark at the user's arm
     // request, so already-queued pre-Learn input cannot become a mapping.
-    bool arm(Target target,const std::vector<Fence>& floors,uint64_t replaceId=0,uint64_t selectedBinding=0,Mode mode=Mode::pickup)noexcept{
+    bool arm(Target target,const std::vector<Fence>& floors,uint64_t replaceId=0,uint64_t selectedBinding=0,Mode mode=Mode::pickup,Response response={})noexcept{
         if(ticket_||needsReconcile_||quarantine_||learn_.phase()!=LearnPhase::idle||
            target.session!=session_||!valid(target)||floors.size()>16)return false;
         // Snapshot eligible endpoint generations at arm time. A device
@@ -124,7 +125,8 @@ public:
         if(!any)return false;
         if(replaceId&&std::none_of(accepted().entries().begin(),accepted().entries().end(),[&](const Mapping& m){
             return m.id==replaceId&&m.target==target;}))return false;
-        if(!learn_.arm(target,context_,learnSerial_,mode))return false;
+        if(!valid(response)||(binary(target.param)&&response!=Response{})||!learn_.arm(target,context_,learnSerial_,mode))return false;
+        response_=response;
         for(auto& p:endpoints_){
             p.learnEligible=p.online&&(!selectedBinding||p.binding==selectedBinding);
             if(p.learnEligible){
@@ -146,6 +148,14 @@ public:
     std::optional<MappingTicket> remove(uint64_t id,uint64_t expected){
         if(ticket_||needsReconcile_||learn_.phase()!=LearnPhase::idle)return {};
         ticket_=mappings_.stageRemove(id,expected);return ticket_;
+    }
+    std::optional<MappingTicket> configure(uint64_t id,uint64_t expected,Mode mode,Response response){
+        if(ticket_||needsReconcile_||quarantine_||learn_.phase()!=LearnPhase::idle)return {};
+        for(auto m:accepted().entries())if(m.id==id){
+            m.mode=mode;m.response=response;
+            ticket_=mappings_.stageUpsert(m,expected,Conflict::reject);return ticket_;
+        }
+        return {};
     }
     std::optional<MappingTicket> applyProfile(const std::vector<Mapping>& rows,uint64_t binding,uint64_t expected){
         if(ticket_||needsReconcile_||quarantine_||learn_.phase()!=LearnPhase::idle||!binding||rows.empty()||rows.size()>32)return {};
