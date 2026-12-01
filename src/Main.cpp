@@ -4563,6 +4563,8 @@ private:
         if (input<0 || input>=64 || output<0 || output>=64 ||
             static_cast<double>(inputValue)!=input || static_cast<double>(outputValue)!=output)
             return emitLoopback(id,"UNKNOWN","Select an enabled line input and MAIN output.");
+        if(automaticDriverLifecycleBlocked())
+            return emitLoopback(id,"UNKNOWN","Audio callback stalled. Retry measurement after device recovery.");
         const auto pins=engine_.inspectLoopback(input,output);
         const auto epoch=armix::console::nativeSessionTokenValue(args.getProperty("deviceEpoch",{}));
         if (!pins || pins->identity.isEmpty() || pins->epoch!=epoch)
@@ -4630,8 +4632,12 @@ private:
                 loopbackAnalysis_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)
                 return;
             const auto result=loopbackAnalysis_.get();
+            // A completed diagnostic is not permission to query a driver
+            // whose render owner has stalled since the measurement started.
+            if(job.cancelled||automaticDriverLifecycleBlocked())
+                return finish("UNKNOWN","Measurement cancelled. Retry after audio device recovery.");
             const auto current=engine_.inspectLoopback(job.input,job.output);
-            if (job.cancelled || !current || current->epoch!=job.epoch ||
+            if (!current || current->epoch!=job.epoch ||
                 current->identity!=job.identity)
                 return finish("UNKNOWN","Device or pin configuration changed. Measure again.");
             if (result.error)
@@ -14899,6 +14905,9 @@ private:
         if (deviceSettingsDirty_) {
             const auto now=monotonicMilliseconds();
             if(!shutdown&&now<deviceSettingsRetryAt_)return;
+            // Preserve the last verified profile and dirty intent; do not
+            // enter a stalled driver merely to persist its configuration.
+            if(automaticDriverLifecycleBlocked())return;
             auto* activeDevice=engine_.devices().getCurrentAudioDevice();
             const bool verified=!engine_.hasTemporaryDiagnosticDevice() && !engine_.independentClockActive() &&
                 engine_.directRouteAuthorized() && !engine_.hasRetainedUnboundMixer() &&

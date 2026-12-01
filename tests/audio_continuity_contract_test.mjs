@@ -1156,3 +1156,20 @@ test('callback liveness precedes vendor queries and stalled render blocks automa
   assert.ok(body.indexOf('if(automaticDriverLifecycleBlocked())return;')<body.indexOf('getCurrentAudioDevice()'),fn);
  }
 });
+
+
+test('stalled driver ownership fences profile persistence and loopback inspection without consuming intent',()=>{
+ const save=main.split('void persistApprovedAudioSettings(')[1].split('void timerCallback() override')[0];
+ assert.ok(save.indexOf('if(automaticDriverLifecycleBlocked())return;')>=0);
+ assert.ok(save.indexOf('if(automaticDriverLifecycleBlocked())return;')<save.indexOf('getCurrentAudioDevice()'));
+ assert.ok(save.indexOf('if(automaticDriverLifecycleBlocked())return;')<save.indexOf('createStateXml()'));
+ assert.ok(save.indexOf('deviceSettingsDirty_ = false;')>save.indexOf('profile.replaceWithText(text)'));
+ const request=main.split('void requestPhysicalLoopback(')[1].split('void servicePhysicalLoopback()')[0];
+ assert.match(request,/if\(automaticDriverLifecycleBlocked\(\)\)\s*return emitLoopback\(id,"UNKNOWN"/);
+ assert.ok(request.indexOf('automaticDriverLifecycleBlocked()')<request.indexOf('engine_.inspectLoopback('));
+ const service=main.split('void servicePhysicalLoopback()')[1].split('juce::var currentDeviceSnapshot()')[0];
+ assert.match(service,/if\(job.cancelled\|\|automaticDriverLifecycleBlocked\(\)\)\s*return finish\("UNKNOWN"/);
+ assert.ok(service.indexOf('loopbackAnalysis_.get()')<service.indexOf('automaticDriverLifecycleBlocked()'));
+ assert.ok(service.indexOf('automaticDriverLifecycleBlocked()')<service.indexOf('engine_.inspectLoopback('));
+ assert.ok(service.indexOf('engine_.inspectLoopback(')<service.indexOf('file.replaceWithText('));
+});
