@@ -60,6 +60,8 @@ def exercise(browser,out,evidence,width,height):
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     assert page.locator(".sp-level-value").inner_text()=="-12.0 dB"
     assert page.locator(".sp-metal-panel").bounding_box()["y"] < page.locator(".sp-volume").bounding_box()["y"]
+    cap=page.locator(".sp-fader-input").evaluate("e=>getComputedStyle(e).getPropertyValue('--sp-cap-h').trim()")
+    assert cap in ("54px","50px","48px"),cap
     pad=page.locator('.sp-pad[data-pad="0"]')
     pad.scroll_into_view_if_needed()
     page.wait_for_function("""()=>{const e=document.querySelector('.sp-pad[data-pad="0"] .sp-emission');return e&&Math.abs(Number(getComputedStyle(e).opacity)-.86)<.01}""")

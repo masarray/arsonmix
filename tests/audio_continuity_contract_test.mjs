@@ -458,7 +458,8 @@ test('same-format physical source retarget preserves output generation and requi
  assert.match(core,/sourceAppliedTargets_\[i\]\.store\(target,std::memory_order_release\)/);
  assert.match(lab,/nativePublisher_\.setPhysicalSource\(ep,rev,id,[\s\S]*?&reply.sourceTicket/);
  assert.match(lab,/rememberLiveSourceChange\(\)/);
- assert.match(main,/if\(liveSwitch\)return engine_\.switchNativePhysicalSource\([\s\S]*?\},liveSwitch,\[&\]\(const auto& gate\)\{[\s\S]*?engine_\.patchNativeInputSource\([\s\S]*?player,gate\);/);
+ assert.match(main,/if\(liveSwitch\)return engine_\.switchNativePhysicalSource\([\s\S]*?\},liveSwitch,\[&\]\(const auto& gate\)\{[\s\S]*?engine_\.patchNativeInputSource\([\s\S]*?player\?\(deck==="2"\?2u:1u\):0u,gate\);/);
+ assert.match(main,/\(player\?\(deck==="1"\|\|deck==="2"\):deck\.isEmpty\(\)\)/);
  assert.match(main,/"sourceSwitchTicket"/);
  assert.match(vm,/channel.source\?\.appliedSwitchTicket===pending.sourceSwitchTicket/);
 });

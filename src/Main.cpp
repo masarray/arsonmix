@@ -9380,6 +9380,7 @@ private:
             return;
         }
         const bool allow=!operatorOutputMuted_&&!deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_;
+        if(action=="soundPadFader"&&(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_))return;
         if(action=="soundPadTrigger"){
             const auto id=args.getProperty("requestId","").toString();
             bool ok=false;

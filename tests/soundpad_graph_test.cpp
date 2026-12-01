@@ -32,7 +32,7 @@ int main(){
     request.sources={{mic,0,-1,false},{music,-1,-1,true,DynamicSourceKind::playerDeck,1},{sfx,-1,-1,true,DynamicSourceKind::playerDeck,2}};
     DynamicPreparedMixerBlock graph;DynamicGraphError err;assert(DynamicPreparedMixerBlock::compile(roster,request,graph,err));
     assert(graph.prepareLatency([](ChannelId)noexcept{return 0;},request.maxScratchBytes,err));
-    Runtime runtime(8192,4);Runtime::Clip clip{std::vector<float>(128,.2f),std::vector<float>(128,-.1f)};
+    Runtime runtime(8192,4);Runtime::Clip clip{std::vector<float>(256,.2f),std::vector<float>(256,-.1f)};
     const auto a=runtime.assign(0,clip);assert(a.result==Runtime::Result::accepted);
     assert(runtime.trigger(0,a.sequence,1.f).result==Runtime::Result::accepted);
     std::array<float,64> m{},ml{},mr{},sl{},sr{},l{},r{};m.fill(.2f);ml.fill(.3f);mr.fill(.1f);
@@ -44,6 +44,17 @@ int main(){
     const float micSide=.2f*std::sqrt(.5f);
     assert(near(l[63],micSide+.5f)&&near(r[63],micSide));
     Runtime::Status status{};assert(runtime.status(status)&&status.active==1);
+    // Actual channel scalar, not per-pad gain or a second mixer. Existing
+    // 64-frame slew changes only the SFX contribution while MIC/MUSIC stay.
+    assert(graph.setChannelMix(sfx,.5f,0.f));
+    assert(runtime.render(sl.data(),sr.data(),64));
+    assert(graph.process(pins,1,l.data(),r.data(),64,fx,nullptr,nullptr,{}, {},sources));
+    assert(near(l[63],micSide+.4f)&&near(r[63],micSide+.05f));
+    assert(graph.setChannelMix(sfx,0.f,0.f));
+    assert(runtime.render(sl.data(),sr.data(),64));
+    assert(graph.process(pins,1,l.data(),r.data(),64,fx,nullptr,nullptr,{}, {},sources));
+    assert(near(l[63],micSide+.3f)&&near(r[63],micSide+.1f));
+    assert(runtime.status(status)&&status.active==1); // fader is not transport
     runtime.stopAll();assert(runtime.render(sl.data(),sr.data(),64));
     assert(graph.process(pins,1,l.data(),r.data(),64,fx,nullptr,nullptr,{}, {},sources));
     assert(near(l[63],micSide+.3f)&&near(r[63],micSide+.1f));
