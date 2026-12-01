@@ -466,6 +466,11 @@ static void verifyLiveRuntimeLatencyRetime(){
     assert(second->hold==23+64+23);
     assert(pub.latencyPlanSummary(ep,2).retiming);
     assert(!pub.canRetimeLatency(ep,2));
+    // Even an otherwise verified non-continuous FX publication must not
+    // replace the armed transition and discard its migrating histories.
+    const auto interrupted=pub.commit(roster,req,2,ep,ep,false,planFor(second,3),false,true);
+    assert(interrupted.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable);
+    assert(pub.acceptedRevision()==2&&pub.latencyPlanSummary(ep,2).retiming);
     for(int n:{3,17,39,31,20,64}){
         render(n);
         for(int i=0;i<n;++i){

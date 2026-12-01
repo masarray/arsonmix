@@ -4,6 +4,7 @@
 #endif
 #include "../../src/RuntimeVst3GraphProcessor.h"
 #include "../../engine/core/DynamicChannelFxLeaseBank.h"
+#include "../../engine/core/DynamicNativeSessionPublisher.h"
 #include "../../src/RuntimeVst3SessionRestoreBatch.h"
 #include "../../src/NativeMixerSessionStore.h"
 #include <cassert>
@@ -423,9 +424,21 @@ int main(int argc,char** argv){
         auto* controlOwner=proxy.get();
         auto lease=std::make_shared<Bank::FxGraph::FxInstance>(
             std::move(proxy),"fixture.runtime","Runtime fixture",64);
-        Bank bank;
-        Bank::Assignment affected;affected.id=ChannelId{11};affected.inserts.push_back(lease);
-        Bank::Assignment healthy;healthy.id=ChannelId{12};
+        using namespace armix::mixer;
+        DynamicChannelRoster roster;
+        ChannelEdit source;source.kind=ChannelEdit::Kind::add;source.role=ChannelRole::input;
+        source.format=ProcessingFormat::stereo;source.connectMainOnCreate=true;
+        source.position=0;source.text="Worker";
+        auto dry=source;dry.position=1;dry.text="Healthy";
+        auto main=source;main.position=2;main.text="MAIN";main.role=ChannelRole::main;main.connectMainOnCreate=false;
+        const std::array create{source,dry,main};
+        const auto made=roster.edit(0,create);assert(made.ok());
+        auto bankOwner=std::make_shared<Bank>();auto& bank=*bankOwner;
+        Bank::Assignment affected;affected.id=made.createdIds[0];affected.inserts.push_back(lease);
+        Bank::Assignment healthy;healthy.id=made.createdIds[1];
+        ChannelEdit insert;insert.kind=ChannelEdit::Kind::addInsertReference;
+        insert.id=affected.id;insert.text="fixture.runtime";
+        assert(roster.edit(roster.revision(),std::span<const ChannelEdit>(&insert,1)).ok());
         const std::array assignments{affected,healthy};
         assert(Bank::prepare(1,1,assignments,bank)==Bank::Fault::none);
         assert(bank.latencySamples(affected.id)==64&&bank.latencySamples(healthy.id)==0);
@@ -649,19 +662,69 @@ int main(int argc,char** argv){
         assert(std::abs(detachedPcm.getSample(1,127)+.5f)<1.e-6f);
         detachedProxy.reset();
         std::cout<<"DETACHED_CHANGED_VENDOR_LATENCY_FRESH_STATE_AND_FORMAT_PASS\n";
+        // Publish the still-live OLD bank before taking its real new worker.
+        // This is the canonical mixer publisher, not a synthetic delay sum.
+        DynamicNativeSessionPublisher publisher;
+        DynamicGraphRequest request;request.physicalInputs=4;request.maxFrames=64;
+        request.sources={{affected.id,0,1,true},{healthy.id,2,3,true}};
+        auto planFor=[](const std::shared_ptr<Bank>& owner,std::uint64_t revision){
+            DynamicNativeSessionPublisher::FxPlan plan;
+            plan.owner=owner;plan.context=owner.get();plan.deviceEpoch=1;plan.graphRevision=revision;
+            plan.render=+[](void* q,ChannelId id,float* l,float* r,int n) noexcept{
+                (*static_cast<Bank*>(q))(id,l,r,n);
+            };
+            plan.latency=+[](void* q,ChannelId id) noexcept{return static_cast<Bank*>(q)->latencySamples(id);};
+            return plan;
+        };
+        assert(publisher.commit(roster,request,0,1,1,true,planFor(bankOwner,1)).ok());
+        std::array<float,64> workerL{},workerR{},healthyL{},healthyR{};
+        healthyL.fill(.25f);healthyR.fill(-.25f);
+        const float* pins[]{workerL.data(),workerR.data(),healthyL.data(),healthyR.data()};
+        const auto renderLive=[&]{
+            assert(publisher.render(1,pins,4,l.data(),r.data(),64,false,
+                [](ChannelId,float*,float*,int) noexcept{}));
+        };
+        for(int i=0;i<5;++i)renderLive();
+        exact(l,.25f);exact(r,-.25f);
         std::unique_ptr<RuntimeVst3GraphProcessor> replacement;
         await([&]{
             controlOwner->serviceRecovery();
+            renderLive();exact(l,.25f);exact(r,-.25f);
             replacement=controlOwner->takeLatencyReplacement();return !!replacement;
         },20s);
         assert(replacement->getLatencySamples()==80); // 64 transport + actual 16 vendor
         auto* newProxy=replacement.get();
         auto newLease=std::make_shared<Bank::FxGraph::FxInstance>(std::move(replacement),
             lease->catalogId,lease->name,64,lease->instanceId);
-        Bank next;
+        auto nextOwner=std::make_shared<Bank>();auto& next=*nextOwner;
         assert(Bank::replacePreparedOwner(1,2,bank,affected.id,0,lease,newLease,next)==Bank::Fault::none);
         assert(next.ownerForControl(affected.id,0)->get()==newLease.get()&&newLease->instanceId==lease->instanceId);
         assert(next.latencySamples(affected.id)==80&&next.latencySamples(healthy.id)==0);
+        // Actual above-floor 64 -> 80 recovery without STOP. Keep healthy
+        // PCM nonzero throughout worker replacement and history migration.
+        assert(publisher.commit(roster,request,1,1,1,false,planFor(nextOwner,2),
+            false,true,nullptr,nullptr,true,{},0,{},false,false,false,
+            RetirementCommitMode::synchronous,{},0,
+            [newProxy](int frames){assert(frames==80+64+80);newProxy->prepareRecoveryRetimeHold(frames);}).ok());
+        for(int i=0;i<12;++i){
+            renderLive();exact(l,.25f);exact(r,-.25f);
+            await([&]{return slotState(newProxy->activeSharedForControl()->pcm,Box::ready);});
+        }
+        assert(!publisher.latencyPlanSummary(1,2).retiming&&publisher.latencySamples(1,2)==80);
+        healthyL.fill(0.f);healthyR.fill(0.f);
+        for(int i=0;i<3;++i){renderLive();await([&]{return slotState(newProxy->activeSharedForControl()->pcm,Box::ready);});}
+        for(int block=0;block<3;++block){
+            workerL.fill(0.f);workerR.fill(0.f);healthyL.fill(0.f);healthyR.fill(0.f);
+            if(block==0){workerL[0]=healthyL[0]=.125f;workerR[0]=healthyR[0]=-.125f;}
+            renderLive();await([&]{return slotState(newProxy->activeSharedForControl()->pcm,Box::ready);});
+            for(int i=0;i<64;++i){
+                const auto expected=block==1&&i==16?.625f:0.f;
+                assert(std::abs(l[static_cast<std::size_t>(i)]-expected)<1.e-6f);
+                assert(std::abs(r[static_cast<std::size_t>(i)]+expected)<1.e-6f);
+            }
+        }
+        publisher.pollRetirement();
+        std::cout<<"REAL_VENDOR_ABOVE_FLOOR_LIVE_CANONICAL_GRAPH_80_SAMPLE_IMPULSE_PASS\n";
         for(int i=0;i<12;++i){
             l.fill(.125f);r.fill(-.125f);next(affected.id,l.data(),r.data(),64);
             await([&]{return slotState(newProxy->activeSharedForControl()->pcm,Box::ready);});
