@@ -16,6 +16,7 @@ with sync_playwright() as pw:
   page.goto(f"http://127.0.0.1:{server.server_port}/index.html")
   page.wait_for_function("document.querySelector('#amount output')?.textContent==='65%'")
   page.evaluate("document.fonts.ready")
+  assert page.locator(".signature-wordmark").evaluate("(e)=>{const b=e.getBoundingClientRect(),p=e.closest('.head').querySelector('.preset').getBoundingClientRect(),h=e.closest('.head').getBoundingClientRect(),v=e.viewBox.baseVal,g=e.querySelector('g').getBBox();return e.getAttribute('aria-label')==='Enhancer'&&e.querySelectorAll('path').length===8&&b.width>75&&b.height<=45&&b.right<=p.left&&b.top>=h.top&&b.bottom<=h.bottom&&g.x>=v.x&&g.y>=v.y&&g.x+g.width<=v.x+v.width&&g.y+g.height<=v.y+v.height&&getComputedStyle(e.querySelector('path')).fill.includes('enhancer-signature-gold')}")
   assert page.evaluate("Array.from(document.fonts).some(f=>f.family==='Inter'&&f.status==='loaded')&&Array.from(document.fonts).some(f=>f.family==='Doto'&&f.status==='loaded')")
   assert page.evaluate("""async()=>{for(const x of ['kt88-cold.png','kt88-warm.png']){const i=new Image();i.src=x;await i.decode();if(!i.naturalWidth)return false}return true}""")
   assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
