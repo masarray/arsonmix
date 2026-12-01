@@ -111,7 +111,10 @@ inline int relativeDelta(Mode mode,uint8_t value) noexcept {
 // Integer percentages keep portable profile/session codecs exact.
 struct Response {
     int low=0,high=100;bool inverted=false;
-    bool operator==(const Response&)const noexcept=default;
+    constexpr bool operator==(const Response& other)const noexcept {
+        return low==other.low&&high==other.high&&inverted==other.inverted;
+    }
+    constexpr bool operator!=(const Response& other)const noexcept {return !(*this==other);}
     double lower()const noexcept{return low*.01;}
     double upper()const noexcept{return high*.01;}
     double span()const noexcept{return (high-low)*.01;}
