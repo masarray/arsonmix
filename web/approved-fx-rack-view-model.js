@@ -265,6 +265,24 @@
     const s=snapshot?.raw?.mixerSession,m=snapshot?.raw?.legacyM4,
       revision=safeM4Token(m?.routingRevision),
       previous=safeM4Token(pending.revision);
+    // An isolated M4 insert atomically promotes the accepted PCM owner to
+    // ChannelId. Only its correlated ACK plus the independent exact owner
+    // readback may open an editor; never reinterpret the old strip ordinal.
+    if(snapshot?.admitted===true&&s?.authority==="CHANNEL_ID"){
+      if(snapshot?.device?.epoch!==pending.epoch||
+         !physicalFxHardwareMatches(pending,hardwareConfiguration))return {kind:"STALE"};
+      if(!pending.acked||!pending.promotion)return {kind:"WAIT"};
+      const p=pending.promotion,g=snapshot.graph;
+      if(p.deviceEpoch!==pending.epoch||p.graphRevision!==g?.revision||
+         p.workspaceGeneration!==snapshot.raw.workspaceGeneration||
+         typeof p.channelId!=="string"||typeof p.instanceId!=="string"||
+         !p.channelId||!p.instanceId)return {kind:"STALE"};
+      const row=g.channels?.find(x=>x.id===p.channelId);
+      const fx=row?.inserts?.[pending.slot];
+      if(!fx||fx.id!==p.instanceId||fx.catalogId!==pending.id)return {kind:"STALE"};
+      return {kind:"CONFIRMED_NATIVE",channelId:p.channelId,slot:pending.slot,
+        catalogId:pending.id,instanceId:p.instanceId,name:fx.name};
+    }
     if(snapshot?.admitted!==false||snapshot?.retained===true||
        s?.authority!=="M4"||m?.active!==true||m.routeAccepted!==true||
        m.nativeBusStructural===true||

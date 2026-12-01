@@ -83,6 +83,14 @@ public:
         bool ok() const noexcept {return fault==Fault::none;}
     };
 
+    // A new external FX is fully prepared in its isolated worker before
+    // this migration. Append it to the same canonical bank, never to the
+    // latency-free M4 renderer or to a second audio graph.
+    struct PreparedAppend final {
+        int lane=-1,slot=-1;
+        DynamicChannelFxLeaseBank::Lease lease;
+    };
+
     // Must be invoked on the SAME serialized M4 native control executor as
     // hardware APPLY, Show capture and editor state. Prior accepted graph,
     // leases and user outputs stay intact on any rejection.
@@ -101,7 +109,9 @@ public:
         DynamicNativeSessionPublisher& publisher,
         UnifiedLegacyAccepted& accepted,
         DynamicChannelFxLeaseBank::ExternalLease externalCh1={},
-        const std::atomic<bool>* globalFxOverride=nullptr) {
+        const std::atomic<bool>* globalFxOverride=nullptr,
+        const PreparedAppend* append=nullptr,
+        const std::function<bool()>& beforePublish={}) {
         Report result;
         if(!hardware.valid() ||
            hardware.monitorEnabled!=acceptedM4Fx.monitorEnabled() ||
@@ -169,6 +179,43 @@ public:
                 return result;
             }
         }
+        if(append){
+            if(append->lane<0||append->lane>=stripCount+auxBusCount||
+               append->slot<0||!append->lease||!append->lease->processor||
+               (externalCh1.populated()&&append->lane==0)||
+               static_cast<std::size_t>(append->slot)!=lanes[append->lane].inserts.size()||
+               append->slot>=Bank::maxInserts){
+                result.fault=Fault::fxLeaseInvalid;
+                result.fx=Bank::Fault::invalidInsertPosition;return result;
+            }
+            lanes[append->lane].inserts.push_back(append->lease);
+            // Native roster references must describe every actual retained
+            // owner, including the newly appended isolated VST3.
+            std::vector<ChannelEdit> edits;
+            for(const auto& lane:lanes){
+                const auto* row=candidate.roster.find(lane.id);
+                if(!row){result.fault=Fault::fxLeaseInvalid;return result;}
+                if(lane.inserts.empty())continue;
+                if(row->insertCatalogIds.size()==1&&row->insertCatalogIds[0]=="legacy:aux-rack"){
+                    ChannelEdit remove;remove.kind=ChannelEdit::Kind::removeInsertReference;
+                    remove.id=lane.id;remove.position=0;edits.push_back(std::move(remove));
+                }else if(!row->insertCatalogIds.empty()){
+                    result.fault=Fault::fxLeaseInvalid;return result;
+                }
+                for(const auto& lease:lane.inserts){
+                    if(!lease||lease->catalogId.isEmpty()){
+                        result.fault=Fault::fxLeaseInvalid;return result;
+                    }
+                    ChannelEdit add;add.kind=ChannelEdit::Kind::addInsertReference;
+                    add.id=lane.id;add.text=lease->catalogId.toStdString();
+                    edits.push_back(std::move(add));
+                }
+            }
+            if(!candidate.roster.edit(candidate.roster.revision(),edits).ok()){
+                result.fault=Fault::fxLeaseInvalid;return result;
+            }
+            candidate.revision=candidate.roster.revision();
+        }
         Bank bank;
         result.fx=Bank::prepare(deviceEpoch,expectedPcmRevision+1,lanes,bank,
                                 std::move(externalCh1));
@@ -192,7 +239,8 @@ public:
         plan.deviceEpoch=deviceEpoch;plan.graphRevision=expectedPcmRevision+1;
         result.native=publisher.commit(candidate.roster,candidate.request,
             expectedPcmRevision,deviceEpoch,currentHardwareEpoch,
-            allOutputsDisarmed,std::move(plan));
+            allOutputsDisarmed,std::move(plan),false,false,nullptr,nullptr,
+            false,{},0,{},false,false,false,RetirementCommitMode::synchronous,beforePublish);
         if(!result.native.ok()) {
             result.fault=Fault::nativeRejected;return result;
         }

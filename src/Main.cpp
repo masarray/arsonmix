@@ -1556,6 +1556,7 @@ private:
     struct PendingRuntimeInsert {
         juce::var request;
         std::unique_ptr<LiveAudioEngine::PendingQualifiedRuntimeInsert> job;
+        bool m4=false;
     };
     std::optional<PendingRuntimeInsert> pendingRuntimeInsert_;
     struct PendingRuntimeEditor {
@@ -4462,8 +4463,12 @@ private:
             const auto receipt=engine_.pollQualifiedRuntimeInsert(*pendingRuntimeInsert_->job,busy);
             if(receipt){
                 auto request=pendingRuntimeInsert_->request;
+                const bool m4=pendingRuntimeInsert_->m4;
                 pendingRuntimeInsert_.reset();
-                finishApprovedNativeControl(request,approvedNativeSnapshot(),
+                if(m4)emitM4FxInsertResult(request,
+                    juce::String(receipt->error?receipt->error:"RUNTIME_VST3_REJECTED"),
+                    receipt->accepted?receipt->created.value:0);
+                else finishApprovedNativeControl(request,approvedNativeSnapshot(),
                     request.getProperty("requestId",{}).toString(),false,{},
                     receipt->accepted,juce::String(receipt->error?receipt->error:"RUNTIME_VST3_REJECTED"));
             }
@@ -9915,6 +9920,51 @@ private:
         }else (void)soundPad_.command(action,args,allow);
         publishSoundPad();
     }
+    void emitM4FxInsertResult(const juce::var& args,juce::String error,
+                              std::uint64_t promotedChannel=0) {
+        const auto requestId=args.getProperty("requestId",{}).toString();
+        const int lane=static_cast<int>(args.getProperty("channel",-1));
+        const int position=static_cast<int>(args.getProperty("slot",-1));
+        auto reply=std::make_unique<juce::DynamicObject>();
+        reply->setProperty("requestId",requestId);
+        reply->setProperty("channel",lane);
+        reply->setProperty("slot",position);
+        if(error.isEmpty()&&promotedChannel){
+            const auto snap=approvedNativeSnapshot();
+            const auto graph=snap.getProperty("graph",{});
+            const auto channels=graph.getProperty("channels",{});
+            const auto id=juce::String(std::to_string(promotedChannel));
+            juce::String token;
+            if(const auto* rows=channels.getArray())for(const auto& row:*rows){
+                if(row.getProperty("id",{}).toString()!=id)continue;
+                const auto inserts=row.getProperty("inserts",{});
+                if(const auto* slots=inserts.getArray())
+                    if(position>=0&&position<slots->size()&&
+                       (*slots)[position].getProperty("catalogId",{})==args.getProperty("id",{}))
+                        token=(*slots)[position].getProperty("id",{}).toString();
+                break;
+            }
+            if(token.isEmpty())error="Native FX installed; independent owner readback unavailable";
+            else{
+                auto promotion=std::make_unique<juce::DynamicObject>();
+                promotion->setProperty("channelId",id);
+                promotion->setProperty("instanceId",token);
+                promotion->setProperty("graphRevision",graph.getProperty("revision",{}));
+                promotion->setProperty("deviceEpoch",snap.getProperty("device",{}).getProperty("epoch",{}));
+                promotion->setProperty("workspaceGeneration",snap.getProperty("workspaceGeneration",{}));
+                reply->setProperty("promotion",juce::var(promotion.release()));
+            }
+        }
+        reply->setProperty("ok",error.isEmpty());
+        reply->setProperty("error",error);
+        reply->setProperty("state",engine_.status().getProperty("dryRoutingLab",{}));
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
+            "arMixRoutingFxInsertAck",juce::var(reply.release()));
+        if(error.isNotEmpty())emitNotice(error,true);
+        else diagnostics_.record("NATIVE_ROUTED_FX_INSERT",
+            "CH "+juce::String(lane+1)+" slot "+juce::String(position+1));
+        if(promotedChannel)emitApprovedNativeSnapshot();
+    }
     void onAction (const juce::var& args)
     {
         auto action = args.getProperty ("action", {}).toString();
@@ -11494,24 +11544,58 @@ private:
                static_cast<bool>(status.getProperty("hasAcceptedRoute",false))) {
                 const LiveDryRoutingLab::FxSelection selection{
                     plugin->key(),plugin->path,plugin->name,plugin->uid};
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+                if(LiveAudioEngine::qualifiedRuntimeVst3Enabled()){
+                    if(pendingRuntimeInsert_&&pendingRuntimeInsert_->request.getProperty("requestId",{})==
+                       args.getProperty("requestId",{}))return;
+                    if(pendingRuntimeInsert_||mixerSessionWorker_.busy())
+                        return emitM4FxInsertResult(args,"RUNTIME_VST3_ADMISSION_PENDING");
+                    const auto epoch=armix::console::nativeSessionTokenValue(ep);
+                    const auto revision=armix::console::nativeSessionTokenValue(rv);
+                    auto job=engine_.beginQualifiedM4RuntimeInsert(lane,position,epoch,revision,selection,error);
+                    if(job){
+                        pendingRuntimeInsert_.emplace(PendingRuntimeInsert{args,std::move(job),true});
+                        return;
+                    }
+                    if(error=="RUNTIME_VST3_SCAN_CACHE_REQUIRED"){
+                        const auto workspace=workspaceGeneration_,outputRevision=engine_.outputArmRevision();
+                        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(12);
+                        auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+                        if(mixerSessionWorker_.rackArchive([selection]()->juce::String{
+                            return armix::vst::DescriptionCache{}.findOrScanOnIo(
+                                selection.path,selection.uid,selection.name,6000)?
+                                juce::String{}:juce::String("RUNTIME_VST3_IDENTITY_UNAVAILABLE");
+                        },[safe,args,selection,lane,position,epoch,revision,workspace,outputRevision,deadline](juce::String failure){
+                            if(!safe||safe->sessionLifecycleShuttingDown_)return;
+                            const auto* registered=safe->catalog_.find(selection.id);
+                            if(failure.isEmpty()&&(!registered||registered->path!=selection.path||
+                               registered->name!=selection.name||registered->uid!=selection.uid||
+                               safe->catalog_.busy()||safe->deviceApply_.busy()||safe->nativeShowBusy_||
+                               safe->studioBackupBusy_||safe->pendingRuntimeInsert_||
+                               safe->workspaceGeneration_!=workspace||safe->engine_.outputArmRevision()!=outputRevision||
+                               std::chrono::steady_clock::now()>=deadline))
+                                failure="RUNTIME_VST3_M4_STALE_TARGET";
+                            if(failure.isEmpty()){
+                                auto next=safe->engine_.beginQualifiedM4RuntimeInsert(
+                                    lane,position,epoch,revision,selection,failure);
+                                if(next){
+                                    next->deadline=deadline;
+                                    safe->pendingRuntimeInsert_.emplace(PendingRuntimeInsert{args,std::move(next),true});
+                                    return;
+                                }
+                            }
+                            safe->emitM4FxInsertResult(args,failure);
+                        }))return;
+                    }
+                    return emitM4FxInsertResult(args,error); // never enter parent M4 VST creation
+                }
+#endif
                 error=engine_.insertDryRoutingLabFx(lane,position,
                     armix::console::nativeSessionTokenValue(ep),
                     armix::console::nativeSessionTokenValue(rv),
                     selection);
             }
-            auto reply=std::make_unique<juce::DynamicObject>();
-            reply->setProperty("requestId",requestId);
-            reply->setProperty("ok",error.isEmpty());
-            reply->setProperty("error",error);
-            reply->setProperty("channel",lane);
-            reply->setProperty("slot",position);
-            reply->setProperty("state",engine_.status().getProperty("dryRoutingLab",{}));
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
-                "arMixRoutingFxInsertAck",juce::var(reply.release()));
-            if(error.isNotEmpty())emitNotice(error,true);
-            else diagnostics_.record("NATIVE_ROUTED_FX_INSERT",
-                "CH "+juce::String(lane+1)+" slot "+juce::String(position+1));
-            return;
+            return emitM4FxInsertResult(args,error);
         }
         // M4 is internal PCM compatibility, not an independent GUI state.
         // One native rack gate overrides FX wet/dry, preserving slot bypasses.

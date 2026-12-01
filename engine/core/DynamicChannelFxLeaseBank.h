@@ -76,6 +76,7 @@ public:
         if(lane<0||lane>=FxGraph::fxSlots||!nativeId.value)return false;
         Assignment staged;
         staged.id=nativeId;staged.format=format;
+        staged.rackBypassed=std::make_shared<std::atomic<bool>>(prior.rackBypassed(lane));
         for(int slot=0;slot<prior.insertsOn(lane);++slot){
             const auto& token=prior.insertInstanceId(lane,slot);
             if(token.isEmpty())return false;

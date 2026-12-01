@@ -2914,6 +2914,8 @@ public:
         double rate=0.;
         int frames=0;
         bool captureStarted=false;
+        int m4Lane=-1,m4Slot=-1;
+        LiveDryRoutingLab::FxSelection m4Selection{};
         std::chrono::steady_clock::time_point deadline;
         std::unique_ptr<armix::vst::RuntimeVst3Process> worker;
         ~PendingQualifiedRuntimeInsert(){if(worker)worker->retireWithoutWait();}
@@ -2924,6 +2926,32 @@ public:
             const juce::String& expectedName,juce::String& error) {
         error="RUNTIME_VST3_STALE_TARGET";
         if(!qualifiedRuntimeVst3Enabled()||!rackFileTargetAvailable(ep,rev,roster,target))return {};
+        return startQualifiedRuntimeInsert(ep,rev,roster,target,path,uid,catalogId,expectedName,error);
+    }
+    bool qualifiedM4InsertAvailable(int lane,int slot,std::uint64_t ep,std::uint64_t rev,
+            const LiveDryRoutingLab::FxSelection& selected) {
+        return qualifiedRuntimeVst3Enabled()&&!driverReadbackBlocked_&&!independent_.active()&&
+            attached_&&directFence_.permitted()&&!handoff_.busy()&&
+            !secondaryOutput_.armed()&&!savedDirectSetup_&&!savedLiveSetup_&&
+            fxMovePhase_.load(std::memory_order_acquire)==0&&
+            !routeReconfiguring_.load(std::memory_order_acquire)&&
+            diagnosticRoute_.load(std::memory_order_acquire)==armix::diagnostics::Route::normal&&
+            dryRoutingLab_.qualifiedM4InsertCurrent(lane,slot,ep,rev,selected);
+    }
+    std::unique_ptr<PendingQualifiedRuntimeInsert> beginQualifiedM4RuntimeInsert(
+            int lane,int slot,std::uint64_t ep,std::uint64_t rev,
+            const LiveDryRoutingLab::FxSelection& selected,juce::String& error) {
+        error="RUNTIME_VST3_M4_STALE_OR_STREAM_ARMED";
+        if(!qualifiedM4InsertAvailable(lane,slot,ep,rev,selected))return {};
+        auto job=startQualifiedRuntimeInsert(ep,rev,0,{},selected.path,selected.uid,
+            selected.id,selected.name,error);
+        if(job){job->m4Lane=lane;job->m4Slot=slot;job->m4Selection=selected;}
+        return job;
+    }
+    std::unique_ptr<PendingQualifiedRuntimeInsert> startQualifiedRuntimeInsert(
+            std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,armix::mixer::ChannelId target,
+            const juce::String& path,int uid,const juce::String& catalogId,
+            const juce::String& expectedName,juce::String& error) {
         auto* device=deviceManager_.getCurrentAudioDevice();
         if(!device||!device->isOpen())return {};
         try {
@@ -2953,7 +2981,12 @@ public:
         LiveDryRoutingLab::NativeBusResult fail;
         fail.error="RUNTIME_VST3_STALE_TARGET";
         auto* device=deviceManager_.getCurrentAudioDevice();
-        if(cancel||!rackFileTargetAvailable(job.epoch,job.revision,job.roster,job.target)||
+        const auto current=[&]{
+            return job.m4Lane>=0?
+                qualifiedM4InsertAvailable(job.m4Lane,job.m4Slot,job.epoch,job.revision,job.m4Selection):
+                rackFileTargetAvailable(job.epoch,job.revision,job.roster,job.target);
+        };
+        if(cancel||!current()||
            outputArmRevision()!=job.outputRevision||!device||
            device->getCurrentSampleRate()!=job.rate||device->getCurrentBufferSizeSamples()!=job.frames)
             return fail;
@@ -2977,6 +3010,25 @@ public:
             if(!proxy)return fail;
             auto lease=std::make_shared<armix::mixer::LiveChannelFxGraph::FxInstance>(
                 std::move(proxy),job.catalogId,job.description.name,LiveDryRoutingLab::Block::hardFrameLimit);
+            if(job.m4Lane>=0){
+                // Stage all DSP/PDC first. The old M4 callback remains
+                // selected until the one native publisher accepts the graph.
+                // A brief publication gate is not an operator STOP.
+                const bool wasMonitoring=isMonitorEnabled();
+                const auto beforePublish=[&]{
+                    if(!current()||outputArmRevision()!=job.outputRevision)return false;
+                    if(wasMonitoring)topologyPublicationMute_.store(true,std::memory_order_release);
+                    return true;
+                };
+                auto result=dryRoutingLab_.commitQualifiedM4Insert(job.m4Lane,job.m4Slot,
+                    job.epoch,job.revision,job.m4Selection,std::move(lease),
+                    graphOwned_->count,juce::jmax(32,job.frames),currentOriginalCh1Lease(),beforePublish);
+                if(wasMonitoring&&(job.epoch!=dryRoutingLab_.epoch()||
+                   !directFence_.permitted()||secondaryOutput_.armed()))
+                    setOutputMuted(true);
+                topologyPublicationMute_.store(false,std::memory_order_release);
+                return result;
+            }
             return dryRoutingLab_.attachNativeInsert(job.epoch,job.revision,job.roster,
                 job.target,job.catalogId,std::move(lease),true,allOutputsDisarmed());
         }catch(...){fail.error="RUNTIME_VST3_GRAPH_ADMISSION_FAILED";return fail;}

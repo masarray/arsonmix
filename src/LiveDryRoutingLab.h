@@ -1188,7 +1188,10 @@ public:
     bool admitChannelIdFromAcceptedM4(int occupiedExternalCh1Fx,
                                      int deviceFrames,bool outputsDisarmed,
              armix::mixer::DynamicChannelFxLeaseBank::ExternalLease externalCh1={},
-             bool admitSilentUnpatched=false) {
+             bool admitSilentUnpatched=false,
+             const armix::mixer::UnifiedLegacyProductionAdmission::PreparedAppend* append=nullptr,
+             const std::function<bool()>& beforePublish={}) {
+        if(append&&channelIdPhysicalPcmActive())return false;
         // E5: a native BUS uses topology that M4 cannot represent. Never
         // demote its renderer on an unsupported legacy re-admission.
         if((nativeStructureLive_ || nativeControlDirty_) &&
@@ -1269,11 +1272,12 @@ public:
             frames,32u*1024u*1024u,
             nativePublisher_.acceptedRevision(),generation,epoch(),
             true,nativePublisher_,nativeAccepted_,std::move(externalCh1),
-            &globalFxBypassed_);
+            &globalFxBypassed_,append,beforePublish);
         if(!applied.ok() || generation!=epoch() || m4Revision!=revision())
             return false; // selected M4 PCM owns the safe fallback
         programmeWorkspace_.fetch_add(1,std::memory_order_release);
         nativeControlDirty_=false; // fresh accepted legacy/native control baseline
+        if(append)nativeStructureLive_=true; // native PDC/rack may not demote to M4
         installNativeHardware(generation,nativeAccepted_.hardware,
                               nativeAccepted_.graph.request.maxFrames);
         return true;
@@ -1302,6 +1306,32 @@ public:
         const char* error="NATIVE_GRAPH_NOT_READY";
         std::uint64_t sourceTicket=0;
     };
+    bool qualifiedM4InsertCurrent(int lane,int slot,std::uint64_t ep,std::uint64_t rev,
+            const FxSelection& selected) const {
+        if(channelIdPhysicalPcmActive()||nativeControlDirty_||
+           fxInsertPreflight(lane,slot,ep,rev,selected).isNotEmpty())return false;
+        const auto* old=publisher_.controlPrepared(ep,rev);
+        return old&&old->insertsOn(lane)==slot;
+    }
+    NativeBusResult commitQualifiedM4Insert(int lane,int slot,std::uint64_t ep,std::uint64_t rev,
+            const FxSelection& selected,armix::mixer::DynamicChannelFxLeaseBank::Lease lease,
+            int occupiedExternalCh1Fx,int frames,
+            armix::mixer::DynamicChannelFxLeaseBank::ExternalLease externalCh1,
+            const std::function<bool()>& beforePublish) {
+        NativeBusResult result;
+        result.error="RUNTIME_VST3_M4_ADMISSION_REJECTED";
+        if(!lease||lease->catalogId!=selected.id||
+           !qualifiedM4InsertCurrent(lane,slot,ep,rev,selected))return result;
+        const armix::mixer::UnifiedLegacyProductionAdmission::PreparedAppend append{lane,slot,std::move(lease)};
+        if(!admitChannelIdFromAcceptedM4(occupiedExternalCh1Fx,frames,true,
+                std::move(externalCh1),false,&append,beforePublish))return result;
+        result.accepted=true;result.error="";
+        result.created=lane<count?nativeAccepted_.graph.ids.inputs[lane]:
+            nativeAccepted_.graph.ids.aux[lane-count];
+        result.pcmRevision=nativeAccepted_.pcmRevision;
+        result.rosterRevision=nativeAccepted_.graph.roster.revision();
+        return result;
+    }
     // A real VST3 instance is prepared in LiveAudioEngine on CONTROL before
     // this call. ChannelId roster, actual processor lease and the one PCM
     // renderer commit as ONE accepted native revision. Previous sound/owner

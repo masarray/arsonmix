@@ -2137,6 +2137,11 @@
     if(decision.kind==="STALE"){
       pendingFxInsert=null;
       status("FX INSERT expired · native routing changed");
+    }else if(decision.kind==="CONFIRMED_NATIVE"){
+      pendingFxInsert=null;
+      presentFxCatalog();scope?.closeNativePicker?.();
+      openVerifiedInsertedFx(decision.channelId,decision.slot,decision.catalogId,decision.instanceId);
+      status("VST3 loaded · native ChannelId PCM readback verified");
     }else if(decision.kind==="CONFIRMED"){
       pendingFxInsert=null;
       presentFxCatalog();
@@ -6220,7 +6225,14 @@
     }
     const lifecycle=deviceVM.nativeLifecycleDecision(lastNativeLifecycleLease,lease);
     if(lifecycle.expirePending){
+      // Preserve only a pending compatibility insert on a same-device
+      // M4 -> ChannelId cutover; its exact native receipt still must match.
+      const migrating=pendingFxInsert?.authority==="M4"&&next.admitted===true&&
+        next.device?.epoch===pendingFxInsert.epoch&&
+        protocol.nativeHardwareConfiguration(next.device)===pendingFxInsert.hardwareConfiguration&&
+        next.raw.workspaceGeneration===lastWorkspaceGeneration?pendingFxInsert:null;
       expireTransientNativeUi(lifecycle.kind);
+      if(migrating)pendingFxInsert=migrating;
       // Old readback confirmations must not animate or complete new PCM work.
       confirmed=null;
     }
@@ -6524,6 +6536,7 @@
     if(confirmed?.operation==="APPLY_WIRE_TRANSACTION")
       playAcceptedWireImpact(confirmed.payload.changes);
     finishNativeTrack(next);finishNativeTrackDelete(next);
+    reconcileM4FxInsertReadback(next);
     const fxInsert=fxRackVM.nativeInsertSettlement(pendingFxInsert,next,confirmed,
       protocol.nativeHardwareConfiguration(next?.device));
     if(fxInsert.kind==="STALE")pendingFxInsert=null;
@@ -7041,6 +7054,7 @@
         nativeToast(reason);
       }else{
         pendingFxInsert.acked=true;
+        if(ack.promotion)pendingFxInsert.promotion=ack.promotion;
         // ACK may arrive after independent PCM readback. Check the already
         // accepted snapshot now; never use ack.state as the mixer source.
         reconcileM4FxInsertReadback(controller?.state()?.current);
