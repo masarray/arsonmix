@@ -39,8 +39,13 @@ test('P0 capability report uses real independent endpoints and never auto-applie
   assert.match(engine,/juce::AudioIODevice\* diagnosticCaptureDevice\(\) noexcept/);
   assert.match(engine,/independent_\.active\(\) \? independent_\.renderDevice\(\)/);
   assert.match(engine,/independent_\.active\(\) \? independent_\.captureDevice\(\)/);
-  assert.match(host,/auto\* device = engine_\.diagnosticRenderDevice\(\)/);
-  assert.match(host,/auto\* capture = engine_\.diagnosticCaptureDevice\(\)/);
+  // Independent endpoint evidence remains real, but never query a stalled
+  // driver from the control thread. The guarded branch is the new contract.
+  const report=host.split('juce::String makeAudioReport()')[1].split('void emitNativeEqSnapshot(')[0];
+  assert.match(report,/const bool readbackBlocked=automaticDriverLifecycleBlocked\(\);\s*auto\* device = readbackBlocked\?nullptr:engine_\.diagnosticRenderDevice\(\);\s*auto\* capture = readbackBlocked\?nullptr:engine_\.diagnosticCaptureDevice\(\);/);
+  assert.match(report,/if\(readbackBlocked\)\{[\s\S]*?Driver readback unavailable[\s\S]*?\}else\{\s*juce::AudioDeviceManager::AudioDeviceSetup configured;\s*engine_\.devices\(\)\.getAudioDeviceSetup\(configured\)/);
+  assert.match(report,/if \(device != nullptr\)\s*\{[\s\S]*?device->getAvailableSampleRates\(\)[\s\S]*?device->getAvailableBufferSizes\(\)/);
+  assert.match(report,/readbackBlocked\?"Driver capabilities deferred\\n":"No active device\\n"/);
   assert.match(host,/PeriodCapabilityEvidence::inspect/);
   assert.match(host,/NOT_FAT_QUALIFIED_DO_NOT_AUTO_APPLY/);
   assert.match(host,/WASAPI shared can/);
