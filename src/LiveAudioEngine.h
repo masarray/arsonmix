@@ -461,10 +461,19 @@ public:
         std::uint64_t workspace=0,source=0;
     };
     std::optional<SecondaryResumeIntent> captureSecondaryResumeIntent() {
-        auto* d=deviceManager_.getCurrentAudioDevice();
-        if(!secondaryOutput_.armed()||!d||secondaryOutput_.endpointId().empty()||
+        if(!secondaryOutput_.armed()||secondaryOutput_.endpointId().empty()||
            !secondaryProgrammeSourceValid())return {};
-        return SecondaryResumeIntent{secondaryOutput_.name(),d->getName(),secondaryOutput_.endpointId(),
+        juce::String driver;
+        if(driverReadbackBlocked_){
+            if(!acceptedMixerBinding_||acceptedMixerBinding_->backend!="ASIO"||
+               !directFence_.permitted()||!asioPinnedRegistration_.valid())return {};
+            driver=acceptedMixerBinding_->playback;
+        }else{
+            auto* d=deviceManager_.getCurrentAudioDevice();
+            if(!d)return {};
+            driver=d->getName();
+        }
+        return SecondaryResumeIntent{secondaryOutput_.name(),driver,secondaryOutput_.endpointId(),
             dryRoutingLab_.programmeWorkspace(),secondaryProgrammeSource_.load(std::memory_order_acquire)};
     }
     // CONTROL only, also safe while the device object is absent. The old
@@ -4414,6 +4423,24 @@ public:
             "activeOutputMaskHex","periodUs","liveBackendClass","asioFirstBootEligible"};
         if(cached){
             for(const auto* key:hardwareKeys)o->setProperty(key,driverReadbackCache_.getProperty(key,{}));
+            // Existing accepted binding owns exact labels; reuse only for
+            // identical last-observed hardware identity and format.
+            if(!dual&&acceptedMixerBinding_&&directFence_.permitted()){
+                const auto& b=*acceptedMixerBinding_;
+                if(b.backend==o->getProperty("driver").toString()&&
+                   b.capture==o->getProperty("inputDevice").toString()&&
+                   b.playback==o->getProperty("outputDevice").toString()&&
+                   b.inputMask==o->getProperty("activeInputMaskHex").toString()&&
+                   b.outputMask==o->getProperty("activeOutputMaskHex").toString()&&
+                   b.rate==static_cast<double>(o->getProperty("rate"))&&
+                   b.frames==static_cast<int>(o->getProperty("buffer"))){
+                    juce::Array<juce::var> inputs,outputs;
+                    for(const auto& name:b.inputNames)inputs.add(name);
+                    for(const auto& name:b.outputNames)outputs.add(name);
+                    o->setProperty("cachedDriverInputNames",juce::var(inputs));
+                    o->setProperty("cachedDriverOutputNames",juce::var(outputs));
+                }
+            }
         }else if(!blocked&&startGeneration==deviceStartCount_.load()&&
                  stopGeneration==deviceStopCount_.load()&&routeEpoch==dryRoutingLab_.epoch()){
             auto snapshot=std::make_unique<juce::DynamicObject>();

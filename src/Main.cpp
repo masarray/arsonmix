@@ -3671,6 +3671,7 @@ private:
     }
 
     bool canCreateOfflineSession() {
+        if(automaticDriverLifecycleBlocked())return false;
         auto* audio=engine_.devices().getCurrentAudioDevice();
         return (!audio || !audio->isOpen()) && engine_.allOutputsDisarmed() &&
             !engine_.wantsMainContinuation() && !engine_.hasRetainedNativeSession() &&
@@ -3687,6 +3688,7 @@ private:
     // current mixer is archived and read back before replacing any graph.
     // No audio device is reopened and no output is automatically armed.
     bool canCreateLiveSession() {
+        if(automaticDriverLifecycleBlocked())return false;
         auto* audio=engine_.devices().getCurrentAudioDevice();
         return audio && audio->isOpen() && engine_.directRouteAuthorized() &&
             engine_.hasBoundMixerRoute() && !engine_.hasRetainedUnboundMixer() &&

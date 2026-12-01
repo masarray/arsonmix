@@ -887,3 +887,21 @@ test("P0 deferred Apply progress extends only its own pending transaction, never
   assert.strictEqual(vm.setupProgress(expired,progress),expired);
   assert.strictEqual(vm.setupAck(expired,f.ack("live-format")),expired);
 });
+
+test("confirmed driver stall preserves display but rejects Apply and stale hardware receipts",()=>{
+ const f=fixture(),active={...f.active,driverReadbackStale:true};
+ const inventory={...f.inventory,active},draft=vm.setupDraft(inventory);
+ assert.equal(vm.setupPresentation(inventory,draft).canApply,false);
+ assert.equal(vm.setupRoutingReady(inventory,draft),false);
+ assert.equal(vm.setupPinsApplied(inventory,draft),false);
+ assert.equal(vm.setupBegin(vm.setupInitial(),{inventory,draft,requestId:"stalled"}),null);
+ assert.match(vm.setupPresentation(inventory,draft).activeText,/Driver stalled/);
+ assert.match(vm.signalPathHint(active),/Hardware readback deferred/);
+ const begun=f.begin("stall-ack");
+ assert.notEqual(vm.setupAck(begun.state,f.ack("stall-ack",{active:{...f.ack("stall-ack").active,driverReadbackStale:true}})).phase,"VERIFYING");
+ const verifying=vm.setupAck(begun.state,f.ack("stall-ack"));
+ assert.equal(verifying.phase,"VERIFYING");
+ assert.strictEqual(vm.setupReadback(verifying,{...f.readback,raw:{...f.readback.raw,driverReadbackStale:true}}),verifying);
+ assert.equal(vm.setupReadback(verifying,f.readback).phase,"ACCEPTED");
+ assert.equal(vm.setupPresentation(f.inventory,f.draft).canApply,true);
+});

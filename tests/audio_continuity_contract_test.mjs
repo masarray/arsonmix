@@ -883,7 +883,7 @@ test('explicit device operations cannot synchronously stop a confirmed stalled c
  assert.ok(panel.indexOf('if(automaticDriverLifecycleBlocked())')<panel.indexOf('currentDeviceSnapshot()'));
  const afterModal=panel.split('device->showControlPanel()')[1];
  assert.ok(afterModal.indexOf('if(automaticDriverLifecycleBlocked())')<afterModal.indexOf('manager.closeAudioDevice()'));
- assert.match(main,/const bool scanSafe=engine_.allOutputsDisarmed\(\)\s*&& !automaticDriverLifecycleBlocked\(\)/);
+ assert.match(main,/const bool readbackBlocked=automaticDriverLifecycleBlocked\(\);\s*const bool scanSafe=engine_\.allOutputsDisarmed\(\)\s*&& !readbackBlocked/);
 });
 
 
@@ -1208,4 +1208,14 @@ test('driver stall fences inventory and diagnostic report while retaining host h
  const snapshot=main.split('juce::var currentDeviceSnapshot()')[1].split('// One-shot on a verified setup')[0];
  assert.match(snapshot,/lastDeviceSnapshot_\.getProperty\("readbackStopCount",\{\}\)==live\.getProperty\("deviceStopCount",\{\}\)/);
  assert.match(main,/"driverReadbackStale", "driverReadbackCached"/);
+});
+
+
+test('native console projection does not query a held driver',()=>{
+ const transport=read('src/ApprovedConsoleNativeTransportV6.h');
+ assert.match(transport,/auto\* active = readbackBlocked\?nullptr:manager\.getCurrentAudioDevice\(\)/);
+ assert.match(transport,/root->setProperty\("driverReadbackStale",readbackBlocked\)/);
+ assert.match(transport,/realDevicePorts\(labels\("cachedDriverOutputNames"\)/);
+ for(const name of ['canCreateOfflineSession','canCreateLiveSession'])
+  assert.match(main.split('bool '+name+'()')[1],/^\s*\{\s*if\(automaticDriverLifecycleBlocked\(\)\)return false;/);
 });

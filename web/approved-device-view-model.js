@@ -317,7 +317,7 @@
     return live?.startupAudioSetupRequired===true&&!presented&&!busy&&!blocked;
   }
   function setupSameEndpoint(active,draft) {
-    return active?.open===true&&active.backend===draft?.backend&&
+    return active?.driverReadbackStale!==true&&active?.open===true&&active.backend===draft?.backend&&
       active.captureDevice===draft.capture&&active.playbackDevice===draft.playback;
   }
   // Pin discovery belongs to the accepted driver, never a candidate endpoint.
@@ -333,7 +333,8 @@
   // Generation and route epoch need not be identical (STOP/START advances epoch).
   function setupMatrixDeviceMatches(inventory,snapshot){
     const a=inventory?.active,d=snapshot?.device;
-    return a?.open===true&&a.authorized===true&&snapshot?.retained!==true&&
+    return a?.driverReadbackStale!==true&&snapshot?.raw?.driverReadbackStale!==true&&
+      a?.open===true&&a.authorized===true&&snapshot?.retained!==true&&
       Number.isSafeInteger(a.deviceGeneration)&&a.deviceGeneration>=0&&
       typeof d?.epoch==="string"&&/^[1-9][0-9]*$/.test(d.epoch)&&
       BigInt(d.epoch)>=BigInt(a.deviceGeneration)&&
@@ -471,7 +472,7 @@
        validPinMask(selectedOutputPins,active.outputNames)&&
        selectedOutputPins.length>=2&&
        (!noInput||selectedInputPins.length===0));
-    const canApply=Boolean(type && draft?.backend && inputValid&&outputValid&&
+    const canApply=Boolean(active.driverReadbackStale!==true&&type && draft?.backend && inputValid&&outputValid&&
       (type.separate===true||draft.capture===draft.playback)&&
       validSelection&&rateValid&&bufferValid);
     const selectedPins=(key,enabled)=>Array.isArray(draft?.[key])?
@@ -488,7 +489,9 @@
         selectedOutputPins.length===2,
       canReusePins:same&&state.remapGeneration===active.deviceGeneration,
       asio4allHint:draft?.backend==="ASIO"&&/asio4all/i.test(draft?.capture||""),
-      activeText:state.message||(active.open?
+      activeText:active.driverReadbackStale===true?
+        "Driver stalled · Last readback retained; waiting for recovery":
+        state.message||(active.open?
         "ACTIVE · "+active.backend+" · "+active.rate+" Hz / "+active.buffer+" samples"+
         (mainPins.length===2?" · MAIN "+mainPins.join(" / "):""):
         "No verified audio device. Select a supported input and output.")};
@@ -509,6 +512,7 @@
     return setupPresentation(inventory,proposed,state).canApply?proposed:null;
   }
   function signalPathHint(a) {
+    if(a?.driverReadbackStale===true)return "Driver callback stalled. Hardware readback deferred; mixer settings retained.";
     if(!a?.open)return "No open audio device.";
     if(a.authorized!==true)return "Device route not authorized. Copy Audio Report.";
     if(a.captureDevice&&Array.isArray(a.enabledInputs)&&!a.enabledInputs.length)
@@ -635,7 +639,7 @@
     const active=ack.active;
     const accepted=ack.ok===true &&
       (ack.state==="ACCEPTED_LIVE"||ack.state==="ACCEPTED_MUTED") &&
-      active?.open===true&&active.authorized===true&&
+      active?.driverReadbackStale!==true&&active?.open===true&&active.authorized===true&&
       active.backend===state.pending.expected.backend&&
       active.captureDevice===state.pending.expected.captureDevice&&
       active.playbackDevice===state.pending.expected.playbackDevice&&
@@ -690,6 +694,7 @@
   }
   function setupReadback(state,snapshot) {
     if(state.phase!=="VERIFYING"||!state.pending?.ack)return state;
+    if(snapshot?.raw?.driverReadbackStale===true)return state;
     const d=snapshot?.device,expected=state.pending.ack.active;
     const epoch=d?.epoch;
     if(typeof epoch!=="string"||!/^(0|[1-9]\d*)$/.test(epoch))return state;
