@@ -22,7 +22,8 @@
    status.setAttribute("role","status");status.setAttribute("aria-live","polite");
    const chooseDevice=make("select","am-midi-quick-device");chooseDevice.setAttribute("aria-label","Select MIDI controller");
    const enable=make("button","native-btn primary am-midi-quick-enable","Enable controller");
-   card.append(title,target,status,chooseDevice,enable);document.body.append(card);
+   const replace=make("button","native-btn primary am-midi-quick-enable","Replace mapping");replace.hidden=true;
+   card.append(title,target,status,chooseDevice,enable,replace);document.body.append(card);
    const tools=document.querySelector("#moreTools .more-tools-panel");
    const toggle=make("button","tool","MIDI Learn");toggle.id="armixMidiLearnMode";toggle.setAttribute("aria-pressed","false");toggle.hidden=true;
    const open=make("button","tool","MIDI Manager…");open.id="armixMidiManagerOpen";open.hidden=true;
@@ -101,6 +102,7 @@
        const sig=JSON.stringify(available.map(d=>[d.id,d.label]));
        if(chooseDevice.dataset.sig!==sig){chooseDevice.dataset.sig=sig;chooseDevice.replaceChildren();for(const d of available){const o=make("option","",d.label);o.value=d.id;chooseDevice.append(o);}}
        chooseDevice.hidden=!need||available.length<2;enable.hidden=!need||!available.length;
+       replace.hidden=model.phase!=="candidate";replace.disabled=!!pending;
        enable.disabled=!!pending;close.disabled=!!pending||model.phase==="pending";
        status.textContent=uncertain?"Host response uncertain. Waiting for fresh state…":pending?"Waiting for host…":need?(available.length?"Enable your MIDI controller first.":"Connect a MIDI controller to continue."):
           model.phase==="armed"?"Move a fader, knob or button · Esc to cancel":model.message||"Choose a mixer control.";
@@ -170,7 +172,7 @@
      }
      if(old.phase!=="idle"&&model.phase==="idle"&&!resume){
        // A successful durable native readback ends the capture without Apply.
-       hide();
+       if(!model.message.startsWith("Mapping not saved"))hide();
      }
      for(const fn of observers)fn(model);
      if(resume&&!pending&&ready()&&!uncertain){const r=resume;resume=null;arm(r.target,r.action,r.mapping);}
@@ -186,6 +188,7 @@
        const r=resume;resume=null;arm(r.target,r.action,r.mapping);
      }else paint();
    });
+   replace.addEventListener("click",()=>send("replace"),{signal});
    close.addEventListener("click",cancel,{signal});enable.addEventListener("click",()=>{
      if(resume&&chooseDevice.value)send("enable",{device:chooseDevice.value});
    },{signal});

@@ -81,6 +81,14 @@ public:
         if(quarantine_&&quarantine_->binding==binding){if(!ticket_)learn_.cancel();release();}
         *p={binding,generation,0,0,true};return true;
     }
+    // Context/STOP boundary: packets already queued under the old authority
+    // are never replayed into a new session or device/graph context.
+    void fenceQueued(const std::vector<Fence>& floors)noexcept{
+        for(const auto& f:floors)if(auto* p=endpoint(f.binding);p&&p->generation==f.generation)
+            p->last=std::max(p->last,f.sequence);
+    }
+    Target learningTarget()const noexcept{return learn_.target();}
+    bool tracking(Target target)const noexcept{return runtime_.tracking(target);}
     bool detach(uint64_t binding,uint64_t generation)noexcept{
         auto* p=endpoint(binding);
         if(!p||!p->online||p->generation!=generation||!runtime_.fenceEndpoint(binding,generation))return false;

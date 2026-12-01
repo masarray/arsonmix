@@ -72,6 +72,10 @@ class Runtime {
 public:
     Runtime(){slots_.reserve(2048);dirty_.reserve(2048);}
     uint64_t context()const noexcept{return context_;}
+    bool tracking(Target t)const noexcept{
+        for(const auto& s:slots_)if(s.map.target==t)return binary(t.param)||s.pickup.tracking();
+        return false;
+    }
     // Host supplies opaque runtime session token for the real native UUID.
     // A change invalidates pending events; persistent IDs are not guessed.
     bool setContext(uint64_t session,uint64_t context) noexcept {

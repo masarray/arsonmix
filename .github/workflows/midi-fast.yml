@@ -4,6 +4,9 @@ on:
     paths:
       - 'engine/midi/**'
       - 'src/midi/**'
+      - 'src/Main.cpp'
+      - 'src/LiveAudioEngine.h'
+      - 'src/LiveDryRoutingLab.h'
       - 'web/approved-native-midi-learn.js'
       - 'web/approved-native-context-menu.js'
       - 'scripts/build_approved_native_gui.py'
@@ -35,6 +38,8 @@ jobs:
           "$RUNNER_TEMP/midi-learn-coordinator"
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -pthread tests/midi_endpoint_pump_test.cpp -o "$RUNNER_TEMP/midi-endpoint"
           "$RUNNER_TEMP/midi-endpoint"
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/midi_mixer_scalar_test.cpp -o "$RUNNER_TEMP/midi-scalar"
+          "$RUNNER_TEMP/midi-scalar"
       - name: Checkout pinned JUCE headers (no app/module build)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -45,7 +50,7 @@ jobs:
           persist-credentials: false
       - name: Syntax-check real JUCE MIDI input adapter
         run: |
-          g++ -std=c++20 -fsyntax-only -Wall -Wextra -Werror -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 -DJUCE_USE_CURL=0 -isystem _midi_juce_sdk/modules tests/midi_juce_endpoint_compile.cpp
+          g++ -std=c++20 -fsyntax-only -Wall -Wextra -Werror -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1 -DJUCE_USE_CURL=0 -isystem _midi_juce_sdk/modules tests/midi_juce_endpoint_compile.cpp tests/midi_native_host_compile.cpp
       - name: Check presentation contracts
         run: |
           node --check site/preview-v2/assets/midi-manager.js

@@ -21,11 +21,12 @@
    return {...raw,devices:raw.devices.map(x=>({...x})),targets:raw.targets.map(x=>({...x})),mappings:raw.mappings.map(x=>({...x}))};
  }
  function command(model,requestId,action,payload={}){
-   if(!id(requestId)||requestId==="0"||!["list","enable","learn","cancel","remove","relearn"].includes(action))return null;
+   if(!id(requestId)||requestId==="0"||!["list","enable","learn","cancel","remove","relearn","replace"].includes(action))return null;
    if(action==="enable"&&!model.devices.some(d=>d.id===payload.device&&d.connected))return null;
    if(action==="learn"&&(!model.targets.some(t=>t.id===payload.target&&t.admitted)||model.phase==="pending"||!model.devices.some(d=>d.connected&&d.enabled)))return null;
    if(["remove","relearn"].includes(action)&&(!model.mappings.some(m=>m.id===payload.mapping)||model.phase==="pending"))return null;
    if(action==="cancel"&&model.phase==="pending")return null;
+   if(action==="replace"&&model.phase!=="candidate")return null;
    return {schemaVersion:1,requestId,action,expectedSessionId:model.session,expectedMappingRevision:model.revision,expectedContextEpoch:model.context,payload};
  }
  const filter=(model,query,device="")=>{const q=query.trim().toLowerCase();return model.mappings.filter(m=>(!device||m.device===device)&&[m.hardware,m.label,m.mode,m.status].some(s=>s.toLowerCase().includes(q)));};
