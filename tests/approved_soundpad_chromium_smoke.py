@@ -126,6 +126,22 @@ def exercise(browser,out,evidence,width,height):
     state["fader"].update(meterValid=False)
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     assert page.locator(".sp-bank .meter-fill.left").evaluate("e=>e.style.getPropertyValue('--lit')")=="0%"
+    # Repeated native meter snapshots must not mutate any pad DOM, including
+    # hidden page two. A real metadata edit must still paint immediately.
+    page.evaluate("""()=>{window.__padMutations=0;
+      window.__padObserver=new MutationObserver(records=>window.__padMutations+=records.length);
+      window.__padObserver.observe(document.querySelector('.sp-pad-matrix'),{subtree:true,attributes:true,childList:true,characterData:true});}""")
+    for peak in [.1,.2,.3,.4]:
+        state["fader"].update(meterValid=True,peakL=peak,peakR=peak/2)
+        page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+    assert page.evaluate("()=>window.__padMutations")==0
+    state["pads"][19]["label"]="Hidden sample"
+    page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+    assert page.locator('[data-pad="19"] .sp-label').text_content()=="Hidden sample"
+    state["pads"][19]["label"]="Pad 20"
+    state["fader"].update(meterValid=False)
+    page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+    page.evaluate("()=>window.__padObserver.disconnect()")
     # Capture and compare the identical operating point shown by the owner:
     # stereo Sound FX, same color/icon, unity gain, idle meter.
     state["revision"]="4";state["fader"]["db"]=0

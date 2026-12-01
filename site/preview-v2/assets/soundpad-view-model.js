@@ -19,7 +19,16 @@
    if(!fader.meterValid)fader.peakL=fader.peakR=0;
    for(const key of ['mute','solo','pflAvailable','pflApplied','pflSettled'])fader[key]=fader.channel!=="0"&&fader[key]===true;
    if(!fader.pflAvailable)fader.pflApplied=fader.pflSettled=false;
-   return {fader,epoch:raw.epoch,revision:raw.revision,applied:raw.applied,routed:raw.routed===true,detached:raw.detached===true,error:typeof raw.error==="string"?raw.error.slice(0,256):"",pads:raw.pads.map(p=>({...p,color:p.color||"",loaded:p.loaded===true,ready:p.ready===true,loading:p.loading===true,active:p.active===true}))};
+   // Meter-only snapshots must not allocate twenty new pad objects or
+   // invalidate their visual projections. All native pad fields are compared.
+   const pads=raw.pads.map((p,i)=>{
+     const before=old.pads[i],color=p.color||"",loaded=p.loaded===true,ready=p.ready===true,loading=p.loading===true,active=p.active===true;
+     return before&&before.id===p.id&&before.label===p.label&&before.icon===p.icon&&before.color===color&&
+       before.gain===p.gain&&before.loaded===loaded&&before.ready===ready&&before.loading===loading&&
+       before.active===active&&before.generation===p.generation&&before.lastTrigger===p.lastTrigger?
+       before:{id:p.id,label:p.label,icon:p.icon,color,gain:p.gain,loaded,ready,loading,active,generation:p.generation,lastTrigger:p.lastTrigger};
+   });
+   return {fader,epoch:raw.epoch,revision:raw.revision,applied:raw.applied,routed:raw.routed===true,detached:raw.detached===true,error:typeof raw.error==="string"?raw.error.slice(0,256):"",pads:pads.every((p,i)=>p===old.pads[i])?old.pads:pads};
  }
  function trigger(model,i){const p=model.pads[i];return p?.ready?{action:"soundPadTrigger",pad:i,epoch:model.epoch,generation:p.generation}:null;}
  // Same calibrated travel as the current canonical mixer (parity test below).

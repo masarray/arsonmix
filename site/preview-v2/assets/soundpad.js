@@ -50,8 +50,10 @@
  function paintSwitches(f){
    for(const key of switches){
      const kind=key.dataset.hwKind,isPfl=kind==="pfl";
-     key.disabled=f.channel==="0"||(isPfl&&(!f.pflAvailable||!f.pflSettled));
-     key.setAttribute("aria-pressed",String(isPfl?f.pflApplied:f[kind]));
+     const disabled=f.channel==="0"||(isPfl&&(!f.pflAvailable||!f.pflSettled));
+     if(key.disabled!==disabled)key.disabled=disabled;
+     const pressed=String(isPfl?f.pflApplied:f[kind]);
+     if(key.getAttribute("aria-pressed")!==pressed)key.setAttribute("aria-pressed",pressed);
      if(isPfl)describe(key,f.pflAvailable?"PFL · private pre-fader MONITOR audition":"PFL unavailable · independent MONITOR L/R not admitted");
    }
  }
@@ -74,7 +76,8 @@
    }
    if(measured&&peaks.some(p=>p>=1))clipped=true;
    clip.classList.toggle("clipping",clipped);peakLamp.classList.toggle("clipping",clipped);
-   meter.setAttribute("aria-label",measured?"SoundPad stereo post-fader dBFS meter":"SoundPad stereo post-fader meter unavailable");
+   const meterLabel=measured?"SoundPad stereo post-fader dBFS meter":"SoundPad stereo post-fader meter unavailable";
+   if(meter.getAttribute("aria-label")!==meterLabel)meter.setAttribute("aria-label",meterLabel);
    const identity=window.ArSonSoundPadChannelIdentity?.(f.channel);
    const number=header.querySelector(".identity-number"),name=header.querySelector(".identity-name");
    const label=identity?.name||"Sound FX",caption=identity?.number||(f.channel==="0"?"SFX":"ID "+f.channel);
@@ -86,7 +89,8 @@
    const topIcon=header.querySelector(".identity-symbol"),bottomIcon=root.querySelector(".footer-icon");
    if(topIcon.textContent!==symbol)topIcon.textContent=symbol;
    if(bottomIcon.textContent!==symbol)bottomIcon.textContent=symbol;
-   root.style.setProperty("--track-color",color);root.style.setProperty("--ch",color);
+   if(root.style.getPropertyValue("--track-color")!==color)root.style.setProperty("--track-color",color);
+   if(root.style.getPropertyValue("--ch")!==color)root.style.setProperty("--ch",color);
  }
  const lease=f=>f.channel+"/"+f.deviceEpoch+"/"+f.graphRevision;
  function paintLevel(db){shell.level(root,db);fader.setAttribute("aria-valuetext",readout.textContent);}
@@ -116,13 +120,19 @@
  let reference=null,alignmentObserver=null;
  function align(){if(child||root.hidden)return;const neighbor=body.querySelector("#tracks .strip .fader-section")||body.querySelector("#master .fader-section");if(!neighbor)return;if(reference!==neighbor){alignmentObserver?.disconnect();reference=neighbor;alignmentObserver?.observe(neighbor);}const h=neighbor.getBoundingClientRect().height;if(h>0)root.style.setProperty("--sp-aligned-fader-h",h+"px");}
  if(!child&&typeof ResizeObserver==="function"){alignmentObserver=new ResizeObserver(align);alignmentObserver.observe(body);new MutationObserver(align).observe(document.getElementById("tracks"),{childList:true});}
+ const padPaint=Array.from({length:pads.length},()=>({pad:null,pending:false,down:false}));
  let toggle=null;if(!child){toggle=document.createElement("button");toggle.type="button";toggle.className="tool";toggle.textContent="SoundPad";toggle.setAttribute("aria-expanded","false");toolbar.append(toggle);}
  const menu=document.createElement("div");menu.className="sp-menu";menu.hidden=true;menu.setAttribute("role","dialog");menu.setAttribute("aria-label","SoundPad options");document.body.append(menu);
  function paint(){
    const hide=!opened||(!child&&model.detached);if(root.hidden!==hide){root.hidden=hide;if(hide){cancelLevel();}else requestAnimationFrame(align);if(!child){body.classList.toggle("soundpad-open",!hide);window.dispatchEvent(new Event("resize"));}}
    if(toggle)toggle.setAttribute("aria-expanded",String(opened));
    syncLevel();paintMeter(model.fader);paintSwitches(model.fader);
-   pads.forEach((b,i)=>{const p=model.pads[i],label=b.querySelector(".sp-label"),icon=b.querySelector(".sp-icon");
+   pads.forEach((b,i)=>{const p=model.pads[i],isPending=pending.has(i),isDown=pressed.has(i),last=padPaint[i];
+     // Identical accepted PCM telemetry does not redraw pad chrome. Local
+     // gestures and pending ACK transitions are independent invalidators.
+     if(last.pad===p&&last.pending===isPending&&last.down===isDown)return;
+     last.pad=p;last.pending=isPending;last.down=isDown;
+     const label=b.querySelector(".sp-label"),icon=b.querySelector(".sp-icon");
      if(label.textContent!==p.label)label.textContent=p.label;
      const color=vm.colorFor(p,i),rgb=vm.rgb(color);
      if(b.style.getPropertyValue("--rgb")!==rgb)b.style.setProperty("--rgb",rgb);

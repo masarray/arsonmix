@@ -19,3 +19,14 @@ assert.deepEqual(vm.switchIntent({...colored,fader:{...live.fader,mute:true}},"m
 assert.equal(vm.switchIntent(colored,"pfl"),null);
 
 assert.equal(vm.pageSize,10);assert.equal(empty.pads[19].id,19);
+
+ // Meter-only accepted readback preserves pad identity, but an actual edit
+ // or new trigger/PCM state gets a new projection, even at equal revision.
+const unchanged=vm.accept(metered,{...state,revision:"5",fader:{...metered.fader,peakL:.3}});
+assert.equal(unchanged.pads,metered.pads);
+assert.equal(unchanged.fader.peakL,.3);
+const edited=vm.accept(unchanged,{...state,revision:"5",pads:state.pads.map((p,i)=>i===19?{...p,label:"Hidden sample",ready:true,loaded:true,generation:"2"}:p)});
+assert.equal(edited.pads[0],unchanged.pads[0]);assert.notEqual(edited.pads[19],unchanged.pads[19]);
+assert.equal(edited.pads[19].label,"Hidden sample");
+const retriggered=vm.accept(edited,{...edited,pads:edited.pads.map((p,i)=>i===0?{...p,lastTrigger:"9007199254740995"}:p)});
+assert.notEqual(retriggered.pads[0],edited.pads[0]);assert.equal(retriggered.pads[19],edited.pads[19]);
