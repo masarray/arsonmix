@@ -184,3 +184,14 @@ test('isolated logical FX preparation and editor reuse accepted durable workspac
  assert.match(native,/logicalMixer_\.saveFx\(fx.insert,std::move\(receipt.state\)/);
  assert.match(process,/static juce::String captureInitialStateOnIo/);
 });
+
+test('isolated restore handles legacy empty identities and missing logical state without in-process fallback',()=>{
+ const restore=readFileSync('src/RuntimeVst3SessionRestoreBatch.h','utf8');
+ assert.match(restore,/return std::to_string\(insert.channel.value\)\+":"\+std::to_string\(insert.slot\)/);
+ assert.match(restore,/e.insert.instanceId!=insert.instanceId\|\|e.insert.bypass!=insert.bypass/);
+ assert.match(restore,/candidate->saveFx\(i->insert,std::move\(receipt.state\)\)/);
+ assert.match(restore,/i->insert=\*accepted/);
+ assert.match(native,/defaults.push_back\(std::move\(insert\)\)/);
+ assert.match(native,/job->defaults=std::move\(missingDefaults\)/);
+ assert.doesNotMatch(native,/\b(?:near|far)=args\.getProperty\("(?:nearDistance|farDistance)"/);
+});

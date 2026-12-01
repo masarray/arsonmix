@@ -3,6 +3,7 @@
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
 #include "RuntimeVst3GraphProcessor.h"
 #include "NativeMixerSessionDocument.h"
+#include "NativeLogicalMixerWorkspace.h"
 #include "NativeFxRackArchive.h"
 #include "Vst3DescriptionCache.h"
 #include <unordered_map>
@@ -21,6 +22,34 @@ public:
             const std::vector<armix::shows::BinaryState>& states,
             const juce::File& executable,double rate,int frames,Skip&& skip,
             const armix::vst::DescriptionCache& cache=armix::vst::DescriptionCache{}) {
+        return stageImpl(doc,states,executable,rate,frames,skip,cache,{},nullptr);
+    }
+    // Capture missing logical default state from the SAME worker later
+    // consumed by the physical bank. Publish the candidate only on success.
+    template<class Skip>
+    juce::String stage(armix::session::MixerSessionDocument& doc,
+            std::vector<armix::shows::BinaryState>& states,
+            const juce::File& executable,double rate,int frames,Skip&& skip,
+            const std::vector<armix::session::StoredInsert>& defaults,
+            const armix::vst::DescriptionCache& cache=armix::vst::DescriptionCache{}) {
+        if(defaults.empty())return stageImpl(doc,states,executable,rate,frames,skip,cache,{},nullptr);
+        armix::session::NativeLogicalMixerWorkspace candidate;
+        if(!doc.logicalOnly||!candidate.load(doc,states))return "Invalid logical default preparation";
+        const auto error=stageImpl(doc,states,executable,rate,frames,skip,cache,defaults,&candidate);
+        if(error.isEmpty()){doc=candidate.document();states=candidate.states();}
+        return error;
+    }
+private:
+    static std::string slotKey(const armix::session::StoredInsert& insert) {
+        return std::to_string(insert.channel.value)+":"+std::to_string(insert.slot);
+    }
+    template<class Skip>
+    juce::String stageImpl(const armix::session::MixerSessionDocument& doc,
+            const std::vector<armix::shows::BinaryState>& states,
+            const juce::File& executable,double rate,int frames,Skip&& skip,
+            const armix::vst::DescriptionCache& cache,
+            const std::vector<armix::session::StoredInsert>& defaults,
+            armix::session::NativeLogicalMixerWorkspace* candidate) {
         if(!entries_.empty())return "Runtime restore batch already used";
         rate_=rate;frames_=frames;executable_=executable;
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(12);
@@ -36,8 +65,8 @@ public:
             juce::PluginDescription description;
         };
         std::vector<Planned> plan;
-        std::unordered_set<std::string> identities,verifiedHashes;
-        plan.reserve(doc.inserts.size());
+        std::unordered_set<std::string> identities,verifiedHashes,slots;
+        plan.reserve(doc.inserts.size()+defaults.size());
         for(const auto& insert:doc.inserts){
             if(skip(insert.catalogId))continue;
             if(std::chrono::steady_clock::now()>=deadline)return "Isolated VST3 restore timed out";
@@ -49,9 +78,25 @@ public:
                 return "Missing or corrupt isolated VST3 state: "+insert.catalogId;
             const auto desc=cache.find(insert.path,insert.uid,insert.name);
             if(!desc)return "Isolated VST3 scan cache required: "+insert.catalogId;
-            if(insert.instanceId.isEmpty()||!identities.insert(insert.instanceId.toStdString()).second)
-                return "Duplicate or missing isolated VST3 instance identity";
+            if(!slots.insert(slotKey(insert)).second||
+               (insert.instanceId.isNotEmpty()&&!identities.insert(insert.instanceId.toStdString()).second))
+                return "Duplicate isolated VST3 slot or instance identity";
             plan.push_back({&insert,found->second,*desc});
+        }
+        for(const auto& insert:defaults){
+            if(!candidate||!doc.logicalOnly||skip(insert.catalogId)||
+               std::chrono::steady_clock::now()>=deadline)
+                return "Invalid isolated logical VST3 preparation";
+            const auto* row=doc.roster.find(insert.channel);
+            if(!row||insert.slot>=row->insertCatalogIds.size()||
+               row->insertCatalogIds[insert.slot]!=insert.catalogId.toStdString()||
+               candidate->storedFx(insert.channel,insert.slot)||insert.sha256.isNotEmpty()||
+               !slots.insert(slotKey(insert)).second||
+               (insert.instanceId.isNotEmpty()&&!identities.insert(insert.instanceId.toStdString()).second))
+                return "Invalid or duplicate logical VST3 default slot";
+            const auto desc=cache.find(insert.path,insert.uid,insert.name);
+            if(!desc)return "Isolated VST3 scan cache required: "+insert.catalogId;
+            plan.push_back({&insert,nullptr,*desc});
         }
         // Bound simultaneous cold starts (not total resident owners).
         // All process preparation remains on the same existing IO thread.
@@ -67,15 +112,35 @@ public:
                 if(std::chrono::steady_clock::now()>=deadline)return "Isolated VST3 restore timed out";
                 const auto& p=plan[i];
                 auto worker=std::make_unique<armix::vst::RuntimeVst3Process>();
-                if(!worker->start(executable,p.description,rate,frames,p.state->bytes))
-                    return "Isolated VST3 worker launch failed: "+p.insert->catalogId;
-                launching.push_back({*p.insert,p.description,std::move(worker)});
+                const bool started=p.state?
+                    worker->start(executable,p.description,rate,frames,p.state->bytes):
+                    worker->start(executable,p.description,rate,frames);
+                if(!started)return "Isolated VST3 worker launch failed: "+p.insert->catalogId;
+                launching.push_back({*p.insert,p.description,std::move(worker),p.state==nullptr,false});
             }
             while(!launching.empty()){
                 if(std::chrono::steady_clock::now()>=deadline)return "Isolated VST3 restore timed out";
                 for(auto i=launching.begin();i!=launching.end();){
                     if(i->worker->serviceStartup()){
-                        const auto key=i->insert.instanceId.toStdString();
+                        if(i->needsDefaultState){
+                            using Result=RuntimeVst3Process::ControlResult;
+                            if(!i->worker->serviceMessageHealth())return "Isolated default worker unavailable";
+                            if(!i->captureStarted){
+                                if(!i->worker->beginControl(RuntimeVst3Shared::captureState))
+                                    return "Isolated default capture rejected";
+                                i->captureStarted=true;++i;continue;
+                            }
+                            auto receipt=i->worker->pollControl();
+                            if(receipt.result==Result::pending){++i;continue;}
+                            if(receipt.result!=Result::accepted||receipt.state.isEmpty()||
+                               receipt.stateRevision!=i->worker->shared()->parameterRevision.load(std::memory_order_acquire)||
+                               !candidate->saveFx(i->insert,std::move(receipt.state)))
+                                return "Invalid isolated default state: "+i->insert.catalogId;
+                            const auto* accepted=candidate->storedFx(i->insert.channel,i->insert.slot);
+                            if(!accepted)return "Isolated default slot unavailable";
+                            i->insert=*accepted;
+                        }
+                        const auto key=slotKey(i->insert);
                         staged.emplace(key,std::move(*i));i=launching.erase(i);
                     }else{
                         if(i->worker->startupFailed())
@@ -89,6 +154,7 @@ public:
         entries_=std::move(staged);
         return {};
     }
+public:
     // Portable rack imports share the session worker preparation path.
     // Rack files carry no owner IDs; staging assigns private one-use IDs.
     template<class Skip>
@@ -129,10 +195,11 @@ public:
     // CONTROL only after IO completion. Consume one exact stable owner.
     juce::String take(const armix::session::StoredInsert& insert,const armix::shows::BinaryState& state,
             std::unique_ptr<juce::AudioProcessor>& out) {
-        const auto found=entries_.find(insert.instanceId.toStdString());
+        const auto found=entries_.find(slotKey(insert));
         if(found==entries_.end())return "Isolated VST3 prepared owner missing";
         auto& e=found->second;
         if(e.insert.channel!=insert.channel||e.insert.slot!=insert.slot||
+           e.insert.instanceId!=insert.instanceId||e.insert.bypass!=insert.bypass||
            e.insert.catalogId!=insert.catalogId||e.insert.path!=insert.path||
            e.insert.uid!=insert.uid||e.insert.name!=insert.name||
            e.insert.sha256!=insert.sha256||state.sha256!=insert.sha256)
@@ -149,6 +216,7 @@ private:
         armix::session::StoredInsert insert;
         juce::PluginDescription description;
         std::unique_ptr<armix::vst::RuntimeVst3Process> worker;
+        bool needsDefaultState=false,captureStarted=false;
     };
     std::unordered_map<std::string,Entry> entries_;
     std::vector<armix::session::StoredInsert> rackInserts_;

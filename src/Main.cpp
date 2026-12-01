@@ -7350,7 +7350,9 @@ private:
     }
 
     juce::String materializeLogicalFxForBinding(armix::session::MixerSessionDocument& doc,
-            std::vector<armix::shows::BinaryState>& states) {
+            std::vector<armix::shows::BinaryState>& states,
+            std::vector<armix::session::StoredInsert>& defaults) {
+        juce::ignoreUnused(defaults);
         if(!doc.logicalOnly)return {};
         armix::session::NativeLogicalMixerWorkspace workspace;
         if(!workspace.load(doc,states))return "Saved mixer graph is invalid";
@@ -7359,8 +7361,14 @@ private:
                 if(workspace.storedFx(row.id,slot))continue;
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
                 if(LiveAudioEngine::qualifiedRuntimeVst3Enabled()&&
-                   !armix::builtin_fx::findNativeBuiltInFx(row.insertCatalogIds[slot]))
-                    return "Save the offline VST3 state before isolated physical binding";
+                   !armix::builtin_fx::findNativeBuiltInFx(row.insertCatalogIds[slot])){
+                    armix::session::StoredInsert insert;
+                    const armix::shows::BinaryState* state=nullptr;
+                    const auto error=resolveLogicalFx(workspace,row.id,slot,insert,state);
+                    if(error.isNotEmpty())return error;
+                    defaults.push_back(std::move(insert));
+                    continue;
+                }
 #endif
                 armix::session::StoredInsert insert;
                 std::unique_ptr<juce::AudioProcessor> processor;
@@ -7469,7 +7477,8 @@ private:
             mixerSessionStatus_="LOGICAL_SESSION_SAVED_UNBOUND";
             return "Saved mixer is offline and awaiting verified device binding";
         }
-        auto error=materializeLogicalFxForBinding(doc,states);
+        std::vector<armix::session::StoredInsert> missingDefaults;
+        auto error=materializeLogicalFxForBinding(doc,states,missingDefaults);
         if(error.isNotEmpty())return error;
         // A disk SHA is NOT permission to instantiate executable code.
         // Every external VST3 must still match today's verified catalog
@@ -7605,8 +7614,8 @@ private:
         }
         if(allowDeferredStartup&&startupFxGuard_&&LiveAudioEngine::qualifiedRuntimeVst3Enabled()&&
            checkpoint.source!=Recovery::Source::retained&&
-           std::any_of(doc.inserts.begin(),doc.inserts.end(),[](const auto& i){
-               return !armix::builtin_fx::findNativeBuiltInFx(i.catalogId);})) {
+           (!missingDefaults.empty()||std::any_of(doc.inserts.begin(),doc.inserts.end(),[](const auto& i){
+               return !armix::builtin_fx::findNativeBuiltInFx(i.catalogId);}))) {
             using Restore=armix::session::NativeMixerSessionFxRestore;
             LiveAudioEngine::MixerBindingInspection inspection;
             error=engine_.inspectNativeMixerSessionBinding(doc,inspection,plan.bindingMode);
@@ -7614,10 +7623,11 @@ private:
             struct StartupRestore {
                 armix::session::MixerSessionDocument doc;
                 std::vector<armix::shows::BinaryState> states;
+                std::vector<armix::session::StoredInsert> defaults;
                 Restore::IsolatedBatch batch;
             };
             auto job=std::make_shared<StartupRestore>();
-            job->doc=std::move(doc);job->states=std::move(states);
+            job->doc=std::move(doc);job->states=std::move(states);job->defaults=std::move(missingDefaults);
             const auto stamp=engine_.sessionCheckpointStamp();
             const auto rate=inspection.live.rate;
             const auto frames=inspection.live.frames; // exact isolated callback period
@@ -7628,7 +7638,7 @@ private:
             if(!mixerSessionWorker_.rackArchive(
                 [job,executable,rate,frames]{
                     return job->batch.stage(job->doc,job->states,executable,rate,frames,
-                        [](const juce::String& id){return armix::builtin_fx::findNativeBuiltInFx(id)!=nullptr;});
+                        [](const juce::String& id){return armix::builtin_fx::findNativeBuiltInFx(id)!=nullptr;},job->defaults);
                 },[safe,job,stamp,workspace,rate,frames,guard,plan,finish](juce::String failure){
                     if(!safe||safe->sessionLifecycleShuttingDown_)return;
                     safe->startupIsolatedRestorePending_=false;
@@ -7673,6 +7683,7 @@ private:
 #else
         juce::ignoreUnused(allowDeferredStartup);
 #endif
+        if(!missingDefaults.empty())return finish("Isolated VST3 defaults require asynchronous preparation");
         error=engine_.restoreNativeMixerSession(std::move(doc),states,
             plan.replacePristineStartup,nullptr,plan.bindingMode);
         return finish(error);
@@ -7948,12 +7959,13 @@ private:
                 else
                     safe->startupFxGuard_.reset(); // old timer must not clear new marker
             }
-            if(error.isEmpty())error=safe->materializeLogicalFxForBinding(doc,states);
+            std::vector<armix::session::StoredInsert> missingDefaults;
+            if(error.isEmpty())error=safe->materializeLogicalFxForBinding(doc,states,missingDefaults);
             if(error.isEmpty())error=safe->resolveMixerSessionCatalog(doc,false);
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
             if(error.isEmpty()&&LiveAudioEngine::qualifiedRuntimeVst3Enabled()&&
-               std::any_of(doc.inserts.begin(),doc.inserts.end(),[](const auto& i){
-                   return !armix::builtin_fx::findNativeBuiltInFx(i.catalogId);})) {
+               (!missingDefaults.empty()||std::any_of(doc.inserts.begin(),doc.inserts.end(),[](const auto& i){
+                   return !armix::builtin_fx::findNativeBuiltInFx(i.catalogId);}))) {
                 LiveAudioEngine::MixerBindingInspection inspection;
                 error=engine.inspectNativeMixerSessionBinding(doc,inspection,
                     armix::session::MixerDeviceBindingPolicy::Mode::exact);
@@ -7962,11 +7974,12 @@ private:
                     struct StagedOpen {
                         armix::session::MixerSessionDocument doc;
                         std::vector<armix::shows::BinaryState> states;
+                        std::vector<armix::session::StoredInsert> defaults;
                         Restore::IsolatedBatch batch;
                         std::unique_ptr<armix::startup::Vst3RestoreCrashGuard> guard;
                     };
                     auto job=std::make_shared<StagedOpen>();
-                    job->doc=std::move(doc);job->states=std::move(states);
+                    job->doc=std::move(doc);job->states=std::move(states);job->defaults=std::move(missingDefaults);
                     job->guard=std::move(explicitRecovery);
                     const auto stamp=engine.sessionCheckpointStamp();
                     const auto rate=inspection.live.rate;
@@ -7975,7 +7988,7 @@ private:
                     if(safe->mixerSessionWorker_.rackArchive(
                         [job,executable,rate,frames]{
                             return job->batch.stage(job->doc,job->states,executable,rate,frames,
-                                [](const juce::String& id){return armix::builtin_fx::findNativeBuiltInFx(id)!=nullptr;});
+                                [](const juce::String& id){return armix::builtin_fx::findNativeBuiltInFx(id)!=nullptr;},job->defaults);
                         },[safe,job,file,chosenEpoch,stamp,rate,frames,hadPreviousCrashEvidence](juce::String failure){
                             if(!safe||safe->sessionLifecycleShuttingDown_)return;
                             auto& live=safe->engine_;
@@ -12430,18 +12443,18 @@ private:
                 if(shapeArg.isInt())request.shape=static_cast<int>(shapeArg);
                 if(start){
                     const auto az=args.getProperty("parameterIndex",-1),distance=args.getProperty("distanceIndex",-1),
-                        elevation=args.getProperty("elevationIndex",-1),near=args.getProperty("nearDistance",-1.),
-                        far=args.getProperty("farDistance",-1.),seconds=args.getProperty("seconds",20.),
+                        elevation=args.getProperty("elevationIndex",-1),nearArg=args.getProperty("nearDistance",-1.),
+                        farArg=args.getProperty("farDistance",-1.),seconds=args.getProperty("seconds",20.),
                         reverse=args.getProperty("reverse",false);
                     const auto unit=args.getProperty("distanceUnit",{}).toString();
                     if(!shapeArg.isInt()||!az.isInt()||!distance.isInt()||!elevation.isInt()||
-                       !(near.isDouble()||near.isInt())||!(far.isDouble()||far.isInt())||
+                       !(nearArg.isDouble()||nearArg.isInt())||!(farArg.isDouble()||farArg.isInt())||
                        !(seconds.isDouble()||seconds.isInt())||!reverse.isBool()||(unit!="m"&&unit!="%")){
                         emitNotice("Orbit settings are invalid.",true);return;
                     }
                     request.azimuth=static_cast<int>(az);request.distance=static_cast<int>(distance);
-                    request.elevation=static_cast<int>(elevation);request.nearValue=static_cast<double>(near);
-                    request.farValue=static_cast<double>(far);request.seconds=static_cast<double>(seconds);
+                    request.elevation=static_cast<int>(elevation);request.nearValue=static_cast<double>(nearArg);
+                    request.farValue=static_cast<double>(farArg);request.seconds=static_cast<double>(seconds);
                     request.reverse=static_cast<bool>(reverse);request.metres=unit=="m";
                 }
                 if(!request.valid()){emitNotice("Orbit settings are invalid.",true);return;}

@@ -338,6 +338,36 @@ int main(int argc,char** argv){
         auto* cloneProxy=dynamic_cast<RuntimeVst3GraphProcessor*>(restoredClone.get());
         assert(cloneProxy&&cloneProxy->activeSharedForControl()!=
             dynamic_cast<RuntimeVst3GraphProcessor*>(restored.get())->activeSharedForControl());
+        {
+            auto legacy=doc;legacy.inserts[0].instanceId.clear();legacy.inserts[1].instanceId.clear();
+            Restore legacyBatch;
+            std::thread legacyIo([&]{error=legacyBatch.stage(legacy,binaries,workerExecutable,48000.,64,
+                [](const juce::String&){return false;},cache);});
+            legacyIo.join();assert(error.isEmpty());
+            std::unique_ptr<juce::AudioProcessor> legacyFirst,legacySecond;
+            auto wrongLegacy=legacy.inserts[0];wrongLegacy.instanceId="g5c-999";
+            assert(legacyBatch.take(wrongLegacy,binary,legacyFirst).isNotEmpty()&&!legacyFirst);
+            assert(legacyBatch.take(legacy.inserts[0],binary,legacyFirst).isEmpty()&&legacyFirst);
+            assert(legacyBatch.take(legacy.inserts[1],binary,legacySecond).isEmpty()&&legacySecond);
+            assert(legacyBatch.take(legacy.inserts[0],binary,legacyFirst).isNotEmpty());
+            auto logical=legacy;logical.logicalOnly=true;logical.inserts.pop_back();
+            logical.plannedSlotBypassed.push_back({insert.channel,1});
+            auto missing=legacy.inserts[1];missing.sha256.clear();
+            auto logicalStates=binaries;
+            Restore defaultsBatch;
+            std::thread defaultsIo([&]{error=defaultsBatch.stage(logical,logicalStates,workerExecutable,48000.,64,
+                [](const juce::String&){return false;},std::vector<armix::session::StoredInsert>{missing},cache);});
+            defaultsIo.join();assert(error.isEmpty());
+            assert(logical.inserts.size()==2&&logical.inserts[1].bypass&&logical.plannedSlotBypassed.empty());
+            assert(logical.inserts[1].instanceId.isEmpty()&&!logical.inserts[1].sha256.isEmpty());
+            auto defaultState=std::find_if(logicalStates.begin(),logicalStates.end(),[&](const auto& b){return b.sha256==logical.inserts[1].sha256;});
+            assert(defaultState!=logicalStates.end()&&!defaultState->bytes.isEmpty());
+            std::unique_ptr<juce::AudioProcessor> defaultOwner;
+            assert(defaultsBatch.take(logical.inserts[1],*defaultState,defaultOwner).isEmpty()&&defaultOwner);
+            auto* defaultProxy=dynamic_cast<RuntimeVst3GraphProcessor*>(defaultOwner.get());
+            assert(defaultProxy&&defaultProxy->getLatencySamples()==128);
+            std::cout<<"LEGACY_SLOT_IDENTITY_AND_SAME_WORKER_DEFAULT_STATE_PASS\n";
+        }
         Restore bad;
         auto invalid=doc;invalid.inserts[1].instanceId=insert.instanceId;
         assert(bad.stage(invalid,binaries,workerExecutable,48000.,64,
