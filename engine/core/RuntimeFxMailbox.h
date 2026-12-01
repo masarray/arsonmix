@@ -39,9 +39,13 @@ struct RuntimeFxMailbox final {
             auto expected=static_cast<std::uint32_t>(queued);
             if(!slot.state.compare_exchange_strong(expected,processing,
                     std::memory_order_acquire,std::memory_order_relaxed))continue;
-            bool ok=slot.frames>0 && slot.frames<=MaxFrames && slot.sequence!=0;
+            bool ok=slot.frames>0 && slot.frames<=MaxFrames && slot.sequence!=0 &&
+                !latencyChanged.load(std::memory_order_acquire);
             if(ok)try {process(slot.left.data(),slot.right.data(),slot.frames);}
             catch(...) {ok=false;}
+            // Central mailbox invariant: a revoked generation cannot issue a
+            // successful receipt, including notifications during vendor DSP.
+            if(latencyChanged.load(std::memory_order_acquire))ok=false;
             slot.state.store(ok?ready:failed,std::memory_order_release);
             return true;
         }
@@ -156,6 +160,21 @@ public:
                     std::memory_order_acq_rel,std::memory_order_relaxed);
             }
         }
+        // The worker may revoke its latency AFTER our initial flag read but
+        // BEFORE publishing READY/FAILED. Acquire the flag again after slot
+        // acquisition, so the notification cannot be mistaken for valid wet
+        // PCM or a mere worker deadline/failure. Release only a parent-owned
+        // READY slot; never reclaim a worker-owned PROCESSING slot.
+        const auto revokeWet=[&]() noexcept {
+            if(!mailbox_->latencyChanged.load(std::memory_order_acquire))return;
+            if(fault()==Fault::none)
+                fault_.store(Fault::latencyChanged,std::memory_order_release);
+            if(wetSlot){
+                wetSlot->state.store(Mailbox::free,std::memory_order_release);
+                wetSlot=nullptr;
+            }
+        };
+        if(fault()==Fault::none)revokeWet();
         // Missing a block breaks the stateful DSP timeline. Stop feeding
         // this generation instead of allowing unsynchronised wet re-entry.
         if(fault()==Fault::none&&sequence_>1&&!validReceipt)
@@ -176,6 +195,10 @@ public:
             for(std::uint32_t i=0;i<frames;++i)
                 vendorDryDelay_.process((*dry_)[current][0][i],(*dry_)[current][1][i]);
         const bool priming=!historyValid_;
+        // A control-thread vendor notification may also arrive during the
+        // bounded submission/dry-history work. Linearize wet admission at
+        // the last acquire before copying the immutable receipt.
+        if(wetSlot)revokeWet();
         if(wetSlot){
             std::copy_n(wetSlot->left.data(),frames,left);
             std::copy_n(wetSlot->right.data(),frames,right);

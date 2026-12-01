@@ -91,6 +91,34 @@ int main(int argc,char** argv){
 #endif
     std::array<float,64> l{},r{};
     {
+        // A vendor notification in the DSP call must never publish READY.
+        // The following queued callback must not enter vendor code either.
+        Box box;Host host(box,64,Host::Fallback::alignedDry);
+        l.fill(.125f);r.fill(-.125f);
+        assert(host.render(l.data(),r.data(),64).submitted);
+        bool entered=false;
+        assert(box.tryProcess([&](float* a,float* b,std::uint32_t n){
+            entered=true;
+            for(std::uint32_t i=0;i<n;++i){a[i]*=2.f;b[i]*=2.f;}
+            box.latencyChanged.store(1,std::memory_order_release);
+        }));
+        assert(entered);
+        assert(box.slots[0].state.load(std::memory_order_acquire)==Box::failed);
+        l.fill(.25f);r.fill(-.25f);
+        const auto result=host.render(l.data(),r.data(),64);
+        assert(result.result==Host::Result::fallback&&!result.submitted);
+        assert(host.fault()==Host::Fault::latencyChanged);
+        exact(l,.125f);exact(r,-.125f);
+        // Independently reproduce work queued just before revocation.
+        Box queued;Host second(queued,64,Host::Fallback::silence);
+        assert(second.render(l.data(),r.data(),64).submitted);
+        queued.latencyChanged.store(1,std::memory_order_release);
+        entered=false;
+        assert(queued.tryProcess([&](float*,float*,std::uint32_t){entered=true;}));
+        assert(!entered&&queued.slots[0].state.load(std::memory_order_acquire)==Box::failed);
+        std::cout<<"VENDOR_LATENCY_REVOKED_GENERATION_NEVER_PUBLISHES_READY_PASS\n";
+    }
+    {
         Box box,fresh;Host host(box,64,Host::Fallback::alignedDry);
         l.fill(.125f);r.fill(-.125f);assert(host.render(l.data(),r.data(),64).submitted);
         assert(box.tryProcess([](float* a,float* b,std::uint32_t n){
