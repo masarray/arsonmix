@@ -25,6 +25,8 @@ jobs:
           "$RUNNER_TEMP/midi-core"
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/midi_runtime_test.cpp -o "$RUNNER_TEMP/midi-runtime"
           "$RUNNER_TEMP/midi-runtime"
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/midi_mapping_transaction_test.cpp -o "$RUNNER_TEMP/midi-transaction"
+          "$RUNNER_TEMP/midi-transaction"
       - name: Check presentation contracts
         run: |
           node --check site/preview-v2/assets/midi-manager.js
@@ -47,7 +49,8 @@ jobs:
           from pathlib import Path
           root=Path('site/preview-v2/assets')
           html=Path('design-references/midi/index.html').read_text()
-          html=html.replace('<link rel="stylesheet" href="../../site/preview-v2/assets/midi-manager.css">','<style>'+ (root/'midi-manager.css').read_text()+'</style>')
+          for name in ('mixer-chrome-material.css','midi-manager.css'):
+              html=html.replace('<link rel="stylesheet" href="../../site/preview-v2/assets/'+name+'">','<style>'+ (root/name).read_text()+'</style>')
           for name in ('midi-view-model.js','midi-manager.js'):
               html=html.replace('<script src="../../site/preview-v2/assets/'+name+'"></script>','<script>'+ (root/name).read_text()+'</script>')
           import os

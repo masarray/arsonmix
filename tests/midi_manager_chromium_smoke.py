@@ -27,6 +27,10 @@ with sync_playwright() as p:
             expect(page.get_by_text("Move the intended hardware control.")).to_be_visible()
             page.get_by_role("button",name=button,exact=True).click()
             expect(page.get_by_text("Mapping accepted by simulated host.")).to_be_visible()
+        panel=page.locator(".am-midi-panel")
+        assert panel.evaluate("(el)=>getComputedStyle(el).backgroundColor")=="rgb(27, 43, 53)"
+        assert page.get_by_role("button",name="Learn",exact=True).evaluate("(el)=>el.classList.contains('native-btn')")
+        assert page.locator(".am-midi-head").evaluate("(el)=>el.getBoundingClientRect().height")==34
         rows=page.locator(".am-midi-table tbody tr")
         expect(rows).to_have_count(4)
         page.get_by_label("Find mapping").fill("music")
@@ -36,6 +40,7 @@ with sync_playwright() as p:
         rows.first.click()
         expect(page.get_by_role("button",name="Relearn",exact=True)).to_be_enabled()
         page.screenshot(path=str(output/f"manager-{width}-{dpr}.png"))
+        panel.screenshot(path=str(output/f"floating-panel-{width}-{dpr}.png"))
         page.get_by_role("button",name="Disconnect / reconnect").click()
         expect(page.get_by_text("Fixture controller disconnected.")).to_be_visible()
         expect(page.locator(".am-midi-table td[data-state=Disconnected]")).to_have_count(4)

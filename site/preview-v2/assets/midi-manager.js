@@ -8,23 +8,24 @@
    let model=vm.empty(),serial=0n,pending=null,selected="",query="",device="";
    const make=(tag,cls,txt)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(txt!==undefined)el.textContent=txt;return el;};
    const panel=make("section","am-midi-panel");panel.setAttribute("aria-label","MIDI & Control Surfaces");
-   const bar=make("header","am-midi-head");bar.append(make("span","am-midi-accent"),make("span","am-midi-title","MIDI & Control Surfaces"));
+   const bar=make("header","am-midi-head");bar.append(make("span","am-midi-accent"),make("span","am-midi-title","MIDI & Control Surfaces"),make("span","am-midi-caption-tag","REMOTE CONTROL"));
    const close=make("button","am-midi-btn am-midi-close","×");close.setAttribute("aria-label","Close MIDI manager");bar.append(close);
    const deviceRow=make("div","am-midi-device-row"), dev=make("select","am-midi-select");dev.setAttribute("aria-label","MIDI device");
    const status=make("span","am-midi-device-status"),enable=make("button","am-midi-btn","Enable");
-   deviceRow.append(dev,status,enable);
+   deviceRow.append(make("span","am-midi-legend","DEVICE"),dev,status,enable);
    const learn=make("div","am-midi-learn"), target=make("select","am-midi-select");target.setAttribute("aria-label","Mixer target");
    const arm=make("button","am-midi-btn am-midi-primary","Learn"),cancel=make("button","am-midi-btn","Cancel");
-   learn.append(target,arm,cancel);
+   learn.append(make("span","am-midi-legend","TARGET"),target,arm,cancel);
    const notice=make("div","am-midi-notice");notice.setAttribute("role","status");notice.setAttribute("aria-live","polite");
    const tools=make("div","am-midi-tools"), search=make("input","am-midi-search");search.type="search";search.placeholder="Find mapping…";search.setAttribute("aria-label","Find mapping");
-   const count=make("span","am-midi-count");tools.append(search,count);
+   const count=make("span","am-midi-count");tools.append(make("span","am-midi-section-label","ASSIGNMENTS"),search,count);
    const tableWrap=make("div","am-midi-table-wrap"),table=make("table","am-midi-table"),thead=make("thead"),hr=make("tr");
    for(const h of ["Hardware","Target","Response","Status"])hr.append(make("th","",h));
    thead.append(hr);const tbody=make("tbody");table.append(thead,tbody);tableWrap.append(table);
    const foot=make("footer","am-midi-foot"),relearn=make("button","am-midi-btn","Relearn"),remove=make("button","am-midi-btn","Remove");
    const hint=make("span","am-midi-hint","Select a mapping to edit");foot.append(hint,relearn,remove);
-   panel.append(bar,deviceRow,learn,notice,tools,tableWrap,foot);host.append(panel);
+   const bay=make("div","am-midi-bay"), registry=make("div","am-midi-registry");bay.append(deviceRow,learn,notice);registry.append(tools,tableWrap);panel.append(bar,bay,registry,foot);host.append(panel);
+   for(const button of [enable,arm,cancel,relearn,remove])button.classList.add("native-btn");
    const rows=new Map();
    const opts=(el,items,chosen,placeholder)=>{
      const signature=JSON.stringify(items.map(x=>[x.id,x.label,x.admitted]));if(el.dataset.signature!==signature){
@@ -45,6 +46,7 @@
      arm.disabled=!!pending||model.phase!=="idle"||!target.value||!model.devices.some(x=>x.connected&&x.enabled);
      cancel.disabled=!!pending||model.phase==="idle"||model.phase==="pending";
      arm.textContent=model.phase==="armed"?"Listening…":model.phase==="pending"?"Saving…":"Learn";
+     panel.dataset.phase=model.phase;arm.classList.toggle("on",model.phase==="armed");arm.classList.toggle("primary",model.phase==="idle"&&!arm.disabled);enable.classList.toggle("on",!!current?.enabled);
      const fallback=model.phase==="armed"?"Move a fader, knob or button":model.phase==="pending"?"Saving mapping…":"Select a control, then move your hardware.";
      notice.textContent=pending?"Waiting for host…":model.message||fallback;
      const visible=vm.filter(model,query,device);
@@ -55,7 +57,7 @@
      for(const m of visible){
        let row=rows.get(m.id);if(!row){row=make("tr");row.dataset.id=m.id;row.tabIndex=0;for(let i=0;i<4;i++)row.append(make("td"));rows.set(m.id,row);}
        [m.hardware,m.label,m.mode,m.status].forEach((s,i)=>{if(row.cells[i].textContent!==s)row.cells[i].textContent=s;});
-       row.cells[3].dataset.state=m.status;row.dataset.selected=String(selected===m.id);row.setAttribute("aria-selected",String(selected===m.id));
+       row.cells[3].dataset.state=m.status;row.cells[0].title=m.hardware;row.cells[1].title=m.label;row.cells[3].title=m.status;row.dataset.selected=String(selected===m.id);row.setAttribute("aria-selected",String(selected===m.id));
        if(row!==position)tbody.insertBefore(row,position);position=row.nextElementSibling;
      }
      if(!wanted.has(selected))selected="";
