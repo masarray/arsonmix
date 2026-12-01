@@ -62,6 +62,26 @@ public:
             }
             setError({});changed();return true;
         }
+        if(action=="soundPadSwitch"){
+            const auto f=engine_.soundPadFaderState();
+            const auto kind=request.getProperty("kind","").toString();
+            const auto enabled=request.getProperty("enabled",{});
+            if(!f.channel||request.getProperty("channel","").toString()!=decimal(f.channel)||
+               request.getProperty("deviceEpoch","").toString()!=decimal(f.deviceEpoch)||
+               request.getProperty("graphRevision","").toString()!=decimal(f.graphRevision)||!enabled.isBool()){
+                setError("SoundPad channel changed");return false;
+            }
+            const auto id=armix::mixer::ChannelId{f.channel};
+            const bool value=bool(enabled);
+            bool ok=false;
+            if(kind=="mute"||kind=="solo")
+                ok=engine_.setNativeInputMuteSolo(f.deviceEpoch,f.graphRevision,id,
+                    kind=="mute"?value:f.mute,kind=="solo"?value:f.solo);
+            else if(kind=="pfl"&&f.pflAvailable&&f.pflSettled)
+                ok=engine_.selectPfl(f.deviceEpoch,f.graphRevision,id,value);
+            if(!ok){setError("SoundPad control unavailable");return false;}
+            setError({});changed();return true;
+        }
         if(action=="soundPadStopAll"){engine_.soundPadStopAll();return true;}
         const auto raw=request.getProperty("pad",{});
         if(!raw.isInt()||static_cast<int>(raw)<0||static_cast<int>(raw)>=static_cast<int>(padCount)){setError("Invalid pad");return false;}
@@ -169,6 +189,10 @@ public:
         level->setProperty("meterValid",f.meterValid);
         level->setProperty("peakL",static_cast<double>(f.peakL));
         level->setProperty("peakR",static_cast<double>(f.peakR));
+        level->setProperty("mute",f.mute);level->setProperty("solo",f.solo);
+        level->setProperty("pflAvailable",f.pflAvailable);
+        level->setProperty("pflApplied",f.pflApplied);
+        level->setProperty("pflSettled",f.pflSettled);
         state->setProperty("fader",juce::var(level.release()));
         juce::Array<juce::var> rows;
         for(std::size_t i=0;i<padCount;++i){

@@ -2396,7 +2396,11 @@ public:
         if(!result.accepted)return juce::String(result.error?result.error:"SoundPad route rejected");
         return soundPadCanTrigger()?juce::String{}:juce::String("SoundPad route not ready; retry");
     }
-    auto soundPadFaderState()const noexcept{return dryRoutingLab_.soundPadFaderState();}
+    auto soundPadFaderState()const noexcept{
+        auto state=dryRoutingLab_.soundPadFaderState();
+        if(!privateDeEzzerCueAllowed())state.pflAvailable=state.pflApplied=state.pflSettled=false;
+        return state;
+    }
     bool setSoundPadFader(std::uint64_t id,std::uint64_t ep,std::uint64_t rev,float db)noexcept {
         const auto s=soundPadFaderState();
         if(!id||id!=s.channel||ep!=s.deviceEpoch||rev!=s.graphRevision||

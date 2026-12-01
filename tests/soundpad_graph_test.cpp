@@ -93,5 +93,27 @@ int main(){
     assert(near(peaksL[2],.2f)&&near(peaksR[2],.1f));
     runtime.stopAll();assert(runtime.render(sl.data(),sr.data(),64));
     assert(runtime.status(status)&&status.active==0&&!runtime.hasWork());
+    // Canonical channel gate and pre-fader PFL capture of a real pad.
+    // MUTE is not STOP, PFL stays private and SOLO follows the whole graph.
+    DynamicPflCapture cue;cue.requested=sfx;
+    assert(runtime.trigger(0,a.sequence,1.f).result==Runtime::Result::accepted);
+    assert(graph.setChannelMuteSolo(sfx,true,false));
+    assert(runtime.render(sl.data(),sr.data(),64));
+    assert(graph.process(pins,1,l.data(),r.data(),64,fx,nullptr,nullptr,peaksL,peaksR,sources,nullptr,0,false,&cue));
+    assert(near(l[63],micSide+.3f)&&near(r[63],micSide+.1f));
+    assert(cue.captured()==sfx&&near(cue.left()[63],.2f)&&near(cue.right()[63],-.1f));
+    assert(runtime.status(status)&&status.active==1);
+    assert(graph.setChannelMuteSolo(sfx,false,true));
+    assert(runtime.render(sl.data(),sr.data(),64));
+    assert(graph.process(pins,1,l.data(),r.data(),64,fx,nullptr,nullptr,peaksL,peaksR,sources));
+    assert(near(l[63],.2f)&&near(r[63],-.1f));
+    assert(graph.setChannelMuteSolo(sfx,false,false));
+    assert(graph.setChannelMix(sfx,0.f,0.f));
+    assert(runtime.render(sl.data(),sr.data(),64));
+    assert(graph.process(pins,1,l.data(),r.data(),64,fx,nullptr,nullptr,peaksL,peaksR,sources,nullptr,0,false,&cue));
+    assert(near(l[63],micSide+.3f)&&near(r[63],micSide+.1f));
+    assert(cue.captured()==sfx&&near(cue.left()[63],.2f)&&near(cue.right()[63],-.1f));
+    assert(runtime.status(status)&&status.active==1);
+    runtime.stopAll();assert(runtime.render(sl.data(),sr.data(),64));
     assert(allocations==baseline);
 }

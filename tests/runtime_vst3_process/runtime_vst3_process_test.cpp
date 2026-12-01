@@ -865,6 +865,18 @@ int main(int argc,char** argv){
         await([&]{newProxy->serviceRecovery();return newProxy->replacementOfferedForControl();},20s);
         assert(newProxy->activeSharedForControl()==crashed);
         assert(newProxy->fault()==Host::Fault::none); // no synthetic AUDIO tick
+        // An offered worker must remain supervised even before AUDIO adopts it.
+        auto* offeredDead=const_cast<RuntimeVst3Shared*>(newProxy->pendingSharedForControl());
+        assert(offeredDead);
+        offeredDead->stopRequested.store(1,std::memory_order_release);
+        newProxy->serviceRecovery();
+        assert(newProxy->replacementOfferedForControl());
+        assert(newProxy->pendingSharedForControl()==offeredDead);
+        assert(offeredDead->pcm.workerRevoked.load(std::memory_order_acquire));
+        tickNew(.125f);newProxy->serviceRecovery();
+        assert(newProxy->activeSharedForControl()==crashed);
+        assert(!newProxy->replacementOfferedForControl()&&!newProxy->pendingSharedForControl());
+        await([&]{newProxy->serviceRecovery();return newProxy->replacementOfferedForControl();},20s);
         tickNew(.125f);newProxy->serviceRecovery();readyNew();
         assert(newProxy->activeSharedForControl()!=crashed);
         for(int i=0;i<12;++i){tickNew(.125f);readyNew();}
@@ -872,6 +884,7 @@ int main(int argc,char** argv){
         exact(l,.5f);exact(r,-.5f);
         std::cout<<"REVOKED_STARTUP_REPLACEMENT_RETRIES_WITHOUT_PERMANENT_REPREPARE_PASS\n";
         std::cout<<"REAL_WORKER_PREWARMS_DURING_CALLBACK_ABSENCE_FIRST_RETURN_ADOPTION_PASS\n";
+        std::cout<<"OFFERED_WORKER_SUPERVISION_PINS_MAPPING_UNTIL_AUDIO_REJECTION_PASS\n";
     }
     std::cout<<"REAL_VST3_DLL_STATE_PCM_HANG_CRASH_REPLACEMENT_PASS worker="
              <<workerExecutable.getFullPathName()<<std::endl;

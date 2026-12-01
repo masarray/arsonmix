@@ -53,7 +53,38 @@ def exercise(browser,out,evidence,width,height):
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     fader=page.locator(".sp-bank input.fader")
     assert fader.is_enabled()
-    assert page.locator(".sp-bank .pan-section,.sp-bank .switch-section").count()==0
+    assert page.locator(".sp-bank .pan-section").count()==0
+    assert page.locator(".sp-bank .switch-section .mx-hw-key").count()==3
+    mute=page.locator('.sp-bank [data-hw-kind="mute"]')
+    solo=page.locator('.sp-bank [data-hw-kind="solo"]')
+    pfl=page.locator('.sp-bank [data-hw-kind="pfl"]')
+    assert pfl.is_disabled()
+    for key,kind in [(mute,"mute"),(solo,"solo")]:
+        key.click()
+        assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadSwitch",channel="22",deviceEpoch="9",graphRevision="31",kind=kind,enabled=True)
+        assert key.get_attribute("aria-pressed")=="false"
+        state["fader"][kind]=True
+        page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+        assert key.get_attribute("aria-pressed")=="true"
+        key.click()
+        assert page.evaluate("()=>window.__padActions.at(-1)")["enabled"] is False
+        state["fader"][kind]=False
+        page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+    state["fader"].update(pflAvailable=True,pflSettled=True,pflApplied=False)
+    page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+    pfl.click()
+    assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadSwitch",channel="22",deviceEpoch="9",graphRevision="31",kind="pfl",enabled=True)
+    assert pfl.get_attribute("aria-pressed")=="false"
+    state["fader"].update(pflSettled=False)
+    page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+    assert pfl.is_disabled()
+    state["fader"].update(pflSettled=True,pflApplied=True)
+    page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+    assert pfl.get_attribute("aria-pressed")=="true"
+    pfl.click()
+    assert page.evaluate("()=>window.__padActions.at(-1)")["enabled"] is False
+    state["fader"].update(pflApplied=False,pflAvailable=False)
+    page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     fader.evaluate("e=>{e.value='-12';e.dispatchEvent(new Event('input'));e.dispatchEvent(new Event('change'));}")
     assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadFader",channel="22",deviceEpoch="9",graphRevision="31",db=-12)
     state["fader"]["db"]=-12;state["revision"]="2"
@@ -102,7 +133,7 @@ def exercise(browser,out,evidence,width,height):
     page.wait_for_function("""()=>{const a=document.querySelector('#tracks .strip .fader-section'),b=document.querySelector('.sp-bank .fader-section');return a&&b&&Math.abs(a.getBoundingClientRect().top-b.getBoundingClientRect().top)<1}""")
     parity=page.evaluate("""()=>{const a=[...document.querySelectorAll('#tracks .strip')].find(s=>s.querySelector('.identity-number').textContent==='CH 03'),b=document.querySelector('.sp-bank');
       const props=['backgroundColor','backgroundImage','borderTopWidth','borderBottomWidth','boxShadow','paddingTop','paddingBottom','borderRadius'];
-      const selectors=['.fader-section','.fader-head','.fader-workspace','.fader-box','.meter-box','.fader-travel','.cap','.bottom-section','.strip-identity-top','.footer-label','.meter-lane','.meter-fill','.vu-scale','.fader-scale'];
+      const selectors=['.fader-section','.fader-head','.fader-workspace','.fader-box','.meter-box','.fader-travel','.cap','.bottom-section','.strip-identity-top','.footer-label','.meter-lane','.meter-fill','.vu-scale','.fader-scale','.switch-section'];
       for(const p of props)if(getComputedStyle(a)[p]!==getComputedStyle(b)[p])throw Error('Chassis '+p+' differs');
       const diffs=[];for(const s of selectors){const x=a.querySelector(s),y=b.querySelector(s),r=x.getBoundingClientRect(),q=y.getBoundingClientRect(),sx=getComputedStyle(x),sy=getComputedStyle(y);
         if(Math.abs(r.top-q.top)>1)diffs.push([s,'top',r.top,q.top]);
@@ -123,7 +154,7 @@ def exercise(browser,out,evidence,width,height):
         faces:faces.every(r=>Math.abs(r.width-r.height)<.6&&r.width>0),
         contained:rects.every(r=>r.left>=g.left&&r.right<=g.right&&r.top>=g.top&&r.bottom<=g.bottom),
         centered:Math.abs((rects[0].left+rects[1].right)/2-(g.left+g.right)/2)<1 &&
-          Math.abs((rects[0].top+rects[7].bottom)/2-(g.top+g.bottom)/2)<1,
+          Math.abs(rects[0].top-g.top-4)<1,
         fit:Math.abs(size-Math.min((g.width-8-4)/2,(g.height-8-12)/4))<1};}""")
     assert square["cols"]==2 and square["rows"]==4 and square["square"] and square["faces"] and square["contained"] and square["centered"] and square["fit"],(width,height,square)
     pad=page.locator('.sp-pad[data-pad="0"]')

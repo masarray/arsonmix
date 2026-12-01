@@ -9439,6 +9439,16 @@ private:
         }
         const bool allow=!operatorOutputMuted_&&!deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_;
         if(action=="soundPadFader"&&(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_))return;
+        if(action=="soundPadSwitch"){
+            // Same session safety boundary as the ordinary native PFL key.
+            // No independent mute/solo/PFL DSP or monitor path is created.
+            if(!deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_.busy()&&
+               !retainedOfflineFxActive_&&!pendingRetainedFxCapture_&&!vendorSafeRecoveryActive()){
+                if(args.getProperty("kind","").toString()=="pfl")cancelPhysicalLoopback();
+                (void)soundPad_.command(action,args,allow);
+            }
+            publishSoundPad(true);return;
+        }
         if(action=="soundPadTrigger"){
             const auto id=args.getProperty("requestId","").toString();
             bool ok=false;
@@ -14349,6 +14359,7 @@ private:
 #endif
 
     void serviceAsioMixerRestart() {
+        if(automaticDriverLifecycleBlocked())return; // no driver query while the render owner is hung
         if(pendingRetainedFxCapture_ || retainedOfflineFxActive_)return; // never rebind stale PCM over edited .smix
         const auto epoch=engine_.dryRoutingLabEpoch();
         const bool retained=engine_.hasRetainedNativeSession();
@@ -14643,6 +14654,7 @@ private:
     // fallback, no graph CLEAR, no attempt while an explicit device dialog
     // owns the lifecycle. The current native graph remains the PCM authority.
     void rememberVerifiedWasapiSetup() {
+        if(automaticDriverLifecycleBlocked())return; // no driver query while the render owner is hung
         if(!audioEngineStarted_ || deviceApply_.busy() ||
            engine_.independentClockActive() ||
            engine_.diagnosticRoute()!=armix::diagnostics::Route::normal ||
@@ -14697,8 +14709,9 @@ private:
             return;
         }
         const auto wasStalled=directCallbackStalled_;
-        auto* device=engine_.devices().getCurrentAudioDevice();
-        const bool eligible=device&&device->isOpen()&&engine_.directRouteAuthorized()&&
+        // Liveness must not call a vendor driver's isOpen() before observing
+        // progress. Use the host's already-authorized, bound route instead.
+        const bool eligible=engine_.directRouteAuthorized()&&
             !engine_.independentClockActive()&&engine_.hasBoundMixerRoute();
         // Independent WASAPI render also enters the same primary PCM owner.
         // Do not discard evidence merely because the clock backend changed.
@@ -14728,6 +14741,7 @@ private:
     }
 
     void serviceWasapiDeviceContinuity() {
+        if(automaticDriverLifecycleBlocked())return; // no driver query while the render owner is hung
         if(pendingRetainedFxCapture_ || retainedOfflineFxActive_)return;
         if(!audioEngineStarted_ || !verifiedWasapiSetup_ ||
            engine_.independentClockActive() || deviceApply_.busy() ||
@@ -14945,6 +14959,7 @@ private:
                 browser_.emitEventIfBrowserIsVisible("arMixHotkeyCaptureRevoked",juce::var());
         }
 #endif
+        if(!deviceApply_.busy())observeNativeCallbackHeartbeat();
         servicePendingPhysicalBusPatch();
         serviceRackTransition();
         if(deviceApply_.busy()) {
@@ -15161,7 +15176,6 @@ private:
             }
             runtimeFxFaultNoticeSent_=faulted;
         }
-        observeNativeCallbackHeartbeat();
 #if defined(_WIN32)
         if(actualSystemResumePending_) {
             actualSystemResumePending_=false;

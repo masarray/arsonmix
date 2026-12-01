@@ -301,10 +301,14 @@ public:
     // timer/thread. Retry rate is bounded even for permanently broken DLLs.
     void serviceRecovery() {
         // AUDIO owns the offered mapping until its exact receipt, including
-        // latency recovery. Never invalidate a candidate in that interval.
+        // latency recovery. Keep its mapping pinned but continue supervision:
+        // a worker can die while the device has no callback to consume it.
         if(offeredToAudio_){
             const int receipt=receipt_.exchange(0,std::memory_order_acq_rel);
-            if(!receipt)return;
+            if(!receipt){
+                if(pending_&&!pending_->serviceMessageHealth())pending_->requestTermination();
+                return;
+            }
             offeredToAudio_=false;
             if(receipt==1){
                 active_->retireWithoutWait();

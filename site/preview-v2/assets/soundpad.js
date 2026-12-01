@@ -37,6 +37,19 @@
  panel.append(grid,pager);drawPadPage();
  const lower=root.querySelector(".fader-section"),fader=lower.querySelector("input.fader"),readout=lower.querySelector(".fader-readout");
  fader.removeAttribute("data-field");fader.setAttribute("aria-label","SoundPad channel volume");fader.disabled=true;
+ const switches=[...root.querySelectorAll(".switch-section .mx-hw-key")];
+ for(const key of switches){
+   key.removeAttribute("data-action");key.disabled=true;
+   key.addEventListener("click",e=>{e.stopPropagation();const intent=vm.switchIntent(model,key.dataset.hwKind);if(intent){const {action,...payload}=intent;send(action,payload);}});
+ }
+ function paintSwitches(f){
+   for(const key of switches){
+     const kind=key.dataset.hwKind,isPfl=kind==="pfl";
+     key.disabled=f.channel==="0"||(isPfl&&(!f.pflAvailable||!f.pflSettled));
+     key.setAttribute("aria-pressed",String(isPfl?f.pflApplied:f[kind]));
+     if(isPfl)key.title=f.pflAvailable?"PFL · private pre-fader MONITOR audition":"PFL unavailable · independent MONITOR L/R not admitted";
+   }
+ }
  let dragging=false,levelTimer=null,settleTimer=null,queued=null,visual=null;
  const meter=lower.querySelector(".meter-box"),meterFills=[...meter.querySelectorAll(".meter-fill")],clip=lower.querySelector(".clip-indicator"),peakLamp=meter.querySelector(".peak");
  clip.removeAttribute("data-action");clip.title="Reset observed clip";clip.setAttribute("aria-label","Reset SoundPad clip indication");
@@ -103,7 +116,7 @@
  function paint(){
    const hide=!opened||(!child&&model.detached);if(root.hidden!==hide){root.hidden=hide;if(hide){cancelLevel();}else requestAnimationFrame(align);if(!child){body.classList.toggle("soundpad-open",!hide);window.dispatchEvent(new Event("resize"));}}
    if(toggle)toggle.setAttribute("aria-expanded",String(opened));
-   syncLevel();paintMeter(model.fader);
+   syncLevel();paintMeter(model.fader);paintSwitches(model.fader);
    pads.forEach((b,i)=>{const p=model.pads[i],label=b.querySelector(".sp-label"),icon=b.querySelector(".sp-icon");
      if(label.textContent!==p.label)label.textContent=p.label;
      if(icon.dataset.icon!==p.icon){icon.dataset.icon=p.icon;icon.innerHTML=svg(p.icon);}

@@ -395,7 +395,28 @@ def main():
                 page.wait_for_function("()=>document.querySelector('#mxNativeLimiter [data-level=inputL]').textContent==='—'")
                 page.wait_for_function("()=>document.querySelector('#mxNativeLimiter [data-key=tp] output').textContent==='—'")
                 print("LIMITER_NUMERIC_PEAK_HOLD_LIFECYCLE_PASS",flush=True)
-            panel.locator(".armix-builtin-fx-close").click()
+            # Real registered editors share a bounded stacking and Escape owner.
+            if dpr==1:
+                state["graph"]["channels"][1]["fxRackBypassed"]=False
+                state["graph"]["channels"][1]["inserts"]=[{"id":"peq-workspace-1","catalogId":"armix.builtin.channel-eq.v1","name":"PEQ","bypassed":False}]
+                state["mixerSession"]["channels"]=copy.deepcopy(state["graph"]["channels"])
+                emit(page,"arMixConsoleSnapshot",state)
+                assert page.evaluate("""()=>{const v=window.__ARMIX_NATIVE_M2__,s=window.__ARMIX_NATIVE_SCOPE__;
+                  const t=s.tracks.find(x=>v.nativeIdFor(x)==='9007199254740995');
+                  if(!t)return false;window.ArSonMixNativeEq.open(t,0);return true;}""")
+                eq=page.locator("#mxNativePeq");eq.wait_for(state="visible")
+                assert page.evaluate("()=>window.ArSonMixFxWorkspace.raise(document.getElementById('mxNativePeq'))")
+                assert page.evaluate("()=>window.ArSonMixFxWorkspace.activeEditor().id")== "mxNativePeq"
+                assert page.evaluate("()=>+getComputedStyle(document.getElementById('mxNativePeq')).zIndex>+getComputedStyle(document.getElementById('mxNativeLimiter')).zIndex")
+                assert page.evaluate("()=>window.ArSonMixFxWorkspace.raise(document.getElementById('mxNativeLimiter'))")
+                assert page.evaluate("()=>window.ArSonMixFxWorkspace.activeEditor().id")== "mxNativeLimiter"
+                assert page.evaluate("()=>+getComputedStyle(document.getElementById('mxNativeLimiter')).zIndex<10018")
+                page.keyboard.press("Escape")
+                assert panel.is_hidden() and eq.is_visible()
+                page.keyboard.press("Escape")
+                assert eq.is_hidden()
+            else:
+                panel.locator(".armix-builtin-fx-close").click()
             assert panel.is_hidden()
             before=page.evaluate("()=>window.__actions.filter(x=>x.action==='nativeLimiterSnapshot').length")
             page.wait_for_timeout(300)
