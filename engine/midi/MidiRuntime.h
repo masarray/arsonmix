@@ -26,6 +26,7 @@ class Runtime {
         Toggle toggle{};
         uint64_t revision=0;
         std::optional<ControlWrite> pending{};
+        bool queued=false;
     };
     struct Endpoint {uint64_t binding=0,generation=0,lastSequence=0;};
     std::vector<Slot> slots_;
@@ -44,16 +45,16 @@ class Runtime {
         s.pickup.reset();s.toggle.reset();s.revision=0;s.pending.reset();
     }
     void clearPending() noexcept {
-        for(auto& s:slots_)reset(s);
+        for(auto& s:slots_){reset(s);s.queued=false;}
         dirty_.clear();
     }
     void resetEndpoint(uint64_t binding) noexcept {
-        for(auto& s:slots_)if(s.map.source.binding==binding)reset(s);
+        for(auto& s:slots_)if(s.map.source.binding==binding){reset(s);s.queued=false;}
         dirty_.erase(std::remove_if(dirty_.begin(),dirty_.end(),[&](size_t i){
             return slots_[i].map.source.binding==binding;}),dirty_.end());
     }
     void resetSource(Source source) noexcept {
-        for(auto& s:slots_)if(s.map.source==source)reset(s);
+        for(auto& s:slots_)if(s.map.source==source){reset(s);s.queued=false;}
         dirty_.erase(std::remove_if(dirty_.begin(),dirty_.end(),[&](size_t i){
             return slots_[i].map.source==source;}),dirty_.end());
     }
@@ -101,7 +102,7 @@ public:
         std::sort(next.begin(),next.end(),[](const Slot& a,const Slot& b){
             return key(a.map.source)<key(b.map.source);});
         slots_.swap(next);dirty_.clear();
-        for(size_t i=0;i<slots_.size();++i)if(slots_[i].pending)dirty_.push_back(i);
+        for(size_t i=0;i<slots_.size();++i){slots_[i].queued=slots_[i].pending.has_value();if(slots_[i].queued)dirty_.push_back(i);}
         return true;
     }
     // Connection identity supplied by endpoint owner after explicit admission.
@@ -136,7 +137,7 @@ public:
     }
     template<class Port> void flush(Port& port){
         for(auto i:dirty_){
-            auto& s=slots_[i];
+            auto& s=slots_[i];s.queued=false;
             if(s.pending){const auto cmd=*s.pending;s.pending.reset();write(s,cmd,port);}
         }
         dirty_.clear();
@@ -175,7 +176,7 @@ public:
         const auto index=static_cast<size_t>(it-slots_.begin());
         // dirty list is bounded and unique even when an external change
         // invalidated pending after this slot was enqueued.
-        if(!s.pending&&std::find(dirty_.begin(),dirty_.end(),index)==dirty_.end())dirty_.push_back(index);
+        if(!s.queued){s.queued=true;dirty_.push_back(index);}
         s.pending=cmd;
     }
 };

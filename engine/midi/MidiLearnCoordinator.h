@@ -86,6 +86,9 @@ public:
         if(!p||!p->online||p->generation!=generation||!runtime_.fenceEndpoint(binding,generation))return false;
         p->online=false;
         if(quarantine_&&quarantine_->binding==binding){if(!ticket_)learn_.cancel();release();}
+        if(!ticket_&&learn_.phase()==LearnPhase::armed&&
+           std::none_of(endpoints_.begin(),endpoints_.end(),[](const Endpoint& e){return e.online;}))
+            learn_.cancel();
         return true;
     }
     // The endpoint owner takes the sequence watermark at the user's arm
