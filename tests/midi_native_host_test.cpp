@@ -65,6 +65,9 @@ struct Engine {
         if(id!=channel||!edge||eid!=edge||dest!=destination)return {};
         auto s=scalar;s.sendAvailable=true;s.sendLevel=sendLevel;s.sendOn=sendOn;return s;
     }
+    std::vector<armix::midi::FxParameterOption> nativeMidiFxParameterList(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t){return {};}
+    std::optional<armix::midi::Accepted> nativeMidiFxParameterRead(const armix::midi::Target&,uint64_t,uint64_t,uint64_t){return {};}
+    bool nativeMidiFxParameterWrite(const armix::midi::Target&,uint64_t,uint64_t,uint64_t,double,const std::shared_ptr<std::atomic<uint64_t>>&,uint64_t){return false;}
     bool setNativeMidiMain(uint64_t ep,uint64_t rev,uint64_t id,Param p,double x){
         if(!mainRole||id!=channel||ep!=scalar.epoch||rev!=scalar.graph)return false;
         if(p==Param::fader)scalar.gain=gainFromTravel(x);else if(p==Param::mute)scalar.mute=x>=.5;else return false;

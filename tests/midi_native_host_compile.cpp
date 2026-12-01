@@ -7,6 +7,9 @@ struct FakeEngine {
     uint64_t outputArmRevision()const{return 2;}
     std::optional<armix::midi::MixerScalar> nativeMidiFxScalar(MidiChannelId,armix::midi::Param,uint64_t){return {};}
     std::optional<armix::midi::MixerScalar> nativeMidiSendScalar(MidiChannelId,uint64_t,uint64_t){return {};}
+    std::vector<armix::midi::FxParameterOption> nativeMidiFxParameterList(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t){return {};}
+    std::optional<armix::midi::Accepted> nativeMidiFxParameterRead(const armix::midi::Target&,uint64_t,uint64_t,uint64_t){return {};}
+    bool nativeMidiFxParameterWrite(const armix::midi::Target&,uint64_t,uint64_t,uint64_t,double,const std::shared_ptr<std::atomic<uint64_t>>&,uint64_t){return false;}
     bool setNativeMidiMain(uint64_t,uint64_t,uint64_t,armix::midi::Param,double){return true;}
     bool setNativeInputGain(uint64_t,uint64_t,uint64_t,float){return true;}
     bool setNativeWireSumGain(uint64_t,uint64_t,uint64_t,float){return true;}
