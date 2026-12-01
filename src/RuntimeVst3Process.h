@@ -155,6 +155,7 @@ public:
     }
     RuntimeVst3Shared* shared() const noexcept {return transport_.shared();}
     bool running() const noexcept {return transport_.running();}
+    std::uint32_t workerPid() const noexcept {return transport_.pid();}
     bool ready() const noexcept {
         return !terminationRequested_&&!controlExpired_&&running()&&shared()&&
             !shared()->pcm.workerRevoked.load(std::memory_order_acquire)&&
@@ -432,28 +433,26 @@ private:
     }
     class EditorWindow final : public juce::DocumentWindow {
     public:
-        EditorWindow(const juce::String& name,juce::AudioProcessorEditor& editor,
-                     std::atomic<std::uint32_t>& open)
-            : DocumentWindow(name,juce::Colours::black,juce::DocumentWindow::closeButton),
-              open_(open) {
+        EditorWindow(const juce::String& name,juce::AudioProcessorEditor& editor)
+            : DocumentWindow(name,juce::Colours::black,juce::DocumentWindow::closeButton) {
             setUsingNativeTitleBar(true);
             setContentNonOwned(&editor,true);
             setResizable(editor.isResizable(),false);
             centreWithSize(juce::jmax(1,getWidth()),juce::jmax(1,getHeight()));
         }
         void closeButtonPressed() override {
+            // Do not destroy this window from its own callback. CLOSED is
+            // published only by closeOwnedEditor after vendor teardown.
             setVisible(false);
-            open_.store(0,std::memory_order_release);
         }
-    private:
-        std::atomic<std::uint32_t>& open_;
     };
     bool showOwnedEditor() {
         if(!plugin_||!plugin_->hasEditor())return false;
         if(!editorWindow_){
-            editor_.reset(plugin_->createEditorAndMakeActive());
-            if(!editor_)return false;
-            editorWindow_=std::make_unique<EditorWindow>(plugin_->getName(),*editor_,shared_->editorOpen);
+            std::unique_ptr<juce::AudioProcessorEditor> editor(plugin_->createEditorAndMakeActive());
+            if(!editor)return false;
+            editorWindow_=std::make_unique<EditorWindow>(plugin_->getName(),*editor);
+            editor_=std::move(editor);
         }
         editorWindow_->setVisible(true);editorWindow_->toFront(true);
         shared_->editorOpen.store(1,std::memory_order_release);
@@ -584,7 +583,9 @@ private:
         bool ok=false;
         try {
             const auto kind=shared_->controlKind;
-            if(kind==RuntimeVst3Shared::captureState){
+            // A raw or stale capture request must obey the same editor
+            // ownership fence as the host graph adapter.
+            if(kind==RuntimeVst3Shared::captureState&&!editor_){
                 if(shared_->orbitCaptureHold.load(std::memory_order_acquire)&&orbit_.active()){
                     orbit_.pauseForStateCapture();
                     orbitHoldAt_=std::chrono::steady_clock::now();
@@ -670,9 +671,10 @@ private:
                 shared_->orbitHeld.store(0,std::memory_order_release);
                 shared_->orbitActive.store(0,std::memory_order_release);
             }
-            serviceControl();
-            // Native title-bar close is acknowledged without a parent command.
+            // Finish native title-bar close before any queued capture or
+            // reopen. Publish CLOSED only after the editor destructor returns.
             if(editorWindow_&&!editorWindow_->isVisible())closeOwnedEditor();
+            serviceControl();
         }
     }
     RuntimeVst3ProcessTransport::WorkerView view_;

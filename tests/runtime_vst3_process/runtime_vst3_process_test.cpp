@@ -151,6 +151,31 @@ int main(int argc,char** argv){
     assert(control(first,RuntimeVst3Shared::openEditor).result==CR::accepted);
     assert(first.shared()->editorOpen.load()==1);
     assert(control(first,RuntimeVst3Shared::openEditor).result==CR::accepted); // focus/reuse
+    {
+        // The worker, not just the proxy, fences binary capture against
+        // a live vendor editor. Exercise the real OS title-bar close path.
+        assert(first.beginControl(RuntimeVst3Shared::captureState));
+        RuntimeVst3Process::ControlReceipt refused;
+        await([&]{refused=first.pollControl();return refused.result!=CR::pending;});
+        assert(refused.result==CR::rejected);
+        assert(first.shared()->editorOpen.load()==1);
+        struct EditorLookup {DWORD pid;HWND window=nullptr;} lookup{first.workerPid()};
+        assert(lookup.pid!=0);
+        EnumWindows([](HWND window,LPARAM context)->BOOL{
+            auto& target=*reinterpret_cast<EditorLookup*>(context);
+            DWORD pid=0;GetWindowThreadProcessId(window,&pid);
+            if(pid==target.pid&&IsWindowVisible(window)&&GetWindowTextLengthW(window)>0){
+                target.window=window;return FALSE;
+            }
+            return TRUE;
+        },reinterpret_cast<LPARAM>(&lookup));
+        assert(lookup.window&&PostMessageW(lookup.window,WM_CLOSE,0,0));
+        await([&]{return first.shared()->editorOpen.load()==0;});
+        assert(!IsWindow(lookup.window)); // CLOSED is a teardown receipt
+        assert(!control(first,RuntimeVst3Shared::captureState).state.isEmpty());
+        assert(control(first,RuntimeVst3Shared::openEditor).result==CR::accepted);
+        std::cout<<"ISOLATED_NATIVE_TITLE_CLOSE_STATE_REOPEN_PASS\n";
+    }
     assert(control(first,RuntimeVst3Shared::closeEditor).result==CR::accepted);
     assert(first.shared()->editorOpen.load()==0);
     assert(control(first,RuntimeVst3Shared::closeEditor).result==CR::accepted); // idempotent
