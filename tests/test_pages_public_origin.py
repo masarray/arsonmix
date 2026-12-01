@@ -104,10 +104,41 @@ class PagesPublicOriginTest(unittest.TestCase):
                 self.assertTrue(guide["image"], "Missing FactoryFX visual reference")
         import re
         registry = (ROOT / "src/NativeBuiltInFx.h").read_text("utf-8")
-        # Draft FIELD candidate: visible in the native picker for attended
-        # testing, deliberately absent from public marketing until acceptance.
-        self.assertRegex(registry, r'NativeBuiltInFx\{EnhancerProcessor::catalogIdentity,"Enhancer","Utility",true,')
-        self.assertEqual(set(re.findall(r"NativeBuiltInFx\{([\w:]+),", registry)), set(NATIVE_FX_GUIDES)|{"EnhancerProcessor::catalogIdentity"})
+        # The private Limiter candidate is not part of the public catalogue.
+        # Exclude exactly its guarded entry only while public CMake defaults OFF;
+        # production admission must restore full guide parity, not waive it.
+        identities = set(re.findall(r"NativeBuiltInFx\{([\w:]+),", registry))
+        cmake = (ROOT / "CMakeLists.txt").read_text("utf-8")
+        candidate = "LimiterProcessor::catalogIdentity"
+        private_flag = re.search(r'option\(ARMIX_NATIVE_LIMITER_CANDIDATE\s+"[^"]+"\s+OFF\)', cmake)
+        field_config = re.search(
+            r'if\("\$ENV\{FIELD_PREVIEW\}" STREQUAL "true"\)\s*\n'
+            r'\s*option\(ARMIX_NATIVE_LIMITER_CANDIDATE\s+"[^"]+"\s+ON\)'
+            r'.*?else\(\)\s*\n'
+            r'\s*option\(ARMIX_NATIVE_LIMITER_CANDIDATE\s+"[^"]+"\s+OFF\)\s*\nendif\(\)',
+            cmake, re.S)
+        if candidate in identities and private_flag:
+            self.assertIsNotNone(field_config, "Integrated FIELD must include accepted Limiter")
+            self.assertIn('FIELD requires native Limiter', field_config.group(0))
+            guarded = re.findall(
+                r"#if defined\(ARMIX_NATIVE_LIMITER_CANDIDATE\)\s*\n(.*?)\n#endif",
+                registry, re.S)
+            entries = [identity for block in guarded for identity in
+                       re.findall(r"NativeBuiltInFx\{([\w:]+),", block)]
+            self.assertEqual(entries, [candidate])
+            self.assertNotIn(candidate, NATIVE_FX_GUIDES)
+            identities.remove(candidate)
+        # Enhancer is available only in the private FIELD build pending
+        # physical acceptance and bilingual guide admission.
+        enhancer = "EnhancerProcessor::catalogIdentity"
+        enhancer_private = re.search(r'option\(ARMIX_NATIVE_ENHANCER_CANDIDATE\s+"[^"]+"\s+OFF\)', cmake)
+        if enhancer in identities and enhancer_private:
+            guarded = re.findall(r"#if defined\(ARMIX_NATIVE_ENHANCER_CANDIDATE\)\s*\n(.*?)\n#endif", registry, re.S)
+            entries = [identity for block in guarded for identity in re.findall(r"NativeBuiltInFx\{([\w:]+),", block)]
+            self.assertEqual(entries, [enhancer])
+            self.assertNotIn(enhancer, NATIVE_FX_GUIDES)
+            identities.remove(enhancer)
+        self.assertEqual(identities, set(NATIVE_FX_GUIDES))
         self.assertEqual(len(FX_GUIDE_SLUGS), 14)
         for slug in FX_GUIDE_SLUGS:
             for prefix in ("", "id/"):
