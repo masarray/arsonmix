@@ -2798,6 +2798,15 @@ private:
     }
 
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+    bool startIsolatedLogicalEditor(LogicalVendorEditor& prepared,
+            const juce::PluginDescription& description,double rate,const juce::MemoryBlock& bytes) {
+        const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
+        auto worker=std::make_unique<armix::vst::RuntimeVst3Process>();
+        if(!worker->start(executable,description,rate,256,bytes))return false;
+        prepared.runtime=std::move(worker);
+        logicalVendorEditor_=std::move(prepared);
+        return true;
+    }
     bool openIsolatedLogicalEditor(const juce::var& request,std::uint64_t channel,std::size_t slot,
                                    LogicalVendorEditor& prepared) {
         const auto& workspace=logicalMixer_.workspace();
@@ -2810,19 +2819,45 @@ private:
         if(error.isEmpty()){
             const auto description=armix::vst::DescriptionCache{}.find(prepared.insert.path,
                 prepared.insert.uid,prepared.insert.name);
-            if(!description)error="Isolated VST3 scan cache required";
-            else{
-                const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
-                const auto rate=workspace.document().binding.rate>0.?workspace.document().binding.rate:48000.;
-                auto worker=std::make_unique<armix::vst::RuntimeVst3Process>();
-                if(worker->start(executable,*description,rate,256,state?state->bytes:juce::MemoryBlock{})){
-                    prepared.runtime=std::move(worker);
-                    prepared.workspaceToken=workspace.workspaceToken();
-                    prepared.instanceId=request.getProperty("instanceId",{}).toString();
-                    logicalVendorEditor_=std::move(prepared);
-                    return true;
-                }
+            const auto rate=workspace.document().binding.rate>0.?workspace.document().binding.rate:48000.;
+            prepared.workspaceToken=workspace.workspaceToken();
+            prepared.instanceId=request.getProperty("instanceId",{}).toString();
+            const auto bytes=state?state->bytes:juce::MemoryBlock{};
+            if(description){
+                if(startIsolatedLogicalEditor(prepared,*description,rate,bytes))return true;
                 error="Isolated VST3 worker launch failed";
+            }else{
+                // The existing session IO owner performs cache recovery.
+                // Keep the old editor/blob untouched until exact identity
+                // and the original logical workspace are re-attested.
+                auto job=std::make_shared<LogicalVendorEditor>(std::move(prepared));
+                auto discovered=std::make_shared<std::optional<juce::PluginDescription>>();
+                auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+                if(mixerSessionWorker_.rackArchive([job,discovered]()->juce::String{
+                    *discovered=armix::vst::DescriptionCache{}.findOrScanOnIo(
+                        job->insert.path,job->insert.uid,job->insert.name,8000);
+                    return *discovered?juce::String{}:juce::String("Isolated VST3 identity unavailable");
+                },[safe,job,discovered,request,channel,slot,rate,bytes](juce::String failure){
+                    if(!safe||safe->sessionLifecycleShuttingDown_)return;
+                    std::uint64_t currentChannel=0;std::size_t currentSlot=0;
+                    const auto* registered=safe->catalog_.find(job->insert.catalogId);
+                    if(failure.isEmpty()&&(!*discovered||!registered||
+                       registered->path!=job->insert.path||registered->uid!=job->insert.uid||
+                       registered->name!=job->insert.name||safe->catalog_.busy()||
+                       safe->deviceApply_.busy()||safe->nativeShowBusy_||safe->studioBackupBusy_||
+                       safe->logicalVendorEditor_||safe->logicalMixer_.readOnly()||
+                       job->workspaceToken!=safe->logicalMixer_.workspace().workspaceToken()||
+                       !safe->logicalFxTarget(request,currentChannel,currentSlot)||
+                       currentChannel!=channel||currentSlot!=slot||
+                       !safe->logicalVendorSourceCurrent(*job)))
+                        failure="FX identity changed during isolated rediscovery";
+                    if(failure.isEmpty()){
+                        if(safe->startIsolatedLogicalEditor(*job,**discovered,rate,bytes))return;
+                        failure="Isolated VST3 worker launch failed";
+                    }
+                    safe->emitNotice("FX editor unavailable: "+failure,true);
+                }))return true;
+                error="Mixer session IO worker unavailable";
             }
         }
         emitNotice("FX editor unavailable: "+error,true);return true;
@@ -4199,7 +4234,8 @@ private:
                 } else {
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
                     if(externalCatalog&&LiveAudioEngine::qualifiedRuntimeVst3Enabled()){
-                        if(pendingRuntimeInsert_)nativeError="RUNTIME_VST3_ADMISSION_PENDING";
+                        if(pendingRuntimeInsert_||mixerSessionWorker_.busy())
+                            nativeError="RUNTIME_VST3_ADMISSION_PENDING";
                         else {
                             auto job=engine_.beginQualifiedRuntimeInsert(ep,rev,roster,
                                 armix::mixer::ChannelId{target},plugin->path,plugin->uid,
@@ -4212,23 +4248,26 @@ private:
                                 const auto path=plugin->path,name=plugin->name,key=plugin->key();
                                 const auto uid=plugin->uid;
                                 const auto outputRevision=engine_.outputArmRevision(),workspace=workspaceGeneration_;
+                                const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(12);
                                 auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
                                 if(mixerSessionWorker_.rackArchive([path,name,uid]()->juce::String{
                                     return armix::vst::DescriptionCache{}.findOrScanOnIo(path,uid,name,6000)?
                                         juce::String{}:juce::String("RUNTIME_VST3_IDENTITY_UNAVAILABLE");
-                                },[safe,request,ep,rev,roster,target,path,name,key,uid,outputRevision,workspace](juce::String error){
+                                },[safe,request,ep,rev,roster,target,path,name,key,uid,outputRevision,workspace,deadline](juce::String error){
                                     if(!safe||safe->sessionLifecycleShuttingDown_)return;
                                     const auto* registered=safe->catalog_.find(key);
                                     if(error.isEmpty()&&(!registered||registered->path!=path||registered->uid!=uid||
                                        registered->name!=name||safe->catalog_.busy()||safe->deviceApply_.busy()||
                                        safe->nativeShowBusy_||safe->studioBackupBusy_||safe->pendingRuntimeInsert_||
                                        safe->workspaceGeneration_!=workspace||
+                                       std::chrono::steady_clock::now()>=deadline||
                                        safe->engine_.outputArmRevision()!=outputRevision))
                                         error="RUNTIME_VST3_STALE_TARGET";
                                     if(error.isEmpty()){
                                         auto next=safe->engine_.beginQualifiedRuntimeInsert(ep,rev,roster,
                                             armix::mixer::ChannelId{target},path,uid,key,name,error);
                                         if(next){
+                                            next->deadline=deadline; // one end-to-end GUI admission budget
                                             safe->pendingRuntimeInsert_.emplace(PendingRuntimeInsert{request,std::move(next)});
                                             return;
                                         }

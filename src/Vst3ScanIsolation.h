@@ -205,6 +205,9 @@ struct ScanIsolation final {
         const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
         auto result=launchAndWait(juce::StringArray{executable.getFullPathName(),
                        workerFlag,path,nonce},juce::jmin(timeoutMs,budgetMs),cancel);
+        // A caller's shorter transaction deadline is not evidence of a
+        // vendor hang. Only the full scanner timeout may quarantine it.
+        if(result==Outcome::timeout&&budgetMs<timeoutMs)result=Outcome::cancelled;
         if (result==Outcome::ok && !readReceipt(receipt,nonce,path,out)) result=Outcome::failed;
         if (stamp!=moduleStamp(juce::File(path))) {
             out.clear();
