@@ -12,7 +12,7 @@
 namespace armix::midi {
 // Transport-neutral, non-PCM control plane. Device generation never reused.
 enum class Family : uint8_t { cc, note };
-enum class Param : uint8_t { fader, pan, mute, solo };
+enum class Param : uint8_t { fader, pan, mute, solo, fxRackBypass };
 struct Source {
     uint64_t binding=0;
     uint8_t channel=0, number=0;
@@ -28,7 +28,7 @@ struct Target {
         return session==b.session && channel==b.channel && param==b.param;
     }
 };
-inline bool binary(Param p) noexcept {return p==Param::mute||p==Param::solo;}
+inline bool binary(Param p) noexcept {return p==Param::mute||p==Param::solo||p==Param::fxRackBypass;}
 inline bool valid(Target t) noexcept {
     return t.session&&t.channel&&(t.param==Param::fader||t.param==Param::pan||binary(t.param));
 }

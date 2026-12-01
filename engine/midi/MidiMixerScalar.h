@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "MidiRuntime.h"
+#include <limits>
 namespace armix::midi {
 // Read-only accepted scalar, not another audio state or graph owner.
 struct MixerScalar {
     uint64_t epoch=0,graph=0,roster=0;
     float gain=1,pan=0;
     bool bus=false,mute=false,solo=false;
+    bool rackBypassAvailable=false,rackBypassed=false;
 };
 // Same normalized physical travel as approved console FADER_TAPER.
 // Native bus +12 dB is outside the approved physical +10 dB fader;
@@ -30,7 +32,8 @@ inline float gainFromTravel(double x) noexcept {
 }
 inline double normalized(MixerScalar s,Param p) noexcept {
     switch(p){case Param::fader:return travelFromGain(s.gain);case Param::pan:return (s.pan+1.)*.5;
-        case Param::mute:return s.mute?1.:0.;case Param::solo:return s.solo?1.:0.;}
+        case Param::mute:return s.mute?1.:0.;case Param::solo:return s.solo?1.:0.;
+        case Param::fxRackBypass:return s.rackBypassAvailable?(s.rackBypassed?1.:0.):std::numeric_limits<double>::quiet_NaN();}
     return 0;
 }
 inline double rawScalar(MixerScalar s,Param p) noexcept {
@@ -40,9 +43,11 @@ inline double rawScalar(MixerScalar s,Param p) noexcept {
 // dispatcher. No graph rebuild, device open, output arm or plugin call.
 template<class Engine> bool applyScalar(Engine& e,Target t,MixerScalar s,double x){
     if(!std::isfinite(x)||x<0||x>1)return false;
+    if(t.param==Param::fxRackBypass&&!s.rackBypassAvailable)return false;
     if(std::abs(normalized(s,t.param)-x)<1e-7)return true;
     using Id=typename Engine::MidiChannelId;
     const Id id{t.channel};
+    if(t.param==Param::fxRackBypass)return e.bypassNativeFxRack(s.epoch,s.graph,id,x>=.5);
     if(binary(t.param)){
         const bool mute=t.param==Param::mute?x>=.5:s.mute;
         const bool solo=t.param==Param::solo?x>=.5:s.solo;

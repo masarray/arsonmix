@@ -5,6 +5,7 @@ struct FakeEngine {
     std::optional<armix::midi::MixerScalar> nativeMidiScalar(MidiChannelId){return {};}
     uint64_t dryRoutingLabEpoch()const{return 1;}
     uint64_t outputArmRevision()const{return 2;}
+    bool bypassNativeFxRack(uint64_t,uint64_t,uint64_t,bool){return true;}
     bool setNativeInputMix(uint64_t,uint64_t,uint64_t,float,float){return true;}
     bool setNativeBusMix(uint64_t,uint64_t,uint64_t,float,float){return true;}
     bool setNativeInputMuteSolo(uint64_t,uint64_t,uint64_t,bool,bool){return true;}

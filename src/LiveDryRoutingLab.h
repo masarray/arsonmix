@@ -3336,7 +3336,8 @@ public:
         if(!row||(row->role!=Role::input&&row->role!=Role::group&&row->role!=Role::fxReturn)||
            (row->role!=Role::input&&originalM4Aux(id)))return {};
         return armix::midi::MixerScalar{ep,rev,nativeAccepted_.graph.roster.revision(),
-            row->faderLinear,row->pan,row->role!=Role::input,row->mute,row->solo};
+            row->faderLinear,row->pan,row->role!=Role::input,row->mute,row->solo,
+            nativeAccepted_.fxOwners!=nullptr,nativeAccepted_.fxOwners&&nativeAccepted_.fxOwners->rackBypassed(id)};
     }
     bool setNativeInputMix(std::uint64_t epochValue,std::uint64_t revision,
                            armix::mixer::ChannelId id,float gain,float pan) noexcept {

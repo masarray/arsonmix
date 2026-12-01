@@ -29,6 +29,10 @@ struct Engine {
     uint64_t dryRoutingLabEpoch()const{return scalar.epoch;}
     uint64_t outputArmRevision()const{return scalar.graph;}
     std::optional<MixerScalar> nativeMidiScalar(uint64_t id){return id==channel?std::optional<MixerScalar>{scalar}:std::nullopt;}
+    bool bypassNativeFxRack(uint64_t ep,uint64_t rev,uint64_t id,bool bypass){
+        if(ep!=scalar.epoch||rev!=scalar.graph||id!=channel||!scalar.rackBypassAvailable)return false;
+        ++writes;scalar.rackBypassed=bypass;return true;
+    }
     bool setNativeInputMix(uint64_t ep,uint64_t rev,uint64_t id,float g,float p){
         if(ep!=scalar.epoch||rev!=scalar.graph||id!=channel)return false;
         ++writes;scalar.gain=g;scalar.pan=p;return true;
@@ -47,6 +51,7 @@ static juce::var snapshot(Engine& e){
     juce::Array<juce::var> ops;for(const char* op:{"SET_FADER","SET_PAN","SET_MUTE","SET_SOLO"})ops.add(juce::var(op));
     put(c,"supportedOps",juce::var(ops));put(g,"capabilities",c);
     put(row,"id",token(e.channel));put(row,"name","Vocal");put(row,"role","INPUT");
+    if(e.scalar.rackBypassAvailable)put(row,"fxRackBypassed",e.scalar.rackBypassed);
     juce::Array<juce::var> rows;rows.add(row);put(g,"channels",juce::var(rows));
     put(o,"graph",g);put(o,"device",d);put(o,"mixerSession",s);return o;
 }
@@ -154,6 +159,26 @@ int main(){
         }
         // Stale descriptor id cannot resolve to a replacement channel.
         auto payload=object();put(payload,"target",first);r.cmd("learn",payload);r.tick();assert(r.phase("idle"));
+    }
+    // Real host and disk: binary rack mapping survives a workspace reload.
+    const juce::String rackUuid="eeeeeeee-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    {
+        Rig r(home);r.uuid=rackUuid;r.e.scalar.rackBypassAvailable=true;r.start();
+        assert(!r.target("SET_FX_RACK_BYPASS").isVoid());
+        r.learn("SET_FX_RACK_BYPASS");r.note(127);r.note(0);
+        r.until([&]{return r.mappings()==1&&r.phase("idle");});
+        assert(r.e.writes==0&&!r.e.scalar.rackBypassed);
+        r.note(127);r.tick();assert(r.e.scalar.rackBypassed&&r.e.writes==1);
+        r.note(127);r.tick();assert(r.e.writes==1);
+        r.note(0);r.tick();r.note(127);r.tick();assert(!r.e.scalar.rackBypassed&&r.e.writes==2);
+        r.host.shutdown();
+    }
+    {
+        Rig r(home);r.uuid=rackUuid;r.e.scalar.rackBypassAvailable=true;r.start();assert(r.mappings()==1);
+        r.note(0);r.tick();r.note(127);r.tick();assert(r.e.scalar.rackBypassed);
+        r.e.scalar.rackBypassAvailable=false;r.tick();
+        assert(r.target("SET_FX_RACK_BYPASS").isVoid());
+        r.note(0);r.note(127);r.tick();assert(r.e.writes==1);
     }
     assert(home.deleteRecursively());
     std::cout<<"Native MIDI host async endpoint, actual disk persistence, restore and mixer readback PASS\n";

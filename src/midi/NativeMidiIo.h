@@ -177,7 +177,7 @@ struct MappingStore {
             const auto param=row.getProperty("parameter",{}),family=row.getProperty("family",{}),mc=row.getProperty("midiChannel",{}),number=row.getProperty("number",{});
             if(!id||!ch||!b||!*id||!*ch||!*b||!ids.insert(*id).second||!param.isInt()||!family.isInt()||!mc.isInt()||!number.isInt())return false;
             const int p=int(param),f=int(family),c=int(mc),n=int(number);
-            if(p<0||p>3||f<0||f>1||c<0||c>15||n<0||n>127)return false;
+            if(p<0||p>int(Param::fxRackBypass)||f<0||f>1||c<0||c>15||n<0||n>127)return false;
             DeviceIdentity d{row.getProperty("name",{}).toString(),row.getProperty("port",{}).toString()};
             if(!validDevice(d)||deviceBinding(d)!=*b)return false;
             const auto [it,added]=identities.emplace(*b,d);if(!added&&!sameDevice(it->second,d))return false;

@@ -27,8 +27,8 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
     std::set<uint64_t> autoAttempted_;
     bool outputHold_=false;
     std::vector<juce::var> acks_;
-    static const char* op(Param p){switch(p){case Param::fader:return "SET_FADER";case Param::pan:return "SET_PAN";case Param::mute:return "SET_MUTE";case Param::solo:return "SET_SOLO";}return "";}
-    static const char* suffix(Param p){switch(p){case Param::fader:return "Fader";case Param::pan:return "Pan";case Param::mute:return "Mute";case Param::solo:return "Solo";}return "";}
+    static const char* op(Param p){switch(p){case Param::fader:return "SET_FADER";case Param::pan:return "SET_PAN";case Param::mute:return "SET_MUTE";case Param::solo:return "SET_SOLO";case Param::fxRackBypass:return "SET_FX_RACK_BYPASS";}return "";}
+    static const char* suffix(Param p){switch(p){case Param::fader:return "Fader";case Param::pan:return "Pan";case Param::mute:return "Mute";case Param::solo:return "Solo";case Param::fxRackBypass:return "FX Rack Power";}return "";}
     static const char* phase(LearnPhase p){switch(p){case LearnPhase::armed:return "armed";case LearnPhase::candidate:return "candidate";case LearnPhase::pending:return "pending";default:return "idle";}}
     void note(const juce::String& msg){message_=msg;dirty_=true;}
     void ack(const juce::String& request,bool ok,const juce::String& msg={}){
@@ -198,7 +198,8 @@ public:
             if(!id||!*id||(role!="INPUT"&&role!="GROUP"&&role!="FX_RETURN"))continue;
             const auto live=engine.nativeMidiScalar(typename Engine::MidiChannelId{*id});
             if(!live||live->epoch!=epoch_||live->graph!=graph_||live->roster!=roster_)continue;
-            for(auto p:{Param::fader,Param::pan,Param::mute,Param::solo})if(ops->contains(juce::var(op(p)))){
+            for(auto p:{Param::fader,Param::pan,Param::mute,Param::solo,Param::fxRackBypass})if(
+                p==Param::fxRackBypass?(live->rackBypassAvailable&&row.getProperty("fxRackBypassed",{}).isBool()):ops->contains(juce::var(op(p)))){
                 const auto label=(row.getProperty("name",{}).toString()+" · "+suffix(p)).substring(0,128);
                 liveTargets.emplace(Key{*id,p},label);
             }
