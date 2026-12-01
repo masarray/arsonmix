@@ -13424,6 +13424,42 @@ private:
                             error="Device epoch or route revision changed during disk read";
                         else error=armix::shows::NativeDryShowRecall::prepare(
                             result.loaded,state,command,true);
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+                        if(error.isEmpty()&&LiveAudioEngine::qualifiedRuntimeVst3Enabled()){
+                            // Legacy ShowV2 has no device binding or ChannelId
+                            // owner. Reuse its already verified physical port
+                            // intent, then stage the canonical Show on IO.
+                            // Never enter M4's direct vendor restore in this mode.
+                            LiveAudioEngine::MixerBindingInspection binding;
+                            armix::session::MixerSessionDocument migrated;
+                            error=safe->engine_.inspectNativeMixerSessionBinding(
+                                migrated,binding,MixerBindingMode::exact);
+                            if(error.isEmpty()&&binding.epoch!=stamp.epoch)
+                                error="Audio binding changed during legacy Show migration";
+                            if(error.isEmpty()){
+                                const auto sessionId=safe->mixerSessionId_.isNotEmpty()?
+                                    safe->mixerSessionId_:juce::Uuid().toDashedString().toLowerCase();
+                                error=armix::shows::NativeDryShowRecall::prepareChannelDocument(
+                                    result.loaded,command,binding.live,
+                                    {binding.pins.inputs.physicalByCallback.data(),
+                                     static_cast<std::size_t>(binding.callbackInputs)},
+                                    {binding.pins.outputByCallback.data(),
+                                     static_cast<std::size_t>(binding.pins.outputCount)},sessionId,
+                                    [safe](const armix::shows::FxRef& ref,armix::session::StoredInsert& insert)->juce::String{
+                                        const auto* entry=safe->catalog_.find(ref.catalogId);
+                                        if(!entry||entry->key()!=ref.catalogId||entry->uid!=ref.uid)
+                                            return "Saved VST3 missing/changed in current catalog: "+ref.catalogId;
+                                        insert.path=entry->path;insert.name=entry->name;return {};
+                                    },migrated);
+                            }
+                            if(error.isEmpty()){
+                                if(safe->hotkeys_.activeSession()==migrated.id)
+                                    migrated.hotkeys=safe->hotkeys_.sessionEntries();
+                                result.channelDocument=std::move(migrated);
+                                return safe->recallChannelShow(std::move(result),requestId,stamp);
+                            }
+                        }
+#endif
                         if(error.isEmpty()) {
                             // All blob bytes were hash-verified on the IO worker.
                             // Resolve the exact current native catalog UID and

@@ -174,6 +174,50 @@ int main() {
     assert(fxStore.loadWithStates(
         fxShow.id,loadedMeta,loadedSnapshots,fxRestored).isEmpty());
     assert(fxRestored.size()==1&&fxRestored[0].bytes==vendor.bytes);
+    {
+        // Legacy ShowV2 -> canonical worker-owned restore input. Keep sparse
+        // physical source/output mapping, rack order, state hash and bypass.
+        const std::array<int,3> inputs{3,6,8};
+        const std::array<int,4> outputs{1,3,5,7};
+        armix::session::HardwareBinding binding{
+            "ASIO","Fixture ASIO","Fixture ASIO","148","aa",48000.,64};
+        auto old=fxSnapshots[0];
+        old.aux[0].fx.push_back({"test-vendor",123,vendor.sha256,true});
+        auto live=setup();auto route=live.getProperty("dryRoutingLab",{});
+        juce::Array<juce::var> pair;pair.add(5);pair.add(7);
+        juce::Array<juce::var> available;for(auto pin:outputs)available.add(pin);
+        set(route,"mainOutputs",juce::var(pair));set(route,"outputPorts",juce::var(available));
+        juce::var command;
+        assert(NativeDryShowRecall::prepare(old,live,command,true).isEmpty());
+        armix::session::MixerSessionDocument migrated;
+        const auto resolver=[](const FxRef& ref,armix::session::StoredInsert& insert)->juce::String{
+            if(ref.uid!=123)return "unexpected vendor UID";
+            insert.path=juce::File::getSpecialLocation(juce::File::tempDirectory)
+                .getChildFile("Fixture.vst3").getFullPathName();
+            insert.name="Fixture";return {};
+        };
+        assert(NativeDryShowRecall::prepareChannelDocument(old,command,binding,
+            inputs,outputs,old.id,resolver,migrated).isEmpty());
+        assert(migrated.outputs.mainL==2&&migrated.outputs.mainR==3);
+        assert(migrated.request.physicalInputs==3&&migrated.request.maxFrames==64);
+        assert(migrated.inserts.size()==2&&migrated.inserts[0].channel==migrated.legacyIds.inputs[0]);
+        assert(migrated.inserts[1].channel==migrated.legacyIds.aux[0]&&migrated.inserts[1].bypass);
+        assert(migrated.inserts[0].sha256==vendor.sha256&&migrated.inserts[1].sha256==vendor.sha256);
+        assert(migrated.inserts[0].instanceId!=migrated.inserts[1].instanceId);
+        assert(migrated.roster.find(migrated.legacyIds.aux[0])->insertCatalogIds==
+            std::vector<std::string>{"test-vendor"});
+        assert(migrated.resumeMain.has_value()&&!*migrated.resumeMain);
+        assert(migrated.masterMono&&migrated.masterGain==static_cast<float>(old.masterGain));
+        const auto before=armix::session::Codec::encode(migrated);
+        auto changed=old;changed.aux[0].fx[0].uid=124;
+        assert(NativeDryShowRecall::prepareChannelDocument(changed,command,binding,
+            inputs,outputs,old.id,resolver,migrated).isNotEmpty());
+        assert(armix::session::Codec::encode(migrated)==before);
+        const std::array<int,4> wrongOutputs{0,1,2,3};
+        assert(NativeDryShowRecall::prepareChannelDocument(old,command,binding,
+            inputs,wrongOutputs,old.id,resolver,migrated).isNotEmpty());
+        assert(armix::session::Codec::encode(migrated)==before);
+    }
     fxHome.deleteRecursively();
     auto legacy=setup();set(legacy,"chainCount",2);
     assert(NativeLiveShowCapture::captureDry(legacy,"Dry Routing Test",captured).isNotEmpty());
