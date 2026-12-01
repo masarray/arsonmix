@@ -185,7 +185,7 @@
      setMode(false);
    }
    backend.addEventListener("arMixMidiProjection",raw=>{
-     if(raw?.schema!=="arsonmix.midi-projection.v1"||!Array.isArray(raw.targets)||!raw.targets.every(t=>t&&decimal(t.channelId)&&(Object.hasOwn(ops,t.operation)||["SET_INPUT_GAIN","SET_WIRE_SUM_GAIN","SET_WIRE_GAIN","SET_SEND_ENABLED","SET_FX_PARAMETER","SET_FX_PARAMETER_TOGGLE","TRIGGER_SOUND_PAD","PLAYER_PLAY","PLAYER_PAUSE","PLAYER_STOP","PLAYER_NEXT","PANIC_MUTE"].includes(t.operation))&&(["SET_FX_SLOT_BYPASS","SET_FX_PARAMETER","SET_FX_PARAMETER_TOGGLE"].includes(t.operation)?typeof t.insertId==="string"&&/^g5c-[1-9][0-9]{0,17}$/.test(t.insertId):t.insertId===undefined)))return;
+     if(raw?.schema!=="arsonmix.midi-projection.v1"||!Array.isArray(raw.targets)||!raw.targets.every(t=>t&&decimal(t.channelId)&&(Object.hasOwn(ops,t.operation)||["SET_INPUT_GAIN","SET_WIRE_SUM_GAIN","SET_WIRE_GAIN","SET_SEND_ENABLED","SET_FX_PARAMETER","SET_FX_PARAMETER_TOGGLE","TRIGGER_SOUND_PAD","PLAYER_PLAY","PLAYER_PAUSE","PLAYER_STOP","PLAYER_NEXT","PANIC_MUTE","STREAM_ARM","STREAM_DISARM","SHOW_RECALL"].includes(t.operation))&&(["SET_FX_SLOT_BYPASS","SET_FX_PARAMETER","SET_FX_PARAMETER_TOGGLE"].includes(t.operation)?typeof t.insertId==="string"&&/^g5c-[1-9][0-9]{0,17}$/.test(t.insertId):t.insertId===undefined)))return;
      const next=vm.accept(model,raw);if(next===model)return;
      const old=model;model=next;advertised=true;uncertain=false;
      if(old.session!=="0"&&(old.session!==model.session||old.context!==model.context)){

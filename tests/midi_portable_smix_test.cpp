@@ -21,6 +21,9 @@ int main(int argc,char** argv){
     assert(job.rows.upsert({1,{binding,0,48,Family::note},{1,1,Param::fxSlotBypass,42}})==Edit::ok);
     FxIdentity identity;assert(FxIdentity::assign(identity.parameter,"17")&&FxIdentity::assign(identity.catalog,"fixture:vst3"));
     assert(job.rows.upsert({2,{binding,0,7,Family::cc},{1,1,Param::fxParameter,42,false,0,0,identity},Mode::relativeTwosComplement,{20,80,true}})==Edit::ok);
+    ShowIdentity show{};assert(FxIdentity::assign(show,"12345678-1234-4234-8234-123456789abc"));
+    Target showTarget{1,1,Param::showRecall};showTarget.show=show;
+    assert(job.rows.upsert({3,{binding,0,49,Family::note},showTarget})==Edit::ok);
     job.ticket=MappingTicket{1,1,1,0};MappingStore disk;
     assert(disk.execute(job).ok);
     assert(MappingStore::portableSnapshot(home,doc.id,doc.midiMappings));
@@ -32,9 +35,10 @@ int main(int argc,char** argv){
     assert(readback.empty()&&reopened.id==doc.id);
     assert(juce::JSON::toString(doc.midiMappings,false)==juce::JSON::toString(reopened.midiMappings,false));
     const auto imported=disk.execute(StoreJob{home.getChildFile("new-machine"),reopened.id,2,{},Registry{},Identities{},reopened.midiMappings});
-    assert(imported.ok&&!imported.autoReconnect&&imported.rows.entries().size()==2);
+    assert(imported.ok&&!imported.autoReconnect&&imported.rows.entries().size()==3);
     assert(imported.rows.entries().front().target.insert==42);
-    const auto& fx=imported.rows.entries().back();assert(fx.target.fx==identity&&fx.target.session==2&&fx.response.inverted&&fx.response.low==20&&fx.mode==Mode::relativeTwosComplement);
+    const auto& fx=imported.rows.entries()[1];assert(fx.target.fx==identity&&fx.target.session==2&&fx.response.inverted&&fx.response.low==20&&fx.mode==Mode::relativeTwosComplement);
+    assert(imported.rows.entries().back().target.show==show&&imported.rows.entries().back().target.param==Param::showRecall);
     auto malformed=juce::JSON::parse(Codec::encode(reopened));
     malformed.getProperty("midiMappings",{}).getDynamicObject()->setProperty("session","wrong-session");
     assert(!Codec::decode(juce::JSON::toString(malformed,false),reopened));

@@ -4140,11 +4140,46 @@ private:
         return approvedNativeSnapshot (engine_.status());
     }
 
+    // Reuse the existing serialized Show IO worker. Inventory is read once
+    // on restore of Show mappings or explicit browse, never on PCM/MIDI ingress.
+    std::vector<armix::midi::ActionOption> midiShowInventory_;
+    bool midiShowInventoryLoaded_=false,midiShowInventoryPending_=false,midiShowRefresh_=false;
+    std::uint64_t midiShowNextAttempt_=0;
+    void acceptMidiShowInventory(const armix::shows::NativeShowSaveWorker::Result& result){
+        midiShowInventory_.clear();midiShowInventoryLoaded_=true;
+        if(result.ok())for(const auto& item:result.items){
+            if(item.needsRecovery)continue;
+            armix::midi::ActionOption option{armix::midi::Param::showRecall,0,
+                ("Show · "+item.name).substring(0,112).toStdString()};
+            if(armix::midi::FxIdentity::assign(option.show,item.id.toStdString())&&armix::midi::validShowIdentity(option.show))
+                midiShowInventory_.push_back(std::move(option));
+        }
+        if(midi_.active())midi_.showInventoryResult(result.ok());
+    }
+    void serviceMidiShowInventory(std::uint64_t now){
+        if(midi_.takeShowBrowse())midiShowRefresh_=true;
+        if(!midiShowInventoryLoaded_&&midi_.hasShowMappings())midiShowRefresh_=true;
+        if(!midiShowRefresh_||midiShowInventoryPending_||nativeShowBusy_||studioBackupBusy_||now<midiShowNextAttempt_)return;
+        auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+        if(nativeShowWorker_.list(settingsDirectory(),[safe](armix::shows::NativeShowSaveWorker::Result result){
+            if(!safe)return;
+            safe->midiShowInventoryPending_=false;
+            safe->acceptMidiShowInventory(result);
+            safe->emitApprovedNativeSnapshot();
+        })){
+            midiShowInventoryPending_=true;midiShowRefresh_=false;
+        }else midiShowNextAttempt_=now+1000;
+    }
     std::vector<armix::midi::ActionOption> midiActionOptions()const{
         using namespace armix::midi;
         std::vector<ActionOption> r;
-        r.reserve(decltype(soundPad_)::padCount+5);
+        r.reserve(decltype(soundPad_)::padCount+7+midiShowInventory_.size());
         r.push_back({Param::panic,0,"PANIC - Stop all output"});
+        if(!engine_.secondarySelectedEndpointId().empty()){
+            r.push_back({Param::streamArm,0,"STREAM - Arm selected output"});
+            r.push_back({Param::streamDisarm,0,"STREAM - Disarm"});
+        }
+        r.insert(r.end(),midiShowInventory_.begin(),midiShowInventory_.end());
         if(!playerLibrary_.empty()){
             r.push_back({Param::playerPlay,0,"Player - Play"});
             r.push_back({Param::playerPause,0,"Player - Pause"});
@@ -4190,7 +4225,23 @@ private:
                 fireNativeHotkey(mapping);break;
             }
             if(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||engine_.isGraphSwitchPending())continue;
-            if(operatorOutputMuted_&&a.target.param!=P::playerPause&&a.target.param!=P::playerStop)continue;
+            if(operatorOutputMuted_&&a.target.param!=P::playerPause&&a.target.param!=P::playerStop&&a.target.param!=P::streamDisarm&&a.target.param!=P::showRecall)continue;
+            if(a.target.param==P::streamArm||a.target.param==P::streamDisarm){
+                const bool arm=a.target.param==P::streamArm;
+                if(arm==engine_.secondaryArmed()||engine_.secondarySelectedEndpointId().empty())continue;
+                if(arm&&(!engine_.secondaryResumeReady()||pendingSecondaryStop_||secondaryRecoveryPending()))continue;
+                auto args=std::make_unique<juce::DynamicObject>();
+                args->setProperty("action","secondaryOutputArm");args->setProperty("value",arm);
+                args->setProperty("requestId","midi-stream-"+juce::String(std::to_string(++firedHotkeySerial_)));
+                onAction(juce::var(args.release()));continue;
+            }
+            if(a.target.param==P::showRecall){
+                if(!engine_.allOutputsDisarmed()||catalog_.busy()||midiShowInventoryPending_||!armix::midi::validShowIdentity(a.target.show))continue;
+                auto args=std::make_unique<juce::DynamicObject>();
+                args->setProperty("action","routingDryShowRecall");args->setProperty("value",juce::String(a.target.show.data()));
+                args->setProperty("requestId","midi-show-"+juce::String(std::to_string(++firedHotkeySerial_)));
+                onAction(juce::var(args.release()));break;
+            }
             if(a.target.param==P::soundPadTrigger){
                 if(a.target.actionId&&a.target.actionId<=decltype(soundPad_)::padCount&&engine_.soundPadCanTrigger()){
                     armix::hotkey::Mapping mapping;mapping.operation="TRIGGER_SOUND_PAD";
@@ -4205,6 +4256,7 @@ private:
                 onAction(juce::var(args.release()));
             }
         }
+        serviceMidiShowInventory(now);
         const auto cadence=midi_.cadenceMs();
         if(midiPollTimer_.getTimerInterval()!=cadence)midiPollTimer_.startTimer(cadence);
         // Native GUI projection at the normal console cadence, ACKs promptly.
@@ -13794,6 +13846,7 @@ private:
         }
         if (action == "routingDryShowSave")
         {
+            if(midiShowInventoryLoaded_)midiShowRefresh_=true;
             const auto requestId=args.getProperty("requestId",{});
             const auto updateShowId=value.isString()?value.toString():juce::String();
             const auto reject=[this,requestId](const juce::String& reason) {
@@ -13943,6 +13996,7 @@ private:
                 [safe,requestId](armix::shows::NativeShowSaveWorker::Result result) {
                     if(safe==nullptr)return;
                     safe->nativeShowBusy_=false;
+                    safe->acceptMidiShowInventory(result);
                     safe->emitApprovedNativeSnapshot();
                     auto ack=std::make_unique<juce::DynamicObject>();
                     ack->setProperty("requestId",requestId);
@@ -13972,6 +14026,7 @@ private:
         // recalls/arms audio and never overwrites a verified current Show.
         if (action == "routingDryShowRecover")
         {
+            if(midiShowInventoryLoaded_)midiShowRefresh_=true;
             const auto requestId=args.getProperty("requestId",{});
             const auto id=value.toString();
             const auto reject=[this,requestId](const juce::String& error) {
@@ -16200,7 +16255,6 @@ private:
         servicePendingNativeDeEzzer();
         servicePendingNativeEnhancer();
         servicePendingNativeKeyControl();
-        engine_.serviceNativeMidiBuiltinFx();
         servicePendingNativeAntiNoiz();
         servicePendingNativeSonKu();
         servicePendingNativeHarmony();

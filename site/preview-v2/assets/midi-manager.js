@@ -21,7 +21,8 @@
      const option=make("option","",label);option.value=value;encoder.append(option);
    }
    const fxBrowse=make("button","am-midi-btn native-btn","Params");fxBrowse.setAttribute("aria-label","Browse FX parameters");fxBrowse.hidden=true;
-   learn.append(make("span","am-midi-legend","TARGET"),target,fxBrowse,arm,replace,cancel);
+   const shows=make("button","am-midi-btn native-btn","Shows");shows.setAttribute("aria-label","Refresh saved Shows");shows.hidden=true;
+   learn.append(make("span","am-midi-legend","TARGET"),target,fxBrowse,shows,arm,replace,cancel);
    const encoderRow=make("div","am-midi-device-row");encoderRow.append(make("span","am-midi-legend","MODE"),encoder);
    const bank=make("button","am-midi-btn native-btn","Bank"),prevBank=make("button","am-midi-btn native-btn","‹"),nextBank=make("button","am-midi-btn native-btn","›"),bankText=make("span","am-midi-hint","Fixed");
    bank.setAttribute("aria-label","Banked surface");prevBank.setAttribute("aria-label","Previous bank");nextBank.setAttribute("aria-label","Next bank");
@@ -99,7 +100,8 @@
      const selectedMapping=model.mappings.find(m=>m.id===selected);
      const operation=selectedTarget?.operation||model.targets.find(t=>t.id===selectedMapping?.target)?.operation;
      fxBrowse.hidden=operation!=="SET_FX_SLOT_BYPASS";fxBrowse.disabled=!!pending||model.phase!=="idle"||!selectedTarget?.admitted;
-     const discrete=!!operation&&/(MUTE|SOLO|BYPASS|SEND_ENABLED|PARAMETER_TOGGLE|TRIGGER_SOUND_PAD|PLAYER_PLAY|PLAYER_PAUSE|PLAYER_STOP|PLAYER_NEXT|PANIC_MUTE)$/.test(operation);
+     shows.hidden=model.showBrowse!==true;shows.disabled=!!pending||model.phase!=="idle";
+     const discrete=!!operation&&/(MUTE|SOLO|BYPASS|SEND_ENABLED|PARAMETER_TOGGLE|TRIGGER_SOUND_PAD|PLAYER_PLAY|PLAYER_PAUSE|PLAYER_STOP|PLAYER_NEXT|PANIC_MUTE|STREAM_ARM|STREAM_DISARM|SHOW_RECALL)$/.test(operation);
      encoder.disabled=!!pending||model.phase!=="idle"||discrete;
      if(discrete){encoder.value="0";setRange(null);}
      const responseDisabled=!!pending||model.phase!=="idle"||discrete;
@@ -162,6 +164,7 @@
    bank.addEventListener("click",()=>send("bank",{enabled:!model.bankEnabled,page:model.bankPage??0}),{signal});
    prevBank.addEventListener("click",()=>send("bank",{enabled:true,page:model.bankPage-1}),{signal});
    nextBank.addEventListener("click",()=>send("bank",{enabled:true,page:model.bankPage+1}),{signal});
+   shows.addEventListener("click",()=>send("showBrowse",{}),{signal});
    fxBrowse.addEventListener("click",()=>send("fxBrowse",{target:target.value}),{signal});
    arm.addEventListener("click",()=>send("learn",learnPayload({target:target.value,...newMode()})),{signal});
    cancel.addEventListener("click",()=>send("cancel",{}),{signal});

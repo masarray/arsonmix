@@ -45,6 +45,8 @@ struct Engine {
     uint64_t channel=UINT64_MAX;
     bool surface=false;std::array<MixerScalar,8> extra{};
     uint64_t lastWrite=0;
+    bool outputsOff=true;
+    bool allOutputsDisarmed()const{return outputsOff;}
     uint64_t dryRoutingLabEpoch()const{return scalar.epoch;}
     uint64_t outputArmRevision()const{return scalar.graph;}
     std::optional<MixerScalar> nativeMidiScalar(uint64_t id){
@@ -418,6 +420,24 @@ int main(){
         r.note(127);r.tick();assert(r.fired.size()==1&&r.fired.back()==armix::midi::Param::panic);
         r.note(127);r.tick();assert(r.fired.size()==1);
         r.note(0);r.tick();r.note(127);r.tick();assert(r.fired.size()==2);
+    }
+    // Show UUID persists, an unsafe recall is ignored and a renamed or
+    // replaced Show never resolves by its display label.
+    {
+        Rig r(home);r.uuid="bcccccbb-cccc-4ccc-8ddd-eeeeeeeeeeee";r.e.mainRole=true;
+        ShowIdentity show{};assert(FxIdentity::assign(show,"12345678-1234-4234-8234-123456789abc"));
+        r.actionOptions={{Param::showRecall,0,"Show · Sunday",show},{Param::streamArm,0,"STREAM Arm"},{Param::streamDisarm,0,"STREAM Disarm"}};
+        r.start();assert(!r.target("STREAM_ARM").isVoid()&&!r.target("STREAM_DISARM").isVoid());
+        r.cmd("showBrowse");assert(r.host.takeShowBrowse());r.tick();
+        r.learn("SHOW_RECALL");r.note(127);r.note(0);
+        r.until([&]{return r.mappings()==1&&r.phase("idle");});
+        r.e.outputsOff=false;r.note(127);r.tick();assert(r.fired.empty());
+        r.note(0);r.tick();r.e.outputsOff=true;r.note(127);r.tick();assert(r.fired.size()==1&&r.fired.back()==Param::showRecall);
+        r.note(0);r.tick();assert(FxIdentity::assign(r.actionOptions[0].show,"12345678-1234-4234-8234-123456789abd"));
+        r.tick();r.note(127);r.tick();assert(r.fired.size()==1);
+        juce::var saved;assert(MappingStore::portableSnapshot(home,r.uuid,saved));
+        StoreReply read;assert(MappingStore::decode(saved,StoreJob{{},r.uuid,2,{},Registry{},Identities{}},read));
+        assert(read.rows.entries().size()==1&&read.rows.entries().front().target.show==show);
     }
     // Response configuration is a durable edit, not a physical Learn.
     {

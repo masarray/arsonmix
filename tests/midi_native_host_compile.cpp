@@ -3,6 +3,7 @@
 struct FakeEngine {
     using MidiChannelId=uint64_t;
     std::optional<armix::midi::MixerScalar> nativeMidiScalar(MidiChannelId){return {};}
+    bool allOutputsDisarmed()const{return true;}
     uint64_t dryRoutingLabEpoch()const{return 1;}
     uint64_t outputArmRevision()const{return 2;}
     std::optional<armix::midi::MixerScalar> nativeMidiFxScalar(MidiChannelId,armix::midi::Param,uint64_t){return {};}

@@ -3882,10 +3882,10 @@ public:
         if(auto* key=dynamic_cast<armix::builtin_fx::KeyControlProcessor*>(owner->processor.get())){
             if(t.param!=armix::midi::Param::fxParameter||juce::String(t.fx.parameter.data())!="semitones"||
                !std::isfinite(value)||value<0||value>1)return false;
-            const auto it=std::find_if(midiBuiltinEdits_.begin(),midiBuiltinEdits_.end(),[&](const auto& e){return e.owner==owner;});
+            const auto it=std::find_if(midiBuiltinEdits_.begin(),midiBuiltinEdits_.end(),[&](const auto& e){return e.lock()==owner;});
             if(it==midiBuiltinEdits_.end()&&midiBuiltinEdits_.size()>=64)return false;
             if(!key->queueMidiKey(static_cast<int>(std::lround(value*12))-6,fence,generation))return false;
-            if(key->midiPending()&&it==midiBuiltinEdits_.end())midiBuiltinEdits_.push_back({owner,t,ep,rev,roster});
+            if(key->midiPending()&&it==midiBuiltinEdits_.end())midiBuiltinEdits_.push_back(owner);
             return true;
         }
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
@@ -3897,13 +3897,11 @@ public:
     }
     // Control-only bounded receipt service, independent of manager visibility.
     void serviceNativeMidiBuiltinFx(){
-        std::erase_if(midiBuiltinEdits_,[this](const auto& e){
-            auto* key=dynamic_cast<armix::builtin_fx::KeyControlProcessor*>(e.owner->processor.get());
+        std::erase_if(midiBuiltinEdits_,[](const auto& e){
+            const auto owner=e.lock();if(!owner||!owner->processor)return true;
+            auto* key=dynamic_cast<armix::builtin_fx::KeyControlProcessor*>(owner->processor.get());
             if(!key)return true;
-            key->serviceMidiKey();
-            if(!key->midiPending())return true;
-            if(e.epoch==dryRoutingLabEpoch()&&e.graph==outputArmRevision())return false;
-            return nativeMidiFxOwner(MidiChannelId{e.target.channel},e.target.insert,e.epoch,e.graph,e.roster)!=e.owner;
+            key->serviceMidiKey();return !key->midiPending();
         });
     }
     bool setNativeMidiFxSlot(uint64_t ep,uint64_t rev,MidiChannelId id,size_t slot,uint64_t insert,bool bypass) noexcept {
@@ -4691,12 +4689,7 @@ public:
     }
 
 private:
-    struct MidiBuiltinEdit {
-        armix::mixer::LiveChannelFxGraph::InstanceLease owner;
-        armix::midi::Target target;
-        uint64_t epoch,graph,roster;
-    };
-    std::vector<MidiBuiltinEdit> midiBuiltinEdits_;
+    std::vector<std::weak_ptr<armix::mixer::LiveChannelFxGraph::FxInstance>> midiBuiltinEdits_;
     // Message-thread presentation cache only; never used to authorize hardware.
     bool driverReadbackBlocked_=false;
     juce::var driverReadbackCache_;

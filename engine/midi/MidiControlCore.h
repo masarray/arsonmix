@@ -13,7 +13,7 @@
 namespace armix::midi {
 // Transport-neutral, non-PCM control plane. Device generation never reused.
 enum class Family : uint8_t { cc, note, pitchBend };
-enum class Param : uint8_t { fader, pan, mute, solo, fxRackBypass, fxSlotBypass, globalFxBypass, inputTrim, wireSum, sendGain, sendEnabled, fxParameter, fxParameterToggle, soundPadTrigger, playerPlay, playerPause, playerStop, playerNext, panic };
+enum class Param : uint8_t { fader, pan, mute, solo, fxRackBypass, fxSlotBypass, globalFxBypass, inputTrim, wireSum, sendGain, sendEnabled, fxParameter, fxParameterToggle, soundPadTrigger, playerPlay, playerPause, playerStop, playerNext, panic, streamArm, streamDisarm, showRecall };
 struct Source {
     uint64_t binding=0;
     uint8_t channel=0, number=0;
@@ -40,6 +40,17 @@ struct FxIdentity {
     }
     bool valid()const noexcept{return checked(parameter)&&checked(catalog);}
 };
+// The actual saved Show UUID, never a list ordinal, name or truncated hash.
+using ShowIdentity=std::array<char,37>;
+inline bool validShowIdentity(const ShowIdentity& id) noexcept {
+    if(id[36]!=0)return false;
+    for(size_t i=0;i<36;++i){
+        const auto c=id[i];
+        if(i==8||i==13||i==18||i==23){if(c!='-')return false;}
+        else if(!((c>='0'&&c<='9')||(c>='a'&&c<='f')||(c>='A'&&c<='F')))return false;
+    }
+    return true;
+}
 struct Target {
     uint64_t session=0, channel=0;
     Param param=Param::fader;
@@ -48,15 +59,18 @@ struct Target {
     uint64_t edge=0,destination=0; // exact parallel SEND identity
     FxIdentity fx{};
     uint64_t actionId=0; // explicit pad number, one-based; no FX-slot alias
+    ShowIdentity show{};
     bool operator==(const Target& b) const noexcept {
-        return session==b.session && channel==b.channel && param==b.param && insert==b.insert && banked==b.banked && edge==b.edge && destination==b.destination && fx==b.fx && actionId==b.actionId;
+        return session==b.session && channel==b.channel && param==b.param && insert==b.insert && banked==b.banked && edge==b.edge && destination==b.destination && fx==b.fx && actionId==b.actionId && show==b.show;
     }
 };
-inline bool triggerParam(Param p)noexcept{return p==Param::soundPadTrigger||p==Param::playerPlay||p==Param::playerPause||p==Param::playerStop||p==Param::playerNext||p==Param::panic;}
+inline bool triggerParam(Param p)noexcept{return p==Param::soundPadTrigger||p==Param::playerPlay||p==Param::playerPause||p==Param::playerStop||p==Param::playerNext||p==Param::panic||p==Param::streamArm||p==Param::streamDisarm||p==Param::showRecall;}
 inline bool binary(Param p) noexcept {return triggerParam(p)|| p==Param::mute||p==Param::solo||p==Param::fxRackBypass||p==Param::fxSlotBypass||p==Param::globalFxBypass||p==Param::sendEnabled||p==Param::fxParameterToggle;}
 inline bool send(Param p)noexcept{return p==Param::sendGain||p==Param::sendEnabled;}
 inline bool fxParameter(Param p)noexcept{return p==Param::fxParameter||p==Param::fxParameterToggle;}
 inline bool valid(Target t) noexcept {
+    if(t.param==Param::showRecall){if(!validShowIdentity(t.show))return false;}
+    else if(t.show!=ShowIdentity{})return false;
     if(triggerParam(t.param))return t.session&&t.channel&&!t.banked&&!t.insert&&!t.edge&&!t.destination&&t.fx.empty()&&(t.param==Param::soundPadTrigger?t.actionId>=1&&t.actionId<=64:t.actionId==0);
     if(t.actionId)return false;
     if(fxParameter(t.param))return t.session&&t.channel&&t.insert&&t.insert<=999999999999999999ULL&&!t.banked&&!t.edge&&!t.destination&&t.fx.valid();
