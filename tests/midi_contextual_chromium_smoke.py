@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Actual approved assembled mixer: object-first MIDI Learn native bridge contract.
+Only the MIDI host and native audio snapshot are emulated; no PCM claim."""
+import importlib.util
+import tempfile
+import shutil
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+from native_event_fixture import NATIVE_EVENTS
+from approved_native_wire_gain_smoke import snapshot, emit, SOURCE
+
+ROOT=Path(__file__).resolve().parents[1]
+def main():
+    spec=importlib.util.spec_from_file_location("native_bundle", ROOT/"scripts/build_approved_native_gui.py")
+    bundle=importlib.util.module_from_spec(spec);spec.loader.exec_module(bundle)
+    with tempfile.TemporaryDirectory(prefix="armix-midi-ui-") as tmp, sync_playwright() as p:
+        out=Path(tmp)/"bundle";bundle.stage(out)
+        exe=shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("google-chrome-stable")
+        opts={"headless":True}
+        if exe:opts["executable_path"]=exe
+        browser=p.chromium.launch(**opts)
+        page=browser.new_page(viewport={"width":1366,"height":768})
+        errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
+        page.add_init_script(NATIVE_EVENTS+"""window.__events=[];
+          window.__JUCE__={backend:{emitEvent(name,payload){window.__events.push({name,payload});},...window.__nativeListenerMethods}};""")
+        page.goto((out/"index.html").as_uri())
+        page.wait_for_function("()=>window.__ARMIX_NATIVE_M2__?.enabled")
+        state=snapshot()
+        state["graph"]["capabilities"]["supportedOps"]+=["SET_FADER","SET_PAN","SET_MUTE","SET_SOLO"]
+        emit(page,"arMixConsoleSnapshot",state)
+        emit(page,"arMixHotkeyRegistry",{"schema":"arsonmix.hotkey-registry.v1","sessionId":"11111111-2222-4333-8444-555555555555","entries":[]})
+        strip=page.locator('#tracks .strip[data-id="1"]')
+        fader=strip.locator(".fader")
+        fader_surface=strip.locator(".fader-box")
+        pan=strip.locator(".center-pan")
+        pan_surface=strip.locator(".pan-control")
+        mute=strip.locator('[data-action="mute"]')
+        solo=strip.locator('[data-action="solo"]')
+        menu=page.locator("#armixContext")
+        card=page.locator("#armixMidiLearn")
+        # No capability advertisement: do not expose non-working mapping.
+        fader_surface.click(button="right");expect(card).to_be_hidden()
+        assert menu.get_by_role("menuitem",name="MIDI Learn…").count()==0
+        projection={"schema":"arsonmix.midi-projection.v1","sequence":"1","revision":"0","context":"1","session":"1","phase":"idle","target":"","message":"","devices":[{"id":"1","label":"Test MIDI","connected":True,"enabled":True}],"targets":[{"id":str(i+11),"channelId":SOURCE,"operation":op,"label":"CH03 · "+op[4:].title(),"admitted":True} for i,op in enumerate(["SET_FADER","SET_PAN","SET_MUTE","SET_SOLO"])],"mappings":[]}
+        def publish(**patch):
+            projection.update(patch);projection["sequence"]=str(int(projection["sequence"])+1);emit(page,"arMixMidiProjection",projection)
+        def last(action):
+            page.wait_for_function("(action)=>window.__events.some(e=>e.name==='arMixMidiIntent'&&e.payload.action===action)",arg=action)
+            return page.evaluate("(action)=>window.__events.filter(e=>e.name==='arMixMidiIntent'&&e.payload.action===action).at(-1).payload",action)
+        def accept(req,**patch):
+            publish(**patch);emit(page,"arMixMidiAck",{"requestId":req["requestId"],"ok":True})
+        publish()
+        initial=fader.input_value()
+        initial_pan=pan.input_value()
+        for obj,tid in [(fader_surface,"11"),(pan_surface,"12"),(mute,"13"),(solo,"14")]:
+            obj.click(button="right")
+            expect(menu.get_by_role("menuitem",name="MIDI Learn…")).to_be_visible()
+            if tid in ("13","14"):expect(menu.get_by_role("menuitem",name="Assign Hotkey…")).to_be_visible()
+            menu.get_by_role("menuitem",name="MIDI Learn…").click()
+            req=last("learn");assert req["payload"]["target"]==tid
+            accept(req,phase="armed",target=tid,message="")
+            expect(card).to_be_visible()
+            expect(card.get_by_text("Move a fader, knob or button",exact=False)).to_be_visible()
+            assert fader.input_value()==initial and pan.input_value()==initial_pan
+            assert not page.evaluate("()=>window.__events.some(e=>e.name==='arMixConsoleIntent')")
+            mapping={"id":tid,"device":"1","target":tid,"hardware":"CC "+tid,"label":"CH03","mode":"Pickup" if tid in ("11","12") else "Toggle","status":"Active"}
+            publish(phase="idle",target="",revision=str(int(projection["revision"])+1),mappings=[*projection["mappings"],mapping],message="Mapping saved")
+            expect(card).to_be_hidden()
+            expect(page.locator("#armixMidiManagerHost")).to_have_count(0)
+        fader_surface.click(button="right")
+        expect(menu.get_by_role("menuitem",name="Relearn MIDI…")).to_be_visible()
+        expect(menu.get_by_role("menuitem",name="Edit MIDI Mapping…")).to_be_visible()
+        expect(menu.get_by_role("menuitem",name="Remove MIDI Mapping")).to_be_visible()
+        menu.get_by_role("menuitem",name="Relearn MIDI…").click()
+        req=last("relearn");assert req["payload"]["mapping"]=="11"
+        accept(req,phase="armed",target="11",message="")
+        page.keyboard.press("Escape")
+        req=last("cancel");accept(req,phase="idle",target="")
+        expect(card).to_be_hidden()
+        # Global learn intercepts before ordinary gesture path. No modal manager.
+        page.locator("#armixMidiLearnMode").evaluate("(el)=>el.click()")
+        expect(strip.locator(".fader-box")).to_have_class(__import__("re").compile("am-midi-eligible"))
+        # Remove the pan assignment in the simulated native projection only.
+        publish(mappings=[m for m in projection["mappings"] if m["target"]!="12"])
+        pan_surface.click()
+        req=last("learn");assert req["payload"]["target"]=="12"
+        accept(req,phase="armed",target="12")
+        page.keyboard.press("Escape");req=last("cancel");accept(req,phase="idle",target="")
+        expect(card).to_be_hidden()
+        assert pan.input_value()==initial_pan
+        assert not page.evaluate("()=>window.__events.some(e=>e.name==='arMixConsoleIntent')")
+        # A first-time controller enables inline then resumes the exact target.
+        publish(devices=[{"id":"1","label":"Test MIDI","connected":True,"enabled":False}],mappings=[])
+        fader_surface.click(button="right");menu.get_by_role("menuitem",name="MIDI Learn…").click()
+        expect(card.get_by_role("button",name="Enable controller")).to_be_visible()
+        card.get_by_role("button",name="Enable controller").click()
+        req=last("enable");accept(req,devices=[{"id":"1","label":"Test MIDI","connected":True,"enabled":True}])
+        req=last("learn");assert req["payload"]["target"]=="11"
+        accept(req,phase="armed",target="11")
+        output=ROOT/"midi-visual-evidence";output.mkdir(exist_ok=True)
+        page.screenshot(path=str(output/"approved-mixer-contextual-learn.png"))
+        assert not errors,errors
+        browser.close()
+    print("Approved mixer object-first MIDI Learn Chromium contract PASS")
+if __name__=="__main__":main()

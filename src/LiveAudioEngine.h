@@ -3678,6 +3678,13 @@ public:
                armix::diagnostics::Route::normal)return false;
         return dryRoutingLab_.setNativeWireEnabled(epoch,rev,roster,source,edge,enabled);
     }
+    using MidiChannelId=armix::mixer::ChannelId;
+    std::optional<armix::midi::MixerScalar> nativeMidiScalar(MidiChannelId id) const noexcept {
+        if(independent_.active()||!directFence_.permitted()||
+           routeReconfiguring_.load(std::memory_order_acquire)||
+           diagnosticRoute_.load(std::memory_order_acquire)!=armix::diagnostics::Route::normal)return {};
+        return dryRoutingLab_.nativeMidiScalar(id);
+    }
     bool setNativeInputMix(std::uint64_t epoch,std::uint64_t rev,
                            armix::mixer::ChannelId id,float gain,float pan) noexcept {
         if(independent_.active()||!directFence_.permitted()||

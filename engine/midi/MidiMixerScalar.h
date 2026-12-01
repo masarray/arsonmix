@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "MidiRuntime.h"
+namespace armix::midi {
+// Read-only accepted scalar, not another audio state or graph owner.
+struct MixerScalar {
+    uint64_t epoch=0,graph=0,roster=0;
+    float gain=1,pan=0;
+    bool bus=false,mute=false,solo=false;
+};
+// Same normalized physical travel as approved console FADER_TAPER.
+// Native bus +12 dB is outside the approved physical +10 dB fader;
+// do not rewrite it on pickup: an equal-position write is a no-op.
+inline constexpr std::array<double,9> faderDb{-60,-48,-36,-24,-12,-6,0,6,10};
+inline constexpr std::array<double,9> faderTravel{0,.15,.27,.39,.54,.65,.77,.92,1};
+inline double travelFromGain(double gain) noexcept {
+    const double db=gain>0?std::clamp(20*std::log10(gain),-60.,10.):-60.;
+    for(size_t i=1;i<faderDb.size();++i)if(db<=faderDb[i])
+        return faderTravel[i-1]+(db-faderDb[i-1])*(faderTravel[i]-faderTravel[i-1])/(faderDb[i]-faderDb[i-1]);
+    return 1.;
+}
+inline float gainFromTravel(double x) noexcept {
+    if(x<=0)return 0;
+    x=std::clamp(x,0.,1.);
+    for(size_t i=1;i<faderTravel.size();++i)if(x<=faderTravel[i]){
+        const auto db=faderDb[i-1]+(x-faderTravel[i-1])*(faderDb[i]-faderDb[i-1])/(faderTravel[i]-faderTravel[i-1]);
+        return static_cast<float>(std::pow(10.,db/20.));
+    }
+    return static_cast<float>(std::pow(10.,.5));
+}
+inline double normalized(MixerScalar s,Param p) noexcept {
+    switch(p){case Param::fader:return travelFromGain(s.gain);case Param::pan:return (s.pan+1.)*.5;
+        case Param::mute:return s.mute?1.:0.;case Param::solo:return s.solo?1.:0.;}
+    return 0;
+}
+inline double rawScalar(MixerScalar s,Param p) noexcept {
+    return p==Param::fader?s.gain:p==Param::pan?s.pan:normalized(s,p);
+}
+// This is the same accepted typed engine setter used by the native GUI
+// dispatcher. No graph rebuild, device open, output arm or plugin call.
+template<class Engine> bool applyScalar(Engine& e,Target t,MixerScalar s,double x){
+    if(!std::isfinite(x)||x<0||x>1)return false;
+    if(std::abs(normalized(s,t.param)-x)<1e-7)return true;
+    using Id=typename Engine::MidiChannelId;
+    const Id id{t.channel};
+    if(binary(t.param)){
+        const bool mute=t.param==Param::mute?x>=.5:s.mute;
+        const bool solo=t.param==Param::solo?x>=.5:s.solo;
+        return s.bus?e.setNativeBusMuteSolo(s.epoch,s.graph,id,mute,solo):
+                     e.setNativeInputMuteSolo(s.epoch,s.graph,id,mute,solo);
+    }
+    const float gain=t.param==Param::fader?gainFromTravel(x):s.gain;
+    const float pan=t.param==Param::pan?static_cast<float>(x*2-1):s.pan;
+    return s.bus?e.setNativeBusMix(s.epoch,s.graph,id,gain,pan):
+                 e.setNativeInputMix(s.epoch,s.graph,id,gain,pan);
+}
+} // namespace armix::midi

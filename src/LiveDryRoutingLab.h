@@ -24,6 +24,7 @@
 #include "../engine/core/MonitorTimingEdit.h"
 #include "NativeTopologyEditSafety.h"
 #include "NativeMixerSessionDocument.h"
+#include "../engine/midi/MidiMixerScalar.h"
 #include "NativeFxRackArchive.h"
 #include "NativeIoDefaults.h"
 #include "../engine/device/JuceActivePortSnapshot.h"
@@ -3199,6 +3200,17 @@ public:
     // E6: Original migrated CH1-10 AND added dynamic INPUTs are driven
     // by the same installed ChannelId publisher, callback and VST3 lease.
     // Identity/epoch/revision gates precede any audible DSP mutation.
+    // CONTROL-only O(1) accepted roster lookup; no status serialization.
+    std::optional<armix::midi::MixerScalar> nativeMidiScalar(armix::mixer::ChannelId id) const noexcept {
+        const auto ep=epoch(),rev=nativeAccepted_.pcmRevision;
+        if(!nativeStructureLive_||!nativeTopologyMatches(ep,rev))return {};
+        const auto* row=nativeAccepted_.graph.roster.find(id);
+        using Role=armix::mixer::ChannelRole;
+        if(!row||(row->role!=Role::input&&row->role!=Role::group&&row->role!=Role::fxReturn)||
+           (row->role!=Role::input&&originalM4Aux(id)))return {};
+        return armix::midi::MixerScalar{ep,rev,nativeAccepted_.graph.roster.revision(),
+            row->faderLinear,row->pan,row->role!=Role::input,row->mute,row->solo};
+    }
     bool setNativeInputMix(std::uint64_t epochValue,std::uint64_t revision,
                            armix::mixer::ChannelId id,float gain,float pan) noexcept {
         if(!channelIdPhysicalPcmActive()||

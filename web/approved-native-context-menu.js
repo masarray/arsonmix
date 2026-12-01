@@ -118,11 +118,12 @@
       '<div class="foot"><button type="button" data-orbit-start disabled>Start Orbit</button><button type="button" data-orbit-stop>Stop</button></div>'+
       '<div class="info" id="armixOrbitInfo">Reading verified VST3 parameters…</div>';
     document.body.appendChild(orbit);
-    let menuTrack=null,menuSlot=-1,menuTarget=null;
+    let menuTrack=null,menuSlot=-1,menuTarget=null,menuMidiTarget=null;
+    const midi=window.ArSonMidiLearn?.mount({backend,hooks,scope});
     let orbitTrack=null,orbitSlot=-1,orbitTarget=null,orbitState=null;
     let orbitDrag=null;
     const $=id=>document.getElementById(id);
-    const dismissMenu=()=>{menu.hidden=true;menuTrack=null;menuSlot=-1;menuTarget=null;};
+    const dismissMenu=()=>{menu.hidden=true;menuTrack=null;menuSlot=-1;menuTarget=null;menuMidiTarget=null;};
     // Both gestures use the same authoritative roster mutation. No local
     // removal, bypass of pending native edits, or implicit multi-delete.
     function deleteStrip(track){
@@ -189,8 +190,15 @@
           (existing?'<button role="menuitem" data-menu="hotkey-remove">Remove Hotkey</button>':'')+
           '<button role="menuitem" data-menu="hotkey-register">Hotkey Register…</button>';
       }
+      else if(kind==="midi")menu.replaceChildren();
       else menu.innerHTML='<button role="menuitem" data-menu="orbit">Orbit…</button>'+
           '<button role="menuitem" data-menu="hotkey-register">Hotkey Register…</button>';
+      if(menuMidiTarget&&midi){
+        for(const item of midi.menuItems(menuMidiTarget)){
+          const b=document.createElement("button");b.type="button";b.setAttribute("role","menuitem");
+          b.dataset.menu=item.action;b.textContent=item.label;menu.append(b);
+        }
+      }
       place(menu,x,y);
       menu.querySelector("[role=menuitem]:not(:disabled)")?.focus({preventScroll:true});
     }
@@ -765,6 +773,10 @@
       // Never expose Chromium/WebView2 browser menu inside the native app.
       e.preventDefault();
       dismissMenu();
+      menuMidiTarget=midi?.resolve(e.target)||null;
+      if(menuMidiTarget&&["SET_FADER","SET_PAN"].includes(menuMidiTarget.operation)){
+        showMenu(e.clientX,e.clientY,"midi");return;
+      }
       const power=e.target.closest?.('[data-action="slotPower"],[data-action="fxOn"]');
        if(power){
          const selected=nativeFxHotkeyTarget(power);
@@ -785,7 +797,7 @@
           menuTarget={kind:"hotkey",channelId,operation,scope:"SESSION",
             label:track.name+" · "+button.dataset.action.toUpperCase()};
           showMenu(e.clientX,e.clientY,"hotkey");
-        }
+        }else if(menuMidiTarget)showMenu(e.clientX,e.clientY,"midi");
         return;
       }
       const header=e.target.closest?.(".strip-identity-top");
@@ -820,7 +832,8 @@
     menu.addEventListener("click",e=>{
       const btn=e.target.closest("[data-menu]");if(!btn)return;
       const action=btn.dataset.menu,track=menuTrack,slot=menuSlot;
-      const selected=menuTarget;
+      const selected=menuTarget,selectedMidi=menuMidiTarget;
+      if(action.startsWith("midi-")){dismissMenu();midi?.choose(action,selectedMidi);return;}
       // Read coordinates before dismissMenu(): hidden menu offset is zero.
       const originX=menu.offsetLeft,originY=menu.offsetTop+menu.offsetHeight;
       if(action.startsWith("rack-")){
@@ -914,6 +927,19 @@
       if(!menu.hidden&&!menu.contains(e.target))dismissMenu();
     },true);
     document.addEventListener("keydown",e=>{
+      if((e.key==="ContextMenu"||(e.key==="F10"&&e.shiftKey))&&!e.repeat){
+        const t=midi?.resolve(e.target);
+        if(t){e.preventDefault();e.stopImmediatePropagation();dismissMenu();
+          menuMidiTarget=t;const r=e.target.getBoundingClientRect();
+          // Keyboard invokes the same existing menu/target ownership.
+          if(["SET_MUTE","SET_SOLO"].includes(t.operation)){
+            const track=scope.findTrack(e.target),id=eligibleHotkey(track,t.operation);
+            if(id){menuTrack=track;menuTarget={kind:"hotkey",channelId:id,operation:t.operation,scope:"SESSION",label:track.name+" · "+t.operation.slice(4)};
+              showMenu(r.left,r.bottom,"hotkey");return;}
+          }
+          showMenu(r.left,r.bottom,"midi");return;
+        }
+      }
       if(e.key==="Delete"){
         if(e.defaultPrevented||e.repeat||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||
            !menu.hidden||!hotkeyCard.hidden||!hotkeyRegister.hidden||!fxParamPanel.hidden||!orbit.hidden)return;

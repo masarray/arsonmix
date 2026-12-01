@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "MidiControlCore.h"
+#include <tuple>
+namespace armix::midi {
+// Control-owner runtime. The target port MUST provide cheap readback, never
+// build the entire mixer snapshot for each event. apply() is synchronous
+// admission/readback at the existing native control owner; no PCM API here.
+// Asynchronous native operations are NOT supported by this adapter.
+struct Accepted {
+    double value=0;
+    uint64_t revision=0;
+};
+inline bool valid(Accepted a) noexcept {
+    return a.revision&&std::isfinite(a.value)&&a.value>=0&&a.value<=1;
+}
+struct ControlWrite {
+    Target target;
+    uint64_t context,expectedRevision,binding,generation;
+    double value;
+};
+class Runtime {
+    struct Slot {
+        Mapping map;
+        Pickup pickup{};
+        Toggle toggle{};
+        uint64_t revision=0;
+        std::optional<ControlWrite> pending{};
+        bool queued=false;
+    };
+    struct Endpoint {uint64_t binding=0,generation=0,lastSequence=0;};
+    std::vector<Slot> slots_;
+    std::vector<size_t> dirty_;
+    std::array<Endpoint,16> endpoints_{};
+    uint64_t session_=0,context_=0;
+    std::optional<Source> suppressed_;
+    static auto key(Source s) noexcept {
+        return std::make_tuple(s.binding,s.channel,s.family,s.number);
+    }
+    Endpoint* endpoint(uint64_t binding) noexcept {
+        for(auto& e:endpoints_)if(e.binding==binding)return &e;
+        return nullptr;
+    }
+    void reset(Slot& s) noexcept {
+        s.pickup.reset();s.toggle.reset();s.revision=0;s.pending.reset();
+    }
+    void clearPending() noexcept {
+        for(auto& s:slots_){reset(s);s.queued=false;}
+        dirty_.clear();
+    }
+    void resetEndpoint(uint64_t binding) noexcept {
+        for(auto& s:slots_)if(s.map.source.binding==binding){reset(s);s.queued=false;}
+        dirty_.erase(std::remove_if(dirty_.begin(),dirty_.end(),[&](size_t i){
+            return slots_[i].map.source.binding==binding;}),dirty_.end());
+    }
+    void resetSource(Source source) noexcept {
+        for(auto& s:slots_)if(s.map.source==source){reset(s);s.queued=false;}
+        dirty_.erase(std::remove_if(dirty_.begin(),dirty_.end(),[&](size_t i){
+            return slots_[i].map.source==source;}),dirty_.end());
+    }
+    template<class Port> void write(Slot& s,ControlWrite cmd,Port& port){
+        const auto* ep=endpoint(cmd.binding);
+        if(!ep||ep->generation!=cmd.generation||context_!=cmd.context||
+           session_!=cmd.target.session){reset(s);return;}
+        auto applied=port.apply(cmd);
+        if(!applied||!valid(*applied)||applied->revision<cmd.expectedRevision){
+            reset(s);return;
+        }
+        s.revision=applied->revision;
+        if(std::abs(applied->value-cmd.value)>1e-6)s.pickup.reset();
+    }
+public:
+    Runtime(){slots_.reserve(2048);dirty_.reserve(2048);}
+    uint64_t context()const noexcept{return context_;}
+    bool tracking(Source s)const noexcept{
+        const auto it=std::lower_bound(slots_.begin(),slots_.end(),key(s),
+            [](const Slot& a,const auto& k){return key(a.map.source)<k;});
+        return it!=slots_.end()&&it->map.source==s&&
+            (binary(it->map.target.param)||it->pickup.tracking());
+    }
+    // Host supplies opaque runtime session token for the real native UUID.
+    // A change invalidates pending events; persistent IDs are not guessed.
+    bool setContext(uint64_t session,uint64_t context) noexcept {
+        if(!session||!context||context<context_)return false;
+        if(session!=session_&&context==context_)return false;
+        if(session!=session_||context!=context_){
+            if(session!=session_)slots_.clear();
+            session_=session;context_=context;suppressed_.reset();clearPending();
+        }
+        return true;
+    }
+    // Call ONLY after durable mapping commit, under current session/context.
+    // Staged registry edits do not mutate running assignments.
+    bool publish(const Registry& registry,uint64_t session,uint64_t context){
+        if(!session||session!=session_||context!=context_)return false;
+        std::vector<Slot> next;next.reserve(registry.entries().size());
+        for(const auto& m:registry.entries()){
+            if(!valid(m)||m.target.session!=session)return false;
+            const auto it=std::lower_bound(slots_.begin(),slots_.end(),key(m.source),
+                [](const Slot& a,const auto& k){return key(a.map.source)<k;});
+            // Preserve unrelated controls across a mapping transaction.
+            // No reset or loss of a queued final value for unchanged targets.
+            if(it!=slots_.end()&&it->map.source==m.source&&
+               it->map.id==m.id&&it->map.target==m.target)
+                next.push_back(*it);
+            else next.push_back(Slot{m});
+        }
+        std::sort(next.begin(),next.end(),[](const Slot& a,const Slot& b){
+            return key(a.map.source)<key(b.map.source);});
+        slots_.swap(next);dirty_.clear();
+        for(size_t i=0;i<slots_.size();++i){slots_[i].queued=slots_[i].pending.has_value();if(slots_[i].queued)dirty_.push_back(i);}
+        return true;
+    }
+    // Connection identity supplied by endpoint owner after explicit admission.
+    // Generation must increase on every open, disconnect, or overflow fence.
+    bool connect(uint64_t binding,uint64_t generation) noexcept {
+        if(!binding||!generation)return false;
+        auto* ep=endpoint(binding);
+        if(ep&&generation<=ep->generation)return false;
+        if(!ep)for(auto& e:endpoints_)if(!e.binding){ep=&e;break;}
+        if(!ep)return false;
+        resetEndpoint(binding);*ep={binding,generation,0};return true;
+    }
+    // Disconnect / loss clears pending work. Retain a tombstone so stale
+    // endpoint generations cannot be reopened accidentally. 16 known slots
+    // per runtime; explicit replacement requires a new runtime/session owner.
+    bool fenceEndpoint(uint64_t binding,uint64_t generation) noexcept {
+        auto* ep=endpoint(binding);
+        if(!ep||ep->generation!=generation)return false;
+        resetEndpoint(binding);ep->lastSequence=UINT64_MAX;return true;
+    }
+    void primeReleased(Source source) noexcept {
+        const auto it=std::lower_bound(slots_.begin(),slots_.end(),key(source),
+            [](const Slot& a,const auto& k){return key(a.map.source)<k;});
+        if(it!=slots_.end()&&it->map.source==source&&binary(it->map.target.param))
+            (void)it->toggle.feed(0,source.family);
+    }
+    // Learn coordinator uses suppression until gesture release/settle.
+    void suppress(std::optional<Source> s) noexcept {
+        if(suppressed_)resetSource(*suppressed_);
+        suppressed_=s;
+        if(suppressed_)resetSource(*suppressed_);
+    }
+    template<class Port> void flush(Port& port){
+        for(auto i:dirty_){
+            auto& s=slots_[i];s.queued=false;
+            if(s.pending){const auto cmd=*s.pending;s.pending.reset();write(s,cmd,port);}
+        }
+        dirty_.clear();
+    }
+    template<class Port> void receive(Event e,uint64_t context,Port& port){
+        if(context!=context_||!valid(e.source)||e.value>127)return;
+        auto* ep=endpoint(e.source.binding);
+        if(!ep||ep->generation!=e.generation||e.sequence<=ep->lastSequence)return;
+        ep->lastSequence=e.sequence;
+        if(suppressed_&&*suppressed_==e.source)return;
+        const auto it=std::lower_bound(slots_.begin(),slots_.end(),key(e.source),
+            [](const Slot& a,const auto& k){return key(a.map.source)<k;});
+        if(it==slots_.end()||!(it->map.source==e.source))return;
+        auto& s=*it;
+        // Discrete actions are ordered barriers; their readback is after
+        // earlier continuous writes. No toggle computed from stale state.
+        if(binary(s.map.target.param))flush(port);
+        auto accepted=port.read(s.map.target);
+        if(!accepted||!valid(*accepted)){reset(s);return;}
+        if(s.revision&&s.revision!=accepted->revision){
+            // Another control owner (mouse/scene/etc.) moved the target.
+            // Discard staged write, re-arm pickup, preserve binary edge state.
+            s.pending.reset();s.pickup.reset();
+        }
+        s.revision=accepted->revision;
+        ControlWrite cmd{s.map.target,context_,accepted->revision,e.source.binding,e.generation,0};
+        if(binary(s.map.target.param)){
+            if(s.toggle.feed(e.value,e.source.family)){
+                cmd.value=accepted->value>=.5?0.:1.;write(s,cmd,port);
+            }
+            return;
+        }
+        const auto v=s.pickup.feed(e.value,accepted->value);
+        if(!v)return;
+        cmd.value=*v;
+        const auto index=static_cast<size_t>(it-slots_.begin());
+        // dirty list is bounded and unique even when an external change
+        // invalidated pending after this slot was enqueued.
+        if(!s.queued){s.queued=true;dirty_.push_back(index);}
+        s.pending=cmd;
+    }
+};
+} // namespace armix::midi

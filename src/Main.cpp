@@ -10,6 +10,7 @@
 #include "../integration/ApprovedNativeRuntimeSnapshot.h"
 #include "../integration/ApprovedNativeControlIntent.h"
 #include "LiveAudioEngine.h"
+#include "midi/NativeMidiHost.h"
 #include "NativeSoundPadController.h"
 #include "../engine/builtin_fx/GuitarRigEditor.h"
 #include "NativeSessionToken.h"
@@ -802,6 +803,13 @@ public:
                   cancelPhysicalLoopback();
                   handleLogicalMixerIntent(args);
               })
+              .withEventListener ("arMixMidiIntent", [this] (juce::var args) {
+                  if(!armix::midi::PlatformMidiInputEndpoint::supported||updaterProbeMode_||sessionLifecycleShuttingDown_)return;
+                  serviceMidi();
+                  midi_.intent(args,monotonicMilliseconds());
+                  serviceMidi();
+                  if(midi_.active()&&!midiPollTimer_.isTimerRunning())midiPollTimer_.startTimer(midi_.cadenceMs());
+              })
               .withEventListener ("arMixHotkeyIntent", [this] (juce::var args) {
                   handleNativeHotkeyIntent(args);
               })
@@ -1143,6 +1151,8 @@ public:
         pendingRuntimeInsert_.reset();pendingRuntimeEditor_.reset();pendingRuntimeSave_.reset();
         pendingRuntimeRackCapture_.reset();
 #endif
+        midiPollTimer_.stopTimer();
+        midi_.shutdown();
         hotkeyPollTimer_.stopTimer();
         hotkeys_.detach(); // stop observing before the JUCE HWND disappears
         stopTimer();
@@ -1277,6 +1287,12 @@ private:
     } hotkeyPollTimer_{hotkeys_};
     juce::StringArray consumedHotkeyRequests_;
     std::uint64_t firedHotkeySerial_=0;
+    armix::midi::NativeMidiHost midi_{settingsDirectory()};
+    struct MidiPollTimer final : juce::Timer {
+        explicit MidiPollTimer(ConsoleWindow& w):owner(w){}
+        void timerCallback() override {owner.serviceMidi();}
+        ConsoleWindow& owner;
+    } midiPollTimer_{*this};
     armix::storage::StudioBackup::Worker studioBackupWorker_;
     armix::shows::NativeShowSaveWorker nativeShowWorker_;
     armix::session::NativeMixerSessionSaveWorker mixerSessionWorker_;
@@ -4052,10 +4068,38 @@ private:
 
     void emitApprovedNativeSnapshot()
     {
-        if (consoleSubscribed_ && browser_.loaded)
-            browser_.emitEventIfBrowserIsVisible (
-                "arMixConsoleSnapshot", approvedNativeSnapshot());
+        if (consoleSubscribed_ && browser_.loaded){
+            const auto snapshot=approvedNativeSnapshot();
+            midi_.observe(snapshot,engine_);
+            browser_.emitEventIfBrowserIsVisible("arMixConsoleSnapshot",snapshot);
+        }
     }
+    void serviceMidi(){
+        if(!midi_.active()||sessionLifecycleShuttingDown_)return;
+        const auto now=monotonicMilliseconds();
+        const bool permitted=audioEngineStarted_&&mixerSessionStartupInspected_&&
+            !mixerSessionRecoveryPending_&&!deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&
+            !retainedOfflineFxActive_&&!engine_.isGraphSwitchPending()&&
+            engine_.directRouteAuthorized()&&!directCallbackStalled_;
+        // Existing mixer checkpoint owns the persistent UUID. Do not mint
+        // a competing session id in the MIDI lane or force a vendor save.
+        midi_.tick(engine_,mixerSessionId_,workspaceGeneration_,permitted,now,operatorOutputMuted_);
+        const auto cadence=midi_.cadenceMs();
+        if(midiPollTimer_.getTimerInterval()!=cadence)midiPollTimer_.startTimer(cadence);
+        // Native GUI projection at the normal console cadence, ACKs promptly.
+        // MIDI scalar state is read by the existing 12 Hz mixer publication.
+        if(browser_.loaded&&browser_.isShowing()){
+            auto acks=midi_.takeAcks();
+            if(!acks.empty()||now-lastMidiProjectionMs_>=80){
+                if(const auto projection=midi_.projection();projection.isObject()){
+                    browser_.emitEventIfBrowserIsVisible("arMixMidiProjection",projection);
+                    lastMidiProjectionMs_=now;
+                }
+            }
+            for(const auto& ack:acks)browser_.emitEventIfBrowserIsVisible("arMixMidiAck",ack);
+        }
+    }
+    std::uint64_t lastMidiProjectionMs_=0;
 
     // UI-only native transaction. No PCM mutation; never arm an output.
     void handleNativeChannelIdentitySet(const juce::var& request)
@@ -16013,8 +16057,9 @@ private:
         if (consoleSubscribed_)
         {
             const double snapshotStart = timing ? juce::Time::getMillisecondCounterHiRes() : 0.0;
-            browser_.emitEventIfBrowserIsVisible (
-                "arMixConsoleSnapshot", approvedNativeSnapshot(state));
+            const auto snapshot=approvedNativeSnapshot(state);
+            midi_.observe(snapshot,engine_);
+            browser_.emitEventIfBrowserIsVisible("arMixConsoleSnapshot",snapshot);
             if (timing)
             {
                 const double elapsed = juce::Time::getMillisecondCounterHiRes() - snapshotStart;

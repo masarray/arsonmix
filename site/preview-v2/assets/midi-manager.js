@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Isolated view; host supplies native projection subscription and intent sender.
+// No global listeners, timers, synthetic ACK, Web MIDI or mixer state mutation.
+(function(root){
+ "use strict";
+ function mount(host,transport){
+   const vm=root.ArSonMidiVM, abort=new AbortController(), signal=abort.signal;
+   let model=vm.empty(),serial=0n,pending=null,selected="",query="",device="";
+   const make=(tag,cls,txt)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(txt!==undefined)el.textContent=txt;return el;};
+   const panel=make("section","am-midi-panel");panel.setAttribute("aria-label","MIDI & Control Surfaces");
+   const bar=make("header","am-midi-head");bar.append(make("span","am-midi-accent"),make("span","am-midi-title","MIDI & Control Surfaces"),make("span","am-midi-caption-tag","REMOTE CONTROL"));
+   const close=make("button","am-midi-btn am-midi-close","×");close.setAttribute("aria-label","Close MIDI manager");bar.append(close);
+   const deviceRow=make("div","am-midi-device-row"), dev=make("select","am-midi-select");dev.setAttribute("aria-label","MIDI device");
+   const status=make("span","am-midi-device-status"),enable=make("button","am-midi-btn","Enable");
+   deviceRow.append(make("span","am-midi-legend","DEVICE"),dev,status,enable);
+   const learn=make("div","am-midi-learn"), target=make("select","am-midi-select");target.setAttribute("aria-label","Mixer target");
+   const arm=make("button","am-midi-btn am-midi-primary","Learn"),cancel=make("button","am-midi-btn","Cancel"),replace=make("button","am-midi-btn native-btn primary","Replace");replace.hidden=true;
+   learn.append(make("span","am-midi-legend","TARGET"),target,arm,replace,cancel);
+   const notice=make("div","am-midi-notice");notice.setAttribute("role","status");notice.setAttribute("aria-live","polite");
+   const tools=make("div","am-midi-tools"), search=make("input","am-midi-search");search.type="search";search.placeholder="Find mapping…";search.setAttribute("aria-label","Find mapping");
+   const count=make("span","am-midi-count");tools.append(make("span","am-midi-section-label","ASSIGNMENTS"),search,count);
+   const tableWrap=make("div","am-midi-table-wrap"),table=make("table","am-midi-table"),thead=make("thead"),hr=make("tr");
+   for(const h of ["Hardware","Target","Response","Status"])hr.append(make("th","",h));
+   thead.append(hr);const tbody=make("tbody");table.append(thead,tbody);tableWrap.append(table);
+   const foot=make("footer","am-midi-foot"),relearn=make("button","am-midi-btn","Relearn"),remove=make("button","am-midi-btn","Remove");
+   const hint=make("span","am-midi-hint","Select a mapping to edit");foot.append(hint,relearn,remove);
+   const bay=make("div","am-midi-bay"), registry=make("div","am-midi-registry");bay.append(deviceRow,learn,notice);registry.append(tools,tableWrap);panel.append(bar,bay,registry,foot);host.append(panel);
+   for(const button of [enable,arm,cancel,relearn,remove])button.classList.add("native-btn");
+   const rows=new Map();
+   const opts=(el,items,chosen,placeholder)=>{
+     const signature=JSON.stringify(items.map(x=>[x.id,x.label,x.admitted]));if(el.dataset.signature!==signature){
+       el.dataset.signature=signature;const p=make("option","",placeholder);p.value="";el.replaceChildren(p);
+       for(const x of items){const o=make("option","",x.label);o.value=x.id;o.disabled=x.admitted===false;el.append(o);}
+     }el.value=chosen;
+   };
+   function render(){
+     const d=model.devices.find(x=>x.id===device);
+     if(!d&&model.devices.length===1)device=model.devices[0].id;
+     else if(!d)device="";
+     opts(dev,model.devices,device,"Select controller");
+     const current=model.devices.find(x=>x.id===device);
+     status.textContent=current?(current.connected?(current.enabled?"Ready":"Detected"):"Disconnected"):"No device";
+     status.dataset.ready=String(!!(current?.connected&&current.enabled));
+     enable.disabled=!!pending||!current?.connected||current.enabled;
+     enable.textContent=current?.enabled?"Enabled":"Enable";
+     const remembered=target.value;opts(target,model.targets,remembered,"Select mixer control");
+     arm.disabled=!!pending||model.phase!=="idle"||!target.value||!model.devices.some(x=>x.connected&&x.enabled);
+     cancel.disabled=!!pending||model.phase==="idle"||model.phase==="pending";
+     replace.hidden=model.phase!=="candidate";replace.disabled=!!pending;
+     arm.textContent=model.phase==="armed"?"Listening…":model.phase==="pending"?"Saving…":"Learn";
+     panel.dataset.phase=model.phase;arm.classList.toggle("on",model.phase==="armed");arm.classList.toggle("primary",model.phase==="idle"&&!arm.disabled);enable.classList.toggle("on",!!current?.enabled);
+     const fallback=model.phase==="armed"?"Move a fader, knob or button":model.phase==="pending"?"Saving mapping…":"Select a control, then move your hardware.";
+     notice.textContent=pending?"Waiting for host…":model.message||fallback;
+     const visible=vm.filter(model,query,device);
+     count.textContent=visible.length+" mapping"+(visible.length===1?"":"s");
+     const wanted=new Set(visible.map(m=>m.id));
+     for(const [id,row] of rows)if(!wanted.has(id)){row.remove();rows.delete(id);}
+     let position=tbody.firstElementChild;
+     for(const m of visible){
+       let row=rows.get(m.id);if(!row){row=make("tr");row.dataset.id=m.id;row.tabIndex=0;for(let i=0;i<4;i++)row.append(make("td"));rows.set(m.id,row);}
+       [m.hardware,m.label,m.mode,m.status].forEach((s,i)=>{if(row.cells[i].textContent!==s)row.cells[i].textContent=s;});
+       row.cells[3].dataset.state=m.status;row.cells[0].title=m.hardware;row.cells[1].title=m.label;row.cells[3].title=m.status;row.dataset.selected=String(selected===m.id);row.setAttribute("aria-selected",String(selected===m.id));
+       if(row!==position)tbody.insertBefore(row,position);position=row.nextElementSibling;
+     }
+     if(!wanted.has(selected))selected="";
+     relearn.disabled=remove.disabled=!!pending||!selected||model.phase!=="idle";
+     hint.textContent=selected?"Mapping selected":"Select a mapping to edit";
+   }
+   function send(action,payload){
+     if(pending)return;
+     const cmd=vm.command(model,String(++serial),action,payload);if(!cmd)return;
+     pending=cmd.requestId;render();
+     // Contract: promise settles only on matching host result, not transport enqueue.
+     Promise.resolve().then(()=>signal.aborted?null:transport.send(cmd)).then(result=>{
+       if(signal.aborted||pending!==cmd.requestId)return;
+       pending=null;render();
+       if(!result||result.ok!==true)notice.textContent=result?.message||"Request not applied. Refresh and retry.";
+     },()=>{if(!signal.aborted&&pending===cmd.requestId){pending=null;render();notice.textContent="Host unavailable. Reopen MIDI settings to retry.";}});
+   }
+   dev.addEventListener("change",()=>{device=dev.value;selected="";render();},{signal});
+   target.addEventListener("change",render,{signal});
+   search.addEventListener("input",()=>{query=search.value;render();},{signal});
+   enable.addEventListener("click",()=>send("enable",{device}),{signal});
+   arm.addEventListener("click",()=>send("learn",{target:target.value}),{signal});
+   cancel.addEventListener("click",()=>send("cancel",{}),{signal});
+   replace.addEventListener("click",()=>send("replace",{}),{signal});
+   relearn.addEventListener("click",()=>send("relearn",{mapping:selected}),{signal});
+   remove.addEventListener("click",()=>send("remove",{mapping:selected}),{signal});
+   function selectRow(e){const row=e.target.closest("tr[data-id]");if(row){selected=row.dataset.id;render();}}
+   tbody.addEventListener("click",selectRow,{signal});
+   tbody.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();selectRow(e);}},{signal});
+   document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!pending&&(model.phase==="armed"||model.phase==="candidate")){e.preventDefault();e.stopPropagation();send("cancel",{});}},{signal,capture:true});
+   const unsub=transport.subscribe(raw=>{if(signal.aborted)return;const next=vm.accept(model,raw);if(next!==model){model=next;render();}});
+   function dispose(){if(signal.aborted)return;abort.abort();if(typeof unsub==="function")unsub();rows.clear();panel.remove();}
+   close.addEventListener("click",()=>{if(pending||model.phase==="pending"){notice.textContent="Wait for the current host transaction to finish.";return;}if(model.phase==="armed"||model.phase==="candidate"){send("cancel",{});return;}dispose();transport.onClose?.();},{signal});
+   render();return {dispose,selectTarget(id){
+     const entry=model.mappings.find(m=>m.target===id);
+     if(entry){device=entry.device;selected=entry.id;query="";search.value="";render();}
+     else if(model.targets.some(t=>t.id===id)){target.value=id;render();}
+   }};
+ }
+ root.ArSonMidiView=Object.freeze({mount});
+})(globalThis);

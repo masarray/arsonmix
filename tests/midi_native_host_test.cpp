@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Real host, real disk and asynchronous lanes; deterministic fake OS input
+// and mixer scalar port. No JUCE device opening, app build or physical PCM.
+#include "../src/midi/NativeMidiHost.h"
+#include <cassert>
+#include <iostream>
+using namespace armix::midi;
+static const DeviceIdentity info{"Test MIDI Controller","fixture:input"};
+struct FakeDevice {
+    static inline std::atomic<std::shared_ptr<EndpointInbox>> current;
+    std::shared_ptr<EndpointInbox> inbox;
+    ~FakeDevice(){if(inbox)inbox->closeAdmission();}
+    DeviceReply failed(const DeviceJob& j){return {{},j.enable,false};}
+    DeviceReply execute(const DeviceJob& j){
+        const auto id=deviceBinding(info);
+        if(j.enable==id&&sameDevice(j.expected,info)){
+            inbox=std::make_shared<EndpointInbox>(id,j.generation);
+            current.store(inbox);
+        }
+        return {{{id,info,inbox}},j.enable,!j.enable||bool(inbox)};
+    }
+};
+struct Engine {
+    using MidiChannelId=uint64_t;
+    MixerScalar scalar{1,2,3,1,0,false,false,false};unsigned writes=0;
+    uint64_t dryRoutingLabEpoch()const{return scalar.epoch;}
+    uint64_t outputArmRevision()const{return scalar.graph;}
+    std::optional<MixerScalar> nativeMidiScalar(uint64_t id){return id==UINT64_MAX?std::optional<MixerScalar>{scalar}:std::nullopt;}
+    bool setNativeInputMix(uint64_t ep,uint64_t rev,uint64_t id,float g,float p){
+        if(ep!=scalar.epoch||rev!=scalar.graph||id!=UINT64_MAX)return false;
+        ++writes;scalar.gain=g;scalar.pan=p;return true;
+    }
+    bool setNativeBusMix(uint64_t ep,uint64_t rev,uint64_t id,float g,float p){return setNativeInputMix(ep,rev,id,g,p);}
+    bool setNativeInputMuteSolo(uint64_t ep,uint64_t rev,uint64_t id,bool m,bool s){
+        if(ep!=scalar.epoch||rev!=scalar.graph||id!=UINT64_MAX)return false;
+        ++writes;scalar.mute=m;scalar.solo=s;return true;
+    }
+    bool setNativeBusMuteSolo(uint64_t ep,uint64_t rev,uint64_t id,bool m,bool s){return setNativeInputMuteSolo(ep,rev,id,m,s);}
+};
+static juce::var snapshot(Engine& e){
+    auto o=object(),g=object(),d=object(),c=object(),s=object(),row=object();
+    put(d,"epoch",token(e.scalar.epoch));put(g,"revision",token(e.scalar.graph));put(g,"rosterRevision",token(e.scalar.roster));
+    put(s,"authority","CHANNEL_ID");put(c,"callbackOwnsChannelIds",true);
+    juce::Array<juce::var> ops;for(const char* op:{"SET_FADER","SET_PAN","SET_MUTE","SET_SOLO"})ops.add(juce::var(op));
+    put(c,"supportedOps",juce::var(ops));put(g,"capabilities",c);
+    put(row,"id",token(UINT64_MAX));put(row,"name","Vocal");put(row,"role","INPUT");
+    juce::Array<juce::var> rows;rows.add(row);put(g,"channels",juce::var(rows));
+    put(o,"graph",g);put(o,"device",d);put(o,"mixerSession",s);return o;
+}
+struct Rig {
+    BasicNativeMidiHost<FakeDevice> host;
+    Engine e;juce::String uuid="11111111-2222-4333-8444-555555555555";
+    uint64_t now=1,workspace=1,serial=0;bool allowed=true,hold=false;
+    juce::var view;std::vector<juce::var> acks;
+    explicit Rig(juce::File home):host(home){}
+    void tick(){
+        now+=10;host.tick(e,uuid,workspace,allowed,now,hold);host.observe(snapshot(e),e);
+        if(auto p=host.projection();p.isObject())view=p;
+        for(auto a:host.takeAcks())acks.push_back(a);
+    }
+    template<class F> void until(F f){
+        for(int i=0;i<1500;++i){tick();if(f())return;std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+        std::cerr<<"Host failed to converge: "<<juce::JSON::toString(view).toStdString()<<std::endl;
+        assert(false);
+    }
+    void cmd(const char* action,juce::var payload=object()){
+        auto r=object();put(r,"schemaVersion",1);put(r,"requestId",token(++serial));put(r,"action",action);
+        put(r,"expectedSessionId",view.getProperty("session","0"));
+        put(r,"expectedContextEpoch",view.getProperty("context","0"));put(r,"expectedMappingRevision",view.getProperty("revision","0"));put(r,"payload",payload);
+        host.intent(r,now);
+    }
+    juce::var target(const char* op){
+        const auto a=view.getProperty("targets",{});if(const auto* rows=a.getArray())for(const auto& r:*rows)
+            if(r.getProperty("operation",{}).toString()==op&&bool(r.getProperty("admitted",false)))return r.getProperty("id",{});
+        return {};
+    }
+    bool ready(){
+        const auto a=view.getProperty("devices",{});const auto* rows=a.getArray();
+        return rows&&rows->size()==1&&bool((*rows)[0].getProperty("enabled",false));
+    }
+    unsigned mappings(){const auto a=view.getProperty("mappings",{});const auto* rows=a.getArray();return rows?unsigned(rows->size()):0;}
+    bool phase(const char* p){return view.getProperty("phase",{}).toString()==p;}
+    void enable(){
+        auto p=object();put(p,"device",token(deviceBinding(info)));cmd("enable",p);until([&]{return ready();});
+    }
+    void learn(const char* op){
+        auto p=object();put(p,"target",target(op));cmd("learn",p);until([&]{return phase("armed");});
+    }
+    void cc(uint8_t value){auto q=FakeDevice::current.load();const uint8_t bytes[]{0xb0,7,value};assert(q&&q->capture(bytes,3));}
+    void note(uint8_t value){auto q=FakeDevice::current.load();const uint8_t bytes[]{0x90,48,value};assert(q&&q->capture(bytes,3));}
+    void start(){
+        cmd("list");
+        until([&]{const auto a=view.getProperty("devices",{});return !target("SET_FADER").isVoid()&&a.getArray()&&a.getArray()->size()==1;});
+        enable();
+    }
+};
+int main(){
+    const auto home=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("arsonmix-midi-host","",false);
+    assert(home.createDirectory().wasOk());
+    {
+        Rig r(home);r.start();r.learn("SET_FADER");
+        r.cc(20);r.cc(30);r.until([&]{return r.mappings()==1&&r.phase("idle");});
+        assert(r.e.writes==0&&r.e.scalar.gain==1);
+        assert(home.getChildFile("midi-local-sessions").getChildFile(r.uuid+".json").existsAsFile());
+        r.now+=200;r.tick();r.cc(80);r.cc(100);r.tick();assert(r.e.scalar.gain==1);
+        r.cc(110);r.tick();assert(r.e.scalar.gain>1);
+        r.learn("SET_MUTE");r.note(127);r.note(0);r.until([&]{return r.mappings()==2&&r.phase("idle");});
+        assert(!r.e.scalar.mute);r.note(127);r.tick();assert(r.e.scalar.mute);
+        r.note(0);r.tick();
+        const auto before=r.e.scalar.gain;r.learn("SET_PAN");r.cc(40);r.cc(50);
+        r.until([&]{return r.phase("candidate");});assert(r.e.scalar.gain==before&&r.e.scalar.pan==0);
+        r.cmd("cancel");r.until([&]{return r.phase("idle");});assert(r.mappings()==2);
+        // Old queued fader event during temporary device/graph transition
+        // must be discarded without closing the MIDI port or altering gain.
+        r.cc(127);r.allowed=false;r.tick();r.allowed=true;r.tick();
+        assert(r.e.scalar.gain==before&&r.ready());
+        const auto old=r.uuid;r.uuid="aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";++r.workspace;
+        r.until([&]{return !r.target("SET_FADER").isVoid()&&r.mappings()==0;});
+        r.note(127);r.tick();assert(r.e.scalar.mute);
+        r.uuid=old;++r.workspace;r.until([&]{return r.mappings()==2;});
+        r.host.shutdown();
+    }
+    {
+        Rig r(home);r.start();assert(r.mappings()==2);
+        r.note(0);r.note(127);r.tick();assert(r.e.scalar.mute);
+        const auto path=home.getChildFile("midi-local-sessions").getChildFile(r.uuid+".json");
+        const auto before=path.loadFileAsString();
+        MappingStore store;StoreJob bad{home,r.uuid,99,MappingTicket{1,99,1,0},Registry{},Identities{}};
+        assert(!store.execute(bad).ok&&path.loadFileAsString()==before);
+        assert(!store.execute(StoreJob{home,"../bad",99,{},Registry{},Identities{}}).ok);
+    }
+    assert(home.deleteRecursively());
+    std::cout<<"Native MIDI host async endpoint, actual disk persistence, restore and mixer readback PASS\n";
+}

@@ -34,6 +34,9 @@ ADAPTER_MARKER = ('<script defer src="assets/approved-native-contract.js"></scri
                   '<script defer src="assets/anti-noiz-native.js"></script>\n'
                   '<script defer src="assets/enhancer-native.js"></script>\n'
                   '<script defer src="assets/mixer-native-limiter.js"></script>\n'
+                  '<script defer src="assets/midi-view-model.js"></script>\n'
+                  '<script defer src="assets/midi-manager.js"></script>\n'
+                  '<script defer src="assets/approved-native-midi-learn.js"></script>\n'
                   '<script defer src="assets/approved-native-context-menu.js"></script>\n'
                   '<script defer src="assets/approved-native-legal.js"></script>\n')
 SCHEMA = "arsonmix.approved-native-pages-bundle.v2"
@@ -475,6 +478,11 @@ def stage(out: Path) -> dict:
         out.mkdir(parents=True)
         shutil.copytree(pages / "assets", out / "assets")
         shutil.copy2(NATIVE_ADAPTER, out / "assets" / "approved-native-bridge.js")
+        # Native-only MIDI presentation; never install or simulate a host in public Pages.
+        for name in ("midi-view-model.js", "midi-manager.js", "midi-manager.css"):
+            shutil.copy2(CANONICAL / "assets" / name, out / "assets" / name)
+        shutil.copy2(ROOT / "web" / "approved-native-midi-learn.js",
+                     out / "assets" / "approved-native-midi-learn.js")
         shutil.copy2(ROOT / "web" / "approved-native-context-menu.js",
                      out / "assets" / "approved-native-context-menu.js")
         shutil.copy2(ROOT / "web" / "approved-native-legal.js",

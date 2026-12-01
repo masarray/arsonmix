@@ -1,0 +1,65 @@
+/* MIDI manager shell follows the approved modeless Plugin Browser.
+   Native buttons use the existing BTN-180 material owner; no second recipe.
+   Only feature geometry, faceplate, engraved legends and LCD fields live here. */
+.am-midi-panel{
+ --midi-ink:#dce7eb;--midi-dim:#9badb5;--midi-accent:#80d6e5;
+ display:flex;flex-direction:column;gap:0;box-sizing:border-box;
+ width:min(608px,100%);min-width:0;max-height:min(520px,calc(100dvh - 24px));
+ background:#1b2b35;color:var(--midi-ink);font:11px/1.35 "Segoe UI",Arial,sans-serif;
+ border:1px solid #637f8b;border-radius:5px;overflow:hidden;
+ box-shadow:0 0 0 1px #0d1c25,0 4px 0 #0b141a,0 9px 20px #0007;
+}
+.am-midi-panel *{box-sizing:border-box}
+.am-midi-head,.am-midi-device-row,.am-midi-learn,.am-midi-tools,.am-midi-foot{display:flex;align-items:center;gap:7px;min-width:0}
+.am-midi-head{height:34px;flex:none;padding:0 8px;background:linear-gradient(#304653,#223844 70%,#1c303b);border-bottom:1px solid #0d1921;box-shadow:inset 0 1px #ffffff16}
+.am-midi-accent{width:3px;height:13px;flex:none;background:#80d6e5;box-shadow:0 0 2px #87d4e8}
+.am-midi-title{flex:1;min-width:0;font-weight:600;letter-spacing:.15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.am-midi-caption-tag{font:9px/1 Consolas,monospace;letter-spacing:.45px;color:#95abb6;white-space:nowrap}
+.am-midi-close{appearance:none;width:26px;height:25px;padding:0;background:transparent;border:1px solid transparent;border-radius:3px;color:#dcecf2;font:20px/20px Arial;cursor:pointer;flex:none}
+.am-midi-close:hover{background:#5c3039;border-color:#ab5864}
+.am-midi-close:active{background:#ef3e50;border-color:#ff8993}
+.am-midi-bay{display:grid;gap:6px;padding:9px 10px 8px;background:#23333e;border-top:1px solid #52636c;border-bottom:1px solid #0b171e}
+.am-midi-legend,.am-midi-section-label{font:600 9px/1.3 "Segoe UI",Arial,sans-serif;letter-spacing:.55px;color:#a1b3bc;text-shadow:0 1px #101a21;white-space:nowrap}
+.am-midi-legend{width:48px;flex:none}
+.am-midi-btn.native-btn{height:25px;min-width:58px;flex:none;--b180-color:var(--am-crystal,#c5cdd1);--b180-border:#8999a1;--b180-ink:#14252d}
+.am-midi-btn.native-btn:is(.primary,.on){--b180-color:#a7e4eb;--b180-border:#5b9fae;--b180-ink:#102b33}
+.am-midi-btn.native-btn:disabled{opacity:.58}
+.am-midi-select,.am-midi-search{height:25px;min-width:0;flex:1;padding:0 7px;border:1px solid #4b6675;border-radius:2px;background:#101c24;color:#d5e7ef;font:inherit;box-shadow:inset 0 2px 3px #060d13aa,0 1px #ffffff12}
+.am-midi-select{color-scheme:dark}
+.am-midi-device-status{display:flex;align-items:center;gap:5px;color:#a1b5bf;white-space:nowrap;min-width:76px}
+.am-midi-device-status::before{content:"";width:7px;height:7px;flex:none;border-radius:50%;background:#4b5960;box-shadow:inset 0 1px 2px #111b22,0 0 0 1px #10191e}
+.am-midi-device-status[data-ready=true]{color:#9cddbc}
+.am-midi-device-status[data-ready=true]::before{background:#63c58a;box-shadow:0 0 0 1px #183f32}
+.am-midi-notice{min-height:29px;padding:5px 8px;display:flex;align-items:center;background:#0b1a22;border:1px solid #46606e;border-radius:2px;box-shadow:inset 0 2px 4px #0008,0 1px #ffffff12;color:#b9d5df;font:11px/1.35 "Segoe UI",Arial,sans-serif}
+.am-midi-panel[data-phase=armed] .am-midi-notice{border-color:#5d9eac;color:#a6edf0}
+.am-midi-panel[data-phase=pending] .am-midi-notice{color:#e1c487}
+.am-midi-registry{display:flex;flex-direction:column;min-height:0;padding:8px 10px 9px;gap:6px;background:#1b2b35}
+.am-midi-tools{height:25px;flex:none}
+.am-midi-section-label{margin-right:3px}
+.am-midi-count,.am-midi-hint{color:var(--midi-dim);white-space:nowrap;font-size:10px}
+.am-midi-table-wrap{overflow:auto;min-height:102px;max-height:264px;border:1px solid #4b606c;border-radius:2px;background:#11212b;box-shadow:inset 0 2px 4px #0007;scrollbar-width:thin}
+.am-midi-table{width:100%;border-collapse:collapse;table-layout:fixed;text-align:left;font:inherit}
+.am-midi-table th{position:sticky;top:0;z-index:1;background:#314651;color:#b5c5cd;font-weight:500;font-size:10px;padding:5px 7px;border-bottom:1px solid #101e26;border-right:1px solid #22323d;box-shadow:inset 0 1px #ffffff12}
+.am-midi-table th:nth-child(1){width:24%}.am-midi-table th:nth-child(2){width:35%}.am-midi-table th:nth-child(3){width:16%}.am-midi-table th:nth-child(4){width:25%}
+.am-midi-table td{height:26px;padding:3px 7px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-bottom:1px solid #30434d;border-right:1px solid #263944}
+.am-midi-table th:last-child,.am-midi-table td:last-child{border-right:0}
+.am-midi-table td:first-child{font-family:Consolas,"Segoe UI",monospace;color:#b7d3df}
+.am-midi-table tr:nth-child(even){background:#182d38}
+.am-midi-table tbody tr:hover{background:#263f4b;cursor:pointer}
+.am-midi-table tr[data-selected=true]{background:#35525f;box-shadow:inset 2px 0 #80d6e5}
+.am-midi-table td[data-state=Active]{color:#98d5af}
+.am-midi-table td[data-state="Waiting for pickup"]{color:#e3c285}
+.am-midi-table td[data-state=Disconnected],.am-midi-table td[data-state="Target unavailable"]{color:#b6a99f}
+.am-midi-foot{min-height:39px;flex:none;padding:6px 10px;background:#23343f;border-top:1px solid #52636c;box-shadow:inset 0 -1px #17252e}
+.am-midi-hint{flex:1;overflow:hidden;text-overflow:ellipsis}
+.am-midi-panel :is(button,input,select,tr):focus-visible{outline:2px solid #9ceaff;outline-offset:-1px}
+@media(max-width:420px){
+ .am-midi-caption-tag{display:none}.am-midi-bay,.am-midi-registry,.am-midi-foot{padding-left:6px;padding-right:6px}
+ .am-midi-device-row,.am-midi-learn,.am-midi-tools,.am-midi-foot{gap:4px}
+ .am-midi-legend{width:36px;font-size:8px}.am-midi-section-label{font-size:8px;margin-right:0}
+ .am-midi-btn.native-btn{min-width:48px;font-size:10px!important}
+ .am-midi-device-status{min-width:0;max-width:70px;overflow:hidden;text-overflow:ellipsis}
+ .am-midi-table th,.am-midi-table td{padding-left:4px;padding-right:4px}
+}
+
+.am-midi-panel [hidden]{display:none!important}
