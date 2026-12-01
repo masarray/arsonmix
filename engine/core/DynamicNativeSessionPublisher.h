@@ -215,6 +215,15 @@ public:
             (!verifiedInternalWireOnly && !verifiedInternalFxOnly && !verifiedRetirement))) {
             report.fault=Fault::outputArmed;return report;
         }
+        // A qualified capture namespace belongs to the accepted PCM lease.
+        // An internal FX/WIRE edit (including PDC recovery) must not silently
+        // reinterpret its virtual ordinals as primary-driver inputs. Carry
+        // the exact immutable map only when the proposed sources still match.
+        // Explicit remapping requires a separately verified map and cannot
+        // borrow continuity/history from a different capture identity.
+        const auto* current=publisher_.controlPrepared(proposedDeviceEpoch,expectedRevision);
+        const bool carriedInputMap=!qualifiedInputMap&&current&&current->inputMap;
+        if(carriedInputMap)qualifiedInputMap=current->inputMap.get();
         // CONTROL: validate every physical source against ONE actual
         // device-qualified map before starting a potentially costly graph
         // compile. Reject mixed old/new source namespaces as a transaction.
@@ -334,7 +343,9 @@ public:
         // No saved pin inference, no APPLIED receipt, no callback allocation.
         // Continuous adoption still owns the delay/ramp history transfer.
         if(sameEpochExternalCount){
-            if(!previous||previous->inputMap){report.fault=Fault::staleDevice;return report;}
+            if(!previous||(previous->inputMap&&!carriedInputMap)){
+                report.fault=Fault::staleDevice;return report;
+            }
             for(const auto& row:roster.channels()){
                 const auto [left,right]=previous->graph->externalOutput(row.id);
                 if(left<0&&right<0)continue;
@@ -345,7 +356,7 @@ public:
         }
         if(continuous){
             if(!previous||!previous->adopted.load(std::memory_order_acquire)||
-               previous->inputMap||qualifiedInputMap||initialExternal||
+               ((previous->inputMap||qualifiedInputMap)&&!carriedInputMap)||initialExternal||
                !prepared->graph->prepareContinuity(*previous->graph,retiring,prepared->continuity,dormantRosterEdit,wireAddition,wireRemoval,runtimeRetime)){
                 report.fault=Fault::continuityUnavailable;return report;
             }
@@ -826,7 +837,7 @@ public:
     // CONTROL ONLY; never destroy the last live graph in a callback.
     bool canRetimeLatency(std::uint64_t epoch,std::uint64_t revision) const noexcept {
         const auto* p=publisher_.controlPrepared(epoch,revision);
-        return p&&p->adopted.load(std::memory_order_acquire)&&!p->inputMap&&
+        return p&&p->adopted.load(std::memory_order_acquire)&&
             !pendingRetirement_&&!p->graph->retimePending();
     }
     int latencySamples(std::uint64_t epoch,std::uint64_t revision) const noexcept {
