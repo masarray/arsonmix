@@ -23,7 +23,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Selected precision stream: real PCM, accuracy, transitions, fixed delay and heap audit
+      - name: Selected precision stream - real PCM, accuracy, transitions, fixed delay and heap audit
         run: |
           g++ -std=c++20 -O2 -DNDEBUG tests/key_control_core_test.cpp -o "$RUNNER_TEMP/key-control"
           "$RUNNER_TEMP/key-control"
