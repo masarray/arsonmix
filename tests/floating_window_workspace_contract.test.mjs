@@ -150,3 +150,32 @@ test('P0-C shared FX workspace raises existing nodes, bounds z-order and closes 
  assert.equal(ws.activeEditor(),g);
  assert.ok(!g.hidden&&!e.hidden);
 });
+
+test('MIDI remount uses persisted full containment and releases observation',()=>{
+  let width=800,height=540,x=180,y=40,w=608,h=480;
+  const data=new Map(),storage=new Map(),listeners=new Map(),winEvents=new Map();
+  const style={setProperty(k,v){data.set(k,v);if(k==='left')x=parseFloat(v);if(k==='top')y=parseFloat(v);}};
+  const rect=()=>({left:x,top:y,width:w,height:h});
+  const handle={getBoundingClientRect:()=>({...rect(),height:34}),contains:()=>true};
+  const panel={id:'armixMidiManagerHost',style,hidden:false,matches:s=>s==='#armixMidiManagerHost',
+    closest:()=>null,querySelector:()=>handle,getClientRects:()=>[{}],getBoundingClientRect:rect,
+    classList:{add(){},contains(){return true;}}};
+  let observed=0,unobserved=0;
+  class ResizeObserver{observe(){observed++;}unobserve(){unobserved++;}}
+  const document={documentElement:{get clientWidth(){return width;},get clientHeight(){return height;}},
+    addEventListener:(n,f)=>listeners.set(n,f),querySelectorAll:()=>[panel]};
+  const window={localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)},
+    addEventListener:(n,f)=>winEvents.set(n,f)};
+  vm.runInNewContext(controller,{document,window,ResizeObserver});
+  const api=window.ArSonMixFloatingWindows;
+  api.attach(panel);assert.equal(observed,1);assert.equal(x,180);assert.equal(y,40);
+  const target={closest:q=>q.startsWith('button,')?null:q==='#armixMidiManagerHost'?panel:null};
+  listeners.get('pointerdown')({button:0,isPrimary:true,pointerId:1,clientX:200,clientY:50,target,preventDefault(){}});
+  winEvents.get('pointermove')({pointerId:1,clientX:-500,clientY:999});
+  assert.equal(x,8);assert.equal(y,52);winEvents.get('pointerup')({pointerId:1});
+  assert.equal(JSON.parse(storage.get('armix.midi.manager.position.v1')).left,8);
+  api.detach(panel);assert.equal(unobserved,1);
+  x=180;y=40;api.attach(panel);assert.equal(x,8);assert.equal(y,52);
+  width=640;height=400;h=370;winEvents.get('resize')();
+  assert.equal(x,8);assert.equal(y,22);api.detach(panel);assert.equal(unobserved,2);
+});

@@ -7,7 +7,7 @@
    const vm=root.ArSonMidiVM, abort=new AbortController(), signal=abort.signal;
    let model=vm.empty(),serial=0n,pending=null,selected="",query="",device="";
    const make=(tag,cls,txt)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(txt!==undefined)el.textContent=txt;return el;};
-   const panel=make("section","am-midi-panel");panel.setAttribute("aria-label","MIDI & Control Surfaces");
+   const panel=make("section","am-midi-panel");panel.setAttribute("aria-label","MIDI & Control Surfaces");panel.tabIndex=-1;
    const bar=make("header","am-midi-head");bar.append(make("span","am-midi-accent"),make("span","am-midi-title","MIDI & Control Surfaces"),make("span","am-midi-caption-tag","REMOTE CONTROL"));
    const summary=bar.querySelector(".am-midi-caption-tag");
    const close=make("button","am-midi-btn am-midi-close armix-floating-close","×");close.setAttribute("aria-label","Close MIDI manager");bar.append(close);
@@ -98,7 +98,7 @@
      const selectedMapping=model.mappings.find(m=>m.id===selected);
      const operation=selectedTarget?.operation||model.targets.find(t=>t.id===selectedMapping?.target)?.operation;
      fxBrowse.hidden=operation!=="SET_FX_SLOT_BYPASS";fxBrowse.disabled=!!pending||model.phase!=="idle"||!selectedTarget?.admitted;
-     const discrete=!!operation&&/(MUTE|SOLO|BYPASS|SEND_ENABLED|PARAMETER_TOGGLE|TRIGGER_SOUND_PAD|PLAYER_PLAY|PLAYER_PAUSE|PLAYER_STOP|PLAYER_NEXT)$/.test(operation);
+     const discrete=!!operation&&/(MUTE|SOLO|BYPASS|SEND_ENABLED|PARAMETER_TOGGLE|TRIGGER_SOUND_PAD|PLAYER_PLAY|PLAYER_PAUSE|PLAYER_STOP|PLAYER_NEXT|PANIC_MUTE)$/.test(operation);
      encoder.disabled=!!pending||model.phase!=="idle"||discrete;
      if(discrete){encoder.value="0";setRange(null);}
      const responseDisabled=!!pending||model.phase!=="idle"||discrete;
@@ -146,7 +146,7 @@
      },()=>{if(!signal.aborted&&pending===cmd.requestId){pending=null;render();notice.textContent="Host unavailable. Reopen MIDI settings to retry.";}});
    }
    dev.addEventListener("change",()=>{device=dev.value;render();},{signal});
-   target.addEventListener("change",()=>{const m=model.mappings.find(x=>x.target===target.value);setRange(m);encoder.value=String(m?.encoderMode??0);render();},{signal});
+   target.addEventListener("change",()=>{const m=model.mappings.find(x=>x.id===selected&&x.target===target.value);if(!m)selected="";setRange(m);encoder.value=String(m?.encoderMode??0);render();},{signal});
    for(const el of [lo,hi,invert])el.addEventListener("input",render,{signal});
    configure.addEventListener("click",()=>send("configure",{mapping:selected,mode:Number(encoder.value),...range()}),{signal});
    search.addEventListener("input",()=>{query=search.value;render();},{signal});
@@ -167,7 +167,7 @@
    replace.addEventListener("click",()=>send("replace",{}),{signal});
    relearn.addEventListener("click",()=>send("relearn",learnPayload({mapping:selected,mode:Number(encoder.value),...range()})),{signal});
    remove.addEventListener("click",()=>send("remove",{mapping:selected}),{signal});
-   function selectRow(e){const row=e.target.closest("tr[data-id]");if(row){selected=row.dataset.id;const m=model.mappings.find(x=>x.id===selected);if(m){encoder.value=String(m.encoderMode??0);target.value=m.target;setRange(m);}render();}}
+   function selectRow(e){const row=e.target.closest("tr[data-id]");if(row){selected=row.dataset.id;const m=model.mappings.find(x=>x.id===selected);if(m){device=m.device;encoder.value=String(m.encoderMode??0);target.value=m.target;setRange(m);}render();}}
    tbody.addEventListener("click",selectRow,{signal});
    tbody.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();selectRow(e);}},{signal});
    document.addEventListener("keydown",e=>{if(panel.contains(e.target)&&e.key==="Escape"&&!pending&&(model.phase==="armed"||model.phase==="candidate")){e.preventDefault();e.stopPropagation();send("cancel",{});}},{signal,capture:true});
@@ -177,7 +177,7 @@
    render();return {dispose,selectTarget(id){
      const entry=model.mappings.find(m=>m.target===id);
      if(entry){device=entry.device;selected=entry.id;target.value=entry.target;encoder.value=String(entry.encoderMode??0);setRange(entry);query="";search.value="";render();}
-     else if(model.targets.some(t=>t.id===id)){target.value=id;render();}
+     else if(model.targets.some(t=>t.id===id)){selected="";target.value=id;setRange(null);encoder.value="0";render();}
    }};
  }
  root.ArSonMidiView=Object.freeze({mount});

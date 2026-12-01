@@ -26,8 +26,8 @@
    card.append(title,target,status,chooseDevice,enable,replace);document.body.append(card);
    const more=document.querySelector("#moreTools"),tools=more?.querySelector(".more-tools-panel");
    const midiCaption=make("span","more-tools-caption","MIDI CONTROLLERS");midiCaption.id="armixMidiMenuCaption";midiCaption.hidden=true;
-   const toggle=make("button","tool","MIDI Learn");toggle.id="armixMidiLearnMode";toggle.setAttribute("aria-pressed","false");toggle.hidden=true;toggle.title="Enable global MIDI Learn mode";
-   const open=make("button","tool","MIDI Manager…");open.id="armixMidiManagerOpen";open.hidden=true;open.title="Connected MIDI controllers and assignments";
+   const toggle=make("button","tool","MIDI Learn");toggle.id="armixMidiLearnMode";toggle.setAttribute("aria-pressed","false");toggle.hidden=true;toggle.setAttribute("aria-description","Enable global MIDI Learn mode");
+   const open=make("button","tool","MIDI Manager…");open.id="armixMidiManagerOpen";open.hidden=true;open.setAttribute("aria-description","Connected MIDI controllers and assignments");
    for(const item of [midiCaption,open,toggle])item.dataset.armixMenuPage="settings";
    // Keep related commands together in the existing application menu.
    tools?.append(midiCaption,open,toggle);
@@ -165,6 +165,7 @@
      managerHost=make("div");managerHost.id="armixMidiManagerHost";document.body.append(managerHost);
      manager=root.ArSonMidiView.mount(managerHost,{subscribe(fn){observers.add(fn);fn(model);return()=>observers.delete(fn);},send(cmd){return send(cmd.action,cmd.payload);},onClose(){root.ArSonMixFloatingWindows?.detach(managerHost);managerHost?.remove();managerHost=null;manager=null;direct.setAttribute("aria-expanded","false");direct.classList.remove("active");}});
      root.ArSonMixFloatingWindows?.attach(managerHost);
+     managerHost.querySelector(".am-midi-panel")?.focus({preventScroll:true});
      direct.setAttribute("aria-expanded","true");direct.classList.add("active");
      if(t)manager.selectTarget?.(t.id);
    }
