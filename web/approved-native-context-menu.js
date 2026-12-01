@@ -795,7 +795,7 @@
       e.preventDefault();
       dismissMenu();
       menuMidiTarget=midi?.resolve(e.target)||null;
-      if(menuMidiTarget&&["SET_FADER","SET_PAN"].includes(menuMidiTarget.operation)){
+      if(menuMidiTarget&&["SET_FADER","SET_PAN","SET_GLOBAL_FX_BYPASS"].includes(menuMidiTarget.operation)){
         showMenu(e.clientX,e.clientY,"midi");return;
       }
       const power=e.target.closest?.('[data-action="slotPower"],[data-action="fxOn"]');
@@ -964,7 +964,7 @@
             if(id){menuTrack=track;menuTarget={kind:"hotkey",channelId:id,operation:t.operation,scope:"SESSION",label:track.name+" · "+t.operation.slice(4)};
               showMenu(r.left,r.bottom,"hotkey");return;}
           }
-          if(t.operation==="SET_FX_RACK_BYPASS"){
+          if(["SET_FX_RACK_BYPASS","SET_FX_SLOT_BYPASS"].includes(t.operation)){
             const selected=nativeFxHotkeyTarget(t.control);
             if(selected){menuTrack=scope.findTrack(t.control);menuSlot=selected.slot??-1;menuTarget=selected;requestHotkeyList();showMenu(r.left,r.bottom,"hotkey");return;}
           }

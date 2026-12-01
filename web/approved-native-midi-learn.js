@@ -4,7 +4,7 @@
 // Until a real host advertises a valid projection, this surface stays hidden.
 (function(root){
  "use strict";
- const ops=Object.freeze({SET_FADER:".fader-box",SET_PAN:".pan-control",SET_MUTE:'.mx-hw-key[data-action="mute"]',SET_SOLO:'.mx-hw-key[data-action="solo"]',SET_FX_RACK_BYPASS:'[data-action="fxOn"]'});
+ const ops=Object.freeze({SET_FADER:".fader-box",SET_PAN:".pan-control",SET_MUTE:'.mx-hw-key[data-action="mute"]',SET_SOLO:'.mx-hw-key[data-action="solo"]',SET_FX_RACK_BYPASS:'[data-action="fxOn"]',SET_FX_SLOT_BYPASS:'[data-action="slotPower"]',SET_GLOBAL_FX_BYPASS:'#globalFxToggle'});
  const selector=Object.values(ops).join(",");
  const decimal=v=>typeof v==="string"&&/^[1-9]\d{0,19}$/.test(v)&&BigInt(v)<=18446744073709551615n;
  function mount({backend,hooks,scope}){
@@ -59,19 +59,27 @@
      const control=el.closest(selector);if(!control||control.matches(":disabled")||control.querySelector("input:disabled"))return null;
      const operation=Object.keys(ops).find(op=>control.matches(ops[op]));
      const track=scope.findTrack(control),current=hooks.state?.()?.current;
-     if(!track||track.kind==="master"||track.padsVariant||!current?.admitted||current.retained||
-       (operation==="SET_FADER"&&scope.sofEnabled))return null;
-     const channelId=hooks.nativeIdFor?.(track);
+     if(!current?.admitted||current.retained)return null;
+     const global=operation==="SET_GLOBAL_FX_BYPASS",slotPower=operation==="SET_FX_SLOT_BYPASS";
+     if(!global&&(!track||track.padsVariant||(operation==="SET_FADER"&&scope.sofEnabled)))return null;
+     const channelId=global?current.graph?.mainChannelId:hooks.nativeIdFor?.(track);
      const row=current.graph?.channels?.find(c=>c.id===channelId);
-     if(!decimal(channelId)||!row||!["INPUT","GROUP","FX_RETURN"].includes(row.role)||
-       (operation==="SET_FX_RACK_BYPASS"?typeof row.fxRackBypassed!=="boolean":!current.graph?.capabilities?.supportedOps?.includes(operation)))return null;
-     const d=model.targets.find(t=>t.admitted&&t.channelId===channelId&&t.operation===operation);
+     if(!decimal(channelId)||!row||!(global||slotPower?["INPUT","GROUP","FX_RETURN","MAIN"]:["INPUT","GROUP","FX_RETURN"]).includes(row.role))return null;
+     let insertId;
+     if(global){if(row.role!=="MAIN"||typeof current.raw?.globalFxBypassed!=="boolean")return null;}
+     else if(slotPower){
+       const slot=Number(control.dataset.slot??control.closest(".fxslot-row")?.dataset.slot);
+       const insert=Number.isInteger(slot)&&slot>=0?row.inserts?.[slot]:null;
+       if(typeof insert?.id!=="string"||!/^g5c-[1-9][0-9]{0,17}$/.test(insert.id)||typeof insert.bypassed!=="boolean")return null;
+       insertId=insert.id;
+     }else if(operation==="SET_FX_RACK_BYPASS"?typeof row.fxRackBypassed!=="boolean":!current.graph?.capabilities?.supportedOps?.includes(operation))return null;
+     const d=model.targets.find(t=>t.admitted&&t.channelId===channelId&&t.operation===operation&&t.insertId===insertId);
      if(!d)return null;
-     return {id:d.id,channelId,operation,control,label:d.label,session:model.session,context:model.context};
+     return {id:d.id,channelId,operation,insertId,control,label:d.label,session:model.session,context:model.context};
    }
    function currentTarget(t){
      if(!t||t.session!==model.session||t.context!==model.context||!t.control.isConnected)return null;
-     const now=resolve(t.control);return now?.id===t.id&&now.channelId===t.channelId&&now.operation===t.operation?now:null;
+     const now=resolve(t.control);return now?.id===t.id&&now.channelId===t.channelId&&now.operation===t.operation&&now.insertId===t.insertId?now:null;
    }
    function menuItems(t){
      if(!currentTarget(t))return [];
@@ -174,7 +182,7 @@
      setMode(false);
    }
    backend.addEventListener("arMixMidiProjection",raw=>{
-     if(raw?.schema!=="arsonmix.midi-projection.v1"||!Array.isArray(raw.targets)||!raw.targets.every(t=>t&&decimal(t.channelId)&&Object.hasOwn(ops,t.operation)))return;
+     if(raw?.schema!=="arsonmix.midi-projection.v1"||!Array.isArray(raw.targets)||!raw.targets.every(t=>t&&decimal(t.channelId)&&Object.hasOwn(ops,t.operation)&&(t.operation==="SET_FX_SLOT_BYPASS"?typeof t.insertId==="string"&&/^g5c-[1-9][0-9]{0,17}$/.test(t.insertId):t.insertId===undefined)))return;
      const next=vm.accept(model,raw);if(next===model)return;
      const old=model;model=next;advertised=true;uncertain=false;
      if(old.session!=="0"&&(old.session!==model.session||old.context!==model.context)){
