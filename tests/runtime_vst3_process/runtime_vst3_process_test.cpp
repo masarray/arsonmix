@@ -116,6 +116,27 @@ int main(int argc,char** argv){
     await([&]{return first.serviceStartup();},15s);
     assert(first.shared()->latency.load()==0);
     assert(first.shared()->editorAvailable.load()==1);
+    {
+        juce::MemoryBlock initial;
+        assert(RuntimeVst3Process::captureInitialStateOnIo(workerExecutable,desc,48000.,64,initial).isEmpty());
+        assert(!initial.isEmpty());
+        RuntimeVst3Process offline;
+        assert(offline.start(workerExecutable,desc,48000.,64,initial));
+        await([&]{return offline.serviceStartup();},15s);
+        assert(offline.beginControl(RuntimeVst3Shared::openEditor));
+        RuntimeVst3Process::ControlReceipt opened;
+        await([&]{opened=offline.pollControl();return opened.result!=RuntimeVst3Process::ControlResult::pending;});
+        assert(opened.result==RuntimeVst3Process::ControlResult::accepted&&offline.shared()->editorOpen.load());
+        assert(offline.beginControl(RuntimeVst3Shared::closeEditor));
+        RuntimeVst3Process::ControlReceipt closed;
+        await([&]{closed=offline.pollControl();return closed.result!=RuntimeVst3Process::ControlResult::pending;});
+        assert(closed.result==RuntimeVst3Process::ControlResult::accepted&&!offline.shared()->editorOpen.load());
+        assert(offline.beginControl(RuntimeVst3Shared::captureState));
+        RuntimeVst3Process::ControlReceipt captured;
+        await([&]{captured=offline.pollControl();return captured.result!=RuntimeVst3Process::ControlResult::pending;});
+        assert(captured.result==RuntimeVst3Process::ControlResult::accepted&&!captured.state.isEmpty());
+        std::cout<<"ISOLATED_OFFLINE_DEFAULT_EDITOR_STATE_PASS\n";
+    }
     const auto index=static_cast<std::uint32_t>(dir.getChildFile("parameter-index.txt").loadFileAsString().getIntValue());
     assert(index<first.shared()->parameterCount.load());
     using CR=RuntimeVst3Process::ControlResult;

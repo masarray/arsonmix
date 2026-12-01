@@ -1187,7 +1187,7 @@ public:
         mixerSessionWorker_.finishForShutdown(logicalVendorEditor_.has_value() ||
             (pendingRetainedFxCapture_ && pendingRetainedFxCapture_->committing));
         saveClosedLogicalVendorEditor(true);
-        mixerSessionWorker_.finishForShutdown();
+        mixerSessionWorker_.finishForShutdown(logicalVendorEditor_.has_value());
         logicalVendorEditor_.reset();
         const auto lab=engine_.status().getProperty("dryRoutingLab",{});
         if (!updaterProbeMode_ &&
@@ -1301,6 +1301,12 @@ private:
         juce::String workspaceToken,instanceId;
         std::unique_ptr<juce::AudioProcessor> processor;
         std::unique_ptr<PluginEditorWindow> window;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        enum class RuntimePhase {starting,opening,editing,closing,capturing,saving};
+        RuntimePhase phase=RuntimePhase::starting;
+        std::unique_ptr<armix::vst::RuntimeVst3Process> runtime;
+        bool openedOnce=false;
+#endif
     };
     std::optional<LogicalVendorEditor> logicalVendorEditor_;
     juce::String lastLogicalFxRequest_,lastLogicalFxInstance_,lastLogicalFxRevision_;
@@ -2530,9 +2536,9 @@ private:
         diagnostics_.record("LOGICAL_MIXER_RESTORE_REJECTED",error);
     }
 
-    juce::String prepareLogicalFx(const armix::session::NativeLogicalMixerWorkspace& workspace,
+    juce::String resolveLogicalFx(const armix::session::NativeLogicalMixerWorkspace& workspace,
             armix::mixer::ChannelId channel,std::size_t slot,armix::session::StoredInsert& insert,
-            std::unique_ptr<juce::AudioProcessor>& processor) {
+            const armix::shows::BinaryState*& state) {
         const auto* row=workspace.document().roster.find(channel);
         if(!row||slot>=row->insertCatalogIds.size())return "FX slot changed";
         const auto* saved=workspace.storedFx(channel,slot);
@@ -2554,10 +2560,25 @@ private:
             return state.sha256==insert.sha256;
         });
         if(saved && found==states.end())return "Saved FX state unavailable";
+        state=found==states.end()?nullptr:&*found;
+        return {};
+    }
+
+    juce::String prepareLogicalFx(const armix::session::NativeLogicalMixerWorkspace& workspace,
+            armix::mixer::ChannelId channel,std::size_t slot,armix::session::StoredInsert& insert,
+            std::unique_ptr<juce::AudioProcessor>& processor) {
+        const armix::shows::BinaryState* state=nullptr;
+        const auto identity=resolveLogicalFx(workspace,channel,slot,insert,state);
+        if(identity.isNotEmpty())return identity;
+        const bool builtin=armix::builtin_fx::findNativeBuiltInFx(insert.catalogId)!=nullptr;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(!builtin&&LiveAudioEngine::qualifiedRuntimeVst3Enabled())
+            return "Isolated offline VST3 requires a prepared worker";
+#endif
         const auto rate=workspace.document().binding.rate;
         try {
             const auto error=engine_.prepareUnboundMixerFx(insert,
-                found==states.end()?nullptr:&*found,rate>0.?rate:48000.,processor);
+                state,rate>0.?rate:48000.,processor);
             if(error.isEmpty()&&builtin)insert.name=processor->getName();
             return error;
         } catch(...) {
@@ -2759,6 +2780,110 @@ private:
             });
     }
 
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+    bool openIsolatedLogicalEditor(const juce::var& request,std::uint64_t channel,std::size_t slot,
+                                   LogicalVendorEditor& prepared) {
+        const auto& workspace=logicalMixer_.workspace();
+        const auto* row=workspace.document().roster.find({channel});
+        if(!row||slot>=row->insertCatalogIds.size()||
+           !LiveAudioEngine::qualifiedRuntimeVst3Enabled()||
+           armix::builtin_fx::findNativeBuiltInFx(juce::String(row->insertCatalogIds[slot])))return false;
+        const armix::shows::BinaryState* state=nullptr;
+        auto error=resolveLogicalFx(workspace,{channel},slot,prepared.insert,state);
+        if(error.isEmpty()){
+            const auto description=armix::vst::DescriptionCache{}.find(prepared.insert.path,
+                prepared.insert.uid,prepared.insert.name);
+            if(!description)error="Isolated VST3 scan cache required";
+            else{
+                const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
+                const auto rate=workspace.document().binding.rate>0.?workspace.document().binding.rate:48000.;
+                auto worker=std::make_unique<armix::vst::RuntimeVst3Process>();
+                if(worker->start(executable,*description,rate,256,state?state->bytes:juce::MemoryBlock{})){
+                    prepared.runtime=std::move(worker);
+                    prepared.workspaceToken=workspace.workspaceToken();
+                    prepared.instanceId=request.getProperty("instanceId",{}).toString();
+                    logicalVendorEditor_=std::move(prepared);
+                    return true;
+                }
+                error="Isolated VST3 worker launch failed";
+            }
+        }
+        emitNotice("FX editor unavailable: "+error,true);return true;
+    }
+    void serviceIsolatedLogicalEditor(bool shutdown) {
+        if(!logicalVendorEditor_||!logicalVendorEditor_->runtime)return;
+        using Process=armix::vst::RuntimeVst3Process;
+        using Shared=armix::vst::RuntimeVst3Shared;
+        using Phase=LogicalVendorEditor::RuntimePhase;
+        using Result=Process::ControlResult;
+        auto& fx=*logicalVendorEditor_;
+        auto& worker=*fx.runtime;
+        const auto reject=[this](const juce::String& error){
+            logicalVendorEditor_.reset();emitNotice("Offline VST3: "+error+"; previous saved state retained.",true);
+        };
+        if(fx.phase==Phase::saving)return;
+        if(fx.workspaceToken!=logicalMixer_.workspace().workspaceToken()||!logicalVendorSourceCurrent(fx)){
+            reject("FX identity changed");return;
+        }
+        if(fx.phase==Phase::starting){
+            if(!worker.serviceStartup()){
+                if(worker.startupFailed())reject("worker preparation failed");
+                return;
+            }
+            if(shutdown){
+                if(!worker.beginControl(Shared::captureState)){reject("state unavailable");return;}
+                fx.phase=Phase::capturing;return;
+            }
+            if(!worker.beginControl(Shared::openEditor)){reject("vendor editor unavailable");return;}
+            fx.phase=Phase::opening;return;
+        }
+        if(!worker.serviceMessageHealth()){reject("vendor controller failed");return;}
+        if(fx.phase==Phase::opening||fx.phase==Phase::closing||fx.phase==Phase::capturing){
+            auto receipt=worker.pollControl();
+            if(receipt.result==Result::pending)return;
+            if(receipt.result!=Result::accepted){
+                reject("vendor command rejected or timed out");return;
+            }
+            if(fx.phase==Phase::opening){
+                if(!worker.shared()->editorOpen.load(std::memory_order_acquire)){reject("editor did not open");return;}
+                fx.openedOnce=true;fx.phase=Phase::editing;
+            }else if(fx.phase==Phase::closing){
+                fx.phase=Phase::editing;
+            }else{
+                if(receipt.state.isEmpty()||receipt.stateRevision!=worker.shared()->parameterRevision.load(std::memory_order_acquire)){
+                    // Do not overwrite the last accepted workspace with an
+                    // empty/raced receipt. Retake from the same healthy owner.
+                    fx.phase=Phase::editing;return;
+                }
+                auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+                fx.phase=Phase::saving;
+                if(!logicalMixer_.saveFx(fx.insert,std::move(receipt.state),[safe,shutdown](juce::String error){
+                    if(!safe||!safe->logicalVendorEditor_)return;
+                    if(error.isEmpty()){safe->logicalVendorEditor_.reset();return;}
+                    safe->emitNotice("FX settings could not be saved: "+error,true);
+                    auto& current=*safe->logicalVendorEditor_;
+                    if(!shutdown&&current.runtime&&current.runtime->beginControl(Shared::openEditor))
+                        current.phase=Phase::opening;
+                    else current.phase=Phase::editing;
+                })){
+                    fx.phase=Phase::editing;
+                    if(!shutdown&&worker.beginControl(Shared::openEditor))fx.phase=Phase::opening;
+                    emitNotice("FX settings could not be saved",true);
+                }
+                return;
+            }
+        }
+        if(fx.phase==Phase::editing){
+            const bool open=worker.shared()->editorOpen.load(std::memory_order_acquire)!=0;
+            if(open&&!shutdown)return;
+            if(mixerSessionWorker_.busy())return;
+            if(!worker.beginControl(open?Shared::closeEditor:Shared::captureState)){
+                reject("state capture unavailable");return;
+            }
+            fx.phase=open?Phase::closing:Phase::capturing;
+        }
+    }
+#endif
     void openLogicalVendorEditor(const juce::var& request) {
         std::uint64_t channel=0;
         std::size_t slot=0;
@@ -2775,6 +2900,14 @@ private:
                 // Revisions from unrelated fader changes produce a new
                 // logical click token but NOT a new underlying FX instance.
                 existing.instanceId=requestedInstance;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+                if(existing.runtime){
+                    if(existing.phase==LogicalVendorEditor::RuntimePhase::editing&&
+                       existing.runtime->beginControl(armix::vst::RuntimeVst3Shared::openEditor))
+                        existing.phase=LogicalVendorEditor::RuntimePhase::opening;
+                    return;
+                }
+#endif
                 if(existing.window) {
                     if(static_cast<bool>(request.getProperty("recenter",false)))
                         existing.window->present(true);
@@ -2792,6 +2925,9 @@ private:
             return;
         }
         LogicalVendorEditor prepared;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(openIsolatedLogicalEditor(request,channel,slot,prepared))return;
+#endif
         auto error=prepareLogicalFx(logicalMixer_.workspace(),{channel},slot,prepared.insert,prepared.processor);
         if(error.isEmpty()) {
             try {
@@ -2842,6 +2978,22 @@ private:
     }
 
     void saveClosedLogicalVendorEditor(bool shutdown=false) {
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(logicalVendorEditor_&&logicalVendorEditor_->runtime){
+            if(!shutdown){serviceIsolatedLogicalEditor(false);return;}
+            // Only explicit application shutdown may wait, bounded by the
+            // existing process supervisor. Never wait on a live GUI tick.
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(6);
+            while(logicalVendorEditor_&&logicalVendorEditor_->runtime&&
+                  logicalVendorEditor_->phase!=LogicalVendorEditor::RuntimePhase::saving&&
+                  std::chrono::steady_clock::now()<deadline){
+                serviceIsolatedLogicalEditor(true);
+                if(logicalVendorEditor_&&logicalVendorEditor_->phase!=LogicalVendorEditor::RuntimePhase::saving)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            return;
+        }
+#endif
         if(!logicalVendorEditor_ || mixerSessionWorker_.busy() ||
            (!shutdown && logicalVendorEditor_->window->isVisible()))return;
         auto& fx=*logicalVendorEditor_;
@@ -3572,6 +3724,34 @@ private:
             safe->rekeyFloatingLogicalPower(origin,ack);
             if(safe->browser_.loaded)
                 safe->browser_.emitEventIfBrowserIsVisible("arMixLogicalAck",std::move(ack));
+        },
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        [this](const auto& workspace,auto channel,auto slot,
+               armix::session::NativeLogicalMixerControl::StagedFx& staged)->juce::String {
+            const auto* row=workspace.document().roster.find(channel);
+            if(!row||slot>=row->insertCatalogIds.size())return "FX slot changed";
+            if(!LiveAudioEngine::qualifiedRuntimeVst3Enabled()||
+               armix::builtin_fx::findNativeBuiltInFx(juce::String(row->insertCatalogIds[slot])))return {};
+            const armix::shows::BinaryState* state=nullptr;
+            const auto error=resolveLogicalFx(workspace,channel,slot,staged.insert,state);
+            if(error.isNotEmpty())return error;
+            const auto description=armix::vst::DescriptionCache{}.find(staged.insert.path,
+                staged.insert.uid,staged.insert.name);
+            if(!description)return "Isolated VST3 scan cache required";
+            const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
+            const auto rate=workspace.document().binding.rate>0.?workspace.document().binding.rate:48000.;
+            staged.capture=[executable,description=*description,rate](juce::MemoryBlock& bytes){
+                return armix::vst::RuntimeVst3Process::captureInitialStateOnIo(executable,description,rate,256,bytes);
+            };
+            return {};
+        },
+#else
+        {},
+#endif
+        [safe=juce::Component::SafePointer<ConsoleWindow>(this)]{
+            return safe!=nullptr&&!safe->sessionLifecycleShuttingDown_&&!safe->deviceApply_.busy()&&
+                !safe->nativeShowBusy_&&!safe->studioBackupBusy_&&!safe->engine_.isGraphSwitchPending()&&
+                safe->approvedNativeSnapshot().getProperty("logicalMixer",{}).isObject();
         });
     }
 

@@ -15,6 +15,12 @@ public:
     using PrepareFx=std::function<juce::String(const Workspace&,mixer::ChannelId,
         std::size_t,StoredInsert&,std::unique_ptr<juce::AudioProcessor>&)>;
     using EmitAck=std::function<void(juce::var)>;
+    struct StagedFx {
+        StoredInsert insert;
+        juce::MemoryBlock bytes;
+        std::function<juce::String(juce::MemoryBlock&)> capture;
+    };
+    using StageFx=std::function<juce::String(const Workspace&,mixer::ChannelId,std::size_t,StagedFx&)>;
     struct Availability {
         bool hostBusy=false;
         bool logicalAuthority=false;
@@ -151,7 +157,8 @@ public:
     // A logical document can never itself grant physical output admission.
     void handleIntent(const juce::var& request,Availability availability,
             const std::function<bool(const juce::String&)>& canInsertFx,
-            const PrepareFx& prepareFx,const EmitAck& emit) {
+            const PrepareFx& prepareFx,const EmitAck& emit,
+            const StageFx& stageFx={},std::function<bool()> stillLogical={}) {
         const auto requestId=request.getProperty("requestId",{}).toString();
         auto reply=[this,requestId,emit](const juce::String& error,
                                         const juce::String& createdId={}) {
@@ -190,6 +197,33 @@ public:
                 return reply("INVALID_LOGICAL_CHANNEL");
             const auto* row=workspace_.document().roster.find({channel});
             if(!row)return reply("INVALID_LOGICAL_CHANNEL");
+            // External default state can be prepared asynchronously in the
+            // existing IO lane. Keep the accepted workspace untouched until
+            // both the worker receipt and durable commit are verified.
+            if(stageFx){
+                auto staged=std::make_shared<StagedFx>();
+                const auto error=stageFx(*candidate,{channel},row->insertCatalogIds.size(),*staged);
+                if(error.isNotEmpty())return reply(error);
+                if(staged->capture){
+                    const auto token=workspace_.workspaceToken();
+                    const auto revision=workspace_.revision();
+                    if(!worker_.rackArchive([staged]{return staged->capture(staged->bytes);},
+                        [this,lifetime=std::weak_ptr<int>(lifetime_),candidate,staged,token,revision,
+                         stillLogical,reply,createdId=result.createdId](juce::String failure){
+                            if(lifetime.expired())return;
+                            if(failure.isNotEmpty())return reply(failure);
+                            if(!stillLogical||!stillLogical()||readOnly_||token!=workspace_.workspaceToken()||
+                               revision!=workspace_.revision())return reply("LOGICAL_WORKSPACE_CHANGED");
+                            if(!candidate->saveFx(std::move(staged->insert),std::move(staged->bytes)))
+                                return reply("INVALID_FX_STATE");
+                            if(!commit(candidate,[reply,createdId](juce::String err){reply(err,createdId);}))
+                                return reply("LOGICAL_EDITOR_BUSY");
+                        }))return reply("LOGICAL_EDITOR_BUSY");
+                    requests_.add(requestId);
+                    if(requests_.size()>512)requests_.remove(0);
+                    return;
+                }
+            }
             StoredInsert insert;
             std::unique_ptr<juce::AudioProcessor> processor;
             try {

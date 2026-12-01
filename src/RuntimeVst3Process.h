@@ -127,6 +127,32 @@ public:
         lastHeartbeat_=0;heartbeatObserved_=false;
         return true;
     }
+    static juce::String captureInitialStateOnIo(const juce::File& executable,
+            const juce::PluginDescription& description,double rate,int frames,juce::MemoryBlock& out) {
+        out.reset();
+        RuntimeVst3Process worker;
+        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(12);
+        if(!worker.start(executable,description,rate,frames))return "Isolated VST3 worker launch failed";
+        while(!worker.serviceStartup()){
+            if(worker.startupFailed()||std::chrono::steady_clock::now()>=deadline)
+                return "Isolated VST3 preparation failed or timed out";
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        if(!worker.beginControl(RuntimeVst3Shared::captureState))
+            return "Isolated VST3 initial state request rejected";
+        for(;;){
+            auto receipt=worker.pollControl();
+            if(receipt.result!=ControlResult::pending){
+                if(receipt.result!=ControlResult::accepted||receipt.state.isEmpty()||
+                   !worker.ready()||receipt.stateRevision!=worker.shared()->parameterRevision.load(std::memory_order_acquire))
+                    return "Isolated VST3 initial state receipt rejected";
+                out=std::move(receipt.state);return {};
+            }
+            if(std::chrono::steady_clock::now()>=deadline||!worker.serviceMessageHealth())
+                return "Isolated VST3 initial state timed out";
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    }
     RuntimeVst3Shared* shared() const noexcept {return transport_.shared();}
     bool running() const noexcept {return transport_.running();}
     bool ready() const noexcept {

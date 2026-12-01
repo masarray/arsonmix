@@ -170,3 +170,17 @@ test('canonical restore verifies each unique referenced state before constructin
  assert.equal((prepare.match(/juce::SHA256\(state.bytes\)/g)||[]).length,1);
  assert.match(readFileSync('tests/native_mixer_session_store_test.cpp','utf8'),/assert\(calls==0&&bank==prior\)/);
 });
+
+
+test('isolated logical FX preparation and editor reuse accepted durable workspace transaction',()=>{
+ const logical=readFileSync('src/NativeLogicalMixerControl.h','utf8');
+ const process=readFileSync('src/RuntimeVst3Process.h','utf8');
+ assert.match(logical,/worker_\.rackArchive\(\[staged\]\{return staged->capture\(staged->bytes\);\}/);
+ assert.match(logical,/token!=workspace_\.workspaceToken\(\)\|\|\s*revision!=workspace_\.revision\(\)/);
+ assert.match(logical,/candidate->saveFx\(std::move\(staged->insert\),std::move\(staged->bytes\)\)/);
+ assert.match(native,/if\(!builtin&&LiveAudioEngine::qualifiedRuntimeVst3Enabled\(\)\)\s*return "Isolated offline VST3 requires a prepared worker"/);
+ assert.match(native,/if\(openIsolatedLogicalEditor\(request,channel,slot,prepared\)\)return;/);
+ assert.match(native,/RuntimeVst3Process::captureInitialStateOnIo\(executable,description,rate,256,bytes\)/);
+ assert.match(native,/logicalMixer_\.saveFx\(fx.insert,std::move\(receipt.state\)/);
+ assert.match(process,/static juce::String captureInitialStateOnIo/);
+});
