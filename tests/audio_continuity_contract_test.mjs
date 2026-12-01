@@ -870,7 +870,9 @@ test('explicit MAIN remap reuses the same-format retained ASIO processor owners 
  assert.match(reattach,/rebindRetainedAsioSession\(std::move\(document\)/);
  assert.doesNotMatch(reattach,/captureNativeMixerSession\(|NativeMixerSessionFxRestore::prepare/);
  const outer=main.split('bool finishAudioSetupAndRecoverMixer(')[1].split('std::uint64_t asioRecoveryEpoch_')[0];
- assert.ok(outer.indexOf('engine_.finishManualAudioSetup(bindingMode)')<outer.indexOf('restoreSavedMixerSession(false,bindingMode)'));
+ const setup=outer.indexOf('engine_.finishManualAudioSetup(bindingMode)');
+ const restore=outer.indexOf('restoreSavedMixerSession(false,bindingMode,false,');
+ assert.ok(setup>=0&&restore>setup);
  assert.match(outer,/finishManualAudioSetup\(bindingMode,true\)/);
 });
 
@@ -996,6 +998,7 @@ test('a contained FX exception never revokes verified MAIN or STREAM continuatio
 test('formerly-live format Apply stages retained isolated owners with one terminal receipt and verified rollback',()=>{
  const apply=main.split('void applyCustomAudioDevice(')[1].split('void chooseImport')[0];
  assert.match(apply,/previousMixerBound&&mode!=MixerBindingMode::exact&&\s*!Apply::isMappingOnly\(prepared\)/);
+ assert.match(apply,/mode!=MixerBindingMode::exact&&mixerSessionRecoveryPending_&&!engine_\.hasRetainedNativeSession\(\)/);
  assert.match(apply,/pendingLiveApplyLease_\.emplace\(std::move\(applying\)\)/);
  assert.match(apply,/finishAudioSetupAndRecoverMixer\(mode,false,/);
  const completion=apply.split('const auto finishLiveApply=')[1].split('bool liveApplyDeferred=')[0];
@@ -1005,7 +1008,7 @@ test('formerly-live format Apply stages retained isolated owners with one termin
  assert.match(completion,/Retained mixer rollback could not be verified/);
  assert.match(completion,/mixerSessionStatus_="RESTORE_REJECTED"/);
  const stage=main.split('if(liveApplyCompletion&&liveApplyDeferred&&checkpoint.source==Recovery::Source::retained')[1]
-    .split('if(allowDeferredStartup&&')[0];
+    .split('const bool explicitDiskApply=')[0];
  assert.match(stage,/Binding::apply\(preflight,inspection.live/);
  assert.match(stage,/mixerSessionWorker_\.rackArchive\(/);
  assert.match(stage,/job->batch.stage\(job->doc,job->states,executable,rate,frames/);

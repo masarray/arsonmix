@@ -5285,7 +5285,8 @@ private:
             }
             if(readDevice)emitApprovedNativeSnapshot();
         };
-        const bool rollbackInstalledMixer=previousMixerBound&&!mixerSessionRecoveryPending_&&!Apply::isMappingOnly(prepared);
+        const bool rollbackInstalledMixer=previousMixerBound&&
+            !(engine_.hasPristineStartupMixer()&&mixerSessionRecoveryPending_)&&!Apply::isMappingOnly(prepared);
         const auto finishLiveApply=[this,prepared,finishApply,rollbackInstalledMixer](juce::String failure,bool ownsBinding) {
             if(!pendingLiveApplyLease_)return;
             bool restored=false;
@@ -5395,9 +5396,9 @@ private:
                     return {error,true,false};
                 }
 #endif
-                const bool stageLive=mode!=MixerBindingMode::exact&&
-                    ((previousMixerBound&&!Apply::isMappingOnly(prepared))||
-                     (mixerSessionRecoveryPending_&&!engine_.hasRetainedNativeSession()));
+                const bool stageLive=(previousMixerBound&&mode!=MixerBindingMode::exact&&
+                    !Apply::isMappingOnly(prepared))||
+                    (mode!=MixerBindingMode::exact&&mixerSessionRecoveryPending_&&!engine_.hasRetainedNativeSession());
                 if(finishAudioSetupAndRecoverMixer(mode,false,
                     stageLive?DeferredLiveApply(finishLiveApply):DeferredLiveApply{},
                     &liveApplyDeferred))
