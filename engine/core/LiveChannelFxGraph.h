@@ -54,7 +54,29 @@ public:
         std::atomic<bool> bypassRequested{false};
         armix::dsp::FxBypassEnvelope bypassFade; // RT exclusive state
         std::vector<float> dryLeft,dryRight; // CONTROL allocation
-        inline static std::atomic<std::uint64_t> nextId{1};
+        // A per-process allocation namespace prevents a deleted legacy
+        // insert's g5c-1, g5c-2, ... token from being recycled on restart.
+        // Preserve the existing <=18-digit .smix token format. A 40-bit
+        // random namespace and 18-bit monotonic local range keep independent
+        // processes from routinely reusing the same identities.
+        static constexpr std::uint64_t idRange=std::uint64_t{1}<<18;
+        static constexpr std::uint64_t idMask=idRange-1;
+        static std::uint64_t freshIdBase() noexcept {
+            const juce::Uuid uuid;
+            const auto* bytes=uuid.getRawData();
+            std::uint64_t prefix=0;
+            for(unsigned i=0;i<5;++i)prefix=(prefix<<8)|bytes[i];
+            return (std::uint64_t{1}<<58)|(prefix<<18);
+        }
+        inline static std::atomic<std::uint64_t> nextId{freshIdBase()+1};
+        static std::uint64_t allocateInstanceId() noexcept {
+            auto id=nextId.load(std::memory_order_relaxed);
+            for(;;){
+                // Never walk linearly into another process's namespace.
+                const auto next=(id&idMask)==idMask?freshIdBase()+1:id+1;
+                if(nextId.compare_exchange_weak(id,next,std::memory_order_relaxed))return id;
+            }
+        }
         std::atomic_flag processing=ATOMIC_FLAG_INIT;
         std::atomic<unsigned> contention{0};
         std::atomic<unsigned> exceptions{0}; // nonzero permanently latches this owner
@@ -87,11 +109,15 @@ public:
                number.containsOnly("0123456789")) {
                 const auto raw=number.getLargeIntValue();
                 if(raw>0) {
-                    const auto next=static_cast<std::uint64_t>(raw)+1u;
+                    const auto saved=static_cast<std::uint64_t>(raw);
                     auto observed=nextId.load(std::memory_order_relaxed);
-                    while(observed<next &&
-                          !nextId.compare_exchange_weak(observed,next,
-                              std::memory_order_relaxed)){}
+                    // Only reserve tokens in the currently allocated
+                    // namespace. An unrelated restored/legacy namespace must
+                    // never push this process into its deleted ID history.
+                    while((saved&~idMask)==(observed&~idMask)&&observed<=saved){
+                        const auto next=(saved&idMask)==idMask?freshIdBase()+1:saved+1;
+                        if(nextId.compare_exchange_weak(observed,next,std::memory_order_relaxed))break;
+                    }
                 }
             }
         }
@@ -103,7 +129,7 @@ public:
               // Newly-added FX still receive a fresh per-process token.
               instanceId(restoredInstance.isNotEmpty()?std::move(restoredInstance):
                   "g5c-"+juce::String(static_cast<juce::int64>(
-                      nextId.fetch_add(1,std::memory_order_relaxed)))),
+                      allocateInstanceId()))),
               latencySamples(processor?processor->getLatencySamples():0),
               dryLeft(static_cast<std::size_t>(maxSamples)),
               dryRight(static_cast<std::size_t>(maxSamples)) {

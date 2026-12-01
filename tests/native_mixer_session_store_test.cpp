@@ -392,6 +392,10 @@ static void nativeDeviceRecovery() {
         assert(mixed.roster.restoreExact(mixed.acceptedRevision,channels));
         auto second=mixed.inserts.front();second.slot=1;
         using Owner=armix::mixer::LiveChannelFxGraph::FxInstance;
+        const auto namespaceNext=Owner::nextId.load();
+        assert(namespaceNext>=(std::uint64_t{1}<<58)&&namespaceNext<1000000000000000000ULL);
+        Owner::reserveRestoredInstanceId("g5c-42");
+        assert(Owner::nextId.load()==namespaceNext); // no legacy token reuse on a new process
         second.instanceId="g5c-"+juce::String(static_cast<juce::int64>(Owner::nextId.load()));
         mixed.inserts.push_back(second);
         MixerSessionDocument decoded;assert(Codec::decode(Codec::encode(mixed),decoded));
