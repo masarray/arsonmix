@@ -322,7 +322,7 @@ int main(){
     // A real MONITOR destination is not a synthetic fader; its existing
     // EdgeId SEND enable uses the exact same native owner as GROUP sends.
     {
-        Rig r(home);r.uuid="cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        Rig r(home);r.uuid="cccccccc-dddd-4ccc-8ddd-eeeeeeeeeeee";
         r.e.edge=43;r.e.destination=101;r.e.monitorDestination=true;r.start();
         assert(!r.target("SET_WIRE_GAIN").isVoid()&&!r.target("SET_SEND_ENABLED").isVoid());
         const auto targets=r.view.getProperty("targets",{});
