@@ -65,5 +65,21 @@ int main(){
     independent.suppress({});
     independent.receive({f,1,4,0},1,q);independent.flush(q);
     assert(q.writes==3&&q.a.value==0);
+    // Relative encoders: repeated identical increments accumulate, external
+    // edits discard stale deltas, neutral values are inert, and context fences.
+    for(const auto mode:{Mode::relativeTwosComplement,Mode::relativeBinaryOffset,Mode::relativeSignMagnitude}){
+        Runtime rr;FakePort v;Registry enc;
+        assert(enc.upsert({1,f,v.fader,mode})==Edit::ok);
+        assert(enc.upsert({2,m,v.mute,mode})==Edit::invalid);
+        assert(rr.setContext(1,1)&&rr.publish(enc,1,1)&&rr.connect(1,1));
+        const uint8_t plus=mode==Mode::relativeBinaryOffset?65:1;
+        const uint8_t minus=mode==Mode::relativeTwosComplement?127:mode==Mode::relativeBinaryOffset?63:65;
+        rr.receive({f,1,1,plus},1,v);rr.receive({f,1,2,plus},1,v);rr.flush(v);
+        assert(std::abs(v.a.value-(.25+2./127.))<1e-9&&v.writes==1);
+        rr.receive({f,1,3,minus},1,v);v.a={.6,v.a.revision+1};
+        rr.receive({f,1,4,plus},1,v);rr.flush(v);
+        assert(std::abs(v.a.value-(.6+1./127.))<1e-9&&v.writes==2);
+        rr.receive({f,1,5,plus},1,v);assert(rr.setContext(1,2));rr.flush(v);assert(v.writes==2);
+    }
     std::cout<<"MIDI runtime admission, pickup and context contracts PASS\n";
 }

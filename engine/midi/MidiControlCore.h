@@ -91,7 +91,7 @@ inline bool valid(Mode m) noexcept {return m==Mode::pickup||m==Mode::relativeTwo
 inline int relativeDelta(Mode mode,uint8_t value) noexcept {
     if(value>127)return 0;
     switch(mode){
-        case Mode::relativeTwosComplement:return value==64?0:value<64?int(value):int(value)-128;
+        case Mode::relativeTwosComplement:return value<64?int(value):int(value)-128;
         case Mode::relativeBinaryOffset:return int(value)-64;
         case Mode::relativeSignMagnitude:return value<64?int(value):64-int(value);
         case Mode::pickup:return 0;
