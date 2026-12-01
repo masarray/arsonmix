@@ -48,7 +48,29 @@ static void neutral(int rate,int block){
     assert(!core.setKey(-7)&&!core.setKey(7)&&!core.setInitialKey(2));
     std::printf("neutral %d/%d: bit exact, fixed delay=%d (%.2f ms)\n",rate,block,delay,1000.*delay/rate);
 }
-static void pitch(int rate,int block,int key){
+// Hann-windowed sinusoidal projection, independent of zero-crossing count.
+static double dominantFrequency(const std::vector<float>& x,int rate,double expected){
+    const int start=rate,end=rate*2;
+    std::vector<double> window(rate);
+    for(int i=0;i<rate;++i)window[i]=x[start+i]*(.5-.5*std::cos(2*pi*i/(rate-1)));
+    auto power=[&](double hz){
+        const double omega=2*pi*hz/rate,coeff=2*std::cos(omega);
+        double a=0,b=0;
+        for(int i=start;i<end;++i){double v=window[i-start]+coeff*a-b;b=a;a=v;}
+        return a*a+b*b-coeff*a*b;
+    };
+    double best=expected,peak=-1;
+    // Search +/- 30 cents first, then refine the strongest local peak.
+    for(int c=-30;c<=30;++c){
+        const double f=expected*std::pow(2.,c/1200.);
+        const double p=power(f);if(p>peak){peak=p;best=f;}
+    }
+    const double delta=best*(std::pow(2.,1./1200.)-1);
+    double lo=best-delta,hi=best+delta;
+    for(int i=0;i<22;++i){const double a=(2*lo+hi)/3,b=(lo+2*hi)/3;if(power(a)<power(b))lo=a;else hi=b;}
+    return (lo+hi)*.5;
+}
+static bool pitch(int rate,int block,int key){
     Core core;assert(core.prepare(rate,block,key));
     const int n=rate*2;std::vector<float> l(n),r(n);
     for(int i=0;i<n;++i){l[i]=float(.35*std::sin(2*pi*440*i/rate));r[i]=-l[i];}
@@ -73,12 +95,15 @@ static void pitch(int rate,int block,int key){
     const double expected=440*std::pow(2.,key/12.);
     assert(crossings>2&&last>first);
     const double hz=rate*(crossings-1)/(last-first);
-    const double cents=1200*std::log2(hz/expected);
+    const double cents=1200*std::log2(dominantFrequency(l,rate,expected)/expected);
+    const double crossingCents=1200*std::log2(hz/expected);
     const double correlation=xy/std::sqrt(x2*y2);
-    assert(energy>10&&std::abs(cents)<2&&correlation<-.9);
+    assert(energy>10&&correlation<-.9);
     std::sort(times.begin(),times.end());
     std::printf("pitch %d/%d %+d: %.2f cents, stereo %.5f, p99 %.1fus max %.1fus, deadline %.1fus (reference, not FAT)\n",
         rate,block,key,cents,correlation,times[times.size()*99/100],times.back(),1e6*block/rate);
+    std::printf("crossing estimator %.3f cents; spectral accuracy %s\n",crossingCents,std::abs(cents)<2?"PASS":"FAIL");
+    return std::abs(cents)<2;
 }
 static void gestures(int rate,int block){
     Core core;assert(core.prepare(rate,block));
@@ -131,12 +156,15 @@ static void gestures(int rate,int block){
     assert(core.prepare(rate,block,-2));
 }
 int main(){
+    std::setvbuf(stdout,nullptr,_IONBF,0);
+    bool pitchPassed=true;
     Core invalid;assert(!invalid.prepare(0,128)&&!invalid.prepare(48000,0)&&!invalid.prepare(48000,128,7));
     for(int rate:{44100,48000,88200,96000}){
         for(int block:{32,128,512,2048})neutral(rate,block);
-        for(int key:{-6,-3,1,3,6})pitch(rate,128,key);
+        for(int key:{-6,-3,1,3,6})pitchPassed=pitch(rate,128,key)&&pitchPassed;
         gestures(rate,128);
     }
     assert(allocations==0);
+    assert(pitchPassed);
     std::printf("KeyControl candidate real PCM PASS; ordinary C++ heap allocations in processing: %zu\n",allocations);
 }
