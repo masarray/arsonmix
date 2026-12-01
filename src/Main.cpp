@@ -5285,11 +5285,12 @@ private:
             }
             if(readDevice)emitApprovedNativeSnapshot();
         };
-        const auto finishLiveApply=[this,prepared,finishApply](juce::String failure,bool ownsBinding) {
+        const bool rollbackInstalledMixer=previousMixerBound&&!mixerSessionRecoveryPending_&&!Apply::isMappingOnly(prepared);
+        const auto finishLiveApply=[this,prepared,finishApply,rollbackInstalledMixer](juce::String failure,bool ownsBinding) {
             if(!pendingLiveApplyLease_)return;
             bool restored=false;
             const bool safeRollback=ownsBinding&&!automaticDriverLifecycleBlocked();
-            if(failure.isNotEmpty()&&safeRollback) {
+            if(failure.isNotEmpty()&&safeRollback&&rollbackInstalledMixer) {
                 restored=deviceApply_.rollbackVerified(engine_.devices(),prepared,{
                     {},
                     [this]{engine_.beginManualAudioSetup();},
@@ -5308,6 +5309,10 @@ private:
             // admission and terminal readback. Explicit STOP is never undone.
             pendingLiveApplyLease_.reset();
             if(failure.isEmpty())return finishApply({Apply::Outcome::accepted,{}});
+            if(safeRollback&&!rollbackInstalledMixer){
+                mixerSessionError_=failure;mixerSessionStatus_="RESTORE_REJECTED";
+                return finishApply({Apply::Outcome::needsRemap,failure});
+            }
             if(restored){
                 mixerSessionError_.clear();
                 mixerSessionStatus_="RESTORED_MUTED";
@@ -5390,8 +5395,9 @@ private:
                     return {error,true,false};
                 }
 #endif
-                const bool stageLive=previousMixerBound&&mode!=MixerBindingMode::exact&&
-                    !Apply::isMappingOnly(prepared);
+                const bool stageLive=mode!=MixerBindingMode::exact&&
+                    ((previousMixerBound&&!Apply::isMappingOnly(prepared))||
+                     (mixerSessionRecoveryPending_&&!engine_.hasRetainedNativeSession()));
                 if(finishAudioSetupAndRecoverMixer(mode,false,
                     stageLive?DeferredLiveApply(finishLiveApply):DeferredLiveApply{},
                     &liveApplyDeferred))
@@ -7612,7 +7618,11 @@ private:
             mixerSessionStatus_="LIVE_APPLY_FX_PREPARING";
             return {}; // pending, never a successful terminal ACK
         }
-        if(allowDeferredStartup&&startupFxGuard_&&LiveAudioEngine::qualifiedRuntimeVst3Enabled()&&
+        // The first explicit binding of a disk/offline session uses the
+        // same asynchronous staged publication as guarded cold startup.
+        const bool explicitDiskApply=liveApplyCompletion&&liveApplyDeferred;
+        const bool startupStage=allowDeferredStartup&&startupFxGuard_&&LiveAudioEngine::qualifiedRuntimeVst3Enabled();
+        if((startupStage||explicitDiskApply)&&LiveAudioEngine::qualifiedRuntimeVst3Enabled()&&
            checkpoint.source!=Recovery::Source::retained&&
            (!missingDefaults.empty()||std::any_of(doc.inserts.begin(),doc.inserts.end(),[](const auto& i){
                return !armix::builtin_fx::findNativeBuiltInFx(i.catalogId);}))) {
@@ -7632,6 +7642,8 @@ private:
             const auto rate=inspection.live.rate;
             const auto frames=inspection.live.frames; // exact isolated callback period
             const auto workspace=workspaceGeneration_;
+            const auto binding=inspection.live;
+            const auto epoch=inspection.epoch;
             const auto* guard=startupFxGuard_.get();
             const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
             auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
@@ -7639,25 +7651,36 @@ private:
                 [job,executable,rate,frames]{
                     return job->batch.stage(job->doc,job->states,executable,rate,frames,
                         [](const juce::String& id){return armix::builtin_fx::findNativeBuiltInFx(id)!=nullptr;},job->defaults);
-                },[safe,job,stamp,workspace,rate,frames,guard,plan,finish](juce::String failure){
+                },[safe,job,stamp,workspace,rate,frames,binding,epoch,guard,plan,finish,explicitDiskApply,liveApplyCompletion](juce::String failure){
                     if(!safe||safe->sessionLifecycleShuttingDown_)return;
-                    safe->startupIsolatedRestorePending_=false;
+                    if(explicitDiskApply&&!safe->pendingLiveApplyLease_)return;
+                    if(!explicitDiskApply)safe->startupIsolatedRestorePending_=false;
                     auto& live=safe->engine_;
-                    if(safe->startupFxGuard_.get()!=guard)return; // another recovery owns the marker
-                    if(failure.isEmpty()&&(stamp!=live.sessionCheckpointStamp()||
-                       workspace!=safe->workspaceGeneration_||!safe->mixerSessionRecoveryPending_||
-                       !live.allOutputsDisarmed()||safe->deviceApply_.busy()||safe->catalog_.busy()||
+                    if(!explicitDiskApply&&safe->startupFxGuard_.get()!=guard)return;
+                    auto currentStamp=live.sessionCheckpointStamp();
+                    if(explicitDiskApply)currentStamp.resumeMain=stamp.resumeMain;
+                    bool ownsBinding=stamp==currentStamp&&workspace==safe->workspaceGeneration_&&
+                       epoch==live.dryRoutingLabEpoch()&&safe->mixerSessionRecoveryPending_&&
+                       live.allOutputsDisarmed()&&
+                       (explicitDiskApply?safe->pendingLiveApplyLease_.has_value():!safe->deviceApply_.busy())&&
+                       !safe->automaticDriverLifecycleBlocked();
+                    if(ownsBinding){
+                        using Binding=armix::session::MixerDeviceBindingPolicy;
+                        LiveAudioEngine::MixerBindingInspection current;
+                        ownsBinding=live.inspectNativeMixerSessionBinding(job->doc,current,plan.bindingMode).isEmpty()&&
+                            current.epoch==epoch&&Binding::sameBinding(binding,current.live)&&
+                            current.live.rate==rate&&current.live.frames==frames&&
+                            binding.inputNames==current.live.inputNames&&binding.outputNames==current.live.outputNames;
+                    }
+                    if(explicitDiskApply&&!ownsBinding){
+                        liveApplyCompletion("Audio binding changed during isolated Apply",false);return;
+                    }
+                    if(failure.isEmpty()&&(!ownsBinding||safe->catalog_.busy()||
                        safe->nativeShowBusy_||safe->studioBackupBusy_||safe->logicalVendorEditor_||
                        safe->pendingRetainedFxCapture_||safe->retainedOfflineFxActive_||
-                       live.isGraphSwitchPending()||safe->vendorSafeRecoveryActive()))
-                        failure="Mixer changed during isolated startup restore";
-                    LiveAudioEngine::MixerBindingInspection current;
-                    if(failure.isEmpty())
-                        failure=live.inspectNativeMixerSessionBinding(job->doc,current,plan.bindingMode);
-                    if(failure.isEmpty()&&(current.live.rate!=rate||
-                       current.live.frames!=frames||
+                       live.isGraphSwitchPending()||safe->vendorSafeRecoveryActive()||
                        (plan.replacePristineStartup&&!live.hasPristineStartupMixer())))
-                        failure="Audio binding changed during isolated startup restore";
+                        failure="Mixer or audio binding changed during isolated restore";
                     if(failure.isEmpty()){
                         Restore::ExternalFactory factory=[&](const auto& insert,const auto& state,auto& out){
                             return job->batch.take(insert,state,out);
@@ -7666,6 +7689,7 @@ private:
                             plan.replacePristineStartup,nullptr,plan.bindingMode,&factory);
                     }
                     const auto result=finish(failure);
+                    if(explicitDiskApply){liveApplyCompletion(result,ownsBinding);return;}
                     if(result.isNotEmpty()){
                         (void)safe->startupFxGuard_->complete();
                         safe->startupFxGuard_.reset();
@@ -7675,6 +7699,11 @@ private:
                         safe->deviceSettingsDirty_=true;
                     }
                 }))return finish("Mixer session IO worker unavailable");
+            if(explicitDiskApply){
+                *liveApplyDeferred=true;
+                mixerSessionStatus_="LIVE_APPLY_FX_PREPARING";
+                return {};
+            }
             startupIsolatedRestorePending_=true;
             mixerSessionRecoveryPending_=true;
             mixerSessionStatus_="STARTUP_FX_PREPARING";
@@ -14404,7 +14433,8 @@ private:
             return true;
         }
 #endif
-        const auto error=restoreSavedMixerSession(false,bindingMode);
+        const auto error=restoreSavedMixerSession(false,bindingMode,false,
+            std::move(liveApplyCompletion),liveApplyDeferred);
         if(error.isNotEmpty()) {
             mixerSessionError_=error;
             emitNotice(error.startsWith("NEEDS_REMAP:")?error.fromFirstOccurrenceOf(": ",false,false):error,true);

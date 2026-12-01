@@ -150,7 +150,8 @@ test('isolated cold startup restores only after worker preparation and never aut
  assert.match(restore,/allowDeferredStartup&&startupFxGuard_&&LiveAudioEngine::qualifiedRuntimeVst3Enabled\(\)/);
  assert.match(restore,/checkpoint\.source!=Recovery::Source::retained/);
  assert.match(restore,/job->batch\.stage\(job->doc,job->states,executable,rate,frames/);
- assert.match(restore,/stamp!=live\.sessionCheckpointStamp\(\)/);
+ assert.match(restore,/auto currentStamp=live\.sessionCheckpointStamp\(\);/);
+ assert.match(restore,/stamp==currentStamp&&workspace==safe->workspaceGeneration_/);
  assert.match(restore,/workspace!=safe->workspaceGeneration_/);
  assert.match(restore,/!live\.allOutputsDisarmed\(\)/);
  assert.match(restore,/plan\.replacePristineStartup,nullptr,plan\.bindingMode,&factory/);
@@ -194,4 +195,12 @@ test('isolated restore handles legacy empty identities and missing logical state
  assert.match(native,/defaults.push_back\(std::move\(insert\)\)/);
  assert.match(native,/job->defaults=std::move\(missingDefaults\)/);
  assert.doesNotMatch(native,/\b(?:near|far)=args\.getProperty\("(?:nearDistance|farDistance)"/);
+});
+
+test('first disk Apply keeps the same deferred receipt and verified driver on isolated restore failure',()=>{
+ assert.match(native,/const bool explicitDiskApply=liveApplyCompletion&&liveApplyDeferred/);
+ assert.match(native,/if\(explicitDiskApply&&!ownsBinding\)\{\s*liveApplyCompletion\("Audio binding changed during isolated Apply",false\)/);
+ assert.match(native,/if\(explicitDiskApply\)\{liveApplyCompletion\(result,ownsBinding\);return;\}/);
+ assert.match(native,/if\(safeRollback&&!rollbackInstalledMixer\)\{[\s\S]*?finishApply\(\{Apply::Outcome::needsRemap,failure\}\)/);
+ assert.match(native,/restoreSavedMixerSession\(false,bindingMode,false,\s*std::move\(liveApplyCompletion\),liveApplyDeferred\)/);
 });
