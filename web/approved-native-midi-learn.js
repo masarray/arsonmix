@@ -62,9 +62,10 @@
      if(!current?.admitted||current.retained)return null;
      const global=operation==="SET_GLOBAL_FX_BYPASS",slotPower=operation==="SET_FX_SLOT_BYPASS";
      if(!global&&(!track||track.padsVariant||(operation==="SET_FADER"&&scope.sofEnabled)))return null;
-     const channelId=global?current.graph?.mainChannelId:hooks.nativeIdFor?.(track);
+     const master=track?.kind==="master"&&(operation==="SET_FADER"||operation==="SET_MUTE");
+     const channelId=global||master?current.graph?.mainChannelId:hooks.nativeIdFor?.(track);
      const row=current.graph?.channels?.find(c=>c.id===channelId);
-     if(!decimal(channelId)||!row||!(global||slotPower?["INPUT","GROUP","FX_RETURN","MAIN"]:["INPUT","GROUP","FX_RETURN"]).includes(row.role))return null;
+     if(!decimal(channelId)||!row||!(global||slotPower||master?["INPUT","GROUP","FX_RETURN","MAIN"]:["INPUT","GROUP","FX_RETURN"]).includes(row.role))return null;
      let insertId;
      if(global){if(row.role!=="MAIN"||typeof current.raw?.globalFxBypassed!=="boolean")return null;}
      else if(slotPower){
@@ -72,7 +73,7 @@
        const insert=Number.isInteger(slot)&&slot>=0?row.inserts?.[slot]:null;
        if(typeof insert?.id!=="string"||!/^g5c-[1-9][0-9]{0,17}$/.test(insert.id)||typeof insert.bypassed!=="boolean")return null;
        insertId=insert.id;
-     }else if(operation==="SET_FX_RACK_BYPASS"?typeof row.fxRackBypassed!=="boolean":!current.graph?.capabilities?.supportedOps?.includes(operation))return null;
+     }else if(!master&&(operation==="SET_FX_RACK_BYPASS"?typeof row.fxRackBypassed!=="boolean":!current.graph?.capabilities?.supportedOps?.includes(operation)))return null;
      const d=model.targets.find(t=>t.admitted&&t.channelId===channelId&&t.operation===operation&&t.insertId===insertId&&t.bankSlot===undefined);
      if(!d)return null;
      return {id:d.id,channelId,operation,insertId,control,label:d.label,session:model.session,context:model.context};

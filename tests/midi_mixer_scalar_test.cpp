@@ -8,6 +8,7 @@ struct E {
     unsigned writes=0;float gain=1,pan=.3f;bool mute=false,solo=true;
     bool rackBypassed=false,globalBypassed=false,slotBypassed=false,sendOn=false;
     float trim=1,sum=1,sendLevel=1;
+    bool setNativeMidiMain(uint64_t,uint64_t,uint64_t,Param p,double x){++writes;if(p==Param::mute)mute=x>=.5;else gain=gainFromTravel(x);return true;}
     bool setNativeInputGain(uint64_t,uint64_t,uint64_t,float g){++writes;trim=g;return true;}
     bool setNativeWireSumGain(uint64_t,uint64_t,uint64_t,float g){++writes;sum=g;return true;}
     bool setNativeWireGain(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t edge,float g){assert(edge==42);++writes;sendLevel=g;return true;}
@@ -54,5 +55,7 @@ int main(){
     assert(valid(send)&&applyScalar(e,send,s,1)&&std::abs(20*std::log10(e.sendLevel)-6)<1e-4);
     assert(applyScalar(e,{1,3,Param::sendEnabled,0,false,42,9},s,1)&&e.sendOn);
     assert(!valid(Target{1,3,Param::sendGain,0,false,42,3}));
+    s.mainHost=true;s.mute=false;assert(applyScalar(e,{1,3,Param::mute},s,1)&&e.mute);
+    assert(!applyScalar(e,{1,3,Param::pan},s,.25));
     std::cout<<"MIDI canonical scalar and fader travel contracts PASS\n";
 }

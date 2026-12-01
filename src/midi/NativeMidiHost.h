@@ -289,9 +289,13 @@ public:
                     liveTargets.emplace(Key{*id,Param::fxSlotBypass,insert,false,0,0},
                         (row.getProperty("name",{}).toString()+" · "+slot.getProperty("name",{}).toString()+" · Power").substring(0,128));
             }
-            if(role=="MAIN")continue;
             const auto live=engine.nativeMidiScalar(channel);
             if(!live||live->epoch!=epoch_||live->graph!=graph_||live->roster!=roster_)continue;
+            if(role=="MAIN"){
+                if(live->mainHost)for(auto p:{Param::fader,Param::mute})
+                    liveTargets.emplace(Key{*id,p,0,false,0,0},juce::String("MAIN · ")+suffix(p));
+                continue;
+            }
             if(role=="INPUT")orderedInputs.push_back(*id);
             for(auto p:{Param::fader,Param::pan,Param::mute,Param::solo,Param::fxRackBypass,Param::inputTrim,Param::wireSum})if(
                 p==Param::fxRackBypass?(live->rackBypassAvailable&&row.getProperty("fxRackBypassed",{}).isBool()):

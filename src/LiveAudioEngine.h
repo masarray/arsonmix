@@ -3791,7 +3791,18 @@ public:
         if(independent_.active()||!directFence_.permitted()||
            routeReconfiguring_.load(std::memory_order_acquire)||
            diagnosticRoute_.load(std::memory_order_acquire)!=armix::diagnostics::Route::normal)return {};
-        return dryRoutingLab_.nativeMidiScalar(id);
+        auto s=dryRoutingLab_.nativeMidiScalar(id);
+        if(s&&s->mainHost){s->gain=masterGain_.load(std::memory_order_acquire);s->mute=masterMute_.load(std::memory_order_acquire);}
+        return s;
+    }
+    bool setNativeMidiMain(uint64_t ep,uint64_t rev,MidiChannelId id,armix::midi::Param p,double x)noexcept{
+        const auto s=nativeMidiScalar(id);
+        if(!s||!s->mainHost||s->epoch!=ep||s->graph!=rev||!std::isfinite(x)||x<0||x>1)return false;
+        if(p==armix::midi::Param::mute){setMasterMuted(x>=.5);return true;}
+        if(p!=armix::midi::Param::fader)return false;
+        const auto gain=armix::midi::gainFromTravel(x);
+        setMasterGainDb(gain>0?static_cast<float>(20*std::log10(gain)):-60.f);
+        return true;
     }
     std::optional<armix::midi::MixerScalar> nativeMidiSendScalar(MidiChannelId id,uint64_t edge,uint64_t dest)const noexcept{
         if(independent_.active()||!directFence_.permitted()||

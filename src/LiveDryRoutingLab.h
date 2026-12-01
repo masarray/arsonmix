@@ -3333,6 +3333,7 @@ public:
         if(!nativeStructureLive_||!nativeTopologyMatches(ep,rev))return {};
         const auto* row=nativeAccepted_.graph.roster.find(id);
         using Role=armix::mixer::ChannelRole;
+        if(row&&row->role==Role::main){armix::midi::MixerScalar s{};s.epoch=ep;s.graph=rev;s.roster=nativeAccepted_.graph.roster.revision();s.mainHost=true;return s;}
         if(!row||(row->role!=Role::input&&row->role!=Role::group&&row->role!=Role::fxReturn)||
            (row->role!=Role::input&&originalM4Aux(id)))return {};
         armix::midi::MixerScalar s{ep,rev,nativeAccepted_.graph.roster.revision(),

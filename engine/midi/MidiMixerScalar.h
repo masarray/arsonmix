@@ -13,6 +13,7 @@ struct MixerScalar {
     size_t fxSlot=0;
     bool trimAvailable=false,sumAvailable=false,sendAvailable=false,sendOn=false;
     float trim=1,sum=1,sendLevel=1;
+    bool mainHost=false;
 };
 // Same normalized physical travel as approved console FADER_TAPER.
 // Native bus +12 dB is outside the approved physical +10 dB fader;
@@ -42,6 +43,7 @@ inline float dbGain(double x,double lo,double hi,bool zero)noexcept{
     return static_cast<float>(std::pow(10.,(lo+(hi-lo)*x)/20.));
 }
 inline double normalized(MixerScalar s,Param p) noexcept {
+    if(s.mainHost&&p!=Param::fader&&p!=Param::mute)return std::numeric_limits<double>::quiet_NaN();
     switch(p){case Param::fader:return travelFromGain(s.gain);case Param::pan:return (s.pan+1.)*.5;
         case Param::mute:return s.mute?1.:0.;case Param::solo:return s.solo?1.:0.;
         case Param::fxRackBypass:return s.rackBypassAvailable?(s.rackBypassed?1.:0.):std::numeric_limits<double>::quiet_NaN();
@@ -65,6 +67,7 @@ template<class Engine> bool applyScalar(Engine& e,Target t,MixerScalar s,double 
     if(std::abs(current-x)<1e-7)return true;
     using Id=typename Engine::MidiChannelId;
     const Id id{t.channel};
+    if(s.mainHost)return e.setNativeMidiMain(s.epoch,s.graph,id,t.param,x);
     if(t.param==Param::fxRackBypass)return e.bypassNativeFxRack(s.epoch,s.graph,id,x>=.5);
     if(t.param==Param::globalFxBypass)return e.setGlobalFxBypassed(s.epoch,s.graph,x>=.5);
     if(t.param==Param::fxSlotBypass)return e.setNativeMidiFxSlot(s.epoch,s.graph,id,s.fxSlot,t.insert,x>=.5);

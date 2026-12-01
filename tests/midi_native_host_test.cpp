@@ -48,7 +48,7 @@ struct Engine {
     uint64_t dryRoutingLabEpoch()const{return scalar.epoch;}
     uint64_t outputArmRevision()const{return scalar.graph;}
     std::optional<MixerScalar> nativeMidiScalar(uint64_t id){
-        if(id==channel)return scalar;
+        if(id==channel){auto s=scalar;s.mainHost=mainRole;return s;}
         if(surface&&id>=1&&id<=8){auto s=extra[id-1];s.epoch=scalar.epoch;s.graph=scalar.graph;s.roster=scalar.roster;return s;}
         return {};
     }
@@ -64,6 +64,11 @@ struct Engine {
     std::optional<MixerScalar> nativeMidiSendScalar(uint64_t id,uint64_t eid,uint64_t dest){
         if(id!=channel||!edge||eid!=edge||dest!=destination)return {};
         auto s=scalar;s.sendAvailable=true;s.sendLevel=sendLevel;s.sendOn=sendOn;return s;
+    }
+    bool setNativeMidiMain(uint64_t ep,uint64_t rev,uint64_t id,Param p,double x){
+        if(!mainRole||id!=channel||ep!=scalar.epoch||rev!=scalar.graph)return false;
+        if(p==Param::fader)scalar.gain=gainFromTravel(x);else if(p==Param::mute)scalar.mute=x>=.5;else return false;
+        ++writes;return true;
     }
     bool setNativeInputGain(uint64_t,uint64_t,uint64_t,float g){++writes;scalar.trim=g;return true;}
     bool setNativeWireSumGain(uint64_t,uint64_t,uint64_t,float g){++writes;scalar.sum=g;return true;}
@@ -323,6 +328,13 @@ int main(){
         exists=false;until([&]{return FakeFeedback::sends.load()>first;});assert(FakeFeedback::last.load()==(0x9fu|(48u<<8)));
         assert(feedback.disable("2"));until([&]{return feedback.reservedChannel()<0;});
         assert(feedback.takeCompletion()->second&&!feedback.ready());
+    }
+    {
+        Rig r(home);r.uuid="dddddddd-cccc-4ccc-8ddd-eeeeeeeeeeee";r.e.mainRole=true;r.start();
+        assert(!r.target("SET_FADER").isVoid()&&!r.target("SET_MUTE").isVoid()&&r.target("SET_PAN").isVoid());
+        r.learn("SET_MUTE");r.note(127);r.note(0);r.until([&]{return r.mappings()==1&&r.phase("idle");});
+        r.note(127);r.tick();assert(r.e.scalar.mute&&r.e.writes==1);
+        r.e.mainRole=false;r.tick(); // no admitted MAIN-only path survives a change of role
     }
     // Response configuration is a durable edit, not a physical Learn.
     {
