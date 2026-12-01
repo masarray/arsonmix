@@ -1,0 +1,12 @@
+# ArSonMix hardware visual and interaction contract
+
+Owner acceptance 2026-12-02: SoundPad face/idle/active and MIDI Manager dark brushed body and metal buttons are approved. Preserve these actual components; do not restart design exploration.
+
+- Chassis: dark brushed-metal body, fine low-contrast grain, restrained bevel and recessed displays. Reuse approved mixer/KeyControl material; avoid flat generic dashboard, gratuitous glow, large cards or duplicated CSS overrides.
+- Keys: KeyControl V6.1 RESET and existing mixer hardware controls are references for mechanical face, relief, hover/press and legible disabled state. SoundPad uses subdued off-white silicone at idle, barely visible occupied tint, neutral empty, full RGB only while pressed/active. Keep existing mechanical geometry.
+- Icons: Lucide SVG path geometry for chevrons and other navigation. Center with flex/grid, use currentColor, consistent stroke/size, no text glyph arrow, no dependency/network font. For native select use a centered local SVG background; retain native keyboard/accessibility semantics.
+- Close: reuse the canonical .armix-floating-close class in mixer-contextual-buttons.css, same 24px hitbox, icon, hover/press/focus. Do not draw bespoke X or duplicate its material. Preserve accessible label and native cancel/close semantics.
+- Floating tool windows: for actual desktop overlap use owned modeless top-level peers (NativeOwnedFloatingWindow.h) like Player/FX, preserve work-area reachability and position; no system-wide topmost, no DOM clipping workaround, no duplicate transport or DSP owner. Browser fallback remains contained and must not pretend to cross OS edges.
+- Compact typography, aligned labels and rows, clear status, accessible focus without browser-default blue decoration; no tooltip where existing no-tooltip contract applies.
+- Never globally reskin approved FX or mixer; implement changed component through existing owner first. Verify actual assembled renderer at compact/desktop and DPI, keyboard, pointer, disabled/pressed, close, and no functional regression. Native desktop overlap, multi-monitor/DPI, and physical control require actual Windows testing.
+- External guidance: https://lucide.dev/contribute/icons/design-principles ; https://learn.microsoft.com/en-us/windows/win32/winmsg/window-features ; https://www.steinberg.help/r/cubase-pro/15.0/en/cubase_nuendo/topics/midi_remote/midi_remote_mapping_pages_r.html . ArSonMix approved components remain the visual authority.

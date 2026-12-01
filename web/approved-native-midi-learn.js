@@ -10,14 +10,14 @@
  function mount({backend,hooks,scope}){
    const vm=root.ArSonMidiVM;if(!vm)return null;
    let model=vm.empty(),advertised=false,serial=0n,pending=null,uncertain=false;
-   let globalLearn=false,anchor=null,chosen=null,resume=null,manager=null,managerHost=null;
+   let globalLearn=false,anchor=null,chosen=null,resume=null,manager=null,managerHost=null,desktopVisible=false,desktopTarget="";
    const observers=new Set(),marked=new Set();
    let watch=null,frame=0;
    const abort=new AbortController(),signal=abort.signal;
    const make=(tag,cls,label)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(label!==undefined)e.textContent=label;return e;};
    const card=make("section","am-midi-quick");card.id="armixMidiLearn";card.hidden=true;
    card.setAttribute("role","dialog");card.setAttribute("aria-label","MIDI Learn");
-   const title=make("header","am-midi-quick-head","MIDI LEARN"),close=make("button","am-midi-quick-close","×");close.setAttribute("aria-label","Cancel MIDI Learn");title.append(close);
+   const title=make("header","am-midi-quick-head","MIDI LEARN"),close=make("button","am-midi-quick-close armix-floating-close");close.type="button";close.setAttribute("aria-label","Cancel MIDI Learn");title.append(close);
    const target=make("div","am-midi-quick-target"),status=make("div","am-midi-quick-status");
    status.setAttribute("role","status");status.setAttribute("aria-live","polite");
    const chooseDevice=make("select","am-midi-quick-device");chooseDevice.setAttribute("aria-label","Select MIDI controller");
@@ -40,7 +40,6 @@
      "#armixMidiLearn[hidden],#armixMidiLearn [hidden], #armixMidiMenuCaption[hidden],#armixMidiLearnMode[hidden],#armixMidiManagerOpen[hidden],#armixMidiDirect[hidden]{display:none!important}"+
      "#armixMidiLearn{position:fixed;z-index:10029;width:278px;max-width:calc(100vw - 16px);box-sizing:border-box;background:repeating-linear-gradient(0deg,#ffffff04 0px,#ffffff04 1px,transparent 1px,transparent 3px),#282b2e;border:1px solid #767e82;border-radius:5px;box-shadow:0 7px 20px #0008;color:#dce7eb;font:11px/1.35 'Segoe UI',Arial,sans-serif;overflow:hidden}"+
      "#armixMidiLearn .am-midi-quick-head{height:30px;padding:0 8px;display:flex;align-items:center;justify-content:space-between;background:linear-gradient(#393e41,#1e2327);border-bottom:1px solid #090c0e;font-size:10px;letter-spacing:.6px}"+
-     "#armixMidiLearn .am-midi-quick-close{border:0;background:transparent;color:#dcecf2;font-size:19px;width:25px;height:25px;cursor:pointer}"+
      "#armixMidiLearn .am-midi-quick-target{padding:7px 9px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#dce7eb}"+
      "#armixMidiLearn .am-midi-quick-status{margin:7px 8px;padding:7px 8px;min-height:27px;background:#0b1a22;border:1px solid #46606e;border-radius:2px;box-shadow:inset 0 2px 4px #0008;color:#a6edf0}"+
      "#armixMidiLearn .am-midi-quick-device{margin:0 8px 7px;width:calc(100% - 16px);height:25px;background:#101c24;border:1px solid #4b6675;color:#d5e7ef;font:inherit}"+
@@ -52,6 +51,8 @@
      ".am-midi-direct-dot{display:block;flex:0 0 5px;width:5px;height:5px;border-radius:50%;background:#74848c}#armixMidiDirect[data-ready=true] .am-midi-direct-dot{background:#70c99a}"+
      "#armixMidiManagerHost{position:fixed;z-index:10028;right:12px;top:90px;width:min(608px,calc(100vw - 24px));max-height:calc(100dvh - 16px)}";
    document.head.append(style);
+   // The same hardware/select material is available before the first quick Learn.
+   if(!document.getElementById("armixMidiManagerStyle")){const css=make("link");css.id="armixMidiManagerStyle";css.rel="stylesheet";css.href="assets/midi-manager.css";document.head.append(css);}
    function ready(){return model.devices.some(d=>d.connected&&d.enabled);}
    function descriptor(id){return model.targets.find(t=>t.id===id&&t.admitted);}
    function resolve(el){
@@ -168,8 +169,28 @@
      backend.emitEvent("arMixMidiIntent",{schemaVersion:1,action:"selectionChanged",requestId:String(++serial),
        expectedSessionId:model.session,payload:{channel,followToken:model.followToken}});
    }
-   root.addEventListener("armix-mixer-selection-changed",syncSelection,{signal});
+   function desktopState(){
+     if(desktopVisible)backend.emitEvent("arMixMidiWindowState",{model,selectedChannel:selectedChannel()||"0",target:desktopTarget});
+   }
+   root.addEventListener("armix-mixer-selection-changed",()=>{syncSelection();desktopState();},{signal});
+   backend.addEventListener("arMixMidiWindowVisibility",value=>{
+     desktopVisible=value?.visible===true;
+     direct.setAttribute("aria-expanded",String(desktopVisible));direct.classList.toggle("active",desktopVisible);
+     if(desktopVisible)desktopState();else desktopTarget="";
+   });
+   backend.addEventListener("arMixMidiWindowReady",()=>desktopState());
+   backend.addEventListener("arMixMidiWindowIntent",cmd=>{
+     if(!desktopVisible||!decimal(cmd?.requestId))return;
+     const valid=cmd.expectedSessionId===model.session&&cmd.expectedMappingRevision===model.revision&&cmd.expectedContextEpoch===model.context;
+     (valid?send(cmd.action,cmd.payload):Promise.resolve({ok:false,message:"MIDI state changed; retry."})).then(result=>{
+       backend.emitEvent("arMixMidiWindowResult",{requestId:cmd.requestId,...result});
+     });
+   });
    function openManager(t){
+     if(model.desktopManager===true){
+       desktopTarget=t?.id||"";
+       backend.emitEvent("arMixMidiWindowOpen",{});desktopState();return;
+     }
      if(manager){if(t)manager.selectTarget?.(t.id);else managerHost?.querySelector(".am-midi-close")?.focus({preventScroll:true});return;}
      if(!root.ArSonMidiView)return;
      if(!document.getElementById("armixMidiManagerStyle")){const css=make("link");css.id="armixMidiManagerStyle";css.rel="stylesheet";css.href="assets/midi-manager.css";document.head.append(css);}
@@ -212,7 +233,7 @@
        if(!model.message.startsWith("Mapping not saved")&&!model.message.startsWith("MIDI Learn timed out"))hide();
      }
      for(const fn of observers)fn(model);
-     syncSelection();
+     syncSelection();desktopState();
      if(resume&&!pending&&ready()&&!uncertain){const r=resume;resume=null;arm(r.target,r.action,r.mapping);}
      else paint();
    });

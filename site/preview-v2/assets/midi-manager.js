@@ -10,7 +10,7 @@
    const panel=make("section","am-midi-panel");panel.id="armixMidiManagerPanel";panel.setAttribute("aria-label","MIDI & Control Surfaces");panel.tabIndex=-1;
    const bar=make("header","am-midi-head");bar.append(make("span","am-midi-accent"),make("span","am-midi-title","MIDI & Control Surfaces"),make("span","am-midi-caption-tag","REMOTE CONTROL"));
    const summary=bar.querySelector(".am-midi-caption-tag");
-   const close=make("button","am-midi-btn am-midi-close armix-floating-close","×");close.setAttribute("aria-label","Close MIDI manager");bar.append(close);
+   const close=make("button","am-midi-close armix-floating-close");close.type="button";close.setAttribute("aria-label","Close MIDI manager");bar.append(close);
    const deviceRow=make("div","am-midi-device-row"), dev=make("select","am-midi-select");dev.setAttribute("aria-label","MIDI device");
    const status=make("span","am-midi-device-status"),enable=make("button","am-midi-btn","Enable");
    deviceRow.append(make("span","am-midi-legend","DEVICE"),dev,status,enable);
@@ -25,7 +25,13 @@
    const pinFx=make("button","am-midi-btn native-btn","Pin FX");pinFx.hidden=true;pinFx.setAttribute("aria-label","Pin focused FX");
    learn.append(make("span","am-midi-legend","TARGET"),target,fxBrowse,pinFx,shows,arm,replace,cancel);
    const encoderRow=make("div","am-midi-device-row");encoderRow.append(make("span","am-midi-legend","MODE"),encoder);
-   const bank=make("button","am-midi-btn native-btn","Bank"),prevBank=make("button","am-midi-btn native-btn","‹"),nextBank=make("button","am-midi-btn native-btn","›"),bankText=make("span","am-midi-hint","Fixed");
+   const bank=make("button","am-midi-btn native-btn","Bank"),prevBank=make("button","am-midi-btn native-btn"),nextBank=make("button","am-midi-btn native-btn"),bankText=make("span","am-midi-hint","Fixed");
+   // Lucide chevron-left/right geometry, not font-dependent glyphs.
+   for(const [button,d] of [[prevBank,"m15 18-6-6 6-6"],[nextBank,"m9 18 6-6-6-6"]]){
+     const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg"),path=document.createElementNS(ns,"path");
+     for(const [k,v] of Object.entries({viewBox:"0 0 24 24",fill:"none",stroke:"currentColor","stroke-width":"2","stroke-linecap":"round","stroke-linejoin":"round","aria-hidden":"true"}))svg.setAttribute(k,v);
+     path.setAttribute("d",d);svg.append(path);button.append(svg);
+   }
    bank.setAttribute("aria-label","Banked surface");prevBank.setAttribute("aria-label","Previous bank");nextBank.setAttribute("aria-label","Next bank");
    const bankNav=make("div","am-midi-bank-nav");bankNav.append(bank,prevBank,bankText,nextBank);encoderRow.append(bankNav);
    const surfaceRow=make("div","am-midi-device-row am-midi-surface"),surface=make("select","am-midi-select"),useSelected=make("button","am-midi-btn native-btn","Use selected");

@@ -168,6 +168,11 @@ def main():
         reopened=manager.bounding_box()
         assert abs(reopened["x"]-moved["x"])<=2 and abs(reopened["y"]-moved["y"])<=2,(moved,reopened)
         output=ROOT/"midi-visual-evidence";output.mkdir(exist_ok=True)
+        # The shared close component and centered Lucide navigation are actual paint, not glyph text.
+        assert manager.locator(".am-midi-close").evaluate("(el)=>el.classList.contains('armix-floating-close')&&getComputedStyle(el).width==='24px'")
+        for arrow in manager.locator(".am-midi-bank-nav button[aria-label$='bank'] svg").all():
+            assert arrow.evaluate("(el)=>{const a=el.getBoundingClientRect(),b=el.parentElement.getBoundingClientRect();return Math.abs(a.y+a.height/2-b.y-b.height/2)<1.1}")
+        assert "center" in manager.get_by_label("MIDI device").evaluate("(el)=>getComputedStyle(el).backgroundPosition")
         page.screenshot(path=str(output/"approved-midi-manager-1366.png"))
         page.set_viewport_size({"width":800,"height":540})
         page.wait_for_function("""()=>{const r=document.querySelector('#armixMidiManagerHost').getBoundingClientRect();return r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight}""")

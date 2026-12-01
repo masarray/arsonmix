@@ -485,7 +485,7 @@ def stage(out: Path) -> dict:
                          out / "assets")
         shutil.copy2(NATIVE_ADAPTER, out / "assets" / "approved-native-bridge.js")
         # Native-only MIDI presentation; never install or simulate a host in public Pages.
-        for name in ("midi-view-model.js", "midi-manager.js", "midi-manager.css"):
+        for name in ("midi-view-model.js", "midi-manager.js", "midi-manager.css", "midi-window.js", "midi-window.html"):
             shutil.copy2(CANONICAL / "assets" / name, out / "assets" / name)
         shutil.copy2(ROOT / "web" / "approved-native-midi-learn.js",
                      out / "assets" / "approved-native-midi-learn.js")

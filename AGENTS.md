@@ -15,6 +15,12 @@
 **ONLY approved/public/product GUI: https://masarray.github.io/arsonmix/preview/**. There must be ONE public preview, ONE actual rendered GUI, and ONE native Windows GUI. **/preview-v2/ is rejected**: do not display, promote, publish or base native design on it as a separate UI. Do not substitute another console from `web/index.html`, `web/mixer-layout.js`, `web/console-native.html`, PR #278 or old M3/V48 mock. **The JUCE ENGINE must stitch into the EXACT approved /preview/ GUI**, never redesign it.
 
 
+<!-- ARSONMIX_HARDWARE_VISUAL_LANGUAGE_20261202 -->
+## Binding owner visual language — hardware realism (2 Dec 2026)
+
+Read [Hardware visual and interaction contract](docs/ARSONMIX_HARDWARE_VISUAL_CONTRACT.md) before any GUI work. The approved SoundPad, dark-brushed MIDI Manager/Quick Learn, existing mixer hardware and KeyControl RESET are material references, not permission to redesign accepted controls. One shared close component, Lucide SVG icons centered in their own hitboxes, and real owned modeless desktop windows where external overlap is expected. Preserve accepted DSP/GUI and compact information density. Require actual assembled browser screenshots and interaction assertions for changed UI; desktop overlap requires native Windows evidence, not a DOM screenshot. No alternate public renderer or blanket reskin.
+<!-- END_ARSONMIX_HARDWARE_VISUAL_LANGUAGE_20261202 -->
+
 ## REQUIRED owner-facing completion message — every task, every ChatGPT thread (2026-11-18)
 
 **The owner is not expected to interpret Git/CMake/PCM details. On completing (or failing/partially completing) ANY substantial assigned task, the working agent MUST send a clear, Indonesian-language closing report in its own chat response.** Also place an equivalent brief completion note in the feature PR body or PR Conversation when a real GitHub milestone was written and connector access is available. **This is mandatory communication, never a file/domain lock, owner permission requirement, special CI status or cross-thread waiting step.** The agent may work on any area of its own branch immediately; reconciliation happens at the actual merge with normal functional checks.

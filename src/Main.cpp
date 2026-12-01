@@ -730,6 +730,62 @@ private:
     juce::Component& mixer_;std::function<void()> sync_,hidden_;Browser browser_;bool everPresented_=false;
 };
 
+// Reuse the approved MIDI renderer in an owned modeless desktop peer.
+// The mixer WebView still owns MIDI request serialization and native ACKs.
+class MidiDesktopWindow final : public juce::TopLevelWindow {
+public:
+    using Relay=std::function<void(const juce::String&,const juce::var&)>;
+    MidiDesktopWindow(juce::Component& mixer,Relay relay)
+        : TopLevelWindow("MIDI & Control Surfaces",false),mixer_(mixer),relay_(std::move(relay)),
+          browser_(webViewOptions().withNativeIntegrationEnabled()
+            .withEventListener("arMixMidiWindowReady",[this](juce::var){
+                browser_.loaded=true;if(isVisible())relay_("arMixMidiWindowReady",{});
+            })
+            .withEventListener("arMixMidiWindowIntent",[this](juce::var cmd){
+                if(browser_.loaded&&isVisible())relay_("arMixMidiWindowIntent",cmd);
+            })
+            .withEventListener("arMixMidiWindowHide",[this](juce::var){hide();})
+            .withEventListener("arMixMidiWindowDrag",[this](juce::var){
+#if JUCE_WINDOWS
+                if(!isVisible()||!(GetAsyncKeyState(VK_LBUTTON)&0x8000))return;
+                if(auto* peer=getPeer()){
+                    auto hwnd=static_cast<HWND>(peer->getNativeHandle());
+                    if(hwnd&&::IsWindow(hwnd)){::ReleaseCapture();::PostMessageW(hwnd,WM_SYSCOMMAND,SC_MOVE|HTCAPTION,0);}
+                }
+#endif
+            }).withResourceProvider(assetFor)) {
+        setUsingNativeTitleBar(false);setOpaque(true);addAndMakeVisible(browser_);
+        const auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForRect(mixer.getScreenBounds());
+        const auto area=display?display->userArea:juce::Rectangle<int>(0,0,1366,768);
+        centreWithSize(juce::jmin(608,area.getWidth()),juce::jmin(540,area.getHeight()));
+        addToDesktop();
+        browser_.goToURL(juce::WebBrowserComponent::getResourceProviderRoot()+"assets/midi-window.html");
+    }
+    void resized() override {browser_.setBounds(getLocalBounds());}
+    void userTriedToCloseWindow() override {if(browser_.loaded)emit("arMixMidiWindowCloseRequest",{});else hide();}
+    void hide(){if(isVisible()){setVisible(false);visibility(false);}}
+    bool present(){
+        if(!armix::ui::attachOwnedFloatingWindow(*this,mixer_))return false;
+        armix::ui::placeFloatingEditor(*this,mixer_,!everPresented_);
+        everPresented_=true;setVisible(true);toFront(true);visibility(true);
+        if(browser_.loaded)relay_("arMixMidiWindowReady",{});
+        return true;
+    }
+    void emit(const juce::String& event,const juce::var& state){
+        if(browser_.loaded&&isVisible())browser_.emitEventIfBrowserIsVisible(event,state);
+    }
+    void visibility(bool visible){
+        auto state=std::make_unique<juce::DynamicObject>();state->setProperty("visible",visible);
+        relay_("arMixMidiWindowVisibility",juce::var(state.release()));
+    }
+protected:
+    int getDesktopWindowStyleFlags() const override {
+        return juce::TopLevelWindow::getDesktopWindowStyleFlags() & ~juce::ComponentPeer::windowAppearsOnTaskbar;
+    }
+private:
+    juce::Component& mixer_;Relay relay_;Browser browser_;bool everPresented_=false;
+};
+
 // A post-install GUI probe must not open the owner's last audio interface,
 // restore or overwrite the last .smix, or automatically resume live output.
 // Only the supervisor creates the canonical 36-character GUID env token.
@@ -813,6 +869,17 @@ public:
                   serviceMidi();
                   if(midi_.active()&&!midiPollTimer_.isTimerRunning())midiPollTimer_.startTimer(midi_.cadenceMs());
               })
+              .withEventListener ("arMixMidiWindowOpen",[this](juce::var){
+#if JUCE_WINDOWS
+                  if(updaterProbeMode_||sessionLifecycleShuttingDown_||!midi_.active())return;
+                  if(!midiWindow_)midiWindow_=std::make_unique<MidiDesktopWindow>(*this,[this](const juce::String& name,const juce::var& payload){
+                      if(browser_.loaded&&browser_.isShowing())browser_.emitEventIfBrowserIsVisible(name,payload);
+                  });
+                  if(!midiWindow_->present()){midiWindow_->visibility(false);emitNotice("Unable to open MIDI Manager",true);}
+#endif
+              })
+              .withEventListener ("arMixMidiWindowState",[this](juce::var state){if(midiWindow_)midiWindow_->emit("arMixMidiWindowState",state);})
+              .withEventListener ("arMixMidiWindowResult",[this](juce::var result){if(midiWindow_)midiWindow_->emit("arMixMidiWindowResult",result);})
               .withEventListener ("arMixHotkeyIntent", [this] (juce::var args) {
                   handleNativeHotkeyIntent(args);
               })
@@ -1172,6 +1239,7 @@ public:
 #endif
         catalog_.onChanged = nullptr;
         soundPadChooser_.reset();
+        midiWindow_.reset();
         soundPadWindow_.reset();
         soundPad_.finish();
         playerWindow_.reset(); // GUI only, before engine/relay teardown
@@ -1238,6 +1306,7 @@ private:
     armix::soundpad::NativeSoundPadController soundPad_{engine_,settingsDirectory().getChildFile("soundpad-bank-v1.json")};
     std::unique_ptr<juce::FileChooser> soundPadChooser_;
     std::unique_ptr<SoundPadDesktopWindow> soundPadWindow_;
+    std::unique_ptr<MidiDesktopWindow> midiWindow_;
     std::uint64_t soundPadPublished_=0;
     bool soundPadSubscribed_=false;
     VstOrbitController orbit_;
@@ -4266,7 +4335,10 @@ private:
         if(browser_.loaded&&browser_.isShowing()){
             auto acks=midi_.takeAcks();
             if(!acks.empty()||now-lastMidiProjectionMs_>=80){
-                if(const auto projection=midi_.projection();projection.isObject()){
+                if(auto projection=midi_.projection();projection.isObject()){
+#if JUCE_WINDOWS
+                    projection.getDynamicObject()->setProperty("desktopManager",true);
+#endif
                     browser_.emitEventIfBrowserIsVisible("arMixMidiProjection",projection);
                     lastMidiProjectionMs_=now;
                 }
