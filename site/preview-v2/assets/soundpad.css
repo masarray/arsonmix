@@ -64,3 +64,30 @@
 .console-body[data-density="compact"] .sp-fader-work{--sp-cap-h:50px;--sp-cap-half:25px;--sp-cap-w:25px}
 .sp-child .sp-volume{flex-basis:40%}
 @media(max-height:540px){.sp-volume{min-height:132px;flex-basis:43%}.sp-fader-work{--sp-cap-h:48px;--sp-cap-half:24px}}
+
+/* Owner target: channel identity cap, full pad area, canonical-height stereo
+   meter/fader workspace and matching Sound FX footer. Keep transport/paging
+   available without reserving a second channel or creating a DSP gain. */
+.sp-bank{padding:0;gap:0;--track-color:#ac682c;border-color:#4d4942}
+.sp-header{box-sizing:border-box;flex:none;height:24px;min-height:24px;padding:0 4px;gap:3px;background:linear-gradient(#9b6232,#6c391b);border-bottom:1px solid #e7a45a;color:#f5e9db;letter-spacing:0}
+.sp-header>span{margin:0}.sp-channel-number{font:9px Consolas,monospace;white-space:nowrap}.sp-channel-name{flex:1;text-align:center;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sp-header button{color:#eee1d3;padding:0 2px;font-size:11px;line-height:18px}
+.sp-metal-panel{margin:3px 3px 0;padding:3px 3px 1px;gap:2px}
+.sp-metal-panel .sp-status{min-height:0;max-height:24px;overflow:hidden;font-size:9px}
+.sp-volume,.console-body .sp-volume{box-sizing:border-box;background:linear-gradient(90deg,#191b1c,#303334 45%,#1c1e20);padding:3px 3px 0;gap:4px}
+.sp-level-head{position:relative;height:27px;background:linear-gradient(#090d0f,#15191a);border-color:#090c0d}
+.sp-level-value{color:#9bd3de}
+.sp-clip{position:absolute;right:3px;top:4px;padding:0 2px;height:17px;border:1px solid #6c4140;border-radius:2px;background:#291917;color:#86504d;font:9px Consolas,monospace;cursor:pointer}
+.sp-clip.clipping{color:#fff1e9;background:#bd382b;border-color:#ff9c85}
+.sp-fader-work{grid-template-columns:65px minmax(25px,32px) 24px;gap:4px;padding:3px 2px;justify-content:center}
+.sp-meter{position:relative;min-width:0;display:grid;grid-template-columns:31px 1fr;gap:2px;border:1px solid #314b57;border-radius:4px;background:#061219;box-shadow:inset 1px 0 3px #0009}
+.sp-meter-bars{display:flex;align-items:stretch;justify-content:center;gap:3px;padding:12px 2px 13px;background:#06121a;border-radius:3px}
+.sp-meter-lane{position:relative;width:10px;min-width:0;background:#071c19;box-shadow:inset 1px 0 #20303a,inset -1px 0 #000;overflow:hidden;border-radius:2px}
+.sp-meter-lane::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(to top,transparent 0 9px,#061018 9px 11px)}
+.sp-meter-fill{position:absolute;inset:0;background:linear-gradient(to top,#15cf69,#39ed79 48%,#c4e934 70%,#ffce26 82%,#ff8b20 90%,#f74635);clip-path:inset(calc(100% - var(--lit,0%)) 0 0)}
+.sp-meter-scale{position:relative;margin:12px 0 13px;color:#bdd0d9;font:9px Consolas,monospace}
+.sp-meter-scale span{position:absolute;left:1px;right:2px;text-align:right;transform:translateY(-50%)}
+.sp-meter-scale span::before{content:"";position:absolute;left:0;top:50%;width:4px;height:1px;background:#72929f}
+.sp-footer,.console-body .sp-footer{box-sizing:border-box;position:relative;display:flex;justify-content:center;align-items:center;background:linear-gradient(#a76b35,#713c1b);border-top:1px solid #bd864a;border-bottom:3px solid #dc8c37;color:#f7e9da;letter-spacing:0}
+.sp-footer span:last-child{position:absolute;right:8px;font-size:12px}
+.sp-child .sp-fader-work{grid-template-columns:65px 32px 28px}

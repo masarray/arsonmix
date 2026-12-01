@@ -2285,15 +2285,37 @@ public:
     struct SoundPadFaderState {
         std::uint64_t channel=0,deviceEpoch=0,graphRevision=0;
         float gain=1.f,pan=0.f;
+        bool meterValid=false;
+        float peakL=0.f,peakR=0.f;
         bool operator==(const SoundPadFaderState& o)const noexcept {
-            return channel==o.channel&&deviceEpoch==o.deviceEpoch&&graphRevision==o.graphRevision&&gain==o.gain&&pan==o.pan;
+            return channel==o.channel&&deviceEpoch==o.deviceEpoch&&graphRevision==o.graphRevision&&gain==o.gain&&pan==o.pan&&
+                meterValid==o.meterValid&&peakL==o.peakL&&peakR==o.peakR;
         }
     };
     SoundPadFaderState soundPadFaderState() const noexcept {
         const auto id=nativePlayerSource(2);
         const auto* row=id.value?nativeAccepted_.graph.roster.find(id):nullptr;
         if(!row)return {};
-        return {id.value,epoch(),nativeAccepted_.pcmRevision,row->faderLinear,row->pan};
+        SoundPadFaderState state{id.value,epoch(),nativeAccepted_.pcmRevision,row->faderLinear,row->pan};
+        // Same callback-observed post-fader meter taps as the ordinary strip.
+        // No additional PCM scan, graph render, gain owner or audio-thread work.
+        if(channelIdPhysicalPcmActive()&&
+           nativeMeterEpoch_.load(std::memory_order_acquire)==state.deviceEpoch&&
+           nativeMeterRevision_.load(std::memory_order_acquire)==state.graphRevision){
+            const auto& channels=nativeAccepted_.graph.roster.channels();
+            const auto it=std::find_if(channels.begin(),channels.end(),[id](const auto& ch){return ch.id==id;});
+            const auto index=static_cast<std::size_t>(it-channels.begin());
+            if(it!=channels.end()&&index<nativeMeterCapacity){
+                state.peakL=nativeMeterPeaksL_[index].load(std::memory_order_relaxed);
+                state.peakR=nativeMeterPeaksR_[index].load(std::memory_order_relaxed);
+                state.meterValid=std::isfinite(state.peakL)&&std::isfinite(state.peakR)&&
+                    state.peakL>=0.f&&state.peakR>=0.f&&
+                    nativeMeterEpoch_.load(std::memory_order_acquire)==state.deviceEpoch&&
+                    nativeMeterRevision_.load(std::memory_order_acquire)==state.graphRevision;
+            }
+        }
+        if(!state.meterValid)state.peakL=state.peakR=0.f;
+        return state;
     }
     NativeBusResult ensureNativeSoundPad(bool outputsDisarmed,bool trustedExistingMain,
             const std::function<bool()>& beforePublish={}) {

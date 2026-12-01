@@ -162,6 +162,9 @@ public:
         level->setProperty("channel",decimal(f.channel));level->setProperty("deviceEpoch",decimal(f.deviceEpoch));
         level->setProperty("graphRevision",decimal(f.graphRevision));
         level->setProperty("db",static_cast<double>(juce::jlimit(-60.f,10.f,juce::Decibels::gainToDecibels(f.gain,-60.f))));
+        level->setProperty("meterValid",f.meterValid);
+        level->setProperty("peakL",static_cast<double>(f.peakL));
+        level->setProperty("peakR",static_cast<double>(f.peakR));
         state->setProperty("fader",juce::var(level.release()));
         juce::Array<juce::var> rows;
         for(std::size_t i=0;i<padCount;++i){

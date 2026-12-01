@@ -59,6 +59,15 @@ def exercise(browser,out,evidence,width,height):
     state["fader"]["db"]=-12;state["revision"]="2"
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     assert page.locator(".sp-level-value").inner_text()=="-12.0 dB"
+    assert page.locator(".sp-meter-fill").count()==2
+    assert page.locator(".sp-meter-fill.left").evaluate("e=>e.style.getPropertyValue('--lit')")=="0.00%"
+    state["fader"].update(meterValid=True,peakL=.5,peakR=.25)
+    state["revision"]="3"
+    page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+    assert float(page.locator(".sp-meter-fill.left").evaluate("e=>e.style.getPropertyValue('--lit')").rstrip("%"))>float(page.locator(".sp-meter-fill.right").evaluate("e=>e.style.getPropertyValue('--lit')").rstrip("%"))
+    state["fader"].update(meterValid=False)
+    page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+    assert page.locator(".sp-meter-fill.left").evaluate("e=>e.style.getPropertyValue('--lit')")=="0.00%"
     assert page.locator(".sp-metal-panel").bounding_box()["y"] < page.locator(".sp-volume").bounding_box()["y"]
     cap=page.locator(".sp-fader-input").evaluate("e=>getComputedStyle(e).getPropertyValue('--sp-cap-h').trim()")
     assert cap in ("54px","50px","48px"),cap

@@ -37,27 +37,30 @@ int main(){
     assert(runtime.trigger(0,a.sequence,1.f).result==Runtime::Result::accepted);
     std::array<float,64> m{},ml{},mr{},sl{},sr{},l{},r{};m.fill(.2f);ml.fill(.3f);mr.fill(.1f);
     const float* pins[]{m.data()};const auto fx=[](ChannelId,float*,float*,int)noexcept{};
+    std::array<float,4> peaksL{},peaksR{};
     const auto baseline=allocations;
     assert(runtime.hasWork());assert(runtime.render(sl.data(),sr.data(),64));
     const std::array<DynamicPlayerPcmBlock,2> sources{{{1,ml.data(),mr.data()},{2,sl.data(),sr.data()}}};
-    assert(graph.process(pins,1,l.data(),r.data(),64,fx,nullptr,nullptr,{}, {},sources));
+    assert(graph.process(pins,1,l.data(),r.data(),64,fx,nullptr,nullptr,peaksL,peaksR,sources));
     const float micSide=.2f*std::sqrt(.5f);
     assert(near(l[63],micSide+.5f)&&near(r[63],micSide));
+    assert(near(peaksL[2],.2f)&&near(peaksR[2],.1f));
     Runtime::Status status{};assert(runtime.status(status)&&status.active==1);
     // Actual channel scalar, not per-pad gain or a second mixer. Existing
     // 64-frame slew changes only the SFX contribution while MIC/MUSIC stay.
     assert(graph.setChannelMix(sfx,.5f,0.f));
     assert(runtime.render(sl.data(),sr.data(),64));
-    assert(graph.process(pins,1,l.data(),r.data(),64,fx,nullptr,nullptr,{}, {},sources));
+    assert(graph.process(pins,1,l.data(),r.data(),64,fx,nullptr,nullptr,peaksL,peaksR,sources));
     assert(near(l[63],micSide+.4f)&&near(r[63],micSide+.05f));
     assert(graph.setChannelMix(sfx,0.f,0.f));
     assert(runtime.render(sl.data(),sr.data(),64));
-    assert(graph.process(pins,1,l.data(),r.data(),64,fx,nullptr,nullptr,{}, {},sources));
+    assert(graph.process(pins,1,l.data(),r.data(),64,fx,nullptr,nullptr,peaksL,peaksR,sources));
     assert(near(l[63],micSide+.3f)&&near(r[63],micSide+.1f));
     assert(runtime.status(status)&&status.active==1); // fader is not transport
     runtime.stopAll();assert(runtime.render(sl.data(),sr.data(),64));
-    assert(graph.process(pins,1,l.data(),r.data(),64,fx,nullptr,nullptr,{}, {},sources));
+    assert(graph.process(pins,1,l.data(),r.data(),64,fx,nullptr,nullptr,peaksL,peaksR,sources));
     assert(near(l[63],micSide+.3f)&&near(r[63],micSide+.1f));
+    assert(near(peaksL[2],0.f)&&near(peaksR[2],0.f));
     assert(runtime.status(status)&&status.active==0&&!runtime.hasWork());
     assert(allocations==baseline);
 }

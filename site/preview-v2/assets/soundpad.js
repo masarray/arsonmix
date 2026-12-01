@@ -13,7 +13,7 @@
  function expirePending(){if(pendingTimer!==null){clearTimeout(pendingTimer);pendingTimer=null;}const now=performance.now();for(const [i,p] of pending)if(p.deadline<=now)pending.delete(i);if(pending.size)pendingTimer=setTimeout(expirePending,Math.max(1,Math.min(...[...pending.values()].map(p=>p.deadline))-now));paint();}
  function settlePending(){for(const [i,p] of pending)if(p.epoch!==model.epoch||(p.sequence&&BigInt(model.applied)>=BigInt(p.sequence))||(!p.sequence&&model.pads[i].lastTrigger!==p.lastTrigger))pending.delete(i);expirePending();}
  const root=document.createElement("aside");root.className="sp-bank";root.setAttribute("aria-label","ArSon SoundPad");root.hidden=!child;
- const header=document.createElement("div");header.className="sp-header";header.innerHTML='<span>SOUND PAD</span><button type="button" data-op="stop" title="Stop all samples" aria-label="Stop all samples">■</button><button type="button" data-op="dock" aria-label="'+(child?'Dock SoundPad':'Detach SoundPad')+'">'+(child?'⇥':'↗')+'</button><button type="button" data-op="close" aria-label="Close SoundPad">×</button>';
+ const header=document.createElement("div");header.className="sp-header";header.innerHTML='<span class="sp-channel-number" title="Native ChannelId">SFX</span><span class="sp-channel-name">Sound FX</span><button type="button" data-op="stop" title="Stop all samples" aria-label="Stop all samples">■</button><button type="button" data-op="dock" aria-label="'+(child?'Dock SoundPad':'Detach SoundPad')+'">'+(child?'⇥':'↗')+'</button><button type="button" data-op="close" aria-label="Close SoundPad">×</button>';
  const grid=document.createElement("div");grid.className="sp-grid";
  const palette=["0 225 188","255 196 32","0 219 184","255 121 61","255 112 54","255 110 65","255 128 53","255 117 58","255 211 20","255 43 127","255 40 45","28 193 255","162 112 242","114 216 109","255 183 24","74 158 255"];
  const glyphs={wave:'<path d="M3 10v4m4-9v14m5-16v18m5-14v10m4-7v4"/>',laugh:'<circle cx="12" cy="12" r="9"/><path d="M7 13q5 8 10 0zM7 9l2-1m6 0 2 1"/>',clap:'<path d="m6 12-3-4m6 1-2-6m5 5V2m3 7 2-5m-1 8 4-3q4 3-3 10-5 5-11 0l-3-4q-1-3 2-2l4 3"/>',horn:'<path d="M3 9h5l9-5v16l-9-5H3zm17-1q4 4 0 8"/>',bell:'<path d="M4 17h16l-3-4V9a5 5 0 0 0-10 0v4zm6 3h4"/>',star:'<path d="m12 2 3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1z"/>',heart:'<path d="M12 21 3 12C-2 4 7 0 12 7 17 0 26 4 21 12z"/>',drum:'<ellipse cx="12" cy="7" rx="9" ry="4"/><path d="M3 7v10q9 8 18 0V7M4 10l4 10 4-9 4 9 4-10"/>'};
@@ -32,9 +32,29 @@
  panel.append(grid,pager,status);
  // Actual SFX ChannelId fader, same gain owner in docked and detached views.
  const lower=document.createElement("div");lower.className="sp-volume";
- lower.innerHTML='<div class="sp-level-head"><output class="sp-level-value">0.0 dB</output></div><div class="sp-fader-work"><div class="sp-fader-slot"><input class="sp-fader-input" type="range" min="0" max="100" step=".01" value="77" aria-label="SoundPad channel volume" disabled></div><div class="sp-fader-scale">'+vm.taper.map(([db,pct])=>'<span style="top:'+(100-pct)+'%">'+(db>0?"+":"")+db+'</span>').join("")+'</div></div><div class="sp-footer">SFX</div>';
+ lower.innerHTML='<div class="sp-level-head"><output class="sp-level-value">0.0 dB</output><button type="button" class="sp-clip" aria-label="Reset SoundPad clip indication" title="Reset observed clip">CLIP</button></div><div class="sp-fader-work"><div class="sp-meter" role="img" aria-label="SoundPad stereo post-fader meter unavailable"><div class="sp-meter-bars"><div class="sp-meter-lane"><div class="sp-meter-fill left"></div></div><div class="sp-meter-lane"><div class="sp-meter-fill right"></div></div></div><div class="sp-meter-scale">'+[0,-12,-24,-36,-48,-60].map(db=>'<span style="top:'+(-db/60*100)+'%">'+db+'</span>').join("")+'</div></div><div class="sp-fader-slot"><input class="sp-fader-input" type="range" min="0" max="100" step=".01" value="77" aria-label="SoundPad channel volume" disabled></div><div class="sp-fader-scale">'+vm.taper.map(([db,pct])=>'<span style="top:'+(100-pct)+'%">'+(db>0?"+":"")+db+'</span>').join("")+'</div></div><div class="sp-footer"><span>Sound FX</span><span aria-hidden="true">♫</span></div>';
  const fader=lower.querySelector(".sp-fader-input"),readout=lower.querySelector(".sp-level-value");
  let dragging=false,levelTimer=null,settleTimer=null,queued=null,visual=null;
+ const meter=lower.querySelector(".sp-meter"),meterFills=[...meter.querySelectorAll(".sp-meter-fill")],clip=lower.querySelector(".sp-clip");
+ let meterLease="",clipped=false;
+ clip.onclick=()=>{clipped=false;clip.classList.remove("clipping");};
+ function paintMeter(f){
+   const key=lease(f);
+   if(meterLease!==key){meterLease=key;clipped=false;}
+   const measured=f.meterValid===true;
+   if(!measured)clipped=false;
+   const peaks=measured?[f.peakL,f.peakR]:[0,0];
+   for(let i=0;i<2;i++){
+     const db=peaks[i]>0?20*Math.log10(peaks[i]):-60;
+     const pct=Math.max(0,Math.min(100,(db+60)/60*100));
+     const lit=pct.toFixed(2)+"%";
+     if(meterFills[i].style.getPropertyValue("--lit")!==lit)meterFills[i].style.setProperty("--lit",lit);
+   }
+   if(measured&&peaks.some(p=>p>=1))clipped=true;
+   clip.classList.toggle("clipping",clipped);
+   meter.setAttribute("aria-label",measured?"SoundPad stereo post-fader dBFS meter":"SoundPad stereo post-fader meter unavailable");
+   header.querySelector(".sp-channel-number").textContent=f.channel==="0"?"SFX":"ID "+f.channel;
+ }
  const lease=f=>f.channel+"/"+f.deviceEpoch+"/"+f.graphRevision;
  function paintLevel(db){readout.textContent=db<=-60?"−∞ dB":db.toFixed(1)+" dB";fader.setAttribute("aria-valuetext",readout.textContent);}
  function flushLevel(){if(levelTimer!==null){clearTimeout(levelTimer);levelTimer=null;}const q=queued;queued=null;if(q&&q.lease===lease(model.fader)){const intent=vm.faderIntent(model,q.db);if(intent){const {action,...payload}=intent;send(action,payload);}}}
@@ -54,7 +74,7 @@
  function paint(){
    const hide=!opened||(!child&&model.detached);if(root.hidden!==hide){root.hidden=hide;if(hide){cancelLevel();}else queueSize();if(!child){body.classList.toggle("soundpad-open",!hide);window.dispatchEvent(new Event("resize"));}}
    if(toggle)toggle.setAttribute("aria-expanded",String(opened));
-   syncLevel();
+   syncLevel();paintMeter(model.fader);
    pads.forEach((b,i)=>{const p=model.pads[i],label=b.querySelector(".sp-label"),icon=b.querySelector(".sp-icon");
      if(label.textContent!==p.label)label.textContent=p.label;
      if(icon.dataset.icon!==p.icon){icon.dataset.icon=p.icon;icon.innerHTML=svg(p.icon);}
@@ -63,7 +83,7 @@
      if(b.title!==title){b.title=title;b.setAttribute("aria-label",title);}
      if(b.getAttribute("aria-pressed")!==String(p.active))b.setAttribute("aria-pressed",String(p.active));
    });
-   const msg=model.error||(!native?"Desktop app required":!model.pads.some(p=>p.loaded)?"Click a pad to load a sample":!model.routed?"Play a loaded pad · connect to active MAIN":"Right-click to configure");
+   const msg=model.error||(!native?"Desktop app required":!model.pads.some(p=>p.loaded)?"Click a pad to load a sample":!model.routed?"Connect verified MAIN · play loaded pad":"Right-click to configure");
    if(status.textContent!==msg)status.textContent=msg;
  }
  function releaseAll(){pressed.clear();pointerIds.clear();keys.clear();paint();}
