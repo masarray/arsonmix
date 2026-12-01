@@ -201,15 +201,24 @@ advanced.addEventListener("toggle",()=>{
  });
 });
 const $=q=>panel.querySelector(q),canvas=$("canvas"),ctx=canvas.getContext("2d"),presetSelect=$("[data-preset]"),power=$(".armix-builtin-fx-power"),status=$(".mx-lim-status");
+// Compare before writing: unchanged hardware values must not repaint on ACK/telemetry.
+const setProp=(el,key,value)=>{if(el[key]!==value)el[key]=value;};
+const setAttr=(el,key,value)=>{if(el.getAttribute(key)!==value)el.setAttribute(key,value);};
+const setCss=(el,key,value)=>{if(el.style.getPropertyValue(key)!==value)el.style.setProperty(key,value);};
 const controls=knobs.map(([key,label,min,max,step])=>{
- const host=$('[data-knob="'+key+'"]');return {key,min,max,step,host,dial:host.querySelector(".mx-lim-dial"),input:host.querySelector("input")};
+ const host=$('[data-knob="'+key+'"]');return {key,min,max,step,host,dial:host.querySelector(".mx-lim-dial"),input:host.querySelector("input"),
+ auto:host.querySelector(".mx-lim-auto-value"),unit:host.querySelector(".mx-lim-unit")};
 });
+const styleButtons=Array.from(panel.querySelectorAll("[data-style]"));
+const autoSwitch=$("[data-auto]"),lockSwitch=$("[data-lock]"),deliverySelect=$("[data-delivery]"),lufsInput=$("[data-lufs]"),tpInput=$("[data-tp]"),customBox=$(".mx-lim-custom"),targetLabel=$("[data-target]"),pinSwitch=$("[data-pin]"),resetButton=$("[data-reset]");
+const discreteControls=[...styleButtons,autoSwitch,lockSwitch,deliverySelect,lufsInput,tpInput];
+const sameDelivery=(a,b)=>a===b||!!a&&!!b&&a.profile===b.profile&&a.customLufs===b.customLufs&&a.customDbtp===b.customDbtp&&a.outputLock===b.outputLock;
 const controlValue=(k,s)=>s?(k.key==="thresholdDb"?s.ceilingDb-s.gainDb:s[k.key]):undefined;
 function updateBounds(k,s){
  if(k.key!=="thresholdDb"||!s)return;
  k.min=Number((s.ceilingDb-18).toFixed(1));k.max=Number((s.ceilingDb+12).toFixed(1));
- k.input.min=String(k.min);k.input.max=String(k.max);
- k.dial.setAttribute("aria-valuemin",String(k.min));k.dial.setAttribute("aria-valuemax",String(k.max));
+ setProp(k.input,"min",String(k.min));setProp(k.input,"max",String(k.max));
+ setAttr(k.dial,"aria-valuemin",String(k.min));setAttr(k.dial,"aria-valuemax",String(k.max));
 }
 // Peak presentation only: native measurement and loudness timing remain authoritative.
 const PEAK_HOLD_MS=1200,TP_HOLD_MS=2000,NUMERIC_MS=250;
@@ -243,13 +252,15 @@ function resetTp(){resetPeak(tpPeak);tpGeneration=tpSegment=tpGaps=null;tpWindow
 function resetMeterPeaks(){for(const m of meters)resetPeak(m.peak);}
 let current=null,token="",timer=0,observer=null,hiddenObserver=null,raf=0,geometry=null,read=null,seq=0,
  accepted=null,draft=null,delivery=null,meta=null,selected=-1,pending=null,delayed=null,lease=null,lastMeterAt=0,lastMeterGen="",lastAnalysis=null,maxGr=0,latest=null,pinned=false,dirty=false,lastSnapshotAt=0;
+// Native pending remains authoritative even after browser transaction timeout.
+let nativeBusy=false;
 const HISTORY_SECONDS=3;
 const history=new Array(150);let head=0,count=0,elapsed=0;
 // Preallocated screen-space knots; only observed bin extrema, no PCM reconstruction.
 const plotX=new Float64Array(history.length),plotDriven=new Float64Array(history.length),
  plotOutput=new Float64Array(history.length),plotGr=new Float64Array(history.length);
 let plotCount=0,plotStart=0,plotEnd=0;
-function notice(s){status.textContent=s;}
+function notice(s){setText(status,s);}
 function context(){
  if(!current)return null;
  const n=window.__ARMIX_NATIVE_M2__,v=n?.fxEditorState?.(),id=n?.nativeIdFor?.(current.track);
@@ -266,7 +277,7 @@ function syncLease(){
  const c=context();if(!c)return null;
  if(lease&&!sameIdentity(lease,c)){
   // Never replay commands or show cached readback across an authority/revision boundary.
-  read=pending=delayed=null;accepted=draft=delivery=meta=null;selected=-1;pinned=false;
+  read=pending=delayed=null;accepted=draft=delivery=meta=null;selected=-1;pinned=false;nativeBusy=false;
   lastAnalysis=null;lastSnapshotAt=0;dirty=true;clearHistory();
   presetSelect.replaceChildren(new Option("Custom","CUSTOM"));
   $("[data-delivery]").replaceChildren();$("[data-target]").textContent="—";
@@ -277,7 +288,7 @@ function syncLease(){
 }
 function request(){
  const c=syncLease();if(!c||read||!current)return;
- if(c.deviceEpoch==="0"&&accepted&&!pending&&!dirty)return;
+ if(c.deviceEpoch==="0"&&accepted&&!pending&&!nativeBusy&&!dirty)return;
  const id="lim-r-"+Date.now()+"-"+(++seq);read={id,c,at:performance.now()};
  dirty=false;emit("nativeLimiterSnapshot",c,id,{metadata:!meta});
 }
@@ -377,44 +388,48 @@ function paintPower(){
  const c=context(),v=window.__ARMIX_NATIVE_M2__?.fxEditorState?.();
  const row=v?.graph?.channels?.find(x=>x.id===c?.channelId),insert=row?.inserts?.[c?.slot];
  const state=!insert||typeof insert.bypassed!=="boolean"||typeof row.fxRackBypassed!=="boolean"?"unknown":row.fxRackBypassed||v.raw?.globalFxBypassed?"rack-off":insert.bypassed?"off":"on";
- power.dataset.fxState=state;power.disabled=state==="unknown"||state==="rack-off";
- power.setAttribute("aria-pressed",String(state==="on"));
+ setProp(power.dataset,"fxState",state);setProp(power,"disabled",state==="unknown"||state==="rack-off");
+ setAttr(power,"aria-pressed",String(state==="on"));
 }
 function paintControls(){
- const usable=!!accepted&&!!context(),busy=!!pending;
- const ready=String(usable);if(panel.dataset.controlsReady!==ready)panel.dataset.controlsReady=ready;
- controls.forEach(k=>{
+ const c=context(),usable=!!accepted&&!!c,busy=!!pending||nativeBusy;
+ setProp(panel.dataset,"controlsReady",String(usable));
+ for(const k of controls){
   updateBounds(k,draft);const v=controlValue(k,draft);
   const inactive=!usable||(k.key==="releaseMs"&&!!draft?.autoRelease);
-  const off=inactive||(busy&&!pending.continuous);
-  const visual=String(inactive),locked=String(off);
-  if(k.host.dataset.inactive!==visual)k.host.dataset.inactive=visual;
-  if(k.input.disabled!==off)k.input.disabled=off;
-  if(k.dial.getAttribute("aria-disabled")!==locked)k.dial.setAttribute("aria-disabled",locked);
-  if(k.key==="releaseMs"){k.input.hidden=!!draft?.autoRelease;k.host.querySelector(".mx-lim-auto-value").hidden=!draft?.autoRelease;k.host.querySelector(".mx-lim-unit").hidden=!!draft?.autoRelease;}
+  const off=inactive||(busy&&!pending?.continuous);
+  setProp(k.host.dataset,"inactive",String(inactive));
+  setProp(k.input,"disabled",off);setAttr(k.dial,"aria-disabled",String(off));
+  if(k.key==="releaseMs"){
+   const auto=!!draft?.autoRelease;
+   setProp(k.input,"hidden",auto);setProp(k.auto,"hidden",!auto);setProp(k.unit,"hidden",auto);
+  }
   if(Number.isFinite(v)){
-   if(doc.activeElement!==k.input)k.input.value=String(Number(v.toFixed(k.key==="releaseMs"?0:1)));
-   k.dial.setAttribute("aria-valuenow",String(v));
+   if(doc.activeElement!==k.input)setProp(k.input,"value",String(Number(v.toFixed(k.key==="releaseMs"?0:1))));
+   setAttr(k.dial,"aria-valuenow",String(v));
    const ratio=clamp((v-k.min)/(k.max-k.min),0,1);
-   k.dial.style.setProperty("--angle",(-135+ratio*270)+"deg");k.dial.style.setProperty("--arc",String(ratio*100));
-   k.dial.title=k.key==="releaseMs"&&draft?.autoRelease?"Auto release · stored manual "+v+" ms":(k.key==="thresholdDb"?"Effective input threshold · linked to gain":k.key==="gainDb"?"Pre-limiter gain · raises loudness":k.key==="ceilingDb"?"Sample peak ceiling · not true-peak limiting":k.key)+" "+fmt(v);
-  }else{k.input.value="";k.dial.style.setProperty("--arc","0");k.dial.style.setProperty("--angle","-135deg");k.dial.removeAttribute("aria-valuenow");}
- });
- for(const el of panel.querySelectorAll("[data-style],[data-auto],[data-lock],[data-delivery],[data-lufs],[data-tp]"))el.disabled=!usable||busy;
- for(const btn of panel.querySelectorAll("[data-style]"))btn.setAttribute("aria-pressed",String(Number(btn.dataset.style)===draft?.style));
- $("[data-auto]").checked=!!draft?.autoRelease;
- $("[data-lock]").checked=!!delivery?.outputLock;
- presetSelect.disabled=!usable||busy||!meta;
- if(!presetSelect.value.startsWith("user:"))presetSelect.value=selected>=0?"f:"+selected:"CUSTOM";
- if(delivery){$("[data-delivery]").value=String(delivery.profile);$(".mx-lim-custom").hidden=delivery.profile!==5;
-  if(doc.activeElement!==$("[data-lufs]"))$("[data-lufs]").value=String(delivery.customLufs);
-  if(doc.activeElement!==$("[data-tp]"))$("[data-tp]").value=String(delivery.customDbtp);
-  const t=delivery.profile===5?{lufs:delivery.customLufs,dbtp:delivery.customDbtp}:meta?.targets?.[delivery.profile];
-  $("[data-target]").textContent=t?fmt(t.lufs)+" LUFS / "+fmt(t.dbtp)+" dBTP":"—";
+   setCss(k.dial,"--angle",(-135+ratio*270)+"deg");setCss(k.dial,"--arc",String(ratio*100));
+   setProp(k.dial,"title",k.key==="releaseMs"&&draft?.autoRelease?"Auto release · stored manual "+v+" ms":(k.key==="thresholdDb"?"Effective input threshold · linked to gain":k.key==="gainDb"?"Pre-limiter gain · raises loudness":k.key==="ceilingDb"?"Sample peak ceiling · not true-peak limiting":k.key)+" "+fmt(v));
+  }else{
+   setProp(k.input,"value","");setCss(k.dial,"--arc","0");setCss(k.dial,"--angle","-135deg");
+   if(k.dial.hasAttribute("aria-valuenow"))k.dial.removeAttribute("aria-valuenow");
+  }
  }
- const live=usable&&context()?.deviceEpoch!=="0";
- $("[data-pin]").disabled=!live||busy;$("[data-reset]").disabled=!live||busy;
- $("[data-pin]").checked=pinned;paintPower();requestPaint();
+ for(const el of discreteControls)setProp(el,"disabled",!usable||busy);
+ for(const btn of styleButtons)setAttr(btn,"aria-pressed",String(Number(btn.dataset.style)===draft?.style));
+ setProp(autoSwitch,"checked",!!draft?.autoRelease);setProp(lockSwitch,"checked",!!delivery?.outputLock);
+ setProp(presetSelect,"disabled",!usable||busy||!meta);
+ if(!presetSelect.value.startsWith("user:"))setProp(presetSelect,"value",selected>=0?"f:"+selected:"CUSTOM");
+ if(delivery){
+  setProp(deliverySelect,"value",String(delivery.profile));setProp(customBox,"hidden",delivery.profile!==5);
+  if(doc.activeElement!==lufsInput)setProp(lufsInput,"value",String(delivery.customLufs));
+  if(doc.activeElement!==tpInput)setProp(tpInput,"value",String(delivery.customDbtp));
+  const t=delivery.profile===5?{lufs:delivery.customLufs,dbtp:delivery.customDbtp}:meta?.targets?.[delivery.profile];
+  setText(targetLabel,t?fmt(t.lufs)+" LUFS / "+fmt(t.dbtp)+" dBTP":"—");
+ }
+ const live=usable&&c.deviceEpoch!=="0";
+ setProp(pinSwitch,"disabled",!live||busy);setProp(resetButton,"disabled",!live||busy);
+ setProp(pinSwitch,"checked",pinned);paintPower();presetBar?.paint();requestPaint();
 }
 function paintAnalysis(a,ingest=true){
  lastAnalysis=a||null;
@@ -449,21 +464,30 @@ function paintAnalysis(a,ingest=true){
 }
 function send(op,extra={},expected=null,continuous=false){
  const c=syncLease();if(!c||!accepted)return null;
- if(pending){if(continuous&&pending.continuous)delayed=eq(expected,pending.expected)?null:{op,extra,expected,continuous};return null;}
- if(op==="settings"&&eq(extra.settings,accepted)&&!extra.recall)return null;
+ if(pending){
+  if(op==="settings"&&continuous&&pending.continuous){
+   delayed=eq(expected,pending.expected)?null:{op,extra,expected,continuous};
+   draft={...expected};paintControls();
+  }else paintControls(); // restore UI after any rejected local gesture
+  return null;
+ }
+ if(nativeBusy){paintControls();return null;}
+ if(op==="settings"&&eq(extra.settings,accepted)&&!extra.recall){draft={...accepted};paintControls();return null;}
  const id="lim-w-"+Date.now()+"-"+(++seq);
  pending={id,c,op,extra,expected,continuous,ack:false,at:performance.now()};
+ if(op==="settings")draft={...expected};
+ notice("Applying…");paintControls();
  emit("nativeLimiterCommand",c,id,{operation:op,...extra,continuous});
- notice("Applying…");paintControls();return id;
+ return id;
 }
 function applySettings(s,continuous=false,recall=false){
- if(!valid(s))return null;draft={...s};paintControls();
+ if(!valid(s))return null;
  return send("settings",{settings:s,recall},s,continuous);
 }
 function locked(s){return delivery?.outputLock&&accepted?{...s,gainDb:accepted.gainDb,ceilingDb:accepted.ceilingDb}:s;}
 const presetBar=window.ArSonMixBuiltinFxPresetBar?.create({
  host:panel,select:presetSelect,label:"Limiter",catalogId:ID,context,
- stable:()=>!!accepted&&!pending&&!delayed,readAccepted:()=>accepted?{...accepted}:{},
+ stable:()=>!!accepted&&!pending&&!delayed&&!nativeBusy,readAccepted:()=>accepted?{...accepted}:{},
  validate:valid,sameSettings:eq,recallSettings:locked,factoryValue:()=>selected>=0?"f:"+selected:"CUSTOM",
  notice,apply:s=>applySettings(locked(s),false,true)
 });
@@ -482,6 +506,7 @@ for(const k of controls){
  k.dial.addEventListener("pointermove",e=>{if(drag?.id!==e.pointerId)return;edit(k,drag.v+(drag.y-e.clientY)*(k.max-k.min)/(e.shiftKey?1200:180),true);});
  k.dial.addEventListener("pointerup",e=>{if(drag?.id===e.pointerId){drag=null;try{k.dial.releasePointerCapture(e.pointerId);}catch{}}});
  k.dial.addEventListener("pointercancel",()=>{drag=null;});
+ k.dial.addEventListener("lostpointercapture",()=>{drag=null;});
  k.dial.addEventListener("keydown",e=>{
   if(k.input.disabled||!draft||!["ArrowUp","ArrowRight","ArrowDown","ArrowLeft","Home","End"].includes(e.key))return;
   e.preventDefault();e.stopPropagation();edit(k,e.key==="Home"?k.min:e.key==="End"?k.max:controlValue(k,draft)+(["ArrowUp","ArrowRight"].includes(e.key)?1:-1)*k.step*(e.shiftKey?1:3),true);
@@ -515,7 +540,7 @@ function close(){
  clearInterval(timer);timer=0;observer?.disconnect();observer=null;hiddenObserver?.disconnect();hiddenObserver=null;
  if(raf)cancelAnimationFrame(raf);raf=0;
  for(const m of meters)scope.releaseLimiterMeter?.(m.fill,token+":"+m.name);
- current=null;token="";read=pending=delayed=lease=null;accepted=draft=delivery=meta=null;lastAnalysis=null;
+ current=null;token="";read=pending=delayed=lease=null;accepted=draft=delivery=meta=null;lastAnalysis=null;nativeBusy=false;
  panel.hidden=true;advanced.open=false;presetBar?.reset();clearHistory();resetTp();
 }
 $(".armix-builtin-fx-close").addEventListener("click",close);
@@ -526,7 +551,7 @@ function tick(){
  if(!syncLease()){notice("FX changed · reopen");close();return;}
  if(read&&performance.now()-read.at>1200){read=null;dirty=true;notice("Native readback delayed");}
  if(pending&&performance.now()-pending.at>3500){
-  presetBar?.rejectRecall(pending.id,"Native readback timeout");pending=delayed=null;dirty=true;
+  presetBar?.rejectRecall(pending.id,"Native readback timeout");pending=delayed=read=null;dirty=true;nativeBusy=true;
   draft=accepted?{...accepted}:null;notice("Readback timeout · checking accepted state");paintControls();
  }
  presetBar?.tick();paintPower();paintMeters();
@@ -541,7 +566,12 @@ backend.addEventListener("arMixBuiltinLimiterAck",reply=>{
  if(reply.status!=="APPLIED"&&reply.status!=="QUEUED"){
   presetBar?.rejectRecall(pending.id,reply.errorCode||"Rejected");pending=delayed=null;draft=accepted?{...accepted}:null;
   notice(reply.errorCode||"Limiter edit rejected");paintControls();
- }else pending.ack=true;
+ }else if(!pending.ack){
+  pending.ack=true;
+  // A snapshot requested before ACK cannot prove this transaction.
+  // Fence only the outstanding request; no command replay or new timer.
+  read=null;
+ }
  dirty=true;request();
 });
 backend.addEventListener("arMixBuiltinLimiterSnapshot",reply=>{
@@ -550,32 +580,41 @@ backend.addEventListener("arMixBuiltinLimiterSnapshot",reply=>{
  if(reply.status!=="ACCEPTED"||!valid(reply.settings)||reply.addedLatencySamples!==0){dirty=true;notice(reply.errorCode||"Native state unavailable");return;}
  if(!sameIdentity(context(),reply)){dirty=true;return;}
  lastSnapshotAt=performance.now();
- if(reply.metadata&&!meta){
+ const metadataChanged=!!reply.metadata&&!meta;
+ if(metadataChanged){
   meta=reply.metadata;
   presetSelect.replaceChildren(new Option("Custom","CUSTOM"),...meta.presets.map((p,i)=>new Option(p.name,"f:"+i)));
   $("[data-delivery]").replaceChildren(...meta.targets.map((p,i)=>new Option(p.name,String(i))));
  }
- const changed=!eq(accepted,reply.settings)||selected!==reply.preset||JSON.stringify(delivery)!==JSON.stringify(reply.delivery)||pinned!==reply.pinned;
- accepted={...reply.settings};delivery=reply.delivery;selected=reply.preset;pinned=reply.pinned;
+ const busyChanged=nativeBusy!==!!reply.pending;
+ nativeBusy=!!reply.pending;
+ const settingsChanged=!eq(accepted,reply.settings),deliveryChanged=!sameDelivery(delivery,reply.delivery);
+ const changed=settingsChanged||selected!==reply.preset||deliveryChanged||pinned!==reply.pinned;
+ if(settingsChanged)accepted={...reply.settings};
+ if(deliveryChanged)delivery=reply.delivery;
+ selected=reply.preset;pinned=reply.pinned;
  paintPower();
  if(pending?.ack&&!reply.pending&&pending.op==="reset"){clearHistory();resetTp();}
  if(power.dataset.fxState==="on")for(const row of reply.meter||[])addHistory(row,reply.sampleRate);
  else if(latest)clearHistory();
  paintAnalysis(reply.analysis);paintMeters();requestPaint();
- let applied="";
+ let applied="",settled=false;
  if(pending?.ack&&!reply.pending){
   const p=pending;
   const ok=p.op==="settings"||p.op==="preset"?eq(accepted,p.expected):
    p.op==="delivery"?Object.keys(p.expected).every(k=>delivery[k]===p.expected[k]||Math.abs(delivery[k]-p.expected[k])<.0001):
    p.op==="pin"?pinned===p.expected:true;
-  pending=null;
+  pending=null;settled=true;
   if(ok){applied=p.id;notice("Ready");}
   else{delayed=null;presetBar?.rejectRecall(p.id,"Readback mismatch");notice("Accepted state differs · review");}
   const next=delayed;delayed=null;draft={...accepted};
-  if(next&&ok){draft={...next.expected};send(next.op,next.extra,next.expected,next.continuous);}
-  paintControls();
- }else if(!pending){draft={...accepted};if(changed)notice("Ready");}
- if(changed||applied){presetBar?.onAccepted(accepted,applied);paintControls();}
+  if(next&&ok)send(next.op,next.extra,next.expected,next.continuous);
+ }else if(!pending){
+  if(!eq(draft,accepted))draft={...accepted};
+  if((changed||busyChanged)&&!nativeBusy)notice("Ready");
+ }
+ if(changed||applied)presetBar?.onAccepted(accepted,applied);
+ if(changed||settled||busyChanged||metadataChanged)paintControls();
 });
 window.ArSonMixNativeLimiter=Object.freeze({
  id:ID,
