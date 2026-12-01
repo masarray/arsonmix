@@ -1,0 +1,46 @@
+name: MIDI isolated fast contracts
+on:
+  pull_request:
+    paths:
+      - 'engine/midi/**'
+      - 'tests/midi_*'
+      - 'site/preview-v2/assets/midi-*'
+      - 'design-references/midi/**'
+      - '.github/workflows/midi-fast.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: midi-fast-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Compile and run isolated native core
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -pthread tests/midi_core_test.cpp -o "$RUNNER_TEMP/midi-core"
+          "$RUNNER_TEMP/midi-core"
+      - name: Check presentation contracts
+        run: |
+          node --check site/preview-v2/assets/midi-manager.js
+          node tests/midi_view_model.test.cjs
+      - name: Assemble downloadable isolated GUI fixture
+        run: |
+          mkdir -p "$RUNNER_TEMP/midi-fixture"
+          python - <<'PY'
+          from pathlib import Path
+          root=Path('site/preview-v2/assets')
+          html=Path('design-references/midi/index.html').read_text()
+          html=html.replace('<link rel="stylesheet" href="../../site/preview-v2/assets/midi-manager.css">','<style>'+ (root/'midi-manager.css').read_text()+'</style>')
+          for name in ('midi-view-model.js','midi-manager.js'):
+              html=html.replace('<script src="../../site/preview-v2/assets/'+name+'"></script>','<script>'+ (root/name).read_text()+'</script>')
+          import os
+          Path(os.environ['RUNNER_TEMP'],'midi-fixture','ArSonMix-MIDI-UI-fixture.html').write_text(html)
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: midi-ui-fixture-not-native
+          path: ${{ runner.temp }}/midi-fixture/ArSonMix-MIDI-UI-fixture.html

@@ -1,0 +1,33 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ArSonMix — MIDI UI fixture</title>
+<link rel="stylesheet" href="../../site/preview-v2/assets/midi-manager.css">
+<style>html{color-scheme:dark;background:#14222a;color:#d7e5eb;font:11px "Segoe UI",Arial,sans-serif}body{margin:0;padding:16px}.fixture{max-width:690px;margin:0 auto}.tag{color:#b6c6cc;display:block;margin:0 0 12px;font-size:11px}.rig{margin-top:10px;display:flex;flex-wrap:wrap;gap:5px;align-items:center}.rig button{font:inherit;background:#253e4b;color:#d7e5eb;border:1px solid #53727e;border-radius:3px;padding:5px 8px}.rig span{flex-basis:100%;color:#9bb4bf;margin:5px 0}#log{color:#9bb4bf;margin-top:8px}</style>
+<main class="fixture"><span class="tag">DEVELOPMENT UI FIXTURE · Simulated host only · No hardware or audio access</span><div id="manager"></div><div class="rig" aria-label="Simulated hardware"><span>Test hardware input</span><button data-hardware="Fader 1">Move Fader 1</button><button data-hardware="Fader 2">Move Fader 2</button><button data-hardware="Knob 1">Turn Knob 1</button><button data-hardware="Button 1">Press Button 1</button><button id="disconnect">Disconnect / reconnect</button></div><div id="log" role="status"></div></main>
+<script src="../../site/preview-v2/assets/midi-view-model.js"></script><script src="../../site/preview-v2/assets/midi-manager.js"></script>
+<script>
+"use strict";
+let state={sequence:"1",revision:"0",context:"1",session:"1",phase:"idle",target:"",message:"",devices:[{id:"1",label:"Generic MIDI Controller (fixture)",connected:true,enabled:false}],targets:[{id:"11",label:"Vocal / Fader",admitted:true},{id:"12",label:"Music / Fader",admitted:true},{id:"13",label:"Vocal / Pan",admitted:true},{id:"14",label:"Vocal / Mute",admitted:true}],mappings:[]};
+let next=1, listeners=new Set(), editing="";
+function publish(patch){state={...state,...patch,sequence:String(BigInt(state.sequence)+1n)};for(const fn of listeners)fn(state);}
+const transport={subscribe(fn){listeners.add(fn);fn(state);return()=>listeners.delete(fn);},send(cmd){
+ const p=cmd.payload;if(cmd.expectedMappingRevision!==state.revision||cmd.expectedContextEpoch!==state.context)return {ok:false,message:"Fixture state changed"};
+ if(cmd.action==="enable"){publish({devices:state.devices.map(d=>({...d,enabled:true})),message:"Controller ready."});}
+ else if(cmd.action==="learn"){editing="";publish({phase:"armed",target:p.target,message:"Move the intended hardware control."});}
+ else if(cmd.action==="cancel"){editing="";publish({phase:"idle",target:"",message:"Learning cancelled."});}
+ else if(cmd.action==="relearn"){const m=state.mappings.find(x=>x.id===p.mapping);editing=m.id;publish({phase:"armed",target:m.target,message:"Move the replacement hardware control."});}
+ else if(cmd.action==="remove"){publish({mappings:state.mappings.filter(m=>m.id!==p.mapping),revision:String(BigInt(state.revision)+1n),message:"Mapping removed."});}
+ return {ok:true};
+}};
+ArSonMidiView.mount(document.querySelector("#manager"),transport);
+document.querySelector(".rig").addEventListener("click",e=>{
+ const hardware=e.target.dataset.hardware;if(!hardware||state.phase!=="armed"||!state.devices[0].connected||!state.devices[0].enabled)return;
+ const t=state.targets.find(x=>x.id===state.target);
+ if((t.label.includes("Mute"))!==hardware.startsWith("Button")){publish({message:"Move a compatible control."});return;}
+ if(state.mappings.some(m=>m.id!==editing&&(m.hardware===hardware||m.target===t.id))){publish({message:"Mapping conflict. Choose another control, or cancel and remove the old mapping."});return;}
+ const m={id:editing||String(next++),device:"1",target:t.id,hardware,label:t.label,mode:t.label.includes("Mute")?"Toggle":"Pickup",status:t.label.includes("Mute")?"Active":"Waiting for pickup"};
+ publish({phase:"idle",target:"",mappings:[...state.mappings.filter(x=>x.id!==editing),m],revision:String(BigInt(state.revision)+1n),message:"Mapping accepted by simulated host."});editing="";
+});
+document.querySelector("#disconnect").onclick=()=>{
+ const connected=!state.devices[0].connected;
+ publish({devices:state.devices.map(d=>({...d,connected})),context:String(BigInt(state.context)+1n),phase:"idle",target:"",mappings:state.mappings.map(m=>({...m,status:connected?(m.mode==="Toggle"?"Active":"Waiting for pickup"):"Disconnected"})),message:connected?"Fixture controller reconnected.":"Fixture controller disconnected."});
+};
+</script></html>

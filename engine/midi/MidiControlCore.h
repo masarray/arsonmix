@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <optional>
+#include <type_traits>
+#include <vector>
+
+namespace armix::midi {
+// Transport-neutral, non-PCM control plane. Device generation never reused.
+enum class Family : uint8_t { cc, note };
+enum class Param : uint8_t { fader, pan, mute, solo };
+struct Source {
+    uint64_t binding=0;
+    uint8_t channel=0, number=0;
+    Family family=Family::cc;
+    bool operator==(const Source& b) const noexcept {
+        return binding==b.binding && channel==b.channel && number==b.number && family==b.family;
+    }
+};
+struct Target {
+    uint64_t session=0, channel=0;
+    Param param=Param::fader;
+    bool operator==(const Target& b) const noexcept {
+        return session==b.session && channel==b.channel && param==b.param;
+    }
+};
+inline bool binary(Param p) noexcept {return p==Param::mute||p==Param::solo;}
+inline bool valid(Target t) noexcept {
+    return t.session&&t.channel&&(t.param==Param::fader||t.param==Param::pan||binary(t.param));
+}
+inline bool valid(Source s) noexcept {
+    return s.binding&&s.channel<16&&s.number<128&&
+        (s.family==Family::note||(s.family==Family::cc&&s.number<120));
+}
+struct Packet {
+    uint64_t binding=0,generation=0,sequence=0;
+    uint8_t status=0,a=0,b=0;
+};
+static_assert(std::is_trivially_copyable_v<Packet>);
+struct Event {Source source; uint64_t generation,sequence; uint8_t value;};
+inline std::optional<Event> decode(Packet p) noexcept {
+    if(!p.binding||!p.generation||!p.sequence||p.a>127||p.b>127)return {};
+    const auto kind=p.status&0xf0;
+    Source s{p.binding,static_cast<uint8_t>(p.status&15),p.a,Family::cc};
+    if(kind==0xb0 && p.a<120)return Event{s,p.generation,p.sequence,p.b};
+    if(kind!=0x80 && kind!=0x90)return {};
+    s.family=Family::note;
+    return Event{s,p.generation,p.sequence,static_cast<uint8_t>(kind==0x80?0:p.b)};
+}
+// One queue per endpoint. Consumer is single control owner; producer guard
+// permits concurrent callback attempts without waiting; overflow/contended
+// ingress invalidates the affected endpoint on the control side.
+template<size_t N=4096> class Ingress {
+    static_assert(N>=2 && (N&(N-1))==0 && N<=65536);
+    static_assert(std::atomic<uint32_t>::is_always_lock_free);
+    std::array<Packet,N> items_{};
+    std::atomic<uint32_t> write_{0},read_{0},lost_{0};
+    std::atomic_flag producer_=ATOMIC_FLAG_INIT;
+public:
+    bool push(Packet p) noexcept {
+        if(producer_.test_and_set(std::memory_order_acquire)){
+            lost_.fetch_add(1,std::memory_order_relaxed);return false;
+        }
+        const auto w=write_.load(std::memory_order_relaxed);
+        const auto r=read_.load(std::memory_order_acquire);
+        if(w-r==N){
+            lost_.fetch_add(1,std::memory_order_relaxed);
+            producer_.clear(std::memory_order_release);return false;
+        }
+        items_[w&(N-1)]=p;
+        write_.store(w+1,std::memory_order_release);
+        producer_.clear(std::memory_order_release);return true;
+    }
+    std::optional<Packet> pop() noexcept {
+        const auto r=read_.load(std::memory_order_relaxed);
+        if(r==write_.load(std::memory_order_acquire))return {};
+        const auto p=items_[r&(N-1)];
+        read_.store(r+1,std::memory_order_release);return p;
+    }
+    uint32_t takeLoss() noexcept {return lost_.exchange(0,std::memory_order_acq_rel);}
+};
+struct Mapping {uint64_t id=0; Source source; Target target;};
+inline bool valid(const Mapping& m) noexcept {
+    return m.id&&valid(m.source)&&valid(m.target)&&
+        (m.source.family==Family::cc||binary(m.target.param));
+}
+enum class Edit { ok, invalid, conflict, full, missing };
+enum class Conflict { reject, replace };
+class Registry {
+    static constexpr size_t maxMappings=2048;
+    std::vector<Mapping> entries_;
+public:
+    Registry(){entries_.reserve(maxMappings);}
+    const auto& entries() const noexcept{return entries_;}
+    // Control-thread only; stage a copy and persist before publishing to runtime.
+    // M1 fixed one-to-one; intentional fan-out deferred rather than silently replacing.
+    Edit upsert(Mapping m,Conflict policy=Conflict::reject){
+        if(!valid(m))return Edit::invalid;
+        const auto overlaps=[&](const Mapping& x){return x.source==m.source||x.target==m.target;};
+        if(std::any_of(entries_.begin(),entries_.end(),[&](const Mapping& x){
+            return x.id!=m.id&&overlaps(x);})&&policy==Conflict::reject)return Edit::conflict;
+        const auto remove=[&](const Mapping& x){return x.id==m.id||(policy==Conflict::replace&&overlaps(x));};
+        if(entries_.size()==maxMappings&&std::none_of(entries_.begin(),entries_.end(),remove))return Edit::full;
+        entries_.erase(std::remove_if(entries_.begin(),entries_.end(),remove),entries_.end());
+        entries_.push_back(m);return Edit::ok;
+    }
+    Edit erase(uint64_t id){
+        auto it=std::find_if(entries_.begin(),entries_.end(),[&](auto& m){return m.id==id;});
+        if(it==entries_.end())return Edit::missing;
+        entries_.erase(it);return Edit::ok;
+    }
+};
+enum class LearnPhase { idle, armed, candidate, pending };
+class Learn {
+    LearnPhase phase_=LearnPhase::idle;
+    Target target_{};
+    uint64_t context_=0,start_=0;
+    std::optional<Event> first_,candidate_;
+public:
+    LearnPhase phase()const noexcept{return phase_;}
+    std::optional<Event> candidate()const noexcept{return candidate_;}
+    Target target()const noexcept{return target_;}
+    bool arm(Target t,uint64_t context,uint64_t start) noexcept {
+        if(!valid(t)||!context||phase_==LearnPhase::pending)return false;
+        cancel();target_=t;context_=context;start_=start;phase_=LearnPhase::armed;return true;
+    }
+    // Absolute controls require two distinct values with >=2 steps of travel.
+    // Note learns on press, not release. Binary CC learns above threshold.
+    bool observe(Event e,uint64_t context) noexcept {
+        if(phase_!=LearnPhase::armed||context!=context_||e.sequence<=start_||
+           !valid(e.source)||!e.generation||e.value>127)return false;
+        if(e.source.family==Family::note&&!binary(target_.param))return false;
+        if(binary(target_.param)){
+            if(e.value<64 && e.source.family==Family::cc)return false;
+            if(!e.value)return false;
+        }else{
+            if(!first_||!(first_->source==e.source)||first_->generation!=e.generation){
+                first_=e;return false;
+            }
+            if(std::abs(int(e.value)-int(first_->value))<2)return false;
+        }
+        candidate_=e;phase_=LearnPhase::candidate;return true;
+    }
+    bool beginCommit() noexcept {
+        if(phase_!=LearnPhase::candidate)return false;
+        phase_=LearnPhase::pending;return true;
+    }
+    // Pending persistence owns completion. Cancel cannot fake rollback.
+    bool finish() noexcept {
+        if(phase_!=LearnPhase::pending)return false;
+        phase_=LearnPhase::idle;first_.reset();candidate_.reset();return true;
+    }
+    bool cancel() noexcept {
+        if(phase_==LearnPhase::pending)return false;
+        phase_=LearnPhase::idle;first_.reset();candidate_.reset();return true;
+    }
+};
+// After context/accepted external change, first sample is observation only.
+// At crossing emit accepted anchor (no overshoot). Subsequent movement is
+// piecewise relative to the anchor, retaining physical end-stop reachability.
+class Pickup {
+    bool seen_=false,tracking_=false;
+    double prev_=0,anchorHardware_=0,anchorTarget_=0;
+public:
+    void reset() noexcept {seen_=tracking_=false;}
+    bool tracking()const noexcept{return tracking_;}
+    std::optional<double> feed(uint8_t value,double accepted) noexcept {
+        if(value>127||!std::isfinite(accepted)||accepted<0||accepted>1)return {};
+        const double x=value/127.0;
+        if(!seen_){seen_=true;prev_=x;return {};}
+        if(!tracking_){
+            const bool crossed=(prev_<=accepted&&x>=accepted)||(prev_>=accepted&&x<=accepted);
+            prev_=x;
+            if(!crossed&&std::abs(x-accepted)>1.0/127.0)return {};
+            tracking_=true;anchorHardware_=x;anchorTarget_=accepted;
+            return accepted;
+        }
+        double y=anchorTarget_;
+        if(x>anchorHardware_&&anchorHardware_<1)
+            y+=(1-anchorTarget_)*(x-anchorHardware_)/(1-anchorHardware_);
+        else if(x<anchorHardware_&&anchorHardware_>0)
+            y=anchorTarget_*x/anchorHardware_;
+        // Endpoint capture can begin at a hardware end. Moving away then
+        // returning reaches the end, without a jump on the initial capture.
+        if(x==0&&prev_>0)y=0;
+        if(x==1&&prev_<1)y=1;
+        prev_=x;return std::clamp(y,0.0,1.0);
+    }
+};
+class Toggle {
+    bool observed_=false,down_=false;
+public:
+    void reset() noexcept {observed_=down_=false;}
+    bool feed(uint8_t v,Family f) noexcept {
+        const bool d=f==Family::note?v!=0:(down_?v>32:v>=64);
+        const bool fire=observed_&&!down_&&d;
+        observed_=true;down_=d;return fire;
+    }
+};
+// Call after pickup, not before. A barrier or binary event flushes the current
+// segment; only absolute values to same resolved target/context are replaced.
+// Adapter must reject stale generation and context at dispatch.
+struct Intent {Target target; uint64_t context=0; double value=0;};
+template<size_t N=128> class Coalescer {
+    static_assert(N>0);
+    std::array<Intent,N> values_{};
+    size_t size_=0;
+public:
+    template<class Emit> void flush(Emit&& emit){
+        const auto n=size_;size_=0;
+        for(size_t i=0;i<n;++i)emit(values_[i]);
+    }
+    template<class Emit> void add(Intent e,Emit&& emit){
+        if(!valid(e.target)||!e.context||!std::isfinite(e.value)||e.value<0||e.value>1)return;
+        if(size_&&values_[0].context!=e.context)flush(emit);
+        if(binary(e.target.param)){flush(emit);emit(e);return;}
+        for(size_t i=0;i<size_;++i)if(values_[i].target==e.target){
+            values_[i]=e;return;
+        }
+        if(size_==N)flush(emit);
+        values_[size_++]=e;
+    }
+    void discard()noexcept{size_=0;}
+};
+} // namespace armix::midi

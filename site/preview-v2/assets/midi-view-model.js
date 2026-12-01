@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Presentation model only. No MIDI input, native state mutation or persistence.
+(function(root,factory){const api=factory();if(typeof module==="object"&&module.exports)module.exports=api;else root.ArSonMidiVM=api;})(globalThis,function(){
+ "use strict";
+ const id=v=>typeof v==="string"&&/^(0|[1-9][0-9]{0,19})$/.test(v)&&BigInt(v)<=18446744073709551615n;
+ const label=v=>typeof v==="string"&&v.length<=128;
+ const phases=["idle","armed","candidate","pending"];
+ const modes=["Pickup","Toggle","Absolute","Relative","Trigger"];
+ const states=["Active","Waiting for pickup","Disconnected","Target unavailable","Disabled"];
+ const empty=()=>({sequence:"0",revision:"0",context:"0",session:"0",phase:"idle",target:"",message:"",devices:[],targets:[],mappings:[]});
+ function accept(old,raw){
+   if(!raw||!["sequence","revision","context","session"].every(k=>id(raw[k]))||
+      BigInt(raw.sequence)<=BigInt(old.sequence)||BigInt(raw.revision)<BigInt(old.revision)||
+      !phases.includes(raw.phase)||!label(raw.target)||!label(raw.message))return old;
+   if(!Array.isArray(raw.devices)||raw.devices.length>16||!Array.isArray(raw.targets)||raw.targets.length>2048||!Array.isArray(raw.mappings)||raw.mappings.length>2048)return old;
+   const unique=a=>new Set(a.map(x=>x.id)).size===a.length;
+   if(!raw.devices.every(d=>d&&id(d.id)&&d.id!=="0"&&label(d.label)&&typeof d.connected==="boolean"&&typeof d.enabled==="boolean")||!unique(raw.devices))return old;
+   if(!raw.targets.every(t=>t&&id(t.id)&&t.id!=="0"&&label(t.label)&&typeof t.admitted==="boolean")||!unique(raw.targets))return old;
+   if(!raw.mappings.every(m=>m&&id(m.id)&&m.id!=="0"&&id(m.device)&&id(m.target)&&label(m.hardware)&&label(m.label)&&modes.includes(m.mode)&&states.includes(m.status))||!unique(raw.mappings))return old;
+   return {...raw,devices:raw.devices.map(x=>({...x})),targets:raw.targets.map(x=>({...x})),mappings:raw.mappings.map(x=>({...x}))};
+ }
+ function command(model,requestId,action,payload={}){
+   if(!id(requestId)||requestId==="0"||!["list","enable","learn","cancel","remove","relearn"].includes(action))return null;
+   if(action==="enable"&&!model.devices.some(d=>d.id===payload.device&&d.connected))return null;
+   if(action==="learn"&&(!model.targets.some(t=>t.id===payload.target&&t.admitted)||model.phase==="pending"||!model.devices.some(d=>d.connected&&d.enabled)))return null;
+   if(["remove","relearn"].includes(action)&&(!model.mappings.some(m=>m.id===payload.mapping)||model.phase==="pending"))return null;
+   if(action==="cancel"&&model.phase==="pending")return null;
+   return {schemaVersion:1,requestId,action,expectedSessionId:model.session,expectedMappingRevision:model.revision,expectedContextEpoch:model.context,payload};
+ }
+ const filter=(model,query,device="")=>{const q=query.trim().toLowerCase();return model.mappings.filter(m=>(!device||m.device===device)&&[m.hardware,m.label,m.mode,m.status].some(s=>s.toLowerCase().includes(q)));};
+ return Object.freeze({empty,accept,command,filter});
+});
