@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/builtin_fx/key_control/KeyControlCore.h"
+#include "../engine/builtin_fx/key_control/PrecisionStreamCandidate.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -86,11 +87,12 @@ int main(int argc,char** argv){
         auto a=render<Core>(src,key,128,"100ms");
         auto b=render<BasicCore<120,30>>(src,key,128,"150ms");
         auto c=render<Core>(src,key,32,"100ms");
+        auto precise=render<PrecisionStreamCandidate>(src,key,128,"precision stream");
         double err=0,power=0;
         for(int i=0;i<n;++i){err+=std::pow(double(a.l[i])-c.l[i],2)+std::pow(double(a.r[i])-c.r[i],2);power+=double(a.l[i])*a.l[i]+double(a.r[i])*a.r[i];}
         std::printf("block partition normalized rms delta %.8f\n",std::sqrt(err/power));
         assert(std::sqrt(err/power)<.005);
-        if(argc>1){wav(std::string(argv[1])+"/A_"+std::to_string(key)+".wav",a);wav(std::string(argv[1])+"/B_"+std::to_string(key)+".wav",b);}
+        if(argc>1){wav(std::string(argv[1])+"/A_"+std::to_string(key)+".wav",a);wav(std::string(argv[1])+"/B_"+std::to_string(key)+".wav",b);wav(std::string(argv[1])+"/C_"+std::to_string(key)+".wav",precise);}
     }
-    std::puts("Synthetic music qualification PASS; A=100ms B=150ms; not a subjective quality ranking.");
+    std::puts("Synthetic music qualification PASS; A=100ms B=150ms C=precision stream; not a subjective quality ranking.");
 }

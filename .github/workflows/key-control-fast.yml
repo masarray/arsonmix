@@ -33,6 +33,9 @@ jobs:
       - name: Offline exact-ratio SRC/time stretch algorithm reference
         if: ${{ !cancelled() }}
         run: '"$RUNNER_TEMP/key-control" reference'
+      - name: Precision streaming candidate accuracy, allocation and automation
+        if: ${{ !cancelled() }}
+        run: '"$RUNNER_TEMP/key-control" stream'
       - name: Player worker regression after scoped library change
         if: ${{ !cancelled() }}
         run: |

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/builtin_fx/key_control/KeyControlCore.h"
+#include "../engine/builtin_fx/key_control/PrecisionStreamCandidate.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -73,10 +74,10 @@ static double dominantFrequency(const std::vector<float>& x,int rate,double expe
     return (lo+hi)*.5;
 }
 template<class DSP=Core>
-static bool pitch(int rate,int block,int key){
+static bool pitch(int rate,int block,int key,double sourceHz=440.){
     DSP core;assert(core.prepare(rate,block,key));
     const int n=rate*2;std::vector<float> l(n),r(n);
-    for(int i=0;i<n;++i){l[i]=float(.35*std::sin(2*pi*440*i/rate));r[i]=-l[i];}
+    for(int i=0;i<n;++i){l[i]=float(.35*std::sin(2*pi*sourceHz*i/rate));r[i]=-l[i];}
     std::vector<double> times;times.reserve(n/block+2);
     for(int pos=0;pos<n;){
         const int count=std::min(block,n-pos);
@@ -95,7 +96,7 @@ static bool pitch(int rate,int block,int key){
         }
         energy+=l[i]*l[i];xy+=l[i]*r[i];x2+=l[i]*l[i];y2+=r[i]*r[i];
     }
-    const double expected=440*std::pow(2.,key/12.);
+    const double expected=sourceHz*std::pow(2.,key/12.);
     assert(crossings>2&&last>first);
     const double hz=rate*(crossings-1)/(last-first);
     const double cents=1200*std::log2(dominantFrequency(l,rate,expected)/expected);
@@ -158,9 +159,10 @@ static void gestures(int rate,int block){
     core.release();assert(!core.ready()&&!process(core,l.data(),r.data(),block));
     assert(core.prepare(rate,block,-2));
 }
+template<class DSP=Core>
 static std::vector<float> automation(int block){
     constexpr int rate=48000, length=rate*6;
-    Core core;assert(core.prepare(rate,block));
+    DSP core;assert(core.prepare(rate,block));
     std::vector<float> l(length),r(length);
     const int events[]={0,48000,96000,144000,192000,240000,length};
     const int keys[]={0,4,-5,0,2,0};
@@ -177,10 +179,11 @@ static std::vector<float> automation(int block){
     }
     l.insert(l.end(),r.begin(),r.end());return l;
 }
+template<class DSP=Core>
 static void automationPartition(){
-    const auto reference=automation(32);
+    const auto reference=automation<DSP>(32);
     for(int block:{128,511,2048}){
-        auto actual=automation(block);
+        auto actual=automation<DSP>(block);
         double err=0,power=0;
         for(size_t i=0;i<actual.size();++i){err+=std::pow(double(actual[i])-reference[i],2);power+=double(reference[i])*reference[i];}
         const double rms=std::sqrt(err/power);
@@ -234,6 +237,27 @@ static bool resamplingReference(int rate,int key,double sourceHz){
 int main(int argc,char** argv){
     std::setvbuf(stdout,nullptr,_IONBF,0);
     // Candidate comparison, never used to hide the production profile gate.
+    if(argc>1&&std::string_view(argv[1])=="stream"){
+        using DSP=armix::builtin_fx::key_control::PrecisionStreamCandidate;
+        bool pass=true;
+        for(int rate:{44100,48000,88200,96000}){
+            DSP neutral;assert(neutral.prepare(rate,32,0));
+            const int d=neutral.latency(),length=rate/2+d;
+            std::vector<float> l(length),r(length),original(length),other(length);
+            for(int i=0;i<length;++i){l[i]=original[i]=float(.1*std::sin(.017*i));r[i]=other[i]=float(.07*std::cos(.022*i));}
+            for(int at=0;at<length;){int count=std::min(511,length-at);assert(process(neutral,l.data()+at,r.data()+at,count));at+=count;}
+            for(int i=0;i<length;++i){assert(l[i]==(i<d?0.f:original[i-d]));assert(r[i]==(i<d?0.f:other[i-d]));}
+            std::printf("precision stream neutral %d: %.2fms bit-exact delay\n",rate,1000.*d/rate);
+            for(int key:{-6,-3,1,3,6}){std::printf("precision stream ");pass=pitch<DSP>(rate,128,key)&&pass;}
+        }
+        for(double hz:{110.,880.})for(int key:{-6,-3,3,6}){
+            std::printf("precision stream %.0fHz ",hz);pass=pitch<DSP>(48000,128,key,hz)&&pass;
+        }
+        automationPartition<DSP>();
+        assert(allocations==0);
+        std::printf("precision stream accuracy and allocation gate: %s\\n",pass?"PASS":"FAIL");
+        return pass?0:1;
+    }
     if(argc>1&&std::string_view(argv[1])=="reference"){
         bool pass=true;
         for(int rate:{44100,48000})for(int key:{-6,-3,1,3,6})for(double hz:{110.,440.,880.})
