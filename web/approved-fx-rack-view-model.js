@@ -271,7 +271,8 @@
     if(snapshot?.admitted===true&&s?.authority==="CHANNEL_ID"){
       if(snapshot?.device?.epoch!==pending.epoch||
          !physicalFxHardwareMatches(pending,hardwareConfiguration))return {kind:"STALE"};
-      if(!pending.acked||!pending.promotion)return {kind:"WAIT"};
+      if(!pending.acked)return {kind:"WAIT"};
+      if(!pending.promotion)return {kind:"STALE"};
       const p=pending.promotion,g=snapshot.graph;
       if(p.deviceEpoch!==pending.epoch||p.graphRevision!==g?.revision||
          p.workspaceGeneration!==snapshot.raw.workspaceGeneration||

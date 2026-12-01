@@ -6224,13 +6224,13 @@
       return;
     }
     const lifecycle=deviceVM.nativeLifecycleDecision(lastNativeLifecycleLease,lease);
+    // Preserve only a pending compatibility insert on a same-device
+    // M4 -> ChannelId cutover; its exact native receipt still must match.
+    const migrating=pendingFxInsert?.authority==="M4"&&next.admitted===true&&
+      next.device?.epoch===pendingFxInsert.epoch&&
+      protocol.nativeHardwareConfiguration(next.device)===pendingFxInsert.hardwareConfiguration&&
+      next.raw.workspaceGeneration===lastWorkspaceGeneration?pendingFxInsert:null;
     if(lifecycle.expirePending){
-      // Preserve only a pending compatibility insert on a same-device
-      // M4 -> ChannelId cutover; its exact native receipt still must match.
-      const migrating=pendingFxInsert?.authority==="M4"&&next.admitted===true&&
-        next.device?.epoch===pendingFxInsert.epoch&&
-        protocol.nativeHardwareConfiguration(next.device)===pendingFxInsert.hardwareConfiguration&&
-        next.raw.workspaceGeneration===lastWorkspaceGeneration?pendingFxInsert:null;
       expireTransientNativeUi(lifecycle.kind);
       if(migrating)pendingFxInsert=migrating;
       // Old readback confirmations must not animate or complete new PCM work.

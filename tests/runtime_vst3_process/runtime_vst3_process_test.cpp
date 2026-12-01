@@ -5,6 +5,7 @@
 #include "../../src/RuntimeVst3GraphProcessor.h"
 #include "../../engine/core/DynamicChannelFxLeaseBank.h"
 #include "../../engine/core/DynamicNativeSessionPublisher.h"
+#include "../../engine/core/UnifiedLegacyProductionAdmission.h"
 #include "../../src/RuntimeVst3SessionRestoreBatch.h"
 #include "../../src/NativeMixerSessionStore.h"
 #include "../../src/NativeDryShowChannelMigration.h"
@@ -377,6 +378,48 @@ int main(int argc,char** argv){
             assert(std::abs(legacyPcm.getSample(0,63)-.25f)<1.e-6f);
             assert(std::abs(legacyPcm.getSample(1,63)+.25f)<1.e-6f);
             std::cout<<"LEGACY_SHOW_CHANNELID_ISOLATED_REAL_DLL_RESTORE_PASS\n";
+            {
+                using namespace armix::mixer;
+                NativeDryRouteCommand decoded;juce::String routeError;
+                assert(NativeDryRouteCommand::decode(command,decoded,routeError));
+                decoded.channels.stripsAndMaster.strips[0].faderLinear=1.f;
+                decoded.channels.stripsAndMaster.strips[0].pan=0.f;
+                PreparedRenderGraph plan;RenderError routeFault;
+                assert(PreparedRenderGraph::compile(decoded.channels,inputs,decoded.sends,plan,routeFault,decoded.aux));
+                LiveChannelFxGraph m4(plan,64,64);
+                assert(m4.setMainOutputPair(2,3,4));
+                auto lease=std::make_shared<LiveChannelFxGraph::FxInstance>(
+                    std::move(auxOwner),insert.catalogId,insert.name,64);
+                DynamicNativeSessionPublisher publisher;
+                UnifiedLegacyAccepted accepted;
+                const std::array<float,stripCount+auxBusCount> monitorGains{};
+                using Admission=UnifiedLegacyProductionAdmission;
+                Admission::PreparedAppend append{0,1,lease};
+                int gates=0;
+                const auto commit=[&]{return Admission::compileAndCommit(
+                    decoded.channels,inputs,decoded.sends,decoded.aux,monitorGains,
+                    m4,false,migrated.outputs,64,32u*1024u*1024u,0,9,9,true,
+                    publisher,accepted,{},nullptr,&append,[&]{++gates;return true;});};
+                assert(!commit().ok()&&gates==0&&publisher.acceptedRevision()==0);
+                append.slot=0;
+                assert(commit().ok()&&gates==1&&publisher.acceptedRevision()==1);
+                const auto target=accepted.graph.ids.inputs[0];
+                const auto* owner=accepted.fxOwners->ownerForControl(target,0);
+                assert(owner&&*owner==lease);
+                assert(lease->latencySamples>0&&publisher.latencySamples(9,1)==lease->latencySamples);
+                const auto* row=accepted.graph.roster.find(target);
+                assert(row&&row->insertCatalogIds.size()==1&&row->insertCatalogIds[0]==insert.catalogId.toStdString());
+                std::array<float,64> inL{},inR{},spare{},outL{},outR{};
+                inL.fill(.125f);inR.fill(-.125f);
+                const float* physical[]{inL.data(),inR.data(),spare.data()};
+                for(int block=0;block<6;++block){
+                    assert(publisher.render(9,physical,3,outL.data(),outR.data(),64,false,
+                        [](ChannelId,float*,float*,int) noexcept{}));
+                    await([&]{return slotState(auxProxy->activeSharedForControl()->pcm,Box::ready);});
+                }
+                assert(std::abs(outL[63])>.01f&&std::abs(outL[63]+outR[63])<1.e-5f);
+                std::cout<<"M4_ISOLATED_APPEND_CANONICAL_PDC_OWNER_REAL_DLL_PASS\n";
+            }
         }
         // Exact Show container round-trip with a real VST3 state, a dynamic
         // group, and stable EdgeIds, before staging the actual worker owners.

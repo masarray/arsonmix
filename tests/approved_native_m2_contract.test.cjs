@@ -9445,3 +9445,29 @@ test("Show confirmations are correlated and bounded; worker completion waits for
  assert.equal(tx.finishShow("routingDryShowList",{requestId:sent.at(-1).requestId}),true);
  assert.equal(tx.showBusy(),false);
 });
+
+test("Isolated M4 promotion requires correlated ACK and exact canonical FX readback",()=>{
+ const p={authority:"M4",id:"vendor.fx",requestId:"fx-92",channel:2,slot:0,
+   epoch:"42",revision:"10",hardwareConfiguration:"hw-42"};
+ const promotion={channelId:"103",instanceId:"worker-77",graphRevision:"11",
+   deviceEpoch:"42",workspaceGeneration:"7"};
+ const snap={admitted:true,device:{epoch:"42"},raw:{workspaceGeneration:"7",
+   mixerSession:{authority:"CHANNEL_ID"}},graph:{revision:"11",
+   channels:[{id:"103",inserts:[{id:"worker-77",catalogId:"vendor.fx",name:"FX"}]}]}};
+ const ack={requestId:p.requestId,ok:true,channel:2,slot:0,promotion};
+ assert.equal(fxRackVM.m4InsertAckResult(p,ack),"ACKED");
+ assert.equal(fxRackVM.m4InsertAckResult(p,{...ack,requestId:"old"}),"IGNORE");
+ const settle=(pending,snapshot=snap,hardware="hw-42")=>
+   fxRackVM.m4InsertReadbackSettlement(pending,snapshot,hardware);
+ assert.equal(settle(p).kind,"WAIT");
+ assert.equal(settle({...p,acked:true}).kind,"STALE");
+ const accepted={...p,acked:true,promotion};
+ assert.deepEqual(settle(accepted),{kind:"CONFIRMED_NATIVE",channelId:"103",slot:0,
+   catalogId:"vendor.fx",instanceId:"worker-77",name:"FX"});
+ for(const patch of [{deviceEpoch:"41"},{workspaceGeneration:"6"},{graphRevision:"12"},
+                     {channelId:"104"},{instanceId:"old"}])
+   assert.equal(settle({...accepted,promotion:{...promotion,...patch}}).kind,"STALE");
+ assert.equal(settle(accepted,snap,"new-hw").kind,"STALE");
+ const wrong=clone(snap);wrong.graph.channels[0].inserts[0].catalogId="other";
+ assert.equal(settle(accepted,wrong).kind,"STALE");
+});
