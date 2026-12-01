@@ -32,6 +32,7 @@ def exercise(browser,out,evidence,width,height):
     page.wait_for_function("()=>window.__nativeListeners.has('arMixSoundPadState')")
     page.locator("#tracks .strip").first.wait_for(state="visible")
     page.evaluate("document.fonts.ready")
+    assert page.locator(".sp-bank [title], .sp-menu [title]").count()==0
     before=geometry(page)
     page.screenshot(path=str(evidence/f"mixer-before-{width}.png"))
     toggle=page.get_by_role("button",name="SoundPad",exact=True)
@@ -59,6 +60,8 @@ def exercise(browser,out,evidence,width,height):
     solo=page.locator('.sp-bank [data-hw-kind="solo"]')
     pfl=page.locator('.sp-bank [data-hw-kind="pfl"]')
     assert pfl.is_disabled()
+    assert "unavailable" in pfl.get_attribute("aria-description")
+    assert page.locator(".sp-bank [title], .sp-menu [title]").count()==0
     for key,kind in [(mute,"mute"),(solo,"solo")]:
         key.click()
         assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadSwitch",channel="22",deviceEpoch="9",graphRevision="31",kind=kind,enabled=True)
@@ -72,6 +75,7 @@ def exercise(browser,out,evidence,width,height):
         page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     state["fader"].update(pflAvailable=True,pflSettled=True,pflApplied=False)
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+    assert "private pre-fader" in pfl.get_attribute("aria-description")
     pfl.click()
     assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadSwitch",channel="22",deviceEpoch="9",graphRevision="31",kind="pfl",enabled=True)
     assert pfl.get_attribute("aria-pressed")=="false"
@@ -204,6 +208,8 @@ def exercise(browser,out,evidence,width,height):
     state["pads"][0].update(active=True,lastTrigger="21")
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     assert pad.get_attribute("aria-pressed")=="true"
+    assert "playing" in pad.get_attribute("aria-description")
+    assert page.locator(".sp-bank [title], .sp-menu [title]").count()==0
     assert "sp-lit" in pad.get_attribute("class") and pad.get_attribute("data-down")=="false"
     # Release never sends STOP. Rapid same-pad hits are separate requests,
     # and a previous ACK/readback cannot clear the newer pending indicator.
@@ -256,10 +262,12 @@ def exercise(browser,out,evidence,width,height):
     assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadRename",pad=0,value="Custom SFX")
     pad.click(button="right")
     page.get_by_role("button",name="Change icon…",exact=True).click()
+    assert page.locator(".sp-menu [title]").count()==0
     page.get_by_role("button",name="star",exact=True).click()
     assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadIcon",pad=0,value="star")
     pad.click(button="right")
     page.get_by_role("button",name="Change color…",exact=True).click()
+    assert page.locator(".sp-menu [title]").count()==0
     page.get_by_role("textbox",name="Pad color (hex)").fill("#3478ef")
     page.get_by_role("button",name="Apply",exact=True).click()
     assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadColor",pad=0,value="#3478ef")

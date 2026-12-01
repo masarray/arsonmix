@@ -8,6 +8,9 @@
  const base=document.currentScript?.src||document.baseURI;
  const style=document.createElement("link");style.rel="stylesheet";style.href=new URL("soundpad.css",base).href;document.head.append(style);
  const send=(action,extra={})=>{if(native)backend.emitEvent("arMixAction",{action,...extra});};
+ // Match the approved idle mixer policy: no native hover tooltips, no
+ // repeated accessibility attribute writes for unchanged readback.
+ function describe(node,value){if(value){if(node.getAttribute("aria-description")!==value)node.setAttribute("aria-description",value);}else if(node.hasAttribute("aria-description"))node.removeAttribute("aria-description");}
  let model=vm.empty(),opened=child,menuPad=-1,pressed=new Set(),pointerIds=new Map(),keys=new Set();
  // Native dedup survives WebView reload; each view owns a unique request
  // namespace even if the docked/desktop page starts in the same millisecond.
@@ -29,7 +32,7 @@
  const svg=n=>'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">'+glyphs[n]+'</svg>';
  const pads=palette.map((color,i)=>{const b=document.createElement("button");b.type="button";b.className="sp-pad";b.dataset.pad=String(i);b.style.setProperty("--rgb",vm.rgb(color));b.innerHTML='<span class="sp-cap"><span class="sp-face"><span class="sp-emission"></span><span class="sp-glaze"></span><span class="sp-grain"></span><span class="sp-caption"><span class="sp-icon">'+svg("wave")+'</span><span class="sp-label">Pad '+(i+1)+'</span></span></span></span>';matrix.append(b);return b;});
  // Fixed two columns by four rows; keep all 16 assignments on two pages.
- const pager=document.createElement("div");pager.className="sp-pager";pager.innerHTML='<button type="button" aria-label="Previous pad page">‹</button><span>1 / 2</span><button type="button" aria-label="Next pad page">›</button><button type="button" data-op="stop" title="Stop all samples" aria-label="Stop all samples">■</button><button type="button" data-op="dock" aria-label="'+(child?'Dock SoundPad':'Detach SoundPad')+'">'+(child?'⇥':'↗')+'</button><button type="button" data-op="close" aria-label="Close SoundPad">×</button>';
+ const pager=document.createElement("div");pager.className="sp-pager";pager.innerHTML='<button type="button" aria-label="Previous pad page">‹</button><span>1 / 2</span><button type="button" aria-label="Next pad page">›</button><button type="button" data-op="stop" aria-description="Stop all samples" aria-label="Stop all samples">■</button><button type="button" data-op="dock" aria-label="'+(child?'Dock SoundPad':'Detach SoundPad')+'">'+(child?'⇥':'↗')+'</button><button type="button" data-op="close" aria-label="Close SoundPad">×</button>';
  const [prevPad,nextPad]=pager.querySelectorAll("button"),pageLabel=pager.querySelector("span");
  let padPage=0;const padCapacity=8;
  function drawPadPage(){const count=Math.ceil(pads.length/padCapacity);padPage=Math.max(0,Math.min(count-1,padPage));pads.forEach((b,i)=>{b.hidden=i<padPage*padCapacity||i>=(padPage+1)*padCapacity;});prevPad.disabled=padPage===0;nextPad.disabled=padPage===count-1;pageLabel.textContent=(padPage+1)+" / "+count;}
@@ -47,12 +50,12 @@
      const kind=key.dataset.hwKind,isPfl=kind==="pfl";
      key.disabled=f.channel==="0"||(isPfl&&(!f.pflAvailable||!f.pflSettled));
      key.setAttribute("aria-pressed",String(isPfl?f.pflApplied:f[kind]));
-     if(isPfl)key.title=f.pflAvailable?"PFL · private pre-fader MONITOR audition":"PFL unavailable · independent MONITOR L/R not admitted";
+     if(isPfl)describe(key,f.pflAvailable?"PFL · private pre-fader MONITOR audition":"PFL unavailable · independent MONITOR L/R not admitted");
    }
  }
  let dragging=false,levelTimer=null,settleTimer=null,queued=null,visual=null;
  const meter=lower.querySelector(".meter-box"),meterFills=[...meter.querySelectorAll(".meter-fill")],clip=lower.querySelector(".clip-indicator"),peakLamp=meter.querySelector(".peak");
- clip.removeAttribute("data-action");clip.title="Reset observed clip";clip.setAttribute("aria-label","Reset SoundPad clip indication");
+ clip.removeAttribute("data-action");describe(clip,"Reset observed clip");clip.setAttribute("aria-label","Reset SoundPad clip indication");
  let meterLease="",clipped=false;
  clip.onclick=()=>{clipped=false;clip.classList.remove("clipping");peakLamp.classList.remove("clipping");};
  function paintMeter(f){
@@ -126,17 +129,17 @@
      if(icon.dataset.icon!==p.icon){icon.dataset.icon=p.icon;icon.innerHTML=svg(p.icon);}
      b.classList.toggle("sp-ready",p.ready);const lit=String(p.active||pending.has(i)||p.ready),down=String(pressed.has(i));if(b.dataset.lit!==lit)b.dataset.lit=lit;if(b.dataset.down!==down)b.dataset.down=down;b.classList.toggle("sp-lit",p.active);b.classList.toggle("sp-pending",pending.has(i));b.classList.toggle("sp-down",pressed.has(i));b.classList.toggle("sp-loading",p.loading);
      const title=p.label+(p.active?" · playing":p.loading?" · preparing":p.ready?" · ready":p.loaded?" · waiting for audio device / sample preparation":" · right-click to load");
-     if(b.title!==title){b.title=title;b.setAttribute("aria-label",title);}
+     describe(b,title);if(b.getAttribute("aria-label")!==title)b.setAttribute("aria-label",title);
      if(b.getAttribute("aria-pressed")!==String(p.active))b.setAttribute("aria-pressed",String(p.active));
    });
-   // Diagnostic detail only on hover, never a permanent text row.
-   grid.title=model.error||"";
+   // Diagnostic detail remains accessible without native hover chrome.
+   describe(grid,model.error||"");
  }
  function releaseAll(){pressed.clear();pointerIds.clear();keys.clear();paint();}
  function hit(i){pressed.add(i);paint();const command=vm.trigger(model,i);
    if(command&&native){const requestId="soundpad-trigger-"+viewId+"-"+(++serial);pending.set(i,{id:requestId,epoch:model.epoch,generation:model.pads[i].generation,sequence:null,deadline:performance.now()+1500});expirePending();backend.emitEvent("arMixAction",{...command,requestId});}
    else if(native&&!model.pads[i].loaded&&!model.pads[i].loading)send("soundPadLoad",{pad:i});
-   else pads[i].title=model.pads[i].loading?"Preparing sample…":"Sample not ready";
+   else describe(pads[i],model.pads[i].loading?"Preparing sample…":"Sample not ready");
  }
  function closeMenu(focus=false){const old=menuPad;menuPad=-1;menu.hidden=true;menu.replaceChildren();if(focus&&old>=0)pads[old].focus();}
  function menuButton(label,fn){const b=document.createElement("button");b.type="button";b.textContent=label;b.onclick=fn;menu.append(b);return b;}
@@ -144,14 +147,14 @@
    closeMenu();menuPad=i;const p=model.pads[i];menu.hidden=false;
    menuButton(p.loaded?"Replace sample…":"Load sample…",()=>{closeMenu(true);send("soundPadLoad",{pad:i});});
    menuButton("Rename…",()=>{menu.replaceChildren();const input=document.createElement("input");input.maxLength=64;input.value=p.label;input.setAttribute("aria-label","Pad name");menu.append(input);const apply=()=>{const value=input.value.trim();if(value){send("soundPadRename",{pad:i,value});closeMenu(true);}};menuButton("Apply",apply);input.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();apply();}};input.focus();input.select();});
-   menuButton("Change icon…",()=>{menu.replaceChildren();const icons=document.createElement("div");icons.className="sp-icons";for(const name of vm.icons){const b=document.createElement("button");b.type="button";b.title=name;b.setAttribute("aria-label",name);b.innerHTML=svg(name);b.onclick=()=>{send("soundPadIcon",{pad:i,value:name});closeMenu(true);};icons.append(b);}menu.append(icons);icons.firstChild?.focus();});
+   menuButton("Change icon…",()=>{menu.replaceChildren();const icons=document.createElement("div");icons.className="sp-icons";for(const name of vm.icons){const b=document.createElement("button");b.type="button";b.setAttribute("aria-label",name);b.innerHTML=svg(name);b.onclick=()=>{send("soundPadIcon",{pad:i,value:name});closeMenu(true);};icons.append(b);}menu.append(icons);icons.firstChild?.focus();});
    menuButton("Change color…",()=>{
      menu.replaceChildren();
      const colors=document.createElement("div");colors.className="sp-colors";
      const current=vm.colorFor(p,i);
      const input=document.createElement("input");input.type="text";input.maxLength=7;input.value=current;input.setAttribute("aria-label","Pad color (hex)");
      const apply=value=>{if(!vm.validColor(value)||!value){input.setCustomValidity("Use #RRGGBB");input.reportValidity();return;}send("soundPadColor",{pad:i,value:value.toLowerCase()});closeMenu(true);};
-     for(const color of vm.palette){const swatch=document.createElement("button");swatch.type="button";swatch.title=color;swatch.setAttribute("aria-label","Color "+color);swatch.setAttribute("aria-pressed",String(color.toLowerCase()===current.toLowerCase()));swatch.style.setProperty("--swatch",color);swatch.onclick=()=>apply(color);colors.append(swatch);}
+     for(const color of vm.palette){const swatch=document.createElement("button");swatch.type="button";swatch.setAttribute("aria-label","Color "+color);swatch.setAttribute("aria-pressed",String(color.toLowerCase()===current.toLowerCase()));swatch.style.setProperty("--swatch",color);swatch.onclick=()=>apply(color);colors.append(swatch);}
      menu.append(colors,input);input.oninput=()=>input.setCustomValidity("");input.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();apply(input.value.trim());}};
      menuButton("Apply",()=>apply(input.value.trim()));
      menuButton("Default color",()=>{send("soundPadColor",{pad:i,value:""});closeMenu(true);});
