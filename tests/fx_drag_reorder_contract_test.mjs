@@ -153,7 +153,8 @@ test('isolated cold startup restores only after worker preparation and never aut
  assert.match(restore,/auto currentStamp=live\.sessionCheckpointStamp\(\);/);
  assert.match(restore,/stamp==currentStamp&&workspace==safe->workspaceGeneration_/);
  assert.match(restore,/epoch==live\.dryRoutingLabEpoch\(\)&&safe->mixerSessionRecoveryPending_/);
- assert.match(restore,/!live\.allOutputsDisarmed\(\)/);
+ assert.match(restore,/epoch==live\.dryRoutingLabEpoch\(\)&&safe->mixerSessionRecoveryPending_&&\s*live\.allOutputsDisarmed\(\)&&/);
+ assert.match(restore,/if\(failure.isEmpty\(\)&&\(!ownsBinding\|\|/);
  assert.match(restore,/plan\.replacePristineStartup,nullptr,plan\.bindingMode,&factory/);
  assert.match(restore,/const auto result=finish\(failure\)/);
  assert.match(restore,/startupIsolatedRestorePending_=true;\s*mixerSessionRecoveryPending_=true;/);
