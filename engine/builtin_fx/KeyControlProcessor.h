@@ -73,11 +73,12 @@ public:
     }
     bool pollCompletion(Completion& out) noexcept {
         if(!settleControlEdit(completion_.pop(out)))return false;
-        if(out.applied)accepted_=out.semitones;
+        if(out.applied){accepted_=out.semitones;++acceptedRevision_;}
         else out.semitones=accepted_;
         return true;
     }
     int acceptedKey() const noexcept {return accepted_;}
+    std::uint64_t acceptedRevision() const noexcept {return acceptedRevision_;}
     bool stateSnapshotQuiescent() const noexcept override {return controlEditsSettled();}
     bool supportsLiveStateSnapshot() const noexcept override {return true;}
     void getStateInformation(juce::MemoryBlock& out) override {
@@ -102,6 +103,7 @@ private:
     FxSpsc<Completion,4> completion_;
     static_assert(std::atomic<bool>::is_always_lock_free);
     std::atomic<bool> fault_{false};
+    std::uint64_t acceptedRevision_=0;
     int accepted_=0;double rate_=0.;
     bool ready_=false,sealed_=false;
 };

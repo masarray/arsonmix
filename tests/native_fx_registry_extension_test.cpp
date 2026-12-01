@@ -782,7 +782,12 @@ static void verifyKeyControlCandidateLease() {
     using K=armix::builtin_fx::KeyControlProcessor;
     using Lease=armix::mixer::LiveChannelFxGraph::FxInstance;
     // Test through the real prepared host lease without production admission.
+#if defined(ARMIX_NATIVE_KEYCONTROL_CANDIDATE)
+    const auto* descriptor=armix::builtin_fx::findNativeBuiltInFx(K::catalogIdentity);
+    assert(descriptor&&descriptor->showInPicker&&descriptor->minimumLiveRate==44100.);
+#else
     assert(!armix::builtin_fx::findNativeBuiltInFx(K::catalogIdentity));
+#endif
     assert(!prepareNativeBuiltInFx<K>(32000.,128,nullptr,0));
     constexpr int block=128,rate=48000;
     auto p=prepareNativeBuiltInFx<K>(rate,block,nullptr,0);
@@ -809,7 +814,7 @@ static void verifyKeyControlCandidateLease() {
     assert(k->acceptedKey()==0&&!lease.tryCaptureState(saved));
     l.fill(0);r.fill(0);lease.render(l.data(),r.data(),block);
     assert(k->pollCompletion(ack)&&ack.requestId==1&&ack.applied&&ack.semitones==3);
-    assert(k->acceptedKey()==3&&lease.tryCaptureState(saved)&&saved.getSize()==8);
+    assert(k->acceptedKey()==3&&k->acceptedRevision()==1&&lease.tryCaptureState(saved)&&saved.getSize()==8);
     auto restored=prepareNativeBuiltInFx<K>(rate,block,saved.getData(),int(saved.getSize()));
     auto* restoredK=dynamic_cast<K*>(restored.get());
     assert(restoredK&&restoredK->acceptedKey()==3);

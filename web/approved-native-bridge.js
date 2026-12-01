@@ -60,7 +60,8 @@
       ArSonMixNativeVocalThrow:"#mxNativeVocalThrow",
       ArSonMixNativeSonKu:"#mxNativeSonKu",
       ArSonMixNativeDeEzzer:"#mxNativeDeEzzerHost",
-      ArSonMixNativeEnhancer:"#mxNativeEnhancerHost"
+      ArSonMixNativeEnhancer:"#mxNativeEnhancerHost",
+      ArSonMixNativeKeyControl:"#mxNativeKeyControlHost"
     });
     const roots=Object.values(selectors).join(",");
     const headers=".mx-peq-title,.mx-comp-head,.mx-ducker-head,.mx-geq31-head,"+
@@ -129,6 +130,7 @@
         if(!root.isConnected){bypassOwners.delete(root);continue;}
         if(root.hidden)continue;
         if(root.id==="mxNativeEnhancerHost"){window.ArSonMixNativeEnhancer?.refreshPower?.();continue;}
+        if(root.id==="mxNativeKeyControlHost"){window.ArSonMixNativeKeyControl?.refreshPower?.();continue;}
         let presentationLease=lease;
         // Harmonice already has an explicit same-channel successor/MOVE
         // recovery contract. Reuse its accepted graph location; never

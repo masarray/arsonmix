@@ -34,6 +34,7 @@ ADAPTER_MARKER = ('<script defer src="assets/approved-native-contract.js"></scri
                   '<script defer src="assets/approved-native-bridge.js"></script>\n'
                   '<script defer src="assets/anti-noiz-native.js"></script>\n'
                   '<script defer src="assets/enhancer-native.js"></script>\n'
+                  '<script defer src="assets/keycontrol-native-host.js"></script>\n'
                   '<script defer src="assets/mixer-native-limiter.js"></script>\n'
                   '<script defer src="assets/midi-view-model.js"></script>\n'
                   '<script defer src="assets/midi-manager.js"></script>\n'

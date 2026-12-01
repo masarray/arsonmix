@@ -1490,6 +1490,14 @@ private:
     };
     // CONTROL only: one in-flight edit per actual processor, not one per FX type.
     std::vector<PendingNativeEnhancer> pendingNativeEnhancers_;
+    struct PendingNativeKeyControl {
+        armix::mixer::LiveChannelFxGraph::InstanceLease owner;
+        armix::builtin_fx::NativeFxControlRequest request;
+        std::uint64_t sequence=0;
+        juce::uint32 started=0;
+        bool timeoutNotified=false;
+    };
+    std::vector<PendingNativeKeyControl> pendingNativeKeyControls_;
     struct PendingNativeHarmony {
         armix::mixer::LiveChannelFxGraph::InstanceLease owner;
         juce::String request,channelId,deviceEpoch,revision,instanceId;
@@ -6823,6 +6831,46 @@ private:
             return true;
         });
     }
+    auto keyControlLease(const armix::builtin_fx::NativeFxControlRequest& r) {
+        return r.valid&&!r.unbound?engine_.leaseNativeVst3Editor(r.epoch,r.revision,
+            armix::mixer::ChannelId{r.channel},static_cast<std::size_t>(r.slot),
+            r.rawInstance.toString()):armix::mixer::LiveChannelFxGraph::InstanceLease{};
+    }
+    void emitKeyControlReply(const char* event,const armix::builtin_fx::NativeFxControlRequest& r,
+                             bool ok,const armix::builtin_fx::KeyControlProcessor* proc=nullptr) {
+        auto o=std::make_unique<juce::DynamicObject>();
+        o->setProperty("requestId",r.request);o->setProperty("channelId",r.rawChannel.toString());
+        o->setProperty("deviceEpoch",r.rawEpoch.toString());o->setProperty("graphRevision",r.rawRevision.toString());
+        o->setProperty("instanceId",r.rawInstance.toString());o->setProperty("slot",r.slot);
+        o->setProperty("ok",ok);
+        if(proc){
+            auto snapshot=std::make_unique<juce::DynamicObject>();
+            snapshot->setProperty("semitones",proc->acceptedKey());
+            snapshot->setProperty("revision",juce::String(std::to_string(proc->acceptedRevision())));
+            snapshot->setProperty("busy",!proc->stateSnapshotQuiescent());
+            o->setProperty("snapshot",juce::var(snapshot.release()));
+        }
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,juce::var(o.release()));
+    }
+    void servicePendingNativeKeyControl() {
+        std::erase_if(pendingNativeKeyControls_,[this](auto& p){
+            auto* proc=dynamic_cast<armix::builtin_fx::KeyControlProcessor*>(p.owner->processor.get());
+            armix::builtin_fx::KeyControlProcessor::Completion ack{};
+            const bool completed=proc&&proc->pollCompletion(ack);
+            const bool current=proc&&keyControlLease(p.request)==p.owner;
+            if(!completed&&current){
+                if(!p.timeoutNotified&&juce::Time::getMillisecondCounter()-p.started>=3000u){
+                    p.timeoutNotified=true;
+                    emitKeyControlReply("arMixBuiltinKeyControlAck",p.request,false);
+                }
+                return false;
+            }
+            const bool matched=completed&&current&&ack.applied&&ack.requestId==p.sequence&&!proc->faulted();
+            if(!p.timeoutNotified)
+                emitKeyControlReply("arMixBuiltinKeyControlAck",p.request,matched,matched?proc:nullptr);
+            return true;
+        });
+    }
     // Anti Noiz uses the same exact native lease and one CONTROL producer.
     // No snapshot/ACK is constructed by the browser; telemetry is drained
     // only here on CONTROL, never from audio-owned fields.
@@ -10977,6 +11025,33 @@ private:
             return;
         }
 
+        if(action=="nativeKeyControlSnapshot"||action=="nativeKeyControlSet") {
+            using namespace armix::builtin_fx;
+            const auto request=NativeFxControlRequest::parse(args,LiveDryRoutingLab::maxFxPerLane);
+            auto owner=keyControlLease(request);
+            auto* proc=owner?dynamic_cast<KeyControlProcessor*>(owner->processor.get()):nullptr;
+            if(proc&&!proc->isReady())proc=nullptr;
+            const bool pending=std::any_of(pendingNativeKeyControls_.begin(),pendingNativeKeyControls_.end(),
+                [&owner](const auto& p){return p.owner==owner;});
+            if(proc&&!pending){KeyControlProcessor::Completion orphan{};(void)proc->pollCompletion(orphan);}
+            if(proc&&proc->faulted())proc=nullptr;
+            if(action=="nativeKeyControlSnapshot"){
+                emitKeyControlReply("arMixBuiltinKeyControlSnapshot",request,proc!=nullptr,proc);
+                return;
+            }
+            const auto semitones=args.getProperty("semitones",{});
+            const auto base=args.getProperty("baseRevision",{});
+            const auto sequence=request.sequence("key-");
+            if(proc&&!pending&&pendingNativeKeyControls_.capacity()<64)pendingNativeKeyControls_.reserve(64);
+            const bool queued=proc&&!pending&&sequence&&pendingNativeKeyControls_.size()<64&&
+                !nativeShowBusy_&&!studioBackupBusy_&&!engine_.independentClockActive()&&
+                semitones.isInt()&&base.isString()&&
+                base.toString()==juce::String(std::to_string(proc->acceptedRevision()))&&
+                proc->queueKey(static_cast<int>(semitones),sequence);
+            if(queued)pendingNativeKeyControls_.push_back({owner,request,sequence,juce::Time::getMillisecondCounter(),false});
+            emitKeyControlReply("arMixBuiltinKeyControlQueue",request,queued);
+            return;
+        }
         if(action=="nativeEnhancerSnapshot"||action=="nativeEnhancerSet") {
             using namespace armix::builtin_fx;
             const auto request=NativeFxControlRequest::parse(args,LiveDryRoutingLab::maxFxPerLane);
@@ -15618,6 +15693,7 @@ private:
         servicePendingNativeDucker();
         servicePendingNativeDeEzzer();
         servicePendingNativeEnhancer();
+        servicePendingNativeKeyControl();
         servicePendingNativeAntiNoiz();
         servicePendingNativeSonKu();
         servicePendingNativeHarmony();

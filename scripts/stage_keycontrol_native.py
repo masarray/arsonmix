@@ -17,4 +17,14 @@ def stage_keycontrol(source: Path, assets: Path) -> Path:
     if target.exists():
         raise ValueError("KeyControl native resource collision")
     target.write_bytes(raw)
+    # The immutable master remains exact; a derived document adds ONLY
+    # the native transport script, never a duplicate face or renderer.
+    suffix = b"</body></html>"
+    if not raw.endswith(suffix):
+        raise ValueError("KeyControl master document suffix changed")
+    entry = b'<script src="keycontrol-native-frame.js"></script>'
+    (assets / "keycontrol-native.html").write_bytes(raw[:-len(suffix)] + entry + suffix)
+    for name in ("frame", "host"):
+        (assets / ("keycontrol-native-" + name + ".js")).write_bytes(
+            (source.parent / ("native-" + name + ".js")).read_bytes())
     return target
