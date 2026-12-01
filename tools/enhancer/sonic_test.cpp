@@ -40,7 +40,25 @@ int main(){
   require(h2>-45&&h2<-12&&h2hi>-55&&h2hi<-12,"meaningful bounded harmonic contribution");
   require(quietH2>-65&&loudH2<-10,"level context");
   require(alias<-62,"18k second-harmonic fold bound");
-  auto in=tone(fs,80,.9f,Parameters{});float peak=0;for(float v:in){require(std::isfinite(v),"finite hot");peak=std::max(peak,std::abs(v));}require(peak>1,"no hidden ceiling");
+  Parameters maxed{1,1,1,1,1,0,true};
+  for(double hz:{40.,60.,80.,120.,220.,1000.}){
+   auto hot=tone(fs,hz,.99f,maxed);
+   for(float v:hot)require(std::isfinite(v)&&std::abs(v)<=1.000001f,"Smart residual headroom");
+  }
+  std::vector<float> l(8192),r(8192);
+  for(std::size_t i=0;i<l.size();++i){
+   l[i]=.72f*float(std::sin(2*pi*63*i/fs))+.27f*float(std::sin(2*pi*1900*i/fs));
+   r[i]=.9f*float(std::sin(2*pi*97*i/fs));
+  }
+  Core linked;require(linked.prepare(fs,2,maxed),"linked prepare");
+  require(linked.process(l.data(),r.data(),l.size()),"linked hot transient");
+  for(std::size_t i=0;i<l.size();++i)require(std::abs(l[i])<=1.000001f&&std::abs(r[i])<=1.000001f,"stereo linked sample headroom");
+  l={1.25f,-1.25f};r={.5f,-.5f};const auto dryL=l,dryR=r;
+  require(linked.process(l.data(),r.data(),l.size())&&l==dryL&&r==dryR,"upstream over preserved");
+  maxed.smart=false;
+  auto in=tone(fs,80,.9f,maxed);float peak=0;
+  for(float v:in){require(std::isfinite(v),"finite hot");peak=std::max(peak,std::abs(v));}
+  require(peak>1,"Smart off has no hidden ceiling");
  }
  std::puts("PASS E2 spectral lane authority and high-frequency fold probe (not exhaustive alias qualification)");
 }

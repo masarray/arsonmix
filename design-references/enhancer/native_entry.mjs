@@ -48,7 +48,7 @@ function open(track,slot){
   native:true,powerState:()=>{
    const c=current();
    if(a.powerPending&&c&&(c.enabled===a.powerPending.expected||performance.now()-a.powerPending.at>8000))a.powerPending=null;
-   return {enabled:!!c?.enabled,canToggle:!!c?.canToggle&&!a.powerPending};
+   return {enabled:!!c?.enabled,available:!!c,rackBypassed:!!c&&!c.canToggle,canToggle:!!c?.canToggle&&!a.powerPending};
   },
   togglePower:()=>{
    const c=current();if(!c?.canToggle||a.powerPending)return;

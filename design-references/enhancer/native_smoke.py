@@ -52,6 +52,14 @@ with tempfile.TemporaryDirectory() as tmp:
    assert host.locator(".unit").evaluate("(e)=>e.dataset.enabled==='true'")
    assert page.evaluate("getComputedStyle(document.getElementById('mixer')).width==='100px'")
    assert host.locator(".led-segment").count()==126
+   def chrome(state,color):
+    power=host.locator("#power")
+    assert power.get_attribute("data-fx-state")==state
+    assert power.evaluate("(e)=>{const s=getComputedStyle(e);return [s.width,s.height,s.color,s.opacity]}")==["26px","24px",color,"1"]
+    assert power.evaluate("(e)=>getComputedStyle(e).backgroundImage.startsWith('linear-gradient')")
+   chrome("on","rgb(118, 240, 185)")
+   assert host.locator("#close").evaluate("(e)=>{const s=getComputedStyle(e),p=getComputedStyle(e,'::after');return s.width==='24px'&&s.height==='24px'&&s.fontSize==='0px'&&p.backgroundImage.includes('data:image/svg+xml')}")
+   assert host.locator(".brand b").evaluate("(e)=>getComputedStyle(e).fontFamily.includes('Georgia')")
    host.locator("#amount button").press("End")
    page.wait_for_function("fixture.params().amount===1")
    page.wait_for_function("document.getElementById('mxNativeEnhancerHost').shadowRoot.querySelector('#amount output')?.textContent==='100%'")
@@ -59,6 +67,7 @@ with tempfile.TemporaryDirectory() as tmp:
    # No optimistic blackout before canonical graph readback.
    page.wait_for_function("fixture.fx.bypassed===true")
    page.wait_for_function("document.getElementById('mxNativeEnhancerHost').shadowRoot.querySelector('.unit').dataset.enabled==='false'")
+   chrome("off","rgb(233, 155, 159)")
    assert host.locator(".read").first.evaluate("(e)=>getComputedStyle(e).visibility==='hidden'")
    assert host.locator("#meter-l").evaluate("(e)=>getComputedStyle(e).visibility==='hidden'")
    assert host.locator(".tube-light").first.evaluate("(e)=>getComputedStyle(e).opacity==='0'")
@@ -68,6 +77,7 @@ with tempfile.TemporaryDirectory() as tmp:
    page.evaluate("fixture.row.fxRackBypassed=true;ArSonMixNativeEnhancer.refreshPower()")
    assert host.locator(".unit").evaluate("(e)=>e.dataset.enabled==='false'")
    assert host.locator("#power").is_disabled()
+   chrome("rack-off","rgb(240, 196, 131)")
    page.evaluate("fixture.row.fxRackBypassed=false;ArSonMixNativeEnhancer.refreshPower()")
    assert host.locator(".unit").evaluate("(e)=>e.dataset.enabled==='true'")
    # Changing unrelated graph revision must not reset the same exact insert.

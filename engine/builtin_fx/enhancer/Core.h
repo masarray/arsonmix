@@ -137,6 +137,19 @@ class Core final {
              + g_.body*bp*(.29f*t.body+.38f*t.chest+.065f*t.pres)
              + g_.detail*(.33f*t.pres+hp*(.78f*t.clarity+.90f*t.air+1.28f*highTexture*(1.f+.28f*motion)));
     }
+    // Smart headroom acts only on enhancement, not dry PCM or explicit trim.
+    // Stereo-linked soft knee plus an instantaneous residual budget.
+    float residualPermission(float l,float r,float wl,float wr) const noexcept {
+        if(g_.smart==0.f||g_.amount==0.f)return 1.f;
+        const float dryPeak=std::max(std::abs(l),std::abs(r));
+        const float wetPeak=g_.amount*std::max(std::abs(wl),std::abs(wr));
+        if(wetPeak==0.f)return 1.f;
+        const float k=unit((peak_-.60f)*2.5f);
+        const float knee=1.f-k*k*(3.f-2.f*k);
+        const float budget=std::max(0.f,1.f-dryPeak);
+        const float safe=wetPeak>budget?std::min(knee,budget/wetPeak):knee;
+        return 1.f-g_.smart*(1.f-safe);
+    }
     float finish(float dry,float wet) const noexcept {
         if(g_.amount==0&&g_.trim==1)return dry;
         const float y=(dry+g_.amount*wet)*g_.trim;
@@ -195,11 +208,13 @@ public:
             const Taps a=tap(lanes_[0],dl),b=channels_==2?tap(lanes_[1],dr):a;
             context(dl,dr,a,b);
             const float wl=residual(lanes_[0],a);
-            if(channels_==1){left[i]=finish(l,wl);continue;}
+            if(channels_==1){left[i]=finish(l,wl*residualPermission(l,l,wl,wl));continue;}
             const float wr=residual(lanes_[1],b);
             const float sd=.5f*(dl-dr);
             const float side=(.46f*sideBand_.tick(sd)+.35f*sideAir_.tick(sd))*g_.width*(1.f-g_.smart*(1.f-widthPermission_));
-            left[i]=finish(l,wl+side);right[i]=finish(r,wr-side);
+            const float wetL=wl+side,wetR=wr-side;
+            const float permission=residualPermission(l,r,wetL,wetR);
+            left[i]=finish(l,wetL*permission);right[i]=finish(r,wetR*permission);
         }
         return true;
     }

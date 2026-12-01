@@ -10,6 +10,10 @@ def stage_enhancer(assets):
     markup=re.search(r'<section class="unit".*?</section><div id="closed-preview"',text(source/"index.html"),re.S).group(0).rsplit('<div id="closed-preview"',1)[0]
     markup=markup.replace('class="head"','class="head enhancer-header"').replace('ArSonMix Enhancer design preview','ArSonMix Enhancer').replace('Illustrative stereo output meter, not live audio','Native stereo output sample-peak meter')
     shared="\n".join(text(seed/name) for name in ("mixer-contextual-buttons.css","mixer-meter-display.css","mixer-fx-rack.css"))
+    # Adapt canonical document selectors to the existing native shadow scope.
+    # Keep all shared declarations, colors, geometry and icon unchanged.
+    shared=shared.replace(":is(.app,body) :is(",":is(.app,body,.enhancer-shell) :is(")
+    shared=shared.replace("body :is(.mx-peq-global,",":is(body,.enhancer-shell) :is(.mx-peq-global,")
     own=text(source/"enhancer.css")
     fonts="\n".join(re.findall(r'@font-face\{[^}]*\}',own))
     own=re.sub(r'@font-face\{[^}]*\}','',own)
