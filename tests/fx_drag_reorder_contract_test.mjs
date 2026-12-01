@@ -94,7 +94,7 @@ test('isolated VST3 qualification uses the existing production transaction, not 
  const proxy=readFileSync('src/RuntimeVst3GraphProcessor.h','utf8');
  assert.match(engine,/getEnvironmentVariable\(\s*"ARSONMIX_QUALIFY_RUNTIME_VST3",\{\}\)=="1"/);
  const start=engine.indexOf('beginQualifiedRuntimeInsert(');
- const stop=engine.indexOf('void serviceQualifiedRuntimeProcessors()',start);
+ const stop=engine.indexOf('void serviceQualifiedRuntimeProcessors(',start);
  assert.ok(start>=0&&stop>start);
  const admission=engine.slice(start,stop);
  assert.match(admission,/DescriptionCache\{\}\.find\(path,uid,expectedName\)/);
