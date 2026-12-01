@@ -543,3 +543,14 @@
   }
  });
 })();
+
+/* SoundPad is an additive module on the approved console. Keep the exact
+   canonical HTML assembly and existing controls, as with the Player loader. */
+(()=>{
+  "use strict";
+  if(!document.querySelector(".console-body")||!document.querySelector(".command-bar"))return;
+  const base=document.currentScript?.src||document.baseURI;
+  const vm=document.createElement("script");vm.src=new URL("soundpad-view-model.js",base).href;
+  vm.onload=()=>{const view=document.createElement("script");view.src=new URL("soundpad.js",base).href;document.body.append(view);};
+  document.body.append(vm);
+})();

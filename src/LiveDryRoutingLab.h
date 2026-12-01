@@ -2281,6 +2281,27 @@ public:
             outputsDisarmed,beforePublish,1,trustedExistingMain);
     }
 
+    // Canonical SFX channel scalar: no separate SoundPad gain stage.
+    struct SoundPadFaderState {
+        std::uint64_t channel=0,deviceEpoch=0,graphRevision=0;
+        float gain=1.f,pan=0.f;
+        bool operator==(const SoundPadFaderState& o)const noexcept {
+            return channel==o.channel&&deviceEpoch==o.deviceEpoch&&graphRevision==o.graphRevision&&gain==o.gain&&pan==o.pan;
+        }
+    };
+    SoundPadFaderState soundPadFaderState() const noexcept {
+        const auto id=nativePlayerSource(2);
+        const auto* row=id.value?nativeAccepted_.graph.roster.find(id):nullptr;
+        if(!row)return {};
+        return {id.value,epoch(),nativeAccepted_.pcmRevision,row->faderLinear,row->pan};
+    }
+    NativeBusResult ensureNativeSoundPad(bool outputsDisarmed,bool trustedExistingMain,
+            const std::function<bool()>& beforePublish={}) {
+        return createNativeInputChannel(epoch(),nativeAccepted_.pcmRevision,
+            nativeAccepted_.graph.roster.revision(),"SFX",armix::mixer::ProcessingFormat::stereo,
+            outputsDisarmed,beforePublish,2,trustedExistingMain);
+    }
+
     // Product Console: a NEW stable ChannelId input, not a fixed M4 ordinal
     // or an unowned JS strip. Starts unpatched and silent. Structural graph,
     // old vendor FX leases and MAIN routing publish as ONE control transaction.
@@ -2564,8 +2585,9 @@ public:
             armix::mixer::ChannelId channel,int physicalLeft,
             int physicalRight,bool stereo,bool outputsDisarmed=false,
             const std::function<bool()>& beforePublish={},
-            bool musicPlayer=false) {
+            std::uint64_t virtualDeckId=0) {
         using namespace armix::mixer;
+        const bool musicPlayer=virtualDeckId!=0;
         NativeBusResult reply{};
         reply.pcmRevision=nativeAccepted_.pcmRevision;
         reply.rosterRevision=nativeAccepted_.graph.roster.revision();
@@ -2583,7 +2605,7 @@ public:
         // PLAYER A is an internal stereo PCM decoder, NOT a device ordinal.
         // The one accepted ChannelId source transaction replaces (never
         // sums with) the physical source on the requested INPUT channel.
-        if(musicPlayer && (physicalLeft!=-1 || physicalRight!=-1 || !stereo)) {
+        if(virtualDeckId>2 || (musicPlayer && (physicalLeft!=-1 || physicalRight!=-1 || !stereo))) {
             reply.error="PLAYER_SOURCE_REQUIRES_INTERNAL_STEREO";return reply;
         }
         const bool disconnect=!musicPlayer&&!stereo&&
@@ -2596,16 +2618,16 @@ public:
             auto request=nativeAccepted_.graph.request;
             auto& inputs=request.sources;
             inputs.erase(std::remove_if(inputs.begin(),inputs.end(),
-                [channel,musicPlayer](const auto& p) {
+                [channel,musicPlayer,virtualDeckId](const auto& p) {
                     // The decoder is pulled once per audio callback. Never
                     // leave a second PLAYER A source attached to MUSIC/MAIN.
                     return p.id==channel ||
                         (musicPlayer && p.kind==DynamicSourceKind::playerDeck &&
-                         p.deckId==1);
+                         p.deckId==virtualDeckId);
                 }),inputs.end());
             if(musicPlayer) {
                 inputs.push_back({channel,-1,-1,true,
-                    DynamicSourceKind::playerDeck,1});
+                    DynamicSourceKind::playerDeck,virtualDeckId});
             } else if(!disconnect) {
                 DynamicSourcePatch patch;
                 patch.id=channel;patch.inputL=l;patch.inputR=stereo?r:-1;

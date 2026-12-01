@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Presentation only; native accepted PCM state is authoritative.
+(function(root,factory){const api=factory();if(typeof module==="object"&&module.exports)module.exports=api;if(root)root.ArSonSoundPadVM=api;})(typeof globalThis==="object"?globalThis:undefined,function(){
+ "use strict";
+ const id=v=>typeof v==="string"&&/^(0|[1-9][0-9]{0,19})$/.test(v)&&BigInt(v)<=18446744073709551615n;
+ const icons=Object.freeze(["wave","laugh","clap","horn","bell","star","heart","drum"]);
+ const empty=()=>({revision:"0",epoch:"0",applied:"0",routed:false,detached:false,error:"",fader:{channel:"0",deviceEpoch:"0",graphRevision:"0",db:0},pads:Array.from({length:16},(_,i)=>({id:i,label:"Pad "+(i+1),icon:"wave",gain:.25,loaded:false,ready:false,loading:false,active:false,generation:"0",lastTrigger:"0"}))});
+ function accept(old,raw){
+   if(!raw||!id(raw.epoch)||!id(raw.revision)||!id(raw.applied)||!Array.isArray(raw.pads)||raw.pads.length!==16||BigInt(raw.epoch)<BigInt(old.epoch)||BigInt(raw.revision)<BigInt(old.revision))return old;
+   if(!raw.pads.every((p,i)=>p&&p.id===i&&typeof p.label==="string"&&p.label.length<=64&&icons.includes(p.icon)&&id(p.generation)&&id(p.lastTrigger)&&Number.isFinite(p.gain)&&p.gain>=0&&p.gain<=1))return old;
+   const f=raw.fader;const fader=f&&id(f.channel)&&id(f.deviceEpoch)&&id(f.graphRevision)&&Number.isFinite(f.db)&&f.db>=-60&&f.db<=10?{...f}:empty().fader;
+   return {fader,epoch:raw.epoch,revision:raw.revision,applied:raw.applied,routed:raw.routed===true,detached:raw.detached===true,error:typeof raw.error==="string"?raw.error.slice(0,256):"",pads:raw.pads.map(p=>({...p,loaded:p.loaded===true,ready:p.ready===true,loading:p.loading===true,active:p.active===true}))};
+ }
+ function trigger(model,i){const p=model.pads[i];return p?.ready?{action:"soundPadTrigger",pad:i,epoch:model.epoch,generation:p.generation}:null;}
+ // Same calibrated travel as the current canonical mixer (parity test below).
+ const taper=Object.freeze([[-60,0],[-48,15],[-36,27],[-24,39],[-12,54],[-6,65],[0,77],[6,92],[10,100]]);
+ function convert(v,from,to){v=Math.max(taper[0][from],Math.min(taper.at(-1)[from],Number(v)));for(let i=1;i<taper.length;i++){const a=taper[i-1],b=taper[i];if(v<=b[from])return a[to]+(v-a[from])*(b[to]-a[to])/(b[from]-a[from]);}return taper.at(-1)[to];}
+ const toTravel=db=>convert(db,0,1),fromTravel=pct=>convert(pct,1,0);
+ function geometry(width,height,total=16){const gap=4,min=49;const cols=Math.max(1,Math.min(4,Math.floor((width+gap)/(min+gap))));const size=Math.max(1,(width-(cols-1)*gap)/cols);const rows=Math.max(1,Math.floor((height+gap)/(size+gap)));return {cols,capacity:Math.min(total,cols*rows)};}
+ function faderIntent(model,db){const f=model.fader;return f.channel!=="0"&&Number.isFinite(db)&&db>=-60&&db<=10?{action:"soundPadFader",channel:f.channel,deviceEpoch:f.deviceEpoch,graphRevision:f.graphRevision,db}:null;}
+ return Object.freeze({empty,accept,trigger,icons,taper,toTravel,fromTravel,geometry,faderIntent});
+});

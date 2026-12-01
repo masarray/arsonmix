@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "LiveAudioEngine.h"
+#include <juce_audio_utils/juce_audio_utils.h>
+#include <future>
+#include <chrono>
+#include <cmath>
+#include <array>
+
+namespace armix::soundpad {
+// One worker result at a time, with 32 MiB reserved independently of the
+// runtime's 96 MiB ownership budget. No IO or resampling in the callback.
+class NativeSoundPadController final {
+public:
+    using Runtime=LiveAudioEngine::SoundPadRuntime;
+    static constexpr auto padCount=Runtime::padCount;
+    explicit NativeSoundPadController(LiveAudioEngine& engine,juce::File bank)
+        : engine_(engine),bank_(std::move(bank)) {}
+    void restore() {
+        if(!bank_.existsAsFile())return;
+        if(bank_.getSize()>65536){error_="SoundPad bank too large; original preserved";writable_=false;return;}
+        auto doc=juce::JSON::parse(bank_.loadFileAsString());
+        const auto rows=doc.getProperty("pads",{});const auto* a=rows.getArray();
+        if(doc.getProperty("schema","").toString()!="arsonmix.soundpad.v1"||!a||(a->size()!=8&&a->size()!=static_cast<int>(padCount))){
+            error_="Invalid SoundPad bank; original preserved";writable_=false;return;
+        }
+        auto next=pads_;
+        for(int i=0;i<a->size();++i){
+            const auto& row=(*a)[i];if(!row.isObject()){writable_=false;error_="Invalid SoundPad bank";return;}
+            const auto path=row.getProperty("file","").toString();
+            const auto label=row.getProperty("label","").toString();
+            const auto icon=row.getProperty("icon","").toString();
+            const auto rawGain=row.getProperty("gain",.25);
+            const auto gain=static_cast<float>(rawGain);
+            if(path.length()>4096||(!path.isEmpty()&&!juce::File::isAbsolutePath(path))||
+               label.length()>64||!validIcon(icon)||!std::isfinite(gain)||gain<0.f||gain>1.f){
+                writable_=false;error_="Invalid SoundPad bank; original preserved";return;
+            }
+            next[static_cast<std::size_t>(i)].file=path.isEmpty()?juce::File{}:juce::File(path);
+            next[static_cast<std::size_t>(i)].label=label;
+            next[static_cast<std::size_t>(i)].icon=icon;
+            next[static_cast<std::size_t>(i)].gain=gain;
+        }
+        pads_=std::move(next);changed();
+    }
+    bool load(std::size_t pad,const juce::File& file) {
+        if(pad>=padCount||file==juce::File{})return false;
+        if(load_.valid()){setError("Another sample is preparing");return false;}
+        if(!start(pad,file,true)){setError("Choose an active audio device first");return false;}
+        return true;
+    }
+    bool command(const juce::String& action,const juce::var& request,bool allowTrigger) {
+        if(action=="soundPadFader"){
+            const auto f=engine_.soundPadFaderState();
+            const auto raw=request.getProperty("db",{});
+            if(!f.channel||request.getProperty("channel","").toString()!=decimal(f.channel)||
+               request.getProperty("deviceEpoch","").toString()!=decimal(f.deviceEpoch)||
+               request.getProperty("graphRevision","").toString()!=decimal(f.graphRevision)||
+               !(raw.isDouble()||raw.isInt())||
+               !engine_.setSoundPadFader(f.channel,f.deviceEpoch,f.graphRevision,static_cast<float>(raw))){
+                setError("SoundPad channel changed; retry level");return false;
+            }
+            setError({});changed();return true;
+        }
+        if(action=="soundPadStopAll"){engine_.soundPadStopAll();return true;}
+        const auto raw=request.getProperty("pad",{});
+        if(!raw.isInt()||static_cast<int>(raw)<0||static_cast<int>(raw)>=static_cast<int>(padCount)){setError("Invalid pad");return false;}
+        const auto i=static_cast<std::size_t>(static_cast<int>(raw));auto& p=pads_[i];
+        if(action=="soundPadTrigger"){
+            if(!allowTrigger){setError("Output stopped or mixer busy");return false;}
+            if(!ready(i)||request.getProperty("epoch","").toString()!=decimal(engine_.soundPadEpoch())||
+               request.getProperty("generation","").toString()!=decimal(p.generation)){
+                setError("Sample not ready");return false;
+            }
+            if(!engine_.soundPadCanTrigger()){
+                const auto error=engine_.prepareSoundPadRoute();
+                if(error.isNotEmpty()){setError(error);return false;}
+            }
+            const auto r=engine_.soundPadTrigger(i,p.generation,p.gain);
+            if(r.result!=Runtime::Result::accepted){setError("Trigger rejected; retry when ready");return false;}
+            lastAdmittedSequence_=r.sequence;setError({});return true;
+        }
+        if(action=="soundPadStop"){
+            if(engine_.soundPadStop(i).result!=Runtime::Result::accepted){setError("Stop queue busy; use Stop All");return false;}
+            return true;
+        }
+        if(action=="soundPadClear"){
+            if(load_.valid()&&jobPad_==i){setError("Sample preparing; retry Clear");return false;}
+            if(engine_.soundPadClear(i).result!=Runtime::Result::accepted){setError("Clear queue busy");return false;}
+            p=Pad{};dirty();return true;
+        }
+        if(action=="soundPadRename"){
+            const auto v=request.getProperty("value",{});if(!v.isString())return false;
+            const auto name=v.toString().trim();if(name.isEmpty()||name.length()>64)return false;
+            if(p.label!=name){p.label=name;dirty();}return true;
+        }
+        if(action=="soundPadIcon"){
+            const auto icon=request.getProperty("value","").toString();
+            if(!validIcon(icon))return false;
+            if(p.icon!=icon){p.icon=icon;dirty();}return true;
+        }
+        if(action=="soundPadGain"){
+            const auto rawGain=request.getProperty("value",{});
+            if(!(rawGain.isDouble()||rawGain.isInt()))return false;
+            const auto gain=static_cast<float>(rawGain);
+            if(!std::isfinite(gain)||gain<0.f||gain>1.f)return false;
+            if(p.gain!=gain){p.gain=gain;dirty();}return true;
+        }
+        return false;
+    }
+    // Existing CONTROL timer, no new UI or RT polling timer.
+    void service() {
+        const auto ep=engine_.soundPadEpoch();
+        if(lastEpoch_!=ep){lastEpoch_=ep;changed();}
+        if(load_.valid()&&load_.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+            try {
+                auto r=load_.get();auto& p=pads_[jobPad_];
+                if(r.error.isNotEmpty())setError(r.error);
+                else if(jobEpoch_!=ep||jobRate_!=engine_.soundPadRate())setError("Audio device changed; sample preserved");
+                else {
+                    const auto receipt=engine_.soundPadAssign(jobPad_,r.clip,jobEpoch_,jobRate_);
+                    if(receipt.result!=Runtime::Result::accepted)setError("PCM budget or queue rejected sample; previous assignment preserved");
+                    else {
+                        p.generation=receipt.sequence;p.preparedEpoch=jobEpoch_;
+                        if(jobManual_){p.file=jobFile_;p.label=jobFile_.getFileNameWithoutExtension().substring(0,64);dirty();}
+                        setError({});
+                    }
+                }
+            }catch(...){setError("Sample preparation failed; previous assignment preserved");}
+            changed();
+        }
+        if(!load_.valid()&&engine_.soundPadRate()>0){
+            for(std::size_t i=0;i<padCount;++i){
+                auto& p=pads_[i];
+                if(p.file!=juce::File{}&&p.preparedEpoch!=ep&&p.attemptedEpoch!=ep){
+                    p.attemptedEpoch=ep;start(i,p.file,false);break;
+                }
+            }
+        }
+        Runtime::Status next{};
+        if(engine_.soundPadStatus(next)&&(next.epoch!=status_.epoch||next.applied!=status_.applied||
+           next.active!=status_.active||next.lastTrigger!=status_.lastTrigger)){
+            status_=next;engine_.soundPadCollect();changed();
+        }
+        const auto routed=engine_.soundPadCanTrigger();
+        if(routed!=routed_){if(!routed)engine_.soundPadStopAll();routed_=routed;changed();}
+        const auto fader=engine_.soundPadFaderState();
+        if(!(fader==fader_)){fader_=fader;changed();}
+        serviceSave();
+    }
+    std::uint64_t revision()const noexcept{return revision_;}
+    std::uint64_t lastAdmittedSequence()const noexcept{return lastAdmittedSequence_;}
+    juce::var snapshot(bool detached)const {
+        auto state=std::make_unique<juce::DynamicObject>();
+        state->setProperty("revision",decimal(revision_));
+        state->setProperty("epoch",decimal(engine_.soundPadEpoch()));
+        state->setProperty("applied",decimal(status_.epoch==engine_.soundPadEpoch()?status_.applied:0));
+        state->setProperty("routed",routed_);
+        state->setProperty("detached",detached);
+        state->setProperty("error",error_);
+        const auto f=engine_.soundPadFaderState();auto level=std::make_unique<juce::DynamicObject>();
+        level->setProperty("channel",decimal(f.channel));level->setProperty("deviceEpoch",decimal(f.deviceEpoch));
+        level->setProperty("graphRevision",decimal(f.graphRevision));
+        level->setProperty("db",static_cast<double>(juce::jlimit(-60.f,10.f,juce::Decibels::gainToDecibels(f.gain,-60.f))));
+        state->setProperty("fader",juce::var(level.release()));
+        juce::Array<juce::var> rows;
+        for(std::size_t i=0;i<padCount;++i){
+            const auto& p=pads_[i];auto row=std::make_unique<juce::DynamicObject>();
+            row->setProperty("id",static_cast<int>(i));
+            row->setProperty("label",p.label.isEmpty()?"Pad "+juce::String(static_cast<int>(i+1)):p.label);
+            row->setProperty("icon",p.icon);
+            row->setProperty("gain",static_cast<double>(p.gain));
+            row->setProperty("loaded",p.file!=juce::File{});
+            row->setProperty("ready",ready(i));
+            row->setProperty("loading",load_.valid()&&jobPad_==i);
+            row->setProperty("active",status_.epoch==engine_.soundPadEpoch()&&(status_.active&(1u<<i))!=0);
+            row->setProperty("generation",decimal(p.generation));
+            row->setProperty("lastTrigger",decimal(status_.lastTrigger[i]));
+            rows.add(juce::var(row.release()));
+        }
+        state->setProperty("pads",juce::var(rows));return juce::var(state.release());
+    }
+    void finish() {
+        // Shutdown only: finish small atomic bank metadata, never on pad hit.
+        if(save_.valid()){try{save_.get();}catch(...){}}
+        if(dirty_&&writable_){try{(void)saveBank(bank_,encode());}catch(...){}}
+    }
+private:
+    struct Pad {
+        juce::File file;juce::String label,icon="wave";
+        float gain=.25f;
+        std::uint64_t generation=0,preparedEpoch=0,attemptedEpoch=0;
+    };
+    struct Loaded {Runtime::Clip clip;juce::String error;};
+    static juce::String decimal(std::uint64_t v){return juce::String(std::to_string(v));}
+    static bool validIcon(const juce::String& s){return s=="wave"||s=="laugh"||s=="clap"||s=="horn"||s=="bell"||s=="star"||s=="heart"||s=="drum";}
+    void changed() noexcept {++revision_;}
+    void setError(const juce::String& s){if(error_!=s){error_=s;changed();}}
+    void dirty(){dirty_=true;dirtyAt_=std::chrono::steady_clock::now();changed();}
+    bool ready(std::size_t i)const noexcept{
+        const auto& p=pads_[i];
+        return p.generation&&p.preparedEpoch==engine_.soundPadEpoch()&&
+            status_.epoch==p.preparedEpoch&&status_.applied>=p.generation;
+    }
+    bool start(std::size_t pad,const juce::File& file,bool manual){
+        const auto epoch=engine_.soundPadEpoch();const auto rate=engine_.soundPadRate();
+        if(rate<8000||rate>192000||epoch!=engine_.soundPadEpoch()||load_.valid())return false;
+        try{
+            auto next=std::async(std::launch::async,[file,rate]{return decode(file,rate);});
+            jobPad_=pad;jobFile_=file;jobEpoch_=epoch;jobRate_=rate;jobManual_=manual;
+            load_=std::move(next);changed();return true;
+        }catch(...){return false;}
+    }
+    static Loaded decode(const juce::File& file,int rate) {
+        Loaded result;
+        if(!file.existsAsFile()||file.getSize()>256ll*1024*1024){result.error="Missing or oversized audio file";return result;}
+        juce::AudioFormatManager formats;formats.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+        if(!reader||!std::isfinite(reader->sampleRate)||reader->sampleRate<8000||reader->sampleRate>192000||
+           reader->numChannels<1||reader->numChannels>2||reader->lengthInSamples<3||
+           reader->lengthInSamples>30.0*reader->sampleRate){result.error="Use mono/stereo audio, 30 seconds maximum";return result;}
+        const auto input=static_cast<int>(reader->lengthInSamples);
+        const auto output=static_cast<int>(std::ceil(input*static_cast<double>(rate)/reader->sampleRate));
+        // 2 MiB reserve for decoder/resampler scratch; source and destination
+        // are both counted, even when the runtime owns other live leases.
+        const auto bytes=(static_cast<std::uint64_t>(input)+output)*2*sizeof(float);
+        if(output<3||bytes>30u*1024u*1024u){result.error="Sample exceeds preparation memory budget at this rate";return result;}
+        juce::AudioBuffer<float> source(2,input);
+        if(!reader->read(&source,0,input,0,true,true)){result.error="Audio decode failed";return result;}
+        if(reader->numChannels==1)source.copyFrom(1,0,source,0,0,input);
+        result.clip.left.resize(static_cast<std::size_t>(output));
+        result.clip.right.resize(static_cast<std::size_t>(output));
+        if(reader->sampleRate==rate){
+            std::copy_n(source.getReadPointer(0),output,result.clip.left.data());
+            std::copy_n(source.getReadPointer(1),output,result.clip.right.data());
+        }else{
+            juce::MemoryAudioSource memory(source,false,false);
+            juce::ResamplingAudioSource resampler(&memory,false,2);
+            resampler.setResamplingRatio(reader->sampleRate/rate);
+            resampler.prepareToPlay(512,rate);
+            float* planes[]={result.clip.left.data(),result.clip.right.data()};
+            juce::AudioBuffer<float> target(planes,2,output);
+            for(int i=0;i<output;i+=512)
+                resampler.getNextAudioBlock({&target,i,std::min(512,output-i)});
+            resampler.releaseResources();
+        }
+        // Preserve sample gain and resampler overshoot, within a finite
+        // bounded float range. Never normalize or hard-clip the media.
+        for(const auto* plane:{&result.clip.left,&result.clip.right})
+            for(float x:*plane)if(!std::isfinite(x)||std::abs(x)>4.f){result.error="Invalid decoded PCM range";return result;}
+        return result;
+    }
+    juce::String encode()const{
+        auto root=std::make_unique<juce::DynamicObject>();root->setProperty("schema","arsonmix.soundpad.v1");
+        juce::Array<juce::var> rows;
+        for(const auto& p:pads_){
+            auto row=std::make_unique<juce::DynamicObject>();
+            row->setProperty("file",p.file.getFullPathName());row->setProperty("label",p.label);
+            row->setProperty("icon",p.icon);row->setProperty("gain",static_cast<double>(p.gain));
+            rows.add(juce::var(row.release()));
+        }
+        root->setProperty("pads",juce::var(rows));return juce::JSON::toString(juce::var(root.release()),false);
+    }
+    static bool saveBank(const juce::File& bank,const juce::String& json){
+        juce::TemporaryFile staging(bank);
+        return staging.getFile().replaceWithText(json)&&staging.overwriteTargetFileWithTemporary();
+    }
+    void serviceSave(){
+        if(save_.valid()&&save_.wait_for(std::chrono::seconds(0))==std::future_status::ready){
+            bool ok=false;try{ok=save_.get();}catch(...){}
+            if(!ok){dirty_=true;dirtyAt_=std::chrono::steady_clock::now();setError("SoundPad bank save failed");writable_=false;}
+        }
+        if(dirty_&&writable_&&!save_.valid()&&std::chrono::steady_clock::now()-dirtyAt_>=std::chrono::milliseconds(250)){
+            try{auto json=encode();auto bank=bank_;save_=std::async(std::launch::async,[bank,json]{return saveBank(bank,json);});dirty_=false;}
+            catch(...){setError("SoundPad bank save failed");writable_=false;}
+        }
+    }
+    LiveAudioEngine& engine_;juce::File bank_;
+    LiveDryRoutingLab::SoundPadFaderState fader_{};
+    std::array<Pad,padCount> pads_{};Runtime::Status status_{};
+    std::uint64_t lastEpoch_=0,revision_=1,jobEpoch_=0,lastAdmittedSequence_=0;
+    std::size_t jobPad_=0;int jobRate_=0;bool jobManual_=false,routed_=false;
+    juce::File jobFile_;juce::String error_;
+    std::future<Loaded> load_;std::future<bool> save_;
+    bool dirty_=false,writable_=true;std::chrono::steady_clock::time_point dirtyAt_{};
+};
+} // namespace armix::soundpad

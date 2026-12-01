@@ -16,6 +16,7 @@
 #include "../engine/dsp/NativeMasterAnalysisTap.h"
 #include "../engine/player/NativePlayerShowDeck.h"
 #include "../engine/player/PlayerOutputTrim.h"
+#include "../engine/soundpad/SoundPadRuntime.h"
 #include "../engine/builtin_fx/ChannelEqProcessor.h"
 #include "../engine/builtin_fx/ChannelCompressorProcessor.h"
 #include "../engine/builtin_fx/ChannelHarmonyProcessor.h"
@@ -343,6 +344,7 @@ public:
     bool savedAsioStartupRetryAvailable() const noexcept {return startupAsioRetryIdentity_.has_value();}
     void stop()
     {
+        soundPad_.stopAll();
         startupAsioRetryIdentity_.reset();
         dryRoutingLab_.disable();
         directFence_.suspend();
@@ -351,6 +353,8 @@ public:
         secondaryOutput_.stop(); // stop independent OBS consumer before audio graph teardown
         independent_.close();
         detach();
+        soundPadRate_.store(0,std::memory_order_release);
+        soundPad_.resetQuiescent(); // callback detached; release PCM on CONTROL
         handoff_.resetAfterStop (graphOwned_.get());
         // Last owner releases vendor resources exactly once after detach.
         // Reused instances remain valid until their final control-owned slot.
@@ -1660,6 +1664,7 @@ public:
     // Historical STOP command retained as a safe CLEAR PATCH alias.
     // Returning to legacy CH1 is explicitly forbidden in NORMAL production.
     juce::String clearProductionRouting() {
+        soundPad_.stopAll();
         setOutputMuted(true);
         secondaryOutput_.disarm();
         dryRoutingLab_.disable();
@@ -2360,6 +2365,60 @@ public:
     // A single explicit user Play gesture prepares the previously verified
     // MAIN and creates its owned virtual MUSIC channel if absent. No manual
     // PATCH, MONITOR or ARM control is part of the ordinary user workflow.
+    using SoundPadRuntime=armix::soundpad::SoundPadRuntime;
+    static constexpr std::uint64_t soundPadDeckId=2;
+    // CONTROL only. Steady-state pad hits never open/arm a device or alter routing.
+    bool soundPadCanTrigger() const noexcept {
+        return attached_ && soundPadRate()>0 && !independent_.active() && directFence_.permitted() &&
+            dryRoutingLab_.channelIdPhysicalPcmActive() &&
+            dryRoutingLab_.nativePlayerSource(soundPadDeckId).value!=0 &&
+            !allOutputsDisarmed() &&
+            !routeReconfiguring_.load(std::memory_order_acquire) &&
+            diagnosticRoute_.load(std::memory_order_acquire)==armix::diagnostics::Route::normal;
+    }
+    // Explicit first-use route creation on CONTROL. Existing assignments are never
+    // overwritten, and output authorization remains with the existing mixer.
+    juce::String prepareSoundPadRoute() {
+        if(soundPadCanTrigger())return {};
+        if(!attached_||soundPadRate()<=0||independent_.active()||!directFence_.permitted()||
+           !isMonitorEnabled()||masterMute_.load(std::memory_order_acquire)||
+           routeReconfiguring_.load(std::memory_order_acquire)||handoff_.busy()||
+           fxMovePhase_.load(std::memory_order_acquire)!=0||
+           diagnosticRoute_.load(std::memory_order_acquire)!=armix::diagnostics::Route::normal)
+            return "SoundPad requires an already active verified MAIN";
+        if(!dryRoutingLab_.channelIdPhysicalPcmActive()||liveOutputArmFault(false).isNotEmpty())
+            return "Native MAIN routing is not ready";
+        if(dryRoutingLab_.nativePlayerSource(soundPadDeckId).value)return "Check SoundPad routing";
+        // Same trusted internal-source publication as the existing Music
+        // Player; the physical MAIN and MON/STREAM bindings are unchanged.
+        // Do not use the physical-input edit gate, which rejects armed STREAM.
+        const auto result=dryRoutingLab_.ensureNativeSoundPad(allOutputsDisarmed(),true);
+        if(!result.accepted)return juce::String(result.error?result.error:"SoundPad route rejected");
+        return soundPadCanTrigger()?juce::String{}:juce::String("SoundPad route not ready; retry");
+    }
+    auto soundPadFaderState()const noexcept{return dryRoutingLab_.soundPadFaderState();}
+    bool setSoundPadFader(std::uint64_t id,std::uint64_t ep,std::uint64_t rev,float db)noexcept {
+        const auto s=soundPadFaderState();
+        if(!id||id!=s.channel||ep!=s.deviceEpoch||rev!=s.graphRevision||
+           !std::isfinite(db)||db< -60.f||db>10.f)return false;
+        return setNativeInputMix(ep,rev,armix::mixer::ChannelId{id},db<=-60.f?0.f:std::pow(10.f,db/20.f),s.pan);
+    }
+    int soundPadRate() const noexcept {return soundPadRate_.load(std::memory_order_acquire);}
+    std::uint64_t soundPadEpoch() const noexcept {return soundPad_.epoch();}
+    std::uint64_t soundPadGeneration(std::size_t pad) const noexcept {return soundPad_.generation(pad);}
+    bool soundPadStatus(SoundPadRuntime::Status& s) const noexcept {return soundPad_.status(s);}
+    SoundPadRuntime::Receipt soundPadAssign(std::size_t pad,SoundPadRuntime::Clip& clip,std::uint64_t ep,int rate) {
+        if(rate<=0||rate!=soundPadRate()||ep!=soundPadEpoch())return {SoundPadRuntime::Result::stale};
+        return soundPad_.assign(pad,clip,ep);
+    }
+    SoundPadRuntime::Receipt soundPadTrigger(std::size_t pad,std::uint64_t generation,float gain) noexcept {
+        if(!soundPadCanTrigger())return {SoundPadRuntime::Result::stale};
+        return soundPad_.trigger(pad,generation,gain);
+    }
+    SoundPadRuntime::Receipt soundPadClear(std::size_t pad) noexcept {return soundPad_.clear(pad);}
+    SoundPadRuntime::Receipt soundPadStop(std::size_t pad) noexcept {return soundPad_.stop(pad);}
+    void soundPadStopAll() noexcept {soundPad_.stopAll();}
+    void soundPadCollect() noexcept {soundPad_.collect();}
     juce::String loadPlayerMusic(const juce::File& file,
                                  double cueIn=0.,double cueOut=0.) {
         if(!file.existsAsFile())return "Music file is missing";
@@ -3395,14 +3454,17 @@ public:
     LiveDryRoutingLab::NativeBusResult patchNativeInputSource(
             std::uint64_t epoch,std::uint64_t pcmRevision,
             std::uint64_t rosterRevision,armix::mixer::ChannelId channel,
-            int left,int right,bool stereo,bool musicPlayer=false,
+            int left,int right,bool stereo,std::uint64_t virtualDeckId=0,
             const std::function<bool()>& lateSecondaryGate={}) {
-        return editNativeInputTopology(epoch,"NATIVE_SOURCE_DEVICE_UNAVAILABLE",
+        const auto oldSfx=dryRoutingLab_.nativePlayerSource(soundPadDeckId);
+        auto result=editNativeInputTopology(epoch,"NATIVE_SOURCE_DEVICE_UNAVAILABLE",
             "NATIVE_SOURCE_PUBLICATION_EXCEPTION",[&](const auto& beforePublish){
                 return dryRoutingLab_.patchNativeInputSource(
                     epoch,pcmRevision,rosterRevision,channel,left,right,stereo,
-                    true,beforePublish,musicPlayer);
+                    true,beforePublish,virtualDeckId);
             },lateSecondaryGate);
+        if(result.accepted&&oldSfx!=dryRoutingLab_.nativePlayerSource(soundPadDeckId))soundPad_.stopAll();
+        return result;
     }
     bool nativeLogicalEditMatches(std::uint64_t ep,std::uint64_t rev,
             std::uint64_t roster,std::uint64_t logical,bool output) const noexcept {
@@ -4549,6 +4611,10 @@ private:
     std::atomic<std::uint64_t> fxMovePendingOrder_ {Graph::canonicalOrder};
     bool attached_ = false;
     juce::AudioBuffer<float> scratch_;
+    // Independent internal SFX source, consumed by the SAME primary graph.
+    armix::soundpad::SoundPadRuntime soundPad_{96u*1024u*1024u}; // reserve 32 MiB for media staging
+    std::array<std::array<float,maxFrames>,2> soundPadScratch_{};
+    std::atomic<int> soundPadRate_{0};
     armix::player::NativePlayerShowDeck playerDeck_; // A/B workers, ONE mixer PCM source
     armix::player::PlayerOutputTrim playerTrim_; // after A/B fade, before channel FX
     armix::mixer::ChannelId playerChannelId_{}; // CONTROL only, native identity
@@ -4698,6 +4764,9 @@ private:
         callbackOutputs_.store(0,std::memory_order_relaxed);
         deviceStartCount_.fetch_add (1, std::memory_order_relaxed);
         sampleRateHz_ = juce::jmax (1.0, d->getCurrentSampleRate());
+        soundPadRate_.store(0,std::memory_order_release);
+        soundPad_.invalidate();
+        soundPadRate_.store(static_cast<int>(sampleRateHz_+.5),std::memory_order_release);
         playerDeck_.deviceRate(sampleRateHz_); // worker resampler rebind, no ASIO disk I/O
         diagnosticTone_.prepare (sampleRateHz_); // device stopped; no RT allocation
         masterLoudness_.prepare (sampleRateHz_); // epoch only; worker owns 48k analyzer
@@ -4747,6 +4816,8 @@ private:
         renderPressure_.breakSequence();cadence_.breakSequence();
         masterLoudness_.prepare (0.0); // clear validity across device epoch
         dryRoutingLab_.deviceStopped();
+        soundPadRate_.store(0,std::memory_order_release);
+        soundPad_.invalidate(); // no stale PCM after a device generation change
         playerDeck_.deviceRate(0.0); // invalidates old PCM generation
         deviceStopCount_.fetch_add (1, std::memory_order_relaxed);
         callbackInputs_.store(0,std::memory_order_relaxed);
@@ -4940,6 +5011,10 @@ private:
         const auto renderOwner=armix::mixer::NativeRenderAuthority::select(
             activeDiagnosticRoute==armix::diagnostics::Route::normal,
             dryRoutingLab_.active());
+        // Preparation receipts must progress even while the mixer is
+        // fail-silent/unpatched. PCM is exposed ONLY to an admitted graph.
+        const bool soundPadWork=samples<=maxFrames && soundPad_.hasWork();
+        if(soundPadWork)soundPad_.render(soundPadScratch_[0].data(),soundPadScratch_[1].data(),samples);
         const auto cycle = handoff_.beginCycle();
         // R0B B3: production NORMAL audio has a single native routing owner.
         // Until a device-epoch-validated 10CH/4AUX route is published, output
@@ -5050,7 +5125,7 @@ private:
             // Deck A is pulled ONCE per hardware callback, independently
             // from how many ChannelIds have PLAYER A as their IN. The existing
             // ChannelId FX/WIRE/MAIN graph owns the ONLY mixing/rendering pass.
-            std::array<armix::mixer::DynamicPlayerPcmBlock,1> deckBlocks{};
+            std::array<armix::mixer::DynamicPlayerPcmBlock,2> deckBlocks{};
             std::size_t deckCount=0;
             if(samples<=maxFrames && playerDeck_.isPlayingRequested() &&
                dryRoutingLab_.channelIdPhysicalPcmActive()) {
@@ -5061,6 +5136,8 @@ private:
                                 playerScratch_[1].data()};
                 deckCount=1;
             }
+            if(nativePcm && soundPadWork)
+                deckBlocks[deckCount++]={soundPadDeckId,soundPadScratch_[0].data(),soundPadScratch_[1].data()};
             const bool probing = probePermit && loopback_.captureInput(inputs,inputChannels,samples);
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
             armix::dsp::NativeInsertAnalysisScope limiterAnalysisScope(
