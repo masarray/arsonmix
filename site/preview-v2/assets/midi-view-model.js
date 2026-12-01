@@ -13,6 +13,7 @@
       BigInt(raw.sequence)<=BigInt(old.sequence)||
       (raw.session===old.session&&(BigInt(raw.revision)<BigInt(old.revision)||BigInt(raw.context)<BigInt(old.context)))||
       !phases.includes(raw.phase)||!label(raw.target)||!label(raw.message))return old;
+   if(raw.feedback!==undefined){const f=raw.feedback;if(!f||!Array.isArray(f.outputs)||f.outputs.length>32||!f.outputs.every(o=>o&&id(o.id)&&label(o.label))||!id(f.input)||!id(f.output)||!Number.isInteger(f.channel)||f.channel< -1||f.channel>15||typeof f.ready!=="boolean"||typeof f.active!=="boolean"||!label(f.message))return old;}
    if(raw.bankEnabled!==undefined&&(typeof raw.bankEnabled!=="boolean"||!Number.isInteger(raw.bankPage)||!Number.isInteger(raw.bankCount)||raw.bankCount<0||raw.bankCount>2048||raw.bankPage<0||raw.bankPage>=Math.max(1,raw.bankCount)))return old;
    if(!Array.isArray(raw.devices)||raw.devices.length>16||!Array.isArray(raw.targets)||raw.targets.length>2048||!Array.isArray(raw.mappings)||raw.mappings.length>2048)return old;
    const unique=a=>new Set(a.map(x=>x.id)).size===a.length;
@@ -22,7 +23,8 @@
    return {...raw,devices:raw.devices.map(x=>({...x})),targets:raw.targets.map(x=>({...x})),mappings:raw.mappings.map(x=>({...x}))};
  }
  function command(model,requestId,action,payload={}){
-   if(!id(requestId)||requestId==="0"||!["list","enable","learn","cancel","remove","relearn","replace","bank"].includes(action))return null;
+   if(!id(requestId)||requestId==="0"||!["list","enable","learn","cancel","remove","relearn","replace","bank","feedback"].includes(action))return null;
+   if(action==="feedback"&&(model.phase!=="idle"||typeof payload.enabled!=="boolean"||!model.feedback||(payload.enabled?(!model.devices.some(d=>d.id===payload.device&&d.enabled&&d.connected)||!model.feedback.outputs.some(o=>o.id===payload.output)||!Number.isInteger(payload.channel)||payload.channel<0||payload.channel>15||model.feedback.active):!model.feedback.ready)))return null;
    if(action==="bank"&&(model.phase!=="idle"||typeof payload.enabled!=="boolean"||!Number.isInteger(payload.page)||payload.page<0||payload.page>=Math.max(1,model.bankCount??0)))return null;
    if(action==="enable"&&!model.devices.some(d=>d.id===payload.device&&d.connected))return null;
    const capturing=action==="learn"||action==="relearn";

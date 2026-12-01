@@ -25,6 +25,10 @@
    const bank=make("button","am-midi-btn native-btn","Bank"),prevBank=make("button","am-midi-btn native-btn","‹"),nextBank=make("button","am-midi-btn native-btn","›"),bankText=make("span","am-midi-hint","Fixed");
    bank.setAttribute("aria-label","Banked surface");prevBank.setAttribute("aria-label","Previous bank");nextBank.setAttribute("aria-label","Next bank");
    encoderRow.append(bank,prevBank,bankText,nextBank);
+   const feedbackRow=make("div","am-midi-device-row"),output=make("select","am-midi-select"),feedbackChannel=make("select","am-midi-select"),feedbackToggle=make("button","am-midi-btn native-btn","LED ON");
+   output.setAttribute("aria-label","MIDI feedback output");feedbackChannel.setAttribute("aria-label","Feedback-only MIDI channel");feedbackToggle.setAttribute("aria-label","Enable LED feedback");
+   for(let i=0;i<16;i++){const o=make("option","","Ch "+(i+1));o.value=String(i);feedbackChannel.append(o);}feedbackChannel.value="15";
+   feedbackRow.append(make("span","am-midi-legend","LED OUT"),output,feedbackChannel,feedbackToggle);
    const notice=make("div","am-midi-notice");notice.setAttribute("role","status");notice.setAttribute("aria-live","polite");
    const tools=make("div","am-midi-tools"), search=make("input","am-midi-search");search.type="search";search.placeholder="Find mapping…";search.setAttribute("aria-label","Find mapping");
    const count=make("span","am-midi-count");tools.append(make("span","am-midi-section-label","ASSIGNMENTS"),search,count);
@@ -33,7 +37,7 @@
    thead.append(hr);const tbody=make("tbody");table.append(thead,tbody);tableWrap.append(table);
    const foot=make("footer","am-midi-foot"),relearn=make("button","am-midi-btn","Relearn"),remove=make("button","am-midi-btn","Remove");
    const hint=make("span","am-midi-hint","Select a mapping to edit");foot.append(hint,relearn,remove);
-   const bay=make("div","am-midi-bay"), registry=make("div","am-midi-registry");bay.append(deviceRow,learn,encoderRow,notice);registry.append(tools,tableWrap);panel.append(bar,bay,registry,foot);host.append(panel);
+   const bay=make("div","am-midi-bay"), registry=make("div","am-midi-registry");bay.append(deviceRow,learn,encoderRow,feedbackRow,notice);registry.append(tools,tableWrap);panel.append(bar,bay,registry,foot);host.append(panel);
    for(const button of [enable,arm,cancel,relearn,remove])button.classList.add("native-btn");
    const rows=new Map();
    const opts=(el,items,chosen,placeholder)=>{
@@ -55,6 +59,17 @@
      status.dataset.ready=String(captureReady);
      enable.disabled=!!pending||!current?.connected||current.enabled;
      enable.textContent=current?.enabled?"Enabled":"Enable";
+     const fb=model.feedback;
+     feedbackRow.hidden=!fb||(!fb.active&&!fb.outputs.length);
+     const chosen=fb?.active?fb.output:output.value;opts(output,fb?.outputs??[],chosen,"Select MIDI output");
+     output.disabled=!!pending||!!fb?.active;
+     if(fb?.active&&fb.channel>=0)feedbackChannel.value=String(fb.channel);
+     feedbackChannel.disabled=!!pending||!!fb?.active;
+     feedbackToggle.disabled=!!pending||model.phase!=="idle"||(fb?.active?!fb.ready:(!output.value||!current?.enabled));
+     feedbackToggle.textContent=fb?.active?"LED OFF":"LED ON";
+     feedbackToggle.setAttribute("aria-label",fb?.active?"Disable LED feedback":"Enable LED feedback");
+     feedbackToggle.classList.toggle("on",!!fb?.ready);
+     feedbackRow.title="Generic LED feedback · reserve a channel with no input mappings";
      const remembered=target.value;opts(target,model.targets,remembered,"Select mixer control");
      bank.disabled=!!pending||model.phase!=="idle"||!model.bankCount;
      bank.setAttribute("aria-pressed",String(!!model.bankEnabled));bank.classList.toggle("on",!!model.bankEnabled);
@@ -73,7 +88,7 @@
      arm.textContent=model.phase==="armed"?"Listening…":model.phase==="pending"?"Saving…":"Learn";
      panel.dataset.phase=model.phase;arm.classList.toggle("on",model.phase==="armed");arm.classList.toggle("primary",model.phase==="idle"&&!arm.disabled);enable.classList.toggle("on",!!current?.enabled);
      const fallback=model.phase==="armed"?"Move a fader, knob or button":model.phase==="pending"?"Saving mapping…":"Select a control, then move your hardware.";
-     notice.textContent=pending?"Waiting for host…":model.message||fallback;
+     notice.textContent=pending?"Waiting for host…":model.phase==="idle"&&model.feedback?.active&&model.feedback.message?model.feedback.message:model.message||fallback;
      // Device selects Learn input, not registry visibility. Search may
      // include the controller name; disconnected assignments stay editable.
      const visible=vm.filter(model,query);
@@ -111,7 +126,9 @@
    search.addEventListener("input",()=>{query=search.value;render();},{signal});
    enable.addEventListener("click",()=>send("enable",{device}),{signal});
    const learnPayload=p=>device?{...p,device}:p;
-   const newMode=()=>encoder.value==="0"?{}:{mode:Number(encoder.value)};
+   const newMode=()=>({mode:Number(encoder.value)});
+   output.addEventListener("change",render,{signal});
+   feedbackToggle.addEventListener("click",()=>send("feedback",model.feedback?.active?{enabled:false}:{enabled:true,device,output:output.value,channel:Number(feedbackChannel.value)}),{signal});
    bank.addEventListener("click",()=>send("bank",{enabled:!model.bankEnabled,page:model.bankPage??0}),{signal});
    prevBank.addEventListener("click",()=>send("bank",{enabled:true,page:model.bankPage-1}),{signal});
    nextBank.addEventListener("click",()=>send("bank",{enabled:true,page:model.bankPage+1}),{signal});

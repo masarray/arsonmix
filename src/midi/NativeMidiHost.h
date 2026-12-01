@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativeMidiIo.h"
+#include "NativeMidiFeedback.h"
 #include "../../engine/midi/MidiMixerScalar.h"
 namespace armix::midi {
-template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class BasicNativeMidiHost {
+template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore,class FeedbackWorker=FeedbackIo> class BasicNativeMidiHost {
     struct Descriptor {
         uint64_t id=0;Target target;juce::String label;
         bool admitted=false,seen=false;double last=0;uint64_t revision=1;
@@ -21,6 +22,7 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
     EndpointPump pump_{coordinator_};
     Lane<DeviceWorker,DeviceJob,DeviceReply> device_;
     Lane<StoreWorker,StoreJob,StoreReply> disk_;
+    FeedbackService<FeedbackWorker> feedback_;
     std::vector<DeviceRow> devices_;
     Identities identities_;
     std::map<Key,Descriptor> targets_;
@@ -60,7 +62,7 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
         if(acks_.size()<32)acks_.push_back(a);
     }
     void bump(){
-        ++context_;
+        ++context_;feedback_.invalidate();
         if(loaded_) (void)coordinator_.changeContext(context_);
         coordinator_.fenceQueued(pump_.watermarks());
         for(auto& [k,d]:targets_){d.admitted=false;d.seen=false;}
@@ -213,7 +215,7 @@ public:
         shutdown_=true;
         for(auto& d:devices_)if(d.inbox)d.inbox->closeAdmission();
         // Persistence and endpoint teardown own no ConsoleWindow references.
-        disk_.shutdown();device_.shutdown();
+        feedback_.shutdown();disk_.shutdown();device_.shutdown();
     }
     // Called from existing accepted console projection only, not MIDI ingress.
     template<class Engine> void observe(const juce::var& snapshot,Engine& engine){
@@ -358,7 +360,7 @@ public:
                 Port<Engine> port{*this,e};
                 const auto before=coordinator_.phase();
                 const auto status=coordinator_.statusRevision();
-                const auto drain=pump_.drain(context_,now,port);
+                const auto drain=pump_.drain(context_,now,port,256,std::chrono::microseconds{1000},feedback_.reservedChannel());
                 // Mixer scalar readback already has its own publication.
                 // MIDI projection changes only on pickup/admission/edit,
                 // not on every received fader sample.
@@ -377,6 +379,25 @@ public:
             (void)coordinator_.cancel();note("MIDI Learn timed out. Try again.");
         }
         savePending();
+        const auto reservedBefore=feedback_.reservedChannel();
+        feedback_.tick(now,loaded_&&loadedUuid_==wantedUuid_&&allowed_&&epoch_&&graph_&&roster_&&
+            coordinator_.phase()==LearnPhase::idle&&deviceReady(feedback_.input()),[&](uint64_t input,uint8_t channel){
+            Port<Engine> port{*this,e};std::map<uint16_t,uint32_t> unique;std::set<uint16_t> ambiguous;
+            for(const auto& m:coordinator_.accepted().entries())if(m.source.binding==input&&binary(m.target.param)){
+                const auto value=port.read(m.target);
+                const bool bypass=m.target.param==Param::fxRackBypass||m.target.param==Param::fxSlotBypass||m.target.param==Param::globalFxBypass;
+                const auto word=feedbackWord(m.source,channel,value&&(bypass?value->value<.5:value->value>=.5));
+                if(!word)continue;
+                const auto address=static_cast<uint16_t>(word&0xffffu);
+                if(!unique.emplace(address,word).second)ambiguous.insert(address);
+            }
+            std::vector<uint32_t> words;words.reserve(128);
+            for(const auto& [address,word]:unique)if(!ambiguous.count(address)&&words.size()<128)words.push_back(word);
+            return words;
+        });
+        if(reservedBefore>=0&&feedback_.reservedChannel()<0)coordinator_.fenceQueued(pump_.watermarks());
+        if(auto complete=feedback_.takeCompletion())ack(complete->first,complete->second,feedback_.message());
+        dirty_|=feedback_.takeDirty();
     }
     void intent(const juce::var& request,uint64_t now){
         if(shutdown_||!request.isObject()||request.getProperty("schemaVersion",{})!=juce::var(1))return;
@@ -406,6 +427,17 @@ public:
                 if(it!=devices_.end()&&!deviceReady(it->id)){
                     autoAttempted_.insert(it->id);queuedEnable_=DeviceJob{it->id,++generation_,it->info};enableRequest_=req;return;
                 }
+            }
+        }else if(action=="feedback"&&loaded_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
+            const auto enabled=p.getProperty("enabled",{});
+            if(enabled.isBool()&&!bool(enabled)&&feedback_.disable(req)){dirty_=true;return;}
+            const auto input=parseToken(p.getProperty("device",{})),output=parseToken(p.getProperty("output",{}));
+            const auto channel=p.getProperty("channel",{});
+            if(enabled.isBool()&&bool(enabled)&&input&&output&&deviceReady(*input)&&channel.isInt()&&int(channel)>=0&&int(channel)<16){
+                const auto used=std::any_of(coordinator_.accepted().entries().begin(),coordinator_.accepted().entries().end(),
+                    [&](const Mapping& m){return m.source.channel==int(channel);});
+                if(!used&&feedback_.configure(*input,*output,int(channel),req)){dirty_=true;return;}
+                err=used?"Feedback channel already has input mappings. Select another.":"MIDI output unavailable.";
             }
         }else if(action=="bank"&&loaded_&&allowed_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
             const auto page=p.getProperty("page",{}),enabled=p.getProperty("enabled",{});
@@ -447,6 +479,12 @@ public:
         put(o,"sequence",token(++sequence_));put(o,"session",token(session_));put(o,"context",token(context_));
         put(o,"revision",token(loaded_?coordinator_.revision():0));put(o,"phase",loaded_?phase(coordinator_.phase()):"idle");
         const auto* t=descriptor(coordinator_.learningTarget());put(o,"target",t?t->label:juce::String{});
+        juce::Array<juce::var> outputs;
+        for(const auto& output:feedback_.outputs()){auto x=object();put(x,"id",token(output.id));put(x,"label",output.info.name.substring(0,128));outputs.add(x);}
+        auto feedback=object();put(feedback,"outputs",juce::var(outputs));put(feedback,"input",token(feedback_.input()));
+        put(feedback,"output",token(feedback_.output()));put(feedback,"channel",feedback_.reservedChannel());
+        put(feedback,"ready",feedback_.ready());put(feedback,"active",feedback_.active());put(feedback,"message",feedback_.message().substring(0,128));
+        put(o,"feedback",feedback);
         put(o,"bankEnabled",bankMode_);put(o,"bankPage",int(bankPage_));put(o,"bankCount",int(bankCount()));
         put(o,"message",(!loaded_&&wantedUuid_.isEmpty()?juce::String("Save your mixer once to enable MIDI mapping."):message_).substring(0,128));
         if(loaded_)for(const auto& m:coordinator_.accepted().entries())

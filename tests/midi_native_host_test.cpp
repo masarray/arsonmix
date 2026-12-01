@@ -22,6 +22,23 @@ struct FakeDevice {
         return {{{id,info,inbox}},j.enable,!j.enable||bool(inbox)};
     }
 };
+struct FakeFeedback {
+    static inline std::atomic<unsigned> sends{0};
+    static inline std::atomic<uint32_t> last{0};
+    static inline const DeviceIdentity info{"LED controller","fixture:output"};
+    uint64_t opened=0;
+    FeedbackReply failed(const FeedbackJob& j){FeedbackReply r;r.kind=j.kind;r.generation=j.generation;return r;}
+    FeedbackReply execute(const FeedbackJob& j){
+        auto r=failed(j);r.ok=true;
+        if(j.kind==FeedbackJob::Kind::scan){r.outputs.push_back({deviceBinding(info),info});r.output=opened;}
+        else if(j.kind==FeedbackJob::Kind::open){opened=j.output;r.output=opened;}
+        else if(j.kind==FeedbackJob::Kind::close){opened=0;}
+        else if(j.kind==FeedbackJob::Kind::send&&j.fence->load()==j.generation){
+            r.output=opened;r.sent=j.words;for(auto word:j.words){last=word;++sends;}
+        }else r.ok=false;
+        return r;
+    }
+};
 struct Engine {
     using MidiChannelId=uint64_t;
     MixerScalar scalar{1,2,3,1,0,false,false,false};unsigned writes=0;
@@ -272,6 +289,25 @@ int main(){
         r.learn("SET_SEND_ENABLED");r.note(127);r.note(0);r.until([&]{return r.mappings()==1&&r.phase("idle");});
         r.note(127);r.tick();assert(r.e.sendOn&&r.e.writes==1);
         r.note(0);r.tick();r.e.destination=100;r.tick();r.note(127);r.tick();assert(r.e.writes==1); // no retarget
+    }
+    // Isolated MIDI OUT worker: selection is explicit, actual sends are
+    // acknowledged, repeated snapshots are coalesced, removed LED clears.
+    {
+        FeedbackService<FakeFeedback> feedback;uint64_t now=0;bool on=true,exists=true;
+        auto collect=[&](uint64_t binding,uint8_t channel){assert(binding==1&&channel==15);
+            return exists?std::vector<uint32_t>{feedbackWord({1,0,48,Family::note},channel,on)}:std::vector<uint32_t>{};};
+        auto until=[&](auto pred){for(int i=0;i<2000;++i){now+=10;feedback.tick(now,true,collect);if(pred())return;std::this_thread::sleep_for(std::chrono::milliseconds(1));}assert(false);};
+        until([&]{return feedback.outputs().size()==1;});
+        assert(feedback.configure(1,deviceBinding(FakeFeedback::info),15,"1")&&feedback.reservedChannel()==15);
+        until([&]{return feedback.ready();});assert(feedback.takeCompletion()->second);
+        until([&]{return FakeFeedback::sends.load()>=1;});
+        assert(FakeFeedback::last.load()==(0x9fu|(48u<<8)|(127u<<16)));
+        const auto first=FakeFeedback::sends.load();
+        for(int i=0;i<60;++i){now+=10;feedback.tick(now,true,collect);std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+        assert(FakeFeedback::sends.load()==first);
+        exists=false;until([&]{return FakeFeedback::sends.load()>first;});assert(FakeFeedback::last.load()==(0x9fu|(48u<<8)));
+        assert(feedback.disable("2"));until([&]{return feedback.reservedChannel()<0;});
+        assert(feedback.takeCompletion()->second&&!feedback.ready());
     }
     // Portable export/import uses the same strict codec and never overwrites
     // an existing local mapping store or authorizes automatic driver opening.

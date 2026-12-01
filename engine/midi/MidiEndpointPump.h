@@ -110,7 +110,7 @@ public:
     }
     template<class Port> Drain drain(uint64_t context,uint64_t monotonicMs,Port& port,
                                      size_t maxEvents=256,
-                                     std::chrono::microseconds budget=std::chrono::microseconds{1000}){
+                                     std::chrono::microseconds budget=std::chrono::microseconds{1000},int feedbackChannel=-1){
         Drain result;coordinator_.tick(monotonicMs);
         if(!active())return result;
         result.fenced=fenceBad();
@@ -123,6 +123,9 @@ public:
             if(!packet){++empty;continue;}
             empty=0;++result.events;
             if(!p->ready())continue;
+            // Explicit feedback-only channel is not a performance or Learn
+            // input. No echo can mutate a target through this channel.
+            if(feedbackChannel>=0&&int(packet->status&15)==feedbackChannel)continue;
             if(auto event=decode(*packet))
                 (void)coordinator_.receive(*event,context,monotonicMs,port);
         }
