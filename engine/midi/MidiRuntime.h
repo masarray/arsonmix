@@ -89,11 +89,20 @@ public:
         std::vector<Slot> next;next.reserve(registry.entries().size());
         for(const auto& m:registry.entries()){
             if(!valid(m)||m.target.session!=session)return false;
-            next.push_back(Slot{m});
+            const auto it=std::lower_bound(slots_.begin(),slots_.end(),key(m.source),
+                [](const Slot& a,const auto& k){return key(a.map.source)<k;});
+            // Preserve unrelated controls across a mapping transaction.
+            // No reset or loss of a queued final value for unchanged targets.
+            if(it!=slots_.end()&&it->map.source==m.source&&
+               it->map.id==m.id&&it->map.target==m.target)
+                next.push_back(*it);
+            else next.push_back(Slot{m});
         }
         std::sort(next.begin(),next.end(),[](const Slot& a,const Slot& b){
             return key(a.map.source)<key(b.map.source);});
-        slots_.swap(next);dirty_.clear();return true;
+        slots_.swap(next);dirty_.clear();
+        for(size_t i=0;i<slots_.size();++i)if(slots_[i].pending)dirty_.push_back(i);
+        return true;
     }
     // Connection identity supplied by endpoint owner after explicit admission.
     // Generation must increase on every open, disconnect, or overflow fence.
@@ -112,6 +121,12 @@ public:
         auto* ep=endpoint(binding);
         if(!ep||ep->generation!=generation)return false;
         resetEndpoint(binding);ep->lastSequence=UINT64_MAX;return true;
+    }
+    void primeReleased(Source source) noexcept {
+        const auto it=std::lower_bound(slots_.begin(),slots_.end(),key(source),
+            [](const Slot& a,const auto& k){return key(a.map.source)<k;});
+        if(it!=slots_.end()&&it->map.source==source&&binary(it->map.target.param))
+            (void)it->toggle.feed(0,source.family);
     }
     // Learn coordinator uses suppression until gesture release/settle.
     void suppress(std::optional<Source> s) noexcept {

@@ -31,13 +31,15 @@ def main():
         emit(page,"arMixHotkeyRegistry",{"schema":"arsonmix.hotkey-registry.v1","sessionId":"11111111-2222-4333-8444-555555555555","entries":[]})
         strip=page.locator('#tracks .strip[data-id="1"]')
         fader=strip.locator(".fader")
+        fader_surface=strip.locator(".fader-box")
         pan=strip.locator(".center-pan")
+        pan_surface=strip.locator(".pan-control")
         mute=strip.locator('[data-action="mute"]')
         solo=strip.locator('[data-action="solo"]')
         menu=page.locator("#armixContext")
         card=page.locator("#armixMidiLearn")
         # No capability advertisement: do not expose non-working mapping.
-        fader.click(button="right");expect(card).to_be_hidden()
+        fader_surface.click(button="right");expect(card).to_be_hidden()
         assert menu.get_by_role("menuitem",name="MIDI Learn…").count()==0
         projection={"schema":"arsonmix.midi-projection.v1","sequence":"1","revision":"0","context":"1","session":"1","phase":"idle","target":"","message":"","devices":[{"id":"1","label":"Test MIDI","connected":True,"enabled":True}],"targets":[{"id":str(i+11),"channelId":SOURCE,"operation":op,"label":"CH03 · "+op[4:].title(),"admitted":True} for i,op in enumerate(["SET_FADER","SET_PAN","SET_MUTE","SET_SOLO"])],"mappings":[]}
         def publish(**patch):
@@ -50,7 +52,7 @@ def main():
         publish()
         initial=fader.input_value()
         initial_pan=pan.input_value()
-        for obj,tid in [(fader,"11"),(pan,"12"),(mute,"13"),(solo,"14")]:
+        for obj,tid in [(fader_surface,"11"),(pan_surface,"12"),(mute,"13"),(solo,"14")]:
             obj.click(button="right")
             expect(menu.get_by_role("menuitem",name="MIDI Learn…")).to_be_visible()
             if tid in ("13","14"):expect(menu.get_by_role("menuitem",name="Assign Hotkey…")).to_be_visible()
@@ -65,7 +67,7 @@ def main():
             publish(phase="idle",target="",revision=str(int(projection["revision"])+1),mappings=[*projection["mappings"],mapping],message="Mapping saved")
             expect(card).to_be_hidden()
             expect(page.locator("#armixMidiManagerHost")).to_have_count(0)
-        fader.click(button="right")
+        fader_surface.click(button="right")
         expect(menu.get_by_role("menuitem",name="Relearn MIDI…")).to_be_visible()
         expect(menu.get_by_role("menuitem",name="Edit MIDI Mapping…")).to_be_visible()
         expect(menu.get_by_role("menuitem",name="Remove MIDI Mapping")).to_be_visible()
@@ -80,7 +82,7 @@ def main():
         expect(strip.locator(".fader-box")).to_have_class(__import__("re").compile("am-midi-eligible"))
         # Remove the pan assignment in the simulated native projection only.
         publish(mappings=[m for m in projection["mappings"] if m["target"]!="12"])
-        pan.click()
+        pan_surface.click()
         req=last("learn");assert req["payload"]["target"]=="12"
         accept(req,phase="armed",target="12")
         page.keyboard.press("Escape");req=last("cancel");accept(req,phase="idle",target="")
@@ -89,7 +91,7 @@ def main():
         assert not page.evaluate("()=>window.__events.some(e=>e.name==='arMixConsoleIntent')")
         # A first-time controller enables inline then resumes the exact target.
         publish(devices=[{"id":"1","label":"Test MIDI","connected":True,"enabled":False}],mappings=[])
-        fader.click(button="right");menu.get_by_role("menuitem",name="MIDI Learn…").click()
+        fader_surface.click(button="right");menu.get_by_role("menuitem",name="MIDI Learn…").click()
         expect(card.get_by_role("button",name="Enable controller")).to_be_visible()
         card.get_by_role("button",name="Enable controller").click()
         req=last("enable");accept(req,devices=[{"id":"1","label":"Test MIDI","connected":True,"enabled":True}])

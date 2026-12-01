@@ -163,7 +163,11 @@
      if(old.session!=="0"&&(old.session!==model.session||old.context!==model.context)){
        resume=null;setMode(false);hide();
      }
-     if(chosen&&!currentTarget(chosen)&&!resume){hide();}
+     if(chosen&&!currentTarget(chosen)&&!resume){
+       // Strip DOM may be rebuilt on a bank/layout refresh. Do not hide an
+       // armed host capture: keep its label and cancel accessible.
+       if(model.phase==="idle")hide();else anchor=null;
+     }
      if(old.phase!=="idle"&&model.phase==="idle"&&!resume){
        // A successful durable native readback ends the capture without Apply.
        hide();
@@ -177,6 +181,7 @@
      const p=pending;pending=null;clearTimeout(p.timeout);
      const ok=ack.ok===true&&p.session===model.session&&p.context===model.context;
      p.resolve({ok,message:typeof ack.message==="string"?ack.message.slice(0,128):""});
+     if(p.action==="enable"&&!ok)resume=null;
      if(p.action==="enable"&&resume&&ok&&ready()){
        const r=resume;resume=null;arm(r.target,r.action,r.mapping);
      }else paint();
@@ -190,16 +195,25 @@
    // mode is active. Other controls/menus keep normal behaviour.
    function globalGesture(e){
      if(!globalLearn||e.button!==0)return;
-     const t=resolve(e.target);if(!t)return;
+     if(!e.target.closest?.(selector))return;
+     const t=resolve(e.target);
      e.preventDefault();e.stopImmediatePropagation();
-     if(e.type==="click"&&!pending&&model.phase==="idle")arm(t);
+     if(e.type==="click"&&!pending&&model.phase==="idle"){
+       if(t){const mapped=model.mappings.find(m=>m.target===t.id);arm(t,mapped?"relearn":"learn",mapped?.id||"");}
+       else {chosen=null;anchor=e.target;card.hidden=false;paint();status.textContent="MIDI Learn unavailable for this control in the current mixer view.";}
+     }
    }
    for(const name of ["pointerdown","pointerup","mousedown","mouseup","click","dblclick"])
      root.addEventListener(name,globalGesture,{capture:true,signal});
    root.addEventListener("keydown",e=>{
      if(e.key==="Escape"&&(globalLearn||!card.hidden)&&!pending&&model.phase!=="pending"){e.preventDefault();e.stopImmediatePropagation();cancel();return;}
      if(globalLearn&&["Enter"," ","ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End","PageUp","PageDown"].includes(e.key)){
-       const t=resolve(e.target);if(t){e.preventDefault();e.stopImmediatePropagation();if(["Enter"," "].includes(e.key)&&model.phase==="idle")arm(t);}
+       if(e.target.closest?.(selector)){
+         const t=resolve(e.target);e.preventDefault();e.stopImmediatePropagation();
+         if(t&&["Enter"," "].includes(e.key)&&model.phase==="idle"){
+           const mapped=model.mappings.find(m=>m.target===t.id);arm(t,mapped?"relearn":"learn",mapped?.id||"");
+         }
+       }
      }
    },{capture:true,signal});
    root.addEventListener("resize",place,{signal});root.addEventListener("scroll",place,{capture:true,signal});

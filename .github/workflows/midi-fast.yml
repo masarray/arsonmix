@@ -30,6 +30,8 @@ jobs:
           "$RUNNER_TEMP/midi-runtime"
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/midi_mapping_transaction_test.cpp -o "$RUNNER_TEMP/midi-transaction"
           "$RUNNER_TEMP/midi-transaction"
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/midi_learn_coordinator_test.cpp -o "$RUNNER_TEMP/midi-learn-coordinator"
+          "$RUNNER_TEMP/midi-learn-coordinator"
       - name: Check presentation contracts
         run: |
           node --check site/preview-v2/assets/midi-manager.js
