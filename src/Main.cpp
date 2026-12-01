@@ -5437,7 +5437,7 @@ private:
         if(mixerSessionRecoveryPending_||startupFxGuard_||deviceApply_.busy()||catalog_.busy()||
            nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy()||logicalVendorEditor_||
            pendingRetainedFxCapture_||retainedOfflineFxActive_||directCallbackStalled_||
-           pendingSecondaryStop_||engine_.hasPendingDirectRestore()||!engine_.secondaryResumeReady()||
+           automaticDriverLifecycleBlocked()||pendingSecondaryStop_||engine_.hasPendingDirectRestore()||!engine_.secondaryResumeReady()||
            !engine_.hasBoundMixerRoute())return;
         if(engine_.secondaryArmed()) {cancelStartupSecondaryPreparation();return;}
         const auto wanted=*secondaryPreference_;
@@ -5782,7 +5782,7 @@ private:
         const auto now=static_cast<std::uint64_t>(monotonicMilliseconds());
         secondaryRetry_.fault(now);
         if(!secondaryRetry_.due(now)||deviceApply_.busy()||mixerSessionWorker_.busy()||
-           directCallbackStalled_||!engine_.secondaryResumeReady()||!engine_.verifiedMainPlaybackObserved()||
+           directCallbackStalled_||automaticDriverLifecycleBlocked()||!engine_.secondaryResumeReady()||!engine_.verifiedMainPlaybackObserved()||
            (secondaryContinuity_->waitForMain&&!engine_.isMonitorEnabled()))return; // same PCM gate as vendor handoff
         auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::asioRecovery);
         if(!lease)return;
@@ -5843,7 +5843,7 @@ private:
             return;
         }
         if(deviceApply_.busy()||mixerSessionWorker_.busy()||directCallbackStalled_||
-           !engine_.secondaryResumeReady()||!engine_.verifiedMainPlaybackObserved()||
+           automaticDriverLifecycleBlocked()||!engine_.secondaryResumeReady()||!engine_.verifiedMainPlaybackObserved()||
            (p.waitForMain&&!engine_.isMonitorEnabled()))return;
         auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::asioRecovery);
         if(!lease)return;
@@ -14249,13 +14249,16 @@ private:
 #else
         if(vendor)return;
 #endif
-        auto* device=engine_.devices().getCurrentAudioDevice();
-        if(!device || !device->isOpen())return;
+        // Fresh historical progress is not permission to enter a currently
+        // held driver. Rate-limit before any vendor readback and take the
+        // existing CONTROL lease before inspecting its device object.
+        if(now<offlineAutoNextVerifyMs_||automaticDriverLifecycleBlocked())return;
         auto applying=deviceApply_.tryBegin(
             armix::device::NativeDeviceApplyCoordinator::Purpose::asioRecovery);
-        if(!applying)return;
-        if(now<offlineAutoNextVerifyMs_)return;
+        if(!applying||automaticDriverLifecycleBlocked())return;
         offlineAutoNextVerifyMs_=now+750;
+        auto* device=engine_.devices().getCurrentAudioDevice();
+        if(!device || !device->isOpen())return;
         auto mode=MixerBindingMode::exact;
         if(device->getTypeName()=="ASIO") {
             if(!engine_.authorizeRetainedAsioRestart())return;
@@ -14314,7 +14317,8 @@ private:
             if(!retainedOfflineFxActive_||!logicalMixer_.loaded()||logicalMixer_.readOnly()||
                !engine_.hasRetainedNativeSession()||engine_.retainedNativeEpoch()!=retainedOfflineOwnerEpoch_||
                !engine_.allOutputsDisarmed()||mixerSessionWorker_.busy()||
-               vendorSafeRecoveryActive()||logicalVendorEditor_)return "Offline mixer changed before preparation";
+               vendorSafeRecoveryActive()||logicalVendorEditor_||automaticDriverLifecycleBlocked())
+                return "Offline mixer changed or audio driver is stalled before preparation";
             const auto& workspace=logicalMixer_.workspace();
             const auto epoch=engine_.dryRoutingLabEpoch(),callbacks=engine_.directCallbackCount();
             const auto revision=workspace.revision();
@@ -14378,14 +14382,14 @@ private:
                        safe->retainedOfflineLastActivityMs_!=activity||
                        safe->operatorOutputMuted_!=operatorMuted||
                        stamp!=live.sessionCheckpointStamp()||!live.allOutputsDisarmed()||
-                       !freshCallback||safe->directCallbackStalled_||
+                       !freshCallback||safe->directCallbackStalled_||safe->automaticDriverLifecycleBlocked()||
                        safe->pendingRetainedFxCapture_||safe->logicalVendorEditor_||
                        safe->nativeShowBusy_||safe->studioBackupBusy_||safe->catalog_.busy()||
                        safe->vendorSafeRecoveryActive()||live.isGraphSwitchPending()||
                        live.hasPendingDirectRestore()))
                         failure="Offline workspace or callback changed during isolated restore";
                     if(automatic&&(safe->retainedOfflineLastActivityMs_!=activity||!freshCallback||
-                       safe->operatorOutputMuted_!=operatorMuted))
+                       safe->automaticDriverLifecycleBlocked()||safe->operatorOutputMuted_!=operatorMuted))
                         safe->invalidateOfflineAutoAttempt(); // wait for fresh progress/quiet window
                     auto applying=safe->deviceApply_.tryBegin(automatic?
                         armix::device::NativeDeviceApplyCoordinator::Purpose::asioRecovery:

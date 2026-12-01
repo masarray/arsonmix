@@ -1238,3 +1238,26 @@ test('detached isolated Apply can adopt only a fresh generation under both rende
  assert.match(engine,/if\(latencyPending&&!hasRetainedNativeSession\(\)/);
  assert.match(main,/serviceQualifiedRuntimeProcessors\(!retainedOfflineFxActive_\)/);
 });
+
+
+test('offline and STREAM restore never enter a held driver or spend its retry admission',()=>{
+ const offline=main.split('void serviceRetainedOfflineRecovery()')[1].split('void serviceAsioMixerRestart()')[0];
+ const query=offline.indexOf('getCurrentAudioDevice()');
+ assert.ok(query>offline.indexOf('if(now<offlineAutoNextVerifyMs_||automaticDriverLifecycleBlocked())return;'));
+ assert.ok(query>offline.indexOf('if(!applying||automaticDriverLifecycleBlocked())return;'));
+ assert.ok(query>offline.indexOf('offlineAutoNextVerifyMs_=now+750;'));
+ assert.match(offline,/!freshCallback\|\|safe->directCallbackStalled_\|\|safe->automaticDriverLifecycleBlocked\(\)/);
+ assert.match(offline,/safe->automaticDriverLifecycleBlocked\(\)\|\|safe->operatorOutputMuted_!=operatorMuted/);
+ const retry=main.split('void serviceSecondaryContinuity()')[1].split('void serviceVendorStreamRecovery()')[0];
+ const initial=main.split('void serviceVendorStreamRecovery()')[1].split('void showAsioControlPanel(')[0];
+ for(const body of [retry,initial]){
+  assert.ok(body.indexOf('automaticDriverLifecycleBlocked()')>=0&&body.indexOf('automaticDriverLifecycleBlocked()')<body.indexOf('engine_.restoreSecondaryOutput(intent)'));
+ }
+ for(const name of ['secondarySourceMatches','sameRetainedAsioDriver','authorizeRetainedAsioRestart','inspectNativeMixerSessionBinding','inspectWasapiBinding']){
+  // Use definition anchor rather than arbitrary call site.
+  const start=engine.search(new RegExp('(?:bool|juce::String|std::optional<WasapiBinding>) '+name+'\\('));
+  assert.ok(start>=0,name);
+  const source=engine.slice(start);
+  assert.ok(source.indexOf('driverReadbackBlocked_')>=0&&source.indexOf('driverReadbackBlocked_')<source.indexOf('getCurrentAudioDevice()'),name);
+ }
+});

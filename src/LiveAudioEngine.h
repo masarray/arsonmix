@@ -527,6 +527,7 @@ public:
             diagnosticRoute_.load(std::memory_order_acquire)==armix::diagnostics::Route::normal;
     }
     bool secondarySourceMatches(const SecondaryResumeIntent& intent) {
+        if(driverReadbackBlocked_)return false; // cached identity cannot authorize ARM
         auto* d=deviceManager_.getCurrentAudioDevice();
         return d&&d->isOpen()&&d->getName()==intent.driver&&
             deviceManager_.getCurrentAudioDeviceType()=="ASIO"&&!intent.endpointId.empty();
@@ -744,6 +745,7 @@ public:
     // The JUCE ASIO device may restart itself after a control panel change.
     // Reauthorize only the previously approved driver class and session.
     bool sameRetainedAsioDriver() {
+        if(driverReadbackBlocked_)return false;
         auto* device=deviceManager_.getCurrentAudioDevice();
         if(!device || !acceptedMixerBinding_ || !asioPinnedRegistration_.valid() ||
            device->getTypeName()!="ASIO" || device->getName()!=acceptedMixerBinding_->playback)return false;
@@ -795,7 +797,7 @@ public:
             asioPinnedRegistration_.sameDriverClass(registered.registration.identity);
     }
     bool authorizeRetainedAsioRestart() {
-        if(!hasRetainedNativeSession() || !acceptedMixerBinding_ ||
+        if(driverReadbackBlocked_||!hasRetainedNativeSession() || !acceptedMixerBinding_ ||
            acceptedMixerBinding_->backend!="ASIO" || !asioPinnedRegistration_.valid() ||
            !allOutputsDisarmed() || independent_.active() || !attached_ || handoff_.busy() ||
            fxMovePhase_.load(std::memory_order_acquire)!=0 ||
@@ -2201,6 +2203,7 @@ public:
             const armix::session::MixerSessionDocument& saved,
             MixerBindingInspection& out,
             armix::session::MixerDeviceBindingPolicy::Mode mode) {
+        if(driverReadbackBlocked_)return "NEEDS_REMAP: current audio driver stalled";
         if(independent_.active()||!attached_||
            !directFence_.permitted()||handoff_.busy()||
            fxMovePhase_.load(std::memory_order_acquire)!=0||
@@ -4488,6 +4491,7 @@ private:
     };
 
     std::optional<WasapiBinding> inspectWasapiBinding(bool requireAuthorized=true) {
+        if(driverReadbackBlocked_)return {};
         auto* device=deviceManager_.getCurrentAudioDevice();
         if(!device || !device->isOpen() || independent_.active() ||
            (requireAuthorized&&!directFence_.permitted()) || !device->getTypeName().startsWith("Windows Audio"))
