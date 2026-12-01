@@ -915,6 +915,19 @@ test('unchanged verified live ASIO Apply never interrupts MAIN or STREAM',()=>{
  assert.match(proof,/dryRoutingLab_\.epoch\(\)==ep/);
 });
 
+test('SoundPad transport survives no-op or rejected Audio I/O requests',()=>{
+ const dispatch=main.split('void onAction (const juce::var& args)')[1].split('#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)')[0];
+ assert.doesNotMatch(dispatch,/action=="audioSetup"|action=="audioDeviceApply"|action=="audioDriverPanel"/);
+ assert.match(dispatch,/action=="nativeMixerNewLive"[\s\S]*engine_\.soundPadStopAll\(\)/);
+ const pad=read('src/NativeSoundPadController.h');
+ assert.match(pad,/if\(routed!=routed_\)\{routed_=routed;changed\(\);\}/);
+ assert.match(pad,/if\(fader_\.channel&&fader\.channel!=fader_\.channel\)engine_\.soundPadStopAll\(\)/);
+ const stopped=engine.split('void audioDeviceStopped() override')[1].split('static void renderOriginalChannelOneGraph')[0];
+ assert.match(stopped,/soundPad_\.invalidate\(\)/);
+ const panic=main.split('void fireNativeHotkey(')[1].split('pendingVendorStream_.reset()')[0];
+ assert.match(panic,/PANIC_MUTE[\s\S]*engine_\.soundPadStopAll\(\)/);
+});
+
 test('nested vendor modal loop observes held render owner without reentering the driver',()=>{
  const watch=main.split('void observeNativeCallbackHeartbeat()')[1].split('void serviceWasapiDeviceContinuity()')[0];
  const busy=watch.split('if(deviceApply_.busy()) {')[1].split('const auto wasStalled=')[0];

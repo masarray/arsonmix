@@ -539,7 +539,24 @@ def stage(out: Path) -> dict:
         (out / "index.html").write_bytes(native)
         (out / "fx-window.html").write_text(floating_fx_html(),encoding="utf-8")
         (out / "player-window.html").write_text(floating_player_html(),encoding="utf-8")
-        (out / "assets" / "soundpad-window.html").write_text('''<!doctype html><html lang="en" data-soundpad-window="true"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SoundPad</title><link rel="stylesheet" href="arsonmix-approved-runtime.css"><script defer src="soundpad-view-model.js"></script><script defer src="soundpad.js"></script></head><body></body></html>''',encoding="utf-8")
+        # Detached Pads uses the same canonical strip renderer, not a second
+        # markup or skin. Extract the named canonical source blocks verbatim.
+        source = approved.decode("utf-8")
+        def pads_block(first, last):
+            if source.count(first) != 1 or source.count(last) != 1:
+                raise ValueError("Canonical Pads strip source anchor changed")
+            start = source.index(first)
+            return source[start:source.index(last, start)]
+        pads_shell = (
+            "(()=>{const sofEnabled=false;const iconFor=()=> '♩';"
+            "const escapeHtml=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\\x22/g,'&quot;');\n"
+            + pads_block("function formatDb(n)", "function panLabel(n)")
+            + pads_block("const METER_DBFS_MIN=", "/* Safe read-only calibration probe")
+            + pads_block("function sectionFader(t)", "const DENSITY_WIDTH=Object.freeze")
+            + pads_block("function syncFaderVisual(t,element,previewDb)", "function faderVisualNeedsSync(t)")
+            + "\n})();")
+        (out / "assets" / "soundpad-channel-shell.js").write_text(pads_shell, encoding="utf-8")
+        (out / "assets" / "soundpad-window.html").write_text('''<!doctype html><html lang="en" data-soundpad-window="true"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SoundPad</title><link rel="stylesheet" href="arsonmix-approved-runtime.css"><script defer src="soundpad-channel-shell.js"></script><script defer src="soundpad-view-model.js"></script><script defer src="soundpad.js"></script></head><body></body></html>''',encoding="utf-8")
     files = [out / "index.html", out / "fx-window.html", out / "player-window.html",
              *sorted(p for p in (out / "assets").rglob("*") if p.is_file())]
     if any(p.is_symlink() or p.relative_to(out).parts[0] not in ("index.html", "fx-window.html", "player-window.html", "assets") for p in files):

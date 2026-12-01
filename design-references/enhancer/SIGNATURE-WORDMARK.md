@@ -1,0 +1,5 @@
+# Enhancer signature wordmark
+
+Owner references: handwritten signature lettering with a prominent capital E, expressive slant and variable stroke width. Reference direction: premium analog hardware faceplates (Manley / UA and Softube Chandler Limited); retain existing panel/control hierarchy instead of adding ornamental UI.
+
+Static outline artwork derived from Allison Regular (Copyright 2020 The Allison Project Authors, SIL Open Font License 1.1), upstream https://github.com/google/fonts/tree/main/ofl/allison, exact source blob c04d17d4bfae7ee47f56f5604729aa4678a89989. Only eight letter outlines, with optical tracking and satin gold treatment, are included; no font binary or external network dependency. This is lettering artwork, not a redistributed font or claim of custom font authorship. Header height, preset controls, canonical Power/Close, V6 panel, DSP and E5 headroom behavior remain unchanged. Regression: vector ink bounds, header/preset collision, accessible label, and native shadow styling; existing nine viewport/DPI checks retained.

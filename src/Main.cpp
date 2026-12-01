@@ -9451,8 +9451,9 @@ private:
     {
         auto action = args.getProperty ("action", {}).toString();
         if(action.startsWith("soundPad"))return handleSoundPad(action,args);
-        // UI navigation and unchanged Apply must not stop a live pad.
-        // Real device epoch invalidation and explicit STOP/PANIC own that fence.
+        // Merely opening Audio I/O, or applying an identical/rejected
+        // device configuration, must not stop an admitted SFX voice.
+        // Actual device lifecycle callbacks invalidate its PCM generation.
         if(action=="nativeMixerNewLive"||action=="nativeMixerNewOffline"||action=="nativeMixerFileOpen"||
            action=="nativeMixerOpenArchive"||action=="routingDryShowRecall"||action=="routingDryShowRecover")
             engine_.soundPadStopAll();
