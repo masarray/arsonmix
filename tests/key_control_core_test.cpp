@@ -12,6 +12,7 @@
 #include <limits>
 #include <numeric>
 #include <vector>
+#include <string_view>
 
 // Allocation counter on the actual processing thread; all preparation,
 // vectors and measurement storage are outside the guarded region.
@@ -187,9 +188,59 @@ static void automationPartition(){
         assert(rms<.0001);
     }
 }
-int main(int argc,char**){
+// Offline algorithm reference, deliberately NOT a live insert backend.
+// Bandlimited sample-rate conversion gives an exact pitch ratio; the
+// independent 1:1 frequency-map time stretch restores original duration.
+// Measure feasibility before designing a variable-ratio live timeline.
+static bool resamplingReference(int rate,int key,double sourceHz){
+    const double ratio=std::pow(2.,key/12.);
+    const int length=rate*2,shortLength=int(std::round(length/ratio));
+    std::vector<float> input(length),resampled(shortLength),other(shortLength),l(length),r(length);
+    for(int i=0;i<length;++i)input[i]=float(.25*std::sin(2*pi*sourceHz*i/rate));
+    constexpr int radius=32;
+    const double cutoff=.94*std::min(1.,1./ratio);
+    for(int i=0;i<shortLength;++i){
+        const double pos=i*ratio;
+        const int center=int(std::floor(pos));
+        double sum=0,weight=0;
+        for(int j=center-radius+1;j<=center+radius;++j){
+            const double d=j-pos;
+            if(std::abs(d)>=radius)continue;
+            const double sinc=std::abs(d)<1e-12?cutoff:std::sin(pi*cutoff*d)/(pi*d);
+            const double w=sinc*(.42+.5*std::cos(pi*d/radius)+.08*std::cos(2*pi*d/radius));
+            if(j>=0&&j<length)sum+=w*input[j];
+            weight+=w;
+        }
+        resampled[i]=float(sum/weight);other[i]=-resampled[i];
+    }
+    signalsmith::stretch::SignalsmithStretch<float> stretch{23};
+    stretch.presetDefault(2,float(rate),false);
+    stretch.setTransposeFactor(1.f);
+    stretch.setFormantFactor(1.f/float(ratio),false);
+    const float* in[]={resampled.data(),other.data()};
+    float* out[]={l.data(),r.data()};
+    assert(stretch.exact(in,shortLength,out,length));
+    const double expected=sourceHz*ratio;
+    const double cents=1200*std::log2(dominantFrequency(l,rate,expected)/expected);
+    double energy=0,stereoError=0;
+    for(int i=rate;i<length;++i){
+        assert(std::isfinite(l[i])&&std::isfinite(r[i]));
+        energy+=l[i]*l[i];stereoError+=std::pow(double(l[i])+r[i],2);
+    }
+    const bool ok=std::abs(cents)<2&&energy>1&&stereoError/(energy+1e-30)<.001;
+    std::printf("offline SRC + stretch %d Hz key %+d input %.1f Hz: %.3f cents energy %.3f stereo error %.9f %s\n",rate,key,sourceHz,cents,energy,stereoError/(energy+1e-30),ok?"PASS":"FAIL");
+    return ok;
+}
+int main(int argc,char** argv){
     std::setvbuf(stdout,nullptr,_IONBF,0);
     // Candidate comparison, never used to hide the production profile gate.
+    if(argc>1&&std::string_view(argv[1])=="reference"){
+        bool pass=true;
+        for(int rate:{44100,48000})for(int key:{-6,-3,1,3,6})for(double hz:{110.,440.,880.})
+            pass=resamplingReference(rate,key,hz)&&pass;
+        std::printf("offline SRC/time stretch reference: %s\\n",pass?"PASS":"FAIL");
+        return pass?0:1;
+    }
     if(argc>1){
         bool pass=true;
         for(int rate:{44100,48000,88200,96000})for(int key:{-6,-3,1,3,6}){

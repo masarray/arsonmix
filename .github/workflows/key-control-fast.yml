@@ -30,6 +30,9 @@ jobs:
       - name: 150ms reference profile independent pitch accuracy (same binary)
         if: ${{ !cancelled() }}
         run: '"$RUNNER_TEMP/key-control" compare'
+      - name: Offline exact-ratio SRC/time stretch algorithm reference
+        if: ${{ !cancelled() }}
+        run: '"$RUNNER_TEMP/key-control" reference'
       - name: Player worker regression after scoped library change
         if: ${{ !cancelled() }}
         run: |

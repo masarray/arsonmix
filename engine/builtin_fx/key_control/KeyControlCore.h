@@ -11,7 +11,7 @@ namespace armix::builtin_fx::key_control {
 // CONTROL: prepare/release/destruction. AUDIO: setKey/process exclusively.
 // One linked stereo spectral engine; fixed 1:1 sample count and latency.
 // No FFT cold start on neutral/bypass, no changes to published topology.
-template<int WindowMs=80,int HopMs=20,bool RefinePeaks=true>
+template<int WindowMs=80,int HopMs=20>
 class BasicCore final {
 public:
     static constexpr bool validKey(int key) noexcept {return key>=-6&&key<=6;}
@@ -27,7 +27,6 @@ public:
         static_assert(WindowMs>=80&&WindowMs<=120&&HopMs>0&&HopMs<=WindowMs/2);
         stretch_.configure(2,int(rate*WindowMs/1000.),int(rate*HopMs/1000.),true);
         stretch_.reset();
-        stretch_.setPhaseRefinedPeaks(RefinePeaks);
         latency_=stretch_.inputLatency()+stretch_.outputLatency();
         hop_=stretch_.intervalSamples();
         if(latency_<=0||hop_<=0||latency_>int(rate*.15))return false;
