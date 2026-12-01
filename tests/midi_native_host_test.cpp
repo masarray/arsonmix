@@ -347,8 +347,14 @@ int main(){
     {
         Rig r(home);r.uuid="abcdefab-1234-4234-8234-abcdefabcdef";r.e.surface=true;r.start();
         auto choose=[&](uint64_t id){auto p=object();put(p,"channel",token(id));r.cmd("selectChannel",p);r.until([&]{return r.view.getProperty("selectedChannel",{}).toString()==token(id);});};
-        auto slot=[&](){const auto targets=r.view.getProperty("targets",{});for(const auto& t:*targets.getArray())
-            if(bool(t.getProperty("selectedScope",false))&&t.getProperty("operation",{}).toString()=="SET_FADER"&&bool(t.getProperty("admitted",false)))return t.getProperty("id",{});return juce::var{};};
+        auto slot=[&](){
+            const auto targets=r.view.getProperty("targets",{});
+            for(const auto& t:*targets.getArray()){
+                if(bool(t.getProperty("selectedScope",false))&&t.getProperty("operation",{}).toString()=="SET_FADER"&&bool(t.getProperty("admitted",false)))
+                    return t.getProperty("id",{});
+            }
+            return juce::var{};
+        };
         choose(1);assert(!slot().isVoid());
         auto p=object();put(p,"target",slot());put(p,"mode",1);r.cmd("learn",p);r.until([&]{return r.phase("armed");});
         r.cc(1);r.cc(1);r.until([&]{return r.mappings()==1&&r.phase("idle");});
