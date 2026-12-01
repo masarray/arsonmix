@@ -7,6 +7,7 @@
 #include "../../engine/core/DynamicNativeSessionPublisher.h"
 #include "../../src/RuntimeVst3SessionRestoreBatch.h"
 #include "../../src/NativeMixerSessionStore.h"
+#include "../../src/NativeDryShowChannelMigration.h"
 #include <cassert>
 #include <iostream>
 #include <array>
@@ -291,6 +292,85 @@ int main(int argc,char** argv){
         doc.inserts.push_back(insert);
         auto clone=insert;clone.slot=1;clone.instanceId="g5c-12";
         doc.inserts.push_back(clone); // identical blob, separate worker/owner
+        // Actual legacy ShowV2 -> migrated ChannelId document -> real
+        // isolated vendor workers, including sparse physical pins and AUX.
+        {
+            using namespace armix::shows;
+            SnapshotV2 old;
+            old.id="11111111-2222-4333-8444-555555555555";
+            old.name="Legacy runtime fixture";
+            old.createdMs=old.modifiedMs=1762520000000LL;
+            old.masterGain=.55;old.masterMono=true;
+            old.strips[0].source=2;old.strips[0].inputA=3;old.strips[0].inputB=6;
+            old.strips[0].channelFormat=2;old.strips[0].toMaster=true;
+            old.strips[0].fx.push_back({insert.catalogId,insert.uid,binary.sha256,false});
+            old.aux[0].enabled=true;old.aux[0].toMaster=true;
+            old.aux[0].fx.push_back({insert.catalogId,insert.uid,binary.sha256,true});
+            const auto object=[] {return juce::var(new juce::DynamicObject());};
+            const auto put=[](juce::var& x,const char* key,juce::var val){
+                x.getDynamicObject()->setProperty(key,std::move(val));
+            };
+            auto status=object(),lab=object();
+            put(status,"monitor",false);put(status,"adaptiveClockActive",false);
+            put(status,"diagnosticRoute","NORMAL");put(status,"chainCount",0);
+            put(lab,"ready",true);put(lab,"active",true);put(lab,"fxCount",0);
+            put(lab,"epoch",9);put(lab,"revision",5);
+            const std::array<int,3> inputs{3,6,8};
+            const std::array<int,4> outputs{1,3,5,7};
+            juce::Array<juce::var> ports;
+            for(int pin:inputs){auto item=object();put(item,"port",pin);ports.add(item);}
+            put(lab,"ports",juce::var(ports));
+            put(lab,"mainOutputs",juce::var(juce::Array<juce::var>{5,7}));
+            put(lab,"outputPorts",juce::var(juce::Array<juce::var>{1,3,5,7}));
+            put(status,"dryRoutingLab",lab);
+            juce::var command;
+            assert(NativeDryShowRecall::prepare(old,status,command,true).isEmpty());
+            armix::session::HardwareBinding binding{"ASIO","Fixture ASIO","Fixture ASIO",
+                "148","aa",48000.,64};
+            armix::session::MixerSessionDocument migrated;
+            const auto resolver=[&](const FxRef& ref,armix::session::StoredInsert& out)->juce::String{
+                if(ref.uid!=insert.uid||ref.catalogId!=insert.catalogId)return "wrong vendor";
+                out.path=insert.path;out.name=insert.name;return {};
+            };
+            auto migration=NativeDryShowChannelMigration::prepareChannelDocument(old,command,binding,
+                inputs,outputs,old.id,resolver,migrated);
+            if(migration.isNotEmpty())std::cerr<<"Legacy Show migration: "<<migration<<std::endl;
+            assert(migration.isEmpty());
+            assert(migrated.outputs.mainL==2&&migrated.outputs.mainR==3);
+            assert(migrated.request.physicalInputs==3&&migrated.request.maxFrames==64);
+            assert(migrated.inserts.size()==2&&migrated.inserts[0].channel==migrated.legacyIds.inputs[0]);
+            assert(migrated.inserts[1].channel==migrated.legacyIds.aux[0]&&migrated.inserts[1].bypass);
+            assert(migrated.inserts[0].instanceId!=migrated.inserts[1].instanceId);
+            assert(migrated.resumeMain.has_value()&&!*migrated.resumeMain);
+            assert(migrated.masterMono&&migrated.masterGain==static_cast<float>(old.masterGain));
+            const auto before=armix::session::Codec::encode(migrated);
+            const std::array<int,4> wrongOutputs{0,1,2,3};
+            assert(NativeDryShowChannelMigration::prepareChannelDocument(old,command,binding,
+                inputs,wrongOutputs,old.id,resolver,migrated).isNotEmpty());
+            assert(armix::session::Codec::encode(migrated)==before);
+            Restore legacyShowBatch;
+            juce::String legacyError;
+            std::thread legacyIo([&]{legacyError=legacyShowBatch.stage(migrated,{binary},workerExecutable,
+                48000.,64,[](const juce::String&){return false;},cache);});
+            legacyIo.join();
+            if(legacyError.isNotEmpty())std::cerr<<"Legacy Show staging: "<<legacyError<<std::endl;
+            assert(legacyError.isEmpty());
+            std::unique_ptr<juce::AudioProcessor> owner,auxOwner;
+            assert(legacyShowBatch.take(migrated.inserts[0],binary,owner).isEmpty()&&owner);
+            assert(legacyShowBatch.take(migrated.inserts[1],binary,auxOwner).isEmpty()&&auxOwner);
+            auto* legacyProxy=dynamic_cast<RuntimeVst3GraphProcessor*>(owner.get());
+            auto* auxProxy=dynamic_cast<RuntimeVst3GraphProcessor*>(auxOwner.get());
+            assert(legacyProxy&&auxProxy&&legacyProxy->activeSharedForControl()!=auxProxy->activeSharedForControl());
+            juce::AudioBuffer<float> legacyPcm(2,64);juce::MidiBuffer legacyMidi;
+            for(int block=0;block<4;++block){
+                for(int i=0;i<64;++i){legacyPcm.setSample(0,i,.125f);legacyPcm.setSample(1,i,-.125f);}
+                legacyProxy->processBlock(legacyPcm,legacyMidi);
+                await([&]{return slotState(legacyProxy->activeSharedForControl()->pcm,Box::ready);});
+            }
+            assert(std::abs(legacyPcm.getSample(0,63)-.25f)<1.e-6f);
+            assert(std::abs(legacyPcm.getSample(1,63)+.25f)<1.e-6f);
+            std::cout<<"LEGACY_SHOW_CHANNELID_ISOLATED_REAL_DLL_RESTORE_PASS\n";
+        }
         // Exact Show container round-trip with a real VST3 state, a dynamic
         // group, and stable EdgeIds, before staging the actual worker owners.
         using namespace armix::mixer;

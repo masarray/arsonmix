@@ -48,6 +48,7 @@
 #include "StudioBackup.h"
 #include "NativeLiveShowCapture.h"
 #include "NativeDryShowRecall.h"
+#include "NativeDryShowChannelMigration.h"
 #include "NativeShowSaveWorker.h"
 #include "NativeChannelAppearanceStore.h"
 #include "NativeNamedPatchStore.h"
@@ -13439,7 +13440,7 @@ private:
                             if(error.isEmpty()){
                                 const auto sessionId=safe->mixerSessionId_.isNotEmpty()?
                                     safe->mixerSessionId_:juce::Uuid().toDashedString().toLowerCase();
-                                error=armix::shows::NativeDryShowRecall::prepareChannelDocument(
+                                error=armix::shows::NativeDryShowChannelMigration::prepareChannelDocument(
                                     result.loaded,command,binding.live,
                                     {binding.pins.inputs.physicalByCallback.data(),
                                      static_cast<std::size_t>(binding.callbackInputs)},
