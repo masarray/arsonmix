@@ -211,7 +211,7 @@ private:
             if(!triggerParam(t.param)||!host.allowed_||!host.loaded_||!d||!d->admitted||host.panicQueued_||
                engine.dryRoutingLabEpoch()!=host.epoch_||engine.outputArmRevision()!=host.graph_)return false;
             if(t.param==Param::panic){host.actions_.clear();host.panicQueued_=true;host.invalidateFx();}
-            else if(host.outputHold_||host.actions_.size()>=128)return false;
+            else if((host.outputHold_&&t.param!=Param::playerPause&&t.param!=Param::playerStop)||host.actions_.size()>=128)return false;
             host.actions_.push_back({t,host.context_,host.epoch_,host.graph_,host.roster_});return true;
         }
         std::optional<MixerScalar> scalar(Target t){
@@ -271,7 +271,7 @@ public:
             requested_=true;seedUuid_=uuid;seed_=data;loadFailed_=false;
         }
     }
-    std::vector<PendingAction> takeActions(){auto next=std::move(actions_);actions_.clear();actions_.reserve(128);panicQueued_=false;return next;}
+    std::vector<PendingAction> takeActions(){if(actions_.empty())return {};auto next=std::move(actions_);actions_.clear();actions_.reserve(128);panicQueued_=false;return next;}
     bool actionCurrent(const PendingAction& a){const auto* d=descriptor(a.target);return allowed_&&loaded_&&d&&d->admitted&&a.context==context_&&a.epoch==epoch_&&a.graph==graph_&&a.roster==roster_;}
     bool requested()const noexcept{return requested_;}
     bool active()const noexcept{return requested_&&!shutdown_;}

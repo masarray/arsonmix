@@ -52,6 +52,7 @@ public:
         if(!start(pad,file,true)){setError("Unable to prepare sample");return false;}
         return true;
     }
+    bool midiPadReady(std::size_t i)const noexcept{return i<padCount&&ready(i);}
     juce::var hotkeyTriggerRequest(int pad,std::uint64_t requestSerial) const {
         if(pad<0||static_cast<std::size_t>(pad)>=padCount||!ready(static_cast<std::size_t>(pad)))return {};
         auto request=std::make_unique<juce::DynamicObject>();

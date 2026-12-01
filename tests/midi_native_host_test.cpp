@@ -144,9 +144,11 @@ struct Rig {
     Engine e;juce::String uuid="11111111-2222-4333-8444-555555555555";
     uint64_t now=1,workspace=1,serial=0;bool allowed=true,hold=false;
     juce::var view;std::vector<juce::var> acks;
+    std::vector<armix::midi::ActionOption> actionOptions;
+    std::vector<armix::midi::Param> fired;
     explicit Rig(juce::File home):host(home){}
     void tick(){
-        now+=10;host.tick(e,uuid,workspace,allowed,now,hold);host.observe(snapshot(e),e);
+        now+=10;host.tick(e,uuid,workspace,allowed,now,hold);for(const auto& a:host.takeActions())if(host.actionCurrent(a))fired.push_back(a.target.param);host.observe(snapshot(e),e,actionOptions);
         if(auto p=host.projection();p.isObject())view=p;
         for(auto a:host.takeAcks())acks.push_back(a);
     }
@@ -385,6 +387,16 @@ int main(){
         assert(r.mappings()==1&&!r.target("SET_FX_PARAMETER").isVoid());
         r.cc(1);r.tick();assert(r.e.writes==1);
         r.e.settleFx();r.e.insert=43;r.tick();r.cc(1);r.tick();assert(r.e.writes==1);
+    }
+    // One-shot actions never toggle a mixer scalar or fire on note release.
+    {
+        Rig r(home);r.uuid="bbbbbbbb-cccc-4ccc-8ddd-eeeeeeeeeeef";
+        r.e.mainRole=true;r.actionOptions={{armix::midi::Param::panic,0,"PANIC"}};
+        r.start();r.learn("PANIC_MUTE");r.note(127);r.note(0);
+        r.until([&]{return r.mappings()==1&&r.phase("idle");});
+        r.note(127);r.tick();assert(r.fired.size()==1&&r.fired.back()==armix::midi::Param::panic);
+        r.note(127);r.tick();assert(r.fired.size()==1);
+        r.note(0);r.tick();r.note(127);r.tick();assert(r.fired.size()==2);
     }
     // Response configuration is a durable edit, not a physical Learn.
     {

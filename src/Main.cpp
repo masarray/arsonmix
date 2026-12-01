@@ -4140,11 +4140,26 @@ private:
         return approvedNativeSnapshot (engine_.status());
     }
 
+    std::vector<armix::midi::ActionOption> midiActionOptions()const{
+        using namespace armix::midi;
+        std::vector<ActionOption> r;
+        r.reserve(decltype(soundPad_)::padCount+5);
+        r.push_back({Param::panic,0,"PANIC - Stop all output"});
+        if(!playerLibrary_.empty()){
+            r.push_back({Param::playerPlay,0,"Player - Play"});
+            r.push_back({Param::playerPause,0,"Player - Pause"});
+            r.push_back({Param::playerStop,0,"Player - Stop"});
+            r.push_back({Param::playerNext,0,"Player - Next"});
+        }
+        for(std::size_t i=0;i<decltype(soundPad_)::padCount;++i)
+            if(soundPad_.midiPadReady(i))r.push_back({Param::soundPadTrigger,i+1,"SoundPad - Pad "+std::to_string(i+1)});
+        return r;
+    }
     void emitApprovedNativeSnapshot()
     {
         if (consoleSubscribed_ && browser_.loaded){
             const auto snapshot=approvedNativeSnapshot();
-            midi_.observe(snapshot,engine_);
+            if(midi_.active())midi_.observe(snapshot,engine_,midiActionOptions());
             browser_.emitEventIfBrowserIsVisible("arMixConsoleSnapshot",snapshot);
         }
     }
@@ -4164,6 +4179,31 @@ private:
         // Existing mixer checkpoint owns the persistent UUID. Do not mint
         // a competing session id in the MIDI lane or force a vendor save.
         midi_.tick(engine_,mixerSessionId_,workspaceGeneration_,permitted,now,operatorOutputMuted_);
+        // Dispatch outside MIDI iteration: the authoritative action handlers
+        // may publish a new snapshot or invalidate the entire graph.
+        for(const auto& a:midi_.takeActions()){
+            using P=armix::midi::Param;
+            if(!midi_.actionCurrent(a)||a.epoch!=engine_.dryRoutingLabEpoch()||a.graph!=engine_.outputArmRevision())continue;
+            if(a.target.param==P::panic){
+                armix::hotkey::Mapping mapping;mapping.operation="PANIC_MUTE";
+                fireNativeHotkey(mapping);break;
+            }
+            if(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||engine_.isGraphSwitchPending())continue;
+            if(operatorOutputMuted_&&a.target.param!=P::playerPause&&a.target.param!=P::playerStop)continue;
+            if(a.target.param==P::soundPadTrigger){
+                if(a.target.actionId&&a.target.actionId<=decltype(soundPad_)::padCount&&engine_.soundPadCanTrigger()){
+                    armix::hotkey::Mapping mapping;mapping.operation="TRIGGER_SOUND_PAD";
+                    mapping.pad=static_cast<int>(a.target.actionId-1);fireNativeHotkey(mapping);
+                }
+                continue;
+            }
+            const char* action=a.target.param==P::playerPlay?"playerPlay":a.target.param==P::playerPause?"playerPause":
+                a.target.param==P::playerStop?"playerStop":a.target.param==P::playerNext?"playerNext":nullptr;
+            if(action&&!playerLibrary_.empty()){
+                auto args=std::make_unique<juce::DynamicObject>();args->setProperty("action",action);
+                onAction(juce::var(args.release()));
+            }
+        }
         const auto cadence=midi_.cadenceMs();
         if(midiPollTimer_.getTimerInterval()!=cadence)midiPollTimer_.startTimer(cadence);
         // Native GUI projection at the normal console cadence, ACKs promptly.
@@ -16706,7 +16746,7 @@ private:
         {
             const double snapshotStart = timing ? juce::Time::getMillisecondCounterHiRes() : 0.0;
             const auto snapshot=approvedNativeSnapshot(state);
-            midi_.observe(snapshot,engine_);
+            if(midi_.active())midi_.observe(snapshot,engine_,midiActionOptions());
             browser_.emitEventIfBrowserIsVisible("arMixConsoleSnapshot",snapshot);
             if (timing)
             {
