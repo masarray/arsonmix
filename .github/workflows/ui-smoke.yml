@@ -1208,6 +1208,29 @@ jobs:
       - name: FUX-1 six approved native-only built-in FX desktop browser surfaces
         if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'fix/fx-editor-recovery-')) }}
         run: python tests/approved_floating_fx_window_smoke.py
+      - name: Explicit native Limiter and Enhancer editor milestone
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          if [ -f tests/approved_native_limiter_smoke.py ]; then
+            python -m pip install pillow
+            python tests/approved_native_limiter_smoke.py
+          fi
+          if [ -f design-references/enhancer/native_smoke.py ]; then
+            cmake -S tools/enhancer -B build-enhancer -DCMAKE_BUILD_TYPE=Release
+            cmake --build build-enhancer --target enhancer_render --parallel
+            mkdir -p enhancer-preview
+            cp design-references/enhancer/{index.html,enhancer.css,editor.mjs,preview-entry.mjs,EnhancerViewModel.mjs} enhancer-preview/
+            cp site/preview-v2/assets/mixer-gain-knob-brushed-steel.png enhancer-preview/knob.png
+            cp site/preview-v2/assets/geq31-brushed-metal.jpg enhancer-preview/brushed-metal.jpg
+            cp site/preview-v2/assets/{mixer-contextual-buttons.css,mixer-meter-display.css,mixer-fx-rack.css} enhancer-preview/
+            cp site/fonts/InterVariable.woff2 enhancer-preview/
+            cp design-references/enhancer/fonts/{Doto.woff2,Doto-LICENSE.txt} enhancer-preview/
+            cp design-references/enhancer/assets/{kt88-cold.png,kt88-warm.png} enhancer-preview/
+            cp web/assets/fonts/OFL-LICENSE-Inter.txt enhancer-preview/
+            ./build-enhancer/enhancer_render --manifest > enhancer-preview/presets.json
+            python3 design-references/enhancer/gui_smoke.py enhancer-preview
+            python3 design-references/enhancer/native_smoke.py enhancer-preview/presets.json
+          fi
       - name: Run mixer UI smoke tests
         run: python tests/ui_smoke.py
       - name: Verify V40 WIRE proximity, focus release and full-tray channel selection

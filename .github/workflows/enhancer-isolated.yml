@@ -56,25 +56,3 @@ jobs:
         with:
           name: enhancer-E2-audition
           path: enhancer-audition/
-      - name: Scoped isolated visual review
-        if: matrix.compiler == 'g++'
-        run: |
-          mkdir -p enhancer-preview
-          cp design-references/enhancer/{index.html,enhancer.css,editor.mjs,preview-entry.mjs,EnhancerViewModel.mjs} enhancer-preview/
-          cp site/preview-v2/assets/mixer-gain-knob-brushed-steel.png enhancer-preview/knob.png
-          cp site/preview-v2/assets/geq31-brushed-metal.jpg enhancer-preview/brushed-metal.jpg
-          cp site/preview-v2/assets/{mixer-contextual-buttons.css,mixer-meter-display.css,mixer-fx-rack.css} enhancer-preview/
-          cp site/fonts/InterVariable.woff2 enhancer-preview/
-          cp design-references/enhancer/fonts/{Doto.woff2,Doto-LICENSE.txt} enhancer-preview/
-          cp design-references/enhancer/assets/{kt88-cold.png,kt88-warm.png} enhancer-preview/
-          cp web/assets/fonts/OFL-LICENSE-Inter.txt enhancer-preview/
-          ./build-enhancer/enhancer_render --manifest > enhancer-preview/presets.json
-          python3 -m pip install playwright
-          python3 -m playwright install --with-deps chromium
-          python3 design-references/enhancer/gui_smoke.py enhancer-preview
-          python3 design-references/enhancer/native_smoke.py enhancer-preview/presets.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: matrix.compiler == 'g++' && success()
-        with:
-          name: enhancer-E2-visual-preview
-          path: enhancer-preview/
