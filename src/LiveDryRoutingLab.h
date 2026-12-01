@@ -73,6 +73,8 @@ public:
     static constexpr int fxSlots=count+auxCount;
     static constexpr int maxFxPerLane=FxGraph::maxInsertsPerStrip;
     using FxSelections=std::array<std::array<FxSelection,maxFxPerLane>,fxSlots>;
+    using PreparedRoutingFx=std::function<juce::String(int,int,const FxSelection&,
+        std::unique_ptr<juce::AudioPluginInstance>&)>;
     struct FxRestore final {
         bool present=false,bypass=false;
         // Borrowed only while synchronous APPLY builds candidate processors.
@@ -207,6 +209,39 @@ public:
                      sampleRate,deviceFrames,false);
     }
 
+    // Plan only missing leases. The transient lane+1 staging identity is
+    // never published; the canonical compiler assigns the actual ChannelId.
+    juce::String planQualifiedRoutingFx(const juce::var& command,const FxSelections& selections,
+            int frames,std::vector<armix::session::StoredInsert>& missing) const {
+        const auto ep=static_cast<std::uint64_t>(static_cast<juce::int64>(command.getProperty("deviceEpoch",0)));
+        const auto rev=static_cast<std::uint64_t>(static_cast<juce::int64>(command.getProperty("revision",0)));
+        if(!ep||ep!=epoch()||rev!=revision()||!ready()||nativeStructureLive_)
+            return "Routing changed before isolated preparation";
+        const auto* prior=publisher_.controlPrepared(ep,rev);
+        std::vector<armix::session::StoredInsert> planned;
+        for(int lane=0;lane<fxSlots;++lane){
+            bool hole=false;
+            std::array<bool,maxFxPerLane> consumed{};
+            for(int slot=0;slot<maxFxPerLane;++slot){
+                const auto& fx=selections[lane][slot];
+                if(fx.id.isEmpty()){hole=true;continue;}
+                if(hole||fx.path.isEmpty()||fx.name.isEmpty())return "Invalid routing FX chain";
+                bool reused=false;
+                if(prior&&prior->maxFramesPerPlugin()==juce::jlimit(32,Block::hardFrameLimit,frames))
+                    for(int pass=0;pass<2&&!reused;++pass)
+                        for(int old=0;old<prior->insertsOn(lane);++old){
+                            if(consumed[old]||(pass==0)!=(old==slot)||prior->insertId(lane,old)!=fx.id)continue;
+                            consumed[old]=true;reused=true;break;
+                        }
+                if(reused)continue;
+                armix::session::StoredInsert insert;
+                insert.channel={static_cast<std::uint64_t>(lane+1)};insert.slot=static_cast<std::size_t>(slot);
+                insert.catalogId=fx.id;insert.path=fx.path;insert.name=fx.name;insert.uid=fx.uid;
+                planned.push_back(std::move(insert));
+            }
+        }
+        missing=std::move(planned);return {};
+    }
     juce::String apply (const juce::var& command, bool directPermitted,
                         bool independentClock, int loadedFx,
                         const FxSelections& selections,
@@ -214,7 +249,9 @@ public:
                         double sampleRate,int deviceFrames,bool explicitSelection=true,
                         const FxRestores* restores=nullptr,
                         const std::function<void()>& beforePublish={},
-                        bool reuseOnly=false) {
+                        bool reuseOnly=false,
+                        const PreparedRoutingFx* preparedFx=nullptr,
+                        armix::mixer::DynamicChannelFxLeaseBank::ExternalLease externalCh1={}) {
         // E5: the M4 compiler cannot encode an admitted native GROUP/FX RETURN.
         // An M4 APPLY, Show recall or structural SOURCE/AUX edit must not
         // erase native BUS PCM while its ChannelId graph owns the callback.
@@ -415,6 +452,14 @@ public:
                 // An unavailable lease is a stale graph, not permission to
                 // synchronously scan/load a DLL on the mixer message thread.
                 if(reuseOnly)return label+": accepted FX lease changed; previous mix preserved";
+                if(preparedFx){
+                    std::unique_ptr<juce::AudioPluginInstance> processor;
+                    const auto failure=(*preparedFx)(lane,slot,req,processor);
+                    if(failure.isNotEmpty())return label+": "+failure;
+                    if(!processor||!next->prepared->installAt(lane,slot,std::move(processor),req.name,req.id))
+                        return label+": invalid isolated routing owner";
+                    ++insertCount;continue;
+                }
                 if(!(sampleRate>0.0) || deviceFrames<=0)
                     return "Audio device sample rate or buffer size is invalid";
                 auto* fmt=formats.getFormat(0);
@@ -465,6 +510,38 @@ public:
         if(!registryValid_.load(std::memory_order_acquire) ||
            epochAtPublish!=currentEpoch)
             return "Audio device changed before routing publication";
+        if(preparedFx){
+            // This M4 graph is only a CONTROL staging container. Its
+            // latent isolated processors must NEVER be published as M4 PCM.
+            // Publish the complete rack and PDC via the canonical owner.
+            using namespace armix::mixer;
+            VerifiedNativeOutputs hw{callbackOutputCount_.load(std::memory_order_acquire),
+                mainLeft,mainRight,monitorLeft,monitorRight,monitorEnabled};
+            const auto admitted=UnifiedLegacyProductionAdmission::compileAndCommit(
+                cfg,{physicalPorts.data(),static_cast<std::size_t>(countNow)},sends,decoded.aux,
+                monitorSends,*next->prepared,loadedFx>0,hw,juce::jmax(32,deviceFrames),32u*1024u*1024u,
+                nativePublisher_.acceptedRevision(),currentEpoch,epochAtPublish,true,
+                nativePublisher_,nativeAccepted_,std::move(externalCh1),&globalFxBypassed_,nullptr,
+                {},true);
+            if(!admitted.ok())return "Isolated routing ChannelId/PDC admission rejected";
+            programmeWorkspace_.fetch_add(1,std::memory_order_release);
+            nativeStructureLive_=true;nativeControlDirty_=true;
+            acceptedRoute_=command;sourceTemplate_=command;acceptedFxSelections_=selections;
+            channelEdits_=proposed;
+            sendCount_.store(sends.count,std::memory_order_relaxed);
+            fxCount_.store(insertCount,std::memory_order_relaxed);
+            fxReused_.store(reusedCount,std::memory_order_relaxed);
+            for(int i=0;i<count;++i)channelFxNames_[i]=selections[i][0].name;
+            for(int b=0;b<auxCount;++b)auxFxNames_[b]=selections[count+b][0].name;
+            auxCountActive_.store(static_cast<int>(std::count_if(plan.aux.buses.begin(),plan.aux.buses.end(),
+                [](const auto& b){return b.enabled;})),std::memory_order_relaxed);
+            auxSendCount_.store(decoded.aux.count,std::memory_order_relaxed);
+            installNativeHardware(currentEpoch,nativeAccepted_.hardware,nativeAccepted_.graph.request.maxFrames);
+            publishedEpoch_.store(0,std::memory_order_release);
+            publisher_.unpublish();
+            return channelIdPhysicalPcmActive()?juce::String{}:
+                juce::String("Device changed during isolated routing publication");
+        }
         // The old accepted graph continues to render while a new vendor
         // instance is scanned, constructed and prepared on CONTROL. Only
         // after ALL fallible preparation and the last device-epoch check

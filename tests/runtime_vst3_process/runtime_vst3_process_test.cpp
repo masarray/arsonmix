@@ -436,6 +436,51 @@ int main(int argc,char** argv){
                 assert(std::abs(outL[63])>.01f&&std::abs(outL[63]+outR[63])<1.e-5f);
                 std::cout<<"M4_ISOLATED_APPEND_CANONICAL_PDC_OWNER_REAL_DLL_PASS\n";
             }
+            {
+                using namespace armix::mixer;
+                NativeDryRouteCommand decoded;juce::String routeError;
+                assert(NativeDryRouteCommand::decode(command,decoded,routeError));
+                decoded.channels.stripsAndMaster.strips[0].faderLinear=1.f;
+                decoded.channels.stripsAndMaster.strips[0].pan=0.f;
+                PreparedRenderGraph plan;RenderError routeFault;
+                assert(PreparedRenderGraph::compile(decoded.channels,inputs,decoded.sends,plan,routeFault,decoded.aux));
+                LiveChannelFxGraph staging(plan,64,64);
+                assert(staging.setMainOutputPair(2,3,4));
+                Restore routingBatch;
+                auto request=insert;request.channel={1};request.slot=0;request.sha256.clear();
+                juce::String stageError;
+                std::thread io([&]{stageError=routingBatch.stageRoutingDefaults({request},workerExecutable,48000.,64,cold);});
+                io.join();assert(stageError.isEmpty());
+                std::unique_ptr<juce::AudioPluginInstance> prepared;
+                auto wrong=request;wrong.uid++;
+                assert(routingBatch.takeRoutingDefault(wrong,prepared).isNotEmpty()&&!prepared);
+                assert(routingBatch.takeRoutingDefault(request,prepared).isEmpty()&&prepared);
+                auto* proxy=dynamic_cast<RuntimeVst3GraphProcessor*>(prepared.get());assert(proxy);
+                std::unique_ptr<juce::AudioPluginInstance> duplicate;
+                assert(routingBatch.takeRoutingDefault(request,duplicate).isNotEmpty());
+                assert(staging.installAt(0,0,std::move(prepared),insert.name,insert.catalogId));
+                DynamicNativeSessionPublisher publisher;
+                UnifiedLegacyAccepted accepted;
+                const std::array<float,stripCount+auxBusCount> monitorGains{};
+                using Admission=UnifiedLegacyProductionAdmission;
+                assert(Admission::compileAndCommit(decoded.channels,inputs,decoded.sends,decoded.aux,
+                    monitorGains,staging,false,migrated.outputs,64,32u*1024u*1024u,0,9,9,true,
+                    publisher,accepted,{},nullptr,nullptr,{},true).ok());
+                const auto target=accepted.graph.ids.inputs[0];
+                const auto* row=accepted.graph.roster.find(target);
+                assert(row&&row->insertCatalogIds.size()==1&&row->insertCatalogIds[0]==insert.catalogId.toStdString());
+                assert(publisher.latencySamples(9,1)>0);
+                std::array<float,64> inL{},inR{},spare{},outL{},outR{};
+                inL.fill(.125f);inR.fill(-.125f);
+                const float* physical[]{inL.data(),inR.data(),spare.data()};
+                for(int block=0;block<6;++block){
+                    assert(publisher.render(9,physical,3,outL.data(),outR.data(),64,false,
+                        [](ChannelId,float*,float*,int) noexcept{}));
+                    await([&]{return slotState(proxy->activeSharedForControl()->pcm,Box::ready);});
+                }
+                assert(std::abs(outL[63])>.01f&&std::abs(outL[63]+outR[63])<1.e-5f);
+                std::cout<<"ROUTING_APPLY_ISOLATED_DEFAULT_CANONICAL_PDC_REAL_DLL_PASS\n";
+            }
         }
         // Exact Show container round-trip with a real VST3 state, a dynamic
         // group, and stable EdgeIds, before staging the actual worker owners.

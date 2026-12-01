@@ -111,7 +111,8 @@ public:
         DynamicChannelFxLeaseBank::ExternalLease externalCh1={},
         const std::atomic<bool>* globalFxOverride=nullptr,
         const PreparedAppend* append=nullptr,
-        const std::function<bool()>& beforePublish={}) {
+        const std::function<bool()>& beforePublish={},
+        bool canonicalRackReferences=false) {
         Report result;
         if(!hardware.valid() ||
            hardware.monitorEnabled!=acceptedM4Fx.monitorEnabled() ||
@@ -189,6 +190,8 @@ public:
                 result.fx=Bank::Fault::invalidInsertPosition;return result;
             }
             lanes[append->lane].inserts.push_back(append->lease);
+        }
+        if(append||canonicalRackReferences){
             // Native roster references must describe every actual retained
             // owner, including the newly appended isolated VST3.
             std::vector<ChannelEdit> edits;

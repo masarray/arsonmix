@@ -1686,7 +1686,8 @@ public:
     juce::String applyDryRoutingLab (
         const juce::var& command,
         const LiveDryRoutingLab::FxSelections& fx,
-        const LiveDryRoutingLab::FxRestores* restored=nullptr) {
+        const LiveDryRoutingLab::FxRestores* restored=nullptr,
+        const LiveDryRoutingLab::PreparedRoutingFx* preparedFx=nullptr) {
         if (dryRoutingLab_.nativeBusTopologyLive())
             return "REMOVE native GROUP/FX RETURN buses before applying an M4 route";
         if (!allOutputsDisarmed()) return "MUTE hardware output and DISARM STREAM before APPLY routing";
@@ -1708,17 +1709,29 @@ public:
             if(graphOwned_->slots[i].latency!=0)
                 return "CH1 rack contains a latent VST3: zero-latency settings are required for native multi-channel sends";
         const auto frames=juce::jmax(32,device->getCurrentBufferSizeSamples());
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(qualifiedRuntimeVst3Enabled()&&!preparedFx&&
+           std::any_of(fx.begin(),fx.end(),[](const auto& lane){
+               return std::any_of(lane.begin(),lane.end(),[](const auto& slot){return slot.id.isNotEmpty();});
+           }))return "Isolated routing requires prepared workers";
+#endif
         const auto result=dryRoutingLab_.apply(
             command,directFence_.permitted(),independent_.active(),
             graphOwned_->count,fx,formats_,device->getCurrentSampleRate(),
-            frames,true,restored);
+            frames,true,restored,{},false,preparedFx,
+            preparedFx?currentOriginalCh1Lease():armix::mixer::DynamicChannelFxLeaseBank::ExternalLease{});
         // Same original PCM callback/hardware gate; a failed ChannelId
         // admission retains the last accepted M4 with original Orbit/Show.
-        if(result.isEmpty())
+        if(result.isEmpty()&&!preparedFx)
             (void)dryRoutingLab_.admitChannelIdFromAcceptedM4(
                 graphOwned_->count,frames,allOutputsDisarmed(),
                 currentOriginalCh1Lease());
         return result;
+    }
+    juce::String planQualifiedRoutingFx(const juce::var& command,
+            const LiveDryRoutingLab::FxSelections& fx,int frames,
+            std::vector<armix::session::StoredInsert>& missing) const {
+        return dryRoutingLab_.planQualifiedRoutingFx(command,fx,frames,missing);
     }
     void disableDryRoutingLab() noexcept {
         setOutputMuted(true); // never expose CH1 unexpectedly on STOP

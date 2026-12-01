@@ -2077,6 +2077,26 @@ private:
 
     // Every plugin insert request gets a structured result. A toast behind
     // a modal is not an actionable failure report for live performers.
+    void emitRoutingApplyResult(const juce::String& error) {
+            auto reply=std::make_unique<juce::DynamicObject>();
+            reply->setProperty("ok",error.isEmpty());
+            reply->setProperty("error",error);
+            const auto status=engine_.status().getProperty("dryRoutingLab",{});
+            reply->setProperty("state",status);
+            if(browser_.loaded)
+                browser_.emitEventIfBrowserIsVisible(
+                    "arMixRoutingLabAck",juce::var(reply.release()));
+            if(error.isNotEmpty())return emitNotice(error,true);
+            diagnostics_.record("LIVE_DRY_ROUTING_LAB_APPLIED",
+                "Actual physical mask and epoch verified | native VST3 per-strip "
+                "count="+juce::String(static_cast<int>(status.getProperty("fxCount",0))));
+            return emitNotice(
+                "Native 10-channel Routing LAB active: "+
+                juce::String(static_cast<int>(status.getProperty("fxCount",0)))+
+                " independent VST3 inserts, real PRE/POST sends. "
+                "Existing CH1 FX Rack and Orbit stay bound to their original processors. "
+                "Structural CH1 FX changes remain gated until the next production lifecycle milestone.");
+    }
     void emitFxAddResult (int requestId, const juce::String& name,
                           const juce::String& error, unsigned int elapsedMs)
     {
@@ -11925,6 +11945,76 @@ private:
                     resolveLane(auxRows->getReference(b),LiveDryRoutingLab::count+b,
                                 "AUX "+juce::String(b+1));
             }
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+            if(error.isEmpty()&&LiveAudioEngine::qualifiedRuntimeVst3Enabled()&&
+               std::any_of(selected.begin(),selected.end(),[](const auto& lane){
+                   return std::any_of(lane.begin(),lane.end(),[](const auto& slot){return slot.id.isNotEmpty();});
+               })){
+                // Use the same existing IO worker as canonical Show/rack
+                // restore. No vendor code in the mixer during preparation.
+                auto* device=engine_.devices().getCurrentAudioDevice();
+                if(!device||!device->isOpen()||!engine_.allOutputsDisarmed()||
+                   deviceApply_.busy()||mixerSessionWorker_.busy()||pendingRuntimeInsert_||
+                   catalog_.busy()||nativeShowBusy_||studioBackupBusy_||engine_.isGraphSwitchPending())
+                    error="Routing host busy or output not disarmed";
+                else {
+                    const auto rate=device->getCurrentSampleRate();
+                    const auto frames=device->getCurrentBufferSizeSamples();
+                    std::vector<armix::session::StoredInsert> missing;
+                    error=engine_.planQualifiedRoutingFx(value,selected,frames,missing);
+                    if(error.isEmpty()){
+                        auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+                        auto batch=std::make_shared<armix::session::NativeMixerSessionFxRestore::IsolatedBatch>();
+                        const auto stamp=engine_.sessionCheckpointStamp();
+                        const auto outputRevision=engine_.outputArmRevision(),workspace=workspaceGeneration_;
+                        const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
+                        const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(12);
+                        if(mixerSessionWorker_.rackArchive([batch,missing=std::move(missing),executable,rate,frames]{
+                            return batch->stageRoutingDefaults(missing,executable,rate,frames);
+                        },[safe,batch,value,selected,stamp,outputRevision,workspace,device,rate,frames,deadline](juce::String failure){
+                            if(!safe||safe->sessionLifecycleShuttingDown_)return;
+                            auto& live=safe->engine_;
+                            if(failure.isEmpty()&&(safe->deviceApply_.busy()||safe->nativeShowBusy_||
+                               safe->studioBackupBusy_||safe->catalog_.busy()||safe->pendingRuntimeInsert_||
+                               safe->workspaceGeneration_!=workspace||live.sessionCheckpointStamp()!=stamp||
+                               live.outputArmRevision()!=outputRevision||!live.allOutputsDisarmed()||
+                               std::chrono::steady_clock::now()>=deadline))
+                                failure="Routing changed during isolated preparation";
+                            if(failure.isEmpty()){
+                                auto* current=live.devices().getCurrentAudioDevice();
+                                if(!current||current!=device||!current->isOpen()||
+                                   current->getCurrentSampleRate()!=rate||current->getCurrentBufferSizeSamples()!=frames)
+                                    failure="Audio binding changed during routing preparation";
+                            }
+                            if(failure.isEmpty())for(const auto& lane:selected)for(const auto& fx:lane){
+                                if(fx.id.isEmpty())continue;
+                                const auto* entry=safe->catalog_.find(fx.id);
+                                if(!entry||entry->path!=fx.path||entry->uid!=fx.uid||entry->name!=fx.name)
+                                    failure="Routing FX catalog identity changed";
+                            }
+                            if(failure.isEmpty()){
+                                LiveDryRoutingLab::PreparedRoutingFx factory=[&](int lane,int slot,const auto& fx,auto& out){
+                                    armix::session::StoredInsert insert;
+                                    insert.channel={static_cast<std::uint64_t>(lane+1)};insert.slot=static_cast<std::size_t>(slot);
+                                    insert.catalogId=fx.id;insert.path=fx.path;insert.uid=fx.uid;insert.name=fx.name;
+                                    return batch->takeRoutingDefault(insert,out);
+                                };
+                                auto lease=safe->deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::mixerSessionCapture);
+                                if(!lease)failure="Audio configuration is finishing";
+                                else {
+                                    try{failure=live.applyDryRoutingLab(value,selected,nullptr,&factory);}
+                                    catch(...){failure="Isolated routing preparation failed";}
+                                }
+                                if(failure.isEmpty())safe->retireStaleRoutedEditors();
+                            }
+                            safe->emitRoutingApplyResult(failure);
+                        }))return;
+                        error="Mixer session IO worker unavailable";
+                    }
+                }
+                return emitRoutingApplyResult(error); // no in-process fallback
+            }
+#endif
             if(error.isEmpty()) {
                 // Structural replacement can remove the vendor object.
                 // Close its editor before attempting graph publication.
@@ -11937,24 +12027,7 @@ private:
                     error="VST3 preparation failed (unknown vendor exception)";
                 }
             }
-            auto reply=std::make_unique<juce::DynamicObject>();
-            reply->setProperty("ok",error.isEmpty());
-            reply->setProperty("error",error);
-            const auto status=engine_.status().getProperty("dryRoutingLab",{});
-            reply->setProperty("state",status);
-            if(browser_.loaded)
-                browser_.emitEventIfBrowserIsVisible(
-                    "arMixRoutingLabAck",juce::var(reply.release()));
-            if(error.isNotEmpty())return emitNotice(error,true);
-            diagnostics_.record("LIVE_DRY_ROUTING_LAB_APPLIED",
-                "Actual physical mask and epoch verified | native VST3 per-strip "
-                "count="+juce::String(static_cast<int>(status.getProperty("fxCount",0))));
-            return emitNotice(
-                "Native 10-channel Routing LAB active: "+
-                juce::String(static_cast<int>(status.getProperty("fxCount",0)))+
-                " independent VST3 inserts, real PRE/POST sends. "
-                "Existing CH1 FX Rack and Orbit stay bound to their original processors. "
-                "Structural CH1 FX changes remain gated until the next production lifecycle milestone.");
+            return emitRoutingApplyResult(error);
         }
         // M1 BUS MASTER: an acknowledged AUX return level is a live parameter,
         // not an FX graph mutation. Positive native ACK is the UI authority.

@@ -232,3 +232,19 @@ test('first disk Apply keeps the same deferred receipt and verified driver on is
  assert.match(native,/if\(safeRollback&&!rollbackInstalledMixer\)\{[\s\S]*?finishApply\(\{Apply::Outcome::needsRemap,failure\}\)/);
  assert.match(native,/restoreSavedMixerSession\(false,bindingMode,false,\s*std::move\(liveApplyCompletion\),liveApplyDeferred\)/);
 });
+
+test('explicit routing APPLY prepares missing isolated FX on IO and publishes only canonical PDC',()=>{
+ const lab=readFileSync('src/LiveDryRoutingLab.h','utf8');
+ const engine=readFileSync('src/LiveAudioEngine.h','utf8');
+ const routing=native.slice(native.indexOf('if (action == "routingDryApply")'),native.indexOf('// M1 BUS MASTER:'));
+ assert.match(routing,/planQualifiedRoutingFx\(value,selected,frames,missing\)/);
+ assert.match(routing,/mixerSessionWorker_\.rackArchive/);
+ assert.match(routing,/stageRoutingDefaults\(missing,executable,rate,frames\)/);
+ assert.match(routing,/live\.sessionCheckpointStamp\(\)!=stamp/);
+ assert.match(routing,/return emitRoutingApplyResult\(error\); \/\/ no in-process fallback/);
+ assert.match(engine,/Isolated routing requires prepared workers/);
+ const apply=lab.slice(lab.indexOf('juce::String apply ('),lab.indexOf('juce::String fxInsertPreflight'));
+ assert.ok(apply.indexOf('if(preparedFx)')<apply.indexOf('formats.createPluginInstance'));
+ assert.ok(apply.indexOf('UnifiedLegacyProductionAdmission::compileAndCommit')<apply.indexOf('publisher_.publish('));
+ assert.match(apply,/publisher_\.unpublish\(\);\s*return channelIdPhysicalPcmActive/);
+});

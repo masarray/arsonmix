@@ -39,6 +39,16 @@ public:
         if(error.isEmpty()){doc=candidate.document();states=candidate.states();}
         return error;
     }
+    // Explicit legacy routing APPLY uses transient lane/slot keys, never
+    // persisted ChannelIds. Prepare only missing owners on the same IO
+    // worker and retain the receipt from the actual worker used for PCM.
+    juce::String stageRoutingDefaults(const std::vector<armix::session::StoredInsert>& defaults,
+            const juce::File& executable,double rate,int frames,
+            const armix::vst::DescriptionCache& cache=armix::vst::DescriptionCache{}) {
+        armix::session::MixerSessionDocument doc;
+        return stageImpl(doc,{},executable,rate,frames,[](const juce::String&){return false;},
+            cache,defaults,nullptr,true);
+    }
 private:
     static std::string slotKey(const armix::session::StoredInsert& insert) {
         return std::to_string(insert.channel.value)+":"+std::to_string(insert.slot);
@@ -49,7 +59,7 @@ private:
             const juce::File& executable,double rate,int frames,Skip&& skip,
             const armix::vst::DescriptionCache& cache,
             const std::vector<armix::session::StoredInsert>& defaults,
-            armix::session::NativeLogicalMixerWorkspace* candidate) {
+            armix::session::NativeLogicalMixerWorkspace* candidate,bool routingDefaults=false) {
         if(!entries_.empty())return "Runtime restore batch already used";
         rate_=rate;frames_=frames;executable_=executable;
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(12);
@@ -90,13 +100,15 @@ private:
             plan.push_back({&insert,found->second,*desc});
         }
         for(const auto& insert:defaults){
-            if(!candidate||!doc.logicalOnly||skip(insert.catalogId)||
+            if((!routingDefaults&&(!candidate||!doc.logicalOnly))||skip(insert.catalogId)||
                std::chrono::steady_clock::now()>=deadline)
-                return "Invalid isolated logical VST3 preparation";
+                return "Invalid isolated VST3 default preparation";
             const auto* row=doc.roster.find(insert.channel);
-            if(!row||insert.slot>=row->insertCatalogIds.size()||
+            if((!routingDefaults&&(!row||insert.slot>=row->insertCatalogIds.size()||
                row->insertCatalogIds[insert.slot]!=insert.catalogId.toStdString()||
-               candidate->storedFx(insert.channel,insert.slot)||insert.sha256.isNotEmpty()||
+               candidate->storedFx(insert.channel,insert.slot)))||
+               (routingDefaults&&(!insert.channel.value||insert.slot>=8||insert.catalogId.isEmpty()))||
+               insert.sha256.isNotEmpty()||
                !slots.insert(slotKey(insert)).second||
                (insert.instanceId.isNotEmpty()&&!identities.insert(insert.instanceId.toStdString()).second))
                 return "Invalid or duplicate logical VST3 default slot";
@@ -110,6 +122,7 @@ private:
         // partially restored rack, and never waits on vendor termination.
         decltype(entries_) staged;
         constexpr std::size_t maxLaunching=4;
+        std::size_t routingStateBytes=0;
         for(std::size_t base=0;base<plan.size();base+=maxLaunching){
             const auto end=std::min(base+maxLaunching,plan.size());
             std::vector<Entry> launching;
@@ -138,12 +151,20 @@ private:
                             }
                             auto receipt=i->worker->pollControl();
                             if(receipt.result==Result::pending){++i;continue;}
-                            if(!i->worker->initialStateReceiptCurrent(receipt)||
-                               !candidate->saveFx(i->insert,std::move(receipt.state)))
+                            if(!i->worker->initialStateReceiptCurrent(receipt))
                                 return "Invalid isolated default state: "+i->insert.catalogId;
-                            const auto* accepted=candidate->storedFx(i->insert.channel,i->insert.slot);
-                            if(!accepted)return "Isolated default slot unavailable";
-                            i->insert=*accepted;
+                            if(routingDefaults){
+                                routingStateBytes+=receipt.state.getSize();
+                                if(routingStateBytes>128u*1024u*1024u)
+                                    return "Routing FX state exceeds 128 MB";
+                                i->defaultReceipt=std::move(receipt);
+                            }else{
+                                if(!candidate->saveFx(i->insert,std::move(receipt.state)))
+                                    return "Invalid isolated default state: "+i->insert.catalogId;
+                                const auto* accepted=candidate->storedFx(i->insert.channel,i->insert.slot);
+                                if(!accepted)return "Isolated default slot unavailable";
+                                i->insert=*accepted;
+                            }
                         }
                         const auto key=slotKey(i->insert);
                         staged.emplace(key,std::move(*i));i=launching.erase(i);
@@ -160,6 +181,22 @@ private:
         return {};
     }
 public:
+    // CONTROL only. One-use owner, exact transient slot and catalog identity.
+    juce::String takeRoutingDefault(const armix::session::StoredInsert& insert,
+            std::unique_ptr<juce::AudioPluginInstance>& out) {
+        const auto found=entries_.find(slotKey(insert));
+        if(found==entries_.end())return "Isolated routing owner missing";
+        auto& e=found->second;
+        if(!e.defaultReceipt||e.insert.catalogId!=insert.catalogId||
+           e.insert.path!=insert.path||e.insert.uid!=insert.uid||e.insert.name!=insert.name||
+           !e.worker||!e.worker->initialStateReceiptCurrent(*e.defaultReceipt))
+            return "Isolated routing owner identity/state changed";
+        using Proxy=armix::vst::RuntimeVst3GraphProcessor;
+        auto proxy=Proxy::create(executable_,e.description,rate_,frames_,e.defaultReceipt->state,
+            std::move(e.worker),Proxy::Host::Fallback::silence);
+        if(!proxy)return "Isolated routing owner no longer ready";
+        entries_.erase(found);out=std::move(proxy);return {};
+    }
     // Portable rack imports share the session worker preparation path.
     // Rack files carry no owner IDs; staging assigns private one-use IDs.
     template<class Skip>
@@ -222,6 +259,7 @@ private:
         juce::PluginDescription description;
         std::unique_ptr<armix::vst::RuntimeVst3Process> worker;
         bool needsDefaultState=false,captureStarted=false;
+        std::optional<RuntimeVst3Process::ControlReceipt> defaultReceipt;
     };
     std::unordered_map<std::string,Entry> entries_;
     std::vector<armix::session::StoredInsert> rackInserts_;
