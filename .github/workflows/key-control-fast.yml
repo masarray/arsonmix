@@ -13,6 +13,9 @@ on:
       - 'tools/key-control/web/**'
       - 'scripts/stage_keycontrol_native.py'
       - 'tests/key_control_native_editor_test.py'
+      - 'tests/key_control_approved_bundle_test.py'
+      - 'src/Main.cpp'
+      - 'web/approved-native-bridge.js'
       - 'web/approved-fx-rack-view-model.js'
       - 'third_party/signalsmith/**'
       - '.github/workflows/key-control-fast.yml'
@@ -79,11 +82,13 @@ jobs:
         run: python tools/key-control/web/v6_smoke.py tools/key-control/web/ArSonMix_KeyControl_V6.html
       - name: Native transport and hardware face parity in Chromium
         run: python tests/key_control_native_editor_test.py
+      - name: Actual approved mixer bundle FX Rack navigation and ACK
+        run: python tests/key_control_approved_bundle_test.py
   windows-native-adapter:
     # Scoped PR qualification only; never publish a portable, satisfy the
     # protected nativeFull gate, or replace authorized integrated FIELD.
     runs-on: windows-2022
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -145,4 +150,12 @@ jobs:
           if ($pdc.Count -ne 1) { throw 'KEYCONTROL_PDC_CTEST_MISSING' }
           $pattern = '^' + [regex]::Escape($pdc[0].name) + '$'
           ctest --test-dir build -C Release --output-on-failure --no-tests=error -R $pattern
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Compile actual Windows mixer candidate with native KeyControl bridge
+        if: steps.scope.outputs.build == 'true'
+        shell: pwsh
+        run: |
+          # Compile/link qualification only. No packaging, artifact upload,
+          # public admission or substitution for authorized integrated FIELD.
+          cmake --build build --config Release --parallel 2 --target ARMixConsole
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
