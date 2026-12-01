@@ -356,7 +356,8 @@ def main():
             # The visible estimated label and explicit measured-loopback flow
             # below are the real operator contract, not a browser tooltip.
             assert latency.get_attribute('title') is None
-            assert page.locator('[title]').count()==0, "Native mixer generated a tooltip during I/O readback"
+            titles=page.locator('[title]').evaluate_all("""els=>els.map(e=>({tag:e.tagName,id:e.id,owner:e.closest(\'section\')?.id,title:e.getAttribute(\'title\')}))""")
+            assert not titles, f"Native mixer generated a tooltip during I/O readback: {titles}"
             page.get_by_role('tab',name='Diagnostics').click()
             details=page.locator('[data-audio-loopback-details]')
             details.locator('summary').click()
