@@ -19,6 +19,10 @@ import sys
 import tempfile
 from importlib.util import module_from_spec, spec_from_file_location
 
+# The native bundle also loads through importlib in the source contracts.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from stage_keycontrol_native import stage_keycontrol
+
 ROOT = Path(__file__).resolve().parents[1]
 CANONICAL = ROOT / "site" / "preview-v2"
 NATIVE_ADAPTER = ROOT / "web" / "approved-native-bridge.js"
@@ -457,12 +461,7 @@ def stage(out: Path) -> dict:
             shutil.rmtree(out)
         out.mkdir(parents=True)
         shutil.copytree(pages / "assets", out / "assets")
-        keycontrol_spec = spec_from_file_location("stage_keycontrol_native", ROOT / "scripts" / "stage_keycontrol_native.py")
-        if keycontrol_spec is None or keycontrol_spec.loader is None:
-            raise RuntimeError("cannot load KeyControl native stage")
-        keycontrol_stage = module_from_spec(keycontrol_spec)
-        keycontrol_spec.loader.exec_module(keycontrol_stage)
-        keycontrol_stage.stage_keycontrol(ROOT / "tools/key-control/web/ArSonMix_KeyControl_V6.html",
+        stage_keycontrol(ROOT / "tools/key-control/web/ArSonMix_KeyControl_V6.html",
                          out / "assets")
         shutil.copy2(NATIVE_ADAPTER, out / "assets" / "approved-native-bridge.js")
         shutil.copy2(ROOT / "web" / "approved-native-context-menu.js",
