@@ -17,7 +17,7 @@
    const learn=make("div","am-midi-learn"), target=make("select","am-midi-select");target.setAttribute("aria-label","Mixer target");
    const arm=make("button","am-midi-btn am-midi-primary","Learn"),cancel=make("button","am-midi-btn","Cancel"),replace=make("button","am-midi-btn native-btn primary","Replace");replace.hidden=true;
    const encoder=make("select","am-midi-select");encoder.setAttribute("aria-label","Encoder mode");
-   for(const [value,label] of [["0","Pickup"],["1","Relative · 2's comp"],["2","Relative · Offset"],["3","Relative · Sign/mag"]]){
+   for(const [value,label] of [["0","Pickup"],["1","Relative · 2's comp"],["2","Relative · Offset"],["3","Relative · Sign/mag"],["4","14-bit CC"]]){
      const option=make("option","",label);option.value=value;encoder.append(option);
    }
    learn.append(make("span","am-midi-legend","TARGET"),target,arm,replace,cancel);
@@ -111,10 +111,11 @@
    search.addEventListener("input",()=>{query=search.value;render();},{signal});
    enable.addEventListener("click",()=>send("enable",{device}),{signal});
    const learnPayload=p=>device?{...p,device}:p;
+   const newMode=()=>encoder.value==="0"?{}:{mode:Number(encoder.value)};
    bank.addEventListener("click",()=>send("bank",{enabled:!model.bankEnabled,page:model.bankPage??0}),{signal});
    prevBank.addEventListener("click",()=>send("bank",{enabled:true,page:model.bankPage-1}),{signal});
    nextBank.addEventListener("click",()=>send("bank",{enabled:true,page:model.bankPage+1}),{signal});
-   arm.addEventListener("click",()=>send("learn",learnPayload({target:target.value,mode:Number(encoder.value)})),{signal});
+   arm.addEventListener("click",()=>send("learn",learnPayload({target:target.value,...newMode()})),{signal});
    cancel.addEventListener("click",()=>send("cancel",{}),{signal});
    replace.addEventListener("click",()=>send("replace",{}),{signal});
    relearn.addEventListener("click",()=>send("relearn",learnPayload({mapping:selected,mode:Number(encoder.value)})),{signal});

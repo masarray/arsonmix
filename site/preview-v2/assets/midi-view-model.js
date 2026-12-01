@@ -26,7 +26,7 @@
    if(action==="bank"&&(model.phase!=="idle"||typeof payload.enabled!=="boolean"||!Number.isInteger(payload.page)||payload.page<0||payload.page>=Math.max(1,model.bankCount??0)))return null;
    if(action==="enable"&&!model.devices.some(d=>d.id===payload.device&&d.connected))return null;
    const capturing=action==="learn"||action==="relearn";
-   if(capturing&&payload.mode!==undefined&&(!Number.isInteger(payload.mode)||payload.mode<0||payload.mode>3))return null;
+   if(capturing&&payload.mode!==undefined&&(!Number.isInteger(payload.mode)||payload.mode<0||payload.mode>4))return null;
    if(capturing&&(model.phase!=="idle"||!model.devices.some(d=>d.connected&&d.enabled&&(payload.device===undefined||d.id===payload.device))))return null;
    if(action==="learn"&&!model.targets.some(t=>t.id===payload.target&&t.admitted))return null;
    if(["remove","relearn"].includes(action)&&(!model.mappings.some(m=>m.id===payload.mapping)||model.phase!=="idle"))return null;

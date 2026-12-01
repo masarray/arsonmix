@@ -35,7 +35,7 @@ public:
     bool capture(const uint8_t* bytes,int size)noexcept{
         if(!bytes||size!=3||!ready())return false;
         const auto kind=bytes[0]&0xf0;
-        if((kind!=0xb0&&kind!=0x90&&kind!=0x80)||bytes[1]>127||bytes[2]>127||
+        if((kind!=0xb0&&kind!=0x90&&kind!=0x80&&kind!=0xe0)||bytes[1]>127||bytes[2]>127||
            (kind==0xb0&&bytes[1]>=120))return false;
         if(producer_.test_and_set(std::memory_order_acquire)){
             poisoned_.store(true,std::memory_order_release);return false;

@@ -406,7 +406,7 @@ public:
                 const auto selected=parseToken(rawDevice);
                 const bool validSelection=rawDevice.isVoid()||(selected&&*selected&&deviceReady(*selected));
                 const auto rawMode=p.getProperty("mode",{});
-                const bool validMode=rawMode.isVoid()||(rawMode.isInt()&&int(rawMode)>=0&&int(rawMode)<=int(Mode::relativeSignMagnitude));
+                const bool validMode=rawMode.isVoid()||(rawMode.isInt()&&int(rawMode)>=0&&int(rawMode)<=int(Mode::cc14));
                 if(!rawMode.isVoid()&&validMode)mode=static_cast<Mode>(int(rawMode));
                 if(validMode&&validSelection&&allowed_&&d&&d->admitted&&coordinator_.phase()==LearnPhase::idle){
                     ok=coordinator_.arm(d->target,pump_.watermarks(),replace,selected.value_or(0),mode);
@@ -457,8 +457,8 @@ public:
             auto x=object();put(x,"id",token(m.id));put(x,"device",token(m.source.binding));put(x,"target",token(d->id));
             const auto identity=identities_.find(m.source.binding);
             if(identity!=identities_.end())put(x,"deviceLabel",identity->second.name.substring(0,128));
-            put(x,"label",d->label);put(x,"hardware",juce::String(m.source.family==Family::cc?"CC ":"Note ")+juce::String(int(m.source.number))+" · Ch "+juce::String(int(m.source.channel)+1));
-            put(x,"mode",binary(m.target.param)?"Toggle":m.mode==Mode::pickup?"Pickup":"Relative");
+            put(x,"label",d->label);put(x,"hardware",(m.source.family==Family::pitchBend?juce::String("Pitch Bend"):juce::String(m.source.family==Family::cc?"CC ":"Note ")+juce::String(int(m.source.number)))+" · Ch "+juce::String(int(m.source.channel)+1));
+            put(x,"mode",binary(m.target.param)?"Toggle":relative(m.mode)?"Relative":"Pickup");
             put(x,"encoderMode",int(m.mode));
             put(x,"status",!d->admitted?"Target unavailable":!deviceReady(m.source.binding)?"Disconnected":coordinator_.tracking(m.source)?"Active":"Waiting for pickup");ms.add(x);
         }

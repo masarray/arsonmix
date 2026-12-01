@@ -85,7 +85,7 @@ struct MappingStore {
             const auto param=row.getProperty("parameter",{}),family=row.getProperty("family",{}),mc=row.getProperty("midiChannel",{}),number=row.getProperty("number",{});
             if(!id||!ch||!b||!*id||!*ch||!*b||!ids.insert(*id).second||!param.isInt()||!family.isInt()||!mc.isInt()||!number.isInt())return false;
             const int p=int(param),f=int(family),c=int(mc),n=int(number);
-            if(p<0||p>int(Param::globalFxBypass)||f<0||f>1||c<0||c>15||n<0||n>127)return false;
+            if(p<0||p>int(Param::globalFxBypass)||f<0||f>int(Family::pitchBend)||c<0||c>15||n<0||n>127)return false;
             if(!row.getProperty("name",{}).isString()||!row.getProperty("port",{}).isString())return false;
             DeviceIdentity d{row.getProperty("name",{}).toString(),row.getProperty("port",{}).toString()};
             if(!validDevice(d)||deviceBinding(d)!=*b)return false;
@@ -94,7 +94,7 @@ struct MappingStore {
             if(!insert)return false;
             const auto banked=row.getProperty("banked",{});if(!banked.isVoid()&&!banked.isBool())return false;
             const auto rawMode=row.getProperty("mode",{});
-            if(!rawMode.isVoid()&&(!rawMode.isInt()||int(rawMode)<0||int(rawMode)>int(Mode::relativeSignMagnitude)))return false;
+            if(!rawMode.isVoid()&&(!rawMode.isInt()||int(rawMode)<0||int(rawMode)>int(Mode::cc14)))return false;
             const auto mode=rawMode.isVoid()?Mode::pickup:static_cast<Mode>(int(rawMode));
             if(next.upsert({*id,{*b,static_cast<uint8_t>(c),static_cast<uint8_t>(n),static_cast<Family>(f)},
                              {j.session,*ch,static_cast<Param>(p),*insert,!banked.isVoid()&&bool(banked)},mode})!=Edit::ok)return false;

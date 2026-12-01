@@ -34,6 +34,7 @@ private:
         quarantine_.reset();quarantineGeneration_=0;releaseObserved_=false;runtime_.suppress({});
     }
     bool compatible(const Event& e)const noexcept{
+        if(e.source.family==Family::pitchBend)return !binary(learn_.target().param)&&learn_.mode()==Mode::pickup;
         return e.source.family==Family::cc||binary(learn_.target().param);
     }
     // Only intended CC/Note candidates are intercepted during armed Learn.
@@ -48,7 +49,8 @@ private:
         Mapping m{id,captured->source,learn_.target(),learn_.mode()};
         const auto& accepted=mappings_.accepted().entries();
         if(policy==Conflict::reject&&std::any_of(accepted.begin(),accepted.end(),[&](const Mapping& x){
-            return x.id!=m.id&&(x.source==m.source||x.target==m.target);
+            auto l=m.source;l.number=static_cast<uint8_t>(l.number+32);auto h=x.source;h.number=static_cast<uint8_t>(h.number+32);
+            return x.id!=m.id&&(x.source==m.source||x.target==m.target||(m.mode==Mode::cc14&&l==x.source)||(x.mode==Mode::cc14&&h==m.source));
         }))return Result::conflict;
         auto ticket=mappings_.stageUpsert(m,mappings_.revision(),policy);
         if(!ticket)return Result::rejected;
@@ -166,16 +168,18 @@ public:
     // 180 ms of quiet; binary note/CC until release. No idle polling work
     // except a constant-time check by existing control owner.
     void tick(uint64_t nowMs)noexcept{
-        if(quarantine_&&quarantine_->family==Family::cc&&
+        if(quarantine_&&quarantine_->family!=Family::note&&
            !binary(learn_.target().param)&&nowMs>=lastGestureMs_&&
            nowMs-lastGestureMs_>=180&&learn_.phase()==LearnPhase::idle)release();
     }
     template<class Port> Result receive(Event e,uint64_t context,uint64_t nowMs,Port& port){
         auto* p=endpoint(e.source.binding);
-        if(context!=context_||!valid(e.source)||e.value>127||!p||!p->online||
+        if(context!=context_||!valid(e.source)||e.value>maximum(e.source.family)||!p||!p->online||
            p->generation!=e.generation||e.sequence<=p->last)return Result::ignored;
         p->last=e.sequence;
-        if(quarantine_&&*quarantine_==e.source&&quarantineGeneration_==e.generation){
+        auto quarantined=quarantine_&&*quarantine_==e.source;
+        if(quarantine_&&learn_.mode()==Mode::cc14){auto low=*quarantine_;low.number=static_cast<uint8_t>(low.number+32);quarantined|=low==e.source;}
+        if(quarantined&&quarantineGeneration_==e.generation){
             if(releaseObserved_&&learn_.phase()==LearnPhase::idle){
                 // A genuine release was observed during commit. Prime only
                 // the matching edge detector, then process the next event.

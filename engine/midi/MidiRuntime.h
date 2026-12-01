@@ -27,6 +27,7 @@ class Runtime {
         uint64_t revision=0;
         std::optional<ControlWrite> pending{};
         bool queued=false;
+        uint8_t msb=0,lsb=0;bool haveMsb=false,haveLsb=false;
     };
     struct Endpoint {uint64_t binding=0,generation=0,lastSequence=0;};
     std::vector<Slot> slots_;
@@ -46,7 +47,7 @@ class Runtime {
         s.pickup.reset();
     }
     void reset(Slot& s) noexcept {
-        resetPickup(s);s.toggle.reset();s.revision=0;s.pending.reset();
+        resetPickup(s);s.toggle.reset();s.revision=0;s.pending.reset();s.haveMsb=s.haveLsb=false;
     }
     void clearPending() noexcept {
         for(auto& s:slots_){reset(s);s.queued=false;}
@@ -81,7 +82,7 @@ public:
         const auto it=std::lower_bound(slots_.begin(),slots_.end(),key(s),
             [](const Slot& a,const auto& k){return key(a.map.source)<k;});
         return it!=slots_.end()&&it->map.source==s&&
-            (binary(it->map.target.param)||it->map.mode!=Mode::pickup||it->pickup.tracking());
+            (binary(it->map.target.param)||relative(it->map.mode)||it->pickup.tracking());
     }
     // Host supplies opaque runtime session token for the real native UUID.
     // A change invalidates pending events; persistent IDs are not guessed.
@@ -153,15 +154,29 @@ public:
         dirty_.clear();
     }
     template<class Port> void receive(Event e,uint64_t context,Port& port){
-        if(context!=context_||!valid(e.source)||e.value>127)return;
+        if(context!=context_||!valid(e.source)||e.value>maximum(e.source.family))return;
         auto* ep=endpoint(e.source.binding);
         if(!ep||ep->generation!=e.generation||e.sequence<=ep->lastSequence)return;
         ep->lastSequence=e.sequence;
         if(suppressed_&&*suppressed_==e.source)return;
-        const auto it=std::lower_bound(slots_.begin(),slots_.end(),key(e.source),
+        auto it=std::lower_bound(slots_.begin(),slots_.end(),key(e.source),
             [](const Slot& a,const auto& k){return key(a.map.source)<k;});
-        if(it==slots_.end()||!(it->map.source==e.source))return;
+        bool low=false;
+        if(it==slots_.end()||!(it->map.source==e.source)){
+            if(e.source.family!=Family::cc||e.source.number<32||e.source.number>=64)return;
+            auto high=e.source;high.number-=32;
+            it=std::lower_bound(slots_.begin(),slots_.end(),key(high),[](const Slot& a,const auto& k){return key(a.map.source)<k;});
+            if(it==slots_.end()||!(it->map.source==high)||it->map.mode!=Mode::cc14)return;
+            low=true;
+        }
         auto& s=*it;
+        uint16_t travel=e.value,max=maximum(e.source.family);
+        if(s.map.mode==Mode::cc14){
+            if(low){s.lsb=static_cast<uint8_t>(e.value);s.haveLsb=true;}
+            else{s.msb=static_cast<uint8_t>(e.value);s.haveMsb=true;}
+            if(!s.haveMsb||!s.haveLsb)return;
+            travel=static_cast<uint16_t>((uint16_t(s.msb)<<7)|s.lsb);max=16383;
+        }
         // Discrete actions are ordered barriers; their readback is after
         // earlier continuous writes. No toggle computed from stale state.
         if(binary(s.map.target.param))flush(port);
@@ -180,15 +195,15 @@ public:
             }
             return;
         }
-        if(s.map.mode!=Mode::pickup){
-            const auto delta=relativeDelta(s.map.mode,e.value);if(!delta)return;
+        if(relative(s.map.mode)){
+            const auto delta=relativeDelta(s.map.mode,static_cast<uint8_t>(e.value));if(!delta)return;
             // Accumulate all encoder increments in this drain interval.
             // External changes above invalidate the previous pending anchor.
             const double base=s.pending?s.pending->value:accepted->value;
             cmd.value=std::clamp(base+double(delta)/127.,0.,1.);
         }else{
             const bool wasTracking=s.pickup.tracking();
-            const auto v=s.pickup.feed(e.value,accepted->value);
+            const auto v=s.pickup.feed(travel,accepted->value,max);
             if(wasTracking!=s.pickup.tracking())++statusRevision_;
             if(!v)return;
             cmd.value=*v;

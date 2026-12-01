@@ -11,7 +11,7 @@
 
 namespace armix::midi {
 // Transport-neutral, non-PCM control plane. Device generation never reused.
-enum class Family : uint8_t { cc, note };
+enum class Family : uint8_t { cc, note, pitchBend };
 enum class Param : uint8_t { fader, pan, mute, solo, fxRackBypass, fxSlotBypass, globalFxBypass };
 struct Source {
     uint64_t binding=0;
@@ -39,19 +39,21 @@ inline bool valid(Target t) noexcept {
 }
 inline bool valid(Source s) noexcept {
     return s.binding&&s.channel<16&&s.number<128&&
-        (s.family==Family::note||(s.family==Family::cc&&s.number<120));
+        (s.family==Family::note||(s.family==Family::cc&&s.number<120)||(s.family==Family::pitchBend&&s.number==0));
 }
 struct Packet {
     uint64_t binding=0,generation=0,sequence=0;
     uint8_t status=0,a=0,b=0;
 };
 static_assert(std::is_trivially_copyable_v<Packet>);
-struct Event {Source source; uint64_t generation,sequence; uint8_t value;};
+struct Event {Source source; uint64_t generation,sequence; uint16_t value;};
+inline uint16_t maximum(Family family)noexcept{return family==Family::pitchBend?16383:127;}
 inline std::optional<Event> decode(Packet p) noexcept {
     if(!p.binding||!p.generation||!p.sequence||p.a>127||p.b>127)return {};
     const auto kind=p.status&0xf0;
     Source s{p.binding,static_cast<uint8_t>(p.status&15),p.a,Family::cc};
     if(kind==0xb0 && p.a<120)return Event{s,p.generation,p.sequence,p.b};
+    if(kind==0xe0){s.family=Family::pitchBend;s.number=0;return Event{s,p.generation,p.sequence,static_cast<uint16_t>(p.a|(uint16_t(p.b)<<7))};}
     if(kind!=0x80 && kind!=0x90)return {};
     s.family=Family::note;
     return Event{s,p.generation,p.sequence,static_cast<uint8_t>(kind==0x80?0:p.b)};
@@ -89,23 +91,24 @@ public:
     uint32_t takeLoss() noexcept {return lost_.exchange(0,std::memory_order_acq_rel);}
 };
 // Explicit encoder convention; never infer relative from absolute CC values.
-enum class Mode : uint8_t { pickup, relativeTwosComplement, relativeBinaryOffset, relativeSignMagnitude };
-inline bool valid(Mode m) noexcept {return m==Mode::pickup||m==Mode::relativeTwosComplement||m==Mode::relativeBinaryOffset||m==Mode::relativeSignMagnitude;}
+enum class Mode : uint8_t { pickup, relativeTwosComplement, relativeBinaryOffset, relativeSignMagnitude, cc14 };
+inline bool valid(Mode m) noexcept {return m==Mode::pickup||m==Mode::relativeTwosComplement||m==Mode::relativeBinaryOffset||m==Mode::relativeSignMagnitude||m==Mode::cc14;}
+inline bool relative(Mode m)noexcept{return m==Mode::relativeTwosComplement||m==Mode::relativeBinaryOffset||m==Mode::relativeSignMagnitude;}
 inline int relativeDelta(Mode mode,uint8_t value) noexcept {
     if(value>127)return 0;
     switch(mode){
         case Mode::relativeTwosComplement:return value<64?int(value):int(value)-128;
         case Mode::relativeBinaryOffset:return int(value)-64;
         case Mode::relativeSignMagnitude:return value<64?int(value):64-int(value);
-        case Mode::pickup:return 0;
+        case Mode::pickup:case Mode::cc14:return 0;
     }
     return 0;
 }
 struct Mapping {uint64_t id=0; Source source; Target target;Mode mode=Mode::pickup;};
 inline bool valid(const Mapping& m) noexcept {
     return m.id&&valid(m.source)&&valid(m.target)&&
-        (m.source.family==Family::cc||binary(m.target.param))&&valid(m.mode)&&
-        (m.mode==Mode::pickup||(m.source.family==Family::cc&&!binary(m.target.param)));
+        (m.source.family==Family::cc||(m.source.family==Family::note?binary(m.target.param):!binary(m.target.param)))&&valid(m.mode)&&
+        (m.mode==Mode::pickup||(m.source.family==Family::cc&&!binary(m.target.param)&&(m.mode!=Mode::cc14||m.source.number<32)));
 }
 enum class Edit { ok, invalid, conflict, full, missing };
 enum class Conflict { reject, replace };
@@ -119,7 +122,10 @@ public:
     // M1 fixed one-to-one; intentional fan-out deferred rather than silently replacing.
     Edit upsert(Mapping m,Conflict policy=Conflict::reject){
         if(!valid(m))return Edit::invalid;
-        const auto overlaps=[&](const Mapping& x){return x.source==m.source||x.target==m.target;};
+        const auto overlaps=[&](const Mapping& x){
+            const auto companion=[](const Mapping& high,const Mapping& other){auto s=high.source;s.number=static_cast<uint8_t>(s.number+32);return high.mode==Mode::cc14&&s==other.source;};
+            return x.source==m.source||x.target==m.target||companion(x,m)||companion(m,x);
+        };
         if(std::any_of(entries_.begin(),entries_.end(),[&](const Mapping& x){
             return x.id!=m.id&&overlaps(x);})&&policy==Conflict::reject)return Edit::conflict;
         const auto remove=[&](const Mapping& x){return x.id==m.id||(policy==Conflict::replace&&overlaps(x));};
@@ -153,17 +159,19 @@ public:
     // Note learns on press, not release. Binary CC learns above threshold.
     bool observe(Event e,uint64_t context) noexcept {
         if(phase_!=LearnPhase::armed||context!=context_||e.sequence<=start_||
-           !valid(e.source)||!e.generation||e.value>127)return false;
+           !valid(e.source)||!e.generation||e.value>maximum(e.source.family))return false;
         if(e.source.family==Family::note&&!binary(target_.param))return false;
+        if(e.source.family==Family::pitchBend&&(binary(target_.param)||mode_!=Mode::pickup))return false;
+        if(mode_==Mode::cc14&&(e.source.family!=Family::cc||e.source.number>=32))return false;
         if(binary(target_.param)){
             if(e.value<64 && e.source.family==Family::cc)return false;
             if(!e.value)return false;
         }else{
-            if(mode_!=Mode::pickup&&relativeDelta(mode_,e.value)==0)return false;
+            if(relative(mode_)&&relativeDelta(mode_,static_cast<uint8_t>(e.value))==0)return false;
             if(!first_||!(first_->source==e.source)||first_->generation!=e.generation){
                 first_=e;return false;
             }
-            if(mode_==Mode::pickup&&std::abs(int(e.value)-int(first_->value))<2)return false;
+            if(!relative(mode_)&&std::abs(int(e.value)-int(first_->value))<(e.source.family==Family::pitchBend?16:2))return false;
         }
         candidate_=e;phase_=LearnPhase::candidate;return true;
     }
@@ -190,14 +198,14 @@ class Pickup {
 public:
     void reset() noexcept {seen_=tracking_=false;}
     bool tracking()const noexcept{return tracking_;}
-    std::optional<double> feed(uint8_t value,double accepted) noexcept {
-        if(value>127||!std::isfinite(accepted)||accepted<0||accepted>1)return {};
-        const double x=value/127.0;
+    std::optional<double> feed(uint16_t value,double accepted,uint16_t max=127) noexcept {
+        if(!max||value>max||!std::isfinite(accepted)||accepted<0||accepted>1)return {};
+        const double x=double(value)/max;
         if(!seen_){seen_=true;prev_=x;return {};}
         if(!tracking_){
             const bool crossed=(prev_<=accepted&&x>=accepted)||(prev_>=accepted&&x<=accepted);
             prev_=x;
-            if(!crossed&&std::abs(x-accepted)>1.0/127.0)return {};
+            if(!crossed&&std::abs(x-accepted)>1.0/max)return {};
             tracking_=true;anchorHardware_=x;anchorTarget_=accepted;
             return accepted;
         }
