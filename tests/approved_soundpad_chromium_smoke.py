@@ -114,13 +114,32 @@ def exercise(browser,out,evidence,width,height):
     assert page.locator(".sp-bank .fader-readout").inner_text()=="0.0 dB"
     # Actual pointer interaction on the calibrated rail, not just synthetic
     # assignment to input.value. End at the -24 dB physical tick.
+    def well_style(strip):
+        return strip.locator(".fader-box").evaluate("""e=>{const props=['outlineStyle','outlineWidth','borderColor','borderWidth','boxShadow','backgroundColor','backgroundImage'];const style=p=>Object.fromEntries(props.map(k=>[k,getComputedStyle(e,p)[k]]));return {box:style(null),well:style('::before'),inputOutline:getComputedStyle(e.querySelector('.fader')).outlineStyle};}""")
+    pads_strip=page.locator(".sp-bank")
+    unfocused=well_style(pads_strip)
+    assert unfocused["box"]["outlineStyle"]=="none" and unfocused["inputOutline"]=="none",unfocused
     rail=page.locator(".sp-bank .fader-travel").bounding_box()
     page.keyboard.down("Alt")
     page.mouse.move(rail["x"]+rail["width"]/2,rail["y"]+rail["height"]*.23)
     page.mouse.down()
+    assert fader.evaluate("e=>document.activeElement===e"),"Actual pointer focus required"
+    assert well_style(pads_strip)==unfocused,"Fader well changed on pointer focus"
     page.mouse.move(rail["x"]+rail["width"]/2,rail["y"]+rail["height"]*.61)
+    assert well_style(pads_strip)==unfocused,"Fader well changed during drag"
     page.mouse.up()
     page.keyboard.up("Alt")
+    assert well_style(pads_strip)==unfocused,"Fader well changed after release"
+    # Keyboard focus and selection must not introduce a second chassis skin.
+    fader.evaluate("e=>e.blur()")
+    page.keyboard.press("Tab")
+    fader.focus()
+    assert fader.evaluate("e=>document.activeElement===e")
+    assert well_style(pads_strip)==unfocused,"Fader well changed on keyboard focus"
+    pads_strip.evaluate("e=>e.classList.add('selected')")
+    assert well_style(pads_strip)==unfocused,"Selected fader well changed"
+    pads_strip.evaluate("e=>e.classList.remove('selected')")
+    fader.evaluate("e=>e.blur()")
     gain=page.evaluate("()=>window.__padActions.filter(a=>a.action==='soundPadFader').at(-1)")
     assert gain["channel"]=="22" and gain["deviceEpoch"]=="9" and abs(gain["db"]+24)<.5,gain
     # Settle the real native readback before capture at unity.
