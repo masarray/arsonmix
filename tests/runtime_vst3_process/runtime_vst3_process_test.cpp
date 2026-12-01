@@ -994,6 +994,7 @@ int main(int argc,char** argv){
             const auto before=controlOwner->midiParameterReadback(gain->id,false);
             assert(before&&std::abs(before->value-.5f)<1.e-5f&&!before->pendingTicket);
             const auto count=controlOwner->acceptedParameterWrites();
+            assert(controlOwner->rejectedParameterWrites()==0);
             assert(!controlOwner->queueMidiParameterValue(gain->id,true,.625f,fence,1));
             assert(controlOwner->queueMidiParameterValue(gain->id,false,.55f,fence,1));
             assert(controlOwner->queueMidiParameterValue(gain->id,false,.625f,fence,1));
@@ -1065,7 +1066,8 @@ int main(int argc,char** argv){
         await([&]{controlOwner->serviceRecovery();return controlOwner->acceptedParameterWrites()==baseWrites+2;});
         tick(.125f);ready();tick(.125f);ready();tick(.125f);ready();
         exact(l,.25f);exact(r,-.25f);
-        assert(controlOwner->rejectedParameterWrites()==0);
+        // Exactly one intentional MIDI fence cancellation, never a rejected hotkey write.
+        assert(controlOwner->rejectedParameterWrites()==1);
         std::cout<<"ISOLATED_STABLE_ID_HOTKEY_COALESCED_READBACK_PCM_STATE_PASS\n";
         // Bypass stays continuous; re-enable does not revive stale PCM.
         assert(bank.setInsertBypass(1,1,affected.id,0,lease->instanceId,true));
