@@ -7086,7 +7086,8 @@ test("G-MV38 editor surface routing has one allowlisted browser owner; future FX
     ["armix.builtin.auto-ducker.v1","ArSonMixNativeDucker"],
     ["armix.builtin.anti-noiz.v1","ArSonMixNativeAntiNoiz"],
     ["armix.builtin.de-ezzer.v1","ArSonMixNativeDeEzzer"],
-    ["armix.builtin.enhancer.v1","ArSonMixNativeEnhancer"]
+    ["armix.builtin.enhancer.v1","ArSonMixNativeEnhancer"],
+    ["armix.builtin.key-control.v1","ArSonMixNativeKeyControl"]
   ];
   for(const [id,windowKey] of allowlisted){
     const {result}=project(id);

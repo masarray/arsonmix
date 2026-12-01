@@ -6878,7 +6878,8 @@ private:
             r.rawInstance.toString()):armix::mixer::LiveChannelFxGraph::InstanceLease{};
     }
     void emitKeyControlReply(const char* event,const armix::builtin_fx::NativeFxControlRequest& r,
-                             bool ok,const armix::builtin_fx::KeyControlProcessor* proc=nullptr) {
+                             bool ok,const armix::builtin_fx::KeyControlProcessor* proc=nullptr,
+                             juce::var logicalSnapshot={},juce::var workspace={}) {
         auto o=std::make_unique<juce::DynamicObject>();
         o->setProperty("requestId",r.request);o->setProperty("channelId",r.rawChannel.toString());
         o->setProperty("deviceEpoch",r.rawEpoch.toString());o->setProperty("graphRevision",r.rawRevision.toString());
@@ -6890,7 +6891,8 @@ private:
             snapshot->setProperty("revision",juce::String(std::to_string(proc->acceptedRevision())));
             snapshot->setProperty("busy",!proc->stateSnapshotQuiescent());
             o->setProperty("snapshot",juce::var(snapshot.release()));
-        }
+        }else if(!logicalSnapshot.isVoid())o->setProperty("snapshot",logicalSnapshot);
+        if(!workspace.isVoid())o->setProperty("workspaceToken",workspace);
         if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,juce::var(o.release()));
     }
     void servicePendingNativeKeyControl() {
@@ -11261,7 +11263,52 @@ private:
 
         if(action=="nativeKeyControlSnapshot"||action=="nativeKeyControlSet") {
             using namespace armix::builtin_fx;
-            const auto request=NativeFxControlRequest::parse(args,LiveDryRoutingLab::maxFxPerLane);
+            const auto request=NativeFxControlRequest::parse(args,LiveDryRoutingLab::maxFxPerLane,true);
+            if(request.unbound){
+                const bool read=action=="nativeKeyControlSnapshot";
+                const auto* event=read?"arMixBuiltinKeyControlSnapshot":"arMixBuiltinKeyControlAck";
+                const auto workspace=args.getProperty("workspaceToken",{});
+                const auto reject=[&]{emitKeyControlReply(event,request,false,nullptr,{},workspace);};
+                if(!request.valid||request.epoch!=0||mixerSessionWorker_.busy()||logicalMixer_.readOnly()||
+                   deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_)return reject();
+                std::uint64_t channel=0;std::size_t slot=0;
+                if(!logicalFxTarget(args,channel,slot))return reject();
+                armix::session::StoredInsert saved;
+                const armix::shows::BinaryState* stored=nullptr;
+                if(resolveLogicalFx(logicalMixer_.workspace(),{channel},slot,saved,stored).isNotEmpty()||
+                   saved.catalogId!=KeyControlProcessor::catalogIdentity)return reject();
+                // State-only CONTROL owner; no pitch-engine preparation or PCM authority.
+                KeyControlProcessor offline;
+                if(stored&&(!offline.restoreUnpublishedState(stored->bytes.getData(),static_cast<int>(stored->bytes.getSize()))||
+                   juce::SHA256(stored->bytes).toHexString()!=saved.sha256))return reject();
+                juce::MemoryBlock bytes;offline.getStateInformation(bytes);
+                if(bytes.isEmpty())return reject();
+                const auto hash=juce::SHA256(bytes).toHexString();
+                const auto pack=[&](const juce::String& stateHash){
+                    auto o=std::make_unique<juce::DynamicObject>();
+                    o->setProperty("semitones",offline.acceptedKey());
+                    o->setProperty("revision","0");
+                    o->setProperty("busy",false);
+                    o->setProperty("stateHash",stateHash);
+                    return juce::var(o.release());
+                };
+                if(read)return emitKeyControlReply(event,request,true,nullptr,pack(hash),workspace);
+                const auto key=args.getProperty("semitones",{}),base=args.getProperty("baseRevision",{});
+                const auto stateHash=args.getProperty("stateHash",{});
+                if(!request.sequence("key-")||!key.isInt()||!base.isString()||base.toString()!="0"||
+                   !stateHash.isString()||stateHash.toString()!=hash||
+                   !offline.setUnpublishedKey(static_cast<int>(key)))return reject();
+                offline.getStateInformation(bytes);if(bytes.isEmpty())return reject();
+                saved.name=offline.getName();
+                const auto snapshot=pack(juce::SHA256(bytes).toHexString());
+                auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+                auto done=[safe,request,workspace,snapshot](juce::String error){
+                    if(safe)safe->emitKeyControlReply("arMixBuiltinKeyControlAck",request,error.isEmpty(),nullptr,
+                        error.isEmpty()?snapshot:juce::var{},workspace);
+                };
+                if(!logicalMixer_.saveFx(std::move(saved),std::move(bytes),done))done("Offline KeyControl save failed");
+                return;
+            }
             auto owner=keyControlLease(request);
             auto* proc=owner?dynamic_cast<KeyControlProcessor*>(owner->processor.get()):nullptr;
             if(proc&&!proc->isReady())proc=nullptr;

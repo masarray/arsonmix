@@ -4,17 +4,17 @@
 const backend=window.__JUCE__?.backend;
 if(!backend?.emitEvent||!backend?.addEventListener)return;
 const catalog="armix.builtin.key-control.v1";
-const fields=["channelId","deviceEpoch","graphRevision","instanceId","slot"];
+const fields=["channelId","deviceEpoch","graphRevision","instanceId","slot","workspaceToken"];
 const stable=fields.filter(k=>k!=="graphRevision");
 const same=(a,b,keys=fields)=>!!a&&!!b&&keys.every(k=>a[k]===b[k]);
 const validKey=n=>Number.isInteger(n)&&n>=-6&&n<=6;
 const validSnapshot=s=>s&&validKey(s.semitones)&&typeof s.revision==="string"&&/^(0|[1-9][0-9]{0,19})$/.test(s.revision)&&typeof s.busy==="boolean";
 function context(track,slot){
  const n=window.__ARMIX_NATIVE_M2__,view=n?.fxEditorState?.(),channelId=n?.nativeIdFor?.(track);
- if(!view?.admitted||view.retained||view.logical||typeof channelId!=="string"||typeof view.device?.epoch!=="string"||typeof view.graph?.revision!=="string"||!Number.isInteger(slot)||slot<0||slot>=8)return null;
+ if(!(view?.admitted||view?.logical)||view.retained||(view.logical&&!view.workspaceToken)||typeof channelId!=="string"||(!view.logical&&typeof view.device?.epoch!=="string")||typeof view.graph?.revision!=="string"||!Number.isInteger(slot)||slot<0||slot>=8)return null;
  const row=view.graph.channels?.find(c=>c.id===channelId),fx=row?.inserts?.[slot];
  if(fx?.catalogId!==catalog||typeof fx.id!=="string"||!fx.id||typeof fx.bypassed!=="boolean"||typeof row.fxRackBypassed!=="boolean"||typeof view.raw?.globalFxBypassed!=="boolean")return null;
- return {binding:{channelId,deviceEpoch:view.device.epoch,graphRevision:view.graph.revision,instanceId:fx.id,slot},
+ return {binding:{channelId,deviceEpoch:view.logical?"0":view.device.epoch,graphRevision:view.graph.revision,instanceId:fx.id,slot,...(view.logical?{workspaceToken:view.workspaceToken}:{})},
  power:view.raw.globalFxBypassed?"GLOBAL":row.fxRackBypassed?"RACK":fx.bypassed?"SLOT":"ON"};
 }
 const root=document.createElement("div");root.id="mxNativeKeyControlHost";root.hidden=true;
@@ -44,13 +44,13 @@ function pump(a){
  if(active!==a||a.read||a.write||!a.snapshot||a.snapshot.busy||a.desired===null)return;
  const k=a.desired;
  if(k===a.snapshot.semitones){a.desired=null;return;}
- a.write=request(a,"nativeKeyControlSet",{semitones:k,baseRevision:a.snapshot.revision});
+ a.write=request(a,"nativeKeyControlSet",{semitones:k,baseRevision:a.snapshot.revision,...(a.binding.workspaceToken?{stateHash:a.snapshot.stateHash}:{})});
  if(!a.write)close();else a.write.key=k;
 }
 function tick(a){
  if(active!==a)return;
  if(root.hidden||!current(a)||(!a.frameReady&&performance.now()-a.opened>3000)||
-    (a.read&&performance.now()-a.read.at>2000)||(a.write&&performance.now()-a.write.at>4000)){close();return;}
+    (a.read&&performance.now()-a.read.at>(a.binding.workspaceToken?4500:2000))||(a.write&&performance.now()-a.write.at>(a.binding.workspaceToken?8000:4000))){close();return;}
  const c=current(a);
  // Do not wait for a stale graph request to time out. Re-read the new
  // exact revision; the native mailbox still fences any unconsumed edit.
@@ -58,8 +58,11 @@ function tick(a){
   a.read=a.write=null;a.snapshot=null;a.desired=null;read(a);return;
  }
  if(a.powerPending&&(c.power===a.powerPending.expected||performance.now()-a.powerPending.at>8000))a.powerPending=null;
+ if(a.binding.workspaceToken&&a.snapshot&&!same(a.snapshotBinding,c.binding)){
+  a.snapshot=null;read(a);return;
+ }
  paint(a);pump(a);
- if(!a.read&&!a.write&&(!a.snapshot||a.snapshot.busy||performance.now()-a.lastRead>500))read(a);
+ if(!a.read&&!a.write&&(!a.snapshot||a.snapshot.busy||(!a.binding.workspaceToken&&performance.now()-a.lastRead>500)))read(a);
 }
 function open(track,slot){
  const c=context(track,slot);if(!c)return false;
@@ -93,11 +96,11 @@ function receive(kind,p){
   return;
  }
  if(kind==="snapshot")a.read=null;else a.write=null;
- if(p.ok!==true||!validSnapshot(p.snapshot)){
+ if(p.ok!==true||!validSnapshot(p.snapshot)||(a.binding.workspaceToken&&!/^[0-9a-f]{64}$/.test(p.snapshot?.stateHash||""))){
   if(kind==="ack"){reconcileRejected();return;}
   close();return;
  }
- a.snapshot=p.snapshot;a.lastRead=performance.now();
+ a.snapshot=p.snapshot;a.snapshotBinding=pending.binding;a.lastRead=performance.now();
  if(a.desired===a.snapshot.semitones)a.desired=null;
  paint(a,a.desired===null);
  pump(a);

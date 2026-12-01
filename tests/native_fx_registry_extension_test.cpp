@@ -788,6 +788,12 @@ static void verifyNativeLimiterRegistry(){
 static void verifyKeyControlCandidateLease() {
     using K=armix::builtin_fx::KeyControlProcessor;
     using Lease=armix::mixer::LiveChannelFxGraph::FxInstance;
+    K offline;juce::MemoryBlock offlineBytes;
+    assert(!offline.isReady()&&offline.setUnpublishedKey(-5)&&!offline.setUnpublishedKey(7));
+    offline.getStateInformation(offlineBytes);assert(offlineBytes.getSize()==8);
+    K reopened;assert(reopened.restoreUnpublishedState(offlineBytes.getData(),int(offlineBytes.getSize())));
+    assert(reopened.acceptedKey()==-5&&!reopened.isReady());
+    reopened.sealForRealtime();assert(!reopened.setUnpublishedKey(1));
     // Test through the real prepared host lease without production admission.
 #if defined(ARMIX_NATIVE_KEYCONTROL_CANDIDATE)
     const auto* descriptor=armix::builtin_fx::findNativeBuiltInFx(K::catalogIdentity);

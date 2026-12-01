@@ -29,7 +29,8 @@ const track={id:"track"},insert={id:"instance-A",catalogId:"armix.builtin.key-co
 const row={id:"1",inserts:[insert],fxRackBypassed:false};
 const view={admitted:true,retained:false,logical:false,device:{epoch:"1"},graph:{revision:"1",channels:[row]},raw:{globalFxBypassed:false}};
 const emit=(event,payload)=>{for(const fn of listeners.get(event)||[])fn(payload);};
-const state=()=>({semitones:accepted,revision:String(revision),busy:!!queued});
+const hash=()=>String(accepted+6).padStart(64,"0");
+const state=()=>({semitones:accepted,revision:view.logical?"0":String(revision),busy:!!queued,...(view.logical?{stateHash:hash()}:{})});
 const reply=(event,p,ok=true,snapshot)=>setTimeout(()=>emit(event,{...p,ok,snapshot}),5);
 window.__JUCE__={backend:{addEventListener:(event,fn)=>{if(!listeners.has(event))listeners.set(event,[]);listeners.get(event).push(fn);},
 emitEvent:(event,p)=>{
@@ -41,6 +42,12 @@ emitEvent:(event,p)=>{
  }
  if(p.action==="nativeKeyControlSet"){
   writes.push(p.semitones);
+  if(view.logical){
+   if(p.workspaceToken!==view.workspaceToken||p.deviceEpoch!=="0"||p.stateHash!==hash()||p.baseRevision!=="0"){
+    reply("arMixBuiltinKeyControlAck",p,false);return;
+   }
+   queued=p;return;
+  }
   if(rejectNext||queued||p.baseRevision!==String(revision)){rejectNext=false;reply("arMixBuiltinKeyControlQueue",p,false);return;}
   queued=p;reply("arMixBuiltinKeyControlQueue",p,true);
  }
@@ -59,6 +66,8 @@ window.testPeer={open:()=>ArSonMixNativeKeyControl.open(track,0),writes:()=>writ
  reject:()=>{rejectNext=true;},
  rejectQueued:()=>{const p=queued;if(!p)throw Error("no queued edit");queued=null;reply("arMixBuiltinKeyControlAck",p,false);},
  rack:v=>{row.fxRackBypassed=v;},global:v=>{view.raw.globalFxBypassed=v;},
+ offline:()=>{view.logical=true;view.admitted=false;view.workspaceToken="logical-workspace";},
+ changeWorkspace:()=>{view.workspaceToken="other-workspace";},
  replace:()=>{insert.id="instance-B";}};
 </script><script src="assets/keycontrol-native-host.js"></script></body></html>"""
 
@@ -203,6 +212,21 @@ with tempfile.TemporaryDirectory() as tmp:
             assert page.evaluate("testPeer.open()")
             page.wait_for_function("document.querySelector('#mxNativeKeyControlHost iframe').contentDocument?.querySelector('#readout')?.textContent==='0'")
             page.evaluate("testPeer.replace()")
+            page.locator("#mxNativeKeyControlHost").wait_for(state="hidden")
+            page.evaluate("testPeer.offline()")
+            assert page.evaluate("testPeer.open()")
+            frame.locator("#sharp").wait_for(state="visible")
+            page.wait_for_function("document.querySelector('#mxNativeKeyControlHost iframe').contentDocument?.querySelector('#readout')?.textContent==='0'")
+            frame.locator("#sharp").click()
+            page.wait_for_function("testPeer.writes().length===10")
+            assert frame.locator("#readout").inner_text()=="0"
+            page.evaluate("testPeer.accept()")
+            page.wait_for_function("document.querySelector('#mxNativeKeyControlHost iframe').contentDocument.querySelector('#readout').textContent==='+1'")
+            frame.locator("#close").click()
+            page.locator("#mxNativeKeyControlHost").wait_for(state="hidden")
+            assert page.evaluate("testPeer.open()")
+            page.wait_for_function("document.querySelector('#mxNativeKeyControlHost iframe').contentDocument?.querySelector('#readout')?.textContent==='+1'")
+            page.evaluate("testPeer.changeWorkspace()")
             page.locator("#mxNativeKeyControlHost").wait_for(state="hidden")
             assert not errors,errors
             browser.close()

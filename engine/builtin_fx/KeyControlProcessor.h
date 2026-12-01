@@ -91,7 +91,10 @@ public:
         if(sealed_||!ptr||size!=8||!stateSnapshotQuiescent())return false;
         const auto* p=static_cast<const std::uint8_t*>(ptr);
         if(std::memcmp(p,"AKEY",4)!=0||p[4]!=1||p[5]>12||p[6]||p[7])return false;
-        const int key=int(p[5])-6;
+        return setUnpublishedKey(int(p[5])-6);
+    }
+    bool setUnpublishedKey(int key) noexcept {
+        if(sealed_||!stateSnapshotQuiescent()||!key_control::Core::validKey(key))return false;
         if(ready_&&!core_.setInitialKey(key))return false;
         accepted_=key;return true;
     }
