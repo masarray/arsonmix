@@ -172,6 +172,16 @@ int main(int argc,char** argv){
         const auto az=first.shared()->parameterValues[static_cast<std::size_t>(request.azimuth)].load();
         await([&]{return std::abs(first.shared()->parameterValues[static_cast<std::size_t>(request.azimuth)].load()-az)>.02f;});
         assert(first.shared()->lastTouched.load()==lastTouched);
+        assert(first.beginFreshStateCapture());
+        RuntimeVst3Process::ControlReceipt orbitSave;
+        await([&]{orbitSave=first.pollControl();return orbitSave.result!=CR::pending;});
+        assert(orbitSave.result==CR::accepted&&!orbitSave.state.isEmpty());
+        assert(first.shared()->orbitHeld.load()&&first.shared()->orbitActive.load());
+        const auto frozenRevision=orbitSave.stateRevision;
+        std::this_thread::sleep_for(80ms);
+        assert(first.shared()->parameterRevision.load()==frozenRevision);
+        first.releaseOrbitCaptureHold();
+        await([&]{return !first.shared()->orbitHeld.load()&&first.shared()->parameterRevision.load()>frozenRevision;});
         request.action=RuntimeOrbitRequest::stop;request.shape=-1;
         const auto stopped=orbitControl();
         assert(!static_cast<bool>(stopped.getProperty("active",true))&&!first.shared()->orbitActive.load());
@@ -545,6 +555,34 @@ int main(int argc,char** argv){
         assert(controlOwner->requestFreshState()==Fresh::pending);
         await([&]{controlOwner->serviceRecovery();return !controlOwner->activeSharedForControl()->editorOpen.load();});
         std::cout<<"FRESH_STATE_RECEIPT_SINGLE_USE_EDITOR_FENCE_PASS\n";
+        {
+            const auto params=controlOwner->browseParameters();
+            const auto find=[&](const juce::String& name){
+                const auto it=std::find_if(params.begin(),params.end(),[&](const auto& p){return p.name==name;});
+                assert(it!=params.end());return it->index;
+            };
+            RuntimeOrbitRequest request;request.slot=0;request.shape=3;request.action=RuntimeOrbitRequest::start;
+            request.azimuth=find("Azimuth");request.distance=find("Distance");request.elevation=find("Elevation");
+            request.metres=true;request.nearValue=1.;request.farValue=3.;request.seconds=2.;
+            assert(controlOwner->beginOrbit(request));
+            juce::var state;
+            using Orbit=RuntimeVst3GraphProcessor::OrbitResult;
+            Orbit result=Orbit::pending;
+            await([&]{controlOwner->serviceRecovery();result=controlOwner->pollOrbit(state);return result!=Orbit::pending;});
+            assert(result==Orbit::accepted&&state.getProperty("error",{}).toString().isEmpty()&&controlOwner->orbitActive());
+            assert(controlOwner->requestFreshState()==Fresh::pending);
+            await([&]{controlOwner->serviceRecovery();return controlOwner->requestFreshState()==Fresh::ready;});
+            assert(controlOwner->activeSharedForControl()->orbitHeld.load());
+            juce::MemoryBlock saved;
+            controlOwner->getStateInformation(saved);
+            assert(!saved.isEmpty());
+            await([&]{controlOwner->serviceRecovery();return !controlOwner->activeSharedForControl()->orbitHeld.load();});
+            assert(controlOwner->orbitActive());
+            controlOwner->requestOrbitStop();
+            await([&]{controlOwner->serviceRecovery();return !controlOwner->orbitBusyOrActive();});
+            assert(!controlOwner->orbitActive());
+            std::cout<<"ISOLATED_ORBIT_VENDOR_TEXT_GESTURES_FRESH_SAVE_STOP_PASS\n";
+        }
         // Real vendor stable ID, not a fabricated host-side array index.
         const auto params=controlOwner->browseParameters();
         const auto gain=std::find_if(params.begin(),params.end(),[](const auto& p){return p.name=="Gain";});

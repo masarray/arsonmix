@@ -4048,7 +4048,7 @@ private:
         }
     }
     void stopRuntimeOrbit() {
-        deferredRuntimeOrbitStart_={};
+        deferredRuntimeOrbitStart_=juce::var();
         if(pendingRuntimeOrbit_){
             const auto target=pendingRuntimeOrbit_->target;
             if(pendingRuntimeOrbit_->action==RuntimeOrbitRequest::start||
@@ -4086,12 +4086,12 @@ private:
                     state->setProperty("active",false);
                     publishRuntimeOrbit(target,activeRuntimeOrbitState_);
                 }
-                activeRuntimeOrbit_.reset();activeRuntimeOrbitState_={};
+                activeRuntimeOrbit_.reset();activeRuntimeOrbitState_=juce::var();
             }
         }
         if(!deferredRuntimeOrbitStart_.isVoid()){
             if(busy)return;
-            auto args=std::move(deferredRuntimeOrbitStart_);deferredRuntimeOrbitStart_={};
+            auto args=std::move(deferredRuntimeOrbitStart_);deferredRuntimeOrbitStart_=juce::var();
             onAction(args);return; // revalidate current accepted identity before starting another owner
         }
         if(pendingRuntimeOrbit_){
@@ -4115,7 +4115,7 @@ private:
                     if(static_cast<bool>(state.getProperty("active",false))){
                         activeRuntimeOrbit_=job.target;activeRuntimeOrbitState_=state;
                     }else if(activeRuntimeOrbit_&&activeRuntimeOrbit_->owner==job.target.owner){
-                        activeRuntimeOrbit_.reset();activeRuntimeOrbitState_={};
+                        activeRuntimeOrbit_.reset();activeRuntimeOrbitState_=juce::var();
                     }
                 }
             }
@@ -4129,7 +4129,7 @@ private:
                     state->setProperty("active",false);
                     publishRuntimeOrbit(target,activeRuntimeOrbitState_);
                 }
-                activeRuntimeOrbit_.reset();activeRuntimeOrbitState_={};
+                activeRuntimeOrbit_.reset();activeRuntimeOrbitState_=juce::var();
             }
         }
     }

@@ -103,6 +103,7 @@ public:
     {
         HostWriteGuard guard(hostWrite_);
         stopTimer();
+        statePauseMs_=-1.;
         if(azimuth_)std::exchange(azimuth_,nullptr)->endChangeGesture();
         if(distance_)std::exchange(distance_,nullptr)->endChangeGesture();
         if(elevation_)std::exchange(elevation_,nullptr)->endChangeGesture();
@@ -111,7 +112,18 @@ public:
         elevationIndex_=-1;
     }
     void pauseForGraphEdit() { if(active())stopTimer(); }
-    void resumeAfterGraphEdit() { if(active())startTimerHz(60); }
+    void resumeAfterGraphEdit() { if(active()&&statePauseMs_<0.)startTimerHz(60); }
+    void pauseForStateCapture() {
+        if(active()&&statePauseMs_<0.){
+            statePauseMs_=juce::Time::getMillisecondCounterHiRes();stopTimer();
+        }
+    }
+    void resumeAfterStateCapture() {
+        if(statePauseMs_<0.)return;
+        const auto now=juce::Time::getMillisecondCounterHiRes();
+        startMs_+=now-statePauseMs_;previousTickMs_=now;statePauseMs_=-1.;
+        if(active())startTimerHz(60);
+    }
     // Existing processor stays stable when another FX is appended, moved, or removed.
     void rebindSlot(int slot) noexcept { if(active())slot_=slot; }
 
@@ -132,7 +144,7 @@ public:
     double phase() const noexcept
     {
         return active()?armix::core::orbitRamp(
-            phaseStart_,(juce::Time::getMillisecondCounterHiRes()-startMs_)/1000.0,
+            phaseStart_,((statePauseMs_>=0.?statePauseMs_:juce::Time::getMillisecondCounterHiRes())-startMs_)/1000.0,
             period_,reverse_):phaseStart_;
     }
 private:
@@ -197,7 +209,7 @@ private:
     juce::AudioProcessorParameter* elevation_=nullptr;
     int slot_=-1,azimuthIndex_=-1,distanceIndex_=-1,elevationIndex_=-1;
     int shape_=0,azimuthSteps_=0;
-    double period_=20.0,startMs_=0.0,previousTickMs_=0.0;
+    double period_=20.0,startMs_=0.0,previousTickMs_=0.0,statePauseMs_=-1.;
     double nearDistance_=0.2,farDistance_=0.7,previousAbsolutePhase_=0.0;
     float phaseStart_=0.f,lastAz_=0.5f,lastDist_=0.5f,lastElev_=0.5f;
     float initialDistance_=0.5f,initialElevation_=0.5f;

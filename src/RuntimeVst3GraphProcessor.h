@@ -5,6 +5,7 @@
 #include "../engine/core/RealtimeNativeFxControl.h"
 #include <stdexcept>
 #include <utility>
+#include <optional>
 
 namespace armix::vst {
 // Qualification adapter for the real mixer FxInstance/ChannelId graph.
@@ -77,10 +78,10 @@ public:
         // Vendor-originated scalar notifications may race the copy even
         // with the editor closed. Never return a now-stale receipt.
         if(!stateSnapshotQuiescent()){
-            freshStateReady_=false;out.reset();
+            invalidateFreshState();out.reset();
             throw std::runtime_error("Isolated state changed during capture");
         }
-        freshStateReady_=false;
+        invalidateFreshState();
     }
     void setStateInformation(const void*,int) override {
         throw std::runtime_error("Isolated state restore requires a prepared worker");
@@ -94,6 +95,8 @@ public:
             !pending_&&!editorCommand_&&!closeRequested_&&active_->ready()&&
             !active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)&&
             !active_->shared()->editorOpen.load(std::memory_order_acquire)&&
+            (!orbitActive()||(active_->shared()->orbitHeld.load(std::memory_order_acquire)&&
+                              active_->shared()->orbitCaptureHold.load(std::memory_order_acquire)))&&
             active_->shared()->parameterRevision.load(std::memory_order_acquire)==freshStateRevision_&&
             Clock::now()<freshStateExpires_;
     }
@@ -110,8 +113,8 @@ public:
             return FreshState::rejected;
         if(stateSnapshotQuiescent())return FreshState::ready;
         if(editorCommand_||closeRequested_||parameterWorkPending())return FreshState::pending;
-        freshStateReady_=false;
-        if(!active_->beginControl(RuntimeVst3Shared::captureState))return FreshState::rejected;
+        invalidateFreshState();
+        if(!active_->beginFreshStateCapture())return FreshState::rejected;
         editorCommand_=4;
         return FreshState::pending;
     }
@@ -157,7 +160,7 @@ public:
             float next=0.f;
             if(!armix::hotkey::FxParameterPolicy::desiredNormalized(before,p.identity.steps,
                    p.identity.discrete,operation,next))return false;
-            p.desired=next;p.dirty=true;freshStateReady_=false;
+            p.desired=next;p.dirty=true;invalidateFreshState();
             return true;
         }
         return false;
@@ -170,7 +173,7 @@ public:
         if(!std::isfinite(normalized)||normalized<0.f||normalized>1.f||
            !parameterControlReady())return false;
         for(auto& p:parameters_)if(p.identity.id==id){
-            p.desired=normalized;p.dirty=true;freshStateReady_=false;
+            p.desired=normalized;p.dirty=true;invalidateFreshState();
             return true;
         }
         return false;
@@ -210,7 +213,7 @@ public:
         if(editorCommand_||closeRequested_||!parameterControlReady()||
            !active_->beginControl(RuntimeVst3Shared::openEditor))
             return false;
-        freshStateReady_=false;
+        invalidateFreshState();
         editorCommand_=1;editorResult_=EditorResult::pending;
         return true;
     }
@@ -225,17 +228,17 @@ public:
     }
     enum class OrbitResult {idle,pending,accepted,rejected};
     bool beginOrbit(const RuntimeOrbitRequest& request) {
-        if(editorCommand_||closeRequested_||orbitStopRequested_||
-           !parameterControlReady()||!active_->beginOrbit(request))return false;
-        freshStateReady_=false;
-        orbitState_={};orbitResult_=OrbitResult::pending;editorCommand_=7;
-        orbitSlot_=request.slot;
+        if(orbitResult_==OrbitResult::pending||orbitStopRequested_||
+           !parameterControlReady()||!request.valid())return false;
+        invalidateFreshState();
+        orbitState_=juce::var();orbitResult_=OrbitResult::pending;
+        queuedOrbit_=request;orbitSlot_=request.slot;
         return true;
     }
     OrbitResult pollOrbit(juce::var& state) {
         const auto result=orbitResult_;
         if(result!=OrbitResult::pending){
-            state=std::move(orbitState_);orbitState_={};orbitResult_=OrbitResult::idle;
+            state=std::move(orbitState_);orbitState_=juce::var();orbitResult_=OrbitResult::idle;
         }
         return result;
     }
@@ -243,10 +246,11 @@ public:
         return active_->ready()&&active_->shared()->orbitActive.load(std::memory_order_acquire)!=0;
     }
     bool orbitBusyOrActive() const noexcept {
-        return active_->ready()&&(orbitActive()||orbitStopRequested_||editorCommand_==7||editorCommand_==8);
+        return active_->ready()&&(orbitActive()||orbitStopRequested_||queuedOrbit_||editorCommand_==7||editorCommand_==8);
     }
     void requestOrbitStop() noexcept {
-        if(orbitBusyOrActive())orbitStopRequested_=true;
+        if(queuedOrbit_){queuedOrbit_.reset();orbitResult_=OrbitResult::rejected;}
+        if(orbitBusyOrActive()){invalidateFreshState();orbitStopRequested_=true;}
     }
     bool preparedQuantumMatches(int frames) const noexcept {
         return frames==frames_&&!needsReprepare();
@@ -335,7 +339,7 @@ public:
             return status;
         }
         latencyReprepare_.store(true,std::memory_order_release);
-        freshStateReady_=false;
+        invalidateFreshState();
         if(latencyFromCheckpoint_||!active_->ready())return FreshState::rejected;
         // A detached session restores at its newly verified device format.
         // Do not start/retain a speculative worker at the obsolete format.
@@ -378,7 +382,7 @@ public:
                 active_=std::move(pending_);
                 observedStateRevision_=active_->shared()->parameterRevision.load(std::memory_order_acquire);
                 latencyFromCheckpoint_=false;latencyStateReady_=false;latencyCandidateVerified_=false;
-                captureAfterClose_=false;freshStateReady_=false;
+                captureAfterClose_=false;invalidateFreshState();
                 latencyReprepare_.store(false,std::memory_order_release);
                 return;
             }
@@ -394,7 +398,7 @@ public:
            (latencyReprepare_.load(std::memory_order_acquire)||
             (!pending_&&active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)))){
             latencyReprepare_.store(true,std::memory_order_release);
-            freshStateReady_=false;
+            invalidateFreshState();
             if(!latencyFromCheckpoint_){
                 // Invalidate BEFORE polling a newer receipt. Otherwise an
                 // updated checkpoint can accidentally authorize an older
@@ -544,8 +548,12 @@ private:
     float parameterValue(const RuntimeParameterIdentity& identity) const noexcept {
         return active_->shared()->parameterValues[static_cast<std::size_t>(identity.index)].load(std::memory_order_acquire);
     }
+    void invalidateFreshState() noexcept {
+        freshStateReady_=false;
+        if(active_)active_->releaseOrbitCaptureHold();
+    }
     bool parameterWorkPending() const noexcept {
-        return editorCommand_==5||std::any_of(parameters_.begin(),parameters_.end(),
+        return queuedOrbit_||orbitStopRequested_||editorCommand_==7||editorCommand_==8||editorCommand_==5||std::any_of(parameters_.begin(),parameters_.end(),
             [](const auto& p){return p.dirty;});
     }
     // Unacknowledged commands belong to the dead CONTROL generation.
@@ -555,8 +563,8 @@ private:
     void abandonControlGeneration() noexcept {
         if(editorResult_==EditorResult::pending)editorResult_=EditorResult::rejected;
         if(orbitResult_==OrbitResult::pending)orbitResult_=OrbitResult::rejected;
-        orbitStopRequested_=false;orbitState_={};
-        freshStateReady_=false;
+        orbitStopRequested_=false;queuedOrbit_.reset();orbitState_=juce::var();
+        invalidateFreshState();
         if(editorCommand_==5)++rejectedParameterWrites_;
         for(auto& p:parameters_)if(p.dirty){p.dirty=false;++rejectedParameterWrites_;}
         editorCommand_=0;closeRequested_=false;editorWasOpen_=false;captureAfterClose_=false;
@@ -661,7 +669,7 @@ private:
     }
     void serviceLatencyStateCapture() {
         using Result=RuntimeVst3Process::ControlResult;
-        freshStateReady_=false;
+        invalidateFreshState();
         if(!active_->serviceMessageHealth()){
             // A later independent crash follows the normal last-verified
             // checkpoint recovery policy, never claims a fresh receipt.
@@ -709,7 +717,7 @@ private:
         // recovery checkpoint after expiry or a vendor revision change.
         if(freshStateReady_&&(Clock::now()>=freshStateExpires_||
            active_->shared()->parameterRevision.load(std::memory_order_acquire)!=freshStateRevision_))
-            freshStateReady_=false;
+            invalidateFreshState();
         if(editorCommand_){
             auto receipt=active_->pollControl();
             if(receipt.result==Result::pending)return;
@@ -745,6 +753,7 @@ private:
             const bool stateCommand=command==3||command==4;
             const bool validState=stateCommand&&receipt.result==Result::accepted&&!receipt.state.isEmpty()&&
                 receipt.stateRevision==active_->shared()->parameterRevision.load(std::memory_order_acquire);
+            if(command==4&&!validState)invalidateFreshState();
             if(stateCommand&&!validState){
                 // A rejected/empty/raced capture is not a new checkpoint.
                 // Preserve the last good bytes and retry off AUDIO at a
@@ -755,14 +764,18 @@ private:
             if(validState){
                 checkpoint_=std::move(receipt.state);
                 captureAfterClose_=false;
-                if(command==4&&!parameterWorkPending()){
-                    freshStateReady_=true;freshStateRevision_=receipt.stateRevision;
-                    freshStateExpires_=Clock::now()+std::chrono::seconds(10);
+                if(command==4){
+                    if(!parameterWorkPending()&&(!orbitActive()||
+                       (active_->shared()->orbitHeld.load(std::memory_order_acquire)&&
+                        active_->shared()->orbitCaptureHold.load(std::memory_order_acquire)))){
+                        freshStateReady_=true;freshStateRevision_=receipt.stateRevision;
+                        freshStateExpires_=Clock::now()+std::chrono::seconds(10);
+                    }else invalidateFreshState();
                 }
             }
         }
         const bool open=active_->shared()->editorOpen.load(std::memory_order_acquire)!=0;
-        if(open)freshStateReady_=false;
+        if(open)invalidateFreshState();
         if(editorWasOpen_&&!open)captureAfterClose_=true;
         editorWasOpen_=open;
         if(orbitStopRequested_){
@@ -770,12 +783,17 @@ private:
             else{
                 RuntimeOrbitRequest request;request.action=RuntimeOrbitRequest::stop;request.slot=orbitSlot_;
                 if(active_->beginOrbit(request))editorCommand_=8;
+                else {abandonControlGeneration();active_->requestTermination();return;}
             }
         }else if(closeRequested_){
             if(!open)closeRequested_=false;
             else if(active_->beginControl(RuntimeVst3Shared::closeEditor)){
                 editorCommand_=2;closeRequested_=false;
             }
+        }else if(queuedOrbit_){
+            const auto request=*queuedOrbit_;queuedOrbit_.reset();
+            if(parameterControlReady()&&active_->beginOrbit(request))editorCommand_=7;
+            else orbitResult_=OrbitResult::rejected;
         }else if(!parameters_.empty()&&parameterWorkPending()){
             // One command per control tick, round-robin over bounded latest
             // scalar intents. Never overwrite an in-flight worker receipt.
@@ -843,6 +861,7 @@ private:
     EditorResult editorResult_=EditorResult::idle;
     OrbitResult orbitResult_=OrbitResult::idle;
     juce::var orbitState_;
+    std::optional<RuntimeOrbitRequest> queuedOrbit_;
     int orbitSlot_=-1;
     bool orbitStopRequested_=false;
     bool closeRequested_=false,captureAfterClose_=false,editorWasOpen_=false;

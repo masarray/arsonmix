@@ -61,11 +61,18 @@ public:
     juce::AudioProcessorEditor* createEditor() override{return new juce::GenericAudioProcessorEditor(*this);}
     void getStateInformation(juce::MemoryBlock& out) override{
         juce::MemoryOutputStream stream(out,false);stream.writeFloat(gain_->get());
+        stream.writeFloat(azimuth_->get());stream.writeFloat(distance_->get());stream.writeFloat(elevation_->get());stream.writeInt(mode_->getIndex());
     }
     void setStateInformation(const void* data,int bytes) override{
-        if(bytes!=4)return;
+        if(bytes!=4&&bytes!=20)return;
         juce::MemoryInputStream stream(data,static_cast<std::size_t>(bytes),false);
         gain_->setValueNotifyingHost(gain_->convertTo0to1(stream.readFloat()));
+        if(bytes==20){
+            azimuth_->setValueNotifyingHost(azimuth_->convertTo0to1(stream.readFloat()));
+            distance_->setValueNotifyingHost(distance_->convertTo0to1(stream.readFloat()));
+            elevation_->setValueNotifyingHost(elevation_->convertTo0to1(stream.readFloat()));
+            mode_->setValueNotifyingHost(mode_->convertTo0to1(static_cast<float>(stream.readInt())));
+        }
         updateLatency();
     }
 private:

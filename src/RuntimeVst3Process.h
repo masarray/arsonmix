@@ -35,7 +35,7 @@ struct RuntimeOrbitRequest final {
     }
 };
 struct RuntimeVst3Shared final {
-    static constexpr std::uint32_t protocol=0x41525838u;
+    static constexpr std::uint32_t protocol=0x41525839u;
     static constexpr std::size_t maxFrames=8192;
     enum Status : std::uint32_t { starting, ready, failed, stopped };
     std::uint32_t version=protocol,frames=0,minimumLatency=0;
@@ -52,7 +52,7 @@ struct RuntimeVst3Shared final {
     std::uint32_t controlKind=readParameter,controlIndex=0;
     float controlValue=0.f,controlReadback=0.f;
     RuntimeOrbitRequest orbitRequest{};
-    std::atomic<std::uint32_t> orbitActive{0};
+    std::atomic<std::uint32_t> orbitActive{0},orbitCaptureHold{0},orbitHeld{0};
     std::uint64_t controlSequence=0,controlReceipt=0,stateRevision=0;
     // Parameter readbacks are scalar receipts, not PCM or a second command
     // queue. Worker listeners may run on its DSP thread; lock-free stores only.
@@ -211,8 +211,15 @@ public:
     bool beginOrbit(const RuntimeOrbitRequest& request) {
         return beginControl(RuntimeVst3Shared::orbitCommand,0,0.f,&request);
     }
+    bool beginFreshStateCapture() {
+        return beginControl(RuntimeVst3Shared::captureState,0,0.f,nullptr,true);
+    }
+    void releaseOrbitCaptureHold() noexcept {
+        if(auto* s=shared();s&&s->orbitCaptureHold.load(std::memory_order_acquire))
+            s->orbitCaptureHold.store(0,std::memory_order_release);
+    }
     bool beginControl(RuntimeVst3Shared::Control kind,std::uint32_t index=0,float value=0.f,
-                      const RuntimeOrbitRequest* orbit=nullptr) {
+                      const RuntimeOrbitRequest* orbit=nullptr,bool holdOrbit=false) {
         if(!ready()||controlPending_||controlSequence_==std::numeric_limits<std::uint64_t>::max())return false;
         auto* s=shared();
         if(s->controlStatus.load(std::memory_order_acquire)!=RuntimeVst3Shared::controlIdle)return false;
@@ -224,7 +231,8 @@ public:
         if(!parameter&&kind!=RuntimeVst3Shared::captureState&&
            kind!=RuntimeVst3Shared::openEditor&&kind!=RuntimeVst3Shared::closeEditor&&
            kind!=RuntimeVst3Shared::orbitCommand)return false;
-        if((kind==RuntimeVst3Shared::orbitCommand)!=(orbit!=nullptr))return false;
+        if((kind==RuntimeVst3Shared::orbitCommand)!=(orbit!=nullptr)||
+           (holdOrbit&&kind!=RuntimeVst3Shared::captureState))return false;
         if(orbit){
             if(!orbit->valid())return false;
             const auto file=directory_.getChildFile("orbit-state.json");
@@ -234,6 +242,7 @@ public:
         if(kind==RuntimeVst3Shared::captureState) {
             const auto file=directory_.getChildFile("captured-state.bin");
             if(file.exists()&&!file.deleteFile())return false;
+            s->orbitCaptureHold.store(holdOrbit?1u:0u,std::memory_order_release);
         }
         s->controlKind=kind;s->controlIndex=index;s->controlValue=value;
         s->controlSequence=++controlSequence_;
@@ -248,6 +257,7 @@ public:
         out.sequence=controlSequence_;
         auto* s=shared();
         if(!s||!running()||std::chrono::steady_clock::now()-controlStarted_>=std::chrono::seconds(5)){
+            releaseOrbitCaptureHold();
             controlPending_=false;controlExpired_=true;out.result=ControlResult::expired;
             return out; // never reuse a slot that vendor code may still own
         }
@@ -256,6 +266,7 @@ public:
             out.result=ControlResult::pending;return out;
         }
         if(s->controlReceipt!=controlSequence_){
+            releaseOrbitCaptureHold();
             controlPending_=false;controlExpired_=true;out.result=ControlResult::expired;
             return out;
         }
@@ -288,6 +299,7 @@ public:
                     out.result=ControlResult::rejected;
             }
         }
+        if(out.result!=ControlResult::accepted)releaseOrbitCaptureHold();
         controlPending_=false;
         s->controlStatus.store(RuntimeVst3Shared::controlIdle,std::memory_order_release);
         return out;
@@ -547,6 +559,11 @@ private:
         try {
             const auto kind=shared_->controlKind;
             if(kind==RuntimeVst3Shared::captureState){
+                if(shared_->orbitCaptureHold.load(std::memory_order_acquire)&&orbit_.active()){
+                    orbit_.pauseForStateCapture();
+                    orbitHoldAt_=std::chrono::steady_clock::now();
+                    shared_->orbitHeld.store(1,std::memory_order_release);
+                }
                 juce::MemoryBlock state;
                 const auto revision=shared_->parameterRevision.load(std::memory_order_acquire);
                 plugin_->getStateInformation(state);
@@ -614,8 +631,17 @@ private:
         }
         if(!shared_->stopRequested.load(std::memory_order_acquire)){
             shared_->messageHeartbeat.fetch_add(1,std::memory_order_release);
+            if(shared_->orbitHeld.load(std::memory_order_acquire)&&
+               (!shared_->orbitCaptureHold.load(std::memory_order_acquire)||
+                std::chrono::steady_clock::now()-orbitHoldAt_>=std::chrono::seconds(10))){
+                shared_->orbitCaptureHold.store(0,std::memory_order_release);
+                shared_->orbitHeld.store(0,std::memory_order_release);
+                orbit_.resumeAfterStateCapture();
+            }
             if(orbit_.active()&&shared_->pcm.latencyChanged.load(std::memory_order_acquire)){
                 orbit_.stop();
+                shared_->orbitCaptureHold.store(0,std::memory_order_release);
+                shared_->orbitHeld.store(0,std::memory_order_release);
                 shared_->orbitActive.store(0,std::memory_order_release);
             }
             serviceControl();
@@ -636,6 +662,7 @@ private:
     std::thread dsp_;
     std::atomic<bool> finished_{false},hostWrite_{false};
     VstOrbitController orbit_{&hostWrite_};
+    std::chrono::steady_clock::time_point orbitHoldAt_{};
     bool listening_=false;
 };
 } // namespace armix::vst
