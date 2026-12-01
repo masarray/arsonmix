@@ -267,9 +267,10 @@ public:
             }
             if(reprepare_.load(std::memory_order_acquire))return FreshState::rejected;
             // A genuinely changed PDC cannot enter the old prepared owner.
-            // Leave that candidate to the existing graph reprepare path.
+            // A verified replacement may nevertheless supply a new binary
+            // receipt for detached Apply at a newly negotiated format.
             if(latencyFromCheckpoint_||!active_->ready())
-                return latencyReplacementRequired()?FreshState::rejected:FreshState::pending;
+                return captureDetachedCandidate(out);
             if(!latencyReprepare_.load(std::memory_order_acquire)&&
                (fault()!=Host::Fault::none||pending_||offeredToAudio_))
                 return FreshState::pending;
@@ -450,11 +451,16 @@ public:
             pending_->shared()->latency.load(std::memory_order_acquire)!=vendorLatency_;
     }
     std::unique_ptr<RuntimeVst3GraphProcessor> takeLatencyReplacement(bool allowChangedPdc=true) {
-        if(!allowChangedPdc||!latencyReplacementRequired()||reprepare_.load(std::memory_order_acquire))return {};
+        if(!allowChangedPdc||!latencyReplacementRequired()||candidateCapturePending_||
+           reprepare_.load(std::memory_order_acquire))return {};
         if(!pending_->ready()||pending_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)||
            (!latencyFromCheckpoint_&&!latencySourceCurrent())){
             discardLatencyCandidate();return {};
         }
+        // The normal live graph publisher owns PDC change. Never transfer
+        // a candidate with an outstanding detached CONTROL command.
+        if(candidateStateCurrent())checkpoint_=std::move(candidateState_);
+        candidateState_.reset();
         latencyCandidateVerified_=false;
         nextAttempt_=Clock::now()+std::chrono::seconds(2);
         return create(executable_,description_,rate_,frames_,checkpoint_,std::move(pending_),fallback_,
@@ -534,15 +540,47 @@ private:
             !parameterWorkPending()&&!active_->shared()->editorOpen.load(std::memory_order_acquire)&&
             active_->shared()->parameterRevision.load(std::memory_order_acquire)==latencyStateRevision_;
     }
+    bool candidateStateCurrent() const noexcept {
+        return latencyFromCheckpoint_&&latencyReplacementRequired()&&!active_->ready()&&
+            !candidateCapturePending_&&!candidateState_.isEmpty()&&pending_->ready()&&
+            !pending_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)&&
+            !pending_->shared()->editorOpen.load(std::memory_order_acquire)&&
+            pending_->shared()->parameterRevision.load(std::memory_order_acquire)==candidateStateRevision_&&
+            Clock::now()<candidateStateExpires_;
+    }
+    // Detached CONTROL owns both render permits. The replacement has a
+    // different immutable PDC and is NEVER offered to the old PCM host.
+    // Poll a generation-specific, single-use binary receipt instead.
+    FreshState captureDetachedCandidate(juce::MemoryBlock& out) {
+        if(!latencyFromCheckpoint_||!latencyReplacementRequired()||active_->ready())
+            return FreshState::pending;
+        if(candidateStateCurrent()){
+            out=candidateState_;
+            if(!candidateStateCurrent()){
+                out.reset();candidateState_.reset();return FreshState::pending;
+            }
+            checkpoint_=std::move(candidateState_);candidateState_.reset();
+            return FreshState::ready;
+        }
+        candidateState_.reset();
+        if(!candidateCapturePending_){
+            if(!pending_->beginControl(RuntimeVst3Shared::captureState)){
+                discardLatencyCandidate();return FreshState::pending;
+            }
+            candidateCapturePending_=true;
+        }
+        return FreshState::pending;
+    }
     void discardLatencyCandidate() noexcept {
         // Caller has proven the mapping was never adopted by AUDIO.
         pending_.reset();latencyCandidateVerified_=false;
+        candidateCapturePending_=false;candidateState_.reset();
         nextAttempt_=Clock::now()+std::chrono::seconds(2);
     }
     void serviceLatencyCandidate() {
         if(!latencyFromCheckpoint_&&!latencySourceCurrent())return;
         if(!pending_){
-            if(Clock::now()<nextAttempt_)return;
+            if((latencyFromCheckpoint_&&active_->running())||Clock::now()<nextAttempt_)return;
             nextAttempt_=Clock::now()+std::chrono::seconds(2);
             auto candidate=std::make_unique<RuntimeVst3Process>();
             if(candidate->start(executable_,description_,rate_,frames_,checkpoint_,vendorLatency_))
@@ -569,6 +607,23 @@ private:
         }
         if(!latencyFromCheckpoint_&&!latencySourceCurrent()){
             discardLatencyCandidate();return;
+        }
+        // Supervise a detached state command even if device callbacks
+        // resume before the next capture poll. A live retime can take the
+        // prepared candidate only after this command is terminal.
+        if(candidateCapturePending_){
+            using Result=RuntimeVst3Process::ControlResult;
+            auto receipt=pending_->pollControl();
+            if(receipt.result==Result::pending)return;
+            candidateCapturePending_=false;
+            if(receipt.result==Result::expired){discardLatencyCandidate();return;}
+            if(receipt.result==Result::accepted&&!receipt.state.isEmpty()&&
+               !pending_->shared()->editorOpen.load(std::memory_order_acquire)&&
+               receipt.stateRevision==pending_->shared()->parameterRevision.load(std::memory_order_acquire)){
+                candidateState_=std::move(receipt.state);
+                candidateStateRevision_=receipt.stateRevision;
+                candidateStateExpires_=Clock::now()+std::chrono::seconds(10);
+            }
         }
         if(pending_->shared()->latency.load(std::memory_order_acquire)==vendorLatency_&&
            (fault()!=Host::Fault::none||active_->shared()->pcm.revoked())&&
@@ -730,6 +785,11 @@ private:
     std::atomic<bool> reprepare_{false},quantumMismatch_{false},latencyReprepare_{false};
     bool latencyFromCheckpoint_=false,latencyStateReady_=false,latencyCandidateVerified_=false;
     std::uint64_t latencyStateRevision_=0;
+    // Only allocated when a detached changed-PDC recovery receipt exists.
+    juce::MemoryBlock candidateState_;
+    bool candidateCapturePending_=false;
+    std::uint64_t candidateStateRevision_=0;
+    Clock::time_point candidateStateExpires_{};
     static_assert(std::atomic<RuntimeVst3Shared*>::is_always_lock_free);
     static_assert(std::atomic<int>::is_always_lock_free);
     bool offeredToAudio_=false;

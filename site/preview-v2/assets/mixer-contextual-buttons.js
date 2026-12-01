@@ -552,7 +552,25 @@
   "use strict";
   if(!document.querySelector(".console-body")||!document.querySelector(".command-bar"))return;
   const base=document.currentScript?.src||document.baseURI;
-  const vm=document.createElement("script");vm.src=new URL("soundpad-view-model.js",base).href;
-  vm.onload=()=>{const view=document.createElement("script");view.src=new URL("soundpad.js",base).href;document.body.append(view);};
-  document.body.append(vm);
+  const load=()=>{
+   const vm=document.createElement("script");vm.src=new URL("soundpad-view-model.js",base).href;
+   vm.onload=()=>{const view=document.createElement("script");view.src=new URL("soundpad.js",base).href;document.body.append(view);};
+   document.body.append(vm);
+  };
+  // The official assembler already includes SoundPad in its single CSSOM.
+  // Raw authoring HTML is exercised by the historical visual regression;
+  // its 18 links intentionally omit the runtime-tail owner. Load that owner
+  // BEFORE mounting a strip (author CSS overrides the UA hidden rule).
+  // The reconstructed original-cascade fixture already links the tail.
+  const ownsCss=[...document.querySelectorAll('link[rel="stylesheet"]')].some(link=>{
+   const name=new URL(link.href,base).pathname.split("/").pop();
+   return name==="arsonmix-approved-runtime.css"||name==="soundpad.css";
+  });
+  if(ownsCss)load();
+  else{
+   const css=document.createElement("link");css.rel="stylesheet";
+   css.href=new URL("soundpad.css",base).href;
+   css.onload=load; // fail closed: no unstyled pad occupying mixer space
+   document.head.append(css);
+  }
 })();

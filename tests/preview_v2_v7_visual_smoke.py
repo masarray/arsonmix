@@ -450,6 +450,11 @@ def main():
                 errors=[]
                 page.on("pageerror",lambda error: errors.append(str(error)))
                 page.goto(PAGE.as_uri())
+                # Exercise the fully loaded raw authoring page, including
+                # the tail owner that the published single CSSOM bundles.
+                page.locator(".sp-bank").wait_for(state="attached")
+                assert page.locator(".sp-bank").is_hidden()
+                assert page.locator('link[rel="stylesheet"][href*="soundpad.css"]').count()==1
                 audit_geometry(page,f"{width}x{height} default");count+=1
                 audit_p0_collapse(page,f"{width}x{height} P0");count+=1
                 audit_p0_pan_center(page,f"{width}x{height} PAN");count+=1

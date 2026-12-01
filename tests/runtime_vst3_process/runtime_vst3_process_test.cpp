@@ -925,6 +925,70 @@ int main(int argc,char** argv){
         for(int i=0;i<12;++i){tickNew(.125f);readyNew();}
         exact(l,.5f);exact(r,-.5f);
         std::cout<<"DETACHED_LATENCY_AND_WORKER_LOSS_FRESH_RECEIPT_RECOVERY_PASS\n";
+        // Changed-PDC candidate: the last verified binary was captured from
+        // a real latency change, then the original worker dies. The old
+        // 64-sample lease cannot adopt the new 80-sample mailbox. Detached
+        // Apply must still obtain fresh state from the verified replacement.
+        auto pdcWorker=std::make_unique<RuntimeVst3Process>();
+        assert(pdcWorker->start(workerExecutable,desc,48000.,64,state));
+        await([&]{return pdcWorker->serviceStartup();},15s);
+        auto pdcProxy=RuntimeVst3GraphProcessor::create(workerExecutable,desc,48000.,64,state,
+            std::move(pdcWorker),Host::Fallback::silence,RuntimeVst3GraphProcessor::QuantumMode::fixed);
+        assert(pdcProxy&&pdcProxy->getLatencySamples()==64);
+        assert(pdcProxy->queueParameterValue(gain->id,1.f));
+        await([&]{pdcProxy->serviceRecovery();return pdcProxy->acceptedParameterWrites()==1;});
+        juce::AudioBuffer<float> pdcPcm(2,64);juce::MidiBuffer pdcMidi;
+        auto* pdcOld=const_cast<RuntimeVst3Shared*>(pdcProxy->activeSharedForControl());
+        await([&]{
+            if(pdcOld->pcm.latencyChanged.load(std::memory_order_acquire))return true;
+            pdcPcm.clear();pdcProxy->processBlock(pdcPcm,pdcMidi);
+            await([&]{return pdcOld->pcm.latencyChanged.load(std::memory_order_acquire)||
+                slotState(pdcOld->pcm,Box::ready)||slotState(pdcOld->pcm,Box::failed);});
+            return pdcOld->pcm.latencyChanged.load(std::memory_order_acquire)!=0;
+        });
+        juce::MemoryBlock beforePdcLoss;
+        await([&]{return pdcProxy->captureDetachedState(beforePdcLoss)==Fresh::ready;},20s);
+        pdcOld->stopRequested.store(1,std::memory_order_release);
+        await([&]{return pdcOld->status.load(std::memory_order_acquire)==RuntimeVst3Shared::stopped;});
+        juce::MemoryBlock afterPdcLoss;
+        assert(pdcProxy->captureDetachedState(afterPdcLoss)==Fresh::pending&&afterPdcLoss.isEmpty());
+        // Kill the first changed-PDC candidate with a command in flight.
+        // Its receipt must never be accepted by a later candidate.
+        await([&]{
+            const auto result=pdcProxy->captureDetachedState(afterPdcLoss);
+            assert(result==Fresh::pending&&afterPdcLoss.isEmpty());
+            const auto* p=pdcProxy->pendingSharedForControl();
+            return pdcProxy->latencyReplacementRequired()&&p&&p->controlSequence>0;
+        },20s);
+        auto* failedPdcCandidate=const_cast<RuntimeVst3Shared*>(pdcProxy->pendingSharedForControl());
+        assert(!pdcProxy->takeLatencyReplacement()); // pending state command owns candidate
+        failedPdcCandidate->stopRequested.store(1,std::memory_order_release);
+        await([&]{return failedPdcCandidate->status.load(std::memory_order_acquire)==RuntimeVst3Shared::stopped;});
+        await([&]{
+            const auto result=pdcProxy->captureDetachedState(afterPdcLoss);
+            assert(result!=Fresh::rejected);
+            return result==Fresh::ready;
+        },25s);
+        assert(!afterPdcLoss.isEmpty()&&afterPdcLoss==beforePdcLoss);
+        assert(pdcProxy->activeSharedForControl()==pdcOld&&pdcProxy->getLatencySamples()==64);
+        assert(pdcProxy->latencyReplacementRequired()&&!pdcProxy->replacementOfferedForControl());
+        assert(pdcProxy->requestFreshState()==Fresh::rejected&&!pdcProxy->stateSnapshotQuiescent());
+        // A fresh candidate state is single-use; an explicit second
+        // request must perform another actual worker CONTROL receipt.
+        assert(pdcProxy->captureDetachedState(afterPdcLoss)==Fresh::pending&&afterPdcLoss.isEmpty());
+        assert(!pdcProxy->takeLatencyReplacement());
+        await([&]{return pdcProxy->captureDetachedState(afterPdcLoss)==Fresh::ready;},20s);
+        assert(pdcProxy->pendingSharedForControl()->controlSequence>=2);
+        auto pdcNew=pdcProxy->takeLatencyReplacement();
+        assert(pdcNew&&pdcNew->getLatencySamples()==80);
+        for(int block=0;block<12;++block){
+            for(int i=0;i<64;++i){pdcPcm.setSample(0,i,.125f);pdcPcm.setSample(1,i,-.125f);}
+            pdcNew->processBlock(pdcPcm,pdcMidi);
+            await([&]{return slotState(pdcNew->activeSharedForControl()->pcm,Box::ready);});
+        }
+        assert(std::abs(pdcPcm.getSample(0,63)-.5f)<1.e-6f&&
+               std::abs(pdcPcm.getSample(1,63)+.5f)<1.e-6f);
+        std::cout<<"DETACHED_CHANGED_PDC_DEAD_SOURCE_FRESH_CANDIDATE_RECEIPT_AND_RESTORE_PASS\n";
     }
     std::cout<<"REAL_VST3_DLL_STATE_PCM_HANG_CRASH_REPLACEMENT_PASS worker="
              <<workerExecutable.getFullPathName()<<std::endl;
