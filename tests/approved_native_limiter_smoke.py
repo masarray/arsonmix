@@ -50,7 +50,7 @@ def main():
             user_id="e5366247-716f-4bc4-9ee9-d631b5d0d8aa"
             bin_index=0
             handler_times=[]
-            def reply(values,gr=0,batch=1,rows_override=None,tp=-.7,max_tp=-.4,segment="1",seconds=4):
+            def reply(values,gr=0,batch=1,rows_override=None,tp=-.7,max_tp=-.4,segment="1",seconds=4,read_override=None,native_pending=False):
                 nonlocal bin_index
                 rows=[]
                 for _ in range(batch):
@@ -62,9 +62,9 @@ def main():
                         reduction=max(0,driven+1);output=driven-reduction
                     rows.append({'driven':driven,'output':output,'gr':reduction,'frames':960,'generation':'1','inputL':driven-values['gainDb'],'inputR':driven-values['gainDb']-5,'outputL':output,'outputR':output-5})
                 if rows_override is not None: rows=rows_override
-                read=request("nativeLimiterSnapshot")
+                read=read_override if read_override is not None else request("nativeLimiterSnapshot")
                 packet={**read,"status":"ACCEPTED","settings":values,"preset":preset_index,"delivery":delivery,
-                        "pending":False,"pinned":pinned,"sampleRate":48000,"addedLatencySamples":0,
+                        "pending":native_pending,"pinned":pinned,"sampleRate":48000,"addedLatencySamples":0,
                         "metadata":{"presets":PRESETS,"targets":[{"name":"Balanced","lufs":-16,"dbtp":-1}]},
                         "meter":rows,
                         "analysis":{"state":"measured","generation":"1","segment":segment,"gaps":"0","seconds":seconds,"m":-15,"s":-16,"i":-16,"tp":tp,"maxTp":max_tp,"lra":2,
@@ -271,8 +271,11 @@ def main():
             reply(settings)
             assert knob_visual()==before and switch.is_checked() and switch.is_disabled()
             assert switch_visual()[:4]==["none","1","0","none"]
+            # Force a pre-ACK request, then deliver its obsolete reply after ACK.
+            obsolete=request("nativeLimiterSnapshot")
             emit(page,"arMixBuiltinLimiterAck",{**auto,"status":"QUEUED"})
-            assert knob_visual()==before
+            reply(settings,read_override=obsolete)
+            assert knob_visual()==before and switch.is_disabled() and switch.is_checked()
             settings={**auto["settings"]};preset_index=-1
             reply(settings)
             assert knob_visual()==before and drive.is_enabled() and switch.is_enabled()
@@ -311,6 +314,27 @@ def main():
             settings={**auto["settings"]};reply(settings)
             assert switch.is_checked() and knob_visual()==before
             print("LIMITER_AUTO_SWITCH_NO_FLASH_FOCUS_AND_ACK_PASS",flush=True)
+            # Steady telemetry must not mutate hardware control attributes or power.
+            page.evaluate("""()=>{window.__limMutations=0;const p=document.querySelector('#mxNativeLimiter');
+              window.__limObserver=new MutationObserver(rs=>{window.__limMutations+=rs.length;});
+              for(const n of p.querySelectorAll('.mx-lim-knob,.armix-builtin-fx-power'))
+                window.__limObserver.observe(n,{attributes:true,subtree:true});}""")
+            for i in range(8): reply(settings)
+            assert page.evaluate("()=>{window.__limObserver.disconnect();return window.__limMutations}")==0
+            if dpr==1:
+                # No ACK: roll draft back without unlocking an unverified native transaction.
+                switch.click()
+                timed=request("nativeLimiterCommand")
+                assert not timed["settings"]["autoRelease"]
+                page.wait_for_function("()=>document.querySelector('#mxNativeLimiter .mx-lim-status').textContent.includes('Readback timeout')",timeout=6000)
+                assert switch.is_checked() and switch.is_disabled() and knob_visual()==before
+                emit(page,"arMixBuiltinLimiterAck",{**timed,"status":"APPLIED"})
+                reply(settings,native_pending=True)
+                assert switch.is_checked() and switch.is_disabled()
+                reply(settings)
+                assert switch.is_checked() and switch.is_enabled() and knob_visual()==before
+                print("LIMITER_TIMEOUT_AND_STALE_RECEIPT_RECOVERY_PASS",flush=True)
+            print("LIMITER_STEADY_CONTROL_DOM_ZERO_MUTATIONS_PASS",flush=True)
             panel.locator("[data-pin]").click()
             pin=request("nativeLimiterCommand");assert pin["operation"]=="pin" and pin["value"]
             pinned=True;emit(page,"arMixBuiltinLimiterAck",{**pin,"status":"APPLIED"});reply(settings)

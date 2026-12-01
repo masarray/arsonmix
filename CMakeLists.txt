@@ -1,6 +1,16 @@
 cmake_minimum_required(VERSION 3.22)
 project(ARMixConsole VERSION 0.5.0 LANGUAGES C CXX)
-option(ARMIX_NATIVE_LIMITER_CANDIDATE "Enable isolated native Limiter candidate (not release-qualified)" OFF)
+# FIELD_PREVIEW is exported by the trusted Windows portable build lane.
+# Include the owner-accepted Limiter for attended field testing; ordinary
+# and public builds retain their separate admission/guide requirement.
+if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  option(ARMIX_NATIVE_LIMITER_CANDIDATE "Enable native Limiter in integrated FIELD" ON)
+  if(NOT ARMIX_NATIVE_LIMITER_CANDIDATE)
+    message(FATAL_ERROR "FIELD requires native Limiter; reconfigure with ARMIX_NATIVE_LIMITER_CANDIDATE=ON")
+  endif()
+else()
+  option(ARMIX_NATIVE_LIMITER_CANDIDATE "Enable isolated native Limiter candidate (not release-qualified)" OFF)
+endif()
 if(ARMIX_NATIVE_LIMITER_CANDIDATE)
   add_compile_definitions(ARMIX_NATIVE_LIMITER_CANDIDATE=1)
 endif()

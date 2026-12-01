@@ -105,13 +105,21 @@ class PagesPublicOriginTest(unittest.TestCase):
         import re
         registry = (ROOT / "src/NativeBuiltInFx.h").read_text("utf-8")
         # The private Limiter candidate is not part of the public catalogue.
-        # Exclude exactly its guarded entry only while CMake defaults OFF;
+        # Exclude exactly its guarded entry only while public CMake defaults OFF;
         # production admission must restore full guide parity, not waive it.
         identities = set(re.findall(r"NativeBuiltInFx\{([\w:]+),", registry))
         cmake = (ROOT / "CMakeLists.txt").read_text("utf-8")
         candidate = "LimiterProcessor::catalogIdentity"
         private_flag = re.search(r'option\(ARMIX_NATIVE_LIMITER_CANDIDATE\s+"[^"]+"\s+OFF\)', cmake)
+        field_config = re.search(
+            r'if\("\$ENV\{FIELD_PREVIEW\}" STREQUAL "true"\)\s*\n'
+            r'\s*option\(ARMIX_NATIVE_LIMITER_CANDIDATE\s+"[^"]+"\s+ON\)'
+            r'.*?else\(\)\s*\n'
+            r'\s*option\(ARMIX_NATIVE_LIMITER_CANDIDATE\s+"[^"]+"\s+OFF\)\s*\nendif\(\)',
+            cmake, re.S)
         if candidate in identities and private_flag:
+            self.assertIsNotNone(field_config, "Integrated FIELD must include accepted Limiter")
+            self.assertIn('FIELD requires native Limiter', field_config.group(0))
             guarded = re.findall(
                 r"#if defined\(ARMIX_NATIVE_LIMITER_CANDIDATE\)\s*\n(.*?)\n#endif",
                 registry, re.S)
