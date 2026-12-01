@@ -4140,6 +4140,12 @@ private:
             browser_.emitEventIfBrowserIsVisible("arMixConsoleSnapshot",snapshot);
         }
     }
+    void acceptPortableMidi(const juce::String& id,const juce::var& data){
+        if(!armix::midi::PlatformMidiInputEndpoint::supported||sessionLifecycleShuttingDown_||!data.isObject())return;
+        midi_.importPortable(id,data);
+        serviceMidi();
+        if(midi_.active()&&!midiPollTimer_.isTimerRunning())midiPollTimer_.startTimer(midi_.cadenceMs());
+    }
     void serviceMidi(){
         if(!midi_.active()||sessionLifecycleShuttingDown_)return;
         const auto now=monotonicMilliseconds();
@@ -7652,8 +7658,10 @@ private:
             (void)logicalMixer_.restoreCheckpoint(doc,states);
         const auto restoredId=doc.id;
         const auto restoredHotkeys=doc.hotkeys;
-        const auto acceptSessionIdentity=[this,restoredId,restoredHotkeys] {
+        const auto restoredMidi=doc.midiMappings;
+        const auto acceptSessionIdentity=[this,restoredId,restoredHotkeys,restoredMidi] {
             mixerSessionId_=restoredId;
+            acceptPortableMidi(restoredId,restoredMidi);
             (void)hotkeys_.activateSession(mixerSessionId_);
             if(hotkeys_.sessionEntries().empty() && !restoredHotkeys.empty()) {
                 const auto issue=hotkeys_.activateSession(mixerSessionId_,&restoredHotkeys);
@@ -8126,13 +8134,14 @@ private:
                 error="Offline session changed; select the archive again";
             if(archived && error.isNotEmpty())return safe->emitMixerSessionAck("ARCHIVE",error);
             const auto importedHotkeys=doc.hotkeys;
+            const auto importedMidi=doc.midiMappings;
             const auto importedId=doc.id;
             if(error.isEmpty() && decision.action==Recovery::OpenAction::openLogical) {
                 // Open the real .smix into the same stable-ID logical
                 // document. Never demand audio hardware or instantiate VST3
                 // just to inspect and edit a saved mixer.
                 if(!safe->logicalMixer_.open(std::move(doc),std::move(states),
-                        [safe,file,importedHotkeys,importedId,archived](juce::String openError){
+                        [safe,file,importedHotkeys,importedMidi,importedId,archived](juce::String openError){
                     if(safe==nullptr || safe->sessionLifecycleShuttingDown_)return;
                     if(openError.isEmpty()) {
                         // Explicit saved-session Open supersedes the previous
@@ -8143,6 +8152,7 @@ private:
                         safe->retainedOfflineRevision_=0;
                         ++safe->workspaceGeneration_; // durable logical Open/Archive commit
                         safe->mixerSessionId_=importedId;
+                        safe->acceptPortableMidi(importedId,importedMidi);
                         const auto keyError=safe->hotkeys_.activateSession(importedId,&importedHotkeys);
                         if(keyError.isNotEmpty())safe->emitNotice("Hotkey import: "+keyError,true);
                         safe->mixerSessionStatus_="LOGICAL_SESSION_OPENED_UNBOUND";
@@ -8249,6 +8259,7 @@ private:
             std::function<void(juce::String)> showCompletion={}) {
         auto& engine=engine_;
         const auto importedHotkeys=doc.hotkeys;
+        const auto importedMidi=doc.midiMappings;
         if(error.isEmpty()) {
             const auto id=doc.id;
             bool sameOutputs=false;
@@ -8271,6 +8282,7 @@ private:
                 stopOrbit();
                 ++workspaceGeneration_; // admitted physical Open commit
                 mixerSessionId_=id;
+                acceptPortableMidi(id,importedMidi);
                 const auto keyError=hotkeys_.activateSession(id,&importedHotkeys);
                 if(keyError.isNotEmpty())emitNotice("Hotkey import: "+keyError,true);
                 mixerSessionRecoveryPending_=false;

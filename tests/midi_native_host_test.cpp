@@ -209,6 +209,25 @@ int main(){
         Rig r(home);r.uuid=insertUuid;r.e.insert=42;r.e.slot=2;r.start();assert(r.mappings()==1);
         r.note(0);r.tick();r.note(127);r.tick();assert(r.e.slotFx&&r.e.writes==1);
     }
+    // Portable export/import uses the same strict codec and never overwrites
+    // an existing local mapping store or authorizes automatic driver opening.
+    {
+        juce::var portable;assert(MappingStore::portableSnapshot(home,insertUuid,portable));
+        assert(MappingStore::validatePortable(portable,insertUuid));
+        assert(!MappingStore::validatePortable(portable,rackUuid));
+        const auto other=home.getChildFile("portable-machine");assert(other.createDirectory().wasOk());
+        MappingStore store;
+        auto seeded=store.execute(StoreJob{other,insertUuid,7,{},Registry{},Identities{},portable});
+        assert(seeded.ok&&!seeded.autoReconnect&&seeded.rows.entries().size()==1);
+        assert(seeded.rows.entries().front().target.insert==42&&seeded.rows.entries().front().target.session==7);
+        auto reloaded=store.execute(StoreJob{other,insertUuid,8,{},Registry{},Identities{}});
+        assert(reloaded.ok&&!reloaded.autoReconnect&&reloaded.rows.entries().front().target.session==8);
+        auto existing=store.execute(StoreJob{home,insertUuid,9,{},Registry{},Identities{},portable});
+        assert(existing.ok&&existing.autoReconnect&&existing.rows.entries().size()==1);
+        Rig r(other);r.uuid=insertUuid;r.e.insert=42;r.host.importPortable(insertUuid,portable);
+        r.until([&]{return r.mappings()==1&&!r.target("SET_FX_SLOT_BYPASS").isVoid();});
+        assert(!r.ready());r.enable();r.note(0);r.tick();r.note(127);r.tick();assert(r.e.slotFx);
+    }
     assert(home.deleteRecursively());
     std::cout<<"Native MIDI host async endpoint, actual disk persistence, restore and mixer readback PASS\n";
 }

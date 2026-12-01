@@ -277,6 +277,7 @@ public:
             loaded_=false;loadedUuid_.clear();targets_.clear();targetIds_.clear();
             ++session_;bump();loadFailed_=false;message_="Loading MIDI mappings…";
         }
+        if(seedWanted&&!storeBusy_)loadFailed_=false;
         if(!loaded_&&!storeBusy_&&!coordinator_.ticket()&&!loadFailed_&&sessionUuid(wantedUuid_)){
             if(!session_)++session_;
             if(disk_.submit(StoreJob{home_,wantedUuid_,session_,{},Registry{},Identities{},seedWanted?seed_:juce::var{}})){
@@ -296,7 +297,7 @@ public:
         if(!scanBusy_&&queuedEnable_){
             if(submitScan(*queuedEnable_)){queuedEnable_.reset();nextScan_=now+1000;}
         }else if(!scanBusy_&&now>=nextScan_&&submitScan())nextScan_=now+1000;
-        if(loaded_&&loadedUuid_==wantedUuid_&&allowed_&&epoch_&&graph_&&roster_){
+        if(!seedWanted&&loaded_&&loadedUuid_==wantedUuid_&&allowed_&&epoch_&&graph_&&roster_){
             // Readback is also fenced immediately by the actual producer,
             // not just the 12 Hz UI snapshot. No stale pending input survives.
             if(e.dryRoutingLabEpoch()!=epoch_||e.outputArmRevision()!=graph_){bump();epoch_=graph_=roster_=0;}
