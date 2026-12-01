@@ -61,7 +61,11 @@
    if(number.textContent!==caption)number.textContent=caption;
    if(name.textContent!==label)name.textContent=label;
    if(footer.textContent!==label)footer.textContent=label;
-   const color=identity?.color&&/^#[0-9a-f]{6}$/i.test(identity.color)?identity.color:"#ac682c";
+   const color=identity?.color&&/^#[0-9a-f]{6}$/i.test(identity.color)?identity.color:"#cf6b1e";
+   const symbol=typeof identity?.icon==="string"&&["♩","♫","♬","🎙","🎸","🎹","🥁","🎧","▥","◉","◎","⊞"].includes(identity.icon)?identity.icon:"♬";
+   const topIcon=header.querySelector(".identity-symbol"),bottomIcon=root.querySelector(".footer-icon");
+   if(topIcon.textContent!==symbol)topIcon.textContent=symbol;
+   if(bottomIcon.textContent!==symbol)bottomIcon.textContent=symbol;
    root.style.setProperty("--track-color",color);root.style.setProperty("--ch",color);
  }
  const lease=f=>f.channel+"/"+f.deviceEpoch+"/"+f.graphRevision;

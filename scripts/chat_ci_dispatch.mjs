@@ -374,13 +374,18 @@ const fastJobs=[
 // Fail closed if *any* required fast lane is missing, failed, cancelled or
 // stale. Checking only the target Windows quick lane can miss UI/release reds
 // on a mixed PR and burn 30+ minutes of CI unnecessarily.
-export async function verifySmartFast({target,scope,api,waitForQuick=()=>sleep(5000),waitForRegistration=false}) {
+export async function verifySmartFast({target,scope,api,waitForQuick=(ms=5000)=>sleep(ms),waitForRegistration=false}) {
   const proof=[];
+  // QUALIFY/RESUME can arrive while the exact-head fast job is still
+  // compiling portable C++ tests. Share one six-minute wait budget across
+  // all lanes, rather than multiplying timeouts or redispatching builds.
+  let remainingRecoveryWaits=36;
   for(const [key,workflow,jobName] of fastJobs) {
     if(!scope[key])continue;
     const url='/actions/workflows/'+workflow+'/runs?event=pull_request&branch='+
       encodeURIComponent(target.branch)+'&per_page=100';
-    for(let attempt=0;attempt<=12;attempt++){
+    for(let attempt=0;;attempt++){
+      const exhausted=waitForRegistration?remainingRecoveryWaits===0:attempt===12;
       const body=await api(url);
       if(!Array.isArray(body?.workflow_runs))throw Error('CI_SMART_FAST_RUNS_INVALID');
       const exact=body.workflow_runs.filter(r=>r.head_sha===target.sha &&
@@ -388,11 +393,11 @@ export async function verifySmartFast({target,scope,api,waitForQuick=()=>sleep(5
         (r.path===undefined ||
           r.path.split('@',1)[0]==='.github/workflows/'+workflow))
         .sort((a,b)=>b.id-a.id)[0];
-      if(!exact&&(!waitForRegistration||attempt===12))throw Error('CI_SMART_FAST_MISSING: '+key+' '+target.sha);
+      if(!exact&&(!waitForRegistration||exhausted))throw Error('CI_SMART_FAST_MISSING: '+key+' '+target.sha);
       const jobs=exact?(await api('/actions/runs/'+exact.id+'/jobs?per_page=100'))?.jobs:[];
       if(!Array.isArray(jobs))throw Error('CI_SMART_FAST_JOBS_INVALID: '+key);
       const job=jobs.filter(j=>j.name===jobName);
-      if(job.length>1||(!job.length&&(!waitForRegistration||attempt===12||exact?.status==='completed')))
+      if(job.length>1||(!job.length&&(!waitForRegistration||exhausted||exact?.status==='completed')))
         throw Error('CI_SMART_FAST_JOB_MISSING: '+key);
       if(job[0]?.conclusion==='success'){
         proof.push({lane:key,run:exact.id,job:jobName});
@@ -400,8 +405,9 @@ export async function verifySmartFast({target,scope,api,waitForQuick=()=>sleep(5
       }
       if(job[0]?.conclusion)
         throw Error('CI_SMART_FAST_FAILED: '+key+' '+job[0].conclusion);
-      if(attempt===12)throw Error('CI_SMART_FAST_PENDING: '+key);
-      await waitForQuick();
+      if(exhausted)throw Error('CI_SMART_FAST_PENDING: '+key);
+      if(waitForRegistration)--remainingRecoveryWaits;
+      await waitForQuick(waitForRegistration?10000:5000);
       // A pushed commit during verification invalidates all earlier proof.
       const current=await api('/pulls/'+target.number);
       if(current?.head?.sha!==target.sha)throw Error('CI_STALE_SHA');
@@ -411,7 +417,7 @@ export async function verifySmartFast({target,scope,api,waitForQuick=()=>sleep(5
 }
 
 export async function performSmartMilestone({event,repo,api,
-  waitForQuick=()=>sleep(5000)}) {
+  waitForQuick=(ms=5000)=>sleep(ms)}) {
   if(!isTrustedOwnerComment(event,repo))throw Error('CI_OWNER_ONLY');
   const target=validateMilestone(event,repo,
     await api('/pulls/'+event.issue.number));

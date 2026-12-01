@@ -865,7 +865,7 @@ function strip(t){
 // Pads is a real channel-strip variant, not a parallel skin. Same HTML,
  // CSS, fader travel and meter renderer as all other input channels.
 window.ArSonPadsStrip=Object.freeze({
- create:()=>strip({id:0,kind:'audio',name:'Sound FX',color:'#ac682c',format:'stereo',icon:'♩',level:0,clip:false,padsVariant:true}),
+ create:()=>strip({id:0,kind:'audio',name:'Sound FX',color:'#cf6b1e',format:'stereo',icon:'♬',level:0,clip:false,padsVariant:true}),
  level:(root,db)=>syncFaderVisual({padsVariant:true,level:db},root,db),
  meter:(fill,db,ts,key)=>displayMeterDbfs(fill,db,ts,key),
  clearMeter:(fill,key)=>{meterPeakHolds.delete(key);if(fill){fill.style.setProperty('--lit','0%');const hold=fill.parentElement?.querySelector('.meter-peak-hold');if(hold)hold.style.opacity='0';}}
