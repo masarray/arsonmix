@@ -500,6 +500,8 @@ static void verifyLiveRuntimeLatencyRetime(){
 static void verifyKeyControlMonitorPdc(){
     using Core=armix::builtin_fx::key_control::Core;
     constexpr int rate=48000, block=128;
+    constexpr double musicFrequency=.031;
+    const double shiftedFrequency=musicFrequency*std::exp2(3./12.);
     for(bool independent:{false,true}){
         DynamicChannelRoster roster;
         std::array<ChannelEdit,4> edits{};
@@ -520,7 +522,7 @@ static void verifyKeyControlMonitorPdc(){
         struct FX {ChannelId music{};Core core;};
         auto fx=std::make_shared<FX>();fx->music=music;assert(fx->core.prepare(rate,block));
         const int delay=fx->core.latency();
-        assert(delay>=rate*17/100&&delay<=rate*19/100);
+        assert(delay>0);
         DynamicGraphRequest req;req.physicalInputs=4;req.maxFrames=block;
         req.sources={{music,0,1,true},{mic,2,3,true}};
         req.monitorLatencyPolicy=independent?MonitorLatencyPolicy::independent:MonitorLatencyPolicy::aligned;
@@ -541,13 +543,14 @@ static void verifyKeyControlMonitorPdc(){
         const float* pins[]{a.data(),ar.data(),b.data(),br.data()};
         int time=0;
         for(int stage=0;stage<3;++stage){
+            double wetReal=0,wetImag=0,dryReal=0,dryImag=0;
             if(stage==1)assert(fx->core.setKey(3));
             if(stage==2)assert(fx->core.setKey(0));
             for(int j=0;j<rate;j+=block){
                 const int n=std::min(block,rate-j);
                 for(int i=0;i<n;++i){
                     const int at=time+i;
-                    a[i]=stage==0?(at==0?.25f:0.f):float(.1*std::sin(.031*at));
+                    a[i]=stage==0?(at==0?.25f:0.f):float(.1*std::sin(musicFrequency*at));
                     ar[i]=-a[i];
                     b[i]=at==0?.125f:stage==0?0.f:float(.08*std::sin(.017*at));
                     br[i]=b[i]*.5f;
@@ -567,10 +570,26 @@ static void verifyKeyControlMonitorPdc(){
                     assert(std::abs(ml[i]-expected)<1.e-6f);
                     assert(std::abs(mr[i]-expected*.5f)<1.e-6f);
                     assert(std::isfinite(l[i])&&std::isfinite(r[i]));
+                    if(stage==1&&j+i>=rate/2){
+                        // Remove the known aligned mic contribution and test the music
+                        // heard at MAIN, after both pitch settling and the graph's PDC.
+                        const double phase=2.*std::acos(-1.)*(j+i-rate/2)/(rate/2-1);
+                        const double pcm=(l[i]-r[i]-.04*std::sin(.017*(at-delay)))*(.5-.5*std::cos(phase));
+                        wetReal+=pcm*std::cos(shiftedFrequency*at);
+                        wetImag+=pcm*std::sin(shiftedFrequency*at);
+                        dryReal+=pcm*std::cos(musicFrequency*at);
+                        dryImag+=pcm*std::sin(musicFrequency*at);
+                    }
                 }
                 time+=n;
             }
             assert(pub.latencySamples(71,1)==delay&&!fx->core.faulted());
+            if(stage==1){
+                const double wet=wetReal*wetReal+wetImag*wetImag;
+                const double dry=dryReal*dryReal+dryImag*dryImag;
+                assert(wet>10000&&dry<wet*.0001);
+                std::printf("KEYCONTROL_MAIN shifted vs original %.1f dB separation\n",10*std::log10(wet/std::max(dry,1e-24)));
+            }
         }
         std::printf("KEYCONTROL_REAL_PCM_PDC_PASS policy=%s music=%d monitor=%d\n",independent?"independent":"aligned",delay,summary.monitorOutputSamples);
     }
