@@ -9,7 +9,7 @@
 #include <vector>
 
 namespace armix::builtin_fx::key_control {
-// Alternate precision engine candidate, NOT registered. Bandlimited variable
+// Live full-mix pitch shifter. Bandlimited variable
 // SRC determines the pitch; a frequency-neutral stretch restores duration.
 // Source timestamps, rather than callback counts, define the wet timeline.
 // All buffers/tables are allocated during prepare; single AUDIO owner.
@@ -25,7 +25,10 @@ public:
         ready_=false;
         if(!validFormat(rate,maxFrames)||!validKey(initialKey))return false;
         rate_=rate;
-        stretch_.presetDefault(2,float(rate),true);
+        // A shorter analysis window limits transient smear on stereo mixes.
+        // The source clock supplies the pitch. Leave the mixed spectrum alone:
+        // one estimated fundamental cannot describe drums, bass and vocals.
+        stretch_.configure(2,int(rate*.080),int(rate*.020),true);
         stretch_.reset();
         stretch_.setTransposeFactor(1.f);
         inputLatency_=stretch_.inputLatency();
@@ -44,11 +47,9 @@ public:
             source_[c].fill(0.f);wet_[c].fill(0.f);
         }
         timestamps_.assign(cap,0.);
-        ratios_.assign(cap,1.f);
         coeff_.resize(Cutoffs*(Phases+1)*Taps);
         buildCoefficients();
         targetKey_=initialKey;ratio_=targetRatio_=keyRatio(initialKey);
-        stretch_.setFormantFactor(float(1./ratio_),false);
         ratioAlpha_=1-std::exp(-1./(rate*.025));
         fadeStep_=1.f/std::max(1,int(rate*.012));
         wetMix_=initialKey==0?0.f:1.f;
@@ -69,7 +70,6 @@ public:
     bool setInitialKey(int k)noexcept{
         if(!ready_||clock_!=0||!validKey(k)||faulted_)return false;
         targetKey_=k;ratio_=targetRatio_=keyRatio(k);
-        stretch_.setFormantFactor(float(1./ratio_),false);
         center_=write_=0;read_=inputLatency_;
         nextSource_=-double(baseDelay_)+outputLatency_;
         wetMix_=k==0?0.f:1.f;hold_=0;
@@ -141,7 +141,7 @@ private:
             if(write_-center_>=Index(mask_))return false;
             const Index base=Index(std::floor(nextSource_));
             const auto slot=ring(write_);
-            timestamps_[slot]=nextSource_;ratios_[slot]=float(ratio_);
+            timestamps_[slot]=nextSource_;
             float l=0,r=0;
             if(base+Radius>=0){
                 const double ph=(nextSource_-double(base))*Phases;
@@ -175,12 +175,9 @@ private:
     bool renderQuantum(Index outputStart){
         for(int at=0;at<Q;){
             if(center_>=write_)return false;
-            if(hopRemaining_==0){
-                // The formant correction follows the actual analysis
-                // timestamp and is held throughout each distributed hop.
-                stretch_.setFormantFactor(1.f/ratios_[ring(center_)],false);
-                hopRemaining_=hop_;
-            }
+            // Land on exact analysis-hop boundaries so the source window
+            // follows its timestamp instead of interpolating across a hop.
+            if(hopRemaining_==0)hopRemaining_=hop_;
             const int count=std::min(Q-at,hopRemaining_);
             const double targetCenter=double(outputStart+at+count-baseDelay_+outputLatency_);
             while(center_<write_&&timestamps_[ring(center_)]<targetCenter)++center_;
@@ -205,7 +202,7 @@ private:
     std::array<std::array<float,Q*2+8>,2> input_{};
     std::array<std::vector<float>,2> virtual_,dry_;
     std::vector<double> timestamps_;
-    std::vector<float> ratios_,coeff_;
+    std::vector<float> coeff_;
     std::size_t mask_=0;
     Index clock_=0,write_=0,center_=0,read_=0;
     double rate_=0,nextSource_=0,ratio_=1,targetRatio_=1,ratioAlpha_=0;

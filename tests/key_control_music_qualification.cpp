@@ -42,6 +42,47 @@ static Stereo music(){
     }
     return x;
 }
+static Stereo drumHits(){
+    Stereo x;
+    for(int start=rate;start<7*rate;start+=rate/2){
+        for(int i=0;i<rate*9/100;++i){
+            const double t=double(i)/rate;
+            const double kick=.45*std::exp(-t*55)*std::sin(2*pi*(57*t+1.8*(1-std::exp(-t*100))));
+            const double attack=.25*std::exp(-t*430)*std::sin(2*pi*1400*t);
+            x.l[start+i]=float(kick+attack);
+            x.r[start+i]=float(kick-.6*attack);
+        }
+    }
+    return x;
+}
+struct MixEnergy {
+    double total=0,mid=0,side=0;
+};
+static MixEnergy mixEnergy(const Stereo& x){
+    MixEnergy energy;
+    // Exclude startup and silence. Cancellation in mono or magnified stereo
+    // differences can hide behind a passing dominant-frequency measurement.
+    for(int i=rate/10;i<rate*29/10;++i){
+        const double l=x.l[i],r=x.r[i];
+        energy.total+=l*l+r*r;
+        energy.mid+=(l+r)*(l+r);
+        energy.side+=(l-r)*(l-r);
+    }
+    return energy;
+}
+static double preOnsetFraction(const Stereo& x){
+    double early=0,total=0;
+    for(int start=rate;start<7*rate;start+=rate/2){
+        for(int i=-rate/20;i<rate/10;++i){
+            const double l=x.l[start+i],r=x.r[start+i];
+            const double energy=l*l+r*r;
+            total+=energy;
+            if(i<-rate/200)early+=energy;
+        }
+    }
+    assert(total>100);
+    return early/total;
+}
 static void wav(const std::string& path,const Stereo& x){
     std::ofstream f(path,std::ios::binary);
     auto u16=[&](uint16_t v){char b[]={char(v),char(v>>8)};f.write(b,2);};
@@ -52,7 +93,7 @@ static void wav(const std::string& path,const Stereo& x){
     assert(f.good());
 }
 template<class DSP>
-static Stereo render(const Stereo& src,int key,int block,const char* label){
+static Stereo render(const Stereo& src,int key,int block,const char* label,bool musicGates=true){
     DSP dsp;assert(dsp.prepare(rate,block,key));const int d=dsp.latency();
     Stereo x=src;
     std::vector<float> l(block),r(block);
@@ -76,23 +117,36 @@ static Stereo render(const Stereo& src,int key,int block,const char* label){
         if(i>int(3.4*rate)&&i<int(3.8*rate))quiet+=l*l+r*r;
         if(i>int(4.3*rate)&&i<int(4.8*rate))wake+=l*l+r*r;
     }
-    assert(energy>100&&peak<1.0&&quiet<.01&&wake>10&&side>1);
+    assert(energy>100&&peak<1.0&&side>1);
+    if(musicGates)assert(quiet<.01&&wake>10);
     std::printf("%s %+d block %d latency %.1fms rms %.5f peak %.5f side %.5f quiet %.8f wake %.2f avg budget %.2f%% max %.1fus\n",label,key,block,d*1000./rate,std::sqrt(energy/(2*n)),peak,std::sqrt(side/n),quiet,wake,elapsed/(1e6*(n+d)/rate)*100,maxUs);
     return x;
 }
 int main(int argc,char** argv){
     auto src=music();
+    const auto inputEnergy=mixEnergy(src);
+    const auto drums=drumHits();
     if(argc>1)wav(std::string(argv[1])+"/original.wav",src);
-    for(int key:{-6,-3,3,6}){
+    for(int key:{-6,-3,-2,2,3,6}){
         auto a=render<DirectMappingCore>(src,key,128,"100ms");
         auto b=render<BasicCore<120,30>>(src,key,128,"150ms");
         auto c=render<DirectMappingCore>(src,key,32,"100ms");
-        auto precise=render<PrecisionStreamCandidate>(src,key,128,"precision stream");
+        auto precise=render<Core>(src,key,128,"selected full-mix");
+        const auto outputEnergy=mixEnergy(precise);
+        const double rms=std::sqrt(outputEnergy.total/inputEnergy.total);
+        const double mono=std::sqrt(outputEnergy.mid/inputEnergy.mid);
+        const double width=std::sqrt(outputEnergy.side*inputEnergy.mid/(inputEnergy.side*outputEnergy.mid));
+        std::printf("selected %+d mix RMS %.3f mono RMS %.3f stereo width %.3f\n",key,rms,mono,width);
+        assert(rms>.90&&rms<1.10&&mono>.90&&mono<1.10&&width>.75&&width<1.25);
+        const auto hits=render<Core>(drums,key,128,"selected drum attacks",false);
+        const double early=preOnsetFraction(hits);
+        std::printf("selected %+d energy >5ms before drum onset %.3f%%\n",key,early*100);
+        assert(early<.003);
         double err=0,power=0;
         for(int i=0;i<n;++i){err+=std::pow(double(a.l[i])-c.l[i],2)+std::pow(double(a.r[i])-c.r[i],2);power+=double(a.l[i])*a.l[i]+double(a.r[i])*a.r[i];}
         std::printf("block partition normalized rms delta %.8f\n",std::sqrt(err/power));
         assert(std::sqrt(err/power)<.005);
         if(argc>1){wav(std::string(argv[1])+"/A_"+std::to_string(key)+".wav",a);wav(std::string(argv[1])+"/B_"+std::to_string(key)+".wav",b);wav(std::string(argv[1])+"/C_"+std::to_string(key)+".wav",precise);}
     }
-    std::puts("Synthetic music qualification PASS; A=100ms B=150ms C=precision stream; not a subjective quality ranking.");
+    std::puts("Synthetic music qualification PASS; A/B=direct mapping references, C=selected full-mix profile.");
 }

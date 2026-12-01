@@ -6,12 +6,18 @@
 if(parent===window)return;
 const origin=location.origin;
 const send=(type,data={})=>parent.postMessage({keycontrol:true,type,...data},origin);
-let accepted=0,available=false,applying=false;
+let accepted=null,available=false,applying=false;
 let intentSequence=0;
 const originalGo=go,originalReport=report;
 function paintAccepted(){
- const value=fmt(accepted),spoken=value+" semitones";
+ const value=accepted===null?"—":fmt(accepted);
  if(readout.textContent!==value)readout.textContent=value;
+ if(accepted===null){
+  wheel.removeAttribute("aria-valuenow");
+  wheel.setAttribute("aria-valuetext","Waiting for mixer state");
+  return;
+ }
+ const spoken=value+" semitones";
  if(wheel.getAttribute("aria-valuenow")!==String(accepted))wheel.setAttribute("aria-valuenow",accepted);
  if(wheel.getAttribute("aria-valuetext")!==spoken)wheel.setAttribute("aria-valuetext",spoken);
 }
@@ -33,6 +39,17 @@ function sync(n,correct){
  }
 }
 const power=document.querySelector("#bypass");
+function setAvailable(value){
+ available=value;
+ for(const id of ["flat","sharp","reset"])document.getElementById(id).disabled=!available;
+ wheel.setAttribute("aria-disabled",String(!available));
+ wheel.tabIndex=available?0:-1;
+ picker.style.pointerEvents=available?"":"none";
+}
+setAvailable(false);
+power.disabled=true;
+panel.setAttribute("aria-busy","true");
+paintAccepted();
 power.onclick=()=>{if(available)send("power");};
 document.querySelector("#close").onclick=()=>send("close");
 panel.addEventListener("keydown",e=>{if(e.key==="Escape")send("close");},true);
@@ -40,7 +57,8 @@ window.addEventListener("message",e=>{
  if(e.source!==parent||e.origin!==origin||e.data?.keycontrol!==true)return;
  const m=e.data;
  if(m.type==="state"&&Number.isInteger(m.semitones)&&m.semitones>=lo&&m.semitones<=hi){
-  available=m.available===true;
+  if(accepted===null||available!==(m.available===true))setAvailable(m.available===true);
+  panel.removeAttribute("aria-busy");
   // A correction may cross an editor intent in transit. Always update
   // accepted readback, but only reconcile a command the host has observed.
   sync(m.semitones,m.correct===true&&m.intentSequence===intentSequence);
@@ -50,10 +68,6 @@ window.addEventListener("message",e=>{
   power.title=({ON:"Bypass KeyControl",SLOT:"Enable KeyControl",RACK:"FX Rack bypassed",GLOBAL:"Global FX bypassed",UNAVAILABLE:"KeyControl unavailable"})[m.power]||"KeyControl unavailable";
   power.disabled=!available||m.powerPending===true||!["ON","SLOT"].includes(m.power);
   panel.classList.toggle("bypassed",m.power!=="ON");
-  for(const id of ["flat","sharp","reset"])document.getElementById(id).disabled=!available;
-  wheel.setAttribute("aria-disabled",String(!available));
-  wheel.tabIndex=available?0:-1;
-  picker.style.pointerEvents=available?"":"none";
  }
 });
 document.body.style.background="transparent";

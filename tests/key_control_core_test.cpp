@@ -40,7 +40,7 @@ static bool process(DSP& core,float* l,float* r,int n){
 static void neutral(int rate,int block){
     Core core;assert(core.prepare(rate,block));
     const int delay=core.latency(),n=delay+rate/3;
-    assert(delay>=int(rate*.17)&&delay<=int(rate*.19));
+    assert(delay>=int(rate*.115)&&delay<=int(rate*.125));
     std::vector<float> l(n),r(n),original(n),other(n);
     for(int i=0;i<n;++i){l[i]=original[i]=float(.3*std::sin(.017*i));r[i]=other[i]=float(.2*std::cos(.03*i));}
     for(int pos=0;pos<n;){const int count=std::min(block,n-pos);assert(process(core,l.data()+pos,r.data()+pos,count));pos+=count;}

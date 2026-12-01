@@ -17,7 +17,7 @@ MASTER=ROOT/"tools/key-control/web/ArSonMix_KeyControl_V6.html"
 HARNESS="""<!doctype html><html><head><meta charset="utf-8"></head><body>
 <script>
 const listeners=new Map(), writes=[];
-let accepted=0,revision=0,queued=null,rejectNext=false;
+let accepted=0,revision=0,queued=null,rejectNext=false,initialSnapshot=null,holdSnapshot=true;
 let heldKey=null,holdKey=false;
 window.addEventListener("message",event=>{
  if(holdKey&&event.source===document.querySelector("#mxNativeKeyControlHost iframe")?.contentWindow
@@ -34,7 +34,11 @@ const reply=(event,p,ok=true,snapshot)=>setTimeout(()=>emit(event,{...p,ok,snaps
 window.__JUCE__={backend:{addEventListener:(event,fn)=>{if(!listeners.has(event))listeners.set(event,[]);listeners.get(event).push(fn);},
 emitEvent:(event,p)=>{
  if(event!=="arMixAction")return;
- if(p.action==="nativeKeyControlSnapshot"){reply("arMixBuiltinKeyControlSnapshot",p,true,state());return;}
+ if(p.action==="nativeKeyControlSnapshot"){
+  if(holdSnapshot)initialSnapshot=p;
+  else reply("arMixBuiltinKeyControlSnapshot",p,true,state());
+  return;
+ }
  if(p.action==="nativeKeyControlSet"){
   writes.push(p.semitones);
   if(rejectNext||queued||p.baseRevision!==String(revision)){rejectNext=false;reply("arMixBuiltinKeyControlQueue",p,false);return;}
@@ -44,6 +48,10 @@ emitEvent:(event,p)=>{
 window.__ARMIX_NATIVE_M2__={fxEditorState:()=>view,nativeIdFor:t=>t===track?"1":null,
  consumeAction:(t,action)=>{if(t===track&&action==="slotPower")insert.bypassed=!insert.bypassed;return true;}};
 window.testPeer={open:()=>ArSonMixNativeKeyControl.open(track,0),writes:()=>writes.slice(),
+ releaseInitialSnapshot:()=>{
+  if(!initialSnapshot)throw Error("no initial snapshot request");
+  holdSnapshot=false;reply("arMixBuiltinKeyControlSnapshot",initialSnapshot,true,state());initialSnapshot=null;
+ },
  holdNextKey:()=>{holdKey=true;},keyHeld:()=>!!heldKey,
  deliverKey:()=>{const event=heldKey;heldKey=null;window.dispatchEvent(new MessageEvent("message",event));},
  accept:()=>{const p=queued;if(!p)throw Error("no queued edit");accepted=p.semitones;++revision;queued=null;reply("arMixBuiltinKeyControlAck",p,true,state());},
@@ -81,6 +89,14 @@ with tempfile.TemporaryDirectory() as tmp:
             panel=frame.locator("#panel")
             frame.locator("#sharp").wait_for(state="visible")
             page.wait_for_function("document.querySelector('#mxNativeKeyControlHost iframe').style.visibility==='visible'")
+            assert panel.get_attribute("aria-busy")=="true"
+            assert frame.locator("#readout").inner_text()=="—"
+            assert frame.locator("#sharp").is_disabled() and frame.locator("#bypass").is_disabled()
+            assert frame.locator("#close").is_enabled()
+            assert page.evaluate("testPeer.writes()")==[]
+            page.evaluate("testPeer.releaseInitialSnapshot()")
+            panel.locator("#sharp:enabled").wait_for()
+            assert frame.locator("#readout").inner_text()=="0"
             direct=context.new_page();direct.set_viewport_size({"width":716,"height":302});direct.goto(url+"/assets/keycontrol-v61.html")
             page.mouse.move(950,450);direct.mouse.move(710,298)
             before=panel.bounding_box();master=direct.locator("#panel").bounding_box()

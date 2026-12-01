@@ -99,7 +99,6 @@ function receive(kind,p){
  a.snapshot=p.snapshot;a.lastRead=performance.now();
  if(a.desired===a.snapshot.semitones)a.desired=null;
  paint(a,a.desired===null);
- if(a.frameReady)a.frame.style.visibility="visible";
  pump(a);
 }
 for(const [kind,event] of [["snapshot","arMixBuiltinKeyControlSnapshot"],["queue","arMixBuiltinKeyControlQueue"],["ack","arMixBuiltinKeyControlAck"]])backend.addEventListener(event,p=>receive(kind,p));
@@ -107,7 +106,11 @@ window.addEventListener("message",e=>{
  const a=active;if(!a||e.source!==a.frame.contentWindow||e.origin!==location.origin||e.data?.keycontrol!==true)return;
  const m=e.data,c=current(a);
  if(!c){close();return;}
- if(m.type==="ready"){a.frameReady=true;paint(a,true);if(a.snapshot)a.frame.style.visibility="visible";return;}
+ if(m.type==="ready"){
+  // Show the hardware face as soon as it can render. The frame independently
+  // gates edits and numeric readback on the first accepted mixer snapshot.
+  a.frameReady=true;a.frame.style.visibility="visible";paint(a,true);return;
+ }
  if(m.type==="close"){close();return;}
  if(m.type==="raise"){window.ArSonMixFxWorkspace?.raise(root);return;}
  if(m.type==="move"&&Number.isFinite(m.dx)&&Number.isFinite(m.dy)){window.__ARMIX_NATIVE_INLINE_FX_CLIP__?.move(root,m.dx,m.dy);return;}
