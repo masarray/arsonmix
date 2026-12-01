@@ -1772,7 +1772,7 @@ private:
                                 "channelMute","masterMute","dryTest",
                                 "bridgeCaptureEndpointIdHash",
                                 "bridgeRenderEndpointIdHash",
-                                "backendXrunMeaning"})
+                                "backendXrunMeaning","driverReadbackStale"})
             addScope(key);
 
         auto set=[&](Window::Counter id,const char* name)
@@ -1810,7 +1810,8 @@ private:
         auto compact = std::make_unique<juce::DynamicObject>();
         compact->setProperty ("schema", "arsonmix.audio-health.int1b.v1");
         for (const char* key : {
-                 "connected", "liveBackendClass", "device", "driver",
+                 "connected", "driverReadbackStale", "driverReadbackCached",
+                 "liveBackendClass", "device", "driver",
                  "inputDevice", "outputDevice", "deviceInputChannels",
                  "deviceOutputChannels", "activeInputMaskHex",
                  "activeOutputMaskHex", "rate", "buffer", "periodUs",
@@ -4328,10 +4329,12 @@ private:
     // drivers simply because the user opened the I/O matrix. JUCE has already
     // enumerated device types during normal startup. An explicit REFRESH is the
     // only additional scan, and is refused while any output is armed.
+    juce::var lastDeviceInventoryTypes_; // presentation only, not an Apply lease
     void emitDeviceInventory(bool explicitRescan)
     {
+        const bool readbackBlocked=automaticDriverLifecycleBlocked();
         const bool scanSafe=engine_.allOutputsDisarmed()
-            && !automaticDriverLifecycleBlocked()
+            && !readbackBlocked
             && !engine_.independentClockActive()
             && !engine_.hasTemporaryDiagnosticDevice()
             && !engine_.isGraphSwitchPending()
@@ -4340,6 +4343,8 @@ private:
         juce::String scanState=explicitRescan?(scanSafe?"SCANNED":"BLOCKED_ARMED"):"CACHED";
         auto inventory=std::make_unique<juce::DynamicObject>();
         juce::Array<juce::var> types;
+        juce::String currentType;
+        if(!readbackBlocked){
         auto& manager=engine_.devices();
         for(auto* type:manager.getAvailableDeviceTypes())
         {
@@ -4361,10 +4366,20 @@ private:
             item->setProperty("outputs",juce::var(outputs));
             types.add(juce::var(item.release()));
         }
+        currentType=manager.getCurrentAudioDeviceType();
+        lastDeviceInventoryTypes_=juce::var(types);
+        }else{
+            // The previous inventory remains a list of choices, not a
+            // fresh device capability receipt. Apply remains fail-closed.
+            if(const auto* previous=lastDeviceInventoryTypes_.getArray())types=*previous;
+            scanState="BLOCKED_DRIVER_STALL";
+        }
         const auto elapsed=monotonicMilliseconds()-started;
-        inventory->setProperty("types",juce::var(types));
-        inventory->setProperty("currentType",manager.getCurrentAudioDeviceType());
         const auto active=currentDeviceSnapshot();
+        if(readbackBlocked)currentType=active.getProperty("backend",{}).toString();
+        inventory->setProperty("types",juce::var(types));
+        inventory->setProperty("currentType",currentType);
+        inventory->setProperty("driverReadbackStale",readbackBlocked);
         inventory->setProperty("active",active);
         inventory->setProperty("namedPatches",namedPatches_.snapshot(active));
         inventory->setProperty("scanState",scanState);
@@ -4671,6 +4686,7 @@ private:
             if(lastDeviceSnapshot_.isObject()&&
                lastDeviceSnapshot_.getProperty("deviceGeneration",{})==generation&&
                lastDeviceSnapshot_.getProperty("readbackRouteEpoch",{})==epoch&&
+               lastDeviceSnapshot_.getProperty("readbackStopCount",{})==live.getProperty("deviceStopCount",{})&&
                live.getProperty("driverReadbackCached",false)==juce::var(true)){
                 const auto& properties=lastDeviceSnapshot_.getDynamicObject()->getProperties();
                 for(int i=0;i<properties.size();++i)
@@ -4678,13 +4694,16 @@ private:
             }
             snapshot->setProperty("deviceGeneration",generation);
             snapshot->setProperty("readbackRouteEpoch",epoch);
+            snapshot->setProperty("readbackStopCount",live.getProperty("deviceStopCount",{}));
+            snapshot->setProperty("mainOutputs",live.getProperty("dryRoutingLab",{}).getProperty("mainOutputs",{}));
+            snapshot->setProperty("monitorOutputs",live.getProperty("dryRoutingLab",{}).getProperty("monitorOutputs",{}));
             snapshot->setProperty("driverReadbackStale",true);
             snapshot->setProperty("authorized",false); // no fresh device proof
             snapshot->setProperty("outputMuted",engine_.isOutputMuted());
             snapshot->setProperty("audioPathCode","DRIVER_READBACK_STALLED");
             snapshot->setProperty("hasControlPanel",false);
             for(const char* key:{"physicalLoopback","driverInputLatencyFrames",
-                                 "driverOutputLatencyFrames","backendXrunCount"})
+                                 "driverOutputLatencyFrames","hostFxLatencyFrames","backendXrunCount"})
                 snapshot->removeProperty(key);
             return juce::var(snapshot.release());
         }
@@ -4775,6 +4794,7 @@ private:
         o->setProperty("buffers",juce::var(buffers));
         o->setProperty("driverReadbackStale",false);
         o->setProperty("readbackRouteEpoch",live.getProperty("dryRoutingLab",{}).getProperty("epoch",{}));
+        o->setProperty("readbackStopCount",live.getProperty("deviceStopCount",{}));
         lastDeviceSnapshot_=juce::var(o.release());
         return lastDeviceSnapshot_.clone();
     }
@@ -6044,8 +6064,9 @@ private:
     {
         auto status = engine_.status();
         annotateRecovery (status);
-        auto* device = engine_.diagnosticRenderDevice();
-        auto* capture = engine_.diagnosticCaptureDevice();
+        const bool readbackBlocked=automaticDriverLifecycleBlocked();
+        auto* device = readbackBlocked?nullptr:engine_.diagnosticRenderDevice();
+        auto* capture = readbackBlocked?nullptr:engine_.diagnosticCaptureDevice();
         juce::String result;
         result.preallocateBytes (64 * 1024);
         result << "ARSONMIX / SMART AUDIO DIAGNOSTIC REPORT v3 (SIGNAL PATH)\n";
@@ -6084,6 +6105,10 @@ private:
         result << "Observed stage: " << audioPathCode(status) << "\n";
         result << "Operator mute intent: " << (operatorOutputMuted_?"YES":"NO") << "\n";
         result << "Mixer session: " << mixerSessionStatus_ << " | " << mixerSessionError_ << "\n";
+        if(readbackBlocked){
+            result << "Driver readback unavailable while render owner is stalled. "
+                      "Cached identity, if present, is not fresh hardware proof.\n";
+        }else{
         juce::AudioDeviceManager::AudioDeviceSetup configured;
         engine_.devices().getAudioDeviceSetup(configured);
         result << "Configured capture: " << configured.inputDeviceName
@@ -6091,6 +6116,7 @@ private:
                << " | Configured input mask(hex): " << configured.inputChannels.toString(16) << "\n";
         result << "Configured playback: " << configured.outputDeviceName
                << " | Configured output mask(hex): " << configured.outputChannels.toString(16) << "\n";
+        }
         result << "No automatic unmute, route rewrite or test tone is triggered by this report.\n\n";
         result << "=== DEVICE CAPABILITIES (backend-reported) ===\n";
         if (device != nullptr)
@@ -6145,7 +6171,7 @@ private:
                       " select an OS period independently). This is not measured"
                       " round-trip latency or proof of stable low latency.\n";
         }
-        else result << "No active device\n";
+        else result << (readbackBlocked?"Driver capabilities deferred\n":"No active device\n");
 #if defined(_WIN32)
         // ASIO JUCE names are only labels: report the COM driver class bound
         // to the selected name from the Windows registry ON THIS EXPLICIT
@@ -6166,9 +6192,10 @@ private:
                       "NOT a physical USB device, audio clock, or proof the "
                       "currently opened COM instance is that class.\n";
         }
-        else result << "Not using an ASIO DIRECT backend\n";
+        else result << (readbackBlocked?"Driver registration readback deferred\n":"Not using an ASIO DIRECT backend\n");
         result << "\n=== WINDOWS NATIVE WASAPI CAPABILITY PROBE (NOT LIVE LATENCY) ===\n";
-        result << armix::device::WasapiCapabilityProbe::report() << "\n";
+        if(!readbackBlocked)result << armix::device::WasapiCapabilityProbe::report() << "\n";
+        else result << "Capability probe deferred while driver readback is blocked\n";
 #endif
         result << "\n=== NATIVE INSERT TIMING (SAMPLED WALL TIME, NOT HARDWARE XRUN) ===\n";
         result << "NativeBus insert fields processTiming*: one actual processor invocation every 24-40 calls; "

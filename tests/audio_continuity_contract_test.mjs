@@ -1194,3 +1194,18 @@ test('stalled driver readback never calls vendor telemetry and cached identity c
  assert.match(named,/return !bool\(active.getProperty\("driverReadbackStale",false\)\)/);
  assert.match(named,/if\(bool\(active.getProperty\("driverReadbackStale",false\)\)\|\|/);
 });
+
+
+test('driver stall fences inventory and diagnostic report while retaining host health evidence',()=>{
+ const inventory=main.split('void emitDeviceInventory(bool')[1].split('bool firstRunInventoryInspected_')[0];
+ assert.ok(inventory.indexOf('if(!readbackBlocked)')<inventory.indexOf('manager.getAvailableDeviceTypes()'));
+ assert.match(inventory,/scanState="BLOCKED_DRIVER_STALL"/);
+ assert.match(inventory,/inventory->setProperty\("driverReadbackStale",readbackBlocked\)/);
+ const report=main.split('juce::String makeAudioReport()')[1].split('void emitNativeEqSnapshot(')[0];
+ assert.match(report,/readbackBlocked\?nullptr:engine_\.diagnosticRenderDevice\(\)/);
+ assert.match(report,/readbackBlocked\?nullptr:engine_\.diagnosticCaptureDevice\(\)/);
+ assert.match(report,/if\(!readbackBlocked\)result << armix::device::WasapiCapabilityProbe::report\(\)/);
+ const snapshot=main.split('juce::var currentDeviceSnapshot()')[1].split('// One-shot on a verified setup')[0];
+ assert.match(snapshot,/lastDeviceSnapshot_\.getProperty\("readbackStopCount",\{\}\)==live\.getProperty\("deviceStopCount",\{\}\)/);
+ assert.match(main,/"driverReadbackStale", "driverReadbackCached"/);
+});
