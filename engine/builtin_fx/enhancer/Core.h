@@ -47,6 +47,7 @@ class Core final {
     unsigned rampSamples_=1, remaining_=0;
     float peakRelease_=0,powerA_=0,controlA_=0,fastA_=0,phraseA_=0,hitAttack_=0,hitRelease_=0;
     float peak_=0,power_=0,lowPower_=0,highPower_=0,sidePower_=0;
+    float headroomPeak_=0,headroomRelease_=0;
     float lowFast_=0,bodyPower_=0,chestPower_=0,presPower_=0,presFast_=0,detailPower_=0;
     float drive_=1,invDrive_=1,lowPermission_=1,detailPermission_=1,widthPermission_=1;
     float bassNorm_=1,bassInv_=1,detailNorm_=1,detailInv_=1,kick_=0,bodyPermission_=1,articulation_=0;
@@ -79,6 +80,10 @@ class Core final {
     void context(float l,float r,const Taps& a,const Taps& b) noexcept {
         const float p=std::max(std::abs(l),std::abs(r));
         peak_=std::max(p,peak_*peakRelease_);
+        // Do not let one upstream over silence enhancement for the 280 ms
+        // harmonic-drive recovery. A separate bounded peak envelope releases
+        // quickly after transients, while current dry/wet budget remains exact.
+        headroomPeak_=std::max(std::min(p,1.f),headroomPeak_*headroomRelease_);
         const float e=.5f*(l*l+r*r);
         power_=follow(power_,e,powerA_);
         const float lo=.5f*(a.lo*a.lo+b.lo*b.lo),pr=.5f*(a.pres*a.pres+b.pres*b.pres);
@@ -144,7 +149,7 @@ class Core final {
         const float dryPeak=std::max(std::abs(l),std::abs(r));
         const float wetPeak=g_.amount*std::max(std::abs(wl),std::abs(wr));
         if(wetPeak==0.f)return 1.f;
-        const float k=unit((peak_-.60f)*2.5f);
+        const float k=unit((headroomPeak_-.60f)*2.5f);
         const float knee=1.f-k*k*(3.f-2.f*k);
         const float budget=std::max(0.f,1.f-dryPeak);
         const float safe=wetPeak>budget?std::min(knee,budget/wetPeak):knee;
@@ -174,7 +179,7 @@ public:
         if(!std::isfinite(fs)||fs<44100||fs>192000||channels<1||channels>2||!p.valid())return false;
         for(auto& lane:lanes_)lane.prepare(fs);
         sideBand_.band(fs,1700,.58);sideAir_.band(fs,7600,.63);
-        rampSamples_=static_cast<unsigned>(std::ceil(fs*.022));peakRelease_=1.f-alpha(fs,.28);
+        rampSamples_=static_cast<unsigned>(std::ceil(fs*.022));peakRelease_=1.f-alpha(fs,.28);headroomRelease_=1.f-alpha(fs,.012);
         powerA_=alpha(fs,.065);controlA_=alpha(fs/32.,.12);fastA_=alpha(fs,.004);phraseA_=alpha(fs,.16);hitAttack_=alpha(fs/32.,.005);hitRelease_=alpha(fs/32.,.027);
         PreparedTargets t; (void)prepareTargets(p,t);
         channels_=channels; target_=p;to_=gains(p,t.trim_);ready_=true;reset();return true;
@@ -192,7 +197,7 @@ public:
     void reset() noexcept {
         for(auto& lane:lanes_)lane.reset();
         sideBand_.reset();sideAir_.reset();g_=to_;remaining_=0;
-        peak_=power_=lowPower_=highPower_=sidePower_=0;
+        peak_=power_=lowPower_=highPower_=sidePower_=headroomPeak_=0;
         lowFast_=bodyPower_=chestPower_=presPower_=presFast_=detailPower_=0;
         bassNorm_=bassInv_=detailNorm_=detailInv_=bodyPermission_=1;kick_=articulation_=0;
         drive_=invDrive_=lowPermission_=detailPermission_=widthPermission_=1;counter_=0;
