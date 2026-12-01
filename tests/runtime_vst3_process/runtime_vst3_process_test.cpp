@@ -498,6 +498,32 @@ int main(int argc,char** argv){
         assert(gain!=params.end()&&gain->id.isNotEmpty()&&gain->index==static_cast<int>(index));
         assert(!controlOwner->queueParameterOperation("wrong-id","SET_FX_PARAM_UP"));
         assert(!controlOwner->queueParameterOperation(gain->id,"SET_FX_PARAM_TOGGLE"));
+        // Absolute automation is bounded by the same per-ID queue as
+        // relative hotkeys; real worker readback and PCM are authoritative.
+        const auto beforeAbsolute=controlOwner->acceptedParameterWrites();
+        const auto touchedBefore=controlOwner->lastTouchedParameter();
+        assert(!controlOwner->queueParameterValue("wrong-id",.625f));
+        assert(!controlOwner->queueParameterValue(gain->id,-.1f));
+        assert(!controlOwner->queueParameterValue(gain->id,1.1f));
+        assert(!controlOwner->queueParameterValue(gain->id,std::numeric_limits<float>::quiet_NaN()));
+        assert(controlOwner->queueParameterValue(gain->id,.55f));
+        assert(controlOwner->queueParameterValue(gain->id,.60f));
+        assert(controlOwner->queueParameterValue(gain->id,.625f));
+        assert(controlOwner->requestFreshState()==Fresh::pending);
+        await([&]{controlOwner->serviceRecovery();return controlOwner->acceptedParameterWrites()==beforeAbsolute+1;});
+        const auto absoluteRead=controlOwner->browseParameters();
+        const auto absoluteGain=std::find_if(absoluteRead.begin(),absoluteRead.end(),
+            [&](const auto& p){return p.id==gain->id;});
+        assert(absoluteGain!=absoluteRead.end()&&std::abs(absoluteGain->normalized-.625f)<1.e-5f);
+        tick(.125f);ready();tick(.125f);ready();tick(.125f);ready();
+        exact(l,.3125f);exact(r,-.3125f);
+        assert(controlOwner->lastTouchedParameter()==touchedBefore);
+        assert(controlOwner->queueParameterValue(gain->id,.5f));
+        await([&]{controlOwner->serviceRecovery();return controlOwner->acceptedParameterWrites()==beforeAbsolute+2;});
+        tick(.125f);ready();tick(.125f);ready();tick(.125f);ready();
+        exact(l,.25f);exact(r,-.25f);
+        assert(controlOwner->lastTouchedParameter()==touchedBefore);
+        std::cout<<"ISOLATED_ABSOLUTE_AUTOMATION_COALESCED_REAL_PCM_PASS\n";
         const auto baseWrites=controlOwner->acceptedParameterWrites();
         for(int i=0;i<5;++i)assert(controlOwner->queueParameterOperation(gain->id,"SET_FX_PARAM_UP"));
         assert(controlOwner->requestFreshState()==Fresh::pending);

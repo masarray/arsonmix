@@ -128,6 +128,16 @@ class PagesPublicOriginTest(unittest.TestCase):
             self.assertEqual(entries, [candidate])
             self.assertNotIn(candidate, NATIVE_FX_GUIDES)
             identities.remove(candidate)
+        # Enhancer is available only in the private FIELD build pending
+        # physical acceptance and bilingual guide admission.
+        enhancer = "EnhancerProcessor::catalogIdentity"
+        enhancer_private = re.search(r'option\(ARMIX_NATIVE_ENHANCER_CANDIDATE\s+"[^"]+"\s+OFF\)', cmake)
+        if enhancer in identities and enhancer_private:
+            guarded = re.findall(r"#if defined\(ARMIX_NATIVE_ENHANCER_CANDIDATE\)\s*\n(.*?)\n#endif", registry, re.S)
+            entries = [identity for block in guarded for identity in re.findall(r"NativeBuiltInFx\{([\w:]+),", block)]
+            self.assertEqual(entries, [enhancer])
+            self.assertNotIn(enhancer, NATIVE_FX_GUIDES)
+            identities.remove(enhancer)
         self.assertEqual(identities, set(NATIVE_FX_GUIDES))
         self.assertEqual(len(FX_GUIDE_SLUGS), 14)
         for slug in FX_GUIDE_SLUGS:

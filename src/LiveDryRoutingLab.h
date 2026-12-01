@@ -2320,7 +2320,7 @@ public:
     NativeBusResult ensureNativeSoundPad(bool outputsDisarmed,bool trustedExistingMain,
             const std::function<bool()>& beforePublish={}) {
         return createNativeInputChannel(epoch(),nativeAccepted_.pcmRevision,
-            nativeAccepted_.graph.roster.revision(),"SFX",armix::mixer::ProcessingFormat::stereo,
+            nativeAccepted_.graph.roster.revision(),"Sound FX",armix::mixer::ProcessingFormat::stereo,
             outputsDisarmed,beforePublish,2,trustedExistingMain);
     }
 

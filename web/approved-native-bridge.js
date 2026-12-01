@@ -59,11 +59,12 @@
       ArSonMixNativeHarmony:"#mxNativeHarmony",
       ArSonMixNativeVocalThrow:"#mxNativeVocalThrow",
       ArSonMixNativeSonKu:"#mxNativeSonKu",
-      ArSonMixNativeDeEzzer:"#mxNativeDeEzzerHost"
+      ArSonMixNativeDeEzzer:"#mxNativeDeEzzerHost",
+      ArSonMixNativeEnhancer:"#mxNativeEnhancerHost"
     });
     const roots=Object.values(selectors).join(",");
     const headers=".mx-peq-title,.mx-comp-head,.mx-ducker-head,.mx-geq31-head,"+
-      ".mx-harm-head,.vt-face-header,.sk-head,.mx-dez-head,.an-head,.mx-lim-head";
+      ".mx-harm-head,.vt-face-header,.sk-head,.mx-dez-head,.an-head,.mx-lim-head,.enhancer-header";
     const style=document.createElement("style");
     style.id="armix-native-inline-fx-clip";
     style.textContent="html.armix-native-desktop,html.armix-native-desktop body{overflow-x:hidden!important}\nhtml.armix-native-desktop #mxNativeGeq31{width:1430px!important;min-width:1430px!important;max-width:none!important;height:280px!important}\nhtml.armix-native-desktop #mxNativeGeq31 .mx-geq31-body{grid-template-columns:38px minmax(0,1fr) 100px!important;padding:1px 32px 0 4px!important}\nhtml.armix-native-desktop #mxNativeGeq31 .mx-geq31-scale{width:38px!important}\nhtml.armix-native-desktop #mxNativeGeq31 .mx-geq31-head{gap:8px!important;padding:0 20px!important;height:44px!important}\nhtml.armix-native-desktop #mxNativeGeq31 .mx-geq31-brand{font-size:17px!important}\nhtml.armix-native-desktop #mxNativeGeq31 .mx-geq31-meta,html.armix-native-desktop #mxNativeGeq31 .mx-geq31-channel{display:inline!important}\nhtml.armix-native-desktop #mxNativeGeq31 .mx-geq31-head select{flex:0 0 152px!important;width:152px!important;max-width:152px!important}\nhtml.armix-native-desktop #mxNativeGeq31 .mx-geq31-save{display:block!important;width:56px!important}\nhtml.armix-native-desktop #mxNativeGeq31 .mx-geq31-flat{width:44px!important}\nhtml.armix-native-desktop #mxNativeGeq31 .mx-geq31-head .mx-geq31-close{margin-inline-start:90px!important}\nhtml.armix-native-desktop #mxNativePeq{width:795px!important;max-height:none!important}\nhtml.armix-native-desktop #mxNativeComp{width:795px!important;max-height:none!important}\nhtml.armix-native-desktop #mxNativeHarmony{width:800px!important;max-height:none!important}\nhtml.armix-native-desktop #mxNativeVocalThrow{width:778px!important;max-height:none!important}\nhtml.armix-native-desktop #mxNativeSonKu{width:790px!important;max-height:none!important}\nhtml.armix-native-desktop :is(.mx-peq-title,.mx-comp-head,.mx-ducker-head,.mx-geq31-head,.mx-harm-head,.vt-face-header,.sk-head){touch-action:none!important}";
@@ -127,6 +128,7 @@
       for(const [root,lease] of bypassOwners){
         if(!root.isConnected){bypassOwners.delete(root);continue;}
         if(root.hidden)continue;
+        if(root.id==="mxNativeEnhancerHost"){window.ArSonMixNativeEnhancer?.refreshPower?.();continue;}
         let presentationLease=lease;
         // Harmonice already has an explicit same-channel successor/MOVE
         // recovery contract. Reuse its accepted graph location; never
@@ -231,9 +233,10 @@
       if(event.button!==0||!event.isTrusted||drag)return;
       const root=visibleRoot(event.target);
       if(!root)return;
-      const header=event.target.closest?.(headers);
+      const origin=event.composedPath?.()[0]||event.target;
+      const header=origin.closest?.(headers);
       if(!header&&!event.altKey)return;
-      if(!event.altKey&&event.target.closest?.(
+      if(!event.altKey&&origin.closest?.(
         "button,select,input,textarea,a,[role=slider],[contenteditable]"))return;
       const r=root.getBoundingClientRect();
       drag={root,id:event.pointerId,startX:event.clientX,startY:event.clientY,
@@ -270,7 +273,7 @@
     document.addEventListener("wheel",event=>{
       if(!event.shiftKey||event.defaultPrevented||event.ctrlKey||event.metaKey)return;
       const root=visibleRoot(event.target);
-      if(!root||event.target.closest?.(
+      if(!root||(event.composedPath?.()[0]||event.target).closest?.(
         "[data-fx-wheel],input,select,textarea,button,[role=slider],[data-eq-node],.mx-ducker-picker"))return;
       const amount=Math.abs(event.deltaY)>Math.abs(event.deltaX)?
         event.deltaY:event.deltaX;
@@ -624,6 +627,13 @@
       document.documentElement.dataset.armixNativeAuthority = authority;
   };
   const nativeIdFor = t => nativeByUiId.get(t?.id) || null;
+  // Read-only projection of the existing mixer identity; never derive an
+  // ordinal from the uint64 ChannelId or create a second fader authority.
+  window.ArSonSoundPadChannelIdentity=id=>{
+    const local=uiByNativeId.get(id);
+    const track=local===undefined?null:scope?.tracks?.find(t=>t.id===local);
+    return track&&nativeIdFor(track)===id?{number:"CH "+String(local).padStart(2,"0"),name:track.name,color:track.color}:null;
+  };
   const activeView=()=>logicalView||controller?.state()?.current;
   // One exact handoff for retained FX actions. The selected operation is
   // immutable while waiting for ACK and an independently accepted workspace.
@@ -1089,6 +1099,7 @@
     // Retain object identity for surviving strips only after validation.
     const commitTrack=t=>previous.has(t.id)?Object.assign(previous.get(t.id),t,{sofDraft:null}):t;
     scope.installGraph(nextTracks.map(commitTrack),commitTrack(nextMaster),edges);
+    if(typeof window.Event==="function")window.dispatchEvent(new window.Event("arMixSoundPadIdentityChanged"));
     syncNativeSofAvailability(native);
     return true;
   }

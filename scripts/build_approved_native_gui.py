@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from importlib.util import module_from_spec, spec_from_file_location
 # Both CLI execution and importlib-based native source contracts load this file.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from compose_idle_mixer import without_mixer_tooltips
@@ -31,6 +32,7 @@ ADAPTER_MARKER = ('<script defer src="assets/approved-native-contract.js"></scri
                   '<script defer src="assets/approved-wire-view-model.js"></script>\n'
                   '<script defer src="assets/approved-native-bridge.js"></script>\n'
                   '<script defer src="assets/anti-noiz-native.js"></script>\n'
+                  '<script defer src="assets/enhancer-native.js"></script>\n'
                   '<script defer src="assets/mixer-native-limiter.js"></script>\n'
                   '<script defer src="assets/approved-native-context-menu.js"></script>\n'
                   '<script defer src="assets/approved-native-legal.js"></script>\n')
@@ -526,6 +528,13 @@ def stage(out: Path) -> dict:
         (out / "assets" / "anti-noiz-native.js").write_text(
             "(()=>{\n'use strict';\nconst antiNoizStyle=" + style +
             ";\n" + code + "\n})();\n", encoding="utf-8")
+        # Resolve by source location: this assembler is also imported by contract tests.
+        spec = spec_from_file_location("stage_enhancer_native", ROOT / "scripts" / "stage_enhancer_native.py")
+        if spec is None or spec.loader is None:
+            raise RuntimeError("Enhancer native staging module unavailable")
+        enhancer_stage = module_from_spec(spec)
+        spec.loader.exec_module(enhancer_stage)
+        enhancer_stage.stage_enhancer(out / "assets")
         native = native_html(approved.decode("utf-8")).encode("utf-8")
         (out / "index.html").write_bytes(native)
         (out / "fx-window.html").write_text(floating_fx_html(),encoding="utf-8")

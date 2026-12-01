@@ -91,3 +91,6 @@
 .sp-footer,.console-body .sp-footer{box-sizing:border-box;position:relative;display:flex;justify-content:center;align-items:center;background:linear-gradient(#a76b35,#713c1b);border-top:1px solid #bd864a;border-bottom:3px solid #dc8c37;color:#f7e9da;letter-spacing:0}
 .sp-footer span:last-child{position:absolute;right:8px;font-size:12px}
 .sp-child .sp-fader-work{grid-template-columns:65px 32px 28px}
+
+/* Same identity color as the bound mixer strip when projected. */
+.sp-header,.sp-footer,.console-body .sp-footer{background:linear-gradient(color-mix(in srgb,var(--sp-identity-color,#ac682c),white 10%),color-mix(in srgb,var(--sp-identity-color,#ac682c),black 36%));border-bottom-color:var(--sp-identity-color,#dc8c37)}

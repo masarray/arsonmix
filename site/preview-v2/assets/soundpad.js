@@ -53,7 +53,16 @@
    if(measured&&peaks.some(p=>p>=1))clipped=true;
    clip.classList.toggle("clipping",clipped);
    meter.setAttribute("aria-label",measured?"SoundPad stereo post-fader dBFS meter":"SoundPad stereo post-fader meter unavailable");
-   header.querySelector(".sp-channel-number").textContent=f.channel==="0"?"SFX":"ID "+f.channel;
+   const identity=window.ArSonSoundPadChannelIdentity?.(f.channel);
+   const number=header.querySelector(".sp-channel-number"),name=header.querySelector(".sp-channel-name");
+   const footer=lower.querySelector(".sp-footer span");
+   const label=identity?.name||"Sound FX",caption=identity?.number||(f.channel==="0"?"SFX":"ID "+f.channel);
+   if(number.textContent!==caption)number.textContent=caption;
+   if(name.textContent!==label)name.textContent=label;
+   if(footer.textContent!==label)footer.textContent=label;
+   if(identity?.color&&/^#[0-9a-f]{6}$/i.test(identity.color)){
+     root.style.setProperty("--sp-identity-color",identity.color);
+   }else root.style.removeProperty("--sp-identity-color");
  }
  const lease=f=>f.channel+"/"+f.deviceEpoch+"/"+f.graphRevision;
  function paintLevel(db){readout.textContent=db<=-60?"−∞ dB":db.toFixed(1)+" dB";fader.setAttribute("aria-valuetext",readout.textContent);}
@@ -123,5 +132,6 @@
    backend.addEventListener("arMixSoundPadAck",ack=>{for(const [i,p] of pending)if(p.id===ack?.requestId){if(ack.ok===true&&typeof ack.sequence==="string"&&/^[1-9][0-9]{0,19}$/.test(ack.sequence))p.sequence=ack.sequence;else pending.delete(i);settlePending();break;}});
    if(child){backend.emitEvent("arMixSoundPadWindowReady",{});send("soundPadQuery");}
  }
+ window.addEventListener("arMixSoundPadIdentityChanged",()=>{if(!root.hidden)paintMeter(model.fader);});
  paint();queueSize();
 })();

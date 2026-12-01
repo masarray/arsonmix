@@ -14,6 +14,19 @@ endif()
 if(ARMIX_NATIVE_LIMITER_CANDIDATE)
   add_compile_definitions(ARMIX_NATIVE_LIMITER_CANDIDATE=1)
 endif()
+# Private FIELD listening candidate. Public admission requires owner
+# acceptance and guide/artwork clearance, independently of Limiter.
+if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  option(ARMIX_NATIVE_ENHANCER_CANDIDATE "Enable Enhancer in private FIELD" ON)
+  if(NOT ARMIX_NATIVE_ENHANCER_CANDIDATE)
+    message(FATAL_ERROR "FIELD requires Enhancer candidate; reconfigure with ARMIX_NATIVE_ENHANCER_CANDIDATE=ON")
+  endif()
+else()
+  option(ARMIX_NATIVE_ENHANCER_CANDIDATE "Enable unaccepted Enhancer candidate" OFF)
+endif()
+if(ARMIX_NATIVE_ENHANCER_CANDIDATE)
+  add_compile_definitions(ARMIX_NATIVE_ENHANCER_CANDIDATE=1)
+endif()
 # ImmerSIB is owner-listening-approved and shipped in Windows public alpha.26.
 # Official Windows releases explicitly enable this per-product flag; ordinary
 # local/research builds default OFF, preserving approved SonKu P9.9 behavior.
@@ -267,7 +280,8 @@ juce_add_gui_app(ARMixConsole
 set(ARMIX_APPROVED_GUI_DIR "${CMAKE_CURRENT_BINARY_DIR}/approved_gui")
 file(GLOB_RECURSE ARMIX_APPROVED_GUI_SOURCE_INPUTS CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/site/preview-v2/*"
-    "${CMAKE_CURRENT_SOURCE_DIR}/site/preview-buttons/assets/*")
+    "${CMAKE_CURRENT_SOURCE_DIR}/site/preview-buttons/assets/*"
+    "${CMAKE_CURRENT_SOURCE_DIR}/design-references/enhancer/*")
 list(APPEND ARMIX_APPROVED_GUI_SOURCE_INPUTS
     "${CMAKE_CURRENT_SOURCE_DIR}/web/approved-native-bridge.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/web/mixer-native-limiter.js"
@@ -278,6 +292,7 @@ list(APPEND ARMIX_APPROVED_GUI_SOURCE_INPUTS
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/anti-noiz/web/editor.css"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/anti-noiz/web/native_transport.mjs"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/anti-noiz/web/native_entry.mjs"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/stage_enhancer_native.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build_approved_native_gui.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build_pages.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/compose_native_peq.py"

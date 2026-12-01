@@ -486,7 +486,13 @@ private:
                                 explicit WriteGuard(std::atomic<bool>& f):flag(f){flag.store(true,std::memory_order_relaxed);}
                                 ~WriteGuard(){flag.store(false,std::memory_order_relaxed);}
                             } guard(hostWrite_);
-                            parameter->setValueNotifyingHost(value);
+                            // Discrete mailbox writes are complete host gestures.
+                            // Keep the host-origin guard across begin/set/end so
+                            // they cannot replace the operator's Last Touched.
+                            parameter->beginChangeGesture();
+                            try {parameter->setValueNotifyingHost(value);}
+                            catch(...){parameter->endChangeGesture();throw;}
+                            parameter->endChangeGesture();
                             // Some vendors do not echo a host-originated setter
                             // through AudioProcessorListener. Read back below.
                             shared_->parameterRevision.fetch_add(1,std::memory_order_release);
