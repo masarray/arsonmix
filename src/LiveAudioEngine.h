@@ -20,6 +20,7 @@
 #include "../engine/builtin_fx/ChannelEqProcessor.h"
 #include "../engine/builtin_fx/KeyControlProcessor.h"
 #include "../engine/builtin_fx/ChannelCompressorProcessor.h"
+#include "../engine/builtin_fx/AutoDuckerProcessor.h"
 #include "../engine/builtin_fx/ChannelHarmonyProcessor.h"
 #include "../engine/builtin_fx/VocalThrowProcessor.h"
 #include "DiagnosticTone.h"
@@ -3834,6 +3835,16 @@ public:
         std::vector<armix::midi::FxParameterOption> result;
         const auto owner=nativeMidiFxOwner(id,insert,ep,rev,roster);
         if(!owner||!owner->processor)return result;
+        if(const auto* native=dynamic_cast<const armix::builtin_fx::NativeMidiScalarOwner*>(owner->processor.get())){
+            if(native->midiNativeReady())for(size_t i=0;i<native->midiCount();++i)if(const auto spec=native->midiSpec(i)){
+                armix::midi::FxParameterOption item;
+                if(armix::midi::FxIdentity::assign(item.identity.parameter,spec->id)&&
+                   armix::midi::FxIdentity::assign(item.identity.catalog,owner->catalogId.toStdString())){
+                    item.label=std::string(spec->label);item.toggle=spec->steps==2;result.push_back(std::move(item));
+                }
+            }
+            return result;
+        }
         if(const auto* key=dynamic_cast<const armix::builtin_fx::KeyControlProcessor*>(owner->processor.get())){
             if(key->isReady()&&!key->faulted()&&owner->catalogId==armix::builtin_fx::KeyControlProcessor::catalogIdentity){
                 armix::midi::FxParameterOption item;
@@ -3861,6 +3872,10 @@ public:
     std::optional<armix::midi::Accepted> nativeMidiFxParameterRead(const armix::midi::Target& t,uint64_t ep,uint64_t rev,uint64_t roster)const{
         const auto owner=nativeMidiFxOwner(MidiChannelId{t.channel},t.insert,ep,rev,roster);
         if(!owner||!owner->processor||owner->catalogId!=juce::String(t.fx.catalog.data()))return {};
+        if(const auto* native=dynamic_cast<const armix::builtin_fx::NativeMidiScalarOwner*>(owner->processor.get())){
+            const auto index=native->midiIndex(t.fx.parameter.data(),t.param==armix::midi::Param::fxParameterToggle);
+            return index?native->midiRead(*index):std::nullopt;
+        }
         if(auto* key=dynamic_cast<armix::builtin_fx::KeyControlProcessor*>(owner->processor.get())){
             if(t.param!=armix::midi::Param::fxParameter||juce::String(t.fx.parameter.data())!="semitones"||
                !key->isReady()||key->faulted())return {};
@@ -3884,6 +3899,15 @@ public:
             const std::shared_ptr<std::atomic<uint64_t>>& fence,uint64_t generation){
         const auto owner=nativeMidiFxOwner(MidiChannelId{t.channel},t.insert,ep,rev,roster);
         if(!owner||!owner->processor||owner->catalogId!=juce::String(t.fx.catalog.data()))return false;
+        if(auto* native=dynamic_cast<armix::builtin_fx::NativeMidiScalarOwner*>(owner->processor.get())){
+            const auto index=native->midiIndex(t.fx.parameter.data(),t.param==armix::midi::Param::fxParameterToggle);
+            if(!index)return false;
+            const auto it=std::find_if(midiBuiltinEdits_.begin(),midiBuiltinEdits_.end(),[&](const auto& e){return e.lock()==owner;});
+            if(it==midiBuiltinEdits_.end()&&midiBuiltinEdits_.size()>=64)return false;
+            if(!native->queueMidiScalar(*index,value,fence,generation))return false;
+            if(native->midiPending()&&it==midiBuiltinEdits_.end())midiBuiltinEdits_.push_back(owner);
+            return true;
+        }
         if(auto* key=dynamic_cast<armix::builtin_fx::KeyControlProcessor*>(owner->processor.get())){
             if(t.param!=armix::midi::Param::fxParameter||juce::String(t.fx.parameter.data())!="semitones"||
                !std::isfinite(value)||value<0||value>1)return false;
@@ -3904,6 +3928,9 @@ public:
     void serviceNativeMidiBuiltinFx(){
         std::erase_if(midiBuiltinEdits_,[](const auto& e){
             const auto owner=e.lock();if(!owner||!owner->processor)return true;
+            if(auto* native=dynamic_cast<armix::builtin_fx::NativeMidiScalarOwner*>(owner->processor.get())){
+                native->serviceMidiScalar();return !native->midiPending();
+            }
             auto* key=dynamic_cast<armix::builtin_fx::KeyControlProcessor*>(owner->processor.get());
             if(!key)return true;
             key->serviceMidiKey();return !key->midiPending();

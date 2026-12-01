@@ -863,9 +863,37 @@ static void verifyKeyControlCandidateLease() {
     assert(k->getLatencySamples()==delay&&!k->faulted());
 }
 
+// Same real host lease, including bypassed callback mailbox. Multiple
+// parameters must retain independent receipts and preserve unrelated settings.
+template<class P> static void verifyNativeMidiScalarLease(const char* id1,const char* id2){
+    using namespace armix::builtin_fx;
+    constexpr int frames=128;
+    auto prepared=prepareNativeBuiltInFx<P>(48000.,frames,nullptr,0);
+    auto* p=dynamic_cast<P*>(prepared.get());assert(p&&p->isReady());
+    armix::mixer::LiveChannelFxGraph::FxInstance lease(std::move(prepared),P::catalogIdentity,"MIDI native",frames);
+    auto a=p->midiIndex(id1,false),b=p->midiIndex(id2,false);assert(a&&b&&*a!=*b);
+    auto fence=std::make_shared<std::atomic<uint64_t>>(1);
+    auto prior=p->midiRead(*a);assert(prior);
+    assert(p->queueMidiScalar(*a,.25,fence,1)&&p->queueMidiScalar(*b,.65,fence,1)&&p->queueMidiScalar(*a,.75,fence,1));
+    auto ap=p->midiRead(*a),bp=p->midiRead(*b);assert(ap&&bp&&ap->pendingTicket&&bp->pendingTicket&&ap->pendingTicket!=bp->pendingTicket);
+    assert(ap->value==prior->value);
+    juce::MemoryBlock state;assert(!lease.tryCaptureState(state));
+    std::array<float,frames> l{},rr{};
+    for(int i=0;i<8&&p->midiPending();++i){lease.render(l.data(),rr.data(),frames,true);p->serviceMidiScalar();}
+    auto av=p->midiRead(*a),bv=p->midiRead(*b);
+    assert(av&&bv&&!p->midiPending()&&av->settledOk&&bv->settledOk&&av->settledTicket==ap->pendingTicket&&bv->settledTicket==bp->pendingTicket);
+    assert(std::abs(av->value-.75)<1e-6&&std::abs(bv->value-.65)<1e-6&&lease.tryCaptureState(state));
+    assert(p->queueMidiScalar(*a,.15,fence,1)&&p->queueMidiScalar(*b,.35,fence,1));
+    fence->store(2);lease.render(l.data(),rr.data(),frames,true);p->serviceMidiScalar();
+    av=p->midiRead(*a);bv=p->midiRead(*b);
+    assert(av&&bv&&!p->midiPending()&&!av->settledOk&&!bv->settledOk&&std::abs(av->value-.75)<1e-6&&std::abs(bv->value-.65)<1e-6);
+}
 int main() {
     juce::ScopedJuceInitialiser_GUI init;
     verifyKeyControlCandidateLease();
+    verifyNativeMidiScalarLease<armix::builtin_fx::ChannelCompressorProcessor>("threshold","ratio");
+    verifyNativeMidiScalarLease<armix::builtin_fx::ChannelEqProcessor>("peq-1.frequency","peq-1.gain");
+    verifyNativeMidiScalarLease<armix::builtin_fx::AutoDuckerProcessor>("threshold","depth");
     verifyAutoDuckerProcessor();
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
     verifyNativeLimiterRegistry();
