@@ -53,6 +53,9 @@ public:
     void processBlock(juce::AudioBuffer<float>& pcm,juce::MidiBuffer&) override {
         juce::ScopedNoDenormals guard;
         if(!ready_||pcm.getNumChannels()!=2||pcm.getNumSamples()<=0)return;
+        // The host drains the mailbox while fully bypassed; active/fading
+        // blocks must consume it here, as with other native FX adapters.
+        consumeRealtimeEdits();
         if(!core_.process(pcm.getWritePointer(0),pcm.getWritePointer(1),pcm.getNumSamples()))
             fault_.store(true,std::memory_order_release);
     }
