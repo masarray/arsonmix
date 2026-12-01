@@ -359,14 +359,17 @@ public:
         }else if(loaded_&&loadedUuid_==wantedUuid_&&!storeBusy_&&!coordinator_.ticket()){
             const auto mapping=parseToken(p.getProperty("mapping",{}));
             if(action=="learn"||action=="relearn"){
-                Descriptor* d=nullptr;uint64_t replace=0;
+                Descriptor* d=nullptr;uint64_t replace=0;Mode mode=Mode::pickup;
                 if(action=="learn"){if(auto t=parseToken(p.getProperty("target",{})))d=descriptor(*t);}
-                else if(mapping)for(const auto& m:coordinator_.accepted().entries())if(m.id==*mapping){d=descriptor(m.target);replace=m.id;break;}
+                else if(mapping)for(const auto& m:coordinator_.accepted().entries())if(m.id==*mapping){d=descriptor(m.target);replace=m.id;mode=m.mode;break;}
                 const auto rawDevice=p.getProperty("device",{});
                 const auto selected=parseToken(rawDevice);
                 const bool validSelection=rawDevice.isVoid()||(selected&&*selected&&deviceReady(*selected));
-                if(validSelection&&allowed_&&d&&d->admitted&&coordinator_.phase()==LearnPhase::idle){
-                    ok=coordinator_.arm(d->target,pump_.watermarks(),replace,selected.value_or(0));
+                const auto rawMode=p.getProperty("mode",{});
+                const bool validMode=rawMode.isVoid()||(rawMode.isInt()&&int(rawMode)>=0&&int(rawMode)<=int(Mode::relativeSignMagnitude));
+                if(!rawMode.isVoid()&&validMode)mode=static_cast<Mode>(int(rawMode));
+                if(validMode&&validSelection&&allowed_&&d&&d->admitted&&coordinator_.phase()==LearnPhase::idle){
+                    ok=coordinator_.arm(d->target,pump_.watermarks(),replace,selected.value_or(0),mode);
                     if(ok){lastArmMs_=now;note("Move your controller.");}
                 }err="Move ended or controller unavailable. Try again.";
             }else if(action=="remove"&&mapping){
@@ -413,7 +416,8 @@ public:
             const auto identity=identities_.find(m.source.binding);
             if(identity!=identities_.end())put(x,"deviceLabel",identity->second.name.substring(0,128));
             put(x,"label",d->label);put(x,"hardware",juce::String(m.source.family==Family::cc?"CC ":"Note ")+juce::String(int(m.source.number))+" · Ch "+juce::String(int(m.source.channel)+1));
-            put(x,"mode",binary(m.target.param)?"Toggle":"Pickup");
+            put(x,"mode",binary(m.target.param)?"Toggle":m.mode==Mode::pickup?"Pickup":"Relative");
+            put(x,"encoderMode",int(m.mode));
             put(x,"status",!d->admitted?"Target unavailable":!deviceReady(m.source.binding)?"Disconnected":coordinator_.tracking(m.source)?"Active":"Waiting for pickup");ms.add(x);
         }
         put(o,"devices",juce::var(ds));put(o,"targets",juce::var(ts));put(o,"mappings",juce::var(ms));return o;

@@ -16,7 +16,12 @@
    deviceRow.append(make("span","am-midi-legend","DEVICE"),dev,status,enable);
    const learn=make("div","am-midi-learn"), target=make("select","am-midi-select");target.setAttribute("aria-label","Mixer target");
    const arm=make("button","am-midi-btn am-midi-primary","Learn"),cancel=make("button","am-midi-btn","Cancel"),replace=make("button","am-midi-btn native-btn primary","Replace");replace.hidden=true;
+   const encoder=make("select","am-midi-select");encoder.setAttribute("aria-label","Encoder mode");
+   for(const [value,label] of [["0","Pickup"],["1","Relative · 2's comp"],["2","Relative · Offset"],["3","Relative · Sign/mag"]]){
+     const option=make("option","",label);option.value=value;encoder.append(option);
+   }
    learn.append(make("span","am-midi-legend","TARGET"),target,arm,replace,cancel);
+   const encoderRow=make("div","am-midi-device-row");encoderRow.append(make("span","am-midi-legend","MODE"),encoder);
    const notice=make("div","am-midi-notice");notice.setAttribute("role","status");notice.setAttribute("aria-live","polite");
    const tools=make("div","am-midi-tools"), search=make("input","am-midi-search");search.type="search";search.placeholder="Find mapping…";search.setAttribute("aria-label","Find mapping");
    const count=make("span","am-midi-count");tools.append(make("span","am-midi-section-label","ASSIGNMENTS"),search,count);
@@ -25,7 +30,7 @@
    thead.append(hr);const tbody=make("tbody");table.append(thead,tbody);tableWrap.append(table);
    const foot=make("footer","am-midi-foot"),relearn=make("button","am-midi-btn","Relearn"),remove=make("button","am-midi-btn","Remove");
    const hint=make("span","am-midi-hint","Select a mapping to edit");foot.append(hint,relearn,remove);
-   const bay=make("div","am-midi-bay"), registry=make("div","am-midi-registry");bay.append(deviceRow,learn,notice);registry.append(tools,tableWrap);panel.append(bar,bay,registry,foot);host.append(panel);
+   const bay=make("div","am-midi-bay"), registry=make("div","am-midi-registry");bay.append(deviceRow,learn,encoderRow,notice);registry.append(tools,tableWrap);panel.append(bar,bay,registry,foot);host.append(panel);
    for(const button of [enable,arm,cancel,relearn,remove])button.classList.add("native-btn");
    const rows=new Map();
    const opts=(el,items,chosen,placeholder)=>{
@@ -48,6 +53,12 @@
      enable.disabled=!!pending||!current?.connected||current.enabled;
      enable.textContent=current?.enabled?"Enabled":"Enable";
      const remembered=target.value;opts(target,model.targets,remembered,"Select mixer control");
+     const selectedTarget=model.targets.find(t=>t.id===target.value);
+     const selectedMapping=model.mappings.find(m=>m.id===selected);
+     const operation=selectedTarget?.operation||model.targets.find(t=>t.id===selectedMapping?.target)?.operation;
+     const discrete=!!operation&&/(MUTE|SOLO|BYPASS)$/.test(operation);
+     encoder.disabled=!!pending||model.phase!=="idle"||discrete;
+     if(discrete)encoder.value="0";
      arm.disabled=!!pending||model.phase!=="idle"||!model.targets.some(t=>t.id===target.value&&t.admitted)||!captureReady;
      cancel.disabled=!!pending||model.phase==="idle"||model.phase==="pending";
      replace.hidden=model.phase!=="candidate";replace.disabled=!!pending;
@@ -92,12 +103,12 @@
    search.addEventListener("input",()=>{query=search.value;render();},{signal});
    enable.addEventListener("click",()=>send("enable",{device}),{signal});
    const learnPayload=p=>device?{...p,device}:p;
-   arm.addEventListener("click",()=>send("learn",learnPayload({target:target.value})),{signal});
+   arm.addEventListener("click",()=>send("learn",learnPayload({target:target.value,mode:Number(encoder.value)})),{signal});
    cancel.addEventListener("click",()=>send("cancel",{}),{signal});
    replace.addEventListener("click",()=>send("replace",{}),{signal});
-   relearn.addEventListener("click",()=>send("relearn",learnPayload({mapping:selected})),{signal});
+   relearn.addEventListener("click",()=>send("relearn",learnPayload({mapping:selected,mode:Number(encoder.value)})),{signal});
    remove.addEventListener("click",()=>send("remove",{mapping:selected}),{signal});
-   function selectRow(e){const row=e.target.closest("tr[data-id]");if(row){selected=row.dataset.id;render();}}
+   function selectRow(e){const row=e.target.closest("tr[data-id]");if(row){selected=row.dataset.id;const m=model.mappings.find(x=>x.id===selected);if(m){encoder.value=String(m.encoderMode??0);target.value=m.target;}render();}}
    tbody.addEventListener("click",selectRow,{signal});
    tbody.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();selectRow(e);}},{signal});
    document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!pending&&(model.phase==="armed"||model.phase==="candidate")){e.preventDefault();e.stopPropagation();send("cancel",{});}},{signal,capture:true});
@@ -106,7 +117,7 @@
    close.addEventListener("click",()=>{if(pending||model.phase==="pending"){notice.textContent="Wait for the current host transaction to finish.";return;}if(model.phase==="armed"||model.phase==="candidate"){send("cancel",{});return;}dispose();transport.onClose?.();},{signal});
    render();return {dispose,selectTarget(id){
      const entry=model.mappings.find(m=>m.target===id);
-     if(entry){device=entry.device;selected=entry.id;query="";search.value="";render();}
+     if(entry){device=entry.device;selected=entry.id;target.value=entry.target;encoder.value=String(entry.encoderMode??0);query="";search.value="";render();}
      else if(model.targets.some(t=>t.id===id)){target.value=id;render();}
    }};
  }

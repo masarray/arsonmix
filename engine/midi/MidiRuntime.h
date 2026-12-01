@@ -81,7 +81,7 @@ public:
         const auto it=std::lower_bound(slots_.begin(),slots_.end(),key(s),
             [](const Slot& a,const auto& k){return key(a.map.source)<k;});
         return it!=slots_.end()&&it->map.source==s&&
-            (binary(it->map.target.param)||it->pickup.tracking());
+            (binary(it->map.target.param)||it->map.mode!=Mode::pickup||it->pickup.tracking());
     }
     // Host supplies opaque runtime session token for the real native UUID.
     // A change invalidates pending events; persistent IDs are not guessed.
@@ -106,7 +106,7 @@ public:
             // Preserve unrelated controls across a mapping transaction.
             // No reset or loss of a queued final value for unchanged targets.
             if(it!=slots_.end()&&it->map.source==m.source&&
-               it->map.id==m.id&&it->map.target==m.target)
+               it->map.id==m.id&&it->map.target==m.target&&it->map.mode==m.mode)
                 next.push_back(*it);
             else next.push_back(Slot{m});
         }
@@ -179,11 +179,19 @@ public:
             }
             return;
         }
-        const bool wasTracking=s.pickup.tracking();
-        const auto v=s.pickup.feed(e.value,accepted->value);
-        if(wasTracking!=s.pickup.tracking())++statusRevision_;
-        if(!v)return;
-        cmd.value=*v;
+        if(s.map.mode!=Mode::pickup){
+            const auto delta=relativeDelta(s.map.mode,e.value);if(!delta)return;
+            // Accumulate all encoder increments in this drain interval.
+            // External changes above invalidate the previous pending anchor.
+            const double base=s.pending?s.pending->value:accepted->value;
+            cmd.value=std::clamp(base+double(delta)/127.,0.,1.);
+        }else{
+            const bool wasTracking=s.pickup.tracking();
+            const auto v=s.pickup.feed(e.value,accepted->value);
+            if(wasTracking!=s.pickup.tracking())++statusRevision_;
+            if(!v)return;
+            cmd.value=*v;
+        }
         const auto index=static_cast<size_t>(it-slots_.begin());
         // dirty list is bounded and unique even when an external change
         // invalidated pending after this slot was enqueued.

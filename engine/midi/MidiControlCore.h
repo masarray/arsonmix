@@ -85,10 +85,24 @@ public:
     }
     uint32_t takeLoss() noexcept {return lost_.exchange(0,std::memory_order_acq_rel);}
 };
-struct Mapping {uint64_t id=0; Source source; Target target;};
+// Explicit encoder convention; never infer relative from absolute CC values.
+enum class Mode : uint8_t { pickup, relativeTwosComplement, relativeBinaryOffset, relativeSignMagnitude };
+inline bool valid(Mode m) noexcept {return m==Mode::pickup||m==Mode::relativeTwosComplement||m==Mode::relativeBinaryOffset||m==Mode::relativeSignMagnitude;}
+inline int relativeDelta(Mode mode,uint8_t value) noexcept {
+    if(value>127)return 0;
+    switch(mode){
+        case Mode::relativeTwosComplement:return value==64?0:value<64?int(value):int(value)-128;
+        case Mode::relativeBinaryOffset:return int(value)-64;
+        case Mode::relativeSignMagnitude:return value<64?int(value):64-int(value);
+        case Mode::pickup:return 0;
+    }
+    return 0;
+}
+struct Mapping {uint64_t id=0; Source source; Target target;Mode mode=Mode::pickup;};
 inline bool valid(const Mapping& m) noexcept {
     return m.id&&valid(m.source)&&valid(m.target)&&
-        (m.source.family==Family::cc||binary(m.target.param));
+        (m.source.family==Family::cc||binary(m.target.param))&&valid(m.mode)&&
+        (m.mode==Mode::pickup||(m.source.family==Family::cc&&!binary(m.target.param)));
 }
 enum class Edit { ok, invalid, conflict, full, missing };
 enum class Conflict { reject, replace };
@@ -121,14 +135,16 @@ class Learn {
     LearnPhase phase_=LearnPhase::idle;
     Target target_{};
     uint64_t context_=0,start_=0;
+    Mode mode_=Mode::pickup;
     std::optional<Event> first_,candidate_;
 public:
     LearnPhase phase()const noexcept{return phase_;}
     std::optional<Event> candidate()const noexcept{return candidate_;}
     Target target()const noexcept{return target_;}
-    bool arm(Target t,uint64_t context,uint64_t start) noexcept {
-        if(!valid(t)||!context||phase_==LearnPhase::pending)return false;
-        cancel();target_=t;context_=context;start_=start;phase_=LearnPhase::armed;return true;
+    Mode mode()const noexcept{return mode_;}
+    bool arm(Target t,uint64_t context,uint64_t start,Mode mode=Mode::pickup) noexcept {
+        if(!valid(t)||!context||phase_==LearnPhase::pending||!valid(mode)||(binary(t.param)&&mode!=Mode::pickup))return false;
+        cancel();target_=t;context_=context;start_=start;mode_=mode;phase_=LearnPhase::armed;return true;
     }
     // Absolute controls require two distinct values with >=2 steps of travel.
     // Note learns on press, not release. Binary CC learns above threshold.
@@ -140,10 +156,11 @@ public:
             if(e.value<64 && e.source.family==Family::cc)return false;
             if(!e.value)return false;
         }else{
+            if(mode_!=Mode::pickup&&relativeDelta(mode_,e.value)==0)return false;
             if(!first_||!(first_->source==e.source)||first_->generation!=e.generation){
                 first_=e;return false;
             }
-            if(std::abs(int(e.value)-int(first_->value))<2)return false;
+            if(mode_==Mode::pickup&&std::abs(int(e.value)-int(first_->value))<2)return false;
         }
         candidate_=e;phase_=LearnPhase::candidate;return true;
     }

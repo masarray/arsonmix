@@ -45,7 +45,7 @@ private:
         if(!captured||learn_.phase()!=LearnPhase::candidate||ticket_)return Result::rejected;
         const auto id=replacing_?replacing_:serial_==UINT64_MAX?0:++serial_;
         if(!id)return Result::rejected;
-        Mapping m{id,captured->source,learn_.target()};
+        Mapping m{id,captured->source,learn_.target(),learn_.mode()};
         const auto& accepted=mappings_.accepted().entries();
         if(policy==Conflict::reject&&std::any_of(accepted.begin(),accepted.end(),[&](const Mapping& x){
             return x.id!=m.id&&(x.source==m.source||x.target==m.target);
@@ -106,7 +106,7 @@ public:
     }
     // The endpoint owner takes the sequence watermark at the user's arm
     // request, so already-queued pre-Learn input cannot become a mapping.
-    bool arm(Target target,const std::vector<Fence>& floors,uint64_t replaceId=0,uint64_t selectedBinding=0)noexcept{
+    bool arm(Target target,const std::vector<Fence>& floors,uint64_t replaceId=0,uint64_t selectedBinding=0,Mode mode=Mode::pickup)noexcept{
         if(ticket_||needsReconcile_||quarantine_||learn_.phase()!=LearnPhase::idle||
            target.session!=session_||!valid(target)||floors.size()>16)return false;
         // Snapshot eligible endpoint generations at arm time. A device
@@ -121,7 +121,7 @@ public:
         if(!any)return false;
         if(replaceId&&std::none_of(accepted().entries().begin(),accepted().entries().end(),[&](const Mapping& m){
             return m.id==replaceId&&m.target==target;}))return false;
-        if(!learn_.arm(target,context_,learnSerial_))return false;
+        if(!learn_.arm(target,context_,learnSerial_,mode))return false;
         for(auto& p:endpoints_){
             p.learnEligible=p.online&&(!selectedBinding||p.binding==selectedBinding);
             if(p.learnEligible){
