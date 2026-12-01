@@ -75,7 +75,24 @@ try{
         if(-not $rejected){throw 'ZIP extra member regression not rejected'}
     }finally{$zip.Dispose()}
     Write-Host 'FACTORYFX_NESTED_WINDOWS_ZIP_INVENTORY_PASS'
-}finally{if(Test-Path -LiteralPath $zipWork){Remove-Item -LiteralPath $zipWork -Recurse -Force}}
+}finally{
+    # The isolated ZIP fixture may still have a transient Windows directory
+    # handle after the archive is disposed. Use bounded cleanup retries on
+    # this unique runner-temp path; never suppress a persistent error or
+    # change the actual payload integrity assertions above.
+    for($attempt=0;$attempt -lt 8;$attempt++){
+        if(-not (Test-Path -LiteralPath $zipWork)){break}
+        try{
+            [IO.Directory]::Delete($zipWork,$true)
+            break
+        }catch{
+            if(-not (Test-Path -LiteralPath $zipWork)){break}
+            if($attempt -eq 7){throw}
+            Start-Sleep -Milliseconds 250
+        }
+    }
+    if(Test-Path -LiteralPath $zipWork){throw "ZIP fixture cleanup incomplete: $zipWork"}
+}
 
 $root=(Resolve-Path .).Path
 $work=Join-Path $env:RUNNER_TEMP ("arsonmix-inno-smoke-"+[guid]::NewGuid().ToString("N"))
