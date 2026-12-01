@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "../engine/builtin_fx/key_control/KeyControlCore.h"
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <cassert>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <new>
+#include <numbers>
+#include <limits>
+#include <numeric>
+#include <vector>
+
+// Allocation counter on the actual processing thread; all preparation,
+// vectors and measurement storage are outside the guarded region.
+static thread_local bool onAudio=false;
+static thread_local std::size_t allocations=0;
+void* operator new(std::size_t n) {
+    if(onAudio)++allocations;
+    if(auto* p=std::malloc(n?n:1))return p;
+    throw std::bad_alloc();
+}
+void* operator new[](std::size_t n){return ::operator new(n);}
+void operator delete(void* p) noexcept{std::free(p);}
+void operator delete[](void* p) noexcept{std::free(p);}
+void operator delete(void* p,std::size_t) noexcept{std::free(p);}
+void operator delete[](void* p,std::size_t) noexcept{std::free(p);}
+
+using Core=armix::builtin_fx::key_control::Core;
+constexpr double pi=std::numbers::pi;
+static bool process(Core& core,float* l,float* r,int n){
+    onAudio=true;const bool ok=core.process(l,r,n);onAudio=false;
+    return ok;
+}
+static void neutral(int rate,int block){
+    Core core;assert(core.prepare(rate,block));
+    const int delay=core.latency(),n=delay+rate/3;
+    assert(delay>0&&delay<=int(rate*.15));
+    std::vector<float> l(n),r(n),original(n),other(n);
+    for(int i=0;i<n;++i){l[i]=original[i]=float(.3*std::sin(.017*i));r[i]=other[i]=float(.2*std::cos(.03*i));}
+    for(int pos=0;pos<n;){const int count=std::min(block,n-pos);assert(process(core,l.data()+pos,r.data()+pos,count));pos+=count;}
+    for(int i=0;i<n;++i){
+        assert(l[i]==(i<delay?0.f:original[i-delay]));
+        assert(r[i]==(i<delay?0.f:other[i-delay]));
+    }
+    assert(!core.setKey(-7)&&!core.setKey(7)&&!core.setInitialKey(2));
+    std::printf("neutral %d/%d: bit exact, fixed delay=%d (%.2f ms)\n",rate,block,delay,1000.*delay/rate);
+}
+static void pitch(int rate,int block,int key){
+    Core core;assert(core.prepare(rate,block,key));
+    const int n=rate*2;std::vector<float> l(n),r(n);
+    for(int i=0;i<n;++i){l[i]=float(.35*std::sin(2*pi*440*i/rate));r[i]=-l[i];}
+    std::vector<double> times;times.reserve(n/block+2);
+    for(int pos=0;pos<n;){
+        const int count=std::min(block,n-pos);
+        const auto begin=std::chrono::steady_clock::now();
+        assert(process(core,l.data()+pos,r.data()+pos,count));
+        times.push_back(std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-begin).count());
+        pos+=count;
+    }
+    int crossings=0;double energy=0,xy=0,x2=0,y2=0;
+    for(int i=rate;i<n;++i){
+        assert(std::isfinite(l[i])&&std::isfinite(r[i]));
+        if(l[i]>0&&l[i-1]<=0)++crossings;
+        energy+=l[i]*l[i];xy+=l[i]*r[i];x2+=l[i]*l[i];y2+=r[i]*r[i];
+    }
+    const double expected=440*std::pow(2.,key/12.);
+    const double cents=1200*std::log2(crossings/expected);
+    const double correlation=xy/std::sqrt(x2*y2);
+    assert(energy>10&&std::abs(cents)<15&&correlation<-.9);
+    std::sort(times.begin(),times.end());
+    std::printf("pitch %d/%d %+d: %.2f cents, stereo %.5f, p99 %.1fus max %.1fus, deadline %.1fus (reference, not FAT)\n",
+        rate,block,key,cents,correlation,times[times.size()*99/100],times.back(),1e6*block/rate);
+}
+static void gestures(int rate,int block){
+    Core core;assert(core.prepare(rate,block));
+    const int latency=core.latency(),n=rate*5;
+    std::vector<float> l(block),r(block);
+    float prev=0;double maxJump=0;int silent=0,maxSilent=0;
+    int position=0;
+    while(position<n){
+        const int k=position<rate?0:position<2*rate?6:position<3*rate?-6:position<4*rate?0:3;
+        assert(core.setKey(k)&&core.latency()==latency);
+        const int count=std::min(block,n-position);
+        for(int i=0;i<count;++i){
+            const double t=double(position+i)/rate;
+            l[i]=float(.3*std::sin(2*pi*220*t)+.12*std::sin(2*pi*660*t));
+            r[i]=-l[i];
+        }
+        assert(process(core,l.data(),r.data(),count));
+        for(int i=0;i<count;++i){
+            assert(std::isfinite(l[i])&&std::isfinite(r[i]));
+            if(position+i>latency+rate/4){
+                maxJump=std::max(maxJump,double(std::abs(l[i]-prev)));
+                if(std::abs(l[i])<1e-5)maxSilent=std::max(maxSilent,++silent);else silent=0;
+            }
+            prev=l[i];
+        }
+        position+=count;
+    }
+    assert(maxSilent<rate/20); // reject a cold-window dropout on a hot key gesture
+    assert(maxJump<.6); // coarse gross-discontinuity guard; not a listening metric
+    std::printf("gesture %d/%d: max sample jump %.4f, longest near-zero %d frames\n",rate,block,maxJump,maxSilent);
+    // Silence / wake after upstream's silence shortcut, invalid input,
+    // nonstandard/oversized blocks and release/reprepare.
+    assert(core.setKey(0));
+    for(int i=0;i<rate*2/block;++i){
+        std::fill(l.begin(),l.end(),0.f);std::fill(r.begin(),r.end(),0.f);
+        assert(process(core,l.data(),r.data(),block));
+    }
+    assert(core.setKey(-3));
+    double energy=0;
+    for(int pos=0;pos<rate;pos+=block){
+        for(int i=0;i<block;++i){l[i]=float(.3*std::sin(2*pi*440*(pos+i)/rate));r[i]=-l[i];}
+        if(pos==0)l[0]=std::numeric_limits<float>::quiet_NaN();
+        assert(process(core,l.data(),r.data(),block));
+        for(int i=0;i<block;++i){assert(std::isfinite(l[i])&&std::isfinite(r[i]));if(pos>rate/2)energy+=l[i]*l[i];}
+    }
+    assert(energy>10);
+    std::vector<float> oversizedL(block*3+7),oversizedR(block*3+7);
+    assert(process(core,oversizedL.data(),oversizedR.data(),int(oversizedL.size())));
+    core.release();assert(!core.ready()&&!process(core,l.data(),r.data(),block));
+    assert(core.prepare(rate,block,-2));
+}
+int main(){
+    Core invalid;assert(!invalid.prepare(0,128)&&!invalid.prepare(48000,0)&&!invalid.prepare(48000,128,7));
+    for(int rate:{44100,48000,88200,96000}){
+        for(int block:{32,128,512,2048})neutral(rate,block);
+        for(int key:{-6,-3,1,3,6})pitch(rate,128,key);
+        gestures(rate,128);
+    }
+    assert(allocations==0);
+    std::printf("KeyControl candidate real PCM PASS; ordinary C++ heap allocations in processing: %zu\n",allocations);
+}

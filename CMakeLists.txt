@@ -1482,6 +1482,11 @@ if(BUILD_TESTING)
   add_test(NAME ArSonPlayerM2IndependentKeyTempoStereoPCM
       COMMAND ARMixPlayerPitchTempoTests)
   add_dependencies(ARMixMixerRoutingTests ARMixPlayerPitchTempoTests)
+  # KeyControl candidate: standalone real PCM/RT evidence, not picker admission.
+  add_executable(ARMixKeyControlCoreTests tests/key_control_core_test.cpp)
+  target_compile_features(ARMixKeyControlCoreTests PRIVATE cxx_std_20)
+  add_test(NAME KeyControlCandidateFixedLatencyStereoPCM COMMAND ARMixKeyControlCoreTests)
+  add_dependencies(ARMixMixerRoutingTests ARMixKeyControlCoreTests)
   # Windows release workflow builds ARMixMixerRoutingTests explicitly, then runs
   # all CTests. Make its native session regression a build dependency so the
   # new executable is actually present (without editing the CI target list).
