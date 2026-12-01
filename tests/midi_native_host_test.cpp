@@ -7,7 +7,7 @@
 using namespace armix::midi;
 static const juce::MidiDeviceInfo info{"Test MIDI Controller","fixture:input"};
 struct FakeDevice {
-    static inline std::shared_ptr<EndpointInbox> current;
+    static inline std::atomic<std::shared_ptr<EndpointInbox>> current;
     std::shared_ptr<EndpointInbox> inbox;
     ~FakeDevice(){if(inbox)inbox->closeAdmission();}
     DeviceReply failed(const DeviceJob& j){return {{},j.enable,false};}
@@ -15,7 +15,7 @@ struct FakeDevice {
         const auto id=deviceBinding(info);
         if(j.enable==id&&sameDevice(j.expected,info)){
             inbox=std::make_shared<EndpointInbox>(id,j.generation);
-            std::atomic_store(&current,inbox);
+            current.store(inbox);
         }
         return {{{id,info,inbox}},j.enable,!j.enable||bool(inbox)};
     }
@@ -86,8 +86,8 @@ struct Rig {
     void learn(const char* op){
         auto p=object();put(p,"target",target(op));cmd("learn",p);until([&]{return phase("armed");});
     }
-    void cc(uint8_t value){auto q=std::atomic_load(&FakeDevice::current);const uint8_t bytes[]{0xb0,7,value};assert(q&&q->capture(bytes,3));}
-    void note(uint8_t value){auto q=std::atomic_load(&FakeDevice::current);const uint8_t bytes[]{0x90,48,value};assert(q&&q->capture(bytes,3));}
+    void cc(uint8_t value){auto q=FakeDevice::current.load();const uint8_t bytes[]{0xb0,7,value};assert(q&&q->capture(bytes,3));}
+    void note(uint8_t value){auto q=FakeDevice::current.load();const uint8_t bytes[]{0x90,48,value};assert(q&&q->capture(bytes,3));}
     void start(){
         cmd("list");
         until([&]{const auto a=view.getProperty("devices",{});return !target("SET_FADER").isVoid()&&a.getArray()&&a.getArray()->size()==1;});

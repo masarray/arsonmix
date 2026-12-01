@@ -245,7 +245,14 @@ public:
         const auto id=request.getProperty("requestId",{});const auto req=id.toString();
         if(!parseToken(id)||req=="0")return;
         const auto action=request.getProperty("action",{}).toString();
-        if(action=="list"){requested_=true;dirty_=true;loadFailed_=false;return;}
+        if(action=="list"){
+            // WebView navigation/reconnect cannot leave a hidden Learn
+            // consuming controller gestures. In-flight durable save owns
+            // its completion and is never rolled back by a list request.
+            if(requested_&&(coordinator_.phase()==LearnPhase::armed||coordinator_.phase()==LearnPhase::candidate))
+                (void)coordinator_.cancel();
+            requested_=true;dirty_=true;loadFailed_=false;return;
+        }
         if(!active())return;
         auto same=[&](const char* k,uint64_t n){return parseToken(request.getProperty(k,{}))==std::optional<uint64_t>{n};};
         if(!same("expectedSessionId",session_)||!same("expectedContextEpoch",context_)||
