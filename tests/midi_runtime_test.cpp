@@ -81,5 +81,24 @@ int main(){
         assert(std::abs(v.a.value-(.6+1./127.))<1e-9&&v.writes==2);
         rr.receive({f,1,5,plus},1,v);assert(rr.setContext(1,2));rr.flush(v);assert(v.writes==2);
     }
+    // Native high-resolution messages share pickup but retain all 14 bits.
+    {
+        Runtime rr;FakePort v;Registry high;
+        Source hi{1,0,7,Family::cc},lo{1,0,39,Family::cc};
+        assert(high.upsert({1,hi,v.fader,Mode::cc14})==Edit::ok);
+        assert(rr.setContext(1,1)&&rr.publish(high,1,1)&&rr.connect(1,1));
+        uint64_t sequence=0;auto event=[&](Source s,uint16_t n){rr.receive({s,1,++sequence,n},1,v);};
+        event(lo,0);rr.flush(v);assert(v.writes==0);
+        event(hi,0);event(hi,32);event(lo,0);rr.flush(v);assert(rr.tracking(hi));
+        const auto accepted=v.a.value;event(lo,1);rr.flush(v);assert(v.a.value>accepted&&v.a.value-accepted<.001);
+        assert(rr.setContext(1,2));rr.receive({lo,1,++sequence,127},2,v);rr.flush(v);assert(v.a.value>accepted&&v.a.value-accepted<.001);
+    }
+    {
+        Runtime rr;FakePort v;Registry high;Source pb{1,0,0,Family::pitchBend};
+        assert(high.upsert({1,pb,v.fader})==Edit::ok);
+        assert(rr.setContext(1,1)&&rr.publish(high,1,1)&&rr.connect(1,1));
+        rr.receive({pb,1,1,0},1,v);rr.receive({pb,1,2,4096},1,v);rr.flush(v);assert(rr.tracking(pb));
+        rr.receive({pb,1,3,16383},1,v);rr.flush(v);assert(v.a.value==1);
+    }
     std::cout<<"MIDI runtime admission, pickup and context contracts PASS\n";
 }

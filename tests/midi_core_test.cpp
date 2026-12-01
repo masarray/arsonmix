@@ -54,5 +54,14 @@ int main(){
     c.add({fader,1,.4},emit);c.add({fader,2,.6},emit);c.flush(emit);
     assert(out.size()==4&&out[3].context==2);
     c.add({fader,2,.9},emit);c.discard();c.flush(emit);assert(out.size()==4);
+    const auto bend=decode({1,1,1,0xe4,127,127});
+    assert(bend&&bend->source.family==Family::pitchBend&&bend->source.channel==4&&bend->source.number==0&&bend->value==16383);
+    Registry hires;
+    Source hi{1,0,7,Family::cc},lo{1,0,39,Family::cc};
+    assert(hires.upsert({1,hi,{1,10,Param::fader},Mode::cc14})==Edit::ok);
+    assert(hires.upsert({2,lo,{1,11,Param::pan}})==Edit::conflict);
+    assert(hires.upsert({2,lo,{1,11,Param::pan}},Conflict::replace)==Edit::ok&&hires.entries().size()==1);
+    assert(!valid(Mapping{3,lo,{1,11,Param::pan},Mode::cc14}));
+    assert(!valid(Mapping{3,bend->source,{1,11,Param::mute}}));
     std::cout<<"MIDI core contracts PASS\n";
 }

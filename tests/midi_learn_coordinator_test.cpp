@@ -64,6 +64,17 @@ int main(){
         rel.tick(183);rel.receive({f,1,3,1},1,184,v);rel.flush(v);
         assert(v.writes==1&&std::abs(v.f.value-(.25+1./127.))<1e-9);
     }
+    // Pitch bend Learn preserves the full native 14-bit value and source.
+    {
+        LearnCoordinator rel;Registry empty;Port v;Source pb{1,0,0,Family::pitchBend};
+        assert(rel.activate(1,1,0,empty)&&rel.attach(1,1));
+        assert(rel.arm(v.fader,{{1,1,0}}));
+        assert(rel.receive({pb,1,1,8192},1,1,v)==R::observing);
+        assert(rel.receive({pb,1,2,8300},1,2,v)==R::pending);
+        assert(rel.complete(*rel.ticket(),true)==CommitResult::applied&&v.writes==0);
+        assert(rel.accepted().entries().front().source==pb);
+        rel.tick(183);assert(rel.arm(v.pan,{{1,1,2}}));
+    }
     // Button release followed by a second held press DURING disk commit:
     // commit must not turn a repeated held message into an extra toggle.
     LearnCoordinator held;Registry empty;Port q;
