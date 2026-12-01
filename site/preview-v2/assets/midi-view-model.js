@@ -13,6 +13,7 @@
       BigInt(raw.sequence)<=BigInt(old.sequence)||
       (raw.session===old.session&&(BigInt(raw.revision)<BigInt(old.revision)||BigInt(raw.context)<BigInt(old.context)))||
       !phases.includes(raw.phase)||!label(raw.target)||!label(raw.message))return old;
+   if(raw.bankEnabled!==undefined&&(typeof raw.bankEnabled!=="boolean"||!Number.isInteger(raw.bankPage)||!Number.isInteger(raw.bankCount)||raw.bankCount<0||raw.bankCount>2048||raw.bankPage<0||raw.bankPage>=Math.max(1,raw.bankCount)))return old;
    if(!Array.isArray(raw.devices)||raw.devices.length>16||!Array.isArray(raw.targets)||raw.targets.length>2048||!Array.isArray(raw.mappings)||raw.mappings.length>2048)return old;
    const unique=a=>new Set(a.map(x=>x.id)).size===a.length;
    if(!raw.devices.every(d=>d&&id(d.id)&&d.id!=="0"&&label(d.label)&&typeof d.connected==="boolean"&&typeof d.enabled==="boolean")||!unique(raw.devices))return old;

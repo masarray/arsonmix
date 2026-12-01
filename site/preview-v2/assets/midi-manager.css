@@ -63,3 +63,7 @@
 }
 
 .am-midi-panel [hidden]{display:none!important}
+
+/* Compact surface navigation; preserve existing manager width. */
+.am-midi-device-row [aria-label="Previous bank"],.am-midi-device-row [aria-label="Next bank"]{min-width:24px;width:24px;padding:0}
+.am-midi-device-row [aria-label="Banked surface"]{min-width:44px}

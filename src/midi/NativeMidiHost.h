@@ -132,7 +132,7 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
             const auto result=coordinator_.complete(*r->ticket,r->ok);submitted_.reset();
             if(result==CommitResult::stale&&loadedUuid_==wantedUuid_)(void)coordinator_.reconcile(session_,context_);
             const bool ok=result==CommitResult::applied||result==CommitResult::stale;
-            if(ok){rebuildFixed();if(bankMode_)bump();}
+            if(ok){const auto before=fixedMapped_;rebuildFixed();if(bankMode_&&before!=fixedMapped_)coordinator_.invalidateBankedSources();}
             note(ok?"Mapping saved.":"Mapping not saved. Previous assignment preserved.");
             ack(editRequest_,ok,message_);editRequest_.clear();
         }else if(r->uuid==wantedUuid_&&r->session==session_){

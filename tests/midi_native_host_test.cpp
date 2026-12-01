@@ -26,9 +26,15 @@ struct Engine {
     using MidiChannelId=uint64_t;
     MixerScalar scalar{1,2,3,1,0,false,false,false};unsigned writes=0;
     uint64_t channel=UINT64_MAX;
+    bool surface=false;std::array<MixerScalar,8> extra{};
+    uint64_t lastWrite=0;
     uint64_t dryRoutingLabEpoch()const{return scalar.epoch;}
     uint64_t outputArmRevision()const{return scalar.graph;}
-    std::optional<MixerScalar> nativeMidiScalar(uint64_t id){return id==channel?std::optional<MixerScalar>{scalar}:std::nullopt;}
+    std::optional<MixerScalar> nativeMidiScalar(uint64_t id){
+        if(id==channel)return scalar;
+        if(surface&&id>=1&&id<=8){auto s=extra[id-1];s.epoch=scalar.epoch;s.graph=scalar.graph;s.roster=scalar.roster;return s;}
+        return {};
+    }
     bool globalFx=false,slotFx=false,mainRole=false;uint64_t insert=0;size_t slot=0;
     std::optional<MixerScalar> nativeMidiFxScalar(uint64_t id,Param p,uint64_t i){
         if(id!=channel)return {};
@@ -47,8 +53,10 @@ struct Engine {
         ++writes;scalar.rackBypassed=bypass;return true;
     }
     bool setNativeInputMix(uint64_t ep,uint64_t rev,uint64_t id,float g,float p){
-        if(ep!=scalar.epoch||rev!=scalar.graph||id!=channel)return false;
-        ++writes;scalar.gain=g;scalar.pan=p;return true;
+        if(ep!=scalar.epoch||rev!=scalar.graph)return false;
+        auto* s=id==channel?&scalar:surface&&id>=1&&id<=8?&extra[id-1]:nullptr;
+        if(!s)return false;
+        ++writes;lastWrite=id;s->gain=g;s->pan=p;return true;
     }
     bool setNativeBusMix(uint64_t ep,uint64_t rev,uint64_t id,float g,float p){return setNativeInputMix(ep,rev,id,g,p);}
     bool setNativeInputMuteSolo(uint64_t ep,uint64_t rev,uint64_t id,bool m,bool s){
@@ -68,7 +76,9 @@ static juce::var snapshot(Engine& e){
     if(e.scalar.rackBypassAvailable)put(row,"fxRackBypassed",e.scalar.rackBypassed);
     if(e.insert){auto fx=object();put(fx,"id","g5c-"+token(e.insert));put(fx,"name","Test FX");put(fx,"bypassed",e.slotFx);
         juce::Array<juce::var> list;list.add(fx);put(row,"inserts",juce::var(list));}
-    juce::Array<juce::var> rows;rows.add(row);put(g,"channels",juce::var(rows));
+    juce::Array<juce::var> rows;rows.add(row);
+    if(e.surface)for(uint64_t i=1;i<=8;++i){auto x=object();put(x,"id",token(i));put(x,"name","Input "+token(i));put(x,"role","INPUT");rows.add(x);}
+    put(g,"channels",juce::var(rows));
     put(o,"graph",g);put(o,"device",d);put(o,"mixerSession",s);return o;
 }
 struct Rig {
@@ -219,6 +229,26 @@ int main(){
         assert(!r.e.globalFx&&r.e.writes==0);
         r.note(127);r.tick();assert(r.e.globalFx&&r.e.writes==1&&!r.e.slotFx&&!r.e.scalar.rackBypassed);
         r.note(0);r.tick();r.note(127);r.tick();assert(!r.e.globalFx&&r.e.writes==2);
+    }
+    // Banked surface uses the ordered accepted inputs, not a fixed channel
+    // ordinal. Page changes fence queued input; partial bank has one slot.
+    {
+        Rig r(home);r.uuid="aaaaaaaa-cccc-4ccc-8ddd-eeeeeeeeeeee";r.e.surface=true;r.start();
+        auto page=[&](int n){auto p=object();put(p,"page",n);put(p,"enabled",true);r.cmd("bank",p);r.until([&]{return bool(r.view.getProperty("bankEnabled",false))&&int(r.view.getProperty("bankPage",{}))==n;});};
+        auto slot=[&](int n){const auto targets=r.view.getProperty("targets",{});for(const auto& t:*targets.getArray())if(int(t.getProperty("bankSlot",0))==n&&t.getProperty("operation",{}).toString()=="SET_FADER"&&bool(t.getProperty("admitted",false)))return t.getProperty("id",{});return juce::var{};};
+        page(0);assert(int(r.view.getProperty("bankCount",{}))==2&&!slot(8).isVoid());
+        auto learn=object();put(learn,"target",slot(1));put(learn,"mode",1);r.cmd("learn",learn);r.until([&]{return r.phase("armed");});
+        r.cc(1);r.cc(1);r.until([&]{return r.mappings()==1&&r.phase("idle");});
+        r.now+=200;r.tick();r.cc(1);r.cc(1);r.tick();assert(r.e.writes==1&&r.e.lastWrite==r.e.channel);
+        // Old queued input cannot operate page 2.
+        r.cc(1);page(1);assert(slot(2).isVoid()&&r.e.writes==1);
+        r.cc(1);r.tick();assert(r.e.writes==2&&r.e.lastWrite==8);
+        r.host.shutdown();
+    }
+    {
+        Rig r(home);r.uuid="aaaaaaaa-cccc-4ccc-8ddd-eeeeeeeeeeee";r.e.surface=true;r.start();
+        assert(r.mappings()==1&&bool(r.view.getProperty("bankEnabled",false)));
+        r.cc(1);r.tick();assert(r.e.lastWrite==r.e.channel);
     }
     // Portable export/import uses the same strict codec and never overwrites
     // an existing local mapping store or authorizes automatic driver opening.

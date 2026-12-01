@@ -95,6 +95,7 @@ public:
     }
     Target learningTarget()const noexcept{return learn_.target();}
     bool tracking(Source source)const noexcept{return runtime_.tracking(source);}
+    void invalidateBankedSources()noexcept{for(const auto& m:accepted().entries())if(m.target.banked)runtime_.invalidate(m.source);}
     uint64_t statusRevision()const noexcept{return runtime_.statusRevision();}
     bool detach(uint64_t binding,uint64_t generation)noexcept{
         auto* p=endpoint(binding);

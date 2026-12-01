@@ -132,6 +132,7 @@ public:
         if(!ep||ep->generation!=generation)return false;
         resetEndpoint(binding);*ep={};return true;
     }
+    void invalidate(Source source) noexcept {resetSource(source);}
     void primeReleased(Source source) noexcept {
         const auto it=std::lower_bound(slots_.begin(),slots_.end(),key(source),
             [](const Slot& a,const auto& k){return key(a.map.source)<k;});
