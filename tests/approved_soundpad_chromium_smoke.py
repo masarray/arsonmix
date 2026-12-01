@@ -33,6 +33,16 @@ def exercise(browser,out,evidence,width,height):
     page.locator("#tracks .strip").first.wait_for(state="visible")
     page.evaluate("document.fonts.ready")
     assert page.locator(".sp-bank [title], .sp-menu [title]").count()==0
+    # A plain custom tab stop in the assembled mixer needs the same
+    # authored keyboard focus treatment as a native HTML control.
+    viewport=page.locator("#viewport")
+    page.keyboard.press("Tab")
+    viewport.focus()
+    assert viewport.evaluate("""e=>{
+        const style=getComputedStyle(e);
+        return document.activeElement===e&&e.matches(':focus-visible')&&
+            style.outlineStyle==='solid'&&style.outlineColor==='rgb(158, 221, 236)';
+    }""")
     before=geometry(page)
     assert abs(before["strip"]-before["main"])<=1.2,(width,before)
     page.screenshot(path=str(evidence/f"mixer-before-{width}.png"))
@@ -66,6 +76,7 @@ def exercise(browser,out,evidence,width,height):
     assert page.locator(".sp-bank [title], .sp-menu [title]").count()==0
     for key,kind in [(mute,"mute"),(solo,"solo")]:
         key.click()
+        assert key.evaluate("e=>getComputedStyle(e).outlineStyle")=="none"
         assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadSwitch",channel="22",deviceEpoch="9",graphRevision="31",kind=kind,enabled=True)
         assert key.get_attribute("aria-pressed")=="false"
         state["fader"][kind]=True
@@ -166,10 +177,11 @@ def exercise(browser,out,evidence,width,height):
         for(const p of props)if(sx[p]!==sy[p])diffs.push([s,p,sx[p],sy[p]]);
       }return diffs;}""")
     assert not parity,(width,height,parity)
-    assert page.locator(".sp-pad:visible").count()==8
+    page.wait_for_function("()=>parseFloat(document.querySelector('.sp-pad-matrix').style.getPropertyValue('--pad-size'))>0")
+    assert page.locator(".sp-pad:visible").count()>=8
     assert page.locator(".sp-bank .sp-status").count()==0
     assert page.locator(".sp-pad-matrix").evaluate("e=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==2
-    assert page.locator(".sp-pad-matrix").evaluate("e=>getComputedStyle(e).gridTemplateRows.split(' ').length")==4
+    assert page.locator(".sp-pad-matrix").evaluate("e=>getComputedStyle(e).gridTemplateRows.split(' ').length")>=4
     square=page.evaluate("""()=>{const g=document.querySelector('.sp-grid').getBoundingClientRect(),p=[...document.querySelectorAll('.sp-pad:not([hidden])')];
       const rects=p.map(e=>e.getBoundingClientRect()),size=rects[0].width;
       const faces=p.map(e=>e.querySelector('.sp-face').getBoundingClientRect());
@@ -179,12 +191,12 @@ def exercise(browser,out,evidence,width,height):
         faces:faces.every(r=>Math.abs(r.width-r.height)<.6&&r.width>0),
         contained:rects.every(r=>r.left>=g.left&&r.right<=g.right&&r.top>=g.top&&r.bottom<=g.bottom),
         centered:Math.abs((rects[0].left+rects[1].right)/2-(g.left+g.right)/2)<1 &&
-          Math.abs(rects[0].top-g.top-4)<1,
-        fit:Math.abs(size-Math.min((g.width-8-4)/2,(g.height-8-12)/4))<1};}""")
-    assert square["cols"]==2 and square["rows"]==4 and square["square"] and square["faces"] and square["contained"] and square["centered"] and square["fit"],(width,height,square)
+          Math.abs(rects[0].top-g.top-1)<1,
+        fit:Math.abs(size-Math.min((g.width-2-4)/2,(g.height-2-12)/4))<1 && rows.length===Math.min(8,Math.floor((g.height-2+4+.01)/(size+4)))};}""")
+    assert square["cols"]==2 and square["rows"]>=4 and square["square"] and square["faces"] and square["contained"] and square["centered"] and square["fit"],(width,height,square)
     pad=page.locator('.sp-pad[data-pad="0"]')
     pad.scroll_into_view_if_needed()
-    page.wait_for_function("""()=>{const e=document.querySelector('.sp-pad[data-pad="0"] .sp-emission');return e&&Math.abs(Number(getComputedStyle(e).opacity)-.86)<.01}""")
+    page.wait_for_function("""()=>{const e=document.querySelector('.sp-pad[data-pad="0"] .sp-emission');return e&&Math.abs(Number(getComputedStyle(e).opacity)-.1892)<.01}""")
     material=pad.evaluate("""e=>{const c=e.querySelector('.sp-cap'),f=e.querySelector('.sp-face'),l=e.querySelector('.sp-emission');
       return {aspect:e.offsetWidth/e.offsetHeight,gradient:getComputedStyle(l).backgroundImage,
         capShadow:getComputedStyle(c).boxShadow,faceShadow:getComputedStyle(f).boxShadow,
@@ -192,11 +204,13 @@ def exercise(browser,out,evidence,width,height):
     assert .97<=material["aspect"]<=1.03 and material["glaze"] and material["grain"],material
     assert material["gradient"].count("radial-gradient")==2 and "linear-gradient" in material["gradient"],material
     assert material["capShadow"]!="none" and material["faceShadow"]!="none",material
+    assert page.locator('.sp-pad[data-pad="15"] .sp-face').evaluate("e=>getComputedStyle(e).backgroundImage.includes('rgb(255, 255, 255)')"), "Empty silicone must have white base material"
     assert pad.locator('.sp-label').evaluate('e=>e.scrollWidth<=e.clientWidth'), 'Sample label must remain readable inside the cap'
     page.screenshot(path=str(evidence/f"mixer-docked-{width}.png"))
     rect=pad.bounding_box()
     page.mouse.move(rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2)
     page.mouse.down()
+    assert pad.evaluate("e=>getComputedStyle(e).outlineStyle")=="none"
     page.wait_for_function("""()=>{const e=document.querySelector('.sp-pad[data-pad="0"] .sp-cap');return Math.abs(new DOMMatrixReadOnly(getComputedStyle(e).transform).m42-1.8)<.1}""")
     command=page.evaluate("()=>window.__padActions.filter(a=>a.action==='soundPadTrigger').at(-1)")
     assert command and command["pad"]==0 and command["epoch"]=="1" and command["generation"]=="1",command
@@ -205,6 +219,7 @@ def exercise(browser,out,evidence,width,height):
     assert pad.get_attribute("aria-pressed")=="false", "Pointer state must not fabricate playback"
     page.screenshot(path=str(evidence/f"mixer-pressed-{width}.png"))
     page.mouse.up()
+    assert page.evaluate("()=>window.__padActions.filter(a=>a.action==='soundPadTrigger').length")==1
     page.evaluate("a=>window.__nativeListeners.get('arMixSoundPadAck')(a)",dict(requestId=command["requestId"],ok=True,sequence="21"))
     state.update(revision="7",routed=True,applied="21")
     state["pads"][0].update(active=True,lastTrigger="21")
@@ -241,14 +256,17 @@ def exercise(browser,out,evidence,width,height):
     while not last.is_visible():
         assert next_page.is_enabled()
         next_page.click()
-    assert page.locator(".sp-pad:visible").count()==8
+    assert 1<=page.locator(".sp-pad:visible").count()<=square["rows"]*2
     assert abs(last.bounding_box()["width"]-square["size"])<1
     page.screenshot(path=str(evidence/f"mixer-page2-{width}.png"))
-    page.locator('.sp-pad[data-pad="8"]').click()
-    page8=page.evaluate("()=>window.__padActions.filter(a=>a.action==='soundPadTrigger').at(-1)")
-    assert page8["pad"]==8 and page8["generation"]=="9",page8
     last.click()
     assert page.evaluate("()=>window.__padActions.at(-1)") == dict(action="soundPadLoad",pad=15)
+    page8pad=page.locator('.sp-pad[data-pad="8"]')
+    while not page8pad.is_visible():
+        page.get_by_role('button',name='Previous pad page').click()
+    page8pad.click()
+    page8=page.evaluate("()=>window.__padActions.filter(a=>a.action==='soundPadTrigger').at(-1)")
+    assert page8["pad"]==8 and page8["generation"]=="9",page8
     prev_page=page.get_by_role("button",name="Previous pad page")
     while not pad.is_visible():
         assert prev_page.is_enabled()
@@ -296,8 +314,8 @@ def main():
     with tempfile.TemporaryDirectory() as tmp,sync_playwright() as p:
         out=Path(tmp)/"native";bundle.stage(out)
         browser=p.chromium.launch()
-        for width,height in [(1100,930),(1366,768),(900,700)]:
+        for width,height in [(1100,930),(1366,768),(900,700),(1666,896)]:
             exercise(browser,out,evidence,width,height)
         browser.close()
-    print("SoundPad assembled GUI: preserved channel/MAIN widths, 8 square pads (2x4), 16 assignments, stereo unity visual parity, material layers, trigger/ACK and empty-load PASS")
+    print("SoundPad assembled GUI: preserved channel/MAIN widths, adaptive two-column square pads, 16 assignments, stereo unity visual parity, material layers, trigger/ACK and empty-load PASS")
 if __name__=="__main__": main()

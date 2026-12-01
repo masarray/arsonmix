@@ -19,6 +19,7 @@ function context(track,slot){
 }
 const root=document.createElement("div");root.id="mxNativeKeyControlHost";root.hidden=true;
 Object.assign(root.style,{position:"fixed",left:"0",top:"0",width:"716px",height:"302px",zIndex:"9000"});
+root.addEventListener("contextmenu",event=>event.preventDefault());
 document.body.append(root);
 let active=null,serial=0;
 function close(){const a=active;active=null;if(a)clearInterval(a.timer);root.replaceChildren();root.hidden=true;}
@@ -64,7 +65,7 @@ function open(track,slot){
  const c=context(track,slot);if(!c)return false;
  close();
  const frame=document.createElement("iframe");
- frame.title="KeyControl";frame.src="assets/keycontrol-native.html";
+ frame.setAttribute("aria-label","KeyControl");frame.src="assets/keycontrol-native.html";
  Object.assign(frame.style,{width:"100%",height:"100%",border:"0",display:"block",visibility:"hidden"});
  const a={track,slot,binding:c.binding,frame,frameReady:false,snapshot:null,desired:null,intentSequence:0,
  read:null,write:null,powerPending:null,lastRead:0,opened:performance.now(),timer:null};

@@ -102,6 +102,20 @@ with tempfile.TemporaryDirectory() as tmp:
             before=panel.bounding_box();master=direct.locator("#panel").bounding_box()
             assert before["width"]==master["width"]==680 and before["height"]==master["height"],(before,master)
             assert ImageChops.difference(panel_pixels(panel),panel_pixels(direct.locator("#panel"))).getbbox() is None,"hardware face pixel mismatch"
+            assert page.locator("#mxNativeKeyControlHost iframe").get_attribute("title") is None
+            assert frame.locator("[title]").count()==0
+            panel.evaluate("""panel => {
+                const doc = panel.ownerDocument;
+                doc.defaultView.keyControlContextMenus = [];
+                doc.addEventListener('contextmenu', event =>
+                    doc.defaultView.keyControlContextMenus.push(event.defaultPrevented));
+            }""")
+            for selector in (".titlebar", "#sharp", "#wheel", "#bypass"):
+                frame.locator(selector).click(button="right")
+            assert panel.evaluate("panel => panel.ownerDocument.defaultView.keyControlContextMenus")==[True]*4
+            assert page.evaluate("testPeer.writes()")==[]
+            assert frame.locator("#readout").inner_text()=="0"
+            assert frame.locator("#bypass").get_attribute("aria-pressed")=="true"
             # Deliver a polling correction after the editor has stepped but
             # before its postMessage reaches the host. The next click must
             # increment the local intent, even while readback stays at zero.
@@ -177,6 +191,7 @@ with tempfile.TemporaryDirectory() as tmp:
             page.wait_for_function("document.querySelector('#mxNativeKeyControlHost iframe').contentDocument.querySelector('#readout').textContent==='0'")
             frame.locator("#bypass").click()
             page.wait_for_function("document.querySelector('#mxNativeKeyControlHost iframe').contentDocument.querySelector('#bypass').dataset.fxState==='off'")
+            assert frame.locator("[title]").count()==0
             frame.locator("#bypass").click()
             page.wait_for_function("document.querySelector('#mxNativeKeyControlHost iframe').contentDocument.querySelector('#bypass').dataset.fxState==='on'")
             page.evaluate("testPeer.rack(true)")

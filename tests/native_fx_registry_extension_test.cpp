@@ -549,6 +549,13 @@ static void verifyEnhancerNativeInsert() {
     using namespace armix::builtin_fx;
     const auto* d=findNativeBuiltInFx(EnhancerProcessor::catalogIdentity);
     assert(d&&d->showInPicker);
+    // A missing legacy ID must not claim a later durable owner's token.
+    using Lease=armix::mixer::LiveChannelFxGraph::FxInstance;
+    const auto durable="g5c-"+juce::String(static_cast<juce::int64>(Lease::nextId.load()));
+    Lease::reserveRestoredInstanceId(durable);
+    Lease legacy(d->prepare(48000.,128,nullptr,0),d->id,d->name,128);
+    Lease restored(d->prepare(48000.,128,nullptr,0),d->id,d->name,128,durable);
+    assert(legacy.instanceId!=restored.instanceId&&restored.instanceId==durable);
     assert(!d->prepare(32000.,128,nullptr,0));
     assert(!d->prepare(48000.,15,nullptr,0));
     for(double rate:{44100.,48000.,96000.,192000.}){

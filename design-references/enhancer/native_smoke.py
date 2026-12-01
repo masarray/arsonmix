@@ -94,6 +94,15 @@ with tempfile.TemporaryDirectory() as tmp:
    page.wait_for_function("document.getElementById('mxNativeEnhancerHost').shadowRoot.querySelector('#amount output')?.textContent==='100%'")
    page.evaluate("fixture.fx.id='g5c-43'")
    page.wait_for_function("document.getElementById('mxNativeEnhancerHost').hidden")
+   # A saved logical workspace has no physical owner or PCM meter.
+   page.evaluate("""()=>{const f=fixture;f.view.admitted=false;f.view.logical=true;f.view.workspaceToken="saved-workspace";f.view.device.epoch="0";f.fx.id="logical:workspace:10:42:0";let amount=f.params().amount,rev=0;const hash=()=>String(rev+1).repeat(64);window.__JUCE__.backend.emitEvent=(event,r)=>{f.events.push(r);if(r.deviceEpoch!=="0"||r.workspaceToken!=="saved-workspace")throw Error("wrong logical authority");const snapshot={instance:"42",epoch:"10",revision:String(rev),params:{...f.params(),amount},stateHash:hash(),...(r.includePresets?{presets:PRESETS}: {})};if(r.action==="nativeEnhancerSet"){if(r.command.stateHash!==hash()||r.command.instance!=="42"||r.command.epoch!=="10"||r.command.baseRevision!==String(rev))throw Error("stale logical state");amount=r.command.params.amount;rev++;snapshot.params.amount=amount;snapshot.revision=String(rev);snapshot.stateHash=hash();}queueMicrotask(()=>f.listeners[r.action==="nativeEnhancerSet"?"arMixBuiltinEnhancerAck":"arMixBuiltinEnhancerSnapshot"]({...r,ok:true,snapshot}));};}""".replace("PRESETS",json.dumps(manifest["presets"])))
+   assert page.evaluate("ArSonMixNativeEnhancer.open(fixture.track,0)")
+   page.wait_for_function("document.getElementById('mxNativeEnhancerHost').shadowRoot.querySelector('#amount output')?.textContent==='100%'")
+   host.locator("#amount button").press("Home")
+   page.wait_for_function("document.getElementById('mxNativeEnhancerHost').shadowRoot.querySelector('#amount output')?.textContent==='0%'")
+   page.wait_for_function("fixture.events.some(e=>e.action==='nativeEnhancerSet'&&e.workspaceToken==='saved-workspace')")
+   before=page.evaluate("fixture.events.length");page.wait_for_timeout(180);assert page.evaluate("fixture.events.length")==before
+   host.locator("#close").click();assert host.is_hidden()
    assert not errors,errors
    browser.close()
  finally:server.shutdown()

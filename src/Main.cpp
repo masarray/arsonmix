@@ -6825,12 +6825,13 @@ private:
             r.rawInstance.toString()):armix::mixer::LiveChannelFxGraph::InstanceLease{};
     }
     void emitEnhancerReply(const char* event,const armix::builtin_fx::NativeFxControlRequest& r,
-                            bool ok,juce::var payload={}) {
+                            bool ok,juce::var payload={},juce::var workspace={}) {
         auto o=std::make_unique<juce::DynamicObject>();
         o->setProperty("requestId",r.request);o->setProperty("channelId",r.rawChannel.toString());
         o->setProperty("deviceEpoch",r.rawEpoch.toString());o->setProperty("graphRevision",r.rawRevision.toString());
         o->setProperty("instanceId",r.rawInstance.toString());o->setProperty("slot",r.slot);
         o->setProperty("ok",ok);if(!payload.isVoid())o->setProperty("snapshot",payload);
+        if(!workspace.isVoid())o->setProperty("workspaceToken",workspace);
         if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,juce::var(o.release()));
     }
     void servicePendingNativeEnhancer() {
@@ -11258,7 +11259,51 @@ private:
         }
         if(action=="nativeEnhancerSnapshot"||action=="nativeEnhancerSet") {
             using namespace armix::builtin_fx;
-            const auto request=NativeFxControlRequest::parse(args,LiveDryRoutingLab::maxFxPerLane);
+            const auto request=NativeFxControlRequest::parse(args,LiveDryRoutingLab::maxFxPerLane,true);
+            if(request.unbound){
+                // Unpublished CONTROL owner only. No fake PCM/meter or device admission.
+                const bool read=action=="nativeEnhancerSnapshot";
+                const auto* event=read?"arMixBuiltinEnhancerSnapshot":"arMixBuiltinEnhancerAck";
+                const auto workspace=args.getProperty("workspaceToken",{});
+                const auto reject=[&]{emitEnhancerReply(event,request,false,{},workspace);};
+                if(!request.valid||request.epoch!=0||mixerSessionWorker_.busy()||logicalMixer_.readOnly()||
+                   deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_)return reject();
+                armix::session::StoredInsert saved;
+                auto offline=openLogicalBuiltinFx(args,saved,EnhancerProcessor::catalogIdentity);
+                auto* proc=dynamic_cast<EnhancerProcessor*>(offline.get());
+                if(!proc||!proc->isReady())return reject();
+                juce::MemoryBlock before;proc->getStateInformation(before);
+                if(before.isEmpty())return reject();
+                const auto hash=juce::SHA256(before).toHexString();
+                // Logical identity is channel + workspace graph + exact slot token.
+                // State hash is the durable compare-and-swap guard across edits.
+                const auto pack=[&](std::uint64_t revision,const juce::String& stateHash,bool presets){
+                    auto snapshot=enhancer::bridge::snapshot(*proc,presets);auto* o=snapshot.getDynamicObject();
+                    o->setProperty("instance",request.rawChannel);o->setProperty("epoch",request.rawRevision);
+                    o->setProperty("revision",enhancer::bridge::decimal(revision));o->setProperty("stateHash",stateHash);
+                    return snapshot;
+                };
+                if(read)return emitEnhancerReply(event,request,true,pack(0,hash,true),workspace);
+                const auto cmd=args.getProperty("command",{});std::uint64_t base=0;
+                enhancer::Parameters params;
+                if(cmd.getProperty("instance",{})!=request.rawChannel||cmd.getProperty("epoch",{})!=request.rawRevision||
+                   cmd.getProperty("stateHash",{}).toString()!=hash||
+                   !enhancer::bridge::decimal(cmd.getProperty("baseRevision",{}),base)||
+                   base==std::numeric_limits<std::uint64_t>::max()||
+                   !enhancer::bridge::decodeParams(cmd.getProperty("params",{}),params)||
+                   !proc->queue({proc->epoch(),proc->revision()+1,params}))return reject();
+                proc->consumeRealtimeEdits();enhancer::Control::Ack ack{};
+                if(!proc->pollAck(ack)||!ack.applied)return reject();
+                juce::MemoryBlock bytes;proc->getStateInformation(bytes);if(bytes.isEmpty())return reject();
+                auto snapshot=pack(base+1,juce::SHA256(bytes).toHexString(),false);
+                auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+                auto done=[safe,request,workspace,snapshot](juce::String error){
+                    if(safe)safe->emitEnhancerReply("arMixBuiltinEnhancerAck",request,error.isEmpty(),
+                        error.isEmpty()?snapshot:juce::var{},workspace);
+                };
+                if(!logicalMixer_.saveFx(std::move(saved),std::move(bytes),done))done("Offline Enhancer save failed");
+                return;
+            }
             auto owner=enhancerLease(request);
             auto* proc=owner?dynamic_cast<EnhancerProcessor*>(owner->processor.get()):nullptr;
             if(proc&&!proc->isReady())proc=nullptr;

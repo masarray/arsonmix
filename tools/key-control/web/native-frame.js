@@ -39,6 +39,8 @@ function sync(n,correct){
  }
 }
 const power=document.querySelector("#bypass");
+for(const item of panel.querySelectorAll("[title]"))item.removeAttribute("title");
+document.addEventListener("contextmenu",event=>event.preventDefault(),true);
 function setAvailable(value){
  available=value;
  for(const id of ["flat","sharp","reset"])document.getElementById(id).disabled=!available;
@@ -65,7 +67,7 @@ window.addEventListener("message",e=>{
   const state=m.power==="ON"?"on":"off";
   power.dataset.fxState=state;
   power.setAttribute("aria-pressed",String(m.power==="ON"));
-  power.title=({ON:"Bypass KeyControl",SLOT:"Enable KeyControl",RACK:"FX Rack bypassed",GLOBAL:"Global FX bypassed",UNAVAILABLE:"KeyControl unavailable"})[m.power]||"KeyControl unavailable";
+  power.setAttribute("aria-label",({ON:"Bypass KeyControl",SLOT:"Enable KeyControl",RACK:"FX Rack bypassed",GLOBAL:"Global FX bypassed",UNAVAILABLE:"KeyControl unavailable"})[m.power]||"KeyControl unavailable");
   power.disabled=!available||m.powerPending===true||!["ON","SLOT"].includes(m.power);
   panel.classList.toggle("bypassed",m.power!=="ON");
  }
@@ -85,6 +87,6 @@ header.addEventListener("pointermove",e=>{
  moving.x=e.screenX;moving.y=e.screenY;
 });
 for(const name of ["pointerup","pointercancel","lostpointercapture"])header.addEventListener(name,()=>moving=null);
-document.addEventListener("pointerdown",()=>send("raise"),true);
+document.addEventListener("pointerdown",e=>{if(e.button===0)send("raise");},true);
 send("ready");
 })();

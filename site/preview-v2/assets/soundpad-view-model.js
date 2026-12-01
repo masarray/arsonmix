@@ -25,7 +25,7 @@
  const taper=Object.freeze([[-60,0],[-48,15],[-36,27],[-24,39],[-12,54],[-6,65],[0,77],[6,92],[10,100]]);
  function convert(v,from,to){v=Math.max(taper[0][from],Math.min(taper.at(-1)[from],Number(v)));for(let i=1;i<taper.length;i++){const a=taper[i-1],b=taper[i];if(v<=b[from])return a[to]+(v-a[from])*(b[to]-a[to])/(b[from]-a[from]);}return taper.at(-1)[to];}
  const toTravel=db=>convert(db,0,1),fromTravel=pct=>convert(pct,1,0);
- function geometry(width,height,total=16){const gap=4,min=49;const cols=Math.max(1,Math.min(4,Math.floor((width+gap)/(min+gap))));const size=Math.max(1,(width-(cols-1)*gap)/cols);const rows=Math.max(1,Math.floor((height+gap)/(size+gap)));return {cols,capacity:Math.min(total,cols*rows)};}
+ function geometry(width,height,total=16){const gap=4,cols=2;const size=Math.max(0,Math.min((width-gap)/2,(height-3*gap)/4));const rows=size>0?Math.max(1,Math.min(Math.ceil(total/cols),Math.floor((height+gap+.01)/(size+gap)))):0;return {cols,rows,size,capacity:Math.min(total,cols*rows)};}
  function faderIntent(model,db){const f=model.fader;return f.channel!=="0"&&Number.isFinite(db)&&db>=-60&&db<=10?{action:"soundPadFader",channel:f.channel,deviceEpoch:f.deviceEpoch,graphRevision:f.graphRevision,db}:null;}
  function switchIntent(model,kind){const f=model.fader;if(f.channel==="0"||!["mute","solo","pfl"].includes(kind)||kind==="pfl"&&(!f.pflAvailable||!f.pflSettled))return null;
    return {action:"soundPadSwitch",channel:f.channel,deviceEpoch:f.deviceEpoch,graphRevision:f.graphRevision,kind,enabled:!(kind==="pfl"?f.pflApplied:f[kind])};
