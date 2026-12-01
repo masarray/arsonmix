@@ -61,18 +61,22 @@ struct Target {
     uint64_t actionId=0; // explicit pad number, one-based; no FX-slot alias
     ShowIdentity show{};
     bool selected=false; // explicit surface-selected channel, not a saved ChannelId
+    bool focused=false; // catalog-relative FX parameter on an explicitly pinned instance
     bool operator==(const Target& b) const noexcept {
-        return session==b.session && channel==b.channel && param==b.param && insert==b.insert && banked==b.banked && edge==b.edge && destination==b.destination && fx==b.fx && actionId==b.actionId && show==b.show && selected==b.selected;
+        return session==b.session && channel==b.channel && param==b.param && insert==b.insert && banked==b.banked && edge==b.edge && destination==b.destination && fx==b.fx && actionId==b.actionId && show==b.show && selected==b.selected && focused==b.focused;
     }
 };
 inline bool triggerParam(Param p)noexcept{return p==Param::soundPadTrigger||p==Param::playerPlay||p==Param::playerPause||p==Param::playerStop||p==Param::playerNext||p==Param::panic||p==Param::streamArm||p==Param::streamDisarm||p==Param::showRecall;}
 inline bool binary(Param p) noexcept {return triggerParam(p)|| p==Param::mute||p==Param::solo||p==Param::fxRackBypass||p==Param::fxSlotBypass||p==Param::globalFxBypass||p==Param::sendEnabled||p==Param::fxParameterToggle;}
 inline bool send(Param p)noexcept{return p==Param::sendGain||p==Param::sendEnabled;}
 inline bool fxParameter(Param p)noexcept{return p==Param::fxParameter||p==Param::fxParameterToggle;}
-inline bool surfaceRelative(const Target& t)noexcept{return t.banked||t.selected;}
+enum class Layer : uint8_t { fixed, bank, selected, focused };
+inline Layer layer(const Target& t)noexcept{return t.banked?Layer::bank:t.selected?Layer::selected:t.focused?Layer::focused:Layer::fixed;}
+inline bool surfaceRelative(const Target& t)noexcept{return layer(t)!=Layer::fixed;}
 inline bool valid(Target t) noexcept {
     if(t.param==Param::showRecall){if(!validShowIdentity(t.show))return false;}
     else if(t.show!=ShowIdentity{})return false;
+    if(t.focused)return t.session&&t.channel==1&&!t.banked&&!t.selected&&!t.insert&&!t.edge&&!t.destination&&!t.actionId&&t.show==ShowIdentity{}&&fxParameter(t.param)&&t.fx.valid();
     if(t.selected)return t.session&&t.channel==1&&!t.banked&&!t.insert&&!t.edge&&!t.destination&&!t.actionId&&t.fx.empty()&&t.show==ShowIdentity{}&&
         (t.param==Param::fader||t.param==Param::pan||t.param==Param::mute||t.param==Param::solo);
     if(triggerParam(t.param))return t.session&&t.channel&&!t.banked&&!t.insert&&!t.edge&&!t.destination&&t.fx.empty()&&(t.param==Param::soundPadTrigger?t.actionId>=1&&t.actionId<=64:t.actionId==0);
@@ -171,6 +175,16 @@ inline bool valid(const Mapping& m) noexcept {
         (m.source.family==Family::cc||(m.source.family==Family::note?binary(m.target.param):!binary(m.target.param)))&&valid(m.mode)&&valid(m.response)&&(!binary(m.target.param)||m.response==Response{})&&
         (m.mode==Mode::pickup||(m.source.family==Family::cc&&!binary(m.target.param)&&(m.mode!=Mode::cc14||m.source.number<32)));
 }
+// Reuse a physical control across exclusive surface layers, never fan-out.
+inline bool mappingOverlaps(const Mapping& a,const Mapping& b)noexcept{
+    if(a.target==b.target)return true;
+    if(surfaceRelative(a.target)&&surfaceRelative(b.target)&&layer(a.target)!=layer(b.target))return false;
+    const auto companion=[](const Mapping& high,const Mapping& other){
+        auto s=high.source;s.number=static_cast<uint8_t>(s.number+32);
+        return high.mode==Mode::cc14&&s==other.source;
+    };
+    return a.source==b.source||companion(a,b)||companion(b,a);
+}
 enum class Edit { ok, invalid, conflict, full, missing };
 enum class Conflict { reject, replace };
 class Registry {
@@ -183,10 +197,7 @@ public:
     // M1 fixed one-to-one; intentional fan-out deferred rather than silently replacing.
     Edit upsert(Mapping m,Conflict policy=Conflict::reject){
         if(!valid(m))return Edit::invalid;
-        const auto overlaps=[&](const Mapping& x){
-            const auto companion=[](const Mapping& high,const Mapping& other){auto s=high.source;s.number=static_cast<uint8_t>(s.number+32);return high.mode==Mode::cc14&&s==other.source;};
-            return x.source==m.source||x.target==m.target||companion(x,m)||companion(m,x);
-        };
+        const auto overlaps=[&](const Mapping& x){return mappingOverlaps(x,m);};
         if(std::any_of(entries_.begin(),entries_.end(),[&](const Mapping& x){
             return x.id!=m.id&&overlaps(x);})&&policy==Conflict::reject)return Edit::conflict;
         const auto remove=[&](const Mapping& x){return x.id==m.id||(policy==Conflict::replace&&overlaps(x));};

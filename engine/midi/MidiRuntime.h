@@ -43,6 +43,8 @@ class Runtime {
     std::array<Endpoint,16> endpoints_{};
     uint64_t session_=0,context_=0,highestGeneration_=0,statusRevision_=0;
     std::optional<Source> suppressed_;
+    Layer layer_=Layer::fixed;
+    bool enabled(const Target& t)const noexcept{return layer(t)==Layer::fixed||layer(t)==layer_;}
     static auto key(Source s) noexcept {
         return std::make_tuple(s.binding,s.channel,s.family,s.number);
     }
@@ -87,12 +89,14 @@ class Runtime {
 public:
     Runtime(){slots_.reserve(2048);dirty_.reserve(2048);}
     uint64_t context()const noexcept{return context_;}
+    void setLayer(Layer next)noexcept{if(layer_!=next){layer_=next;clearPending();}}
     uint64_t statusRevision()const noexcept{return statusRevision_;}
     bool tracking(Source s)const noexcept{
         const auto it=std::lower_bound(slots_.begin(),slots_.end(),key(s),
             [](const Slot& a,const auto& k){return key(a.map.source)<k;});
-        return it!=slots_.end()&&it->map.source==s&&
-            (binary(it->map.target.param)||relative(it->map.mode)||it->pickup.tracking());
+        for(auto i=it;i!=slots_.end()&&i->map.source==s;++i)if(enabled(i->map.target))
+            return binary(i->map.target.param)||relative(i->map.mode)||i->pickup.tracking();
+        return false;
     }
     // Host supplies opaque runtime session token for the real native UUID.
     // A change invalidates pending events; persistent IDs are not guessed.
@@ -116,9 +120,11 @@ public:
                 [](const Slot& a,const auto& k){return key(a.map.source)<k;});
             // Preserve unrelated controls across a mapping transaction.
             // No reset or loss of a queued final value for unchanged targets.
-            if(it!=slots_.end()&&it->map.source==m.source&&
-               it->map.id==m.id&&it->map.target==m.target&&it->map.mode==m.mode&&it->map.response==m.response)
-                next.push_back(*it);
+            auto found=it;
+            for(;found!=slots_.end()&&found->map.source==m.source;++found)if(found->map.id==m.id)break;
+            if(found!=slots_.end()&&found->map.source==m.source&&
+               found->map.id==m.id&&found->map.target==m.target&&found->map.mode==m.mode&&found->map.response==m.response)
+                next.push_back(*found);
             else next.push_back(Slot{m});
         }
         std::sort(next.begin(),next.end(),[](const Slot& a,const Slot& b){
@@ -147,8 +153,8 @@ public:
     void primeReleased(Source source) noexcept {
         const auto it=std::lower_bound(slots_.begin(),slots_.end(),key(source),
             [](const Slot& a,const auto& k){return key(a.map.source)<k;});
-        if(it!=slots_.end()&&it->map.source==source&&binary(it->map.target.param))
-            (void)it->toggle.feed(0,source.family);
+        for(auto i=it;i!=slots_.end()&&i->map.source==source;++i)
+            if(binary(i->map.target.param))(void)i->toggle.feed(0,source.family);
     }
     // Learn coordinator uses suppression until gesture release/settle.
     void suppress(std::optional<Source> s) noexcept {
@@ -169,14 +175,20 @@ public:
         if(!ep||ep->generation!=e.generation||e.sequence<=ep->lastSequence)return;
         ep->lastSequence=e.sequence;
         if(suppressed_&&*suppressed_==e.source)return;
-        auto it=std::lower_bound(slots_.begin(),slots_.end(),key(e.source),
-            [](const Slot& a,const auto& k){return key(a.map.source)<k;});
+        const auto active=[&](Source src,bool highResolution){
+            auto i=std::lower_bound(slots_.begin(),slots_.end(),key(src),
+                [](const Slot& a,const auto& k){return key(a.map.source)<k;});
+            for(;i!=slots_.end()&&i->map.source==src;++i)
+                if(enabled(i->map.target)&&(!highResolution||i->map.mode==Mode::cc14))return i;
+            return slots_.end();
+        };
+        auto it=active(e.source,false);
         bool low=false;
-        if(it==slots_.end()||!(it->map.source==e.source)){
+        if(it==slots_.end()){
             if(e.source.family!=Family::cc||e.source.number<32||e.source.number>=64)return;
             auto high=e.source;high.number-=32;
-            it=std::lower_bound(slots_.begin(),slots_.end(),key(high),[](const Slot& a,const auto& k){return key(a.map.source)<k;});
-            if(it==slots_.end()||!(it->map.source==high)||it->map.mode!=Mode::cc14)return;
+            it=active(high,true);
+            if(it==slots_.end())return;
             low=true;
         }
         auto& s=*it;

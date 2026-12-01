@@ -26,9 +26,10 @@
    return {...raw,devices:raw.devices.map(x=>({...x})),targets:raw.targets.map(x=>({...x})),mappings:raw.mappings.map(x=>({...x}))};
  }
  function command(model,requestId,action,payload={}){
-   if(!id(requestId)||requestId==="0"||!["list","enable","learn","cancel","remove","relearn","replace","bank","feedback","profileSave","profileLoad","configure","fxBrowse","showBrowse","selectChannel"].includes(action))return null;
+   if(!id(requestId)||requestId==="0"||!["list","enable","learn","cancel","remove","relearn","replace","bank","feedback","profileSave","profileLoad","configure","fxBrowse","showBrowse","selectChannel","focusFx"].includes(action))return null;
    if(["profileSave","profileLoad"].includes(action)&&(model.phase!=="idle"||model.profileBusy||!model.devices.some(d=>d.id===payload.device&&d.enabled&&d.connected)||typeof payload.name!=="string"||!/^[A-Za-z0-9 _-]{1,48}$/.test(payload.name)||payload.name.trim()!==payload.name||(action==="profileLoad"&&!model.profileNames?.includes(payload.name))))return null;
    if(action==="feedback"&&(model.phase!=="idle"||typeof payload.enabled!=="boolean"||!model.feedback||(payload.enabled?(!model.devices.some(d=>d.id===payload.device&&d.enabled&&d.connected)||!model.feedback.outputs.some(o=>o.id===payload.output)||!Number.isInteger(payload.channel)||payload.channel<0||payload.channel>15||model.feedback.active):!model.feedback.ready)))return null;
+   if(action==="focusFx"&&(model.phase!=="idle"||model.focusFx!==true||!id(payload.target)||(payload.target!=="0"&&!model.targets.some(t=>t.id===payload.target&&t.admitted&&t.operation==="SET_FX_SLOT_BYPASS"))))return null;
    if(action==="selectChannel"&&(model.phase!=="idle"||!id(payload.channel)||!Array.isArray(model.surfaceChannels)||(payload.channel!=="0"&&!model.surfaceChannels.some(c=>c.id===payload.channel))))return null;
    if(action==="bank"&&(model.phase!=="idle"||typeof payload.enabled!=="boolean"||!Number.isInteger(payload.page)||payload.page<0||payload.page>=Math.max(1,model.bankCount??0)))return null;
    if(action==="enable"&&!model.devices.some(d=>d.id===payload.device&&d.connected))return null;

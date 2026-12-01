@@ -22,14 +22,16 @@
    }
    const fxBrowse=make("button","am-midi-btn native-btn","Params");fxBrowse.setAttribute("aria-label","Browse FX parameters");fxBrowse.hidden=true;
    const shows=make("button","am-midi-btn native-btn","Shows");shows.setAttribute("aria-label","Refresh saved Shows");shows.hidden=true;
-   learn.append(make("span","am-midi-legend","TARGET"),target,fxBrowse,shows,arm,replace,cancel);
+   const pinFx=make("button","am-midi-btn native-btn","Pin FX");pinFx.hidden=true;pinFx.setAttribute("aria-label","Pin focused FX");
+   learn.append(make("span","am-midi-legend","TARGET"),target,fxBrowse,pinFx,shows,arm,replace,cancel);
    const encoderRow=make("div","am-midi-device-row");encoderRow.append(make("span","am-midi-legend","MODE"),encoder);
    const bank=make("button","am-midi-btn native-btn","Bank"),prevBank=make("button","am-midi-btn native-btn","‹"),nextBank=make("button","am-midi-btn native-btn","›"),bankText=make("span","am-midi-hint","Fixed");
    bank.setAttribute("aria-label","Banked surface");prevBank.setAttribute("aria-label","Previous bank");nextBank.setAttribute("aria-label","Next bank");
    const bankNav=make("div","am-midi-bank-nav");bankNav.append(bank,prevBank,bankText,nextBank);encoderRow.append(bankNav);
    const surfaceRow=make("div","am-midi-device-row am-midi-surface"),surface=make("select","am-midi-select"),useSelected=make("button","am-midi-btn native-btn","Use selected");
    surface.setAttribute("aria-label","Selected channel layer");useSelected.setAttribute("aria-label","Use current mixer selection");
-   surfaceRow.append(make("span","am-midi-legend","LAYER"),surface,useSelected);
+   const unpinFx=make("button","am-midi-btn native-btn","Unpin FX");unpinFx.hidden=true;
+   surfaceRow.append(make("span","am-midi-legend","LAYER"),surface,useSelected,unpinFx);
    const feedbackRow=make("div","am-midi-device-row"),output=make("select","am-midi-select"),feedbackChannel=make("select","am-midi-select"),feedbackToggle=make("button","am-midi-btn native-btn","LED ON");
    output.setAttribute("aria-label","MIDI feedback output");feedbackChannel.setAttribute("aria-label","Feedback-only MIDI channel");feedbackToggle.setAttribute("aria-label","Enable LED feedback");
    for(let i=0;i<16;i++){const o=make("option","","Ch "+(i+1));o.value=String(i);feedbackChannel.append(o);}feedbackChannel.value="15";
@@ -79,7 +81,7 @@
      if(profile.dataset.key!==profileKey){const previous=profile.value;profile.replaceChildren();const placeholder=make("option","","Select profile");placeholder.value="";profile.append(placeholder);
        for(const name of model.profileNames??[]){const o=make("option","",name);o.value=name;profile.append(o);}profile.value=previous;profile.dataset.key=profileKey;}
      const profileReady=!pending&&!model.profileBusy&&model.phase==="idle"&&!!current?.enabled;
-     profileSave.disabled=!profileReady||!/^[A-Za-z0-9 _-]{1,48}$/.test(profileName.value)||profileName.value.trim()!==profileName.value||!model.mappings.some(m=>m.device===device&&model.targets.some(t=>t.id===m.target&&(t.bankSlot>0||t.selectedScope===true)));
+     profileSave.disabled=!profileReady||!/^[A-Za-z0-9 _-]{1,48}$/.test(profileName.value)||profileName.value.trim()!==profileName.value||!model.mappings.some(m=>m.device===device&&model.targets.some(t=>t.id===m.target&&(t.bankSlot>0||t.selectedScope===true||t.focusedScope===true)));
      profileLoad.disabled=!profileReady||!profile.value;
      const fb=model.feedback;
      feedbackRow.hidden=!fb||(!fb.active&&!fb.outputs.length);
@@ -99,7 +101,9 @@
      nextBank.disabled=bank.disabled||!model.bankEnabled||(model.bankPage??0)+1>=model.bankCount;
      bankText.textContent=model.bankEnabled?String((model.bankPage??0)+1)+"/"+model.bankCount:model.selectedChannel&&model.selectedChannel!=="0"?"Sel":"Fixed";
      surfaceRow.hidden=!Array.isArray(model.surfaceChannels);
-     opts(surface,[{id:"0",label:"Fixed controls"},...(model.surfaceChannels??[])],model.selectedChannel??"0","Select channel");
+     const pinned=!!model.focusedFxLabel;
+     opts(surface,[{id:"0",label:pinned?"FX · "+model.focusedFxLabel:"Fixed controls"},...(model.surfaceChannels??[])],model.selectedChannel??"0","Select channel");
+     unpinFx.hidden=!pinned;unpinFx.disabled=!!pending||model.phase!=="idle";
      surface.disabled=!!pending||model.phase!=="idle"||!model.surfaceChannels?.length;
      useSelected.hidden=typeof transport.selectedChannel!=="function";
      useSelected.disabled=surface.disabled;
@@ -109,6 +113,7 @@
      const selectedMapping=model.mappings.find(m=>m.id===selected);
      const operation=selectedTarget?.operation||model.targets.find(t=>t.id===selectedMapping?.target)?.operation;
      fxBrowse.hidden=operation!=="SET_FX_SLOT_BYPASS";fxBrowse.disabled=!!pending||model.phase!=="idle"||!selectedTarget?.admitted;
+     pinFx.hidden=model.focusFx!==true||operation!=="SET_FX_SLOT_BYPASS";pinFx.disabled=fxBrowse.disabled;
      shows.hidden=model.showBrowse!==true;shows.disabled=!!pending||model.phase!=="idle";
      const discrete=!!operation&&/(MUTE|SOLO|BYPASS|SEND_ENABLED|PARAMETER_TOGGLE|TRIGGER_SOUND_PAD|PLAYER_PLAY|PLAYER_PAUSE|PLAYER_STOP|PLAYER_NEXT|PANIC_MUTE|STREAM_ARM|STREAM_DISARM|SHOW_RECALL)$/.test(operation);
      encoder.disabled=!!pending||model.phase!=="idle"||discrete;
@@ -176,6 +181,8 @@
    prevBank.addEventListener("click",()=>send("bank",{enabled:true,page:model.bankPage-1}),{signal});
    nextBank.addEventListener("click",()=>send("bank",{enabled:true,page:model.bankPage+1}),{signal});
    shows.addEventListener("click",()=>send("showBrowse",{}),{signal});
+   pinFx.addEventListener("click",()=>send("focusFx",{target:target.value}),{signal});
+   unpinFx.addEventListener("click",()=>send("focusFx",{target:"0"}),{signal});
    fxBrowse.addEventListener("click",()=>send("fxBrowse",{target:target.value}),{signal});
    arm.addEventListener("click",()=>send("learn",learnPayload({target:target.value,...newMode()})),{signal});
    cancel.addEventListener("click",()=>send("cancel",{}),{signal});

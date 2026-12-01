@@ -75,7 +75,7 @@ struct MappingStore {
         juce::Array<juce::var> rows;
         for(const auto& m:j.rows.entries()){
             const auto d=j.identities.find(m.source.binding);if(d==j.identities.end()||!validDevice(d->second)||deviceBinding(d->second)!=m.source.binding)return {};
-            auto r=object();put(r,"id",token(m.id));put(r,"channel",token(m.target.channel));put(r,"parameter",int(m.target.param));if(m.target.insert)put(r,"insert",token(m.target.insert));if(m.target.banked)put(r,"banked",true);if(m.target.selected)put(r,"selectedScope",true);if(m.target.edge){put(r,"edge",token(m.target.edge));put(r,"destination",token(m.target.destination));}
+            auto r=object();put(r,"id",token(m.id));put(r,"channel",token(m.target.channel));put(r,"parameter",int(m.target.param));if(m.target.insert)put(r,"insert",token(m.target.insert));if(m.target.banked)put(r,"banked",true);if(m.target.selected)put(r,"selectedScope",true);if(m.target.focused)put(r,"focusedScope",true);if(m.target.edge){put(r,"edge",token(m.target.edge));put(r,"destination",token(m.target.destination));}
             put(r,"binding",token(m.source.binding));put(r,"port",d->second.identifier);put(r,"name",d->second.name);
             if(m.mode!=Mode::pickup)put(r,"mode",int(m.mode));
             putResponse(r,m.response);if(m.target.actionId)put(r,"actionId",token(m.target.actionId));if(m.target.param==Param::showRecall)put(r,"showId",juce::String(m.target.show.data()));
@@ -104,7 +104,7 @@ struct MappingStore {
             const auto [it,added]=identities.emplace(*b,d);if(!added&&!sameDevice(it->second,d))return false;
             const auto rawInsert=row.getProperty("insert",{});const auto insert=rawInsert.isVoid()?std::optional<uint64_t>{0}:parseToken(rawInsert);
             if(!insert)return false;
-            const auto banked=row.getProperty("banked",{}),selected=row.getProperty("selectedScope",{});if((!banked.isVoid()&&!banked.isBool())||(!selected.isVoid()&&!selected.isBool()))return false;
+            const auto banked=row.getProperty("banked",{}),selected=row.getProperty("selectedScope",{}),focused=row.getProperty("focusedScope",{});if((!banked.isVoid()&&!banked.isBool())||(!selected.isVoid()&&!selected.isBool())||(!focused.isVoid()&&!focused.isBool()))return false;
             const auto rawMode=row.getProperty("mode",{});
             if(!rawMode.isVoid()&&(!rawMode.isInt()||int(rawMode)<0||int(rawMode)>int(Mode::cc14)))return false;
             const auto mode=rawMode.isVoid()?Mode::pickup:static_cast<Mode>(int(rawMode));
@@ -119,7 +119,7 @@ struct MappingStore {
                 if(!showId.isString()||!FxIdentity::assign(show,showId.toString().toStdString())||!validShowIdentity(show))return false;
             }else if(!showId.isVoid())return false;
             if(next.upsert({*id,{*b,static_cast<uint8_t>(c),static_cast<uint8_t>(n),static_cast<Family>(f)},
-                             {j.session,*ch,static_cast<Param>(p),*insert,!banked.isVoid()&&bool(banked),*edge,*dest,fx,*action,show,!selected.isVoid()&&bool(selected)},mode,*response})!=Edit::ok)return false;
+                             {j.session,*ch,static_cast<Param>(p),*insert,!banked.isVoid()&&bool(banked),*edge,*dest,fx,*action,show,!selected.isVoid()&&bool(selected),!focused.isVoid()&&bool(focused)},mode,*response})!=Edit::ok)return false;
         }
         r.rows=std::move(next);r.identities=std::move(identities);r.revision=*rev;return true;
     }

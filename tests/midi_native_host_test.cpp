@@ -369,6 +369,34 @@ int main(){
         StoreReply read;assert(MappingStore::decode(saved,StoreJob{{},r.uuid,2,{},Registry{},Identities{}},read));
         assert(read.rows.entries().size()==1&&read.rows.entries().front().target.selected);
     }
+    // Same physical CC reused across exclusive layers. Pin replacement
+    // requires explicit adoption and matching stable parameter identity.
+    {
+        Rig r(home);r.uuid="abcfefab-1234-4234-8234-abcdefabcdef";r.e.insert=42;r.e.parameterReady=true;r.e.surface=true;r.start();
+        auto pin=object();put(pin,"target",r.target("SET_FX_SLOT_BYPASS"));r.cmd("focusFx",pin);
+        r.until([&]{return r.view.getProperty("focusedFxLabel","").toString().isNotEmpty()&&!r.target("SET_FX_PARAMETER").isVoid();});
+        auto capture=object();put(capture,"target",r.target("SET_FX_PARAMETER"));put(capture,"mode",1);r.cmd("learn",capture);r.until([&]{return r.phase("armed");});
+        r.cc(1);r.cc(1);r.until([&]{return r.mappings()==1&&r.phase("idle");});
+        r.now+=200;r.tick();r.cc(1);r.tick();assert(r.e.writes==1);r.e.settleFx();r.tick();
+        auto prior=r.e.writes;r.e.insert=43;++r.e.scalar.roster;r.tick();
+        r.cc(1);r.tick();assert(r.e.writes==prior);
+        assert(r.view.getProperty("focusedFxLabel","").toString().isEmpty());
+        put(pin,"target",r.target("SET_FX_SLOT_BYPASS"));r.cmd("focusFx",pin);
+        r.until([&]{return r.view.getProperty("focusedFxLabel","").toString().isNotEmpty()&&!r.target("SET_FX_PARAMETER").isVoid();});
+        r.cc(1);r.tick();assert(r.e.writes==prior+1);r.e.settleFx();r.tick();
+        auto layerCmd=object();put(layerCmd,"channel",token(1));r.cmd("selectChannel",layerCmd);
+        r.until([&]{return r.view.getProperty("selectedChannel",{}).toString()=="1";});
+        const auto targets=r.view.getProperty("targets",{});juce::var selected;
+        for(const auto& t:*targets.getArray()){
+            if(bool(t.getProperty("selectedScope",false))&&t.getProperty("operation",{}).toString()=="SET_FADER"&&bool(t.getProperty("admitted",false)))selected=t.getProperty("id",{});
+        }
+        assert(!selected.isVoid());put(capture,"target",selected);r.cmd("learn",capture);r.until([&]{return r.phase("armed");});
+        r.cc(1);r.cc(1);r.until([&]{return r.mappings()==2&&r.phase("idle");});
+        r.now+=200;r.tick();r.cc(1);r.tick();assert(r.e.writes==prior+2&&r.e.lastWrite==1);
+        put(pin,"target",r.target("SET_FX_SLOT_BYPASS"));r.cmd("focusFx",pin);
+        r.until([&]{return r.view.getProperty("focusedFxLabel","").toString().isNotEmpty();});
+        r.cc(1);r.tick();assert(r.e.writes==prior+3);
+    }
     // A reusable profile is explicitly rebound to an enabled controller;
     // save/load never writes mixer controls or replaces fixed mappings.
     {

@@ -127,7 +127,7 @@ def main():
         # Close quick Learn, then exercise actual manager with two devices.
         page.keyboard.press("Escape");req=last("cancel");accept(req,phase="idle",target="")
         expect(card).to_be_hidden()
-        publish(devices=[{"id":"1","label":"Controller A","connected":True,"enabled":True},{"id":"2","label":"Controller B","connected":True,"enabled":True}],
+        publish(showBrowse=True,focusFx=True,focusedFxLabel="",surfaceChannels=[{"id":SOURCE,"label":"CH03"}],selectedChannel="0",bankEnabled=False,bankCount=1,bankPage=0,devices=[{"id":"1","label":"Controller A","connected":True,"enabled":True},{"id":"2","label":"Controller B","connected":True,"enabled":True}],
                 mappings=[{"id":"51","device":"1","target":"11","hardware":"CC 7","label":"CH03 Fader","mode":"Pickup","status":"Active"},
                           {"id":"52","device":"2","target":"13","hardware":"Note 48","label":"CH03 Mute","mode":"Toggle","status":"Active"}])
         # Test the real application-menu path, not a programmatic hidden click.
@@ -145,6 +145,15 @@ def main():
         expect(head).to_have_css("height","34px")
         assert "repeating-linear-gradient" in manager.locator(".am-midi-panel").evaluate("(el)=>getComputedStyle(el).backgroundImage")
         assert "119, 126, 131" in manager.get_by_role("button",name="Learn",exact=True).evaluate("(el)=>getComputedStyle(el).backgroundImage") or manager.get_by_role("button",name="Learn",exact=True).is_disabled()
+        expect(manager.get_by_label("Selected channel layer")).to_be_visible()
+        expect(manager.get_by_role("button",name="Refresh saved Shows")).to_be_visible()
+        manager.get_by_label("Selected channel layer").select_option(SOURCE)
+        req=last("selectChannel");assert req["payload"]=={"channel":SOURCE}
+        accept(req,selectedChannel=SOURCE,context="2")
+        manager.get_by_label("Selected channel layer").select_option("0")
+        page.wait_for_function("()=>window.__events.filter(e=>e.name==='arMixMidiIntent'&&e.payload.action==='selectChannel').length===2")
+        req=last("selectChannel");assert req["payload"]=={"channel":"0"}
+        accept(req,selectedChannel="0",context="3")
         before=manager.bounding_box()
         grip=head.bounding_box()
         page.mouse.move(grip["x"]+45,grip["y"]+12)

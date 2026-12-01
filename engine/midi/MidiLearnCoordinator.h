@@ -50,8 +50,7 @@ private:
         Mapping m{id,captured->source,learn_.target(),learn_.mode(),response_};
         const auto& accepted=mappings_.accepted().entries();
         if(policy==Conflict::reject&&std::any_of(accepted.begin(),accepted.end(),[&](const Mapping& x){
-            auto l=m.source;l.number=static_cast<uint8_t>(l.number+32);auto h=x.source;h.number=static_cast<uint8_t>(h.number+32);
-            return x.id!=m.id&&(x.source==m.source||x.target==m.target||(m.mode==Mode::cc14&&l==x.source)||(x.mode==Mode::cc14&&h==m.source));
+            return x.id!=m.id&&mappingOverlaps(x,m);
         }))return Result::conflict;
         auto ticket=mappings_.stageUpsert(m,mappings_.revision(),policy);
         if(!ticket)return Result::rejected;
@@ -98,6 +97,7 @@ public:
     }
     Target learningTarget()const noexcept{return learn_.target();}
     bool tracking(Source source)const noexcept{return runtime_.tracking(source);}
+    void setLayer(Layer next)noexcept{runtime_.setLayer(next);}
     void invalidateBankedSources()noexcept{for(const auto& m:accepted().entries())if(surfaceRelative(m.target))runtime_.invalidate(m.source);}
     uint64_t statusRevision()const noexcept{return runtime_.statusRevision();}
     bool detach(uint64_t binding,uint64_t generation)noexcept{
@@ -158,7 +158,7 @@ public:
         return {};
     }
     std::optional<MappingTicket> applyProfile(const std::vector<Mapping>& rows,uint64_t binding,uint64_t expected){
-        if(ticket_||needsReconcile_||quarantine_||learn_.phase()!=LearnPhase::idle||!binding||rows.empty()||rows.size()>32)return {};
+        if(ticket_||needsReconcile_||quarantine_||learn_.phase()!=LearnPhase::idle||!binding||rows.empty()||rows.size()>128)return {};
         Registry candidate=accepted();std::vector<uint64_t> removeIds;
         for(const auto& m:candidate.entries())if(surfaceRelative(m.target)&&m.source.binding==binding)removeIds.push_back(m.id);
         for(auto id:removeIds)if(candidate.erase(id)!=Edit::ok)return {};
