@@ -41,7 +41,7 @@ struct FakeFeedback {
 };
 struct Engine {
     using MidiChannelId=uint64_t;
-    MixerScalar scalar{1,2,3,1,0,false,false,false};unsigned writes=0;
+    MixerScalar scalar{1,2,3,1,0,false,false,false};unsigned writes=0,mainWrites=0;
     uint64_t channel=UINT64_MAX;
     bool surface=false;std::array<MixerScalar,8> extra{};
     uint64_t lastWrite=0;
@@ -71,7 +71,7 @@ struct Engine {
     bool setNativeMidiMain(uint64_t ep,uint64_t rev,uint64_t id,Param p,double x){
         if(!mainRole||id!=channel||ep!=scalar.epoch||rev!=scalar.graph)return false;
         if(p==Param::fader)scalar.gain=gainFromTravel(x);else if(p==Param::mute)scalar.mute=x>=.5;else return false;
-        ++writes;return true;
+        ++writes;++mainWrites;return true;
     }
     bool setNativeInputGain(uint64_t,uint64_t,uint64_t,float g){++writes;scalar.trim=g;return true;}
     bool setNativeWireSumGain(uint64_t,uint64_t,uint64_t,float g){++writes;scalar.sum=g;return true;}
@@ -263,7 +263,9 @@ int main(){
     {
         Rig r(home);r.uuid="cccccccc-bbbb-4ccc-8ddd-eeeeeeeeeeee";r.start();
         r.e.mainRole=true;++r.e.scalar.roster;r.tick();
-        assert(!r.target("SET_GLOBAL_FX_BYPASS").isVoid()&&r.target("SET_FADER").isVoid());
+        // MAIN now owns the actual host fader and mute as well as global FX.
+        assert(!r.target("SET_GLOBAL_FX_BYPASS").isVoid()&&!r.target("SET_FADER").isVoid()&&
+               !r.target("SET_MUTE").isVoid()&&r.target("SET_PAN").isVoid()&&r.target("SET_SOLO").isVoid());
         r.learn("SET_GLOBAL_FX_BYPASS");r.note(127);r.note(0);
         r.until([&]{return r.mappings()==1&&r.phase("idle");});
         assert(!r.e.globalFx&&r.e.writes==0);
@@ -336,8 +338,14 @@ int main(){
         Rig r(home);r.uuid="dddddddd-cccc-4ccc-8ddd-eeeeeeeeeeee";r.e.mainRole=true;r.start();
         assert(!r.target("SET_FADER").isVoid()&&!r.target("SET_MUTE").isVoid()&&r.target("SET_PAN").isVoid());
         r.learn("SET_MUTE");r.note(127);r.note(0);r.until([&]{return r.mappings()==1&&r.phase("idle");});
-        r.note(127);r.tick();assert(r.e.scalar.mute&&r.e.writes==1);
-        r.e.mainRole=false;r.tick(); // no admitted MAIN-only path survives a change of role
+        r.note(127);r.tick();assert(r.e.scalar.mute&&r.e.writes==1&&r.e.mainWrites==1);
+        r.note(0);r.tick();
+        r.learn("SET_FADER");r.cc(20);r.cc(30);r.until([&]{return r.mappings()==2&&r.phase("idle");});
+        assert(r.e.scalar.gain==1&&r.e.mainWrites==1);
+        r.now+=200;r.tick();r.cc(80);r.cc(100);r.tick();assert(r.e.scalar.gain==1);
+        r.cc(110);r.tick();assert(r.e.scalar.gain>1&&r.e.writes==2&&r.e.mainWrites==2&&r.e.scalar.mute);
+        r.e.mainRole=false;++r.e.scalar.roster;r.tick();
+        assert(r.target("SET_GLOBAL_FX_BYPASS").isVoid());
     }
     // Response configuration is a durable edit, not a physical Learn.
     {
