@@ -2,6 +2,9 @@
 #include "../engine/core/LiveChannelFxGraph.h"
 #include "../engine/builtin_fx/ChannelEqProcessor.h"
 #include "../engine/builtin_fx/ChannelCompressorProcessor.h"
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+#include "../engine/builtin_fx/LimiterProcessor.h"
+#endif
 #include "../engine/core/DynamicChannelFxLeaseBank.h"
 #include "../engine/core/NativeFxRackTransaction.h"
 #include "../src/NativeFxRackArchive.h"
@@ -2333,6 +2336,88 @@ static void verifyNativeFxRackTransactions() {
     assert(Archive::decode(bytes,decoded).isNotEmpty()&&decoded.effects.size()==2);
 }
 
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+static void verifyNativeLimiterOrderedRack(){
+    using Bank=DynamicChannelFxLeaseBank;
+    using P=armix::builtin_fx::LimiterProcessor;
+    DynamicChannelRoster roster;
+    std::vector<ChannelEdit> adds;
+    for(int i=0;i<4;++i){
+        ChannelEdit e;e.kind=ChannelEdit::Kind::add;e.position=i;
+        e.role=i==3?ChannelRole::main:i==2?ChannelRole::fxReturn:ChannelRole::input;
+        e.format=ProcessingFormat::stereo;e.text="Limiter channel";adds.push_back(e);
+    }
+    const auto created=roster.edit(0,adds);assert(created.ok()&&created.createdIds.size()==4);
+    const auto source=created.createdIds[0],other=created.createdIds[1],ret=created.createdIds[2],main=created.createdIds[3];
+    std::vector<ChannelEdit> refs;
+    for(auto id:{source,ret,main}){ChannelEdit e;e.kind=ChannelEdit::Kind::addInsertReference;e.id=id;e.text=P::catalogIdentity;refs.push_back(e);}
+    ChannelEdit gainRef;gainRef.kind=ChannelEdit::Kind::addInsertReference;gainRef.id=source;gainRef.text="gain";refs.push_back(gainRef);
+    assert(roster.edit(roster.revision(),refs).ok());
+    const auto make=[](){
+        auto p=std::make_unique<P>();p->setRateAndBufferSizeDetails(48000,128);p->prepareToPlay(48000,128);
+        auto next=p->accepted();next.settings.ceilingDb=-6;next.preset=-1;assert(p->submit(next,false)==P::Submit::applied);
+        return std::make_shared<LiveChannelFxGraph::FxInstance>(std::move(p),P::catalogIdentity,"Limiter",128);
+    };
+    const auto a=make(),b=make(),c=make();
+    auto gain=std::make_unique<GainFx>(2.f);gain->prepareToPlay(48000,128);
+    const auto g=std::make_shared<LiveChannelFxGraph::FxInstance>(std::move(gain),"gain","Gain",128);
+    Bank::Assignment s;s.id=source;s.inserts={a,g};
+    Bank::Assignment rr;rr.id=ret;rr.inserts={b};
+    Bank::Assignment m;m.id=main;m.inserts={c};
+    const std::array<Bank::Assignment,3> rows{s,rr,m};Bank bank;
+    constexpr std::uint64_t epoch=17;
+    assert(Bank::prepare(epoch,1,rows,bank)==Bank::Fault::none);
+    const auto render=[&](ChannelId id,float x){
+        std::array<float,128> l{},r{};l.fill(x);r.fill(-x*.5f);
+        const auto heaps=heapCalls.load();bank(id,l.data(),r.data(),128);assert(heapCalls.load()==heaps);
+        for(unsigned i=0;i<l.size();++i)assert(near(r[i],-.5f*l[i]));
+        return l.back();
+    };
+    const float ceiling=static_cast<float>(armix::builtin_fx::limiter::Prepared::make({0,-6,180,armix::builtin_fx::limiter::Style::natural,true},48000)->ceiling());
+    // The moved owner retains its gain envelope, including the previous
+    // deeper GR after reordering behind the gain insert. Compare every
+    // sample to the already qualified core with the same chronological PCM.
+    armix::builtin_fx::limiter::Core expected;
+    const auto prepared=armix::builtin_fx::limiter::Prepared::make({0,-6,180,armix::builtin_fx::limiter::Style::natural,true},48000);
+    assert(prepared&&expected.prepare(*prepared));
+    auto compareMoved=[&](ChannelId id,float input,float upstreamGain,float downstreamGain){
+        std::array<float,128> l{},r{},el{},er{};
+        l.fill(input);r.fill(-input*.5f);el.fill(input*upstreamGain);er.fill(-input*.5f*upstreamGain);
+        expected.process(el.data(),er.data(),128);
+        const auto heaps=heapCalls.load();bank(id,l.data(),r.data(),128);assert(heapCalls.load()==heaps);
+        for(unsigned i=0;i<l.size();++i){assert(l[i]==el[i]*downstreamGain&&r[i]==er[i]*downstreamGain);}
+        return l.back();
+    };
+    assert(near(compareMoved(source,2,1,2),2*ceiling)&&near(render(ret,2),ceiling)&&near(render(main,2),ceiling));
+    assert(near(render(other,.25f),.25f)&&bank.latencySamples(source)==0&&bank.latencySamples(main)==0);
+    auto edit=[&](ChannelId from,std::size_t slot,const juce::String& token,ChannelId to,std::size_t pos){
+        DynamicChannelRoster next;Bank candidate;
+        assert(prepareNativeFxRackEdit(epoch,bank.revision(),roster.revision(),roster,bank,from,slot,token,to,pos,next,candidate));
+        roster=std::move(next);bank=std::move(candidate);
+    };
+    edit(source,0,a->instanceId,source,1);
+    assert(bank.retainsEditor(a)&&near(compareMoved(source,2,2,1),ceiling));
+    edit(source,1,a->instanceId,other,0);
+    assert(near(render(source,2),4)&&bank.retainsEditor(a));
+    const auto moved=compareMoved(other,2,1,1);
+    // A reset at MOVE would immediately jump to the ceiling and fail PCM parity.
+    assert(moved>0&&moved<ceiling);
+    for(int i=0;i<250;++i)compareMoved(other,2,1,1);
+    assert(near(compareMoved(other,2,1,1),ceiling));
+    edit(other,0,a->instanceId,{},0);
+    assert(!bank.retainsEditor(a)&&near(render(other,2),2));
+    assert(near(render(ret,2),ceiling)&&near(render(main,2),ceiling));
+    // Persist actual accepted processor bytes through existing rack archive.
+    armix::storage::FxRackFile file;armix::storage::FxState e;e.catalogId=P::catalogIdentity;e.name="Limiter";
+    assert(b->tryCaptureState(e.binary));file.effects.push_back(e);juce::MemoryBlock bytes;
+    assert(armix::storage::NativeFxRackArchive::encode(file,bytes).isEmpty());
+    armix::storage::FxRackFile decoded;assert(armix::storage::NativeFxRackArchive::decode(bytes,decoded).isEmpty());
+    assert(decoded.effects.size()==1&&decoded.effects[0].binary==e.binary);
+    P restored;assert(restored.restoreUnpublishedState(decoded.effects[0].binary.getData(),static_cast<int>(decoded.effects[0].binary.getSize())));
+    restored.prepareToPlay(44100,128);assert(restored.isReady()&&restored.accepted().settings.ceilingDb==-6);
+}
+#endif
+
 // Native eight-band Parametric EQ must be the exact ordered rack lease in PCM,
 // not an independent "pre-VST" bank, a JS preview or a second audio callback.
 // Verifies asynchronous audio-owned ACK while the same insert is bypassed,
@@ -2946,6 +3031,9 @@ int main(int argc,char** argv) {
     verifyContinuousNativeCompressorPublication();
     verifyLatencyAlignedBypass();
     verifyNativeFxRackTransactions();
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+    verifyNativeLimiterOrderedRack();
+#endif
     verifyNativeBuiltinEqOrderedPcmAndBypassAck();
     verifyNativeEqCaptureRequiresAcceptedDspAndOfflineRestore();
     // Fault stays on the actual shared owner across graph/rack gestures.

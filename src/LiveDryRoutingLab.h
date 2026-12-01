@@ -1352,7 +1352,12 @@ public:
             }
             // The native compressor is zero latency. Only prime a fresh,
             // unpublished lease; retain existing processors and their histories.
-            if(catalogId=="armix.builtin.channel-compressor.v1" &&
+            const bool zeroLatencyDynamics=catalogId=="armix.builtin.channel-compressor.v1"
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+                ||catalogId=="armix.builtin.limiter.v1"
+#endif
+                ;
+            if(zeroLatencyDynamics &&
                !nativeAccepted_.fxOwners->retainsEditor(processor))
                 processor->primeZeroLatencyLiveInsertFade();
             DynamicChannelFxLeaseBank prepared;
@@ -1382,11 +1387,11 @@ public:
             const auto published=nativePublisher_.commit(
                 next,nativeAccepted_.graph.request,expectedPcmRevision,
                 expectedEpoch,epoch(),explicitlyDisarmed,std::move(fx),false,true,nullptr,nullptr,
-                catalogId=="armix.builtin.channel-compressor.v1"&&!explicitlyDisarmed,{},0,{},false,false,false,
+                zeroLatencyDynamics&&!explicitlyDisarmed,{},0,{},false,false,false,
                 RetirementCommitMode::synchronous,{},sameEpochExternalCount(expectedEpoch));
             if(!published.ok()) {
                 out.error=published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable?
-                    "COMPRESSOR_INSERT_REQUIRES_STABLE_LIVE_GRAPH":"NATIVE_VST3_PCM_COMMIT_REJECTED";return out;
+                    (catalogId=="armix.builtin.limiter.v1"?"LIMITER_INSERT_REQUIRES_STABLE_LIVE_GRAPH":"COMPRESSOR_INSERT_REQUIRES_STABLE_LIVE_GRAPH"):"NATIVE_VST3_PCM_COMMIT_REJECTED";return out;
             }
             nativeAccepted_.graph.roster=std::move(next);
             nativeAccepted_.fxOwners=std::move(owner);

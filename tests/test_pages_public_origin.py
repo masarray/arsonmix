@@ -104,7 +104,23 @@ class PagesPublicOriginTest(unittest.TestCase):
                 self.assertTrue(guide["image"], "Missing FactoryFX visual reference")
         import re
         registry = (ROOT / "src/NativeBuiltInFx.h").read_text("utf-8")
-        self.assertEqual(set(re.findall(r"NativeBuiltInFx\{([\w:]+),", registry)), set(NATIVE_FX_GUIDES))
+        # The private Limiter candidate is not part of the public catalogue.
+        # Exclude exactly its guarded entry only while CMake defaults OFF;
+        # production admission must restore full guide parity, not waive it.
+        identities = set(re.findall(r"NativeBuiltInFx\{([\w:]+),", registry))
+        cmake = (ROOT / "CMakeLists.txt").read_text("utf-8")
+        candidate = "LimiterProcessor::catalogIdentity"
+        private_flag = re.search(r'option\(ARMIX_NATIVE_LIMITER_CANDIDATE\s+"[^"]+"\s+OFF\)', cmake)
+        if candidate in identities and private_flag:
+            guarded = re.findall(
+                r"#if defined\(ARMIX_NATIVE_LIMITER_CANDIDATE\)\s*\n(.*?)\n#endif",
+                registry, re.S)
+            entries = [identity for block in guarded for identity in
+                       re.findall(r"NativeBuiltInFx\{([\w:]+),", block)]
+            self.assertEqual(entries, [candidate])
+            self.assertNotIn(candidate, NATIVE_FX_GUIDES)
+            identities.remove(candidate)
+        self.assertEqual(identities, set(NATIVE_FX_GUIDES))
         self.assertEqual(len(FX_GUIDE_SLUGS), 14)
         for slug in FX_GUIDE_SLUGS:
             for prefix in ("", "id/"):

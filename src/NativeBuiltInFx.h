@@ -3,6 +3,9 @@
 
 #include "../engine/builtin_fx/ChannelEqProcessor.h"
 #include "../engine/builtin_fx/ChannelCompressorProcessor.h"
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+#include "../engine/builtin_fx/LimiterProcessor.h"
+#endif
 #include "../engine/builtin_fx/AutoDuckerProcessor.h"
 #include "../engine/builtin_fx/AntiNoizProcessor.h"
 #include "../engine/builtin_fx/GraphicEq31Processor.h"
@@ -136,6 +139,13 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_COMP_UNSUPPORTED_AUDIO_FORMAT","NATIVE_COMP_PREPARE_REJECTED",
         "NATIVE_COMP_PREPARE_EXCEPTION","Saved native Compressor state rejected; graph unchanged",
         prepareNativeBuiltInFx<ChannelCompressorProcessor>},
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+    NativeBuiltInFx{LimiterProcessor::catalogIdentity,"Limiter","Dynamics",true,8000.,192000.,
+        "NATIVE_LIMITER_HOST_UNAVAILABLE","NATIVE_LIMITER_DEVICE_CHANGED",
+        "NATIVE_LIMITER_UNSUPPORTED_AUDIO_FORMAT","NATIVE_LIMITER_PREPARE_REJECTED",
+        "NATIVE_LIMITER_PREPARE_EXCEPTION","Saved native Limiter state rejected; graph unchanged",
+        prepareNativeBuiltInFx<LimiterProcessor>},
+#endif
     NativeBuiltInFx{AutoDuckerProcessor::catalogIdentity,"Auto Ducker","Dynamics",true,8000.,384000.,
         "NATIVE_DUCKER_HOST_UNAVAILABLE","NATIVE_DUCKER_DEVICE_CHANGED",
         "NATIVE_DUCKER_UNSUPPORTED_AUDIO_FORMAT","NATIVE_DUCKER_PREPARE_REJECTED",
