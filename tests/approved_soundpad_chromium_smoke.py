@@ -53,7 +53,7 @@ def exercise(browser,out,evidence,width,height):
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     pad=page.locator('.sp-pad[data-pad="0"]')
     pad.scroll_into_view_if_needed()
-    page.wait_for_function("""()=>{const e=document.querySelector('.sp-pad[data-pad="0"] .sp-emission');return e&&Number(getComputedStyle(e).opacity)>.5}""")
+    page.wait_for_function("""()=>{const e=document.querySelector('.sp-pad[data-pad="0"] .sp-emission');return e&&Math.abs(Number(getComputedStyle(e).opacity)-.86)<.01}""")
     material=pad.evaluate("""e=>{const c=e.querySelector('.sp-cap'),f=e.querySelector('.sp-face'),l=e.querySelector('.sp-emission');
       return {aspect:e.offsetWidth/e.offsetHeight,gradient:getComputedStyle(l).backgroundImage,
         capShadow:getComputedStyle(c).boxShadow,faceShadow:getComputedStyle(f).boxShadow,
@@ -61,6 +61,7 @@ def exercise(browser,out,evidence,width,height):
     assert .97<=material["aspect"]<=1.03 and material["glaze"] and material["grain"],material
     assert material["gradient"].count("radial-gradient")==2 and "linear-gradient" in material["gradient"],material
     assert material["capShadow"]!="none" and material["faceShadow"]!="none",material
+    assert pad.locator('.sp-label').evaluate('e=>e.scrollWidth<=e.clientWidth'), 'Sample label must remain readable inside the cap'
     page.screenshot(path=str(evidence/f"mixer-docked-{width}.png"))
     rect=pad.bounding_box()
     page.mouse.move(rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2)
