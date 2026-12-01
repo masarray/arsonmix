@@ -3104,6 +3104,14 @@ public:
         if(rejected)return "Isolated rack state unavailable: close selected vendor editor and verify worker health";
         return pending?juce::String("RUNTIME_VST3_STATE_PENDING"):juce::String{};
     }
+    bool closeQualifiedRuntimeRackEditors(std::uint64_t ep,std::uint64_t rev,
+            std::uint64_t roster,armix::mixer::ChannelId target) {
+        return dryRoutingLab_.visitRackFileProcessors(ep,rev,roster,target,-1,{},
+            [](juce::AudioProcessor* processor){
+                if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(processor))
+                    isolated->requestEditorClose();
+            });
+    }
     void closeQualifiedRuntimeEditors() noexcept {
         if(!qualifiedRuntimeVst3Enabled())return;
         forEachNativeProcessor([](armix::mixer::ChannelId,juce::AudioProcessor* processor){
@@ -3178,26 +3186,6 @@ public:
             !routeReconfiguring_.load(std::memory_order_acquire)&&
             diagnosticRoute_.load(std::memory_order_acquire)==armix::diagnostics::Route::normal&&
             dryRoutingLab_.rackFileTargetCurrent(ep,rev,roster,target);
-    }
-    std::optional<LiveDryRoutingLab::LegacyPresetTarget> legacyPresetTarget() {
-        auto target=dryRoutingLab_.legacyPresetTarget();
-        if(!target||!rackFileTargetAvailable(target->epoch,target->revision,target->roster,target->channel))return {};
-        return target;
-    }
-    juce::String captureLegacyChannelPreset(const LiveDryRoutingLab::LegacyPresetTarget& target,
-            armix::storage::Snapshot& snapshot,armix::storage::FxRackFile& rack) {
-        if(!allOutputsDisarmed())return "MUTE output before saving a native sound preset";
-        const auto current=legacyPresetTarget();
-        if(!current||current->epoch!=target.epoch||current->revision!=target.revision||
-           current->roster!=target.roster||current->channel!=target.channel)
-            return "CH1 changed before preset capture";
-        snapshot.channelDb=juce::Decibels::gainToDecibels(current->gain,-60.f);
-        snapshot.pan=current->pan;snapshot.channelMute=current->mute;
-        snapshot.masterDb=juce::Decibels::gainToDecibels(masterGain_.load(std::memory_order_acquire),-60.f);
-        snapshot.masterMute=masterMute_.load(std::memory_order_acquire);
-        if(snapshot.channelDb>10.f||snapshot.masterDb>10.f)
-            return "Legacy preset gain range exceeded; use a mixer session instead";
-        return captureRackFile(target.epoch,target.revision,target.roster,target.channel,-1,{},rack);
     }
     bool rackFileAllowed(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
             armix::mixer::ChannelId target) {
@@ -3292,6 +3280,26 @@ public:
             setMasterGainDb(preset->masterDb);setMasterMuted(preset->masterMute);
         }
         return result.accepted?juce::String{}:juce::String(result.error);
+    }
+    std::optional<LiveDryRoutingLab::LegacyPresetTarget> legacyPresetTarget() {
+        auto target=dryRoutingLab_.legacyPresetTarget();
+        if(!target||!rackFileTargetAvailable(target->epoch,target->revision,target->roster,target->channel))return {};
+        return target;
+    }
+    juce::String captureLegacyChannelPreset(const LiveDryRoutingLab::LegacyPresetTarget& target,
+            armix::storage::Snapshot& snapshot,armix::storage::FxRackFile& rack) {
+        if(!allOutputsDisarmed())return "MUTE output before saving a native sound preset";
+        const auto current=legacyPresetTarget();
+        if(!current||current->epoch!=target.epoch||current->revision!=target.revision||
+           current->roster!=target.roster||current->channel!=target.channel)
+            return "CH1 changed before preset capture";
+        snapshot.channelDb=juce::Decibels::gainToDecibels(current->gain,-60.f);
+        snapshot.pan=current->pan;snapshot.channelMute=current->mute;
+        snapshot.masterDb=juce::Decibels::gainToDecibels(masterGain_.load(std::memory_order_acquire),-60.f);
+        snapshot.masterMute=masterMute_.load(std::memory_order_acquire);
+        if(snapshot.channelDb>10.f||snapshot.masterDb>10.f)
+            return "Legacy preset gain range exceeded; use a mixer session instead";
+        return captureRackFile(target.epoch,target.revision,target.roster,target.channel,-1,{},rack);
     }
     bool rackOutputRevisionObserved(std::uint64_t ep,std::uint64_t rev) const noexcept {
         return nativeTopologyMatches(ep,rev)&&dryRoutingLab_.renderedNativeRevision()==rev;

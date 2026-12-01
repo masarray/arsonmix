@@ -8516,7 +8516,8 @@ private:
         };
         auto archive=presets_; // directory/workspace identity only
         if(save){
-            closeAllPluginEditors();
+            if(!engine_.closeQualifiedRuntimeRackEditors(t.epoch,t.revision,t.roster,t.channel))
+                return fail("CH1 rack changed before preset capture");
             const auto prepare=[safe,current,t]()->juce::String{
                 if(!current()||!safe->engine_.allOutputsDisarmed())return "Mixer changed during legacy preset state capture";
                 return safe->engine_.prepareQualifiedRuntimeRackStateCapture(t.epoch,t.revision,t.roster,t.channel,-1,{});
@@ -8768,7 +8769,11 @@ private:
             return publishFxRackFileReceipt(fxRackActiveReceipt_);
         if(matchesFxRackFileReceipt(fxRackLastReceipt_,args))
             return publishFxRackFileReceipt(fxRackLastReceipt_);
-        if(fxRackFileChooser_||rackFileOperationBusy())
+        if(fxRackFileChooser_||rackFileOperationBusy()
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+           ||pendingRuntimeRackCapture_
+#endif
+           )
             return emitFxRackFileResult(args,"FAILED","FX rack file: Finish the current dialog or audio operation first");
         if(!engine_.rackFileTargetAvailable(ep,rev,roster,channel))
             return emitFxRackFileResult(args,"FAILED","FX rack file: Rack is unavailable or changed; refresh mixer");

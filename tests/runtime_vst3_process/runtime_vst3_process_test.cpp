@@ -701,6 +701,39 @@ int main(int argc,char** argv){
             const auto* accepted=next.find(insert.channel);
             assert(accepted&&accepted->faderLinear==.5f&&accepted->pan==-.25f&&accepted->mute&&accepted->solo==oldSolo);
             assert(nextBank.insertCount(insert.channel)==2&&bank.insertCount(insert.channel)==0);
+            const auto* groupBefore=roster.find({12});const auto* groupAfter=next.find({12});
+            assert(groupBefore&&groupAfter&&groupBefore->faderLinear==groupAfter->faderLinear);
+            auto* wetProxy=dynamic_cast<RuntimeVst3GraphProcessor*>(owners[0]->processor.get());
+            assert(wetProxy);
+            DynamicNativeSessionPublisher publisher;
+            const auto plan=[](DynamicChannelFxLeaseBank&& bank){
+                auto owner=std::make_shared<DynamicChannelFxLeaseBank>(std::move(bank));
+                DynamicNativeSessionPublisher::FxPlan fx;
+                fx.owner=owner;fx.context=owner.get();fx.deviceEpoch=owner->epoch();fx.graphRevision=owner->revision();
+                fx.render=+[](void* p,ChannelId id,float* l,float* r,int n) noexcept{
+                    (*static_cast<DynamicChannelFxLeaseBank*>(p))(id,l,r,n);
+                };
+                fx.latency=+[](void* p,ChannelId id) noexcept{
+                    return static_cast<DynamicChannelFxLeaseBank*>(p)->latencySamples(id);
+                };
+                return fx;
+            };
+            assert(publisher.commit(roster,doc.request,0,9,9,true,plan(std::move(bank))).ok());
+            assert(publisher.commit(next,doc.request,1,9,9,true,plan(std::move(nextBank))).ok());
+            assert(publisher.acceptedRevision()==2&&publisher.latencySamples(9,2)>0);
+            std::array<float,64> inL{},inR{},outL{},outR{};
+            inL.fill(.125f);inR.fill(-.125f);const float* physical[]{inL.data(),inR.data()};
+            const auto render=[&]{
+                assert(publisher.render(9,physical,2,outL.data(),outR.data(),64,false,
+                    [](ChannelId,float*,float*,int) noexcept{}));
+                await([&]{return slotState(wetProxy->activeSharedForControl()->pcm,Box::ready);});
+                await([&]{return slotState(defaultProxy->activeSharedForControl()->pcm,Box::ready);});
+            };
+            for(int i=0;i<8;++i)render();
+            exact(outL,0.f);exact(outR,0.f);
+            assert(publisher.setChannelMuteSolo(9,2,insert.channel,false,false));
+            for(int i=0;i<12;++i)render();
+            assert(std::abs(outL[63])>.01f&&std::abs(outR[63])>.01f);
             std::cout<<"LEGACY_ARMIX_DEFAULT_WORKER_AND_CANONICAL_MIX_TRANSACTION_PASS\n";
         }
         // A retained detached worker can capture current state with zero
