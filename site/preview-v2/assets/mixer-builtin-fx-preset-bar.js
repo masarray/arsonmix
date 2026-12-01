@@ -254,7 +254,8 @@ function create(adapter){
       !validate(reply.settings)){
     notice("MY PRESET FILE INVALID · AUDIO UNCHANGED");paint();return;
    }
-   const values=clone(reply.settings),accepted=readAccepted();
+   const values=typeof adapter.recallSettings==='function'?adapter.recallSettings(clone(reply.settings)):clone(reply.settings),accepted=readAccepted();
+   if(!validate(values)){notice('MY PRESET RECALL INVALID');paint();return;}
    if(sameSettings(values,accepted)){
     selectedId=sent.presetId;saved=values;dirty=false;paint();return;
    }

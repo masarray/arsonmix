@@ -21,6 +21,10 @@ static juce::var object(std::initializer_list<std::pair<const char*,juce::var>> 
         out.getDynamicObject()->setProperty(item.first,item.second);
     return out;
 }
+static BuiltInFxUserPreset limiter(){
+    return {{},"armix.builtin.limiter.v1","Live peak safety","My Presets",
+      object({{"gainDb",3.0},{"ceilingDb",-2.0},{"releaseMs",250.0},{"style",2},{"autoRelease",true}})};
+}
 static BuiltInFxUserPreset comp() {
     return {{}, "armix.builtin.channel-compressor.v1", "Live Vocal", "Voice",
        object({{"thresholdDb",-18.0},{"ratio",3.0},{"attackMs",10.0},
@@ -84,7 +88,7 @@ int main() {
     REQUIRE(!testRoot.exists());
     struct Cleanup { juce::File folder;~Cleanup(){folder.deleteRecursively();} } cleanup{testRoot};
     BuiltInFxUserPresetStore store(testRoot);
-    auto items=std::array{comp(),harmony(),throwSettings(),eq(),graphicEq31(),reverb(),deEzzer(),antiNoiz(),delay()};
+    auto items=std::array{comp(),harmony(),throwSettings(),eq(),graphicEq31(),reverb(),deEzzer(),antiNoiz(),delay(),limiter()};
     for(auto& item:items) {
         REQUIRE(BuiltInFxUserPresetStore::validateSettings(item.catalogId,item.settings));
         REQUIRE(store.saveNew(item).isEmpty());
@@ -134,6 +138,14 @@ int main() {
         REQUIRE(!BuiltInFxUserPresetStore::validateSettings(bad.catalogId,bad.settings));
         bad=delay();bad.settings.getDynamicObject()->setProperty("echo",std::numeric_limits<double>::quiet_NaN());
         REQUIRE(!BuiltInFxUserPresetStore::validateSettings(bad.catalogId,bad.settings));
+    }
+    for(const auto& invalid:std::array<std::pair<const char*,juce::var>,7>{{
+      {"gainDb",juce::var(19.0)},{"ceilingDb",juce::var(1.0)},{"releaseMs",juce::var(19.0)},
+      {"style",juce::var(3)},{"autoRelease",juce::var(1)},{"deliveryProfile",juce::var(2)},
+      {"bypass",juce::var(true)}}}){
+        auto bad=limiter();bad.settings.getDynamicObject()->setProperty(invalid.first,invalid.second);
+        REQUIRE(!BuiltInFxUserPresetStore::validateSettings(bad.catalogId,bad.settings));
+        REQUIRE(store.saveNew(bad).isNotEmpty());
     }
     // Factory and user data must remain conceptually distinct; disk-only
     // user presets cannot silently be replaced by same category/name.

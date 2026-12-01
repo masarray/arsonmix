@@ -1,0 +1,179 @@
+name: Native Limiter isolated Windows lab
+run-name: Native Limiter lab ${{ github.sha }}
+on:
+  push:
+    branches: [feat/native-limiter-isolated-20261130]
+    paths:
+      - 'engine/builtin_fx/Limiter*.h'
+      - 'src/NativeBuiltInFx.h'
+      - 'src/LiveAudioEngine.h'
+      - 'src/LiveDryRoutingLab.h'
+      - 'src/Main.cpp'
+      - 'src/BuiltInFxUserPresetStore.h'
+      - 'src/NativeLimiterWebControl.h'
+      - 'src/BuiltInFxAcceptedSnapshot.h'
+      - 'web/mixer-native-limiter.js'
+      - 'web/approved-native-bridge.js'
+      - 'src/RuntimeVst3GraphProcessor.h'
+      - 'src/RuntimeVst3Process.h'
+      - 'scripts/build_approved_native_gui.py'
+      - 'CMakeLists.txt'
+      - 'engine/dsp/MasterAnalysisQueue.h'
+      - 'engine/dsp/NativeMasterAnalysisTap.h'
+      - 'engine/dsp/NativeInsertAnalysisSlot.h'
+      - 'tests/native_insert_analysis_test.cpp'
+      - 'tests/native_limiter_processor_test.cpp'
+      - 'engine/dsp/NativeProgramLoudness.h'
+      - 'tests/native_limiter_test.cpp'
+      - 'tests/native_limiter_stress_test.cpp'
+      - 'tests/native_program_loudness_reference_test.cpp'
+      - 'tests/native_program_loudness_test.cpp'
+      - 'tools/native_limiter_lab.cpp'
+      - 'tools/native-limiter/**'
+      - '.github/workflows/native-limiter-isolated-lab.yml'
+permissions:
+  contents: read
+concurrency:
+  group: native-limiter-isolated-lab
+  # Preserve in-flight private FIELD builds; do not restart for cosmetic changes.
+  cancel-in-progress: false
+jobs:
+  standalone:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Build and test exact SHA isolated lab
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake -S tools/native-limiter -B build-limiter -A x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-limiter --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-limiter -C Release --verbose
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & build-limiter/Release/native_limiter_lab.exe benchmark | Set-Content -Encoding utf8 build-limiter/benchmark.csv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git rev-parse HEAD | Set-Content -Encoding ascii build-limiter/source-sha.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-limiter-windows-lab-${{ github.sha }}
+          path: |
+            build-limiter/Release/native_limiter_lab.exe
+            build-limiter/benchmark.csv
+            build-limiter/source-sha.txt
+          if-no-files-found: error
+  linux-profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Compile and exercise exact sources
+        run: |
+          set -euo pipefail
+          lscpu
+          g++ --version
+          cmake -S tools/native-limiter -B build-limiter -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-limiter --parallel 2
+          ctest --test-dir build-limiter --verbose
+          build-limiter/native_limiter_lab benchmark | tee build-limiter/benchmark.csv
+          git rev-parse HEAD > build-limiter/source-sha.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-limiter-linux-profile-${{ github.sha }}
+          path: |
+            build-limiter/benchmark.csv
+            build-limiter/source-sha.txt
+          if-no-files-found: error
+  native-processor:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Actual JUCE processor and editor contract
+        shell: pwsh
+        run: |
+          cmake -S tools/native-limiter -B build-juce -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-juce --config Release --target native_limiter_processor_test --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build-juce -C Release -R limiter_native_processor --verbose
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  mixer-candidate:
+    runs-on: windows-2022
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Install WebView2 SDK
+        run: nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory .deps -NonInteractive
+      - name: Build opt-in portable FIELD and scoped source regression
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$env:GITHUB_WORKSPACE/.deps" -DARMIX_NATIVE_LIMITER_CANDIDATE=ON -DBUILD_TESTING=OFF -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_SONKU_APPROVED_P99_MAIN=ON
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel 2 --target ARMixConsole
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test tests/live_graph_contract_test.mjs tests/main_v08_native_integration_test.mjs tests/approved_native_m2_contract.test.cjs tests/audio_continuity_contract_test.mjs tests/direct_restore_recovery_contract_test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package private candidate only
+        shell: pwsh
+        run: |
+          & ./scripts/package_native_windows.ps1 -BuildDir build -OutputDir dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/factoryfx_release_bundle.py stage --lock config/factoryfx-approved-releases.json --output dist --best-effort
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Match the canonical FIELD provenance before the independent verifier.
+          $provenancePath = 'dist/BUILD_PROVENANCE.json'
+          $provenance = Get-Content -LiteralPath $provenancePath -Raw -Encoding UTF8 | ConvertFrom-Json
+          if ($provenance.sourceCommit -ne $env:GITHUB_SHA) { throw 'FIELD_PREVIEW_SOURCE_SHA_MISMATCH' }
+          $provenance.fatStatus = 'FIELD_PREVIEW_FULL_CTEST_NOT_RUN'
+          $provenance | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $provenancePath -Encoding utf8
+          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-limiter-private-field-preview-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+  chromium:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          python tests/approved_inline_fx_clip_smoke.py
+          python tests/approved_audio_io_chromium_smoke.py
+          python tests/approved_native_sof_chromium_smoke.py
+          python tests/approved_operator_ux_chromium_fat.py
