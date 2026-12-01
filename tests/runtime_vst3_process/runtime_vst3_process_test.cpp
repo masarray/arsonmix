@@ -906,6 +906,25 @@ int main(int argc,char** argv){
         for(int i=0;i<12;++i){tickNew(.125f);readyNew();}
         exact(l,.5f);exact(r,-.5f);
         std::cout<<"DETACHED_RECOVERY_ADOPTION_FRESH_STATE_WITHOUT_PCM_CALLBACK_PASS\n";
+        // A vendor latency notification followed by process death must
+        // also recover under detached permits, without synthetic PCM.
+        // The restored fixture retains its accepted 16-sample vendor PDC.
+        auto* latencyDead=const_cast<RuntimeVst3Shared*>(newProxy->activeSharedForControl());
+        latencyDead->pcm.latencyChanged.store(1,std::memory_order_release);
+        latencyDead->stopRequested.store(1,std::memory_order_release);
+        await([&]{return latencyDead->status.load(std::memory_order_acquire)==RuntimeVst3Shared::stopped;});
+        juce::MemoryBlock recoveredLatency;
+        assert(newProxy->requestFreshState()==Fresh::rejected);
+        assert(newProxy->captureDetachedState(recoveredLatency)==Fresh::pending&&recoveredLatency.isEmpty());
+        await([&]{const auto result=newProxy->captureDetachedState(recoveredLatency);
+            assert(result!=Fresh::rejected);return result==Fresh::ready;},20s);
+        assert(newProxy->activeSharedForControl()!=latencyDead);
+        assert(!recoveredLatency.isEmpty()&&!newProxy->stateSnapshotQuiescent());
+        assert(newProxy->fault()==Host::Fault::none&&!newProxy->needsReprepare());
+        assert(next.latencySamples(affected.id)==80&&bank.latencySamples(healthy.id)==0);
+        for(int i=0;i<12;++i){tickNew(.125f);readyNew();}
+        exact(l,.5f);exact(r,-.5f);
+        std::cout<<"DETACHED_LATENCY_AND_WORKER_LOSS_FRESH_RECEIPT_RECOVERY_PASS\n";
     }
     std::cout<<"REAL_VST3_DLL_STATE_PCM_HANG_CRASH_REPLACEMENT_PASS worker="
              <<workerExecutable.getFullPathName()<<std::endl;

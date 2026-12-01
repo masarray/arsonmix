@@ -34,6 +34,7 @@ def exercise(browser,out,evidence,width,height):
     page.evaluate("document.fonts.ready")
     assert page.locator(".sp-bank [title], .sp-menu [title]").count()==0
     before=geometry(page)
+    assert abs(before["strip"]-before["main"])<=1.2,(width,before)
     page.screenshot(path=str(evidence/f"mixer-before-{width}.png"))
     toggle=page.get_by_role("button",name="SoundPad",exact=True)
     toggle.click()
@@ -42,6 +43,7 @@ def exercise(browser,out,evidence,width,height):
     assert after["capacity"]==before["capacity"]-1,(width,before,after)
     assert abs(after["strip"]-before["strip"])<=1,(width,before,after)
     assert abs(after["main"]-before["main"])<=1,(width,before,after)
+    assert abs(after["strip"]-after["main"])<=1.2,(width,after)
     assert after["bank"]==before["bank"][:after["capacity"]],(width,before,after)
     assert after["pages"]>=before["pages"],(width,before,after)
     assert page.locator(".sp-pad").count()==16

@@ -896,6 +896,9 @@ function applyBankGeometry(root,geometry){
  if(!geometry.panel||!root?.style?.setProperty)return;
  const unit=geometry.unit.toFixed(3)+'px';
  if(root.style.getPropertyValue?.('--channel-w')!==unit)root.style.setProperty('--channel-w',unit);
+ // The density stylesheet declares --master-w on .console-body itself.
+ // An inherited pane value cannot override that local declaration.
+ if(root.style.getPropertyValue?.('--master-w')!==unit)root.style.setProperty('--master-w',unit);
  const pane=document.querySelector('.console-pane');
  if(pane?.style?.setProperty&&pane.style.getPropertyValue?.('--master-w')!==unit)pane.style.setProperty('--master-w',unit);
  if(root.dataset&&root.dataset.soundPadDock!==geometry.dock)root.dataset.soundPadDock=geometry.dock;

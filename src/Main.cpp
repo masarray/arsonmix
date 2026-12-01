@@ -1316,6 +1316,7 @@ private:
     std::optional<PendingRetainedFxCapture> pendingRetainedFxCapture_;
     std::uint64_t offlineCaptureObservedEpoch_=0,offlineCaptureSinceMs_=0;
     std::uint64_t offlineCaptureAttemptEpoch_=0,offlineCaptureAttemptOwner_=0;
+    std::uint64_t offlineCaptureNextRetryMs_=0; // only an unattended receipt deadline can retry
     std::uint64_t retainedOfflineLastActivityMs_=0;
     std::uint64_t offlineReturnEpoch_=0,offlineReturnSinceMs_=0;
     std::uint64_t offlineReturnCallback_=0,offlineReturnProgressMs_=0;
@@ -3384,9 +3385,7 @@ private:
         if(pending.committing)return; // IO completion owns publication
         // Deadline applies even if another transaction owns the lease.
         if(monotonicMilliseconds()-pending.startedMs>=8000) {
-            const auto requestId=pending.requestId;
-            pendingRetainedFxCapture_.reset();
-            return emitRetainedFxOfflineAck(requestId,"Offline FX capture timed out; retry the rack");
+            return finishRetainedWorkspaceCapture("Offline FX capture timed out; retry the rack",true);
         }
         auto lease=deviceApply_.tryBegin(
             armix::device::NativeDeviceApplyCoordinator::Purpose::offlineFxCapture);
@@ -3399,7 +3398,7 @@ private:
         if(error.isEmpty()&&!done){scheduleRetainedFxCaptureStep();return;}
         const auto elapsed=monotonicMilliseconds()-pending.startedMs;
         if(error.isEmpty() && elapsed>=8000)
-            error="Offline FX capture timed out; retry the rack";
+            return finishRetainedWorkspaceCapture("Offline FX capture timed out; retry the rack",true);
         if(error.isEmpty()) {
             auto& doc=pending.capture.document;
             doc.id=mixerSessionId_.isNotEmpty()?mixerSessionId_:
@@ -3423,12 +3422,20 @@ private:
         finishRetainedWorkspaceCapture(std::move(error));
     }
 
-    void finishRetainedWorkspaceCapture(juce::String error) {
+    void finishRetainedWorkspaceCapture(juce::String error,bool receiptDeadline=false) {
         if(!pendingRetainedFxCapture_)return;
         const auto& pending=*pendingRetainedFxCapture_;
         const auto requestId=pending.requestId;
         const auto elapsed=monotonicMilliseconds()-pending.startedMs;
         auto parked=error.isEmpty()?retainedSecondaryContinuity():std::optional<SecondaryContinuity>{};
+        // A transient isolated worker receipt deadline must not permanently
+        // consume the automatic capture attempt for this exact retained bank.
+        // Never retry explicit operator failure, rejected state, stale identity
+        // or an IO commit error. Re-enter the full admission on a later tick.
+        if(receiptDeadline&&requestId.isVoid()&&
+           pending.epoch==offlineCaptureAttemptEpoch_&&pending.ownerEpoch==offlineCaptureAttemptOwner_&&
+           engine_.dryRoutingLabEpoch()==pending.epoch&&engine_.retainedNativeEpoch()==pending.ownerEpoch)
+            offlineCaptureNextRetryMs_=monotonicMilliseconds()+3000;
         if(error.isEmpty()) {
             retainedOfflineFxActive_=true;
             if(parked) {
@@ -3561,6 +3568,7 @@ private:
     void serviceDetachedMixerWorkspace() {
         if(!engine_.hasRetainedNativeSession()) {
             offlineCaptureObservedEpoch_=offlineCaptureSinceMs_=0;
+            offlineCaptureAttemptEpoch_=offlineCaptureAttemptOwner_=offlineCaptureNextRetryMs_=0;
             return;
         }
         if(pendingRetainedFxCapture_ || retainedOfflineFxActive_ ||
@@ -3575,8 +3583,9 @@ private:
             offlineCaptureObservedEpoch_=epoch;offlineCaptureSinceMs_=now;
             return;
         }
+        const bool attempted=offlineCaptureAttemptEpoch_==epoch&&offlineCaptureAttemptOwner_==owner;
         if(now-offlineCaptureSinceMs_<750 ||
-           (offlineCaptureAttemptEpoch_==epoch && offlineCaptureAttemptOwner_==owner))return;
+           (attempted&&(!offlineCaptureNextRetryMs_||now<offlineCaptureNextRetryMs_)))return;
         const auto snapshot=approvedNativeSnapshot();
         const auto graph=snapshot.getProperty("graph",{});
         const auto rows=graph.getProperty("channels",{});
@@ -3585,6 +3594,7 @@ private:
            !armix::console::approvedNativeId(graph.getProperty("revision",{}),revision) ||
            !rows.isArray())return;
         offlineCaptureAttemptEpoch_=epoch;offlineCaptureAttemptOwner_=owner;
+        offlineCaptureNextRetryMs_=0;
         // Only built-ins and actual isolated owners can settle state
         // unattended; a catalog label alone is not process isolation proof.
         if(!engine_.retainedFxSafeForAutomaticCapture())return;

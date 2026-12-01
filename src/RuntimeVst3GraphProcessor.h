@@ -250,18 +250,28 @@ public:
         // that cannot run until Apply has captured and restored the graph.
         // Adopt only the already prepared fresh generation, then obtain
         // its actual binary receipt; the old checkpoint is never a Save.
-        if(!latencyReprepare_.load(std::memory_order_acquire)&&
-           !active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)&&
-           (!active_->ready()||fault()!=Host::Fault::none||pending_||offeredToAudio_)){
+        const bool ordinaryRecovery=!latencyReprepare_.load(std::memory_order_acquire)&&
+            !active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)&&
+            (fault()!=Host::Fault::none||pending_||offeredToAudio_);
+        // A latency notification can precede a worker crash. The dead
+        // generation no longer owns authoritative state; recover the last
+        // verified checkpoint through the normal supervisor, then request
+        // a NEW receipt from the recovered owner (never serialize old bytes).
+        if(ordinaryRecovery||latencyFromCheckpoint_||!active_->ready()){
             if(quantumMismatch_.load(std::memory_order_acquire))return FreshState::rejected;
             serviceRecovery();
-            if(offeredToAudio_&&!latencyReprepare_.load(std::memory_order_acquire)){
+            if(offeredToAudio_&&(!latencyReprepare_.load(std::memory_order_acquire)||
+                                latencyFromCheckpoint_||!active_->ready())){
                 adoptOfferedAtExclusiveBoundary();
                 serviceRecovery();
             }
             if(reprepare_.load(std::memory_order_acquire))return FreshState::rejected;
+            // A genuinely changed PDC cannot enter the old prepared owner.
+            // Leave that candidate to the existing graph reprepare path.
+            if(latencyFromCheckpoint_||!active_->ready())
+                return latencyReplacementRequired()?FreshState::rejected:FreshState::pending;
             if(!latencyReprepare_.load(std::memory_order_acquire)&&
-               (!active_->ready()||fault()!=Host::Fault::none||pending_||offeredToAudio_))
+               (fault()!=Host::Fault::none||pending_||offeredToAudio_))
                 return FreshState::pending;
         }
         if(offeredToAudio_){
@@ -286,10 +296,16 @@ public:
             // A vendor notification may have arrived during the control
             // poll, after the initial latency test. Retry the detached path.
             if(status==FreshState::rejected&&!reprepare_.load(std::memory_order_acquire)&&
-               active_->ready()&&(latencyReprepare_.load(std::memory_order_acquire)||
-                   active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)))
+               (!active_->ready()||pending_||offeredToAudio_||
+                latencyReprepare_.load(std::memory_order_acquire)||
+                active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)))
                 return FreshState::pending;
-            if(status==FreshState::ready)getStateInformation(out);
+            if(status==FreshState::ready){
+                // A worker listener may invalidate the scalar revision
+                // during the copy. Retry the actual receipt, not stale bytes.
+                try{getStateInformation(out);}
+                catch(const std::runtime_error&){out.reset();return FreshState::pending;}
+            }
             return status;
         }
         latencyReprepare_.store(true,std::memory_order_release);
@@ -302,7 +318,9 @@ public:
             requestEditorClose();
         if(latencyStateReady_&&Clock::now()>=latencyStateExpires_)latencyStateReady_=false;
         serviceLatencyStateCapture();
-        if(latencyFromCheckpoint_||!active_->ready())return FreshState::rejected;
+        // The source can independently die during the state request.
+        // Next detached poll enters supervised recovery, not a terminal NACK.
+        if(latencyFromCheckpoint_||!active_->ready())return FreshState::pending;
         if(!latencySourceCurrent())return FreshState::pending;
         out=checkpoint_;
         if(!latencySourceCurrent()||Clock::now()>=latencyStateExpires_||out.isEmpty()){

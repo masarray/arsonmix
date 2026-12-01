@@ -1224,9 +1224,11 @@ test('native console projection does not query a held driver',()=>{
 test('detached isolated Apply can adopt only a fresh generation under both render permits',()=>{
  const proxy=read('src/RuntimeVst3GraphProcessor.h');
  const detached=proxy.split('FreshState captureDetachedState(')[1].split('bool needsReprepare()')[0];
- assert.match(detached,/serviceRecovery\(\);\s*if\(offeredToAudio_&&!latencyReprepare_\.load\(std::memory_order_acquire\)\)\{\s*adoptOfferedAtExclusiveBoundary\(\);\s*serviceRecovery\(\);/);
- assert.match(detached,/!active_->ready\(\)\|\|fault\(\)!=Host::Fault::none\|\|pending_\|\|offeredToAudio_/);
- assert.match(detached,/if\(status==FreshState::ready\)getStateInformation\(out\)/);
+ assert.match(detached,/if\(ordinaryRecovery\|\|latencyFromCheckpoint_\|\|!active_->ready\(\)\)/);
+ assert.match(detached,/serviceRecovery\(\);\s*if\(offeredToAudio_&&\(!latencyReprepare_\.load\(std::memory_order_acquire\)\|\|\s*latencyFromCheckpoint_\|\|!active_->ready\(\)\)\)\{\s*adoptOfferedAtExclusiveBoundary\(\);\s*serviceRecovery\(\);/);
+ assert.match(detached,/return latencyReplacementRequired\(\)\?FreshState::rejected:FreshState::pending/);
+ assert.match(detached,/if\(status==FreshState::ready\)\{[\s\S]*?try\{getStateInformation\(out\);\}/);
+ assert.match(detached,/catch\(const std::runtime_error&\)\{out\.reset\(\);return FreshState::pending;\}/);
  const adopt=proxy.split('void adoptOfferedAtExclusiveBoundary()')[1].split('void renderQuantum(')[0];
  assert.match(adopt,/host_\.replaceFaultedMailbox\(next->pcm,vendorLatency_\)/);
  assert.match(adopt,/receipt_\.store\(replaced\?1:2,std::memory_order_release\)/);
@@ -1260,4 +1262,17 @@ test('offline and STREAM restore never enter a held driver or spend its retry ad
   const source=engine.slice(start);
   assert.ok(source.indexOf('driverReadbackBlocked_')>=0&&source.indexOf('driverReadbackBlocked_')<source.indexOf('getCurrentAudioDevice()'),name);
  }
+});
+
+
+test('unattended detached receipt timeout can recover without replaying a rejected capture',()=>{
+ const poll=main.split('void serviceRetainedFxCapture()')[1].split('void finishRetainedWorkspaceCapture(')[0];
+ assert.match(poll,/if\(pending\.committing\)return/);
+ assert.match(poll,/finishRetainedWorkspaceCapture\("Offline FX capture timed out; retry the rack",true\)/);
+ const finish=main.split('void finishRetainedWorkspaceCapture(')[1].split('void openRetainedFxOffline(')[0];
+ assert.match(finish,/if\(receiptDeadline&&requestId\.isVoid\(\)&&[\s\S]*?pending\.epoch==offlineCaptureAttemptEpoch_&&pending\.ownerEpoch==offlineCaptureAttemptOwner_&&[\s\S]*?engine_\.dryRoutingLabEpoch\(\)==pending\.epoch&&engine_\.retainedNativeEpoch\(\)==pending\.ownerEpoch\)\s*offlineCaptureNextRetryMs_=monotonicMilliseconds\(\)\+3000/);
+ const auto=main.split('void serviceDetachedMixerWorkspace()')[1].split('void rekeyFloatingLogicalPower(')[0];
+ assert.match(auto,/attempted&&\(!offlineCaptureNextRetryMs_\|\|now<offlineCaptureNextRetryMs_\)/);
+ assert.ok(auto.indexOf('offlineCaptureNextRetryMs_=0;',auto.indexOf('offlineCaptureAttemptEpoch_=epoch'))<auto.indexOf('startRetainedWorkspaceCapture(epoch,revision,{})'));
+ assert.ok(auto.indexOf('retainedFxSafeForAutomaticCapture()')<auto.indexOf('startRetainedWorkspaceCapture(epoch,revision,{})'));
 });

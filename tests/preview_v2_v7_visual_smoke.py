@@ -38,7 +38,8 @@ def audit_geometry(page, title):
         const width=r(m).width;
         for(const t of [...strips,m]){
             const tag=t.getAttribute('data-id');
-            if(Math.abs(r(t).width-width)>1.2)problems.push('Master/ch width mismatch '+tag);
+            if(Math.abs(r(t).width-width)>1.2)problems.push('Master/ch width mismatch '+tag+
+                ' channel='+r(t).width+' master='+width+' density='+document.querySelector('.console-body')?.dataset.density);
             const top=t.querySelector('.strip-identity-top');
             const bottom=t.querySelector('.footer-label');
             if(!top||!bottom)problems.push('missing matched nameplates '+tag);
