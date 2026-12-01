@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "enhancer/Insert.h"
+#include "../core/RealtimeNativeFxControl.h"
+#include "../core/PreparedMixerBlock.h"
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <limits>
+namespace armix::builtin_fx {
+class EnhancerProcessor final : public juce::AudioProcessor,public armix::mixer::RealtimeNativeFxControl {
+public:
+    static constexpr const char* catalogIdentity="armix.builtin.enhancer.v1";
+    EnhancerProcessor():juce::AudioProcessor(BusesProperties().withInput("Input",juce::AudioChannelSet::stereo(),true)
+        .withOutput("Output",juce::AudioChannelSet::stereo(),true)),
+        instance_(nextInstance_.fetch_add(1,std::memory_order_relaxed)){setLatencySamples(0);}
+    const juce::String getName() const override{return "Enhancer";}
+    bool acceptsMidi() const override{return false;}
+    bool producesMidi() const override{return false;}
+    bool isMidiEffect() const override{return false;}
+    double getTailLengthSeconds() const override{return 0.;}
+    int getNumPrograms() override{return 1;}
+    int getCurrentProgram() override{return 0;}
+    void setCurrentProgram(int) override{}
+    const juce::String getProgramName(int) override{return "Current";}
+    void changeProgramName(int,const juce::String&) override{}
+    bool hasEditor() const override{return false;}
+    juce::AudioProcessorEditor* createEditor() override{return nullptr;}
+    bool isBusesLayoutSupported(const BusesLayout& l) const override{
+        return l.getMainInputChannelSet()==juce::AudioChannelSet::stereo()&&l.getMainOutputChannelSet()==juce::AudioChannelSet::stereo();
+    }
+    void prepareToPlay(double fs,int frames) override {
+        // Host creates a fresh processor for each prepared graph lease.
+        // Do not mutate a sealed live processor or discard outstanding ACKs.
+        if(sealed_)return;
+        if(frames<16||frames>armix::mixer::PreparedMixerBlock::hardFrameLimit||
+           epoch_==std::numeric_limits<std::uint64_t>::max())return;
+        const auto p=insert_?insert_->accepted():saved_;
+        insert_.reset();insert_.emplace();
+        if(!insert_->prepare(fs,2,epoch_+1,p)){insert_.reset();return;}
+        ++epoch_;setRateAndBufferSizeDetails(fs,frames);
+    }
+    void releaseResources() override{
+        if(insert_){
+            // Host lifecycle is quiescent: retain an already-applied receipt
+            // even if the control timer has not polled it yet.
+            enhancer::Control::Ack ack{};(void)insert_->poll(ack);
+            saved_=insert_->accepted();
+        }
+        insert_.reset();sealed_=false;
+    }
+    void processBlock(juce::AudioBuffer<float>& pcm,juce::MidiBuffer&) override{
+        juce::ScopedNoDenormals noDenormals;
+        if(!insert_||pcm.getNumChannels()<2||pcm.getNumSamples()<=0)return;
+        (void)insert_->process(pcm.getWritePointer(0),pcm.getWritePointer(1),static_cast<std::size_t>(pcm.getNumSamples()));
+    }
+    void processBlock(juce::AudioBuffer<double>&,juce::MidiBuffer&) override{}
+    void consumeRealtimeEdits() noexcept override{if(insert_)insert_->consume();}
+    // Preserve adaptive filter history across the existing host wet/dry fade.
+    bool requiresContinuousBypassProcessing() const noexcept override{return true;}
+    void onRealtimeBypass(bool requested,bool fully) noexcept override{if(insert_)insert_->onBypass(requested,fully);}
+    void sealForRealtime() noexcept override{sealed_=true;if(insert_)insert_->seal();}
+    bool stateSnapshotQuiescent() const noexcept override{return insert_&&insert_->quiescent();}
+    bool supportsLiveStateSnapshot() const noexcept override{return true;}
+    bool isReady() const noexcept{return insert_&&insert_->ready();}
+    std::uint64_t instance() const noexcept{return instance_;}
+    std::uint64_t epoch() const noexcept{return epoch_;}
+    std::uint64_t revision() const noexcept{return insert_?insert_->revision():0;}
+    enhancer::Parameters accepted() const noexcept{return insert_?insert_->accepted():saved_;}
+    bool queue(enhancer::Control::Command c) noexcept{return insert_&&insert_->submit(c);}
+    bool pollAck(enhancer::Control::Ack& a) noexcept{return insert_&&insert_->poll(a);}
+    void requestObservation() noexcept{if(insert_)insert_->requestObservation();}
+    bool pollObservation(enhancer::Insert::Observation& o) noexcept{return insert_&&insert_->pollObservation(o);}
+    void getStateInformation(juce::MemoryBlock& out) override{
+        out.setSize(0);enhancer::StateCodec::Bytes b{};
+        if(insert_&&insert_->save(b))out.append(b.data(),b.size());
+    }
+    bool restoreUnpublishedState(const void* data,int size) noexcept{
+        return !sealed_&&insert_&&size>=0&&insert_->restore(data,static_cast<std::size_t>(size));
+    }
+    void setStateInformation(const void* data,int size) override{(void)restoreUnpublishedState(data,size);}
+private:
+    inline static std::atomic<std::uint64_t> nextInstance_{1};
+    const std::uint64_t instance_;
+    std::optional<enhancer::Insert> insert_;
+    enhancer::Parameters saved_{};
+    std::uint64_t epoch_=0;bool sealed_=false;
+};
+}

@@ -41,6 +41,7 @@ public:
         if(catalog=="armix.builtin.vocal-throw.v1")return "vocal-throw";
         if(catalog=="armix.builtin.vocal-delay.v2")return "vocal-delay";
         if(catalog=="armix.builtin.de-ezzer.v1")return "de-ezzer";
+        if(catalog=="armix.builtin.enhancer.v1")return "enhancer";
         if(catalog=="armix.builtin.vocal-reverb.v1")return "reverb-sis";
         return {};
     }
@@ -115,6 +116,12 @@ public:
                 if(f<lo[i]||f>hi[i])return false;
             }
             return true;
+        }
+        if(catalog=="armix.builtin.enhancer.v1"){
+            return containsOnly(settings,{"amount","bass","body","detail","width","trimDb","smart"})&&
+                number(settings,"amount",0,1)&&number(settings,"bass",0,1)&&
+                number(settings,"body",0,1)&&number(settings,"detail",0,1)&&
+                number(settings,"width",0,1)&&number(settings,"trimDb",-12,6)&&boolean(settings,"smart");
         }
         if(catalog=="armix.builtin.de-ezzer.v1"){
             // Portable sound only; Power, rack bypass and audition stay with the live instance.

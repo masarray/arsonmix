@@ -1,0 +1,169 @@
+:root{--tube-asset:url("kt88-cold.png");--tube-heater:url("kt88-warm.png")}
+/* Single fixed KT88 optical assembly. The two light maps are baked from the same pixel grid. */
+.tube-window{border-radius:0;background:none;display:grid;place-items:center;overflow:hidden}
+.tube-optics{width:100%;height:auto;aspect-ratio:400/608;position:relative;isolation:isolate;background:var(--tube-asset) center/100% 100% no-repeat;}
+.tube-light,.tube-fluorescence{position:absolute;inset:0;mix-blend-mode:screen;pointer-events:none;background-position:center;background-size:100% 100%;background-repeat:no-repeat;}
+.tube-light{background-image:var(--tube-heater);opacity:var(--heater,0);transition:opacity 420ms ease-out}
+.tube-fluorescence{background-image:var(--tube-fluorescence);opacity:var(--fluorescence,0);transition:opacity 220ms ease-out}
+@media(prefers-reduced-motion:reduce){.tube-light,.tube-fluorescence{transition:none}}
+
+/* SPDX-License-Identifier: AGPL-3.0-only */
+@font-face{font-family:Inter;src:url("InterVariable.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+@font-face{font-family:Doto;src:url("Doto.woff2") format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+:root{color-scheme:dark;font-family:Inter,"Segoe UI",Arial,sans-serif;font-weight:550;background:#17191a;color:#c8c3b7;font-synthesis:none}
+*{box-sizing:border-box}body{margin:0;min-width:360px;min-height:100vh;display:grid;place-items:center}
+main{width:min(100%,960px);padding:18px}
+.unit{position:relative;isolation:isolate;border:1px solid #50504b;border-radius:7px;overflow:hidden;background:#151515;box-shadow:0 23px 65px #000b,0 2px 5px #000,inset 0 1px #777}
+.head{height:51px;display:grid;grid-template-columns:1fr minmax(170px,265px) 1fr;align-items:center;gap:16px;padding:0 23px;background:linear-gradient(#202121,#101111);border-bottom:1px solid #000;box-shadow:inset 0 1px #3a3b38}
+.brand{display:flex;flex-direction:column;gap:2px;line-height:1}.brand span{font-size:10px;letter-spacing:.06em;color:#99998d}.brand b{font-family:Georgia,"Times New Roman",serif;font-size:21px;font-weight:600;letter-spacing:.085em;color:#e8d7ac;line-height:1.1;white-space:nowrap;background:linear-gradient(180deg,#f7e7bc 15%,#d2b47a 56%,#f0d9a4 88%);background-clip:text;-webkit-background-clip:text;-webkit-text-fill-color:transparent;filter:drop-shadow(0 1px 0 #000)}
+.preset{height:29px;display:grid;grid-template-columns:27px 1fr 27px;align-items:center;border:1px solid #927341;border-radius:3px;background:#0e0f0e;box-shadow:inset 0 1px 6px #000,0 1px #545147}
+button,select{font:inherit;color:inherit}button{cursor:pointer}button:disabled{cursor:default;opacity:.43}
+.preset button,.preset select{height:100%;min-width:0;border:0;background:transparent;color:#d1b77b}.preset button{font-size:22px;line-height:1}.preset select{appearance:none;text-align:center;font-size:12px;color:#eee6d5;padding:0 2px;cursor:pointer}.preset option{background:#181818;color:#e2d7be}
+.mark{justify-self:end;display:flex;align-items:center;gap:7px;font-size:9px;letter-spacing:.18em;color:#8f8c81}.mark i{height:5px;width:5px;border-radius:50%;background:#c6a46c;box-shadow:0 0 4px #c6a46c66}
+.face{position:relative;display:grid;grid-template-columns:162px minmax(0,1fr) 139px 106px;align-items:stretch;min-height:238px;padding:16px 23px 16px;background:linear-gradient(103deg,#050708e3,#0a0b0bc9 44%,#07090ad4 76%,#050607e9),url("brushed-metal.jpg") center/cover no-repeat,#111313;box-shadow:inset 0 1px #555,inset 0 -1px #090909}
+.screw{position:absolute;width:7px;height:7px;border-radius:50%;background:conic-gradient(from 25deg,#745321,#e9d69a,#6d4c20,#e9ce8a,#745321);box-shadow:0 1px 2px #000}.screw:after{content:"";position:absolute;left:1px;top:3px;width:5px;height:1px;background:#58401e;transform:rotate(-36deg)}.tl{top:8px;left:8px}.tr{top:8px;right:8px}.bl{bottom:8px;left:8px}.br{bottom:8px;right:8px}
+.tube-module,.main-control,.tone,.output{display:flex;flex-direction:column;align-items:center;min-width:0}
+.main-control{border-left:1px solid #0e0f0f;box-shadow:-1px 0 #3b3b37}.tone{padding:0 12px}.tone-row{margin:0;transform:none}.output{border-left:1px solid #0e0f0f;box-shadow:-1px 0 #3b3b37}
+.engrave{font-size:9px;font-weight:600;letter-spacing:.10em;color:#c9c5bb;text-shadow:0 1px #000;white-space:nowrap;margin:0;align-self:center}
+.rule{width:100%;display:flex;align-items:center;gap:9px}.rule:before,.rule:after{content:"";height:1px;background:#49443a;flex:1}
+.tone-row,.tone-notes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;gap:5px;align-items:center}
+.dial{--diameter:91px;display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}.dial.hero{--diameter:112px;margin:0}.knob{position:relative;width:var(--diameter);height:var(--diameter);flex:none;padding:0;border:0;background:transparent;touch-action:none;outline-offset:3px;cursor:ns-resize}
+/* Four physically distinct planes: chassis recess, rear skirt, cap bevel, metal face. */
+.knob .well{position:absolute;inset:4%;border-radius:50%;background:#141718;border:0;box-shadow:inset 1px 3px 6px #000b,0 1px 1px #ffffff13}
+.knob-body{position:absolute;inset:9%;border-radius:50%;background:linear-gradient(145deg,#484945,#191b1b 43%,#101111);box-shadow:1px 4px 6px #000a;pointer-events:none}
+.knob .cap{position:absolute;inset:4% 4% 7%;border-radius:50%;overflow:hidden;background:#715221;border:0;box-shadow:0 1px 2px #0009;pointer-events:none}
+.knob img{position:absolute;width:126%;height:126%;left:-13%;top:-13%;object-fit:contain;filter:sepia(1) saturate(1.85) hue-rotate(350deg) brightness(1.16);pointer-events:none;user-select:none}
+
+.knob svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.knob .track{fill:none;stroke:#0a0e10;stroke-width:3.7;stroke-linecap:round}
+.knob .arc{fill:none;stroke-linecap:round;opacity:0}
+.knob .led-halo{stroke:#0875cc;stroke-width:5.4;opacity:.28}
+.knob .led-body{stroke:#2ca8f7;stroke-width:3;opacity:.92}
+.knob .led-core{stroke:#bceeff;stroke-width:1.25}
+.knob .pointer{position:absolute;inset:0;pointer-events:none;transform:rotate(var(--angle));transform-origin:50% 50%}
+.pointer:after{content:"";position:absolute;height:10%;width:2px;background:#30251a;border-radius:2px;left:calc(50% - 1px);top:18%;box-shadow:0 1px #f2d8a7}
+.tube-module{border-right:1px solid #0e0f0f;box-shadow:1px 0 #3b3b37;justify-content:center;padding-right:10px}
+.tube-module .engrave{margin:0}
+.tube-pair{display:block;width:100%;max-width:102px;height:128px;overflow:visible}
+
+
+.tube-caption{font-size:8px;letter-spacing:.1em;color:#aaa49a;margin-top:3px;white-space:nowrap}
+.tube-state{font-size:7px;letter-spacing:.055em;color:#9d9688;white-space:nowrap;margin:0;display:flex;align-items:center;justify-content:center;gap:4px}
+.tube-state i{display:block;width:5px;height:5px;border-radius:50%;background:#48433a}
+.tube-module[data-hot="true"] .tube-state i{background:#e5a25b;box-shadow:0 0 4px #d77c41}
+@media(prefers-reduced-motion:reduce){}
+.read{display:block;font-family:Doto,Inter,sans-serif;font-size:15px;color:#90d3f9;font-weight:400;font-variant-numeric:tabular-nums;line-height:1.1;min-width:38px;text-align:center;letter-spacing:.035em}
+.hero .read{font-size:19px;font-weight:400;color:#b1e7ff}.dial-label{font-size:11px;font-weight:600;letter-spacing:.07em;color:#e2ded3;text-shadow:0 1px #000;line-height:1.1}.hero .dial-label{font-size:13px;letter-spacing:.14em}
+.subline{font-size:8px;color:#969185;letter-spacing:.11em;white-space:nowrap;text-shadow:0 1px #000;margin-top:auto;padding-top:10px;text-align:center}.tone-notes{padding-top:10px;margin-top: auto}
+/* Canonical mixer-meter-display.css owns the actual optical cells and color ramp.
+   This feature owns only placement and clearly labeled illustrative values. */
+.meter-demo{width:70px;flex:none;display:block}
+.meter-demo .strip{width:70px;display:block}
+.meter-demo .meter-box{height:165px!important;margin:0!important}
+.meter-legend{width:70px;display:flex;gap:8px;padding-left:9px;margin:4px 0 2px;font-size:9px;color:#c0cdd1}
+.level{font-family:Doto,Inter,sans-serif;font-weight:400;font-size:10px;color:#b3d0dd;margin-top:3px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.foot{height:49px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:15px;padding:0 23px;align-items:center;border-top:1px solid #363632;background:linear-gradient(#191a19,#101110)}
+.switch,.bypass{font-size:10px;letter-spacing:.08em;background:#121312;border:1px solid #4d4b43;border-radius:3px;padding:7px 10px;white-space:nowrap;box-shadow:inset 0 1px #000,0 1px #34352e}.switch{justify-self:start;color:#d9d1bd;display:flex;align-items:center;gap:5px;padding:5px 7px}.lamp{display:inline-block;width:7px;height:7px;margin-right:0;background:#3c3d36;border:1px solid #626052;border-radius:50%}.switch[aria-pressed=true] .lamp{background:#d1b36f;border-color:#e9c98a;box-shadow:0 0 5px #d1b36f88}
+#state{font-size:12px;font-weight:650;letter-spacing:.19em;color:#b5aea0;white-space:nowrap;text-align:center}
+.trim{--diameter:36px;display:grid;justify-self:end;grid-template-columns:auto auto;grid-template-rows:20px 12px;column-gap:5px;row-gap:0}.trim .knob{grid-row:1/3}.trim .read{font-size:11px;text-align:center;min-width:44px}.trim .dial-label{font-size:8px;letter-spacing:.08em}
+.note{margin:12px 0 0;text-align:center;color:#8d8d86;font-size:10px;letter-spacing:.04em}
+button:focus-visible,select:focus-visible{outline:1px solid #85d6ff}
+@media(max-width:890px){main{padding:10px}.face{grid-template-columns:124px minmax(0,1fr) 104px 100px;padding:19px 15px}.dial{--diameter:61px}.dial.hero{--diameter:92px}.tone{padding:0 8px}.head,.foot{padding-left:15px;padding-right:15px;gap:8px}.tone-notes{font-size:7px}.mark{font-size:8px}.trim{--diameter:36px}}
+@media(max-width:700px){.head{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) auto;gap:7px}.mark{display:none}.face{grid-template-columns:132px minmax(0,1fr) 100px;gap:12px;min-height:0}.tube-module{grid-column:1;grid-row:2}.main-control{grid-column:2;grid-row:2;border:0;box-shadow:none}.tone{grid-row:1;grid-column:1/4;padding:0}.output{grid-column:3;grid-row:2}.tone-row,.tone-notes{gap:3px}.dial{--diameter:65px}.foot{grid-template-columns:1fr 1fr 1fr}.trim{--diameter:31px}.subline{white-space:normal}}
+
+@media(max-width:420px){.face{grid-template-columns:105px minmax(0,1fr) 96px;gap:8px;padding:17px 10px}.tube-module{padding-right:4px}.tube-pair{height:110px}.tone .dial{--diameter:59px}.foot{gap:5px;padding:0 10px}.switch,.bypass{padding:6px 7px}.brand b{font-size:12px;letter-spacing:.04em}.head{padding:0 10px}}
+
+.header-actions{display:flex;justify-self:end;flex:0 0 auto;width:60px;justify-content:flex-end;align-items:center;gap:10px;min-width:0}.header-actions .armix-builtin-fx-close{margin-inline-start:0!important}.header-actions .mark{margin-right:3px;white-space:nowrap;letter-spacing:.06em;font-weight:650}
+.foot-caption{font-size:8px;letter-spacing:.05em;white-space:nowrap;color:#a6a49a;font-weight:650}
+.unit[hidden],#closed-preview[hidden]{display:none!important}
+#closed-preview{display:flex;gap:15px;align-items:center;justify-content:center;padding:14px;color:#c5c9c9;font-size:12px}
+#reopen{background:#1f353f;border:1px solid #557d8e;border-radius:4px;padding:6px 10px}
+.unit[data-enabled=false] .tube-state i{background:#48433a;box-shadow:none}
+@media(max-width:890px){.header-actions .mark{display:none}}
+@media(max-width:420px){.foot-caption{font-size:7px;letter-spacing:0}.foot{grid-template-columns:1fr 1fr 1fr}.preset{grid-template-columns:18px minmax(0,1fr) 18px}.preset select{font-size:10px}.preset button{font-size:18px}.header-actions{gap:10px}}
+
+/* One physical centerline for the instrument row. Tube and rotary centers
+   share a fixed 132px row; display and engraving are independent rows. */
+.face{--instrument-row:132px;--label-row:18px;--lcd-row:29px;--caption-row:18px}
+.tube-module,.main-control,.tone{display:grid;grid-template-rows:var(--label-row) var(--instrument-row) var(--lcd-row) var(--caption-row);justify-items:center;align-items:center;align-content:center}
+.tube-module .tube-pair{grid-row:2;align-self:center}
+.tube-module .tube-state{grid-row:3}
+.main-control .dial,.tone-row{grid-row:2/5;align-self:stretch}
+.main-control .dial,.tone-row .dial{display:grid;grid-template-rows:var(--instrument-row) var(--lcd-row) var(--caption-row);align-items:center;justify-items:center;gap:0}
+.tone-row{grid-template-rows:1fr;align-items:stretch}
+.output{justify-content:center;gap:7px}
+.output .engrave{margin:0}
+.lcd-recess,.meter-recess{position:relative;isolation:isolate;min-width:0;border:1px solid #080b0c;border-radius:4px;padding:3px;background:#171b1c;box-shadow:inset 0 1px 2px #000c,0 1px 0 #838a8040}
+.lcd-display,.meter-display{position:relative;display:grid;place-items:center;min-width:0;isolation:isolate;border:1px solid #34474f;border-radius:2px;background:#08171e;box-shadow:inset 0 1px 1px #000a,0 1px 1px #0008;overflow:hidden}
+.lcd-display{min-width:52px;height:20px;padding:0 3px}
+.hero .lcd-display{min-width:66px;height:23px}
+
+.lcd-display .read{min-width:0;position:relative;z-index:1;line-height:1;color:#a9e7ff;text-shadow:none}
+.trim .lcd-recess{padding:2px}.trim .lcd-display{height:15px;min-width:53px}.trim .knob{align-self:center}
+.meter-recess{padding:3px;width:80px}.meter-display{padding:3px 0 4px;gap:1px;background:#07131a}
+.meter-display .meter-demo{width:70px}.meter-display .meter-legend{margin:1px 0 0}
+.meter-display .level{margin:2px 0 0;font-size:10px;color:#b9e4f5}
+.unit>.mx-geq31-bypass-overlay{top:51px}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+@media(max-width:890px){.face{--instrument-row:112px;--lcd-row:29px;--caption-row:18px}.tube-pair{height:108px}.tone{padding:0 6px}}
+@media(max-width:700px){.face{--instrument-row:112px;align-items:center}.tone{padding:0}.output{grid-row:2;align-self:center}.main-control,.tube-module{align-self:stretch}.unit>.mx-geq31-bypass-overlay{font-size:clamp(26px,7vw,51px)}}
+@media(max-width:420px){.face{--instrument-row:100px;--lcd-row:29px}.tube-pair{height:100px}.meter-recess{width:80px}.head{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr) 60px}.foot{gap:4px}#state{font-size:10px;letter-spacing:.1em}.trim{--diameter:31px}}
+
+
+/* Final physical panel: one clean cut-out, no decorative optical glass. */
+.tube-module,.main-control,.output{border:0;box-shadow:none}
+.tube-module{grid-template-columns:minmax(0,1fr);padding:0 9px 0 0}
+.face{--instrument-row:154px;--lcd-row:34px;--caption-row:20px;min-height:254px}
+.png-tubes{display:flex;gap:6px;align-items:center;justify-content:center;width:100%;max-width:148px;height:148px;overflow:visible}
+.tube-socket{position:relative;flex:1 1 0;min-width:0;height:100%;padding:5px 4px 0;background:#101212;border:0;border-radius:25px 25px 9px 9px;box-shadow:inset 0 3px 7px #000c,0 1px 1px #ffffff14;overflow:hidden}
+.tube-window{position:relative;width:100%;height:100%;border:0;overflow:hidden;isolation:isolate;background:none;box-shadow:none}
+.tube-window img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;object-position:center bottom;pointer-events:none;user-select:none}
+.tube-window .tube-heat{opacity:var(--heat,0);transition:opacity 180ms ease-out}
+.tube-state{margin:0}.tube-state i{opacity:.75}
+/* Flat display panel: a single black cut-out and no overlays, no glass. */
+.lcd-recess,.meter-recess{border:0;border-radius:3px;padding:0;background:#080e12;box-shadow:inset 0 1px 3px #000b;min-width:0;isolation:auto}
+.lcd-display,.meter-display{border:0;border-radius:0;background:none;box-shadow:none;overflow:visible;isolation:auto}
+.lcd-recess{width:64px;height:25px;display:grid;place-items:center}
+.lcd-display{width:100%;min-width:0;height:100%;padding:0 3px;display:grid;place-items:center}
+.lcd-display .read,.level{font-family:Doto,Inter,sans-serif;font-weight:850;font-variation-settings:"ROND" 60;font-variant-numeric:tabular-nums;white-space:nowrap;text-shadow:none;color:#b2e9ff;font-size:16px;line-height:1.12;letter-spacing:0;min-width:0;display:block}
+.hero .lcd-recess{width:82px;height:29px}.hero .lcd-display{min-width:0;height:100%}.hero .lcd-display .read{font-size:20px;font-weight:850}
+.meter-recess{width:88px;padding:5px 4px 5px}.meter-display{display:grid;justify-items:center;gap:2px;padding:0;min-width:0}
+.meter-display .meter-demo{width:70px}.meter-display .meter-legend{margin:0}.meter-display .level{font-size:12px;margin:1px 0 0;line-height:1.2}
+.meter-demo.console-body .strip .meter-box .vu-tick span,.meter-demo.console-body .strip .meter-box .vu-tick.zero span{font:900 10px/12px Doto,Inter,sans-serif!important;letter-spacing:0!important}.meter-legend{font-family:Doto,Inter,sans-serif;font-weight:800}
+.foot{grid-template-columns:1fr 1fr 1fr;gap:8px}.trim{--diameter:38px;display:grid;grid-template-columns:auto var(--diameter) 80px;grid-template-rows:1fr;gap:6px;align-items:center;justify-self:end}
+.trim .knob{grid-row:1;grid-column:2}.trim .dial-label{grid-row:1;grid-column:1;font-size:9px}.trim .lcd-recess{grid-row:1;grid-column:3;width:80px;height:22px;padding:0}.trim .lcd-display{height:100%;min-width:0}.trim .lcd-display .read{font-size:13px;font-weight:850;min-width:0}
+.trim .knob .led-halo{stroke-width:7}.trim .knob .led-body{stroke-width:4.5}.trim .knob .led-core{stroke-width:2.5}
+@media(max-width:890px){.face{--instrument-row:132px}.png-tubes{max-width:120px;height:128px}.tube-module{padding-right:6px}.lcd-recess{width:57px}.lcd-display .read{font-size:15px}.hero .lcd-recess{width:73px}.hero .lcd-display .read{font-size:18px}}
+@media(max-width:700px){.face{--instrument-row:132px;grid-template-columns:132px minmax(0,1fr) 100px}.tube-module{padding:0}.png-tubes{max-width:126px;height:128px}.tone-row{grid-template-columns:repeat(4,minmax(0,1fr))}.trim{--diameter:34px;grid-template-columns:auto var(--diameter) 66px;gap:4px}.trim .lcd-recess{width:66px}.trim .lcd-display .read{font-size:11px}.foot{grid-template-columns:1fr auto 1fr}}
+@media(max-width:420px){.face{grid-template-columns:105px minmax(0,1fr) 96px;gap:5px;--instrument-row:118px}.png-tubes{max-width:101px;height:114px;gap:4px}.tube-socket{padding:3px 3px 0}.trim{--diameter:30px;gap:3px;grid-template-columns:auto var(--diameter) 60px}.trim .lcd-recess{width:60px}.trim .lcd-display .read{font-size:10px}.foot{padding:0 7px}.trim .dial-label{font-size:8px}#state{font-size:9px;letter-spacing:.07em}}
+@media(prefers-reduced-motion:reduce){.tube-window .tube-heat{transition:none}}
+
+.meter-demo.console-body .strip .meter-box{border:0!important;box-shadow:none!important;background:transparent!important}
+
+/* V3: actual user reference envelope; no nipple or exposed pin. Recess and image clipping only. */
+.tube-socket{padding:5px 4px 0;border-radius:22px 22px 7px 7px;background:#090c0e;box-shadow:inset 0 2px 5px #000d,0 1px 0 #7773}
+.tube-window{border-radius:49% 49% 8% 8% / 19% 19% 4% 4%;background:#11151a}
+.tube-window img{object-fit:cover;object-position:50% 0%;width:100%;height:100%}
+.tube-window .tube-cold{filter:grayscale(1) brightness(.48) contrast(.92)}
+.tube-window .tube-heat{opacity:var(--heat,0);transition:opacity 180ms ease-out}
+/* Reverb-inspired segmented instrument ring: restrained blue-white, no continuous neon track. */
+.knob .arc{opacity:1;fill:none;stroke-linecap:round}
+.knob .led-segment{stroke:#30454e;stroke-width:2.8;opacity:.88}
+.knob .led-segment.lit{stroke:#9ddcec;opacity:1;filter:drop-shadow(0 0 1.2px #459dc9)}
+.trim .knob .led-segment{stroke-width:4.1}
+.trim .knob .led-segment.lit{filter:none}
+@media(prefers-reduced-motion:reduce){.tube-window .tube-heat{transition:none}}
+
+/* KT88 socket: the same cutout at every state, base seated behind the bottom lip. */
+.tube-window{border-radius:0;background:none;align-items:end}.tube-optics{max-height:100%;height:100%;width:100%;min-width:0;aspect-ratio:auto;background-size:contain}.tube-light,.tube-fluorescence{background-size:contain}.tube-socket{border-radius:19px 19px 7px 7px;padding:3px 1px 0;background:#0b0d0e;box-shadow:inset 0 2px 5px #000b,0 1px 0 #ffffff12}.tube-window{overflow:hidden;min-width:0;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}.tube-optics{background-position:center center}.tube-light,.tube-fluorescence{background-position:center center}.png-tubes{height:auto;align-items:center}.tube-socket{height:auto;aspect-ratio:400/635;position:relative}.tube-window{position:absolute;inset:3px 1px 1px;width:auto;height:auto}.tube-socket::after{content:"";position:absolute;left:8%;right:8%;bottom:1px;height:4px;border-radius:2px;background:#0a0b0c;box-shadow:0 -1px 2px #0008;pointer-events:none}@media(min-width:930px){.face{grid-template-columns:184px minmax(0,1fr) 139px 106px}.png-tubes{max-width:172px}} 
+/* V6: same photograph, exact crop and optical registration; only opacity changes. */
+.tube-optics{background-color:#0b0d0e;background-size:contain;}
+.tube-light{mix-blend-mode:normal;background-size:contain;transition:opacity 360ms ease-out;}
+@media(prefers-reduced-motion:reduce){.tube-light{transition:none}}
+
+/* Accepted bypass: optical blackout only; preserve parameter values and geometry. */
+.unit[data-enabled="false"] :is(.read,.level,.vu-scale,.meter-legend,.meter-fill,.meter-peak-hold,.peak-led){visibility:hidden!important;transition:none!important}
+.unit[data-enabled="false"] .knob .led-segment{stroke:#263033;filter:none;opacity:.65}
+.unit[data-enabled="false"] .tube-light{opacity:0!important;transition:none!important}
+.unit[data-enabled="false"] :is(.lamp,.tube-state i){background:#242827!important;border-color:#363b39!important;box-shadow:none!important}
+.unit[data-enabled="false"] .lcd-recess{background:#090d0f!important}
