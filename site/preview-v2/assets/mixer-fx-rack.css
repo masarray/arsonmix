@@ -368,7 +368,7 @@
  font-size:10px;font-weight:590;font-variant-numeric:tabular-nums}
 .mx-comp-slider{position:absolute;top:19px;left:2px;width:48px;height:48px;margin:0;
  opacity:0;cursor:ns-resize;touch-action:none}
-.mx-comp-control:focus-within .mx-comp-dial{outline:2px solid #65dcf0;outline-offset:2px}
+.mx-comp-control:has(:focus-visible) .mx-comp-dial{outline:2px solid #65dcf0;outline-offset:2px}
 .mx-comp-detector{margin-top:3px;min-height:53px;border-top:1px solid #6b8190;
  display:flex;align-items:center;justify-content:space-between;gap:8px;
  padding:11px 4px 7px}
@@ -662,7 +662,7 @@
  width:79px;height:72px;opacity:0;cursor:ew-resize;
  touch-action:none;margin:0
 }
-.mx-harm-slider:focus-within .mx-harm-dial-face{
+.mx-harm-slider:has(:focus-visible) .mx-harm-dial-face{
  outline:2px solid #258f83;outline-offset:5px
 }
 .mx-harm-center{
@@ -1242,7 +1242,7 @@
 .mx-sonku .sk-dial-bipolar .sk-dial-needle{transition:none}
 .mx-sonku .sk-dial-needle::before{content:"";position:absolute;width:2px;height:9px;left:calc(50% - 1px);top:3px;border-radius:1px;background:#e4f7fb;box-shadow:0 0 1px #08141c}
 .mx-sonku .sk-dial input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;pointer-events:none}
-.mx-sonku .sk-rotary:focus-within .sk-dial-cap{outline:1px solid #9dd5e0;outline-offset:2px}
+.mx-sonku .sk-rotary:has(:focus-visible) .sk-dial-cap{outline:1px solid #9dd5e0;outline-offset:2px}
 .mx-sonku .sk-rotary output{font-size:12px;font-weight:500;letter-spacing:.12px;font-variant-numeric:tabular-nums;color:#eef4f7}
 .mx-sonku .sk-space-panel{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;align-content:space-between;flex:1;
  padding:10px 9px;background:#141d248c;border:1px solid #26343d;border-top-color:#111a20;border-radius:5px;box-shadow:inset 0 2px 5px #0006,0 1px #ffffff12}
@@ -1431,7 +1431,7 @@
  opacity:0;pointer-events:none;appearance:none;-webkit-appearance:none;
  background:none;touch-action:none;
 }
-.mx-geq31-cell:focus-within .mx-geq31-track{outline:1px solid #1595d3;outline-offset:-1px}
+.mx-geq31-cell:has(:focus-visible) .mx-geq31-track{outline:1px solid #1595d3;outline-offset:-1px}
 .mx-geq31-freq{
  position:absolute;bottom:0;left:0;width:40px;height:27px;
  opacity:0;pointer-events:none;display:flex;flex-direction:column;align-items:center;

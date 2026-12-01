@@ -170,7 +170,7 @@
    menu.style.left=Math.max(4,Math.min(x,innerWidth-menu.offsetWidth-4))+"px";menu.style.top=Math.max(4,Math.min(y,innerHeight-menu.offsetHeight-4))+"px";menu.firstChild?.focus();
  }
  const index=e=>{const b=e.target.closest?.(".sp-pad");return b&&grid.contains(b)?Number(b.dataset.pad):-1;};
- grid.addEventListener("pointerdown",e=>{const i=index(e);if(i<0||e.button!==0||pointerIds.has(e.pointerId))return;e.preventDefault();closeMenu();pads[i].focus({preventScroll:true});pads[i].setPointerCapture?.(e.pointerId);pointerIds.set(e.pointerId,i);hit(i);});
+ grid.addEventListener("pointerdown",e=>{const i=index(e);if(i<0||e.button!==0||pointerIds.has(e.pointerId))return;closeMenu();pads[i].setPointerCapture?.(e.pointerId);pointerIds.set(e.pointerId,i);hit(i);});
  for(const event of ["pointerup","pointercancel","lostpointercapture"])grid.addEventListener(event,e=>{const i=pointerIds.get(e.pointerId);if(i!==undefined){pointerIds.delete(e.pointerId);if(![...pointerIds.values()].includes(i)&&!keys.has(i))pressed.delete(i);paint();}});
  grid.addEventListener("contextmenu",e=>{const i=index(e);if(i<0)return;e.preventDefault();e.stopPropagation();showMenu(i,e.clientX,e.clientY);});
  // Native/assistive activation without pointer or key events. Normal mouse

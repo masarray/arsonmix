@@ -33,6 +33,16 @@ def exercise(browser,out,evidence,width,height):
     page.locator("#tracks .strip").first.wait_for(state="visible")
     page.evaluate("document.fonts.ready")
     assert page.locator(".sp-bank [title], .sp-menu [title]").count()==0
+    # A plain custom tab stop in the assembled mixer needs the same
+    # authored keyboard focus treatment as a native HTML control.
+    viewport=page.locator("#viewport")
+    page.keyboard.press("Tab")
+    viewport.focus()
+    assert viewport.evaluate("""e=>{
+        const style=getComputedStyle(e);
+        return document.activeElement===e&&e.matches(':focus-visible')&&
+            style.outlineStyle==='solid'&&style.outlineColor==='rgb(158, 221, 236)';
+    }""")
     before=geometry(page)
     assert abs(before["strip"]-before["main"])<=1.2,(width,before)
     page.screenshot(path=str(evidence/f"mixer-before-{width}.png"))
@@ -66,6 +76,7 @@ def exercise(browser,out,evidence,width,height):
     assert page.locator(".sp-bank [title], .sp-menu [title]").count()==0
     for key,kind in [(mute,"mute"),(solo,"solo")]:
         key.click()
+        assert key.evaluate("e=>getComputedStyle(e).outlineStyle")=="none"
         assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadSwitch",channel="22",deviceEpoch="9",graphRevision="31",kind=kind,enabled=True)
         assert key.get_attribute("aria-pressed")=="false"
         state["fader"][kind]=True
@@ -199,6 +210,7 @@ def exercise(browser,out,evidence,width,height):
     rect=pad.bounding_box()
     page.mouse.move(rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2)
     page.mouse.down()
+    assert pad.evaluate("e=>getComputedStyle(e).outlineStyle")=="none"
     page.wait_for_function("""()=>{const e=document.querySelector('.sp-pad[data-pad="0"] .sp-cap');return Math.abs(new DOMMatrixReadOnly(getComputedStyle(e).transform).m42-1.8)<.1}""")
     command=page.evaluate("()=>window.__padActions.filter(a=>a.action==='soundPadTrigger').at(-1)")
     assert command and command["pad"]==0 and command["epoch"]=="1" and command["generation"]=="1",command
@@ -207,6 +219,7 @@ def exercise(browser,out,evidence,width,height):
     assert pad.get_attribute("aria-pressed")=="false", "Pointer state must not fabricate playback"
     page.screenshot(path=str(evidence/f"mixer-pressed-{width}.png"))
     page.mouse.up()
+    assert page.evaluate("()=>window.__padActions.filter(a=>a.action==='soundPadTrigger').length")==1
     page.evaluate("a=>window.__nativeListeners.get('arMixSoundPadAck')(a)",dict(requestId=command["requestId"],ok=True,sequence="21"))
     state.update(revision="7",routed=True,applied="21")
     state["pads"][0].update(active=True,lastTrigger="21")
