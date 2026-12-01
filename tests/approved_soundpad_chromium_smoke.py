@@ -93,10 +93,22 @@ def exercise(browser,out,evidence,width,height):
         for(const p of props)if(sx[p]!==sy[p])diffs.push([s,p,sx[p],sy[p]]);
       }return diffs;}""")
     assert not parity,(width,height,parity)
-    assert page.locator(".sp-pad:visible").count()==12
+    assert page.locator(".sp-pad:visible").count()==10
     assert page.locator(".sp-bank .sp-status").count()==0
-    assert page.locator(".sp-grid").evaluate("e=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==2
-    assert page.locator(".sp-grid").evaluate("e=>getComputedStyle(e).gridTemplateRows.split(' ').length")==6
+    assert page.locator(".sp-pad-matrix").evaluate("e=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==2
+    assert page.locator(".sp-pad-matrix").evaluate("e=>getComputedStyle(e).gridTemplateRows.split(' ').length")==5
+    square=page.evaluate("""()=>{const g=document.querySelector('.sp-grid').getBoundingClientRect(),p=[...document.querySelectorAll('.sp-pad:not([hidden])')];
+      const rects=p.map(e=>e.getBoundingClientRect()),size=rects[0].width;
+      const faces=p.map(e=>e.querySelector('.sp-face').getBoundingClientRect());
+      const cols=[...new Set(rects.map(r=>r.x))],rows=[...new Set(rects.map(r=>r.y))];
+      return {size,cols:cols.length,rows:rows.length,
+        square:rects.every(r=>Math.abs(r.width-r.height)<.6&&Math.abs(r.width-size)<.6),
+        faces:faces.every(r=>Math.abs(r.width-r.height)<.6&&r.width>0),
+        contained:rects.every(r=>r.left>=g.left&&r.right<=g.right&&r.top>=g.top&&r.bottom<=g.bottom),
+        centered:Math.abs((rects[0].left+rects[1].right)/2-(g.left+g.right)/2)<1 &&
+          Math.abs((rects[0].top+rects[9].bottom)/2-(g.top+g.bottom)/2)<1,
+        fit:Math.abs(size-Math.min((g.width-8-4)/2,(g.height-8-16)/5))<1};}""")
+    assert square["cols"]==2 and square["rows"]==5 and square["square"] and square["faces"] and square["contained"] and square["centered"] and square["fit"],(width,height,square)
     pad=page.locator('.sp-pad[data-pad="0"]')
     pad.scroll_into_view_if_needed()
     page.wait_for_function("""()=>{const e=document.querySelector('.sp-pad[data-pad="0"] .sp-emission');return e&&Math.abs(Number(getComputedStyle(e).opacity)-.86)<.01}""")
@@ -104,7 +116,7 @@ def exercise(browser,out,evidence,width,height):
       return {aspect:e.offsetWidth/e.offsetHeight,gradient:getComputedStyle(l).backgroundImage,
         capShadow:getComputedStyle(c).boxShadow,faceShadow:getComputedStyle(f).boxShadow,
         glaze:!!e.querySelector('.sp-glaze'),grain:!!e.querySelector('.sp-grain')};}""")
-    assert material["aspect"]>0 and material["glaze"] and material["grain"],material
+    assert .97<=material["aspect"]<=1.03 and material["glaze"] and material["grain"],material
     assert material["gradient"].count("radial-gradient")==2 and "linear-gradient" in material["gradient"],material
     assert material["capShadow"]!="none" and material["faceShadow"]!="none",material
     assert pad.locator('.sp-label').evaluate('e=>e.scrollWidth<=e.clientWidth'), 'Sample label must remain readable inside the cap'
@@ -134,6 +146,9 @@ def exercise(browser,out,evidence,width,height):
     while not last.is_visible():
         assert next_page.is_enabled()
         next_page.click()
+    assert page.locator(".sp-pad:visible").count()==6
+    assert abs(last.bounding_box()["width"]-square["size"])<1
+    page.screenshot(path=str(evidence/f"mixer-page2-{width}.png"))
     last.click()
     assert page.evaluate("()=>window.__padActions.at(-1)") == dict(action="soundPadLoad",pad=15)
     prev_page=page.get_by_role("button",name="Previous pad page")
@@ -158,5 +173,5 @@ def main():
         for width,height in [(1100,930),(1366,768),(900,700)]:
             exercise(browser,out,evidence,width,height)
         browser.close()
-    print("SoundPad assembled GUI: preserved channel/MAIN widths, 12 visible pads (2x6), 16 assignments, stereo unity visual parity, material layers, trigger/ACK and empty-load PASS")
+    print("SoundPad assembled GUI: preserved channel/MAIN widths, 10 square pads (2x5), 16 assignments, stereo unity visual parity, material layers, trigger/ACK and empty-load PASS")
 if __name__=="__main__": main()

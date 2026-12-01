@@ -7,7 +7,11 @@
 .console-body[data-sound-pad-dock="overlay"]>.strip.sp-bank{position:absolute;right:0;top:0;bottom:0;z-index:30;width:min(184px,100%)!important}
 .console-body>.strip.sp-bank>.sp-metal-panel{box-sizing:border-box;flex:1 1 0!important;min-height:0!important;display:flex;flex-direction:column;padding:3px;gap:2px;overflow:hidden}
 .console-body>.strip.sp-bank>.fader-section{flex:0 0 var(--sp-aligned-fader-h,var(--fader-fixed-h,220px))!important;height:var(--sp-aligned-fader-h,var(--fader-fixed-h,220px))!important;min-height:var(--sp-aligned-fader-h,var(--fader-fixed-h,220px))!important;max-height:var(--sp-aligned-fader-h,var(--fader-fixed-h,220px))!important}
-.sp-grid{box-sizing:border-box;flex:1 1 0;min-height:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(6,minmax(0,1fr));gap:3px;padding:3px;background:#101315;border:1px solid #101315;box-shadow:inset 0 1px 3px #0008;border-radius:3px;overflow:hidden}
+.sp-grid{box-sizing:border-box;flex:1 1 0;min-height:0;min-width:0;container-type:size;display:flex;flex-direction:column;padding:3px;background:#101315;border:1px solid #101315;box-shadow:inset 0 1px 3px #0008;border-radius:3px;overflow:hidden}
+ /* Fit one common square size to BOTH available axes; never stretch a pad
+    or alter the canonical fader region. Identical geometry on both pages. */
+.sp-pad-matrix{--pad-gap:4px;--pad-size:max(0px,min(calc((100cqw - var(--pad-gap))/2),calc((100cqh - 4 * var(--pad-gap))/5)));flex:1 1 0;min-height:0;min-width:0;display:grid;grid-template-columns:repeat(2,var(--pad-size));grid-template-rows:repeat(5,var(--pad-size));gap:var(--pad-gap);justify-content:center;align-content:center}
+
 .sp-pager{height:15px;flex:none;display:flex;align-items:center;justify-content:space-between;gap:2px;color:inherit;font:9px Consolas,monospace}
 .sp-pager button{appearance:none;min-width:15px;line-height:13px;padding:0 2px;border:0;background:transparent;color:inherit;cursor:pointer}
 .sp-pager button:disabled{opacity:.35;cursor:default}
@@ -16,7 +20,7 @@
 .sp-pad[data-lit=true]{--lit:1}.sp-pad.sp-lit,.sp-pad.sp-pending,.sp-pad[data-down=true]{--energy:min(1,calc(var(--brightness)*1.18))}.sp-pad[data-down=true]{--ty:1.8px}
 .sp-pad:focus-visible{outline:1px solid #d6e5f8;outline-offset:2px;z-index:2}
 .sp-pad::before{content:"";position:absolute;inset:3px;border-radius:5px;box-shadow:0 0 7px 2px rgb(var(--rgb) / .35);opacity:calc(var(--energy)*.42);pointer-events:none;transition:opacity 80ms linear}
-.sp-cap{position:absolute;inset:2px 2px 5px;border-radius:4px;background:linear-gradient(165deg,#656565,#343536 52%,#252626);box-shadow:0 1px 0 #353536,0 2px 0 #232425,0 3px 0 #161718,0 4px 4px #000b,inset 0 0 1px 1px #ffffff0b;transform:translate(var(--tx),var(--ty));transition:transform 80ms cubic-bezier(.2,.75,.2,1),box-shadow 80ms;pointer-events:none}
+.sp-cap{position:absolute;inset:2px 4px 5px;border-radius:4px;background:linear-gradient(165deg,#656565,#343536 52%,#252626);box-shadow:0 1px 0 #353536,0 2px 0 #232425,0 3px 0 #161718,0 4px 4px #000b,inset 0 0 1px 1px #ffffff0b;transform:translate(var(--tx),var(--ty));transition:transform 80ms cubic-bezier(.2,.75,.2,1),box-shadow 80ms;pointer-events:none}
 .sp-pad[data-down=true] .sp-cap{transition-duration:24ms;box-shadow:0 1px 0 #171819,0 1px 2px #000c,inset 0 0 1px 1px #0008}
 .sp-face{position:absolute;inset:0 0 1px;overflow:hidden;border-radius:3.5px;isolation:isolate;background:radial-gradient(ellipse at 42% 24%,#89857d,#67645e 60%,#51504b 100%);box-shadow:inset 0 1px 0 #ffffff2b,inset 1px 0 0 #ffffff12,inset -1px 0 1px #0006,inset 0 -1px 1px #0009}
 .sp-emission{position:absolute;inset:0;opacity:var(--energy);transition:opacity 75ms linear;background:radial-gradient(ellipse 42% 34% at 51% 47%,rgb(255 249 213 / .32),transparent 100%),radial-gradient(ellipse 72% 67% at 48% 51%,rgb(var(--rgb) / .99) 0%,rgb(var(--rgb) / .88) 25%,rgb(var(--rgb) / .40) 65%,rgb(var(--rgb) / .10) 100%),linear-gradient(155deg,rgb(var(--rgb) / .23),rgb(var(--rgb) / .55))}
@@ -32,10 +36,10 @@
 @media(prefers-reduced-motion:reduce){.sp-cap,.sp-emission,.sp-pad::before{transition:none!important}}
 .sp-menu{position:fixed;z-index:2147483000;display:flex;flex-direction:column;gap:2px;min-width:152px;padding:4px;background:#222428;color:#dfe2e6;border:1px solid #55585c;border-radius:4px;box-shadow:0 5px 16px #0008;font:12px Segoe UI,sans-serif}
 .sp-menu button{color:inherit;background:none;border:0;text-align:left;min-height:25px;padding:3px 6px;cursor:pointer}.sp-menu button:hover,.sp-menu button:focus-visible{background:#3b4148;outline:none}.sp-menu input{background:#121416;color:#eee;border:1px solid #585b60;padding:5px;max-width:170px}.sp-icons{display:grid;grid-template-columns:repeat(4,32px);gap:2px}.sp-icons button{height:32px;padding:5px}
-/* 12 rectangular performance pads fit the available height, not square
-   buttons that force the shared fader row out of alignment. */
-.sp-grid .sp-pad{aspect-ratio:auto;height:100%;min-height:0}
-.sp-grid .sp-caption{gap:1px;inset:2px}
-.sp-grid .sp-icon{width:min(20px,32%);height:clamp(10px,2.2vh,20px)}
-.sp-grid .sp-label{font-size:10px;line-height:1.05}
-@media(max-height:620px){.sp-grid .sp-icon{display:none}.sp-grid .sp-label{font-size:9px}}
+/* Square illuminated face, recessed perimeter and tactile moving cap.
+   Icons and type scale with the actual pad, not the window dimensions. */
+.sp-pad-matrix .sp-pad{width:100%;height:100%;aspect-ratio:1;min-height:0}
+.sp-pad-matrix .sp-caption{gap:clamp(1px,calc(var(--pad-size)*.045),3px);inset:2px}
+.sp-pad-matrix .sp-icon{flex:none;width:clamp(10px,calc(var(--pad-size)*.30),22px);height:clamp(10px,calc(var(--pad-size)*.30),22px)}
+.sp-pad-matrix .sp-label{font-size:clamp(8px,calc(var(--pad-size)*.17),11px);line-height:1.05}
+@container (max-height: 160px){.sp-pad-matrix .sp-icon{display:none}}
