@@ -240,9 +240,6 @@ html body :is(.armix-stream-dialog .armix-stream-controls,.armix-audio-dialog .a
  background-size:100% 100%,256px 128px,100% 100%!important;
  box-shadow:inset 2px 1px 2px #060708d9,inset -1px -1px #777c8055!important;
 }
-.app .console-body article.strip .fader-box:focus-within::before{
- box-shadow:inset 0 0 0 1px #82cddd,inset 2px 1px 2px #060708d9,inset -1px -1px #777c8055!important;
-}
 .app .console-body article.strip :is(.fader-head,.meter-box){
  background:var(--armix-glass)!important;
  border-color:#252a2d!important;

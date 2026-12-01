@@ -30,15 +30,18 @@ public:
             const auto path=row.getProperty("file","").toString();
             const auto label=row.getProperty("label","").toString();
             const auto icon=row.getProperty("icon","").toString();
+            const auto rawColor=row.getProperty("color","");
+            const auto color=rawColor.toString().toLowerCase();
             const auto rawGain=row.getProperty("gain",.25);
             const auto gain=static_cast<float>(rawGain);
             if(path.length()>4096||(!path.isEmpty()&&!juce::File::isAbsolutePath(path))||
-               label.length()>64||!validIcon(icon)||!std::isfinite(gain)||gain<0.f||gain>1.f){
+               label.length()>64||!validIcon(icon)||!rawColor.isString()||!validColor(color)||!std::isfinite(gain)||gain<0.f||gain>1.f){
                 writable_=false;error_="Invalid SoundPad bank; original preserved";return;
             }
             next[static_cast<std::size_t>(i)].file=path.isEmpty()?juce::File{}:juce::File(path);
             next[static_cast<std::size_t>(i)].label=label;
             next[static_cast<std::size_t>(i)].icon=icon;
+            next[static_cast<std::size_t>(i)].color=color;
             next[static_cast<std::size_t>(i)].gain=gain;
         }
         pads_=std::move(next);changed();
@@ -46,7 +49,7 @@ public:
     bool load(std::size_t pad,const juce::File& file) {
         if(pad>=padCount||file==juce::File{})return false;
         if(load_.valid()){setError("Another sample is preparing");return false;}
-        if(!start(pad,file,true)){setError("Choose an active audio device first");return false;}
+        if(!start(pad,file,true)){setError("Unable to prepare sample");return false;}
         return true;
     }
     bool command(const juce::String& action,const juce::var& request,bool allowTrigger) {
@@ -119,6 +122,13 @@ public:
             if(!validIcon(icon))return false;
             if(p.icon!=icon){p.icon=icon;dirty();}return true;
         }
+        if(action=="soundPadColor"){
+            const auto rawColor=request.getProperty("value",{});
+            if(!rawColor.isString())return false;
+            const auto color=rawColor.toString().toLowerCase();
+            if(!validColor(color))return false;
+            if(p.color!=color){p.color=color;dirty();}return true;
+        }
         if(action=="soundPadGain"){
             const auto rawGain=request.getProperty("value",{});
             if(!(rawGain.isDouble()||rawGain.isInt()))return false;
@@ -136,13 +146,20 @@ public:
             try {
                 auto r=load_.get();auto& p=pads_[jobPad_];
                 if(r.error.isNotEmpty())setError(r.error);
+                else if(jobOffline_){
+                    // Validated file selected without a live device. Commit only
+                    // metadata; prepare the PCM at the eventual device rate.
+                    // Never start playback or publish fallback-rate PCM.
+                    commitFile(p);p.generation=0;p.preparedEpoch=0;p.attemptedEpoch=0;
+                    setError({});
+                }
                 else if(jobEpoch_!=ep||jobRate_!=engine_.soundPadRate())setError("Audio device changed; sample preserved");
                 else {
                     const auto receipt=engine_.soundPadAssign(jobPad_,r.clip,jobEpoch_,jobRate_);
                     if(receipt.result!=Runtime::Result::accepted)setError("PCM budget or queue rejected sample; previous assignment preserved");
                     else {
                         p.generation=receipt.sequence;p.preparedEpoch=jobEpoch_;
-                        if(jobManual_){p.file=jobFile_;p.label=jobFile_.getFileNameWithoutExtension().substring(0,64);dirty();}
+                        if(jobManual_)commitFile(p);
                         setError({});
                     }
                 }
@@ -200,6 +217,7 @@ public:
             row->setProperty("id",static_cast<int>(i));
             row->setProperty("label",p.label.isEmpty()?"Pad "+juce::String(static_cast<int>(i+1)):p.label);
             row->setProperty("icon",p.icon);
+            row->setProperty("color",p.color);
             row->setProperty("gain",static_cast<double>(p.gain));
             row->setProperty("loaded",p.file!=juce::File{});
             row->setProperty("ready",ready(i));
@@ -218,13 +236,27 @@ public:
     }
 private:
     struct Pad {
-        juce::File file;juce::String label,icon="wave";
+        juce::File file;juce::String label,icon="wave",color;
         float gain=.25f;
         std::uint64_t generation=0,preparedEpoch=0,attemptedEpoch=0;
     };
     struct Loaded {Runtime::Clip clip;juce::String error;};
     static juce::String decimal(std::uint64_t v){return juce::String(std::to_string(v));}
     static bool validIcon(const juce::String& s){return s=="wave"||s=="laugh"||s=="clap"||s=="horn"||s=="bell"||s=="star"||s=="heart"||s=="drum";}
+    // Empty means the slot's original palette color (v1 bank compatibility).
+    static bool validColor(const juce::String& s){
+        if(s.isEmpty())return true;
+        if(s.length()!=7||s[0]!='#')return false;
+        for(int i=1;i<7;++i)if(juce::CharacterFunctions::getHexDigitValue(s[i])<0)return false;
+        return true;
+    }
+    void commitFile(Pad& p){
+        // Keep an operator-authored caption when replacing media; only an
+        // automatically derived filename follows the replacement.
+        if(p.label.isEmpty()||(p.file!=juce::File{}&&p.label==p.file.getFileNameWithoutExtension().substring(0,64)))
+            p.label=jobFile_.getFileNameWithoutExtension().substring(0,64);
+        p.file=jobFile_;dirty();
+    }
     void changed() noexcept {++revision_;}
     void setError(const juce::String& s){if(error_!=s){error_=s;changed();}}
     void dirty(){dirty_=true;dirtyAt_=std::chrono::steady_clock::now();changed();}
@@ -234,11 +266,13 @@ private:
             status_.epoch==p.preparedEpoch&&status_.applied>=p.generation;
     }
     bool start(std::size_t pad,const juce::File& file,bool manual){
-        const auto epoch=engine_.soundPadEpoch();const auto rate=engine_.soundPadRate();
+        const auto epoch=engine_.soundPadEpoch();const auto deviceRate=engine_.soundPadRate();
+        const bool offline=manual&&deviceRate==0;
+        const auto rate=offline?48000:deviceRate;
         if(rate<8000||rate>192000||epoch!=engine_.soundPadEpoch()||load_.valid())return false;
         try{
             auto next=std::async(std::launch::async,[file,rate]{return decode(file,rate);});
-            jobPad_=pad;jobFile_=file;jobEpoch_=epoch;jobRate_=rate;jobManual_=manual;
+            jobPad_=pad;jobFile_=file;jobEpoch_=epoch;jobRate_=rate;jobManual_=manual;jobOffline_=offline;
             load_=std::move(next);changed();return true;
         }catch(...){return false;}
     }
@@ -287,7 +321,7 @@ private:
         for(const auto& p:pads_){
             auto row=std::make_unique<juce::DynamicObject>();
             row->setProperty("file",p.file.getFullPathName());row->setProperty("label",p.label);
-            row->setProperty("icon",p.icon);row->setProperty("gain",static_cast<double>(p.gain));
+            row->setProperty("icon",p.icon);row->setProperty("color",p.color);row->setProperty("gain",static_cast<double>(p.gain));
             rows.add(juce::var(row.release()));
         }
         root->setProperty("pads",juce::var(rows));return juce::JSON::toString(juce::var(root.release()),false);
@@ -310,7 +344,7 @@ private:
     LiveDryRoutingLab::SoundPadFaderState fader_{};
     std::array<Pad,padCount> pads_{};Runtime::Status status_{};
     std::uint64_t lastEpoch_=0,revision_=1,jobEpoch_=0,lastAdmittedSequence_=0;
-    std::size_t jobPad_=0;int jobRate_=0;bool jobManual_=false,routed_=false;
+    std::size_t jobPad_=0;int jobRate_=0;bool jobManual_=false,jobOffline_=false,routed_=false;
     juce::File jobFile_;juce::String error_;
     std::future<Loaded> load_;std::future<bool> save_;
     bool dirty_=false,writable_=true;std::chrono::steady_clock::time_point dirtyAt_{};
