@@ -987,6 +987,36 @@ int main(int argc,char** argv){
         exact(l,.25f);exact(r,-.25f);
         assert(controlOwner->lastTouchedParameter()==touchedBefore);
         std::cout<<"ISOLATED_ABSOLUTE_AUTOMATION_COALESCED_REAL_PCM_PASS\n";
+        // Actual isolated child receipt (not a fake MIDI port). Pending
+        // intent cannot masquerade as accepted readback or survive fencing.
+        {
+            auto fence=std::make_shared<std::atomic<uint64_t>>(1);
+            const auto before=controlOwner->midiParameterReadback(gain->id,false);
+            assert(before&&std::abs(before->value-.5f)<1.e-5f&&!before->pendingTicket);
+            const auto count=controlOwner->acceptedParameterWrites();
+            assert(!controlOwner->queueMidiParameterValue(gain->id,true,.625f,fence,1));
+            assert(controlOwner->queueMidiParameterValue(gain->id,false,.55f,fence,1));
+            assert(controlOwner->queueMidiParameterValue(gain->id,false,.625f,fence,1));
+            const auto queued=controlOwner->midiParameterReadback(gain->id,false);
+            assert(queued&&queued->pendingTicket&&std::abs(queued->value-.5f)<1.e-5f&&std::abs(queued->pendingValue-.625f)<1.e-5f);
+            await([&]{controlOwner->serviceRecovery();const auto state=controlOwner->midiParameterReadback(gain->id,false);
+                return state&&!state->pendingTicket&&state->settledTicket==queued->pendingTicket&&state->settledOk;});
+            assert(controlOwner->acceptedParameterWrites()==count+1);
+            const auto accepted=controlOwner->midiParameterReadback(gain->id,false);
+            assert(accepted&&std::abs(accepted->value-.625f)<1.e-5f&&std::abs(accepted->settledValue-.625f)<1.e-5f);
+            tick(.125f);ready();tick(.125f);ready();tick(.125f);ready();exact(l,.3125f);exact(r,-.3125f);
+            assert(controlOwner->queueMidiParameterValue(gain->id,false,.9f,fence,1));
+            const auto cancelled=controlOwner->midiParameterReadback(gain->id,false);
+            assert(cancelled&&cancelled->pendingTicket);fence->fetch_add(1);
+            await([&]{controlOwner->serviceRecovery();const auto state=controlOwner->midiParameterReadback(gain->id,false);
+                return state&&!state->pendingTicket&&state->settledTicket==cancelled->pendingTicket&&!state->settledOk;});
+            assert(controlOwner->acceptedParameterWrites()==count+1);
+            assert(controlOwner->queueMidiParameterValue(gain->id,false,.5f,fence,2));
+            await([&]{controlOwner->serviceRecovery();return controlOwner->acceptedParameterWrites()==count+2;});
+            tick(.125f);ready();tick(.125f);ready();tick(.125f);ready();exact(l,.25f);exact(r,-.25f);
+            assert(controlOwner->lastTouchedParameter()==touchedBefore);
+            std::cout<<"MIDI_ISOLATED_PARAMETER_RECEIPT_FENCE_REAL_PCM_PASS\n";
+        }
         const auto baseWrites=controlOwner->acceptedParameterWrites();
         for(int i=0;i<5;++i)assert(controlOwner->queueParameterOperation(gain->id,"SET_FX_PARAM_UP"));
         assert(controlOwner->requestFreshState()==Fresh::pending);
