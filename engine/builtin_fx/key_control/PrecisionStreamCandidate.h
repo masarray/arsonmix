@@ -19,10 +19,11 @@ class PrecisionStreamCandidate final {
     static constexpr double Pi=std::numbers::pi, MaxRatio=1.4142135623730950488;
     static constexpr int SourceSize=128;
 public:
+    static constexpr bool validKey(int k)noexcept{return k>=-6&&k<=6;}
+    static bool validFormat(double rate,int frames)noexcept{return std::isfinite(rate)&&rate>=44100.&&rate<=96000.&&frames>=16&&frames<=8192;}
     bool prepare(double rate,int maxFrames,int initialKey=0){
         ready_=false;
-        if(!std::isfinite(rate)||rate<44100||rate>96000||maxFrames<16||maxFrames>8192||
-           initialKey< -6||initialKey>6)return false;
+        if(!validFormat(rate,maxFrames)||!validKey(initialKey))return false;
         rate_=rate;
         stretch_.presetDefault(2,float(rate),true);
         stretch_.reset();
@@ -62,8 +63,21 @@ public:
     bool ready()const noexcept{return ready_;}
     int latency()const noexcept{return ready_?delay_:0;}
     bool faulted()const noexcept{return faulted_;}
+    int targetKey()const noexcept{return targetKey_;}
+    // CONTROL-only state restoration after prepare, before publication.
+    // No user PCM has arrived: rebuild only the negative-time virtual history.
+    bool setInitialKey(int k)noexcept{
+        if(!ready_||clock_!=0||!validKey(k)||faulted_)return false;
+        targetKey_=k;ratio_=targetRatio_=keyRatio(k);
+        stretch_.setFormantFactor(float(1./ratio_),false);
+        center_=write_=0;read_=inputLatency_;
+        nextSource_=-double(baseDelay_)+outputLatency_;
+        wetMix_=k==0?0.f:1.f;hold_=0;
+        if(!generate(-1)||write_<read_){faulted_=true;ready_=false;return false;}
+        return true;
+    }
     bool setKey(int k)noexcept{
-        if(!ready_||k< -6||k>6||faulted_)return false;
+        if(!ready_||!validKey(k)||faulted_)return false;
         if(targetKey_!=k){targetKey_=k;targetRatio_=keyRatio(k);}
         return true;
     }

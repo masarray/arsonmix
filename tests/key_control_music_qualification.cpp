@@ -84,9 +84,9 @@ int main(int argc,char** argv){
     auto src=music();
     if(argc>1)wav(std::string(argv[1])+"/original.wav",src);
     for(int key:{-6,-3,3,6}){
-        auto a=render<Core>(src,key,128,"100ms");
+        auto a=render<DirectMappingCore>(src,key,128,"100ms");
         auto b=render<BasicCore<120,30>>(src,key,128,"150ms");
-        auto c=render<Core>(src,key,32,"100ms");
+        auto c=render<DirectMappingCore>(src,key,32,"100ms");
         auto precise=render<PrecisionStreamCandidate>(src,key,128,"precision stream");
         double err=0,power=0;
         for(int i=0;i<n;++i){err+=std::pow(double(a.l[i])-c.l[i],2)+std::pow(double(a.r[i])-c.r[i],2);power+=double(a.l[i])*a.l[i]+double(a.r[i])*a.r[i];}

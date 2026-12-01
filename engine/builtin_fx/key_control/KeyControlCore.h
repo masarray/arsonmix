@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../../../third_party/signalsmith/signalsmith-stretch.h"
+#include "PrecisionStreamCandidate.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -124,6 +125,8 @@ private:
     float current_=0.f,mapped_=0.f,wetMix_=0.f,fadeStep_=0.f,keyAlpha_=0.f;
     bool ready_=false,faulted_=false,started_=false;
 };
-// One shipping candidate profile, longer window only in sonic QA.
-using Core=BasicCore<>;
+// Direct spectral mapping remains a diagnostic listening reference only.
+using DirectMappingCore=BasicCore<>;
+// Single selected backend for native adapter and production-candidate tests.
+using Core=PrecisionStreamCandidate;
 } // namespace armix::builtin_fx::key_control

@@ -40,7 +40,7 @@ static bool process(DSP& core,float* l,float* r,int n){
 static void neutral(int rate,int block){
     Core core;assert(core.prepare(rate,block));
     const int delay=core.latency(),n=delay+rate/3;
-    assert(delay>0&&delay<=int(rate*.15));
+    assert(delay>=int(rate*.17)&&delay<=int(rate*.19));
     std::vector<float> l(n),r(n),original(n),other(n);
     for(int i=0;i<n;++i){l[i]=original[i]=float(.3*std::sin(.017*i));r[i]=other[i]=float(.2*std::cos(.03*i));}
     for(int pos=0;pos<n;){const int count=std::min(block,n-pos);assert(process(core,l.data()+pos,r.data()+pos,count));pos+=count;}
@@ -282,9 +282,16 @@ int main(int argc,char** argv){
         for(int key:{-6,-3,1,3,6})pitchPassed=pitch(rate,128,key)&&pitchPassed;
         gestures(rate,128);
     }
+    // Additional bass/high tones and every remaining semitone at common rate.
+    for(double hz:{110.,880.})for(int key:{-6,-3,3,6})pitchPassed=pitch(48000,128,key,hz)&&pitchPassed;
+    for(int key:{-5,-4,-2,-1,2,4,5})pitchPassed=pitch(48000,128,key)&&pitchPassed;
     assert(allocations==0);
     automationPartition();
     assert(allocations==0);
     assert(pitchPassed);
+    // Restore before first PCM, then reject unpublished mutation on a live timeline.
+    Core restored;assert(restored.prepare(48000,128)&&restored.setInitialKey(3));
+    assert(restored.targetKey()==3);float l[32]{},r[32]{};
+    assert(process(restored,l,r,32)&&!restored.setInitialKey(2));
     std::printf("KeyControl candidate real PCM PASS; ordinary C++ heap allocations in processing: %zu\n",allocations);
 }
