@@ -7,6 +7,7 @@
 #define NOMINMAX 1
 #endif
 #include <juce_core/juce_core.h>
+#include "../engine/soundpad/PreparedSoundPad.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -36,6 +37,7 @@ struct Mapping final {
     juce::String insertId;
     // H2: real hosted VST3 identity. Index/slot are discovery hints only.
     juce::String catalogId,paramId,paramName;
+    int pad=-1;
 };
 // A primary key must be released before another trigger. Modifier changes,
 // auto-repeat, held keys at activation and capture completion never fire.
@@ -72,7 +74,8 @@ public:
         const bool fxParam=m.operation=="SET_FX_PARAM_TOGGLE"||
                            m.operation=="SET_FX_PARAM_UP"||
                            m.operation=="SET_FX_PARAM_DOWN";
-        const bool command=m.operation=="PANIC_MUTE" ||
+        const bool soundPad=m.operation=="TRIGGER_SOUND_PAD";
+        const bool command=m.operation=="PANIC_MUTE" || soundPad ||
                            m.operation=="SET_MUTE"||m.operation=="SET_SOLO"||
                            m.operation=="SET_FX_RACK_BYPASS"||fxSlot||fxParam;
         const bool hasInsert=m.slot>=0 && m.slot<8 && m.insertId.isNotEmpty() &&
@@ -85,14 +88,17 @@ public:
             fxSlot?(hasInsert&&m.catalogId.isEmpty()&&m.paramId.isEmpty()&&m.paramName.isEmpty()):
             (m.slot==-1&&m.insertId.isEmpty()&&
              m.catalogId.isEmpty()&&m.paramId.isEmpty()&&m.paramName.isEmpty());
-        const bool app=m.scope=="APP" && m.operation=="PANIC_MUTE" &&
+        const bool app=m.scope=="APP" && (m.operation=="PANIC_MUTE" || soundPad) &&
                        m.channelId.isEmpty() && m.sessionId.isEmpty();
-        const bool session=m.scope=="SESSION" && m.operation!="PANIC_MUTE" &&
+        const bool session=m.scope=="SESSION" && m.operation!="PANIC_MUTE" && !soundPad &&
                            m.channelId.containsOnly("0123456789") &&
                            m.channelId.isNotEmpty() && m.channelId!="0" &&
                            m.sessionId.isNotEmpty() && m.sessionId.length()<=48;
         return m.id.isNotEmpty()&&m.id.length()<=64 && key && chord &&
-               command && target && (app||session);
+               command && target && (app||session) && (soundPad?
+                   m.pad>=0 && static_cast<std::size_t>(m.pad)<armix::soundpad::PreparedSoundPad::pads &&
+                   (m.modifiers!=0 || (m.vk!=0x20 && m.vk!=0x0d)):
+                   m.pad==-1);
     }
     static juce::var encode(const Mapping& m) {
         auto out=juce::var(new juce::DynamicObject());
@@ -102,6 +108,7 @@ public:
         o->setProperty("channelId",m.channelId);
         o->setProperty("operation",m.operation);
         o->setProperty("vk",m.vk);o->setProperty("modifiers",m.modifiers);
+        if(m.operation=="TRIGGER_SOUND_PAD")o->setProperty("pad",m.pad);
         if(m.operation=="SET_FX_SLOT_BYPASS"||
            m.operation.startsWith("SET_FX_PARAM_")) {
             o->setProperty("slot",m.slot);
@@ -126,6 +133,9 @@ public:
            !field("sessionId",m.sessionId)||!field("channelId",m.channelId)||
            !field("operation",m.operation)||!vk.isInt()||!mods.isInt())return false;
         m.vk=static_cast<int>(vk);m.modifiers=static_cast<int>(mods);
+        const auto pad=v.getProperty("pad",{});
+        if(m.operation=="TRIGGER_SOUND_PAD"? !pad.isInt():!pad.isVoid())return false;
+        m.pad=pad.isInt()?static_cast<int>(pad):-1;
         m.slot=-1;m.insertId.clear();m.catalogId.clear();
         m.paramId.clear();m.paramName.clear();
         const bool fxParam=m.operation.startsWith("SET_FX_PARAM_");
@@ -228,6 +238,7 @@ public:
             row.getDynamicObject()->setProperty("status",
                 registered(m.id)?"REGISTERED":
                 shadowedByPanic(m)?"SHADOWED_BY_PANIC":
+                shadowedBySoundPad(m)?"SHADOWED_BY_SOUND_PAD":
 #if defined(_WIN32)
                 "UNAVAILABLE");
 #else
@@ -247,7 +258,7 @@ public:
             [&m](const Mapping& item){return item.id==m.id;});
         if(it==entries_.end()&&entries_.size()>=256)return "HOTKEY_LIMIT_REACHED";
         for(const auto& old:entries_) {
-            if(old.id!=m.id && active(old) && old.vk==m.vk &&
+            if(old.id!=m.id && (active(old)||m.operation=="TRIGGER_SOUND_PAD") && old.vk==m.vk &&
                old.modifiers==m.modifiers)return "HOTKEY_ALREADY_MAPPED";
         }
 #if !defined(_WIN32)
@@ -351,6 +362,11 @@ private:
                 other.operation=="PANIC_MUTE" && other.vk==m.vk &&
                 other.modifiers==m.modifiers;});
     }
+    bool shadowedBySoundPad(const Mapping& m) const {
+        return m.scope=="SESSION" && std::any_of(entries_.begin(),entries_.end(),
+            [&m](const Mapping& other){return other.operation=="TRIGGER_SOUND_PAD" &&
+                other.vk==m.vk && other.modifiers==m.modifiers;});
+    }
     bool registered(const juce::String& id) const {
         return std::any_of(registrations_.begin(),registrations_.end(),
             [this,&id](const Registration& reg){return entries_[reg.index].id==id;});
@@ -360,7 +376,7 @@ private:
         registrations_.clear();
         if(!attached()||capturing_)return;
         for(std::size_t i=0;i<entries_.size();++i)
-            if(active(entries_[i])&&!shadowedByPanic(entries_[i]))
+            if(active(entries_[i])&&!shadowedByPanic(entries_[i])&&!shadowedBySoundPad(entries_[i]))
             registrations_.push_back({i,{}});
     }
     bool save(const std::vector<Mapping>& entries) const {

@@ -405,7 +405,6 @@
     if(!editorNavigationLeaseMatches(snapshot,lease,{hardwareConfiguration}))
       return {kind:"UNAVAILABLE"};
     const key=lease.catalogId;
-    if(key==="armix.builtin.de-ezzer.v1"&&lease.authority!=="CHANNEL_ID")return {kind:"UNAVAILABLE"};
     if(Object.prototype.hasOwnProperty.call(BROWSER_EDITOR_HANDLES,key))
       return {kind:"BROWSER",windowKey:BROWSER_EDITOR_HANDLES[key]};
     if(lease.authority==="LOGICAL")return {kind:"LOGICAL_VENDOR"};

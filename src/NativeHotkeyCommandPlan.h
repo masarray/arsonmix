@@ -98,7 +98,7 @@ public:
         auto cleaned=juce::var(new juce::DynamicObject());
         for(const char* field:{"id","scope","sessionId","channelId",
                                "operation","vk","modifiers","slot","insertId",
-                               "catalogId","paramId","paramName"}) {
+                               "catalogId","paramId","paramName","pad"}) {
             const auto value=supplied.getProperty(field,{});
             if(!value.isVoid())
                 cleaned.getDynamicObject()->setProperty(field,value);

@@ -345,6 +345,7 @@
       return target && m.scope===target.scope &&
         m.operation===target.operation &&
         m.channelId===(target.channelId||"") &&
+        (target.operation!=="TRIGGER_SOUND_PAD"||m.pad===target.pad) &&
         (!target.operation.startsWith("SET_FX_PARAM_") ||
           (m.insertId===target.insertId&&m.catalogId===target.catalogId&&
            m.paramId===target.paramId)) &&
@@ -492,6 +493,7 @@
     }
     function hotkeyLabel(mapping){
       if(mapping.operation==="PANIC_MUTE")return "Emergency Output Mute";
+      if(mapping.operation==="TRIGGER_SOUND_PAD")return "SoundPad · Pad "+(mapping.pad+1);
       const channel=activeNative()?.graph?.channels?.find(c=>c.id===mapping.channelId);
       const name=channel?.name;
       const liveSlot=channel?.inserts?.findIndex(ins=>ins.id===mapping.insertId)??-1;
@@ -544,7 +546,7 @@
         if(!(title+" "+chord+" "+mapping.scope).toLowerCase().includes(filter))continue;
         const row=document.createElement("div");row.className="hk-row";
         const mappingStatus=mapping.status==="SHADOWED_BY_PANIC"?"PANIC priority":
-          mapping.status||"UNAVAILABLE";
+          mapping.status==="SHADOWED_BY_SOUND_PAD"?"SoundPad priority":mapping.status||"UNAVAILABLE";
         for(const [index,value] of [chord,title,mapping.scope,mappingStatus].entries()){
           const cell=document.createElement("span");cell.textContent=value;
           if(index===3){
@@ -564,7 +566,7 @@
               channelId:mapping.channelId,operation:mapping.operation,
               slot:mapping.slot,insertId:mapping.insertId,
               catalogId:mapping.catalogId,paramId:mapping.paramId,
-              paramName:mapping.paramName,
+              paramName:mapping.paramName,pad:mapping.pad,
               label:title,scope:mapping.scope},mapping);
             else {
               submitHotkeyMutation("DELETE",mapping);
@@ -628,6 +630,13 @@
       if(/^(Control|Alt|Shift|Meta)(Left|Right)$/.test(e.code)||e.key==="AltGraph")return;
       const vk=keyToVk(e.code,e.key),modifiers=(e.altKey?1:0)|
         (e.ctrlKey?2:0)|(e.shiftKey?4:0)|(e.metaKey?8:0);
+      if(hotkeyTarget?.operation==="TRIGGER_SOUND_PAD"&&!modifiers&&(vk===32||vk===13)){
+        hotkeyChord=null;
+        $("armixHkChord").textContent="Press any key or combination";
+        $("armixHkError").textContent="Space and Enter activate the focused pad · choose another shortcut";
+        hotkeyCard.querySelector("[data-hk-save]").disabled=true;
+        return;
+      }
       if(!vk){
         $("armixHkError").textContent="Key not recognized · press another key";
         return;
@@ -660,6 +669,7 @@
         scope:hotkeyTarget.scope,sessionId:hotkeyTarget.sessionId,
         channelId:hotkeyTarget.channelId||"",operation:hotkeyTarget.operation,
         vk:hotkeyChord.vk,modifiers:hotkeyChord.modifiers,
+        ...(hotkeyTarget.operation==="TRIGGER_SOUND_PAD"?{pad:hotkeyTarget.pad}:{}),
         ...((hotkeyTarget.operation==="SET_FX_SLOT_BYPASS"||
              hotkeyTarget.operation.startsWith("SET_FX_PARAM_"))?
           {slot:hotkeyTarget.slot,insertId:hotkeyTarget.insertId}:{}),
@@ -682,6 +692,11 @@
     });
     hotkeyRegister.querySelector("[data-hk-search]").addEventListener("input",paintHotkeyRegister);
     $("armixHotkeyRegisterOpen")?.addEventListener("click",openHotkeyRegister);
+    backend.addEventListener("arMixSoundPadAssignHotkey",pad=>{
+      if(!Number.isInteger(pad)||pad<0||pad>=(window.ArSonSoundPadVM?.palette.length??0))return;
+      const target={scope:"APP",operation:"TRIGGER_SOUND_PAD",pad,label:"SoundPad · Pad "+(pad+1)};
+      openHotkeyCapture(target,hotkeyEntries.find(m=>sameHotkeyTarget(m,target))||null);
+    });
     backend.addEventListener("arMixHotkeyRegistry",state=>{
       if(state?.schema!=="arsonmix.hotkey-registry.v1"||
          !Array.isArray(state.entries))return;
@@ -735,6 +750,7 @@
           found&&found.vk===p.mapping.vk&&
           found.modifiers===p.mapping.modifiers&&found.operation===p.mapping.operation&&
           found.channelId===p.mapping.channelId&&found.scope===p.mapping.scope&&
+          (found.operation!=="TRIGGER_SOUND_PAD"||found.pad===p.mapping.pad)&&
           found.sessionId===(p.mapping.scope==="APP"?"":p.mapping.sessionId||hotkeySession)&&
           (found.operation!=="SET_FX_SLOT_BYPASS"||
            found.insertId===p.mapping.insertId)&&

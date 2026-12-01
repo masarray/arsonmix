@@ -21,7 +21,7 @@ public:
         if(bank_.getSize()>65536){error_="SoundPad bank too large; original preserved";writable_=false;return;}
         auto doc=juce::JSON::parse(bank_.loadFileAsString());
         const auto rows=doc.getProperty("pads",{});const auto* a=rows.getArray();
-        if(doc.getProperty("schema","").toString()!="arsonmix.soundpad.v1"||!a||(a->size()!=8&&a->size()!=static_cast<int>(padCount))){
+        if(doc.getProperty("schema","").toString()!="arsonmix.soundpad.v1"||!a||(a->size()!=8&&a->size()!=16&&a->size()!=static_cast<int>(padCount))){
             error_="Invalid SoundPad bank; original preserved";writable_=false;return;
         }
         auto next=pads_;
@@ -51,6 +51,15 @@ public:
         if(load_.valid()){setError("Another sample is preparing");return false;}
         if(!start(pad,file,true)){setError("Unable to prepare sample");return false;}
         return true;
+    }
+    juce::var hotkeyTriggerRequest(int pad,std::uint64_t requestSerial) const {
+        if(pad<0||static_cast<std::size_t>(pad)>=padCount||!ready(static_cast<std::size_t>(pad)))return {};
+        auto request=std::make_unique<juce::DynamicObject>();
+        request->setProperty("pad",pad);
+        request->setProperty("requestId","soundpad-trigger-hotkey-"+decimal(requestSerial));
+        request->setProperty("epoch",decimal(engine_.soundPadEpoch()));
+        request->setProperty("generation",decimal(pads_[static_cast<std::size_t>(pad)].generation));
+        return juce::var(request.release());
     }
     bool command(const juce::String& action,const juce::var& request,bool allowTrigger) {
         if(action=="soundPadFader"){

@@ -36,6 +36,14 @@ int main(){
     Runtime::Clip big{std::vector<float>(2048),std::vector<float>(2048)};assert(r.assign(0,big).result==Result::budget);
     for(int i=0;i<2000;++i){auto x=clip();assert(r.assign(0,x).result==Result::accepted);assert(r.render(l.data(),rr.data(),64));r.collect();assert(r.ownedBytes()==1024);assert(r.clear(0).result==Result::accepted);assert(r.render(l.data(),rr.data(),64));r.collect();assert(r.ownedBytes()==0);}
     r.resetQuiescent();assert(r.ownedBytes()==0&&r.status(s)&&!s.active);assert(r.trigger(0,b.sequence,1.f).result==Result::stale);
+    const auto lastPad=Runtime::padCount-1;
+    auto upperClip=clip();
+    const auto high=r.assign(lastPad,upperClip);
+    assert(high.result==Result::accepted);
+    const auto highTrigger=r.trigger(lastPad,high.sequence,1.f);
+    assert(highTrigger.result==Result::accepted);
+    assert(r.render(l.data(),rr.data(),64));
+    assert(r.status(s)&&s.active==(1u<<lastPad)&&s.lastTrigger[lastPad]==highTrigger.sequence);
     // A full PCM bank must recover without needing a second bank's memory.
     Runtime tight(1024,4);auto one=clip();auto first=tight.assign(0,one);
     assert(first.result==Result::accepted&&tight.ownedBytes()==1024);

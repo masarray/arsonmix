@@ -3430,6 +3430,13 @@ private:
     }
 
     void fireNativeHotkey(const armix::hotkey::Mapping& mapping) {
+        if(mapping.operation=="TRIGGER_SOUND_PAD") {
+            if(operatorOutputMuted_||deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||
+               engine_.isGraphSwitchPending())return;
+            const auto request=soundPad_.hotkeyTriggerRequest(mapping.pad,++firedHotkeySerial_);
+            if(request.isObject())handleSoundPad("soundPadTrigger",request);
+            return;
+        }
         if(mapping.operation=="PANIC_MUTE") {
             // PANIC is explicit user intent, unlike device stop/restart.
             setOutputHoldReason("OPERATOR_STOP");
@@ -6755,11 +6762,13 @@ private:
             r.rawInstance.toString()):armix::mixer::LiveChannelFxGraph::InstanceLease{};
     }
     void emitDeEzzerReply(const char* event,const armix::builtin_fx::NativeFxControlRequest& r,
-                         bool ok,const char* key=nullptr,juce::var payload={}) {
+                         bool ok,const char* key=nullptr,juce::var payload={},
+                         juce::var workspace={}) {
         auto o=std::make_unique<juce::DynamicObject>();
         o->setProperty("requestId",r.request);o->setProperty("channelId",r.rawChannel.toString());
         o->setProperty("deviceEpoch",r.rawEpoch.toString());o->setProperty("graphRevision",r.rawRevision.toString());
         o->setProperty("instanceId",r.rawInstance.toString());o->setProperty("slot",r.slot);
+        if(!workspace.isVoid())o->setProperty("workspaceToken",workspace);
         o->setProperty("ok",ok);if(key)o->setProperty(key,payload);
         if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,juce::var(o.release()));
     }
@@ -10021,6 +10030,16 @@ private:
             return;
         }
         if(action=="soundPadDock"){if(soundPadWindow_)soundPadWindow_->hide();return;}
+        if(action=="soundPadAssignHotkey"){
+            const auto pad=args.getProperty("pad",{});
+            if(!pad.isInt()||static_cast<int>(pad)<0||
+               static_cast<std::size_t>(static_cast<int>(pad))>=armix::soundpad::NativeSoundPadController::padCount||
+               !browser_.loaded)return;
+            if(isMinimised())setMinimised(false);
+            toFront(true);
+            browser_.emitEventIfBrowserIsVisible("arMixSoundPadAssignHotkey",pad);
+            return;
+        }
         if(action=="soundPadLoad"){
             const auto raw=args.getProperty("pad",{});
             if(!raw.isInt()||static_cast<int>(raw)<0||static_cast<int>(raw)>=static_cast<int>(armix::soundpad::NativeSoundPadController::padCount)||soundPadChooser_)return;
@@ -10738,9 +10757,7 @@ private:
            action=="nativeBuiltinFxUserPreset") {
             const bool harmonyLegacy=action=="nativeHarmonyUserPreset";
             const auto fxRequest=armix::builtin_fx::NativeFxControlRequest::parse(
-                args,LiveDryRoutingLab::maxFxPerLane,
-                args.getProperty("catalogId",{}).toString()==
-                    armix::builtin_fx::AntiNoizProcessor::catalogIdentity);
+                args,LiveDryRoutingLab::maxFxPerLane,true);
             const auto& request=fxRequest.request;
             const auto operation=args.getProperty("operation",{}).toString();
             const auto& rawChannel=fxRequest.rawChannel;
@@ -11255,8 +11272,55 @@ private:
         }
 
         if(action=="nativeDeEzzerSnapshot"||action=="nativeDeEzzerSet"||action=="nativeDeEzzerCue") {
-            const auto request=armix::builtin_fx::NativeFxControlRequest::parse(
-                args,LiveDryRoutingLab::maxFxPerLane);
+            using namespace armix::builtin_fx;
+            const auto request=NativeFxControlRequest::parse(args,LiveDryRoutingLab::maxFxPerLane,true);
+            if(request.unbound){
+                using namespace de_ezzer;
+                const bool read=action=="nativeDeEzzerSnapshot";
+                const auto* event=read?"arMixBuiltinDeEzzerSnapshot":
+                    action=="nativeDeEzzerCue"?"arMixBuiltinDeEzzerCue":"arMixBuiltinDeEzzerAck";
+                const auto workspace=args.getProperty("workspaceToken",{});
+                const auto reject=[&]{emitDeEzzerReply(event,request,false,nullptr,{},workspace);};
+                if(!request.valid||request.epoch!=0||action=="nativeDeEzzerCue"||
+                   mixerSessionWorker_.busy()||logicalMixer_.readOnly()||deviceApply_.busy()||
+                   nativeShowBusy_||studioBackupBusy_)return reject();
+                armix::session::StoredInsert saved;
+                auto offline=openLogicalBuiltinFx(args,saved,DeEzzerProcessor::catalogIdentity);
+                auto* proc=dynamic_cast<DeEzzerProcessor*>(offline.get());
+                if(!proc||!proc->isReady())return reject();
+                juce::MemoryBlock bytes;proc->getStateInformation(bytes);
+                if(bytes.isEmpty())return reject();
+                const auto hash=juce::SHA256(bytes).toHexString();
+                const Identity logicalId{request.channel,request.revision};
+                if(read){
+                    auto state=proc->readback();state.id=logicalId;state.appliedSequence=0;
+                    auto payload=bridge::encode(state);
+                    payload.getDynamicObject()->setProperty("stateHash",hash);
+                    return emitDeEzzerReply(event,request,true,"snapshot",payload,workspace);
+                }
+                Command cmd{};
+                if(args.getProperty("stateHash",{}).toString()!=hash||
+                   !bridge::decode(args.getProperty("command",{}),cmd)||cmd.id!=logicalId)
+                    return reject();
+                const auto sequence=cmd.sequence;
+                cmd.id=proc->identity();cmd.sequence=1;
+                if(!proc->queue(cmd))return reject();
+                proc->consumeRealtimeEdits();Ack ack{};
+                if(!proc->pollAck(ack)||ack.code!=AckCode::Applied)return reject();
+                proc->getStateInformation(bytes);if(bytes.isEmpty())return reject();
+                ack.requested=logicalId;ack.sequence=sequence;
+                ack.actual.id=logicalId;ack.actual.appliedSequence=sequence;
+                const auto payload=bridge::encode(ack);
+                auto* actual=payload.getProperty("actual",{}).getDynamicObject();
+                actual->setProperty("stateHash",juce::SHA256(bytes).toHexString());
+                auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+                auto done=[safe,request,workspace,payload](juce::String error){
+                    if(safe)safe->emitDeEzzerReply("arMixBuiltinDeEzzerAck",request,error.isEmpty(),
+                        "ack",error.isEmpty()?payload:juce::var{},workspace);
+                };
+                if(!logicalMixer_.saveFx(std::move(saved),std::move(bytes),done))done("Offline de-Ezzer save failed");
+                return;
+            }
             auto owner=deEzzerLease(request);
             auto* proc=owner?dynamic_cast<armix::builtin_fx::DeEzzerProcessor*>(owner->processor.get()):nullptr;
             if(proc&&!proc->isReady())proc=nullptr;

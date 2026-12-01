@@ -7081,7 +7081,12 @@ test("G-MV38 editor surface routing has one allowlisted browser owner; future FX
     ["armix.builtin.channel-compressor.v1","ArSonMixNativeCompressor"],
     ["armix.builtin.arson-harmony.v1","ArSonMixNativeHarmony"],
     ["armix.builtin.vocal-throw.v1","ArSonMixNativeVocalThrow"],
-    ["armix.builtin.8d-sonku.v1","ArSonMixNativeSonKu"]
+    ["armix.builtin.8d-sonku.v1","ArSonMixNativeSonKu"],
+    ["armix.builtin.limiter.v1","ArSonMixNativeLimiter"],
+    ["armix.builtin.auto-ducker.v1","ArSonMixNativeDucker"],
+    ["armix.builtin.anti-noiz.v1","ArSonMixNativeAntiNoiz"],
+    ["armix.builtin.de-ezzer.v1","ArSonMixNativeDeEzzer"],
+    ["armix.builtin.enhancer.v1","ArSonMixNativeEnhancer"]
   ];
   for(const [id,windowKey] of allowlisted){
     const {result}=project(id);
@@ -7116,6 +7121,9 @@ test("G-MV38 editor surface routing has one allowlisted browser owner; future FX
   assert.deepEqual(fxRackVM.editorSurfacePlan(offline,builtInLogical),
     {kind:"BROWSER",windowKey:"ArSonMixNativeHarmony"},
     "existing offline built-in editor remains available");
+  for(const [id,windowKey] of allowlisted){
+    assert.deepEqual(project(id,offline,undefined).result,{kind:"BROWSER",windowKey});
+  }
   assert.deepEqual(fxRackVM.editorSurfacePlan(null,lease),
     {kind:"UNAVAILABLE"});
   const bridge=read("web/approved-native-bridge.js");

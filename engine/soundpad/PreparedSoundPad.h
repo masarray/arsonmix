@@ -19,7 +19,8 @@ struct ClipView final {
 
 class PreparedSoundPad final {
 public:
-    static constexpr std::size_t pads=16;
+    static constexpr std::size_t pads=20;
+    using ActiveMask=std::uint32_t;
     explicit PreparedSoundPad(unsigned fadeFrames=64) noexcept
         : fade_(std::clamp(fadeFrames,2u,2048u)) {}
     PreparedSoundPad(const PreparedSoundPad&)=delete;
@@ -46,11 +47,11 @@ public:
     }
     void stopAll() noexcept {for(std::size_t i=0;i<pads;++i)stop(i);}
     void reset() noexcept {voices_={};} // quiescent device/epoch boundary only
-    std::uint16_t activeMask() const noexcept {
-        std::uint16_t mask=0;
+    ActiveMask activeMask() const noexcept {
+        ActiveMask mask=0;
         for(std::size_t i=0;i<pads;++i)
             if(voices_[i].clip.valid() || voices_[i].remaining)
-                mask=static_cast<std::uint16_t>(mask|(1u<<i));
+                mask|=ActiveMask{1}<<i;
         return mask;
     }
     // Distinct caller-preallocated scratch; no allocation, locks, I/O, or
