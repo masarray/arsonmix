@@ -1654,7 +1654,7 @@ test("native G0 preserves verified first-sound M4 route without claiming Channel
   const nativeMain=read("src/Main.cpp");
   // The MIDI observer consumes the same accepted status, never a second
   // engine status call. The existing late native snapshot remains mandatory.
-  assert.match(nativeMain,/if \(consoleSubscribed_\)[\s\S]*?const auto snapshot=approvedNativeSnapshot\(state\);\s*midi_\.observe\(snapshot,engine_\);\s*browser_\.emitEventIfBrowserIsVisible\("arMixConsoleSnapshot",snapshot\);/);
+  assert.match(nativeMain,/if \(consoleSubscribed_\)[\s\S]*?const auto snapshot=approvedNativeSnapshot\(state\);\s*if\(midi_\.active\(\)\)midi_\.observe\(snapshot,engine_,midiActionOptions\(\)\);\s*browser_\.emitEventIfBrowserIsVisible\("arMixConsoleSnapshot",snapshot\);/);
   const nativeBridge=read("web/approved-native-bridge.js");
   assert.match(nativeBridge,/const legacy=\(\)=>hardware\?\.raw\?\.legacyM4/);
   assert.match(read("src/ApprovedConsoleNativeTransportV6.h"),
