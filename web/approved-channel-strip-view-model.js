@@ -71,8 +71,8 @@
       const verified=left&&Number.isSafeInteger(l)&&
         (src.sourceFormat!=="STEREO"||right&&Number.isSafeInteger(r));
       out.input=native?.retained&&src.bindingState==="NEEDS_REMAP"?REMAP:
-        src.sourceFormat==="PLAYER"&&src.playerDeckId==="1"?
-          "Music Player":
+        src.sourceFormat==="PLAYER"&&["1","2"].includes(src.playerDeckId)?
+          (src.playerDeckId==="2"?"SoundPad":"Music Player"):
         verified?inputLabel({mode:src.sourceFormat==="STEREO"?"STEREO":"MONO",
           left:l,right:r}):"None";
     }
@@ -456,7 +456,7 @@
        exact[0].left!==choice.left||exact[0].right!==choice.right)return false;
     if(choice.mode==="PLAYER")
       return choice.left===-1&&choice.right===-1&&
-        choice.deckId==="1"&&exact[0].deckId==="1";
+        ["1","2"].includes(choice.deckId)&&exact[0].deckId===choice.deckId;
     if(choice.mode==="NONE")return choice.left===-1&&choice.right===-1;
     if(!Number.isSafeInteger(choice.left)||choice.left<0)return false;
     if(choice.mode==="MONO")return choice.right===-1;
@@ -482,7 +482,7 @@
       ...(hardwareConfiguration!==undefined?{hardwareConfiguration}:{}),
       choice:{label:choice.label,mode:choice.mode,
         left:choice.left,right:choice.right,
-        ...(choice.mode==="PLAYER"?{deckId:"1"}:{})}}};
+        ...(choice.mode==="PLAYER"?{deckId:choice.deckId}:{})}}};
   }
   function sourceDispatchPlan({authority,entry,hardware,native,
                                channelId,channel,choices,deviceReady=false}={}) {
@@ -512,7 +512,7 @@
         payload:{channelId,deviceEpoch:epoch,
           graphRevision:graph.revision,rosterRevision:graph.rosterRevision,
           mode:choice.mode,left:choice.left,right:choice.right,
-          ...(choice.mode==="PLAYER"?{deckId:"1"}:{})}};
+          ...(choice.mode==="PLAYER"?{deckId:choice.deckId}:{})}};
     }
     if(authority==="M4"){
       if(choice.mode==="PLAYER")return unavailable;
@@ -538,7 +538,7 @@
       if(choice.mode==="NONE")return !source;
       if(choice.mode==="PLAYER")
         return source?.bindingState!=="NEEDS_REMAP"&&
-          source?.sourceFormat==="PLAYER"&&source?.playerDeckId==="1";
+          source?.sourceFormat==="PLAYER"&&["1","2"].includes(choice.deckId)&&source?.playerDeckId===choice.deckId;
       if(!source||source.bindingState==="NEEDS_REMAP"||
          source.portId!=="in:"+choice.left)return false;
       // Native intent is visible before the crossfade receipt. A queued
@@ -1138,7 +1138,7 @@
     primaryOutMutation,externalOutputPlan,rosterMutationPlan,
     rosterAckResult,rosterReadbackSettlement,m4ChannelPatchPlan,
     m4ChannelPatchAckResult,m4ChannelPatchSettlement,sourceChoiceMatches,sourceQueueSelection,
-    sourceDispatchPlan,sourceQueueHead,sourceQueueAlreadyInstalled,
+    sourceDispatchPlan,sourceQueueHead,sourceQueueAlreadyInstalled,installedSourceMatches,
     sourceQueueRequestLease,
     sourceAckResult,sourceReadbackSettlement,
     m4SourceReadbackSettlement,sourceQueueReadback,sourceQueueAckTransition,

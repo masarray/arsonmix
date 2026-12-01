@@ -1543,8 +1543,10 @@
     // admission: M4/offline/retained modes still fail closed on selection.
     // Previously a transient logicalView/admission gate removed the option
     // altogether, which looked like the product never implemented it.
-    return physical.some(p=>p?.mode==="PLAYER")?physical:[...physical,
+    const choices=physical.some(p=>p?.mode==="PLAYER"&&p.deckId==="1")?physical:[...physical,
       {label:"Music Player",mode:"PLAYER",left:-1,right:-1,deckId:"1"}];
+    return choices.some(p=>p?.mode==="PLAYER"&&p.deckId==="2")?choices:[...choices,
+      {label:"SoundPad",mode:"PLAYER",left:-1,right:-1,deckId:"2"}];
   };
   // ChannelId and the existing M4 use the SAME ten native input ordinals.
   // GUI track reorder must never silently repatch a different physical lane.
@@ -7381,7 +7383,7 @@
           nativeOwner?sourceChoicesFor():inputChoicesFor(),alias?.choice,hardware);
         const choice=choices.find(x=>x.label===(alias?.choice.label||el.value));
         if(choice?.mode==="PLAYER"&&!nativeOwner){
-          status("Music Player INPUT requires a live admitted ChannelId mixer; no WebAudio/ASIO-pin fallback");
+          status("Internal PCM INPUT requires a live admitted ChannelId mixer; no WebAudio/ASIO-pin fallback");
           el.value=t.input;return true;
         }
         const id=nativeOwner?nativeIdFor(t):null;

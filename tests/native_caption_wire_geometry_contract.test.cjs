@@ -137,7 +137,7 @@ assert.match(page, /let wireFragmentGeometryDirty=false/);
 assert.match(page, /wireMotion\.token;wireMotion\.key=null/);
 assert.match(page, /if\(layer\?\.dataset\.edgeId===String\(edge\.id\)&&!wireFragmentGeometryDirty\)return/);
 assert.match(page, /new ResizeObserver\(scheduleWireGeometryReflow\)/);
-assert.match(page, /if\(drawn&&required!==drawn\)\{/);
+assert.match(page, /if\(drawn&&\(required!==drawn\|\|oldDock!==geometry\.dock\)\)\{/);
 assert.match(page, /if\(wireGesture\)\{/);
 assert.match(page, /wireGesture=null;wireSuppressClick=true/);
 assert.match(page, /if\(faderGesture\)\{/);
@@ -265,7 +265,7 @@ const sandbox={
  setWireSnapTarget:()=>changed.cancelled++,
  wireMotion:motion,wireFragmentGeometryDirty:false,
  requestAnimationFrame:fn=>{raf.push(fn);return raf.length;},
- bankCapacity:()=>required,render:()=>{renderCount++},
+ bankGeometry:()=>({capacity:required,dock:"none"}),applyBankGeometry:()=>{},render:()=>{renderCount++},
  renderWireRouting:()=>{wireCount++;assert.equal(sandbox.wireFragmentGeometryDirty,true);sandbox.wireFragmentGeometryDirty=false;}
 };
 vm.runInNewContext(page.slice(begin,end),sandbox,{filename:'wire-reflow-runtime.js'});
@@ -306,3 +306,13 @@ assert.equal(wireCount,2,'zero viewport must not paint stale SVG');
 width=800;events.get('pageshow')();frame();
 assert.equal(wireCount,3,'recovered WebView viewport repaints');
 console.log('Coalesced runtime WIRE resize / restore scheduler PASS');
+
+// The actual bank budget preserves pre-dock channel and MAIN geometry.
+const budgetStart=page.indexOf('const DENSITY_WIDTH=');
+const budgetEnd=page.indexOf('function render(pageOverride)',budgetStart);
+let panelWidth=1080, docked=false, density="comfort";
+const bankRoot={get clientWidth(){return panelWidth},dataset:{get density(){return density}},querySelector:()=>docked?{}:null};
+const bankCtx={document:{querySelector:s=>s===".console-body"?bankRoot:s===".section-rail"?{clientWidth:28}:null}};
+vm.runInNewContext(page.slice(budgetStart,budgetEnd),bankCtx);
+for(const mode of ["comfort","standard","compact"]){density=mode;for(const w of [390,620,900,1080,1366,1920,3840]){panelWidth=w;docked=false;const before=bankCtx.bankGeometry();docked=true;const after=bankCtx.bankGeometry();assert.equal(after.unit,before.unit);assert.equal(after.capacity,before.capacity>1?before.capacity-1:before.capacity);assert.equal(after.dock,before.capacity>1?"docked":"overlay");assert.ok(Math.abs(after.usable-(after.capacity+1)*after.unit)<.00001);}}
+console.log('Dock reserves one complete channel cell; narrow overlay preserves geometry PASS');

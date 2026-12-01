@@ -3628,14 +3628,18 @@ test("P0 FIRST SOUND G0 offers verified input and leaves automatic MAIN to nativ
   "unpatched G0 must not masquerade as ChannelId PCM");
  assert.ok(renderedChoices.length>0,
   "first real JUCE pin readback must refresh the previously empty selector");
- assert.deepEqual(renderedChoices.at(-1),["None","Mono · IN 1 [IN 1]","Music Player"],
-  "the verified physical pin and virtual Player are discoverable before admission");
+ assert.deepEqual(renderedChoices.at(-1),["None","Mono · IN 1 [IN 1]","Music Player","SoundPad"],
+  "the verified physical pin and both virtual sources are discoverable before admission");
  // Showing a virtual source must not imply that the unadmitted M4 producer
  // can patch it; no synthetic browser PCM or MAIN arm is permitted.
  const rejectPlayer=win.__ARMIX_NATIVE_M2__.consumeField({
   type:"change",target:{dataset:{field:"input"},value:"Music Player",track:tracks[4]}
  });
  assert.equal(rejectPlayer,true);
+ const rejectSoundPad=win.__ARMIX_NATIVE_M2__.consumeField({
+  type:"change",target:{dataset:{field:"input"},value:"SoundPad",track:tracks[4]}
+ });
+ assert.equal(rejectSoundPad,true);
  assert.equal(sent.some(x=>x.name==="arMixAction"&&
    x.payload.action==="routingSourceSwitch"),false);
  const choose=(label)=>win.__ARMIX_NATIVE_M2__.consumeField({
@@ -3675,8 +3679,8 @@ test("P0 FIRST SOUND G0 offers verified input and leaves automatic MAIN to nativ
  const none=clone(boot);
  none.device.enabledInputs=[];none.device.inputEndpoints=[];
  listeners.get("arMixConsoleSnapshot")(none);
- assert.deepEqual([...win.__ARMIX_NATIVE_M2__.inputChoices(tracks[0])],["None","Music Player"],
-  "Player remains discoverable even when capture pins disappear; admission still rejects it");
+ assert.deepEqual([...win.__ARMIX_NATIVE_M2__.inputChoices(tracks[0])],["None","Music Player","SoundPad"],
+  "Virtual sources remain discoverable when capture pins disappear; admission still rejects them");
  const commandsBefore=sent.filter(x=>x.name==="arMixAction"&&
   x.payload.action==="routingSourceSwitch").length;
  assert.equal(choose("Mono · IN 1 [IN 1]"),true);
@@ -7256,7 +7260,8 @@ test("P0 PRIMARY WIRE remains unity, never aliases channel fader",()=>{
 });
 test("P0 native player INPUT advertised before pin admission; F11 window command survives VM boot",()=>{
   const bridge=read("web/approved-native-bridge.js");
-  assert.match(bridge,/return physical.some\(p=>p\?\.mode==="PLAYER"\)\?physical:/);
+  assert.match(bridge,/physical.some\(p=>p\?\.mode==="PLAYER"&&p.deckId==="1"\)/);
+  assert.match(bridge,/\{label:"SoundPad",mode:"PLAYER",left:-1,right:-1,deckId:"2"\}/);
   assert.match(bridge,/if\(choice\?\.mode==="PLAYER"&&!nativeOwner\)/);
   assert.match(bridge,/window.addEventListener\("keydown"/);
   assert.match(bridge,/backend.emitEvent\("arMixWindowFullscreen",\{operation:"TOGGLE"\}\)/);
@@ -8924,6 +8929,17 @@ test("Catalog transaction rejection is terminal, retryable and preserves real sc
  assert.equal(el.textContent,"Scan finished · 0 found");
  state.open();assert.equal(calls.length,3); // legitimate zero-result scan remains terminal
 });
+
+ test("SoundPad and Music Player never alias native source identity",()=>{
+  const music={label:"Music Player",mode:"PLAYER",left:-1,right:-1,deckId:"1"};
+  const sfx={label:"SoundPad",mode:"PLAYER",left:-1,right:-1,deckId:"2"};
+  const choices=[music,sfx];
+  assert.equal(stripVM.sourceQueueSelection({choice:sfx,choices,epoch:"69",acceptedLabel:"None"}).entry.choice.deckId,"2");
+  assert.equal(stripVM.sourceQueueSelection({choice:{...sfx,deckId:"1"},choices,epoch:"69",acceptedLabel:"None"}).kind,"UNAVAILABLE");
+  assert.equal(stripVM.installedSourceMatches("CHANNEL_ID",sfx,{sourceFormat:"PLAYER",playerDeckId:"1"}),false);
+  assert.equal(stripVM.installedSourceMatches("CHANNEL_ID",sfx,{sourceFormat:"PLAYER",playerDeckId:"2"}),true);
+  assert.equal(stripVM.installedSourceMatches("CHANNEL_ID",music,{sourceFormat:"PLAYER",playerDeckId:"2"}),false);
+ });
 
 
 test("Offline WIRE shares native translation, compacts a draft SEND and keeps canonical taps",()=>{

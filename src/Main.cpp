@@ -10,6 +10,7 @@
 #include "../integration/ApprovedNativeRuntimeSnapshot.h"
 #include "../integration/ApprovedNativeControlIntent.h"
 #include "LiveAudioEngine.h"
+#include "NativeSoundPadController.h"
 #include "../engine/builtin_fx/GuitarRigEditor.h"
 #include "NativeSessionToken.h"
 #include "ArSonMixStartupSplash.h"
@@ -674,6 +675,58 @@ private:
     bool everPresented_=false;
 };
 
+// Same panel assets and native controller in a modeless child. Closing the
+// view returns it to the mixer; playback does not belong to the HWND.
+class SoundPadDesktopWindow final : public juce::TopLevelWindow {
+public:
+    using Intent=std::function<void(const juce::var&)>;
+    SoundPadDesktopWindow(juce::Component& mixer,Intent intent,
+                          std::function<void()> sync,std::function<void()> hidden)
+        : TopLevelWindow("ArSon SoundPad",false),
+          mixer_(mixer),sync_(std::move(sync)),hidden_(std::move(hidden)),
+          browser_(webViewOptions().withNativeIntegrationEnabled()
+            .withEventListener("arMixSoundPadWindowReady",[this](juce::var){
+                browser_.loaded=true;if(isVisible()&&sync_)sync_();
+            })
+            .withEventListener("arMixAction",[this,intent=std::move(intent)](juce::var request){
+                if(browser_.loaded&&isVisible()&&request.getProperty("action","").toString().startsWith("soundPad")&&intent)
+                    intent(request);
+            })
+            .withEventListener("arMixSoundPadWindowDrag",[this](juce::var){
+#if JUCE_WINDOWS
+                if(!isVisible()||!(GetAsyncKeyState(VK_LBUTTON)&0x8000))return;
+                if(auto* peer=getPeer()){
+                    auto hwnd=static_cast<HWND>(peer->getNativeHandle());
+                    if(hwnd&&::IsWindow(hwnd)){::ReleaseCapture();::PostMessageW(hwnd,WM_SYSCOMMAND,SC_MOVE|HTCAPTION,0);}
+                }
+#endif
+            }).withResourceProvider(assetFor)) {
+        setUsingNativeTitleBar(false);setOpaque(true);addAndMakeVisible(browser_);
+        const auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForRect(mixer.getScreenBounds());
+        const auto area=display?display->userArea:juce::Rectangle<int>(0,0,1366,768);
+        centreWithSize(184,juce::jmax(200,juce::jmin(720,area.getHeight()-24)));addToDesktop();
+        browser_.goToURL(juce::WebBrowserComponent::getResourceProviderRoot()+"assets/soundpad-window.html");
+    }
+    void resized() override {browser_.setBounds(getLocalBounds());}
+    void userTriedToCloseWindow() override {hide();}
+    void hide(){if(isVisible()){setVisible(false);if(hidden_)hidden_();}}
+    bool present(){
+        if(!armix::ui::attachOwnedFloatingWindow(*this,mixer_))return false;
+        armix::ui::placeFloatingEditor(*this,mixer_,!everPresented_);
+        everPresented_=true;setVisible(true);toFront(true);
+        if(browser_.loaded&&sync_)sync_();return true;
+    }
+    void emit(const juce::String& event,const juce::var& state){
+        if(browser_.loaded&&isVisible())browser_.emitEventIfBrowserIsVisible(event,state);
+    }
+protected:
+    int getDesktopWindowStyleFlags() const override {
+        return juce::TopLevelWindow::getDesktopWindowStyleFlags() & ~juce::ComponentPeer::windowAppearsOnTaskbar;
+    }
+private:
+    juce::Component& mixer_;std::function<void()> sync_,hidden_;Browser browser_;bool everPresented_=false;
+};
+
 // A post-install GUI probe must not open the owner's last audio interface,
 // restore or overwrite the last .smix, or automatically resume live output.
 // Only the supervisor creates the canonical 36-character GUID env token.
@@ -835,6 +888,7 @@ public:
         hotkeys_.setHandler([this](const armix::hotkey::Mapping& mapping) {
             fireNativeHotkey(mapping);
         });
+        if(!updaterProbeMode_)soundPad_.restore(); // local pad bank, never autoplay
         restorePlayerLibrary(); // portable, local song paths only; NEVER autoplay on launch
         catalog_.onChanged = [this]
         {
@@ -1099,6 +1153,9 @@ public:
 #endif
         orbit_.stop();
         catalog_.onChanged = nullptr;
+        soundPadChooser_.reset();
+        soundPadWindow_.reset();
+        soundPad_.finish();
         playerWindow_.reset(); // GUI only, before engine/relay teardown
         closeAllPluginEditors();
         // Shutdown is the ONE place where the mixer event relay is detached.
@@ -1160,6 +1217,11 @@ private:
     bool maximisedBeforeOperatorFullscreen_=false;
     bool topmostBeforeOperatorFullscreen_=false;
     LiveAudioEngine engine_;
+    armix::soundpad::NativeSoundPadController soundPad_{engine_,settingsDirectory().getChildFile("soundpad-bank-v1.json")};
+    std::unique_ptr<juce::FileChooser> soundPadChooser_;
+    std::unique_ptr<SoundPadDesktopWindow> soundPadWindow_;
+    std::uint64_t soundPadPublished_=0;
+    bool soundPadSubscribed_=false;
     VstOrbitController orbit_;
     // The exact native ChannelId/insert identity retains its VST3 owner
     // while Orbit's JUCE message-thread timer holds raw parameter pointers.
@@ -3249,6 +3311,7 @@ private:
         if(mapping.operation=="PANIC_MUTE") {
             // PANIC is explicit user intent, unlike device stop/restart.
             setOutputHoldReason("OPERATOR_STOP");
+            engine_.soundPadStopAll();
             pendingVendorStream_.reset();
             cancelSecondaryContinuity();
             cancelStartupSecondaryPreparation();
@@ -9315,9 +9378,83 @@ private:
     }
 #endif
 
+    void publishSoundPad(bool force=false){
+        const bool detached=soundPadWindow_&&soundPadWindow_->isVisible();
+        if(!soundPadSubscribed_&&!detached)return;
+        if(force||soundPadPublished_!=soundPad_.revision()){
+            soundPadPublished_=soundPad_.revision();
+            const auto state=soundPad_.snapshot(detached);
+            if(soundPadSubscribed_&&browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSoundPadState",state);
+            if(detached)soundPadWindow_->emit("arMixSoundPadState",state);
+        }
+    }
+    void handleSoundPad(const juce::String& action,const juce::var& args){
+        if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
+        if(action=="soundPadQuery"){soundPadSubscribed_=true;publishSoundPad(true);return;}
+        if(action=="soundPadUnsubscribe"){soundPadSubscribed_=false;return;}
+        if(action=="soundPadDetach"){
+#if JUCE_WINDOWS
+            if(!soundPadWindow_)soundPadWindow_=std::make_unique<SoundPadDesktopWindow>(*this,
+                [this](const juce::var& request){onAction(request);},
+                [this]{publishSoundPad(true);},[this]{soundPadSubscribed_=true;publishSoundPad(true);});
+            if(!soundPadWindow_->present())emitNotice("Unable to detach SoundPad",true);
+            publishSoundPad(true);
+#endif
+            return;
+        }
+        if(action=="soundPadDock"){if(soundPadWindow_)soundPadWindow_->hide();return;}
+        if(action=="soundPadLoad"){
+            const auto raw=args.getProperty("pad",{});
+            if(!raw.isInt()||static_cast<int>(raw)<0||static_cast<int>(raw)>=static_cast<int>(armix::soundpad::NativeSoundPadController::padCount)||soundPadChooser_)return;
+            const auto pad=static_cast<std::size_t>(static_cast<int>(raw));
+            soundPadChooser_=std::make_unique<juce::FileChooser>("Load SoundPad sample",
+                juce::File::getSpecialLocation(juce::File::userMusicDirectory),
+                "*.wav;*.aif;*.aiff;*.mp3;*.flac;*.ogg",true);
+            soundPadChooser_->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,
+                [safe=juce::Component::SafePointer<ConsoleWindow>(this),pad](const juce::FileChooser& picker){
+                    if(!safe)return;
+                    const auto file=picker.getResult();
+                    if(file!=juce::File{}&&safe->soundPad_.load(pad,file)&&
+                       !safe->operatorOutputMuted_&&!safe->deviceApply_.busy()&&
+                       !safe->nativeShowBusy_&&!safe->studioBackupBusy_&&
+                       !safe->engine_.soundPadCanTrigger()){
+                        // Explicit sample load, never auto-play or arm outputs.
+                        if(safe->engine_.prepareSoundPadRoute().isEmpty())
+                            safe->emitApprovedNativeSnapshot();
+                    }
+                    safe->publishSoundPad(true);
+                    juce::MessageManager::callAsync([safe]{if(safe)safe->soundPadChooser_.reset();});
+                });
+            return;
+        }
+        const bool allow=!operatorOutputMuted_&&!deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_;
+        if(action=="soundPadFader"&&(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_))return;
+        if(action=="soundPadTrigger"){
+            const auto id=args.getProperty("requestId","").toString();
+            bool ok=false;
+            if(id.startsWith("soundpad-trigger-")&&id.length()<=64&&!acceptedControlRequests_.contains(id)){
+                acceptedControlRequests_.add(id);
+                if(acceptedControlRequests_.size()>512)acceptedControlRequests_.remove(0);
+                const bool hadRoute=engine_.soundPadCanTrigger();
+                ok=soundPad_.command(action,args,allow);
+                if(!hadRoute&&engine_.soundPadCanTrigger())emitApprovedNativeSnapshot();
+            }
+            auto ack=std::make_unique<juce::DynamicObject>();ack->setProperty("requestId",id);
+            ack->setProperty("ok",ok);ack->setProperty("sequence",juce::String(std::to_string(ok?soundPad_.lastAdmittedSequence():0)));
+            const juce::var receipt(ack.release());
+            if(soundPadSubscribed_&&browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSoundPadAck",receipt);
+            if(soundPadWindow_)soundPadWindow_->emit("arMixSoundPadAck",receipt);
+        }else (void)soundPad_.command(action,args,allow);
+        publishSoundPad();
+    }
     void onAction (const juce::var& args)
     {
         auto action = args.getProperty ("action", {}).toString();
+        if(action.startsWith("soundPad"))return handleSoundPad(action,args);
+        if(action=="audioSetup"||action=="audioDeviceApply"||action=="audioDriverPanel"||
+           action=="nativeMixerNewLive"||action=="nativeMixerNewOffline"||action=="nativeMixerFileOpen"||
+           action=="nativeMixerOpenArchive"||action=="routingDryShowRecall"||action=="routingDryShowRecover")
+            engine_.soundPadStopAll();
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
         if(action=="nativeLimiterSnapshot"||action=="nativeLimiterCommand"||action=="nativeLimiterClose")return handleLimiterWeb(action,args);
 #endif
@@ -11625,7 +11762,7 @@ private:
                 armix::console::approvedNativeId(rawRoster,roster)&&
                 (mode=="NONE"||mode=="MONO"||mode=="STEREO"||player)&&
                 validPins&&
-                (player?deck=="1":deck.isEmpty())&&
+                (player?(deck=="1"||deck=="2"):deck.isEmpty())&&
                 engine_.nativeInputPatchAdmitted(ep,rev,roster,armix::mixer::ChannelId{id},
                     left,right,mode=="STEREO"||player,player)&&
                 !nativeShowBusy_&&!studioBackupBusy_;
@@ -11642,10 +11779,10 @@ private:
                     if(liveSwitch)return engine_.switchNativePhysicalSource(
                         ep,rev,roster,target,left,right,mode=="STEREO");
                     return engine_.patchNativeInputSource(ep,rev,roster,target,left,right,
-                        mode=="STEREO"||player,player);
+                        mode=="STEREO"||player,player?(deck=="2"?2u:1u):0u);
                 },liveSwitch,[&](const auto& gate){
                     return engine_.patchNativeInputSource(ep,rev,roster,target,left,right,
-                        mode=="STEREO"||player,player,gate);
+                        mode=="STEREO"||player,player?(deck=="2"?2u:1u):0u,gate);
                 });
             }
             auto ack=std::make_unique<juce::DynamicObject>();
@@ -13737,7 +13874,7 @@ private:
                 if(arm && engine_.diagnosticRoute()==armix::diagnostics::Route::normal)
                     feedbackOutputTripNotified_=false;
                 autoMainEpoch_=0;
-                if(!arm)engine_.cancelAsioResetMonitorIntent();
+                if(!arm){engine_.soundPadStopAll();engine_.cancelAsioResetMonitorIntent();}
                 engine_.setMonitorEnabled(arm);
                 if(arm && engine_.diagnosticRoute()==armix::diagnostics::Route::normal)
                     mainAuthorizedEpoch_=engine_.dryRoutingLabEpoch();
@@ -14802,6 +14939,7 @@ private:
             observeNativeCallbackHeartbeat(); // atomic-only during nested vendor dispatch
             return;
         }
+        if(!updaterProbeMode_){soundPad_.service();publishSoundPad();}
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
         serviceLimiterWeb();
 #endif
