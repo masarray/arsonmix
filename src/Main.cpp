@@ -3752,13 +3752,15 @@ private:
             const armix::shows::BinaryState* state=nullptr;
             const auto error=resolveLogicalFx(workspace,channel,slot,staged.insert,state);
             if(error.isNotEmpty())return error;
-            const auto description=armix::vst::DescriptionCache{}.find(staged.insert.path,
-                staged.insert.uid,staged.insert.name);
-            if(!description)return "Isolated VST3 scan cache required";
             const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
             const auto rate=workspace.document().binding.rate>0.?workspace.document().binding.rate:48000.;
-            staged.capture=[executable,description=*description,rate](juce::MemoryBlock& bytes){
-                return armix::vst::RuntimeVst3Process::captureInitialStateOnIo(executable,description,rate,256,bytes);
+            // The existing logical IO transaction owns both rediscovery
+            // and default-state capture. No vendor scan on the GUI thread.
+            staged.capture=[executable,insert=staged.insert,rate](juce::MemoryBlock& bytes)->juce::String{
+                const auto description=armix::vst::DescriptionCache{}.findOrScanOnIo(
+                    insert.path,insert.uid,insert.name,8000);
+                if(!description)return "Isolated VST3 identity unavailable";
+                return armix::vst::RuntimeVst3Process::captureInitialStateOnIo(executable,*description,rate,256,bytes);
             };
             return {};
         },
@@ -4205,6 +4207,35 @@ private:
                             if(job){
                                 pendingRuntimeInsert_.emplace(PendingRuntimeInsert{request,std::move(job)});
                                 return;
+                            }
+                            if(nativeError=="RUNTIME_VST3_SCAN_CACHE_REQUIRED"&&!mixerSessionWorker_.busy()){
+                                const auto path=plugin->path,name=plugin->name,key=plugin->key();
+                                const auto uid=plugin->uid;
+                                const auto outputRevision=engine_.outputArmRevision(),workspace=workspaceGeneration_;
+                                auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+                                if(mixerSessionWorker_.rackArchive([path,name,uid]()->juce::String{
+                                    return armix::vst::DescriptionCache{}.findOrScanOnIo(path,uid,name,6000)?
+                                        juce::String{}:juce::String("RUNTIME_VST3_IDENTITY_UNAVAILABLE");
+                                },[safe,request,ep,rev,roster,target,path,name,key,uid,outputRevision,workspace](juce::String error){
+                                    if(!safe||safe->sessionLifecycleShuttingDown_)return;
+                                    const auto* registered=safe->catalog_.find(key);
+                                    if(error.isEmpty()&&(!registered||registered->path!=path||registered->uid!=uid||
+                                       registered->name!=name||safe->catalog_.busy()||safe->deviceApply_.busy()||
+                                       safe->nativeShowBusy_||safe->studioBackupBusy_||safe->pendingRuntimeInsert_||
+                                       safe->workspaceGeneration_!=workspace||
+                                       safe->engine_.outputArmRevision()!=outputRevision))
+                                        error="RUNTIME_VST3_STALE_TARGET";
+                                    if(error.isEmpty()){
+                                        auto next=safe->engine_.beginQualifiedRuntimeInsert(ep,rev,roster,
+                                            armix::mixer::ChannelId{target},path,uid,key,name,error);
+                                        if(next){
+                                            safe->pendingRuntimeInsert_.emplace(PendingRuntimeInsert{request,std::move(next)});
+                                            return;
+                                        }
+                                    }
+                                    safe->finishApprovedNativeControl(request,safe->approvedNativeSnapshot(),
+                                        request.getProperty("requestId",{}).toString(),false,{},false,error);
+                                }))return;
                             }
                         }
                         finishApprovedNativeControl(request,before,id,replay,translated.error,false,nativeError);

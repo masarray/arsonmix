@@ -67,6 +67,12 @@ private:
         std::vector<Planned> plan;
         std::unordered_set<std::string> identities,verifiedHashes,slots;
         plan.reserve(doc.inserts.size()+defaults.size());
+        const auto resolve=[&](const armix::session::StoredInsert& insert){
+            const auto remaining=std::chrono::duration_cast<std::chrono::milliseconds>(
+                deadline-std::chrono::steady_clock::now()).count();
+            return cache.findOrScanOnIo(insert.path,insert.uid,insert.name,
+                static_cast<int>(std::max<std::int64_t>(0,remaining)));
+        };
         for(const auto& insert:doc.inserts){
             if(skip(insert.catalogId))continue;
             if(std::chrono::steady_clock::now()>=deadline)return "Isolated VST3 restore timed out";
@@ -76,8 +82,8 @@ private:
                (verifiedHashes.insert(found->first).second&&
                 juce::SHA256(found->second->bytes).toHexString()!=insert.sha256))
                 return "Missing or corrupt isolated VST3 state: "+insert.catalogId;
-            const auto desc=cache.find(insert.path,insert.uid,insert.name);
-            if(!desc)return "Isolated VST3 scan cache required: "+insert.catalogId;
+            const auto desc=resolve(insert);
+            if(!desc)return "Isolated VST3 identity unavailable: "+insert.catalogId;
             if(!slots.insert(slotKey(insert)).second||
                (insert.instanceId.isNotEmpty()&&!identities.insert(insert.instanceId.toStdString()).second))
                 return "Duplicate isolated VST3 slot or instance identity";
@@ -94,8 +100,8 @@ private:
                !slots.insert(slotKey(insert)).second||
                (insert.instanceId.isNotEmpty()&&!identities.insert(insert.instanceId.toStdString()).second))
                 return "Invalid or duplicate logical VST3 default slot";
-            const auto desc=cache.find(insert.path,insert.uid,insert.name);
-            if(!desc)return "Isolated VST3 scan cache required: "+insert.catalogId;
+            const auto desc=resolve(insert);
+            if(!desc)return "Isolated VST3 identity unavailable: "+insert.catalogId;
             plan.push_back({&insert,nullptr,*desc});
         }
         // Bound simultaneous cold starts (not total resident owners).

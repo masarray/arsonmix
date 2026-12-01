@@ -77,6 +77,7 @@ int main(int argc,char** argv){
     struct Com {HRESULT hr;~Com(){if(SUCCEEDED(hr))CoUninitialize();}} apartment{com};
     juce::StringArray args;
     for(int i=1;i<argc;++i)args.add(juce::String::fromUTF8(argv[i]));
+    if(ScanIsolation::isWorker(args))return ScanIsolation::worker(args);
     if(RuntimeVst3Worker::isWorker(args)){
         auto worker=RuntimeVst3Worker::start(args);
         if(!worker)return 2;
@@ -348,13 +349,19 @@ int main(int argc,char** argv){
             assert(NativeDryShowChannelMigration::prepareChannelDocument(old,command,binding,
                 inputs,wrongOutputs,old.id,resolver,migrated).isNotEmpty());
             assert(armix::session::Codec::encode(migrated)==before);
+            // A portable legacy Show may arrive before its machine-local
+            // VST3 description cache exists. Scan in a real child process.
+            armix::vst::DescriptionCache cold(dir.getChildFile("cold-cache"));
+            assert(!cold.find(insert.path,insert.uid,insert.name));
             Restore legacyShowBatch;
             juce::String legacyError;
             std::thread legacyIo([&]{legacyError=legacyShowBatch.stage(migrated,{binary},workerExecutable,
-                48000.,64,[](const juce::String&){return false;},cache);});
+                48000.,64,[](const juce::String&){return false;},cold);});
             legacyIo.join();
             if(legacyError.isNotEmpty())std::cerr<<"Legacy Show staging: "<<legacyError<<std::endl;
             assert(legacyError.isEmpty());
+            assert(cold.find(insert.path,insert.uid,insert.name));
+            assert(!cold.findOrScanOnIo(insert.path,insert.uid,"No such fixture class",1000));
             std::unique_ptr<juce::AudioProcessor> owner,auxOwner;
             assert(legacyShowBatch.take(migrated.inserts[0],binary,owner).isEmpty()&&owner);
             assert(legacyShowBatch.take(migrated.inserts[1],binary,auxOwner).isEmpty()&&auxOwner);
