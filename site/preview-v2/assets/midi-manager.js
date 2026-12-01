@@ -31,7 +31,8 @@
    const surfaceRow=make("div","am-midi-device-row am-midi-surface"),surface=make("select","am-midi-select"),useSelected=make("button","am-midi-btn native-btn","Use selected");
    surface.setAttribute("aria-label","Selected channel layer");useSelected.setAttribute("aria-label","Use current mixer selection");
    const unpinFx=make("button","am-midi-btn native-btn","Unpin FX");unpinFx.hidden=true;
-   surfaceRow.append(make("span","am-midi-legend","LAYER"),surface,useSelected,unpinFx);
+   const follow=make("button","am-midi-btn native-btn","Follow");follow.hidden=true;follow.setAttribute("aria-label","Follow mixer selection");
+   surfaceRow.append(make("span","am-midi-legend","LAYER"),surface,useSelected,follow,unpinFx);
    const feedbackRow=make("div","am-midi-device-row"),output=make("select","am-midi-select"),feedbackChannel=make("select","am-midi-select"),feedbackToggle=make("button","am-midi-btn native-btn","LED ON");
    output.setAttribute("aria-label","MIDI feedback output");feedbackChannel.setAttribute("aria-label","Feedback-only MIDI channel");feedbackToggle.setAttribute("aria-label","Enable LED feedback");
    for(let i=0;i<16;i++){const o=make("option","","Ch "+(i+1));o.value=String(i);feedbackChannel.append(o);}feedbackChannel.value="15";
@@ -107,6 +108,9 @@
      surface.disabled=!!pending||model.phase!=="idle"||!model.surfaceChannels?.length;
      useSelected.hidden=typeof transport.selectedChannel!=="function";
      useSelected.disabled=surface.disabled;
+     follow.hidden=typeof model.followSelection!=="boolean"||typeof transport.selectedChannel!=="function";
+     follow.disabled=surface.disabled;follow.classList.toggle("on",!!model.followSelection);
+     follow.setAttribute("aria-pressed",String(!!model.followSelection));
      if(model.bankEnabled)surface.value="0";
      if(selected&&!vm.filter(model,query).some(m=>m.id===selected))selected="";
      const selectedTarget=model.targets.find(t=>t.id===target.value);
@@ -177,6 +181,7 @@
    feedbackToggle.addEventListener("click",()=>send("feedback",model.feedback?.active?{enabled:false}:{enabled:true,device,output:output.value,channel:Number(feedbackChannel.value)}),{signal});
    surface.addEventListener("change",()=>send("selectChannel",{channel:surface.value||"0"}),{signal});
    useSelected.addEventListener("click",()=>{const channel=transport.selectedChannel?.();if(!channel){notice.textContent="Select exactly one admitted mixer channel.";return;}send("selectChannel",{channel});},{signal});
+   follow.addEventListener("click",()=>send("followSelection",{enabled:!model.followSelection,channel:model.followSelection?model.selectedChannel:(transport.selectedChannel?.()||"0")}),{signal});
    bank.addEventListener("click",()=>send("bank",{enabled:!model.bankEnabled,page:model.bankPage??0}),{signal});
    prevBank.addEventListener("click",()=>send("bank",{enabled:true,page:model.bankPage-1}),{signal});
    nextBank.addEventListener("click",()=>send("bank",{enabled:true,page:model.bankPage+1}),{signal});

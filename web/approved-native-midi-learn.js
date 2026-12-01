@@ -158,12 +158,24 @@
      if(!ready()){resume={target:now,action,mapping};paint();return;}
      resume=null;send(action,action==="relearn"?{mapping}:{target:now.id}).then(r=>{if(!r.ok&&!card.hidden)status.textContent=r.message||"Learn was rejected.";});
    }
+   function selectedChannel(){const selected=(scope.tracks||[]).filter(t=>t.selected);if(selected.length!==1)return null;const id=hooks.nativeIdFor?.(selected[0]);return model.surfaceChannels?.some(c=>c.id===id)?id:null;}
+   let followed="";
+   function syncSelection(){
+     if(!model.followSelection){followed="";return;}
+     const channel=selectedChannel()||"0",stamp=[model.session,model.followToken,channel].join(":");
+     if(stamp===followed)return;
+     followed=stamp;
+     if(channel===model.selectedChannel)return;
+     backend.emitEvent("arMixMidiIntent",{schemaVersion:1,action:"selectionChanged",requestId:String(++serial),
+       expectedSessionId:model.session,payload:{channel,followToken:model.followToken}});
+   }
+   root.addEventListener("armix-mixer-selection-changed",syncSelection,{signal});
    function openManager(t){
      if(manager){if(t)manager.selectTarget?.(t.id);else managerHost?.querySelector(".am-midi-close")?.focus({preventScroll:true});return;}
      if(!root.ArSonMidiView)return;
      if(!document.getElementById("armixMidiManagerStyle")){const css=make("link");css.id="armixMidiManagerStyle";css.rel="stylesheet";css.href="assets/midi-manager.css";document.head.append(css);}
      managerHost=make("div");managerHost.id="armixMidiManagerHost";document.body.append(managerHost);
-     manager=root.ArSonMidiView.mount(managerHost,{selectedChannel(){const selected=(scope.tracks||[]).filter(t=>t.selected);if(selected.length!==1)return null;const id=hooks.nativeIdFor?.(selected[0]);return model.surfaceChannels?.some(c=>c.id===id)?id:null;},subscribe(fn){observers.add(fn);fn(model);return()=>observers.delete(fn);},send(cmd){return send(cmd.action,cmd.payload);},onClose(){root.ArSonMixFloatingWindows?.detach(managerHost);managerHost?.remove();managerHost=null;manager=null;direct.setAttribute("aria-expanded","false");direct.classList.remove("active");}});
+     manager=root.ArSonMidiView.mount(managerHost,{selectedChannel,subscribe(fn){observers.add(fn);fn(model);return()=>observers.delete(fn);},send(cmd){return send(cmd.action,cmd.payload);},onClose(){root.ArSonMixFloatingWindows?.detach(managerHost);managerHost?.remove();managerHost=null;manager=null;direct.setAttribute("aria-expanded","false");direct.classList.remove("active");}});
      root.ArSonMixFloatingWindows?.attach(managerHost);
      managerHost.querySelector(".am-midi-panel")?.focus({preventScroll:true});
      direct.setAttribute("aria-expanded","true");direct.classList.add("active");
@@ -201,13 +213,14 @@
        if(!model.message.startsWith("Mapping not saved")&&!model.message.startsWith("MIDI Learn timed out"))hide();
      }
      for(const fn of observers)fn(model);
+     syncSelection();
      if(resume&&!pending&&ready()&&!uncertain){const r=resume;resume=null;arm(r.target,r.action,r.mapping);}
      else paint();
    });
    backend.addEventListener("arMixMidiAck",ack=>{
      if(!pending||ack?.requestId!==pending.id)return;
      const p=pending;pending=null;clearTimeout(p.timeout);
-     const ok=ack.ok===true&&p.session===model.session&&(p.context===model.context||["bank","selectChannel","focusFx","profileLoad"].includes(p.action));
+     const ok=ack.ok===true&&p.session===model.session&&(p.context===model.context||["bank","selectChannel","focusFx","followSelection","profileLoad"].includes(p.action));
      p.resolve({ok,message:typeof ack.message==="string"?ack.message.slice(0,128):""});
      if(p.action==="enable"&&!ok)resume=null;
      if(p.action==="enable"&&resume&&ok&&ready()){

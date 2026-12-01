@@ -16,6 +16,7 @@
       !phases.includes(raw.phase)||!label(raw.target)||!label(raw.message))return old;
    if(raw.profileNames!==undefined&&(!Array.isArray(raw.profileNames)||raw.profileNames.length>32||!raw.profileNames.every(n=>typeof n==="string"&&/^[A-Za-z0-9 _-]{1,48}$/.test(n)&&n.trim()===n)||typeof raw.profileBusy!=="boolean"))return old;
    if(raw.feedback!==undefined){const f=raw.feedback;if(!f||!Array.isArray(f.outputs)||f.outputs.length>32||!f.outputs.every(o=>o&&id(o.id)&&label(o.label))||!id(f.input)||!id(f.output)||!Number.isInteger(f.channel)||f.channel< -1||f.channel>15||typeof f.ready!=="boolean"||typeof f.active!=="boolean"||!label(f.message))return old;}
+   if(raw.followSelection!==undefined&&(typeof raw.followSelection!=="boolean"||!id(raw.followToken)))return old;
    if(raw.surfaceChannels!==undefined&&(!Array.isArray(raw.surfaceChannels)||raw.surfaceChannels.length>2048||!id(raw.selectedChannel)||!raw.surfaceChannels.every(c=>c&&id(c.id)&&c.id!=="0"&&label(c.label))))return old;
    if(raw.bankEnabled!==undefined&&(typeof raw.bankEnabled!=="boolean"||!Number.isInteger(raw.bankPage)||!Number.isInteger(raw.bankCount)||raw.bankCount<0||raw.bankCount>2048||raw.bankPage<0||raw.bankPage>=Math.max(1,raw.bankCount)))return old;
    if(!Array.isArray(raw.devices)||raw.devices.length>16||!Array.isArray(raw.targets)||raw.targets.length>2048||!Array.isArray(raw.mappings)||raw.mappings.length>2048)return old;
@@ -26,9 +27,10 @@
    return {...raw,devices:raw.devices.map(x=>({...x})),targets:raw.targets.map(x=>({...x})),mappings:raw.mappings.map(x=>({...x}))};
  }
  function command(model,requestId,action,payload={}){
-   if(!id(requestId)||requestId==="0"||!["list","enable","learn","cancel","remove","relearn","replace","bank","feedback","profileSave","profileLoad","configure","fxBrowse","showBrowse","selectChannel","focusFx"].includes(action))return null;
+   if(!id(requestId)||requestId==="0"||!["list","enable","learn","cancel","remove","relearn","replace","bank","feedback","profileSave","profileLoad","configure","fxBrowse","showBrowse","selectChannel","focusFx","followSelection"].includes(action))return null;
    if(["profileSave","profileLoad"].includes(action)&&(model.phase!=="idle"||model.profileBusy||!model.devices.some(d=>d.id===payload.device&&d.enabled&&d.connected)||typeof payload.name!=="string"||!/^[A-Za-z0-9 _-]{1,48}$/.test(payload.name)||payload.name.trim()!==payload.name||(action==="profileLoad"&&!model.profileNames?.includes(payload.name))))return null;
    if(action==="feedback"&&(model.phase!=="idle"||typeof payload.enabled!=="boolean"||!model.feedback||(payload.enabled?(!model.devices.some(d=>d.id===payload.device&&d.enabled&&d.connected)||!model.feedback.outputs.some(o=>o.id===payload.output)||!Number.isInteger(payload.channel)||payload.channel<0||payload.channel>15||model.feedback.active):!model.feedback.ready)))return null;
+   if(action==="followSelection"&&(model.phase!=="idle"||typeof model.followSelection!=="boolean"||typeof payload.enabled!=="boolean"||!id(payload.channel)||(payload.channel!=="0"&&!model.surfaceChannels?.some(c=>c.id===payload.channel))))return null;
    if(action==="focusFx"&&(model.phase!=="idle"||model.focusFx!==true||!id(payload.target)||(payload.target!=="0"&&!model.targets.some(t=>t.id===payload.target&&t.admitted&&t.operation==="SET_FX_SLOT_BYPASS"))))return null;
    if(action==="selectChannel"&&(model.phase!=="idle"||!id(payload.channel)||!Array.isArray(model.surfaceChannels)||(payload.channel!=="0"&&!model.surfaceChannels.some(c=>c.id===payload.channel))))return null;
    if(action==="bank"&&(model.phase!=="idle"||typeof payload.enabled!=="boolean"||!Number.isInteger(payload.page)||payload.page<0||payload.page>=Math.max(1,model.bankCount??0)))return null;

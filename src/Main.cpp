@@ -806,7 +806,9 @@ public:
               })
               .withEventListener ("arMixMidiIntent", [this] (juce::var args) {
                   if(!armix::midi::PlatformMidiInputEndpoint::supported||updaterProbeMode_||sessionLifecycleShuttingDown_)return;
-                  serviceMidi();
+                  // Selection-follow fences queued MIDI before the next
+                  // drain, not after a potentially stale channel write.
+                  if(args.getProperty("action",{}).toString()!="selectionChanged")serviceMidi();
                   midi_.intent(args,monotonicMilliseconds());
                   serviceMidi();
                   if(midi_.active()&&!midiPollTimer_.isTimerRunning())midiPollTimer_.startTimer(midi_.cadenceMs());

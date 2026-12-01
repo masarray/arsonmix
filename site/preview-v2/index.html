@@ -1099,7 +1099,7 @@ function selectTrack(t,add=false){
  if(count>1)say(count+' channels selected · Copy/Paste will apply to selection');
  // No cable work on fader ticks or repeated selection, only genuine focus
  // changes. Routing still commits exclusively through accepted WIRE actions.
- if(selection().map(x=>x.id).join(',')!==previousSelection)renderWireRouting();
+ if(selection().map(x=>x.id).join(',')!==previousSelection){renderWireRouting();window.dispatchEvent(new Event('armix-mixer-selection-changed'));}
 }
 function refreshWireRoutingNodes(){
  document.querySelectorAll('.strip').forEach(el=>{

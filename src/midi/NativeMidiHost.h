@@ -56,9 +56,12 @@ private:
     size_t bankPage_=0;
     std::vector<uint64_t> bankChannels_;
     uint64_t selectedChannel_=0;
+    bool followSelection_=false;
+    uint64_t followToken_=1,followSerial_=0;
+    void stopFollow()noexcept{if(followSelection_){followSelection_=false;++followToken_;followSerial_=0;}}
     std::optional<Target> focusedFx_;
     juce::String focusedLabel_;
-    Layer activeLayer()const noexcept{return focusedFx_?Layer::focused:bankMode_?Layer::bank:selectedChannel_?Layer::selected:Layer::fixed;}
+    Layer activeLayer()const noexcept{return focusedFx_?Layer::focused:bankMode_?Layer::bank:(selectedChannel_||followSelection_)?Layer::selected:Layer::fixed;}
     std::map<uint64_t,juce::String> surfaceChannels_;
     std::set<Key> fixedMapped_;
     void rebuildFixed(){fixedMapped_.clear();for(const auto& m:coordinator_.accepted().entries())if(!surfaceRelative(m.target))fixedMapped_.insert(key(m.target));}
@@ -167,7 +170,7 @@ private:
             if(ok){invalidateFx();const auto before=fixedMapped_;rebuildFixed();if(activeLayer()!=Layer::fixed&&before!=fixedMapped_)coordinator_.invalidateBankedSources();}
             if(profileApply_&&*profileApply_==*r->ticket){
                 profileApply_.reset();
-                if(result==CommitResult::applied&&loadedUuid_==wantedUuid_){bankMode_=std::any_of(coordinator_.accepted().entries().begin(),coordinator_.accepted().entries().end(),[](const Mapping& m){return m.target.banked;});selectedChannel_=0;focusedFx_.reset();focusedLabel_.clear();bankPage_=0;bump();}
+                if(result==CommitResult::applied&&loadedUuid_==wantedUuid_){bankMode_=std::any_of(coordinator_.accepted().entries().begin(),coordinator_.accepted().entries().end(),[](const Mapping& m){return m.target.banked;});selectedChannel_=0;stopFollow();focusedFx_.reset();focusedLabel_.clear();bankPage_=0;bump();}
             }
             note(ok?"Mapping saved.":"Mapping not saved. Previous assignment preserved.");
             ack(editRequest_,ok,message_);editRequest_.clear();
@@ -176,7 +179,7 @@ private:
             if(loaded_){
                 loadedUuid_=r->uuid;autoReconnect_=r->autoReconnect;rebuildFixed();
                 bankMode_=std::any_of(coordinator_.accepted().entries().begin(),coordinator_.accepted().entries().end(),[](const Mapping& m){return m.target.banked;});
-                bankPage_=0;bankChannels_.clear();selectedChannel_=0;focusedFx_.reset();focusedLabel_.clear();surfaceChannels_.clear();coordinator_.setLayer(activeLayer());
+                bankPage_=0;bankChannels_.clear();selectedChannel_=0;stopFollow();focusedFx_.reset();focusedLabel_.clear();surfaceChannels_.clear();coordinator_.setLayer(activeLayer());
                 autoAttempted_.clear();identities_.clear();
                 for(const auto& d:devices_)if(d.inbox&&d.inbox->ready())identities_.emplace(d.id,d.info);
                 // Loaded exact identity overrides any untrusted current port.
@@ -459,7 +462,7 @@ public:
         if(!active())return;
         collectDevices();collectStore();
         if(uuid!=wantedUuid_||workspace!=workspace_||allowed!=allowed_||outputHold!=outputHold_){
-            if(uuid!=wantedUuid_||workspace!=workspace_){loadFailed_=false;focusedFx_.reset();focusedLabel_.clear();selectedChannel_=0;}
+            if(uuid!=wantedUuid_||workspace!=workspace_){loadFailed_=false;stopFollow();focusedFx_.reset();focusedLabel_.clear();selectedChannel_=0;}
             wantedUuid_=uuid;workspace_=workspace;allowed_=allowed;outputHold_=outputHold;bump();
         }
         // A pending store completion belongs to the old UUID. Never dispatch
@@ -552,6 +555,21 @@ public:
             requested_=true;dirty_=true;loadFailed_=false;return;
         }
         if(!active())return;
+        // Deliberately separate from the edit ACK lane: rapidly changing
+        // mixer selection must fence hardware immediately, not wait for a
+        // stale Learn/Save response. Session + explicit follow lease + serial.
+        if(action=="selectionChanged"){
+            const auto p=request.getProperty("payload",{});
+            const auto channel=parseToken(p.getProperty("channel",{})),lease=parseToken(p.getProperty("followToken",{})),serial=parseToken(id);
+            if(followSelection_&&loaded_&&loadedUuid_==wantedUuid_&&
+               parseToken(request.getProperty("expectedSessionId",{}))==std::optional<uint64_t>{session_}&&
+               lease==std::optional<uint64_t>{followToken_}&&serial&&*serial>followSerial_&&channel){
+                followSerial_=*serial;
+                const auto selected=surfaceChannels_.count(*channel)?*channel:0;
+                if(selected!=selectedChannel_){selectedChannel_=selected;bump();note(selected?"Following mixer selection.":"Select exactly one channel.");}
+            }
+            return;
+        }
         auto same=[&](const char* k,uint64_t n){return parseToken(request.getProperty(k,{}))==std::optional<uint64_t>{n};};
         if(!same("expectedSessionId",session_)||!same("expectedContextEpoch",context_)||
            !same("expectedMappingRevision",loaded_?coordinator_.revision():0)){
@@ -594,25 +612,33 @@ public:
                 if(!used&&feedback_.configure(*input,*output,int(channel),req)){dirty_=true;return;}
                 err=used?"Feedback channel already has input mappings. Select another.":"MIDI output unavailable.";
             }
+        }else if(action=="followSelection"&&loaded_&&allowed_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
+            const auto enabled=p.getProperty("enabled",{});
+            const auto channel=parseToken(p.getProperty("channel",{}));
+            if(enabled.isBool()&&channel&&(!*channel||surfaceChannels_.count(*channel))){
+                if(bool(enabled)){followSelection_=true;++followToken_;followSerial_=0;bankMode_=false;focusedFx_.reset();focusedLabel_.clear();selectedChannel_=*channel;}
+                else stopFollow();
+                bump();ok=true;note(followSelection_?"Following mixer selection.":"Channel selection pinned.");
+            }
         }else if(action=="focusFx"&&loaded_&&allowed_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
             if(auto id=parseToken(p.getProperty("target",{}))){
                 if(!*id){focusedFx_.reset();focusedLabel_.clear();bump();ok=true;note("FX focus unlocked.");}
                 else if(auto* d=descriptor(*id);d&&d->admitted&&d->target.param==Param::fxSlotBypass){
                     const auto pin=d->target;const auto label=d->label;
-                    bankMode_=false;selectedChannel_=0;focusedFx_=pin;focusedLabel_=label;bump();
+                    bankMode_=false;selectedChannel_=0;stopFollow();focusedFx_=pin;focusedLabel_=label;bump();
                     ok=true;note("FX focus pinned. Select a parameter.");
                 }
             }
         }else if(action=="selectChannel"&&loaded_&&allowed_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
             const auto id=parseToken(p.getProperty("channel",{}));
             if(id&&(!*id||surfaceChannels_.count(*id))){
-                if(selectedChannel_!=*id||bankMode_||focusedFx_){selectedChannel_=*id;bankMode_=false;focusedFx_.reset();focusedLabel_.clear();bump();}
+                if(selectedChannel_!=*id||bankMode_||focusedFx_||followSelection_){selectedChannel_=*id;bankMode_=false;stopFollow();focusedFx_.reset();focusedLabel_.clear();bump();}
                 ok=true;note(selectedChannel_?"Selected-channel layer active.":"Fixed controls selected.");
             }
         }else if(action=="bank"&&loaded_&&allowed_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
             const auto page=p.getProperty("page",{}),enabled=p.getProperty("enabled",{});
             if(page.isInt()&&int(page)>=0&&size_t(int(page))<std::max(size_t{1},bankCount())&&enabled.isBool()){
-                bankMode_=bool(enabled);selectedChannel_=0;focusedFx_.reset();focusedLabel_.clear();bankPage_=size_t(int(page));bump();ok=true;note(bankMode_?"Bank selected.":"Fixed controls selected.");
+                bankMode_=bool(enabled);selectedChannel_=0;stopFollow();focusedFx_.reset();focusedLabel_.clear();bankPage_=size_t(int(page));bump();ok=true;note(bankMode_?"Bank selected.":"Fixed controls selected.");
             }
         }else if(action=="cancel"){
             ok=coordinator_.cancel();if(ok)note("Learning cancelled.");
@@ -664,7 +690,7 @@ public:
         put(feedback,"ready",feedback_.ready());put(feedback,"active",feedback_.active());put(feedback,"message",feedback_.message().substring(0,128));
         put(o,"feedback",feedback);
         juce::Array<juce::var> profiles;for(const auto& name:profileNames_)profiles.add(name);put(o,"profileNames",juce::var(profiles));put(o,"profileBusy",profileBusy_);
-        put(o,"focusFx",true);put(o,"focusedFxLabel",focusedLabel_);put(o,"showBrowse",true);put(o,"selectedChannel",token(selectedChannel_));
+        put(o,"followSelection",followSelection_);put(o,"followToken",token(followToken_));put(o,"focusFx",true);put(o,"focusedFxLabel",focusedLabel_);put(o,"showBrowse",true);put(o,"selectedChannel",token(selectedChannel_));
         juce::Array<juce::var> choices;
         for(const auto& [id,label]:surfaceChannels_){auto x=object();put(x,"id",token(id));put(x,"label",label);choices.add(x);}
         put(o,"surfaceChannels",juce::var(choices));put(o,"bankEnabled",bankMode_);put(o,"bankPage",int(bankPage_));put(o,"bankCount",int(bankCount()));
