@@ -7,7 +7,7 @@
    const vm=root.ArSonMidiVM, abort=new AbortController(), signal=abort.signal;
    let model=vm.empty(),serial=0n,pending=null,selected="",query="",device="";
    const make=(tag,cls,txt)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(txt!==undefined)el.textContent=txt;return el;};
-   const panel=make("section","am-midi-panel");panel.setAttribute("aria-label","MIDI & Control Surfaces");panel.tabIndex=-1;
+   const panel=make("section","am-midi-panel");panel.id="armixMidiManagerPanel";panel.setAttribute("aria-label","MIDI & Control Surfaces");panel.tabIndex=-1;
    const bar=make("header","am-midi-head");bar.append(make("span","am-midi-accent"),make("span","am-midi-title","MIDI & Control Surfaces"),make("span","am-midi-caption-tag","REMOTE CONTROL"));
    const summary=bar.querySelector(".am-midi-caption-tag");
    const close=make("button","am-midi-btn am-midi-close armix-floating-close","×");close.setAttribute("aria-label","Close MIDI manager");bar.append(close);

@@ -25,27 +25,29 @@
 .am-midi-legend,.am-midi-section-label{font:600 9px/1.3 "Segoe UI",Arial,sans-serif;letter-spacing:.55px;color:#a1b3bc;text-shadow:0 1px #101a21;white-space:nowrap}
 .am-midi-legend{width:48px;flex:none}
 /* Same face/depth as KeyControl V6.1 .reset; active indicators are
-   semantic ink/rim, not a different plastic material. */
-.am-midi-panel .am-midi-btn.native-btn{
+   semantic ink/rim, not a different plastic material.
+   The panel ID deliberately outranks the shared BTN-180 :is() selector
+   (which includes #masterLeft) without changing its global ownership. */
+.am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn{
  appearance:none;height:25px;min-height:25px!important;min-width:58px;flex:none;
  border:1px solid #0b0d0f!important;border-radius:6px!important;
  background:var(--midi-key-face)!important;box-shadow:var(--midi-key-relief)!important;
  color:#e1e3e4!important;text-shadow:0 1px #000!important;
  font:500 11px/1 "Segoe UI",Arial,sans-serif!important;letter-spacing:.08px!important;
  padding:0 8px!important;transform:none!important;filter:none!important;cursor:pointer;
- transition:filter 80ms,box-shadow 80ms;
+ transition:filter 80ms,box-shadow 80ms!important;
 }
-.am-midi-panel .am-midi-btn.native-btn.primary:enabled{color:#c9f3ec!important;border-color:#4f8782!important}
-.am-midi-panel .am-midi-btn.native-btn.on{color:#9de3c5!important;border-color:#568e78!important}
-.am-midi-panel .am-midi-btn.native-btn:hover:enabled{filter:brightness(1.13)!important}
-.am-midi-panel .am-midi-btn.native-btn:active:enabled{background:linear-gradient(145deg,#282e33,#42494f)!important;box-shadow:inset 0 3px 9px #000b,0 1px #a3a8aa33!important;filter:none!important}
-.am-midi-panel .am-midi-btn.native-btn:disabled{opacity:1!important;color:#929a9e!important;background:linear-gradient(145deg,#41474b,#2b3034)!important;box-shadow:inset 0 1px #ffffff19,inset 0 -2px #1a1e21,0 1px 1px #0006!important;cursor:default!important}
-.am-midi-panel .am-midi-btn.native-btn.on:disabled{color:#9bd0b8!important;border-color:#527a68!important}
-.am-midi-panel .am-midi-btn.native-btn:focus-visible{outline:1px solid #ffc16e!important;outline-offset:-3px!important}
+.am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn.primary:enabled{color:#c9f3ec!important;border-color:#4f8782!important}
+.am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn.on{color:#9de3c5!important;border-color:#568e78!important}
+.am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn:hover:enabled{filter:brightness(1.13)!important}
+.am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn:active:enabled{background:linear-gradient(145deg,#282e33,#42494f)!important;box-shadow:inset 0 3px 9px #000b,0 1px #a3a8aa33!important;filter:none!important}
+.am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn:disabled{opacity:1!important;color:#929a9e!important;background:linear-gradient(145deg,#41474b,#2b3034)!important;box-shadow:inset 0 1px #ffffff19,inset 0 -2px #1a1e21,0 1px 1px #0006!important;cursor:default!important}
+.am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn.on:disabled{color:#9bd0b8!important;border-color:#527a68!important}
+.am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn:focus-visible{outline:1px solid #ffc16e!important;outline-offset:-3px!important}
 .am-midi-bank-nav{display:flex;align-items:center;gap:4px;flex:none}
 .am-midi-bank-nav .am-midi-hint{flex:none;min-width:36px;text-align:center;white-space:nowrap;color:#c3cdcf;font-variant-numeric:tabular-nums}
 .am-midi-bank-nav .am-midi-btn.native-btn[aria-label$="bank"]{min-width:26px;width:26px;padding:0!important;font-size:13px!important}
-@media(prefers-reduced-motion:reduce){.am-midi-panel .am-midi-btn.native-btn{transition:none}}
+@media(prefers-reduced-motion:reduce){.am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn{transition:none!important}}
 .am-midi-select,.am-midi-search{height:25px;min-width:0;flex:1;padding:0 7px;border:1px solid #515b60;border-radius:3px;background:#10191e;color:#d8e4e6;font:inherit;box-shadow:inset 0 2px 3px #060d13aa,0 1px #ffffff12}
 .am-midi-select{color-scheme:dark}
 .am-midi-device-status{display:flex;align-items:center;gap:5px;color:#a1b5bf;white-space:nowrap;min-width:76px}
@@ -88,7 +90,7 @@
  .am-midi-device-row .am-midi-select,.am-midi-learn .am-midi-select{flex-basis:100px}
  .am-midi-response input[type=number]{flex-basis:44px;width:44px}
  .am-midi-legend{width:36px;font-size:8px}.am-midi-section-label{font-size:8px;margin-right:0}
-  .am-midi-panel .am-midi-btn.native-btn{min-width:48px;font-size:10px!important;padding-inline:5px!important}
+  .am-midi-panel#armixMidiManagerPanel .am-midi-btn.native-btn{min-width:48px;font-size:10px!important;padding-inline:5px!important}
  .am-midi-bank-nav{margin-left:auto}
  .am-midi-device-status{min-width:0;max-width:70px;overflow:hidden;text-overflow:ellipsis}
  .am-midi-table th,.am-midi-table td{padding-left:4px;padding-right:4px}
