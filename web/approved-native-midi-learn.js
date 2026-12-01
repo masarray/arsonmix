@@ -73,7 +73,7 @@
        if(typeof insert?.id!=="string"||!/^g5c-[1-9][0-9]{0,17}$/.test(insert.id)||typeof insert.bypassed!=="boolean")return null;
        insertId=insert.id;
      }else if(operation==="SET_FX_RACK_BYPASS"?typeof row.fxRackBypassed!=="boolean":!current.graph?.capabilities?.supportedOps?.includes(operation))return null;
-     const d=model.targets.find(t=>t.admitted&&t.channelId===channelId&&t.operation===operation&&t.insertId===insertId);
+     const d=model.targets.find(t=>t.admitted&&t.channelId===channelId&&t.operation===operation&&t.insertId===insertId&&t.bankSlot===undefined);
      if(!d)return null;
      return {id:d.id,channelId,operation,insertId,control,label:d.label,session:model.session,context:model.context};
    }

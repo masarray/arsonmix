@@ -65,7 +65,7 @@ struct MappingStore {
         juce::Array<juce::var> rows;
         for(const auto& m:j.rows.entries()){
             const auto d=j.identities.find(m.source.binding);if(d==j.identities.end()||!validDevice(d->second)||deviceBinding(d->second)!=m.source.binding)return {};
-            auto r=object();put(r,"id",token(m.id));put(r,"channel",token(m.target.channel));put(r,"parameter",int(m.target.param));if(m.target.insert)put(r,"insert",token(m.target.insert));
+            auto r=object();put(r,"id",token(m.id));put(r,"channel",token(m.target.channel));put(r,"parameter",int(m.target.param));if(m.target.insert)put(r,"insert",token(m.target.insert));if(m.target.banked)put(r,"banked",true);
             put(r,"binding",token(m.source.binding));put(r,"port",d->second.identifier);put(r,"name",d->second.name);
             if(m.mode!=Mode::pickup)put(r,"mode",int(m.mode));
             put(r,"family",int(m.source.family));put(r,"midiChannel",int(m.source.channel));put(r,"number",int(m.source.number));rows.add(r);
@@ -92,11 +92,12 @@ struct MappingStore {
             const auto [it,added]=identities.emplace(*b,d);if(!added&&!sameDevice(it->second,d))return false;
             const auto rawInsert=row.getProperty("insert",{});const auto insert=rawInsert.isVoid()?std::optional<uint64_t>{0}:parseToken(rawInsert);
             if(!insert)return false;
+            const auto banked=row.getProperty("banked",{});if(!banked.isVoid()&&!banked.isBool())return false;
             const auto rawMode=row.getProperty("mode",{});
             if(!rawMode.isVoid()&&(!rawMode.isInt()||int(rawMode)<0||int(rawMode)>int(Mode::relativeSignMagnitude)))return false;
             const auto mode=rawMode.isVoid()?Mode::pickup:static_cast<Mode>(int(rawMode));
             if(next.upsert({*id,{*b,static_cast<uint8_t>(c),static_cast<uint8_t>(n),static_cast<Family>(f)},
-                             {j.session,*ch,static_cast<Param>(p),*insert},mode})!=Edit::ok)return false;
+                             {j.session,*ch,static_cast<Param>(p),*insert,!banked.isVoid()&&bool(banked)},mode})!=Edit::ok)return false;
         }
         r.rows=std::move(next);r.identities=std::move(identities);r.revision=*rev;return true;
     }

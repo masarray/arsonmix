@@ -8,9 +8,9 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
         uint64_t id=0;Target target;juce::String label;
         bool admitted=false,seen=false;double last=0;uint64_t revision=1;
     };
-    using Key=std::tuple<uint64_t,Param,uint64_t>;
-    static Key key(Target t){return {t.channel,t.param,t.insert};}
-    static Target target(uint64_t session,const Key& k){return {session,std::get<0>(k),std::get<1>(k),std::get<2>(k)};}
+    using Key=std::tuple<uint64_t,Param,uint64_t,bool>;
+    static Key key(Target t){return {t.channel,t.param,t.insert,t.banked};}
+    static Target target(uint64_t session,const Key& k){return {session,std::get<0>(k),std::get<1>(k),std::get<2>(k),std::get<3>(k)};}
     static uint64_t insertToken(const juce::var& v){
         if(!v.isString())return 0;
         const auto s=v.toString();if(!s.startsWith("g5c-"))return 0;
@@ -35,6 +35,21 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
     bool outputHold_=false,autoReconnect_=true;
     juce::String seedUuid_;juce::var seed_;
     std::vector<juce::var> acks_;
+    bool bankMode_=false;
+    size_t bankPage_=0;
+    std::vector<uint64_t> bankChannels_;
+    std::set<Key> fixedMapped_;
+    void rebuildFixed(){fixedMapped_.clear();for(const auto& m:coordinator_.accepted().entries())if(!m.target.banked)fixedMapped_.insert(key(m.target));}
+    size_t bankCount()const noexcept{return (bankChannels_.size()+7)/8;}
+    std::optional<Target> resolved(Target t)const {
+        if(!t.banked)return t;
+        if(!bankMode_||!valid(t))return {};
+        const auto pos=bankPage_*8+size_t(t.channel-1);
+        if(pos>=bankChannels_.size())return {};
+        t.channel=bankChannels_[pos];t.banked=false;
+        if(fixedMapped_.count(key(t)))return {};
+        return t;
+    }
     static const char* op(Param p){switch(p){case Param::fader:return "SET_FADER";case Param::pan:return "SET_PAN";case Param::mute:return "SET_MUTE";case Param::solo:return "SET_SOLO";case Param::fxRackBypass:return "SET_FX_RACK_BYPASS";case Param::fxSlotBypass:return "SET_FX_SLOT_BYPASS";case Param::globalFxBypass:return "SET_GLOBAL_FX_BYPASS";}return "";}
     static const char* suffix(Param p){switch(p){case Param::fader:return "Fader";case Param::pan:return "Pan";case Param::mute:return "Mute";case Param::solo:return "Solo";case Param::fxRackBypass:return "FX Rack Power";case Param::fxSlotBypass:return "FX Insert Power";case Param::globalFxBypass:return "Global FX Power";}return "";}
     static const char* phase(LearnPhase p){switch(p){case LearnPhase::armed:return "armed";case LearnPhase::candidate:return "candidate";case LearnPhase::pending:return "pending";default:return "idle";}}
@@ -117,12 +132,15 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
             const auto result=coordinator_.complete(*r->ticket,r->ok);submitted_.reset();
             if(result==CommitResult::stale&&loadedUuid_==wantedUuid_)(void)coordinator_.reconcile(session_,context_);
             const bool ok=result==CommitResult::applied||result==CommitResult::stale;
+            if(ok){rebuildFixed();if(bankMode_)bump();}
             note(ok?"Mapping saved.":"Mapping not saved. Previous assignment preserved.");
             ack(editRequest_,ok,message_);editRequest_.clear();
         }else if(r->uuid==wantedUuid_&&r->session==session_){
             loadFailed_=!r->ok;loaded_=r->ok&&coordinator_.activate(session_,context_,r->revision,r->rows);
             if(loaded_){
-                loadedUuid_=r->uuid;autoReconnect_=r->autoReconnect;
+                loadedUuid_=r->uuid;autoReconnect_=r->autoReconnect;rebuildFixed();
+                bankMode_=std::any_of(coordinator_.accepted().entries().begin(),coordinator_.accepted().entries().end(),[](const Mapping& m){return m.target.banked;});
+                bankPage_=0;bankChannels_.clear();
                 autoAttempted_.clear();identities_.clear();
                 for(const auto& d:devices_)if(d.inbox&&d.inbox->ready())identities_.emplace(d.id,d.info);
                 // Loaded exact identity overrides any untrusted current port.
@@ -149,6 +167,7 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
         std::optional<MixerScalar> scalar(Target t){
             auto* d=host.descriptor(t);
             if(!host.allowed_||!host.loaded_||!d||!d->admitted)return {};
+            const auto actual=host.resolved(t);if(!actual)return {};t=*actual;
             auto s=(t.param==Param::fxSlotBypass||t.param==Param::globalFxBypass)?
                 engine.nativeMidiFxScalar(typename Engine::MidiChannelId{t.channel},t.param,t.insert):
                 engine.nativeMidiScalar(typename Engine::MidiChannelId{t.channel});
@@ -157,7 +176,9 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
         }
         std::optional<Accepted> read(Target t){
             auto s=scalar(t);if(!s)return {};
-            auto* d=host.descriptor(t);const auto raw=rawScalar(*s,t.param);
+            const auto actual=host.resolved(t);if(!actual)return {};
+            auto* d=host.descriptor(*actual);if(!d||!d->admitted)return {};
+            const auto raw=rawScalar(*s,t.param);
             if(!std::isfinite(raw))return {};
             if(d->seen&&d->last!=raw)++d->revision;
             d->last=raw;d->seen=true;
@@ -168,7 +189,8 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore> class Basic
             const auto current=read(w.target);
             if(!current||current->revision!=w.expectedRevision)return {};
             const auto s=scalar(w.target);
-            if(!s||!applyScalar(engine,w.target,*s,w.value))return {};
+            const auto actual=host.resolved(w.target);
+            if(!s||!actual||!applyScalar(engine,*actual,*s,w.value))return {};
             return read(w.target); // accepted roster readback, not optimistic GUI
         }
     };
@@ -209,6 +231,7 @@ public:
         // Deleted, unmapped targets cannot consume capacity forever. Keep
         // IDs for live controls, durable mappings and an in-flight edit.
         std::map<Key,juce::String> liveTargets;
+        std::vector<uint64_t> orderedInputs;
         const auto supported=cap.getProperty("supportedOps",{});const auto* ops=supported.getArray();
         if(ops)for(const auto& row:*arr){
             const auto id=parseToken(row.getProperty("id",{}));const auto role=row.getProperty("role",{}).toString();
@@ -218,7 +241,7 @@ public:
             if(role=="MAIN"){
                 const auto global=engine.nativeMidiFxScalar(channel,Param::globalFxBypass,0);
                 if(fresh(global)&&global->fxBypassAvailable&&snapshot.getProperty("globalFxBypassed",{}).isBool())
-                    liveTargets.emplace(Key{*id,Param::globalFxBypass,0},"Global FX Power");
+                    liveTargets.emplace(Key{*id,Param::globalFxBypass,0,false},"Global FX Power");
             }
             const auto inserts=row.getProperty("inserts",{});
             if(const auto* slots=inserts.getArray())for(const auto& slot:*slots){
@@ -226,17 +249,29 @@ public:
                 if(!insert||!slot.getProperty("bypassed",{}).isBool())continue;
                 const auto fx=engine.nativeMidiFxScalar(channel,Param::fxSlotBypass,insert);
                 if(fresh(fx)&&fx->fxBypassAvailable)
-                    liveTargets.emplace(Key{*id,Param::fxSlotBypass,insert},
+                    liveTargets.emplace(Key{*id,Param::fxSlotBypass,insert,false},
                         (row.getProperty("name",{}).toString()+" · "+slot.getProperty("name",{}).toString()+" · Power").substring(0,128));
             }
             if(role=="MAIN")continue;
             const auto live=engine.nativeMidiScalar(channel);
             if(!live||live->epoch!=epoch_||live->graph!=graph_||live->roster!=roster_)continue;
+            if(role=="INPUT")orderedInputs.push_back(*id);
             for(auto p:{Param::fader,Param::pan,Param::mute,Param::solo,Param::fxRackBypass})if(
                 p==Param::fxRackBypass?(live->rackBypassAvailable&&row.getProperty("fxRackBypassed",{}).isBool()):ops->contains(juce::var(op(p)))){
                 const auto label=(row.getProperty("name",{}).toString()+" · "+suffix(p)).substring(0,128);
-                liveTargets.emplace(Key{*id,p,0},label);
+                liveTargets.emplace(Key{*id,p,0,false},label);
             }
+        }
+        if(orderedInputs!=bankChannels_){
+            bankChannels_=std::move(orderedInputs);
+            if(bankPage_>=bankCount())bankPage_=bankCount()?bankCount()-1:0;
+            if(bankMode_)bump();else dirty_=true;
+        }
+        if(bankMode_)for(size_t i=1;i<=8;++i)for(auto p:{Param::fader,Param::pan,Param::mute,Param::solo}){
+            Target slot{session_,i,p,0,true};const auto actual=resolved(slot);
+            if(!actual)continue;
+            const auto found=liveTargets.find(key(*actual));if(found==liveTargets.end())continue;
+            liveTargets.emplace(key(slot),"Bank "+token(i)+" · "+found->second);
         }
         std::set<Key> retained;
         const auto retain=[&](const Registry& r){for(const auto& m:r.entries())
@@ -354,6 +389,11 @@ public:
                     autoAttempted_.insert(it->id);queuedEnable_=DeviceJob{it->id,++generation_,it->info};enableRequest_=req;return;
                 }
             }
+        }else if(action=="bank"&&loaded_&&allowed_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
+            const auto page=p.getProperty("page",{}),enabled=p.getProperty("enabled",{});
+            if(page.isInt()&&int(page)>=0&&size_t(int(page))<std::max(size_t{1},bankCount())&&enabled.isBool()){
+                bankMode_=bool(enabled);bankPage_=size_t(int(page));bump();ok=true;note(bankMode_?"Bank selected.":"Fixed controls selected.");
+            }
         }else if(action=="cancel"){
             ok=coordinator_.cancel();if(ok)note("Learning cancelled.");
         }else if(loaded_&&loadedUuid_==wantedUuid_&&!storeBusy_&&!coordinator_.ticket()){
@@ -389,6 +429,7 @@ public:
         put(o,"sequence",token(++sequence_));put(o,"session",token(session_));put(o,"context",token(context_));
         put(o,"revision",token(loaded_?coordinator_.revision():0));put(o,"phase",loaded_?phase(coordinator_.phase()):"idle");
         const auto* t=descriptor(coordinator_.learningTarget());put(o,"target",t?t->label:juce::String{});
+        put(o,"bankEnabled",bankMode_);put(o,"bankPage",int(bankPage_));put(o,"bankCount",int(bankCount()));
         put(o,"message",(!loaded_&&wantedUuid_.isEmpty()?juce::String("Save your mixer once to enable MIDI mapping."):message_).substring(0,128));
         if(loaded_)for(const auto& m:coordinator_.accepted().entries())
             (void)ensure(m.target,"Unavailable · "+token(m.target.channel)+" · "+suffix(m.target.param));
@@ -406,6 +447,7 @@ public:
         }
         for(const auto& [key,d]:targets_){
             auto x=object();put(x,"id",token(d.id));put(x,"channelId",token(d.target.channel));put(x,"operation",op(d.target.param));
+            if(d.target.banked)put(x,"bankSlot",int(d.target.channel));
             if(d.target.insert)put(x,"insertId","g5c-"+token(d.target.insert));
             put(x,"label",d.label);put(x,"admitted",loaded_&&allowed_&&d.admitted);ts.add(x);
         }

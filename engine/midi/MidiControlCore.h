@@ -25,12 +25,15 @@ struct Target {
     uint64_t session=0, channel=0;
     Param param=Param::fader;
     uint64_t insert=0; // exact durable g5c numeric identity, never a slot
+    bool banked=false; // explicit surface-relative input slot (1..8)
     bool operator==(const Target& b) const noexcept {
-        return session==b.session && channel==b.channel && param==b.param && insert==b.insert;
+        return session==b.session && channel==b.channel && param==b.param && insert==b.insert && banked==b.banked;
     }
 };
 inline bool binary(Param p) noexcept {return p==Param::mute||p==Param::solo||p==Param::fxRackBypass||p==Param::fxSlotBypass||p==Param::globalFxBypass;}
 inline bool valid(Target t) noexcept {
+    if(t.banked)return t.session&&t.channel>=1&&t.channel<=8&&!t.insert&&
+        (t.param==Param::fader||t.param==Param::pan||t.param==Param::mute||t.param==Param::solo);
     return t.session&&t.channel&&(t.param==Param::fader||t.param==Param::pan||binary(t.param))&&
         (t.param==Param::fxSlotBypass?t.insert>0&&t.insert<=999999999999999999ULL:t.insert==0);
 }

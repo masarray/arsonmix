@@ -22,6 +22,9 @@
    }
    learn.append(make("span","am-midi-legend","TARGET"),target,arm,replace,cancel);
    const encoderRow=make("div","am-midi-device-row");encoderRow.append(make("span","am-midi-legend","MODE"),encoder);
+   const bank=make("button","am-midi-btn native-btn","Bank"),prevBank=make("button","am-midi-btn native-btn","‹"),nextBank=make("button","am-midi-btn native-btn","›"),bankText=make("span","am-midi-hint","Fixed");
+   bank.setAttribute("aria-label","Banked surface");prevBank.setAttribute("aria-label","Previous bank");nextBank.setAttribute("aria-label","Next bank");
+   encoderRow.append(bank,prevBank,bankText,nextBank);
    const notice=make("div","am-midi-notice");notice.setAttribute("role","status");notice.setAttribute("aria-live","polite");
    const tools=make("div","am-midi-tools"), search=make("input","am-midi-search");search.type="search";search.placeholder="Find mapping…";search.setAttribute("aria-label","Find mapping");
    const count=make("span","am-midi-count");tools.append(make("span","am-midi-section-label","ASSIGNMENTS"),search,count);
@@ -53,6 +56,11 @@
      enable.disabled=!!pending||!current?.connected||current.enabled;
      enable.textContent=current?.enabled?"Enabled":"Enable";
      const remembered=target.value;opts(target,model.targets,remembered,"Select mixer control");
+     bank.disabled=!!pending||model.phase!=="idle"||!model.bankCount;
+     bank.setAttribute("aria-pressed",String(!!model.bankEnabled));bank.classList.toggle("on",!!model.bankEnabled);
+     prevBank.disabled=bank.disabled||!model.bankEnabled||!model.bankPage;
+     nextBank.disabled=bank.disabled||!model.bankEnabled||(model.bankPage??0)+1>=model.bankCount;
+     bankText.textContent=model.bankEnabled?String((model.bankPage??0)+1)+"/"+model.bankCount:"Fixed";
      const selectedTarget=model.targets.find(t=>t.id===target.value);
      const selectedMapping=model.mappings.find(m=>m.id===selected);
      const operation=selectedTarget?.operation||model.targets.find(t=>t.id===selectedMapping?.target)?.operation;
@@ -103,6 +111,9 @@
    search.addEventListener("input",()=>{query=search.value;render();},{signal});
    enable.addEventListener("click",()=>send("enable",{device}),{signal});
    const learnPayload=p=>device?{...p,device}:p;
+   bank.addEventListener("click",()=>send("bank",{enabled:!model.bankEnabled,page:model.bankPage??0}),{signal});
+   prevBank.addEventListener("click",()=>send("bank",{enabled:true,page:model.bankPage-1}),{signal});
+   nextBank.addEventListener("click",()=>send("bank",{enabled:true,page:model.bankPage+1}),{signal});
    arm.addEventListener("click",()=>send("learn",learnPayload({target:target.value,mode:Number(encoder.value)})),{signal});
    cancel.addEventListener("click",()=>send("cancel",{}),{signal});
    replace.addEventListener("click",()=>send("replace",{}),{signal});
