@@ -4321,6 +4321,7 @@ public:
         // proposed reroute or measured hardware round trip. Never change PDC.
         const auto latencyPlan=dryRoutingLab_.nativePcmLatencyPlan();
         o->setProperty("nativeLatencyPlanValid",latencyPlan.valid);
+        o->setProperty("nativeLatencyPlanRetiming",latencyPlan.retiming);
         if(latencyPlan.valid) {
             o->setProperty("nativeLatencyPlanProvenance","ACCEPTED_GRAPH_DECLARED_PDC_NOT_PHYSICAL_RTL");
             o->setProperty("nativeLatencyPlanAlignedSamples",latencyPlan.alignedSamples);
