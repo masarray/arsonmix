@@ -70,7 +70,10 @@ style.textContent=`
 #mxNativeLimiter .mx-lim-arc-active{opacity:.36}
 #mxNativeLimiter .mx-lim-arc-core{opacity:1}
 #mxNativeLimiter .mx-lim-dial[aria-disabled=true]{cursor:default}
-#mxNativeLimiter .mx-lim-dial[aria-disabled=true] .mx-lim-arc-active,#mxNativeLimiter .mx-lim-dial[aria-disabled=true] .mx-lim-arc-core{opacity:.13}
+/* Transaction lock is behavioral, not a hardware power/availability indication. */
+#mxNativeLimiter .mx-lim-knob[data-inactive=true] .mx-lim-arc-active,#mxNativeLimiter .mx-lim-knob[data-inactive=true] .mx-lim-arc-core{opacity:.13}
+#mxNativeLimiter .mx-lim-knob[data-inactive=false] .mx-lim-readout input:disabled{opacity:1}
+#mxNativeLimiter[data-controls-ready=true] .mx-lim-style button:disabled{opacity:1}
 #mxNativeLimiter .mx-lim-readout{width:min(88px,100%);height:25px;display:flex;align-items:center;justify-content:center;gap:3px;padding:0 3px;border-radius:3px;background:linear-gradient(#080f13,#142127);border:1px solid #142129;box-shadow:inset 0 1px 3px #000b}
 #mxNativeLimiter .mx-lim-readout input{flex:0 1 auto;width:4.8ch;min-width:2ch;max-width:100%;height:23px!important;min-height:23px!important;appearance:textfield;text-align:center;font:900 15px/1.2 var(--lim-digital)!important;font-variant-numeric:tabular-nums;background:transparent!important;border:0!important;color:#dff5f2!important;padding:1px 0!important;box-shadow:none!important}
 @supports(field-sizing:content){#mxNativeLimiter .mx-lim-readout input{width:auto;field-sizing:content}}
@@ -90,8 +93,10 @@ style.textContent=`
 #mxNativeLimiter .mx-lim-style button[aria-pressed=true]:not(.armix-builtin-fx-power):not(.armix-builtin-fx-close),#mxNativeLimiter .mx-lim-style button:not(:disabled):active{background:linear-gradient(#293e3c,#354a47);border-color:#172926;color:#c5f9eb;box-shadow:inset 0 1px 2px #0006,inset 0 -1px #a5c9bf55;transform:none}
 #mxNativeLimiter .mx-lim-style button[aria-pressed=true]::after{content:'';position:absolute;height:2px;width:20px;bottom:2px;left:calc(50% - 10px);border-radius:1px;background:#94e9d2;box-shadow:0 0 2px #71d6bd;pointer-events:none}
 #mxNativeLimiter .mx-lim-auto-switch{position:relative;width:66px;height:30px;display:block;border:1px solid #11191d;border-radius:16px;padding:2px;background:linear-gradient(#313b40,#596469);box-shadow:inset 0 1px 1px #0007,inset 0 -1px #9ca9ad44;cursor:pointer}
-#mxNativeLimiter .mx-lim-auto-switch input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer;z-index:3}
-#mxNativeLimiter .mx-lim-auto-switch:focus-within{outline:1px solid #8de8d7;outline-offset:2px}
+#mxNativeLimiter .mx-lim-auto-switch input,#mxNativeLimiter .mx-lim-auto-switch input:disabled{position:absolute;appearance:none;opacity:0!important;outline:none!important;inset:0;width:100%;height:100%;margin:0;cursor:pointer;z-index:3}
+#mxNativeLimiter .mx-lim-auto-switch:focus-within{outline:none!important}
+/* Keyboard-only focus is a neutral inset on the track, never a blue bezel. */
+#mxNativeLimiter .mx-lim-auto-switch input:focus-visible+.mx-lim-toggle-track{box-shadow:inset 0 1px 2px #0006,inset 0 0 0 2px #c4cdce}
 #mxNativeLimiter .mx-lim-toggle-track{position:relative;display:block;width:100%;height:100%;border-radius:13px;background:linear-gradient(#74383b,#8a4547);box-shadow:inset 0 1px 2px #0006,inset 0 0 0 1px #243034;pointer-events:none;overflow:hidden}
 #mxNativeLimiter .mx-lim-toggle-thumb{position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;background:radial-gradient(ellipse at 30% 24%,#e3e9eb 0%,#adb9bd 42%,#7f8c92 85%);border:1px solid #465359;box-shadow:inset 0 1px #e1ebee77,inset 0 -1px #26333a66,0 1px 1px #0005;pointer-events:none}
 #mxNativeLimiter .mx-lim-toggle-state{position:absolute;right:6px;top:0;height:100%;display:flex;align-items:center;font-size:10px;font-weight:700;letter-spacing:.03em;color:#f4d9d7;text-shadow:0 1px #000}
@@ -100,7 +105,8 @@ style.textContent=`
 #mxNativeLimiter .mx-lim-auto-switch input:checked+.mx-lim-toggle-track .mx-lim-toggle-thumb{left:calc(100% - 22px)}
 #mxNativeLimiter .mx-lim-auto-switch input:checked+.mx-lim-toggle-track .mx-lim-toggle-state{right:auto;left:7px;color:#e4fff4}
 #mxNativeLimiter .mx-lim-auto-switch input:checked+.mx-lim-toggle-track .mx-lim-toggle-state::before{content:'ON'}
-#mxNativeLimiter .mx-lim-auto-switch:has(input:disabled){opacity:.45;cursor:default}
+#mxNativeLimiter .mx-lim-auto-switch:has(input:disabled){cursor:default}
+#mxNativeLimiter:not([data-controls-ready=true]) .mx-lim-auto-switch:has(input:disabled){opacity:.45}
 #mxNativeLimiter .mx-lim-body{--meter-height:254px;display:grid;grid-template-columns:minmax(0,1fr) 234px;grid-template-rows:auto auto;gap:6px 8px;margin:8px 10px 6px;align-items:stretch}
 #mxNativeLimiter .mx-lim-main-readout{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr);align-items:center;align-self:end;font-variant-numeric:tabular-nums;border:0;padding:0}
 #mxNativeLimiter .mx-lim-graph-actions{display:flex;align-items:center;gap:7px;white-space:nowrap}
@@ -376,9 +382,15 @@ function paintPower(){
 }
 function paintControls(){
  const usable=!!accepted&&!!context(),busy=!!pending;
+ const ready=String(usable);if(panel.dataset.controlsReady!==ready)panel.dataset.controlsReady=ready;
  controls.forEach(k=>{
-  updateBounds(k,draft);const v=controlValue(k,draft);const off=!usable||(busy&&!pending.continuous)||(k.key==="releaseMs"&&draft?.autoRelease);
-  k.input.disabled=off;k.dial.setAttribute("aria-disabled",String(off));
+  updateBounds(k,draft);const v=controlValue(k,draft);
+  const inactive=!usable||(k.key==="releaseMs"&&!!draft?.autoRelease);
+  const off=inactive||(busy&&!pending.continuous);
+  const visual=String(inactive),locked=String(off);
+  if(k.host.dataset.inactive!==visual)k.host.dataset.inactive=visual;
+  if(k.input.disabled!==off)k.input.disabled=off;
+  if(k.dial.getAttribute("aria-disabled")!==locked)k.dial.setAttribute("aria-disabled",locked);
   if(k.key==="releaseMs"){k.input.hidden=!!draft?.autoRelease;k.host.querySelector(".mx-lim-auto-value").hidden=!draft?.autoRelease;k.host.querySelector(".mx-lim-unit").hidden=!!draft?.autoRelease;}
   if(Number.isFinite(v)){
    if(doc.activeElement!==k.input)k.input.value=String(Number(v.toFixed(k.key==="releaseMs"?0:1)));
@@ -514,7 +526,8 @@ function tick(){
  if(!syncLease()){notice("FX changed · reopen");close();return;}
  if(read&&performance.now()-read.at>1200){read=null;dirty=true;notice("Native readback delayed");}
  if(pending&&performance.now()-pending.at>3500){
-  presetBar?.rejectRecall(pending.id,"Native readback timeout");pending=delayed=null;dirty=true;notice("Readback timeout · checking accepted state");
+  presetBar?.rejectRecall(pending.id,"Native readback timeout");pending=delayed=null;dirty=true;
+  draft=accepted?{...accepted}:null;notice("Readback timeout · checking accepted state");paintControls();
  }
  presetBar?.tick();paintPower();paintMeters();
  if(lastAnalysis){

@@ -239,17 +239,78 @@ def main():
             assert not panel.locator("[data-auto]").is_checked()
             assert panel.locator('[data-knob="releaseMs"] .mx-lim-unit').inner_text()=="ms"
             assert panel.locator(".mx-lim-toggle-state").evaluate("e=>getComputedStyle(e,'::before').content")=='"OFF"'
-            # Restore auto using real control; factory/user state remains accepted only on reply.
-            panel.locator("[data-auto]").click()
+            # Real pointer interaction with deliberately delayed ACK/readback.
+            # Lock commands, not the hardware appearance of unrelated knobs.
+            switch=panel.locator("[data-auto]")
+            release=panel.locator('[data-knob="releaseMs"]')
+            def knob_visual():
+                return panel.evaluate("""p=>Array.from(p.querySelectorAll('.mx-lim-knob:not([data-knob=releaseMs])'),k=>{
+                    const d=k.querySelector('.mx-lim-dial'),n=k.querySelector('input');
+                    return [getComputedStyle(n).opacity,getComputedStyle(d.querySelector('.mx-lim-arc-active')).opacity,
+                        getComputedStyle(d.querySelector('.mx-lim-arc-core')).opacity,
+                        getComputedStyle(d.querySelector('.mx-lim-pointer')).transform,n.value,
+                        d.getBoundingClientRect().width,d.getBoundingClientRect().height];
+                })""")
+            def switch_visual():
+                return switch.evaluate("""e=>{
+                    const host=e.closest('.mx-lim-auto-switch'),track=host.querySelector('.mx-lim-toggle-track');
+                    return [getComputedStyle(host).outlineStyle,getComputedStyle(host).opacity,
+                            getComputedStyle(e).opacity,getComputedStyle(e).outlineStyle,getComputedStyle(track).boxShadow];
+                }""")
+            before=knob_visual()
+            assert all(v[:3]==["1","0.36","1"] for v in before),before
+            assert release.locator(".mx-lim-arc-core").evaluate("e=>getComputedStyle(e).opacity")=="1"
+            switch.click()
             auto=request("nativeLimiterCommand")
             assert auto["settings"]["autoRelease"]
-            settings={**auto["settings"]};preset_index=-1
-            emit(page,"arMixBuiltinLimiterAck",{**auto,"status":"QUEUED"})
+            assert switch.is_disabled() and drive.is_disabled()
+            assert knob_visual()==before,(before,knob_visual())
+            assert switch_visual()[:4]==["none","1","0","none"],switch_visual()
+            assert release.locator(".mx-lim-arc-core").evaluate("e=>getComputedStyle(e).opacity")=="0.13"
+            # Old accepted state during the transaction must not flash controls.
             reply(settings)
+            assert knob_visual()==before and switch.is_checked() and switch.is_disabled()
+            assert switch_visual()[:4]==["none","1","0","none"]
+            emit(page,"arMixBuiltinLimiterAck",{**auto,"status":"QUEUED"})
+            assert knob_visual()==before
+            settings={**auto["settings"]};preset_index=-1
+            reply(settings)
+            assert knob_visual()==before and drive.is_enabled() and switch.is_enabled()
             assert panel.locator(".mx-lim-auto-value").is_visible()
-            assert panel.locator("[data-auto]").is_checked()
+            assert switch.is_checked()
             assert panel.locator(".mx-lim-toggle-state").evaluate("e=>getComputedStyle(e,'::before').content")=='"ON"'
             assert panel.locator('[data-knob="releaseMs"] .mx-lim-unit').is_hidden()
+            # Mouse focus itself has no outline (not just while disabled).
+            switch.focus()
+            assert switch_visual()[:4]==["none","1","0","none"]
+            # Reverse toggle and rejection: only Release changes; roll back on ACK.
+            switch.click()
+            reverse=request("nativeLimiterCommand")
+            assert not reverse["settings"]["autoRelease"] and switch.is_disabled()
+            assert knob_visual()==before and switch_visual()[:4]==["none","1","0","none"]
+            assert release.locator(".mx-lim-arc-core").evaluate("e=>getComputedStyle(e).opacity")=="1"
+            emit(page,"arMixBuiltinLimiterAck",{**reverse,"status":"REJECTED","errorCode":"TEST_REJECTED"})
+            assert switch.is_checked() and switch.is_enabled() and knob_visual()==before
+            assert release.locator(".mx-lim-arc-core").evaluate("e=>getComputedStyle(e).opacity")=="0.13"
+            reply(settings)
+            # Tab navigation retains a neutral inset indication, not a blue outline.
+            switch.focus();page.keyboard.press("Tab");page.keyboard.press("Shift+Tab")
+            assert switch.evaluate("e=>document.activeElement===e && e.matches(':focus-visible')")
+            assert switch_visual()[:4]==["none","1","0","none"],switch_visual()
+            assert "2px" in switch_visual()[4],switch_visual()
+            page.keyboard.press("Space")
+            reverse=request("nativeLimiterCommand")
+            assert not reverse["settings"]["autoRelease"] and knob_visual()==before
+            emit(page,"arMixBuiltinLimiterAck",{**reverse,"status":"QUEUED"})
+            settings={**reverse["settings"]};reply(settings)
+            assert not switch.is_checked() and switch.is_enabled() and knob_visual()==before
+            switch.click()
+            auto=request("nativeLimiterCommand")
+            assert auto["settings"]["autoRelease"] and knob_visual()==before
+            emit(page,"arMixBuiltinLimiterAck",{**auto,"status":"QUEUED"})
+            settings={**auto["settings"]};reply(settings)
+            assert switch.is_checked() and knob_visual()==before
+            print("LIMITER_AUTO_SWITCH_NO_FLASH_FOCUS_AND_ACK_PASS",flush=True)
             panel.locator("[data-pin]").click()
             pin=request("nativeLimiterCommand");assert pin["operation"]=="pin" and pin["value"]
             pinned=True;emit(page,"arMixBuiltinLimiterAck",{**pin,"status":"APPLIED"});reply(settings)
