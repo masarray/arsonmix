@@ -8034,7 +8034,7 @@ private:
         if(action=="soundPadDock"){if(soundPadWindow_)soundPadWindow_->hide();return;}
         if(action=="soundPadLoad"){
             const auto raw=args.getProperty("pad",{});
-            if(!raw.isInt()||static_cast<int>(raw)<0||static_cast<int>(raw)>=8||soundPadChooser_)return;
+            if(!raw.isInt()||static_cast<int>(raw)<0||static_cast<int>(raw)>=static_cast<int>(armix::soundpad::NativeSoundPadController::padCount)||soundPadChooser_)return;
             const auto pad=static_cast<std::size_t>(static_cast<int>(raw));
             soundPadChooser_=std::make_unique<juce::FileChooser>("Load SoundPad sample",
                 juce::File::getSpecialLocation(juce::File::userMusicDirectory),
@@ -8056,7 +8056,9 @@ private:
             if(id.startsWith("soundpad-trigger-")&&id.length()<=64&&!acceptedControlRequests_.contains(id)){
                 acceptedControlRequests_.add(id);
                 if(acceptedControlRequests_.size()>512)acceptedControlRequests_.remove(0);
+                const bool hadRoute=engine_.soundPadCanTrigger();
                 ok=soundPad_.command(action,args,allow);
+                if(!hadRoute&&engine_.soundPadCanTrigger())emitApprovedNativeSnapshot();
             }
             auto ack=std::make_unique<juce::DynamicObject>();ack->setProperty("requestId",id);
             ack->setProperty("ok",ok);ack->setProperty("sequence",juce::String(std::to_string(ok?soundPad_.lastAdmittedSequence():0)));

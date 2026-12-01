@@ -16,7 +16,7 @@ int main() {
     assert(m.activeMask()==129);
     assert(m.render(l.data(),r.data(),4));
     assert(l[0]==0.f && l[3]==.375f && r[3]==-.75f);
-    assert(!m.trigger(0,{},1.f) && !m.trigger(8,clip));
+    assert(!m.trigger(0,{},1.f) && !m.trigger(PreparedSoundPad::pads,clip));
     assert(!m.trigger(0,clip,std::numeric_limits<float>::quiet_NaN()));
     assert(m.trigger(0,clip));
     assert(m.render(l.data(),r.data(),4));

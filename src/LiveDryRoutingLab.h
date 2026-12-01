@@ -2137,6 +2137,13 @@ public:
             outputsDisarmed,beforePublish,1,trustedExistingMain);
     }
 
+    NativeBusResult ensureNativeSoundPad(bool outputsDisarmed,bool trustedExistingMain,
+            const std::function<void()>& beforePublish={}) {
+        return createNativeInputChannel(epoch(),nativeAccepted_.pcmRevision,
+            nativeAccepted_.graph.roster.revision(),"SFX",armix::mixer::ProcessingFormat::stereo,
+            outputsDisarmed,beforePublish,2,trustedExistingMain);
+    }
+
     // Product Console: a NEW stable ChannelId input, not a fixed M4 ordinal
     // or an unowned JS strip. Starts unpatched and silent. Structural graph,
     // old vendor FX leases and MAIN routing publish as ONE control transaction.

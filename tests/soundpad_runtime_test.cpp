@@ -47,6 +47,6 @@ int main(){
     assert(tight.trigger(0,first.sequence,1.f).result==Result::stale);
     Runtime concurrent(128*1024,4);std::atomic<bool> done{false};
     std::thread audio([&]{std::array<float,64> x{},y{};while(!done.load())concurrent.render(x.data(),y.data(),64);for(int i=0;i<8;++i)concurrent.render(x.data(),y.data(),64);});
-    for(int i=0;i<10000;++i){auto x=clip();auto p=concurrent.assign(i%8,x);if(p.result==Result::accepted)concurrent.trigger(i%8,p.sequence,.5f);else assert(p.result==Result::full||p.result==Result::budget);if(i%17==0)concurrent.stopAll();if(i%29==0)concurrent.invalidate();concurrent.collect();}
+    for(int i=0;i<10000;++i){auto x=clip();auto p=concurrent.assign(i%Runtime::padCount,x);if(p.result==Result::accepted)concurrent.trigger(i%Runtime::padCount,p.sequence,.5f);else assert(p.result==Result::full||p.result==Result::budget);if(i%17==0)concurrent.stopAll();if(i%29==0)concurrent.invalidate();concurrent.collect();}
     done.store(true);audio.join();concurrent.collect();concurrent.resetQuiescent();assert(concurrent.ownedBytes()==0);
 }

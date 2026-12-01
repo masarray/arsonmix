@@ -22,7 +22,7 @@ public:
     };
     struct Status {
         std::uint64_t applied=0,epoch=0;
-        std::uint8_t active=0;
+        std::uint16_t active=0;
         std::array<std::uint64_t,padCount> lastTrigger{};
     };
     explicit SoundPadRuntime(std::size_t budget=defaultBudget,unsigned fade=64) noexcept
@@ -111,7 +111,7 @@ public:
     // Bounded snapshot; false means retry on the next normal CONTROL pass.
     bool status(Status& out) const noexcept {
         const auto before=statusVersion_.load();if(before&1)return false;
-        Status s;s.applied=applied_.load();s.epoch=publishedEpoch_.load();s.active=static_cast<std::uint8_t>(active_.load());
+        Status s;s.applied=applied_.load();s.epoch=publishedEpoch_.load();s.active=static_cast<std::uint16_t>(active_.load());
         for(std::size_t i=0;i<padCount;++i)s.lastTrigger[i]=lastTrigger_[i].load();
         if(before!=statusVersion_.load())return false;
         const auto ep=epoch();
@@ -213,7 +213,7 @@ private:
     PreparedSoundPad kernel_;
     std::array<Assignment,padCount> rt_{};
     std::uint64_t seenStop_=0,rtApplied_=0,rtEpoch_=1;
-    std::uint8_t rtMask_=0;
+    std::uint16_t rtMask_=0;
     std::array<std::uint64_t,padCount> rtLast_{};
     std::atomic<std::uint64_t> statusVersion_{0},applied_{0},active_{0},publishedEpoch_{1};
     std::array<std::atomic<std::uint64_t>,padCount> lastTrigger_{};

@@ -2187,6 +2187,26 @@ public:
             !routeReconfiguring_.load(std::memory_order_acquire) &&
             diagnosticRoute_.load(std::memory_order_acquire)==armix::diagnostics::Route::normal;
     }
+    // Explicit first-use route creation on CONTROL. Existing assignments are never
+    // overwritten, and output authorization remains with the existing mixer.
+    juce::String prepareSoundPadRoute() {
+        if(soundPadCanTrigger())return {};
+        if(!attached_||soundPadRate()<=0||independent_.active()||!directFence_.permitted()||
+           !isMonitorEnabled()||masterMute_.load(std::memory_order_acquire)||
+           routeReconfiguring_.load(std::memory_order_acquire)||handoff_.busy()||
+           fxMovePhase_.load(std::memory_order_acquire)!=0||
+           diagnosticRoute_.load(std::memory_order_acquire)!=armix::diagnostics::Route::normal)
+            return "SoundPad requires an already active verified MAIN";
+        if(!dryRoutingLab_.channelIdPhysicalPcmActive()||liveOutputArmFault(false).isNotEmpty())
+            return "Native MAIN routing is not ready";
+        if(dryRoutingLab_.nativePlayerSource(soundPadDeckId).value)return "Check SoundPad routing";
+        const auto ep=dryRoutingLab_.epoch();
+        const auto result=editNativeInputTopology(ep,"SOUNDPAD_ROUTE_BUSY","SOUNDPAD_ROUTE_FAILED",[&](const auto& beforePublish){
+            return dryRoutingLab_.ensureNativeSoundPad(allOutputsDisarmed(),true,beforePublish);
+        });
+        if(!result.accepted)return juce::String(result.error?result.error:"SoundPad route rejected");
+        return soundPadCanTrigger()?juce::String{}:juce::String("SoundPad route not ready; retry");
+    }
     int soundPadRate() const noexcept {return soundPadRate_.load(std::memory_order_acquire);}
     std::uint64_t soundPadEpoch() const noexcept {return soundPad_.epoch();}
     std::uint64_t soundPadGeneration(std::size_t pad) const noexcept {return soundPad_.generation(pad);}
@@ -4509,7 +4529,7 @@ private:
             // SFX is prepared once, then borrowed by the same graph. Even
             // with no SFX channel bound, drain/retire admitted commands in
             // this native callback; no secondary audio output is created.
-            if(samples<=maxFrames && nativePcm && soundPad_.hasWork()) {
+            if(samples<=maxFrames && soundPad_.hasWork()) {
                 soundPad_.render(soundPadScratch_[0].data(),soundPadScratch_[1].data(),samples);
                 deckBlocks[deckCount++]={soundPadDeckId,soundPadScratch_[0].data(),soundPadScratch_[1].data()};
             }

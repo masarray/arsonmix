@@ -13,6 +13,7 @@ namespace armix::soundpad {
 class NativeSoundPadController final {
 public:
     using Runtime=LiveAudioEngine::SoundPadRuntime;
+    static constexpr auto padCount=Runtime::padCount;
     explicit NativeSoundPadController(LiveAudioEngine& engine,juce::File bank)
         : engine_(engine),bank_(std::move(bank)) {}
     void restore() {
@@ -20,11 +21,11 @@ public:
         if(bank_.getSize()>65536){error_="SoundPad bank too large; original preserved";writable_=false;return;}
         auto doc=juce::JSON::parse(bank_.loadFileAsString());
         const auto rows=doc.getProperty("pads",{});const auto* a=rows.getArray();
-        if(doc.getProperty("schema","").toString()!="arsonmix.soundpad.v1"||!a||a->size()!=8){
+        if(doc.getProperty("schema","").toString()!="arsonmix.soundpad.v1"||!a||(a->size()!=8&&a->size()!=static_cast<int>(padCount))){
             error_="Invalid SoundPad bank; original preserved";writable_=false;return;
         }
         auto next=pads_;
-        for(int i=0;i<8;++i){
+        for(int i=0;i<a->size();++i){
             const auto& row=(*a)[i];if(!row.isObject()){writable_=false;error_="Invalid SoundPad bank";return;}
             const auto path=row.getProperty("file","").toString();
             const auto label=row.getProperty("label","").toString();
@@ -43,7 +44,7 @@ public:
         pads_=std::move(next);changed();
     }
     bool load(std::size_t pad,const juce::File& file) {
-        if(pad>=8||file==juce::File{})return false;
+        if(pad>=padCount||file==juce::File{})return false;
         if(load_.valid()){setError("Another sample is preparing");return false;}
         if(!start(pad,file,true)){setError("Choose an active audio device first");return false;}
         return true;
@@ -51,13 +52,17 @@ public:
     bool command(const juce::String& action,const juce::var& request,bool allowTrigger) {
         if(action=="soundPadStopAll"){engine_.soundPadStopAll();return true;}
         const auto raw=request.getProperty("pad",{});
-        if(!raw.isInt()||static_cast<int>(raw)<0||static_cast<int>(raw)>=8){setError("Invalid pad");return false;}
+        if(!raw.isInt()||static_cast<int>(raw)<0||static_cast<int>(raw)>=static_cast<int>(padCount)){setError("Invalid pad");return false;}
         const auto i=static_cast<std::size_t>(static_cast<int>(raw));auto& p=pads_[i];
         if(action=="soundPadTrigger"){
-            if(!allowTrigger||!engine_.soundPadCanTrigger()){setError("Assign SoundPad as INPUT and enable a verified output");return false;}
+            if(!allowTrigger){setError("Output stopped or mixer busy");return false;}
             if(!ready(i)||request.getProperty("epoch","").toString()!=decimal(engine_.soundPadEpoch())||
                request.getProperty("generation","").toString()!=decimal(p.generation)){
                 setError("Sample not ready");return false;
+            }
+            if(!engine_.soundPadCanTrigger()){
+                const auto error=engine_.prepareSoundPadRoute();
+                if(error.isNotEmpty()){setError(error);return false;}
             }
             const auto r=engine_.soundPadTrigger(i,p.generation,p.gain);
             if(r.result!=Runtime::Result::accepted){setError("Trigger rejected; retry when ready");return false;}
@@ -113,7 +118,7 @@ public:
             changed();
         }
         if(!load_.valid()&&engine_.soundPadRate()>0){
-            for(std::size_t i=0;i<8;++i){
+            for(std::size_t i=0;i<padCount;++i){
                 auto& p=pads_[i];
                 if(p.file!=juce::File{}&&p.preparedEpoch!=ep&&p.attemptedEpoch!=ep){
                     p.attemptedEpoch=ep;start(i,p.file,false);break;
@@ -140,7 +145,7 @@ public:
         state->setProperty("detached",detached);
         state->setProperty("error",error_);
         juce::Array<juce::var> rows;
-        for(std::size_t i=0;i<8;++i){
+        for(std::size_t i=0;i<padCount;++i){
             const auto& p=pads_[i];auto row=std::make_unique<juce::DynamicObject>();
             row->setProperty("id",static_cast<int>(i));
             row->setProperty("label",p.label.isEmpty()?"Pad "+juce::String(static_cast<int>(i+1)):p.label);
@@ -252,7 +257,7 @@ private:
         }
     }
     LiveAudioEngine& engine_;juce::File bank_;
-    std::array<Pad,8> pads_{};Runtime::Status status_{};
+    std::array<Pad,padCount> pads_{};Runtime::Status status_{};
     std::uint64_t lastEpoch_=0,revision_=1,jobEpoch_=0,lastAdmittedSequence_=0;
     std::size_t jobPad_=0;int jobRate_=0;bool jobManual_=false,routed_=false;
     juce::File jobFile_;juce::String error_;

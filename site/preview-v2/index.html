@@ -864,14 +864,20 @@ function bankGeometry(){
  // One budget for the section rail, source strips and pinned MAIN.
  // Floating Plugin Manager must never consume a mixer bank.
  const rail=Number(document.querySelector('.section-rail')?.clientWidth)||32;
- return {panel,usable:Math.max(0,panel-rail)};
+ const full=Math.max(0,panel-rail);
+ const pad=body?.querySelector?.('.sp-bank:not([hidden])');
+ const reserved=pad?Math.ceil(pad.getBoundingClientRect?.().width||0):0;
+ return {panel,usable:Math.max(0,full-reserved),full,reserved};
 }
 function bankCapacity(){
- const {panel,usable}=bankGeometry();
+ const {panel,usable,full,reserved}=bankGeometry();
  const mode=document.querySelector('.console-body')?.dataset.density||'comfort';
  const minimum=DENSITY_WIDTH[mode]||DENSITY_WIDTH.comfort;
  // 2px subpixel grace prevents 1680px banks from losing a whole channel at 149.82px.
- return panel?Math.max(1,Math.min(10,Math.floor((usable+2)/minimum)-1)):10;
+ const base=panel?Math.max(1,Math.min(10,Math.floor((full+2)/minimum)-1)):10;
+ if(!reserved||!panel)return base;
+ const unit=full/(base+1);
+ return Math.max(1,Math.min(base,Math.floor((usable+0.5)/unit)-1));
 }
 function render(pageOverride){
  if(faderGesture)cancelCapturedFader(); // never replay a detached gesture in a new context
@@ -889,9 +895,11 @@ function render(pageOverride){
  const root=document.querySelector('.console-body');
  if(root.style?.setProperty){
   root.style.setProperty('--bank-capacity',String(capacity));
-  const {panel,usable}=bankGeometry();
+  const {panel,usable,full,reserved}=bankGeometry();
   if(panel){
-   const unit=(usable/(capacity+1)).toFixed(3)+'px';
+   const mode=root.dataset.density||'comfort';
+   const base=Math.max(1,Math.min(10,Math.floor((full+2)/(DENSITY_WIDTH[mode]||DENSITY_WIDTH.comfort))-1));
+   const unit=(reserved?full/(base+1):usable/(capacity+1)).toFixed(3)+'px';
    root.style.setProperty('--channel-w',unit);
    const pane=document.querySelector('.console-pane');
    if(pane?.style?.setProperty)pane.style.setProperty('--master-w',unit);
@@ -3580,7 +3588,10 @@ function scheduleWireGeometryReflow(){
   const root=document.querySelector('.console-body');
   const drawn=Number(root?.style.getPropertyValue('--bank-capacity'));
   const required=bankCapacity();
-  if(drawn&&required!==drawn){
+  const geometry=bankGeometry();
+  const oldReserve=Number(root?.dataset.soundPadDrawnWidth||0);
+  if(drawn&&(required!==drawn||oldReserve!==geometry.reserved)){
+   if(root?.dataset)root.dataset.soundPadDrawnWidth=String(geometry.reserved);
    // A bank rebuild destroys pointer-capture owners. Retire only in-flight
    // UI gestures BEFORE the strips are replaced; the committed WIRE graph,
    // route identities and accepted fader level never change on resize.
