@@ -165,7 +165,6 @@
      const channel=selectedChannel()||"0",stamp=[model.session,model.followToken,channel].join(":");
      if(stamp===followed)return;
      followed=stamp;
-     if(channel===model.selectedChannel)return;
      backend.emitEvent("arMixMidiIntent",{schemaVersion:1,action:"selectionChanged",requestId:String(++serial),
        expectedSessionId:model.session,payload:{channel,followToken:model.followToken}});
    }

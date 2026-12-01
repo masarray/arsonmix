@@ -86,7 +86,7 @@
        for(const name of model.profileNames??[]){const o=make("option","",name);o.value=name;profile.append(o);}profile.value=previous;profile.dataset.key=profileKey;}
      const profileReady=!pending&&!model.profileBusy&&model.phase==="idle"&&!!current?.enabled;
      profileSave.disabled=!profileReady||!/^[A-Za-z0-9 _-]{1,48}$/.test(profileName.value)||profileName.value.trim()!==profileName.value||!model.mappings.some(m=>m.device===device&&model.targets.some(t=>t.id===m.target&&(t.bankSlot>0||t.selectedScope===true||t.focusedScope===true)));
-     profileLoad.disabled=!profileReady||!profile.value;
+     profileLoad.disabled=!profileReady||!profile.value||(model.feedback?.active&&model.feedback.protocol==="mcu");
      const fb=model.feedback;
      if(fb?.active&&fb.protocol)protocol.value=fb.protocol;
      protocol.disabled=!!pending||!!fb?.active;
@@ -97,15 +97,16 @@
      if(fb?.active&&fb.channel>=0)feedbackChannel.value=String(fb.channel);
      feedbackChannel.disabled=!!pending||!!fb?.active||mcuMode;feedbackChannel.hidden=mcuMode;
      feedbackToggle.disabled=!!pending||model.phase!=="idle"||(fb?.active?!fb.ready:(!output.value||!current?.enabled));
-     feedbackToggle.textContent=fb?.active?"OFF":mcuMode?"MCU ON":protocol.value==="cc"?"CC ON":"LED ON";
-     feedbackToggle.setAttribute("aria-label",fb?.active?"Disable MIDI feedback":mcuMode?"Enable MCU touch motors":protocol.value==="cc"?"Enable CC value feedback":"Enable LED feedback");
+     feedbackToggle.textContent=fb?.active?(mcuMode?"MCU OFF":protocol.value==="cc"?"CC OFF":"LED OFF"):mcuMode?"MCU ON":protocol.value==="cc"?"CC ON":"LED ON";
+     feedbackToggle.setAttribute("aria-label",fb?.active?(mcuMode?"Disable MCU feedback":protocol.value==="cc"?"Disable CC feedback":"Disable LED feedback"):mcuMode?"Enable MCU touch motors":protocol.value==="cc"?"Enable CC value feedback":"Enable LED feedback");
      feedbackToggle.classList.toggle("on",!!fb?.ready);
      feedbackRow.setAttribute("aria-label",mcuMode?"MCU touch motors · dedicated input · hands off on enable":"Feedback · reserve a channel with no input mappings");
      const remembered=target.value;opts(target,model.targets,remembered,"Select mixer control");
-     bank.disabled=!!pending||model.phase!=="idle"||!model.bankCount;
+     const bankNavDisabled=!!pending||model.phase!=="idle"||!model.bankCount;
+     bank.disabled=bankNavDisabled||!!(fb?.active&&mcuMode);
      bank.setAttribute("aria-pressed",String(!!model.bankEnabled));bank.classList.toggle("on",!!model.bankEnabled);
-     prevBank.disabled=bank.disabled||!model.bankEnabled||!model.bankPage;
-     nextBank.disabled=bank.disabled||!model.bankEnabled||(model.bankPage??0)+1>=model.bankCount;
+     prevBank.disabled=bankNavDisabled||!model.bankEnabled||!model.bankPage;
+     nextBank.disabled=bankNavDisabled||!model.bankEnabled||(model.bankPage??0)+1>=model.bankCount;
      bankText.textContent=model.bankEnabled?String((model.bankPage??0)+1)+"/"+model.bankCount:model.selectedChannel&&model.selectedChannel!=="0"?"Sel":"Fixed";
      surfaceRow.hidden=!Array.isArray(model.surfaceChannels);
      const pinned=!!model.focusedFxLabel;
@@ -139,7 +140,7 @@
      arm.textContent=model.phase==="armed"?"Listening…":model.phase==="pending"?"Saving…":"Learn";
      panel.dataset.phase=model.phase;arm.classList.toggle("on",model.phase==="armed");arm.classList.toggle("primary",model.phase==="idle"&&!arm.disabled);enable.classList.toggle("on",!!current?.enabled);
      const fallback=model.phase==="armed"?"Move a fader, knob or button":model.phase==="pending"?"Saving mapping…":"Select a control, then move your hardware.";
-     notice.textContent=pending?"Waiting for host…":model.phase==="idle"&&model.feedback?.active&&model.feedback.message?model.feedback.message:model.message||fallback;
+     notice.textContent=pending?"Waiting for host…":model.phase==="idle"&&model.feedback?.active&&model.feedback.message?model.feedback.message:model.phase==="idle"&&mcuMode&&!fb?.active?"Hands off faders. Select dedicated MCU input and output.":model.message||fallback;
      // Device selects Learn input, not registry visibility. Search may
      // include the controller name; disconnected assignments stay editable.
      const visible=vm.filter(model,query);

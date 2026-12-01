@@ -641,7 +641,7 @@ public:
             if(auto t=parseToken(p.getProperty("target",{})))if(auto* d=descriptor(*t);d&&d->admitted&&d->target.param==Param::fxSlotBypass){
                 browseFx_=d->target;ok=true;note("Select an admitted FX parameter.");
             }
-        }else if((action=="profileSave"||action=="profileLoad")&&loaded_&&allowed_&&loadedUuid_==wantedUuid_&&!profileBusy_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
+        }else if((action=="profileSave"||(action=="profileLoad"&&!feedback_.mcu()))&&loaded_&&allowed_&&loadedUuid_==wantedUuid_&&!profileBusy_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
             const auto binding=parseToken(p.getProperty("device",{}));const auto name=p.getProperty("name",{}).toString();
             if(binding&&deviceReady(*binding)&&!mcuInput(*binding)&&ProfileStore::validName(name)){
                 std::vector<Mapping> rows;

@@ -894,6 +894,7 @@ int main() {
     verifyNativeMidiScalarLease<armix::builtin_fx::ChannelCompressorProcessor>("threshold","ratio");
     verifyNativeMidiScalarLease<armix::builtin_fx::ChannelEqProcessor>("peq-1.frequency","peq-1.gain");
     verifyNativeMidiScalarLease<armix::builtin_fx::AutoDuckerProcessor>("threshold","depth");
+    verifyNativeMidiScalarLease<armix::builtin_fx::ChannelHarmonyProcessor>("wet","space");
     verifyAutoDuckerProcessor();
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
     verifyNativeLimiterRegistry();
