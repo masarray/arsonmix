@@ -44,6 +44,11 @@ public:
         if(candidate.upsert(m,conflict)!=Edit::ok)return {};
         return stage(std::move(candidate));
     }
+    std::optional<MappingTicket> stageRegistry(Registry candidate,uint64_t expected){
+        if(pending_||!session_||expected!=revision_||serial_==UINT64_MAX||revision_==UINT64_MAX)return {};
+        for(const auto& m:candidate.entries())if(!valid(m)||m.target.session!=session_)return {};
+        return stage(std::move(candidate));
+    }
     std::optional<MappingTicket> stageRemove(uint64_t id,uint64_t expected){
         if(pending_||!session_||expected!=revision_||serial_==UINT64_MAX||revision_==UINT64_MAX)return {};
         Registry candidate=accepted_;

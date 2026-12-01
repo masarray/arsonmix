@@ -2,6 +2,7 @@
 #pragma once
 #include "NativeMidiIo.h"
 #include "NativeMidiFeedback.h"
+#include "NativeMidiProfile.h"
 #include "../../engine/midi/MidiMixerScalar.h"
 namespace armix::midi {
 template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore,class FeedbackWorker=FeedbackIo> class BasicNativeMidiHost {
@@ -23,6 +24,12 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore,class Feedba
     Lane<DeviceWorker,DeviceJob,DeviceReply> device_;
     Lane<StoreWorker,StoreJob,StoreReply> disk_;
     FeedbackService<FeedbackWorker> feedback_;
+    Lane<ProfileStore,ProfileJob,ProfileReply> profileDisk_;
+    std::vector<juce::String> profileNames_;
+    bool profileBusy_=false,profileListed_=false;
+    juce::String profileRequest_;
+    uint64_t profileBinding_=0,profileContext_=0,profileSession_=0,profileRevision_=0;
+    std::optional<MappingTicket> profileApply_;
     std::vector<DeviceRow> devices_;
     Identities identities_;
     std::map<Key,Descriptor> targets_;
@@ -135,6 +142,10 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore,class Feedba
             if(result==CommitResult::stale&&loadedUuid_==wantedUuid_)(void)coordinator_.reconcile(session_,context_);
             const bool ok=result==CommitResult::applied||result==CommitResult::stale;
             if(ok){const auto before=fixedMapped_;rebuildFixed();if(bankMode_&&before!=fixedMapped_)coordinator_.invalidateBankedSources();}
+            if(profileApply_&&*profileApply_==*r->ticket){
+                profileApply_.reset();
+                if(result==CommitResult::applied&&loadedUuid_==wantedUuid_){bankMode_=true;bankPage_=0;bump();}
+            }
             note(ok?"Mapping saved.":"Mapping not saved. Previous assignment preserved.");
             ack(editRequest_,ok,message_);editRequest_.clear();
         }else if(r->uuid==wantedUuid_&&r->session==session_){
@@ -153,6 +164,27 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore,class Feedba
             }else note("MIDI mapping file unavailable. Existing file preserved.");
         }
         dirty_=true;
+    }
+    void collectProfiles(){
+        if(auto r=profileDisk_.take()){
+            profileBusy_=false;dirty_=true;
+            if(r->ok)profileNames_=std::move(r->names);
+            if(r->kind==ProfileJob::Kind::load){
+                const bool current=r->ok&&loaded_&&allowed_&&loadedUuid_==wantedUuid_&&
+                    profileSession_==session_&&profileContext_==context_&&profileRevision_==coordinator_.revision()&&
+                    !storeBusy_&&!coordinator_.ticket()&&deviceReady(profileBinding_)&&
+                    std::none_of(r->rows.begin(),r->rows.end(),[&](const Mapping& m){return int(m.source.channel)==feedback_.reservedChannel();});
+                if(current)if(auto t=coordinator_.applyProfile(r->rows,profileBinding_,profileRevision_)){
+                    profileApply_=t;editRequest_=profileRequest_;profileRequest_.clear();
+                    coordinator_.fenceQueued(pump_.watermarks());savePending();return;
+                }
+                ack(profileRequest_,false,"Profile not applied. Check mapping conflicts or controller state.");
+            }else if(r->kind==ProfileJob::Kind::save)ack(profileRequest_,r->ok,r->ok?"Controller profile saved.":"Profile not saved. Choose a unique name.");
+            profileRequest_.clear();
+        }
+        if(!profileListed_&&!profileBusy_&&profileDisk_.submit(ProfileJob{ProfileJob::Kind::list,home_,{}, {}})){
+            profileListed_=true;profileBusy_=true;dirty_=true;
+        }
     }
     void savePending(){
         const auto t=coordinator_.ticket();
@@ -215,7 +247,7 @@ public:
         shutdown_=true;
         for(auto& d:devices_)if(d.inbox)d.inbox->closeAdmission();
         // Persistence and endpoint teardown own no ConsoleWindow references.
-        feedback_.shutdown();disk_.shutdown();device_.shutdown();
+        feedback_.shutdown();profileDisk_.shutdown();disk_.shutdown();device_.shutdown();
     }
     // Called from existing accepted console projection only, not MIDI ingress.
     template<class Engine> void observe(const juce::var& snapshot,Engine& engine){
@@ -340,6 +372,7 @@ public:
                 storeBusy_=true;dirty_=true;
             }
         }
+        collectProfiles();
         // Restore a previously mapped stable Windows interface once, using
         // the exact persisted identity. A missing/ambiguous fallback never
         // opens silently and a driver error never creates a retry storm.
@@ -428,6 +461,16 @@ public:
                     autoAttempted_.insert(it->id);queuedEnable_=DeviceJob{it->id,++generation_,it->info};enableRequest_=req;return;
                 }
             }
+        }else if((action=="profileSave"||action=="profileLoad")&&loaded_&&allowed_&&loadedUuid_==wantedUuid_&&!profileBusy_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
+            const auto binding=parseToken(p.getProperty("device",{}));const auto name=p.getProperty("name",{}).toString();
+            if(binding&&deviceReady(*binding)&&ProfileStore::validName(name)){
+                std::vector<Mapping> rows;
+                if(action=="profileSave")for(const auto& m:coordinator_.accepted().entries())if(m.target.banked&&m.source.binding==*binding)rows.push_back(m);
+                if((action=="profileLoad"||!rows.empty())&&profileDisk_.submit(ProfileJob{action=="profileSave"?ProfileJob::Kind::save:ProfileJob::Kind::load,home_,name,std::move(rows)})){
+                    profileBusy_=true;profileRequest_=req;profileBinding_=*binding;profileSession_=session_;profileContext_=context_;profileRevision_=coordinator_.revision();dirty_=true;return;
+                }
+            }
+            err="Select an enabled controller and a valid banked profile.";
         }else if(action=="feedback"&&loaded_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
             const auto enabled=p.getProperty("enabled",{});
             if(enabled.isBool()&&!bool(enabled)&&feedback_.disable(req)){dirty_=true;return;}
@@ -485,6 +528,7 @@ public:
         put(feedback,"output",token(feedback_.output()));put(feedback,"channel",feedback_.reservedChannel());
         put(feedback,"ready",feedback_.ready());put(feedback,"active",feedback_.active());put(feedback,"message",feedback_.message().substring(0,128));
         put(o,"feedback",feedback);
+        juce::Array<juce::var> profiles;for(const auto& name:profileNames_)profiles.add(name);put(o,"profileNames",juce::var(profiles));put(o,"profileBusy",profileBusy_);
         put(o,"bankEnabled",bankMode_);put(o,"bankPage",int(bankPage_));put(o,"bankCount",int(bankCount()));
         put(o,"message",(!loaded_&&wantedUuid_.isEmpty()?juce::String("Save your mixer once to enable MIDI mapping."):message_).substring(0,128));
         if(loaded_)for(const auto& m:coordinator_.accepted().entries())

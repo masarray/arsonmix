@@ -290,6 +290,21 @@ int main(){
         r.note(127);r.tick();assert(r.e.sendOn&&r.e.writes==1);
         r.note(0);r.tick();r.e.destination=100;r.tick();r.note(127);r.tick();assert(r.e.writes==1); // no retarget
     }
+    // A reusable profile is explicitly rebound to an enabled controller;
+    // save/load never writes mixer controls or replaces fixed mappings.
+    {
+        Rig r(home);r.uuid="aaaaaaaa-cccc-4ccc-8ddd-eeeeeeeeeeee";r.e.surface=true;r.start();
+        auto p=object();put(p,"device",token(deviceBinding(info)));put(p,"name","Eight channel");r.cmd("profileSave",p);
+        r.until([&]{return r.view.getProperty("profileNames",{}).isArray()&&r.view.getProperty("profileNames",{}).getArray()->size()==1;});
+        assert(r.e.writes==0&&r.acks.back().getProperty("ok",false)==juce::var(true));
+    }
+    {
+        Rig r(home);r.uuid="aaaaaaaa-aaaa-4ccc-8ddd-eeeeeeeeeeee";r.e.surface=true;r.start();
+        r.until([&]{return r.view.getProperty("profileNames",{}).isArray()&&r.view.getProperty("profileNames",{}).getArray()->size()==1;});
+        auto p=object();put(p,"device",token(deviceBinding(info)));put(p,"name","Eight channel");r.cmd("profileLoad",p);
+        r.until([&]{return r.mappings()==1&&bool(r.view.getProperty("bankEnabled",false));});
+        assert(r.e.writes==0);r.cc(1);r.tick();assert(r.e.writes==1&&r.e.lastWrite==r.e.channel);
+    }
     // Isolated MIDI OUT worker: selection is explicit, actual sends are
     // acknowledged, repeated snapshots are coalesced, removed LED clears.
     {

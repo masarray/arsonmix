@@ -37,7 +37,10 @@
    thead.append(hr);const tbody=make("tbody");table.append(thead,tbody);tableWrap.append(table);
    const foot=make("footer","am-midi-foot"),relearn=make("button","am-midi-btn","Relearn"),remove=make("button","am-midi-btn","Remove");
    const hint=make("span","am-midi-hint","Select a mapping to edit");foot.append(hint,relearn,remove);
-   const bay=make("div","am-midi-bay"), registry=make("div","am-midi-registry");bay.append(deviceRow,learn,encoderRow,feedbackRow,notice);registry.append(tools,tableWrap);panel.append(bar,bay,registry,foot);host.append(panel);
+   const profileRow=make("div","am-midi-device-row"),profile=make("select","am-midi-select"),profileName=make("input","am-midi-select"),profileSave=make("button","am-midi-btn native-btn","Save"),profileLoad=make("button","am-midi-btn native-btn","Load");
+   profile.setAttribute("aria-label","Controller profile");profileName.setAttribute("aria-label","New profile name");profileName.placeholder="New profile";profileName.maxLength=48;profileName.style.maxWidth="110px";
+   profileRow.append(make("span","am-midi-legend","PROFILE"),profile,profileName,profileSave,profileLoad);
+   const bay=make("div","am-midi-bay"), registry=make("div","am-midi-registry");bay.append(deviceRow,learn,encoderRow,feedbackRow,profileRow,notice);registry.append(tools,tableWrap);panel.append(bar,bay,registry,foot);host.append(panel);
    for(const button of [enable,arm,cancel,relearn,remove])button.classList.add("native-btn");
    const rows=new Map();
    const opts=(el,items,chosen,placeholder)=>{
@@ -59,6 +62,13 @@
      status.dataset.ready=String(captureReady);
      enable.disabled=!!pending||!current?.connected||current.enabled;
      enable.textContent=current?.enabled?"Enabled":"Enable";
+     profileRow.hidden=!Array.isArray(model.profileNames);
+     const profilePrevious=profile.value;profile.replaceChildren();const placeholder=make("option","","Select profile");placeholder.value="";profile.append(placeholder);
+     for(const name of model.profileNames??[]){const o=make("option","",name);o.value=name;profile.append(o);}
+     profile.value=profilePrevious;
+     const profileReady=!pending&&!model.profileBusy&&model.phase==="idle"&&!!current?.enabled;
+     profileSave.disabled=!profileReady||!/^[A-Za-z0-9 _-]{1,48}$/.test(profileName.value)||profileName.value.trim()!==profileName.value||!model.mappings.some(m=>m.device===device&&model.targets.some(t=>t.id===m.target&&t.bankSlot>0));
+     profileLoad.disabled=!profileReady||!profile.value;
      const fb=model.feedback;
      feedbackRow.hidden=!fb||(!fb.active&&!fb.outputs.length);
      const chosen=fb?.active?fb.output:output.value;opts(output,fb?.outputs??[],chosen,"Select MIDI output");
@@ -127,6 +137,9 @@
    enable.addEventListener("click",()=>send("enable",{device}),{signal});
    const learnPayload=p=>device?{...p,device}:p;
    const newMode=()=>({mode:Number(encoder.value)});
+   profile.addEventListener("change",render,{signal});profileName.addEventListener("input",render,{signal});
+   profileSave.addEventListener("click",()=>send("profileSave",{device,name:profileName.value}),{signal});
+   profileLoad.addEventListener("click",()=>send("profileLoad",{device,name:profile.value}),{signal});
    output.addEventListener("change",render,{signal});
    feedbackToggle.addEventListener("click",()=>send("feedback",model.feedback?.active?{enabled:false}:{enabled:true,device,output:output.value,channel:Number(feedbackChannel.value)}),{signal});
    bank.addEventListener("click",()=>send("bank",{enabled:!model.bankEnabled,page:model.bankPage??0}),{signal});
