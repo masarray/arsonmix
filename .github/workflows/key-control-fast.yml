@@ -5,6 +5,8 @@ on:
       - 'engine/builtin_fx/key_control/**'
       - 'engine/builtin_fx/KeyControlProcessor.h'
       - 'tests/key_control_core_test.cpp'
+      - 'tests/dynamic_latency_compensation_test.cpp'
+      - '.gitattributes'
       - 'tests/key_control_music_qualification.cpp'
       - 'tools/key-control/web/**'
       - 'scripts/stage_keycontrol_native.py'
@@ -31,6 +33,10 @@ jobs:
         run: |
           g++ -std=c++20 -O2 -DNDEBUG tests/key_control_core_test.cpp -o "$RUNNER_TEMP/key-control"
           "$RUNNER_TEMP/key-control"
+      - name: Real KeyControl PCM in native graph PDC and independent mic monitor
+        run: |
+          g++ -std=c++20 -O2 tests/dynamic_latency_compensation_test.cpp -o "$RUNNER_TEMP/key-control-pdc"
+          "$RUNNER_TEMP/key-control-pdc"
       - name: Player worker regression after scoped library change
         if: ${{ !cancelled() }}
         run: |
