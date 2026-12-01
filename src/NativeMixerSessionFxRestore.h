@@ -102,6 +102,15 @@ public:
                    juce::SHA256(state.bytes).toHexString()!=insert.sha256)
                     return "Missing or corrupt saved VST3 state";
             }
+            // Mixed old/new manifests can contain an absent ID before a
+            // later durable g5c-N. Reserve the entire durable namespace
+            // first; never relax duplicate-owner rejection in the bank.
+            std::unordered_set<std::string> durableIds;
+            for(const auto& insert:doc.inserts)if(insert.instanceId.isNotEmpty()) {
+                if(!durableIds.insert(insert.instanceId.toStdString()).second)
+                    return "Duplicate saved FX instance identity";
+                armix::mixer::LiveChannelFxGraph::FxInstance::reserveRestoredInstanceId(insert.instanceId);
+            }
             for(const auto& ch:doc.roster.channels()) {
                 Bank::Assignment lane;
                 lane.id=ch.id;lane.format=ch.format;

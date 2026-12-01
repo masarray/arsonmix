@@ -166,10 +166,10 @@ def exercise(browser,out,evidence,width,height):
         for(const p of props)if(sx[p]!==sy[p])diffs.push([s,p,sx[p],sy[p]]);
       }return diffs;}""")
     assert not parity,(width,height,parity)
-    assert page.locator(".sp-pad:visible").count()==8
+    assert page.locator(".sp-pad:visible").count()>=8
     assert page.locator(".sp-bank .sp-status").count()==0
     assert page.locator(".sp-pad-matrix").evaluate("e=>getComputedStyle(e).gridTemplateColumns.split(' ').length")==2
-    assert page.locator(".sp-pad-matrix").evaluate("e=>getComputedStyle(e).gridTemplateRows.split(' ').length")==4
+    assert page.locator(".sp-pad-matrix").evaluate("e=>getComputedStyle(e).gridTemplateRows.split(' ').length")>=4
     square=page.evaluate("""()=>{const g=document.querySelector('.sp-grid').getBoundingClientRect(),p=[...document.querySelectorAll('.sp-pad:not([hidden])')];
       const rects=p.map(e=>e.getBoundingClientRect()),size=rects[0].width;
       const faces=p.map(e=>e.querySelector('.sp-face').getBoundingClientRect());
@@ -179,12 +179,12 @@ def exercise(browser,out,evidence,width,height):
         faces:faces.every(r=>Math.abs(r.width-r.height)<.6&&r.width>0),
         contained:rects.every(r=>r.left>=g.left&&r.right<=g.right&&r.top>=g.top&&r.bottom<=g.bottom),
         centered:Math.abs((rects[0].left+rects[1].right)/2-(g.left+g.right)/2)<1 &&
-          Math.abs(rects[0].top-g.top-4)<1,
-        fit:Math.abs(size-Math.min((g.width-8-4)/2,(g.height-8-12)/4))<1};}""")
-    assert square["cols"]==2 and square["rows"]==4 and square["square"] and square["faces"] and square["contained"] and square["centered"] and square["fit"],(width,height,square)
+          Math.abs(rects[0].top-g.top-1)<1,
+        fit:Math.abs(size-Math.min((g.width-2-4)/2,(g.height-2-12)/4))<1 && rows.length===Math.min(8,Math.floor((g.height-2+4+.01)/(size+4)))};}""")
+    assert square["cols"]==2 and square["rows"]>=4 and square["square"] and square["faces"] and square["contained"] and square["centered"] and square["fit"],(width,height,square)
     pad=page.locator('.sp-pad[data-pad="0"]')
     pad.scroll_into_view_if_needed()
-    page.wait_for_function("""()=>{const e=document.querySelector('.sp-pad[data-pad="0"] .sp-emission');return e&&Math.abs(Number(getComputedStyle(e).opacity)-.86)<.01}""")
+    page.wait_for_function("""()=>{const e=document.querySelector('.sp-pad[data-pad="0"] .sp-emission');return e&&Math.abs(Number(getComputedStyle(e).opacity)-.1892)<.01}""")
     material=pad.evaluate("""e=>{const c=e.querySelector('.sp-cap'),f=e.querySelector('.sp-face'),l=e.querySelector('.sp-emission');
       return {aspect:e.offsetWidth/e.offsetHeight,gradient:getComputedStyle(l).backgroundImage,
         capShadow:getComputedStyle(c).boxShadow,faceShadow:getComputedStyle(f).boxShadow,
@@ -241,14 +241,17 @@ def exercise(browser,out,evidence,width,height):
     while not last.is_visible():
         assert next_page.is_enabled()
         next_page.click()
-    assert page.locator(".sp-pad:visible").count()==8
+    assert 1<=page.locator(".sp-pad:visible").count()<=square["rows"]*2
     assert abs(last.bounding_box()["width"]-square["size"])<1
     page.screenshot(path=str(evidence/f"mixer-page2-{width}.png"))
-    page.locator('.sp-pad[data-pad="8"]').click()
-    page8=page.evaluate("()=>window.__padActions.filter(a=>a.action==='soundPadTrigger').at(-1)")
-    assert page8["pad"]==8 and page8["generation"]=="9",page8
     last.click()
     assert page.evaluate("()=>window.__padActions.at(-1)") == dict(action="soundPadLoad",pad=15)
+    page8pad=page.locator('.sp-pad[data-pad="8"]')
+    while not page8pad.is_visible():
+        page.get_by_role('button',name='Previous pad page').click()
+    page8pad.click()
+    page8=page.evaluate("()=>window.__padActions.filter(a=>a.action==='soundPadTrigger').at(-1)")
+    assert page8["pad"]==8 and page8["generation"]=="9",page8
     prev_page=page.get_by_role("button",name="Previous pad page")
     while not pad.is_visible():
         assert prev_page.is_enabled()
@@ -296,8 +299,8 @@ def main():
     with tempfile.TemporaryDirectory() as tmp,sync_playwright() as p:
         out=Path(tmp)/"native";bundle.stage(out)
         browser=p.chromium.launch()
-        for width,height in [(1100,930),(1366,768),(900,700)]:
+        for width,height in [(1100,930),(1366,768),(900,700),(1666,896)]:
             exercise(browser,out,evidence,width,height)
         browser.close()
-    print("SoundPad assembled GUI: preserved channel/MAIN widths, 8 square pads (2x4), 16 assignments, stereo unity visual parity, material layers, trigger/ACK and empty-load PASS")
+    print("SoundPad assembled GUI: preserved channel/MAIN widths, adaptive two-column square pads, 16 assignments, stereo unity visual parity, material layers, trigger/ACK and empty-load PASS")
 if __name__=="__main__": main()

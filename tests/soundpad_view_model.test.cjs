@@ -17,3 +17,5 @@ assert.equal(vm.colorFor(empty.pads[0],0),vm.palette[0]);
 assert.equal(vm.accept(colored,{...state,revision:"9",pads:state.pads.map((p,i)=>i===0?{...p,color:"url(evil)"}:p)}),colored);
 assert.deepEqual(vm.switchIntent({...colored,fader:{...live.fader,mute:true}},"mute"),{action:"soundPadSwitch",channel:live.fader.channel,deviceEpoch:live.fader.deviceEpoch,graphRevision:live.fader.graphRevision,kind:"mute",enabled:false});
 assert.equal(vm.switchIntent(colored,"pfl"),null);
+
+assert.equal(vm.geometry(140,380).capacity,10);assert.equal(vm.geometry(140,275).capacity,8);assert.equal(vm.geometry(140,700).capacity,16);

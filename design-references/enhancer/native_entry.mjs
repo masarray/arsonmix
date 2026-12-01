@@ -4,17 +4,17 @@ const backend=window.__JUCE__?.backend;
 if(!backend?.emitEvent||!backend?.addEventListener)return;
 const catalog="armix.builtin.enhancer.v1";
 const keys=["channelId","deviceEpoch","graphRevision","instanceId","slot"];
-const same=(a,b)=>!!a&&!!b&&keys.every(k=>a[k]===b[k]);
+const same=(a,b)=>!!a&&!!b&&keys.every(k=>a[k]===b[k])&&(a.workspaceToken??"")===(b.workspaceToken??"");
 const id=v=>typeof v==="string"&&/^[1-9][0-9]{0,19}$/.test(v)&&BigInt(v)<=18446744073709551615n;
 const revision=v=>v==="0"||id(v);
 const validParams=p=>p&&["amount","bass","body","detail","width"].every(k=>Number.isFinite(p[k])&&p[k]>=0&&p[k]<=1)&&Number.isFinite(p.trimDb)&&p.trimDb>=-12&&p.trimDb<=6&&typeof p.smart==="boolean";
 function context(track,slot){
  const n=window.__ARMIX_NATIVE_M2__,view=n?.fxEditorState?.(),channelId=n?.nativeIdFor?.(track);
- if(!view?.admitted||view.retained||view.logical||!id(channelId)||!id(view.device?.epoch)||!id(view.graph?.revision)||!Number.isInteger(slot)||slot<0||slot>=8)return null;
+ if(!(view?.admitted||view?.logical)||view.retained||!id(channelId)||(!view.logical&&!id(view.device?.epoch))||!id(view.graph?.revision)||!Number.isInteger(slot)||slot<0||slot>=8)return null;
  const row=view.graph.channels?.find(c=>c.id===channelId),fx=row?.inserts?.[slot];
  if(!fx||fx.catalogId!==catalog||typeof fx.id!=="string"||!fx.id||typeof fx.bypassed!=="boolean"||typeof row.fxRackBypassed!=="boolean"||typeof view.raw?.globalFxBypassed!=="boolean")return null;
  const upstream=view.raw.globalFxBypassed||row.fxRackBypassed;
- return {binding:{channelId,deviceEpoch:view.device.epoch,graphRevision:view.graph.revision,instanceId:fx.id,slot},enabled:!upstream&&!fx.bypassed,canToggle:!upstream};
+ return {binding:{channelId,deviceEpoch:view.logical?"0":view.device.epoch,graphRevision:view.graph.revision,instanceId:fx.id,slot,...(view.logical?{workspaceToken:view.workspaceToken}:{})},enabled:!upstream&&!fx.bypassed,canToggle:!upstream};
 }
 const root=document.createElement("div");root.id="mxNativeEnhancerHost";root.hidden=true;
 Object.assign(root.style,{position:"fixed",left:"0",top:"0",width:"min(924px,calc(100vw - 36px))",zIndex:"9000"});document.body.append(root);
@@ -34,7 +34,7 @@ function open(track,slot){
  shadow.getElementById("close").addEventListener("click",()=>{if(!a.editor)close();});
  function current(){
   const c=context(track,slot);if(!c)return null;
-  return ["channelId","deviceEpoch","instanceId","slot"].every(k=>c.binding[k]===a.binding[k])?c:null;
+  return ["channelId","deviceEpoch","instanceId","slot","workspaceToken"].every(k=>c.binding[k]===a.binding[k])?c:null;
  }
  function request(action,extra={}){
   const c=current();if(!c)return null;
@@ -58,7 +58,7 @@ function open(track,slot){
   },
   send:(m,receive)=>{
    if(active!==a||a.write||!current()||!validParams(m.params))return false;
-   const req=request("nativeEnhancerSet",{command:{instance:m.identity.instanceId,epoch:m.identity.epoch,baseRevision:m.baseRevision,params:m.params}});
+   const req=request("nativeEnhancerSet",{command:{instance:m.identity.instanceId,epoch:m.identity.epoch,baseRevision:m.baseRevision,params:m.params,...(a.binding.workspaceToken?{stateHash:a.stateHash}:{})}});
    if(!req)return false;a.write={...req,local:m.requestId,receive};return true;
   }
  };
@@ -69,7 +69,7 @@ function open(track,slot){
   if(!current()||(a.write&&performance.now()-a.write.at>4000)||(a.read&&performance.now()-a.read.at>1500)){fault(a);return;}
   a.editor?.refreshPower();
   if(a.editor&&(!a.transport.powerState().enabled||performance.now()-a.lastMeter>350))a.editor.paintMeter(null);
-  if(!a.read&&!a.write){a.read=request("nativeEnhancerSnapshot",{includePresets:!a.editor});if(!a.read)fault(a);}
+  if(!a.read&&!a.write&&(!a.binding.workspaceToken||!a.editor)){a.read=request("nativeEnhancerSnapshot",{includePresets:!a.editor});if(!a.read)fault(a);}
  }
  a.timer=setInterval(tick,50);tick();return active===a;
 }
@@ -83,6 +83,7 @@ function receive(kind,p){
   return;
  }
  const s=p.snapshot;
+ if(a.binding.workspaceToken&&p.ok===true){if(typeof s?.stateHash!=="string"||!/^[0-9a-f]{64}$/.test(s.stateHash)){fault(a);return;}a.stateHash=s.stateHash;}
  if(kind==="ack"){
   a.write=null;
   if(p.ok!==true||!s||s.instance!==a.identity.instanceId||s.epoch!==a.identity.epoch||!revision(s.revision)||!validParams(s.params)){fault(a);return;}

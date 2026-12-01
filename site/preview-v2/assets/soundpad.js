@@ -32,13 +32,15 @@
  const glyphs={wave:'<path d="M3 10v4m4-9v14m5-16v18m5-14v10m4-7v4"/>',laugh:'<circle cx="12" cy="12" r="9"/><path d="M7 13q5 8 10 0zM7 9l2-1m6 0 2 1"/>',clap:'<path d="m6 12-3-4m6 1-2-6m5 5V2m3 7 2-5m-1 8 4-3q4 3-3 10-5 5-11 0l-3-4q-1-3 2-2l4 3"/>',horn:'<path d="M3 9h5l9-5v16l-9-5H3zm17-1q4 4 0 8"/>',bell:'<path d="M4 17h16l-3-4V9a5 5 0 0 0-10 0v4zm6 3h4"/>',star:'<path d="m12 2 3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1z"/>',heart:'<path d="M12 21 3 12C-2 4 7 0 12 7 17 0 26 4 21 12z"/>',drum:'<ellipse cx="12" cy="7" rx="9" ry="4"/><path d="M3 7v10q9 8 18 0V7M4 10l4 10 4-9 4 9 4-10"/>'};
  const svg=n=>'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">'+glyphs[n]+'</svg>';
  const pads=palette.map((color,i)=>{const b=document.createElement("button");b.type="button";b.className="sp-pad";b.dataset.pad=String(i);b.style.setProperty("--rgb",vm.rgb(color));b.innerHTML='<span class="sp-cap"><span class="sp-face"><span class="sp-emission"></span><span class="sp-glaze"></span><span class="sp-grain"></span><span class="sp-caption"><span class="sp-icon">'+svg("wave")+'</span><span class="sp-label">Pad '+(i+1)+'</span></span></span></span>';matrix.append(b);return b;});
- // Fixed two columns by four rows; keep all 16 assignments on two pages.
+ // Two columns; fit extra full rows before paging the same stable PadIds.
  const pager=document.createElement("div");pager.className="sp-pager";pager.innerHTML='<button type="button" aria-label="Previous pad page">‹</button><span>1 / 2</span><button type="button" aria-label="Next pad page">›</button><button type="button" data-op="stop" aria-description="Stop all samples" aria-label="Stop all samples">■</button><button type="button" data-op="dock" aria-label="'+(child?'Dock SoundPad':'Detach SoundPad')+'">'+(child?'⇥':'↗')+'</button><button type="button" data-op="close" aria-label="Close SoundPad">×</button>';
  const [prevPad,nextPad]=pager.querySelectorAll("button"),pageLabel=pager.querySelector("span");
- let padPage=0;const padCapacity=8;
+ let padPage=0,padCapacity=8;
  function drawPadPage(){const count=Math.ceil(pads.length/padCapacity);padPage=Math.max(0,Math.min(count-1,padPage));pads.forEach((b,i)=>{b.hidden=i<padPage*padCapacity||i>=(padPage+1)*padCapacity;});prevPad.disabled=padPage===0;nextPad.disabled=padPage===count-1;pageLabel.textContent=(padPage+1)+" / "+count;}
  prevPad.onclick=()=>{releaseAll();padPage--;drawPadPage();};nextPad.onclick=()=>{releaseAll();padPage++;drawPadPage();};
  panel.append(grid,pager);drawPadPage();
+ // Observe the grid content box, not viewport or fader size. No polling.
+ const padResize=new ResizeObserver(entries=>{const {width,height}=entries[0].contentRect;if(width<=0||height<=0)return;const g=vm.geometry(width,height,pads.length);if(!g.capacity)return;matrix.style.setProperty('--pad-size',g.size+'px');matrix.style.setProperty('--pad-rows',String(g.rows));if(g.capacity!==padCapacity){const anchor=padPage*padCapacity;padCapacity=g.capacity;padPage=Math.floor(anchor/padCapacity);drawPadPage();}});padResize.observe(grid);
  const lower=root.querySelector(".fader-section"),fader=lower.querySelector("input.fader"),readout=lower.querySelector(".fader-readout");
  fader.removeAttribute("data-field");fader.setAttribute("aria-label","SoundPad channel volume");fader.disabled=true;
  const switches=[...root.querySelectorAll(".switch-section .mx-hw-key")];
