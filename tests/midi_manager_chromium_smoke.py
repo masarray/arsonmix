@@ -28,7 +28,11 @@ with sync_playwright() as p:
             page.get_by_role("button",name=button,exact=True).click()
             expect(page.get_by_text("Mapping accepted by simulated host.")).to_be_visible()
         panel=page.locator(".am-midi-panel")
-        assert panel.evaluate("(el)=>getComputedStyle(el).backgroundColor")=="rgb(27, 43, 53)"
+        assert panel.evaluate("(el)=>getComputedStyle(el).backgroundColor")=="rgb(40, 43, 46)"
+        assert "repeating-linear-gradient" in panel.evaluate("(el)=>getComputedStyle(el).backgroundImage")
+        reset=page.get_by_role("button",name="Relearn",exact=True)
+        assert "119, 126, 131" in reset.evaluate("(el)=>getComputedStyle(el).backgroundImage") or reset.is_disabled()
+        assert page.get_by_role("button",name="Enabled",exact=True).evaluate("(el)=>getComputedStyle(el).opacity")=="1"
         assert page.get_by_role("button",name="Learn",exact=True).evaluate("(el)=>el.classList.contains('native-btn')")
         assert page.locator(".am-midi-head").evaluate("(el)=>el.getBoundingClientRect().height")==34
         rows=page.locator(".am-midi-table tbody tr")
@@ -39,6 +43,7 @@ with sync_playwright() as p:
         expect(rows).to_have_count(4)
         rows.first.click()
         expect(page.get_by_role("button",name="Relearn",exact=True)).to_be_enabled()
+        assert "119, 126, 131" in reset.evaluate("(el)=>getComputedStyle(el).backgroundImage")
         page.screenshot(path=str(output/f"manager-{width}-{dpr}.png"))
         panel.screenshot(path=str(output/f"floating-panel-{width}-{dpr}.png"))
         page.get_by_role("button",name="Disconnect / reconnect").click()

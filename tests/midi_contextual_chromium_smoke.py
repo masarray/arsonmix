@@ -143,6 +143,8 @@ def main():
         # Modeless workspace: header drag, whole-window containment, remount persistence.
         head=manager.locator(".am-midi-head")
         expect(head).to_have_css("height","34px")
+        assert "repeating-linear-gradient" in manager.locator(".am-midi-panel").evaluate("(el)=>getComputedStyle(el).backgroundImage")
+        assert "119, 126, 131" in manager.get_by_role("button",name="Learn",exact=True).evaluate("(el)=>getComputedStyle(el).backgroundImage") or manager.get_by_role("button",name="Learn",exact=True).is_disabled()
         before=manager.bounding_box()
         grip=head.bounding_box()
         page.mouse.move(grip["x"]+45,grip["y"]+12)

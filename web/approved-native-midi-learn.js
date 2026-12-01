@@ -39,12 +39,12 @@
    const style=make("style");style.textContent=
      "#armixMidiLearn[hidden],#armixMidiLearn [hidden], #armixMidiMenuCaption[hidden],#armixMidiLearnMode[hidden],#armixMidiManagerOpen[hidden],#armixMidiDirect[hidden]{display:none!important}"+
      "#armixMidiLearn{position:fixed;z-index:10029;width:278px;max-width:calc(100vw - 16px);box-sizing:border-box;background:#1b2b35;border:1px solid #637f8b;border-radius:5px;box-shadow:0 7px 20px #0008;color:#dce7eb;font:11px/1.35 'Segoe UI',Arial,sans-serif;overflow:hidden}"+
-     "#armixMidiLearn .am-midi-quick-head{height:30px;padding:0 8px;display:flex;align-items:center;justify-content:space-between;background:linear-gradient(#304653,#223844);border-bottom:1px solid #0d1921;font-size:10px;letter-spacing:.6px}"+
+     "#armixMidiLearn .am-midi-quick-head{height:30px;padding:0 8px;display:flex;align-items:center;justify-content:space-between;background:linear-gradient(#393e41,#1e2327);border-bottom:1px solid #090c0e;font-size:10px;letter-spacing:.6px}"+
      "#armixMidiLearn .am-midi-quick-close{border:0;background:transparent;color:#dcecf2;font-size:19px;width:25px;height:25px;cursor:pointer}"+
      "#armixMidiLearn .am-midi-quick-target{padding:7px 9px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#dce7eb}"+
      "#armixMidiLearn .am-midi-quick-status{margin:7px 8px;padding:7px 8px;min-height:27px;background:#0b1a22;border:1px solid #46606e;border-radius:2px;box-shadow:inset 0 2px 4px #0008;color:#a6edf0}"+
      "#armixMidiLearn .am-midi-quick-device{margin:0 8px 7px;width:calc(100% - 16px);height:25px;background:#101c24;border:1px solid #4b6675;color:#d5e7ef;font:inherit}"+
-     "#armixMidiLearn .am-midi-quick-enable{margin:0 8px 8px;width:calc(100% - 16px);height:27px}"+
+     "#armixMidiLearn .am-midi-quick-enable{margin:0 8px 8px;width:calc(100% - 16px);height:27px;border:1px solid #0b0d0f!important;border-radius:6px!important;background:linear-gradient(145deg,#777e83 0%,#4c5257 5%,#30363b 50%,#252a2f 95%)!important;box-shadow:inset 0 1px #d4d8db66,inset 1px 0 #ffffff22,inset -1px 0 #0007,inset 0 -3px #181c20,0 2px 3px #0008!important;color:#d9efeb!important;text-shadow:0 1px #000!important}"+
      ".am-midi-eligible{outline:1px solid #71b7c7!important;outline-offset:1px}"+
      ".am-midi-selected{outline:2px solid #a4f3ff!important;outline-offset:1px}"+
      /* Shared .tool owns all material, shape, font, height and interaction. */

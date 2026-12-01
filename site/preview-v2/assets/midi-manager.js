@@ -25,7 +25,7 @@
    const encoderRow=make("div","am-midi-device-row");encoderRow.append(make("span","am-midi-legend","MODE"),encoder);
    const bank=make("button","am-midi-btn native-btn","Bank"),prevBank=make("button","am-midi-btn native-btn","‹"),nextBank=make("button","am-midi-btn native-btn","›"),bankText=make("span","am-midi-hint","Fixed");
    bank.setAttribute("aria-label","Banked surface");prevBank.setAttribute("aria-label","Previous bank");nextBank.setAttribute("aria-label","Next bank");
-   encoderRow.append(bank,prevBank,bankText,nextBank);
+   const bankNav=make("div","am-midi-bank-nav");bankNav.append(bank,prevBank,bankText,nextBank);encoderRow.append(bankNav);
    const feedbackRow=make("div","am-midi-device-row"),output=make("select","am-midi-select"),feedbackChannel=make("select","am-midi-select"),feedbackToggle=make("button","am-midi-btn native-btn","LED ON");
    output.setAttribute("aria-label","MIDI feedback output");feedbackChannel.setAttribute("aria-label","Feedback-only MIDI channel");feedbackToggle.setAttribute("aria-label","Enable LED feedback");
    for(let i=0;i<16;i++){const o=make("option","","Ch "+(i+1));o.value=String(i);feedbackChannel.append(o);}feedbackChannel.value="15";
@@ -94,6 +94,7 @@
      prevBank.disabled=bank.disabled||!model.bankEnabled||!model.bankPage;
      nextBank.disabled=bank.disabled||!model.bankEnabled||(model.bankPage??0)+1>=model.bankCount;
      bankText.textContent=model.bankEnabled?String((model.bankPage??0)+1)+"/"+model.bankCount:"Fixed";
+     if(selected&&!vm.filter(model,query).some(m=>m.id===selected))selected="";
      const selectedTarget=model.targets.find(t=>t.id===target.value);
      const selectedMapping=model.mappings.find(m=>m.id===selected);
      const operation=selectedTarget?.operation||model.targets.find(t=>t.id===selectedMapping?.target)?.operation;
@@ -131,7 +132,7 @@
      if(!wanted.has(selected))selected="";
      remove.disabled=!!pending||!selected||model.phase!=="idle";
      const entry=model.mappings.find(m=>m.id===selected);
-     relearn.disabled=remove.disabled||!captureReady||!model.targets.some(t=>t.id===entry?.target&&t.admitted);
+     relearn.disabled=remove.disabled||!captureReady||!rangeOK()||!model.targets.some(t=>t.id===entry?.target&&t.admitted);
      hint.textContent=entry?vm.deviceName(model,entry)+" · "+entry.hardware+" → "+entry.label:"Select a mapping to edit";
    }
    function send(action,payload){
