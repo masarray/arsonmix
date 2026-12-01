@@ -9,7 +9,9 @@
  const style=document.createElement("link");style.rel="stylesheet";style.href=new URL("soundpad.css",base).href;document.head.append(style);
  const send=(action,extra={})=>{if(native)backend.emitEvent("arMixAction",{action,...extra});};
  let model=vm.empty(),opened=child,menuPad=-1,pressed=new Set(),pointerIds=new Map(),keys=new Set();
- const pending=new Map(),viewId=Date.now().toString(36)+(child?"f":"d");let serial=0,pendingTimer=null;
+ // Native dedup survives WebView reload; each view owns a unique request
+ // namespace even if the docked/desktop page starts in the same millisecond.
+ const pending=new Map(),viewId=Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,10)+(child?"f":"d");let serial=0,pendingTimer=null;
  function expirePending(){if(pendingTimer!==null){clearTimeout(pendingTimer);pendingTimer=null;}const now=performance.now();for(const [i,p] of pending)if(p.deadline<=now)pending.delete(i);if(pending.size)pendingTimer=setTimeout(expirePending,Math.max(1,Math.min(...[...pending.values()].map(p=>p.deadline))-now));paint();}
  function settlePending(){for(const [i,p] of pending)if(p.epoch!==model.epoch||(p.sequence&&BigInt(model.applied)>=BigInt(p.sequence))||(!p.sequence&&model.pads[i].lastTrigger!==p.lastTrigger))pending.delete(i);expirePending();}
  const root=document.createElement("aside");root.className="sp-bank";root.setAttribute("aria-label","ArSon SoundPad");root.hidden=!child;

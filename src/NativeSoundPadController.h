@@ -143,8 +143,12 @@ public:
             status_=next;engine_.soundPadCollect();changed();
         }
         const auto routed=engine_.soundPadCanTrigger();
-        if(routed!=routed_){if(!routed)engine_.soundPadStopAll();routed_=routed;changed();}
+        // Trigger admission is not transport intent. A transient routing
+        // fence or monitor interruption must not cancel existing samples.
+        // Explicit STOP/PANIC and device epochs already fence the runtime.
+        if(routed!=routed_){routed_=routed;changed();}
         const auto fader=engine_.soundPadFaderState();
+        if(fader_.channel&&fader.channel!=fader_.channel)engine_.soundPadStopAll();
         if(!(fader==fader_)){fader_=fader;changed();}
         serviceSave();
     }

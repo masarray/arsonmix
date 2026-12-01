@@ -9451,8 +9451,10 @@ private:
     {
         auto action = args.getProperty ("action", {}).toString();
         if(action.startsWith("soundPad"))return handleSoundPad(action,args);
-        if(action=="audioSetup"||action=="audioDeviceApply"||action=="audioDriverPanel"||
-           action=="nativeMixerNewLive"||action=="nativeMixerNewOffline"||action=="nativeMixerFileOpen"||
+        // Merely opening Audio I/O, or applying an identical/rejected
+        // device configuration, must not stop an admitted SFX voice.
+        // Actual device lifecycle callbacks invalidate its PCM generation.
+        if(action=="nativeMixerNewLive"||action=="nativeMixerNewOffline"||action=="nativeMixerFileOpen"||
            action=="nativeMixerOpenArchive"||action=="routingDryShowRecall"||action=="routingDryShowRecover")
             engine_.soundPadStopAll();
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)

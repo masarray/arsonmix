@@ -89,6 +89,8 @@ def exercise(browser,out,evidence,width,height):
     page.wait_for_function("""()=>{const e=document.querySelector('.sp-pad[data-pad="0"] .sp-cap');return Math.abs(new DOMMatrixReadOnly(getComputedStyle(e).transform).m42-1.8)<.1}""")
     command=page.evaluate("()=>window.__padActions.filter(a=>a.action==='soundPadTrigger').at(-1)")
     assert command and command["pad"]==0 and command["epoch"]=="1" and command["generation"]=="1",command
+    assert command["requestId"].startswith("soundpad-trigger-") and len(command["requestId"])<=64
+    assert len(command["requestId"].split("-"))==5,command
     assert pad.get_attribute("aria-pressed")=="false", "Pointer state must not fabricate playback"
     page.screenshot(path=str(evidence/f"mixer-pressed-{width}.png"))
     page.mouse.up()
