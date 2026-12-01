@@ -25,6 +25,7 @@ struct FakeDevice {
 struct FakeFeedback {
     static inline std::atomic<unsigned> sends{0};
     static inline std::atomic<uint32_t> last{0};
+    static inline std::atomic<unsigned> motorWords{0};
     static inline const DeviceIdentity info{"LED controller","fixture:output"};
     uint64_t opened=0;
     FeedbackReply failed(const FeedbackJob& j){FeedbackReply r;r.kind=j.kind;r.generation=j.generation;return r;}
@@ -34,7 +35,7 @@ struct FakeFeedback {
         else if(j.kind==FeedbackJob::Kind::open){opened=j.output;r.output=opened;}
         else if(j.kind==FeedbackJob::Kind::close){opened=0;}
         else if(j.kind==FeedbackJob::Kind::send&&j.fence->load()==j.generation){
-            r.output=opened;r.sent=j.words;for(auto word:j.words){last=word;++sends;}
+            r.output=opened;r.sent=j.words;for(auto word:j.words){last=word;++sends;if((word&0xf0u)==0xe0u)++motorWords;}
         }else r.ok=false;
         return r;
     }
@@ -142,7 +143,7 @@ static juce::var snapshot(Engine& e){
     put(o,"graph",g);put(o,"device",d);put(o,"mixerSession",s);return o;
 }
 struct Rig {
-    BasicNativeMidiHost<FakeDevice> host;
+    BasicNativeMidiHost<FakeDevice,MappingStore,FakeFeedback> host;
     Engine e;juce::String uuid="11111111-2222-4333-8444-555555555555";
     uint64_t now=1,workspace=1,serial=0;bool allowed=true,hold=false;
     juce::var view;std::vector<juce::var> acks;
@@ -183,6 +184,7 @@ struct Rig {
         auto p=object();put(p,"target",target(op));cmd("learn",p);until([&]{return phase("armed");});
     }
     void cc(uint8_t value){auto q=FakeDevice::current.load();const uint8_t bytes[]{0xb0,7,value};assert(q&&q->capture(bytes,3));}
+    void packet(uint8_t status,uint8_t a,uint8_t b){auto q=FakeDevice::current.load();const uint8_t bytes[]{status,a,b};assert(q&&q->capture(bytes,3));}
     void note(uint8_t value){auto q=FakeDevice::current.load();const uint8_t bytes[]{0x90,48,value};assert(q&&q->capture(bytes,3));}
     void start(){
         cmd("list");
@@ -422,6 +424,24 @@ int main(){
         auto p=object();put(p,"device",token(deviceBinding(info)));put(p,"name","Eight channel");r.cmd("profileLoad",p);
         r.until([&]{return r.mappings()==1&&bool(r.view.getProperty("bankEnabled",false));});
         assert(r.e.writes==0);r.cc(1);r.tick();assert(r.e.writes==1&&r.e.lastWrite==r.e.channel);
+    }
+    // MCU short-message subset with a dedicated input and actual accepted
+    // readback. Motor/echo cannot write gain without a touch gesture.
+    {
+        Rig r(home);r.uuid="abcdefff-1234-4234-8234-abcdefabcdef";r.e.surface=true;r.start();
+        r.until([&]{const auto outputs=r.view.getProperty("feedback",{}).getProperty("outputs",{});return outputs.isArray()&&!outputs.getArray()->isEmpty();});
+        const auto initial=FakeFeedback::motorWords.load();
+        auto p=object();put(p,"enabled",true);put(p,"device",token(deviceBinding(info)));put(p,"output",token(deviceBinding(FakeFeedback::info)));put(p,"protocol","mcu");r.cmd("feedback",p);
+        r.until([&]{return bool(r.view.getProperty("feedback",{}).getProperty("ready",false));});
+        r.until([&]{return FakeFeedback::motorWords.load()>initial;});
+        r.packet(0xe0,0,60);r.tick();assert(r.e.writes==0);
+        r.packet(0x90,0x68,127);r.packet(0xe0,0,60);r.tick();assert(r.e.writes==1&&r.e.lastWrite==r.e.channel);
+        r.packet(0x90,0x2f,127);r.tick();assert(int(r.view.getProperty("bankPage",0))==1);
+        r.packet(0xe0,0,70);r.tick();assert(r.e.writes==1);
+        r.packet(0x80,0x68,0);r.packet(0x90,0x68,127);r.packet(0xe0,0,70);r.tick();assert(r.e.writes==2&&r.e.lastWrite==8);
+        r.packet(0x80,0x68,0);r.tick();r.packet(0xe0,0,80);r.tick();assert(r.e.writes==2);
+        put(p,"enabled",false);r.cmd("feedback",p);r.until([&]{return !bool(r.view.getProperty("feedback",{}).getProperty("active",true));});
+        FakeFeedback::sends.store(0);FakeFeedback::last.store(0);
     }
     // Isolated MIDI OUT worker: selection is explicit, actual sends are
     // acknowledged, repeated snapshots are coalesced, removed LED clears.

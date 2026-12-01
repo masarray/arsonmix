@@ -56,6 +56,8 @@ public:
 // count and time slice; check generation loss before final scalar flush.
 // Port operations are required to be bounded/cheap; a blocking native
 // dispatcher would violate the host integration contract.
+template<class P,class=void>struct HasSurfacePacket:std::false_type{};
+template<class P>struct HasSurfacePacket<P,std::void_t<decltype(std::declval<P&>().surfacePacket(std::declval<const Packet&>(),uint64_t{}))>>:std::true_type{};
 class EndpointPump final {
     std::array<std::shared_ptr<EndpointInbox>,16> ports_{};
     size_t cursor_=0;
@@ -123,6 +125,7 @@ public:
             if(!packet){++empty;continue;}
             empty=0;++result.events;
             if(!p->ready())continue;
+            if constexpr(HasSurfacePacket<Port>::value)if(port.surfacePacket(*packet,monotonicMs))continue;
             // Explicit feedback-only channel is not a performance or Learn
             // input. No echo can mutate a target through this channel.
             if(feedbackChannel>=0&&int(packet->status&15)==feedbackChannel)continue;

@@ -34,9 +34,11 @@
    const follow=make("button","am-midi-btn native-btn","Follow");follow.hidden=true;follow.setAttribute("aria-label","Follow mixer selection");
    surfaceRow.append(make("span","am-midi-legend","LAYER"),surface,useSelected,follow,unpinFx);
    const feedbackRow=make("div","am-midi-device-row"),output=make("select","am-midi-select"),feedbackChannel=make("select","am-midi-select"),feedbackToggle=make("button","am-midi-btn native-btn","LED ON");
+   const protocol=make("select","am-midi-select");protocol.setAttribute("aria-label","MIDI feedback protocol");
+   for(const [v,label] of [["leds","LED"],["cc","LED + CC"],["mcu","MCU"]]){const o=make("option","",label);o.value=v;protocol.append(o);}
    output.setAttribute("aria-label","MIDI feedback output");feedbackChannel.setAttribute("aria-label","Feedback-only MIDI channel");feedbackToggle.setAttribute("aria-label","Enable LED feedback");
    for(let i=0;i<16;i++){const o=make("option","","Ch "+(i+1));o.value=String(i);feedbackChannel.append(o);}feedbackChannel.value="15";
-   feedbackRow.append(make("span","am-midi-legend","LED OUT"),output,feedbackChannel,feedbackToggle);
+   feedbackRow.append(make("span","am-midi-legend","MIDI OUT"),protocol,output,feedbackChannel,feedbackToggle);
    const notice=make("div","am-midi-notice");notice.setAttribute("role","status");notice.setAttribute("aria-live","polite");
    const tools=make("div","am-midi-tools"), search=make("input","am-midi-search");search.type="search";search.placeholder="Find mapping…";search.setAttribute("aria-label","Find mapping");
    const count=make("span","am-midi-count");tools.append(make("span","am-midi-section-label","ASSIGNMENTS"),search,count);
@@ -72,7 +74,8 @@
      else if(!d)device="";
      opts(dev,model.devices.map(x=>({...x,label:x.label+" · "+(!x.connected?"Disconnected":x.enabled?"Ready":"Detected")})),device,"Any enabled controller");
      const current=model.devices.find(x=>x.id===device);
-     const captureReady=device?!!(current?.connected&&current.enabled):model.devices.some(x=>x.connected&&x.enabled);
+     const mcuInput=model.feedback?.protocol==="mcu"?model.feedback.input:null;
+     const captureReady=device?!!(current?.connected&&current.enabled&&device!==mcuInput):model.devices.some(x=>x.connected&&x.enabled&&x.id!==mcuInput);
      status.textContent=current?(current.connected?(current.enabled?"Ready":"Detected"):"Disconnected"):captureReady?"Any ready":"No device";
      status.dataset.ready=String(captureReady);
      enable.disabled=!!pending||!current?.connected||current.enabled;
@@ -85,16 +88,19 @@
      profileSave.disabled=!profileReady||!/^[A-Za-z0-9 _-]{1,48}$/.test(profileName.value)||profileName.value.trim()!==profileName.value||!model.mappings.some(m=>m.device===device&&model.targets.some(t=>t.id===m.target&&(t.bankSlot>0||t.selectedScope===true||t.focusedScope===true)));
      profileLoad.disabled=!profileReady||!profile.value;
      const fb=model.feedback;
+     if(fb?.active&&fb.protocol)protocol.value=fb.protocol;
+     protocol.disabled=!!pending||!!fb?.active;
+     const mcuMode=protocol.value==="mcu";
      feedbackRow.hidden=!fb||(!fb.active&&!fb.outputs.length);
      const chosen=fb?.active?fb.output:output.value;opts(output,fb?.outputs??[],chosen,"Select MIDI output");
      output.disabled=!!pending||!!fb?.active;
      if(fb?.active&&fb.channel>=0)feedbackChannel.value=String(fb.channel);
-     feedbackChannel.disabled=!!pending||!!fb?.active;
+     feedbackChannel.disabled=!!pending||!!fb?.active||mcuMode;feedbackChannel.hidden=mcuMode;
      feedbackToggle.disabled=!!pending||model.phase!=="idle"||(fb?.active?!fb.ready:(!output.value||!current?.enabled));
-     feedbackToggle.textContent=fb?.active?"LED OFF":"LED ON";
-     feedbackToggle.setAttribute("aria-label",fb?.active?"Disable LED feedback":"Enable LED feedback");
+     feedbackToggle.textContent=fb?.active?"OFF":mcuMode?"MCU ON":protocol.value==="cc"?"CC ON":"LED ON";
+     feedbackToggle.setAttribute("aria-label",fb?.active?"Disable MIDI feedback":mcuMode?"Enable MCU touch motors":protocol.value==="cc"?"Enable CC value feedback":"Enable LED feedback");
      feedbackToggle.classList.toggle("on",!!fb?.ready);
-     feedbackRow.setAttribute("aria-label","Generic LED feedback · reserve a channel with no input mappings");
+     feedbackRow.setAttribute("aria-label",mcuMode?"MCU touch motors · dedicated input · hands off on enable":"Feedback · reserve a channel with no input mappings");
      const remembered=target.value;opts(target,model.targets,remembered,"Select mixer control");
      bank.disabled=!!pending||model.phase!=="idle"||!model.bankCount;
      bank.setAttribute("aria-pressed",String(!!model.bankEnabled));bank.classList.toggle("on",!!model.bankEnabled);
@@ -105,7 +111,7 @@
      const pinned=!!model.focusedFxLabel;
      opts(surface,[{id:"0",label:pinned?"FX · "+model.focusedFxLabel:"Fixed controls"},...(model.surfaceChannels??[])],model.selectedChannel??"0","Select channel");
      unpinFx.hidden=!pinned;unpinFx.disabled=!!pending||model.phase!=="idle";
-     surface.disabled=!!pending||model.phase!=="idle"||!model.surfaceChannels?.length;
+     surface.disabled=!!pending||model.phase!=="idle"||!model.surfaceChannels?.length||(fb?.active&&fb.protocol==="mcu");
      useSelected.hidden=typeof transport.selectedChannel!=="function";
      useSelected.disabled=surface.disabled;
      follow.hidden=typeof model.followSelection!=="boolean"||typeof transport.selectedChannel!=="function";
@@ -117,7 +123,7 @@
      const selectedMapping=model.mappings.find(m=>m.id===selected);
      const operation=selectedTarget?.operation||model.targets.find(t=>t.id===selectedMapping?.target)?.operation;
      fxBrowse.hidden=operation!=="SET_FX_SLOT_BYPASS";fxBrowse.disabled=!!pending||model.phase!=="idle"||!selectedTarget?.admitted;
-     pinFx.hidden=model.focusFx!==true||operation!=="SET_FX_SLOT_BYPASS";pinFx.disabled=fxBrowse.disabled;
+     pinFx.hidden=model.focusFx!==true||operation!=="SET_FX_SLOT_BYPASS";pinFx.disabled=fxBrowse.disabled||(fb?.active&&fb.protocol==="mcu");
      shows.hidden=model.showBrowse!==true;shows.disabled=!!pending||model.phase!=="idle";
      const discrete=!!operation&&/(MUTE|SOLO|BYPASS|SEND_ENABLED|PARAMETER_TOGGLE|TRIGGER_SOUND_PAD|PLAYER_PLAY|PLAYER_PAUSE|PLAYER_STOP|PLAYER_NEXT|PANIC_MUTE|STREAM_ARM|STREAM_DISARM|SHOW_RECALL)$/.test(operation);
      encoder.disabled=!!pending||model.phase!=="idle"||discrete;
@@ -177,8 +183,8 @@
    profile.addEventListener("change",render,{signal});profileName.addEventListener("input",render,{signal});
    profileSave.addEventListener("click",()=>send("profileSave",{device,name:profileName.value}),{signal});
    profileLoad.addEventListener("click",()=>send("profileLoad",{device,name:profile.value}),{signal});
-   output.addEventListener("change",render,{signal});
-   feedbackToggle.addEventListener("click",()=>send("feedback",model.feedback?.active?{enabled:false}:{enabled:true,device,output:output.value,channel:Number(feedbackChannel.value)}),{signal});
+   output.addEventListener("change",render,{signal});protocol.addEventListener("change",render,{signal});
+   feedbackToggle.addEventListener("click",()=>send("feedback",model.feedback?.active?{enabled:false}:{enabled:true,device,output:output.value,channel:Number(feedbackChannel.value),...(protocol.value==="leds"?{}:{protocol:protocol.value})}),{signal});
    surface.addEventListener("change",()=>send("selectChannel",{channel:surface.value||"0"}),{signal});
    useSelected.addEventListener("click",()=>{const channel=transport.selectedChannel?.();if(!channel){notice.textContent="Select exactly one admitted mixer channel.";return;}send("selectChannel",{channel});},{signal});
    follow.addEventListener("click",()=>send("followSelection",{enabled:!model.followSelection,channel:model.followSelection?model.selectedChannel:(transport.selectedChannel?.()||"0")}),{signal});

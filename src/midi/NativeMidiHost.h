@@ -2,6 +2,7 @@
 #pragma once
 #include "NativeMidiIo.h"
 #include "NativeMidiFeedback.h"
+#include "../../engine/midi/MidiMcuSurface.h"
 #include "NativeMidiProfile.h"
 #include "../../engine/midi/MidiMixerScalar.h"
 namespace armix::midi {
@@ -24,6 +25,10 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore,class Feedba
     Lane<DeviceWorker,DeviceJob,DeviceReply> device_;
     Lane<StoreWorker,StoreJob,StoreReply> disk_;
     FeedbackService<FeedbackWorker> feedback_;
+    McuSurface mcu_;
+    uint64_t mainChannel_=0;
+    bool mcuInput(uint64_t binding)const noexcept{return feedback_.mcu()&&feedback_.input()==binding;}
+    void fenceMcu(){if(feedback_.mcu())for(const auto& f:pump_.watermarks())if(f.binding==feedback_.input())mcu_.fence(f.sequence);}
     std::shared_ptr<std::atomic<uint64_t>> fxFence_=std::make_shared<std::atomic<uint64_t>>(1);
     std::optional<Target> browseFx_;
 public:
@@ -94,7 +99,7 @@ private:
         if(acks_.size()<32)acks_.push_back(a);
     }
     void bump(){
-        ++context_;feedback_.invalidate();invalidateFx();browseFx_.reset();actions_.clear();panicQueued_=false;showQueued_=false;
+        ++context_;feedback_.invalidate();fenceMcu();invalidateFx();browseFx_.reset();actions_.clear();panicQueued_=false;showQueued_=false;
         if(loaded_) (void)coordinator_.changeContext(context_);
         coordinator_.setLayer(activeLayer());
         coordinator_.fenceQueued(pump_.watermarks());
@@ -224,6 +229,42 @@ private:
     // roster-wide live revision (which would reset unrelated pickup).
     template<class Engine> struct Port {
         BasicNativeMidiHost& host;Engine& engine;
+        Target mcuTarget(uint8_t strip,Param param)const noexcept{
+            if(strip==8)return {host.session_,host.mainChannel_,param};
+            return {host.session_,uint64_t(strip)+1,param,0,true};
+        }
+        bool surfacePacket(const Packet& packet,uint64_t now){
+            if(!host.mcuInput(packet.binding))return false;
+            const auto word=uint32_t(packet.status)|(uint32_t(packet.a)<<8)|(uint32_t(packet.b)<<16);
+            if(host.feedback_.echoExpected(word,now))return true;
+            const auto command=host.mcu_.receive(packet);if(!command)return true;
+            if(command->kind==McuKind::touch){if(host.feedback_.ready())host.feedback_.invalidate();return true;}
+            if(!host.feedback_.ready()||!host.allowed_||!host.bankMode_||host.coordinator_.phase()!=LearnPhase::idle)return true;
+            if(command->kind==McuKind::bank){
+                const auto count=host.bankCount();
+                if(command->value<0&&host.bankPage_){--host.bankPage_;host.bump();}
+                else if(command->value>0&&host.bankPage_+1<count){++host.bankPage_;host.bump();}
+                return true;
+            }
+            const auto param=command->kind==McuKind::fader?Param::fader:command->kind==McuKind::pan?Param::pan:command->kind==McuKind::mute?Param::mute:Param::solo;
+            const auto t=mcuTarget(command->strip,param);
+            if(!t.channel||(command->strip==8&&host.fixedMapped_.count(key(t))))return true;
+            const auto value=read(t);if(!value)return true;
+            const auto next=param==Param::fader?command->value:param==Param::pan?std::clamp(value->value+command->value,0.,1.):value->value>=.5?0.:1.;
+            (void)apply({t,host.context_,value->revision,packet.binding,packet.generation,next});
+            return true;
+        }
+        std::vector<uint32_t> mcuFeedback(){
+            std::vector<uint32_t> words;words.reserve(33);
+            for(uint8_t i=0;i<9;++i){
+                const auto f=mcuTarget(i,Param::fader);
+                if(host.mcu_.motorAllowed(i)&&f.channel&&(i!=8||!host.fixedMapped_.count(key(f))))if(auto a=read(f))words.push_back(mcuFaderWord(i,a->value));
+                if(i==8)continue;
+                if(auto a=read(mcuTarget(i,Param::pan)))words.push_back(mcuRingWord(i,a->value));
+                for(auto p:{Param::mute,Param::solo})if(auto a=read(mcuTarget(i,p)))words.push_back(mcuLedWord(i,p,a->value>=.5));
+            }
+            return words;
+        }
         bool trigger(Target t){
             auto* d=host.descriptor(t);
             if(!triggerParam(t.param)||!host.allowed_||!host.loaded_||!d||!d->admitted||host.panicQueued_||(host.showQueued_&&t.param!=Param::panic)||
@@ -325,6 +366,7 @@ public:
         // Deleted, unmapped targets cannot consume capacity forever. Keep
         // IDs for live controls, durable mappings and an in-flight edit.
         std::map<Key,juce::String> liveTargets;
+        mainChannel_=0;
         std::vector<uint64_t> orderedInputs;
         std::map<uint64_t,juce::String> names,surfaceChannels;
         const auto supported=cap.getProperty("supportedOps",{});const auto* ops=supported.getArray();
@@ -339,6 +381,7 @@ public:
             const auto channel=typename Engine::MidiChannelId{*id};
             const auto fresh=[&](const auto& s){return s&&s->epoch==epoch_&&s->graph==graph_&&s->roster==roster_;};
             if(role=="MAIN"){
+                mainChannel_=*id;
                 for(const auto& action:actions){
                     Target t{session_,*id,action.param,0,false,0,0,{},action.id,action.show};
                     if(triggerParam(t.param)&&valid(t))liveTargets.emplace(key(t),juce::String(action.label).substring(0,128));
@@ -482,6 +525,8 @@ public:
             }
         }
         collectProfiles();
+        // After touch knowledge is lost, require explicit MCU re-enable.
+        if(feedback_.mcu()&&feedback_.ready()&&(!allowed_||!deviceReady(feedback_.input()))) (void)feedback_.disable({});
         // Restore a previously mapped stable Windows interface once, using
         // the exact persisted identity. A missing/ambiguous fallback never
         // opens silently and a driver error never creates a retry storm.
@@ -497,7 +542,7 @@ public:
         if(!seedWanted&&loaded_&&loadedUuid_==wantedUuid_&&allowed_&&epoch_&&graph_&&roster_){
             // Readback is also fenced immediately by the actual producer,
             // not just the 12 Hz UI snapshot. No stale pending input survives.
-            if(e.dryRoutingLabEpoch()!=epoch_||e.outputArmRevision()!=graph_){bump();epoch_=graph_=roster_=0;}
+            if(e.dryRoutingLabEpoch()!=epoch_||e.outputArmRevision()!=graph_){if(feedback_.mcu()&&feedback_.ready())(void)feedback_.disable({});bump();epoch_=graph_=roster_=0;}
             else {
                 Port<Engine> port{*this,e};
                 const auto before=coordinator_.phase();
@@ -514,6 +559,7 @@ public:
                 }
             }
         }else {
+            if(feedback_.mcu()&&feedback_.ready())(void)feedback_.disable({});
             if(pump_.discard(now).fenced)note("MIDI controller disconnected or overloaded. Enable it again.");
         }
         if((coordinator_.phase()==LearnPhase::armed||coordinator_.phase()==LearnPhase::candidate)&&
@@ -521,14 +567,18 @@ public:
             (void)coordinator_.cancel();note("MIDI Learn timed out. Try again.");
         }
         savePending();
-        const auto reservedBefore=feedback_.reservedChannel();
+        const auto reservedBefore=feedback_.reservedChannel();const auto mcuBefore=feedback_.mcu();
         feedback_.tick(now,loaded_&&loadedUuid_==wantedUuid_&&allowed_&&epoch_&&graph_&&roster_&&
             coordinator_.phase()==LearnPhase::idle&&deviceReady(feedback_.input()),[&](uint64_t input,uint8_t channel){
-            Port<Engine> port{*this,e};std::map<uint16_t,uint32_t> unique;std::set<uint16_t> ambiguous;
-            for(const auto& m:coordinator_.accepted().entries())if(m.source.binding==input&&binary(m.target.param)&&!triggerParam(m.target.param)&&(!surfaceRelative(m.target)||layer(m.target)==activeLayer())){
+            Port<Engine> port{*this,e};
+            if(feedback_.mcu())return bankMode_?port.mcuFeedback():std::vector<uint32_t>{};
+            std::map<uint16_t,uint32_t> unique;std::set<uint16_t> ambiguous;
+            for(const auto& m:coordinator_.accepted().entries())if(m.source.binding==input&&!triggerParam(m.target.param)&&(!surfaceRelative(m.target)||layer(m.target)==activeLayer())&&(binary(m.target.param)||feedback_.mode()==FeedbackMode::cc)){
                 const auto value=port.read(m.target);
                 const bool bypass=m.target.param==Param::fxRackBypass||m.target.param==Param::fxSlotBypass||m.target.param==Param::globalFxBypass;
-                const auto word=feedbackWord(m.source,channel,value&&(bypass?value->value<.5:value->value>=.5));
+                const auto position=value?std::clamp((value->value-m.response.lower())/m.response.span(),0.,1.):0.;
+                const auto word=binary(m.target.param)?feedbackWord(m.source,channel,value&&(bypass?value->value<.5:value->value>=.5)):
+                    value&&m.source.family==Family::cc&&m.mode!=Mode::cc14?feedbackValueWord(m.source,channel,m.response.inverted?1.-position:position):0;
                 if(!word)continue;
                 const auto address=static_cast<uint16_t>(word&0xffffu);
                 if(!unique.emplace(address,word).second)ambiguous.insert(address);
@@ -537,7 +587,7 @@ public:
             for(const auto& [address,word]:unique)if(!ambiguous.count(address)&&words.size()<128)words.push_back(word);
             return words;
         });
-        if(reservedBefore>=0&&feedback_.reservedChannel()<0)coordinator_.fenceQueued(pump_.watermarks());
+        if((reservedBefore>=0&&feedback_.reservedChannel()<0)||(mcuBefore&&!feedback_.mcu()))coordinator_.fenceQueued(pump_.watermarks());
         if(auto complete=feedback_.takeCompletion())ack(complete->first,complete->second,feedback_.message());
         dirty_|=feedback_.takeDirty();
     }
@@ -593,7 +643,7 @@ public:
             }
         }else if((action=="profileSave"||action=="profileLoad")&&loaded_&&allowed_&&loadedUuid_==wantedUuid_&&!profileBusy_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
             const auto binding=parseToken(p.getProperty("device",{}));const auto name=p.getProperty("name",{}).toString();
-            if(binding&&deviceReady(*binding)&&ProfileStore::validName(name)){
+            if(binding&&deviceReady(*binding)&&!mcuInput(*binding)&&ProfileStore::validName(name)){
                 std::vector<Mapping> rows;
                 if(action=="profileSave")for(const auto& m:coordinator_.accepted().entries())if(surfaceRelative(m.target)&&m.source.binding==*binding)rows.push_back(m);
                 if((action=="profileLoad"||!rows.empty())&&profileDisk_.submit(ProfileJob{action=="profileSave"?ProfileJob::Kind::save:ProfileJob::Kind::load,home_,name,std::move(rows)})){
@@ -606,13 +656,22 @@ public:
             if(enabled.isBool()&&!bool(enabled)&&feedback_.disable(req)){dirty_=true;return;}
             const auto input=parseToken(p.getProperty("device",{})),output=parseToken(p.getProperty("output",{}));
             const auto channel=p.getProperty("channel",{});
-            if(enabled.isBool()&&bool(enabled)&&input&&output&&deviceReady(*input)&&channel.isInt()&&int(channel)>=0&&int(channel)<16){
+            const auto rawMode=p.getProperty("protocol",{});const auto mode=rawMode.isVoid()?juce::String("leds"):rawMode.toString();
+            const bool mcu=mode=="mcu",cc=mode=="cc";
+            if(enabled.isBool()&&bool(enabled)&&input&&output&&deviceReady(*input)&&(mcu||cc||mode=="leds")&&
+               (mcu?(allowed_&&epoch_&&graph_&&roster_&&bankCount()>0):channel.isInt()&&int(channel)>=0&&int(channel)<16)){
                 const auto used=std::any_of(coordinator_.accepted().entries().begin(),coordinator_.accepted().entries().end(),
-                    [&](const Mapping& m){return m.source.channel==int(channel);});
-                if(!used&&feedback_.configure(*input,*output,int(channel),req)){dirty_=true;return;}
-                err=used?"Feedback channel already has input mappings. Select another.":"MIDI output unavailable.";
+                    [&](const Mapping& m){return mcu?m.source.binding==*input:m.source.channel==int(channel);});
+                if(!used&&feedback_.configure(*input,*output,mcu?-1:int(channel),req,mcu?FeedbackMode::mcu:cc?FeedbackMode::cc:FeedbackMode::leds)){
+                    if(mcu){
+                        stopFollow();selectedChannel_=0;focusedFx_.reset();focusedLabel_.clear();bankMode_=true;bankPage_=0;bump();
+                        for(const auto& f:pump_.watermarks())if(f.binding==*input)mcu_.attach(f.binding,f.generation,f.sequence);
+                    }
+                    dirty_=true;return;
+                }
+                err=used?(mcu?"MCU requires a dedicated input with no Learn mappings.":"Feedback channel already has input mappings. Select another."):"MIDI output unavailable.";
             }
-        }else if(action=="followSelection"&&loaded_&&allowed_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
+        }else if(action=="followSelection"&&!feedback_.mcu()&&loaded_&&allowed_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
             const auto enabled=p.getProperty("enabled",{});
             const auto channel=parseToken(p.getProperty("channel",{}));
             if(enabled.isBool()&&channel&&(!*channel||surfaceChannels_.count(*channel))){
@@ -620,7 +679,7 @@ public:
                 else stopFollow();
                 bump();ok=true;note(followSelection_?"Following mixer selection.":"Channel selection pinned.");
             }
-        }else if(action=="focusFx"&&loaded_&&allowed_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
+        }else if(action=="focusFx"&&!feedback_.mcu()&&loaded_&&allowed_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
             if(auto id=parseToken(p.getProperty("target",{}))){
                 if(!*id){focusedFx_.reset();focusedLabel_.clear();bump();ok=true;note("FX focus unlocked.");}
                 else if(auto* d=descriptor(*id);d&&d->admitted&&d->target.param==Param::fxSlotBypass){
@@ -629,7 +688,7 @@ public:
                     ok=true;note("FX focus pinned. Select a parameter.");
                 }
             }
-        }else if(action=="selectChannel"&&loaded_&&allowed_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
+        }else if(action=="selectChannel"&&!feedback_.mcu()&&loaded_&&allowed_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
             const auto id=parseToken(p.getProperty("channel",{}));
             if(id&&(!*id||surfaceChannels_.count(*id))){
                 if(selectedChannel_!=*id||bankMode_||focusedFx_||followSelection_){selectedChannel_=*id;bankMode_=false;stopFollow();focusedFx_.reset();focusedLabel_.clear();bump();}
@@ -637,7 +696,7 @@ public:
             }
         }else if(action=="bank"&&loaded_&&allowed_&&!storeBusy_&&!coordinator_.ticket()&&coordinator_.phase()==LearnPhase::idle){
             const auto page=p.getProperty("page",{}),enabled=p.getProperty("enabled",{});
-            if(page.isInt()&&int(page)>=0&&size_t(int(page))<std::max(size_t{1},bankCount())&&enabled.isBool()){
+            if(page.isInt()&&int(page)>=0&&size_t(int(page))<std::max(size_t{1},bankCount())&&enabled.isBool()&&(!feedback_.mcu()||bool(enabled))){
                 bankMode_=bool(enabled);selectedChannel_=0;stopFollow();focusedFx_.reset();focusedLabel_.clear();bankPage_=size_t(int(page));bump();ok=true;note(bankMode_?"Bank selected.":"Fixed controls selected.");
             }
         }else if(action=="cancel"){
@@ -650,7 +709,7 @@ public:
                 else if(mapping)for(const auto& m:coordinator_.accepted().entries())if(m.id==*mapping){d=descriptor(m.target);replace=m.id;mode=m.mode;response=m.response;break;}
                 const auto rawDevice=p.getProperty("device",{});
                 const auto selected=parseToken(rawDevice);
-                const bool validSelection=rawDevice.isVoid()||(selected&&*selected&&deviceReady(*selected));
+                const bool validSelection=rawDevice.isVoid()?std::any_of(devices_.begin(),devices_.end(),[&](const auto& d){return deviceReady(d.id)&&!mcuInput(d.id);}):(selected&&*selected&&deviceReady(*selected)&&!mcuInput(*selected));
                 const auto rawMode=p.getProperty("mode",{});
                 const bool validMode=rawMode.isVoid()||(rawMode.isInt()&&int(rawMode)>=0&&int(rawMode)<=int(Mode::cc14));
                 if(!rawMode.isVoid()&&validMode)mode=static_cast<Mode>(int(rawMode));
@@ -686,7 +745,7 @@ public:
         juce::Array<juce::var> outputs;
         for(const auto& output:feedback_.outputs()){auto x=object();put(x,"id",token(output.id));put(x,"label",output.info.name.substring(0,128));outputs.add(x);}
         auto feedback=object();put(feedback,"outputs",juce::var(outputs));put(feedback,"input",token(feedback_.input()));
-        put(feedback,"output",token(feedback_.output()));put(feedback,"channel",feedback_.reservedChannel());
+        put(feedback,"protocol",feedback_.mcu()?"mcu":feedback_.mode()==FeedbackMode::cc?"cc":"leds");put(feedback,"output",token(feedback_.output()));put(feedback,"channel",feedback_.reservedChannel());
         put(feedback,"ready",feedback_.ready());put(feedback,"active",feedback_.active());put(feedback,"message",feedback_.message().substring(0,128));
         put(o,"feedback",feedback);
         juce::Array<juce::var> profiles;for(const auto& name:profileNames_)profiles.add(name);put(o,"profileNames",juce::var(profiles));put(o,"profileBusy",profileBusy_);

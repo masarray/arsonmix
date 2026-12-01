@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativeMidiIo.h"
-// Explicit, separate MIDI OUT worker. Generic LED feedback only. No motor
-// movement, guessed input/output pairing, SysEx or vendor/PCM calls.
+// Separate MIDI OUT worker; explicit LED/CC/MCU pairing, no SysEx or PCM calls.
 namespace armix::midi {
+enum class FeedbackMode { leds, cc, mcu };
 struct FeedbackOutput {uint64_t id=0;DeviceIdentity info;};
 struct FeedbackJob {
     enum class Kind {scan,open,send,close};
     Kind kind=Kind::scan;uint64_t output=0,generation=0;
     DeviceIdentity expected;std::vector<uint32_t> words;
     std::shared_ptr<std::atomic<uint64_t>> fence;
+    bool allowMotor=false;
 };
 struct FeedbackReply {
     FeedbackJob::Kind kind=FeedbackJob::Kind::scan;uint64_t generation=0,output=0;
@@ -19,6 +20,13 @@ inline uint32_t feedbackWord(Source source,uint8_t channel,bool on)noexcept{
     if(channel>=16||!valid(source)||source.family==Family::pitchBend)return 0;
     return uint32_t((source.family==Family::note?0x90:0xb0)|channel)|
         (uint32_t(source.number)<<8)|(uint32_t(on?127:0)<<16);
+}
+inline uint32_t feedbackValueWord(Source source,uint8_t channel,double value)noexcept{
+    if(channel>=16||!valid(source)||source.family!=Family::cc||!std::isfinite(value))return 0;
+    return uint32_t(0xb0|channel)|(uint32_t(source.number)<<8)|(uint32_t(std::lround(std::clamp(value,0.,1.)*127.))<<16);
+}
+inline uint16_t feedbackAddress(uint32_t word)noexcept{
+    return static_cast<uint16_t>((word&0xf0u)==0xe0u?word&255u:word&0xffffu);
 }
 class FeedbackIo {
 #if defined(_WIN32)
@@ -93,7 +101,7 @@ public:
             for(auto word:j.words){
                 if(!current()){r.ok=false;break;}
                 const auto status=word&0xf0u;
-                if((status!=0x90&&status!=0xb0)||((word>>8)&255u)>127||((word>>16)&255u)>127||
+                if((status!=0x90&&status!=0xb0&&!(j.allowMotor&&status==0xe0&&(word&15u)<=8))||((word>>8)&255u)>127||((word>>16)&255u)>127||
                    midiOutShortMsg(port_,word)!=MMSYSERR_NOERROR){
                     r.ok=false;(void)close();opened_=0;r.output=0;break;
                 }
@@ -110,7 +118,10 @@ template<class Worker=FeedbackIo> class FeedbackService {
     Lane<Worker,FeedbackJob,FeedbackReply> lane_;
     std::shared_ptr<std::atomic<uint64_t>> fence_=std::make_shared<std::atomic<uint64_t>>(1);
     std::vector<FeedbackOutput> outputs_;
-    std::map<uint16_t,uint8_t> sent_;
+    std::map<uint16_t,uint32_t> sent_;
+    std::vector<uint32_t> sending_;
+    std::map<uint32_t,uint64_t> echoes_;
+    FeedbackMode mode_=FeedbackMode::leds;
     uint64_t input_=0,output_=0,nextScan_=0,nextSend_=0,releaseAt_=0;
     int channel_=-1;
     bool busy_=false,ready_=false,openPending_=false,closePending_=false,dirty_=false;
@@ -118,7 +129,8 @@ template<class Worker=FeedbackIo> class FeedbackService {
     std::optional<std::pair<juce::String,bool>> completion_;
     bool submit(FeedbackJob::Kind kind,std::vector<uint32_t> words={}){
         if(busy_)return false;
-        if(!lane_.submit({kind,output_,fence_->load(std::memory_order_acquire),expected_,std::move(words),fence_}))return false;
+        if(kind==FeedbackJob::Kind::send)sending_=words;
+        if(!lane_.submit({kind,output_,fence_->load(std::memory_order_acquire),expected_,std::move(words),fence_,mode_==FeedbackMode::mcu})){sending_.clear();return false;}
         busy_=true;return true;
     }
 public:
@@ -126,16 +138,25 @@ public:
     uint64_t input()const noexcept{return input_;}
     uint64_t output()const noexcept{return output_;}
     int reservedChannel()const noexcept{return channel_;}
+    FeedbackMode mode()const noexcept{return mode_;}
+    bool mcu()const noexcept{return mode_==FeedbackMode::mcu;}
+    bool echoExpected(uint32_t word,uint64_t now)const noexcept{
+        if(!mcu())return false;
+        const auto it=echoes_.find(word);
+        return std::find(sending_.begin(),sending_.end(),word)!=sending_.end()||(it!=echoes_.end()&&now<=it->second);
+    }
     bool ready()const noexcept{return ready_;}
     bool active()const noexcept{return ready_||openPending_||closePending_;}
     bool takeDirty()noexcept{const auto d=dirty_;dirty_=false;return d;}
     juce::String message()const{return message_;}
-    void invalidate()noexcept{fence_->fetch_add(1,std::memory_order_acq_rel);nextSend_=0;}
-    bool configure(uint64_t input,uint64_t output,int channel,const juce::String& request){
-        if(active()||channel_>=0||!input||channel<0||channel>=16)return false;
+    void invalidate()noexcept{fence_->fetch_add(1,std::memory_order_acq_rel);nextSend_=0;
+        if(mcu())for(auto i=sent_.begin();i!=sent_.end();){if((i->first&0xf0u)==0xe0u)i=sent_.erase(i);else ++i;}
+    }
+    bool configure(uint64_t input,uint64_t output,int channel,const juce::String& request,FeedbackMode mode=FeedbackMode::leds){
+        if(active()||releaseAt_||channel_>=0||!input||(mode==FeedbackMode::mcu?channel!=-1:channel<0||channel>=16))return false;
         const auto it=std::find_if(outputs_.begin(),outputs_.end(),[&](const FeedbackOutput& row){return row.id==output;});
         if(it==outputs_.end())return false;
-        input_=input;output_=output;channel_=channel;expected_=it->info;request_=request;sent_.clear();
+        input_=input;output_=output;channel_=channel;mode_=mode;expected_=it->info;request_=request;sent_.clear();sending_.clear();echoes_.clear();
         openPending_=true;message_="Opening MIDI output…";dirty_=true;invalidate();return true;
     }
     bool disable(const juce::String& request){
@@ -152,12 +173,12 @@ public:
                 if(ready_&&r->output!=output_){ready_=false;closePending_=true;message_="MIDI output disconnected.";invalidate();}
             }else if(r->kind==FeedbackJob::Kind::open){
                 ready_=r->ok&&r->output==output_&&r->generation==fence_->load(std::memory_order_acquire);
-                openPending_=false;message_=ready_?"LED feedback ready.":"MIDI output unavailable.";
+                openPending_=false;message_=ready_?(mcu()?"MCU short-message surface ready.":mode_==FeedbackMode::cc?"CC value feedback ready.":"LED feedback ready."):"MIDI output unavailable.";
                 if(!ready_)closePending_=true;
                 completion_=std::make_pair(request_,ready_);request_.clear();
             }else if(r->kind==FeedbackJob::Kind::close){
-                closePending_=false;ready_=false;input_=output_=0;releaseAt_=now+250;sent_.clear();
-                message_=r->ok?"LED feedback off.":"MIDI output close failed.";
+                closePending_=false;ready_=false;output_=0;if(!mcu())input_=0;releaseAt_=now+250;sent_.clear();sending_.clear();
+                message_=r->ok?"MIDI feedback off.":"MIDI output close failed.";
                 if(request_.isNotEmpty()){completion_=std::make_pair(request_,r->ok);request_.clear();}
             }else if(r->kind==FeedbackJob::Kind::send){
                 if(r->generation==fence_->load(std::memory_order_acquire)){
@@ -165,22 +186,35 @@ public:
                 }
                 // Actual transmitted state matters even if the mixer context
                 // changed while the OS call was in flight. Reconcile next tick.
-                if(r->output==output_)for(auto word:r->sent)sent_[static_cast<uint16_t>(word&0xffffu)]=static_cast<uint8_t>(word>>16);
+                sending_.clear();
+                if(r->output==output_)for(auto word:r->sent){
+                    if(mcu())echoes_[word]=now+150;
+                    if((word&0xf0u)!=0xe0u||r->generation==fence_->load(std::memory_order_acquire))
+                        sent_[feedbackAddress(word)]=word;
+                }
             }
         }
-        if(releaseAt_&&now>=releaseAt_){releaseAt_=0;channel_=-1;dirty_=true;}
+        for(auto i=echoes_.begin();i!=echoes_.end();){if(now>i->second)i=echoes_.erase(i);else ++i;}
+        if(releaseAt_&&now>=releaseAt_){releaseAt_=0;channel_=-1;input_=0;mode_=FeedbackMode::leds;echoes_.clear();dirty_=true;}
         if(busy_)return;
         if(closePending_){(void)submit(FeedbackJob::Kind::close);return;}
         if(openPending_){(void)submit(FeedbackJob::Kind::open);return;}
         if(now>=nextScan_&&submit(FeedbackJob::Kind::scan)){nextScan_=now+1000;return;}
         if(!ready_||!permitted||now<nextSend_)return;
-        nextSend_=now+100;
-        auto desired=collect(input_,uint8_t(channel_));
-        std::map<uint16_t,uint8_t> current;
-        for(auto word:desired)if(word&&current.size()<128)current[static_cast<uint16_t>(word&0xffffu)]=static_cast<uint8_t>(word>>16);
+        nextSend_=now+(mcu()?33:100);
+        auto desired=collect(input_,uint8_t(std::max(0,channel_)));
+        std::map<uint16_t,uint32_t> current;
+        for(auto word:desired)if(word&&current.size()<128)current[feedbackAddress(word)]=word;
         std::vector<uint32_t> words;words.reserve(128);
-        for(const auto& [address,value]:sent_)if(value&&!current.count(address)&&words.size()<128)words.push_back(address);
-        for(const auto& [address,value]:current)if(words.size()<128&&(!sent_.count(address)||sent_[address]!=value))words.push_back(uint32_t(address)|(uint32_t(value)<<16));
+        for(auto i=sent_.begin();i!=sent_.end();){
+            const auto address=i->first;const auto word=i->second;
+            if(current.count(address)){++i;continue;}
+            // Absent motor/value target must not become a zero-position command.
+            if((address&0xf0u)==0xe0u||(mode_==FeedbackMode::cc&&(address&0xf0u)==0xb0u)){i=sent_.erase(i);continue;}
+            if((word>>16)&&words.size()<128)words.push_back(address);
+            ++i;
+        }
+        for(const auto& [address,word]:current)if(words.size()<128&&(!sent_.count(address)||sent_[address]!=word))words.push_back(word);
         if(!words.empty())(void)submit(FeedbackJob::Kind::send,std::move(words));
     }
 };
