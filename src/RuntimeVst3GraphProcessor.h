@@ -301,10 +301,14 @@ public:
     // timer/thread. Retry rate is bounded even for permanently broken DLLs.
     void serviceRecovery() {
         // AUDIO owns the offered mapping until its exact receipt, including
-        // latency recovery. Never invalidate a candidate in that interval.
+        // latency recovery. Keep its mapping pinned but continue supervision:
+        // a worker can die while the device has no callback to consume it.
         if(offeredToAudio_){
             const int receipt=receipt_.exchange(0,std::memory_order_acq_rel);
-            if(!receipt)return;
+            if(!receipt){
+                if(pending_&&!pending_->serviceMessageHealth())pending_->requestTermination();
+                return;
+            }
             offeredToAudio_=false;
             if(receipt==1){
                 active_->retireWithoutWait();
@@ -381,11 +385,13 @@ public:
             }
             return;
         }
-        if(fault()==Host::Fault::none){
-            if(active_->serviceMessageHealth())serviceEditorControl();
-            else abandonControlGeneration();
-            return;
+        if(fault()==Host::Fault::none&&active_->serviceMessageHealth()){
+            serviceEditorControl();return;
         }
+        // CONTROL liveness is authoritative even with no PCM callbacks
+        // (paused driver, offline capture, or a dead controller). Retire
+        // the generation, start its replacement without waiting for AUDIO,
+        // and keep the old mapping until exact adoption receipt.
         abandonControlGeneration();
         active_->requestTermination();
         // Persistent incompatible callbacks stay fail-silent without
@@ -523,7 +529,8 @@ private:
             discardLatencyCandidate();return;
         }
         if(pending_->shared()->latency.load(std::memory_order_acquire)==vendorLatency_&&
-           fault()!=Host::Fault::none&&!quantumMismatch_.load(std::memory_order_acquire)){
+           (fault()!=Host::Fault::none||active_->shared()->pcm.revoked())&&
+           !quantumMismatch_.load(std::memory_order_acquire)){
             offeredToAudio_=true;
             offered_.store(pending_->shared(),std::memory_order_release);
         }

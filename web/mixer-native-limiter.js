@@ -17,7 +17,7 @@ const style=doc.createElement("style");
 style.textContent=`
 @font-face{font-family:'Armix Limiter Inter';src:url('assets/limiter-InterVariable.woff2') format('woff2');font-weight:100 900;font-style:normal;font-display:swap}
 @font-face{font-family:'Armix Limiter Doto';src:url('assets/limiter-DotoVariable.woff2') format('woff2');font-weight:100 900;font-style:normal;font-display:swap}
-#mxNativeLimiter{--dial-size:78px;--lim-ui:'Armix Limiter Inter',Inter,'Segoe UI',sans-serif;--lim-digital:'Armix Limiter Doto',var(--lim-ui);--lim-dark-metal:linear-gradient(110deg,#080c0fe8,#10171be6 52%,#0a1013eb),url('assets/geq31-brushed-metal.jpg') center/auto 100%;--accent:#86e3d2;--amber:#edb27c;position:fixed;left:0;top:0;z-index:16000;width:min(780px,calc(100vw - 18px));max-height:calc(100vh - 12px);overflow:auto;box-sizing:border-box;color:#d8e0e2;font:700 11px/1.3 var(--lim-ui);border:1px solid #515b60;border-bottom-color:#080c0e;border-radius:6px;background:linear-gradient(112deg,#293135b8,#10171be8 49%,#20292dd9),url('assets/geq31-brushed-metal.jpg') center/auto 100%;box-shadow:0 12px 32px #0009,inset 0 1px #ffffff24,inset 0 -1px #000;isolation:isolate}
+#mxNativeLimiter{--dial-size:78px;--lim-ui:'Armix Limiter Inter',Inter,'Segoe UI',sans-serif;--lim-digital:'Armix Limiter Doto',var(--lim-ui);--lim-dark-metal:linear-gradient(110deg,#080c0fe8,#10171be6 52%,#0a1013eb),url('assets/geq31-brushed-metal.jpg') center/auto 100%;--accent:#86e3d2;--amber:#edb27c;position:fixed;left:0;top:0;z-index:9000;width:min(780px,calc(100vw - 18px));max-height:calc(100vh - 12px);overflow:auto;box-sizing:border-box;color:#d8e0e2;font:700 11px/1.3 var(--lim-ui);border:1px solid #515b60;border-bottom-color:#080c0e;border-radius:6px;background:linear-gradient(112deg,#293135b8,#10171be8 49%,#20292dd9),url('assets/geq31-brushed-metal.jpg') center/auto 100%;box-shadow:0 12px 32px #0009,inset 0 1px #ffffff24,inset 0 -1px #000;isolation:isolate}
 #mxNativeLimiter[hidden],#mxNativeLimiter [hidden]{display:none!important}
 #mxNativeLimiter *{box-sizing:border-box}
 #mxNativeLimiter .mx-lim-head{min-height:38px;display:flex;align-items:center;gap:7px;padding:3px 9px;border:0;background:var(--lim-dark-metal);box-shadow:0 2px 3px #0005;touch-action:none}
@@ -545,7 +545,7 @@ function close(){
 }
 $(".armix-builtin-fx-close").addEventListener("click",close);
 doc.addEventListener("visibilitychange",()=>{if(doc.hidden)close();});
-doc.addEventListener("keydown",e=>{if(e.key==="Escape"&&!panel.hidden&&!e.target.closest?.(".mx-fxp-form")&&panel.contains(doc.activeElement))close();});
+doc.addEventListener("keydown",e=>{if(!window.ArSonMixFxWorkspace&&e.key==="Escape"&&!panel.hidden&&!e.target.closest?.(".mx-fxp-form")&&panel.contains(doc.activeElement))close();});
 function tick(){
  if(!current||panel.hidden){close();return;}
  if(!syncLease()){notice("FX changed · reopen");close();return;}
@@ -624,7 +624,7 @@ window.ArSonMixNativeLimiter=Object.freeze({
   if(insert?.catalogId!==ID||!insert.id||!(v.admitted||v.logical))return false;
   current={track,slot,instanceId:insert.id};token="lim-"+crypto.randomUUID();dirty=true;selected=-1;pinned=false;
   panel.dataset.fxTrackId=String(track.id);panel.dataset.fxSlot=String(slot);
-  $(".mx-lim-channel").textContent=track.name||"Insert";panel.hidden=false;ensureLcdFont();notice("Reading native state…");paintControls();paintAnalysis(null);
+  $(".mx-lim-channel").textContent=track.name||"Insert";panel.hidden=false;window.ArSonMixFxWorkspace?.raise(panel);ensureLcdFont();notice("Reading native state…");paintControls();paintAnalysis(null);
   observer=new ResizeObserver(resize);observer.observe(canvas);resize();
   hiddenObserver=new MutationObserver(()=>{if(panel.hidden)close();});hiddenObserver.observe(panel,{attributes:true,attributeFilter:["hidden"]});
   timer=setInterval(tick,40);request();return true;

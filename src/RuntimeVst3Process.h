@@ -18,7 +18,7 @@ namespace armix::vst {
 // Actual VST3 worker transport. No device manager, secondary mixer, updater
 // or WebView in this process. This is not a privilege/security sandbox.
 struct RuntimeVst3Shared final {
-    static constexpr std::uint32_t protocol=0x41525836u;
+    static constexpr std::uint32_t protocol=0x41525837u;
     static constexpr std::size_t maxFrames=8192;
     enum Status : std::uint32_t { starting, ready, failed, stopped };
     std::uint32_t version=protocol,frames=0,minimumLatency=0;
@@ -111,7 +111,10 @@ public:
     RuntimeVst3Shared* shared() const noexcept {return transport_.shared();}
     bool running() const noexcept {return transport_.running();}
     bool ready() const noexcept {
-        return !terminationRequested_&&!controlExpired_&&running()&&shared()&&shared()->status.load(std::memory_order_acquire)==RuntimeVst3Shared::ready;
+        return !terminationRequested_&&!controlExpired_&&running()&&shared()&&
+            !shared()->pcm.workerRevoked.load(std::memory_order_acquire)&&
+            !shared()->stopRequested.load(std::memory_order_acquire)&&
+            shared()->status.load(std::memory_order_acquire)==RuntimeVst3Shared::ready;
     }
     // CONTROL polling only. A non-returning constructor/state restore is
     // bounded even before an audio owner exists.
@@ -128,7 +131,10 @@ public:
     void requestTermination() noexcept {
         if(terminationRequested_)return;
         terminationRequested_=true;
-        if(shared())shared()->stopRequested.store(1,std::memory_order_release);
+        if(auto* s=shared()){
+            s->pcm.workerRevoked.store(1,std::memory_order_release);
+            s->stopRequested.store(1,std::memory_order_release);
+        }
         transport_.requestTermination();
     }
     // CONTROL poll only. A stuck editor/controller may leave DSP alive.
@@ -244,7 +250,10 @@ public:
     // A stopped worker's mapping remains alive until this prepared owner
     // is retired. Never free it while the graph can still call render().
     bool stopWorker() noexcept {
-        if(shared())shared()->stopRequested.store(1,std::memory_order_release);
+        if(auto* s=shared()){
+            s->pcm.workerRevoked.store(1,std::memory_order_release);
+            s->stopRequested.store(1,std::memory_order_release);
+        }
         (void)transport_.waitForExit(200); // graceful vendor release or bounded job kill
         return transport_.stop();
     }
@@ -288,7 +297,10 @@ public:
     }
     ~RuntimeVst3Worker() override {
         stopTimer();
-        if(shared_)shared_->stopRequested.store(1,std::memory_order_release);
+        if(shared_){
+            shared_->pcm.workerRevoked.store(1,std::memory_order_release);
+            shared_->stopRequested.store(1,std::memory_order_release);
+        }
         if(dsp_.joinable())dsp_.join(); // child only; parent never joins vendor thread
         closeOwnedEditor(); // always before plugin release/destruction
         if(plugin_&&listening_)plugin_->removeListener(this);
@@ -447,6 +459,7 @@ private:
                 if(latencyRevoked())throw 1;
             }))std::this_thread::sleep_for(std::chrono::microseconds(100));
         }
+        shared_->pcm.workerRevoked.store(1,std::memory_order_release);
         finished_.store(true,std::memory_order_release);
     }
     // VST3 controller/state operations run on the worker message thread

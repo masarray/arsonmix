@@ -1144,3 +1144,15 @@ test('detached isolated latency state capture does not weaken live Show gate',()
  assert.ok(step.indexOf('RealtimeRenderPermit processorPermit')<step.indexOf('captureDetachedState(bytes)'));
  assert.ok(step.lastIndexOf('retainedCaptureCurrent(c)')>step.indexOf('captureDetachedState(bytes)'));
 });
+
+
+test('callback liveness precedes vendor queries and stalled render blocks automatic device inspection',()=>{
+ const watch=main.split('void observeNativeCallbackHeartbeat()')[1].split('void serviceWasapiDeviceContinuity()')[0];
+ assert.doesNotMatch(watch,/getCurrentAudioDevice\(\)|->isOpen\(/);
+ assert.match(watch,/const bool eligible=engine_\.directRouteAuthorized\(\)/);
+ assert.match(main,/if\(!deviceApply_\.busy\(\)\)observeNativeCallbackHeartbeat\(\);\s*servicePendingPhysicalBusPatch\(\);/);
+ for(const fn of ['serviceAsioMixerRestart','serviceWasapiDeviceContinuity','rememberVerifiedWasapiSetup']){
+  const body=main.split('void '+fn+'() {')[1];
+  assert.ok(body.indexOf('if(automaticDriverLifecycleBlocked())return;')<body.indexOf('getCurrentAudioDevice()'),fn);
+ }
+});

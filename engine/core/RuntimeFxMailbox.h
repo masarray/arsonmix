@@ -30,6 +30,13 @@ struct RuntimeFxMailbox final {
     std::array<Slot,2> slots{};
     // Sticky worker-owned revocation: changed vendor PDC cannot publish wet PCM.
     std::atomic<std::uint32_t> latencyChanged{0};
+    // CONTROL supervisor or exiting worker revokes this exact generation
+    // before termination. Independent of PCM callbacks and vendor latency.
+    std::atomic<std::uint32_t> workerRevoked{0};
+    bool revoked() const noexcept {
+        return workerRevoked.load(std::memory_order_acquire)!=0||
+               latencyChanged.load(std::memory_order_acquire)!=0;
+    }
 
     // Worker only. A hung DLL may retain this slot forever, but never owns
     // the parent PCM buffers. No exception crosses this process boundary.
@@ -40,12 +47,12 @@ struct RuntimeFxMailbox final {
             if(!slot.state.compare_exchange_strong(expected,processing,
                     std::memory_order_acquire,std::memory_order_relaxed))continue;
             bool ok=slot.frames>0 && slot.frames<=MaxFrames && slot.sequence!=0 &&
-                !latencyChanged.load(std::memory_order_acquire);
+                !revoked();
             if(ok)try {process(slot.left.data(),slot.right.data(),slot.frames);}
             catch(...) {ok=false;}
             // Central mailbox invariant: a revoked generation cannot issue a
             // successful receipt, including notifications during vendor DSP.
-            if(latencyChanged.load(std::memory_order_acquire))ok=false;
+            if(revoked())ok=false;
             slot.state.store(ok?ready:failed,std::memory_order_release);
             return true;
         }
@@ -97,8 +104,12 @@ public:
     // The private dry timeline continues across the replacement.
     bool replaceFaultedMailbox(Mailbox& fresh,std::uint32_t vendorLatency=0) noexcept {
         // A changed vendor latency requires the canonical graph/PDC reprepare.
+        // CONTROL can prepare a replacement while no PCM callbacks occur.
+        // Observe the old generation's revocation before checking the fault;
+        // do not require an extra callback to discard an already dead worker.
+        observeRevocation();
         if(invalid_||vendorLatency!=vendorLatency_||fault()==Fault::none||&fresh==mailbox_||
-           fresh.latencyChanged.load(std::memory_order_acquire))return false;
+           fresh.revoked())return false;
         for(auto& slot:fresh.slots)
             if(slot.state.load(std::memory_order_acquire)!=Mailbox::free)return false;
         mailbox_=&fresh;sequence_=1;warmupRemaining_=warmupBlocks();
@@ -132,8 +143,7 @@ public:
         typename Mailbox::Slot* wetSlot=nullptr;
         bool validReceipt=false;
         auto failure=Fault::none;
-        if(fault()==Fault::none&&mailbox_->latencyChanged.load(std::memory_order_acquire))
-            fault_.store(Fault::latencyChanged,std::memory_order_release);
+        observeRevocation();
         // Only the parent changes READY/FAILED to FREE. Never steal a
         // processing slot; cancellation of queued work uses CAS.
         if(fault()==Fault::none)for(auto& slot:mailbox_->slots) {
@@ -166,9 +176,8 @@ public:
         // PCM or a mere worker deadline/failure. Release only a parent-owned
         // READY slot; never reclaim a worker-owned PROCESSING slot.
         const auto revokeWet=[&]() noexcept {
-            if(!mailbox_->latencyChanged.load(std::memory_order_acquire))return;
-            if(fault()==Fault::none)
-                fault_.store(Fault::latencyChanged,std::memory_order_release);
+            observeRevocation();
+            if(fault()==Fault::none)return;
             if(wetSlot){
                 wetSlot->state.store(Mailbox::free,std::memory_order_release);
                 wetSlot=nullptr;
@@ -212,6 +221,15 @@ public:
         return {priming?Result::priming:wetSlot?Result::wet:Result::fallback,submitted};
     }
 private:
+    // AUDIO only. Never touch the worker's PROCESSING slot or reset the
+    // private aligned-dry history when a CONTROL generation is revoked.
+    void observeRevocation() noexcept {
+        if(fault()!=Fault::none)return;
+        if(mailbox_->workerRevoked.load(std::memory_order_acquire))
+            fault_.store(Fault::workerFailure,std::memory_order_release);
+        else if(mailbox_->latencyChanged.load(std::memory_order_acquire))
+            fault_.store(Fault::latencyChanged,std::memory_order_release);
+    }
     Mailbox* mailbox_;
     const std::uint32_t frames_;
     const Fallback fallback_;

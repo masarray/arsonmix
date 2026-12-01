@@ -135,6 +135,41 @@ int main(int argc,char** argv){
         std::cout<<"VENDOR_LATENCY_REVOKES_WET_WITH_OLD_PDC_PASS\n";
     }
     {
+        // A supervisor revocation while AUDIO is paused must reject
+        // old READY, and a fresh mapping can be adopted on the FIRST
+        // returning callback without resetting chronological dry history.
+        Box old,fresh,dead;Host host(old,64,Host::Fallback::alignedDry);
+        auto doublePcm=[](float* a,float* b,std::uint32_t n){
+            for(std::uint32_t i=0;i<n;++i){a[i]*=2.f;b[i]*=2.f;}
+        };
+        l.fill(.125f);r.fill(-.125f);
+        assert(host.render(l.data(),r.data(),64).submitted);
+        assert(old.tryProcess(doublePcm));
+        old.workerRevoked.store(1,std::memory_order_release);
+        dead.workerRevoked.store(1,std::memory_order_release);
+        assert(host.fault()==Host::Fault::none); // AUDIO has not observed it yet
+        assert(!host.replaceFaultedMailbox(dead));
+        assert(host.fault()==Host::Fault::workerFailure);
+        assert(host.replaceFaultedMailbox(fresh));
+        l.fill(.25f);r.fill(-.25f);
+        assert(host.render(l.data(),r.data(),64).submitted);
+        exact(l,.125f);exact(r,-.125f); // not old READY gain=.25
+        assert(fresh.tryProcess(doublePcm));
+        l.fill(.375f);r.fill(-.375f);
+        assert(host.render(l.data(),r.data(),64).result==Host::Result::wet);
+        exact(l,.5f);exact(r,-.5f);
+        // A worker revoked during DSP cannot publish a successful receipt.
+        assert(fresh.tryProcess([&](float*,float*,std::uint32_t){
+            fresh.workerRevoked.store(1,std::memory_order_release);
+        }));
+        l.fill(.5f);r.fill(-.5f);
+        const auto result=host.render(l.data(),r.data(),64);
+        assert(result.result==Host::Result::fallback&&!result.submitted);
+        assert(host.fault()==Host::Fault::workerFailure);
+        exact(l,.375f);exact(r,-.375f);
+        std::cout<<"SUPERVISOR_REVOKES_READY_AND_PREWARMS_WITHOUT_AUDIO_PASS\n";
+    }
+    {
         // Different callback partitions must produce sample-identical PCM
         // with one constant prepared PDC, including vendor latency and
         // aligned dry during a held worker and a subsequent replacement.
