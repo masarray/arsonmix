@@ -63,9 +63,9 @@
      enable.disabled=!!pending||!current?.connected||current.enabled;
      enable.textContent=current?.enabled?"Enabled":"Enable";
      profileRow.hidden=!Array.isArray(model.profileNames);
-     const profilePrevious=profile.value;profile.replaceChildren();const placeholder=make("option","","Select profile");placeholder.value="";profile.append(placeholder);
-     for(const name of model.profileNames??[]){const o=make("option","",name);o.value=name;profile.append(o);}
-     profile.value=profilePrevious;
+     const profileKey=JSON.stringify(model.profileNames??[]);
+     if(profile.dataset.key!==profileKey){const previous=profile.value;profile.replaceChildren();const placeholder=make("option","","Select profile");placeholder.value="";profile.append(placeholder);
+       for(const name of model.profileNames??[]){const o=make("option","",name);o.value=name;profile.append(o);}profile.value=previous;profile.dataset.key=profileKey;}
      const profileReady=!pending&&!model.profileBusy&&model.phase==="idle"&&!!current?.enabled;
      profileSave.disabled=!profileReady||!/^[A-Za-z0-9 _-]{1,48}$/.test(profileName.value)||profileName.value.trim()!==profileName.value||!model.mappings.some(m=>m.device===device&&model.targets.some(t=>t.id===m.target&&t.bankSlot>0));
      profileLoad.disabled=!profileReady||!profile.value;
@@ -136,7 +136,7 @@
    search.addEventListener("input",()=>{query=search.value;render();},{signal});
    enable.addEventListener("click",()=>send("enable",{device}),{signal});
    const learnPayload=p=>device?{...p,device}:p;
-   const newMode=()=>({mode:Number(encoder.value)});
+   const newMode=()=>Number(encoder.value)?{mode:Number(encoder.value)}:{};
    profile.addEventListener("change",render,{signal});profileName.addEventListener("input",render,{signal});
    profileSave.addEventListener("click",()=>send("profileSave",{device,name:profileName.value}),{signal});
    profileLoad.addEventListener("click",()=>send("profileLoad",{device,name:profile.value}),{signal});
