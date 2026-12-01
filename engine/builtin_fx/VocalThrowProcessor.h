@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "NativeMidiScalarOwner.h"
 #include "VocalThrow.h"
 #include "FxSpsc.h"
 #include "../core/RealtimeNativeFxControl.h"
@@ -14,7 +15,7 @@
 // enter the control->audio SPSC. Audio never posts a WebView event.
 namespace armix::builtin_fx {
 class VocalThrowProcessor final : public juce::AudioProcessor,
-                                  public armix::mixer::RealtimeNativeFxControl {
+                                  public armix::mixer::RealtimeNativeFxControl, public NativeMidiScalarOwner {
 public:
     static constexpr const char* catalogIdentity="armix.builtin.vocal-throw.v1";
     enum class CommandKind : std::uint8_t { settings, trigger };
@@ -135,7 +136,7 @@ public:
         const bool blockedTrigger=e.kind==CommandKind::trigger && bypassed_;
         // Settings are remembered while OFF; performance cues are not
         // scheduled into a stopped capture clock or revived on rack ON.
-        const bool applied=!expired&&!blockedTrigger &&
+        const bool applied=(!e.fence?!expired:e.fence->load(std::memory_order_acquire)==e.generation)&&!blockedTrigger &&
             (e.kind==CommandKind::settings?
                 core_.applyPrepared(e.prepared):core_.throwNow());
         (void)done_.push({e.id,e.prepared.settings,e.kind,applied,
@@ -178,14 +179,14 @@ public:
         gridRevision_.store(revision,std::memory_order_relaxed);
         gridVersion_.fetch_add(1,std::memory_order_release); // even, ready
     }
-    bool queueSettings(const VocalThrowSettings& settings,std::uint64_t id) noexcept {
-        if(!ready_||id==0)return false;
-        Edit e{};e.id=id;e.kind=CommandKind::settings;
+    bool queueSettings(const VocalThrowSettings& settings,std::uint64_t id,const std::atomic<uint64_t>* fence=nullptr,uint64_t generation=0) noexcept {
+        if(!ready_||id==0||(!fence&&midiPending()))return false;
+        Edit e{};e.id=id;e.kind=CommandKind::settings;e.fence=fence;e.generation=generation;
         if(!VocalThrow::prepareEdit(settings,rate_,e.prepared))return false;
         return trackControlEdit(commands_.push(e));
     }
     bool queueTrigger(std::uint64_t id) noexcept {
-        if(!ready_||id==0)return false;
+        if(!ready_||id==0||midiPending())return false;
         Edit e{};e.id=id;e.kind=CommandKind::trigger;
         return trackControlEdit(commands_.push(e));
     }
@@ -196,8 +197,41 @@ public:
     bool pollCompletion(Completion& out) noexcept {
         if(!done_.pop(out))return false;
         if(out.applied&&out.kind==CommandKind::settings)accepted_=out.settings;
-        return settleControlEdit(true);
+        (void)settleControlEdit(true);
+        if(settleMidiScalar(out.requestId,out.applied))return false;
+        return true;
     }
+    size_t midiCount()const noexcept override{return 10;}
+    bool midiNativeReady()const noexcept override{return isReady();}
+    bool midiNativeQuiescent()const noexcept override{return stateSnapshotQuiescent();}
+    std::optional<MidiScalarSpec> midiSpec(size_t i)const noexcept override{
+        static constexpr std::array<MidiScalarSpec,10> specs{{
+            {"wet","Wet",0,1,false,0},{"ducking","Ducking",0,1,false,0},
+            {"decay","Decay",.15,.9,false,0},{"bpm","BPM",60,200,false,0},
+            {"division","Division",0,3,false,4},{"repeats","Repeats",1,6,false,6},
+            {"capture","Capture",80,1500,true,0},{"silence","Silence",80,900,true,0},
+            {"threshold","Threshold",-65,-15,false,0},{"mode","Mode",0,2,false,3}
+        }};
+        return i<specs.size()?std::optional<MidiScalarSpec>{specs[i]}:std::nullopt;
+    }
+    double midiRaw(size_t i)const noexcept override{
+        const auto& s=accepted_;
+        switch(i){case 0:return s.wet;case 1:return s.ducking;case 2:return s.decay;case 3:return s.bpm;
+            case 4:return s.division;case 5:return s.repeats;case 6:return s.captureMs;case 7:return s.silenceMs;
+            case 8:return s.thresholdDb;case 9:return s.mode;default:return 0;}
+    }
+    void serviceMidiScalar()noexcept override{if(midiPending()){Completion ignored{};(void)pollCompletion(ignored);}}
+protected:
+    bool midiSubmit(size_t i,double raw,uint64_t request,const std::atomic<uint64_t>* fence,uint64_t generation)noexcept override{
+        if(!midiSpec(i))return false;
+        auto s=accepted_;
+        switch(i){case 0:s.wet=float(raw);break;case 1:s.ducking=float(raw);break;case 2:s.decay=float(raw);break;
+            case 3:s.bpm=float(raw);break;case 4:s.division=int(std::lround(raw));break;case 5:s.repeats=int(std::lround(raw));break;
+            case 6:s.captureMs=float(raw);break;case 7:s.silenceMs=float(raw);break;case 8:s.thresholdDb=float(raw);break;
+            case 9:s.mode=int(std::lround(raw));break;default:return false;}
+        return queueSettings(s,request,fence,generation);
+    }
+public:
     VocalThrowSettings acceptedSettings() const noexcept{return accepted_;}
     double acceptedSampleRate() const noexcept{return rate_;}
     unsigned observedThrowCount() const noexcept {
@@ -255,6 +289,7 @@ private:
         std::uint64_t id=0;
         CommandKind kind=CommandKind::settings;
         VocalThrow::PreparedEdit prepared{};
+        const std::atomic<uint64_t>* fence=nullptr;uint64_t generation=0;
     };
     VocalThrow core_{};
     FxSpsc<Edit,32> commands_{};

@@ -895,6 +895,10 @@ int main() {
     verifyNativeMidiScalarLease<armix::builtin_fx::ChannelEqProcessor>("peq-1.frequency","peq-1.gain");
     verifyNativeMidiScalarLease<armix::builtin_fx::AutoDuckerProcessor>("threshold","depth");
     verifyNativeMidiScalarLease<armix::builtin_fx::ChannelHarmonyProcessor>("wet","space");
+    verifyNativeMidiScalarLease<armix::builtin_fx::VocalThrowProcessor>("wet","ducking");
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+    verifyNativeMidiScalarLease<armix::builtin_fx::LimiterProcessor>("gain","ceiling");
+#endif
     verifyAutoDuckerProcessor();
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
     verifyNativeLimiterRegistry();
