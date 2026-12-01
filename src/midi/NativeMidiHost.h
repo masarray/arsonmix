@@ -10,9 +10,9 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore,class Feedba
         uint64_t id=0;Target target;juce::String label;
         bool admitted=false,seen=false;double last=0;uint64_t revision=1;
     };
-    using Key=std::tuple<uint64_t,Param,uint64_t,bool,uint64_t,uint64_t,FxIdentity>;
-    static Key key(Target t){return {t.channel,t.param,t.insert,t.banked,t.edge,t.destination,t.fx};}
-    static Target target(uint64_t session,const Key& k){return {session,std::get<0>(k),std::get<1>(k),std::get<2>(k),std::get<3>(k),std::get<4>(k),std::get<5>(k),std::get<6>(k)};}
+    using Key=std::tuple<uint64_t,Param,uint64_t,bool,uint64_t,uint64_t,FxIdentity,uint64_t>;
+    static Key key(Target t){return {t.channel,t.param,t.insert,t.banked,t.edge,t.destination,t.fx,t.actionId};}
+    static Target target(uint64_t session,const Key& k){return {session,std::get<0>(k),std::get<1>(k),std::get<2>(k),std::get<3>(k),std::get<4>(k),std::get<5>(k),std::get<6>(k),std::get<7>(k)};}
     static uint64_t insertToken(const juce::var& v){
         if(!v.isString())return 0;
         const auto s=v.toString();if(!s.startsWith("g5c-"))return 0;
@@ -26,6 +26,11 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore,class Feedba
     FeedbackService<FeedbackWorker> feedback_;
     std::shared_ptr<std::atomic<uint64_t>> fxFence_=std::make_shared<std::atomic<uint64_t>>(1);
     std::optional<Target> browseFx_;
+public:
+    struct PendingAction {Target target;uint64_t context=0,epoch=0,graph=0,roster=0;};
+private:
+    std::vector<PendingAction> actions_;
+    bool panicQueued_=false;
     void invalidateFx()noexcept{fxFence_->fetch_add(1,std::memory_order_acq_rel);}
     Lane<ProfileStore,ProfileJob,ProfileReply> profileDisk_;
     std::vector<juce::String> profileNames_;
@@ -62,8 +67,8 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore,class Feedba
         if(fixedMapped_.count(key(t)))return {};
         return t;
     }
-    static const char* op(Param p){switch(p){case Param::fader:return "SET_FADER";case Param::pan:return "SET_PAN";case Param::mute:return "SET_MUTE";case Param::solo:return "SET_SOLO";case Param::fxRackBypass:return "SET_FX_RACK_BYPASS";case Param::fxSlotBypass:return "SET_FX_SLOT_BYPASS";case Param::globalFxBypass:return "SET_GLOBAL_FX_BYPASS";case Param::inputTrim:return "SET_INPUT_GAIN";case Param::wireSum:return "SET_WIRE_SUM_GAIN";case Param::sendGain:return "SET_WIRE_GAIN";case Param::sendEnabled:return "SET_SEND_ENABLED";case Param::fxParameter:return "SET_FX_PARAMETER";case Param::fxParameterToggle:return "SET_FX_PARAMETER_TOGGLE";}return "";}
-    static const char* suffix(Param p){switch(p){case Param::fader:return "Fader";case Param::pan:return "Pan";case Param::mute:return "Mute";case Param::solo:return "Solo";case Param::fxRackBypass:return "FX Rack Power";case Param::fxSlotBypass:return "FX Insert Power";case Param::globalFxBypass:return "Global FX Power";case Param::inputTrim:return "Input Gain";case Param::wireSum:return "WIRE Sum Gain";case Param::sendGain:return "Send Level";case Param::sendEnabled:return "Send ON";case Param::fxParameter:return "FX Parameter";case Param::fxParameterToggle:return "FX Toggle";}return "";}
+    static const char* op(Param p){switch(p){case Param::fader:return "SET_FADER";case Param::pan:return "SET_PAN";case Param::mute:return "SET_MUTE";case Param::solo:return "SET_SOLO";case Param::fxRackBypass:return "SET_FX_RACK_BYPASS";case Param::fxSlotBypass:return "SET_FX_SLOT_BYPASS";case Param::globalFxBypass:return "SET_GLOBAL_FX_BYPASS";case Param::inputTrim:return "SET_INPUT_GAIN";case Param::wireSum:return "SET_WIRE_SUM_GAIN";case Param::sendGain:return "SET_WIRE_GAIN";case Param::sendEnabled:return "SET_SEND_ENABLED";case Param::fxParameter:return "SET_FX_PARAMETER";case Param::fxParameterToggle:return "SET_FX_PARAMETER_TOGGLE";case Param::soundPadTrigger:return "TRIGGER_SOUND_PAD";case Param::playerPlay:return "PLAYER_PLAY";case Param::playerPause:return "PLAYER_PAUSE";case Param::playerStop:return "PLAYER_STOP";case Param::playerNext:return "PLAYER_NEXT";case Param::panic:return "PANIC_MUTE";}return "";}
+    static const char* suffix(Param p){switch(p){case Param::fader:return "Fader";case Param::pan:return "Pan";case Param::mute:return "Mute";case Param::solo:return "Solo";case Param::fxRackBypass:return "FX Rack Power";case Param::fxSlotBypass:return "FX Insert Power";case Param::globalFxBypass:return "Global FX Power";case Param::inputTrim:return "Input Gain";case Param::wireSum:return "WIRE Sum Gain";case Param::sendGain:return "Send Level";case Param::sendEnabled:return "Send ON";case Param::fxParameter:return "FX Parameter";case Param::fxParameterToggle:return "FX Toggle";case Param::soundPadTrigger:return "SoundPad";case Param::playerPlay:return "Player Play";case Param::playerPause:return "Player Pause";case Param::playerStop:return "Player Stop";case Param::playerNext:return "Player Next";case Param::panic:return "PANIC · Stop all output";}return "";}
     static const char* phase(LearnPhase p){switch(p){case LearnPhase::armed:return "armed";case LearnPhase::candidate:return "candidate";case LearnPhase::pending:return "pending";default:return "idle";}}
     void note(const juce::String& msg){message_=msg;dirty_=true;}
     void ack(const juce::String& request,bool ok,const juce::String& msg={}){
@@ -72,7 +77,7 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore,class Feedba
         if(acks_.size()<32)acks_.push_back(a);
     }
     void bump(){
-        ++context_;feedback_.invalidate();invalidateFx();browseFx_.reset();
+        ++context_;feedback_.invalidate();invalidateFx();browseFx_.reset();actions_.clear();panicQueued_=false;
         if(loaded_) (void)coordinator_.changeContext(context_);
         coordinator_.fenceQueued(pump_.watermarks());
         for(auto& [k,d]:targets_){d.admitted=false;d.seen=false;}
@@ -201,7 +206,16 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore,class Feedba
     // roster-wide live revision (which would reset unrelated pickup).
     template<class Engine> struct Port {
         BasicNativeMidiHost& host;Engine& engine;
+        bool trigger(Target t){
+            auto* d=host.descriptor(t);
+            if(!triggerParam(t.param)||!host.allowed_||!host.loaded_||!d||!d->admitted||host.panicQueued_||
+               engine.dryRoutingLabEpoch()!=host.epoch_||engine.outputArmRevision()!=host.graph_)return false;
+            if(t.param==Param::panic){host.actions_.clear();host.panicQueued_=true;host.invalidateFx();}
+            else if(host.outputHold_||host.actions_.size()>=128)return false;
+            host.actions_.push_back({t,host.context_,host.epoch_,host.graph_,host.roster_});return true;
+        }
         std::optional<MixerScalar> scalar(Target t){
+            if(host.panicQueued_)return {};
             auto* d=host.descriptor(t);
             if(!host.allowed_||!host.loaded_||!d||!d->admitted)return {};
             const auto actual=host.resolved(t);if(!actual)return {};t=*actual;
@@ -213,6 +227,7 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore,class Feedba
             return s;
         }
         std::optional<Accepted> read(Target t){
+            if(host.panicQueued_)return {};
             if(fxParameter(t.param)){
                 auto* d=host.descriptor(t);
                 if(!host.allowed_||!host.loaded_||!d||!d->admitted)return {};
@@ -247,7 +262,7 @@ template<class DeviceWorker=DeviceIo,class StoreWorker=MappingStore,class Feedba
         }
     };
 public:
-    explicit BasicNativeMidiHost(juce::File home):home_(std::move(home)){acks_.reserve(32);}
+    explicit BasicNativeMidiHost(juce::File home):home_(std::move(home)){acks_.reserve(32);actions_.reserve(128);}
     ~BasicNativeMidiHost(){shutdown();}
     void importPortable(const juce::String& uuid,const juce::var& data){
         // Only called after the workspace Open has committed. Disk validation
@@ -256,6 +271,8 @@ public:
             requested_=true;seedUuid_=uuid;seed_=data;loadFailed_=false;
         }
     }
+    std::vector<PendingAction> takeActions(){auto next=std::move(actions_);actions_.clear();actions_.reserve(128);panicQueued_=false;return next;}
+    bool actionCurrent(const PendingAction& a){const auto* d=descriptor(a.target);return allowed_&&loaded_&&d&&d->admitted&&a.context==context_&&a.epoch==epoch_&&a.graph==graph_&&a.roster==roster_;}
     bool requested()const noexcept{return requested_;}
     bool active()const noexcept{return requested_&&!shutdown_;}
     int cadenceMs()const noexcept{return pump_.active()||storeBusy_||queuedEnable_||!enableRequest_.isEmpty()?10:100;}
@@ -267,7 +284,7 @@ public:
         invalidateFx();feedback_.shutdown();profileDisk_.shutdown();disk_.shutdown();device_.shutdown();
     }
     // Called from existing accepted console projection only, not MIDI ingress.
-    template<class Engine> void observe(const juce::var& snapshot,Engine& engine){
+    template<class Engine> void observe(const juce::var& snapshot,Engine& engine,const std::vector<ActionOption>& actions={}){
         if(!requested_||!loaded_||loadedUuid_!=wantedUuid_||!allowed_)return;
         const auto g=snapshot.getProperty("graph",{}),dev=snapshot.getProperty("device",{});
         const auto cap=g.getProperty("capabilities",{});
@@ -293,9 +310,13 @@ public:
             const auto channel=typename Engine::MidiChannelId{*id};
             const auto fresh=[&](const auto& s){return s&&s->epoch==epoch_&&s->graph==graph_&&s->roster==roster_;};
             if(role=="MAIN"){
+                for(const auto& action:actions){
+                    Target t{session_,*id,action.param,0,false,0,0,{},action.id};
+                    if(triggerParam(t.param)&&valid(t))liveTargets.emplace(key(t),juce::String(action.label).substring(0,128));
+                }
                 const auto global=engine.nativeMidiFxScalar(channel,Param::globalFxBypass,0);
                 if(fresh(global)&&global->fxBypassAvailable&&snapshot.getProperty("globalFxBypassed",{}).isBool())
-                    liveTargets.emplace(Key{*id,Param::globalFxBypass,0,false,0,0,{}},"Global FX Power");
+                    liveTargets.emplace(Key{*id,Param::globalFxBypass,0,false,0,0,{},0},"Global FX Power");
             }
             const auto inserts=row.getProperty("inserts",{});
             if(const auto* slots=inserts.getArray())for(const auto& slot:*slots){
@@ -303,7 +324,7 @@ public:
                 if(!insert||!slot.getProperty("bypassed",{}).isBool())continue;
                 const auto fx=engine.nativeMidiFxScalar(channel,Param::fxSlotBypass,insert);
                 if(fresh(fx)&&fx->fxBypassAvailable)
-                    liveTargets.emplace(Key{*id,Param::fxSlotBypass,insert,false,0,0,{}},
+                    liveTargets.emplace(Key{*id,Param::fxSlotBypass,insert,false,0,0,{},0},
                         (row.getProperty("name",{}).toString()+" · "+slot.getProperty("name",{}).toString()+" · Power").substring(0,128));
             }
             if(browseFx_&&browseFx_->channel==*id){
@@ -316,7 +337,7 @@ public:
             if(!live||live->epoch!=epoch_||live->graph!=graph_||live->roster!=roster_)continue;
             if(role=="MAIN"){
                 if(live->mainHost)for(auto p:{Param::fader,Param::mute})
-                    liveTargets.emplace(Key{*id,p,0,false,0,0,{}},juce::String("MAIN · ")+suffix(p));
+                    liveTargets.emplace(Key{*id,p,0,false,0,0,{},0},juce::String("MAIN · ")+suffix(p));
                 continue;
             }
             if(role=="INPUT")orderedInputs.push_back(*id);
@@ -325,7 +346,7 @@ public:
                 ops->contains(juce::var(op(p)))&&
                 (p!=Param::inputTrim||live->trimAvailable)&&(p!=Param::wireSum||live->sumAvailable)){
                 const auto label=(row.getProperty("name",{}).toString()+" · "+suffix(p)).substring(0,128);
-                liveTargets.emplace(Key{*id,p,0,false,0,0,{}},label);
+                liveTargets.emplace(Key{*id,p,0,false,0,0,{},0},label);
             }
         }
         // Retain durable FX targets even when their browser is closed.
@@ -451,7 +472,7 @@ public:
         feedback_.tick(now,loaded_&&loadedUuid_==wantedUuid_&&allowed_&&epoch_&&graph_&&roster_&&
             coordinator_.phase()==LearnPhase::idle&&deviceReady(feedback_.input()),[&](uint64_t input,uint8_t channel){
             Port<Engine> port{*this,e};std::map<uint16_t,uint32_t> unique;std::set<uint16_t> ambiguous;
-            for(const auto& m:coordinator_.accepted().entries())if(m.source.binding==input&&binary(m.target.param)){
+            for(const auto& m:coordinator_.accepted().entries())if(m.source.binding==input&&binary(m.target.param)&&!triggerParam(m.target.param)){
                 const auto value=port.read(m.target);
                 const bool bypass=m.target.param==Param::fxRackBypass||m.target.param==Param::fxSlotBypass||m.target.param==Param::globalFxBypass;
                 const auto word=feedbackWord(m.source,channel,value&&(bypass?value->value<.5:value->value>=.5));
@@ -596,6 +617,7 @@ public:
             auto x=object();put(x,"id",token(d.id));put(x,"channelId",token(d.target.channel));put(x,"operation",op(d.target.param));
             if(d.target.banked)put(x,"bankSlot",int(d.target.channel));
             if(d.target.edge){put(x,"edgeId",token(d.target.edge));put(x,"destinationId",token(d.target.destination));}
+            if(d.target.actionId)put(x,"actionId",token(d.target.actionId));
             if(d.target.insert)put(x,"insertId","g5c-"+token(d.target.insert));
             if(fxParameter(d.target.param)){put(x,"paramId",juce::String(d.target.fx.parameter.data()));put(x,"catalogId",juce::String(d.target.fx.catalog.data()));}
             put(x,"label",d.label);put(x,"admitted",loaded_&&allowed_&&d.admitted);ts.add(x);
@@ -607,7 +629,7 @@ public:
             const auto identity=identities_.find(m.source.binding);
             if(identity!=identities_.end())put(x,"deviceLabel",identity->second.name.substring(0,128));
             put(x,"label",d->label);put(x,"hardware",(m.source.family==Family::pitchBend?juce::String("Pitch Bend"):juce::String(m.source.family==Family::cc?"CC ":"Note ")+juce::String(int(m.source.number)))+" · Ch "+juce::String(int(m.source.channel)+1));
-            put(x,"mode",binary(m.target.param)?"Toggle":relative(m.mode)?"Relative":"Pickup");
+            put(x,"mode",triggerParam(m.target.param)?"Trigger":binary(m.target.param)?"Toggle":relative(m.mode)?"Relative":"Pickup");
             put(x,"encoderMode",int(m.mode));put(x,"low",m.response.low);put(x,"high",m.response.high);put(x,"inverted",m.response.inverted);
             put(x,"status",!d->admitted?"Target unavailable":!deviceReady(m.source.binding)?"Disconnected":coordinator_.tracking(m.source)?"Active":"Waiting for pickup");ms.add(x);
         }

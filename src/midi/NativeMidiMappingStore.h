@@ -78,7 +78,7 @@ struct MappingStore {
             auto r=object();put(r,"id",token(m.id));put(r,"channel",token(m.target.channel));put(r,"parameter",int(m.target.param));if(m.target.insert)put(r,"insert",token(m.target.insert));if(m.target.banked)put(r,"banked",true);if(m.target.edge){put(r,"edge",token(m.target.edge));put(r,"destination",token(m.target.destination));}
             put(r,"binding",token(m.source.binding));put(r,"port",d->second.identifier);put(r,"name",d->second.name);
             if(m.mode!=Mode::pickup)put(r,"mode",int(m.mode));
-            putResponse(r,m.response);
+            putResponse(r,m.response);if(m.target.actionId)put(r,"actionId",token(m.target.actionId));
             if(fxParameter(m.target.param)){put(r,"paramId",juce::String(m.target.fx.parameter.data()));put(r,"catalogId",juce::String(m.target.fx.catalog.data()));}
             put(r,"family",int(m.source.family));put(r,"midiChannel",int(m.source.channel));put(r,"number",int(m.source.number));rows.add(r);
         }put(out,"rows",juce::var(rows));return out;
@@ -97,7 +97,7 @@ struct MappingStore {
             const auto param=row.getProperty("parameter",{}),family=row.getProperty("family",{}),mc=row.getProperty("midiChannel",{}),number=row.getProperty("number",{});
             if(!id||!ch||!b||!*id||!*ch||!*b||!ids.insert(*id).second||!param.isInt()||!family.isInt()||!mc.isInt()||!number.isInt())return false;
             const int p=int(param),f=int(family),c=int(mc),n=int(number);
-            if(p<0||p>int(Param::fxParameterToggle)||f<0||f>int(Family::pitchBend)||c<0||c>15||n<0||n>127)return false;
+            if(p<0||p>int(Param::panic)||f<0||f>int(Family::pitchBend)||c<0||c>15||n<0||n>127)return false;
             if(!row.getProperty("name",{}).isString()||!row.getProperty("port",{}).isString())return false;
             DeviceIdentity d{row.getProperty("name",{}).toString(),row.getProperty("port",{}).toString()};
             if(!validDevice(d)||deviceBinding(d)!=*b)return false;
@@ -109,13 +109,13 @@ struct MappingStore {
             if(!rawMode.isVoid()&&(!rawMode.isInt()||int(rawMode)<0||int(rawMode)>int(Mode::cc14)))return false;
             const auto mode=rawMode.isVoid()?Mode::pickup:static_cast<Mode>(int(rawMode));
             const auto readOptional=[&](const char* key){const auto v=row.getProperty(key,{});return v.isVoid()?std::optional<uint64_t>{0}:parseToken(v);};
-            const auto edge=readOptional("edge"),dest=readOptional("destination");const auto response=readResponse(row);if(!edge||!dest||!response)return false;
+            const auto edge=readOptional("edge"),dest=readOptional("destination"),action=readOptional("actionId");if(!action)return false;const auto response=readResponse(row);if(!edge||!dest||!response)return false;
             FxIdentity fx;const auto parameterId=row.getProperty("paramId",{}),catalogId=row.getProperty("catalogId",{});
             if(fxParameter(static_cast<Param>(p))){
                 if(!parameterId.isString()||!catalogId.isString()||!FxIdentity::assign(fx.parameter,parameterId.toString().toStdString())||!FxIdentity::assign(fx.catalog,catalogId.toString().toStdString()))return false;
             }else if(!parameterId.isVoid()||!catalogId.isVoid())return false;
             if(next.upsert({*id,{*b,static_cast<uint8_t>(c),static_cast<uint8_t>(n),static_cast<Family>(f)},
-                             {j.session,*ch,static_cast<Param>(p),*insert,!banked.isVoid()&&bool(banked),*edge,*dest,fx},mode,*response})!=Edit::ok)return false;
+                             {j.session,*ch,static_cast<Param>(p),*insert,!banked.isVoid()&&bool(banked),*edge,*dest,fx,*action},mode,*response})!=Edit::ok)return false;
         }
         r.rows=std::move(next);r.identities=std::move(identities);r.revision=*rev;return true;
     }

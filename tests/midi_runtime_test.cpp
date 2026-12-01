@@ -137,5 +137,19 @@ int main(){
         a.settle(false);rr.receive({f,1,4,1},1,a);rr.flush(a);assert(std::abs(a.state.pendingValue-(.25+3./127.))<1e-9);
         assert(rr.setContext(1,2));rr.receive({f,1,5,1},2,a);rr.flush(a);assert(a.writes==4);
     }
+    {
+        struct ActionPort {
+            unsigned hits=0,reads=0;
+            std::optional<Accepted> read(Target){++reads;return {};}
+            std::optional<Accepted> apply(ControlWrite){assert(false);return {};}
+            bool trigger(Target t){assert(t.param==Param::panic);++hits;return true;}
+        } p;
+        Runtime rr;Registry maps;Target panic{1,10,Param::panic};
+        assert(maps.upsert({1,m,panic})==Edit::ok);
+        assert(rr.setContext(1,1)&&rr.publish(maps,1,1)&&rr.connect(1,1));
+        rr.receive({m,1,1,127},1,p);rr.receive({m,1,2,0},1,p);
+        rr.receive({m,1,3,127},1,p);rr.receive({m,1,4,127},1,p);assert(p.hits==1&&p.reads==0);
+        rr.receive({m,1,5,0},1,p);rr.receive({m,1,6,127},1,p);assert(p.hits==2);
+    }
     std::cout<<"MIDI runtime admission, pickup and context contracts PASS\n";
 }

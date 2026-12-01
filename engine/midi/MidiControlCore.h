@@ -13,7 +13,7 @@
 namespace armix::midi {
 // Transport-neutral, non-PCM control plane. Device generation never reused.
 enum class Family : uint8_t { cc, note, pitchBend };
-enum class Param : uint8_t { fader, pan, mute, solo, fxRackBypass, fxSlotBypass, globalFxBypass, inputTrim, wireSum, sendGain, sendEnabled, fxParameter, fxParameterToggle };
+enum class Param : uint8_t { fader, pan, mute, solo, fxRackBypass, fxSlotBypass, globalFxBypass, inputTrim, wireSum, sendGain, sendEnabled, fxParameter, fxParameterToggle, soundPadTrigger, playerPlay, playerPause, playerStop, playerNext, panic };
 struct Source {
     uint64_t binding=0;
     uint8_t channel=0, number=0;
@@ -47,14 +47,18 @@ struct Target {
     bool banked=false; // explicit surface-relative input slot (1..8)
     uint64_t edge=0,destination=0; // exact parallel SEND identity
     FxIdentity fx{};
+    uint64_t actionId=0; // explicit pad number, one-based; no FX-slot alias
     bool operator==(const Target& b) const noexcept {
-        return session==b.session && channel==b.channel && param==b.param && insert==b.insert && banked==b.banked && edge==b.edge && destination==b.destination && fx==b.fx;
+        return session==b.session && channel==b.channel && param==b.param && insert==b.insert && banked==b.banked && edge==b.edge && destination==b.destination && fx==b.fx && actionId==b.actionId;
     }
 };
-inline bool binary(Param p) noexcept {return p==Param::mute||p==Param::solo||p==Param::fxRackBypass||p==Param::fxSlotBypass||p==Param::globalFxBypass||p==Param::sendEnabled||p==Param::fxParameterToggle;}
+inline bool triggerParam(Param p)noexcept{return p==Param::soundPadTrigger||p==Param::playerPlay||p==Param::playerPause||p==Param::playerStop||p==Param::playerNext||p==Param::panic;}
+inline bool binary(Param p) noexcept {return triggerParam(p)|| p==Param::mute||p==Param::solo||p==Param::fxRackBypass||p==Param::fxSlotBypass||p==Param::globalFxBypass||p==Param::sendEnabled||p==Param::fxParameterToggle;}
 inline bool send(Param p)noexcept{return p==Param::sendGain||p==Param::sendEnabled;}
 inline bool fxParameter(Param p)noexcept{return p==Param::fxParameter||p==Param::fxParameterToggle;}
 inline bool valid(Target t) noexcept {
+    if(triggerParam(t.param))return t.session&&t.channel&&!t.banked&&!t.insert&&!t.edge&&!t.destination&&t.fx.empty()&&(t.param==Param::soundPadTrigger?t.actionId>=1&&t.actionId<=64:t.actionId==0);
+    if(t.actionId)return false;
     if(fxParameter(t.param))return t.session&&t.channel&&t.insert&&t.insert<=999999999999999999ULL&&!t.banked&&!t.edge&&!t.destination&&t.fx.valid();
     if(!t.fx.empty())return false;
     if(send(t.param))return t.session&&t.channel&&!t.banked&&!t.insert&&t.edge&&t.destination&&t.destination!=t.channel;

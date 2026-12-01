@@ -2,6 +2,7 @@
 #pragma once
 #include "MidiControlCore.h"
 #include <tuple>
+#include <utility>
 namespace armix::midi {
 // Control-owner runtime. The target port MUST provide cheap readback, never
 // build the entire mixer snapshot for each event. apply() is synchronous
@@ -24,6 +25,8 @@ struct ControlWrite {
     uint64_t context,expectedRevision,binding,generation;
     double value;
 };
+template<class P,class=void> struct HasTrigger:std::false_type{};
+template<class P> struct HasTrigger<P,std::void_t<decltype(std::declval<P&>().trigger(std::declval<Target>()))>>:std::true_type{};
 class Runtime {
     struct Slot {
         Mapping map;
@@ -187,6 +190,12 @@ public:
         // Discrete actions are ordered barriers; their readback is after
         // earlier continuous writes. No toggle computed from stale state.
         if(binary(s.map.target.param))flush(port);
+        if(triggerParam(s.map.target.param)){
+            if(s.toggle.feed(static_cast<uint8_t>(e.value),e.source.family)){
+                if constexpr(HasTrigger<Port>::value)(void)port.trigger(s.map.target);
+            }
+            return;
+        }
         auto accepted=port.read(s.map.target);
         if(!accepted||!valid(*accepted)){reset(s);return;}
         const bool ownPending=s.asyncTicket&&accepted->pendingTicket==s.asyncTicket;
