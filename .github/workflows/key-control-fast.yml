@@ -27,6 +27,14 @@ jobs:
         run: |
           g++ -std=c++20 -O2 -DNDEBUG tests/key_control_core_test.cpp -o "$RUNNER_TEMP/key-control"
           "$RUNNER_TEMP/key-control"
+      - name: 150ms reference profile independent pitch accuracy (same binary)
+        if: ${{ !cancelled() }}
+        run: '"$RUNNER_TEMP/key-control" compare'
+      - name: Player worker regression after scoped library change
+        if: ${{ !cancelled() }}
+        run: |
+          g++ -std=c++20 -O2 -DNDEBUG tests/player_pitch_tempo_test.cpp -o "$RUNNER_TEMP/player-key-regression"
+          "$RUNNER_TEMP/player-key-regression"
       - name: Synthetic polyphonic music, silence timeline and A/B render
         if: ${{ !cancelled() }}
         run: |

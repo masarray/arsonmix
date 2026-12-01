@@ -70,8 +70,9 @@ static double dominantFrequency(const std::vector<float>& x,int rate,double expe
     for(int i=0;i<22;++i){const double a=(2*lo+hi)/3,b=(lo+2*hi)/3;if(power(a)<power(b))lo=a;else hi=b;}
     return (lo+hi)*.5;
 }
+template<class DSP=Core>
 static bool pitch(int rate,int block,int key){
-    Core core;assert(core.prepare(rate,block,key));
+    DSP core;assert(core.prepare(rate,block,key));
     const int n=rate*2;std::vector<float> l(n),r(n);
     for(int i=0;i<n;++i){l[i]=float(.35*std::sin(2*pi*440*i/rate));r[i]=-l[i];}
     std::vector<double> times;times.reserve(n/block+2);
@@ -155,8 +156,19 @@ static void gestures(int rate,int block){
     core.release();assert(!core.ready()&&!process(core,l.data(),r.data(),block));
     assert(core.prepare(rate,block,-2));
 }
-int main(){
+int main(int argc,char**){
     std::setvbuf(stdout,nullptr,_IONBF,0);
+    // Candidate comparison, never used to hide the production profile gate.
+    if(argc>1){
+        bool pass=true;
+        for(int rate:{44100,48000,88200,96000})for(int key:{-6,-3,1,3,6}){
+            std::printf("150ms profile: ");
+            pass=pitch<armix::builtin_fx::key_control::BasicCore<120,30>>(rate,128,key)&&pass;
+        }
+        assert(allocations==0);
+        std::printf("150ms candidate accuracy: %s\\n",pass?"PASS":"FAIL");
+        return pass?0:1;
+    }
     bool pitchPassed=true;
     Core invalid;assert(!invalid.prepare(0,128)&&!invalid.prepare(48000,0)&&!invalid.prepare(48000,128,7));
     for(int rate:{44100,48000,88200,96000}){
