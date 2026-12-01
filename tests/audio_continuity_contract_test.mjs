@@ -1219,3 +1219,22 @@ test('native console projection does not query a held driver',()=>{
  for(const name of ['canCreateOfflineSession','canCreateLiveSession'])
   assert.match(main.split('bool '+name+'()')[1],/^\s*\{\s*if\(automaticDriverLifecycleBlocked\(\)\)return false;/);
 });
+
+
+test('detached isolated Apply can adopt only a fresh generation under both render permits',()=>{
+ const proxy=read('src/RuntimeVst3GraphProcessor.h');
+ const detached=proxy.split('FreshState captureDetachedState(')[1].split('bool needsReprepare()')[0];
+ assert.match(detached,/serviceRecovery\(\);\s*if\(offeredToAudio_&&!latencyReprepare_\.load\(std::memory_order_acquire\)\)\{\s*adoptOfferedAtExclusiveBoundary\(\);\s*serviceRecovery\(\);/);
+ assert.match(detached,/!active_->ready\(\)\|\|fault\(\)!=Host::Fault::none\|\|pending_\|\|offeredToAudio_/);
+ assert.match(detached,/if\(status==FreshState::ready\)getStateInformation\(out\)/);
+ const adopt=proxy.split('void adoptOfferedAtExclusiveBoundary()')[1].split('void renderQuantum(')[0];
+ assert.match(adopt,/host_\.replaceFaultedMailbox\(next->pcm,vendorLatency_\)/);
+ assert.match(adopt,/receipt_\.store\(replaced\?1:2,std::memory_order_release\)/);
+ assert.doesNotMatch(adopt,/host_\.render\(|processBlock\(/);
+ const lab=read('src/LiveDryRoutingLab.h');
+ assert.match(lab,/includeRetained&&hasRetainedNativeSession\(\)/);
+ const engine=read('src/LiveAudioEngine.h');
+ assert.match(engine,/superviseRetained&&retainedCaptureAllowed\(\)/);
+ assert.match(engine,/if\(latencyPending&&!hasRetainedNativeSession\(\)/);
+ assert.match(main,/serviceQualifiedRuntimeProcessors\(!retainedOfflineFxActive_\)/);
+});

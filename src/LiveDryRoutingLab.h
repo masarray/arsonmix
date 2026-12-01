@@ -1881,8 +1881,12 @@ public:
         return graph&&graph->hasRuntimeFxFault();
     }
     template<class Callback>
-    void forEachNativeProcessor(Callback&& visit) const {
-        if(!channelIdPhysicalPcmActive()||!nativeAccepted_.fxOwners)return;
+    void forEachNativeProcessor(Callback&& visit,bool includeRetained=false) const {
+        // The ordinary live projection stays live-only. Recovery supervision
+        // may also visit the exact accepted retained bank, never a stale
+        // candidate or a separate renderer.
+        if((!channelIdPhysicalPcmActive()&&!(includeRetained&&hasRetainedNativeSession()))||
+           !nativeAccepted_.fxOwners)return;
         for(const auto& ch:nativeAccepted_.graph.roster.channels()) {
             const auto count=nativeAccepted_.fxOwners->insertCount(ch.id);
             for(std::size_t slot=0;slot<count;++slot) {

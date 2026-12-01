@@ -4130,7 +4130,7 @@ private:
     void serviceQualifiedRuntimeVst3() {
         const bool busy=deviceApply_.busy()||sessionLifecycleShuttingDown_||
                         nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy();
-        if(!busy)engine_.serviceQualifiedRuntimeProcessors();
+        if(!busy)engine_.serviceQualifiedRuntimeProcessors(!retainedOfflineFxActive_);
         if(pendingRuntimeSave_){
             const auto job=*pendingRuntimeSave_;
             juce::String error;

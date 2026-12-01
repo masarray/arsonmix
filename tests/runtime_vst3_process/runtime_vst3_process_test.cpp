@@ -885,6 +885,27 @@ int main(int argc,char** argv){
         std::cout<<"REVOKED_STARTUP_REPLACEMENT_RETRIES_WITHOUT_PERMANENT_REPREPARE_PASS\n";
         std::cout<<"REAL_WORKER_PREWARMS_DURING_CALLBACK_ABSENCE_FIRST_RETURN_ADOPTION_PASS\n";
         std::cout<<"OFFERED_WORKER_SUPERVISION_PINS_MAPPING_UNTIL_AUDIO_REJECTION_PASS\n";
+        // Device is detached: no AUDIO invocation until the format Apply
+        // transaction can obtain a fresh binary receipt. Both permits are
+        // uncontended in this single-threaded host fixture.
+        auto* detachedDead=const_cast<RuntimeVst3Shared*>(newProxy->activeSharedForControl());
+        detachedDead->stopRequested.store(1,std::memory_order_release);
+        await([&]{return detachedDead->status.load(std::memory_order_acquire)==RuntimeVst3Shared::stopped;});
+        juce::MemoryBlock recoveredDetached;
+        assert(newProxy->requestFreshState()==Fresh::rejected);
+        assert(newProxy->captureDetachedState(recoveredDetached)==Fresh::pending);
+        assert(recoveredDetached.isEmpty());
+        await([&]{return newProxy->replacementOfferedForControl()||
+            (newProxy->serviceRecovery(),newProxy->replacementOfferedForControl());},20s);
+        assert(newProxy->activeSharedForControl()==detachedDead);
+        await([&]{return newProxy->captureDetachedState(recoveredDetached)==Fresh::ready;},20s);
+        assert(!recoveredDetached.isEmpty()&&!newProxy->stateSnapshotQuiescent());
+        assert(newProxy->activeSharedForControl()!=detachedDead);
+        assert(newProxy->fault()==Host::Fault::none&&!newProxy->needsReprepare());
+        assert(next.latencySamples(affected.id)==80);
+        for(int i=0;i<12;++i){tickNew(.125f);readyNew();}
+        exact(l,.5f);exact(r,-.5f);
+        std::cout<<"DETACHED_RECOVERY_ADOPTION_FRESH_STATE_WITHOUT_PCM_CALLBACK_PASS\n";
     }
     std::cout<<"REAL_VST3_DLL_STATE_PCM_HANG_CRASH_REPLACEMENT_PASS worker="
              <<workerExecutable.getFullPathName()<<std::endl;

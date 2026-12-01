@@ -2978,19 +2978,20 @@ public:
                 job.target,job.catalogId,std::move(lease),true,allOutputsDisarmed());
         }catch(...){fail.error="RUNTIME_VST3_GRAPH_ADMISSION_FAILED";return fail;}
     }
-    void serviceQualifiedRuntimeProcessors() {
+    void serviceQualifiedRuntimeProcessors(bool superviseRetained=false) {
         bool latencyPending=false;
-        forEachNativeProcessor([&](armix::mixer::ChannelId,juce::AudioProcessor* processor){
+        const bool detached=superviseRetained&&retainedCaptureAllowed();
+        dryRoutingLab_.forEachNativeProcessor([&](armix::mixer::ChannelId,juce::AudioProcessor* processor){
             if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(processor))
                 try{
                     isolated->serviceRecovery();
                     latencyPending|=isolated->latencyReplacementRequired();
                 }catch(...){/* retain bounded fallback */}
-        });
+        },detached);
         // Same-PDC recovery is mailbox-only. A changed-PDC candidate
         // retimes the same direct ChannelId graph without forcing STOP.
         // Unqualified input maps/ongoing retirement defer in the publisher.
-        if(latencyPending&&
+        if(latencyPending&&!hasRetainedNativeSession()&&
            !independent_.active()&&attached_&&
            directFence_.permitted()&&!handoff_.busy()&&fxMovePhase_.load(std::memory_order_acquire)==0&&
            !routeReconfiguring_.load(std::memory_order_acquire)&&

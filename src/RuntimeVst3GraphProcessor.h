@@ -245,6 +245,25 @@ public:
     FreshState captureDetachedState(juce::MemoryBlock& out) {
         out.reset();
         if(reprepare_.load(std::memory_order_acquire))return FreshState::rejected;
+        // The explicit detached transaction holds BOTH render permits.
+        // A dead same-format worker must not wait for a physical callback
+        // that cannot run until Apply has captured and restored the graph.
+        // Adopt only the already prepared fresh generation, then obtain
+        // its actual binary receipt; the old checkpoint is never a Save.
+        if(!latencyReprepare_.load(std::memory_order_acquire)&&
+           !active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)&&
+           (!active_->ready()||fault()!=Host::Fault::none||pending_||offeredToAudio_)){
+            if(quantumMismatch_.load(std::memory_order_acquire))return FreshState::rejected;
+            serviceRecovery();
+            if(offeredToAudio_&&!latencyReprepare_.load(std::memory_order_acquire)){
+                adoptOfferedAtExclusiveBoundary();
+                serviceRecovery();
+            }
+            if(reprepare_.load(std::memory_order_acquire))return FreshState::rejected;
+            if(!latencyReprepare_.load(std::memory_order_acquire)&&
+               (!active_->ready()||fault()!=Host::Fault::none||pending_||offeredToAudio_))
+                return FreshState::pending;
+        }
         if(offeredToAudio_){
             // No AUDIO reader can enter under the caller's permits. Settle
             // a completed adoption first. Otherwise only revoke a latency
@@ -436,12 +455,17 @@ public:
     bool replacementOfferedForControl() const noexcept{return offeredToAudio_;}
     const RuntimeVst3Shared* pendingSharedForControl() const noexcept{return pending_?pending_->shared():nullptr;}
 private:
-    void renderQuantum(float* left,float* right) noexcept {
+    // AUDIO or the detached CONTROL transaction holding both render
+    // permits. No synthetic PCM, sequence advance, or history reset.
+    void adoptOfferedAtExclusiveBoundary() noexcept {
         if(auto* next=offered_.exchange(nullptr,std::memory_order_acq_rel)){
             const bool replaced=host_.replaceFaultedMailbox(next->pcm,vendorLatency_);
             // Release receipt only after host has stopped using old mapping.
             receipt_.store(replaced?1:2,std::memory_order_release);
         }
+    }
+    void renderQuantum(float* left,float* right) noexcept {
+        adoptOfferedAtExclusiveBoundary();
         const auto rendered=host_.render(left,right,static_cast<std::uint32_t>(frames_));
         if(rendered.result==Host::Result::reprepareRequired)
             reprepare_.store(true,std::memory_order_release);
