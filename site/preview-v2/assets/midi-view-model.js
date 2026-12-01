@@ -10,7 +10,8 @@
  const empty=()=>({sequence:"0",revision:"0",context:"0",session:"0",phase:"idle",target:"",message:"",devices:[],targets:[],mappings:[]});
  function accept(old,raw){
    if(!raw||!["sequence","revision","context","session"].every(k=>id(raw[k]))||
-      BigInt(raw.sequence)<=BigInt(old.sequence)||BigInt(raw.revision)<BigInt(old.revision)||
+      BigInt(raw.sequence)<=BigInt(old.sequence)||
+      (raw.session===old.session&&(BigInt(raw.revision)<BigInt(old.revision)||BigInt(raw.context)<BigInt(old.context)))||
       !phases.includes(raw.phase)||!label(raw.target)||!label(raw.message))return old;
    if(!Array.isArray(raw.devices)||raw.devices.length>16||!Array.isArray(raw.targets)||raw.targets.length>2048||!Array.isArray(raw.mappings)||raw.mappings.length>2048)return old;
    const unique=a=>new Set(a.map(x=>x.id)).size===a.length;

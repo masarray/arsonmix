@@ -216,7 +216,8 @@ public:
     }
     template<class Emit> void add(Intent e,Emit&& emit){
         if(!valid(e.target)||!e.context||!std::isfinite(e.value)||e.value<0||e.value>1)return;
-        if(size_&&values_[0].context!=e.context)flush(emit);
+        // Context transition invalidates old pending writes; never replay them.
+        if(size_&&values_[0].context!=e.context)discard();
         if(binary(e.target.param)){flush(emit);emit(e);return;}
         for(size_t i=0;i<size_;++i)if(values_[i].target==e.target){
             values_[i]=e;return;

@@ -67,7 +67,7 @@
      const cmd=vm.command(model,String(++serial),action,payload);if(!cmd)return;
      pending=cmd.requestId;render();
      // Contract: promise settles only on matching host result, not transport enqueue.
-     Promise.resolve().then(()=>transport.send(cmd)).then(result=>{
+     Promise.resolve().then(()=>signal.aborted?null:transport.send(cmd)).then(result=>{
        if(signal.aborted||pending!==cmd.requestId)return;
        pending=null;render();
        if(!result||result.ok!==true)notice.textContent=result?.message||"Request not applied. Refresh and retry.";
@@ -87,7 +87,7 @@
    panel.addEventListener("keydown",e=>{if(e.key==="Escape"&&model.phase!=="idle"){e.preventDefault();send("cancel",{});}},{signal});
    const unsub=transport.subscribe(raw=>{if(signal.aborted)return;const next=vm.accept(model,raw);if(next!==model){model=next;render();}});
    function dispose(){if(signal.aborted)return;abort.abort();if(typeof unsub==="function")unsub();rows.clear();panel.remove();}
-   close.addEventListener("click",()=>{if(model.phase==="armed"||model.phase==="candidate")send("cancel",{});dispose();transport.onClose?.();},{signal});
+   close.addEventListener("click",()=>{if(pending||model.phase==="pending"){notice.textContent="Wait for the current host transaction to finish.";return;}if(model.phase==="armed"||model.phase==="candidate"){send("cancel",{});return;}dispose();transport.onClose?.();},{signal});
    render();return {dispose};
  }
  root.ArSonMidiView=Object.freeze({mount});

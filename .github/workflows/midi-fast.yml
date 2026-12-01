@@ -23,10 +23,23 @@ jobs:
         run: |
           g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic -pthread tests/midi_core_test.cpp -o "$RUNNER_TEMP/midi-core"
           "$RUNNER_TEMP/midi-core"
+          g++ -std=c++17 -O2 -Wall -Wextra -Werror -pedantic tests/midi_runtime_test.cpp -o "$RUNNER_TEMP/midi-runtime"
+          "$RUNNER_TEMP/midi-runtime"
       - name: Check presentation contracts
         run: |
           node --check site/preview-v2/assets/midi-manager.js
           node tests/midi_view_model.test.cjs
+      - name: Targeted Chromium interaction and geometry
+        run: |
+          python -m pip install playwright
+          if ! command -v google-chrome && ! command -v chromium && ! command -v google-chrome-stable; then python -m playwright install chromium; fi
+          python tests/midi_manager_chromium_smoke.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() }}
+        with:
+          name: midi-ui-visual-evidence
+          path: midi-visual-evidence/*.png
+          if-no-files-found: warn
       - name: Assemble downloadable isolated GUI fixture
         run: |
           mkdir -p "$RUNNER_TEMP/midi-fixture"

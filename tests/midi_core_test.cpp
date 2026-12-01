@@ -52,7 +52,7 @@ int main(){
     assert(out.empty());c.add({mute,1,1},emit);
     assert(out.size()==3&&out[0].value==.3&&out[1].target==pan&&out[2].target==mute);
     c.add({fader,1,.4},emit);c.add({fader,2,.6},emit);c.flush(emit);
-    assert(out.size()==5&&out[3].context==1&&out[4].context==2);
-    c.add({fader,2,.9},emit);c.discard();c.flush(emit);assert(out.size()==5);
+    assert(out.size()==4&&out[3].context==2);
+    c.add({fader,2,.9},emit);c.discard();c.flush(emit);assert(out.size()==4);
     std::cout<<"MIDI core contracts PASS\n";
 }
