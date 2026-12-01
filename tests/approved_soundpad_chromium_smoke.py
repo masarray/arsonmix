@@ -206,14 +206,27 @@ def exercise(browser,out,evidence,width,height):
     assert abs(grid["x"]+grid["width"]-tenth["x"]-tenth["width"]-1)<.6
     pad=page.locator('.sp-pad[data-pad="0"]')
     pad.scroll_into_view_if_needed()
-    page.wait_for_function("""()=>{const e=document.querySelector('.sp-pad[data-pad="0"] .sp-emission');return e&&Math.abs(Number(getComputedStyle(e).opacity)-.1892)<.01}""")
+    page.wait_for_function("""()=>{const e=document.querySelector('.sp-pad[data-pad="0"] .sp-emission');return e&&Math.abs(Number(getComputedStyle(e).opacity)-.4988)<.01}""")
     material=pad.evaluate("""e=>{const c=e.querySelector('.sp-cap'),f=e.querySelector('.sp-face'),l=e.querySelector('.sp-emission');
       return {aspect:e.offsetWidth/e.offsetHeight,gradient:getComputedStyle(l).backgroundImage,
         capShadow:getComputedStyle(c).boxShadow,faceShadow:getComputedStyle(f).boxShadow,
-        glaze:!!e.querySelector('.sp-glaze'),grain:!!e.querySelector('.sp-grain')};}""")
+        sidewall:getComputedStyle(c).backgroundImage,glaze:!!e.querySelector('.sp-glaze'),grain:!!e.querySelector('.sp-grain')};}""")
     assert material["aspect"]>0 and material["glaze"] and material["grain"],material
     assert material["gradient"].count("radial-gradient")==2 and "linear-gradient" in material["gradient"],material
     assert material["capShadow"]!="none" and material["faceShadow"]!="none",material
+    assert "rgba(0, 225, 188," in material["sidewall"],material
+    # Actual assembled DOM: wrapper and SVG must fit the pad rather than
+    # falling back to the intrinsic SVG size when a CSS variable is missing.
+    glyphs=page.locator(".sp-pad:visible").evaluate_all("""pads=>pads.map(p=>{
+      const cap=p.querySelector('.sp-face').getBoundingClientRect(),icon=p.querySelector('.sp-icon'),svg=icon.querySelector('svg'),label=p.querySelector('.sp-label').getBoundingClientRect(),a=icon.getBoundingClientRect(),b=svg.getBoundingClientRect();
+      return {cap:cap.toJSON(),icon:a.toJSON(),svg:b.toJSON(),label:label.toJSON(),hidden:getComputedStyle(icon).display==='none'};
+    })""")
+    for g in glyphs:
+        assert g["label"]["top"]>=g["cap"]["top"]-.5 and g["label"]["bottom"]<=g["cap"]["bottom"]+.5,g
+        if not g["hidden"]:
+            assert 8<=g["icon"]["width"]<=20.1 and 8<=g["icon"]["height"]<=20.1,g
+            assert abs(g["svg"]["width"]-g["icon"]["width"])<.5 and abs(g["svg"]["height"]-g["icon"]["height"])<.5,g
+            assert g["icon"]["top"]>=g["cap"]["top"]-.5 and g["icon"]["bottom"]<=g["label"]["top"]+.5,g
     assert page.locator('.sp-pad[data-pad="15"] .sp-face').evaluate("e=>getComputedStyle(e).backgroundImage.includes('rgb(255, 255, 255)')"), "Empty silicone must have white base material"
     assert pad.locator('.sp-label').evaluate('e=>e.scrollWidth<=e.clientWidth'), 'Sample label must remain readable inside the cap'
     page.screenshot(path=str(evidence/f"mixer-docked-{width}.png"))
@@ -238,6 +251,9 @@ def exercise(browser,out,evidence,width,height):
     assert "playing" in pad.get_attribute("aria-description")
     assert page.locator(".sp-bank [title], .sp-menu [title]").count()==0
     assert "sp-lit" in pad.get_attribute("class") and pad.get_attribute("data-down")=="false"
+    page.wait_for_function("""()=>Number(getComputedStyle(document.querySelector('.sp-pad[data-pad="0"] .sp-emission')).opacity)>.99""")
+    assert pad.locator(".sp-cap").evaluate("""e=>{const bg=getComputedStyle(e).backgroundImage;return bg.includes('rgb(0, 225, 188)')&&getComputedStyle(e).overflow==='hidden'}"""), "Active silicone sidewall must carry the same RGB as its face"
+    page.screenshot(path=str(evidence/f"mixer-active-{width}.png"))
     # Release never sends STOP. Rapid same-pad hits are separate requests,
     # and a previous ACK/readback cannot clear the newer pending indicator.
     pad.click()

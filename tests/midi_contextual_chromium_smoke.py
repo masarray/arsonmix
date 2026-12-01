@@ -167,6 +167,13 @@ def main():
         direct=page.locator("#armixMidiDirect")
         expect(direct).to_be_visible()
         expect(direct).to_have_attribute("data-ready","true")
+        # MIDI is a normal console toolbar key, not a bespoke status badge.
+        parity=direct.evaluate("""e=>{const other=[...document.querySelectorAll('.command-bar button.tool')].find(b=>b.textContent.trim()==='SoundPad');
+          const a=getComputedStyle(e),b=getComputedStyle(other);
+          const keys=['height','minHeight','borderRadius','borderWidth','fontSize','fontWeight','fontFamily','backgroundImage','boxShadow'];
+          return keys.filter(k=>a[k]!==b[k]).map(k=>[k,a[k],b[k]]);
+        }""")
+        assert not parity,parity
         direct.click();expect(manager).to_be_visible()
         expect(direct).to_have_attribute("aria-expanded","true")
         manager.get_by_role("button",name="Close MIDI manager").click()

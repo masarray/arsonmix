@@ -32,7 +32,7 @@
    // Keep related commands together in the existing application menu.
    tools?.append(midiCaption,open,toggle);
    // Native-only, compact status/access affordance; no second mapping owner.
-   const direct=make("button","am-midi-direct","MIDI");direct.id="armixMidiDirect";direct.type="button";direct.hidden=true;
+   const direct=make("button","tool am-midi-direct","MIDI");direct.id="armixMidiDirect";direct.type="button";direct.hidden=true;
    direct.setAttribute("aria-label","Open MIDI Manager");direct.setAttribute("aria-expanded","false");
    const dot=make("span","am-midi-direct-dot");dot.setAttribute("aria-hidden","true");direct.prepend(dot);
    document.querySelector(".command-bar")?.append(direct);
@@ -47,9 +47,9 @@
      "#armixMidiLearn .am-midi-quick-enable{margin:0 8px 8px;width:calc(100% - 16px);height:27px}"+
      ".am-midi-eligible{outline:1px solid #71b7c7!important;outline-offset:1px}"+
      ".am-midi-selected{outline:2px solid #a4f3ff!important;outline-offset:1px}"+
-     "#armixMidiDirect{display:inline-flex;align-items:center;gap:5px;flex:none;margin-left:8px;height:19px;padding:0 6px;border:1px solid #526c7a;border-radius:3px;background:#192c36;color:#b8cbd4;font:10px/1 'Segoe UI',Arial,sans-serif;cursor:pointer}"+
-     "#armixMidiDirect:hover,#armixMidiDirect:focus-visible,#armixMidiDirect[aria-expanded=true]{background:#31515e;color:#effaff}"+
-     ".am-midi-direct-dot{width:6px;height:6px;border-radius:50%;background:#667982}#armixMidiDirect[data-ready=true] .am-midi-direct-dot{background:#70c99a}"+
+     /* Shared .tool owns all material, shape, font, height and interaction. */
+     "#armixMidiDirect{gap:4px;flex:none}"+
+     ".am-midi-direct-dot{display:block;flex:0 0 5px;width:5px;height:5px;border-radius:50%;background:#74848c}#armixMidiDirect[data-ready=true] .am-midi-direct-dot{background:#70c99a}"+
      "#armixMidiManagerHost{position:fixed;z-index:10028;right:12px;top:90px;width:min(608px,calc(100vw - 24px));max-height:calc(100vh - 102px)}";
    document.head.append(style);
    function ready(){return model.devices.some(d=>d.connected&&d.enabled);}
@@ -163,8 +163,8 @@
      if(!root.ArSonMidiView)return;
      if(!document.getElementById("armixMidiManagerStyle")){const css=make("link");css.id="armixMidiManagerStyle";css.rel="stylesheet";css.href="assets/midi-manager.css";document.head.append(css);}
      managerHost=make("div");managerHost.id="armixMidiManagerHost";document.body.append(managerHost);
-     manager=root.ArSonMidiView.mount(managerHost,{subscribe(fn){observers.add(fn);fn(model);return()=>observers.delete(fn);},send(cmd){return send(cmd.action,cmd.payload);},onClose(){managerHost?.remove();managerHost=null;manager=null;direct.setAttribute("aria-expanded","false");}});
-     direct.setAttribute("aria-expanded","true");
+     manager=root.ArSonMidiView.mount(managerHost,{subscribe(fn){observers.add(fn);fn(model);return()=>observers.delete(fn);},send(cmd){return send(cmd.action,cmd.payload);},onClose(){managerHost?.remove();managerHost=null;manager=null;direct.setAttribute("aria-expanded","false");direct.classList.remove("active");}});
+     direct.setAttribute("aria-expanded","true");direct.classList.add("active");
      if(t)manager.selectTarget?.(t.id);
    }
    function choose(action,t){

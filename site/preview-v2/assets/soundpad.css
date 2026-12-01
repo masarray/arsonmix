@@ -14,40 +14,45 @@
 .sp-pager button{appearance:none;min-width:15px;line-height:13px;padding:0 2px;border:0;background:transparent;color:inherit;cursor:pointer}
 .sp-pager button:disabled{opacity:.35;cursor:default}
 .sp-child{margin:0;height:100vh;overflow:hidden}.sp-child .console-body{height:100%;--channel-w:100%;display:flex}
-.sp-pad{--rgb:255 174 36;--lit:0;--energy:calc(var(--lit)*var(--brightness));--tx:0px;--ty:0px;position:relative;box-sizing:border-box;width:100%;height:100%;min-width:0;min-height:0;padding:0;appearance:none;border:0;border-radius:4px;background:linear-gradient(145deg,#050506,#141517);box-shadow:inset 0 2px 3px #000,0 1px 0 #fff1;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;isolation:isolate;outline-offset:3px}
-.sp-pad[data-lit=true]{--lit:.22}.sp-pad.sp-lit,.sp-pad.sp-pending,.sp-pad[data-down=true]{--energy:min(1,calc(var(--brightness)*1.18))}.sp-pad[data-down=true]{--ty:1.8px}
+/* Diffused RGB silicone: the entire molded cap (including its sidewall)
+   shares one light intensity. The dark socket is stationary. No filters,
+   image textures or animation loops; native accepted state owns illumination. */
+.sp-pad{--rgb:255 174 36;--lit:0;--energy:calc(var(--lit)*var(--brightness));--ty:0px;position:relative;box-sizing:border-box;width:100%;height:100%;min-width:0;min-height:0;padding:0;appearance:none;border:0;border-radius:5px;background:#121415;box-shadow:inset 0 1px 3px #000d,0 1px 0 #fff1;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;isolation:isolate;outline-offset:3px}
+.sp-pad[data-lit=true]{--lit:.58}.sp-pad.sp-lit,.sp-pad.sp-pending,.sp-pad[data-down=true]{--energy:min(1,calc(var(--brightness)*1.18))}.sp-pad[data-down=true]{--ty:1.8px}
 .sp-pad:focus-visible{outline:1px solid #d6e5f8;outline-offset:2px;z-index:2}
-.sp-pad::before{content:"";position:absolute;inset:3px;border-radius:5px;box-shadow:0 0 7px 2px rgb(var(--rgb) / .35);opacity:calc(var(--energy)*.42);pointer-events:none;transition:opacity 80ms linear}
-.sp-cap{position:absolute;inset:1px 2px 2px;border-radius:4px;background:linear-gradient(165deg,#f4f5f5,#b8bec0 65%,#8b9295);box-shadow:0 1px 0 #353536,0 2px 0 #232425,0 3px 0 #161718,0 4px 4px #000b,inset 0 0 1px 1px #ffffff0b;transform:translate(var(--tx),var(--ty));transition:transform 80ms cubic-bezier(.2,.75,.2,1),box-shadow 80ms;pointer-events:none}
-.sp-pad[data-down=true] .sp-cap{transition-duration:24ms;box-shadow:0 1px 0 #171819,0 1px 2px #000c,inset 0 0 1px 1px #0008}
-.sp-face{position:absolute;inset:0 0 1px;overflow:hidden;border-radius:3.5px;isolation:isolate;background:radial-gradient(ellipse at 42% 24%,#ffffff,#f1f3f2 60%,#dce1e2 100%);box-shadow:inset 0 1px 0 #ffffff2b,inset 1px 0 0 #ffffff12,inset -1px 0 1px #0006,inset 0 -1px 1px #0009}
-.sp-emission{position:absolute;inset:0;opacity:var(--energy);transition:opacity 75ms linear;background:radial-gradient(ellipse 42% 34% at 51% 47%,rgb(255 249 213 / .32),transparent 100%),radial-gradient(ellipse 72% 67% at 48% 51%,rgb(var(--rgb) / .99) 0%,rgb(var(--rgb) / .88) 25%,rgb(var(--rgb) / .40) 65%,rgb(var(--rgb) / .10) 100%),linear-gradient(155deg,rgb(var(--rgb) / .23),rgb(var(--rgb) / .55))}
-.sp-glaze{position:absolute;inset:0;border-radius:inherit;background:linear-gradient(150deg,#ffffff15,transparent 30%,#00000009 75%,#00000025),radial-gradient(ellipse at center,transparent 40%,#0002 100%);box-shadow:inset 0 1px 1px #ffffff25,inset 1px 0 1px #ffffff0e,inset -1px -1px 2px #0005}
-.sp-grain{position:absolute;inset:0;opacity:.12;background:repeating-linear-gradient(117deg,#fff1 0px,#0001 .6px,transparent 1.2px,transparent 2.3px),repeating-linear-gradient(27deg,#0003 0px,transparent .5px,transparent 2px);mix-blend-mode:soft-light}
-.sp-pad[data-down=true] .sp-glaze{box-shadow:inset 0 2px 4px #0005,inset 0 -1px 0 #ffffff15}
-@media(hover:hover){.sp-pad:not([data-down=true]):hover .sp-face{box-shadow:inset 0 1px 1px #ffffff45,inset 0 0 0 1px #ffffff17}}
- .sp-caption{position:absolute;inset:3px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:#30383c;text-shadow:0 1px 0 #fff8}
-.sp-pad[data-lit=true] .sp-caption,.sp-pad[data-down=true] .sp-caption{color:#211b14;text-shadow:0 1px 0 #fff3}
-.sp-icon{width:20px;height:20px}.sp-icon svg,.sp-icons svg{display:block;width:100%;height:100%}
-.sp-label{max-width:100%;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;text-align:center;white-space:normal;font-size:10px;line-height:1.15;font-weight:500}
+.sp-pad::before{content:"";position:absolute;inset:2px;border-radius:5px;box-shadow:0 0 5px 1px rgb(var(--rgb) / .32);opacity:calc(var(--energy)*.36);pointer-events:none;transition:opacity 80ms linear}
+.sp-cap{position:absolute;inset:1px 2px 3px;border-radius:5px;overflow:hidden;background:linear-gradient(180deg,rgb(var(--rgb) / var(--energy)),rgb(var(--rgb) / var(--energy))),linear-gradient(#dfe4e5,#a0a7a9);box-shadow:0 1px 0 #25292a,0 2px 2px #0009;transform:translateY(var(--ty));transition:transform 80ms cubic-bezier(.2,.75,.2,1),box-shadow 80ms;pointer-events:none}
+.sp-pad[data-down=true] .sp-cap{transition-duration:24ms;box-shadow:0 1px 1px #000a}
+.sp-face{position:absolute;inset:0 0 2px;overflow:hidden;border-radius:4px;isolation:isolate;background:radial-gradient(ellipse at 40% 30%,#fff,#edf0f0 75%,#d8dddd);box-shadow:inset 0 1px 1px #fffd,inset 1px 0 1px #fff7,inset -1px -1px 2px #0003}
+.sp-emission{position:absolute;inset:0;opacity:var(--energy);transition:opacity 75ms linear;background:radial-gradient(ellipse at 20% 10%,#fff5,transparent 75%),radial-gradient(ellipse at 55% 48%,rgb(var(--rgb) / .18),transparent 100%),linear-gradient(160deg,rgb(var(--rgb)),rgb(var(--rgb)))}
+.sp-glaze{position:absolute;inset:0;border-radius:inherit;background:linear-gradient(155deg,#fff2,transparent 38%,#00000006 75%,#00000019);box-shadow:inset 0 1px 1px #fffc,inset 1px 0 1px #fff6,inset -1px 0 1px #fff3,inset 0 -1px 1px #0003}
+.sp-grain{position:absolute;inset:0;opacity:.06;background:repeating-linear-gradient(117deg,#fff1 0px,#0001 .6px,transparent 1.2px,transparent 2.3px);pointer-events:none}
+.sp-pad[data-down=true] .sp-glaze{box-shadow:inset 0 2px 3px #0003,inset 0 -1px 0 #fff4}
+@media(hover:hover){.sp-pad:not([data-down=true]):hover .sp-glaze{box-shadow:inset 0 1px 1px #fff,inset 0 0 0 1px #fff5}}
+.sp-caption{position:absolute;inset:3px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;overflow:hidden;color:#253033;text-shadow:0 1px 0 #fff5}
+.sp-pad[data-lit=true] .sp-caption,.sp-pad[data-down=true] .sp-caption{color:#172321;text-shadow:0 1px 0 #fff3}
+/* Explicit dimensions on both wrapper and SVG prevent intrinsic SVG sizing.
+   Container units derive from the real matrix space, with a pixel fallback. */
+.sp-icon{display:block;flex:0 0 auto;width:18px;height:18px;min-width:0;min-height:0;max-width:100%;overflow:hidden}
+.sp-icon>svg{display:block;width:100%!important;height:100%!important;max-width:100%;max-height:100%}
+.sp-icons svg{display:block;width:100%;height:100%}
+.sp-label{flex:0 0 auto;max-width:100%;max-height:2.24em;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;text-align:center;white-space:normal;font-size:10px;line-height:1.12;font-weight:500}
 .sp-pad.sp-loading .sp-face{outline:1px solid #b88c42;outline-offset:-1px}
 @media(prefers-reduced-motion:reduce){.sp-cap,.sp-emission,.sp-pad::before{transition:none!important}}
 .sp-menu{position:fixed;z-index:2147483000;display:flex;flex-direction:column;gap:2px;min-width:152px;padding:4px;background:#222428;color:#dfe2e6;border:1px solid #55585c;border-radius:4px;box-shadow:0 5px 16px #0008;font:12px Segoe UI,sans-serif}
 .sp-menu button{color:inherit;background:none;border:0;text-align:left;min-height:25px;padding:3px 6px;cursor:pointer}.sp-menu button:hover,.sp-menu button:focus-visible{background:#3b4148;outline:none}.sp-menu input{background:#121416;color:#eee;border:1px solid #585b60;padding:5px;max-width:170px}.sp-icons{display:grid;grid-template-columns:repeat(4,32px);gap:2px}.sp-icons button{height:32px;padding:5px}
-/* Square illuminated face, recessed perimeter and tactile moving cap.
-   Icons and type scale with the actual pad, not the window dimensions. */
+/* The five-row layout must remain stable at every console height.
+   cqw/cqh are relative to .sp-grid, not an undefined --pad-size token. */
 .sp-pad-matrix .sp-pad{width:100%;height:100%;aspect-ratio:1;min-height:0}
-.sp-pad-matrix .sp-caption{gap:clamp(1px,calc(var(--pad-size)*.045),3px);inset:2px}
-.sp-pad-matrix .sp-icon{flex:none;width:clamp(10px,calc(var(--pad-size)*.30),22px);height:clamp(10px,calc(var(--pad-size)*.30),22px)}
-.sp-pad-matrix .sp-label{font-size:clamp(8px,calc(var(--pad-size)*.145),10px);line-height:1.12}
-@container (max-height: 135px){.sp-pad-matrix .sp-icon{display:none}}
+.sp-pad-matrix .sp-caption{gap:2px;inset:2px 3px}
+.sp-pad-matrix .sp-icon{width:clamp(9px,min(13cqw,5.2cqh),20px);height:clamp(9px,min(13cqw,5.2cqh),20px)}
+.sp-pad-matrix .sp-label{font-size:clamp(8px,min(7cqw,3.4cqh),10px)}
+@container (max-height: 135px){.sp-pad-matrix .sp-icon{display:none}.sp-pad-matrix .sp-label{-webkit-line-clamp:1;max-height:1.12em}}
 
 /* Compact RGB selection; native bank metadata remains the only color owner. */
 .sp-colors{display:grid;grid-template-columns:repeat(4,30px);gap:4px;padding:3px}
 .sp-menu .sp-colors button{height:26px;min-height:26px;padding:0;border:1px solid #151819;border-radius:3px;background:var(--swatch);box-shadow:inset 0 1px 1px #fff5}
 .sp-menu .sp-colors button:hover,.sp-menu .sp-colors button:focus-visible{background:var(--swatch);outline:1px solid #ddd;outline-offset:1px}
 .sp-menu .sp-colors button[aria-pressed=true]{border-color:#fff;box-shadow:0 0 0 1px #879098}
-.sp-pad.sp-lit .sp-face{box-shadow:inset 0 0 0 1px rgb(var(--rgb) / .9),inset 0 1px 0 #ffffff55,inset 0 -1px 1px #0009}
-.sp-pad.sp-lit .sp-emission{filter:brightness(1.14)}
 /* Keep text legible on custom dark RGB values. */
 .sp-pad.sp-lit[data-dark=true] .sp-caption,.sp-pad.sp-pending[data-dark=true] .sp-caption,.sp-pad[data-down=true][data-dark=true] .sp-caption{color:#f1f0ed;text-shadow:0 1px 2px #000b}
