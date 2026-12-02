@@ -1402,10 +1402,12 @@ def verify_performance_monitor(page,out):
     monitor.locator("details summary").click()
     assert "Accepted MAIN: independent / live-first" in monitor.locator("[data-pm-assistant]").inner_text()
     monitor.locator("details summary").click()
+    assert copy_report.inner_text()=="Stop & Copy (4.0s)"
+    assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuemax")=="60"
     copy_report.click()
     cmd=page.evaluate("()=>window.__actions.at(-1)")
     assert cmd["action"]=="performanceCopy" and cmd["requestId"]==req["requestId"]
-    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"COPIED","data":data})
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"COPIED","data":{**data,"captureStatus":"EARLY_STOP"}})
     assert copy_report.is_enabled()
     assert "copied" in monitor.locator("[data-perf-note]").inner_text().lower()
     copy_report.click()
@@ -1439,7 +1441,8 @@ def verify_performance_monitor(page,out):
     assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuenow")=="15"
     emit(page,"arMixPerformanceCheck",{"requestId":cmd["requestId"],"state":"COPIED","data":data})
     assert copy_report.is_enabled()
-    assert not monitor.locator("[data-perf-progress]").is_visible()
+    assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuenow")=="20"
+    assert copy_report.inner_text()=="Copy Benchmark"
     assert monitor.locator("[data-perf-bench]").inner_text()=="Benchmark & Copy"
     monitor.locator("[data-perf-bench]").click()
     second=page.evaluate("()=>window.__actions.at(-1)")
@@ -1483,11 +1486,35 @@ def verify_performance_desktop_renderer(page,out):
     assert req["name"]=="arMixPerformanceWindowIntent" and req["action"]=="performanceStart"
     emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"WAITING_GRAPH"})
     assert "Waiting" in monitor.locator("[data-perf-note]").inner_text()
-    page.wait_for_function("(id)=>window.__actions.some(x=>x.action==='performanceStart'&&x.requestId!==id)",arg=req["requestId"])
+    page.wait_for_timeout(800)
+    assert page.evaluate("()=>window.__actions.at(-1).requestId")==req["requestId"]
+    monitor.locator("[data-perf-live]").click()
     req=page.evaluate("()=>window.__actions.at(-1)")
     emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"OBSERVING","data":{"rows":[{"name":"ArSonEQ","channel":"CH03","instance":"native-fixture","state":"ENABLED","declaredSamples":0,"stats":{"calls":200,"avgUs":5,"p99Us":8,"peakUs":12,"loadPct":0.4}}],"callback":{"calls":200,"loadPct":4,"headroomPct":96,"meanDeadlineUs":1333,"over":0},"cpu":2,"ram":240,"config":{"rate":48000,"scopeLabel":"All FX"}}})
     assert monitor.locator("tbody tr").first.get_attribute("data-instance")=="native-fixture"
     monitor.screenshot(path="performance-monitor-desktop-renderer.png")
+    final={"rows":[{"name":"ArSonEQ","channel":"CH03","instance":"native-fixture","state":"ENABLED","declaredSamples":0,"stats":{"calls":45000,"avgUs":5}}],
+           "callback":{"calls":45000,"loadPct":4,"headroomPct":96,"meanDeadlineUs":1333,"over":0},"config":{"rate":48000,"scopeLabel":"All FX"},"seconds":60.1,"captureStatus":"COMPLETED_60S"}
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"COMPLETE","data":final})
+    assert monitor.locator("[data-perf-copy]").inner_text()=="Copy 60.1s Report"
+    assert monitor.locator("[data-perf-live]").inner_text()=="Record 60s"
+    count=page.evaluate("()=>window.__actions.length")
+    emit(page,"arMixPerformanceWindowScope",{"channelId":"","instanceId":"","workspaceGeneration":"0"})
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"OBSERVING","data":{**final,"seconds":1}})
+    page.wait_for_timeout(800)
+    assert page.evaluate("()=>window.__actions.length")==count
+    assert monitor.locator("[data-perf-copy]").inner_text()=="Copy 60.1s Report"
+    monitor.screenshot(path="performance-monitor-desktop-complete.png")
+    monitor.locator("[data-perf-copy]").click()
+    assert page.evaluate("()=>window.__actions.at(-1).requestId")==req["requestId"]
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"COPIED","data":final})
+    assert "60.1s" in monitor.locator("[data-perf-note]").inner_text()
+    monitor.locator("[data-perf-live]").click()
+    interrupted=page.evaluate("()=>window.__actions.at(-1)")
+    emit(page,"arMixPerformanceCheck",{"requestId":interrupted["requestId"],"state":"CONFIGURATION_CHANGED"})
+    assert "Interrupted" in monitor.locator("[data-perf-note]").inner_text()
+    page.wait_for_timeout(800)
+    assert page.evaluate("()=>window.__actions.at(-1).requestId")==interrupted["requestId"]
     monitor.locator("[data-perf-bench]").click()
     bench=page.evaluate("()=>window.__actions.at(-1)")
     assert bench["action"]=="performanceBenchmark" and bench["channelId"]=="" and bench["instanceId"]==""

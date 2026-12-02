@@ -5319,11 +5319,8 @@ private:
                 return;
             }
             if(performanceCompletedJob_&&performanceCompletedJob_->request==request){
-                const auto& completed=*performanceCompletedJob_;
-                const auto current=engine_.performanceRows(completed.epoch,completed.revision,0);
-                if(!performanceScopeCurrent(completed)||current.isVoid()||current.getProperty("identity",{}).toString()!=completed.identity){
-                    performanceCompletedJob_.reset();performanceCompletedData_=juce::var{};return emitPerformance(request,"CONFIGURATION_CHANGED");
-                }
+                // A completed report is an immutable historical receipt, not
+                // an authorization to operate on the currently installed graph.
                 const bool copied=copyPerformanceReport(performanceCompletedData_);
                 return emitPerformance(request,copied?"COPIED":"COPY_FAILED",performanceCompletedData_);
             }
@@ -5396,6 +5393,7 @@ private:
         report<<"Capture: "<<cfg.getProperty("inputDevice",{}).toString()<<" · Playback: "<<cfg.getProperty("outputDevice",{}).toString()<<" · masks "<<cfg.getProperty("activeInputMaskHex",{}).toString()<<"/"<<cfg.getProperty("activeOutputMaskHex",{}).toString()<<" · graph "<<cfg.getProperty("graphRevision",{}).toString()<<" · muted "<<cfg.getProperty("outputMuted",{}).toString()<<"\n";
         report<<"Scope: "<<cfg.getProperty("scopeLabel",{}).toString()<<" (FX rack attribution; callback/CPU/RAM are mixer-wide context)\n";
         report<<"Routing/lease fingerprint: "<<cfg.getProperty("routingFingerprint",{}).toString()<<"\n";
+        report<<"Capture status: "<<data.getProperty("captureStatus",{}).toString()<<"\n";
         report<<"Window: "<<fmt(data.getProperty("seconds",{}))<<" s; process CPU/RAM latest in-window 1 Hz samples, not window averages.\n";
         report<<"System CPU % (Windows GetSystemTimes processor group): "<<fmt(data.getProperty("systemCpu",{}))<<" | process CPU %: "<<fmt(data.getProperty("cpu",{}))<<" | working set MiB: "<<fmt(data.getProperty("ram",{}))<<" | available system MiB: "<<fmt(data.getProperty("availableRam",{}))<<"\n";
         const auto c=data.getProperty("callback",{});
@@ -5524,7 +5522,8 @@ private:
         }
         obj->setProperty("rows",rows);obj->setProperty("config",job.config);
         obj->setProperty("callback",callback);obj->setProperty("seconds",elapsed/1000.);
-        if(job.benchmark){obj->setProperty("phaseElapsed",elapsed/1000.);obj->setProperty("phaseDuration",10.);obj->setProperty("phaseOn",true);}
+        obj->setProperty("phaseElapsed",elapsed/1000.);obj->setProperty("phaseDuration",job.benchmark?10.:60.);
+        if(job.benchmark)obj->setProperty("phaseOn",true);
         if(done&&job.benchmark){
             obj->setProperty("pairedBenchmark",true);
             const auto end=performanceHealthPoint(state,job.epoch,job.revision);
@@ -5540,6 +5539,7 @@ private:
         obj->setProperty("cpu",performanceCpu_);obj->setProperty("systemCpu",performanceSystemCpu_);obj->setProperty("ram",performanceRam_);
         obj->setProperty("availableRam",performanceAvailableRam_);obj->setProperty("xrunEnd",state.getProperty("backendXrunCount",{}));
         if(done){
+            obj->setProperty("captureStatus",job.benchmark?"PAIRED_BENCHMARK":job.copyRequested&&elapsed<60000u?"EARLY_STOP":"COMPLETED_60S");
             const auto request=job.request;const bool copy=(job.benchmark||job.copyRequested)&&!callback.isVoid();
             if(!callback.isVoid()){performanceCompletedJob_=job;performanceCompletedData_=data;}
             performanceJob_.reset();

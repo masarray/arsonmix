@@ -523,7 +523,7 @@ test("one paired field benchmark keeps profiler OFF then ON without changing aud
   assert.match(host,/first\.scope!=last\.scope/);
   assert.match(host,/if\(!job\.baselineResult\.isVoid\(\)&&!active\.isVoid\(\)\)/);
   assert.match(view,/BASELINE:"Baseline/);
-  assert.match(view,/mode==="benchmark"\|\|!\(c\.calls>0\)/);
+  assert.match(view,/copyPending\|\|benchmarking\|\|!\(c\.calls>0\)/);
 });
 
 
@@ -536,4 +536,17 @@ test("paired benchmark publishes native OFF inventory, progress and bounded term
   assert.match(view,/Cancel benchmark/);
   assert.match(view,/35000/);
   assert.match(view,/phaseElapsed/);
+});
+
+
+test("finite recording retains native completed report without auto-restarting",()=>{
+  const view=read("web/performance-monitor.js");
+  assert.match(view,/Record 60s/);
+  assert.match(view,/Stop & Copy/);
+  assert.match(view,/Copy Benchmark/);
+  assert.doesNotMatch(view,/function schedule\(/);
+  assert.match(view,/if\(completed&&\["BASELINE","COLLECTING","OBSERVING"\]\.includes\(s\)\)return/);
+  assert.match(host,/captureStatus.*EARLY_STOP.*COMPLETED_60S/);
+  const copy=host.split('if(action=="performanceCopy"){')[1].split('PerformanceJob job;')[0];
+  assert.doesNotMatch(copy,/performanceScopeCurrent|engine_\.performanceRows/);
 });

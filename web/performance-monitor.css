@@ -53,7 +53,12 @@ html[data-armix-performance-window=true] #armixPerformanceMonitor{width:100%;hei
 #armixPerformanceMonitor :is(button,summary):focus-visible{outline:1px solid #9bdde9;outline-offset:-2px}
 @media(max-width:580px){#armixPerformanceMonitor .pm-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}#armixPerformanceMonitor .pm-tools{flex-wrap:wrap}#armixPerformanceMonitor .pm-tools .pm-scope{flex-basis:100%}}
 
-/* Native-confirmed benchmark progress, integrated into the existing chassis. */
+/* Native-confirmed measurement progress, integrated into the existing chassis. */
 #armixPerformanceMonitor .pm-progress{height:3px;flex:none;margin:0 7px 3px;background:#10171b;box-shadow:inset 0 1px 2px #0008;overflow:hidden}
 #armixPerformanceMonitor .pm-progress[hidden]{display:none}
 #armixPerformanceMonitor .pm-progress>span{display:block;width:0;height:100%;background:#91cfc8}
+
+#armixPerformanceMonitor [data-perf-copy]{min-width:124px}
+#armixPerformanceMonitor [data-perf-live]{min-width:91px}
+#armixPerformanceMonitor [data-perf-bench]{min-width:108px}
+#armixPerformanceMonitor[data-state=COMPLETE] .pm-status{color:#9de3c5}
