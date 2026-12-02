@@ -16833,6 +16833,13 @@ private:
         // no device/COM/plugin query, sink change or nested lifecycle call.
         // The normal tick will publish liveness and recovery side effects.
         if(deviceApply_.busy()) {
+            // A real exclusive device/capture lease can temporarily change
+            // render permission. Stop admitting samples immediately, but
+            // defer its terminal UI receipt until the lease is released.
+            if(performanceJob_){
+                performanceJob_->exclusiveTransactionObserved=true;
+                armix::rt::PerformanceObservation::stop(performanceJob_->token);
+            }
             callbackProgressWatch_.observe(now,count,false,engine_.directCallbackInFlight());
             engine_.setDriverReadbackBlocked(automaticDriverLifecycleBlocked());
             return;
@@ -17132,13 +17139,6 @@ private:
         servicePendingPhysicalBusPatch();
         serviceRackTransition();
         if(deviceApply_.busy()) {
-            // A real exclusive device/capture lease can temporarily change
-            // render permission. Stop admitting samples immediately, but
-            // defer its terminal UI receipt until the lease is released.
-            if(performanceJob_){
-                performanceJob_->exclusiveTransactionObserved=true;
-                armix::rt::PerformanceObservation::stop(performanceJob_->token);
-            }
             observeNativeCallbackHeartbeat(); // atomic-only during nested vendor dispatch
             return;
         }

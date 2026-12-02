@@ -1459,6 +1459,10 @@ def verify_performance_monitor(page,out):
     emit(page,"arMixPerformanceCheck",{"requestId":second["requestId"],"state":"COPIED","data":data})
     assert "Stopped" in monitor.locator("[data-perf-note]").inner_text()
     monitor.locator("[data-perf-live]").click()
+    after_benchmark=page.evaluate("()=>window.__actions.at(-1)")
+    emit(page,"arMixPerformanceCheck",{"requestId":after_benchmark["requestId"],"state":"OBSERVING","data":{**data,"seconds":24}})
+    assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuemax")=="60"
+    assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuenow")=="24"
     monitor.locator("[data-perf-close]").click()
     assert not monitor.is_visible()
     assert page.evaluate("()=>window.__actions.at(-1).action")=="performanceStop"

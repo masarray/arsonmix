@@ -65,7 +65,7 @@ function mount(host,options){
    const elapsed=Number.isFinite(d.phaseElapsed)?Math.max(0,Math.min(10,d.phaseElapsed)):0;
    const phaseOn=d.phaseOn===true||root.dataset.state==="OBSERVING";
    const limit=benchmarking||(!busy&&resultKind==="benchmark")?20:60;
-   const observed=benchmarking?(baseline?elapsed:phaseOn?10+elapsed:0):completed&&resultKind==="benchmark"?(matched?20:Math.min(10,Math.max(0,Number(d.seconds)||0))):Math.min(60,Math.max(0,Number(d.seconds)||0));
+   const observed=benchmarking?(baseline?elapsed:phaseOn?10+elapsed:0):!busy&&completed&&resultKind==="benchmark"?(matched?20:Math.min(10,Math.max(0,Number(d.seconds)||0))):Math.min(60,Math.max(0,Number(d.seconds)||0));
    progress.setAttribute("aria-valuemax",String(limit));
    progress.setAttribute("aria-valuenow",String(observed));
    progress.firstElementChild.style.width=(observed/limit*100)+"%";
