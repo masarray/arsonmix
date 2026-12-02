@@ -31,7 +31,9 @@ public:
     void fence(uint64_t floor)noexcept{
         // Keep physical touch information even across a bank switch.
         // Old motion cannot target the new bank until release/re-touch.
-        floor_=std::max(floor_,floor);armed_.fill(false);pressed_.fill(false);
+        // Preserve held buttons: a repeated Note On across a bank/context
+        // change must not become a new rising edge.
+        floor_=std::max(floor_,floor);armed_.fill(false);
     }
     bool motorAllowed(uint8_t strip)const noexcept{return strip<9&&!touched_[strip];}
     std::optional<McuCommand> receive(Packet p)noexcept{
@@ -48,6 +50,10 @@ public:
             touched_[i]=down;armed_[i]=down&&p.sequence>floor_;
             return McuCommand{McuKind::touch,i,down?1.:0.};
         }
+        // Consume pre-fence button levels without dispatching their actions.
+        // In particular, a queued release must clear a held button.
+        bool rising=false;
+        if(note){rising=down&&!pressed_[p.a];pressed_[p.a]=down;}
         if(p.sequence<=floor_)return {};
         if(kind==0xe0&&channel<=8&&touched_[channel]&&armed_[channel])
             return McuCommand{McuKind::fader,uint8_t(channel),double(p.a|(uint16_t(p.b)<<7))/16383.};
@@ -58,7 +64,6 @@ public:
             return {};
         }
         if(!note)return {};
-        const bool rising=down&&!pressed_[p.a];pressed_[p.a]=down;
         if(!rising)return {};
         if(p.a>=8&&p.a<=15)return McuCommand{McuKind::solo,uint8_t(p.a-8)};
         if(p.a>=16&&p.a<=23)return McuCommand{McuKind::mute,uint8_t(p.a-16)};

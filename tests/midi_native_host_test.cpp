@@ -425,6 +425,26 @@ int main(){
         r.until([&]{return r.mappings()==1&&bool(r.view.getProperty("bankEnabled",false));});
         assert(r.e.writes==0);r.cc(1);r.tick();assert(r.e.writes==1&&r.e.lastWrite==r.e.channel);
     }
+    // MCU edge state survives a context fence, but old actions never replay.
+    {
+        McuSurface mcu;mcu.attach(1,1,0);
+        auto note=[&](uint64_t seq,uint8_t key,uint8_t velocity){
+            return mcu.receive(Packet{1,1,seq,0x90,key,velocity});
+        };
+        auto first=note(1,0x2f,127);assert(first&&first->kind==McuKind::bank);
+        mcu.fence(2);
+        assert(!note(2,0x2f,127)); // queued repeat
+        assert(!note(3,0x2f,127)); // fresh repeat, still held
+        mcu.fence(4);
+        assert(!note(4,0x2f,0)); // pre-fence release updates level only
+        auto next=note(5,0x2f,127);assert(next&&next->kind==McuKind::bank);
+        mcu.fence(7);
+        assert(!note(6,0x10,127)); // old mute press is never dispatched
+        assert(!note(7,0x10,127));
+        assert(!note(8,0x10,127)); // held across fence
+        assert(!note(9,0x10,0));
+        auto mute=note(10,0x10,127);assert(mute&&mute->kind==McuKind::mute);
+    }
     // MCU short-message subset with a dedicated input and actual accepted
     // readback. Motor/echo cannot write gain without a touch gesture.
     {
