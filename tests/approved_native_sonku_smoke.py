@@ -44,11 +44,15 @@ def accepted_snapshot(page,state,settings,applied=None,schema=2):
         "observedAzimuthDegrees":settings["startAzimuthDegrees"],
         "settings":copy.deepcopy(settings),
     }
-    if schema==11:
+    if schema in (11,12):
         payload.update(p84MusicFusion=True,p85AcousticCoherence=True,
             p86HorizontalFocus=True,p87MusicalAirBody=True,
             p88PerceptualAlignment=True,p89StereoRoomDepth=True,
             p90TrueExternalSpeaker=True,p91p92MusicBassFoundation=True)
+    if schema==12:
+        payload.update(p94FrontBackDepthCue=True,p95MusicalPresence=True,
+            p96DistanceReinforcement=True,p97StageImpact=True,
+            p98SceneVoicing=True,p99MusicalVocalDepth=True)
     if applied:payload["appliedRequestId"]=applied
     emit(page,"arMixBuiltinSonKuSnapshot",payload)
 
@@ -181,6 +185,25 @@ def exercise(browser,out,width,height):
     emit(page,"arMixConsoleSnapshot",state)
     page.wait_for_function("""()=>document.getElementById('mxNativeSonKu')
                              ?.dataset.fxState==='on'""")
+    # Capture the actual staged editor, with a native-transport fixture matching
+    # the approved V12 default. No screenshot of the independent prototype.
+    v12={**SETTINGS,"stereoSpreadDegrees":127.0,"startAzimuthDegrees":0.0,
+         "outputTrim":1.8,"spacePreset":3,"sourceDistanceMeters":2.7,
+         "roomAmount":1.0,"ambience":0.77,"renderMode":9,
+         "musicCompatibleLowFrequency":False,"headYawDegrees":0.0,
+         "directElevationDegrees":0.0,"hrtfElevationTrimDegrees":0.0,"sceneVoicing":1}
+    accepted_snapshot(page,state,v12,schema=12)
+    page.wait_for_function("""()=>document.getElementById('skPreset').value==='orbitStage'""")
+    assert editor.locator("#skElevationRow").is_visible()
+    assert editor.locator("#skHrtfAlignRow").is_visible()
+    assert editor.locator("#skTrimValue").inner_text()=="+5.1 dB"
+    editor.screenshot(path="arsonmix-sonku-editor-v12-large.png")
+    editor.locator('[data-size-mode="small"]').click()
+    assert abs(editor.bounding_box()["width"]-720)<2
+    editor.screenshot(path="arsonmix-sonku-editor-v12-small.png")
+    editor.locator('[data-size-mode="large"]').click()
+    assert abs(editor.bounding_box()["width"]-900)<2
+    page.wait_for_timeout(300)
     accepted_snapshot(page,state,SETTINGS)
     # A true visual animation must advance BETWEEN native readbacks.
     # The old 250ms setInterval was ~4fps despite valid DSP PCM.
@@ -378,16 +401,21 @@ def exercise(browser,out,width,height):
     room=editor.locator('[data-sk-room="2"]')
     room.scroll_into_view_if_needed()
     assert room.get_attribute("aria-pressed")=="false"
-    # Dark released cap: no white bevel or bright border, even under shared chrome.
+    # V12 mechanical keys have dark edges and a deliberately subtle metallic bevel.
+    # Canonical power/close retain their independent semantic chrome.
     def assert_dark_released(locator):
         style=locator.evaluate("""n=>{
           const s=getComputedStyle(n);
           return {borders:[s.borderTopColor,s.borderRightColor,
             s.borderBottomColor,s.borderLeftColor],shadow:s.boxShadow};
         }""")
-        assert all(c in ("rgb(32, 43, 50)","rgb(16, 25, 31)")
-                   for c in style["borders"]),style
-        assert "255, 255, 255" not in style["shadow"],style
+        if locator.get_attribute("id") in ("skPower","skClose"):
+            expected=("rgb(82, 99, 107)" if locator.get_attribute("id")=="skPower"
+                      else "rgb(96, 125, 140)")
+            assert all(c==expected for c in style["borders"]),style
+        else:
+            assert all(c=="rgb(13, 17, 19)" for c in style["borders"]),style
+        assert style["shadow"]!="none",style
     assert_dark_released(room)
     assert_dark_released(editor.locator("#skClose"))
     released=room.evaluate("n=>getComputedStyle(n).boxShadow")
@@ -580,7 +608,7 @@ def exercise(browser,out,width,height):
     assert editor.locator("#skYawRow").count()==0
     yaw=editor.locator("#skHeadYaw")
     assert yaw.is_enabled()
-    assert yaw.locator("xpath=ancestor::label").get_attribute("class")=="sk-rotary"
+    assert "sk-rotary" in yaw.locator("xpath=ancestor::label").get_attribute("class").split()
     before=command_count()
     yaw.evaluate("""n=>{n.value='-47';n.dispatchEvent(new Event('input',{bubbles:true}));}""")
     page.wait_for_timeout(58)
