@@ -4631,6 +4631,7 @@ public:
                 o->setProperty("nativeLatencyPlanMonitorBeforeAlignment",latencyPlan.monitorBeforeAlignment);
                 o->setProperty("nativeLatencyPlanMonitorAlignmentPad",latencyPlan.monitorAlignmentPad());
                 o->setProperty("nativeLatencyPlanMonitorOutputSamples",latencyPlan.monitorOutputSamples);
+                o->setProperty("nativeLatencyPlanMonitorEarliestSamples",latencyPlan.monitorEarliestSamples);
                 o->setProperty("nativeLatencyPlanMonitorIndependentSaving",latencyPlan.monitorIndependentSaving());
             }
             o->setProperty("nativeLatencyPlanPotentialDirectMax",latencyPlan.potentialDirectMaxSamples);

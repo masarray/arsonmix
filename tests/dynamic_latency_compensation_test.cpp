@@ -626,15 +626,16 @@ static void verifyLiveFirstMainPhase() {
     };
     for(const int frames : {32,64,128})
     for(const bool dryOnly : {false,true})
-    for(const bool sharedPin : {false,true}){
+    for(const bool sharedPin : {false,true})
+    for(const bool monitor : {false,true}){
         DynamicChannelRoster roster;
-        std::array<ChannelEdit,4> edits{};
-        for(int i=0;i<4;++i){
+        std::array<ChannelEdit,5> edits{};
+        for(int i=0;i<(monitor?5:4);++i){
             auto& e=edits[i];e.kind=ChannelEdit::Kind::add;e.position=i;e.text="PCM";
-            e.role=i==3?ChannelRole::main:i==2?ChannelRole::group:ChannelRole::input;
+            e.role=i==4?ChannelRole::monitor:i==3?ChannelRole::main:i==2?ChannelRole::group:ChannelRole::input;
             e.format=ProcessingFormat::stereo;
         }
-        const auto created=roster.edit(0,edits);assert(created.ok());
+        const auto created=roster.edit(0,std::span(edits).first(monitor?5:4));assert(created.ok());
         const auto& id=created.createdIds;
         const auto send=[](ChannelId from,ChannelId to){
             ChannelEdit e;e.kind=ChannelEdit::Kind::addSendReference;
@@ -642,12 +643,17 @@ static void verifyLiveFirstMainPhase() {
         };
         const std::array links{send(id[0],id[3]),send(id[0],id[2]),send(id[2],id[3]),send(id[1],id[3])};
         assert(roster.edit(1,links).ok());
+        if(monitor){
+            const std::array monitorLinks{send(id[0],id[4]),send(id[2],id[4]),send(id[1],id[4])};
+            assert(roster.edit(2,monitorLinks).ok());
+        }
         auto fx=std::make_shared<Fx>();
         fx->parallel=id[2];fx->programme=id[1];
         assert(fx->wet.prepare(dryOnly?0:parallelLatency)&&fx->music.prepare(dryOnly?0:programmeLatency));
         DynamicGraphRequest request;
         request.physicalInputs=6;request.maxFrames=frames;
         request.sources={{id[0],0,1,true},{id[1],sharedPin?0:2,sharedPin?1:3,true}};
+        if(monitor)request.monitorLatencyPolicy=MonitorLatencyPolicy::independent;
         DynamicNativeSessionPublisher pub{MainLatencyPolicy::liveFirst};
         DynamicNativeSessionPublisher::FxPlan plan;
         plan.owner=fx;plan.context=fx.get();plan.deviceEpoch=80;plan.graphRevision=1;
@@ -665,18 +671,20 @@ static void verifyLiveFirstMainPhase() {
         const int musicAt=dryOnly?0:programmeLatency;
         const int liveAt=dryOnly?0:sharedPin?programmeLatency:parallelLatency;
         assert(summary.valid&&summary.mainEarliestSamples==liveAt&&summary.alignedSamples==musicAt);
-        std::array<float,128> live{},music{},l{},r{};
+        if(monitor)assert(summary.monitorEarliestSamples==liveAt&&summary.monitorOutputSamples==musicAt);
+        std::array<float,128> live{},music{},l{},r{},ml{},mr{};
         const float* pins[]{live.data(),live.data(),music.data(),music.data(),live.data(),live.data()};
         for(int t=0;t<=programmeLatency;t+=frames){
             live[0]=t==0?.125f:0.f;music[0]=t==0?.25f:0.f;
             const auto before=allocations;
             assert(pub.render(80,pins,6,l.data(),r.data(),frames,false,
-                [](ChannelId,float*,float*,int) noexcept{}));
+                [](ChannelId,float*,float*,int) noexcept{},monitor?ml.data():nullptr,monitor?mr.data():nullptr));
             assert(allocations==before);
             for(int i=0;i<frames;++i){
                 const float expected=(t+i==liveAt?.25f:0.f)+
                     (t+i==musicAt?(sharedPin?.125f:.25f):0.f);
                 assert(l[i]==expected&&r[i]==expected);
+                if(monitor)assert(ml[i]==expected&&mr[i]==expected);
             }
         }
         if(!dryOnly&&!sharedPin){
@@ -689,6 +697,7 @@ static void verifyLiveFirstMainPhase() {
             assert(!pub.canSwitchPhysicalSource(80,1,id[0],4,5,true));
     }
     std::puts("LIVE_FIRST_DRY_0_PARALLEL_9_MUSIC_256_SHARED_CAPTURE_256_ZERO_HEAP_PASS");
+    std::puts("LIVE_FIRST_INDEPENDENT_MONITOR_PCM_SHARED_SOURCE_AND_REMAP_PASS");
 }
 
 static void verifyIndependentDirectOutputPdc() {

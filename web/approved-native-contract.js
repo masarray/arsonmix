@@ -1556,10 +1556,15 @@
     const rate=finite(live.rate);
     const ms=samples=>integer(samples)!==null&&rate>0?
       (1000*samples/rate).toFixed(2)+" ms":null;
+    const range=(earliest,latest)=>{
+      const end=ms(latest);
+      return end&&integer(earliest)!==null&&earliest>=0&&earliest<latest?
+        ms(earliest)+" – "+end:end;
+    };
     const latency=live.nativeLatencyPlanValid===true?Object.freeze({
-      main:ms(live.nativeLatencyPlanAlignedSamples),
+      main:range(live.nativeLatencyPlanMainEarliestSamples,live.nativeLatencyPlanAlignedSamples),
       monitor:live.nativeLatencyPlanHasMonitor===true?
-        ms(live.nativeLatencyPlanMonitorOutputSamples):null,
+        range(live.nativeLatencyPlanMonitorEarliestSamples,live.nativeLatencyPlanMonitorOutputSamples):null,
       policy:live.nativeLatencyPlanMonitorPolicy==="INDEPENDENT_MONITOR"?
         "Independent singer monitor":"Globally aligned",
       largest:ms(live.nativeMaxInsertLatencySamples),

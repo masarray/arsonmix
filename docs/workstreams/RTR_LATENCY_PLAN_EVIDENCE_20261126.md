@@ -1,5 +1,9 @@
 # RTR-4A — accepted graph latency evidence (read only)
 
+## LIVE-FIRST terminal sinks — 2 December 2026
+
+Independent MONITOR uses the same selective fan-in planner as MAIN when the native publisher is LIVE-FIRST. Both terminal sinks retain earliest/latest sample positions and separate capture retarget fences. Equal arrivals skip ancestry grouping. Explicitly aligned MONITOR and BUS contracts are unchanged. Scoped PCM and exact-head GUI/native checks are required before qualification.
+
 ## LIVE-FIRST MAIN — 2 December 2026
 
 The native mixer aligns MAIN feeders that share upstream PCM, including different strips patched to the same capture pin or player deck. Feeder sets with distinct sources sum at their own arrival times. A BUS still aligns its incoming audio before processing or forwarding it. Route separate captures that intentionally require phase alignment, such as multiple microphones on the same instrument, through a common BUS. An explicitly aligned hardware MONITOR retains its shared timing with MAIN.

@@ -380,7 +380,7 @@ public:
         const auto& lane=lanes_[it->second];
         return lane.role==ChannelRole::input && lane.inputL>=0 &&
            !lane.playerDeckId && lane.inputStereo==stereo &&
-           canRetargetMainSource(it->second,inputL,inputR);
+           canRetargetSource(it->second,inputL,inputR);
     }
     // One lock-free word binds the pin pair to its request generation.
     // A -> B -> A cannot settle on a receipt from the original A.
@@ -528,7 +528,7 @@ public:
         bool valid=false,hasMonitor=false,retiming=false;
         MonitorLatencyPolicy monitorPolicy=MonitorLatencyPolicy::aligned;
         int alignedSamples=0,mainBeforeAlignment=0,monitorBeforeAlignment=0;
-        int mainEarliestSamples=0;
+        int mainEarliestSamples=0,monitorEarliestSamples=0;
         int potentialDirectMaxSamples=0,monitorOutputSamples=0;
         int monitorAlignmentPad() const noexcept {return monitorOutputSamples-monitorBeforeAlignment;}
         int monitorIndependentSaving() const noexcept {
@@ -548,8 +548,8 @@ public:
         return retimePending_&&retimePending_->load(std::memory_order_acquire);
     }
 
-    // CONTROL-only DAG PDC. Every fan-in receives sample-aligned PCM,
-    // including a destination's own hardware capture and PRE-fader sends.
+    // CONTROL-only DAG PDC. BUS and aligned sinks retain sample alignment.
+    // LIVE-FIRST terminal sinks align only correlated feeders.
     // A failure discards the unpublished candidate; the old graph stays live.
     template<class Latency>
     bool prepareLatency(Latency&& latency,std::size_t budget,DynamicGraphError& error,
@@ -605,11 +605,15 @@ public:
            lanes_[main_].keyFirst==lanes_[main_].keyLast;
         const int mainTerminal=independentMain?summary.mainBeforeAlignment:
             std::max(summary.mainBeforeAlignment,summary.monitorBeforeAlignment);
-        std::vector<int> mainTargets;
-        mainSourceTimeline_.clear();
+        const bool independentMonitor=summary.hasMonitor &&
+            mainTiming==MainLatencyPolicy::liveFirst &&
+            monitorLatencyPolicy_==MonitorLatencyPolicy::independent &&
+            lanes_[monitor_].keyFirst==lanes_[monitor_].keyLast;
+        std::vector<int> liveTargets;
+        for(auto& timeline:sourceTimelines_)timeline.clear();
         summary.mainEarliestSamples=mainTerminal;
         if(independentMain&&arrival[main_]>0){
-            const int earliest=prepareMainTimelines(arrival[main_],output,mainTargets);
+            const int earliest=prepareSinkTimelines(main_,arrival[main_],output,liveTargets,sourceTimelines_[0]);
             summary.mainEarliestSamples-=arrival[main_]-earliest;
         }
         for(const auto i:renderOrder_){
@@ -631,6 +635,11 @@ public:
         summary.monitorOutputSamples=!summary.hasMonitor?0:
             monitorLatencyPolicy_==MonitorLatencyPolicy::independent?
                 summary.monitorBeforeAlignment:mainTerminal;
+        summary.monitorEarliestSamples=summary.monitorOutputSamples;
+        if(independentMonitor&&arrival[monitor_]>0){
+            const int earliest=prepareSinkTimelines(monitor_,arrival[monitor_],output,liveTargets,sourceTimelines_[1]);
+            summary.monitorEarliestSamples-=arrival[monitor_]-earliest;
+        }
         for(const auto i:renderOrder_) {
             const auto& lane=lanes_[i];
             if((lane.inputL>=0 || lane.playerDeckId!=0) &&
@@ -639,7 +648,7 @@ public:
             }
             for(std::size_t e=lane.first;e<lane.last;++e){
                 const auto destination=edges_[e].destination;
-                const int target=destination==main_&&!mainTargets.empty()?mainTargets[e]:arrival[destination];
+                const int target=!liveTargets.empty()&&liveTargets[e]>=0?liveTargets[e]:arrival[destination];
                 if(!allocate(edgeDelays_[e],target-output[i])) {
                     error={DynamicGraphFault::scratchBudget,lane.id};return false;
                 }
@@ -683,6 +692,7 @@ public:
            latencySamples_<old.latencySamples_||
            latencyPlan_.mainEarliestSamples<old.latencyPlan_.mainEarliestSamples||
            latencyPlan_.monitorOutputSamples<old.latencyPlan_.monitorOutputSamples||
+           latencyPlan_.monitorEarliestSamples<old.latencyPlan_.monitorEarliestSamples||
            latencyPlan_.potentialDirectMaxSamples<old.latencyPlan_.potentialDirectMaxSamples||
            renderOrder_.size()!=old.renderOrder_.size())))return false;
         if(wireEdit&&(removed.value||dormantRosterEdit||(wireAddition&&wireRemoval)||renderOrder_.size()!=old.renderOrder_.size()))return false;
@@ -767,7 +777,7 @@ public:
                 if(static_cast<std::uint32_t>(sourceTargets_[i].load())!=
                    static_cast<std::uint32_t>(previous))return false;
                 if((runtimeLatencyRetime||wireEdit) &&
-                   (!mainSourceTimeline_.empty()||!old.mainSourceTimeline_.empty()) &&
+                   (hasSelectiveSinkTimelines()||old.hasSelectiveSinkTimelines()) &&
                    old.sourceAppliedTargets_[j].load(std::memory_order_acquire)!=previous)return false;
                 sourceTargets_[i].store(previous);
             }
@@ -1705,20 +1715,20 @@ public:
         return true;
     }
 private:
-    // CONTROL only. At MAIN, join feeders with a shared upstream lane or
+    // CONTROL only. At a terminal sink, join feeders with a shared upstream lane or
     // capture/deck identity. A BUS or return already has its own aligned mix.
     // Include dormant SEND targets: enabling an existing SEND must stay RT-safe.
-    int prepareMainTimelines(int latest,const std::vector<int>& output,
-                             std::vector<int>& targets) {
+    int prepareSinkTimelines(std::size_t sink,int latest,const std::vector<int>& output,
+                             std::vector<int>& targets,std::vector<int>& sourceTimeline) {
         std::vector<std::vector<std::size_t>> parents(lanes_.size());
         std::vector<std::pair<std::size_t,std::size_t>> feeders; // lane, edge
         for(const auto i:renderOrder_)
             for(auto e=lanes_[i].first;e<lanes_[i].last;++e){
                 const auto destination=edges_[e].destination;
-                if(destination==main_)feeders.emplace_back(i,e);
+                if(destination==sink)feeders.emplace_back(i,e);
                 else parents[destination].push_back(i);
             }
-        if(feeders.size()<2)return latest;
+        if(feeders.size()<2||std::all_of(feeders.begin(),feeders.end(),[&](const auto& f){return output[f.first]==latest;}))return latest;
         std::vector<std::size_t> components(feeders.size());
         std::iota(components.begin(),components.end(),0);
         const auto root=[&](std::size_t group){
@@ -1764,19 +1774,19 @@ private:
             earliestFeeder=std::min(earliestFeeder,delay);
         }
         int earliest=latest;
-        targets.resize(edges_.size(),latest);
+        if(targets.empty())targets.assign(edges_.size(),-1);
         for(std::size_t i=0;i<feeders.size();++i){
             const int delay=timeline[root(i)];
             targets[feeders[i].second]=delay;
             earliest=std::min(earliest,delay);
         }
-        // Even an entirely aligned MAIN can be held by an existing capture
+        // Even an entirely aligned sink can be held by an existing capture
         // alias. Removing it must rebuild the plan if the feeders differ.
         if(earliestFeeder<latest){
-            mainSourceTimeline_.resize(lanes_.size(),-1);
+            sourceTimeline.resize(lanes_.size(),-1);
             for(const auto i:renderOrder_)
                 if(lanes_[i].inputL>=0&&owners[i]!=notScheduled)
-                    mainSourceTimeline_[i]=timeline[root(owners[i])];
+                    sourceTimeline[i]=timeline[root(owners[i])];
         }
         return earliest;
     }
@@ -1784,8 +1794,11 @@ private:
     // A same-format live patch may reuse the graph only if it cannot put
     // the same capture on two timings. A change that needs new PDC uses the
     // existing prepared source transaction. Unsettled fades also own old pins.
-    bool canRetargetMainSource(std::size_t i,int left,int right) const noexcept {
-        if(mainSourceTimeline_.empty()||mainSourceTimeline_[i]<0)return true;
+    bool hasSelectiveSinkTimelines() const noexcept {
+        return !sourceTimelines_[0].empty()||!sourceTimelines_[1].empty();
+    }
+    bool canRetargetSource(std::size_t i,int left,int right) const noexcept {
+        if(!hasSelectiveSinkTimelines())return true;
         const auto previous=static_cast<std::uint32_t>(sourceTargets_[i].load(std::memory_order_acquire));
         const auto next=packPhysical(left,right);
         if(previous==next)return true;
@@ -1794,14 +1807,17 @@ private:
             return l==physicalLeft(b)||l==physicalRight(b)||
                 (r>=0&&(r==physicalLeft(b)||r==physicalRight(b)));
         };
-        for(std::size_t j=0;j<mainSourceTimeline_.size();++j){
-            if(i==j||mainSourceTimeline_[j]<0)continue;
-            const auto other=sourceTargets_[j].load(std::memory_order_acquire);
-            if(sourceAppliedTargets_[j].load(std::memory_order_acquire)!=other)return false;
-            const auto pair=static_cast<std::uint32_t>(other);
-            const bool sharesNext=overlaps(next,pair);
-            if((sharesNext&&mainSourceTimeline_[j]!=mainSourceTimeline_[i])||
-               (!sharesNext&&overlaps(previous,pair)))return false;
+        for(const auto& timeline:sourceTimelines_){
+            if(timeline.empty()||timeline[i]<0)continue;
+            for(std::size_t j=0;j<timeline.size();++j){
+                if(i==j||timeline[j]<0)continue;
+                const auto other=sourceTargets_[j].load(std::memory_order_acquire);
+                if(sourceAppliedTargets_[j].load(std::memory_order_acquire)!=other)return false;
+                const auto pair=static_cast<std::uint32_t>(other);
+                const bool sharesNext=overlaps(next,pair);
+                if((sharesNext&&timeline[j]!=timeline[i])||
+                   (!sharesNext&&overlaps(previous,pair)))return false;
+            }
         }
         return true;
     }
@@ -1862,6 +1878,6 @@ private:
     std::size_t main_=notScheduled,monitor_=notScheduled;
     bool mainMonoAfterFx_=false;
     int capacity_=0,physicalInputs_=0;
-    std::vector<int> mainSourceTimeline_; // CONTROL-only source retarget fence
+    std::array<std::vector<int>,2> sourceTimelines_; // CONTROL-only MAIN/MONITOR retarget fences
 };
 } // namespace armix::mixer

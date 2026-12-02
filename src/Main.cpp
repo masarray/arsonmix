@@ -1972,7 +1972,7 @@ private:
                  "nativeLatencyPlanMainAlignmentPad", "nativeLatencyPlanHasMonitor",
                  "nativeLatencyPlanMonitorBeforeAlignment", "nativeLatencyPlanMonitorAlignmentPad",
                  "nativeLatencyPlanMonitorPolicy", "nativeLatencyPlanMonitorOutputSamples",
-                 "nativeLatencyPlanMonitorIndependentSaving",
+                 "nativeLatencyPlanMonitorEarliestSamples", "nativeLatencyPlanMonitorIndependentSaving",
                  "nativeLatencyPlanPotentialDirectMax", "nativeLatencyPlanPotentialDirectChannel",
                  "nativeLatencyPlanPotentialDirectTies",
                  "callbackModulo4Observed", "callbackModulo4OverBudget",
