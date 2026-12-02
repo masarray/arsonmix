@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ArSonMixNativeMixerHardware LANGUAGES C CXX)
+project(ArSonMixNativeMixerHardware VERSION 0.1.0 LANGUAGES C CXX)
 # Development-only JUCE renderer qualification. No audio engine or WebView.
 if(NOT DEFINED JUCE_ROOT)
   message(FATAL_ERROR "Pass the pinned JUCE_ROOT (8.0.15)")
