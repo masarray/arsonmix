@@ -1027,10 +1027,12 @@ map.addEventListener("keydown",e=>{
  const next=stageAzimuth(point.x+deltaX,point.y+deltaY)-offset;
  send({...draft,startAzimuthDegrees:Math.max(-360,Math.min(360,next)),moving:false});
 });
+let nativePilotOpen=null;
 const api={
  id:ID,
  insert(target){return Boolean(window.__ARMIX_NATIVE_M2__?.insertPlugin?.(ID,target));},
- open(track,slot){
+ open(track,slot,skipNativePilot=false){
+  nativePilotOpen=null;
   cancelLiveTimer();pending=null;latest=null;readId="";readSentAt=0;dialDrag=null;
   observedAt=0;visualAt=0;visualPhase=0;lastLiveAt=0;
   lastSpeakerPhase=lastSpeakerSpread=null;
@@ -1043,6 +1045,18 @@ const api={
   const s=snapshot(),id=window.__ARMIX_NATIVE_M2__?.nativeIdFor?.(track);
   const fx=s?.graph?.channels?.find(x=>x.id===id)?.inserts?.[slot];
   if(native()&&(s?.admitted||s?.logical)&&fx?.catalogId===ID)current.instanceId=fx.id;
+  // Opt-in live-only native pilot; logical/offline and ordinary builds
+  // retain the existing editor. A rejected native open explicitly falls back.
+  const nativeContext=context();
+  if(!skipNativePilot&&native()&&s?.admitted&&!s?.logical&&s?.raw?.sonkuNativeGuiPilot===true&&nativeContext){
+   root.hidden=true;
+   if(clock!==null){clearInterval(clock);clock=null;}
+   if(frame!==null){cancelAnimationFrame(frame);frame=null;}
+   const requestId="sk-open-"+String(Date.now())+"-"+(++seq);
+   nativePilotOpen={requestId,track,slot,instanceId:nativeContext.instanceId};
+   backend().emitEvent("arMixAction",{action:"nativeSonKuEditorOpen",requestId,...nativeContext});
+   return;
+  }
   $("skChannel").textContent=String(track.name)+" · FX "+(slot+1);
   root.dataset.fxTrackId=String(track.id);root.dataset.fxSlot=String(slot);
   root.hidden=false;
@@ -1057,5 +1071,12 @@ const api={
  },
  close(){$("skClose").click();}
 };
+backend()?.addEventListener?.("arMixSonKuNativeOpen",reply=>{
+ const p=nativePilotOpen;
+ if(!p||reply?.requestId!==p.requestId||reply?.instanceId!==p.instanceId)return;
+ nativePilotOpen=null;
+ if(reply.ok!==true)api.open(p.track,p.slot,true);
+ else current=null; // no hidden WebView polling / second editor owner
+});
 window.ArSonMixNativeSonKu=Object.freeze(api);
 })();

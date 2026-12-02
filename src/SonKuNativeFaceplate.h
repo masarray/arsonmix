@@ -275,7 +275,7 @@ private:
         g.fillAll(sonkuColour(0x313431));
         auto metal=sonkuArtwork("geq31_brushed_metal_jpg");
         if(metal.isValid())g.drawImage(metal,{2.f,38.f,894.f,495.f},juce::RectanglePlacement::stretchToFit);
-        g.setColour(juce::Colour(0xc4141917));g.fillRect(2,38,894,495);
+        g.setColour(juce::Colour(0xb5141917));g.fillRect(2,38,894,495);
         g.setGradientFill(juce::ColourGradient(sonkuColour(0x343b3c),0,0,sonkuColour(0x141b1d),0,37,false));
         g.fillRect(0,0,898,37);
         g.setColour(sonkuColour(0x75807c));g.drawRect(0,0,898,535,1);
@@ -386,7 +386,8 @@ private:
         const auto now=juce::Time::getMillisecondCounterHiRes();
         if(!next.valid){
             state_=std::move(next);queued_.reset();pending_.clear();running_=false;
-            status_.setText("TARGET UNAVAILABLE",juce::dontSendNotification);updateControls();return;
+            status_.setText("TARGET UNAVAILABLE",juce::dontSendNotification);updateControls();
+            lastRead_=now;if(getTimerInterval()!=250)startTimerHz(4);return;
         }
         const bool had=state_.valid;
         const bool moved=had&&std::abs(sonkuDelta(next.azimuth,state_.azimuth))>.0001;
@@ -421,7 +422,7 @@ private:
         for(std::size_t i=0;i<sliders_.size();++i){
             auto& slider=sliders_[i];
             const bool supported=has(s,keys_[i])&&(i!=2||mode!=0)&&(i!=4||room!=0);
-            slider.setEnabled(editable&&supported);
+            slider.setEnabled(editable&&supported&&(pending_.isEmpty()||static_cast<int>(i)==drag_));
             if(!state_.valid||static_cast<int>(i)==drag_||!pending_.isEmpty())continue;
             auto v=sonkuNumber(s,keys_[i],defaults_[i]);
             if(i==3)v=juce::jmax(-24.,20.*std::log10(juce::jmax(.00001,v)));
