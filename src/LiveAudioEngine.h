@@ -4612,8 +4612,7 @@ public:
             o->setProperty ("masterDbtp", loudness.dbtp);
         o->setProperty ("latencySamples", dryRoutingLab_.channelIdPhysicalPcmActive()?
             dryRoutingLab_.nativePcmLatencySamples():totalLatency_.load());
-        // Read-only planner: explain the accepted global alignment, not a
-        // proposed reroute or measured hardware round trip. Never change PDC.
+        // Read-only evidence from the accepted MAIN/MONITOR and direct-tap timelines.
         const auto latencyPlan=dryRoutingLab_.nativePcmLatencyPlan();
         o->setProperty("nativeLatencyPlanValid",latencyPlan.valid);
         o->setProperty("nativeLatencyPlanRetiming",latencyPlan.retiming);
@@ -4638,7 +4637,6 @@ public:
                     juce::String(static_cast<juce::int64>(latencyPlan.potentialDirectMaxChannel.value)));
                 o->setProperty("nativeLatencyPlanPotentialDirectTies",static_cast<int>(latencyPlan.potentialDirectMaxTies));
             }
-            o->setProperty("nativeLatencyPlanPotentialDirectRaisesTarget",latencyPlan.directTapRaisesTarget());
         }
         o->setProperty ("chainCount", graphOwned_->count);
         o->setProperty ("graphSwitchPending", handoff_.busy());

@@ -8,6 +8,7 @@
 #endif
 #include <array>
 #include <cassert>
+#include <chrono>
 #include <cstdlib>
 #include <new>
 #include <bit>
@@ -595,7 +596,86 @@ static void verifyKeyControlMonitorPdc(){
     }
 }
 
+static void verifyIndependentDirectOutputPdc() {
+    constexpr int sampleRate=48000,frames=128,blocks=512,impulseFrame=8192;
+    constexpr int processorDelay=5760;
+    struct Fx {
+        ChannelId delayed{};
+        armix::dsp::StereoLatencyDelay delay;
+    };
+    for(const auto [armed,latencyOnMain] :
+        {std::pair{false,false},std::pair{true,false},std::pair{true,true}}) {
+        auto fx=std::make_shared<Fx>();
+        DynamicChannelRoster roster;
+        ChannelEdit source;source.kind=ChannelEdit::Kind::add;
+        source.role=ChannelRole::input;source.format=ProcessingFormat::stereo;
+        source.text="Dry MAIN";source.position=0;source.connectMainOnCreate=true;
+        ChannelEdit direct=source;direct.position=1;direct.text="Direct only";
+        direct.connectMainOnCreate=false;
+        ChannelEdit main=direct;main.position=2;main.role=ChannelRole::main;main.text="MAIN";
+        const std::array edits{source,direct,main};
+        const auto created=roster.edit(0,edits);assert(created.ok());
+        const auto dry=created.createdIds[0];
+        const auto directOnly=created.createdIds[1];
+        fx->delayed=latencyOnMain?created.createdIds[2]:directOnly;
+        assert(fx->delay.prepare(processorDelay));
+        DynamicGraphRequest request;request.physicalInputs=4;request.maxFrames=frames;
+        request.sources={{dry,0,1,true},{directOnly,2,3,true}};
+        DynamicNativeSessionPublisher publisher;
+        DynamicNativeSessionPublisher::FxPlan plan;
+        plan.owner=fx;plan.context=fx.get();plan.deviceEpoch=42;plan.graphRevision=1;
+        plan.render=+[](void* context,ChannelId id,float* l,float* r,int n) noexcept {
+            auto& effect=*static_cast<Fx*>(context);
+            if(id==effect.delayed)for(int i=0;i<n;++i)effect.delay.process(l[i],r[i]);
+        };
+        plan.latency=+[](void* context,ChannelId id) noexcept {
+            return id==static_cast<Fx*>(context)->delayed?processorDelay:0;
+        };
+        assert(publisher.commit(roster,request,0,42,42,true,plan).ok());
+        if(armed) {
+            assert(publisher.setExternalOutput(42,1,dry,2,3,4));
+            assert(publisher.setExternalOutput(42,1,directOnly,2,3,4));
+        }
+        std::array<float,frames> input{},left{},right{},directLeft{},directRight{};
+        const float* physical[]{input.data(),input.data(),input.data(),input.data()};
+        float* outputs[]{left.data(),right.data(),directLeft.data(),directRight.data()};
+        constexpr double deadlineUs=frames*1.e6/sampleRate;
+        double totalUs=0.,worstUs=0.;
+        int overBudget=0,mainImpulse=-1,directImpulse=-1;
+        for(int block=0;block<blocks;++block) {
+            input[0]=block*frames==impulseFrame?.25f:0.f;
+            const auto allocationsBefore=allocations;
+            const auto start=std::chrono::steady_clock::now();
+            const bool rendered=publisher.render(42,physical,4,left.data(),right.data(),frames,false,
+                [](ChannelId,float*,float*,int) noexcept {},nullptr,nullptr,{},{},{},outputs,4);
+            const double elapsed=std::chrono::duration<double,std::micro>(
+                std::chrono::steady_clock::now()-start).count();
+            assert(rendered&&allocations==allocationsBefore);
+            totalUs+=elapsed;worstUs=std::max(worstUs,elapsed);
+            overBudget+=elapsed>deadlineUs;
+            for(int i=0;i<frames;++i) {
+                assert(left[i]==right[i]&&directLeft[i]==directRight[i]);
+                if(left[i]!=0.f) {
+                    assert(left[i]==.25f&&mainImpulse<0);
+                    mainImpulse=block*frames+i-impulseFrame;
+                }
+                if(directLeft[i]!=0.f) {
+                    assert(directLeft[i]==.5f&&directImpulse<0);
+                    directImpulse=block*frames+i-impulseFrame;
+                }
+            }
+        }
+        std::printf("PCM_48K_128 FX=%s patch=%s MAIN=%d direct=%d mean_us=%.2f max_us=%.2f over_budget=%d/%d\n",
+            latencyOnMain?"MAIN":"direct",armed?"armed":"unarmed",
+            mainImpulse,directImpulse,totalUs/blocks,worstUs,overBudget,blocks);
+        std::fflush(stdout);
+        assert(mainImpulse==(latencyOnMain?processorDelay:0)&&publisher.latencySamples(42,1)==mainImpulse);
+        assert(directImpulse==(armed?(latencyOnMain?0:processorDelay):-1));
+    }
+}
+
 int main(){
+    verifyIndependentDirectOutputPdc();
     verifyKeyControlMonitorPdc();
     verifyLiveRuntimeLatencyRetime();
     verifyWireAdditionWithPdc();
@@ -644,8 +724,8 @@ int main(){
         fx->monitor=monitor;fx->monitorLatency=ownMonitorLatency;
         assert(fx->delayMonitor.prepare(ownMonitorLatency));
         if(potentialOnly) {
-            // No WIRE to MAIN/MONITOR and no armed direct output. A source
-            // only lane nevertheless participates in today's global PDC.
+            // No WIRE to MAIN/MONITOR and no armed direct output. This lane
+            // still participates in the shared direct-tap timeline.
             fx->isolated=ids[5];
             request.physicalInputs=8;
             request.sources.push_back({ids[5],6,7,true});
@@ -658,7 +738,8 @@ int main(){
         plan.render=+[](void* p,ChannelId id,float* l,float* r,int n) noexcept {static_cast<Effects*>(p)->render(id,l,r,n);};
         plan.latency=+[](void* p,ChannelId id) noexcept{return static_cast<Effects*>(p)->latency(id);};
         assert(publisher.commit(roster,request,0,9,9,true,plan).ok());
-        const int expected=potentialOnly?19:10;
+        const int expected=10;
+        const int expectedDirect=potentialOnly?19:10;
         const int expectedMonitor=independent?ownMonitorLatency:expected;
         assert(publisher.latencySamples(9,1)==expected);
         const auto summary=publisher.latencyPlanSummary(9,1);
@@ -668,10 +749,9 @@ int main(){
         assert(summary.monitorOutputSamples==expectedMonitor);
         assert(summary.monitorAlignmentPad()==expectedMonitor-ownMonitorLatency);
         assert(summary.monitorIndependentSaving()==expected-ownMonitorLatency);
-        assert(summary.potentialDirectMaxSamples==expected);
+        assert(summary.potentialDirectMaxSamples==expectedDirect);
         assert(summary.potentialDirectMaxChannel==(potentialOnly?ids[5]:r));
         assert(summary.potentialDirectMaxTies==1);
-        assert(summary.directTapRaisesTarget()==potentialOnly);
         assert(!publisher.latencyPlanSummary(8,1).valid);
         assert(!publisher.latencyPlanSummary(9,2).valid);
         std::array<float,16> inA{},inB{},inR{},silent{},l{},right{},ml{},mr{};
@@ -712,7 +792,7 @@ int main(){
             assert(allocations==before);
             for(int i=0;i<16;++i){
                 const int elapsed=(block-6)*16+i;
-                const float expectedTap=elapsed<0?0.f:signal(block*16+i-expected)*
+                const float expectedTap=elapsed<0?0.f:signal(block*16+i-expectedDirect)*
                     std::min(1.f,static_cast<float>(elapsed+1)/64.f);
                 assert(std::abs(extL[i]-expectedTap)<1.e-6f&&std::abs(extR[i]-expectedTap)<1.e-6f);
             }

@@ -1973,7 +1973,7 @@ private:
                  "nativeLatencyPlanMonitorPolicy", "nativeLatencyPlanMonitorOutputSamples",
                  "nativeLatencyPlanMonitorIndependentSaving",
                  "nativeLatencyPlanPotentialDirectMax", "nativeLatencyPlanPotentialDirectChannel",
-                 "nativeLatencyPlanPotentialDirectTies", "nativeLatencyPlanPotentialDirectRaisesTarget",
+                 "nativeLatencyPlanPotentialDirectTies",
                  "callbackModulo4Observed", "callbackModulo4OverBudget",
                  "masterAnalysisState", "masterAnalysisDroppedFramesLifetime", "masterAnalysisSegmentRestartsLifetime",
                  "backendXrunCount", "backendXrunMeaning",
@@ -5255,7 +5255,7 @@ private:
             o->setProperty(juce::Identifier(key),live.getProperty(juce::Identifier(key),{}));
         o->setProperty("bitDepth",device&&device->isOpen()?device->getCurrentBitDepth():0);
         // DAW-style AUDIO SETUP telemetry: JUCE's driver-provided input/output
-        // latency hints in SAMPLES, plus the host's current admitted DSP delay.
+        // latency hints in SAMPLES, plus the admitted MAIN graph delay.
         // The WebView must never present an untrusted draft as measured audio.
         const bool latencyReady = device != nullptr && device->isOpen() &&
             engine_.directRouteAuthorized();

@@ -1,5 +1,15 @@
 # RTR-4A — accepted graph latency evidence (read only)
 
+## P0 latency correction — 2 December 2026
+
+The MAIN/MONITOR group and direct taps now have distinct output alignment targets. MAIN and MONITOR reserve their device pins. Direct taps can mix on a shared pair and repatch live, so their prepared histories retain a common reference. The existing MONITOR timing policy still applies within MAIN/MONITOR. Keep these independently timed outputs separate when electrical or acoustic summing requires sample coincidence.
+
+The Audio I/O estimate uses driver input and output hints plus the accepted MAIN graph delay, in samples at the active rate. In the diagnostic report, `nativeLatencyPlanAlignedSamples` is the MAIN target and `nativeLatencyPlanPotentialDirectMax` is the prepared common direct-tap target. A potential tap can have no patch or callback receipt. Neither value measures the hardware round trip.
+
+An identical 48 kHz, 128-sample PCM fixture measured 5,760 → 0 samples at MAIN, both with the unrelated direct tap armed and with it unarmed. Two sources summed on the armed direct pair still aligned at 5,760 samples. This fixture demonstrates the graph defect independently of the reported 123.6 ms field incident, which needs the affected configuration and wired-loopback verification.
+
+## Original read-only increment
+
 A source-only or otherwise potential direct-output lane can contribute to the current global alignment even without an armed direct output. The prepared DAG already computes each sink's pre-alignment arrival and potential direct-tap maximum. Export these exact values from the same accepted epoch/revision, with the first maximum direct candidate's stable ChannelId and tie count. If the potential tap maximum strictly exceeds both sink arrivals it raises the common alignment target. No claim that a tap is armed, that its rack is the sole cause, or that this is measured physical RTL. A bypass request remains aligned.
 
 No audio callback code, delay allocation policy, route, auto-bypass, buffer, or approved GUI changes. This is the read-only first slice of RTR-4, not automatic low-latency mode. Next: explicitly authorized topology planning and safe transitions; actual vendor/ASIO qualification still required.

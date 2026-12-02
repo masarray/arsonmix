@@ -529,12 +529,9 @@ public:
         int potentialDirectMaxSamples=0,monitorOutputSamples=0;
         int monitorAlignmentPad() const noexcept {return monitorOutputSamples-monitorBeforeAlignment;}
         int monitorIndependentSaving() const noexcept {return hasMonitor?alignedSamples-monitorBeforeAlignment:0;}
+        int maxOutputSamples() const noexcept {return std::max(alignedSamples,potentialDirectMaxSamples);}
         ChannelId potentialDirectMaxChannel{};
         unsigned potentialDirectMaxTies=0;
-        bool directTapRaisesTarget() const noexcept {
-            return valid && potentialDirectMaxSamples >
-                std::max(mainBeforeAlignment,hasMonitor?monitorBeforeAlignment:0);
-        }
     };
     LatencyPlanSummary latencyPlanSummary() const noexcept {
         auto summary=latencyPlan_;summary.retiming=retimePending();return summary;
@@ -590,35 +587,31 @@ public:
                 }
             }
         }
-        int terminal=0,externalTerminal=0;
         LatencyPlanSummary summary;
         summary.hasMonitor=monitor_!=notScheduled;
         summary.monitorPolicy=monitorLatencyPolicy_;
         summary.mainBeforeAlignment=output[main_];
         if(summary.hasMonitor)summary.monitorBeforeAlignment=output[monitor_];
+        const int mainTerminal=std::max(summary.mainBeforeAlignment,summary.monitorBeforeAlignment);
         for(const auto i:renderOrder_){
-            if(i==main_||i==monitor_)terminal=std::max(terminal,output[i]);
             if(lanes_[i].role==ChannelRole::input ||
                lanes_[i].role==ChannelRole::group ||
                lanes_[i].role==ChannelRole::fxReturn) {
-                if(output[i]>externalTerminal || summary.potentialDirectMaxTies==0) {
-                    externalTerminal=output[i];
+                if(output[i]>summary.potentialDirectMaxSamples || summary.potentialDirectMaxTies==0) {
+                    summary.potentialDirectMaxSamples=output[i];
                     summary.potentialDirectMaxChannel=lanes_[i].id;
                     summary.potentialDirectMaxTies=1;
-                } else if(output[i]==externalTerminal) {
+                } else if(output[i]==summary.potentialDirectMaxSamples) {
                     ++summary.potentialDirectMaxTies;
                 }
             }
         }
-        // Across independent physical buses, PDC shares a single target.
-        summary.potentialDirectMaxSamples=externalTerminal;
-        terminal=std::max(terminal,externalTerminal);
-        externalTerminal=terminal;
-        // MAIN and every potential direct output remain on the existing
-        // global reference, even when MONITOR is explicitly independent.
+        // MAIN/MONITOR pins are reserved and cannot sum with direct taps.
+        // Keep the MAIN/MONITOR timing policy and a separate common timeline
+        // for direct taps, which can share pins and be repatched live.
         summary.monitorOutputSamples=!summary.hasMonitor?0:
             monitorLatencyPolicy_==MonitorLatencyPolicy::independent?
-                summary.monitorBeforeAlignment:terminal;
+                summary.monitorBeforeAlignment:mainTerminal;
         for(const auto i:renderOrder_) {
             const auto& lane=lanes_[i];
             if((lane.inputL>=0 || lane.playerDeckId!=0) &&
@@ -630,7 +623,7 @@ public:
                     error={DynamicGraphFault::scratchBudget,lane.id};return false;
                 }
             if((i==main_||i==monitor_)&&!allocate(sinkDelays_[i],
-                   (i==monitor_?summary.monitorOutputSamples:terminal)-output[i])) {
+                   (i==monitor_?summary.monitorOutputSamples:mainTerminal)-output[i])) {
                 error={DynamicGraphFault::scratchBudget,lane.id};return false;
             }
             // All potential direct taps are prepared on CONTROL so changing
@@ -638,13 +631,13 @@ public:
             if((lane.role==ChannelRole::input ||
                 lane.role==ChannelRole::group ||
                 lane.role==ChannelRole::fxReturn) &&
-               !allocate(externalDelays_[i],externalTerminal-output[i])) {
+               !allocate(externalDelays_[i],summary.potentialDirectMaxSamples-output[i])) {
                 error={DynamicGraphFault::scratchBudget,lane.id};return false;
             }
         }
-        latencySamples_=terminal;
+        latencySamples_=mainTerminal;
         latencyPreparedBytes_=bytes;latencyBudget_=budget;
-        summary.alignedSamples=terminal;summary.valid=true;
+        summary.alignedSamples=mainTerminal;summary.valid=true;
         latencyPlan_=summary;return true;
     }
     int latencySamples() const noexcept {return latencySamples_;}
@@ -665,7 +658,9 @@ public:
                            bool runtimeLatencyRetime=false) {
         const bool wireEdit=wireAddition||wireRemoval;
         if(old.retimePending()||(runtimeLatencyRetime&&(removed.value||dormantRosterEdit||wireEdit||
-           latencySamples_<old.latencySamples_||renderOrder_.size()!=old.renderOrder_.size())))return false;
+           latencySamples_<old.latencySamples_||
+           latencyPlan_.potentialDirectMaxSamples<old.latencyPlan_.potentialDirectMaxSamples||
+           renderOrder_.size()!=old.renderOrder_.size())))return false;
         if(wireEdit&&(removed.value||dormantRosterEdit||(wireAddition&&wireRemoval)||renderOrder_.size()!=old.renderOrder_.size()))return false;
         if(wireEdit)for(std::size_t i=0;i<old.lanes_.size();++i)
             if(Word::decode(old.channelTargets_[i].state.load(std::memory_order_acquire)).solo)return false;
@@ -804,7 +799,8 @@ public:
                 // All rings fill on the old timeline, fade over a common
                 // 64-sample interval, then drain transitional PCM through
                 // downstream PDC before the recovered vendor is unmuted.
-                plan.retimeFrames=plan.retimeWarmup+armix::dsp::StereoRetimeDelay::fadeFrames+latencySamples_;
+                plan.retimeFrames=plan.retimeWarmup+armix::dsp::StereoRetimeDelay::fadeFrames+
+                    latencyPlan_.maxOutputSamples();
                 retimePending_=std::make_unique<std::atomic<bool>>(true);
             }
         }else if(wireEdit){
@@ -1429,7 +1425,7 @@ public:
                 retirement.retireRemaining=retirement.retireDuration;
                 retirement.retireStep=(retireGoal-retirement.retireGain)/
                     static_cast<float>(retirement.retireRemaining);
-                retirement.retireDrain=latencySamples_;
+                retirement.retireDrain=latencyPlan_.maxOutputSamples();
             }
             const bool alreadySilent=retirement.retireRemaining==0&&retirement.retireGain==0.f;
             if(retirement.retireRemaining||retirement.retireGain!=1.f){

@@ -351,7 +351,7 @@ def main():
             })
             latency=page.locator('[data-audio-latency]')
             assert latency.inner_text().strip()==(\
-                'Round-trip (estimated) 14.50 ms · Device 12.50 ms · FX/PDC 2.00 ms'), latency.inner_text()
+                'MAIN round-trip (estimated) 14.50 ms · Device 12.50 ms · FX/PDC 2.00 ms'), latency.inner_text()
             # The approved native context menu strips Chromium title bubbles.
             # The visible estimated label and explicit measured-loopback flow
             # below are the real operator contract, not a browser tooltip.
