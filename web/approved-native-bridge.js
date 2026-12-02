@@ -5249,9 +5249,11 @@
       const ms=n=>n===null?"—":n.toFixed(2)+" ms";
       latencyText.textContent=latency.ready&&view.same?
         "MAIN round-trip (estimated) "+ms(latency.estimatedTotalMs)+
-        " · Device "+ms(latency.driverIoHintMs)+" · FX/PDC "+ms(latency.fxMs):
+        (latency.estimatedLatestMs===null?"":"–"+ms(latency.estimatedLatestMs))+
+        " · Device "+ms(latency.driverIoHintMs)+" · FX/PDC "+ms(latency.fxMs)+
+        (latency.latestFxMs===null?"":"–"+ms(latency.latestFxMs)):
         "MAIN round-trip latency — Apply device first";
-      latencyText.ariaDescription="Input and output are driver-reported. The estimate includes MAIN FX and compensation. Buffer period is shown separately. Direct outputs have their own alignment. Electrical round-trip requires physical loopback calibration.";
+      latencyText.ariaDescription="Input and output are driver-reported. The estimate includes MAIN FX and compensation. A range shows the earliest and latest MAIN paths. Buffer period is shown separately. Direct outputs have their own alignment. Electrical round-trip requires physical loopback calibration.";
     }
     const pathHint=devicePanel.querySelector("[data-audio-signal-path]");
     if(pathHint)pathHint.textContent=deviceVM.signalPathHint(active);

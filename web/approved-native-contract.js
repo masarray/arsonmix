@@ -286,9 +286,9 @@
     if(!snapshot?.admitted||snapshot.retained||!p||d?.backend!=="ASIO"||
        !["GLOBAL_ALIGNED","INDEPENDENT_MONITOR"].includes(p.policy)||
        ![p.mainSamples,p.monitorSamples,p.potentialSaving].every(n=>Number.isInteger(n)&&n>=0)||
-       p.monitorSamples>p.mainSamples||p.potentialSaving>p.mainSamples||
+       p.potentialSaving>p.mainSamples||
        (p.policy==="GLOBAL_ALIGNED"&&p.monitorSamples!==p.mainSamples)||
-       (p.policy==="INDEPENDENT_MONITOR"&&p.mainSamples-p.monitorSamples!==p.potentialSaving))return null;
+       (p.policy==="INDEPENDENT_MONITOR"&&Math.max(0,p.mainSamples-p.monitorSamples)!==p.potentialSaving))return null;
     const main=raw.physicalMainOutputs,monitor=raw.physicalMonitorOutputs;
     if(!Array.isArray(main)||!Array.isArray(monitor)||main.length!==2||monitor.length!==2||
        new Set([...main,...monitor]).size!==4||

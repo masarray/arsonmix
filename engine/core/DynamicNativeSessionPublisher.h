@@ -111,7 +111,8 @@ public:
         r.fault=Fault::retirementPending;return r;
     }
 
-    DynamicNativeSessionPublisher()=default;
+    explicit DynamicNativeSessionPublisher(MainLatencyPolicy mainTiming=MainLatencyPolicy::aligned)
+        : mainTiming_(mainTiming) {}
     DynamicNativeSessionPublisher(const DynamicNativeSessionPublisher&)=delete;
     DynamicNativeSessionPublisher& operator=(const DynamicNativeSessionPublisher&)=delete;
 
@@ -278,7 +279,7 @@ public:
                return fx.latency?fx.latency(fx.context,id):0;
            },request.maxScratchBytes,report.graphError,
            fx.sidechains?SidechainTimingPolicy::causalLive:
-                         SidechainTimingPolicy::requireCoincidence)) {
+                         SidechainTimingPolicy::requireCoincidence,mainTiming_)) {
             report.fault=Fault::invalidGraph;return report;
         }
         // Install all eligible external targets on the UNPUBLISHED graph.
@@ -901,6 +902,7 @@ private:
         ChannelId channel{}; // zero denotes parallel SEND retirement
     };
     std::optional<PendingRetirement> pendingRetirement_; // CONTROL only, at most one
+    const MainLatencyPolicy mainTiming_;
     Publisher publisher_;
     std::uint64_t continuityEpoch_=0; // CONTROL only
     bool independentMonitorPublished_=false; // CONTROL-only accepted-policy fence

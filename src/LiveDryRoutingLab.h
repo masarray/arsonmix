@@ -5583,7 +5583,7 @@ private:
     std::atomic_flag rendering_=ATOMIC_FLAG_INIT; // one AUDIO producer
     armix::rt::ProductionRenderAudit renderAudit_; // per-process, RT-only writers
     Publisher publisher_;
-    armix::mixer::DynamicNativeSessionPublisher nativePublisher_;
+    armix::mixer::DynamicNativeSessionPublisher nativePublisher_{armix::mixer::MainLatencyPolicy::liveFirst};
     armix::mixer::UnifiedLegacyAccepted nativeAccepted_;
     std::atomic<std::uint64_t> channelIdPcmEpoch_{0};
     bool nativeStructureLive_=false; // CONTROL only; never read by callback

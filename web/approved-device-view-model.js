@@ -407,17 +407,20 @@
     const input=frames(active.driverInputLatencyFrames);
     const output=frames(active.driverOutputLatencyFrames);
     const fx=frames(active.hostFxLatencyFrames);
+    const latestFx=frames(active.hostFxLatestLatencyFrames);
     const buffer=frames(active.buffer);
     const sameClock=active.latencyClockScope==="SINGLE_CLOCK_DRIVER_HINTS";
     const driverIo=sameClock&&input!==null&&output!==null?input+output:null;
     // Driver I/O reports may already include buffering. The callback period
     // is a separate metric, not an extra term in the estimate.
     const total=driverIo!==null&&fx!==null?driverIo+fx:null;
+    const latestTotal=total!==null&&latestFx!==null&&latestFx>fx?driverIo+latestFx:null;
     const ms=value=>value===null?null:1000*value/rate;
     const fmt=value=>value===null?"N/A":ms(value).toFixed(2)+" ms";
     return Object.freeze({
       ready:true,inputMs:ms(input),outputMs:ms(output),fxMs:ms(fx),bufferMs:ms(buffer),
       estimatedTotalMs:ms(total),driverIoHintMs:ms(driverIo),
+      estimatedLatestMs:ms(latestTotal),latestFxMs:latestTotal===null?null:ms(latestFx),
       line:"Input "+fmt(input)+" · Output "+fmt(output)+
         " · Buffer "+fmt(buffer)+" · FX/PDC "+fmt(fx),
       note:"Estimated total I/O "+fmt(total)+" · JUCE driver + host FX/PDC",

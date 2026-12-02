@@ -171,6 +171,7 @@ private:
 // removes only the terminal MONITOR pad, never its own DSP or fan-in PDC.
 // This is an explicit prepared-graph policy, not a realtime control.
 enum class MonitorLatencyPolicy : std::uint8_t { aligned, independent };
+enum class MainLatencyPolicy : std::uint8_t { aligned, liveFirst };
 // Post-fader dynamics have two explicit timing contracts. Strict is useful
 // for callers requiring sample coincidence; live ducking consumes the actual
 // causal key, including source FX latency, without retiming the audible graph.
@@ -378,7 +379,8 @@ public:
         if(it==controlIndex_.end())return false;
         const auto& lane=lanes_[it->second];
         return lane.role==ChannelRole::input && lane.inputL>=0 &&
-           !lane.playerDeckId && lane.inputStereo==stereo;
+           !lane.playerDeckId && lane.inputStereo==stereo &&
+           canRetargetMainSource(it->second,inputL,inputR);
     }
     // One lock-free word binds the pin pair to its request generation.
     // A -> B -> A cannot settle on a receipt from the original A.
@@ -526,10 +528,15 @@ public:
         bool valid=false,hasMonitor=false,retiming=false;
         MonitorLatencyPolicy monitorPolicy=MonitorLatencyPolicy::aligned;
         int alignedSamples=0,mainBeforeAlignment=0,monitorBeforeAlignment=0;
+        int mainEarliestSamples=0;
         int potentialDirectMaxSamples=0,monitorOutputSamples=0;
         int monitorAlignmentPad() const noexcept {return monitorOutputSamples-monitorBeforeAlignment;}
-        int monitorIndependentSaving() const noexcept {return hasMonitor?alignedSamples-monitorBeforeAlignment:0;}
-        int maxOutputSamples() const noexcept {return std::max(alignedSamples,potentialDirectMaxSamples);}
+        int monitorIndependentSaving() const noexcept {
+            return hasMonitor?std::max(0,alignedSamples-monitorBeforeAlignment):0;
+        }
+        int maxOutputSamples() const noexcept {
+            return std::max({alignedSamples,monitorOutputSamples,potentialDirectMaxSamples});
+        }
         ChannelId potentialDirectMaxChannel{};
         unsigned potentialDirectMaxTies=0;
     };
@@ -546,7 +553,8 @@ public:
     // A failure discards the unpublished candidate; the old graph stays live.
     template<class Latency>
     bool prepareLatency(Latency&& latency,std::size_t budget,DynamicGraphError& error,
-                        SidechainTimingPolicy sidechainTiming=SidechainTimingPolicy::requireCoincidence) {
+                        SidechainTimingPolicy sidechainTiming=SidechainTimingPolicy::requireCoincidence,
+                        MainLatencyPolicy mainTiming=MainLatencyPolicy::aligned) {
         std::vector<int> arrival(lanes_.size(),0),output(lanes_.size(),0);
         std::size_t bytes=scratch_.size()*sizeof(float);
         edgeDelays_.resize(edges_.size());physicalDelays_.resize(lanes_.size());
@@ -592,7 +600,18 @@ public:
         summary.monitorPolicy=monitorLatencyPolicy_;
         summary.mainBeforeAlignment=output[main_];
         if(summary.hasMonitor)summary.monitorBeforeAlignment=output[monitor_];
-        const int mainTerminal=std::max(summary.mainBeforeAlignment,summary.monitorBeforeAlignment);
+        const bool independentMain=mainTiming==MainLatencyPolicy::liveFirst &&
+           (!summary.hasMonitor || monitorLatencyPolicy_==MonitorLatencyPolicy::independent) &&
+           lanes_[main_].keyFirst==lanes_[main_].keyLast;
+        const int mainTerminal=independentMain?summary.mainBeforeAlignment:
+            std::max(summary.mainBeforeAlignment,summary.monitorBeforeAlignment);
+        std::vector<int> mainTargets;
+        mainSourceTimeline_.clear();
+        summary.mainEarliestSamples=mainTerminal;
+        if(independentMain&&arrival[main_]>0){
+            const int earliest=prepareMainTimelines(arrival[main_],output,mainTargets);
+            summary.mainEarliestSamples-=arrival[main_]-earliest;
+        }
         for(const auto i:renderOrder_){
             if(lanes_[i].role==ChannelRole::input ||
                lanes_[i].role==ChannelRole::group ||
@@ -618,10 +637,13 @@ public:
                !allocate(physicalDelays_[i],arrival[i])) {
                 error={DynamicGraphFault::scratchBudget,lane.id};return false;
             }
-            for(std::size_t e=lane.first;e<lane.last;++e)
-                if(!allocate(edgeDelays_[e],arrival[edges_[e].destination]-output[i])) {
+            for(std::size_t e=lane.first;e<lane.last;++e){
+                const auto destination=edges_[e].destination;
+                const int target=destination==main_&&!mainTargets.empty()?mainTargets[e]:arrival[destination];
+                if(!allocate(edgeDelays_[e],target-output[i])) {
                     error={DynamicGraphFault::scratchBudget,lane.id};return false;
                 }
+            }
             if((i==main_||i==monitor_)&&!allocate(sinkDelays_[i],
                    (i==monitor_?summary.monitorOutputSamples:mainTerminal)-output[i])) {
                 error={DynamicGraphFault::scratchBudget,lane.id};return false;
@@ -659,6 +681,8 @@ public:
         const bool wireEdit=wireAddition||wireRemoval;
         if(old.retimePending()||(runtimeLatencyRetime&&(removed.value||dormantRosterEdit||wireEdit||
            latencySamples_<old.latencySamples_||
+           latencyPlan_.mainEarliestSamples<old.latencyPlan_.mainEarliestSamples||
+           latencyPlan_.monitorOutputSamples<old.latencyPlan_.monitorOutputSamples||
            latencyPlan_.potentialDirectMaxSamples<old.latencyPlan_.potentialDirectMaxSamples||
            renderOrder_.size()!=old.renderOrder_.size())))return false;
         if(wireEdit&&(removed.value||dormantRosterEdit||(wireAddition&&wireRemoval)||renderOrder_.size()!=old.renderOrder_.size()))return false;
@@ -742,6 +766,9 @@ public:
                 const auto previous=old.sourceTargets_[j].load();
                 if(static_cast<std::uint32_t>(sourceTargets_[i].load())!=
                    static_cast<std::uint32_t>(previous))return false;
+                if((runtimeLatencyRetime||wireEdit) &&
+                   (!mainSourceTimeline_.empty()||!old.mainSourceTimeline_.empty()) &&
+                   old.sourceAppliedTargets_[j].load(std::memory_order_acquire)!=previous)return false;
                 sourceTargets_[i].store(previous);
             }
             if(channelTargets_[i].state.load()!=old.channelTargets_[j].state.load()||
@@ -1678,6 +1705,94 @@ public:
         return true;
     }
 private:
+    // CONTROL only. At MAIN, join feeders with a shared upstream lane or
+    // capture/deck identity. A BUS or return already has its own aligned mix.
+    // Include dormant SEND targets: enabling an existing SEND must stay RT-safe.
+    int prepareMainTimelines(int latest,const std::vector<int>& output,
+                             std::vector<int>& targets) {
+        std::vector<std::vector<std::size_t>> parents(lanes_.size());
+        std::vector<std::pair<std::size_t,std::size_t>> feeders; // lane, edge
+        for(const auto i:renderOrder_)
+            for(auto e=lanes_[i].first;e<lanes_[i].last;++e){
+                const auto destination=edges_[e].destination;
+                if(destination==main_)feeders.emplace_back(i,e);
+                else parents[destination].push_back(i);
+            }
+        if(feeders.size()<2)return latest;
+        std::vector<std::size_t> components(feeders.size());
+        std::iota(components.begin(),components.end(),0);
+        const auto root=[&](std::size_t group){
+            while(group!=components[group]){
+                components[group]=components[components[group]];
+                group=components[group];
+            }
+            return group;
+        };
+        std::vector<std::size_t> owners(lanes_.size(),notScheduled);
+        std::vector<std::size_t> pins(physicalInputs_,notScheduled);
+        std::unordered_map<std::uint64_t,std::size_t> decks;
+        std::vector<std::size_t> pending;
+        for(std::size_t group=0;group<feeders.size();++group){
+            pending.push_back(feeders[group].first);
+            const auto join=[&](std::size_t& owner){
+                if(owner==notScheduled){owner=group;return;}
+                components[root(group)]=root(owner);
+            };
+            while(!pending.empty()){
+                const auto i=pending.back();pending.pop_back();
+                const bool visited=owners[i]!=notScheduled;
+                join(owners[i]);
+                if(visited)continue;
+                const auto& lane=lanes_[i];
+                if(lane.inputL>=0){
+                    join(pins[lane.inputL]);
+                    if(lane.inputR>=0)join(pins[lane.inputR]);
+                }
+                if(lane.playerDeckId){
+                    auto it=decks.try_emplace(lane.playerDeckId,group).first;
+                    join(it->second);
+                }
+                pending.insert(pending.end(),parents[i].begin(),parents[i].end());
+            }
+        }
+        std::vector<int> timeline(feeders.size(),0);
+        for(std::size_t i=0;i<feeders.size();++i){
+            auto& target=timeline[root(i)];
+            target=std::max(target,output[feeders[i].first]);
+        }
+        int earliest=latest;
+        targets.resize(edges_.size(),latest);
+        for(std::size_t i=0;i<feeders.size();++i){
+            const int delay=timeline[root(i)];
+            targets[feeders[i].second]=delay;
+            earliest=std::min(earliest,delay);
+        }
+        if(earliest<latest){
+            mainSourceTimeline_.resize(lanes_.size(),-1);
+            for(const auto i:renderOrder_)
+                if(lanes_[i].inputL>=0&&owners[i]!=notScheduled)
+                    mainSourceTimeline_[i]=timeline[root(owners[i])];
+        }
+        return earliest;
+    }
+
+    // A same-format live patch may reuse the graph only if it cannot put
+    // the same capture on two timings. A change that needs new PDC uses the
+    // existing prepared source transaction. Unsettled fades also own old pins.
+    bool canRetargetMainSource(std::size_t i,int left,int right) const noexcept {
+        if(mainSourceTimeline_.empty()||mainSourceTimeline_[i]<0)return true;
+        const auto requested=sourceTargets_[i].load(std::memory_order_acquire);
+        if(static_cast<std::uint32_t>(requested)==packPhysical(left,right))return true;
+        for(std::size_t j=0;j<mainSourceTimeline_.size();++j){
+            if(mainSourceTimeline_[j]<0||mainSourceTimeline_[j]==mainSourceTimeline_[i])continue;
+            const auto other=sourceTargets_[j].load(std::memory_order_acquire);
+            if(sourceAppliedTargets_[j].load(std::memory_order_acquire)!=other)return false;
+            const auto pair=static_cast<std::uint32_t>(other);
+            const int l=physicalLeft(pair),r=physicalRight(pair);
+            if(left==l||left==r||(right>=0&&(right==l||right==r)))return false;
+        }
+        return true;
+    }
     // Shared PRE/POST send path. One extra lock-free request read per edge,
     // never per sample; the normal steady-state slew remains vectorizable.
     void renderSend(std::size_t e,const float* l,const float* r,float* dl,float* dr,int frames) noexcept {
@@ -1735,5 +1850,6 @@ private:
     std::size_t main_=notScheduled,monitor_=notScheduled;
     bool mainMonoAfterFx_=false;
     int capacity_=0,physicalInputs_=0;
+    std::vector<int> mainSourceTimeline_; // CONTROL-only source retarget fence
 };
 } // namespace armix::mixer

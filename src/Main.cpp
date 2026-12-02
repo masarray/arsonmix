@@ -1967,7 +1967,8 @@ private:
                  "nativeExactIdleCount", "nativeLatentInsertCount", "nativeLatentBypassRequestedCount",
                  "nativeMaxInsertLatencySamples", "nativeMaxInsertLatencyName",
                  "nativeLatencyPlanValid", "nativeLatencyPlanProvenance",
-                 "nativeLatencyPlanAlignedSamples", "nativeLatencyPlanMainBeforeAlignment",
+                 "nativeLatencyPlanAlignedSamples", "nativeLatencyPlanMainEarliestSamples",
+                 "nativeLatencyPlanMainBeforeAlignment",
                  "nativeLatencyPlanMainAlignmentPad", "nativeLatencyPlanHasMonitor",
                  "nativeLatencyPlanMonitorBeforeAlignment", "nativeLatencyPlanMonitorAlignmentPad",
                  "nativeLatencyPlanMonitorPolicy", "nativeLatencyPlanMonitorOutputSamples",
@@ -5223,7 +5224,8 @@ private:
             snapshot->setProperty("audioPathCode","DRIVER_READBACK_STALLED");
             snapshot->setProperty("hasControlPanel",false);
             for(const char* key:{"physicalLoopback","driverInputLatencyFrames",
-                                 "driverOutputLatencyFrames","hostFxLatencyFrames","backendXrunCount"})
+                                 "driverOutputLatencyFrames","hostFxLatencyFrames",
+                                 "hostFxLatestLatencyFrames","backendXrunCount"})
                 snapshot->removeProperty(key);
             return juce::var(snapshot.release());
         }
@@ -5263,8 +5265,10 @@ private:
             ? live.getProperty("driverReportedInputLatencyFrames",{}) : juce::var());
         o->setProperty("driverOutputLatencyFrames",latencyReady
             ? live.getProperty("driverReportedOutputLatencyFrames",{}) : juce::var());
+        const auto latest=live.getProperty("latencySamples",{});
         o->setProperty("hostFxLatencyFrames",latencyReady
-            ? live.getProperty("latencySamples",{}) : juce::var());
+            ? live.getProperty("nativeLatencyPlanMainEarliestSamples",latest) : juce::var());
+        o->setProperty("hostFxLatestLatencyFrames",latencyReady ? latest : juce::var());
         o->setProperty("latencyClockScope",
             bool (live.getProperty("adaptiveClockActive",false))
                 ? "INDEPENDENT_CLOCKS_NO_DIRECT_ROUNDTRIP_ESTIMATE"

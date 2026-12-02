@@ -554,6 +554,12 @@ test("P0 approved Audio I/O latency shows real driver frames, never a fake loopb
   assert.equal(ready.line,"Input 5.00 ms · Output 7.50 ms · Buffer 5.33 ms · FX/PDC 2.00 ms");
   assert.equal(ready.driverIoHintMs,12.5);
   assert.equal(ready.estimatedTotalMs,14.5);
+  assert.equal(ready.estimatedLatestMs,null);
+  const liveFirst=vm.setupLatencyReadback({...active,driverInputLatencyFrames:136,
+    driverOutputLatencyFrames:168,hostFxLatencyFrames:0,hostFxLatestLatencyFrames:5708});
+  assert.equal(liveFirst.estimatedTotalMs,304/48);
+  assert.equal(liveFirst.estimatedLatestMs,125.25);
+  assert.equal(liveFirst.latestFxMs,5708/48);
   assert.match(ready.note,/Estimated total I\/O 14.50 ms/);
   assert.equal(vm.setupLatencyReadback({...active,authorized:false}).ready,false);
   assert.equal(vm.setupLatencyReadback({...active,hostFxLatencyFrames:null}).estimatedTotalMs,null);
@@ -568,6 +574,8 @@ test("P0 approved Audio I/O latency shows real driver frames, never a fake loopb
     latencyClockScope:"INDEPENDENT_CLOCKS_NO_DIRECT_ROUNDTRIP_ESTIMATE"});
   assert.equal(separate.driverIoHintMs,null);
   assert.equal(separate.estimatedTotalMs,null);
+  assert.equal(vm.setupLatencyReadback({...active,hostFxLatestLatencyFrames:5708,
+    latencyClockScope:"INDEPENDENT_CLOCKS_NO_DIRECT_ROUNDTRIP_ESTIMATE"}).estimatedLatestMs,null);
   assert.equal(vm.setupLatencyReadback({...active,driverOutputLatencyFrames:-1}).outputMs,null);
   assert.equal(vm.setupLatencyReadback({...active,driverInputLatencyFrames:0}).inputMs,0);
   const bridge=readFileSync("web/approved-native-bridge.js","utf8");
@@ -576,7 +584,7 @@ test("P0 approved Audio I/O latency shows real driver frames, never a fake loopb
   assert.match(bridge,/Electrical round-trip requires physical loopback calibration/);
   const host=readFileSync("src/Main.cpp","utf8");
   for(const key of ["driverInputLatencyFrames","driverOutputLatencyFrames",
-                    "hostFxLatencyFrames","latencyClockScope","latencyProvenance"])
+                    "hostFxLatencyFrames","hostFxLatestLatencyFrames","latencyClockScope","latencyProvenance"])
     assert.ok(host.includes("setProperty(\""+key+"\""));
 });
 

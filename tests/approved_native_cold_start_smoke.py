@@ -338,7 +338,7 @@ def main():
             # consent boundary. Browser fixtures never emit real PCM.
             open_audio_io_command(page)
             asio='Studio ASIO'
-            emit(page,'arMixAudioDeviceInventory',{
+            io_inventory={
                 'types':[dict(name='ASIO',separate=False,inputs=[asio],outputs=[asio])],
                 'active':dict(backend='ASIO',captureDevice=asio,playbackDevice=asio,
                     open=True,authorized=True,deviceGeneration=71,
@@ -348,10 +348,16 @@ def main():
                     driverOutputLatencyFrames=360,hostFxLatencyFrames=96,
                     latencyClockScope='SINGLE_CLOCK_DRIVER_HINTS',
                     physicalLoopback=dict(deviceEpoch=71,inputs=[1],outputs=[0,1])),
-            })
+            }
+            emit(page,'arMixAudioDeviceInventory',io_inventory)
             latency=page.locator('[data-audio-latency]')
             assert latency.inner_text().strip()==(\
                 'MAIN round-trip (estimated) 14.50 ms · Device 12.50 ms · FX/PDC 2.00 ms'), latency.inner_text()
+            io_inventory['active']['hostFxLatestLatencyFrames']=5708
+            emit(page,'arMixAudioDeviceInventory',io_inventory)
+            assert latency.inner_text().strip()==(
+                'MAIN round-trip (estimated) 14.50 ms–131.42 ms · Device 12.50 ms · FX/PDC 2.00 ms–118.92 ms'
+            ), latency.inner_text()
             # The approved native context menu strips Chromium title bubbles.
             # The visible estimated label and explicit measured-loopback flow
             # below are the real operator contract, not a browser tooltip.

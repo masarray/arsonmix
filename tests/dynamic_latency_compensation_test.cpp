@@ -496,14 +496,18 @@ static void verifyLiveRuntimeLatencyRetime(){
 }
 
 // Actual KeyControl core, not a synthetic latency-only substitute.
-// A dedicated mic-only independent MONITOR must stay at zero added PDC;
-// the same mic in MAIN aligns to the music insert's declared latency.
+// Compare the original aligned summing and the production LIVE-FIRST
+// policy with the same real processor and physical capture timelines.
 static void verifyKeyControlMonitorPdc(){
     using Core=armix::builtin_fx::key_control::Core;
-    constexpr int rate=48000, block=128;
+    constexpr int rate=48000, block=64;
     constexpr double musicFrequency=.031;
     const double shiftedFrequency=musicFrequency*std::exp2(3./12.);
-    for(bool independent:{false,true}){
+    struct Case {bool monitor,independent,liveFirst;int micFxLatency=0;};
+    for(const auto [monitor,independent,liveFirst,micFxLatency] :
+        {Case{true,false,false},Case{true,true,false},Case{true,false,true},
+         Case{true,true,true},Case{false,false,false},Case{false,false,true},
+         Case{false,false,false,1408},Case{false,false,true,1408}}){
         DynamicChannelRoster roster;
         std::array<ChannelEdit,4> edits{};
         for(int i=0;i<4;++i){
@@ -511,35 +515,48 @@ static void verifyKeyControlMonitorPdc(){
             e.role=i==2?ChannelRole::main:i==3?ChannelRole::monitor:ChannelRole::input;
             e.format=ProcessingFormat::stereo;e.text=i==0?"MUSIC":i==1?"MIC":i==2?"MAIN":"MON";
         }
-        const auto made=roster.edit(0,edits);assert(made.ok());
+        const auto made=roster.edit(0,std::span(edits).first(monitor?4:3));assert(made.ok());
         const auto music=made.createdIds[0],mic=made.createdIds[1],
-            main=made.createdIds[2],mon=made.createdIds[3];
+            main=made.createdIds[2],mon=monitor?made.createdIds[3]:ChannelId{};
         auto send=[](ChannelId from,ChannelId to){
             ChannelEdit e;e.kind=ChannelEdit::Kind::addSendReference;
             e.id=from;e.target=to;e.value=1.f;return e;
         };
         const std::array links{send(music,main),send(mic,main),send(mic,mon)};
-        assert(roster.edit(1,links).ok());
-        struct FX {ChannelId music{};Core core;};
-        auto fx=std::make_shared<FX>();fx->music=music;assert(fx->core.prepare(rate,block));
+        assert(roster.edit(1,std::span(links).first(monitor?3:2)).ok());
+        struct FX {
+            ChannelId music{},mic{};
+            Core core;
+            armix::dsp::StereoLatencyDelay micDelay;
+        };
+        auto fx=std::make_shared<FX>();fx->music=music;fx->mic=mic;
+        assert(fx->core.prepare(rate,block)&&fx->micDelay.prepare(micFxLatency));
         const int delay=fx->core.latency();
         assert(delay>0);
         DynamicGraphRequest req;req.physicalInputs=4;req.maxFrames=block;
         req.sources={{music,0,1,true},{mic,2,3,true}};
         req.monitorLatencyPolicy=independent?MonitorLatencyPolicy::independent:MonitorLatencyPolicy::aligned;
-        DynamicNativeSessionPublisher pub;
+        DynamicNativeSessionPublisher pub{
+            liveFirst?MainLatencyPolicy::liveFirst:MainLatencyPolicy::aligned};
         DynamicNativeSessionPublisher::FxPlan plan;
         plan.owner=fx;plan.context=fx.get();plan.deviceEpoch=71;plan.graphRevision=1;
         plan.latency=+[](void* p,ChannelId id) noexcept {
-            auto& f=*static_cast<FX*>(p);return id==f.music?f.core.latency():0;
+            auto& f=*static_cast<FX*>(p);
+            return id==f.music?f.core.latency():id==f.mic?static_cast<int>(f.micDelay.samples()):0;
         };
         plan.render=+[](void* p,ChannelId id,float* l,float* r,int n) noexcept {
-            auto& f=*static_cast<FX*>(p);if(id==f.music)assert(f.core.process(l,r,n));
+            auto& f=*static_cast<FX*>(p);
+            if(id==f.music)assert(f.core.process(l,r,n));
+            if(id==f.mic&&f.micDelay.active())
+                for(int i=0;i<n;++i)f.micDelay.process(l[i],r[i]);
         };
         assert(pub.commit(roster,req,0,71,71,true,plan).ok());
         const auto summary=pub.latencyPlanSummary(71,1);
+        const int mainMicLatency=liveFirst&&(!monitor||independent)?micFxLatency:delay;
+        const int monitorLatency=!monitor?0:independent?micFxLatency:delay;
         assert(summary.valid&&summary.mainBeforeAlignment==delay);
-        assert(summary.monitorOutputSamples==(independent?0:delay));
+        assert(summary.mainEarliestSamples==mainMicLatency);
+        assert(summary.monitorOutputSamples==monitorLatency);
         std::array<float,block> a{},ar{},b{},br{},l{},r{},ml{},mr{};
         const float* pins[]{a.data(),ar.data(),b.data(),br.data()};
         int time=0;
@@ -563,19 +580,22 @@ static void verifyKeyControlMonitorPdc(){
                 for(int i=0;i<n;++i){
                     const int at=time+i;
                     if(stage==0){
-                        assert(std::abs(l[i]-(at==delay?.375f:0.f))<1.e-6f);
-                        assert(std::abs(r[i]-(at==delay?-.1875f:0.f))<1.e-6f);
+                        const float mainMic=at==mainMicLatency?.125f:0.f;
+                        assert(std::abs(l[i]-(at==delay?.25f:0.f)-mainMic)<1.e-6f);
+                        assert(std::abs(r[i]-(at==delay?-.25f:0.f)-mainMic*.5f)<1.e-6f);
                     }
-                    const int micAt=at-(independent?0:delay);
-                    const float expected=micAt==0?.125f:micAt<rate?0.f:float(.08*std::sin(.017*micAt));
-                    assert(std::abs(ml[i]-expected)<1.e-6f);
-                    assert(std::abs(mr[i]-expected*.5f)<1.e-6f);
+                    if(monitor){
+                        const int micAt=at-monitorLatency;
+                        const float expected=micAt==0?.125f:micAt<rate?0.f:float(.08*std::sin(.017*micAt));
+                        assert(std::abs(ml[i]-expected)<1.e-6f);
+                        assert(std::abs(mr[i]-expected*.5f)<1.e-6f);
+                    }
                     assert(std::isfinite(l[i])&&std::isfinite(r[i]));
                     if(stage==1&&j+i>=rate/2){
                         // Remove the known aligned mic contribution and test the music
                         // heard at MAIN, after both pitch settling and the graph's PDC.
                         const double phase=2.*std::acos(-1.)*(j+i-rate/2)/(rate/2-1);
-                        const double pcm=(l[i]-r[i]-.04*std::sin(.017*(at-delay)))*(.5-.5*std::cos(phase));
+                        const double pcm=(l[i]-r[i]-.04*std::sin(.017*(at-mainMicLatency)))*(.5-.5*std::cos(phase));
                         wetReal+=pcm*std::cos(shiftedFrequency*at);
                         wetImag+=pcm*std::sin(shiftedFrequency*at);
                         dryReal+=pcm*std::cos(musicFrequency*at);
@@ -592,8 +612,81 @@ static void verifyKeyControlMonitorPdc(){
                 std::printf("KEYCONTROL_MAIN shifted vs original %.1f dB separation\n",10*std::log10(wet/std::max(dry,1e-24)));
             }
         }
-        std::printf("KEYCONTROL_REAL_PCM_PDC_PASS policy=%s music=%d monitor=%d\n",independent?"independent":"aligned",delay,summary.monitorOutputSamples);
+        std::printf("KEYCONTROL_REAL_PCM_PDC_PASS policy=%s monitor=%s micFX=%d MAIN_mic=%d MAIN_music=%d\n",
+            liveFirst?"live-first":"aligned",!monitor?"absent":independent?"independent":"aligned",
+            micFxLatency,mainMicLatency,delay);
     }
+}
+
+static void verifyLiveFirstMainPhase() {
+    constexpr int programmeLatency=256,parallelLatency=9;
+    struct Fx {
+        ChannelId parallel{},programme{};
+        armix::dsp::StereoLatencyDelay wet,music;
+    };
+    for(const int frames : {32,64,128})
+    for(const bool dryOnly : {false,true})
+    for(const bool sharedPin : {false,true}){
+        DynamicChannelRoster roster;
+        std::array<ChannelEdit,4> edits{};
+        for(int i=0;i<4;++i){
+            auto& e=edits[i];e.kind=ChannelEdit::Kind::add;e.position=i;e.text="PCM";
+            e.role=i==3?ChannelRole::main:i==2?ChannelRole::group:ChannelRole::input;
+            e.format=ProcessingFormat::stereo;
+        }
+        const auto created=roster.edit(0,edits);assert(created.ok());
+        const auto& id=created.createdIds;
+        const auto send=[](ChannelId from,ChannelId to){
+            ChannelEdit e;e.kind=ChannelEdit::Kind::addSendReference;
+            e.id=from;e.target=to;e.value=1.f;return e;
+        };
+        const std::array links{send(id[0],id[3]),send(id[0],id[2]),send(id[2],id[3]),send(id[1],id[3])};
+        assert(roster.edit(1,links).ok());
+        auto fx=std::make_shared<Fx>();
+        fx->parallel=id[2];fx->programme=id[1];
+        assert(fx->wet.prepare(dryOnly?0:parallelLatency)&&fx->music.prepare(dryOnly?0:programmeLatency));
+        DynamicGraphRequest request;
+        request.physicalInputs=6;request.maxFrames=frames;
+        request.sources={{id[0],0,1,true},{id[1],sharedPin?0:2,sharedPin?1:3,true}};
+        DynamicNativeSessionPublisher pub{MainLatencyPolicy::liveFirst};
+        DynamicNativeSessionPublisher::FxPlan plan;
+        plan.owner=fx;plan.context=fx.get();plan.deviceEpoch=80;plan.graphRevision=1;
+        plan.latency=+[](void* context,ChannelId lane) noexcept {
+            auto& f=*static_cast<Fx*>(context);
+            return static_cast<int>(lane==f.parallel?f.wet.samples():lane==f.programme?f.music.samples():0);
+        };
+        plan.render=+[](void* context,ChannelId lane,float* l,float* r,int n) noexcept {
+            auto& f=*static_cast<Fx*>(context);
+            auto* delay=lane==f.parallel?&f.wet:lane==f.programme?&f.music:nullptr;
+            if(delay)for(int i=0;i<n;++i)delay->process(l[i],r[i]);
+        };
+        assert(pub.commit(roster,request,0,80,80,true,plan).ok());
+        const auto summary=pub.latencyPlanSummary(80,1);
+        const int musicAt=dryOnly?0:programmeLatency;
+        const int liveAt=dryOnly?0:sharedPin?programmeLatency:parallelLatency;
+        assert(summary.valid&&summary.mainEarliestSamples==liveAt&&summary.alignedSamples==musicAt);
+        std::array<float,128> live{},music{},l{},r{};
+        const float* pins[]{live.data(),live.data(),music.data(),music.data(),live.data(),live.data()};
+        for(int t=0;t<=programmeLatency;t+=frames){
+            live[0]=t==0?.125f:0.f;music[0]=t==0?.25f:0.f;
+            const auto before=allocations;
+            assert(pub.render(80,pins,6,l.data(),r.data(),frames,false,
+                [](ChannelId,float*,float*,int) noexcept{}));
+            assert(allocations==before);
+            for(int i=0;i<frames;++i){
+                const float expected=(t+i==liveAt?.25f:0.f)+
+                    (t+i==musicAt?(sharedPin?.125f:.25f):0.f);
+                assert(l[i]==expected&&r[i]==expected);
+            }
+        }
+        if(!dryOnly&&!sharedPin){
+            assert(!pub.canSwitchPhysicalSource(80,1,id[0],2,3,true));
+            assert(!pub.canSwitchPhysicalSource(80,1,id[1],0,1,true));
+            assert(pub.setPhysicalSource(80,1,id[0],4,5,true));
+            assert(!pub.canSwitchPhysicalSource(80,1,id[1],4,5,true));
+        }
+    }
+    std::puts("LIVE_FIRST_DRY_0_PARALLEL_9_MUSIC_256_SHARED_CAPTURE_256_ZERO_HEAP_PASS");
 }
 
 static void verifyIndependentDirectOutputPdc() {
@@ -675,6 +768,7 @@ static void verifyIndependentDirectOutputPdc() {
 }
 
 int main(){
+    verifyLiveFirstMainPhase();
     verifyIndependentDirectOutputPdc();
     verifyKeyControlMonitorPdc();
     verifyLiveRuntimeLatencyRetime();

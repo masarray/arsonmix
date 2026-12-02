@@ -4619,6 +4619,7 @@ public:
         if(latencyPlan.valid) {
             o->setProperty("nativeLatencyPlanProvenance","ACCEPTED_GRAPH_DECLARED_PDC_NOT_PHYSICAL_RTL");
             o->setProperty("nativeLatencyPlanAlignedSamples",latencyPlan.alignedSamples);
+            o->setProperty("nativeLatencyPlanMainEarliestSamples",latencyPlan.mainEarliestSamples);
             o->setProperty("nativeLatencyPlanMainBeforeAlignment",latencyPlan.mainBeforeAlignment);
             o->setProperty("nativeLatencyPlanMainAlignmentPad",latencyPlan.alignedSamples-latencyPlan.mainBeforeAlignment);
             o->setProperty("nativeLatencyPlanHasMonitor",latencyPlan.hasMonitor);
