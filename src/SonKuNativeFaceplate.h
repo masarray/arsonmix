@@ -74,15 +74,15 @@ public:
             if(g.clipRegionIntersects(q.rect.getSmallestIntegerContainer().expanded(2)))
                 g.drawImage(speaker_,q.rect,juce::RectanglePlacement::stretchToFit);
         };
-        const int far=p[0].depth>=p[1].depth?0:1, near=1-far;
-        if(p[far].depth>=0)draw(p[far]);
-        if(p[near].depth>=0)draw(p[near]);
+        const int backIndex=p[0].depth>=p[1].depth?0:1, frontIndex=1-backIndex;
+        if(p[backIndex].depth>=0)draw(p[backIndex]);
+        if(p[frontIndex].depth>=0)draw(p[frontIndex]);
         const auto listener=juce::Rectangle<float>(area.getWidth()*.34f,area.getHeight()*.34f,
             area.getWidth()*.32f,area.getHeight()*.57f).getSmallestIntegerContainer().expanded(2);
         if(g.clipRegionIntersects(listener))
             g.drawImage(foreground_,area,juce::RectanglePlacement::stretchToFit);
-        if(p[far].depth<0)draw(p[far]);
-        if(p[near].depth<0)draw(p[near]);
+        if(p[backIndex].depth<0)draw(p[backIndex]);
+        if(p[frontIndex].depth<0)draw(p[frontIndex]);
     }
     void mouseDown(const juce::MouseEvent& e) override {
         if(!enabled_||!e.mods.isLeftButtonDown())return;

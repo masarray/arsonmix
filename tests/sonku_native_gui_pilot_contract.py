@@ -64,3 +64,7 @@ pose=h.split("void setPose(",1)[1].split("std::array<Point,2> displayed_",1)[0]
 assert "getUnion(displayed_[i].rect)" in pose and "repaint(dirty)" in pose and "repaint();" not in pose
 assert "clipRegionIntersects" in h and "controlChanged" in h
 assert "stage_.cancelGesture()" in h and "pending_.clear()" in h
+
+# Win32 headers define legacy near/far macros. Never use them as C++ identifiers.
+assert not re.search(r"\b(?:near|far)\b",h)
+assert "const int backIndex=" in h and "frontIndex=1-backIndex" in h
