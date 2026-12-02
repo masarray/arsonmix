@@ -346,7 +346,7 @@ public:
             dspSleeping.store(false,std::memory_order_relaxed);
             const bool sampled=processTiming.shouldSample();
             const bool silentInput=sampled&&armix::rt::exactSilentStereo(left,right,samples);
-            const auto profileToken=armix::rt::PerformanceObservation::active();
+            const auto profileToken=armix::rt::PerformanceObservation::current();
             const auto dspStart=std::chrono::steady_clock::now();
             bool dspOk=true;
             try {
@@ -370,7 +370,7 @@ public:
             workloadEvidence.observe(ns,samples);
             // Reuse existing inclusive host interval, never worker CPU.
             if(profileToken&&performanceNsPerFrame>0.)
-                performanceObservation.observe(profileToken,ns,static_cast<std::uint64_t>(performanceNsPerFrame*samples));
+                performanceObservation.observe(profileToken,ns,static_cast<std::uint64_t>(performanceNsPerFrame*samples),static_cast<std::uint64_t>(samples));
             if(sampled){
                 processTiming.record(ns,static_cast<unsigned>(samples),fullyBypassed);
                 if(dspOk)workloadEvidence.observeSilence(silentInput&&

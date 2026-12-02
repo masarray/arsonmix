@@ -9,6 +9,7 @@
 #include <cmath>
 #include <memory>
 #include <utility>
+#include <type_traits>
 #include "StereoLatencyDelay.h"
 
 namespace armix::vst {
@@ -25,6 +26,8 @@ struct RuntimeFxMailbox final {
         std::atomic<std::uint32_t> state{free};
         std::uint32_t frames=0;
         std::uint64_t sequence=0;
+        // Same slot ownership as PCM; host request tag, worker duration.
+        std::uint64_t profileToken=0,workerNs=0;
         std::array<float,MaxFrames> left{},right{};
     };
     std::array<Slot,2> slots{};
@@ -48,7 +51,11 @@ struct RuntimeFxMailbox final {
                     std::memory_order_acquire,std::memory_order_relaxed))continue;
             bool ok=slot.frames>0 && slot.frames<=MaxFrames && slot.sequence!=0 &&
                 !revoked();
-            if(ok)try {process(slot.left.data(),slot.right.data(),slot.frames);}
+            if(ok)try {
+                if constexpr(std::is_invocable_r_v<std::uint64_t,Process&,float*,float*,std::uint32_t,std::uint64_t>)
+                    slot.workerNs=process(slot.left.data(),slot.right.data(),slot.frames,slot.profileToken);
+                else {slot.profileToken=0;process(slot.left.data(),slot.right.data(),slot.frames);}
+            }
             catch(...) {ok=false;}
             // Central mailbox invariant: a revoked generation cannot issue a
             // successful receipt, including notifications during vendor DSP.
@@ -72,7 +79,7 @@ public:
     enum class Fallback { silence, alignedDry };
     enum class Result { priming, wet, fallback, reprepareRequired };
     enum class Fault : std::uint32_t { none, missedDeadline, workerFailure, invalidPcm, interruptedQuantum, latencyChanged };
-    struct Receipt {Result result;bool submitted;};
+    struct Receipt {Result result;bool submitted;std::uint64_t workerToken=0,workerNs=0;};
     // CONTROL construction. Reuse the canonical graph delay for vendor PDC;
     // the transport itself adds exactly one fixed block. No RT allocation.
     RuntimeFxHost(Mailbox& mailbox,std::uint32_t frames,Fallback fallback,
@@ -125,7 +132,7 @@ public:
         fault_.store(Fault::interruptedQuantum,std::memory_order_release);
         return true;
     }
-    Receipt render(float* left,float* right,std::uint32_t frames) noexcept {
+    Receipt render(float* left,float* right,std::uint32_t frames,std::uint64_t profileToken=0) noexcept {
         if(invalid_||frames!=frames_||sequence_==std::numeric_limits<std::uint64_t>::max()) {
             invalid_=true;
             std::fill_n(left,frames,0.f);std::fill_n(right,frames,0.f);
@@ -192,6 +199,7 @@ public:
         if(fault()==Fault::none)for(auto& slot:mailbox_->slots) {
             if(slot.state.load(std::memory_order_acquire)!=Mailbox::free)continue;
             slot.frames=frames;slot.sequence=sequence_;
+            slot.profileToken=profileToken;slot.workerNs=0;
             std::copy_n(left,frames,slot.left.data());
             std::copy_n(right,frames,slot.right.data());
             slot.state.store(Mailbox::queued,std::memory_order_release);
@@ -208,7 +216,10 @@ public:
         // bounded submission/dry-history work. Linearize wet admission at
         // the last acquire before copying the immutable receipt.
         if(wetSlot)revokeWet();
+        std::uint64_t workerToken=0,workerNs=0;
         if(wetSlot){
+            // Only final accepted exact-sequence wet receipts, never stale work.
+            if(profileToken&&wetSlot->profileToken==profileToken){workerToken=profileToken;workerNs=wetSlot->workerNs;}
             std::copy_n(wetSlot->left.data(),frames,left);
             std::copy_n(wetSlot->right.data(),frames,right);
             wetSlot->state.store(Mailbox::free,std::memory_order_release);
@@ -218,7 +229,7 @@ public:
         }else {std::fill_n(left,frames,0.f);std::fill_n(right,frames,0.f);}
         historyValid_=true;historyIndex_^=1u;
         if(fault()==Fault::none)++sequence_;
-        return {priming?Result::priming:wetSlot?Result::wet:Result::fallback,submitted};
+        return {priming?Result::priming:wetSlot?Result::wet:Result::fallback,submitted,workerToken,workerNs};
     }
 private:
     // AUDIO only. Never touch the worker's PROCESSING slot or reset the

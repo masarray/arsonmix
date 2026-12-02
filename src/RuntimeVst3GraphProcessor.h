@@ -3,6 +3,7 @@
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
 #include "RuntimeVst3Process.h"
 #include "../engine/core/RealtimeNativeFxControl.h"
+#include "../engine/core/PerformanceObservation.h"
 #include <stdexcept>
 #include <utility>
 #include <optional>
@@ -406,6 +407,8 @@ public:
     bool needsReprepare() const noexcept{return reprepare_.load(std::memory_order_acquire)||
         latencyReprepare_.load(std::memory_order_acquire);}
     Host::Fault fault() const noexcept{return host_.fault();}
+    auto workerPerformance(std::uint64_t token) const noexcept{return workerPerformance_.snapshot(token);}
+    std::uint64_t workerPerformanceGeneration() const noexcept{return workerGeneration_.load(std::memory_order_acquire);}
     // CONTROL-only, nonwaiting; use the existing control tick. No per-FX
     // timer/thread. Retry rate is bounded even for permanently broken DLLs.
     void serviceRecovery() {
@@ -555,13 +558,17 @@ private:
     void adoptOfferedAtExclusiveBoundary() noexcept {
         if(auto* next=offered_.exchange(nullptr,std::memory_order_acq_rel)){
             const bool replaced=host_.replaceFaultedMailbox(next->pcm,vendorLatency_);
+            if(replaced)workerGeneration_.fetch_add(1,std::memory_order_release);
             // Release receipt only after host has stopped using old mapping.
             receipt_.store(replaced?1:2,std::memory_order_release);
         }
     }
     void renderQuantum(float* left,float* right) noexcept {
         adoptOfferedAtExclusiveBoundary();
-        const auto rendered=host_.render(left,right,static_cast<std::uint32_t>(frames_));
+        const auto token=armix::rt::PerformanceObservation::current();
+        const auto rendered=host_.render(left,right,static_cast<std::uint32_t>(frames_),token);
+        if(rendered.workerToken&&rate_>0.)
+            workerPerformance_.observe(rendered.workerToken,rendered.workerNs,static_cast<std::uint64_t>(1e9*frames_/rate_),static_cast<std::uint64_t>(frames_));
         if(rendered.result==Host::Result::reprepareRequired)
             reprepare_.store(true,std::memory_order_release);
         // A missed wet block cannot be reconstructed. Bridge from the last
@@ -903,6 +910,8 @@ private:
     const Host::Fallback fallback_;
     const std::uint32_t vendorLatency_;
     Host host_;
+    armix::rt::PerformanceObservation workerPerformance_;
+    std::atomic<std::uint64_t> workerGeneration_{1};
     std::unique_ptr<QuantumAdapter> variable_; // prepared once on CONTROL
     std::atomic<RuntimeVst3Shared*> offered_{nullptr};
     std::atomic<int> receipt_{0};

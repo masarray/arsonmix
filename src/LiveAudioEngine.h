@@ -5438,6 +5438,7 @@ private:
         {
             const auto outputLease=dryRoutingLab_.captureNativeOutputLease();
             const bool nativePcm=dryRoutingLab_.channelIdPhysicalPcmActive();
+            armix::rt::PerformanceObservation::CallbackScope performanceScope(nativePcm&&!probePermit,static_cast<std::uint64_t>(samples));
             const bool mainOnlyMuted=nativePcm &&
                 masterMute_.load(std::memory_order_relaxed);
             // Capture secondary permission BEFORE processing any PCM. A
@@ -5656,6 +5657,7 @@ private:
             // Fade-out receipt is visible only after hardware/tap PCM is processed.
             busPatchEnvelope_.acknowledge(patchFade);
             recordRenderTiming(beginUs,periodUs,outputLease.epoch,pressureRevision,nativePcm&&routed&&!probePermit);
+            if(nativePcm&&routed&&!probePermit)performanceScope.complete();
             return;
         }
         // The only remaining stereo renderer is DIAGNOSTIC. It may emit
@@ -5835,9 +5837,9 @@ private:
         publishMax (worstCallbackUs_, elapsedUs);
         realtimeHistogram_.observe (elapsedUs, periodUs);
         if(profileNative){
-            const auto token=armix::rt::PerformanceObservation::active();
+            const auto token=armix::rt::PerformanceObservation::current();
             if(token&&std::isfinite(periodUs)&&periodUs>0.)
-                performanceCallback_.observe(token,elapsedUs*1000,static_cast<std::uint64_t>(periodUs*1000.));
+                performanceCallback_.observe(token,elapsedUs*1000,static_cast<std::uint64_t>(periodUs*1000.),armix::rt::PerformanceObservation::currentFrames());
         }
         if (static_cast<double> (elapsedUs) > periodUs * 0.80)
             slowCallbacks_.fetch_add (1, std::memory_order_relaxed);

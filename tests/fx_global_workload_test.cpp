@@ -175,6 +175,12 @@ static void performanceObservation(){
     const auto next=P::begin();assert(next!=token);a.observe(next,7000,10000);
     assert(!a.snapshot(token).coherent&&a.snapshot(next).calls==1);
     P::stop(next);
+    const auto boundary=P::begin();
+    {P::CallbackScope scope(true,64);assert(P::current()==boundary&&P::busy(boundary));
+        P::stop(boundary);assert(!P::begin());a.observe(boundary,2000,10000,64);scope.complete();}
+    assert(!P::busy(boundary)&&!P::incomplete(boundary)&&a.snapshot(boundary).frames==64);
+    const auto partial=P::begin();{P::CallbackScope scope(true,32);}
+    assert(P::incomplete(partial));P::stop(partial);
     constexpr int n=1000000;
     using Clock=std::chrono::steady_clock;
     auto start=Clock::now();

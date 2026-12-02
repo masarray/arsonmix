@@ -27,11 +27,13 @@ using namespace std::chrono_literals;
 struct Shared final { Box box;std::atomic<std::uint32_t> release{0}; };
 static void work(Shared& shared,const std::string& mode) {
     for(;;) {
-        if(shared.box.tryProcess([&](float* l,float* r,std::uint32_t n){
+        if(shared.box.tryProcess([&](float* l,float* r,std::uint32_t n,std::uint64_t token)->std::uint64_t{
             if(mode=="hang")for(;;)std::this_thread::sleep_for(1s);
             if(mode=="late")while(!shared.release.load(std::memory_order_acquire))
                 std::this_thread::sleep_for(100us);
+            const auto start=token?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
             for(std::uint32_t i=0;i<n;++i){l[i]*=2;r[i]*=3;}
+            return token?static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count()):0;
         })) {
             if(mode=="late")for(;;)std::this_thread::sleep_for(1s);
         }else std::this_thread::sleep_for(100us);
@@ -79,7 +81,26 @@ static void await(Box& box,Box::State state) {
     }
 }
 static void exact(const std::array<float,64>& v,float expected){for(float x:v)assert(x==expected);}
+static void workerReceiptEpoch(){
+    Box box;Host host(box,64,Host::Fallback::alignedDry);
+    std::array<float,64> l{},r{};l.fill(.25f);r.fill(-.25f);
+    const auto process=[](float* a,float* b,std::uint32_t n,std::uint64_t token)->std::uint64_t{
+        for(std::uint32_t i=0;i<n;++i){a[i]*=2;b[i]*=2;}return token?12345:0;
+    };
+    assert(host.render(l.data(),r.data(),64,11).workerToken==0);
+    assert(box.tryProcess(process));
+    l.fill(.25f);r.fill(-.25f);auto wet=host.render(l.data(),r.data(),64,11);
+    assert(wet.workerToken==11&&wet.workerNs==12345);exact(l,.5f);exact(r,-.5f);
+    assert(box.tryProcess(process));
+    l.fill(.25f);r.fill(-.25f);wet=host.render(l.data(),r.data(),64,12);
+    assert(wet.result==Host::Result::wet&&wet.workerToken==0);
+    assert(box.tryProcess(process));box.workerRevoked.store(1,std::memory_order_release);
+    l.fill(.25f);r.fill(-.25f);auto fallback=host.render(l.data(),r.data(),64,12);
+    assert(fallback.result==Host::Result::fallback&&fallback.workerToken==0);
+    std::cout<<"WORKER_RECEIPT_EPOCH_PASS\n";
+}
 int main(int argc,char** argv){
+    workerReceiptEpoch();
 #if defined(_WIN32)
     if(argc==4&&std::string(argv[1])=="--worker") {
         auto mapping=OpenFileMappingA(FILE_MAP_ALL_ACCESS,FALSE,argv[2]);assert(mapping);
@@ -224,9 +245,11 @@ int main(int argc,char** argv){
     {
         Child child("gain");Host host(*child.box,64,Host::Fallback::alignedDry);
         assert(host.latencySamples()==64);l.fill(.125f);r.fill(-.125f);
-        assert(host.render(l.data(),r.data(),64).result==Host::Result::priming);exact(l,0);exact(r,0);
+        assert(host.render(l.data(),r.data(),64,41).result==Host::Result::priming);exact(l,0);exact(r,0);
         await(*child.box,Box::ready);l.fill(.25f);r.fill(-.25f);
-        assert(host.render(l.data(),r.data(),64).result==Host::Result::wet);exact(l,.25f);exact(r,-.375f);
+        const auto measured=host.render(l.data(),r.data(),64,41);
+        assert(measured.result==Host::Result::wet&&measured.workerToken==41);exact(l,.25f);exact(r,-.375f);
+        std::cout<<"WORKER_REAL_PROCESS_RECEIPT_PASS ns="<<measured.workerNs<<"\n";
         await(*child.box,Box::ready);l.fill(.5f);r.fill(-.5f);
         assert(host.render(l.data(),r.data(),64).result==Host::Result::wet);exact(l,.5f);exact(r,-.75f);
         child.killWorker();

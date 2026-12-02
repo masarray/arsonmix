@@ -35,7 +35,7 @@ struct RuntimeOrbitRequest final {
     }
 };
 struct RuntimeVst3Shared final {
-    static constexpr std::uint32_t protocol=0x41525839u;
+    static constexpr std::uint32_t protocol=0x4152583au;
     static constexpr std::size_t maxFrames=8192;
     enum Status : std::uint32_t { starting, ready, failed, stopped };
     std::uint32_t version=protocol,frames=0,minimumLatency=0;
@@ -539,16 +539,20 @@ private:
     }
     void process() noexcept {
         while(!shared_->stopRequested.load(std::memory_order_acquire)){
-            if(!shared_->pcm.tryProcess([this](float* left,float* right,std::uint32_t frames){
+            if(!shared_->pcm.tryProcess([this](float* left,float* right,std::uint32_t frames,std::uint64_t token)->std::uint64_t{
                 if(frames!=shared_->frames||latencyRevoked())throw 1;
                 float* channels[]{left,right};
                 juce::AudioBuffer<float> pcm(channels,2,static_cast<int>(frames));
                 midi_.clear();
+                const auto start=token?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
                 plugin_->processBlock(pcm,midi_);
+                const auto ns=token?static_cast<std::uint64_t>(std::max<std::int64_t>(0,
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-start).count())):0;
                 if(latencyRevoked())throw 1; // reject this block, retain worker for state capture
                 if(recoveryPad_.active())for(std::uint32_t i=0;i<frames;++i)
                     recoveryPad_.process(left[i],right[i]);
                 if(latencyRevoked())throw 1;
+                return ns;
             }))std::this_thread::sleep_for(std::chrono::microseconds(100));
         }
         shared_->pcm.workerRevoked.store(1,std::memory_order_release);

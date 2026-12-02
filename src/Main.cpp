@@ -5167,9 +5167,13 @@ private:
         if(const auto* list=rows.getArray())for(const auto& row:*list){
             const auto s=row.getProperty("stats",{});
             report<<row.getProperty("name",{}).toString()<<" | "<<row.getProperty("channel",{}).toString()<<" | "<<row.getProperty("instance",{}).toString()<<" | "<<row.getProperty("state",{}).toString()<<" | "<<fmt(s.getProperty("calls",{}))<<" | "<<fmt(s.getProperty("avgUs",{}))<<"/"<<fmt(s.getProperty("p95Us",{}))<<"/"<<fmt(s.getProperty("p99Us",{}))<<"/"<<fmt(s.getProperty("peakUs",{}))<<" | "<<fmt(s.getProperty("loadPct",{}))<<" | "<<row.getProperty("declaredSamples",{}).toString()<<" | "<<fmt(row.getProperty("mainFirst",{}))<<"–"<<fmt(row.getProperty("mainLast",{}))<<" | "<<fmt(row.getProperty("hostScratchBytes",{}))<<"\n";
+            if(bool(row.getProperty("isolated",false))){
+                const auto w=row.getProperty("workerStats",{});
+                report<<"  Isolated worker accepted wet receipts "<<fmt(w.getProperty("calls",{}))<<" | frames "<<fmt(w.getProperty("frames",{}))<<" | actual DSP avg/P95/P99/peak us "<<fmt(w.getProperty("avgUs",{}))<<"/"<<fmt(w.getProperty("p95Us",{}))<<"/"<<fmt(w.getProperty("p99Us",{}))<<"/"<<fmt(w.getProperty("peakUs",{}))<<" | worker fault code "<<row.getProperty("workerFault",{}).toString()<<" (not host RT or worker CPU; excludes late, failed, priming and unreturned work)\n";
+            }
         }
         if(bool(data.getProperty("legacyExternalUnsupported",false)))report<<"Legacy external rack per-instance coverage UNAVAILABLE.\n";
-        report<<"Percentiles are conservative bucket ceilings. Host processBlock inclusive elapsed, not worker CPU; snapshots are not simultaneous, never sum rows as callback load. Bypass may still process; no samples means unavailable. GPU/per-plugin memory and worker CPU unsupported. Path samples are pre-rack to MAIN, not incremental FX latency. Parameter fingerprint unavailable; A/B compatibility not asserted.\n";
+        report<<"Percentiles are conservative bucket ceilings. Host processBlock inclusive elapsed, not worker CPU; snapshots are not simultaneous, never sum rows as callback load. Bypass may still process; no samples means unavailable. P95 needs at least 20 calls, P99 at least 100; worker DSP is accepted wet receipts only. GPU/per-plugin memory and worker CPU unsupported. Path samples are pre-rack to MAIN, not incremental FX latency. Parameter fingerprint unavailable; A/B compatibility not asserted.\n";
         return report;
     }
     void servicePerformance(const juce::var& state) {
@@ -5179,9 +5183,16 @@ private:
         const auto elapsed=juce::Time::getMillisecondCounter()-job.started;
         const bool done=elapsed>=(job.benchmark?10000u:60000u);
         if(!done&&timerTicks_%3!=0)return;
-        // Freeze observation before the final snapshot. An already executing
-        // invocation may complete at the boundary; no waiting on the callback.
-        if(done)armix::rt::PerformanceObservation::stop(job.token);
+        // Disable new callbacks, then poll the admitted callback on CONTROL.
+        // Never wait on AUDIO; a stalled callback produces an incomplete report.
+        if(done){
+            armix::rt::PerformanceObservation::stop(job.token);
+            if(armix::rt::PerformanceObservation::busy(job.token)){
+                if(elapsed<(job.benchmark?10250u:60250u))return;
+                return stopPerformance("INCOMPLETE_CALLBACK");
+            }
+        }
+        if(armix::rt::PerformanceObservation::incomplete(job.token))return stopPerformance("INCOMPLETE_CALLBACK");
         auto data=engine_.performanceRows(job.epoch,job.revision,job.token,done);
         if(data.isVoid()||data.getProperty("identity",{}).toString()!=job.identity)
             return stopPerformance("CONFIGURATION_CHANGED");

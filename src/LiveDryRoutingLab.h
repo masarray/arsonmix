@@ -3550,7 +3550,9 @@ public:
         auto v=std::make_unique<juce::DynamicObject>();
         v->setProperty("calls",static_cast<double>(s.calls));v->setProperty("totalUs",s.totalNs/1000.);
         v->setProperty("budgetUs",s.budgetNs/1000.);v->setProperty("avgUs",s.totalNs/(1000.*s.calls));
-        v->setProperty("p95Us",s.p95Ns/1000.);v->setProperty("p99Us",s.p99Ns/1000.);
+        v->setProperty("frames",static_cast<double>(s.frames));
+        if(s.calls>=20)v->setProperty("p95Us",s.p95Ns/1000.);
+        if(s.calls>=100)v->setProperty("p99Us",s.p99Ns/1000.);
         v->setProperty("peakUs",s.peakNs/1000.);v->setProperty("over",static_cast<double>(s.over));
         return juce::var(v.release());
     }
@@ -3588,6 +3590,14 @@ public:
                 row->setProperty("state",fault?"FAULT":bypass?"BYPASS_REQUESTED":fx.dspSleeping.load(std::memory_order_relaxed)?"IDLE":"ENABLED");
                 row->setProperty("declaredSamples",fx.latencySamples);
                 row->setProperty("stats",performanceStats(fx.performanceObservation.snapshot(token)));
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+                if(const auto* isolated=dynamic_cast<const armix::vst::RuntimeVst3GraphProcessor*>(fx.processor.get())){
+                    row->setProperty("isolated",true);
+                    row->setProperty("workerStats",performanceStats(isolated->workerPerformance(token)));
+                    row->setProperty("workerFault",static_cast<int>(isolated->fault()));
+                    identity<<"worker/"<<juce::String(std::to_string(isolated->workerPerformanceGeneration()))<<"/"<<static_cast<int>(isolated->fault())<<"/";
+                }
+#endif
                 row->setProperty("hostScratchBytes",static_cast<double>((fx.dryLeft.capacity()+fx.dryRight.capacity())*sizeof(float)+fx.dryDelay.samples()*2*sizeof(float)));
                 if(paths){row->setProperty("mainFirst",mainFirst);row->setProperty("mainLast",mainLast);}
                 identity<<fx.instanceId<<"/"<<fx.catalogId<<"/"<<fx.latencySamples<<"/"<<static_cast<int>(bypass)<<"/"<<static_cast<int>(fault)<<";";

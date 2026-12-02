@@ -914,6 +914,29 @@ static void verifyPerformanceLease(){
     PerformanceObservation::stop(next);
     assert(a.performanceObservation.snapshot(next).calls==1);
     assert(b.performanceObservation.snapshot(next).calls==0);
+    // Paired actual prepared FX lease-chain workload, variable 32/64/128 frames.
+    // Diagnostic fixture, not a hardware callback or full graph benchmark.
+    using Clock=std::chrono::steady_clock;
+    std::array<double,2048> durations{};
+    auto run=[&](bool enabled){
+        const auto t=enabled?PerformanceObservation::begin():0;
+        if(enabled)assert(t);
+        double totalSeconds=0.,budgetSeconds=0.;
+        for(std::size_t i=0;i<durations.size();++i){
+            const int n=32<<static_cast<int>(i%3);
+            l.fill(.25f);r.fill(-.25f);const auto start=Clock::now();
+            {PerformanceObservation::CallbackScope scope(true,n);
+             a.render(l.data(),r.data(),n);b.render(l.data(),r.data(),n);scope.complete();}
+            const auto elapsed=std::chrono::duration<double>(Clock::now()-start).count();
+            const auto budget=n/48000.;totalSeconds+=elapsed;budgetSeconds+=budget;
+            durations[i]=100.*elapsed/budget;
+            for(int j=0;j<n;++j)assert(l[j]==.0625f&&r[j]==-.0625f);
+        }
+        if(t){PerformanceObservation::stop(t);assert(a.performanceObservation.snapshot(t).calls==durations.size());assert(b.performanceObservation.snapshot(t).calls==durations.size());}
+        std::sort(durations.begin(),durations.end());
+        std::printf("PERF_LEASE_PAIR %s avg_budget_pct=%.6f p99_budget_pct=%.6f peak_budget_pct=%.6f\n",enabled?"ON":"OFF",100.*totalSeconds/budgetSeconds,durations[2027],durations.back());
+    };
+    for(int i=0;i<3;++i){if(i%2){run(true);run(false);}else{run(false);run(true);}}
 }
 int main() {
     juce::ScopedJuceInitialiser_GUI init;

@@ -4623,8 +4623,8 @@
     rows.sort((a,b)=>value(b)-value(a));
     const rate=Number(devicePanel.dataset.performanceRate)||0;
     body.replaceChildren(...rows.map(row=>{
-      const tr=document.createElement("tr");tr.title=row.state+" · "+row.instance+" · P95 "+fmt(row.stats?.p95Us)+" µs · calls "+fmt(row.stats?.calls,0);
-      for(const v of [row.name+(row.state==="ENABLED"?"":" · "+row.state),row.channel,fmt(row.stats?.avgUs),fmt(row.stats?.p99Us),fmt(row.stats?.peakUs),fmt(row.stats?.loadPct),rate>0?fmt(1000*row.declaredSamples/rate,2):"—"]){
+      const tr=document.createElement("tr");tr.setAttribute("aria-label",row.state+" · "+row.instance+" · P95 "+fmt(row.stats?.p95Us)+" µs · calls "+fmt(row.stats?.calls,0));
+      for(const v of [row.name+(row.isolated?" · Worker "+fmt(row.workerStats?.avgUs)+" µs":"")+(row.state==="ENABLED"?"":" · "+row.state),row.channel,fmt(row.stats?.avgUs),fmt(row.stats?.p99Us),fmt(row.stats?.peakUs),fmt(row.stats?.loadPct),rate>0?fmt(1000*row.declaredSamples/rate,2):"—"]){
         const td=document.createElement("td");td.textContent=v;tr.append(td);
       }return tr;
     }));
@@ -4945,7 +4945,7 @@
             <div style="overflow:auto;max-height:270px"><table style="width:100%;border-collapse:collapse;font-size:11px;white-space:nowrap;text-align:left" aria-label="Observed FX performance"><thead><tr>
               <th>FX</th><th>Channel</th><th><button data-perf-sort="avgUs" type="button">Avg µs</button></th><th><button data-perf-sort="p99Us" type="button">P99 µs</button></th><th><button data-perf-sort="peakUs" type="button">Peak µs</button></th><th><button data-perf-sort="loadPct" type="button">RT %</button></th><th><button data-perf-sort="latency" type="button">Latency ms</button></th>
             </tr></thead><tbody data-perf-rows></tbody></table></div>
-            <div class="armix-m4-note">Host-observed inclusive time, percentile ceilings; RT share is approximate observed callback budget, not CPU usage. Latency is declared. No per-plugin RAM/worker CPU attribution. Live window 60 s; benchmark 10 s.</div>
+            <div class="armix-m4-note">Host-observed inclusive time, percentile ceilings; RT share is approximate observed callback budget, not CPU usage. Latency is declared. Worker: accepted DSP receipts, separate from host time. No per-plugin RAM/worker CPU attribution. Live RT shares are approximate; final window uses completed callbacks. Live window 60 s; benchmark 10 s.</div>
           </div>
           <div class="armix-m4-section"><strong>Callback timing context</strong>
             <div class="armix-m4-line" data-m4-correlation>—</div>
