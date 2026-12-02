@@ -1972,14 +1972,14 @@ private:
 #endif
     }
     void closeAllPluginEditors() noexcept {
-#if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
-        sonkuNativeWindow_.reset();
-#endif
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
         closeLimiterWeb(true);
 #endif
         closePluginEditor();
         closeImmerSIBEditor();
+#if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
+        sonkuNativeWindow_.reset(); // native SonKu UI before PCM engine cleanup
+#endif
         floatingBuiltinFx_.clear(); // owned WebViews before PCM engine cleanup
         // DO NOT disable browser_.onNativeEvent here: this is a session-reset
         // helper used throughout the application's lifetime, not a destructor.

@@ -199,7 +199,10 @@ public:
         auto bounds=b.getLocalBounds().translated(textShift,down?1:-1).reduced(5,1);
         g.setColour(juce::Colours::black.withAlpha(.7f));g.drawFittedText(label,bounds.translated(0,1),juce::Justification::centred,1);
         g.setColour(ink);g.drawFittedText(label,bounds,juce::Justification::centred,1);
-        const float cx=row==0?static_cast<float>(b.getWidth())*.18f:8.f;
+        // Keep the LED adjacent to the centered caption, like the source faceplate.
+        // Fixed positions for the four known captions avoid per-paint text measurement.
+        const float cx=row==0?(label=="ORBIT"?54.f:label=="STATIC"?51.f:
+            label=="CLOCKWISE"?42.f:36.f):8.f;
         const float cy=static_cast<float>(b.getHeight())*.5f+(down?1.f:-1.f);
         g.setColour(sonkuColour(0x101417));g.fillEllipse(cx-2.5f,cy-2.5f,5,5);
         g.setColour(selected?ink:sonkuColour(0x31383b));g.fillEllipse(cx-1.6f,cy-1.6f,3.2f,3.2f);

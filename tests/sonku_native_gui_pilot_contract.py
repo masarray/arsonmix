@@ -54,3 +54,8 @@ assert 'sonku_button_skin_svg' in h and 'atlas.getClippedImage' in h
 assert 'motion_.setToggleState(state_.valid' in h
 assert 'direction_.setToggleState(state_.valid' in h
 print("SonKu premium metal atlas, visual source parity and readback projection PASS")
+
+# All existing close calls keep their established lifecycle sequence; SonKu is
+# also destroyed before shared WebView cleanup, never left with a stale target.
+close_all=main.split("void closeAllPluginEditors() noexcept {",1)[1].split("void closeEditorsForNativeRackEdit",1)[0]
+assert close_all.index("closeLimiterWeb(true);") < close_all.index("closePluginEditor();") < close_all.index("closeImmerSIBEditor();") < close_all.index("sonkuNativeWindow_.reset();") < close_all.index("floatingBuiltinFx_.clear();")
