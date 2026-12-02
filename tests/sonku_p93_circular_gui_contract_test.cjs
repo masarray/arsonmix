@@ -98,7 +98,7 @@ assert.match(source,/if\(!p91p92Capable\|\|draft\.renderMode!==9\|\|!preset\|\|p
 assert.match(source,/const ACK_DEADLINE_MS=3000/);
 assert.match(source,/if\(!pending\|\|pending\.ack\|\|pending\.timedOut\)requestSnapshot\(\)/);
 assert.match(source,/if\(!pending\.ack\|\|appliedRequestId!==pending\.requestId\|\|/);
-assert.match(source,/if\(pending\?\.timedOut\)\{render\(\);return false;\}/);
+assert.match(source,/if\(pending\?\.timedOut\|\|pending\?\.holdOrbitPhase\)\{render\(\);return false;\}/);
 assert.match(source,/if\(!recovered\)flushLatest\(\)/);
 assert.match(source,/DSP TIMEOUT · WAITING FOR ACK/);
 // Deterministic real publisher/readback test with controllable time. No
