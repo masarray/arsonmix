@@ -189,6 +189,15 @@ def exercise(browser,out,width,height):
         sources[0].querySelector('.sk-tether').getAttribute('stroke')===
           sources[1].querySelector('.sk-tether').getAttribute('stroke');
     }"""),"Brushed chassis or unified speaker material missing"
+    # New material/readout contract: actual computed style, not a second preview.
+    assert editor.evaluate("""n=>{
+      const cs=el=>getComputedStyle(el);
+      const outputs=[...n.querySelectorAll('.sk-rotary output')];
+      return cs(n).backgroundBlendMode.includes('soft-light') && outputs.length===4 &&
+        outputs.every(o=>cs(o).backgroundImage.includes('gradient') &&
+          cs(o).color==='rgb(241, 198, 142)' && o.scrollWidth<=o.clientWidth+1) &&
+        cs(n.querySelector('.sk-dial-needle')).transitionDuration==='0s';
+    }"""), 'Boutique chassis, numeric wells or synchronized needle missing'
     # Each moving speaker is depth-sorted against the listener alpha silhouette.
     assert page.evaluate("""() => {
       const map=document.querySelector('#skMap');
@@ -470,7 +479,11 @@ def exercise(browser,out,width,height):
                    for c in style["borders"]),style
         assert "255, 255, 255" not in style["shadow"],style
     assert_dark_released(room)
-    assert_dark_released(editor.locator("#skClose"))
+    # Close is owned by the shared canonical 24px floating-window chrome.
+    assert editor.locator('#skClose.armix-floating-close').evaluate("""n=>{
+      const s=getComputedStyle(n), icon=getComputedStyle(n,'::after');
+      return s.width==='24px' && s.height==='24px' && icon.backgroundImage!=='none';
+    }""")
     released=room.evaluate("n=>getComputedStyle(n).boxShadow")
     bounds=room.bounding_box()
     assert bounds
