@@ -35,9 +35,10 @@ public:
             const auto rawColor=row.getProperty("color","");
             const auto color=rawColor.toString().toLowerCase();
             const auto rawGain=row.getProperty("gain",.25);
+            const auto loop=row.getProperty("loop",false);
             const auto gain=static_cast<float>(rawGain);
             if(path.length()>4096||(!path.isEmpty()&&!juce::File::isAbsolutePath(path))||
-               label.length()>64||!validIcon(icon)||!rawColor.isString()||!validColor(color)||!std::isfinite(gain)||gain<0.f||gain>1.f){
+               label.length()>64||!loop.isBool()||!validIcon(icon)||!rawColor.isString()||!validColor(color)||!std::isfinite(gain)||gain<0.f||gain>1.f){
                 writable_=false;error_="Invalid SoundPad bank; original preserved";return;
             }
             next[static_cast<std::size_t>(i)].file=path.isEmpty()?juce::File{}:juce::File(path);
@@ -45,6 +46,7 @@ public:
             next[static_cast<std::size_t>(i)].icon=icon;
             next[static_cast<std::size_t>(i)].color=color;
             next[static_cast<std::size_t>(i)].gain=gain;
+            next[static_cast<std::size_t>(i)].loop=bool(loop);
         }
         pads_=std::move(next);changed();
     }
@@ -111,9 +113,20 @@ public:
                 const auto error=engine_.prepareSoundPadRoute();
                 if(error.isNotEmpty()){setError(error);return false;}
             }
-            const auto r=engine_.soundPadTrigger(i,p.generation,p.gain);
+            const auto r=engine_.soundPadTrigger(i,p.generation,p.gain,p.loop);
             if(r.result!=Runtime::Result::accepted){setError("Trigger rejected; retry when ready");return false;}
             lastAdmittedSequence_=r.sequence;setError({});return true;
+        }
+        if(action=="soundPadLoop"){
+            const auto value=request.getProperty("value",{});
+            if(!value.isBool())return false;
+            if(p.loop!=bool(value)){
+                // Editing mode is never a playback trigger. Stop the old
+                // mode in queue order before accepting the new configuration.
+                if(engine_.soundPadStop(i).result!=Runtime::Result::accepted){setError("Pad queue busy; retry Loop Play");return false;}
+                p.loop=bool(value);setError({});dirty();
+            }
+            return true;
         }
         if(action=="soundPadStop"){
             if(engine_.soundPadStop(i).result!=Runtime::Result::accepted){setError("Stop queue busy; use Stop All");return false;}
@@ -240,6 +253,7 @@ public:
             row->setProperty("icon",p.icon);
             row->setProperty("color",p.color);
             row->setProperty("gain",static_cast<double>(p.gain));
+            row->setProperty("loop",p.loop);
             row->setProperty("loaded",p.file!=juce::File{});
             row->setProperty("ready",ready(i));
             row->setProperty("loading",preparing()&&jobPad_==i);
@@ -259,6 +273,7 @@ private:
     struct Pad {
         juce::File file;juce::String label,icon="wave",color;
         float gain=.25f;
+        bool loop=false;
         std::uint64_t generation=0,preparedEpoch=0,attemptedEpoch=0;
     };
     struct Loaded {Runtime::ValidatedClip clip;juce::String error;};
@@ -373,7 +388,7 @@ private:
         for(const auto& p:pads_){
             auto row=std::make_unique<juce::DynamicObject>();
             row->setProperty("file",p.file.getFullPathName());row->setProperty("label",p.label);
-            row->setProperty("icon",p.icon);row->setProperty("color",p.color);row->setProperty("gain",static_cast<double>(p.gain));
+            row->setProperty("icon",p.icon);row->setProperty("color",p.color);row->setProperty("gain",static_cast<double>(p.gain));row->setProperty("loop",p.loop);
             rows.add(juce::var(row.release()));
         }
         root->setProperty("pads",juce::var(rows));return juce::JSON::toString(juce::var(root.release()),false);

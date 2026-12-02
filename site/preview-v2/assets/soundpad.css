@@ -37,6 +37,7 @@
 .sp-icon>svg{display:block;width:100%!important;height:100%!important;max-width:100%;max-height:100%}
 .sp-icons svg{display:block;width:100%;height:100%}
 .sp-label{flex:0 0 auto;max-width:100%;max-height:2.24em;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;text-align:center;white-space:normal;font-size:10px;line-height:1.12;font-weight:500}
+.sp-loop-mark{position:absolute;top:2px;right:2px;width:10px;height:10px;z-index:2;color:#263437;opacity:.85;pointer-events:none}.sp-loop-mark[hidden]{display:none}.sp-loop-mark svg{display:block;width:100%;height:100%}.sp-pad.sp-lit[data-dark=true] .sp-loop-mark{color:#f1f0ed}
 .sp-pad.sp-loading .sp-face{outline:1px solid #b88c42;outline-offset:-1px}
 @media(prefers-reduced-motion:reduce){.sp-cap,.sp-emission,.sp-pad::before{transition:none!important}}
 .sp-menu{position:fixed;z-index:2147483000;display:flex;flex-direction:column;gap:2px;min-width:152px;padding:4px;background:#222428;color:#dfe2e6;border:1px solid #55585c;border-radius:4px;box-shadow:0 5px 16px #0008;font:12px Segoe UI,sans-serif}

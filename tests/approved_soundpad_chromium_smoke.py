@@ -341,6 +341,25 @@ def exercise(browser,out,evidence,width,height):
     assert pad.evaluate("e=>e.style.getPropertyValue('--rgb')")=="52 120 239"
     page.screenshot(path=str(evidence/f"mixer-custom-{width}.png"))
     pad.click(button="right")
+    loop=page.get_by_role("checkbox",name="Loop Play")
+    assert loop.get_attribute("aria-checked")=="false"
+    loop.click()
+    assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadLoop",pad=0,value=True)
+    assert not pad.locator(".sp-loop-mark").is_visible()
+    state["pads"][0]["loop"]=True
+    page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+    assert pad.locator(".sp-loop-mark").is_visible()
+    assert "Loop Play" in pad.get_attribute("aria-label")
+    page.screenshot(path=str(evidence/f"mixer-loop-{width}.png"))
+    pad.click(button="right")
+    loop=page.get_by_role("checkbox",name="Loop Play")
+    assert loop.get_attribute("aria-checked")=="true"
+    loop.click()
+    assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadLoop",pad=0,value=False)
+    state["pads"][0]["loop"]=False
+    page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
+    assert not pad.locator(".sp-loop-mark").is_visible()
+    pad.click(button="right")
     page.get_by_role("button",name="Change color…",exact=True).click()
     page.get_by_role("button",name="Default color",exact=True).click()
     assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadColor",pad=0,value="")

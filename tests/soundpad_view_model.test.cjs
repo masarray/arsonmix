@@ -30,3 +30,7 @@ assert.equal(edited.pads[0],unchanged.pads[0]);assert.notEqual(edited.pads[19],u
 assert.equal(edited.pads[19].label,"Hidden sample");
 const retriggered=vm.accept(edited,{...edited,pads:edited.pads.map((p,i)=>i===0?{...p,lastTrigger:"9007199254740995"}:p)});
 assert.notEqual(retriggered.pads[0],edited.pads[0]);assert.equal(retriggered.pads[19],edited.pads[19]);
+const looped=vm.accept(retriggered,{...retriggered,pads:retriggered.pads.map((p,i)=>i===0?{...p,loop:true}:p)});
+assert.equal(looped.pads[0].loop,true);assert.equal(looped.pads[1],retriggered.pads[1]);
+assert.deepEqual(vm.trigger(looped,0),vm.trigger(retriggered,0));
+assert.equal(vm.accept(looped,{...looped,pads:looped.pads.map((p,i)=>i===0?{...p,loop:"true"}:p)}),looped);

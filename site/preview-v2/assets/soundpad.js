@@ -31,7 +31,7 @@
  const palette=vm.palette;
  const glyphs={wave:'<path d="M3 10v4m4-9v14m5-16v18m5-14v10m4-7v4"/>',laugh:'<circle cx="12" cy="12" r="9"/><path d="M7 13q5 8 10 0zM7 9l2-1m6 0 2 1"/>',clap:'<path d="m6 12-3-4m6 1-2-6m5 5V2m3 7 2-5m-1 8 4-3q4 3-3 10-5 5-11 0l-3-4q-1-3 2-2l4 3"/>',horn:'<path d="M3 9h5l9-5v16l-9-5H3zm17-1q4 4 0 8"/>',bell:'<path d="M4 17h16l-3-4V9a5 5 0 0 0-10 0v4zm6 3h4"/>',star:'<path d="m12 2 3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1z"/>',heart:'<path d="M12 21 3 12C-2 4 7 0 12 7 17 0 26 4 21 12z"/>',drum:'<ellipse cx="12" cy="7" rx="9" ry="4"/><path d="M3 7v10q9 8 18 0V7M4 10l4 10 4-9 4 9 4-10"/>'};
  const svg=n=>'<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">'+glyphs[n]+'</svg>';
- const pads=palette.map((color,i)=>{const b=document.createElement("button");b.type="button";b.className="sp-pad";b.dataset.pad=String(i);b.style.setProperty("--rgb",vm.rgb(color));b.innerHTML='<span class="sp-cap"><span class="sp-face"><span class="sp-emission"></span><span class="sp-glaze"></span><span class="sp-grain"></span><span class="sp-caption"><span class="sp-icon">'+svg("wave")+'</span><span class="sp-label">Pad '+(i+1)+'</span></span></span></span>';matrix.append(b);return b;});
+ const pads=palette.map((color,i)=>{const b=document.createElement("button");b.type="button";b.className="sp-pad";b.dataset.pad=String(i);b.style.setProperty("--rgb",vm.rgb(color));b.innerHTML='<span class="sp-cap"><span class="sp-face"><span class="sp-emission"></span><span class="sp-glaze"></span><span class="sp-grain"></span><span class="sp-loop-mark" aria-hidden="true" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4m14-1v2a3 3 0 0 1-3 3H3"/></svg></span><span class="sp-caption"><span class="sp-icon">'+svg("wave")+'</span><span class="sp-label">Pad '+(i+1)+'</span></span></span></span>';matrix.append(b);return b;});
  // Each page owns five full rows of stable pad IDs.
  const pager=document.createElement("div");pager.className="sp-pager";pager.innerHTML='<button type="button" aria-label="Previous pad page">‹</button><span>1 / 2</span><button type="button" aria-label="Next pad page">›</button><button type="button" data-op="stop" aria-description="Stop all samples" aria-label="Stop all samples">■</button><button type="button" data-op="dock" aria-label="'+(child?'Dock SoundPad':'Detach SoundPad')+'">'+(child?'⇥':'↗')+'</button><button type="button" data-op="close" aria-label="Close SoundPad">×</button>';
  const [prevPad,nextPad]=pager.querySelectorAll("button"),pageLabel=pager.querySelector("span");
@@ -140,7 +140,8 @@
      if(b.dataset.dark!==dark)b.dataset.dark=dark;
      if(icon.dataset.icon!==p.icon){icon.dataset.icon=p.icon;icon.innerHTML=svg(p.icon);}
      b.classList.toggle("sp-ready",p.ready);const lit=String(p.loaded),down=String(pressed.has(i));if(b.dataset.lit!==lit)b.dataset.lit=lit;if(b.dataset.down!==down)b.dataset.down=down;b.classList.toggle("sp-lit",p.active);b.classList.toggle("sp-pending",pending.has(i));b.classList.toggle("sp-down",pressed.has(i));b.classList.toggle("sp-loading",p.loading);
-     const title=p.label+(p.active?" · playing":p.loading?" · preparing":p.ready?" · ready":p.loaded?" · waiting for audio device / sample preparation":" · right-click to load");
+     b.querySelector(".sp-loop-mark").hidden=!p.loop;
+     const title=p.label+(p.loop?" · Loop Play":"")+(p.active?" · playing":p.loading?" · preparing":p.ready?" · ready":p.loaded?" · waiting for audio device / sample preparation":" · right-click to load");
      describe(b,title);if(b.getAttribute("aria-label")!==title)b.setAttribute("aria-label",title);
      if(b.getAttribute("aria-pressed")!==String(p.active))b.setAttribute("aria-pressed",String(p.active));
    });
@@ -174,6 +175,9 @@
      input.focus();input.select();
      menu.style.top=Math.max(4,Math.min(parseFloat(menu.style.top)||4,innerHeight-menu.offsetHeight-4))+"px";
    });
+   const loopButton=menuButton("Loop Play",()=>{send("soundPadLoop",{pad:i,value:!p.loop});closeMenu(true);});
+   loopButton.setAttribute("role","checkbox");loopButton.setAttribute("aria-checked",String(p.loop));
+   loopButton.textContent=(p.loop?"✓  ":"    ")+"Loop Play";
    menuButton("Pad level…",()=>{menu.replaceChildren();const input=document.createElement("input");input.type="range";input.min="0";input.max="1";input.step=".01";input.value=String(p.gain);input.setAttribute("aria-label","Pad level");menu.append(input);menuButton("Apply",()=>{send("soundPadGain",{pad:i,value:Number(input.value)});closeMenu(true);});input.focus();});
    menuButton("Stop sample",()=>{send("soundPadStop",{pad:i});closeMenu(true);});
    menuButton("Clear pad",()=>{send("soundPadClear",{pad:i});closeMenu(true);});

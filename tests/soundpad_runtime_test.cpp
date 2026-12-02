@@ -109,6 +109,26 @@ int main(){
         banked.invalidate();
         assert(banked.preparationBudget(banked.epoch(),bytes)&&bytes==2048);
     }
+    {
+        Runtime looping(8192,4);auto sample=clip();auto assigned=looping.assign(0,sample);
+        auto first=looping.trigger(0,assigned.sequence,1.f,true);
+        assert(first.result==Result::accepted);
+        for(int i=0;i<9;++i)assert(looping.render(l.data(),rr.data(),64)&&l[63]==.25f);
+        assert(looping.status(s)&&s.active==1&&s.lastTrigger[0]==first.sequence);
+        auto off=looping.trigger(0,assigned.sequence,1.f,true);
+        assert(off.result==Result::accepted&&looping.render(l.data(),rr.data(),64));
+        assert(looping.status(s)&&!s.active&&s.lastTrigger[0]==off.sequence);
+        // Two queued hits before readback must cancel, not duplicate voices.
+        assert(looping.trigger(0,assigned.sequence,1.f,true).result==Result::accepted);
+        assert(looping.trigger(0,assigned.sequence,1.f,true).result==Result::accepted);
+        assert(looping.render(l.data(),rr.data(),64)&&looping.status(s)&&!s.active);
+        assert(looping.trigger(0,assigned.sequence,1.f,true).result==Result::accepted);
+        looping.stopAll();assert(looping.render(l.data(),rr.data(),64)&&looping.status(s)&&!s.active);
+        assert(looping.trigger(0,assigned.sequence,1.f,true).result==Result::accepted);
+        assert(looping.render(l.data(),rr.data(),64)&&looping.status(s)&&s.active==1);
+        looping.invalidate();assert(looping.render(l.data(),rr.data(),64)&&looping.status(s)&&!s.active);
+        looping.collect();assert(looping.ownedBytes()==0);
+    }
     Runtime concurrent(128*1024,4);std::atomic<bool> done{false};
     std::thread audio([&]{std::array<float,64> x{},y{};while(!done.load())concurrent.render(x.data(),y.data(),64);for(int i=0;i<8;++i)concurrent.render(x.data(),y.data(),64);});
     for(int i=0;i<10000;++i){auto x=clip();auto p=concurrent.assign(i%Runtime::padCount,x);if(p.result==Result::accepted)concurrent.trigger(i%Runtime::padCount,p.sequence,.5f);else assert(p.result==Result::full||p.result==Result::budget);if(i%17==0)concurrent.stopAll();if(i%29==0)concurrent.invalidate();concurrent.collect();}

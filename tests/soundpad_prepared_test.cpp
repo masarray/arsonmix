@@ -45,5 +45,23 @@ int main() {
         assert(m.render(l.data(),r.data(),1));
     }
     m.reset();
+    // Loop period is exact across arbitrary block boundaries, with no
+    // one-shot end fade or extra voice; click again stops, third click starts.
+    assert(m.trigger(0,clip,1.f,true));
+    for(int block=0;block<13;++block){
+        assert(m.render(l.data(),r.data(),7));
+        assert(m.activeMask()==1);
+        for(int i=0;i<7;++i)if(block||i>=3)assert(l[i]==.25f&&r[i]==-.5f);
+    }
+    assert(m.trigger(0,clip,1.f,true));
+    assert(m.render(l.data(),r.data(),7)&&!m.activeMask()&&l[0]==.25f&&l[3]==0.f);
+    // Unequal endpoints: exactly twelve frames per iteration, smooth wrap.
+    for(std::size_t i=0;i<a.size();++i){a[i]=float(i)/12.f;b[i]=-a[i];}
+    assert(m.trigger(0,clip,1.f,true));
+    assert(m.render(l.data(),r.data(),12));
+    const auto end=l[11];
+    assert(m.render(l.data(),r.data(),12)&&l[0]==end&&l[3]==a[3]&&l[11]==end);
+    m.stopAll();assert(m.render(l.data(),r.data(),12)&&!m.activeMask());
+    m.reset();
     assert(!m.render(l.data(),l.data(),4));
 }

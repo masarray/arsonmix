@@ -28,12 +28,14 @@ public:
 
     // Invalid commands leave the existing voice untouched. One voice per pad;
     // a retrigger replaces it with a bounded click-reduction transition.
-    bool trigger(std::size_t pad, ClipView clip, float gain=1.f) noexcept {
+    bool trigger(std::size_t pad, ClipView clip, float gain=1.f, bool loop=false) noexcept {
         if(pad>=pads || !clip.valid() || !std::isfinite(gain) || gain<0.f || gain>1.f)
             return false;
         auto& v=voices_[pad];
+        // Toggle at the render owner, not from potentially stale UI readback.
+        if(loop && v.loop && v.clip.valid())return stop(pad);
         transition(v,static_cast<unsigned>(std::min<std::size_t>(fade_,clip.frames)));
-        v.clip=clip; v.position=0; v.gain=gain;
+        v.clip=clip; v.position=0; v.gain=gain; v.loop=loop;
         return true;
     }
     bool stop(std::size_t pad) noexcept {
@@ -41,7 +43,7 @@ public:
         auto& v=voices_[pad];
         if(v.clip.valid()) {
             transition(v,fade_);
-            v.clip={}; v.position=0;
+            v.clip={}; v.position=0; v.loop=false;
         }
         return true;
     }
@@ -62,15 +64,18 @@ public:
         for(auto& v:voices_) {
             if(!v.clip.valid() && !v.remaining)continue;
             for(std::size_t i=0;i<frames;++i) {
-                float l=0.f,r=0.f;
+                float l=0.f,r=0.f; bool wrapped=false;
                 if(v.clip.valid()) {
                     const auto available=v.clip.frames-v.position;
                     const auto endFade=std::min<std::size_t>(fade_,v.clip.frames);
-                    const float envelope=available>=endFade?1.f:
+                    const float envelope=v.loop||available>=endFade?1.f:
                         static_cast<float>(available-1)/static_cast<float>(endFade-1);
                     l=v.clip.left[v.position]*v.gain*envelope;
                     r=v.clip.right[v.position]*v.gain*envelope;
-                    if(++v.position==v.clip.frames) {v.clip={};v.position=0;}
+                    if(++v.position==v.clip.frames) {
+                        v.position=0;
+                        if(v.loop)wrapped=true;else v.clip={};
+                    }
                 }
                 if(v.remaining) {
                     const float t=v.total<=1?1.f:
@@ -79,6 +84,9 @@ public:
                     --v.remaining;
                 }
                 v.lastL=l; v.lastR=r;
+                // Smooth the discontinuity without skipping samples, padding
+                // silence, changing the loop period or allocating another voice.
+                if(wrapped)transition(v,static_cast<unsigned>(std::min<std::size_t>(fade_,std::max<std::size_t>(2,v.clip.frames/4))));
                 left[i]+=l; right[i]+=r;
                 if(!v.clip.valid() && !v.remaining) {v.lastL=v.lastR=0.f;break;}
             }
@@ -91,6 +99,7 @@ private:
         std::size_t position=0;
         float gain=1.f,lastL=0.f,lastR=0.f,fromL=0.f,fromR=0.f;
         unsigned remaining=0,total=0;
+        bool loop=false;
     };
     static void transition(Voice& v,unsigned frames) noexcept {
         v.fromL=v.lastL;v.fromR=v.lastR;v.total=v.remaining=frames;

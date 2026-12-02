@@ -2449,9 +2449,9 @@ public:
         if(rate<=0||rate!=soundPadRate()||ep!=soundPadEpoch())return {SoundPadRuntime::Result::stale};
         return soundPad_.assign(pad,clip,ep);
     }
-    SoundPadRuntime::Receipt soundPadTrigger(std::size_t pad,std::uint64_t generation,float gain) noexcept {
+    SoundPadRuntime::Receipt soundPadTrigger(std::size_t pad,std::uint64_t generation,float gain,bool loop=false) noexcept {
         if(!soundPadCanTrigger())return {SoundPadRuntime::Result::stale};
-        return soundPad_.trigger(pad,generation,gain);
+        return soundPad_.trigger(pad,generation,gain,loop);
     }
     SoundPadRuntime::Receipt soundPadClear(std::size_t pad) noexcept {return soundPad_.clear(pad);}
     SoundPadRuntime::Receipt soundPadStop(std::size_t pad) noexcept {return soundPad_.stop(pad);}
