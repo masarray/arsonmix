@@ -826,7 +826,7 @@ $("skPreset").addEventListener("change",()=>{
  if(!p98Capable)delete scene.sceneVoicing;
  if(!send(scene))render();
 });
-$("skClose").addEventListener("click",()=>{root.hidden=true;current=null;xyzCapable=false;p85Capable=false;p86Capable=false;p87Capable=false;p88Capable=false;p89Capable=false;p90Capable=false;p91p92Capable=false;p94Capable=false;p95Capable=false;p96Capable=false;p97Capable=false;p98Capable=false;p99Capable=false;musicSafeStereo=false;p8TransparentBass=false;p82MultibandRoom=false;
+$("skClose").addEventListener("click",()=>{nativePilotOpen=null;root.hidden=true;current=null;xyzCapable=false;p85Capable=false;p86Capable=false;p87Capable=false;p88Capable=false;p89Capable=false;p90Capable=false;p91p92Capable=false;p94Capable=false;p95Capable=false;p96Capable=false;p97Capable=false;p98Capable=false;p99Capable=false;musicSafeStereo=false;p8TransparentBass=false;p82MultibandRoom=false;
  cancelLiveTimer();pending=null;latest=null;readId="";readSentAt=0;dialDrag=null;
  drag=null;windowGesture=null;rangeEdits.clear();gestureStart.clear();lastLiveAt=0;
  if(clock!==null){clearInterval(clock);clock=null;}
@@ -993,10 +993,12 @@ map.addEventListener("keydown",e=>{
  const delta=(e.key==="ArrowRight"||e.key==="ArrowUp"?1:-1)*(e.shiftKey?10:1);
  send({...draft,startAzimuthDegrees:signed(angle(phase+delta)),moving:false});
 });
+let nativePilotOpen=null;
 const api={
  id:ID,
  insert(target){return Boolean(window.__ARMIX_NATIVE_M2__?.insertPlugin?.(ID,target));},
- open(track,slot){
+ open(track,slot,skipNativePilot=false){
+  nativePilotOpen=null;
   cancelLiveTimer();pending=null;latest=null;readId="";readSentAt=0;dialDrag=null;
   observedAt=0;visualAt=0;visualPhase=0;lastLiveAt=0;
   lastSpeakerPhase=lastSpeakerSpread=lastSpeakerYaw=null;lastAzAt=lastMetadataAt=-Infinity;previousAz="";lastControlKey=null;
@@ -1010,6 +1012,18 @@ const api={
   const s=snapshot(),id=window.__ARMIX_NATIVE_M2__?.nativeIdFor?.(track);
   const fx=s?.graph?.channels?.find(x=>x.id===id)?.inserts?.[slot];
   if(native()&&(s?.admitted||s?.logical)&&fx?.catalogId===ID)current.instanceId=fx.id;
+  // Opt-in live-only native pilot; logical/offline and ordinary builds
+  // retain the existing editor. A rejected native open explicitly falls back.
+  const nativeContext=context();
+  if(!skipNativePilot&&native()&&s?.admitted&&!s?.logical&&s?.raw?.sonkuNativeGuiPilot===true&&nativeContext){
+   root.hidden=true;
+   if(clock!==null){clearInterval(clock);clock=null;}
+   if(frame!==null){cancelAnimationFrame(frame);frame=null;}
+   const requestId="sk-open-"+String(Date.now())+"-"+(++seq);
+   nativePilotOpen={requestId,track,slot,instanceId:nativeContext.instanceId};
+   backend().emitEvent("arMixAction",{action:"nativeSonKuEditorOpen",requestId,...nativeContext});
+   return;
+  }
   $("skChannel").textContent=String(track.name)+" · FX "+(slot+1);
   root.dataset.fxTrackId=String(track.id);root.dataset.fxSlot=String(slot);
   root.hidden=false;
@@ -1024,5 +1038,12 @@ const api={
  },
  close(){$("skClose").click();}
 };
+backend()?.addEventListener?.("arMixSonKuNativeOpen",reply=>{
+ const p=nativePilotOpen;
+ if(!p||reply?.requestId!==p.requestId||reply?.instanceId!==p.instanceId)return;
+ nativePilotOpen=null;
+ if(reply.ok!==true)api.open(p.track,p.slot,true);
+ else current=null; // no hidden WebView polling / second editor owner
+});
 window.ArSonMixNativeSonKu=Object.freeze(api);
 })();
