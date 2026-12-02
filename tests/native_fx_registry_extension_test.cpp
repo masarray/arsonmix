@@ -14,6 +14,9 @@
 #include <cstring>
 #include <limits>
 #include <type_traits>
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
 
 // M4: a future native FX must extend the real host registry, not require
 // new branches in Main, the route graph, WebView or the JUCE callback.
@@ -917,6 +920,7 @@ static void verifyPerformanceLease(){
     // Paired actual prepared FX lease-chain workload, variable 32/64/128 frames.
     // Diagnostic fixture, not a hardware callback or full graph benchmark.
     using Clock=std::chrono::steady_clock;
+    Lease benchA(make(),fixture.id,"Profile benchmark A",frames),benchB(make(),fixture.id,"Profile benchmark B",frames);
     std::array<double,2048> durations{};
     auto run=[&](bool enabled){
         const auto t=enabled?PerformanceObservation::begin():0;
@@ -926,13 +930,13 @@ static void verifyPerformanceLease(){
             const int n=32<<static_cast<int>(i%3);
             l.fill(.25f);r.fill(-.25f);const auto start=Clock::now();
             {PerformanceObservation::CallbackScope scope(true,n);
-             a.render(l.data(),r.data(),n);b.render(l.data(),r.data(),n);scope.complete();}
+             benchA.render(l.data(),r.data(),n);benchB.render(l.data(),r.data(),n);scope.complete();}
             const auto elapsed=std::chrono::duration<double>(Clock::now()-start).count();
             const auto budget=n/48000.;totalSeconds+=elapsed;budgetSeconds+=budget;
             durations[i]=100.*elapsed/budget;
             for(int j=0;j<n;++j)assert(l[j]==.0625f&&r[j]==-.0625f);
         }
-        if(t){PerformanceObservation::stop(t);assert(a.performanceObservation.snapshot(t).calls==durations.size());assert(b.performanceObservation.snapshot(t).calls==durations.size());}
+        if(t){PerformanceObservation::stop(t);assert(benchA.performanceObservation.snapshot(t).calls==durations.size());assert(benchB.performanceObservation.snapshot(t).calls==durations.size());}
         std::sort(durations.begin(),durations.end());
         std::printf("PERF_LEASE_PAIR %s avg_budget_pct=%.6f p99_budget_pct=%.6f peak_budget_pct=%.6f\n",enabled?"ON":"OFF",100.*totalSeconds/budgetSeconds,durations[2027],durations.back());
     };

@@ -14,6 +14,8 @@
 #include <iostream>
 #include <array>
 #include <cmath>
+#include <algorithm>
+#include <cstdio>
 #include <objbase.h> // COM apartment API; not guaranteed by JUCE/lean Windows headers.
 
 using namespace armix::vst;
@@ -735,6 +737,55 @@ int main(int argc,char** argv){
             for(int i=0;i<12;++i)render();
             assert(std::abs(outL[63])>.01f&&std::abs(outR[63])>.01f);
             std::cout<<"LEGACY_ARMIX_DEFAULT_WORKER_AND_CANONICAL_MIX_TRANSACTION_PASS\n";
+            // Controlled actual accepted graph: two isolated JUCE VST3 inserts,
+            // same route, same PCM, same device-rate quantum. The test-only
+            // wait for worker readiness is outside the measured host interval.
+            using Perf=armix::rt::PerformanceObservation;
+            using Clock=std::chrono::steady_clock;
+            constexpr std::size_t count=256;
+            constexpr double budget=64./48000.;
+            const auto referenceL=outL,referenceR=outR;
+            Perf callback;
+            auto pairRun=[&](bool enabled){
+                const auto token=enabled?Perf::begin():0;
+                if(enabled)assert(token);
+                std::array<double,count> timings{};
+                double total=0.;unsigned over=0;
+                for(std::size_t i=0;i<count;++i){
+                    const auto start=Clock::now();
+                    {
+                        Perf::CallbackScope scope(true,64);
+                        assert(publisher.render(9,physical,2,outL.data(),outR.data(),64,false,
+                            [](ChannelId,float*,float*,int) noexcept{}));
+                        if(token){
+                            const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count();
+                            callback.observe(token,static_cast<std::uint64_t>(ns),static_cast<std::uint64_t>(budget*1e9),64);
+                        }
+                        scope.complete();
+                    }
+                    const auto elapsed=std::chrono::duration<double>(Clock::now()-start).count();
+                    timings[i]=100.*elapsed/budget;total+=elapsed;if(elapsed>budget)++over;
+                    assert(outL==referenceL&&outR==referenceR);
+                    await([&]{return slotState(wetProxy->activeSharedForControl()->pcm,Box::ready);});
+                    await([&]{return slotState(defaultProxy->activeSharedForControl()->pcm,Box::ready);});
+                }
+                if(token){
+                    Perf::stop(token);
+                    const auto c=callback.snapshot(token),w=wetProxy->workerPerformance(token),d=defaultProxy->workerPerformance(token);
+                    assert(c.coherent&&c.calls==count&&c.frames==count*64&&!Perf::incomplete(token));
+                    // First ready receipt predates the epoch; last submission
+                    // completes in the worker but is not yet a host receipt.
+                    assert(w.coherent&&d.coherent&&w.calls==count-1&&d.calls==count-1);
+                    assert(w.frames==(count-1)*64&&d.frames==(count-1)*64);
+                    std::printf("PERF_REAL_VST3_WORKER_RECEIPT_PASS calls=%llu/%llu avg_us=%.4f/%.4f\n",
+                        static_cast<unsigned long long>(w.calls),static_cast<unsigned long long>(d.calls),
+                        w.totalNs/(1000.*w.calls),d.totalNs/(1000.*d.calls));
+                }
+                std::sort(timings.begin(),timings.end());
+                std::printf("PERF_ACCEPTED_GRAPH_48K64 %s avg_budget_pct=%.6f p99_budget_pct=%.6f peak_budget_pct=%.6f over=%u calls=%zu\n",
+                    enabled?"ON":"OFF",100.*total/(budget*count),timings[253],timings.back(),over,count);
+            };
+            pairRun(false);pairRun(true);pairRun(true);pairRun(false);
         }
         // A retained detached worker can capture current state with zero
         // additional audio callbacks; use it to prepare a different quantum.
