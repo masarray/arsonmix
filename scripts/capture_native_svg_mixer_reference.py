@@ -2,12 +2,14 @@
 """Development-only geometry oracle for the assembled approved /preview/.
 No publish, native transport, or runtime mutation. Requires Playwright Chromium.
 Build first: python scripts/build_pages.py --out dist-pages --sha <commit>
-Run: python scripts/capture_native_svg_mixer_reference.py dist-pages/preview --out <outside-repo>
+Run: python scripts/capture_native_svg_mixer_reference.py dist-pages/preview --expected-sha <commit> --out <outside-repo>
 """
 import argparse
 import itertools
 import hashlib
 import platform
+from urllib.parse import urlsplit, unquote
+from urllib.request import Request, urlopen
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -55,7 +57,8 @@ def main():
     parser.add_argument("--out",type=Path,required=True)
     parser.add_argument("--expected-sha",required=True,help="Exact source SHA declared by assembled build.json")
     parser.add_argument("--dpr",type=float,default=1.0)
-    parser.add_argument("--all",action="store_true",help="all 144 viewport/density/view/fold combinations")
+    parser.add_argument("--all",action="store_true",help="all supported viewport/view/fold combinations; hidden density options are not operator states")
+    parser.add_argument("--public",action="store_true",help="Capture live owner-approved URL and compare exact resource bytes with assembled source")
     args=parser.parse_args()
     preview=args.preview.resolve()
     index=preview/"index.html"
@@ -76,7 +79,40 @@ def main():
     def save_manifest(): manifest_path.write_text(json.dumps(manifest,indent=2),encoding="utf-8")
     save_manifest()
     widths=[(1366,768),(1680,900),(1920,1080)] if args.all else [(1680,900)]
-    densities=["comfort","standard","compact"] if args.all else ["comfort"]
+    densities=["comfort"]  # Current operator composer intentionally locks Comfort.
+    public_url="https://masarray.github.io/arsonmix/preview/"
+    manifest["captureMode"]="PUBLIC" if args.public else "ASSEMBLED_LOCAL"
+    manifest["unavailableDensityOptions"]=["standard","compact"]
+    checked_public={}
+    def public_bytes(url):
+        parts=urlsplit(url)
+        if parts.scheme!="https" or parts.netloc!="masarray.github.io" or not parts.path.startswith("/arsonmix/preview/"):
+            raise ValueError("Not an approved preview resource: "+url)
+        with urlopen(Request(url,headers={"Cache-Control":"no-cache","User-Agent":"ArSonMix-Reference-Qualification/1"}),timeout=15) as response:
+            if response.geturl()!=url:
+                raise RuntimeError("Unexpected public preview redirect: "+response.geturl())
+            return response.read()
+    def check_public_build():
+        remote=json.loads(public_bytes(public_url+"build.json"))
+        for key in ("sha","kind","canonical_url","wire_source_sha256","button_css_js_revisions","css_compilation"):
+            if remote.get(key)!=build.get(key):
+                raise RuntimeError("Public build provenance drift: "+key)
+        return remote
+    def check_public_resource(url):
+        if url in checked_public: return
+        relative=unquote(urlsplit(url).path.removeprefix("/arsonmix/preview/")) or "index.html"
+        path=(preview/relative).resolve()
+        if not path.is_relative_to(preview) or not path.is_file():
+            raise RuntimeError("Public resource missing from assembled inventory: "+relative)
+        actual=hashlib.sha256(public_bytes(url)).hexdigest()
+        expected=inventory[relative]["sha256"]
+        checked_public[url]={"path":relative,"sha256":actual,"matches":actual==expected}
+        if actual!=expected: raise RuntimeError("Public resource byte mismatch: "+relative)
+    if args.public:
+        manifest["publicBuild"]=check_public_build()
+        manifest["publicResources"]=checked_public
+        check_public_resource(public_url)
+        save_manifest()
     folds=list(itertools.product((False,True),repeat=3)) if args.all else [(True,True,False),(True,True,True),(False,False,False)]
     count=0
     with sync_playwright() as p:
@@ -90,10 +126,18 @@ def main():
             page.on("pageerror",lambda e:errors.append(str(e)))
             page.on("requestfailed",lambda r:failed.append({"url":r.url,"failure":r.failure}))
             try:
-                page.goto(index.as_uri(),wait_until="load")
+                page.set_default_timeout(10000)
+                page.goto(public_url if args.public else index.as_uri(),wait_until="load")
                 page.locator("#tracks .strip").first.wait_for()
-                page.locator("#densitySelect").select_option(density)
-                page.locator("#gainView" if view=="gain" else "#fxView").click()
+                density_control=page.locator("#densitySelect")
+                if density_control.is_visible():
+                    density_control.select_option(density)
+                elif density_control.input_value()!=density:
+                    raise RuntimeError("Hidden density control differs from approved fixture")
+                if page.locator(".console-body").get_attribute("data-density")!=density:
+                    raise RuntimeError("Rendered density differs from approved fixture")
+                view_control=page.locator("#gainView" if view=="gain" else "#fxView")
+                if view_control.get_attribute("aria-pressed")!="true": view_control.click()
                 for section,wanted in zip(("route","fx","send"),expanded):
                     rail=page.locator(f'.section-rail [data-section="{section}"]')
                     actual=rail.get_attribute("aria-expanded")
@@ -113,7 +157,11 @@ def main():
                 data["failedRequests"]=failed
                 data["fonts"]=page.evaluate("() => [...document.fonts].map(f=>({family:f.family,style:f.style,weight:f.weight,status:f.status}))")
                 data["resources"]=page.evaluate("() => performance.getEntriesByType('resource').map(e=>({name:e.name,initiatorType:e.initiatorType}))")
-                data["observedDensity"]=page.locator("#densitySelect").input_value()
+                if args.public:
+                    for resource in data["resources"]:
+                        url=resource["name"]
+                        if url.startswith(public_url): check_public_resource(url)
+                data["observedDensity"]=page.locator(".console-body").get_attribute("data-density")
                 data["fixtureMatches"]=(data["observedDensity"]==density and data["observedView"][view]=="true" and all(data["observedExpanded"][s]==str(v).lower() for s,v in zip(("route","fx","send"),expanded)))
                 name=f"{w}x{h}-{density}-{view}-{''.join(str(int(x)) for x in expanded)}"
                 (args.out/f"{name}.json").write_text(json.dumps(data,indent=2),encoding="utf-8")
@@ -125,6 +173,9 @@ def main():
             finally:
                 page.close()
         browser.close()
+    if args.public:
+        manifest["publicBuildAfter"]=check_public_build()
+        manifest["liveComparison"]="PUBLIC_SOURCE_BYTES_MATCH"
     manifest["status"]="CAPTURED"
     manifest["capturedCount"]=count
     manifest["matchingFixtureCount"]=sum(c["fixtureMatches"] for c in cases)
@@ -132,7 +183,7 @@ def main():
     save_manifest()
     if not manifest["matchingFixtureCount"]:
         raise RuntimeError("No requested fixture was reached")
-    print(f"Captured {count} references; {manifest['matchingFixtureCount']} matched requested fixture. Live comparison and visual lock remain unqualified.")
+    print(f"Captured {count} references; {manifest['matchingFixtureCount']} matched requested fixture; mode={manifest['captureMode']}; liveComparison={manifest['liveComparison']}. Visual lock awaits screenshot/geometry comparison.")
 
 if __name__=="__main__":
     main()
