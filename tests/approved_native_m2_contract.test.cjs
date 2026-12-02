@@ -7893,12 +7893,19 @@ test("M4 reports signed-off graph PDC with no implied zero device latency",()=>{
     nativeLatencyPlanValid:true,nativeLatencyPlanAlignedSamples:1456,
     nativeLatencyPlanHasMonitor:true,nativeLatencyPlanMonitorOutputSamples:0,
     nativeLatencyPlanMonitorPolicy:"INDEPENDENT_MONITOR",
+    nativeLatencyPlanMainIndependent:true,nativeLatencyPlanMonitorIndependent:true,
     nativeMaxInsertLatencySamples:1152,nativeMaxInsertLatencyName:"Harmonice",
     nativeLatentBypassRequestedCount:1
   }),m4Accepted(),first.cursor);
   assert.equal(next.latency.main,"30.33 ms");
   assert.equal(next.latency.monitor,"0.00 ms");
-  assert.equal(next.latency.policy,"Independent singer monitor");
+  assert.equal(next.latency.policy,"MAIN live-first");
+  assert.equal(next.latency.monitorPolicy,"MONITOR independent");
+  const unknown=protocol.smartPerformanceView(m4Live(2,m4Buckets({7:64}),{nativeLatencyPlanValid:true,nativeLatencyPlanHasMonitor:true,nativeLatencyPlanMonitorPolicy:"INDEPENDENT_MONITOR"}),m4Accepted(),first.cursor);
+  assert.equal(unknown.latency.policy,"MAIN policy unavailable");
+  const aligned=protocol.smartPerformanceView(m4Live(2,m4Buckets({7:64}),{nativeLatencyPlanValid:true,nativeLatencyPlanHasMonitor:true,nativeLatencyPlanMainIndependent:false,nativeLatencyPlanMonitorIndependent:false}),m4Accepted(),first.cursor);
+  assert.equal(aligned.latency.policy,"MAIN aligned");
+  assert.equal(aligned.latency.monitorPolicy,"MONITOR aligned");
   assert.match(next.recommendations.join(" "),/save then deactivate explicitly/);
 });
 test("M4 refuses green while disarmed, discards invalid FX fields and uses a single native status transport",()=>{
@@ -7911,7 +7918,10 @@ test("M4 refuses green while disarmed, discards invalid FX fields and uses a sin
   assert.equal(next.recommendations[0].startsWith("Outputs disarmed"),true);
   const bridge=read("web/approved-native-bridge.js");
   assert.match(bridge,/protocol.smartPerformanceView\(live,hardware,lastM4Performance\?\.cursor\)/);
-  assert.match(bridge,/row.textContent=value; \/\/ Plugin names are data/);
+  const monitor=read("web/performance-monitor.js");
+  assert.match(monitor,/td.textContent=v\?\?"—"/);
+  assert.match(monitor,/p.textContent=v;return p;/);
+  assert.match(bridge,/backend.emitEvent\("arMixPerformanceAssistant",data\|\|\{\}\)/);
   assert.match(bridge,/data-audio-tab="performance"/);
   assert.doesNotMatch(bridge,/action:"autoBypassForM4"|action:"autoBufferIncreaseForM4"/);
 });

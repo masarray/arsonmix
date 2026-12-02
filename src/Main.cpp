@@ -816,7 +816,10 @@ public:
         browser_.goToURL(juce::WebBrowserComponent::getResourceProviderRoot()+"assets/performance-window.html");
     }
     void resized() override {browser_.setBounds(getLocalBounds());}
-    void userTriedToCloseWindow() override {hide();}
+    void userTriedToCloseWindow() override {
+        if(ready())emit("arMixPerformanceWindowCloseRequest",{});
+        hide(); // Native close always releases profiling, even if the WebView is stalled.
+    }
     void hide(){if(isVisible()){setVisible(false);visibility(false);}}
     bool present(){
         if(!armix::ui::attachOwnedFloatingWindow(*this,mixer_))return false;
