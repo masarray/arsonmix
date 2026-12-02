@@ -40,8 +40,8 @@
 .sp-loop-mark{position:absolute;top:2px;right:2px;width:10px;height:10px;z-index:2;color:#263437;opacity:.85;pointer-events:none}.sp-loop-mark[hidden]{display:none}.sp-loop-mark svg{display:block;width:100%;height:100%}.sp-pad.sp-lit[data-dark=true] .sp-loop-mark{color:#f1f0ed}
 .sp-pad.sp-loading .sp-face{outline:1px solid #b88c42;outline-offset:-1px}
 @media(prefers-reduced-motion:reduce){.sp-cap,.sp-emission,.sp-pad::before{transition:none!important}}
-.sp-menu{position:fixed;z-index:2147483000;display:flex;flex-direction:column;gap:2px;min-width:152px;padding:4px;background:#222428;color:#dfe2e6;border:1px solid #55585c;border-radius:4px;box-shadow:0 5px 16px #0008;font:12px Segoe UI,sans-serif}
-.sp-menu button{color:inherit;background:none;border:0;text-align:left;min-height:25px;padding:3px 6px;cursor:pointer}.sp-menu button:hover,.sp-menu button:focus-visible{background:#3b4148;outline:none}.sp-menu input{background:#121416;color:#eee;border:1px solid #585b60;padding:5px;max-width:170px}.sp-icons{display:grid;grid-template-columns:repeat(4,32px);gap:2px}.sp-icons button{height:32px;padding:5px}
+.sp-menu{position:fixed;z-index:2147483000;display:flex;flex-direction:column;gap:2px;min-width:152px;padding:4px;background:#222428;color:#dfe2e6;border:1px solid #55585c;border-radius:4px;box-shadow:0 5px 16px #0008;font:12px Inter,Segoe UI,sans-serif;box-sizing:border-box;max-width:calc(100vw - 8px);max-height:calc(100vh - 8px);overflow:auto}
+.sp-menu button{font:inherit;color:inherit;background:none;border:0;text-align:left;min-height:25px;padding:3px 6px;cursor:pointer}.sp-menu button:hover,.sp-menu button:focus-visible{background:#3b4148;outline:none}.sp-menu input{font:inherit;background:#121416;color:#eee;border:1px solid #585b60;padding:5px;max-width:170px}.sp-menu.sp-picker{width:248px;min-width:0}.sp-icons{display:grid;grid-template-columns:repeat(auto-fit,minmax(26px,1fr));gap:2px;padding:2px}.sp-menu .sp-icons button{height:28px;min-height:0;padding:5px;display:grid;place-items:center;border:1px solid transparent;border-radius:3px}.sp-menu .sp-icons button[aria-pressed=true]{background:#37414b;border-color:#8395a6}.sp-menu .sp-icons svg{width:18px;height:18px}
 /* The five-row layout must remain stable at every console height.
    cqw/cqh are relative to .sp-grid, not an undefined --pad-size token. */
 .sp-pad-matrix .sp-pad{width:100%;height:100%;aspect-ratio:1;min-height:0}
@@ -51,7 +51,7 @@
 @container (max-height: 135px){.sp-pad-matrix .sp-icon{display:none}.sp-pad-matrix .sp-label{-webkit-line-clamp:1;max-height:1.12em}}
 
 /* Compact RGB selection; native bank metadata remains the only color owner. */
-.sp-colors{display:grid;grid-template-columns:repeat(4,30px);gap:4px;padding:3px}
+.sp-colors{display:grid;grid-template-columns:repeat(auto-fit,minmax(24px,1fr));gap:4px;padding:3px}
 .sp-menu .sp-colors button{height:26px;min-height:26px;padding:0;border:1px solid #151819;border-radius:3px;background:var(--swatch);box-shadow:inset 0 1px 1px #fff5}
 .sp-menu .sp-colors button:hover,.sp-menu .sp-colors button:focus-visible{background:var(--swatch);outline:1px solid #ddd;outline-offset:1px}
 .sp-menu .sp-colors button[aria-pressed=true]{border-color:#fff;box-shadow:0 0 0 1px #879098}

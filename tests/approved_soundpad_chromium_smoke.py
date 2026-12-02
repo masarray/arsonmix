@@ -325,19 +325,28 @@ def exercise(browser,out,evidence,width,height):
     pad.click(button="right")
     page.get_by_role("button",name="Change icon…",exact=True).click()
     assert page.locator(".sp-menu [title]").count()==0
-    page.get_by_role("button",name="star",exact=True).click()
-    assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadIcon",pad=0,value="star")
+    assert page.locator(".sp-icons button").count()==32
+    assert page.locator(".sp-icons button[aria-pressed=true]").count()==1
+    assert page.locator(".sp-menu").evaluate("e=>getComputedStyle(e).fontFamily.startsWith('Inter')")
+    assert page.locator(".sp-menu").evaluate("e=>{const r=e.getBoundingClientRect();return r.right<=innerWidth&&r.bottom<=innerHeight&&r.left>=0&&r.top>=0}")
+    page.screenshot(path=str(evidence/f"mixer-icon-picker-{width}.png"))
+    page.get_by_role("button",name="guitar",exact=True).click()
+    assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadIcon",pad=0,value="guitar")
     pad.click(button="right")
     page.get_by_role("button",name="Change color…",exact=True).click()
     assert page.locator(".sp-menu [title]").count()==0
+    assert page.locator(".sp-colors button").count()==32
+    assert page.locator(".sp-colors button").evaluate_all("es=>new Set(es.map(e=>e.style.getPropertyValue('--swatch'))).size")==32
+    assert page.locator(".sp-menu").evaluate("e=>{const r=e.getBoundingClientRect();return r.right<=innerWidth&&r.bottom<=innerHeight&&r.left>=0&&r.top>=0}")
+    page.screenshot(path=str(evidence/f"mixer-color-picker-{width}.png"))
     page.get_by_role("textbox",name="Pad color (hex)").fill("#3478ef")
     page.get_by_role("button",name="Apply",exact=True).click()
     assert page.evaluate("()=>window.__padActions.at(-1)")==dict(action="soundPadColor",pad=0,value="#3478ef")
     state["revision"]="11"
-    state["pads"][0].update(label="Custom SFX",icon="star",color="#3478ef")
+    state["pads"][0].update(label="Custom SFX",icon="guitar",color="#3478ef")
     page.evaluate("s=>window.__nativeListeners.get('arMixSoundPadState')(s)",state)
     assert pad.locator(".sp-label").inner_text()=="Custom SFX"
-    assert pad.locator(".sp-icon").get_attribute("data-icon")=="star"
+    assert pad.locator(".sp-icon").get_attribute("data-icon")=="guitar"
     assert pad.evaluate("e=>e.style.getPropertyValue('--rgb')")=="52 120 239"
     page.screenshot(path=str(evidence/f"mixer-custom-{width}.png"))
     pad.click(button="right")

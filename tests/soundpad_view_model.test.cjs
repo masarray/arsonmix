@@ -34,3 +34,15 @@ const looped=vm.accept(retriggered,{...retriggered,pads:retriggered.pads.map((p,
 assert.equal(looped.pads[0].loop,true);assert.equal(looped.pads[1],retriggered.pads[1]);
 assert.deepEqual(vm.trigger(looped,0),vm.trigger(retriggered,0));
 assert.equal(vm.accept(looped,{...looped,pads:looped.pads.map((p,i)=>i===0?{...p,loop:"true"}:p)}),looped);
+
+// The picker catalogue is independent of the fixed 20-pad layout/defaults.
+assert.equal(vm.icons.length,32);assert.equal(new Set(vm.icons).size,32);
+assert.equal(vm.swatches.length,32);assert.equal(new Set(vm.swatches).size,32);
+assert.ok(vm.swatches.every(c=>vm.validColor(c)&&c!==""));assert.equal(vm.palette.length,20);
+const native=fs.readFileSync(path.join(__dirname,"../src/NativeSoundPadController.h"),"utf8");
+assert.deepEqual(JSON.parse("["+native.match(/static constexpr const char\* icons\[\]=\{([^}]+)\}/)[1]+"]"),vm.icons);
+const renderer=fs.readFileSync(path.join(__dirname,"../site/preview-v2/assets/soundpad.js"),"utf8");
+const glyphs=JSON.parse(renderer.match(/const glyphs=Object\.freeze\((\{[\s\S]*?\})\);/)[1]);
+assert.deepEqual(Object.keys(glyphs),vm.icons);assert.equal(new Set(Object.values(glyphs)).size,32);
+for(const name of vm.icons){const chosen=vm.accept(empty,{...state,pads:state.pads.map((p,i)=>i===0?{...p,icon:name}:p)});assert.equal(chosen.pads[0].icon,name);}
+assert.equal(vm.accept(empty,{...state,pads:state.pads.map((p,i)=>i===0?{...p,icon:"invalid-icon"}:p)}),empty);

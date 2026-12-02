@@ -278,7 +278,12 @@ private:
     };
     struct Loaded {Runtime::ValidatedClip clip;juce::String error;};
     static juce::String decimal(std::uint64_t v){return juce::String(std::to_string(v));}
-    static bool validIcon(const juce::String& s){return s=="wave"||s=="laugh"||s=="clap"||s=="horn"||s=="bell"||s=="star"||s=="heart"||s=="drum";}
+    static bool validIcon(const juce::String& s){
+        // Stable persisted v1 IDs: old bank rows remain valid.
+        static constexpr const char* icons[]={"wave","laugh","clap","horn","bell","star","heart","drum","music","music-2","mic","headphones","speaker","volume-2","radio","guitar","piano","disc-3","party-popper","sparkles","zap","flame","bomb","siren","trophy","smile","ghost","dog","cloud-lightning","timer","circle-alert","car"};
+        for(const auto* icon:icons)if(s==icon)return true;
+        return false;
+    }
     // Empty means the slot's original palette color (v1 bank compatibility).
     static bool validColor(const juce::String& s){
         if(s.isEmpty())return true;
