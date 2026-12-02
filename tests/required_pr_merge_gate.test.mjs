@@ -308,7 +308,7 @@ test("Security regression requires exact-head run and actual successful job",()=
 test("large PR inventory reads all 713 files; late security path gates merge",async()=>{
   const rows=Array.from({length:712},(_,i)=>file("docs/page-"+i+".md"));
   rows.push(file("src/StudioBackup.h"));
-  const pr={state:"open",changed_files:rows.length,base:{ref:"main",sha:"b".repeat(40),repo:{full_name:repo}},head:{sha}};
+  const pr={state:"open",created_at:"2026-01-01T00:00:00Z",changed_files:rows.length,base:{ref:"main",sha:"b".repeat(40),repo:{full_name:repo}},head:{sha}};
   const writes=[],pages=[];
   const api=async(path,method,payload)=>{
     if(path==="/pulls/753")return pr;
