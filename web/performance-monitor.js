@@ -57,12 +57,13 @@ function mount(host,options){
    const progress=q("[data-perf-progress]");
    progress.hidden=!benchmarking;
    const elapsed=Number.isFinite(d.phaseElapsed)?Math.max(0,Math.min(10,d.phaseElapsed)):0;
-   const observed=baseline?elapsed:root.dataset.state==="OBSERVING"?10+elapsed:0;
+   const phaseOn=d.phaseOn===true||root.dataset.state==="OBSERVING";
+   const observed=baseline?elapsed:phaseOn?10+elapsed:0;
    progress.setAttribute("aria-valuenow",String(observed));
    progress.firstElementChild.style.width=(observed*5)+"%";
-   const phase=baseline?(d.baselineWaiting?"Waiting for verified render":"1/2 · Baseline · profiler OFF"):root.dataset.state==="OBSERVING"?"2/2 · Profiling · ON":"Starting benchmark";
+   const phase=baseline?(d.baselineWaiting?"Waiting for verified render":"1/2 · Baseline · profiler OFF"):phaseOn?"2/2 · Profiling · ON":"Starting benchmark";
    if(benchmarking){
-     q("[data-perf-note]").textContent=phase+(baseline&&!d.baselineWaiting||root.dataset.state==="OBSERVING"?" · "+fmt(elapsed,0)+"/10 s":"");
+     q("[data-perf-note]").textContent=phase+(baseline&&!d.baselineWaiting||phaseOn?" · "+fmt(elapsed,0)+"/10 s":"");
      q("[data-perf-summary]").textContent=(d.config?.scopeLabel||(target.channelId?"Selected target":"All FX"))+" · "+(baseline?"FX timing paused":"Collecting live FX timing");
    }
    q("[data-perf-bench]").textContent=benchmarking?"Cancel benchmark":"Benchmark & Copy";

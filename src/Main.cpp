@@ -5291,7 +5291,7 @@ private:
                (job.instance.isNotEmpty()&&row.getProperty("instance",{}).toString()!=job.instance))list->remove(i);
         }
     }
-    void emitPerformanceBaseline(const PerformanceJob& job,juce::var data,juce::uint32 elapsed,bool waiting) {
+    void emitPerformanceBaseline(const PerformanceJob& job,juce::var data,juce::uint32 elapsed,bool waiting,bool phaseOn=false) {
         auto* obj=data.getDynamicObject();
         if(!obj)return;
         auto rows=data.getProperty("rows",{});
@@ -5300,9 +5300,10 @@ private:
         obj->setProperty("phaseElapsed",elapsed/1000.);
         obj->setProperty("phaseDuration",10.);
         obj->setProperty("baselineWaiting",waiting);
+        obj->setProperty("phaseOn",phaseOn);
         obj->setProperty("cpu",performanceCpu_);obj->setProperty("systemCpu",performanceSystemCpu_);
         obj->setProperty("ram",performanceRam_);obj->setProperty("availableRam",performanceAvailableRam_);
-        emitPerformance(job.request,"BASELINE",data);
+        emitPerformance(job.request,phaseOn?"COLLECTING":"BASELINE",data);
     }
     void requestPerformance(const juce::var& args,const juce::String& action) {
         const auto request=args.getProperty("requestId",{}).toString();
@@ -5479,7 +5480,7 @@ private:
             job.started=now;
             performanceSystemTotal_=performanceSystemIdle_=0;
             performanceCpu_=performanceRam_=performanceAvailableRam_=performanceSystemCpu_=juce::var{};
-            emitPerformance(job.request,"COLLECTING");
+            emitPerformanceBaseline(job,identity,0,false,true);
             return;
         }
         const auto elapsed=juce::Time::getMillisecondCounter()-job.started;
@@ -5523,7 +5524,7 @@ private:
         }
         obj->setProperty("rows",rows);obj->setProperty("config",job.config);
         obj->setProperty("callback",callback);obj->setProperty("seconds",elapsed/1000.);
-        if(job.benchmark){obj->setProperty("phaseElapsed",elapsed/1000.);obj->setProperty("phaseDuration",10.);}
+        if(job.benchmark){obj->setProperty("phaseElapsed",elapsed/1000.);obj->setProperty("phaseDuration",10.);obj->setProperty("phaseOn",true);}
         if(done&&job.benchmark){
             obj->setProperty("pairedBenchmark",true);
             const auto end=performanceHealthPoint(state,job.epoch,job.revision);

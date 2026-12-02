@@ -1431,6 +1431,8 @@ def verify_performance_monitor(page,out):
     assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuenow")=="4"
     assert monitor.locator("[data-perf-bench]").inner_text()=="Cancel benchmark"
     monitor.screenshot(path="performance-monitor-baseline-"+str(page.viewport_size["width"])+".png")
+    emit(page,"arMixPerformanceCheck",{"requestId":cmd["requestId"],"state":"COLLECTING","data":{**baseline,"phaseElapsed":0,"phaseOn":True}})
+    assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuenow")=="10"
     emit(page,"arMixPerformanceCheck",{"requestId":cmd["requestId"],"state":"OBSERVING","data":{**data,"phaseElapsed":5}})
     assert copy_report.is_disabled()
     assert "Profiling" in monitor.locator("[data-perf-note]").inner_text()
@@ -1486,6 +1488,19 @@ def verify_performance_desktop_renderer(page,out):
     emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"OBSERVING","data":{"rows":[{"name":"ArSonEQ","channel":"CH03","instance":"native-fixture","state":"ENABLED","declaredSamples":0,"stats":{"calls":200,"avgUs":5,"p99Us":8,"peakUs":12,"loadPct":0.4}}],"callback":{"calls":200,"loadPct":4,"headroomPct":96,"meanDeadlineUs":1333,"over":0},"cpu":2,"ram":240,"config":{"rate":48000,"scopeLabel":"All FX"}}})
     assert monitor.locator("tbody tr").first.get_attribute("data-instance")=="native-fixture"
     monitor.screenshot(path="performance-monitor-desktop-renderer.png")
+    monitor.locator("[data-perf-bench]").click()
+    bench=page.evaluate("()=>window.__actions.at(-1)")
+    assert bench["action"]=="performanceBenchmark" and bench["channelId"]=="" and bench["instanceId"]==""
+    inventory={"rows":[{"name":"ArSonEQ","channel":"CH03","instance":"native-fixture","state":"ENABLED","declaredSamples":0}],
+               "config":{"rate":48000,"scopeLabel":"All FX"},"phaseElapsed":6,"phaseDuration":10}
+    emit(page,"arMixPerformanceCheck",{"requestId":bench["requestId"],"state":"BASELINE","data":inventory})
+    assert monitor.locator("tbody tr").first.get_attribute("data-instance")=="native-fixture"
+    assert "6/10 s" in monitor.locator("[data-perf-note]").inner_text()
+    monitor.screenshot(path="performance-monitor-desktop-baseline.png")
+    emit(page,"arMixPerformanceCheck",{"requestId":bench["requestId"],"state":"BENCHMARK_TIMEOUT"})
+    assert "timed out" in monitor.locator("[data-perf-note]").inner_text()
+    assert monitor.locator("[data-perf-bench]").inner_text()=="Benchmark & Copy"
+    assert not monitor.locator("[data-perf-progress]").is_visible()
     monitor.locator("[data-perf-close]").click()
     assert page.evaluate("()=>window.__actions.at(-1).name")=="arMixPerformanceWindowHide"
 
