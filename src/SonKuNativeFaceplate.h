@@ -58,22 +58,29 @@ public:
     bool ready() const {return room_.isValid()&&speaker_.isValid()&&foreground_.isValid();}
     std::function<void(double)> onAzimuth;
     void pose(double az,double spread,double distance,double elevation,bool enabled) {
-        az=sonkuAngle(az);
-        if(az==azimuth_&&spread==spread_&&distance==distance_&&elevation==elevation_&&enabled==enabled_)return;
-        azimuth_=az;spread_=spread;distance_=distance;elevation_=elevation;enabled_=enabled;
-        repaint();
+        enabled_=enabled;
+        if(!enabled_)cancelGesture();
+        if(drag_>=0)return;
+        setPose(az,spread,distance,elevation);
     }
+    void resized() override {displayed_=points();repaint();}
+    void cancelGesture() noexcept {drag_=-1;dragPhase_.reset();}
     void paint(juce::Graphics& g) override {
-        g.fillAll(sonkuColour(0x11191d));
-        if(!ready())return;
+        if(!ready()){g.fillAll(sonkuColour(0x11191d));return;}
         const auto area=getLocalBounds().toFloat();
         g.drawImage(room_,area,juce::RectanglePlacement::stretchToFit);
-        const auto p=points();
-        auto draw=[&](const Point& q){g.drawImage(speaker_,q.rect,juce::RectanglePlacement::stretchToFit);};
+        const auto& p=displayed_;
+        auto draw=[&](const Point& q){
+            if(g.clipRegionIntersects(q.rect.getSmallestIntegerContainer().expanded(2)))
+                g.drawImage(speaker_,q.rect,juce::RectanglePlacement::stretchToFit);
+        };
         const int far=p[0].depth>=p[1].depth?0:1, near=1-far;
         if(p[far].depth>=0)draw(p[far]);
         if(p[near].depth>=0)draw(p[near]);
-        g.drawImage(foreground_,area,juce::RectanglePlacement::stretchToFit);
+        const auto listener=juce::Rectangle<float>(area.getWidth()*.34f,area.getHeight()*.34f,
+            area.getWidth()*.32f,area.getHeight()*.57f).getSmallestIntegerContainer().expanded(2);
+        if(g.clipRegionIntersects(listener))
+            g.drawImage(foreground_,area,juce::RectanglePlacement::stretchToFit);
         if(p[far].depth<0)draw(p[far]);
         if(p[near].depth<0)draw(p[near]);
     }
@@ -92,6 +99,7 @@ public:
         const auto a=std::atan2((e.position.x-q.getCentreX())/(q.getWidth()*.5f),
             (q.getCentreY()-e.position.y)/(q.getHeight()*.5f))*180.0/juce::MathConstants<double>::pi;
         dragPhase_=sonkuAngle(a-(drag_==0?-spread_*.5:spread_*.5));
+        setPose(*dragPhase_,spread_,distance_,elevation_);
     }
     void mouseUp(const juce::MouseEvent&) override {
         const auto a=dragPhase_;dragPhase_.reset();drag_=-1;
@@ -105,7 +113,20 @@ public:
         return false;
     }
 private:
-    struct Point {juce::Rectangle<float> rect;double depth;};
+    struct Point {juce::Rectangle<float> rect;double depth=0;};
+    void setPose(double az,double spread,double distance,double elevation) {
+        az=sonkuAngle(az);
+        if(az==azimuth_&&spread==spread_&&distance==distance_&&elevation==elevation_)return;
+        const auto old=displayed_;
+        azimuth_=az;spread_=spread;distance_=distance;elevation_=elevation;
+        displayed_=points();
+        for(std::size_t i=0;i<displayed_.size();++i){
+            const auto dirty=old[i].rect.getUnion(displayed_[i].rect)
+                .getSmallestIntegerContainer().expanded(2).getIntersection(getLocalBounds());
+            if(!dirty.isEmpty())repaint(dirty);
+        }
+    }
+    std::array<Point,2> displayed_{};
     juce::Rectangle<float> ellipse() const {
         const auto w=static_cast<float>(getWidth()),h=static_cast<float>(getHeight());
         const auto f=static_cast<float>(juce::jlimit(.72,1.16,.72+distance_*.10));
@@ -293,8 +314,15 @@ public:
     }
     ~SonKuNativeFaceplate() override {stopTimer();setLookAndFeel(nullptr);}
     bool ready() const {return stage_.ready()&&chassis_.isValid();}
-    void activate(){lastRead_=0;lastTick_=0;startTimerHz(4);refresh();}
-    void deactivate(){stopTimer();queued_.reset();drag_=-1;lastTick_=0;}
+    void activate(){
+        if(isTimerRunning())return;
+        lastRead_=0;lastTick_=0;observedAt_=0;running_=false;
+        state_={};startTimerHz(4);refresh();
+    }
+    void deactivate(){
+        stopTimer();queued_.reset();pending_.clear();drag_=-1;stage_.cancelGesture();
+        running_=false;lastTick_=0;lastRead_=0;observedAt_=0;state_={};
+    }
     void resized() override {
         stage_.setBounds(20,77,534,301);
         preset_.setBounds(172,7,193,24);status_.setBounds(375,7,230,24);
@@ -455,6 +483,10 @@ private:
         const bool moved=had&&std::abs(sonkuDelta(next.azimuth,state_.azimuth))>.0001;
         if(!had||!next.powered||!bool(next.settings.getProperty("moving",false))||!moved)phase_=next.azimuth;
         running_=next.powered&&bool(next.settings.getProperty("moving",false))&&moved;
+        const bool controlChanged=!had||next.busy!=state_.busy||next.powered!=state_.powered||
+            next.rackOff!=state_.rackOff||next.bypassed!=state_.bypassed||next.channel!=state_.channel||
+            next.applied!=state_.applied||next.inFlight!=state_.inFlight||
+            juce::JSON::toString(next.settings)!=juce::JSON::toString(state_.settings);
         observedAt_=now;state_=std::move(next);
         if(pending_.isNotEmpty()&&state_.inFlight!=pending_){
             const bool applied=state_.applied==pending_;
@@ -462,7 +494,11 @@ private:
             if(!applied)queued_.reset();
             status_.setText(applied?"DSP APPLIED":"REJECTED - READBACK",juce::dontSendNotification);
         }else if(pending_.isEmpty())status_.setText(state_.busy?"DSP BUSY":state_.powered?"LIVE":"BYPASSED",juce::dontSendNotification);
-        updateControls();flush();
+        if(controlChanged||pending_.isNotEmpty()||drag_>=0)updateControls();
+        else stage_.pose(phase_,sonkuNumber(state_.settings,"stereoSpreadDegrees",60),
+            sonkuNumber(state_.settings,"sourceDistanceMeters",2.7),
+            sonkuNumber(state_.settings,"directElevationDegrees"),!state_.busy);
+        flush();
         lastRead_=now;
         const int hz=running_||pending_.isNotEmpty()||drag_>=0?60:4;
         if(getTimerInterval()!=1000/hz)startTimerHz(hz);
@@ -503,10 +539,12 @@ private:
                     sonkuNumber(s,"directElevationDegrees"),editable&&pending_.isEmpty());
     }
     void timerCallback() override {
-        if(!isShowing()){deactivate();return;}
-        if(auto* window=findParentComponentOfClass<juce::DocumentWindow>();window&&window->isMinimised()){
-            lastTick_=0;lastRead_=0;if(getTimerInterval()!=250)startTimerHz(4);return;
+        if(auto* window=findParentComponentOfClass<juce::DocumentWindow>();
+           window&&(window->isMinimised()||!window->isShowing())){
+            lastTick_=0;lastRead_=0;running_=false;stage_.cancelGesture();
+            if(getTimerInterval()!=250)startTimerHz(4);return;
         }
+        if(!isShowing()){deactivate();return;}
         const auto now=juce::Time::getMillisecondCounterHiRes();
         if(lastRead_==0||now-lastRead_>=(pending_.isNotEmpty()||drag_>=0?83.:250.))refresh();
         if(running_&&state_.valid&&state_.powered){
@@ -515,7 +553,8 @@ private:
             const auto dt=lastTick_>0?juce::jlimit(0.,.1,(now-lastTick_)*.001):0.;
             phase_=sonkuAngle(phase_+speed*dt);
             const auto expected=sonkuAngle(state_.azimuth+speed*juce::jlimit(0.,.25,(now-observedAt_)*.001));
-            phase_=sonkuAngle(phase_+sonkuDelta(expected,phase_)*(1-std::exp(-dt/.32)));
+            const auto correction=sonkuDelta(expected,phase_)*(1-std::exp(-dt/.32));
+            phase_=sonkuAngle(phase_+juce::jlimit(-1.5,1.5,correction));
             stage_.pose(phase_,sonkuNumber(state_.settings,"stereoSpreadDegrees",60),
                         sonkuNumber(state_.settings,"sourceDistanceMeters",2.7),
                         sonkuNumber(state_.settings,"directElevationDegrees"),!state_.busy);
@@ -559,8 +598,9 @@ public:
     bool present(){
         placeFloatingEditor(*this,mixer_,!everPresented_);everPresented_=true;
         setVisible(true);(void)attachOwnedFloatingWindow(*this,mixer_);
-        toFront(true);editor_->activate();
-        return verifyOwnedFloatingPresentation(*this,mixer_);
+        toFront(true);
+        if(!verifyOwnedFloatingPresentation(*this,mixer_))return false;
+        editor_->activate();return true;
     }
     void closeButtonPressed() override {if(editor_)editor_->deactivate();setVisible(false);}
     bool keyPressed(const juce::KeyPress& k) override {

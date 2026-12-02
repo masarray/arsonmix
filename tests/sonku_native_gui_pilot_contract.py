@@ -59,3 +59,8 @@ print("SonKu premium metal atlas, visual source parity and readback projection P
 # also destroyed before shared WebView cleanup, never left with a stale target.
 close_all=main.split("void closeAllPluginEditors() noexcept {",1)[1].split("void closeEditorsForNativeRackEdit",1)[0]
 assert close_all.index("closeLimiterWeb(true);") < close_all.index("closePluginEditor();") < close_all.index("closeImmerSIBEditor();") < close_all.index("sonkuNativeWindow_.reset();") < close_all.index("floatingBuiltinFx_.clear();")
+
+pose=h.split("void setPose(",1)[1].split("std::array<Point,2> displayed_",1)[0]
+assert "getUnion(displayed_[i].rect)" in pose and "repaint(dirty)" in pose and "repaint();" not in pose
+assert "clipRegionIntersects" in h and "controlChanged" in h
+assert "stage_.cancelGesture()" in h and "pending_.clear()" in h
