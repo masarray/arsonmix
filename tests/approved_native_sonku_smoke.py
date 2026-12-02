@@ -428,8 +428,15 @@ def exercise(browser,out,width,height):
     page.mouse.down()
     try:
         assert room.evaluate("n=>n.matches(':active')")
-        assert room.evaluate("n=>getComputedStyle(n).boxShadow")!=released
-        assert room.evaluate("n=>getComputedStyle(n).transform")!="none"
+        # V12's tactile depression is animated over 75 ms. Test the
+        # settled visual state while the pointer is still physically held.
+        page.wait_for_function("""shadow=>{
+          const n=document.querySelector('#mxNativeSonKu [data-sk-room="2"]');
+          const cs=getComputedStyle(n);
+          return n.matches(':active') && cs.boxShadow!==shadow &&
+            cs.transform!=='none' &&
+            Math.abs(new DOMMatrixReadOnly(cs.transform).m42-1)<.02;
+        }""",arg=released,timeout=1500)
         assert room.get_attribute("aria-pressed")=="false"
         editor.screenshot(path=f"arsonmix-sonku-hardware-pressed-{width}.png")
     finally:
@@ -448,15 +455,14 @@ def exercise(browser,out,width,height):
                 "spacePreset":2}
     accepted_snapshot(page,state,sceneState,applied=scene["requestId"])
     assert room.get_attribute("aria-pressed")=="true"
-    assert room.evaluate("n=>getComputedStyle(n).boxShadow")!=released
     # Approved V12 room key remains mechanically latched 1px below its
     # released face, not visually popped back up after the native ACK.
-    page.wait_for_function("""()=>{
+    page.wait_for_function("""shadow=>{
       const n=document.querySelector('#mxNativeSonKu [data-sk-room="2"]');
-      const t=getComputedStyle(n).transform;
-      return n.getAttribute('aria-pressed')==='true' && t!=='none' &&
-        Math.abs(new DOMMatrixReadOnly(t).m42-1)<.02;
-    }""")
+      const cs=getComputedStyle(n),t=cs.transform;
+      return n.getAttribute('aria-pressed')==='true' && cs.boxShadow!==shadow &&
+        t!=='none' && Math.abs(new DOMMatrixReadOnly(t).m42-1)<.02;
+    }""",arg=released,timeout=1500)
     assert editor.locator("#skDistance").is_enabled()
     editor.screenshot(path=f"arsonmix-sonku-hardware-latched-{width}.png")
     assert editor.locator("#skAmbience").is_enabled()
