@@ -193,15 +193,19 @@ test("only server event identifiers drive PR reconciliation",()=>{
 });
 test("status publication is exact-head and uses deterministic scoped checks",async()=>{
   const writes=[];
-  const pr={state:"open",changed_files:1,base:{ref:"main",repo:{full_name:repo}},
+  const pr={state:"open",created_at:"2026-01-01T00:00:00Z",changed_files:1,base:{ref:"main",repo:{full_name:repo}},
     head:{sha,repo:{full_name:"contributor/fork"}}};
   const runs=[automatic(10,"p1-windows.yml"),dispatched(12,"p1-windows.yml")];
   const api=async(path,method,payload)=>{
     if(path==="/pulls/753")return pr;
     if(path.startsWith("/pulls/753/files?"))return [file("src/NativeLogicalMixerWorkspace.h")];
     if(path.startsWith("/actions/runs?"))return {workflow_runs:[runs[0]]};
-    if(path.startsWith("/actions/workflows/p1-windows.yml/runs?"))
-      return {workflow_runs:[runs[1]]};
+    if(path.startsWith("/actions/workflows/p1-windows.yml/runs?")){
+      const params=new URL("https://api.example"+path).searchParams;
+      assert.equal(params.get("event"),"workflow_dispatch");
+      assert.ok(params.get("created").startsWith(pr.created_at+".."));
+      return {total_count:1,workflow_runs:[runs[1]]};
+    }
     if(path.startsWith("/actions/runs/10/jobs?"))return {jobs:[job(names.native)]};
     if(path.startsWith("/actions/runs/12/jobs?"))return {jobs:[job(names.windows)]};
     if(path==="/statuses/"+sha && method==="POST") {
@@ -216,6 +220,31 @@ test("status publication is exact-head and uses deterministic scoped checks",asy
   assert.equal(writes[0].context,context);
 });
 
+test("bounded Windows dispatch history preserves latest exact failure across split intervals",async()=>{
+  const pr={state:"open",created_at:"2026-01-01T00:00:00Z",changed_files:1,
+    base:{ref:"main",repo:{full_name:repo}},head:{sha}};
+  const fast=automatic(10,"p1-windows.yml");
+  const earlier=dispatched(12,"p1-windows.yml"),latest=dispatched(14,"p1-windows.yml");
+  let windowsReads=0;const writes=[];
+  const api=async(path,method,payload)=>{
+    if(path==="/pulls/753")return pr;
+    if(path.startsWith("/pulls/753/files?"))return [file("src/NativeLogicalMixerWorkspace.h")];
+    if(path.startsWith("/actions/runs?"))return {workflow_runs:[fast]};
+    if(path.startsWith("/actions/workflows/p1-windows.yml/runs?")){
+      assert.ok(new URL("https://api.example"+path).searchParams.get("created"));
+      windowsReads++;
+      if(windowsReads===1)return {total_count:1001,workflow_runs:[]};
+      return {total_count:1,workflow_runs:[windowsReads===2?earlier:latest]};
+    }
+    if(path.startsWith("/actions/runs/10/jobs?"))return {jobs:[job(names.native)]};
+    if(path.startsWith("/actions/runs/14/jobs?"))return {jobs:[job(names.windows,"failure")]};
+    if(path==="/statuses/"+sha&&method==="POST"){writes.push(payload);return {};}
+    throw Error("Unexpected API "+path);
+  };
+  const result=await refreshOne(repo,number,api);
+  assert.equal(windowsReads,3);assert.equal(result.state,"failure");
+  assert.equal(writes.length,1);assert.equal(writes[0].state,"failure");
+});
 test("completed manual UI exact-head can refresh when workflow_run omits pull_requests",()=>{
   const event={workflow_run:{event:"workflow_dispatch",status:"completed",
     path:".github/workflows/ui-smoke.yml",head_sha:sha,pull_requests:[]}};

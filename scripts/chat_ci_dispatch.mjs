@@ -2,7 +2,8 @@
 // GitHub connector -> owner PR comment -> exact-SHA milestone. Runs on main.
 import {readFileSync} from 'node:fs';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {requiredLanes} from './required_pr_merge_gate.mjs';
+import {requiredLanes,recentScopedMilestones} from './required_pr_merge_gate.mjs';
+export {recentScopedMilestones} from './required_pr_merge_gate.mjs';
 import {selectWindowsFeatureScope} from './windows_feature_scope.mjs';
 
 export function parseMilestoneCommand(body) {
@@ -72,41 +73,6 @@ export function parseImmerSIBFocusedRun(run) {
   const m=/^ArSonMix IMMERSIB PR([1-9][0-9]*) ([0-9a-f]{40})$/
     .exec(run.display_title||'');
   return m?{number:Number(m[1]),sha:m[2]}:null;
-}
-// No valid owner milestone can predate its PR. Search only that PR's
-// lifetime, and split busy intervals before GitHub's 1,000-result search
-// cap. Exhaustion fails closed; never silently ignore an active or red run.
-export async function recentScopedMilestones(api,workflow,createdAt,now=Date.now()) {
-  const from=Math.floor(Date.parse(createdAt)/1000),until=Math.floor(now/1000);
-  if(!Number.isSafeInteger(from)||!Number.isSafeInteger(until)||from>until)throw Error('CI_PR_CREATED_AT_INVALID');
-  const iso=n=>new Date(n*1000).toISOString().replace('.000Z','Z');
-  const found=new Map();let requests=0;
-  async function scan(lo,hi) {
-    const query='/actions/workflows/'+workflow+'/runs?event=workflow_dispatch&created='+encodeURIComponent(iso(lo)+'..'+iso(hi))+'&per_page=100&page=';
-    async function read(page) {
-      if(++requests>100)throw Error('CI_DISPATCH_HISTORY_BUDGET');
-      const response=await api(query+page);
-      if(!Array.isArray(response?.workflow_runs))throw Error('CI_DISPATCH_RUNS_INVALID');
-      return response;
-    }
-    const first=await read(1);
-    if(Number.isSafeInteger(first.total_count)&&first.total_count>400) {
-      if(lo===hi)throw Error('CI_DISPATCH_HISTORY_DENSITY');
-      const mid=Math.floor((lo+hi)/2);
-      await scan(lo,mid);await scan(mid+1,hi);return;
-    }
-    for(let page=1;page<=10;page++) {
-      const response=page===1?first:await read(page);
-      for(const run of response.workflow_runs) {
-        if(!Number.isSafeInteger(run.id))throw Error('CI_DISPATCH_RUN_ID_INVALID');
-        found.set(run.id,run);
-      }
-      if(response.workflow_runs.length<100)return;
-    }
-    throw Error('CI_DISPATCH_RUNS_PAGINATION_LIMIT');
-  }
-  await scan(from,until);
-  return [...found.values()].sort((a,b)=>b.id-a.id);
 }
 async function recentImmerSIBFocusedRuns(api,target) {
   return recentScopedMilestones(api,'immersib-focused-native.yml',target.createdAt);

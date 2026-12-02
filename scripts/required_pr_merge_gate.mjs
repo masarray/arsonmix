@@ -221,6 +221,42 @@ async function allPages(api,path,key,max=7) {
   }
   throw Error("PR_CI_PAGINATION_LIMIT_"+path);
 }
+// No valid owner milestone can predate its PR. Search only that PR's
+// lifetime, and split busy intervals before GitHub's 1,000-result search
+// cap. Exhaustion fails closed; never silently ignore an active or red run.
+export async function recentScopedMilestones(api,workflow,createdAt,now=Date.now()) {
+  const from=Math.floor(Date.parse(createdAt)/1000),until=Math.floor(now/1000);
+  if(!Number.isSafeInteger(from)||!Number.isSafeInteger(until)||from>until)throw Error('CI_PR_CREATED_AT_INVALID');
+  const iso=n=>new Date(n*1000).toISOString().replace('.000Z','Z');
+  const found=new Map();let requests=0;
+  async function scan(lo,hi) {
+    const query='/actions/workflows/'+workflow+'/runs?event=workflow_dispatch&created='+encodeURIComponent(iso(lo)+'..'+iso(hi))+'&per_page=100&page=';
+    async function read(page) {
+      if(++requests>100)throw Error('CI_DISPATCH_HISTORY_BUDGET');
+      const response=await api(query+page);
+      if(!Array.isArray(response?.workflow_runs))throw Error('CI_DISPATCH_RUNS_INVALID');
+      return response;
+    }
+    const first=await read(1);
+    if(Number.isSafeInteger(first.total_count)&&first.total_count>400) {
+      if(lo===hi)throw Error('CI_DISPATCH_HISTORY_DENSITY');
+      const mid=Math.floor((lo+hi)/2);
+      await scan(lo,mid);await scan(mid+1,hi);return;
+    }
+    for(let page=1;page<=10;page++) {
+      const response=page===1?first:await read(page);
+      for(const run of response.workflow_runs) {
+        if(!Number.isSafeInteger(run.id))throw Error('CI_DISPATCH_RUN_ID_INVALID');
+        found.set(run.id,run);
+      }
+      if(response.workflow_runs.length<100)return;
+    }
+    throw Error('CI_DISPATCH_RUNS_PAGINATION_LIMIT');
+  }
+  await scan(from,until);
+  return [...found.values()].sort((a,b)=>b.id-a.id);
+}
+
 export function extractPrNumbers(event) {
   if(event.pull_request?.number)return [event.pull_request.number];
   const run=event.workflow_run;
@@ -282,9 +318,7 @@ export async function refreshOne(repo,number,api,{dedupe=false,expectedSha,skipD
     "workflow_runs",6);
   // Manual Windows runs have main's head_sha. Their trusted run title
   // includes the validated exact PR head SHA; never infer it from main.
-  const winRuns=lanes.nativeFull?await allPages(api,
-    "/actions/workflows/p1-windows.yml/runs?event=workflow_dispatch",
-    "workflow_runs",6):[];
+  const winRuns=lanes.nativeFull?await recentScopedMilestones(api,"p1-windows.yml",pr.created_at):[];
   const matched=findRuns([...allRuns,...winRuns],number,sha);
   const jobs={};
   for(const run of new Set(Object.values(matched).filter(Boolean)))
