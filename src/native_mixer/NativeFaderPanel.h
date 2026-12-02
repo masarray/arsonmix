@@ -28,6 +28,12 @@ public:
     }
     // Rebinding cancels the previous gesture. Meter-only updates do not cancel it.
     void setAccepted(FaderProjection next) {
+        const bool wasDragging=dragging;
+        if(next.channel==0)next.available=false;
+        if(!std::isfinite(next.meterLeft))next.meterLeft=-60;
+        if(!std::isfinite(next.meterRight))next.meterRight=-60;
+        next.meterLeft=std::clamp(next.meterLeft,-60.0f,0.0f);
+        next.meterRight=std::clamp(next.meterRight,-60.0f,0.0f);
         if(next.channel!=state.channel||next.edge!=state.edge||next.main!=state.main||!next.available)
             cancelGesture();
         if(!std::isfinite(next.db)) {next.db=-60;next.available=false;cancelGesture();}
@@ -37,7 +43,7 @@ public:
         state=next;
         if(staticChange){invalidateDeck();repaint();}
         else {
-            if(old.db!=state.db||old.available!=state.available){repaint(faderDirty());repaint(0,0,getWidth(),43);}
+            if(old.db!=state.db||old.available!=state.available||(wasDragging&&!dragging)){repaint(faderDirty());repaint(0,0,getWidth(),43);}
             if(old.meterLeft!=state.meterLeft||old.meterRight!=state.meterRight) repaint(meterDirty());
             if(old.clip!=state.clip) repaint(getWidth()-30,12,24,21);
         }
@@ -49,6 +55,7 @@ public:
     void paint(juce::Graphics& g) override {
         // Rebuild only on geometry/material/context changes, never on telemetry.
         if(!deck.isValid()) buildDeck();
+        g.setOpacity(1.0f);
         if(deck.isValid())g.drawImageAt(deck,0,0);
         else g.fillAll(juce::Colour(0xff282b2e));
         const auto b=travel();
@@ -57,6 +64,7 @@ public:
         const float y=b.getY()+b.getHeight()*(1-faderPercent(shown,state.edge!=0)/100);
         g.setColour(state.accent.withAlpha(0.47f));
         g.fillRect(juce::Rectangle<float>(b.getCentreX()-1.5f,y,3,b.getBottom()-y));
+        g.setOpacity(1.0f);
         art.drawImage(g,art.cap(state.main),{b.getCentreX()-13.5f,y-27,27,54});
         g.setColour(state.available?(state.main?juce::Colour(0xffddc1a1):juce::Colour(0xff79d3e3)):juce::Colour(0xff7c8589));
         g.setFont(juce::FontOptions(15.0f));
@@ -83,8 +91,8 @@ public:
         cancelGesture();repaint(faderDirty());repaint(0,0,getWidth(),43);
     }
     bool keyPressed(const juce::KeyPress& key) override {
-        if(!state.available||!state.channel)return false;
         if(key==juce::KeyPress::escapeKey){cancelGesture();repaint(faderDirty());repaint(0,0,getWidth(),43);return true;}
+        if(!state.available||!state.channel)return false;
         if(key==juce::KeyPress::upKey||key==juce::KeyPress::downKey){
             auto callback=onIntent;
             if(callback)callback({state.channel,state.edge,std::clamp(state.db+(key==juce::KeyPress::upKey?0.1f:-0.1f),-60.0f,state.edge?6.0f:10.0f),true});
