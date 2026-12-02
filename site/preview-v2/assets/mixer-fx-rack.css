@@ -1178,7 +1178,7 @@ body:has(#fxWindowStatus) #mxNativeSonKu{transform:none}
 #mxNativeSonKu button:disabled{opacity:.45;cursor:not-allowed}
 #mxNativeSonKu button:focus,#mxNativeSonKu input:focus,#mxNativeSonKu select:focus,#mxNativeSonKu [tabindex]:focus{outline:none;outline-offset:0}
 #mxNativeSonKu button:focus-visible,#mxNativeSonKu select:focus-visible{ text-decoration:underline;text-underline-offset:3px }
-#mxNativeSonKu .skv12-rotary:has(.skv12-knob:has(input:focus-visible)) .skv12-caption,#mxNativeSonKu .skv12-fader:has(input:focus-visible) output{color:#fff0d9;text-shadow:0 0 3px #e2c49c55}
+#mxNativeSonKu .skv12-rotary:has(.skv12-knob input:focus-visible) .skv12-caption,#mxNativeSonKu .skv12-fader:has(input:focus-visible) output{color:#fff0d9;text-shadow:0 0 3px #e2c49c55}
 #mxNativeSonKu .skv12-panel{border:1px solid #88877f;border-bottom-color:#393a36;border-radius:10px;box-shadow:0 26px 70px #000a,0 0 0 1px #08090a;overflow:hidden;background:#292d30}
 #mxNativeSonKu .skv12-titlebar{height:38px;display:flex;align-items:center;padding:0 9px 0 13px;gap:9px;background:linear-gradient(180deg,#41413f 0%,#303231 19%,#232627 82%,#181b1c 100%);border-bottom:1px solid #060809;box-shadow:inset 0 1px #ffffff20}
 #mxNativeSonKu .skv12-brand{font-size:14px;font-weight:750;letter-spacing:-.45px;font-style:italic;color:#dce0e1;text-shadow:0 1px #000}
