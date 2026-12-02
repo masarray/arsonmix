@@ -7,12 +7,38 @@
 #include "../engine/device/DirectRouteFence.h"
 #include "../engine/device/EndpointIdentityPolicy.h"
 #include "../engine/core/BusPatchEnvelope.h"
+#include "../engine/core/PerformanceCapturePolicy.h"
+#include <cstring>
 #include <array>
 #include <cassert>
 #include <cstdint>
 
 int main() {
     using namespace armix::device;
+    using armix::diagnostics::PerformanceCaptureScope;
+    using armix::diagnostics::performanceCaptureDurationMs;
+    static_assert(performanceCaptureDurationMs(false)==60000u);
+    static_assert(performanceCaptureDurationMs(true)==10000u);
+    // Model the actual 12 Hz CONTROL scope validation for 60 seconds.
+    // Async persistence may be busy on any tick; it is deliberately
+    // absent from the scope, not a reason to cancel a healthy render.
+    PerformanceCaptureScope capture;
+    for(std::uint32_t ms=0;ms<60000;ms+=83)
+        assert(capture.interruption()==nullptr);
+    const auto reason=[&](bool PerformanceCaptureScope::* field,bool value,const char* expected){
+        auto changed=capture;changed.*field=value;
+        assert(changed.interruption()!=nullptr);
+        assert(std::strcmp(changed.interruption(),expected)==0);
+    };
+    reason(&PerformanceCaptureScope::workspaceCurrent,false,"WORKSPACE_CHANGED");
+    reason(&PerformanceCaptureScope::deviceCurrent,false,"DEVICE_CHANGED");
+    reason(&PerformanceCaptureScope::topologyCurrent,false,"GRAPH_CHANGED");
+    reason(&PerformanceCaptureScope::outputCurrent,false,"OUTPUT_STATE_CHANGED");
+    reason(&PerformanceCaptureScope::routeAuthorized,false,"ROUTE_REVOKED");
+    reason(&PerformanceCaptureScope::callbackStalled,true,"RENDER_STALLED");
+    reason(&PerformanceCaptureScope::exclusiveTransaction,true,"CONTROL_TRANSACTION");
+    reason(&PerformanceCaptureScope::loopback,true,"DIAGNOSTIC_ROUTE");
+    reason(&PerformanceCaptureScope::windowAvailable,false,"WINDOW_UNAVAILABLE");
     static_assert(!AudioPowerPolicy::inspectDevice(NativePowerEvent::displayOff));
     static_assert(!AudioPowerPolicy::inspectDevice(NativePowerEvent::displayOn));
     static_assert(!AudioPowerPolicy::inspectDevice(NativePowerEvent::systemSuspend));

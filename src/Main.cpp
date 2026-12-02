@@ -28,6 +28,7 @@
 #include "../engine/device/AsioRestartRecoveryGate.h"
 #include "../engine/device/PeriodCapabilityEvidence.h"
 #include "../engine/diagnostics/CrackleEvidenceWindow.h"
+#include "../engine/core/PerformanceCapturePolicy.h"
 #if defined(_WIN32)
 #include "../engine/device/WasapiCapabilityProbe.h"
 #include <windows.h>
@@ -5198,7 +5199,8 @@ private:
     struct PerformanceJob {
         juce::String request,identity,channel,instance,scopeLabel;
         std::uint64_t token=0,epoch=0,revision=0,workspace=0;
-        juce::uint32 started=0,requestedAt=0,finishAt=0;bool benchmark=false,muted=false,stopRequested=false,finishing=false;
+        juce::uint32 started=0,requestedAt=0,finishAt=0;
+        bool benchmark=false,muted=false,stopRequested=false,finishing=false,exclusiveTransactionObserved=false;
         std::optional<PerformanceHealthPoint> baselineStart,activeStart;
         juce::var config,baselineResult;
     };
@@ -5244,6 +5246,7 @@ private:
                 if(action!="performanceStart"&&action!="performanceBenchmark")return;
                 const auto request=payload.getProperty("requestId",{}).toString();
                 if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
+                if(deviceApply_.busy())return emitPerformance(request,"CONTROL_BUSY");
                 const auto snap=approvedNativeSnapshot();
                 const auto channel=payload.getProperty("channelId",{}).toString();
                 if(channel.isNotEmpty()&&!performanceWorkspaceMatches(performanceWindowScope_.getProperty("workspaceGeneration",{})))
@@ -5274,13 +5277,33 @@ private:
         if(!performanceJob_)return;
         const auto request=performanceJob_->request;
         armix::rt::PerformanceObservation::stop(performanceJob_->token);
-        performanceJob_.reset();emitPerformance(request,reason);
+        performanceJob_.reset();
+        if(reason!="STOPPED")diagnostics_.record("PERFORMANCE_CAPTURE_INTERRUPTED",reason);
+        emitPerformance(request,reason);
     }
-    bool performanceScopeCurrent(const PerformanceJob& job) {
-        return job.workspace==workspaceGeneration_&&!deviceApply_.busy()&&!nativeShowBusy_&&
-            !studioBackupBusy_&&!mixerSessionWorker_.busy()&&!automaticDriverLifecycleBlocked()&&!loopbackJob_&&
-            engine_.directRouteAuthorized()&&engine_.nativeTopologyMatches(job.epoch,job.revision)&&
-            engine_.isOutputMuted()==job.muted;
+    const char* performanceInterruption(const PerformanceJob& job) const noexcept {
+        armix::diagnostics::PerformanceCaptureScope scope;
+        scope.windowAvailable=browser_.loaded||(performanceWindow_&&performanceWindow_->ready());
+        scope.exclusiveTransaction=job.exclusiveTransactionObserved||deviceApply_.busy();
+        // Do not inspect the installed graph during a reentrant device lease.
+        if(!scope.windowAvailable||scope.exclusiveTransaction)return scope.interruption();
+        scope.workspaceCurrent=job.workspace==workspaceGeneration_;
+        scope.deviceCurrent=engine_.dryRoutingLabEpoch()==job.epoch;
+        scope.topologyCurrent=engine_.nativeTopologyMatches(job.epoch,job.revision);
+        scope.outputCurrent=engine_.isOutputMuted()==job.muted;
+        scope.routeAuthorized=engine_.directRouteAuthorized();
+        scope.callbackStalled=directCallbackStalled_||automaticDriverLifecycleBlocked();
+        scope.loopback=loopbackJob_.has_value();
+        // saveLiveMixerControls() writes on mixerSessionWorker_.busy() without
+        // changing PCM. Native show/backup IO also is not identity evidence.
+        // Detect committed changes via workspace/device/graph/mute and the
+        // exact installed FX/routing fingerprint, not generic worker activity.
+        return scope.interruption();
+    }
+    static const char* performanceRowsInterruption(const PerformanceJob& job,const juce::var& rows) {
+        if(rows.isVoid())return "RENDER_UNVERIFIED";
+        if(rows.getProperty("identity",{}).toString()!=job.identity)return "ROUTING_FX_CHANGED";
+        return nullptr;
     }
     // CONTROL only: the OFF phase lists the actual installed FX but never
     // presents prior ON measurements as current. Reuse the same scoped rows.
@@ -5327,6 +5350,12 @@ private:
             }
             return emitPerformance(request,"UNAVAILABLE");
         }
+        if(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_)
+            return emitPerformance(request,"CONTROL_BUSY");
+        if(performanceJob_) {
+            if(performanceJob_->request!=request)emitPerformance(request,"CAPTURE_BUSY");
+            return;
+        }
         PerformanceJob job;job.request=request;
         using armix::console::approvedNativeId;
         if(!approvedNativeId(args.getProperty("deviceEpoch",{}),job.epoch)||
@@ -5335,7 +5364,7 @@ private:
             return emitPerformance(request,"WAITING_GRAPH");
         job.workspace=workspaceGeneration_;
         job.muted=engine_.isOutputMuted();
-        if(!performanceScopeCurrent(job))return emitPerformance(request,"WAITING_GRAPH");
+        if(const auto* reason=performanceInterruption(job))return emitPerformance(request,reason);
         const auto rows=engine_.performanceRows(job.epoch,job.revision,0);
         if(rows.isVoid())return emitPerformance(request,"WAITING_GRAPH");
         job.channel=args.getProperty("channelId",{}).toString();job.instance=args.getProperty("instanceId",{}).toString();
@@ -5356,7 +5385,8 @@ private:
             }
             if(!found)return emitPerformance(request,"UNAVAILABLE");
         }
-        stopPerformance("STOPPED");performanceCompletedJob_.reset();performanceCompletedData_=juce::var{};job.identity=rows.getProperty("identity",{}).toString();
+        // Keep the last valid receipt until a new complete observation replaces it.
+        job.identity=rows.getProperty("identity",{}).toString();
         job.benchmark=action=="performanceBenchmark";
         const auto status=engine_.status();
         auto config=std::make_unique<juce::DynamicObject>();
@@ -5372,7 +5402,7 @@ private:
         config->setProperty("routingFingerprint",juce::SHA256(job.identity.toRawUTF8(),job.identity.getNumBytesAsUTF8()).toHexString());
         config->setProperty("xrunStart",status.getProperty("backendXrunCount",{}));
         job.config=juce::var(config.release());
-        if(!performanceScopeCurrent(job))return emitPerformance(request,"WAITING_GRAPH");
+        if(const auto* reason=performanceInterruption(job))return emitPerformance(request,reason);
         if(!job.benchmark){
             job.token=armix::rt::PerformanceObservation::begin();
             if(!job.token)return emitPerformance(request,"WAITING_CALLBACK");
@@ -5449,14 +5479,14 @@ private:
     void servicePerformance(const juce::var& state) {
         if(!performanceJob_)return;
         auto& job=*performanceJob_;
-        if(!performanceScopeCurrent(job))return stopPerformance("CONFIGURATION_CHANGED");
+        if(const auto* reason=performanceInterruption(job))return stopPerformance(reason);
         if(job.benchmark&&juce::Time::getMillisecondCounter()-job.requestedAt>30000u)
             return stopPerformance("BENCHMARK_TIMEOUT");
         if(job.benchmark&&!job.token){
             if(timerTicks_%3!=0)return;
             const auto identity=engine_.performanceRows(job.epoch,job.revision,0);
-            if(identity.isVoid()||identity.getProperty("identity",{}).toString()!=job.identity)
-                return stopPerformance("CONFIGURATION_CHANGED");
+            if(const auto* reason=performanceRowsInterruption(job,identity))
+                return stopPerformance(reason);
             const auto now=juce::Time::getMillisecondCounter();
             if(!armix::rt::PerformanceObservation::quiescent()){
                 if(now-job.started>2000u)return stopPerformance("WAITING_CALLBACK");
@@ -5469,7 +5499,8 @@ private:
                 // Muted/unavailable render scope: preserve ON observation,
                 // but do not invent a matched OFF baseline.
             }else{
-                if(!point||point->scope!=job.baselineStart->scope)return stopPerformance("CONFIGURATION_CHANGED");
+                if(!point)return stopPerformance("RENDER_UNVERIFIED");
+                if(point->scope!=job.baselineStart->scope)return stopPerformance("RENDER_SCOPE_CHANGED");
                 if(now-job.started<10000u){emitPerformanceBaseline(job,identity,now-job.started,false);return;}
                 job.baselineResult=performanceHealthInterval(*job.baselineStart,*point);
                 job.activeStart=point;
@@ -5482,13 +5513,14 @@ private:
             emitPerformanceBaseline(job,identity,0,false,true);
             return;
         }
-        const auto elapsed=(job.finishing?job.finishAt:juce::Time::getMillisecondCounter())-job.started;
-        const bool done=job.stopRequested||elapsed>=(job.benchmark?10000u:60000u);
+        const auto now=juce::Time::getMillisecondCounter();
+        const auto elapsed=(job.finishing?job.finishAt:now)-job.started;
+        const bool done=job.stopRequested||elapsed>=armix::diagnostics::performanceCaptureDurationMs(job.benchmark);
         if(!done&&timerTicks_%3!=0)return;
         // Disable new callbacks, then poll the admitted callback on CONTROL.
         // Never wait on AUDIO; a stalled callback produces an incomplete report.
         if(done){
-            if(!job.finishing){job.finishing=true;job.finishAt=juce::Time::getMillisecondCounter();}
+            if(!job.finishing){job.finishing=true;job.finishAt=now;}
             armix::rt::PerformanceObservation::stop(job.token);
             if(armix::rt::PerformanceObservation::busy(job.token)){
                 if(juce::Time::getMillisecondCounter()-job.finishAt<250u)return;
@@ -5497,8 +5529,8 @@ private:
         }
         if(armix::rt::PerformanceObservation::incomplete(job.token))return stopPerformance("INCOMPLETE_CALLBACK");
         auto data=engine_.performanceRows(job.epoch,job.revision,job.token,done);
-        if(data.isVoid()||data.getProperty("identity",{}).toString()!=job.identity)
-            return stopPerformance("CONFIGURATION_CHANGED");
+        if(const auto* reason=performanceInterruption(job))return stopPerformance(reason);
+        if(const auto* reason=performanceRowsInterruption(job,data))return stopPerformance(reason);
         auto callback=engine_.performanceCallback(job.token);
         auto* obj=data.getDynamicObject();
         const double budget=static_cast<double>(callback.getProperty("budgetUs",0.));
@@ -17100,6 +17132,13 @@ private:
         servicePendingPhysicalBusPatch();
         serviceRackTransition();
         if(deviceApply_.busy()) {
+            // A real exclusive device/capture lease can temporarily change
+            // render permission. Stop admitting samples immediately, but
+            // defer its terminal UI receipt until the lease is released.
+            if(performanceJob_){
+                performanceJob_->exclusiveTransactionObserved=true;
+                armix::rt::PerformanceObservation::stop(performanceJob_->token);
+            }
             observeNativeCallbackHeartbeat(); // atomic-only during nested vendor dispatch
             return;
         }
@@ -17120,7 +17159,7 @@ private:
         (void)persistSecondaryPreference();
         servicePhysicalLoopback();
         serviceLatencyCheck();
-        if(performanceJob_&&((!browser_.loaded&&!(performanceWindow_&&performanceWindow_->ready()))||!performanceScopeCurrent(*performanceJob_)))stopPerformance("CONFIGURATION_CHANGED");
+        // servicePerformance owns capture validation/termination below.
         // Always disabled unless the user explicitly starts a bounded trace.
         const bool timing = guiPerf_.active;
         const double tickStart = timing ? juce::Time::getMillisecondCounterHiRes() : 0.0;
@@ -17617,7 +17656,7 @@ private:
         }
         // Only UI/status publication depends on WebView availability.
         // No native playback continuity, cleanup or next-song ACK does.
-        if(!browser_.loaded)return;
+        if(!browser_.loaded&&!performanceJob_)return;
         const double statusStart = timing ? juce::Time::getMillisecondCounterHiRes() : 0.0;
         auto state = engine_.status();
         if(auto* streamState=state.getDynamicObject()) {
@@ -17662,6 +17701,7 @@ private:
             diagnostics_.record ("AUDIO_HEALTH", juce::JSON::toString (makeAudioHealthRecord (state,evidence.memory), true));
         }
         servicePerformance(state);
+        if(!browser_.loaded)return; // owned Performance Monitor has its own WebView
         retireStaleRoutedEditors();
         annotateRecovery (state);
         state.getDynamicObject()->setProperty("mixerSessionStatus",mixerSessionStatus_);

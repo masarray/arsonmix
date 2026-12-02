@@ -6,7 +6,7 @@
 const fmt=(v,d=1)=>typeof v==="number"&&Number.isFinite(v)?v.toFixed(d):"—";
 const metric=(v,s,d=1)=>typeof v==="number"&&Number.isFinite(v)?v.toFixed(d)+s:"—";
 const columns=[["name","FX"],["channel","Channel"],["avgUs","Avg µs"],["p99Us","P99 µs"],["peakUs","Peak µs"],["loadPct","RT %"],["worker","Worker µs"],["latency","PDC ms"],["state","State"]];
-const labels={INACTIVE:"Ready · choose recording or benchmark",BASELINE:"Baseline · profiler OFF",COLLECTING:"Collecting…",OBSERVING:"Live",COPIED:"Report copied",COPY_FAILED:"Clipboard unavailable · retry",COMPLETE:"Complete",STOPPED:"Stopped",WAITING_GRAPH:"Waiting for verified render",WAITING_CALLBACK:"Waiting for callback boundary",CONFIGURATION_CHANGED:"Interrupted · configuration changed",UNAVAILABLE:"Native processing unavailable",TARGET_CHANGED:"Target changed · reopen",NO_SAMPLES:"No qualified render samples",INCOMPLETE_CALLBACK:"Incomplete callback · restart",BENCHMARK_TIMEOUT:"Benchmark timed out · retry",RECORD_TIMEOUT:"Recording timed out · retry"};
+const labels={INACTIVE:"Ready · choose recording or benchmark",BASELINE:"Baseline · profiler OFF",COLLECTING:"Collecting…",OBSERVING:"Live",COPIED:"Report copied",COPY_FAILED:"Clipboard unavailable · retry",COMPLETE:"Complete",STOPPED:"Stopped",WAITING_GRAPH:"Waiting for verified render",WAITING_CALLBACK:"Waiting for callback boundary",CONFIGURATION_CHANGED:"Interrupted · configuration changed",WORKSPACE_CHANGED:"Interrupted · mixer workspace changed",DEVICE_CHANGED:"Interrupted · audio device changed",GRAPH_CHANGED:"Interrupted · native graph changed",OUTPUT_STATE_CHANGED:"Interrupted · output state changed",ROUTE_REVOKED:"Interrupted · render route revoked",RENDER_STALLED:"Interrupted · callback stalled",RENDER_UNVERIFIED:"Interrupted · render evidence unavailable",RENDER_SCOPE_CHANGED:"Interrupted · render scope changed",ROUTING_FX_CHANGED:"Interrupted · routing or FX state changed",CONTROL_TRANSACTION:"Interrupted · exclusive audio transaction",CONTROL_BUSY:"Audio transaction busy · retry",CAPTURE_BUSY:"Measurement already active",DIAGNOSTIC_ROUTE:"Interrupted · diagnostic route active",WINDOW_UNAVAILABLE:"Interrupted · monitor window unavailable",UNAVAILABLE:"Native processing unavailable",TARGET_CHANGED:"Target changed · reopen",NO_SAMPLES:"No qualified render samples",INCOMPLETE_CALLBACK:"Incomplete callback · restart",BENCHMARK_TIMEOUT:"Benchmark timed out · retry",RECORD_TIMEOUT:"Recording timed out · retry"};
 const svg=(path)=>'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+path+'</svg>';
 function mount(host,options){
  const root=document.createElement("section");
@@ -23,31 +23,36 @@ function mount(host,options){
  '<details class="pm-detail"><summary>Smart Performance Assistant · details</summary><div data-pm-assistant></div><p>App CPU and RAM are host-process only. RT share is inclusive host elapsed time against observed callback budgets, not CPU usage; rows must not be summed. Worker is actual accepted DSP receipt wall time, not worker CPU. PDC is declared insert latency; no physical RTL claim. P95/P99 require 20/100 samples. Start Recording measures up to 60 s; Stop retains the actual elapsed report. Run Benchmark measures 10 s OFF + 10 s ON. Cancel discards the active measurement. Only Copy Report writes the clipboard. Configuration changes interrupt capture; restart explicitly. No signal injection or automatic engine settings.</p></details>';
  host.append(root);
  const q=s=>root.querySelector(s);
- let request="",completed="",target={channelId:"",instanceId:""},serial=0,mode="inactive",data=null,sort="loadPct",direction=-1,closed=false,copyPending=false,finishPending=false,assistant=null,benchmarkTimeout=null,resultKind="",scopeKey="";
+ let request="",completed="",target={channelId:"",instanceId:""},activeTarget=target,serial=0,mode="inactive",data=null,retained=null,sort="loadPct",direction=-1,closed=false,copyPending=false,finishPending=false,assistant=null,benchmarkTimeout=null,resultKind="",scopeKey="",terminalNotice="";
  function send(action,id,extra={}){options.send({action,requestId:id,...extra});}
  const stopBenchmarkTimeout=()=>{if(benchmarkTimeout!==null){clearTimeout(benchmarkTimeout);benchmarkTimeout=null;}};
- function stop(){
-   stopBenchmarkTimeout();const id=request||completed;request=completed="";copyPending=finishPending=false;
+ function cancelActive(){
+   stopBenchmarkTimeout();const id=request;request="";finishPending=false;
    if(id)send("performanceStop",id);
+ }
+ function restoreReport(s){
+   stopBenchmarkTimeout();request="";mode="inactive";finishPending=false;
+   data=retained;terminalNotice=s;state(s);paint();renderAssistant();
  }
  function state(s){root.dataset.state=s;q("[data-perf-note]").textContent=s==="OBSERVING"&&mode==="benchmark"?"Profiling · ON":labels[s]||s;q("[data-perf-live]").setAttribute("aria-pressed",String(mode==="live"));}
  function start(benchmark=false){
    if(closed||mode!=="inactive"||copyPending)return;
-   stop();mode=benchmark?"benchmark":"live";data=null;resultKind="";
+   mode=benchmark?"benchmark":"live";data=null;terminalNotice="";activeTarget={...target};
    request="performance-"+Date.now()+"-"+(++serial);
    state("COLLECTING");paint();
    benchmarkTimeout=setTimeout(()=>{
      if(closed||mode==="inactive")return;
      const timedOut=mode==="benchmark"?"BENCHMARK_TIMEOUT":"RECORD_TIMEOUT";
-     stop();mode="inactive";data=null;state(timedOut);paint();renderAssistant();
+     cancelActive();restoreReport(timedOut);
    },benchmark?35000:70000);
-   send(benchmark?"performanceBenchmark":"performanceStart",request,{channelId:target.channelId,instanceId:target.instanceId});
+   send(benchmark?"performanceBenchmark":"performanceStart",request,{channelId:activeTarget.channelId,instanceId:activeTarget.instanceId});
  }
  function paint(){
    const d=data||{},c=d.callback||{},rate=d.config?.rate||0;
    const metrics={cpu:metric(d.cpu,"%"),systemCpu:metric(d.systemCpu,"%"),ram:metric(d.ram," MiB",0),rt:metric(c.loadPct,"%"),headroom:metric(c.headroomPct,"%"),budget:metric(c.meanDeadlineUs," µs",0)};
    for(const [k,v] of Object.entries(metrics))q('[data-pm-metric="'+k+'"]').textContent=v;
-   q("[data-perf-summary]").textContent=(d.config?.scopeLabel||(target.channelId?"Selected target":"All FX"))+" · misses "+fmt(c.over,0)+" · "+metric(d.seconds," s");
+   const shownTarget=mode==="inactive"?target:activeTarget;
+   q("[data-perf-summary]").textContent=(d.config?.scopeLabel||(shownTarget.channelId?"Selected target":"All FX"))+" · misses "+fmt(c.over,0)+" · "+metric(d.seconds," s");
    const benchmarking=mode==="benchmark",recording=mode==="live",busy=benchmarking||recording,baseline=root.dataset.state==="BASELINE";
    const duration=Number.isFinite(d.seconds)?fmt(d.seconds,1)+"s":"";
    const matched=Number.isFinite(d.baselineInterval?.seconds)&&Number.isFinite(d.activeInterval?.seconds);
@@ -59,20 +64,21 @@ function mount(host,options){
    progress.hidden=!busy&&!completed;
    const elapsed=Number.isFinite(d.phaseElapsed)?Math.max(0,Math.min(10,d.phaseElapsed)):0;
    const phaseOn=d.phaseOn===true||root.dataset.state==="OBSERVING";
-   const limit=benchmarking||resultKind==="benchmark"?20:60;
+   const limit=benchmarking||(!busy&&resultKind==="benchmark")?20:60;
    const observed=benchmarking?(baseline?elapsed:phaseOn?10+elapsed:0):completed&&resultKind==="benchmark"?(matched?20:Math.min(10,Math.max(0,Number(d.seconds)||0))):Math.min(60,Math.max(0,Number(d.seconds)||0));
    progress.setAttribute("aria-valuemax",String(limit));
    progress.setAttribute("aria-valuenow",String(observed));
    progress.firstElementChild.style.width=(observed/limit*100)+"%";
    if(recording)q("[data-perf-note]").textContent=finishPending?"Finalizing report…":"Recording · "+fmt(observed,1)+"/60 s";
-   if(completed&&!copyPending){
+   if(!busy&&completed&&!copyPending&&!terminalNotice){
      const result=resultKind==="benchmark"?"Benchmark":d.captureStatus==="EARLY_STOP"?"Early stop":"Report";
      q("[data-perf-note]").textContent=result+" · "+(resultKind==="benchmark"?benchmarkDuration:duration)+(root.dataset.state==="COPIED"?" · copied":root.dataset.state==="COPY_FAILED"?" · copy failed, retry":" · ready");
    }
+   if(!busy&&terminalNotice)q("[data-perf-note]").textContent=(labels[terminalNotice]||terminalNotice)+(completed?" · previous report retained":"");
    const phase=baseline?(d.baselineWaiting?"Waiting for verified render":"1/2 · Baseline · profiler OFF"):phaseOn?"2/2 · Profiling · ON":"Starting benchmark";
    if(benchmarking){
      q("[data-perf-note]").textContent=phase+(baseline&&!d.baselineWaiting||phaseOn?" · "+fmt(elapsed,0)+"/10 s":"");
-     q("[data-perf-summary]").textContent=(d.config?.scopeLabel||(target.channelId?"Selected target":"All FX"))+" · "+(baseline?"FX timing paused":"Collecting live FX timing");
+     q("[data-perf-summary]").textContent=(d.config?.scopeLabel||(activeTarget.channelId?"Selected target":"All FX"))+" · "+(baseline?"FX timing paused":"Collecting live FX timing");
    }
    q("[data-perf-bench]").setAttribute("aria-pressed",String(benchmarking));
    q("[data-perf-live]").disabled=busy||copyPending;
@@ -119,34 +125,43 @@ function mount(host,options){
    host.replaceChildren(...lines.map(v=>{const p=document.createElement("p");p.textContent=v;return p;}));
  }
  function accept(m){
-   if(closed||!m?.requestId||![request,completed].includes(m.requestId))return;
-   const s=m.state;if(completed&&(!copyPending||!["COPIED","COPY_FAILED","UNAVAILABLE"].includes(s)))return;
-   if(completed&&s==="UNAVAILABLE"){stopBenchmarkTimeout();copyPending=false;state("COPY_FAILED");paint();return;}
-   if(m.data&&Array.isArray(m.data.rows))data=m.data;
-   else if(!completed&&!["BASELINE","COLLECTING","OBSERVING"].includes(s))data=null;
-   if(s==="COPIED"||s==="COMPLETE"||s==="COPY_FAILED"){
-      stopBenchmarkTimeout();if(!completed)resultKind=mode==="benchmark"?"benchmark":"record";
-      completed=m.requestId;request="";copyPending=finishPending=false;mode="inactive";
-   }else if(!["BASELINE","COLLECTING","OBSERVING"].includes(s)){
-      stopBenchmarkTimeout();request=completed="";copyPending=finishPending=false;mode="inactive";
+   if(closed||!m?.requestId)return;
+   const s=m.state;
+   if(m.requestId===completed){
+     if(!copyPending||!["COPIED","COPY_FAILED","UNAVAILABLE"].includes(s))return;
+     stopBenchmarkTimeout();copyPending=false;terminalNotice="";data=retained;
+     state(s==="UNAVAILABLE"?"COPY_FAILED":s);paint();return;
    }
-   state(s);paint();renderAssistant();
+   if(m.requestId!==request)return; // native request identity owns the lifecycle
+   if(["BASELINE","COLLECTING","OBSERVING"].includes(s)){
+     if(m.data&&Array.isArray(m.data.rows))data=m.data;
+     state(s);paint();renderAssistant();return;
+   }
+   if(s==="COMPLETE"&&Array.isArray(m.data?.rows)&&m.data?.callback?.calls>0){
+     stopBenchmarkTimeout();resultKind=mode==="benchmark"?"benchmark":"record";
+     completed=m.requestId;request="";copyPending=finishPending=false;mode="inactive";
+     retained=data=m.data;terminalNotice="";state(s);paint();renderAssistant();return;
+   }
+   // A failed/cancelled attempt cannot overwrite the previous native receipt.
+   restoreReport(s==="COMPLETE"?"NO_SAMPLES":s);
  }
- function close(){if(closed)return;closed=true;stop();root.remove();options.close();}
+ function close(){if(closed)return;closed=true;cancelActive();if(completed)send("performanceStop",completed);completed="";copyPending=false;root.remove();options.close();}
  q("[data-perf-close]").onclick=close;
  q("[data-perf-live]").onclick=()=>start(false);
  q("[data-perf-bench]").onclick=()=>start(true);
  q("[data-perf-stop]").onclick=()=>{if(mode!=="live"||finishPending||!request)return;finishPending=true;paint();send("performanceFinish",request);};
- q("[data-perf-cancel]").onclick=()=>{if(mode==="inactive")return;stop();mode="inactive";data=null;state("STOPPED");paint();renderAssistant();};
- q("[data-perf-copy]").onclick=()=>{const id=completed;if(!id||copyPending||mode!=="inactive")return;copyPending=true;paint();
+ q("[data-perf-cancel]").onclick=()=>{if(mode==="inactive")return;cancelActive();restoreReport("STOPPED");};
+ q("[data-perf-copy]").onclick=()=>{const id=completed;if(!id||copyPending||mode!=="inactive")return;copyPending=true;terminalNotice="";paint();
    benchmarkTimeout=setTimeout(()=>{if(closed||!copyPending||completed!==id)return;copyPending=false;state("COPY_FAILED");paint();},5000);
    send("performanceCopy",id);};
  function selectScope(t){
    const key=JSON.stringify([t?.workspaceGeneration??"",t?.channelId||"",t?.instanceId||""]);
    if(scopeKey===key)return;
-   if(mode!=="inactive"){stop();mode="inactive";data=null;state("CONFIGURATION_CHANGED");}
    scopeKey=key;target={channelId:t?.channelId||"",instanceId:t?.instanceId||""};
-   if(!completed)state("INACTIVE");paint();renderAssistant();
+   // Scope is the NEXT requested target. Native owns the admitted job;
+   // a snapshot/desktop scope update must not cancel or restart it.
+   if(mode==="inactive"&&!completed&&!terminalNotice)state("INACTIVE");
+   paint();renderAssistant();
  }
  q("[data-perf-all]").onclick=()=>selectScope({});
  for(const b of root.querySelectorAll("[data-perf-sort]"))b.onclick=()=>{const next=b.dataset.perfSort;direction=sort===next?-direction:["name","channel","state"].includes(next)?1:-1;sort=next;paint();};
@@ -162,7 +177,7 @@ function mount(host,options){
    header.addEventListener("pointermove",move);header.addEventListener("pointerup",end);header.addEventListener("pointercancel",end);
  });
  paint();renderAssistant();
- return {accept,assistant(p){assistant=p;renderAssistant();},scope:selectScope,invalidate(){if(completed)return;if(mode!=="inactive"){stop();data=null;mode="inactive";state("CONFIGURATION_CHANGED");paint();renderAssistant();}},close};
+ return {accept,assistant(p){assistant=p;renderAssistant();},scope:selectScope,close};
 }
 window.ArSonPerformanceMonitor=Object.freeze({mount});
 if(document.documentElement.dataset.armixPerformanceWindow==="true"){

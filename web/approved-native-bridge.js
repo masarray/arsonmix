@@ -4016,7 +4016,7 @@
        prev?.device?.outputArmed!==hardware?.device?.outputArmed||
        prev?.graph?.revision!==hardware?.graph?.revision||
        prev?.admitted!==hardware?.admitted||prev?.retained!==hardware?.retained)
-      {lastM4Performance=null;invalidatePerformanceUI();}
+      {lastM4Performance=null;}
     refreshRealM4Inputs(next);
     const d=next?.device;
     const deviceOpen=Boolean(d?.backend && d.sampleRate>0 &&
@@ -4565,7 +4565,7 @@
     }
     performanceView.scope(target);paintSmartPerformance(true);
   }
-  function invalidatePerformanceUI(){if(performanceView)performanceView.invalidate();}
+  // Performance capture lifetime is owned by native request receipts.
   function maybePresentStartupAudioSetup(live){
     if(!deviceVM.startupAudioSetupDecision(live,{presented:startupAudioSetupPresented,
        busy:deviceBusy()}))return;

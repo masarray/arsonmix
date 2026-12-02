@@ -1522,8 +1522,15 @@ def verify_performance_desktop_renderer(page,out):
     assert "60.1s" in monitor.locator("[data-perf-note]").inner_text()
     monitor.locator("[data-perf-live]").click()
     interrupted=page.evaluate("()=>window.__actions.at(-1)")
-    emit(page,"arMixPerformanceCheck",{"requestId":interrupted["requestId"],"state":"CONFIGURATION_CHANGED"})
-    assert "Interrupted" in monitor.locator("[data-perf-note]").inner_text()
+    # Presentation scope notifications cannot cancel the admitted native request.
+    emit(page,"arMixPerformanceWindowScope",{"channelId":"","instanceId":"","workspaceGeneration":"1"})
+    assert page.evaluate("()=>window.__actions.at(-1).requestId")==interrupted["requestId"]
+    assert monitor.locator("[data-perf-stop]").is_enabled()
+    emit(page,"arMixPerformanceCheck",{"requestId":interrupted["requestId"],"state":"OUTPUT_STATE_CHANGED"})
+    assert "output state changed" in monitor.locator("[data-perf-note]").inner_text()
+    assert "previous report retained" in monitor.locator("[data-perf-note]").inner_text()
+    assert monitor.locator("[data-perf-copy]").is_enabled()
+    assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuenow")=="60"
     page.wait_for_timeout(800)
     assert page.evaluate("()=>window.__actions.at(-1).requestId")==interrupted["requestId"]
     monitor.locator("[data-perf-bench]").click()
@@ -1538,7 +1545,11 @@ def verify_performance_desktop_renderer(page,out):
     emit(page,"arMixPerformanceCheck",{"requestId":bench["requestId"],"state":"BENCHMARK_TIMEOUT"})
     assert "timed out" in monitor.locator("[data-perf-note]").inner_text()
     assert monitor.locator("[data-perf-bench]").inner_text()=="Run Benchmark"
-    assert not monitor.locator("[data-perf-progress]").is_visible()
+    assert monitor.locator("[data-perf-progress]").is_visible() # prior 60s receipt retained
+    assert monitor.locator("[data-perf-copy]").is_enabled()
+    monitor.locator("[data-perf-copy]").click()
+    assert page.evaluate("()=>window.__actions.at(-1).requestId")==req["requestId"]
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"COPIED","data":final})
     monitor.locator("[data-perf-close]").click()
     assert page.evaluate("()=>window.__actions.at(-1).name")=="arMixPerformanceWindowHide"
 

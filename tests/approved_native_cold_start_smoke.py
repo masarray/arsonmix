@@ -90,9 +90,15 @@ def verify_workspace_restore(browser, out):
     assert not card.is_visible()
     assert page.evaluate("()=>window.__events.at(-1).payload.action")=="latencyCheckCancel"
     open_verified_audio_io(page,state,"performance")
+    page.locator("[data-perf-open]").click()
+    monitor=page.get_by_role("dialog",name="Performance Monitor")
+    assert monitor.is_visible()
+    assert page.evaluate("()=>!window.__events.some(e=>e.payload?.action==='performanceStart')")
+    monitor.locator("[data-perf-live]").click()
     perf=page.evaluate("()=>window.__events.map(e=>e.payload).filter(p=>p?.action==='performanceStart').at(-1)")
     assert perf['workspaceGeneration']=='1'
-    payload=dict(config=dict(rate=48000),seconds=2,cpu=1.5,ram=120,rows=[
+    payload=dict(config=dict(rate=48000),seconds=2,cpu=1.5,ram=120,
+        callback=dict(calls=1500,loadPct=5,headroomPct=95,over=0),rows=[
         dict(instance="fixture-a",name="Small FX",channel="CH 01",state="ENABLED",declaredSamples=48,stats=dict(avgUs=2,p99Us=4,peakUs=5,totalUs=20,loadPct=.1)),
         dict(instance="fixture-b",name="Large FX",channel="CH 02",state="ENABLED",declaredSamples=0,stats=dict(avgUs=8,p99Us=16,peakUs=20,totalUs=80,loadPct=.4)),
         dict(instance="fixture-c",name="Bypassed FX",channel="CH 03",state="BYPASS_REQUESTED",declaredSamples=0,stats=None)])
@@ -102,15 +108,23 @@ def verify_workspace_restore(browser, out):
     assert "—" in table.locator("tr").last.inner_text()
     page.locator('[data-perf-sort="latency"]').click()
     assert "Small FX" in table.locator("tr").first.inner_text()
-    page.locator("[data-perf-bench]").click()
+    assert monitor.locator("[data-perf-bench]").is_disabled()
+    monitor.locator("[data-perf-stop]").click()
+    assert page.evaluate("()=>window.__events.at(-1).payload.action")=="performanceFinish"
+    emit(page,"arMixPerformanceCheck",dict(requestId=perf["requestId"],state="COMPLETE",data={**payload,"captureStatus":"EARLY_STOP"}))
+    monitor.locator("[data-perf-bench]").click()
     bench=page.evaluate("()=>window.__events.map(e=>e.payload).filter(p=>p?.action==='performanceBenchmark').at(-1)")
     assert bench['requestId']!=perf['requestId']
     emit(page,"arMixPerformanceCheck",dict(requestId=perf["requestId"],state="OBSERVING",data=payload))
-    assert table.locator("tr").count()==0
-    emit(page,"arMixPerformanceCheck",dict(requestId=bench["requestId"],state="COPIED",data=payload))
-    assert "Benchmark report copied" in page.locator("[data-perf-note]").inner_text()
-    page.locator('[data-audio-tab="device"]').click()
-    page.keyboard.press("Escape")
+    assert table.locator("tr").count()==1 and "Small FX" not in table.inner_text()
+    paired={**payload,"seconds":10.1,"baselineInterval":{"seconds":10.0},"activeInterval":{"seconds":10.1},"captureStatus":"PAIRED_BENCHMARK"}
+    emit(page,"arMixPerformanceCheck",dict(requestId=bench["requestId"],state="COMPLETE",data=paired))
+    assert "Benchmark" in monitor.locator("[data-perf-note]").inner_text()
+    monitor.locator("[data-perf-copy]").click()
+    assert page.evaluate("()=>window.__events.at(-1).payload.action")=="performanceCopy"
+    emit(page,"arMixPerformanceCheck",dict(requestId=bench["requestId"],state="COPIED",data=paired))
+    assert "copied" in monitor.locator("[data-perf-note]").inner_text()
+    monitor.locator("[data-perf-close]").click()
     bank=page.locator('#bankSelect')
     assert bank.locator('option').count()>1
     previous_bank=str(bank.locator('option').count()-1)

@@ -549,8 +549,30 @@ test("finite recording retains native completed report without auto-restarting",
   assert.match(host,/emitPerformance\(request,callback\.isVoid\(\)\?"NO_SAMPLES":"COMPLETE",data\)/);
   assert.doesNotMatch(host,/copyPerformanceReport\(data\)/);
   assert.doesNotMatch(view,/function schedule\(/);
-  assert.match(view,/if\(completed&&\(!copyPending\|\|!\["COPIED","COPY_FAILED","UNAVAILABLE"\]\.includes\(s\)\)\)return/);
+  assert.match(view,/if\(!copyPending\|\|!\["COPIED","COPY_FAILED","UNAVAILABLE"\]\.includes\(s\)\)return/);
+  assert.match(view,/if\(m\.requestId!==request\)return/);
   assert.match(host,/captureStatus.*EARLY_STOP.*COMPLETED_60S/);
   const copy=host.split('if(action=="performanceCopy"){')[1].split('PerformanceJob job;')[0];
-  assert.doesNotMatch(copy,/performanceScopeCurrent|engine_\.performanceRows/);
+  assert.doesNotMatch(copy,/performanceInterruption|engine_\.performanceRows/);
+});
+
+test("one CONTROL capture authority separates persistence work from real scope changes",()=>{
+  const view=read("web/performance-monitor.js"),bridge=read("web/approved-native-bridge.js");
+  const scope=host.split("const char* performanceInterruption(")[1].split("static const char* performanceRowsInterruption")[0];
+  const executable=scope.replace(/\/\/[^\n]*/g,"");
+  assert.doesNotMatch(executable,/mixerSessionWorker_|nativeShowBusy_|studioBackupBusy_/);
+  assert.match(scope,/engine_\.nativeTopologyMatches\(job\.epoch,job\.revision\)/);
+  assert.match(scope,/engine_\.dryRoutingLabEpoch\(\)==job\.epoch/);
+  assert.match(host,/exclusiveTransactionObserved=true;\s*armix::rt::PerformanceObservation::stop\(performanceJob_->token\)/);
+  assert.match(host,/if\(const auto\* reason=performanceRowsInterruption\(job,data\)\)return stopPerformance\(reason\)/);
+  assert.match(host,/if\(rows\.isVoid\(\)\)return "RENDER_UNVERIFIED"/);
+  assert.match(host,/return "ROUTING_FX_CHANGED"/);
+  assert.doesNotMatch(host,/stopPerformance\("CONFIGURATION_CHANGED"\)/);
+  assert.doesNotMatch(bridge,/invalidatePerformanceUI|performanceView\.invalidate/);
+  assert.match(view,/retained=data=m\.data/);
+  assert.match(view,/data=retained;terminalNotice=s/);
+  assert.match(view,/cancelActive\(\);restoreReport\("STOPPED"\)/);
+  assert.match(view,/scopeKey=key;target=/);
+  assert.match(host,/if\(!browser_\.loaded&&!performanceJob_\)return/);
+  assert.match(host,/servicePerformance\(state\);\s*if\(!browser_\.loaded\)return/);
 });
