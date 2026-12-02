@@ -184,6 +184,50 @@ int main(){
             assert(offline.render(l.data(),rr.data(),64)&&l[63]==0.f);
         assert(offline.status(s)&&s.active==0);
     }
+    // Streamed device-rate PCM: bounded prefix + paged read-ahead, exact
+    // sample-period loop, immediate retrigger and isolation on a stalled disk.
+    {
+        using Stream=armix::soundpad::StreamCache;
+        constexpr auto frames=Stream::pageFrames*7+19;
+        auto cache=std::make_shared<Stream>(frames);
+        const auto sample=[](std::size_t pos){return Stream::Frame{float(pos%127)/128.f,-float(pos%127)/128.f};};
+        auto fill=[&](std::size_t start,std::size_t count,Stream::Frame* dst){
+            for(std::size_t i=0;i<count;++i)dst[i]=sample(start+i);
+            return true;
+        };
+        std::vector<Stream::Frame> prefix(Stream::prefixFrames);
+        assert(fill(0,prefix.size(),prefix.data())&&cache->appendPrefix(prefix.data(),prefix.size()));
+        Runtime streamed(sizeof(Stream)+8192,4);
+        Runtime::Clip longClip;longClip.stream=cache;
+        auto a=streamed.assign(0,longClip);assert(a.result==Result::accepted&&streamed.ownedBytes()==sizeof(Stream));
+        assert(streamed.trigger(0,a.sequence,1.f,true).result==Result::accepted);
+        for(std::size_t offset=0;offset<frames*2;offset+=64){
+            assert(streamed.render(l.data(),rr.data(),64));
+            while(cache->serviceOne(fill)){}
+            for(std::size_t i=0;i<64;++i){
+                const auto pos=(offset+i)%frames;
+                if(pos>=4){assert(l[i]==sample(pos).l&&rr[i]==sample(pos).r);}
+            }
+        }
+        assert(streamed.status(s)&&s.active==1&&!s.streamFaults);
+        assert(streamed.trigger(0,a.sequence,1.f,true).result==Result::accepted);
+        assert(streamed.render(l.data(),rr.data(),64)&&streamed.status(s)&&!s.active);
+        // A fresh long stream with no worker service faults locally after
+        // prefix exhaustion while a resident loop continues normally.
+        auto stalled=std::make_shared<Stream>(frames);
+        assert(stalled->appendPrefix(prefix.data(),prefix.size()));
+        assert(streamed.clear(0).result==Result::accepted);
+        assert(streamed.render(l.data(),rr.data(),64));streamed.collect();
+        Runtime::Clip disk;disk.stream=stalled;
+        auto b=streamed.assign(0,disk);assert(b.result==Result::accepted);
+        auto resident=clip(.25f);auto c=streamed.assign(1,resident);assert(c.result==Result::accepted);
+        assert(streamed.trigger(0,b.sequence,1.f,true).result==Result::accepted);
+        assert(streamed.trigger(1,c.sequence,1.f,true).result==Result::accepted);
+        for(std::size_t i=0;i<Stream::prefixFrames/64+2;++i)assert(streamed.render(l.data(),rr.data(),64));
+        assert(streamed.status(s)&&s.active==2&&s.streamFaults==1&&l[63]==.25f);
+        streamed.invalidate();assert(streamed.render(l.data(),rr.data(),64));
+        streamed.collect();assert(streamed.ownedBytes()==0&&streamed.status(s)&&!s.active&&!s.streamFaults);
+    }
     Runtime concurrent(128*1024,4);std::atomic<bool> done{false};
     std::thread audio([&]{std::array<float,64> x{},y{};while(!done.load())concurrent.render(x.data(),y.data(),64);for(int i=0;i<8;++i)concurrent.render(x.data(),y.data(),64);});
     for(int i=0;i<10000;++i){auto x=clip();auto p=concurrent.assign(i%Runtime::padCount,x);if(p.result==Result::accepted)concurrent.trigger(i%Runtime::padCount,p.sequence,.5f);else assert(p.result==Result::full||p.result==Result::budget);if(i%17==0)concurrent.stopAll();if(i%29==0)concurrent.invalidate();concurrent.collect();}

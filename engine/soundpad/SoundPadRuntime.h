@@ -27,6 +27,7 @@ public:
     struct Receipt { Result result; std::uint64_t sequence=0; };
     struct Clip {
         std::vector<float> left,right;
+        std::shared_ptr<StreamCache> stream{}; // lifetime held by CONTROL lease and disk owner
     };
     // Move-only validation receipt; the producer hands off exclusive PCM
     // ownership, not a caller-set "validated" bit. No sample scan or second
@@ -40,7 +41,9 @@ public:
         static ValidatedClip seal(Clip& clip) {
             ValidatedClip result;
             const auto valid=[](float f){return std::isfinite(f)&&std::abs(f)<=4.f;};
-            if(clip.left.size()!=clip.right.size()||clip.left.size()<3||
+            if(clip.stream){
+                if(!clip.left.empty()||!clip.right.empty()||!clip.stream->prepared()||clip.stream->failed())return result;
+            }else if(clip.left.size()!=clip.right.size()||clip.left.size()<3||
                !std::all_of(clip.left.begin(),clip.left.end(),valid)||
                !std::all_of(clip.right.begin(),clip.right.end(),valid))return result;
             result.data_=std::make_unique<Clip>(std::move(clip));
@@ -52,7 +55,7 @@ public:
     };
     struct Status {
         std::uint64_t applied=0,epoch=0;
-        PreparedSoundPad::ActiveMask active=0;
+        PreparedSoundPad::ActiveMask active=0,streamFaults=0;
         std::array<std::uint64_t,padCount> lastTrigger{};
     };
     explicit SoundPadRuntime(std::size_t budget=defaultBudget,unsigned fade=64) noexcept
@@ -98,6 +101,7 @@ public:
         const auto ep=epoch();
         if(generation!=generation_[pad]||assignmentEpoch_[pad]!=ep)return {Result::stale};
         if(!current_[pad])return {Result::empty};
+        if(current_[pad]->data->stream&&current_[pad]->data->stream->failed())return {Result::invalid};
         return enqueue(Kind::trigger,pad,generation,ep,gain,loop);
     }
     Receipt stop(std::size_t pad) noexcept {
@@ -149,11 +153,11 @@ public:
     // Bounded snapshot; false means retry on the next normal CONTROL pass.
     bool status(Status& out) const noexcept {
         const auto before=statusVersion_.load();if(before&1)return false;
-        Status s;s.applied=applied_.load();s.epoch=publishedEpoch_.load();s.active=active_.load();
+        Status s;s.applied=applied_.load();s.epoch=publishedEpoch_.load();s.active=active_.load();s.streamFaults=streamFaults_.load();
         for(std::size_t i=0;i<padCount;++i)s.lastTrigger[i]=lastTrigger_[i].load();
         if(before!=statusVersion_.load())return false;
         const auto ep=epoch();
-        if(s.epoch!=ep){s.epoch=ep;s.active=0;s.lastTrigger.fill(0);}
+        if(s.epoch!=ep){s.epoch=ep;s.active=0;s.streamFaults=0;s.lastTrigger.fill(0);}
         out=s;return true;
     }
     // AUDIO only: idle branch avoids clearing unused PCM scratch, and still
@@ -182,7 +186,7 @@ public:
             if(cmd.epoch!=rtEpoch_)continue;
             auto& a=rt_[cmd.pad];
             switch(cmd.kind){
-            case Kind::assign: kernel_.stop(cmd.pad);a={cmd.clip,cmd.generation};break;
+            case Kind::assign: kernel_.stop(cmd.pad);kernel_.clearFault(cmd.pad);a={cmd.clip,cmd.generation};break;
             case Kind::trigger:
                 if(cmd.seq>seenStop_ && a.generation==cmd.generation && kernel_.trigger(cmd.pad,a.clip,cmd.gain,cmd.loop))
                     rtLast_[cmd.pad]=cmd.seq;
@@ -197,11 +201,12 @@ public:
         if(rtEpoch_!=ep)advanceEpoch(ep);
         kernel_.render(left,right,frames);
         const auto mask=kernel_.activeMask();
-        if(read!=start || mask!=rtMask_ || epochChanged || publishedEpoch_.load(std::memory_order_relaxed)!=rtEpoch_){
+        const auto faults=kernel_.streamFaults();
+        if(read!=start || mask!=rtMask_ || faults!=rtFaults_ || epochChanged || publishedEpoch_.load(std::memory_order_relaxed)!=rtEpoch_){
             statusVersion_.fetch_add(1);
-            publishedEpoch_.store(rtEpoch_);active_.store(mask);for(std::size_t i=0;i<padCount;++i)lastTrigger_[i].store(rtLast_[i]);
+            publishedEpoch_.store(rtEpoch_);active_.store(mask);streamFaults_.store(faults);for(std::size_t i=0;i<padCount;++i)lastTrigger_[i].store(rtLast_[i]);
             applied_.store(rtApplied_);statusVersion_.fetch_add(1);
-            rtMask_=mask;
+            rtMask_=mask;rtFaults_=faults;
         }
         // Producer may overwrite only after all queue reads and render end.
         if(read!=start)read_.store(read,std::memory_order_release);
@@ -216,7 +221,7 @@ public:
         for(auto& l:leases_)l={};
         current_.fill(nullptr);generation_.fill(0);assignmentEpoch_.fill(0);owned_=0;
         read_.store(0);write_.store(0);stopThrough_.store(0);seenStop_=0;
-        rtApplied_=0;rtMask_=0;rtLast_.fill(0);applied_.store(0);active_.store(0);
+        rtApplied_=0;rtMask_=0;rtFaults_=0;rtLast_.fill(0);applied_.store(0);active_.store(0);streamFaults_.store(0);
         for(auto& v:lastTrigger_)v.store(0);
         invalidate();rtEpoch_=epoch();publishedEpoch_.store(rtEpoch_);
         statusVersion_.store(0); // next_ deliberately never reset: stale generation cannot alias
@@ -224,24 +229,27 @@ public:
 private:
     Result checkAssignment(std::size_t pad,const Clip& clip,std::uint64_t expectedEpoch) {
         if(expectedEpoch!=epoch())return Result::stale;
-        if(pad>=padCount||clip.left.size()!=clip.right.size()||clip.left.size()<3)
+        if(pad>=padCount||(clip.stream?(!clip.stream->prepared()||clip.stream->failed()||!clip.left.empty()||!clip.right.empty()):
+           (clip.left.size()!=clip.right.size()||clip.left.size()<3)))
             return Result::invalid;
         collect();
         if(!room()||!freeLease())return Result::full;
         if(next_==std::numeric_limits<std::uint64_t>::max())return Result::exhausted;
-        const auto maxFloats=(budget_-owned_)/sizeof(float);
+        if(clip.stream&&sizeof(StreamCache)>budget_-owned_)return Result::budget;
+        const auto maxFloats=(budget_-owned_-(clip.stream?sizeof(StreamCache):0))/sizeof(float);
         if(clip.left.capacity()>maxFloats||clip.right.capacity()>maxFloats-clip.left.capacity())
             return Result::budget;
         return Result::accepted;
     }
     Receipt publishAssignment(std::size_t pad,ValidatedClip& validated,std::uint64_t ep) noexcept {
         auto* slot=freeLease();
-        const auto bytes=(validated.data_->left.capacity()+validated.data_->right.capacity())*sizeof(float);
+        const auto bytes=(validated.data_->left.capacity()+validated.data_->right.capacity())*sizeof(float)+(validated.data_->stream?sizeof(StreamCache):0);
         const auto seq=next_++;
         retire(pad,seq);
         slot->data=std::move(validated.data_);slot->bytes=bytes;slot->retireAt=0;slot->epoch=ep;
         owned_+=bytes;current_[pad]=slot;generation_[pad]=seq;assignmentEpoch_[pad]=ep;
-        push({Kind::assign,pad,seq,seq,ep,{slot->data->left.data(),slot->data->right.data(),slot->data->left.size()},1.f});
+        auto& data=*slot->data;
+        push({Kind::assign,pad,seq,seq,ep,{data.left.data(),data.right.data(),data.stream?data.stream->frames():data.left.size(),data.stream.get()},1.f});
         return {Result::accepted,seq};
     }
     enum class Kind {assign,trigger,stop};
@@ -273,10 +281,10 @@ private:
     PreparedSoundPad kernel_;
     std::array<Assignment,padCount> rt_{};
     std::uint64_t seenStop_=0,rtApplied_=0,rtEpoch_=1;
-    PreparedSoundPad::ActiveMask rtMask_=0;
+    PreparedSoundPad::ActiveMask rtMask_=0,rtFaults_=0;
     std::array<std::uint64_t,padCount> rtLast_{};
     std::atomic<std::uint64_t> statusVersion_{0},applied_{0},publishedEpoch_{1};
-    std::atomic<PreparedSoundPad::ActiveMask> active_{0};
+    std::atomic<PreparedSoundPad::ActiveMask> active_{0},streamFaults_{0};
     std::array<std::atomic<std::uint64_t>,padCount> lastTrigger_{};
 };
 } // namespace armix::soundpad

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include "SoundPadStreamCache.h"
 
 namespace armix::soundpad {
 // Borrowed immutable, finite, device-rate stereo PCM. The native owner must
@@ -14,7 +15,8 @@ struct ClipView final {
     const float* left=nullptr;
     const float* right=nullptr;
     std::size_t frames=0;
-    bool valid() const noexcept {return left && right && frames>=3;}
+    StreamCache* stream=nullptr;
+    bool valid() const noexcept {return frames>=3&&(stream?stream->frames()==frames:(left&&right));}
 };
 
 class PreparedSoundPad final {
@@ -34,6 +36,10 @@ public:
         auto& v=voices_[pad];
         // Toggle at the render owner, not from potentially stale UI readback.
         if(loop && v.loop && v.clip.valid())return stop(pad);
+        if(clip.stream&&clip.stream->failed())return false;
+        if(v.clip.stream)v.clip.stream->deactivate();
+        faults_&=~(ActiveMask{1}<<pad);
+        if(clip.stream)clip.stream->request(0);
         transition(v,static_cast<unsigned>(std::min<std::size_t>(fade_,clip.frames)));
         v.clip=clip; v.position=0; v.gain=gain; v.loop=loop;
         return true;
@@ -43,12 +49,18 @@ public:
         auto& v=voices_[pad];
         if(v.clip.valid()) {
             transition(v,fade_);
+            if(v.clip.stream)v.clip.stream->deactivate();
             v.clip={}; v.position=0; v.loop=false;
         }
         return true;
     }
     void stopAll() noexcept {for(std::size_t i=0;i<pads;++i)stop(i);}
-    void reset() noexcept {voices_={};} // quiescent device/epoch boundary only
+    void reset() noexcept {
+        for(auto& v:voices_)if(v.clip.stream)v.clip.stream->deactivate();
+        voices_={};faults_=0;
+    } // render-owner device/epoch boundary
+    ActiveMask streamFaults()const noexcept{return faults_;}
+    void clearFault(std::size_t pad)noexcept{if(pad<pads)faults_&=~(ActiveMask{1}<<pad);}
     ActiveMask activeMask() const noexcept {
         ActiveMask mask=0;
         for(std::size_t i=0;i<pads;++i)
@@ -61,8 +73,11 @@ public:
     bool render(float* left,float* right,std::size_t frames) noexcept {
         if(!left || !right || left==right)return false;
         std::fill_n(left,frames,0.f); std::fill_n(right,frames,0.f);
-        for(auto& v:voices_) {
+        for(std::size_t pad=0;pad<pads;++pad) {
+            auto& v=voices_[pad];
             if(!v.clip.valid() && !v.remaining)continue;
+            StreamCache::Cursor reader;
+            if(v.clip.stream)v.clip.stream->request(v.position);
             for(std::size_t i=0;i<frames;++i) {
                 float l=0.f,r=0.f; bool wrapped=false;
                 if(v.clip.valid()) {
@@ -70,11 +85,22 @@ public:
                     const auto endFade=std::min<std::size_t>(fade_,v.clip.frames);
                     const float envelope=v.loop||available>=endFade?1.f:
                         static_cast<float>(available-1)/static_cast<float>(endFade-1);
-                    l=v.clip.left[v.position]*v.gain*envelope;
-                    r=v.clip.right[v.position]*v.gain*envelope;
-                    if(++v.position==v.clip.frames) {
-                        v.position=0;
-                        if(v.loop)wrapped=true;else v.clip={};
+                    StreamCache::Frame sample;
+                    const bool ok=v.clip.stream?
+                        (!v.clip.stream->failed()&&reader.read(*v.clip.stream,v.position,sample)):
+                        (sample={v.clip.left[v.position],v.clip.right[v.position]},true);
+                    if(!ok){
+                        // Fail only this voice. Never wait for disk or stall the graph.
+                        faults_|=ActiveMask{1}<<pad;stop(pad);
+                    }else{
+                        l=sample.l*v.gain*envelope;r=sample.r*v.gain*envelope;
+                        if(++v.position==v.clip.frames) {
+                            v.position=0;
+                            if(v.loop)wrapped=true;else {
+                                if(v.clip.stream)v.clip.stream->deactivate();
+                                v.clip={};
+                            }
+                        }
                     }
                 }
                 if(v.remaining) {
@@ -90,6 +116,7 @@ public:
                 left[i]+=l; right[i]+=r;
                 if(!v.clip.valid() && !v.remaining) {v.lastL=v.lastR=0.f;break;}
             }
+            if(v.clip.stream)v.clip.stream->request(v.position);
         }
         return true;
     }
@@ -106,5 +133,6 @@ private:
     }
     const unsigned fade_;
     std::array<Voice,pads> voices_{};
+    ActiveMask faults_=0;
 };
 } // namespace armix::soundpad
