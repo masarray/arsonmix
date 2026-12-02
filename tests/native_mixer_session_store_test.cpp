@@ -5,6 +5,7 @@
 #include <cassert>
 #include <iostream>
 #include "../src/NativeMixerSessionStore.h"
+#include "../src/NativeSoundPadStreamReader.h"
 #include "../src/NativeMixerSessionRecovery.h"
 #include "../src/SessionCheckpointCadence.h"
 #include "../src/LiveDryRoutingLab.h"
@@ -3131,8 +3132,39 @@ static void checkSoundPadSessionBank(){
     doc.soundPadBank=invalid;
     assert(!Codec::decode(Codec::encode(doc),read));
 }
+static void checkSoundPadDiskReader(){
+    using Reader=armix::soundpad::NativeSoundPadStreamReader;
+    using Cache=armix::soundpad::StreamCache;
+    Reader worker;
+    constexpr auto length=Cache::prefixFrames+4*Cache::pageFrames+17;
+    auto record=worker.create(length);assert(record);
+    const auto cache=record->cache;
+    std::vector<Cache::Frame> prefix(Cache::prefixFrames,{.125f,-.125f});
+    assert(cache->appendPrefix(prefix.data(),prefix.size()));
+    {
+        juce::FileOutputStream out(record->file.getFile());
+        assert(!out.failedToOpen());
+        std::vector<Cache::Frame> tail(length-Cache::prefixFrames,{.25f,-.25f});
+        assert(out.write(tail.data(),tail.size()*sizeof(Cache::Frame)));
+        out.flush();assert(out.getStatus().wasOk());
+    }
+    const auto temp=record->file.getFile();
+    assert(worker.publish(record)&&!record&&temp.existsAsFile());
+    Cache::Cursor cursor;Cache::Frame sample;
+    assert(cursor.read(*cache,0,sample)&&sample.l==.125f);
+    assert(cursor.read(*cache,Cache::prefixFrames,sample)&&sample.l==.25f);
+    cache->request(Cache::prefixFrames+3*Cache::pageFrames);
+    bool received=false;
+    for(int n=0;n<200&&!received;++n){
+        received=cursor.read(*cache,length-1,sample);
+        if(!received)juce::Thread::sleep(2);
+    }
+    assert(received&&sample.l==.25f&&sample.r==-.25f);
+    cache->deactivate();
+}
 int main(){
     checkSoundPadSessionBank();
+    checkSoundPadDiskReader();
     verifySharedRestoreBlobPreflight();
     checkLiveControlsCheckpoint();
     checkCheckpointCadenceAndRecoveredMute();

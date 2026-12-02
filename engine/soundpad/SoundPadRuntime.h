@@ -233,6 +233,10 @@ private:
            (clip.left.size()!=clip.right.size()||clip.left.size()<3)))
             return Result::invalid;
         collect();
+        // A cache has a single AUDIO cursor and worker owner. Do not assign
+        // the same cache to a second voice or reuse a retired live lease.
+        if(clip.stream)for(const auto& lease:leases_)
+            if(lease.data&&lease.data->stream==clip.stream)return Result::invalid;
         if(!room()||!freeLease())return Result::full;
         if(next_==std::numeric_limits<std::uint64_t>::max())return Result::exhausted;
         if(clip.stream&&sizeof(StreamCache)>budget_-owned_)return Result::budget;

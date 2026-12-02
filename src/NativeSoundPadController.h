@@ -2,6 +2,7 @@
 #pragma once
 #include "LiveAudioEngine.h"
 #include "NativeSoundPadBank.h"
+#include "NativeSoundPadStreamReader.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <future>
 #include <optional>
@@ -117,7 +118,9 @@ public:
                 if(error.isNotEmpty()){setError(error);return false;}
             }
             const auto r=engine_.soundPadTrigger(i,p.generation,p.gain,p.loop);
-            if(r.result!=Runtime::Result::accepted){setError("Trigger rejected; retry when ready");return false;}
+            if(r.result!=Runtime::Result::accepted){
+                setError(r.result==Runtime::Result::invalid?"SoundPad stream unavailable; reload sample":"Trigger rejected; retry when ready");return false;
+            }
             lastAdmittedSequence_=r.sequence;setError({});return true;
         }
         if(action=="soundPadLoop"){
@@ -172,7 +175,7 @@ public:
         if(lastEpoch_!=ep){lastEpoch_=ep;changed();}
         if(load_.valid()&&load_.wait_for(std::chrono::seconds(0))==std::future_status::ready){
             try {staged_.emplace(load_.get());}
-            catch(...){setError("Sample preparation failed; previous assignment preserved");changed();}
+            catch(...){if(jobBankRevision_==bankRevision_)setError("Sample preparation failed; previous assignment preserved");changed();}
         }
         if(staged_){
             bool complete=true;
@@ -214,7 +217,11 @@ public:
         }
         Runtime::Status next{};
         if(engine_.soundPadStatus(next)&&(next.epoch!=status_.epoch||next.applied!=status_.applied||
-           next.active!=status_.active||next.lastTrigger!=status_.lastTrigger)){
+           next.active!=status_.active||next.streamFaults!=status_.streamFaults||next.lastTrigger!=status_.lastTrigger)){
+            const auto faults=next.streamFaults&~status_.streamFaults;
+            if(faults)for(std::size_t i=0;i<padCount;++i)if(faults&(1u<<i)){
+                setError("SoundPad "+juce::String(static_cast<int>(i+1))+" disk underrun; voice stopped safely. Retry or reload sample.");break;
+            }
             status_=next;engine_.soundPadCollect();changed();
         }
         const auto routed=engine_.soundPadCanTrigger();
@@ -313,7 +320,7 @@ private:
         if(rate<8000||rate>192000||epoch!=engine_.soundPadEpoch())return false;
         if(offline)available=Runtime::nativeBankBudget;
         try{
-            auto next=std::async(std::launch::async,[file,rate,available,offline]{return decode(file,rate,available,offline);});
+            auto next=std::async(std::launch::async,[this,file,rate,available,offline]{return decode(file,rate,available,offline,streamReader_);});
             jobBankRevision_=bankRevision_;jobPad_=pad;jobFile_=file;jobEpoch_=epoch;jobRate_=rate;jobManual_=manual;jobOffline_=offline;
             load_=std::move(next);changed();return true;
         }catch(...){return false;}
@@ -338,7 +345,7 @@ private:
         juce::AudioFormatReader& reader_;
         juce::int64 position_=0;
     };
-    static Loaded decode(const juce::File& file,int rate,std::size_t available,bool offline) {
+    static Loaded decode(const juce::File& file,int rate,std::size_t available,bool offline,NativeSoundPadStreamReader& streams) {
         Loaded result;
         if(!file.existsAsFile()||file.getSize()>256ll*1024*1024){result.error="Missing or oversized audio file";return result;}
         juce::AudioFormatManager formats;formats.registerBasicFormats();
@@ -346,14 +353,31 @@ private:
         if(!reader||!std::isfinite(reader->sampleRate)||reader->sampleRate<8000||reader->sampleRate>192000||
            reader->numChannels<1||reader->numChannels>2||reader->lengthInSamples<3){
             result.error="Use valid mono/stereo audio";return result;}
-        const auto frames=Runtime::preparedFrames(static_cast<std::uint64_t>(reader->lengthInSamples),reader->sampleRate,rate,available);
-        if(!frames){result.error="Audio exceeds available SoundPad PCM memory; clear unused pads or use ArSon Player for longer tracks";return result;}
+        using Reader=NativeSoundPadStreamReader;
+        const auto frames=Runtime::preparedFrames(static_cast<std::uint64_t>(reader->lengthInSamples),reader->sampleRate,rate,Reader::maxDecodedBytes);
+        if(!frames){result.error="SoundPad sample exceeds decoded media limit; use ArSon Player for longer tracks";return result;}
+        const auto bytes=frames*sizeof(StreamCache::Frame);
+        const bool streaming=bytes>sizeof(StreamCache)&&(bytes>Reader::residentLimit||bytes>available);
+        if(!offline&&((streaming&&available<sizeof(StreamCache))||(!streaming&&bytes>available))){
+            result.error="SoundPad memory budget full; clear unused pads";return result;
+        }
         const auto output=static_cast<int>(frames);
         // Decode in bounded chunks directly into the final owner. Offline
         // validation uses the same decoder but retains only one scratch block.
         constexpr int block=512;
         Runtime::Clip pcm;
-        if(!offline){pcm.left.resize(frames);pcm.right.resize(frames);}
+        std::unique_ptr<Reader::Record> record;
+        std::unique_ptr<juce::FileOutputStream> cacheOutput;
+        if(!offline){
+            if(streaming){
+                record=streams.create(frames);
+                if(!record){result.error="SoundPad disk cache budget full";return result;}
+                cacheOutput=std::make_unique<juce::FileOutputStream>(record->file.getFile());
+                if(cacheOutput->failedToOpen()){result.error="Unable to create SoundPad disk cache";return result;}
+                pcm.stream=record->cache;
+            }else {pcm.left.resize(frames);pcm.right.resize(frames);}
+        }
+        std::array<StreamCache::Frame,block> interleaved{};
         juce::AudioBuffer<float> scratch(2,block);
         DecodeSource source(*reader);
         std::unique_ptr<juce::ResamplingAudioSource> resampler;
@@ -367,16 +391,37 @@ private:
             const int count=std::min(block,output-i);
             decoder.getNextAudioBlock({&scratch,0,count});
             if(source.failed){result.error="Audio decode failed";return result;}
-            for(int ch=0;ch<2;++ch){
-                const auto* samples=scratch.getReadPointer(ch);
-                if(offline){
-                    for(int j=0;j<count;++j)if(!std::isfinite(samples[j])||std::abs(samples[j])>4.f){
-                        result.error="Invalid decoded PCM range";return result;}
-                }else std::copy_n(samples,count,(ch?pcm.right:pcm.left).data()+i);
+            if(offline||streaming){
+                const auto* l=scratch.getReadPointer(0);const auto* r=scratch.getReadPointer(1);
+                for(int j=0;j<count;++j){
+                    if(!std::isfinite(l[j])||!std::isfinite(r[j])||std::abs(l[j])>4.f||std::abs(r[j])>4.f){
+                        result.error="Invalid decoded PCM range";return result;
+                    }
+                    interleaved[static_cast<std::size_t>(j)]={l[j],r[j]};
+                }
+                if(record){
+                    const auto begin=static_cast<std::size_t>(i);
+                    const auto prefix=begin<StreamCache::prefixFrames?
+                        std::min<std::size_t>(count,StreamCache::prefixFrames-begin):0;
+                    if(prefix&&!record->cache->appendPrefix(interleaved.data(),prefix)){
+                        result.error="Invalid SoundPad stream prefix";return result;
+                    }
+                    if(static_cast<std::size_t>(count)>prefix&&
+                       !cacheOutput->write(interleaved.data()+prefix,(static_cast<std::size_t>(count)-prefix)*sizeof(StreamCache::Frame))){
+                        result.error="SoundPad disk cache write failed";return result;
+                    }
+                }
+            }else{
+                std::copy_n(scratch.getReadPointer(0),count,pcm.left.data()+i);
+                std::copy_n(scratch.getReadPointer(1),count,pcm.right.data()+i);
             }
         }
         decoder.releaseResources();
         if(!offline){
+            if(record){
+                cacheOutput->flush();const bool ok=cacheOutput->getStatus().wasOk();cacheOutput.reset();
+                if(!ok||!streams.publish(record)){result.error="SoundPad disk cache preparation failed";return result;}
+            }
             result.clip=Runtime::ValidatedClip::seal(pcm);
             if(!result.clip)result.error="Invalid decoded PCM range";
         }
@@ -403,6 +448,7 @@ private:
     std::uint64_t lastEpoch_=0,revision_=1,jobEpoch_=0,lastAdmittedSequence_=0;
     std::size_t jobPad_=0;int jobRate_=0;bool jobManual_=false,jobOffline_=false,routed_=false;
     juce::File jobFile_;juce::String error_;
+    NativeSoundPadStreamReader streamReader_; // outlives decoding future and staged receipts
     std::future<Loaded> load_;std::optional<Loaded> staged_;std::future<bool> save_;
     std::uint64_t bankRevision_=1,jobBankRevision_=0;
     bool hasLocalBank_=false,dirty_=false,writable_=true;std::chrono::steady_clock::time_point dirtyAt_{};

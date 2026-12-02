@@ -200,6 +200,8 @@ int main(){
         Runtime streamed(sizeof(Stream)+8192,4);
         Runtime::Clip longClip;longClip.stream=cache;
         auto a=streamed.assign(0,longClip);assert(a.result==Result::accepted&&streamed.ownedBytes()==sizeof(Stream));
+        Runtime::Clip duplicate;duplicate.stream=cache;
+        assert(streamed.assign(1,duplicate).result==Result::invalid);
         assert(streamed.trigger(0,a.sequence,1.f,true).result==Result::accepted);
         for(std::size_t offset=0;offset<frames*2;offset+=64){
             assert(streamed.render(l.data(),rr.data(),64));
