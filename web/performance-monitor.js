@@ -6,7 +6,7 @@
 const fmt=(v,d=1)=>typeof v==="number"&&Number.isFinite(v)?v.toFixed(d):"—";
 const metric=(v,s,d=1)=>typeof v==="number"&&Number.isFinite(v)?v.toFixed(d)+s:"—";
 const columns=[["name","FX"],["channel","Channel"],["avgUs","Avg µs"],["p99Us","P99 µs"],["peakUs","Peak µs"],["loadPct","RT %"],["worker","Worker µs"],["latency","PDC ms"],["state","State"]];
-const labels={INACTIVE:"Inactive",COLLECTING:"Collecting…",OBSERVING:"Live",COPIED:"Report copied",COMPLETE:"Complete",STOPPED:"Stopped",WAITING_GRAPH:"Waiting for verified render",WAITING_CALLBACK:"Waiting for callback boundary",CONFIGURATION_CHANGED:"Configuration changed",UNAVAILABLE:"Native processing unavailable",TARGET_CHANGED:"Target changed · reopen",NO_SAMPLES:"No qualified render samples",INCOMPLETE_CALLBACK:"Incomplete callback · restart"};
+const labels={INACTIVE:"Inactive",COLLECTING:"Collecting…",OBSERVING:"Live",COPIED:"Report copied",COPY_FAILED:"Clipboard unavailable · retry",COMPLETE:"Complete",STOPPED:"Stopped",WAITING_GRAPH:"Waiting for verified render",WAITING_CALLBACK:"Waiting for callback boundary",CONFIGURATION_CHANGED:"Configuration changed",UNAVAILABLE:"Native processing unavailable",TARGET_CHANGED:"Target changed · reopen",NO_SAMPLES:"No qualified render samples",INCOMPLETE_CALLBACK:"Incomplete callback · restart"};
 const svg=(path)=>'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+path+'</svg>';
 function mount(host,options){
  const root=document.createElement("section");
@@ -89,7 +89,7 @@ function mount(host,options){
    if(closed||!m?.requestId||![request,completed].includes(m.requestId))return;
    const s=m.state;if(m.data&&Array.isArray(m.data.rows))data=m.data;
    else if(!["COLLECTING","OBSERVING"].includes(s))data=null;
-   if(s==="COPIED"||s==="COMPLETE"){completed=m.requestId;request="";copyPending=false;mode="inactive";}
+   if(s==="COPIED"||s==="COMPLETE"||s==="COPY_FAILED"){completed=m.requestId;request="";copyPending=false;mode="inactive";}
    else if(!["COLLECTING","OBSERVING"].includes(s)){
       request=completed="";copyPending=false;
       if(["WAITING_GRAPH","WAITING_CALLBACK","CONFIGURATION_CHANGED"].includes(s)&&mode==="live")schedule();

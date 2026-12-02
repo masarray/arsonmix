@@ -5237,8 +5237,8 @@ private:
                 if(!performanceScopeCurrent(completed)||current.isVoid()||current.getProperty("identity",{}).toString()!=completed.identity){
                     performanceCompletedJob_.reset();performanceCompletedData_=juce::var{};return emitPerformance(request,"CONFIGURATION_CHANGED");
                 }
-                juce::SystemClipboard::copyTextToClipboard(performanceReport(performanceCompletedData_));
-                return emitPerformance(request,"COPIED",performanceCompletedData_);
+                const bool copied=copyPerformanceReport(performanceCompletedData_);
+                return emitPerformance(request,copied?"COPIED":"COPY_FAILED",performanceCompletedData_);
             }
             return emitPerformance(request,"UNAVAILABLE");
         }
@@ -5322,6 +5322,11 @@ private:
         report<<"Percentiles are conservative bucket ceilings. Host processBlock inclusive elapsed, not worker CPU; snapshots are not simultaneous, never sum rows as callback load. Bypass may still process; no samples means unavailable. P95 needs at least 20 calls, P99 at least 100; worker DSP is accepted wet receipts only. GPU/per-plugin memory and worker CPU unsupported. Path samples are pre-rack to MAIN, not incremental FX latency. Parameter fingerprint unavailable; A/B compatibility not asserted.\n";
         return report;
     }
+    static bool copyPerformanceReport(const juce::var& data) {
+        const auto report=performanceReport(data);
+        juce::SystemClipboard::copyTextToClipboard(report);
+        return juce::SystemClipboard::getTextFromClipboard().replace("\r\n","\n")==report.replace("\r\n","\n");
+    }
     void servicePerformance(const juce::var& state) {
         if(!performanceJob_)return;
         auto& job=*performanceJob_;
@@ -5378,8 +5383,8 @@ private:
             const auto request=job.request;const bool copy=(job.benchmark||job.copyRequested)&&!callback.isVoid();
             if(!callback.isVoid()){performanceCompletedJob_=job;performanceCompletedData_=data;}
             performanceJob_.reset();
-            if(copy)juce::SystemClipboard::copyTextToClipboard(performanceReport(data));
-            emitPerformance(request,copy?"COPIED":callback.isVoid()?"NO_SAMPLES":"COMPLETE",data);
+            const bool copied=copy&&copyPerformanceReport(data);
+            emitPerformance(request,copy?(copied?"COPIED":"COPY_FAILED"):callback.isVoid()?"NO_SAMPLES":"COMPLETE",data);
         }else emitPerformance(job.request,callback.isVoid()?"COLLECTING":"OBSERVING",data);
     }
 

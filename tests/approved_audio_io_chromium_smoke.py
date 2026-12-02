@@ -1389,6 +1389,15 @@ def verify_performance_monitor(page,out):
     assert monitor.locator("tbody tr").first.get_attribute("data-instance")=="fixture-3"
     assert monitor.locator('th[aria-sort="ascending"]').count()==1
     assert not monitor.locator("details").evaluate("el=>el.open")
+    initial=monitor.bounding_box()
+    head=monitor.locator(".pm-head").bounding_box()
+    page.mouse.move(head["x"]+60,head["y"]+15)
+    page.mouse.down()
+    page.mouse.move(head["x"]+25,head["y"]+35,steps=5)
+    page.mouse.up()
+    moved=monitor.bounding_box()
+    assert moved["x"]!=initial["x"] or moved["y"]!=initial["y"],(initial,moved)
+    assert moved["x"]>=0 and moved["y"]>=0
     monitor.screenshot(path="performance-monitor-"+str(page.viewport_size["width"])+".png")
     monitor.locator("details summary").click()
     assert "Accepted MAIN: independent / live-first" in monitor.locator("[data-pm-assistant]").inner_text()
@@ -1402,6 +1411,10 @@ def verify_performance_monitor(page,out):
     copy_report.click()
     cmd=page.evaluate("()=>window.__actions.at(-1)")
     assert cmd["action"]=="performanceCopy" and cmd["requestId"]==req["requestId"]
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"COPY_FAILED","data":data})
+    assert copy_report.is_enabled()
+    assert "retry" in monitor.locator("[data-perf-note]").inner_text()
+    copy_report.click()
     emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"COPIED","data":data})
     monitor.locator("[data-perf-bench]").click()
     cmd=page.evaluate("()=>window.__actions.at(-1)")
@@ -1410,6 +1423,14 @@ def verify_performance_monitor(page,out):
     monitor.locator("[data-perf-close]").click()
     assert not monitor.is_visible()
     assert page.evaluate("()=>window.__actions.at(-1).action")=="performanceStop"
+    # Audio I/O is only an entry point, with no duplicated profiler.
+    inventory=open_verified_audio_io(page,state,"performance")
+    setup=page.locator(".armix-audio-dialog")
+    assert setup.locator("[data-perf-rows]").count()==0
+    setup.locator("[data-perf-open]").click()
+    assert not setup.is_visible() and monitor.is_visible()
+    assert page.evaluate("()=>window.__actions.at(-1).action")=="performanceStart"
+    monitor.locator("[data-perf-close]").click()
     # Native-owned capability must dispatch the desktop-open event, not DOM overlay.
     state["performanceOwnedWindowSupported"]=True
     state["graph"]["revision"]="3"

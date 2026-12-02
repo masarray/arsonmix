@@ -496,6 +496,7 @@ test("channel and FX performance copy uses exact native scope and completed obse
   assert.match(host,/row\.getProperty\("instance",\{\}\)\.toString\(\)!=job\.instance/);
   assert.match(host,/job\.copyRequested\|\|elapsed>=/);
   assert.match(host,/PerformanceObservation::busy\(job.token\)/);
-  assert.match(host,/copyTextToClipboard\(performanceReport\(performanceCompletedData_\)\)/);
+  assert.match(host,/copyPerformanceReport\(performanceCompletedData_\)/);
+  assert.match(host,/juce::SystemClipboard::getTextFromClipboard\(\)/);
   assert.match(host,/callback\/CPU\/RAM are mixer-wide context/);
 });
