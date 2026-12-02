@@ -1893,11 +1893,9 @@ private:
             return {};
         static const double logicalCpus = []
         {
-            SYSTEM_INFO info {};
-            ::GetSystemInfo (&info);
-            return static_cast<double> (
-                juce::jmax (1u, static_cast<unsigned int> (info.dwNumberOfProcessors)));
+            return static_cast<double>(::GetActiveProcessorCount(ALL_PROCESSOR_GROUPS));
         }();
+        if(logicalCpus<=0.)return {};
         const double elapsed100ns = static_cast<double> (now - priorWall) * 10000.0;
         const double value = 100.0 * static_cast<double> (consumed - priorCpu)
                              / (elapsed100ns * logicalCpus);
@@ -5135,11 +5133,74 @@ private:
     std::future<LiveAudioEngine::Loopback::Result> loopbackAnalysis_;
 
     // Bounded native performance observation; never an audio control action.
+    struct PerformanceHealthPoint {
+        juce::String scope;
+        armix::rt::RealtimeHealthHistogram::Snapshot histogram;
+        juce::uint32 tick=0;
+        std::uint64_t cadence=0,late=0;
+    };
+    static std::optional<PerformanceHealthPoint> performanceHealthPoint(
+            const juce::var& state,std::uint64_t epoch,std::uint64_t revision) {
+        PerformanceHealthPoint point;
+        point.scope=state.getProperty("performanceRenderToken",{}).toString();
+        if(point.scope.isEmpty()||
+           state.getProperty("performanceRenderEpoch",{}).toString()!=juce::String(std::to_string(epoch))||
+           state.getProperty("performanceRenderRevision",{}).toString()!=juce::String(std::to_string(revision)))return {};
+        const auto count=[](const juce::var& v,std::uint64_t& out){
+            if(!(v.isDouble()||v.isInt()||v.isInt64()))return false;
+            const double n=static_cast<double>(v);
+            if(!std::isfinite(n)||n<0.||n>9007199254740991.||std::floor(n)!=n)return false;
+            out=static_cast<std::uint64_t>(n);return true;
+        };
+        const auto read=[&](const char* key,auto& output){
+            const auto value=state.getProperty(juce::Identifier(key),{});
+            const auto* a=value.getArray();
+            if(!a||a->size()!=static_cast<int>(output.size()))return false;
+            for(std::size_t i=0;i<output.size();++i)
+                if(!count((*a)[static_cast<int>(i)],output[i]))return false;
+            return true;
+        };
+        if(!read("callbackBudgetBuckets",point.histogram.counts)||
+           !read("callbackModulo4Observed",point.histogram.phaseObserved)||
+           !read("callbackModulo4OverBudget",point.histogram.phaseOverBudget)||
+           !count(state.getProperty("callbackCadenceComparedIntervals",{}),point.cadence)||
+           !count(state.getProperty("lateCallbackIntervals",{}),point.late))return {};
+        point.tick=juce::Time::getMillisecondCounter();return point;
+    }
+    static juce::var performanceHealthInterval(const PerformanceHealthPoint& first,
+                                              const PerformanceHealthPoint& last) {
+        using Histogram=armix::rt::RealtimeHealthHistogram;
+        Histogram::Snapshot delta;
+        if(first.scope!=last.scope||last.cadence<first.cadence||last.late<first.late||
+           !Histogram::interval(first.histogram,last.histogram,delta)||delta.total<100)return {};
+        const auto duration=last.tick-first.tick;
+        if(duration<9000u||duration>15000u)return {};
+        auto obj=std::make_unique<juce::DynamicObject>();
+        obj->setProperty("seconds",duration/1000.);
+        obj->setProperty("calls",static_cast<double>(delta.total));
+        obj->setProperty("misses",static_cast<double>(delta.counts.back()));
+        obj->setProperty("missPct",100.*delta.counts.back()/delta.total);
+        obj->setProperty("p95BudgetUpperPct",delta.p95Ceiling<0.?juce::var{}:juce::var(delta.p95Ceiling*100.));
+        obj->setProperty("p99BudgetUpperPct",delta.p99Ceiling<0.?juce::var{}:juce::var(delta.p99Ceiling*100.));
+        obj->setProperty("p95BeyondDeadline",delta.p95Ceiling<0.);
+        obj->setProperty("p99BeyondDeadline",delta.p99Ceiling<0.);
+        obj->setProperty("cadenceIntervals",static_cast<double>(last.cadence-first.cadence));
+        obj->setProperty("lateIntervals",static_cast<double>(last.late-first.late));
+        juce::Array<juce::var> observed,over;
+        for(unsigned p=0;p<4;++p){
+            observed.add(static_cast<double>(delta.phaseObserved[p]));
+            over.add(static_cast<double>(delta.phaseOverBudget[p]));
+        }
+        obj->setProperty("phaseObserved",juce::var(observed));
+        obj->setProperty("phaseOver",juce::var(over));
+        return juce::var(obj.release());
+    }
     struct PerformanceJob {
         juce::String request,identity,channel,instance,scopeLabel;
         std::uint64_t token=0,epoch=0,revision=0,workspace=0;
         juce::uint32 started=0,finishAt=0;bool benchmark=false,muted=false,copyRequested=false,finishing=false;
-        juce::var config;
+        std::optional<PerformanceHealthPoint> baselineStart,activeStart;
+        juce::var config,baselineResult;
     };
     std::optional<PerformanceJob> performanceJob_,performanceCompletedJob_;
     juce::var performanceCompletedData_;
@@ -5230,7 +5291,10 @@ private:
             return;
         }
         if(action=="performanceCopy"){
-            if(performanceJob_&&performanceJob_->request==request){performanceJob_->copyRequested=true;return;}
+            if(performanceJob_&&performanceJob_->request==request){
+                if(!performanceJob_->benchmark)performanceJob_->copyRequested=true;
+                return;
+            }
             if(performanceCompletedJob_&&performanceCompletedJob_->request==request){
                 const auto& completed=*performanceCompletedJob_;
                 const auto current=engine_.performanceRows(completed.epoch,completed.revision,0);
@@ -5288,12 +5352,15 @@ private:
         config->setProperty("xrunStart",status.getProperty("backendXrunCount",{}));
         job.config=juce::var(config.release());
         if(!performanceScopeCurrent(job))return emitPerformance(request,"WAITING_GRAPH");
-        job.token=armix::rt::PerformanceObservation::begin();
-        if(!job.token)return emitPerformance(request,"WAITING_CALLBACK");
+        if(!job.benchmark){
+            job.token=armix::rt::PerformanceObservation::begin();
+            if(!job.token)return emitPerformance(request,"WAITING_CALLBACK");
+        }
         job.started=juce::Time::getMillisecondCounter();
         performanceSystemTotal_=performanceSystemIdle_=0;
         performanceCpu_=performanceRam_=performanceAvailableRam_=performanceSystemCpu_=juce::var{};
-        performanceJob_=std::move(job);emitPerformance(request,"COLLECTING");
+        const bool baseline=job.benchmark;
+        performanceJob_=std::move(job);emitPerformance(request,baseline?"BASELINE":"COLLECTING");
     }
     static juce::String performanceReport(const juce::var& data) {
         const auto fmt=[](const juce::var& x){return x.isVoid()?juce::String("UNAVAILABLE"):juce::String(static_cast<double>(x),2);};
@@ -5312,6 +5379,28 @@ private:
             const double calls=c.getProperty("calls",0.);
             if(calls>0.)report<<"Deadline miss rate: "<<fmt(100.*static_cast<double>(c.getProperty("over",0.))/calls)
                 <<"% | observed frames: "<<fmt(c.getProperty("frames",{}))<<" | mean headroom is not worst-case margin.\n";
+        }
+        if(static_cast<bool>(data.getProperty("pairedBenchmark",false))){
+            report<<"Matched profiler OFF/ON (same cumulative render histogram; snapshot edges approximate; live workload not deterministic):\n";
+            const auto interval=[&](const char* label,const juce::var& v){
+                report<<"  "<<label<<": ";
+                if(v.isVoid()){report<<"UNAVAILABLE (no valid matched interval)\n";return;}
+                const auto bound=[&](const char* key,const char* beyond){
+                    return static_cast<bool>(v.getProperty(beyond,false))?juce::String(">100"):fmt(v.getProperty(key,{}));
+                };
+                report<<fmt(v.getProperty("seconds",{}))<<" s | calls "<<fmt(v.getProperty("calls",{}))<<
+                    " | misses "<<fmt(v.getProperty("misses",{}))<<" ("<<fmt(v.getProperty("missPct",{}))<<"%) | P95/P99 budget ceilings "<<
+                    bound("p95BudgetUpperPct","p95BeyondDeadline")<<"/"<<bound("p99BudgetUpperPct","p99BeyondDeadline")<<
+                    "% | late/compared intervals "<<fmt(v.getProperty("lateIntervals",{}))<<"/"<<fmt(v.getProperty("cadenceIntervals",{}))<<"\n";
+                const auto seen=v.getProperty("phaseObserved",{}),over=v.getProperty("phaseOver",{});
+                if(const auto* a=seen.getArray())if(const auto* b=over.getArray())if(a->size()==4&&b->size()==4){
+                    report<<"    Render modulo-4 misses/observed (64-block publication, not driver XRuns):";
+                    for(int i=0;i<4;++i)report<<" "<<fmt((*b)[i])<<"/"<<fmt((*a)[i]);
+                    report<<"\n";
+                }
+            };
+            interval("OFF",data.getProperty("baselineInterval",{}));
+            interval("ON",data.getProperty("activeInterval",{}));
         }
         report<<"Driver XRuns start/end: "<<fmt(cfg.getProperty("xrunStart",{}))<<"/"<<fmt(data.getProperty("xrunEnd",{}))<<" ("<<cfg.getProperty("backendXrunMeaning",{}).toString()<<")\n";
         report<<"FX | channel | instance | state | calls | avg/P95/P99/peak us | approximate RT budget % | declared samples | channel→MAIN calculated samples | host scratch bytes\n";
@@ -5337,6 +5426,36 @@ private:
         if(!performanceJob_)return;
         auto& job=*performanceJob_;
         if(!performanceScopeCurrent(job))return stopPerformance("CONFIGURATION_CHANGED");
+        if(job.benchmark&&!job.token){
+            if(timerTicks_%3!=0)return;
+            const auto identity=engine_.performanceRows(job.epoch,job.revision,0);
+            if(identity.isVoid()||identity.getProperty("identity",{}).toString()!=job.identity)
+                return stopPerformance("CONFIGURATION_CHANGED");
+            const auto now=juce::Time::getMillisecondCounter();
+            if(!armix::rt::PerformanceObservation::quiescent()){
+                if(now-job.started>2000u)return stopPerformance("WAITING_CALLBACK");
+                return;
+            }
+            const auto point=performanceHealthPoint(state,job.epoch,job.revision);
+            if(!job.baselineStart){
+                if(point){job.baselineStart=point;job.started=now;return;}
+                if(now-job.started<2000u)return;
+                // Muted/unavailable render scope: preserve ON observation,
+                // but do not invent a matched OFF baseline.
+            }else{
+                if(!point||point->scope!=job.baselineStart->scope)return stopPerformance("CONFIGURATION_CHANGED");
+                if(now-job.started<10000u)return;
+                job.baselineResult=performanceHealthInterval(*job.baselineStart,*point);
+                job.activeStart=point;
+            }
+            job.token=armix::rt::PerformanceObservation::begin();
+            if(!job.token)return stopPerformance("WAITING_CALLBACK");
+            job.started=now;
+            performanceSystemTotal_=performanceSystemIdle_=0;
+            performanceCpu_=performanceRam_=performanceAvailableRam_=performanceSystemCpu_=juce::var{};
+            emitPerformance(job.request,"COLLECTING");
+            return;
+        }
         const auto elapsed=juce::Time::getMillisecondCounter()-job.started;
         const bool done=job.copyRequested||elapsed>=(job.benchmark?10000u:60000u);
         if(!done&&timerTicks_%3!=0)return;
@@ -5381,6 +5500,16 @@ private:
         }
         obj->setProperty("rows",rows);obj->setProperty("config",job.config);
         obj->setProperty("callback",callback);obj->setProperty("seconds",elapsed/1000.);
+        if(done&&job.benchmark){
+            obj->setProperty("pairedBenchmark",true);
+            const auto end=performanceHealthPoint(state,job.epoch,job.revision);
+            const auto active=job.activeStart&&end?performanceHealthInterval(*job.activeStart,*end):juce::var{};
+            // Report a pair only when both windows remain qualified.
+            if(!job.baselineResult.isVoid()&&!active.isVoid()){
+                obj->setProperty("baselineInterval",job.baselineResult);
+                obj->setProperty("activeInterval",active);
+            }
+        }
         for(const char* key:{"nativeLatencyPlanValid","nativeLatencyPlanHasMonitor","nativeLatencyPlanMainIndependent","nativeLatencyPlanMonitorIndependent","nativeLatencyPlanMonitorPolicy","nativeLatencyPlanMainEarliestSamples","nativeLatencyPlanAlignedSamples","nativeLatencyPlanMonitorEarliestSamples","nativeLatencyPlanMonitorOutputSamples"})
             obj->setProperty(juce::Identifier(key),state.getProperty(juce::Identifier(key),{}));
         obj->setProperty("cpu",performanceCpu_);obj->setProperty("systemCpu",performanceSystemCpu_);obj->setProperty("ram",performanceRam_);

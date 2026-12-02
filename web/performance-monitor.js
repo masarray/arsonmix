@@ -6,7 +6,7 @@
 const fmt=(v,d=1)=>typeof v==="number"&&Number.isFinite(v)?v.toFixed(d):"—";
 const metric=(v,s,d=1)=>typeof v==="number"&&Number.isFinite(v)?v.toFixed(d)+s:"—";
 const columns=[["name","FX"],["channel","Channel"],["avgUs","Avg µs"],["p99Us","P99 µs"],["peakUs","Peak µs"],["loadPct","RT %"],["worker","Worker µs"],["latency","PDC ms"],["state","State"]];
-const labels={INACTIVE:"Inactive",COLLECTING:"Collecting…",OBSERVING:"Live",COPIED:"Report copied",COPY_FAILED:"Clipboard unavailable · retry",COMPLETE:"Complete",STOPPED:"Stopped",WAITING_GRAPH:"Waiting for verified render",WAITING_CALLBACK:"Waiting for callback boundary",CONFIGURATION_CHANGED:"Configuration changed",UNAVAILABLE:"Native processing unavailable",TARGET_CHANGED:"Target changed · reopen",NO_SAMPLES:"No qualified render samples",INCOMPLETE_CALLBACK:"Incomplete callback · restart"};
+const labels={INACTIVE:"Inactive",BASELINE:"Baseline · profiler OFF",COLLECTING:"Collecting…",OBSERVING:"Live",COPIED:"Report copied",COPY_FAILED:"Clipboard unavailable · retry",COMPLETE:"Complete",STOPPED:"Stopped",WAITING_GRAPH:"Waiting for verified render",WAITING_CALLBACK:"Waiting for callback boundary",CONFIGURATION_CHANGED:"Configuration changed",UNAVAILABLE:"Native processing unavailable",TARGET_CHANGED:"Target changed · reopen",NO_SAMPLES:"No qualified render samples",INCOMPLETE_CALLBACK:"Incomplete callback · restart"};
 const svg=(path)=>'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+path+'</svg>';
 function mount(host,options){
  const root=document.createElement("section");
@@ -19,7 +19,7 @@ function mount(host,options){
  '<div class="pm-metrics">'+[["cpu","App CPU"],["systemCpu","System CPU"],["ram","App RAM"],["rt","RT Load"],["headroom","Headroom"],["budget","Callback budget"]].map(([k,v])=>'<div><small>'+v+'</small><span data-pm-metric="'+k+'">—</span></div>').join("")+'</div>'+
  '<div class="pm-tools"><span class="pm-scope" data-perf-summary>All FX · deadline misses —</span><button type="button" class="pm-key" data-perf-live aria-pressed="false">Live Monitor</button><button type="button" class="pm-key" data-perf-bench>Benchmark &amp; Copy</button><button type="button" class="pm-key" data-perf-copy disabled>Copy Report</button><button type="button" class="pm-key" data-perf-all>All FX</button></div>'+
  '<div class="pm-table"><table aria-label="Observed FX performance"><thead><tr>'+columns.map(([k,v])=>'<th scope="col" aria-sort="none"><button type="button" data-perf-sort="'+k+'">'+v+'<span aria-hidden="true"></span></button></th>').join("")+'</tr></thead><tbody data-perf-rows></tbody></table></div>'+
- '<details class="pm-detail"><summary>Smart Performance Assistant · details</summary><div data-pm-assistant></div><p>App CPU and RAM are host-process only. RT share is inclusive host elapsed time against observed callback budgets, not CPU usage; rows must not be summed. Worker is actual accepted DSP receipt wall time, not worker CPU. PDC is declared insert latency; no physical RTL claim. P95/P99 require 20/100 samples. Live windows are 60 s; benchmark 10 s. No signal injection or automatic engine settings.</p></details>';
+ '<details class="pm-detail"><summary>Smart Performance Assistant · details</summary><div data-pm-assistant></div><p>App CPU and RAM are host-process only. RT share is inclusive host elapsed time against observed callback budgets, not CPU usage; rows must not be summed. Worker is actual accepted DSP receipt wall time, not worker CPU. PDC is declared insert latency; no physical RTL claim. P95/P99 require 20/100 samples. Live windows are 60 s; benchmark 10 s OFF + 10 s ON when comparable. No signal injection or automatic engine settings.</p></details>';
  host.append(root);
  const q=s=>root.querySelector(s);
  let request="",completed="",target={channelId:"",instanceId:""},serial=0,mode="inactive",data=null,sort="loadPct",direction=-1,retry=null,closed=false,copyPending=false,assistant=null;
@@ -29,7 +29,7 @@ function mount(host,options){
    stopRetry();const id=request||completed;request=completed="";copyPending=false;
    if(id)send("performanceStop",id);
  }
- function state(s){root.dataset.state=s;q("[data-perf-note]").textContent=labels[s]||s;q("[data-perf-live]").setAttribute("aria-pressed",String(mode==="live"));}
+ function state(s){root.dataset.state=s;q("[data-perf-note]").textContent=s==="OBSERVING"&&mode==="benchmark"?"Profiling · ON":labels[s]||s;q("[data-perf-live]").setAttribute("aria-pressed",String(mode==="live"));}
  function start(benchmark=false){
    if(closed)return;
    stop();mode=benchmark?"benchmark":"live";data=null;state("COLLECTING");paint();
@@ -45,7 +45,7 @@ function mount(host,options){
    const metrics={cpu:metric(d.cpu,"%"),systemCpu:metric(d.systemCpu,"%"),ram:metric(d.ram," MiB",0),rt:metric(c.loadPct,"%"),headroom:metric(c.headroomPct,"%"),budget:metric(c.meanDeadlineUs," µs",0)};
    for(const [k,v] of Object.entries(metrics))q('[data-pm-metric="'+k+'"]').textContent=v;
    q("[data-perf-summary]").textContent=(d.config?.scopeLabel||(target.channelId?"Selected target":"All FX"))+" · misses "+fmt(c.over,0)+" · "+metric(d.seconds," s");
-   q("[data-perf-copy]").disabled=copyPending||!(c.calls>0)||!(request||completed);
+   q("[data-perf-copy]").disabled=copyPending||mode==="benchmark"||!(c.calls>0)||!(request||completed);
    q("[data-perf-all]").disabled=!target.channelId&&!target.instanceId;
    const rows=Array.isArray(d.rows)?d.rows.slice():[];
    const val=r=>sort==="latency"?r.declaredSamples:sort==="worker"?r.workerStats?.avgUs:["name","channel","state"].includes(sort)?r[sort]:r.stats?.[sort];
@@ -88,9 +88,9 @@ function mount(host,options){
  function accept(m){
    if(closed||!m?.requestId||![request,completed].includes(m.requestId))return;
    const s=m.state;if(m.data&&Array.isArray(m.data.rows))data=m.data;
-   else if(!["COLLECTING","OBSERVING"].includes(s))data=null;
+   else if(!["BASELINE","COLLECTING","OBSERVING"].includes(s))data=null;
    if(s==="COPIED"||s==="COMPLETE"||s==="COPY_FAILED"){completed=m.requestId;request="";copyPending=false;mode="inactive";}
-   else if(!["COLLECTING","OBSERVING"].includes(s)){
+   else if(!["BASELINE","COLLECTING","OBSERVING"].includes(s)){
       request=completed="";copyPending=false;
       if(["WAITING_GRAPH","WAITING_CALLBACK","CONFIGURATION_CHANGED"].includes(s)&&mode==="live")schedule();
       else mode="inactive";

@@ -51,6 +51,7 @@ public:
     static std::uint64_t current() noexcept {return scoped_?callbackToken_:active();}
     static std::uint64_t currentFrames() noexcept {return callbackFrames_;}
     static bool busy(std::uint64_t t) noexcept {return t&&inFlight_.load(std::memory_order_seq_cst)==t;}
+    static bool quiescent() noexcept {return !active()&&!inFlight_.load(std::memory_order_seq_cst);}
     static bool incomplete(std::uint64_t t) noexcept {return t&&incomplete_.load(std::memory_order_acquire)==t;}
     static std::uint64_t begin() noexcept {
         if(active()||inFlight_.load(std::memory_order_seq_cst)||next_==std::numeric_limits<std::uint64_t>::max())return 0;

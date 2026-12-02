@@ -1420,6 +1420,11 @@ def verify_performance_monitor(page,out):
     cmd=page.evaluate("()=>window.__actions.at(-1)")
     assert cmd["action"]=="performanceBenchmark" and cmd["channelId"]==SOURCE
     assert copy_report.is_disabled()
+    emit(page,"arMixPerformanceCheck",{"requestId":cmd["requestId"],"state":"BASELINE"})
+    assert "profiler OFF" in monitor.locator("[data-perf-note]").inner_text()
+    emit(page,"arMixPerformanceCheck",{"requestId":cmd["requestId"],"state":"OBSERVING","data":data})
+    assert copy_report.is_disabled()
+    assert "Profiling" in monitor.locator("[data-perf-note]").inner_text()
     monitor.locator("[data-perf-close]").click()
     assert not monitor.is_visible()
     assert page.evaluate("()=>window.__actions.at(-1).action")=="performanceStop"

@@ -513,3 +513,15 @@ test("field diagnostic reports retain exact prepared path contribution and hones
   assert.match(host,/performanceCpu_=performanceRam_=performanceAvailableRam_=performanceSystemCpu_=juce::var\{\}/);
   assert.match(host,/Deadline miss rate:/);
 });
+
+
+test("one paired field benchmark keeps profiler OFF then ON without changing audio settings",()=>{
+  const view=read("web/performance-monitor.js");
+  assert.match(host,/PerformanceObservation::quiescent\(\)/);
+  assert.match(host,/now-job\.started<10000u/);
+  assert.match(host,/performanceHealthInterval\(\*job\.baselineStart,\*point\)/);
+  assert.match(host,/first\.scope!=last\.scope/);
+  assert.match(host,/if\(!job\.baselineResult\.isVoid\(\)&&!active\.isVoid\(\)\)/);
+  assert.match(view,/BASELINE:"Baseline/);
+  assert.match(view,/mode==="benchmark"\|\|!\(c\.calls>0\)/);
+});
