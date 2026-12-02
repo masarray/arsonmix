@@ -4,6 +4,7 @@
 #include "StateCodec.h"
 #include "../FxSpsc.h"
 #include <cstdint>
+#include <atomic>
 #include <type_traits>
 #include <limits>
 namespace armix::builtin_fx::vocal_delay {
@@ -17,7 +18,7 @@ struct Lease final {
         return channel==b.channel&&instance==b.instance&&epoch==b.epoch&&graph==b.graph;
     }
 };
-struct Edit final {Lease lease{};std::uint32_t revision=0;Parameters settings{};};
+struct Edit final {Lease lease{};std::uint32_t revision=0;Parameters settings{};const std::atomic<uint64_t>* fence=nullptr;uint64_t generation=0;};
 struct Receipt final {Lease lease{};std::uint32_t revision=0;Parameters accepted{};bool applied=false;};
 struct Snapshot final {Lease lease{};std::uint32_t revision=0,lastSubmitted=0;Parameters accepted{};bool quiescent=false;};
 enum class Submit { queued, stale, invalid, busy, notReady };
@@ -58,7 +59,7 @@ public:
     void consumeRealtimeEdits() noexcept{
         Command c{};
         if(!ready_||!receipts_.canPush()||!commands_.pop(c))return;
-        const bool ok=c.edit.lease==lease_&&c.edit.revision>audioRevision_&&core_.applyPrepared(c.prepared);
+        const bool ok=c.edit.lease==lease_&&c.edit.revision>audioRevision_&&(!c.edit.fence||c.edit.fence->load(std::memory_order_acquire)==c.edit.generation)&&core_.applyPrepared(c.prepared);
         if(ok){audioAccepted_=c.edit.settings;audioRevision_=c.edit.revision;}
         (void)receipts_.push({lease_,c.edit.revision,audioAccepted_,ok});
     }

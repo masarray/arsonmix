@@ -868,7 +868,8 @@ static void verifyKeyControlCandidateLease() {
 template<class P> static void verifyNativeMidiScalarLease(const char* id1,const char* id2){
     using namespace armix::builtin_fx;
     constexpr int frames=128;
-    auto prepared=prepareNativeBuiltInFx<P>(48000.,frames,nullptr,0);
+    const auto* descriptor=findNativeBuiltInFx(P::catalogIdentity);assert(descriptor);
+    auto prepared=descriptor->prepare(48000.,frames,nullptr,0);
     auto* p=dynamic_cast<P*>(prepared.get());assert(p&&p->isReady());
     armix::mixer::LiveChannelFxGraph::FxInstance lease(std::move(prepared),P::catalogIdentity,"MIDI native",frames);
     auto a=p->midiIndex(id1,false),b=p->midiIndex(id2,false);assert(a&&b&&*a!=*b);
@@ -908,6 +909,14 @@ int main() {
 #if defined(ARMIX_NATIVE_ENHANCER_CANDIDATE)
     verifyNativeMidiScalarLease<armix::builtin_fx::EnhancerProcessor>("amount","bass");
 #endif
+    verifyNativeMidiScalarLease<armix::builtin_fx::GraphicEq31Processor>("band0","band1");
+    verifyNativeMidiScalarLease<armix::builtin_fx::vocal_delay::JuceVocalDelayProcessor>("echo","duck");
+    verifyNativeMidiScalarLease<armix::builtin_fx::SonKuSpatialProcessor>("spread","ambience");
+    verifyNativeMidiScalarLease<armix::builtin_fx::ImerSipP92Processor>("spread","ambience");
+    verifyNativeMidiScalarLease<armix::builtin_fx::GuitarRigProcessor>("gate.threshold","amp.gain");
+    // Reverb stable IDs come directly from the vendor parameter descriptor.
+    verifyNativeMidiScalarLease<armix::builtin_fx::VocalReverbProcessor>(
+        arverb::parameterInfo(arverb::Parameter::Mix).id,arverb::parameterInfo(arverb::Parameter::Size).id);
     verifyVocalDelayNativeInsert();
     verifyDeEzzerNativeInsert();
 #if defined(ARMIX_NATIVE_ENHANCER_CANDIDATE)

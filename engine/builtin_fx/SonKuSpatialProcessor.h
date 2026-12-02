@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "NativeMidiScalarOwner.h"
 #include "sonku/SonKuSpatialCore.h"
 #include "sonku/SonKuProductAdmission.h"
 #if defined(ARMIX_SONKU_EXPERIMENTAL_P99_VOCAL_DEPTH) && ARMIX_SONKU_EXPERIMENTAL_P99_VOCAL_DEPTH
@@ -17,7 +18,7 @@ namespace armix::builtin_fx {
 // Non-final native DSP owner intentionally supports *restricted* branded
 // inserts sharing ONE PCM graph, without sharing their product defaults.
 class SonKuSpatialProcessor : public juce::AudioProcessor,
-    public armix::mixer::RealtimeNativeFxControl {
+    public armix::mixer::RealtimeNativeFxControl, public NativeMidiScalarOwner {
 public:
     static constexpr const char* catalogIdentity="armix.builtin.8d-sonku.v1";
     struct Completion {std::uint64_t requestId=0;armix::sonku::Settings settings{};bool applied=false;};
@@ -124,7 +125,7 @@ public:
                 r[i]*=modeFade_;
             }
             if(modePhase_==ModePhase::FadingOut && modeFade_==0.f){
-                const bool ok=core_.setSettings(stagedModeEdit_.settings);
+                const bool ok=(!stagedModeEdit_.fence||stagedModeEdit_.fence->load(std::memory_order_acquire)==stagedModeEdit_.generation)&&core_.setSettings(stagedModeEdit_.settings);
                 if(ok)audioSettings_=stagedModeEdit_.settings;
                 // Completion slot was reserved at queue consumption; no
                 // other edit is consumed during this fixed fade transaction.
@@ -148,6 +149,7 @@ public:
         if(modePhase_!=ModePhase::Stable)return;
 #endif
         if(!queue_.pop(next))return;
+        if(next.fence&&next.fence->load(std::memory_order_acquire)!=next.generation){complete_.push({next.requestId,next.settings,false});return;}
         // Transport intent captures actual phase on the audio owner.
         if(next.holdOrbitPhase){
             const bool moving=next.settings.moving;
@@ -186,19 +188,57 @@ public:
     // Control thread: returns QUEUED, not accepted/applied. Host native ACK
     // is permitted only after corresponding completion/readback.
     bool queueSettings(const armix::sonku::Settings& next,std::uint64_t requestId,
-                       bool holdOrbitPhase=false) noexcept {
-        if(!ready_||!requestId||!armix::sonku::valid(next)||!admitQueuedScene(next)||
+                       bool holdOrbitPhase=false,const std::atomic<uint64_t>* fence=nullptr,uint64_t generation=0) noexcept {
+        if((!fence&&midiPending())||!ready_||!requestId||!armix::sonku::valid(next)||!admitQueuedScene(next)||
            (holdOrbitPhase&&!sonkuProduct_))
             return false;
         auto canonical=next;
         if(sonkuProduct_)canonical.spatialMix=1.f;
-        return queue_.push(Edit{requestId,canonical,holdOrbitPhase});
+        return trackControlEdit(queue_.push(Edit{requestId,canonical,holdOrbitPhase,fence,generation}));
     }
     bool pollCompletion(Completion& done) noexcept {
         if(!complete_.pop(done))return false;
         if(done.applied)accepted_=done.settings;
-        return true;
+        (void)settleControlEdit(true);
+        return !settleMidiScalar(done.requestId,done.applied);
     }
+    size_t midiCount()const noexcept override{return 9;}
+    bool midiNativeReady()const noexcept override{return isReady();}
+    bool midiNativeQuiescent()const noexcept override{return stateSnapshotQuiescent();}
+    std::optional<MidiScalarSpec> midiSpec(size_t i)const noexcept override{
+        static constexpr std::array<MidiScalarSpec,9> specs{{
+            {"spread","Stereo Spread",0,180,false,0},
+            {"ambience","Ambience",0,1,false,0},
+            {"room","Room Amount",0,1,false,0},
+            {"gain","Output Trim",0,4,false,0},
+            {"distance","Distance",1.6,10,false,0},
+            {"speed","Revolution",.5,120,true,0},
+            {"azimuth","Azimuth",-360,360,false,0},
+            {"moving","Orbit",0,1,false,2},
+            {"mix","Immersion",0,1,false,0}
+        }};
+        if(i>=specs.size()||(sonkuProduct_?i==8:i>=5&&i<=7))return {};
+        return specs[i];
+    }
+    double midiRaw(size_t i)const noexcept override{
+        const auto& s=accepted_;
+        switch(i){case 0:return s.stereoSpreadDegrees;case 1:return s.ambience;case 2:return s.roomAmount;
+            case 3:return s.outputTrim;case 4:return s.sourceDistanceMeters;case 5:return s.revolutionSeconds;
+            case 6:return s.startAzimuthDegrees;case 7:return s.moving?1.:0.;case 8:return s.spatialMix;default:return 0;}
+    }
+    void serviceMidiScalar()noexcept override{if(midiPending()){Completion ignored{};(void)pollCompletion(ignored);}}
+protected:
+    bool midiSubmit(size_t i,double raw,uint64_t request,const std::atomic<uint64_t>* fence,uint64_t generation)noexcept override{
+        if(!midiSpec(i))return false;
+        auto s=accepted_;
+        switch(i){case 0:s.stereoSpreadDegrees=float(raw);break;case 1:s.ambience=float(raw);break;
+            case 2:s.roomAmount=float(raw);break;case 3:s.outputTrim=float(raw);break;
+            case 4:s.sourceDistanceMeters=float(raw);break;case 5:s.revolutionSeconds=float(raw);break;
+            case 6:s.startAzimuthDegrees=float(raw);break;case 7:s.moving=raw>=.5;break;
+            case 8:s.spatialMix=float(raw);break;default:return false;}
+        return queueSettings(s,request,i==7,fence,generation);
+    }
+public:
     armix::sonku::Settings acceptedSettings() const noexcept {return accepted_;}
     bool isReady() const noexcept {return ready_;}
     armix::sonku::SonKuReflectionProfile preparedReflectionProfile() const noexcept {
@@ -209,7 +249,7 @@ public:
     }
     void sealForRealtime() noexcept override {published_=true;}
     bool stateSnapshotQuiescent() const noexcept override {
-        return queue_.empty()&&complete_.empty()
+        return controlEditsSettled()&&queue_.empty()&&complete_.empty()
 #if defined(ARMIX_SONKU_EXPERIMENTAL_P83_NATIVE_RT) && ARMIX_SONKU_EXPERIMENTAL_P83_NATIVE_RT
             && !modeTransitionPending_.load(std::memory_order_acquire)
 #endif
@@ -534,7 +574,7 @@ protected:
         return true;
     }
 private:
-    struct Edit {std::uint64_t requestId=0;armix::sonku::Settings settings{};bool holdOrbitPhase=false;};
+    struct Edit {std::uint64_t requestId=0;armix::sonku::Settings settings{};bool holdOrbitPhase=false;const std::atomic<uint64_t>* fence=nullptr;uint64_t generation=0;};
     armix::sonku::SonKuSpatialCore core_{};
 #if defined(ARMIX_SONKU_EXPERIMENTAL_P99_VOCAL_DEPTH) && ARMIX_SONKU_EXPERIMENTAL_P99_VOCAL_DEPTH
     bool p99ForSonKuProduct_=false; // no shared-core vocal leak

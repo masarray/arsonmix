@@ -68,6 +68,12 @@ public:
         return slot.pending||slot.ok;
     }
 protected:
+    // Only after the device is stopped AND its old mailbox discarded.
+    void abandonMidiScalarStopped()noexcept{
+        flight_=0;
+        for(size_t i=0;i<slots_.size();++i)if(slots_[i].pending)finish(i,false);
+        fence_.reset();
+    }
     virtual bool midiSubmit(size_t index,double raw,uint64_t request,const std::atomic<uint64_t>* fence,uint64_t generation)noexcept=0;
     // Called AFTER the native owner updates its accepted state, through
     // its existing completion consumer. GUI requests are never intercepted.
