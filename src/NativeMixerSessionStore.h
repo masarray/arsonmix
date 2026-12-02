@@ -146,7 +146,7 @@ public:
     juce::File archiveDirectory() const {return root_.getSiblingFile("SessionArchive");}
     juce::String commitNewSession(const MixerSessionDocument& doc,
                         const std::vector<armix::shows::BinaryState>& states,
-                        ArchiveMode mode=ArchiveMode::newSession) const {
+                        ArchiveMode mode=ArchiveMode::newSession,const juce::var& archivedSoundPadBank={}) const {
         const bool reset=mode==ArchiveMode::resetIo;
         const bool reopen=mode==ArchiveMode::reopenArchive;
         if(mode==ArchiveMode::none || doc.resumeMain.value_or(false) ||
@@ -161,6 +161,9 @@ public:
             std::vector<armix::shows::BinaryState> oldStates,checkedStates;
             auto error=load(old,oldStates);
             if(error.isNotEmpty())return error;
+            // The local SoundPad journal may be newer than the offline
+            // checkpoint; archive the operator-captured bank with old graph.
+            if(!archivedSoundPadBank.isVoid())old.soundPadBank=archivedSoundPadBank;
             if(reset){
                 if(old.id!=doc.id || !old.logicalOnly ||
                    !old.logicalInputs.references().empty() || !old.logicalOutputs.references().empty())

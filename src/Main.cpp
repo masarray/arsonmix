@@ -2637,7 +2637,7 @@ private:
         if(found && !mixerSessionStartupInspected_)
             mixerSessionRecoveryPending_=true;
         if(error.isEmpty()) {
-            if(found&&!updaterProbeMode_)soundPad_.recoverBank(logicalMixer_.workspace().document().soundPadBank);
+            if(found&&!updaterProbeMode_)soundPad_.recoverBank(logicalMixer_.workspace().document().soundPadBank,logicalMixer_.workspace().document().id);
             if(found && hotkeys_.activeSession()!=logicalMixer_.workspace().document().id) {
                 const auto& document=logicalMixer_.workspace().document();
                 (void)hotkeys_.activateSession(document.id);
@@ -4026,6 +4026,7 @@ private:
                 if(error.isNotEmpty())return reject(error+" · previous project archived");
                 ++self.workspaceGeneration_; // graph committed even if checkpoint fails
                 self.mixerSessionId_=newId;
+                self.soundPad_.recallBank({},newId); // retain global pad defaults, stop old voices
                 self.lastMixerFile_=juce::File{};
                 self.lastMixerSessionFingerprint_.clear();
                 self.mixerSessionRecoveryPending_=false;
@@ -4071,6 +4072,7 @@ private:
                 safe->stopOrbit();
                 if(!reset){
                     safe->lastMixerFile_=juce::File{};
+                    safe->soundPad_.recallBank({},safe->logicalMixer_.workspace().document().id);
                     const auto keyError=safe->hotkeys_.activateSession(safe->logicalMixer_.workspace().document().id);
                     if(keyError.isNotEmpty())safe->emitNotice("Hotkey activation: "+keyError,true);
                 }
@@ -4080,9 +4082,10 @@ private:
             }
             safe->emitMixerSessionAck(operation,error);
         };
+        const auto bank=soundPad_.captureBank();
         const bool queued=reset?
-            logicalMixer_.resetIo(token,revision,ioDefaults_.layout(),std::move(complete)):
-            logicalMixer_.newSession(token,revision,mode=="DEFAULT"?&ioDefaults_.layout():nullptr,std::move(complete));
+            logicalMixer_.resetIo(token,revision,ioDefaults_.layout(),std::move(complete),bank):
+            logicalMixer_.newSession(token,revision,mode=="DEFAULT"?&ioDefaults_.layout():nullptr,std::move(complete),bank);
         if(!queued)emitMixerSessionAck(operation,"Mixer session IO worker unavailable");
     }
 
@@ -7888,7 +7891,7 @@ private:
         const auto acceptSessionIdentity=[this,restoredId,restoredHotkeys,restoredMidi,restoredSoundPad] {
             mixerSessionId_=restoredId;
             acceptPortableMidi(restoredId,restoredMidi);
-            soundPad_.recoverBank(restoredSoundPad);
+            soundPad_.recoverBank(restoredSoundPad,restoredId);
             (void)hotkeys_.activateSession(mixerSessionId_);
             if(hotkeys_.sessionEntries().empty() && !restoredHotkeys.empty()) {
                 const auto issue=hotkeys_.activateSession(mixerSessionId_,&restoredHotkeys);
@@ -8162,6 +8165,7 @@ private:
                 if(safe==nullptr)return;
                 if(failure.isEmpty()) {
                     safe->mixerSessionId_=pendingId;
+                    safe->soundPad_.bindBankOwner(pendingId);
                     // A full idle capture must supersede the live overlay,
                     // even when its controls equal the previous full snapshot.
                     safe->lastMixerSessionFingerprint_.clear();
@@ -8306,6 +8310,7 @@ private:
             }
             if(failure.isEmpty()) {
                 safe->mixerSessionId_=pendingId;
+                safe->soundPad_.bindBankOwner(pendingId);
                 safe->lastMixerSessionFingerprint_=fingerprint;
                 safe->mixerSessionStatus_="SAVED_VERIFIED_MUTED";
                 safe->mixerSessionError_.clear();
@@ -8383,7 +8388,7 @@ private:
                         ++safe->workspaceGeneration_; // durable logical Open/Archive commit
                         safe->mixerSessionId_=importedId;
                         safe->acceptPortableMidi(importedId,importedMidi);
-                        safe->soundPad_.recallBank(importedSoundPad);
+                        safe->soundPad_.recallBank(importedSoundPad,importedId);
                         const auto keyError=safe->hotkeys_.activateSession(importedId,&importedHotkeys);
                         if(keyError.isNotEmpty())safe->emitNotice("Hotkey import: "+keyError,true);
                         safe->mixerSessionStatus_="LOGICAL_SESSION_OPENED_UNBOUND";
@@ -8397,7 +8402,7 @@ private:
                     }
                     safe->emitMixerSessionAck(archived?"ARCHIVE":"OPEN",openError);
                     if(openError.isEmpty())safe->emitApprovedNativeSnapshot();
-                },archived))safe->emitMixerSessionAck(archived?"ARCHIVE":"OPEN","Mixer session IO worker unavailable");
+                },archived,archived?safe->soundPad_.captureBank():juce::var{}))safe->emitMixerSessionAck(archived?"ARCHIVE":"OPEN","Mixer session IO worker unavailable");
                 return;
             }
             // Physical Open may construct vendor DLLs inside the logical FX
@@ -8515,7 +8520,7 @@ private:
                 ++workspaceGeneration_; // admitted physical Open commit
                 mixerSessionId_=id;
                 acceptPortableMidi(id,importedMidi);
-                soundPad_.recallBank(importedSoundPad);
+                soundPad_.recallBank(importedSoundPad,id);
                 const auto keyError=hotkeys_.activateSession(id,&importedHotkeys);
                 if(keyError.isNotEmpty())emitNotice("Hotkey import: "+keyError,true);
                 mixerSessionRecoveryPending_=false;

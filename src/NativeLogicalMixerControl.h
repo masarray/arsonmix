@@ -66,7 +66,7 @@ public:
     }
 
     bool open(MixerSessionDocument doc,std::vector<shows::BinaryState> states,
-              Completion completion,bool archiveCurrent=false) {
+              Completion completion,bool archiveCurrent=false,const juce::var& archiveBank={}) {
         if(worker_.busy())return false;
         if(archiveCurrent && readOnly_){completion("Recover the damaged checkpoint first");return true;}
         if(archiveCurrent)doc.resumeMain.reset();
@@ -76,14 +76,14 @@ public:
             return true;
         }
         return commit(std::move(candidate),std::move(completion),archiveCurrent?
-            NativeMixerSessionStore::ArchiveMode::reopenArchive:NativeMixerSessionStore::ArchiveMode::none);
+            NativeMixerSessionStore::ArchiveMode::reopenArchive:NativeMixerSessionStore::ArchiveMode::none,archiveBank);
     }
 
     // A new offline session uses a fresh roster, workspace token and ID.
     // Only the names/formats of default ports are copied; the logical codec
     // forbids physical bindings before an explicitly verified device Apply.
     bool newSession(const juce::String& token,std::uint64_t revision,
-                    const IoPortLayout* defaults,Completion completion) {
+                    const IoPortLayout* defaults,Completion completion,const juce::var& archiveBank={}) {
         if(worker_.busy())return false;
         if(readOnly_ || token!=workspace_.workspaceToken() || revision!=workspace_.revision()){
             completion("Saved mixer changed or requires recovery");return true;
@@ -92,6 +92,7 @@ public:
         auto doc=candidate->document();
         doc.masterMute=true;
         doc.resumeMain=false;
+        if(!archiveBank.isVoid())doc.soundPadBank=archiveBank;
         if(defaults){
             if(!defaults->definitionsOnly() || defaults->empty()){
                 completion("No valid saved I/O defaults");return true;
@@ -108,7 +109,7 @@ public:
         if(!candidate->load(std::move(doc))){
             completion("Cannot prepare new mixer workspace");return true;
         }
-        return commit(std::move(candidate),std::move(completion),NativeMixerSessionStore::ArchiveMode::newSession);
+        return commit(std::move(candidate),std::move(completion),NativeMixerSessionStore::ArchiveMode::newSession,archiveBank);
     }
 
     bool canResetIo() const {
@@ -118,13 +119,14 @@ public:
             NativeMixerSessionStore(studio_).exists();
     }
     bool resetIo(const juce::String& token,std::uint64_t revision,
-                 const IoPortLayout& defaults,Completion completion) {
+                 const IoPortLayout& defaults,Completion completion,const juce::var& archiveBank={}) {
         if(worker_.busy())return false;
         if(!canResetIo() || token!=workspace_.workspaceToken() || revision!=workspace_.revision() ||
            !defaults.definitionsOnly() || defaults.empty()){
             completion("Reset requires saved, unassigned offline I/O and current session identity");return true;
         }
         auto doc=workspace_.document();
+        if(!archiveBank.isVoid())doc.soundPadBank=archiveBank;
         doc.logicalInputs={};doc.logicalOutputs={};
         for(const auto& p:defaults.inputs.ports())
             if(!doc.logicalInputs.add(p.id,p.name,p.format)){
@@ -138,7 +140,7 @@ public:
         if(!candidate->load(std::move(doc),workspace_.states())){
             completion("Cannot prepare default I/O definitions");return true;
         }
-        return commit(std::move(candidate),std::move(completion),NativeMixerSessionStore::ArchiveMode::resetIo);
+        return commit(std::move(candidate),std::move(completion),NativeMixerSessionStore::ArchiveMode::resetIo,archiveBank);
     }
 
     bool exportTo(const juce::File& file,Completion completion,const juce::var& soundPadBank={}) {
@@ -275,7 +277,7 @@ public:
     }
 
 private:
-    bool commit(std::shared_ptr<Workspace> candidate,Completion completion,NativeMixerSessionStore::ArchiveMode archiveMode=NativeMixerSessionStore::ArchiveMode::none) {
+    bool commit(std::shared_ptr<Workspace> candidate,Completion completion,NativeMixerSessionStore::ArchiveMode archiveMode=NativeMixerSessionStore::ArchiveMode::none,const juce::var& archiveBank={}) {
         return worker_.save(studio_,candidate->document(),candidate->states(),
             [this,lifetime=std::weak_ptr<int>(lifetime_),candidate,
              completion=std::move(completion)](juce::String error) {
@@ -287,7 +289,7 @@ private:
                     checkpointSaved_(workspace_.document().id);
                 }
                 completion(std::move(error));
-            },{},archiveMode);
+            },{},archiveMode,false,false,archiveBank);
     }
 
     const juce::File studio_;

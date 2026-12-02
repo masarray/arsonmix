@@ -24,9 +24,12 @@ public:
         if(!bank_.existsAsFile())return;
         if(bank_.getSize()>BankCodec::maxBytes){error_="SoundPad bank too large; original preserved";writable_=false;return;}
         BankCodec::Bank decoded;
-        if(!BankCodec::decode(juce::JSON::parse(bank_.loadFileAsString()),decoded)){
+        const auto journal=juce::JSON::parse(bank_.loadFileAsString());
+        if(!BankCodec::decode(journal,decoded)){
             error_="Invalid SoundPad bank; original preserved";writable_=false;return;
         }
+        const auto owner=journal.getProperty("sessionId","");
+        if(owner.isString()&&owner.toString().length()<=64)bankOwner_=owner.toString();
         installMetadata(decoded);hasLocalBank_=true;changed();
     }
     juce::var captureBank() const {
@@ -43,21 +46,25 @@ public:
     // Explicit successful Open/Show only. Legacy sessions keep the local
     // bank but never continue old voices. Retire old PCM at the AUDIO epoch,
     // not with twenty queue commands; pending worker results are discarded.
-    void recallBank(const juce::var& value){
+    void bindBankOwner(const juce::String& id){
+        if(id.isNotEmpty()&&id.length()<=64&&bankOwner_!=id){bankOwner_=id;dirty();}
+    }
+    void recallBank(const juce::var& value,const juce::String& id){
         if(value.isVoid()){
             engine_.soundPadStopAll();++bankRevision_;
             if(preparing()&&pads_[jobPad_].preparedEpoch!=engine_.soundPadEpoch())pads_[jobPad_].attemptedEpoch=0;
-            changed();return;
+            bindBankOwner(id);changed();return;
         }
         BankCodec::Bank decoded;
         if(!BankCodec::decode(value,decoded)){setError("Invalid SoundPad session bank");return;}
         engine_.soundPadInvalidateBank();++bankRevision_;
-        installMetadata(decoded);status_={};setError({});dirty();
+        installMetadata(decoded);status_={};bankOwner_=id;setError({});dirty();
     }
-    // Crash recovery: a valid local journal is newer than checkpoint metadata.
-    // Only recover checkpoint bank if no local bank was successfully restored.
-    void recoverBank(const juce::var& value){
-        if(!hasLocalBank_&&!value.isVoid())recallBank(value);
+    // Crash recovery: only the same-session local journal can supersede
+    // checkpoint bank metadata. An old untagged journal is legacy-compatible.
+    void recoverBank(const juce::var& value,const juce::String& id){
+        if(!value.isVoid()&&BankCodec::preferCheckpoint(hasLocalBank_,bankOwner_,id))recallBank(value,id);
+        else if(hasLocalBank_)bindBankOwner(id);
     }
     bool load(std::size_t pad,const juce::File& file) {
         if(pad>=padCount||file==juce::File{}||file.getFullPathName().length()>4096)return false;
@@ -223,7 +230,9 @@ public:
         Runtime::Status next{};
         if(engine_.soundPadStatus(next)&&(next.epoch!=status_.epoch||next.applied!=status_.applied||
            next.active!=status_.active||next.streamFaults!=status_.streamFaults||next.lastTrigger!=status_.lastTrigger)){
-            const auto faults=next.streamFaults&~status_.streamFaults;
+            auto faults=next.streamFaults&~status_.streamFaults;
+            for(std::size_t i=0;i<padCount;++i)
+                if((next.streamFaults&(1u<<i))&&next.lastTrigger[i]!=status_.lastTrigger[i])faults|=1u<<i;
             if(faults)for(std::size_t i=0;i<padCount;++i)if(faults&(1u<<i)){
                 setError("SoundPad "+juce::String(static_cast<int>(i+1))+" disk underrun; voice stopped safely. Retry or reload sample.");break;
             }
@@ -294,7 +303,7 @@ private:
     static bool validIcon(const juce::String& s){return BankCodec::validIcon(s);}
     static bool validColor(const juce::String& s){return BankCodec::validColor(s);}
     void installMetadata(const BankCodec::Bank& bank){
-        cachedBank_={};
+        cachedBank_=juce::var{};
         for(std::size_t i=0;i<padCount;++i){
             pads_[i]=Pad{};static_cast<BankPad&>(pads_[i])=bank[i];
         }
@@ -308,7 +317,7 @@ private:
     }
     void changed() noexcept {++revision_;}
     void setError(const juce::String& s){if(error_!=s){error_=s;changed();}}
-    void dirty(){cachedBank_={};hasLocalBank_=true;dirty_=true;dirtyAt_=std::chrono::steady_clock::now();changed();}
+    void dirty(){cachedBank_=juce::var{};hasLocalBank_=true;dirty_=true;dirtyAt_=std::chrono::steady_clock::now();changed();}
     bool ready(std::size_t i)const noexcept{
         const auto& p=pads_[i];
         return p.generation&&p.preparedEpoch==engine_.soundPadEpoch()&&
@@ -433,7 +442,13 @@ private:
         }
         return result;
     }
-    juce::String encode()const{return juce::JSON::toString(captureBank(),false);}
+    juce::String encode()const{
+        BankCodec::Bank bank{};
+        for(std::size_t i=0;i<padCount;++i)bank[i]=pads_[i];
+        auto journal=BankCodec::encode(bank); // never mutate shared captureBank() var
+        journal.getDynamicObject()->setProperty("sessionId",bankOwner_);
+        return juce::JSON::toString(journal,false);
+    }
     static bool saveBank(const juce::File& bank,const juce::String& json){
         juce::TemporaryFile staging(bank);
         return staging.getFile().replaceWithText(json)&&staging.overwriteTargetFileWithTemporary();
@@ -456,6 +471,7 @@ private:
     juce::File jobFile_;juce::String error_;
     NativeSoundPadStreamReader streamReader_; // outlives decoding future and staged receipts
     std::future<Loaded> load_;std::optional<Loaded> staged_;std::future<bool> save_;
+    juce::String bankOwner_; // local journal association, not portable media metadata
     mutable juce::var cachedBank_; // immutable after publication to session IO
     std::uint64_t bankRevision_=1,jobBankRevision_=0;
     bool hasLocalBank_=false,dirty_=false,writable_=true;std::chrono::steady_clock::time_point dirtyAt_{};

@@ -3106,6 +3106,10 @@ static void verifySharedRestoreBlobPreflight(){
 
 static void checkSoundPadSessionBank(){
     using Bank=armix::soundpad::BankCodec;
+    assert(Bank::preferCheckpoint(false,"","A"));
+    assert(!Bank::preferCheckpoint(true,"","A")); // legacy global journal
+    assert(!Bank::preferCheckpoint(true,"A","A")); // same-session latest local edits
+    assert(Bank::preferCheckpoint(true,"A","B")); // never restore wrong-session journal
     Bank::Bank pads{};
     pads[0].file=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("soundpad sample.wav");
     pads[0].label="Intro";pads[0].icon="guitar";pads[0].color="#19bfff";pads[0].gain=.75f;pads[0].loop=true;

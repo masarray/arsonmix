@@ -40,13 +40,14 @@ public:
     bool save(juce::File studio,MixerSessionDocument document,
               std::vector<armix::shows::BinaryState> binary,
               Completion completion,juce::File exportFile={},NativeMixerSessionStore::ArchiveMode archiveMode=NativeMixerSessionStore::ArchiveMode::none,
-              bool verifyExportArchive=false,bool liveControlsOnly=false) {
+              bool verifyExportArchive=false,bool liveControlsOnly=false,const juce::var& archivedSoundPadBank={}) {
         if(busy_.exchange(true,std::memory_order_acq_rel))return false;
         studio_=std::move(studio);
         exportFile_=std::move(exportFile);
         archiveMode_=archiveMode;
         verifyExportArchive_=verifyExportArchive;
         liveControlsOnly_=liveControlsOnly;
+        archivedSoundPadBank_=archivedSoundPadBank;
         doc_=std::move(document);
         states_=std::move(binary);
         done_=std::move(completion);
@@ -110,7 +111,7 @@ private:
                     }
                 }
                 else error=archiveMode_!=NativeMixerSessionStore::ArchiveMode::none?
-                    store.commitNewSession(doc_,states_,archiveMode_):
+                    store.commitNewSession(doc_,states_,archiveMode_,archivedSoundPadBank_):
                     exportFile_==juce::File{}?store.commit(doc_,states_):
                     NativeMixerSessionStore::writeFile(exportFile_,doc_,states_);
             }
@@ -149,6 +150,7 @@ private:
     }
     juce::File studio_,exportFile_;
     MixerSessionDocument doc_;
+    juce::var archivedSoundPadBank_;
     std::vector<armix::shows::BinaryState> states_;
     juce::String saveResult_;
     Completion done_;

@@ -20,6 +20,12 @@ struct BankCodec final {
     static constexpr auto padCount=PreparedSoundPad::pads;
     static constexpr juce::int64 maxBytes=512*1024;
     using Bank=std::array<BankPad,padCount>;
+    // Old journals had no owner; retain their compatibility. A tagged
+    // journal from another session is not newer state of this checkpoint.
+    static bool preferCheckpoint(bool localValid,const juce::String& localOwner,
+                                 const juce::String& sessionId) noexcept {
+        return !localValid||(!localOwner.isEmpty()&&localOwner!=sessionId);
+    }
     static bool validIcon(const juce::String& s){
         static constexpr const char* icons[]={"wave","laugh","clap","horn","bell","star","heart","drum","music","music-2","mic","headphones","speaker","volume-2","radio","guitar","piano","disc-3","party-popper","sparkles","zap","flame","bomb","siren","trophy","smile","ghost","dog","cloud-lightning","timer","circle-alert","car"};
         for(const auto* icon:icons)if(s==icon)return true;
