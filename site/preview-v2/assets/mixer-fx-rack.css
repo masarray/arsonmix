@@ -1338,7 +1338,8 @@ html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .
 #mxNativeSonKu .skv12-knob:focus-within{outline:none!important;box-shadow:none!important}
 #mxNativeSonKu .skv12-fader input:focus::-webkit-slider-thumb{outline:none!important;box-shadow:none!important}
 #mxNativeSonKu .skv12-fader input:focus::-moz-range-thumb{outline:none!important;box-shadow:none!important}
-#mxNativeSonKu .armix-fx-caption-pair{flex:none;gap:6px}
+/* The V12 channel owns the flexible spacer; the shared caption pair must not consume a second one. */
+#mxNativeSonKu .armix-fx-caption-pair{flex:none;gap:6px;margin-inline-start:0!important}
 #mxNativeSonKu .sk-listener-art{pointer-events:none}
 html.armix-native-desktop #mxNativeSonKu .skv12-left,body:has(#fxWindowStatus) #mxNativeSonKu .skv12-left{display:flex;flex-direction:column}
 html.armix-native-desktop #mxNativeSonKu .skv12-left .skv12-deck,body:has(#fxWindowStatus) #mxNativeSonKu .skv12-left .skv12-deck{flex:1;align-content:end}
