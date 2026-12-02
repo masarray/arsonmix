@@ -432,7 +432,7 @@ public:
     explicit VocalReverbEditor(VocalReverbProcessor& processor)
         :juce::AudioProcessorEditor(processor),processor_(processor) {
         setOpaque(true);
-        draft_=processor_.desiredSettings();
+        draft_=processor_.desiredSettings();lastMidiRevision_=processor_.midiEditRevision();
         const auto pale=reverb_ui::rgb(200,242,255);
         const auto cyan=reverb_ui::rgb(107,201,243);
         title_.setText(processor_.wetReturnMode()?"REVERB-SIS RETURN":"REVERB-SIS",juce::dontSendNotification);
@@ -918,7 +918,11 @@ private:
         }
     }
     void submitDraft() {
-        (void)processor_.queueSettings(draft_);
+        if(!processor_.queueSettings(draft_)){
+            draft_=processor_.desiredSettings();
+            preset_.setSelectedId(draft_.preset>=0?draft_.preset+1:reverbSisCustomItem,juce::dontSendNotification);
+            syncControls();
+        }
         updateFeedbackTooltip();
     }
     // Preserve DSP ACK/readback as a contextual tooltip rather than
@@ -932,6 +936,12 @@ private:
                      "Parameters confirmed by the audio engine"));
     }
     void timerCallback() override {
+        const auto midiRevision=processor_.midiEditRevision();
+        if(midiRevision!=lastMidiRevision_&&!processor_.settingsPending()&&!processor_.midiPending()){
+            lastMidiRevision_=midiRevision;draft_=processor_.desiredSettings();selectedUserId_.clear();
+            preset_.setSelectedId(draft_.preset>=0?draft_.preset+1:reverbSisCustomItem,juce::dontSendNotification);
+            syncControls();
+        }
         synchronizeHostBypass();
         updateFeedbackTooltip();
         const bool ready=processor_.isReady();
@@ -968,7 +978,7 @@ private:
     std::array<juce::Label,arverb::parameterCount> labels_;
     std::array<float,4> displayPeaks_{};
     std::array<int,4> displaySegments_{};
-    std::uint64_t lastMeterGeneration_=0;
+    std::uint64_t lastMeterGeneration_=0,lastMidiRevision_=0;
     int page_=0;
     int feedbackState_=-1;
     std::function<HostBypassState()> readHostBypass_;

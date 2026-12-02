@@ -271,6 +271,7 @@ public:
                 meterOutputL_.load(std::memory_order_relaxed),
                 meterOutputR_.load(std::memory_order_relaxed)};
     }
+    uint64_t midiEditRevision()const noexcept{return midiEditRevision_;}
     size_t midiCount()const noexcept override{return arverb::parameterCount;}
     bool midiNativeReady()const noexcept override{return isReady();}
     bool midiNativeQuiescent()const noexcept override{return stateSnapshotQuiescent();}
@@ -285,7 +286,7 @@ public:
         const bool ok=appliedRequestId()==midiId_;
         if(!ok)(void)readAccepted(desired_);
         const auto request=midiRequest_;midiId_=midiRequest_=0;
-        (void)settleMidiScalar(request,ok);
+        ++midiEditRevision_;(void)settleMidiScalar(request,ok);
     }
 protected:
     bool midiSubmit(size_t i,double raw,uint64_t request,const std::atomic<uint64_t>* fence,uint64_t generation)noexcept override{
@@ -412,7 +413,7 @@ private:
     std::atomic<std::uint64_t> requestedId_{0},requestedGeneration_{0},terminalId_{0};
     std::atomic<const std::atomic<uint64_t>*> requestedFence_{nullptr};
     static_assert(std::atomic<const std::atomic<uint64_t>*>::is_always_lock_free);
-    uint64_t midiId_=0,midiRequest_=0;
+    uint64_t midiId_=0,midiRequest_=0,midiEditRevision_=0;
     static_assert(std::atomic<float>::is_always_lock_free);
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
     std::array<std::atomic<float>,arverb::parameterCount> acceptedValues_{};
