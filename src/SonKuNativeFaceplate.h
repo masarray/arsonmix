@@ -554,7 +554,8 @@ private:
             phase_=sonkuAngle(phase_+speed*dt);
             const auto expected=sonkuAngle(state_.azimuth+speed*juce::jlimit(0.,.25,(now-observedAt_)*.001));
             const auto correction=sonkuDelta(expected,phase_)*(1-std::exp(-dt/.32));
-            phase_=sonkuAngle(phase_+juce::jlimit(-1.5,1.5,correction));
+            const auto limit=std::abs(speed)*.2*dt;
+            phase_=sonkuAngle(phase_+juce::jlimit(-limit,limit,correction));
             stage_.pose(phase_,sonkuNumber(state_.settings,"stereoSpreadDegrees",60),
                         sonkuNumber(state_.settings,"sourceDistanceMeters",2.7),
                         sonkuNumber(state_.settings,"directElevationDegrees"),!state_.busy);
@@ -587,7 +588,7 @@ class SonKuNativeWindow final : public juce::DocumentWindow {
 public:
     SonKuNativeWindow(juce::Component& mixer,SonKuNativeFaceplate::Read read,
                       SonKuNativeFaceplate::Submit submit,SonKuNativeFaceplate::Power power)
-        : juce::DocumentWindow("8D-SonKu",sonkuColour(0x292d2a),0),mixer_(mixer) {
+        : juce::DocumentWindow("8D-SonKu - JUCE SVG/PNG",sonkuColour(0x292d2a),0),mixer_(mixer) {
         setUsingNativeTitleBar(false);setTitleBarHeight(0);setResizable(false,false);
         editor_=new SonKuNativeFaceplate(std::move(read),std::move(submit),std::move(power),[this]{closeButtonPressed();});
         setContentOwned(editor_,true);centreWithSize(898,535);

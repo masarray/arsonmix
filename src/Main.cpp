@@ -1357,9 +1357,9 @@ private:
     juce::String sonkuNativeChannel_,sonkuNativeInstance_,sonkuNativeEpoch_;
     int sonkuNativeSlot_=-1;
     static bool sonkuNativeGuiEnabled() {
-        // Runtime opt-in. Ordinary production, Chromium and Windows FAT
-        // paths retain the legacy editor until native parity is qualified.
-        return juce::SystemStats::getEnvironmentVariable("ARSONMIX_SONKU_NATIVE_GUI","0")=="1";
+        // Independent migration branch: native by default; explicit 0 for A/B.
+        // The canonical WebView release does not carry this pilot.
+        return juce::SystemStats::getEnvironmentVariable("ARSONMIX_SONKU_NATIVE_GUI","1")=="1";
     }
 #endif
     struct PendingNativeThrow {
@@ -5984,21 +5984,26 @@ private:
     void openNativeSonKuPilot(const juce::var& args) {
         const auto req=armix::builtin_fx::NativeFxControlRequest::parse(args,LiveDryRoutingLab::maxFxPerLane);
         const auto channel=req.rawChannel.toString(),instance=req.rawInstance.toString(),epoch=req.rawEpoch.toString();
-        const auto receipt=[&](bool ok){
+        const auto receipt=[&](bool ok,const char* reason=""){
             auto ack=std::make_unique<juce::DynamicObject>();
             ack->setProperty("requestId",req.request);ack->setProperty("instanceId",instance);
             ack->setProperty("ok",ok);
+            ack->setProperty("reason",reason);
+            ack->setProperty("renderer","JUCE_SVG_PNG");
             if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSonKuNativeOpen",juce::var(ack.release()));
         };
-        if(!sonkuNativeGuiEnabled()||!req.valid||req.unbound)return receipt(false);
+        if(!sonkuNativeGuiEnabled())return receipt(false,"NATIVE_DISABLED");
+        if(!req.valid||req.unbound)return receipt(false,"LIVE_IDENTITY_REQUIRED");
         auto first=readNativeSonKuPilot(channel,instance,epoch,req.slot);
         if(!first.valid||first.context.getProperty("graphRevision",{}).toString()!=req.rawRevision.toString())
-            return receipt(false);
+            return receipt(false,"STALE_OR_UNAVAILABLE_TARGET");
+        if(armix::ui::sonkuNumber(first.settings,"renderMode")!=9)
+            return receipt(false,"LEGACY_DSP_MODE_NOT_SUPPORTED");
         if(sonkuNativeWindow_&&sonkuNativeChannel_==channel&&sonkuNativeInstance_==instance&&
            sonkuNativeEpoch_==epoch&&sonkuNativeSlot_==req.slot) {
             const bool ok=sonkuNativeWindow_->present();
             if(!ok)sonkuNativeWindow_.reset();
-            return receipt(ok);
+            return receipt(ok,ok?"":"WINDOW_PRESENTATION_FAILED");
         }
         sonkuNativeWindow_.reset();
         const auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
@@ -6034,11 +6039,11 @@ private:
         try {
             sonkuNativeWindow_=std::make_unique<armix::ui::SonKuNativeWindow>(*this,read,submit,power);
             if(!sonkuNativeWindow_->ready()||!sonkuNativeWindow_->present()){
-                sonkuNativeWindow_.reset();return receipt(false);
+                sonkuNativeWindow_.reset();return receipt(false,"ARTWORK_OR_WINDOW_UNAVAILABLE");
             }
             sonkuNativeChannel_=channel;sonkuNativeInstance_=instance;sonkuNativeEpoch_=epoch;sonkuNativeSlot_=req.slot;
             return receipt(true);
-        } catch(...) {sonkuNativeWindow_.reset();return receipt(false);}
+        } catch(...) {sonkuNativeWindow_.reset();return receipt(false,"NATIVE_EDITOR_CONSTRUCTION_FAILED");}
     }
 #endif
 

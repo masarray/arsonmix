@@ -22,7 +22,15 @@ assert "class SonKuNativeStage" in h and "drawImage(speaker_" in h
 assert "queueSettings(" not in h and "pollCompletion(" not in h and "WebBrowserComponent" not in h
 assert "ARSONMIX_SONKU_NATIVE_GUI" in main and "nativeSonKuEditorOpen" in main
 assert "safe->onAction(current.context)" in main
-assert "s?.raw?.sonkuNativeGuiPilot===true" in js and "api.open(p.track,p.slot,true)" in js
+bridge=(ROOT/"web/approved-native-bridge.js").read_text()
+assert 'getEnvironmentVariable("ARSONMIX_SONKU_NATIVE_GUI","1")=="1"' in main
+assert 'action:"nativeSonKuEditorOpen"' in bridge and "requestSonKuNativeEditor(view,editor)" in bridge
+assert 'reply.renderer==="JUCE_SVG_PNG"' in bridge and 'ack->setProperty("renderer","JUCE_SVG_PNG")' in main
+assert "nativeSonKuEditorOpen" not in js and "nativePilotOpen" not in js
+assert "const auto limit=std::abs(speed)*.2*dt" in h
+assert "juce::jlimit(-limit,limit,correction)" in h
+assert "LEGACY_DSP_MODE_NOT_SUPPORTED" in main
+assert bridge.index("requestSonKuNativeEditor(view,editor)") < bridge.index("const host=window[surface.windowKey]")
 # Native preset constants must not silently drift from the established web table.
 import re
 p=re.search(r"factory_\[\]=\{(.*?)\};",h,re.S).group(1)
