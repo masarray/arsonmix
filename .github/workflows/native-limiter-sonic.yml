@@ -1,0 +1,51 @@
+name: Native Limiter real programme and compatibility qualification
+on:
+  push:
+    branches: [feat/native-limiter-isolated-20261130]
+    paths:
+      - 'tests/limiter_sonic/**'
+      - '.github/workflows/native-limiter-sonic.yml'
+permissions:
+  contents: read
+jobs:
+  programme:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          cmake -S tools/native-limiter -B build-limiter -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-limiter --parallel 2 --target native_limiter_lab
+          python3 tests/limiter_sonic/programme_ab.py build-limiter/native_limiter_lab evidence
+          git rev-parse HEAD > evidence/source-sha.txt
+          ffmpeg -version > evidence/ffmpeg-version.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: limiter-real-programme-ab-${{ github.sha }}
+          path: evidence/
+          if-no-files-found: error
+  compatibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Rehearse Limiter feature-only patch against pinned reliability HEAD
+        run: |
+          set -euo pipefail
+          baseline=b8100754e48468e6bd2c5ef25eb1012b0ebabf49
+          reliability=97d60d5c3c84b42df81a15b5d3fc52c39cd9db42
+          git diff --binary "$baseline" HEAD -- CMakeLists.txt engine/builtin_fx/LimiterCore.h engine/builtin_fx/LimiterProcessor.h engine/builtin_fx/LimiterEditor.h engine/dsp/MasterAnalysisQueue.h engine/dsp/NativeInsertAnalysisSlot.h engine/dsp/NativeProgramLoudness.h engine/dsp/NativeMasterAnalysisTap.h src/BuiltInFxUserPresetStore.h src/LiveAudioEngine.h src/LiveDryRoutingLab.h src/Main.cpp src/NativeBuiltInFx.h src/NativeLogicalMixerWorkspace.h >/tmp/limiter-only.patch
+          git cat-file -e "$reliability^{commit}"
+          git checkout --detach "$reliability"
+          # Disposable worktree only, no merge, no push, no change to parallel branch.
+          git apply --3way --index /tmp/limiter-only.patch
+          git diff --cached --check
+          git diff --cached --stat
+          node --test tests/live_graph_contract_test.mjs tests/main_v08_native_integration_test.mjs tests/approved_native_m2_contract.test.cjs tests/audio_continuity_contract_test.mjs tests/live_routing_ui_contract_test.mjs

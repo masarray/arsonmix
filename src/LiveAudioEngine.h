@@ -769,6 +769,9 @@ public:
     // Normal ASIO / verified single-clock devices remain on the zero-SRC
     // JUCE direct callback. Independent capture/render is opt-in in P0.
     bool independentClockActive() const noexcept { return independent_.active(); }
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+    auto limiterInsertAnalysis() const noexcept {return masterLoudness_.insertAnalysis();}
+#endif
     // Control-thread-only: true after an unsuccessful DIRECT rollback.
     // The original endpoint selection is retained for bounded recovery.
     bool hasPendingDirectRestore() const noexcept { return savedDirectSetup_.has_value(); }
@@ -4463,6 +4466,10 @@ private:
                 deckCount=1;
             }
             const bool probing = probePermit && loopback_.captureInput(inputs,inputChannels,samples);
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+            armix::dsp::NativeInsertAnalysisScope limiterAnalysisScope(
+                independent_.active()?nullptr:masterLoudness_.insertAnalysisRaw());
+#endif
             const bool routed=dryRoutingLab_.process(inputs,inputChannels,outputs,
                      outputChannels,samples,
                      masterGain_.load(std::memory_order_relaxed),

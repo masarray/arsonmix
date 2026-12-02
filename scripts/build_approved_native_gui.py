@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from importlib.util import module_from_spec, spec_from_file_location
 
 ROOT = Path(__file__).resolve().parents[1]
 CANONICAL = ROOT / "site" / "preview-v2"
@@ -28,6 +29,8 @@ ADAPTER_MARKER = ('<script defer src="assets/approved-native-contract.js"></scri
                   '<script defer src="assets/approved-wire-view-model.js"></script>\n'
                   '<script defer src="assets/approved-native-bridge.js"></script>\n'
                   '<script defer src="assets/anti-noiz-native.js"></script>\n'
+                  '<script defer src="assets/mixer-native-limiter.js"></script>\n'
+                  '<script defer src="assets/enhancer-native.js"></script>\n'
                   '<script defer src="assets/approved-native-context-menu.js"></script>\n'
                   '<script defer src="assets/approved-native-legal.js"></script>\n')
 SCHEMA = "arsonmix.approved-native-pages-bundle.v2"
@@ -251,6 +254,7 @@ NATIVE_EVENT_HOOKS = (
      "  return true;\n"
      " },\n"
      " make,render,findTrack,displayMeterDbfs,revealTrack,\n"
+     " releaseLimiterMeter(fill,key){const lane=fill?.parentElement;if(lane){meterObserver?.unobserve(lane);meterGeometry.delete(lane);}meterPeakHolds.delete(key);},\n"
      " openChannelIdentity,closeChannelIdentity,\n"
      " get identityTrackId(){return identityTrackId;},\n"
      " get identityColor(){return identityColor;},get identityIcon(){return identityIcon;},\n"
@@ -426,6 +430,8 @@ def resource_header(files: list[Path], root: Path) -> str:
             mime = "text/javascript"
         elif file.suffix == ".css":
             mime = "text/css"
+        elif file.suffix == ".woff2":
+            mime = "font/woff2"
         condition = '(path == "/" || path == "/index.html")' if uri == "/index.html" else f"(path == {json.dumps(uri)})"
         lines.extend([
             f"    if {condition}",
@@ -467,6 +473,29 @@ def stage(out: Path) -> dict:
                      out / "assets" / "approved-wire-view-model.js")
         shutil.copy2(ROOT / "web" / "approved-floating-fx-bridge.js",
                      out / "assets" / "approved-floating-fx-bridge.js")
+        # Project the original meter CSS owner onto the Limiter instrument only.
+        # Existing mixer selectors/geometry remain byte-identical; no fake strip wrappers.
+        meter = (CANONICAL / "assets" / "mixer-meter-display.css").read_text("utf-8")
+        meter = re.sub(r"\.console-body(?:\[data-density=\"compact\"\])?(?: \.strip)?", "#mxNativeLimiter", meter)
+        meter = re.sub(r"(?m)^(\.meter-box|\.meter-lane|\.meter-fill)", r"#mxNativeLimiter \1", meter)
+        # Keep exactly one compiled shared Pages stylesheet. The meter projection
+        # belongs inside the existing native-only Limiter style, in the original
+        # cascade order (projected meter first, editor rules second).
+        limiter = (ROOT / "web" / "mixer-native-limiter.js").read_text("utf-8")
+        marker = "style.textContent=`"
+        if limiter.count(marker) != 1:
+            raise ValueError("Limiter style ownership marker missing or ambiguous")
+        limiter = limiter.replace(marker, "style.textContent=" + json.dumps(meter + "\n") + "+`", 1)
+        (out / "assets" / "mixer-native-limiter.js").write_text(limiter, encoding="utf-8")
+        # Native-only offline typefaces; unique resource basenames avoid JUCE BinaryData collisions.
+        shutil.copy2(ROOT / "site" / "fonts" / "InterVariable.woff2",
+                     out / "assets" / "limiter-InterVariable.woff2")
+        shutil.copy2(ROOT / "web" / "assets" / "fonts" / "OFL-LICENSE-Inter.txt",
+                     out / "assets" / "limiter-OFL-Inter.txt")
+        shutil.copy2(ROOT / "web" / "assets" / "fonts" / "limiter-DotoVariable.woff2",
+                     out / "assets" / "limiter-DotoVariable.woff2")
+        shutil.copy2(ROOT / "web" / "assets" / "fonts" / "limiter-OFL-Doto.txt",
+                     out / "assets" / "limiter-OFL-Doto.txt")
         # One canonical Anti Noiz editor (also used by its isolated harness).
         # Bundle ES module exports as a classic script for the native resource
         # provider. Scope CSS to its panel; never modify approved Pages CSS.
@@ -481,6 +510,13 @@ def stage(out: Path) -> dict:
         (out / "assets" / "anti-noiz-native.js").write_text(
             "(()=>{\n'use strict';\nconst antiNoizStyle=" + style +
             ";\n" + code + "\n})();\n", encoding="utf-8")
+        # Resolve by source location: this assembler is also imported by contract tests.
+        spec = spec_from_file_location("stage_enhancer_native", ROOT / "scripts" / "stage_enhancer_native.py")
+        if spec is None or spec.loader is None:
+            raise RuntimeError("Enhancer native staging module unavailable")
+        enhancer_stage = module_from_spec(spec)
+        spec.loader.exec_module(enhancer_stage)
+        enhancer_stage.stage_enhancer(out / "assets")
         native = native_html(approved.decode("utf-8")).encode("utf-8")
         (out / "index.html").write_bytes(native)
         (out / "fx-window.html").write_text(floating_fx_html(),encoding="utf-8")

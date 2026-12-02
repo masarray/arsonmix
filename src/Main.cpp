@@ -61,9 +61,13 @@
 #include "NativeHotkeyCommandPlan.h"
 #include "NativeFxParameterHotkey.h"
 #include "NativeFxControlRequest.h"
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+#include "NativeLimiterWebControl.h"
+#endif
 #include "AntiNoizNativeBinding.h"
 #include "SonKuNativeBridgeContract.h"
 #include "DeEzzerNativeBridgeContract.h"
+#include "EnhancerNativeBridgeContract.h"
 #include "../engine/builtin_fx/DeEzzerProcessor.h"
 #include "NativeDeviceApplyCoordinator.h"
 #if defined(_WIN32)
@@ -1322,6 +1326,15 @@ private:
         std::uint64_t sequence=0;
         juce::uint32 started=0;
     } pendingNativeDeEzzer_;
+    struct PendingNativeEnhancer {
+        armix::mixer::LiveChannelFxGraph::InstanceLease owner;
+        armix::builtin_fx::NativeFxControlRequest request;
+        std::uint64_t instance=0,epoch=0,revision=0;
+        juce::uint32 started=0;
+        bool timeoutNotified=false;
+    };
+    // CONTROL only: one in-flight edit per actual processor, not one per FX type.
+    std::vector<PendingNativeEnhancer> pendingNativeEnhancers_;
     struct PendingNativeHarmony {
         armix::mixer::LiveChannelFxGraph::InstanceLease owner;
         juce::String request,channelId,deviceEpoch,revision,instanceId;
@@ -1946,6 +1959,9 @@ private:
 #endif
     }
     void closeAllPluginEditors() noexcept {
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+        closeLimiterWeb(true);
+#endif
         closePluginEditor();
         closeImmerSIBEditor();
         floatingBuiltinFx_.clear(); // owned WebViews before PCM engine cleanup
@@ -5624,6 +5640,44 @@ private:
             matched?"ack":nullptr,matched?armix::builtin_fx::de_ezzer::bridge::encode(ack):juce::var{});
         p={};
     }
+    // Enhancer uses the existing exact graph/slot/instance lease, never a new PCM owner.
+    auto enhancerLease(const armix::builtin_fx::NativeFxControlRequest& r) {
+        return r.valid&&!r.unbound?engine_.leaseNativeVst3Editor(r.epoch,r.revision,
+            armix::mixer::ChannelId{r.channel},static_cast<std::size_t>(r.slot),
+            r.rawInstance.toString()):armix::mixer::LiveChannelFxGraph::InstanceLease{};
+    }
+    void emitEnhancerReply(const char* event,const armix::builtin_fx::NativeFxControlRequest& r,
+                            bool ok,juce::var payload={}) {
+        auto o=std::make_unique<juce::DynamicObject>();
+        o->setProperty("requestId",r.request);o->setProperty("channelId",r.rawChannel.toString());
+        o->setProperty("deviceEpoch",r.rawEpoch.toString());o->setProperty("graphRevision",r.rawRevision.toString());
+        o->setProperty("instanceId",r.rawInstance.toString());o->setProperty("slot",r.slot);
+        o->setProperty("ok",ok);if(!payload.isVoid())o->setProperty("snapshot",payload);
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,juce::var(o.release()));
+    }
+    void servicePendingNativeEnhancer() {
+        // An inactive callback must not serialize unrelated inserts. Retain
+        // only the affected lease until its real receipt or stale ownership.
+        std::erase_if(pendingNativeEnhancers_,[this](auto& p){
+            auto* proc=dynamic_cast<armix::builtin_fx::EnhancerProcessor*>(p.owner->processor.get());
+            armix::builtin_fx::enhancer::Control::Ack ack{};
+            const bool completed=proc&&proc->pollAck(ack);
+            const bool same=proc&&proc->instance()==p.instance&&proc->epoch()==p.epoch;
+            const bool current=same&&enhancerLease(p.request)==p.owner;
+            if(!completed&&current){
+                if(!p.timeoutNotified&&juce::Time::getMillisecondCounter()-p.started>=3000u){
+                    p.timeoutNotified=true;
+                    emitEnhancerReply("arMixBuiltinEnhancerAck",p.request,false);
+                }
+                return false; // no invented cancellation of an audio-owned command
+            }
+            const bool matched=completed&&current&&ack.applied&&ack.epoch==p.epoch&&ack.revision==p.revision;
+            if(!p.timeoutNotified)
+                emitEnhancerReply("arMixBuiltinEnhancerAck",p.request,matched,
+                    matched?armix::builtin_fx::enhancer::bridge::snapshot(*proc,false):juce::var{});
+            return true;
+        });
+    }
     // Anti Noiz uses the same exact native lease and one CONTROL producer.
     // No snapshot/ACK is constructed by the browser; telemetry is drained
     // only here on CONTROL, never from audio-owned fields.
@@ -7946,9 +8000,135 @@ private:
         }
     }
 
+
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+    // The existing mixer WebView is the sole owner of this ephemeral editor
+    // admission. DSP, delivery and persistent state remain on LimiterProcessor.
+    using LimiterWeb=armix::builtin_fx::NativeLimiterWebControl;
+    using LimiterLease=armix::mixer::LiveChannelFxGraph::InstanceLease;
+    LimiterLease limiterWebOwner_;
+    juce::var limiterWebIdentity_;
+    juce::String limiterWebToken_;
+    std::uint32_t limiterWebTouched_=0;
+    void closeLimiterWeb(bool invalidate=false) noexcept {
+        if(limiterWebOwner_)if(auto* p=dynamic_cast<LimiterWeb::P*>(limiterWebOwner_->processor.get())){
+            p->endMeterHistory();if(invalidate)p->pinAnalysis(false);p->closeAnalysis();
+        }
+        limiterWebOwner_.reset();limiterWebIdentity_=juce::var{};limiterWebToken_.clear();
+    }
+    void serviceLimiterWeb(){
+        if(!limiterWebOwner_)return;
+        if(juce::Time::getMillisecondCounter()-limiterWebTouched_>2000u||
+           engine_.independentClockActive()||!browser_.isShowing()){
+            closeLimiterWeb();return;
+        }
+        const auto req=armix::builtin_fx::NativeFxControlRequest::parse(limiterWebIdentity_,LiveDryRoutingLab::maxFxPerLane,true);
+        if(!req.valid||!engine_.retainsRoutedFxEditor(req.epoch,limiterWebOwner_))
+            closeLimiterWeb(true); // do not unpin a retained owner on unrelated revision changes
+    }
+    void limiterWebReply(const juce::var& args,const char* event,const char* status,const juce::String& reason={}){
+        auto o=std::make_unique<juce::DynamicObject>();
+        for(const auto* key:{"requestId","editorToken","channelId","deviceEpoch","graphRevision","instanceId","slot","workspaceToken"})
+            o->setProperty(key,args.getProperty(key,{}));
+        o->setProperty("status",status);if(reason.isNotEmpty())o->setProperty("errorCode",reason);
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,juce::var(o.release()));
+    }
+    void handleLimiterWeb(const juce::String& action,const juce::var& args){
+        using P=LimiterWeb::P;
+        const auto token=args.getProperty("editorToken",{}).toString();
+        if(action=="nativeLimiterClose"){
+            if(token.isNotEmpty()&&token==limiterWebToken_)closeLimiterWeb();
+            return;
+        }
+        const bool read=action=="nativeLimiterSnapshot";
+        const auto* event=read?"arMixBuiltinLimiterSnapshot":"arMixBuiltinLimiterAck";
+        const auto reject=[&](const juce::String& e){limiterWebReply(args,event,"REJECTED",e);};
+        const auto req=armix::builtin_fx::NativeFxControlRequest::parse(args,LiveDryRoutingLab::maxFxPerLane,true);
+        if(!req.valid||token.length()!=40||!token.startsWith("lim-")||
+           !token.substring(4).containsOnly("0123456789abcdefABCDEF-")||
+           sessionLifecycleShuttingDown_||engine_.independentClockActive()||
+           deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||engine_.isGraphSwitchPending()||
+           (req.unbound&&mixerSessionWorker_.busy()))
+            return reject("Limiter unavailable or stale");
+        armix::session::StoredInsert saved;
+        auto offline=req.unbound?openLogicalBuiltinFx(args,saved,P::catalogIdentity):nullptr;
+        auto owner=!req.unbound?engine_.leaseNativeVst3Editor(req.epoch,req.revision,{req.channel},
+            static_cast<std::size_t>(req.slot),req.rawInstance.toString()):LimiterLease{};
+        auto* p=dynamic_cast<P*>(req.unbound?offline.get():owner?owner->processor.get():nullptr);
+        if(!p||!p->isReady())return reject("Limiter instance unavailable");
+        if(!req.unbound){
+            if(read){
+                if(limiterWebOwner_!=owner||limiterWebToken_!=token){
+                    closeLimiterWeb();limiterWebOwner_=owner;limiterWebToken_=token;
+                    p->bindAnalysis(engine_.limiterInsertAnalysis());p->beginMeterHistory();p->openAnalysis();
+                }
+                // Idempotent retry permits a newly available shared analysis slot.
+                (void)p->openAnalysis();
+                limiterWebIdentity_=args;limiterWebTouched_=juce::Time::getMillisecondCounter();
+            }else if(limiterWebOwner_!=owner||limiterWebToken_!=token)return reject("Reopen Limiter");
+            p->serviceControl();
+        }
+        if(read){
+            auto o=std::make_unique<juce::DynamicObject>();
+            for(const auto* key:{"requestId","editorToken","channelId","deviceEpoch","graphRevision","instanceId","slot","workspaceToken"})
+                o->setProperty(key,args.getProperty(key,{}));
+            o->setProperty("status","ACCEPTED");o->setProperty("addedLatencySamples",p->getLatencySamples());
+            o->setProperty("settings",LimiterWeb::settings(p->accepted().settings));
+            o->setProperty("preset",p->accepted().preset);o->setProperty("delivery",LimiterWeb::delivery(p->delivery()));
+            o->setProperty("pending",p->pending());o->setProperty("rejected",p->rejected());o->setProperty("timedOut",p->timedOut());
+            o->setProperty("pinned",!req.unbound&&p->pinned());o->setProperty("sampleRate",p->acceptedSampleRate());
+            if(bool(args.getProperty("metadata",false)))o->setProperty("metadata",LimiterWeb::metadata());
+            if(!req.unbound){o->setProperty("meter",LimiterWeb::meter(*p));
+                o->setProperty("analysis",LimiterWeb::analysis(p->analysisReading(),p->acceptedSampleRate()));}
+            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,juce::var(o.release()));
+            return;
+        }
+        if(p->pending()||mixerSessionWorker_.busy()||(req.unbound&&logicalMixer_.readOnly()))
+            return reject("Wait for accepted Limiter state");
+        const auto op=args.getProperty("operation",{}).toString();
+        P::Submit result=P::Submit::applied;
+        if(op=="settings"){
+            const auto values=LimiterWeb::parse(args.getProperty("settings",{}));
+            if(!values)return reject("Invalid Limiter settings");
+            auto next=P::Selection{*values,-1};
+            if(bool(args.getProperty("recall",false))&&p->delivery().outputLock){
+                next.settings.gainDb=p->accepted().settings.gainDb;next.settings.ceilingDb=p->accepted().settings.ceilingDb;
+            }
+            result=p->submit(next,bool(args.getProperty("continuous",false)));
+        }else if(op=="preset"){
+            const auto value=args.getProperty("preset",{});
+            if(!value.isInt()||int(value)<0)return reject("Invalid factory preset");
+            result=p->selectPreset(static_cast<unsigned>(int(value)));
+        }else if(op=="delivery"){
+            const auto d=LimiterWeb::parseDelivery(args.getProperty("delivery",{}));
+            if(!d||!p->setDelivery(*d))return reject("Invalid delivery target");
+        }else if(op=="reset"&&!req.unbound){
+            (void)p->resetAnalysis(); // GR history resets even without the optional analysis slot
+            p->beginMeterHistory();
+        }else if(op=="pin"&&!req.unbound){
+            const auto value=args.getProperty("value",{});
+            if(!value.isBool()||!p->pinAnalysis(bool(value)))return reject("Analysis unavailable");
+        }else return reject("Unsupported Limiter command");
+        if(result==P::Submit::busy||result==P::Submit::rejected)return reject("Limiter edit rejected");
+        if(req.unbound){
+            juce::MemoryBlock bytes;p->getStateInformation(bytes);
+            const auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+            auto done=[safe,args](juce::String error){
+                if(safe)safe->limiterWebReply(args,"arMixBuiltinLimiterAck",error.isEmpty()?"APPLIED":"REJECTED",error);
+            };
+            if(bytes.getSize()==0||!logicalMixer_.saveFx(std::move(saved),std::move(bytes),done))done("Offline Limiter save failed");
+            return;
+        }
+        limiterWebReply(args,event,p->pending()?"QUEUED":"APPLIED");
+    }
+#endif
+
     void onAction (const juce::var& args)
     {
         auto action = args.getProperty ("action", {}).toString();
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+        if(action=="nativeLimiterSnapshot"||action=="nativeLimiterCommand"||action=="nativeLimiterClose")return handleLimiterWeb(action,args);
+#endif
         if(pendingPhysicalBusPatch_&&(action=="monitor"||action=="secondaryOutputArm"||
            action=="secondaryOutputStop"||action=="audioDeviceApply"||action=="audioSetup"||
            action=="audioDriverPanel") &&
@@ -8568,7 +8748,10 @@ private:
                     (catalog==armix::builtin_fx::VocalThrowProcessor::catalogIdentity&&
                          static_cast<bool>(pendingNativeThrow_.owner))||
                     (catalog==armix::builtin_fx::DeEzzerProcessor::catalogIdentity&&
-                         static_cast<bool>(pendingNativeDeEzzer_.owner));
+                         static_cast<bool>(pendingNativeDeEzzer_.owner))||
+                    (catalog==armix::builtin_fx::EnhancerProcessor::catalogIdentity&&
+                         std::any_of(pendingNativeEnhancers_.begin(),pendingNativeEnhancers_.end(),
+                             [processor](const auto& p){return p.owner->processor.get()==processor;}));
                 auto* realtime=dynamic_cast<armix::mixer::RealtimeNativeFxControl*>(processor);
                 // Logical processor is a detached, rehydrated CONTROL
                 // snapshot. Its settings were committed to .smix already;
@@ -8911,6 +9094,34 @@ private:
                 pendingNativeGeq_.owner?"GEQ_CONTROL_BUSY":"STALE_OR_INVALID_GEQ");
             if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
                 "arMixBuiltinGeqQueue",juce::var(receipt.release()));
+            return;
+        }
+
+        if(action=="nativeEnhancerSnapshot"||action=="nativeEnhancerSet") {
+            using namespace armix::builtin_fx;
+            const auto request=NativeFxControlRequest::parse(args,LiveDryRoutingLab::maxFxPerLane);
+            auto owner=enhancerLease(request);
+            auto* proc=owner?dynamic_cast<EnhancerProcessor*>(owner->processor.get()):nullptr;
+            if(proc&&!proc->isReady())proc=nullptr;
+            const bool pending=std::any_of(pendingNativeEnhancers_.begin(),pendingNativeEnhancers_.end(),
+                [&owner](const auto& p){return p.owner==owner;});
+            if(proc&&!pending){
+                enhancer::Control::Ack orphan{};(void)proc->pollAck(orphan);
+            }
+            if(action=="nativeEnhancerSnapshot"){
+                const auto initial=args.getProperty("includePresets",{});
+                emitEnhancerReply("arMixBuiltinEnhancerSnapshot",request,proc!=nullptr,
+                    proc?enhancer::bridge::snapshot(*proc,initial.isBool()&&static_cast<bool>(initial)):juce::var{});
+                return;
+            }
+            enhancer::Control::Command cmd{};
+            if(proc&&!pending&&pendingNativeEnhancers_.capacity()<64)
+                pendingNativeEnhancers_.reserve(64);
+            const bool queued=proc&&!pending&&pendingNativeEnhancers_.size()<64&&!nativeShowBusy_&&!studioBackupBusy_&&
+                !engine_.independentClockActive()&&proc->stateSnapshotQuiescent()&&
+                enhancer::bridge::decodeCommand(args.getProperty("command",{}),*proc,cmd)&&proc->queue(cmd);
+            if(queued)pendingNativeEnhancers_.push_back({owner,request,proc->instance(),cmd.epoch,cmd.revision,juce::Time::getMillisecondCounter(),false});
+            emitEnhancerReply("arMixBuiltinEnhancerQueue",request,queued);
             return;
         }
 
@@ -12852,6 +13063,10 @@ private:
         servicePendingNativeComp();
         servicePendingNativeDucker();
         servicePendingNativeDeEzzer();
+        servicePendingNativeEnhancer();
+#if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
+        serviceLimiterWeb();
+#endif
         servicePendingNativeAntiNoiz();
         servicePendingNativeSonKu();
         servicePendingNativeHarmony();

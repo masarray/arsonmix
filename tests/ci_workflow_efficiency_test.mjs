@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
 import {classifyVocalHarmonyChanges} from '../scripts/vocal_harmony_ci_scope.mjs';
 // Native Actions path filters (not a legacy PR owner classifier) select lanes.
 
@@ -433,4 +434,20 @@ test('ImmerSIB P9/P102 automatic CI retains PCM tests but not repeated Windows b
     assert.match(source, /ref: \$\{\{ inputs\.expected_sha \|\| github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/);
     assert.match(win, /EXPECTED_SHA: \$\{\{ inputs\.expected_sha \|\| github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/);
   }
+});
+
+
+test('static GUI promotion independently proves exact full Chromium and preserves native gate',()=>{
+  assert.match(pages,/scripts\/promote_approved_gui\.py --out dist-pages/);
+  assert.match(read('scripts/build_cloudflare_pages.py'),/run_stage\(env, "scripts\/promote_approved_gui\.py"/);
+  execFileSync(process.platform==='win32'?'python':'python3', ['-m','unittest','discover','-s','scripts/tests','-p','test_approved_gui_promotion.py'],{stdio:'inherit'});
+});
+
+
+test('promotion-only main push passes exact static publisher path guard',()=>{
+  const guard=pages.split('\n').find(line=>line.trim().startsWith('README.md|'));
+  assert.ok(guard,'publisher first-parent path allowlist missing');
+  const allowed=guard.trim().replace(/\)$/, '').split('|');
+  for(const path of ['.github/workflows/pages-publish.yml','config/approved_gui_promotion.json','scripts/promote_approved_gui.py','scripts/build_cloudflare_pages.py','scripts/tests/test_approved_gui_promotion.py','tests/ci_workflow_efficiency_test.mjs','docs/CLOUDFLARE_PAGES_BUILD.md']) assert.ok(allowed.includes(path),path+' silently skips static publisher');
+  for(const path of ['src/Main.cpp','engine/device/AudioContinuityPolicy.h','web/bridge.js','site/preview-v2/index.html']) assert.ok(!allowed.includes(path),path+' must not use deployment-only path');
 });

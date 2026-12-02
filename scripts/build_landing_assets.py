@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import sys
 import json
+import re
 from hashlib import sha256
 ROOT = Path(__file__).resolve().parents[1]
 OUT = Path(sys.argv[1] if len(sys.argv)>1 else "dist-pages").resolve()
@@ -11,10 +12,19 @@ if not (OUT/"index.html").is_file() or not (OUT/"preview/index.html").is_file():
     raise SystemExit("Build approved Pages GUI before staging marketing assets")
 if OUT == ROOT or OUT == ROOT/"site":
     raise SystemExit("Unsafe landing asset output path")
-for name in ("landing.css","downloads.js","fx-detail.css"):
+for name in ("landing.css","downloads.js","fx-detail.css","showcase.js","site-design.css"):
     source=ROOT/"site"/name
     if not source.is_file(): raise SystemExit("Missing landing asset "+name)
     shutil.copyfile(source,OUT/name)
+# One local, upstream-pinned variable Inter font for public pages only.
+font_source = ROOT/"site/fonts/InterVariable.woff2"
+font_bytes = font_source.read_bytes()
+from hashlib import sha1
+if sha1(b"blob "+str(len(font_bytes)).encode()+b"\0"+font_bytes).hexdigest() != "5a8d3e72ad7ffb62af3b146e1b1f54ab5813a212":
+    raise SystemExit("Inter font provenance mismatch")
+(OUT/"fonts").mkdir(exist_ok=True)
+shutil.copyfile(font_source, OUT/"fonts/InterVariable.woff2")
+shutil.copyfile(ROOT/"web/assets/fonts/OFL-LICENSE-Inter.txt", OUT/"fonts/OFL-LICENSE-Inter.txt")
 # Serve the exact AGPL-3.0 source license locally. Marketing pages do not
 # navigate to GitHub UI, and the distributed license must be byte-identical
 # to the authoritative repository root LICENSE.
@@ -156,3 +166,30 @@ for name in native_files:
 shutil.copyfile(native_manifest_path, target_media / native_manifest_file)
 print("ARSONMIX_LANDING_ASSETS_STAGED",
       sum(p.stat().st_size for p in target_media.iterdir()))
+
+# Pinned upstream FactoryFX documentation capture; not installed host/PCM evidence.
+factory_capture = source_media / "factory-arsoncomp-full.png"
+factory_bytes = factory_capture.read_bytes()
+if (sha1(b"blob "+str(len(factory_bytes)).encode()+b"\0"+factory_bytes).hexdigest() != "600cb9b91ee9761d704904fe7aeb465fcb5769d9" or
+        factory_bytes[:8] != b"\x89PNG\r\n\x1a\n"):
+    raise SystemExit("ArSonComp upstream documentation capture provenance mismatch")
+shutil.copyfile(factory_capture, target_media / factory_capture.name)
+
+# Upstream documented v1.0.1 GUI, not an installed ArSonMix capture.
+verb_capture = source_media / "factory-arsonverb-v1.0.1.png"
+verb_bytes = verb_capture.read_bytes()
+if sha1(b"blob "+str(len(verb_bytes)).encode()+b"\0"+verb_bytes).hexdigest() != "34469e93150cc29affd4648f0e8668c55c753cdb":
+    raise SystemExit("ArSonVerb documentation capture provenance mismatch")
+shutil.copyfile(verb_capture,target_media/verb_capture.name)
+
+# Verified public product pixels imported from exact-checkout Chromium QA.
+academy_capture_manifest = source_media / "academy-editor-provenance.json"
+for rec in json.loads(academy_capture_manifest.read_text("utf-8"))["images"]:
+    name = rec["file"]
+    if not re.fullmatch(r"academy-editor-[a-z0-9-]+\.jpg", name):
+        raise SystemExit("Invalid Academy editor filename")
+    data = (source_media/name).read_bytes()
+    if len(data) != rec["bytes"] or sha256(data).hexdigest() != rec["sha256"] or data[:3] != b"\xff\xd8\xff":
+        raise SystemExit("Academy editor capture checksum mismatch: "+name)
+    shutil.copyfile(source_media/name,target_media/name)
+shutil.copyfile(academy_capture_manifest,target_media/academy_capture_manifest.name)

@@ -1,0 +1,134 @@
+[
+  {
+    "name": "native-echo-dry.wav",
+    "size": 192044,
+    "sha256": "4cf6d59aa9ff7df38f1a88b56daa2b4d3d0cf8ff8a87985eb2872734f1b4ffa5",
+    "source": "fd0060be1ea6e0287da93ca6acf4ffb59307a569",
+    "job": 141237875780,
+    "run": 46228197428,
+    "kind": "offline-core-pcm"
+  },
+  {
+    "name": "native-echo-wet.wav",
+    "size": 192044,
+    "sha256": "76998487847f1350bd8efb7e89c90c5b4b0f78d7ea9493447b86f0baf627f077",
+    "source": "fd0060be1ea6e0287da93ca6acf4ffb59307a569",
+    "job": 141237875780,
+    "run": 46228197428,
+    "kind": "offline-core-pcm"
+  },
+  {
+    "name": "native-compression-dry.wav",
+    "size": 96044,
+    "sha256": "2a3fd329ccfa66eee78213c16abf8bbe57b3a24c4e72e024d235148b594ea873",
+    "source": "fd0060be1ea6e0287da93ca6acf4ffb59307a569",
+    "job": 141237875924,
+    "run": 46228197428,
+    "kind": "offline-core-pcm"
+  },
+  {
+    "name": "native-compression-wet.wav",
+    "size": 96044,
+    "sha256": "1f377c9c338049f911b71d3e54348b2bb2b332a946989c1405aa38b3d904f3cb",
+    "source": "fd0060be1ea6e0287da93ca6acf4ffb59307a569",
+    "job": 141237875924,
+    "run": 46228197428,
+    "kind": "offline-core-pcm"
+  },
+  {
+    "name": "native-expansion-dry.wav",
+    "size": 96044,
+    "sha256": "76bff7e7f267085d8089deaaf3047f99e4b4966f374ac193bcd6d94e073cabbe",
+    "source": "fd0060be1ea6e0287da93ca6acf4ffb59307a569",
+    "job": 141237875978,
+    "run": 46228197428,
+    "kind": "offline-core-pcm"
+  },
+  {
+    "name": "native-expansion-wet.wav",
+    "size": 96044,
+    "sha256": "08beb66313d7a219d649c53aa2a4351acf70cfba958b26d88403ca3a57020628",
+    "source": "fd0060be1ea6e0287da93ca6acf4ffb59307a569",
+    "job": 141237875978,
+    "run": 46228197428,
+    "kind": "offline-core-pcm"
+  },
+  {
+    "name": "first-mix-walkthrough.webm",
+    "size": 73126,
+    "sha256": "871c61255ea7e6980aec2189e643646a0bcd9ec161865a93035bd16ad2efbc34",
+    "source": "82ee2a75b4b68e7afd6f2c36f3fb5c7f9103218f",
+    "job": 141238508361,
+    "run": 46228403960,
+    "kind": "actual-screenshot-slideshow",
+    "durationSeconds": 20
+  },
+  {
+    "name": "first-mix.smix",
+    "size": 8077,
+    "sha256": "7a1398d868907006d4b79b0ce7444afb22fb2c0a3a490754162c49d73ac55cc4",
+    "source": "fd0060be1ea6e0287da93ca6acf4ffb59307a569",
+    "job": 141237875975,
+    "run": 46228197428,
+    "kind": "native-windows-session-roundtrip",
+    "releaseQualification": {
+      "tag": "v0.5.0-alpha.33",
+      "source": "213d2a4b861cd592c41c3ce6a4b318bf347b9e7b",
+      "run": 46231008771,
+      "job": 141246562061,
+      "scope": "Windows source-tag native codec readFile and workspace reload; not installed binary or physical device FAT",
+      "sha256": "7a1398d868907006d4b79b0ce7444afb22fb2c0a3a490754162c49d73ac55cc4"
+    }
+  },
+  {
+    "name": "vocal-compressor.smix",
+    "size": 8132,
+    "sha256": "672e0f7fbad690a97ca77d87382bd4889e7ef5d75e291f378ee223362764d1b5",
+    "source": "fd0060be1ea6e0287da93ca6acf4ffb59307a569",
+    "job": 141237875975,
+    "run": 46228197428,
+    "kind": "native-windows-session-roundtrip",
+    "releaseQualification": {
+      "tag": "v0.5.0-alpha.33",
+      "source": "213d2a4b861cd592c41c3ce6a4b318bf347b9e7b",
+      "run": 46231008771,
+      "job": 141246562061,
+      "scope": "Windows source-tag native codec readFile and workspace reload; not installed binary or physical device FAT",
+      "sha256": "672e0f7fbad690a97ca77d87382bd4889e7ef5d75e291f378ee223362764d1b5"
+    }
+  },
+  {
+    "name": "wire-practice.webm",
+    "size": 221970,
+    "sha256": "c6cc73330cb22e71caf3cc6682a63699c7473bd2a669dd23b0dada9bc2b2f1a5",
+    "source": "a3963e4cf93795378a78a1506e1d6f77fc8009f4",
+    "run": 46231107056,
+    "job": 141246871446,
+    "kind": "actual-chromium-interaction",
+    "durationSeconds": 18.125,
+    "width": 1280,
+    "height": 686,
+    "chapters": [
+      {
+        "key": "preview",
+        "start": 0,
+        "end": 3.322
+      },
+      {
+        "key": "wire",
+        "start": 3.322,
+        "end": 5.666
+      },
+      {
+        "key": "patch",
+        "start": 5.666,
+        "end": 10.604
+      },
+      {
+        "key": "mute",
+        "start": 10.604,
+        "end": 18.125
+      }
+    ]
+  }
+]

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativeMasterLoudness.h"
+#include "MasterAnalysisQueue.h"
+#include "NativeInsertAnalysisSlot.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -11,52 +13,6 @@
 #include <thread>
 
 namespace armix::dsp {
-// Analysis-only SPSC queue. Never feeds a speaker, plugin or render clock.
-// One producer (device render), one consumer (analysis worker). Device
-// lifecycle changes the generation, never resets indices under the consumer.
-template<unsigned Capacity=512, int BlockFrames=256>
-class MasterAnalysisQueue final {
-public:
-    static_assert(Capacity>1 && (Capacity&(Capacity-1))==0);
-    static_assert(BlockFrames>0);
-    static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
-    struct Block {
-        std::uint64_t generation=0;
-        int channels=0,frames=0;
-        std::array<std::array<float,BlockFrames>,2> pcm{};
-    };
-    bool push(std::uint64_t generation,const float* const* pcm,int channels,int frames) noexcept {
-        if(channels<1 || channels>2 || frames<1 || frames>BlockFrames)return false;
-        const auto write=write_.load(std::memory_order_relaxed);
-        if(write-read_.load(std::memory_order_acquire)>=Capacity)return false;
-        auto& b=blocks_[write&(Capacity-1)];
-        b.generation=generation;b.channels=channels;b.frames=frames;
-        for(int c=0;c<channels;++c) {
-            if(pcm && pcm[c])std::copy_n(pcm[c],frames,b.pcm[c].data());
-            else std::fill_n(b.pcm[c].data(),frames,0.f);
-        }
-        write_.store(write+1,std::memory_order_release);
-        return true;
-    }
-    template<class Consume>
-    bool consume(Consume&& fn) noexcept {
-        const auto read=read_.load(std::memory_order_relaxed);
-        if(read==write_.load(std::memory_order_acquire))return false;
-        fn(static_cast<const Block&>(blocks_[read&(Capacity-1)]));
-        read_.store(read+1,std::memory_order_release);
-        return true;
-    }
-    unsigned pending() const noexcept {
-        const auto read=read_.load(std::memory_order_acquire);
-        const auto write=write_.load(std::memory_order_acquire);
-        return static_cast<unsigned>(std::min<std::uint64_t>(write-read,Capacity));
-    }
-private:
-    std::array<Block,Capacity> blocks_{};
-    alignas(64) std::atomic<std::uint64_t> write_{0};
-    alignas(64) std::atomic<std::uint64_t> read_{0};
-};
-
 // Exactly the previous meter algorithm, on a non-realtime worker. No
 // callback mutex, wake syscall, waiting, heap, DSP or UI notification.
 // A gap invalidates the whole integrated segment (no fake continuous LUFS).
@@ -73,19 +29,25 @@ public:
         unsigned pendingBlocks=0;
     };
     NativeMasterAnalysisTap() {
+        try {insert_=std::make_shared<NativeInsertAnalysisSlot>();} catch(...) {} // optional, never gates MAIN
         try {queue_=std::make_unique<Queue>();worker_=std::thread([this]{run();});available_=true;}
         catch(...) {available_=false;} // audio remains available without analysis
     }
     ~NativeMasterAnalysisTap() {
         stop_.store(true,std::memory_order_release);
         if(worker_.joinable())worker_.join();
+        if(insert_)insert_->setWorkerAvailable(false);
     }
     NativeMasterAnalysisTap(const NativeMasterAnalysisTap&)=delete;
     NativeMasterAnalysisTap& operator=(const NativeMasterAnalysisTap&)=delete;
 
+    std::shared_ptr<NativeInsertAnalysisSlot> insertAnalysis() const noexcept {return insert_;} // CONTROL only
+    NativeInsertAnalysisSlot* insertAnalysisRaw() const noexcept {return insert_.get();} // stable engine lifetime
+
     // Device lifecycle only, serialized with the render producer.
     // Low bit is the exact supported-rate flag; high bits are epoch.
     void prepare(double rate) noexcept {
+        if(insert_)insert_->prepare(rate);
         const auto old=generation_.load(std::memory_order_relaxed);
         const bool supported=std::isfinite(rate)&&std::abs(rate-48000.0)<=0.5;
         generation_.store(((old>>1)+1)*2+(supported?1:0),std::memory_order_release);
@@ -158,6 +120,7 @@ public:
 private:
     void run() noexcept {
         NativeMasterLoudness meter;
+        if(insert_)insert_->setWorkerAvailable(true);
         std::uint64_t current=0,frames=0;
         auto lastPublish=Clock::now(),lastProcessed=lastPublish;
         bool dirty=false;
@@ -197,9 +160,12 @@ private:
                 snapshot_=value;snapshotFrames_=frames;snapshotGeneration_=current;snapshotAt_=lastProcessed;
                 lastPublish=now;dirty=false;
             }
-            if(drained)std::this_thread::sleep_for(std::chrono::milliseconds((gen&1)?2:20));
+            // MAIN retains priority; one bounded insert batch shares this worker.
+            const bool insertPending=insert_&&insert_->service(now);
+            if(drained&&!insertPending)std::this_thread::sleep_for(std::chrono::milliseconds((gen&1)||(insert_&&insert_->active())?2:20));
         }
     }
+    std::shared_ptr<NativeInsertAnalysisSlot> insert_; // one shared admitted stream; no per-FX worker
     std::unique_ptr<Queue> queue_; // CONTROL preallocation; avoid a 1 MiB engine stack member
     std::atomic<std::uint64_t> generation_{0},gapGeneration_{0},dropped_{0},restarts_{0};
     std::atomic<bool> stop_{false};

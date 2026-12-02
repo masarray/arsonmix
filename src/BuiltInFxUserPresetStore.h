@@ -4,6 +4,7 @@
 #include "BoundedDataInput.h"
 #include "AntiNoizPortableSettings.h"
 #include "../engine/builtin_fx/vocal_delay/PortablePreset.h"
+#include "../engine/builtin_fx/LimiterCore.h"
 #include <juce_core/juce_core.h>
 #include <juce_cryptography/juce_cryptography.h>
 #include <algorithm>
@@ -34,11 +35,13 @@ public:
         if(catalog=="armix.builtin.channel-eq.v1")return "eq";
         if(catalog=="armix.builtin.graphic-eq31.v1")return "graphic-eq31";
         if(catalog=="armix.builtin.channel-compressor.v1")return "compressor";
+        if(catalog=="armix.builtin.limiter.v1")return "limiter";
         if(catalog=="armix.builtin.anti-noiz.v1")return "anti-noiz";
         if(catalog=="armix.builtin.arson-harmony.v1")return "harmonice";
         if(catalog=="armix.builtin.vocal-throw.v1")return "vocal-throw";
         if(catalog=="armix.builtin.vocal-delay.v2")return "vocal-delay";
         if(catalog=="armix.builtin.de-ezzer.v1")return "de-ezzer";
+        if(catalog=="armix.builtin.enhancer.v1")return "enhancer";
         if(catalog=="armix.builtin.vocal-reverb.v1")return "reverb-sis";
         return {};
     }
@@ -83,6 +86,12 @@ public:
 
     static bool validateSettings(const juce::String& catalog,const juce::var& settings) {
         if(!settings.isObject()||effectFolder(catalog).isEmpty())return false;
+        if(catalog=="armix.builtin.limiter.v1"){
+            if(!containsOnly(settings,{"gainDb","ceilingDb","releaseMs","style","autoRelease"})||
+                !number(settings,"gainDb",-12,18)||!number(settings,"ceilingDb",-24,0)||
+                !number(settings,"releaseMs",20,1000)||!integer(settings,"style",0,2)||!boolean(settings,"autoRelease"))return false;
+            return true;
+        }
         if(catalog=="armix.builtin.vocal-delay.v2") {
             armix::builtin_fx::vocal_delay::Parameters p{};
             return armix::builtin_fx::vocal_delay::PortablePreset::decode(settings,p);
@@ -107,6 +116,12 @@ public:
                 if(f<lo[i]||f>hi[i])return false;
             }
             return true;
+        }
+        if(catalog=="armix.builtin.enhancer.v1"){
+            return containsOnly(settings,{"amount","bass","body","detail","width","trimDb","smart"})&&
+                number(settings,"amount",0,1)&&number(settings,"bass",0,1)&&
+                number(settings,"body",0,1)&&number(settings,"detail",0,1)&&
+                number(settings,"width",0,1)&&number(settings,"trimDb",-12,6)&&boolean(settings,"smart");
         }
         if(catalog=="armix.builtin.de-ezzer.v1"){
             // Portable sound only; Power, rack bypass and audition stay with the live instance.

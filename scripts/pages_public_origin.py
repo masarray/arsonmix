@@ -5,7 +5,9 @@ Cloudflare-specific credentials. A custom domain uses / instead of /arsonmix/.
 """
 import json
 import re
+from html import unescape
 from public_fx_pages import FX_SLUGS, FX_PAGES, SCENES
+from public_academy import academy_routes, academy_images
 from urllib.parse import urlsplit
 from xml.sax.saxutils import escape
 
@@ -34,12 +36,20 @@ def normalize_public_url(value):
 
 
 def render_landing_metadata(html, public_url):
+    # Marketing copy belongs to the landing template, not the assembler.
+    # Require a single title and description without coupling build success
+    # to their wording. Existing canonical/JSON-LD still fails closed.
+    titles = re.findall(r"<title>([^<>]+)</title>", html)
+    descriptions = re.findall(r'<meta name="description" content="([^"]+)">', html)
+    if (len(titles) != 1 or not unescape(titles[0]).strip() or
+            len(descriptions) != 1 or not unescape(descriptions[0]).strip() or
+            re.search(r'<link\b[^>]*\brel=["\']canonical["\']', html, re.I)):
+        raise ValueError("Missing/duplicate landing title, description or canonical metadata")
+    title_tag = "<title>" + titles[0] + "</title>"
     replacements = (
         (OG_IMAGE, '<meta property="og:image" content="' + public_url + 'media/console-overview.jpg">'),
         (OG_URL, '<meta property="og:url" content="' + public_url + '">'),
-        ('  <title>ArSonMix — Free Open Source Digital Mixer for Windows</title>',
-         '  <link rel="canonical" href="' + public_url + '">\n'
-         '  <title>ArSonMix — Free Open Source Digital Mixer for Windows</title>'),
+        (title_tag, '<link rel="canonical" href="' + public_url + '">\n  ' + title_tag),
     )
     for old, new in replacements:
         if html.count(old) != 1:
@@ -55,9 +65,9 @@ def render_landing_metadata(html, public_url):
         "name": "ArSonMix",
         "url": public_url,
         "image": public_url + "media/console-overview.jpg",
-        "description": "Free open-source digital mixer for Windows live vocals, karaoke, streaming and instruments.",
+        "description": unescape(descriptions[0]),
         "applicationCategory": "MultimediaApplication",
-        "operatingSystem": "Windows 10, Windows 11",
+        "operatingSystem": "Windows, Linux, macOS",
         "license": public_url + "LICENSE.txt",
         "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
     }
@@ -77,14 +87,18 @@ def sitemap_xml(public_url):
     details = {page["slug"]: page for page in FX_PAGES}
     resources = [(public_url, ("console-overview.jpg", "console-routing.jpg",
                                 "console-faders.jpg")),
-                 (public_url + "preview/", ())]
+                 (public_url + "preview/", ()),
+                 (public_url + "id/", ("console-overview.jpg", "console-routing.jpg", "console-faders.jpg"))]
     for slug in FX_SLUGS:
         pics = [details[slug]["image"]]
         if slug == "immersib":
             pics.extend(filename for _, filename in SCENES)
         # The lead concert scene also appears in the 6-scene venue gallery.
         unique_pics = tuple(dict.fromkeys(pics))
-        resources.append((public_url + "effects/" + slug + "/", unique_pics))
+        for prefix in ("", "id/"):
+            resources.append((public_url + prefix + "effects/" + slug + "/", unique_pics))
+    learning_images = academy_images()
+    resources.extend((public_url + p, learning_images.get(p, ())) for p in academy_routes())
     lines = ['<?xml version="1.0" encoding="UTF-8"?>',
              '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
              'xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">']

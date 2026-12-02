@@ -127,3 +127,11 @@ must be actual JPEG bytes (not the landing HTML fallback) on both sites. Both
 `release-catalog.json` snapshots must agree on the official Windows tag,
 SHA-256 and URL. A green GitHub Pages deployment does not automatically prove
 Cloudflare production is current; the Cloudflare GitHub check is separate.
+
+## Deployment preflight (P0, 2026-11-29)
+
+PR fast UI now executes the same post-assembly staging and validation function as Cloudflare, in an isolated temporary distribution with existing synthetic release fixtures. It checks all three hydrated OS cards, source and built download contracts, public routes, Academy assets, and the single approved preview; tests never write fixtures into the deployable distribution. Production still uses the live verified release catalog and the previously approved network-only fallback, failing closed on invalid/unavailable data. Cloudflare logs identify each stage using `ARSONMIX_BUILD_STAGE`. Marketing copy must not be pinned in a deployment contract when an equivalent functional link/route can be checked. If the Cloudflare check is red, inspect the stage in its dashboard before declaring the deployment repaired; GitHub offline preflight is not a successful remote publish.
+
+## Independent qualified GUI promotion (29 Nov 2026)
+
+For an owner-approved GUI before native integration, a reviewed deployment-only PR on protected main may pin an exact same-repository source SHA, successful full Chromium run ID and live candidate manifest digests in `config/approved_gui_promotion.json`. Both hosts first build and verify the ordinary main site, then `scripts/promote_approved_gui.py` validates the exact completed full UI job, fetches the pinned source, runs its normal single-preview assembler and byte-provenance contract, and replaces only `/preview/`. Landing, download catalog, historical redirects and native release gates are untouched. No Windows compiler or installer is involved. Branch previews do not apply the production pin. Once the pinned source is an ancestor of main, the normal main GUI automatically resumes; if unrelated main source changes before integration, fail closed and reconcile the pin rather than mask changes. Keep main's protected merge checks unchanged. Remove the pin after native integration. Verify both production `/preview/build.json` manifests before closing.

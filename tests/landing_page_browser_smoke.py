@@ -72,30 +72,83 @@ def check_reflow(page):
     assert page.locator("#system-requirements").evaluate("el => el.scrollWidth <= el.clientWidth + 2")
 
 
+def check_inter(page):
+    result = page.evaluate("""async () => {
+        const faces = await document.fonts.load("600 16px Inter");
+        await document.fonts.ready;
+        return {loaded:faces.some(f=>f.family==="Inter" && f.status==="loaded"),
+                family:getComputedStyle(document.body).fontFamily,
+                requests:performance.getEntriesByType("resource")
+                    .filter(r=>r.name.endsWith("/fonts/InterVariable.woff2")).length};
+    }""")
+    assert result["loaded"] and result["family"].startswith("Inter"), result
+    assert result["requests"] >= 1, result
+
+
 def browser_check(page):
-    assert page.title() == "ArSonMix — Free Open Source Digital Mixer for Windows"
+    check_inter(page)
+    assert page.locator("#hero-download").evaluate("el => el.getBoundingClientRect().height >= 44")
+    assert page.locator("#hero-download").evaluate("el => parseFloat(getComputedStyle(el).borderRadius) >= 8")
+    assert page.locator(".visual-label").evaluate("el => getComputedStyle(el).display === 'flex'")
+    assert page.locator(".visual-foot").evaluate("el => getComputedStyle(el).display === 'flex'")
+    stage_top = page.locator(".app-shot").bounding_box()["y"]
+    if page.viewport_size["width"] >= 1280:
+        assert stage_top < 420, stage_top
+    elif page.viewport_size["width"] >= 390 and page.viewport_size["width"] <= 440:
+        assert stage_top < 540, stage_top
+    assert page.locator("#hero-download").evaluate("el => getComputedStyle(el).whiteSpace === 'nowrap'")
+    assert page.title() == "ArSonMix — Free and Open-Source Digital Mixer"
+    assert "Windows" not in page.locator(".hero-brand-detail").inner_text()
+    assert "Windows" not in page.locator(".availability-note").inner_text()
     assert page.locator("h1").count() == 1
     assert page.locator(".os-card").count() == 3
     requirements = page.locator("#system-requirements")
     assert requirements.is_visible()
-    assert requirements.locator("tbody tr").count() == 9
+    assert requirements.locator("tbody tr").count() == 8
     assert "4 GB" in requirements.inner_text() and "8 GB" in requirements.inner_text()
     assert requirements.locator("thead th").all_text_contents() == [
         "Component", "Minimum (estimated)", "Recommended"]
     assert "HDD or SSD" in requirements.inner_text()
-    assert "Hardware estimates have not yet been validated" in requirements.inner_text()
+    assert "Windows early access" in page.locator(".download-intro").inner_text()
+    assert "Sample rate and buffer size are configurable in Audio Setup" in requirements.inner_text()
+    assert "Audio setup" not in requirements.locator("tbody").inner_text()
+    assert "kHz" not in requirements.locator("tbody").inner_text()
     assert "no ssd required" not in page.locator("body").inner_text().lower()
     assert "Compact installer" in page.locator(".availability-note").inner_text()
     assert page.locator('.hero a[href="#system-requirements"]').is_visible()
     assert requirements.evaluate("el => el.scrollWidth <= el.clientWidth + 2")
-    assert requirements.evaluate("el => el.getBoundingClientRect().bottom <= document.querySelector('.os-grid').getBoundingClientRect().top")
+    assert requirements.evaluate("el => document.querySelector('.os-grid').getBoundingClientRect().bottom <= el.getBoundingClientRect().top")
 
     assert page.locator(".app-shot img").count() == 1
-    assert page.locator(".gallery img").count() == 3
+    # A desktop product theatre must reserve substantially more width for the real mixer.
+    if page.viewport_size["width"] >= 1280:
+        assert page.locator(".app-shot").bounding_box()["width"] >= 1000
+    viewer = page.locator("#showcase-viewer")
+    assert not viewer.is_visible()
+    opener = page.locator(".app-shot")
+    opener.click()
+    assert viewer.is_visible()
+    assert page.locator("#showcase-count").inner_text() == "1 / 3"
+    assert page.locator("#showcase-title").inner_text() == "Mixing console"
+    page.locator("#showcase-image").evaluate("img => img.decode()")
+    assert page.locator("#showcase-image").evaluate("img => img.naturalWidth == 1920")
+    page.keyboard.press("ArrowRight")
+    assert page.locator("#showcase-title").inner_text() == "WIRE routing & input gain"
+    viewer.locator('[data-viewer-step="1"]').click()
+    assert page.locator("#showcase-count").inner_text() == "3 / 3"
+    assert viewer.locator('[data-viewer-step="1"]').is_disabled()
+    assert page.locator("#showcase-original").get_attribute("href").endswith("/media/console-faders.jpg")
+    page.keyboard.press("Escape")
+    assert not viewer.is_visible()
+    assert opener.evaluate("el => document.activeElement === el")
+    page.locator('.gallery a[data-showcase="routing"]').click()
+    assert page.locator("#showcase-count").inner_text() == "2 / 3"
+    viewer.locator(".viewer-close").click()
+    assert not viewer.is_visible()
+    assert page.locator(".gallery img").count() == 2
     hero_image = page.locator(".app-shot img")
     assert hero_image.get_attribute("srcset").count(" 960w") == 1
     assert hero_image.get_attribute("srcset").count(" 1440w") == 1
-    assert page.locator(".gallery-large img").get_attribute("srcset")
     assert page.locator(".gallery-pair img").first.get_attribute("srcset")
     hero_image.evaluate("img => img.decode()")
     # With width-descriptor srcset, naturalWidth is density-corrected CSS px,
@@ -104,25 +157,17 @@ def browser_check(page):
     assert hero_image.evaluate(
         "img => /\\/media\\/console-overview(?:-(?:960|1440))?\\.jpg$/.test("
         "new URL(img.currentSrc).pathname)")
-    # Public conversion path: authentic rack image, six described FX, first
-    # sound guide, and one-click feedback, on desktop AND phone.
-    assert page.locator("#effects .fx-list article").count() == 8
-    assert page.locator("#effects .fx-list article a[href^='./effects/']").count() == 8
-    assert page.locator("#effects .fx-visual img").count() == 1
-    # The effect image is intentionally lazy-loaded; bring it into the
-    # viewport before checking decoded bytes rather than racing Chromium.
-    assert (ROOT / "dist-pages/media/console-routing.jpg").is_file(), (
-        "Stage actual marketing assets before starting Chromium"
-    )
-    rack = page.locator("#effects .fx-visual img")
-    rack.scroll_into_view_if_needed()
-    page.wait_for_function(
-        "() => {const img=document.querySelector('#effects .fx-visual img'); return img && img.complete && img.naturalWidth>0;}",
-        timeout=15000,
-    )
+    # Exactly one image-led, described link per effect.
+    cards = page.locator("#effects .fx-gallery-card")
+    assert cards.count() == 8
+    assert page.locator("#effects .fx-kind").count() == 8
+    assert page.locator("#effects .fx-benefit").count() == 8
+    assert len(set(cards.evaluate_all("els => els.map(e=>e.href)"))) == 8
+    assert page.locator('#effects img[src*="fx-editor-8d-sonku.jpg"]').count() == 1
     gallery = page.locator("#fx-gallery .fx-gallery-card")
     assert gallery.count() == 6
     assert page.locator("#fx-gallery img").count() == 6
+    assert page.locator('.fx-explore-bar a[href="./effects/#fx-library"]').is_visible()
     native_hero = page.locator("#fx-native-gallery .fx-gallery-card")
     assert native_hero.count() == 2
     assert page.locator("#fx-native-scenes").count() == 0
@@ -133,7 +178,9 @@ def browser_check(page):
         editor.scroll_into_view_if_needed()
         editor.evaluate("img => img.decode()")
         assert editor.evaluate("img => img.complete && img.naturalWidth >= 937")
-    assert "DSP OFFLINE" in page.locator("#effects").inner_text()
+    assert "DSP OFFLINE" in page.locator("#fx-native-gallery img").last.get_attribute("alt")
+    assert "DSP OFFLINE" not in page.locator("#effects").inner_text()
+    assert "you may encounter bugs" not in page.locator("#download").inner_text()
     for editor in page.locator("#fx-gallery img").all():
         editor.scroll_into_view_if_needed()
         editor.evaluate("img => img.decode()")
@@ -141,7 +188,13 @@ def browser_check(page):
     assert page.locator("#getting-started .step-grid article").count() == 3
     assert page.locator("#feedback").count() == 1
     assert page.locator('a[href="#effects"]').count() >= 2
-    assert page.locator('a[href="#getting-started"]').count() >= 1
+    assert page.locator('a[href="./learn/"]').count() >= 1
+    assert page.locator('#getting-started a[href="./learn/quick-start/"]').is_visible()
+    assert page.locator('.top-nav a[href="./learn/"]').is_visible()
+    assert page.locator('.top-nav a[href="./help/"]').is_visible()
+    assert page.locator('.journey > a').count() == 4
+    assert page.locator('.learn-bridge-path > a').count() == 4
+    assert page.locator('.learn-bridge a[href="./id/learn/"]').is_visible()
     assert page.locator('a[href="#feedback"]').count() >= 1
     assert page.locator(
         'a[href="https://github.com/masarray/arsonmix/issues/new?template=01_bug_report.yml"]'
@@ -192,6 +245,8 @@ def main():
                     for reflow_width in (320, 360, 768, 960, 1024, 1051, 1180, 1280):
                         page.set_viewport_size({"width": reflow_width, "height": 900})
                         check_reflow(page)
+                        assert page.locator(".top-nav a").count() == 5
+                        assert all(link.is_visible() for link in page.locator(".top-nav a").all())
                     page.set_viewport_size({"width": width, "height": height})
                 for slug, scene_count in (("8d-sonku", 0), ("immersib", 6), ("guitar-fx", 0)):
                     detail = browser.new_page(
@@ -199,6 +254,7 @@ def main():
                         reduced_motion="reduce")
                     response = detail.goto(site + "effects/" + slug + "/", wait_until="networkidle")
                     assert response.status == 200, (slug, response.status)
+                    check_inter(detail)
                     assert detail.locator("h1").count() == 1
                     assert detail.locator("link[rel=canonical]").count() == 1
                     assert detail.locator('script[type="application/ld+json"]').count() == 1
@@ -213,6 +269,193 @@ def main():
                     assert detail.evaluate(
                         "document.documentElement.scrollWidth - innerWidth") <= 2, slug
                     detail.close()
+                academy = browser.new_page(viewport={"width":width,"height":height})
+                academy_errors = []
+                academy.on("pageerror", lambda error: academy_errors.append(str(error)))
+                assert academy.goto(site+"learn/").status == 200
+                check_inter(academy)
+                assert academy.locator(".visual-lesson").count() == 3
+                for shot in academy.locator(".visual-lesson img").all():
+                    shot.scroll_into_view_if_needed()
+                    assert shot.evaluate("el => el.complete && el.naturalWidth > 0") or shot.evaluate("el => el.decode().then(()=>el.naturalWidth>0)")
+                assert academy.locator("h1").inner_text() == "ArSonMix Academy"
+                academy.locator("#query").fill("microphone")
+                academy.wait_for_function("document.querySelectorAll('#search-results li').length > 0")
+                assert "results" in academy.locator("#search-status").inner_text()
+                academy.locator("#query").fill("zzznomatch")
+                academy.wait_for_function("document.querySelector('#search-status').textContent.startsWith('No results')")
+                academy.locator("#query").fill("gain")
+                academy.wait_for_function("document.querySelectorAll('#search-results li').length > 0")
+                assert academy.locator("#search-results a").first.is_visible()
+                assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                academy.locator(".start .primary").click()
+                assert academy.url.endswith("/learn/quick-start/")
+                assert academy.locator("h1").inner_text() == "Your first mix"
+                assert academy.locator(".lesson-nav a[rel=next]").get_attribute("href").endswith("learn/audio-fundamentals/")
+                assert academy.locator(".lesson-nav a[rel=prev]").get_attribute("href").endswith("guide/audio-setup/")
+                academy.locator(".search-disclosure summary").click()
+                academy.locator("#query").fill("output matrix")
+                academy.wait_for_function("document.querySelectorAll('#search-results li').length > 0")
+                assert academy.locator("#search-results a").first.get_attribute("href").endswith("guide/output-matrix/")
+                academy.locator("#query").press("Enter")
+                assert academy.locator("#search-results a").first.evaluate("e => e === document.activeElement")
+                academy.locator("#query").focus()
+                academy.locator("#query").press("Escape")
+                assert not academy.locator("#query").is_visible()
+                checkpoint = academy.locator(".flow-lab details").first
+                assert checkpoint.count() == 1 and not checkpoint.locator("p").is_visible()
+                checkpoint.locator("summary").focus()
+                checkpoint.locator("summary").press("Enter")
+                assert checkpoint.locator("p").is_visible()
+                assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                zoom = academy.locator(".screen-zoom")
+                zoom.scroll_into_view_if_needed()
+                assert zoom.locator("img").evaluate("el => el.decode().then(()=>el.naturalWidth>0)")
+                assert academy.locator(".screen-legend li").count() == 4
+                zoom.click()
+                assert academy.locator(".academy-viewer").is_visible()
+                assert academy.locator(".academy-viewer img").evaluate("el => el.decode().then(()=>el.naturalWidth>0)")
+                academy.keyboard.press("Escape")
+                assert not academy.locator(".academy-viewer").is_visible()
+                assert zoom.evaluate("el => document.activeElement === el")
+                academy.locator(".language-link").click()
+                assert academy.url.endswith("/id/learn/quick-start/")
+                assert academy.locator("html").get_attribute("lang") == "id"
+                assert academy.locator("h1").inner_text() == "Mix pertama Anda"
+                academy.locator(".search-disclosure summary").click()
+                academy.locator("#query").fill("output matrix")
+                academy.wait_for_function("document.querySelectorAll('#search-results li').length > 0")
+                assert academy.locator("#search-results a").first.get_attribute("href").endswith("id/guide/output-matrix/")
+                academy.locator("#query").press("Escape")
+                assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                assert not academy_errors, academy_errors
+                academy.screenshot(path="academy-"+label+".png",full_page=True,animations="disabled")
+                academy.goto(site+"id/learn/quick-start/")
+                video = academy.locator("#visual-walkthrough video")
+                assert video.evaluate("""async e => {
+                    e.preload='metadata'; e.load();
+                    await new Promise((resolve,reject)=>{
+                        if(e.readyState>=1)resolve();
+                        else {e.addEventListener('loadedmetadata',resolve,{once:true});e.addEventListener('error',reject,{once:true});}
+                    });
+                    return e.videoWidth===640 && e.videoHeight===360 && Math.abs(e.duration-20)<.1;
+                }""")
+                assert video.locator('track[default][srclang="id"]').count()==1
+                assert academy.locator('#sample-session a[download]').evaluate("""async a=>{
+                    const r=await fetch(a.href); const j=await r.json();
+                    return r.ok && j.logicalOnly===true && j.master.mute===true && j.outputs.active===0;
+                }""")
+                for slug in ("compressor","anti-noiz","vocal-delay"):
+                    academy.goto(site+"id/guide/fx-"+slug+"/")
+                    for audio in academy.locator('audio[src*="native-"]').all():
+                        assert audio.evaluate("""async e=>{
+                            e.preload='metadata';e.load();
+                            await new Promise((resolve,reject)=>{
+                                if(e.readyState>=1)resolve();
+                                else {e.addEventListener('loadedmetadata',resolve,{once:true});e.addEventListener('error',reject,{once:true});}
+                            });
+                            return Math.abs(e.duration-3)<.1;
+                        }""")
+                academy.goto(site+"id/guide/wire-routing/")
+                wire_video=academy.locator("#wire-practice-video video")
+                assert wire_video.evaluate("""async e=>{
+                    e.preload='metadata';e.load();
+                    await new Promise((resolve,reject)=>{
+                        if(e.readyState>=1)resolve();
+                        else {e.addEventListener('loadedmetadata',resolve,{once:true});e.addEventListener('error',reject,{once:true});}
+                    });
+                    return e.videoWidth===1280 && e.videoHeight===686 && Math.abs(e.duration-18.125)<.2;
+                }""")
+                assert wire_video.locator('track[default][srclang="id"]').count()==1
+                for slug in ("reverb-sis-return","vocal-delay-return"):
+                    academy.goto(site+"id/guide/fx-"+slug+"/")
+                    assert academy.locator('.screen-zoom img').evaluate("el=>el.decode().then(()=>el.naturalWidth>0)")
+                    assert academy.locator('.screen-zoom').get_attribute("href").endswith("academy-editor-"+slug+".jpg")
+                academy.goto(site+"learn/")
+                assert academy.locator("#practice-media a").count()==6
+                assert academy.locator(".path-item").count() == 6
+                academy.locator("#path-first-mix summary").click()
+                assert academy.locator("#path-first-mix ol li").count() == 6
+                assert academy.locator("#path-first-mix ol li").first.is_visible()
+                academy.locator("#path-first-mix summary").click()
+                for shot in academy.locator(".start-visual img,.visual-lesson img").all():
+                    shot.scroll_into_view_if_needed()
+                    assert shot.evaluate("el=>el.decode().then(()=>el.naturalWidth>0)")
+                academy.evaluate("window.scrollTo(0,0)")
+                academy.screenshot(path="academy-home-"+label+".png",full_page=True,animations="disabled")
+                academy.goto(site+"learn/#path-routing")
+                assert academy.locator("#path-routing").evaluate("e=>e.open")
+                assert academy.locator("#path-routing li").count() == 7
+                academy.goto(site+"id/workflows/tiktok-live/")
+                assert academy.locator(".flow-lab details").count() == 4
+                assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                academy.locator(".flow-lab summary").last.click()
+                assert academy.locator(".flow-lab details").last.locator("p").is_visible()
+                academy.screenshot(path="academy-workflow-"+label+".png",full_page=True,animations="disabled")
+                academy.goto(site+"guide/")
+                assert academy.locator(".fx-manual-grid .visual-lesson").count() == 17
+                assert academy.locator(".fx-jump a").count() == 6
+                assert academy.evaluate("document.querySelector('#mixer-guide').offsetTop < document.querySelector('#fx-library').offsetTop")
+                for shot in academy.locator(".fx-manual-grid img").all():
+                    shot.scroll_into_view_if_needed()
+                    assert shot.evaluate("el => el.decode().then(()=>el.complete && el.naturalWidth>0)")
+                academy.locator('.fx-jump a[href="#fx-factory"]').click()
+                assert academy.url.endswith("#fx-factory")
+                academy.locator('.guide-jump a[href="#fx-library"]').click()
+                assert academy.url.endswith("#fx-library")
+                assert academy.locator(".conceptual-art").count() == 0
+                assert academy.locator(".fx-manual-grid img").count() == 17
+                assert academy.locator(".factory-group .visual-lesson").count() == 3
+                assert academy.locator(".fx-library-group").count() == 6
+                academy.locator('.fx-manual-grid a[href$="guide/fx-auto-ducker/"]').click()
+                assert academy.locator("#control-reference").is_visible()
+                assert academy.locator(".signal-diagram").is_visible()
+                academy.goto(site+"guide/")
+                assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                for shot in academy.locator(".fx-manual-grid img").all():
+                    shot.scroll_into_view_if_needed()
+                    assert shot.evaluate("el => el.decode().then(()=>el.complete && el.naturalWidth>0)")
+                assert academy.locator(".fx-manual-grid .lesson-art").evaluate_all("els=>new Set(els.map(e=>Math.round(e.getBoundingClientRect().height))).size===1")
+                academy.evaluate("window.scrollTo(0,0)")
+                academy.screenshot(path="academy-fx-"+label+".png",full_page=True,animations="disabled")
+                academy.goto(site+"id/guide/output-matrix/")
+                assert academy.locator("h1").inner_text() == "Memahami Output Matrix"
+                assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                academy.goto(site+"workflows/mix-minus/")
+                assert academy.locator(".signal-branch").count() == 2
+                assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                for lab_route,reading,expected,selector,value,changed in (
+                        ("learn/mixing-basics/","out","-15 dBFS","#lab-gain","12","-9 dBFS"),
+                        ("guide/fx-compressor/","gr","9 dB","#lab-ratio","2","6 dB"),
+                        ("guide/fx-channel-eq/","center","-6 dB","#lab-gain","6","6 dB"),
+                        ("guide/fx-anti-noiz/","out","-50 dBFS","#lab-ratio","3","-60 dBFS"),
+                        ("guide/fx-auto-ducker/","out","-21 dBFS","#lab-depth","6","-18 dBFS"),
+                        ("guide/fx-reverb-sis/","level","-30 dB","#lab-rt","4","-15 dB"),
+                        ("guide/fx-vocal-delay/","ms","500 ms","#lab-bpm","60","1000 ms"),
+                        ("guide/channels/","left","50 %","#lab-pan","100","0 %"),
+                        ("learn/audio-fundamentals/","out","-6 dBFS","#lab-phase","180","-90 dBFS"),
+                        ("help/audio-latency/","ms","2.7 ms","#lab-rate","64000","2 ms"),
+                        ("guide/sends-on-faders/","post","-36 dBFS","#lab-fader","0","-24 dBFS")):
+                    academy.goto(site+lab_route)
+                    assert academy.locator(".lab-interactive").is_visible()
+                    output = academy.locator('[data-reading="'+reading+'"]')
+                    assert output.inner_text() == expected, (lab_route, output.inner_text())
+                    initial = academy.locator(".lab-curve").get_attribute("d") + str(academy.locator(".lab-point").get_attribute("cx")) + str(academy.locator(".lab-point").get_attribute("cy"))
+                    academy.locator(selector).fill(value)
+                    assert output.inner_text() == changed
+                    assert academy.locator(".lab-curve").get_attribute("d") + str(academy.locator(".lab-point").get_attribute("cx")) + str(academy.locator(".lab-point").get_attribute("cy")) != initial
+                    academy.locator(".lab-reset").click()
+                    assert output.inner_text() == expected
+                    assert academy.locator("#practice .practice-steps li").count() >= 3
+                    assert academy.locator(".practice-download a[download]").count() == 1
+                    if lab_route in ("guide/fx-compressor/","guide/fx-anti-noiz/","guide/fx-vocal-delay/"):
+                        assert academy.locator("audio[controls][preload=none]").count() == 4
+                        assert academy.locator("audio[autoplay]").count() == 0
+                    assert academy.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                    assert not academy_errors, academy_errors
+                    academy.locator("#learning-lab").scroll_into_view_if_needed()
+                    academy.locator("#learning-lab").screenshot(path="academy-lab-"+lab_route.strip("/").split("/")[-1]+"-"+label+".png",animations="disabled")
+                academy.close()
                 # Both mocked API sources are unavailable; the build-time
                 # verified HTML must retain its approved direct asset links.
                 seeded = page.locator(".os-card[data-release-tag]").count()
@@ -223,6 +466,8 @@ def main():
                 else:
                     assert "Downloads are being prepared" in page.locator("#release-summary").inner_text()
                 assert not errors, errors
+                page.evaluate("window.scrollTo(0,0)")
+                page.screenshot(path="landing-hero-" + label + ".png", animations="disabled")
                 page.screenshot(path="landing-v1-" + label + ".png",
                                 full_page=True, animations="disabled")
                 page.close()
@@ -233,6 +478,10 @@ def main():
                                     java_script_enabled=False)
             nojs.goto(site)
             check_release_navigation(nojs)
+            assert nojs.locator(".app-shot").get_attribute("href") == "./media/console-overview.jpg"
+            assert not nojs.locator("#showcase-viewer").is_visible()
+            assert nojs.locator('.journey a[href="./workflows/karaoke/"]').is_visible()
+            assert nojs.locator('.learn-bridge a[href="./learn/"]').is_visible()
             verified = nojs.locator(".os-card[data-release-tag]").count()
             assert verified == nojs.locator(".os-card.is-available").count()
             # Unhydrated source HTML intentionally has inert #download
@@ -245,6 +494,41 @@ def main():
                 if link.get_attribute("href") == "#download":
                     assert link.get_attribute("aria-disabled") == "true"
             assert nojs.locator(".os-state").filter(has_text="NOT PUBLISHED").count() == 0
+            nojs.goto(site+"id/")
+            assert nojs.locator("html").get_attribute("lang") == "id"
+            assert nojs.locator(".os-card[data-release-tag]").count() == verified
+            assert nojs.locator('a[data-release-link][href^="https://github.com/masarray/arsonmix/releases/download/"]').count() == verified
+            assert nojs.locator('a[href="./effects/"]').count() >= 1
+            nojs.goto(site+"id/effects/compressor/")
+            assert nojs.locator("html").get_attribute("lang") == "id"
+            assert nojs.locator(".detail-preview img").count() == 1
+            for prefix in ("","id/"):
+                nojs.goto(site+prefix+"learn/quick-start/")
+                assert nojs.locator('#visual-walkthrough video[controls][preload="none"]').count()==1
+                assert nojs.locator('#visual-walkthrough video track[kind="captions"]').count()==2
+                assert nojs.locator('#sample-session a[download][href$="first-mix.smix"]').count()==1
+                nojs.goto(site+prefix+"guide/fx-compressor/")
+                assert nojs.locator('#sample-session a[download][href$="vocal-compressor.smix"]').count()==1
+                assert nojs.locator('audio[controls][preload=none]').count()==4
+            nojs.goto(site+"guide/fx-compressor/")
+            assert nojs.locator(".lab-example").is_visible()
+            assert not nojs.locator(".lab-interactive").is_visible()
+            assert nojs.locator("#practice").is_visible()
+            nojs.goto(site+"learn/")
+            nojs.locator("#path-first-mix summary").click()
+            assert nojs.locator("#path-first-mix ol li").first.is_visible()
+            nojs.locator("#path-first-mix ol li").first.locator("a").click()
+            assert nojs.url.endswith("/guide/installation/")
+            assert nojs.locator(".lesson-nav a[rel=next]").is_visible()
+            nojs.goto(site+"learn/quick-start/")
+            nojs.locator(".search-disclosure summary").click()
+            assert nojs.locator(".search noscript a").is_visible()
+            assert nojs.locator(".screen-zoom").get_attribute("href").endswith("media/console-overview.jpg")
+            nojs.locator(".flow-lab summary").first.click()
+            assert nojs.locator(".flow-lab details").first.locator("p").is_visible()
+            assert nojs.locator("h1").inner_text() == "Your first mix"
+            assert nojs.locator("article section").count() >= 3
+            assert nojs.locator(".related a").count() >= 3
             nojs.close()
 
             def entry(suffix):
@@ -275,6 +559,27 @@ def main():
             assert page.locator("#release-summary").inner_text().startswith(
                 "Ready to download")
             page.close()
+            for viewport in ({"width": 1366, "height": 768}, {"width": 390, "height": 844}):
+                localized = browser.new_page(viewport=viewport, locale="id-ID", timezone_id="Asia/Jakarta")
+                localized.route(DOWNLOAD_PATTERN, lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps(valid)))
+                localized.route(LIVE_PATTERN, lambda route: route.fulfill(status=200, content_type="application/json", body="[]"))
+                localized.goto(site)
+                localized.wait_for_url("**/id/")
+                assert localized.locator("html").get_attribute("lang") == "id"
+                localized.wait_for_function("document.querySelectorAll('.os-card.is-available').length === 3")
+                assert localized.locator("#release-summary").inner_text().startswith("Siap diunduh")
+                assert localized.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                localized.screenshot(path="landing-id-"+str(viewport["width"])+".png",full_page=True,animations="disabled")
+                localized.locator(".locale-switch").click()
+                localized.wait_for_url("**/?lang=en")
+                localized.goto(site)
+                assert localized.locator("html").get_attribute("lang") == "en"
+                localized.goto(site+"id/effects/")
+                assert localized.locator(".fx-manual-grid .visual-lesson").count() == 17
+                localized.goto(site+"id/effects/immersib/")
+                assert localized.locator(".detail-preview img").evaluate("e=>e.decode().then(()=>e.naturalWidth>0)")
+                assert localized.evaluate("document.documentElement.scrollWidth-innerWidth") <= 2
+                localized.close()
             browser.close()
     finally:
         server.shutdown()
