@@ -7,7 +7,7 @@
  const pageSize=10;
  const palette=Object.freeze(["#00e1bc","#ffc420","#00dbb8","#ff793d","#ff7036","#ff6e41","#ff8035","#ff753a","#ffd314","#ff2b7f","#ff282d","#1cc1ff","#a270f2","#72d86d","#ffb718","#4a9eff","#ff66a3","#5cd6ff","#b4dd66","#db9cff"]);
  // Preserved per-slot defaults above; picker is an independent curated catalogue.
- const swatches=Object.freeze(["#ff303d","#ff8740","#ffd52b","#a9e538","#25d878","#00e1bc","#19bfff","#4c79ff","#df286e","#bf6330","#b6a11f","#65842a","#167c49","#00868c","#246fba","#5941bd","#ff9bae","#ffc697","#fff0a3","#d0edac","#a1ebce","#a4dff1","#aebaff","#d8baff","#f43be2","#a23c8b","#822c42","#a17345","#806f4e","#f2f0eb","#a5aeb9","#535b65"]);
+ const swatches=Object.freeze(["#ff303d","#ff8740","#ffd52b","#a9e538","#25d878","#00e1bc","#19bfff","#4c79ff","#df286e","#bf6330","#b6a11f","#65842a","#167c49","#00868c","#246fba","#5941bd","#ff9bae","#ffc697","#fff0a3","#30b090","#a4dff1","#aebaff","#b080e0","#a020f0","#f43be2","#a23c8b","#822c42","#2020f0","#908090","#f2f0eb","#a5aeb9","#535b65"]);
  const validColor=v=>typeof v==="string"&&(v===""||/^#[0-9a-f]{6}$/i.test(v));
  const colorFor=(p,i)=>validColor(p?.color)&&p.color?p.color:palette[i];
  const rgb=color=>[1,3,5].map(i=>parseInt(color.slice(i,i+2),16)).join(" ");

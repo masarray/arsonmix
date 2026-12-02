@@ -46,3 +46,13 @@ const glyphs=JSON.parse(renderer.match(/const glyphs=Object\.freeze\((\{[\s\S]*?
 assert.deepEqual(Object.keys(glyphs),vm.icons);assert.equal(new Set(Object.values(glyphs)).size,32);
 for(const name of vm.icons){const chosen=vm.accept(empty,{...state,pads:state.pads.map((p,i)=>i===0?{...p,icon:name}:p)});assert.equal(chosen.pads[0].icon,name);}
 assert.equal(vm.accept(empty,{...state,pads:state.pads.map((p,i)=>i===0?{...p,icon:"invalid-icon"}:p)}),empty);
+
+// Prevent near-duplicate swatches, not only identical hex. OKLab Euclidean
+// distance is a perceptual spacing heuristic (not a color-vision guarantee).
+const oklab=hex=>{
+  const [r,g,b]=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);
+  const l=Math.cbrt(.4122214708*r+.5363325363*g+.0514459929*b),m=Math.cbrt(.2119034982*r+.6806995451*g+.1073969566*b),s=Math.cbrt(.0883024619*r+.2817188376*g+.6299787005*b);
+  return [.2104542553*l+.7936177850*m-.0040720468*s,1.9779984951*l-2.4285922050*m+.4505937099*s,.0259040371*l+.7827717662*m-.8086757660*s];
+};
+const labs=vm.swatches.map(oklab);
+for(let i=0;i<labs.length;i++)for(let j=0;j<i;j++)assert.ok(Math.hypot(...labs[i].map((v,k)=>v-labs[j][k]))>=.075,vm.swatches[i]+" too close to "+vm.swatches[j]);

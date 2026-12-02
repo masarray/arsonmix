@@ -327,7 +327,8 @@ def exercise(browser,out,evidence,width,height):
     assert page.locator(".sp-menu [title]").count()==0
     assert page.locator(".sp-icons button").count()==32
     assert page.locator(".sp-icons button[aria-pressed=true]").count()==1
-    assert page.locator(".sp-menu").evaluate("e=>getComputedStyle(e).fontFamily.startsWith('Inter')")
+    assert page.locator(".sp-icons button").first.evaluate("e=>getComputedStyle(e).fontFamily.includes('ArSonMix Inter')")
+    assert page.locator(".sp-menu").evaluate("e=>getComputedStyle(e).fontFamily.includes('ArSonMix Inter')")
     assert page.locator(".sp-menu").evaluate("e=>{const r=e.getBoundingClientRect();return r.right<=innerWidth&&r.bottom<=innerHeight&&r.left>=0&&r.top>=0}")
     page.screenshot(path=str(evidence/f"mixer-icon-picker-{width}.png"))
     page.get_by_role("button",name="guitar",exact=True).click()
