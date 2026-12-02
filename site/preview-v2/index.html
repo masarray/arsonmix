@@ -104,7 +104,7 @@
         <div class="rail-cell fader" title="Level and meter">dB</div>
         <div class="rail-cell footer" title="Track labels"><small>▦</small></div>
       </aside>
-      <div class="tracks-viewport" id="viewport" tabindex="0" aria-label="Visible channel bank; use upper arrow buttons for more channels"><div class="tracks" id="tracks"></div><svg id="wireLayer" class="routing-wire-overlay" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"></svg></div>
+      <div class="tracks-viewport" id="viewport" tabindex="0" aria-label="Visible channel bank; use upper arrow buttons for more channels"><div class="tracks" id="tracks"></div><svg id="wireLayer" class="routing-wire-overlay" aria-hidden="true" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg"></svg></div>
       <div id="master"></div>
     </section>
     <div id="channelIdentity" class="channel-identity" role="dialog" aria-label="Edit channel name icon and color" hidden>
@@ -1683,7 +1683,7 @@ function wireLegendHtml(focus,routes){
 function wireJackRect(button){
  if(!button)return null;
  const dot=button.querySelector?.(button.classList.contains('wire-node-out')?'.wire-pin':'.wire-arrow');
- return (dot||button).getBoundingClientRect?.()||null;
+ return dot?.getBoundingClientRect?.()||null;
 }
 /* One pair of short MAIN-colored stubs is a projection of ONE real edgeId. */
 /* One accepted CH→MAIN edge is represented by two local cable fragments.
@@ -1710,6 +1710,7 @@ function paintMainWireFragment(strip,edge,isMain){
   layer=document.createElementNS('http://www.w3.org/2000/svg','svg');
   layer.setAttribute('class','wire-main-fragment');
   layer.setAttribute('aria-hidden','true');
+  layer.setAttribute('preserveAspectRatio','none');
   section.appendChild(layer);
  }
  const bounds=layer.getBoundingClientRect();

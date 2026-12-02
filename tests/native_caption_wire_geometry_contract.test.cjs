@@ -249,16 +249,24 @@ let drawn=9, required=9, width=800, hidden=false;
 let renderCount=0, wireCount=0;
 const raf=[], events=new Map(), docEvents=new Map();
 const node={clientWidth:width,clientHeight:600};
+const root={style:{getPropertyValue:()=>String(drawn)},addEventListener:(name,handler)=>docEvents.set(name,handler)};
+const oldConnector={},newConnector={};let geometryTargets=[oldConnector];
+const observed=new Set(),observeCalls=[],unobserveCalls=[];
 const dom={
  get hidden(){return hidden;},
  getElementById:()=>{node.clientWidth=width;return node;},
- querySelector:()=>({style:{getPropertyValue:()=>String(drawn)}}),
+ querySelector:()=>root,
+ querySelectorAll:()=>geometryTargets,
  addEventListener:(name,handler)=>docEvents.set(name,handler)
 };
 const browser={addEventListener:(name,handler)=>events.set(name,handler)};
 const motion={token:7,key:'stale-edge',offset:3};
 const changed={graph:0,cancelled:0,captureReleased:0};
-class FakeResizeObserver{constructor(handler){this.handler=handler}observe(){}}
+class FakeResizeObserver{
+ constructor(handler){this.handler=handler}
+ observe(el){assert.ok(!observed.has(el),'no redundant observation');observed.add(el);observeCalls.push(el);}
+ unobserve(el){assert.ok(observed.delete(el),'only retire observed elements');unobserveCalls.push(el);}
+}
 const sandbox={
  document:dom,window:browser,ResizeObserver:FakeResizeObserver,
  wireGesture:null,faderGesture:null,wireSuppressClick:false,
@@ -269,6 +277,13 @@ const sandbox={
  renderWireRouting:()=>{wireCount++;assert.equal(sandbox.wireFragmentGeometryDirty,true);sandbox.wireFragmentGeometryDirty=false;}
 };
 vm.runInNewContext(page.slice(begin,end),sandbox,{filename:'wire-reflow-runtime.js'});
+assert.ok(observed.has(oldConnector),'rendered connectors must be observed');
+const firstObserveCount=observeCalls.length;
+sandbox.refreshWireGeometryTargets();
+assert.equal(observeCalls.length,firstObserveCount,'stable layout must not rebind observers');
+geometryTargets=[newConnector];sandbox.refreshWireGeometryTargets();
+assert.ok(!observed.has(oldConnector)&&observed.has(newConnector),'bank remount replaces connector observation');
+assert.deepEqual(unobserveCalls,[oldConnector],'detached connector released exactly once');
 const frame=()=>{assert.equal(raf.length,1);raf.shift()();};
 events.get('resize')();events.get('resize')();
 frame();

@@ -1443,9 +1443,11 @@ def verify_performance_monitor(page,out):
     assert "Profiling" in monitor.locator("[data-perf-note]").inner_text()
     assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuenow")=="15"
     count=page.evaluate("()=>window.__actions.length")
-    emit(page,"arMixPerformanceCheck",{"requestId":cmd["requestId"],"state":"COMPLETE","data":data})
+    paired={**data,"seconds":10.1,"pairedBenchmark":True,"baselineInterval":{"seconds":10.06},"activeInterval":{"seconds":10.1},"captureStatus":"PAIRED_BENCHMARK"}
+    emit(page,"arMixPerformanceCheck",{"requestId":cmd["requestId"],"state":"COMPLETE","data":paired})
     assert page.evaluate("()=>window.__actions.length")==count
     assert copy_report.is_enabled()
+    assert "OFF 10.1s / ON 10.1s" in monitor.locator("[data-perf-note]").inner_text()
     assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuenow")=="20"
     assert copy_report.inner_text()=="Copy Report"
     assert monitor.locator("[data-perf-bench]").inner_text()=="Run Benchmark"

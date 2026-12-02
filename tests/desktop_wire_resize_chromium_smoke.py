@@ -119,11 +119,22 @@ def main():
             page.wait_for_timeout(100)
             assert_pinned(page, "overlay restored")
             page.locator('.section-rail [data-section="send"]').click()
-            assert page.locator("#wireLayer path.wire-outgoing-line").count()==0
+            page.wait_for_function("()=>!document.querySelector('#wireLayer path.wire-outgoing-line')")
             page.locator('.section-rail [data-section="send"]').click()
             page.wait_for_function("()=>!!document.querySelector('#wireLayer path.wire-outgoing-line')")
             assert_pinned(page, "WIRE re-expanded")
             page.screenshot(path="wire-geometry-reexpanded.png")
+
+            # Exercise a real CSS zoom change without assuming a viewport origin.
+            page.locator("html").evaluate("el=>el.style.zoom='1.10'")
+            page.evaluate("()=>window.dispatchEvent(new Event('resize'))")
+            page.wait_for_function("()=>{const s=document.querySelector('#wireLayer');return Math.abs(s.viewBox.baseVal.width-s.getBoundingClientRect().width)<.01}")
+            assert_pinned(page, "zoom 110%")
+            page.screenshot(path="wire-geometry-zoom110.png")
+            page.locator("html").evaluate("el=>el.style.zoom=''")
+            page.evaluate("()=>window.dispatchEvent(new Event('resize'))")
+            page.wait_for_function("()=>{const s=document.querySelector('#wireLayer');return Math.abs(s.viewBox.baseVal.width-s.getBoundingClientRect().width)<.01}")
+            assert_pinned(page, "zoom restored")
 
             # Start an OUT gesture, then force a bank remount via narrow resize.
             # The pointer-capture owner gets detached; the gesture must be

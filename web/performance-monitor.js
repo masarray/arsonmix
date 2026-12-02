@@ -50,6 +50,8 @@ function mount(host,options){
    q("[data-perf-summary]").textContent=(d.config?.scopeLabel||(target.channelId?"Selected target":"All FX"))+" · misses "+fmt(c.over,0)+" · "+metric(d.seconds," s");
    const benchmarking=mode==="benchmark",recording=mode==="live",busy=benchmarking||recording,baseline=root.dataset.state==="BASELINE";
    const duration=Number.isFinite(d.seconds)?fmt(d.seconds,1)+"s":"";
+   const matched=Number.isFinite(d.baselineInterval?.seconds)&&Number.isFinite(d.activeInterval?.seconds);
+   const benchmarkDuration=matched?"OFF "+fmt(d.baselineInterval.seconds,1)+"s / ON "+fmt(d.activeInterval.seconds,1)+"s":"OFF unavailable / ON "+(duration||"—");
    const copy=q("[data-perf-copy]");
    copy.disabled=copyPending||busy||!(c.calls>0)||!completed;
    copy.textContent="Copy Report";
@@ -58,14 +60,14 @@ function mount(host,options){
    const elapsed=Number.isFinite(d.phaseElapsed)?Math.max(0,Math.min(10,d.phaseElapsed)):0;
    const phaseOn=d.phaseOn===true||root.dataset.state==="OBSERVING";
    const limit=benchmarking||resultKind==="benchmark"?20:60;
-   const observed=benchmarking?(baseline?elapsed:phaseOn?10+elapsed:0):completed&&resultKind==="benchmark"?20:Math.min(60,Math.max(0,Number(d.seconds)||0));
+   const observed=benchmarking?(baseline?elapsed:phaseOn?10+elapsed:0):completed&&resultKind==="benchmark"?(matched?20:Math.min(10,Math.max(0,Number(d.seconds)||0))):Math.min(60,Math.max(0,Number(d.seconds)||0));
    progress.setAttribute("aria-valuemax",String(limit));
    progress.setAttribute("aria-valuenow",String(observed));
    progress.firstElementChild.style.width=(observed/limit*100)+"%";
    if(recording)q("[data-perf-note]").textContent=finishPending?"Finalizing report…":"Recording · "+fmt(observed,1)+"/60 s";
    if(completed&&!copyPending){
      const result=resultKind==="benchmark"?"Benchmark":d.captureStatus==="EARLY_STOP"?"Early stop":"Report";
-     q("[data-perf-note]").textContent=result+" · "+duration+(root.dataset.state==="COPIED"?" · copied":root.dataset.state==="COPY_FAILED"?" · copy failed, retry":" · ready");
+     q("[data-perf-note]").textContent=result+" · "+(resultKind==="benchmark"?benchmarkDuration:duration)+(root.dataset.state==="COPIED"?" · copied":root.dataset.state==="COPY_FAILED"?" · copy failed, retry":" · ready");
    }
    const phase=baseline?(d.baselineWaiting?"Waiting for verified render":"1/2 · Baseline · profiler OFF"):phaseOn?"2/2 · Profiling · ON":"Starting benchmark";
    if(benchmarking){
@@ -119,7 +121,7 @@ function mount(host,options){
  function accept(m){
    if(closed||!m?.requestId||![request,completed].includes(m.requestId))return;
    const s=m.state;if(completed&&(!copyPending||!["COPIED","COPY_FAILED","UNAVAILABLE"].includes(s)))return;
-   if(completed&&s==="UNAVAILABLE"){copyPending=false;state("COPY_FAILED");paint();return;}
+   if(completed&&s==="UNAVAILABLE"){stopBenchmarkTimeout();copyPending=false;state("COPY_FAILED");paint();return;}
    if(m.data&&Array.isArray(m.data.rows))data=m.data;
    else if(!completed&&!["BASELINE","COLLECTING","OBSERVING"].includes(s))data=null;
    if(s==="COPIED"||s==="COMPLETE"||s==="COPY_FAILED"){
@@ -136,7 +138,9 @@ function mount(host,options){
  q("[data-perf-bench]").onclick=()=>start(true);
  q("[data-perf-stop]").onclick=()=>{if(mode!=="live"||finishPending||!request)return;finishPending=true;paint();send("performanceFinish",request);};
  q("[data-perf-cancel]").onclick=()=>{if(mode==="inactive")return;stop();mode="inactive";data=null;state("STOPPED");paint();renderAssistant();};
- q("[data-perf-copy]").onclick=()=>{const id=completed;if(!id||copyPending||mode!=="inactive")return;copyPending=true;paint();send("performanceCopy",id);};
+ q("[data-perf-copy]").onclick=()=>{const id=completed;if(!id||copyPending||mode!=="inactive")return;copyPending=true;paint();
+   benchmarkTimeout=setTimeout(()=>{if(closed||!copyPending||completed!==id)return;copyPending=false;state("COPY_FAILED");paint();},5000);
+   send("performanceCopy",id);};
  function selectScope(t){
    const key=JSON.stringify([t?.workspaceGeneration??"",t?.channelId||"",t?.instanceId||""]);
    if(scopeKey===key)return;

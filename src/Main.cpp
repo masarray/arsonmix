@@ -5540,7 +5540,8 @@ private:
         obj->setProperty("cpu",performanceCpu_);obj->setProperty("systemCpu",performanceSystemCpu_);obj->setProperty("ram",performanceRam_);
         obj->setProperty("availableRam",performanceAvailableRam_);obj->setProperty("xrunEnd",state.getProperty("backendXrunCount",{}));
         if(done){
-            obj->setProperty("captureStatus",job.benchmark?"PAIRED_BENCHMARK":job.stopRequested&&elapsed<60000u?"EARLY_STOP":"COMPLETED_60S");
+            const bool matchedBenchmark=!data.getProperty("baselineInterval",{}).isVoid()&&!data.getProperty("activeInterval",{}).isVoid();
+            obj->setProperty("captureStatus",job.benchmark?(matchedBenchmark?"PAIRED_BENCHMARK":"BENCHMARK_UNPAIRED"):job.stopRequested&&elapsed<60000u?"EARLY_STOP":"COMPLETED_60S");
             const auto request=job.request;
             if(!callback.isVoid()){performanceCompletedJob_=job;performanceCompletedData_=data;}
             performanceJob_.reset();
