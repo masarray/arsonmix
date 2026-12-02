@@ -3318,6 +3318,12 @@ public:
         return dryRoutingLab_.latencyCheckGraph(ep,rev,source);
     }
     auto& latencyObservation() noexcept {return dryRoutingLab_.latencyObservation();}
+    juce::var performanceRows(std::uint64_t ep,std::uint64_t rev,std::uint64_t token,bool paths=false) const {
+        return dryRoutingLab_.performanceRows(ep,rev,token,paths);
+    }
+    juce::var performanceCallback(std::uint64_t token) const {
+        return LiveDryRoutingLab::performanceStats(performanceCallback_.snapshot(token));
+    }
     LiveDryRoutingLab::NativeBusResult convertNativeReverbReturn(std::uint64_t ep,
             std::uint64_t revision,std::uint64_t roster,armix::mixer::ChannelId source,
             std::size_t slot,const juce::String& token) {
@@ -5006,6 +5012,7 @@ private:
     // Audio-thread-only timestamp and cheap atomically published counters.
     // No log writes, allocations, locks or WebView interactions in callback.
     armix::rt::RealtimeHealthHistogram realtimeHistogram_;
+    armix::rt::PerformanceObservation performanceCallback_;
     std::atomic<std::uint64_t> lastCallbackUs_ {0}, worstCallbackUs_ {0};
     std::atomic<std::uint64_t> slowCallbacks_ {0}, overBudgetCallbacks_ {0};
     std::atomic<std::uint64_t> callbackGaps_ {0}, worstCallbackGapUs_ {0};
@@ -5648,7 +5655,7 @@ private:
                 dryRoutingLab_.renderedNativeRevision():0;
             // Fade-out receipt is visible only after hardware/tap PCM is processed.
             busPatchEnvelope_.acknowledge(patchFade);
-            recordRenderTiming(beginUs,periodUs,outputLease.epoch,pressureRevision);
+            recordRenderTiming(beginUs,periodUs,outputLease.epoch,pressureRevision,nativePcm&&routed&&!probePermit);
             return;
         }
         // The only remaining stereo renderer is DIAGNOSTIC. It may emit
@@ -5819,7 +5826,7 @@ private:
     // Same two timestamps and atomic updates, but account for the final
     // physical clearing and meter publication in every measured render.
     void recordRenderTiming(std::uint64_t beginUs,double periodUs,
-            std::uint64_t epoch=0,std::uint64_t revision=0) noexcept {
+            std::uint64_t epoch=0,std::uint64_t revision=0,bool profileNative=false) noexcept {
         const auto endUs=clockMicros();
         if(endUs<beginUs){renderPressure_.breakSequence();cadence_.breakSequence();return;}
         const auto elapsedUs = endUs - beginUs;
@@ -5827,6 +5834,11 @@ private:
         lastCallbackUs_.store (elapsedUs, std::memory_order_relaxed);
         publishMax (worstCallbackUs_, elapsedUs);
         realtimeHistogram_.observe (elapsedUs, periodUs);
+        if(profileNative){
+            const auto token=armix::rt::PerformanceObservation::active();
+            if(token&&std::isfinite(periodUs)&&periodUs>0.)
+                performanceCallback_.observe(token,elapsedUs*1000,static_cast<std::uint64_t>(periodUs*1000.));
+        }
         if (static_cast<double> (elapsedUs) > periodUs * 0.80)
             slowCallbacks_.fetch_add (1, std::memory_order_relaxed);
         if (static_cast<double> (elapsedUs) > periodUs)

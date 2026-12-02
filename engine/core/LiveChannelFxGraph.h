@@ -7,6 +7,7 @@
 #include "ImmerSIBIdlePolicy.h"
 #include "FxTimingSampler.h"
 #include "FxWorkloadEvidence.h"
+#include "PerformanceObservation.h"
 #include "FxLifecyclePolicy.h"
 #include <chrono>
 #include <stdexcept>
@@ -83,6 +84,8 @@ public:
         bool processFaulted() const noexcept {return exceptions.load(std::memory_order_acquire)!=0;}
         armix::rt::FxTimingSampler processTiming;
         armix::rt::FxWorkloadEvidence workloadEvidence;
+        armix::rt::PerformanceObservation performanceObservation;
+        double performanceNsPerFrame=0.;
         // Lease-local: survives MOVE and accepted graph revisions, not a new DSP owner.
         bool nativeExactIdleAdmitted=false; // explicit native processor contract
         bool immerseIdleAdmitted=false; // CONTROL only, exact trusted native identity
@@ -138,6 +141,9 @@ public:
             midi.ensureSize(1024);
             processTiming.seed(static_cast<std::uint32_t>(instanceId.hashCode()));
             workloadEvidence.prepare(processor?processor->getSampleRate():0.);
+            const double profileRate=processor?processor->getSampleRate():0.;
+            if(std::isfinite(profileRate)&&profileRate>=8000.&&profileRate<=384000.)
+                performanceNsPerFrame=1.e9/profileRate;
             bypassFade.prepare(false,processor?processor->getSampleRate():48000.0,0);
             if(processor){
                 nativeControl=dynamic_cast<RealtimeNativeFxControl*>(processor.get());
@@ -340,6 +346,7 @@ public:
             dspSleeping.store(false,std::memory_order_relaxed);
             const bool sampled=processTiming.shouldSample();
             const bool silentInput=sampled&&armix::rt::exactSilentStereo(left,right,samples);
+            const auto profileToken=armix::rt::PerformanceObservation::active();
             const auto dspStart=std::chrono::steady_clock::now();
             bool dspOk=true;
             try {
@@ -361,6 +368,9 @@ public:
             const auto ns=static_cast<std::uint64_t>(std::max<std::int64_t>(0,
                 std::chrono::duration_cast<std::chrono::nanoseconds>(duration).count()));
             workloadEvidence.observe(ns,samples);
+            // Reuse existing inclusive host interval, never worker CPU.
+            if(profileToken&&performanceNsPerFrame>0.)
+                performanceObservation.observe(profileToken,ns,static_cast<std::uint64_t>(performanceNsPerFrame*samples));
             if(sampled){
                 processTiming.record(ns,static_cast<unsigned>(samples),fullyBypassed);
                 if(dspOk)workloadEvidence.observeSilence(silentInput&&

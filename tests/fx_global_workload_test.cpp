@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../engine/core/FxWorkloadEvidence.h"
+#include "../engine/core/PerformanceObservation.h"
+#include <chrono>
 #include "../engine/core/FxLifecyclePolicy.h"
 #include <limits>
 #include "../engine/core/FxBypassEnvelope.h"
@@ -161,6 +163,29 @@ static void lifecycle(){
     e.prepare(96000.);s=e.snapshot();
     assert(s.validRate&&s.calls==0&&s.overBudget==0&&s.worstPermille==0&&s.silenceObserved==0);
 }
-int main(){workload();windows();history();lifecycle();
+static void performanceObservation(){
+    using P=armix::rt::PerformanceObservation;
+    P a,b;assert(!P::active()&&!a.snapshot(0).coherent);
+    auto token=P::begin();assert(token&&!P::begin());
+    for(int i=0;i<100;++i)a.observe(token,i<95?10000:i<99?30000:250000,100000);
+    auto s=a.snapshot(token);assert(s.coherent&&s.calls==100&&s.totalNs==1320000&&s.budgetNs==10000000&&s.over==1);
+    assert(s.p95Ns==10000&&s.p99Ns==32000&&s.peakNs==250000);
+    assert(!b.snapshot(token).coherent);
+    P::stop(token);a.observe(token,1,100);assert(a.snapshot(token).calls==100);
+    const auto next=P::begin();assert(next!=token);a.observe(next,7000,10000);
+    assert(!a.snapshot(token).coherent&&a.snapshot(next).calls==1);
+    P::stop(next);
+    constexpr int n=1000000;
+    using Clock=std::chrono::steady_clock;
+    auto start=Clock::now();
+    for(int i=0;i<n;++i)a.observe(P::active(),10000,100000);
+    const auto idle=std::chrono::duration<double,std::nano>(Clock::now()-start).count()/n;
+    const auto active=P::begin();start=Clock::now();
+    for(int i=0;i<n;++i)a.observe(P::active(),10000,100000);
+    const auto enabled=std::chrono::duration<double,std::nano>(Clock::now()-start).count()/n;
+    assert(a.snapshot(active).calls==n);P::stop(active);
+    std::printf("PERFORMANCE_OBSERVATION_PASS idle_ns=%.2f enabled_ns=%.2f storage_bytes=%zu\n",idle,enabled,sizeof(P));
+}
+int main(){performanceObservation();workload();windows();history();lifecycle();
     std::puts("PASS: 42000 latent blocks, 128 lifecycle combinations, silence/overload/reset, frame-weighted windows and advisory ranking");
 }

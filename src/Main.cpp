@@ -5068,6 +5068,136 @@ private:
     std::optional<LoopbackJob> loopbackJob_;
     std::future<LiveAudioEngine::Loopback::Result> loopbackAnalysis_;
 
+    // Bounded native performance observation; never an audio control action.
+    struct PerformanceJob {
+        juce::String request,identity;
+        std::uint64_t token=0,epoch=0,revision=0,workspace=0;
+        juce::uint32 started=0;bool benchmark=false,muted=false;
+        juce::var config;
+    };
+    std::optional<PerformanceJob> performanceJob_;
+    juce::var performanceCpu_,performanceRam_,performanceAvailableRam_;
+    void emitPerformance(const juce::String& request,const juce::String& state,const juce::var& data={}) {
+        if(!browser_.loaded)return;
+        auto v=std::make_unique<juce::DynamicObject>();
+        v->setProperty("requestId",request);v->setProperty("state",state);v->setProperty("data",data);
+        browser_.emitEventIfBrowserIsVisible("arMixPerformanceCheck",juce::var(v.release()));
+    }
+    void stopPerformance(const juce::String& reason) {
+        if(!performanceJob_)return;
+        const auto request=performanceJob_->request;
+        armix::rt::PerformanceObservation::stop(performanceJob_->token);
+        performanceJob_.reset();emitPerformance(request,reason);
+    }
+    bool performanceScopeCurrent(const PerformanceJob& job) {
+        return job.workspace==workspaceGeneration_&&!deviceApply_.busy()&&!nativeShowBusy_&&
+            !studioBackupBusy_&&!mixerSessionWorker_.busy()&&!automaticDriverLifecycleBlocked()&&!loopbackJob_&&
+            engine_.directRouteAuthorized()&&engine_.nativeTopologyMatches(job.epoch,job.revision)&&
+            engine_.isOutputMuted()==job.muted;
+    }
+    void requestPerformance(const juce::var& args,const juce::String& action) {
+        const auto request=args.getProperty("requestId",{}).toString();
+        if(request.isEmpty()||request.length()>64)return;
+        if(action=="performanceStop"){
+            if(performanceJob_&&performanceJob_->request==request)stopPerformance("STOPPED");
+            return;
+        }
+        PerformanceJob job;job.request=request;
+        using armix::console::approvedNativeId;
+        if(!approvedNativeId(args.getProperty("deviceEpoch",{}),job.epoch)||
+           !approvedNativeId(args.getProperty("graphRevision",{}),job.revision)||
+           !approvedNativeId(args.getProperty("workspaceGeneration",{}),job.workspace))
+            return emitPerformance(request,"UNAVAILABLE");
+        job.muted=engine_.isOutputMuted();
+        if(!performanceScopeCurrent(job))return emitPerformance(request,"UNAVAILABLE");
+        const auto rows=engine_.performanceRows(job.epoch,job.revision,0);
+        if(rows.isVoid())return emitPerformance(request,"UNAVAILABLE");
+        stopPerformance("STOPPED");job.identity=rows.getProperty("identity",{}).toString();
+        job.benchmark=action=="performanceBenchmark";
+        const auto status=engine_.status();
+        auto config=std::make_unique<juce::DynamicObject>();
+        for(const char* key:{"driver","device","rate","buffer","activeInputMaskHex","activeOutputMaskHex","inputDevice","outputDevice","backendXrunMeaning"})
+            config->setProperty(juce::Identifier(key),status.getProperty(juce::Identifier(key),{}));
+        config->setProperty("build",ARMIX_BUILD_SOURCE_SHA);
+        config->setProperty("version",juce::JUCEApplication::getInstance()->getApplicationVersion());
+        config->setProperty("cpu",juce::SystemStats::getCpuModel());
+        config->setProperty("graphRevision",juce::String(std::to_string(job.revision)));
+        config->setProperty("outputMuted",job.muted);
+        config->setProperty("parameterFingerprint","UNAVAILABLE");
+        config->setProperty("xrunStart",status.getProperty("backendXrunCount",{}));
+        job.config=juce::var(config.release());
+        if(!performanceScopeCurrent(job))return emitPerformance(request,"UNAVAILABLE");
+        job.token=armix::rt::PerformanceObservation::begin();
+        if(!job.token)return emitPerformance(request,"UNAVAILABLE");
+        job.started=juce::Time::getMillisecondCounter();
+        performanceJob_=std::move(job);emitPerformance(request,"COLLECTING");
+    }
+    static juce::String performanceReport(const juce::var& data) {
+        const auto fmt=[](const juce::var& x){return x.isVoid()?juce::String("UNAVAILABLE"):juce::String(static_cast<double>(x),2);};
+        juce::String report="ARSONMIX — PERFORMANCE CHECK v1\nObserved live workload; not standardized benchmark or physical RTL.\n";
+        const auto cfg=data.getProperty("config",{});
+        report<<"Build: "<<cfg.getProperty("version",{}).toString()<<" / "<<cfg.getProperty("build",{}).toString()<<"\nCPU: "<<cfg.getProperty("cpu",{}).toString()<<"\n";
+        report<<"Device: "<<cfg.getProperty("driver",{}).toString()<<" / "<<cfg.getProperty("device",{}).toString()<<" · "<<cfg.getProperty("rate",{}).toString()<<" Hz / "<<cfg.getProperty("buffer",{}).toString()<<" frames\n";
+        report<<"Capture: "<<cfg.getProperty("inputDevice",{}).toString()<<" · Playback: "<<cfg.getProperty("outputDevice",{}).toString()<<" · masks "<<cfg.getProperty("activeInputMaskHex",{}).toString()<<"/"<<cfg.getProperty("activeOutputMaskHex",{}).toString()<<" · graph "<<cfg.getProperty("graphRevision",{}).toString()<<" · muted "<<cfg.getProperty("outputMuted",{}).toString()<<"\n";
+        report<<"Window: "<<fmt(data.getProperty("seconds",{}))<<" s; process CPU/RAM latest 1 Hz samples, not window averages.\n";
+        report<<"Process CPU %: "<<fmt(data.getProperty("cpu",{}))<<" | working set MiB: "<<fmt(data.getProperty("ram",{}))<<" | available system MiB: "<<fmt(data.getProperty("availableRam",{}))<<"\n";
+        const auto c=data.getProperty("callback",{});
+        report<<"Callback calls "<<fmt(c.getProperty("calls",{}))<<" | avg/P95/P99/peak us "<<fmt(c.getProperty("avgUs",{}))<<"/"<<fmt(c.getProperty("p95Us",{}))<<"/"<<fmt(c.getProperty("p99Us",{}))<<"/"<<fmt(c.getProperty("peakUs",{}))<<" | RT load % "<<fmt(c.getProperty("loadPct",{}))<<" | deadline misses "<<fmt(c.getProperty("over",{}))<<"\n";
+        report<<"Driver XRuns start/end: "<<fmt(cfg.getProperty("xrunStart",{}))<<"/"<<fmt(data.getProperty("xrunEnd",{}))<<" ("<<cfg.getProperty("backendXrunMeaning",{}).toString()<<")\n";
+        report<<"FX | channel | instance | state | calls | avg/P95/P99/peak us | approximate RT budget % | declared samples | channel→MAIN calculated samples | host scratch bytes\n";
+        const auto rows=data.getProperty("rows",{});
+        if(const auto* list=rows.getArray())for(const auto& row:*list){
+            const auto s=row.getProperty("stats",{});
+            report<<row.getProperty("name",{}).toString()<<" | "<<row.getProperty("channel",{}).toString()<<" | "<<row.getProperty("instance",{}).toString()<<" | "<<row.getProperty("state",{}).toString()<<" | "<<fmt(s.getProperty("calls",{}))<<" | "<<fmt(s.getProperty("avgUs",{}))<<"/"<<fmt(s.getProperty("p95Us",{}))<<"/"<<fmt(s.getProperty("p99Us",{}))<<"/"<<fmt(s.getProperty("peakUs",{}))<<" | "<<fmt(s.getProperty("loadPct",{}))<<" | "<<row.getProperty("declaredSamples",{}).toString()<<" | "<<fmt(row.getProperty("mainFirst",{}))<<"–"<<fmt(row.getProperty("mainLast",{}))<<" | "<<fmt(row.getProperty("hostScratchBytes",{}))<<"\n";
+        }
+        if(bool(data.getProperty("legacyExternalUnsupported",false)))report<<"Legacy external rack per-instance coverage UNAVAILABLE.\n";
+        report<<"Percentiles are conservative bucket ceilings. Host processBlock inclusive elapsed, not worker CPU; snapshots are not simultaneous, never sum rows as callback load. Bypass may still process; no samples means unavailable. System CPU/GPU/per-plugin memory and worker CPU unsupported. Path samples are pre-rack to MAIN, not incremental FX latency. Parameter fingerprint unavailable; A/B compatibility not asserted.\n";
+        return report;
+    }
+    void servicePerformance(const juce::var& state) {
+        if(!performanceJob_)return;
+        const auto& job=*performanceJob_;
+        if(!performanceScopeCurrent(job))return stopPerformance("CONFIGURATION_CHANGED");
+        const auto elapsed=juce::Time::getMillisecondCounter()-job.started;
+        const bool done=elapsed>=(job.benchmark?10000u:60000u);
+        if(!done&&timerTicks_%3!=0)return;
+        // Freeze observation before the final snapshot. An already executing
+        // invocation may complete at the boundary; no waiting on the callback.
+        if(done)armix::rt::PerformanceObservation::stop(job.token);
+        auto data=engine_.performanceRows(job.epoch,job.revision,job.token,done);
+        if(data.isVoid()||data.getProperty("identity",{}).toString()!=job.identity)
+            return stopPerformance("CONFIGURATION_CHANGED");
+        auto callback=engine_.performanceCallback(job.token);
+        auto* obj=data.getDynamicObject();
+        const double budget=static_cast<double>(callback.getProperty("budgetUs",0.));
+        if(auto* c=callback.getDynamicObject();c&&budget>0.){
+            const double load=100.*static_cast<double>(callback.getProperty("totalUs",0.))/budget;
+            c->setProperty("loadPct",load);c->setProperty("headroomPct",100.-load);
+        }
+        auto rows=data.getProperty("rows",{});
+        if(auto* list=rows.getArray()){
+            for(auto& row:*list){
+                auto stats=row.getProperty("stats",{});
+                if(auto* s=stats.getDynamicObject();s&&budget>0.)
+                    s->setProperty("loadPct",100.*static_cast<double>(stats.getProperty("totalUs",0.))/budget);
+            }
+            std::sort(list->begin(),list->end(),[](const juce::var& a,const juce::var& b){
+                return static_cast<double>(a.getProperty("stats",{}).getProperty("totalUs",-1.))>
+                    static_cast<double>(b.getProperty("stats",{}).getProperty("totalUs",-1.));
+            });
+        }
+        obj->setProperty("rows",rows);obj->setProperty("config",job.config);
+        obj->setProperty("callback",callback);obj->setProperty("seconds",elapsed/1000.);
+        obj->setProperty("cpu",performanceCpu_);obj->setProperty("ram",performanceRam_);
+        obj->setProperty("availableRam",performanceAvailableRam_);obj->setProperty("xrunEnd",state.getProperty("backendXrunCount",{}));
+        if(done){
+            const auto request=job.request;const bool copy=job.benchmark&&!callback.isVoid();
+            performanceJob_.reset();
+            if(copy)juce::SystemClipboard::copyTextToClipboard(performanceReport(data));
+            emitPerformance(request,copy?"COPIED":callback.isVoid()?"NO_SAMPLES":"COMPLETE",data);
+        }else emitPerformance(job.request,"OBSERVING",data);
+    }
+
     using LatencyObservation=armix::mixer::GraphLatencyObservation;
     struct LatencyCheckJob {
         juce::String request,key,signature;
@@ -10775,6 +10905,8 @@ private:
         }
         if(action=="fxRackFile")return chooseFxRackFile(args);
         if(action=="fxRackFileReadback")return readFxRackFileResult(args);
+        if(action=="performanceStart"||action=="performanceBenchmark"||action=="performanceStop")
+            return requestPerformance(args,action);
         if(action=="latencyCheckRead"||action=="latencyCheckCopy"||
            action=="latencyCheckMeasure"||action=="latencyCheckCancel")
             return requestLatencyCheck(args,action);
@@ -16617,6 +16749,7 @@ private:
         (void)persistSecondaryPreference();
         servicePhysicalLoopback();
         serviceLatencyCheck();
+        if(performanceJob_&&(!browser_.loaded||!performanceScopeCurrent(*performanceJob_)))stopPerformance("CONFIGURATION_CHANGED");
         // Always disabled unless the user explicitly starts a bounded trace.
         const bool timing = guiPerf_.active;
         const double tickStart = timing ? juce::Time::getMillisecondCounterHiRes() : 0.0;
@@ -17141,6 +17274,9 @@ private:
             health->setProperty ("footerHealthSequence",
                                  static_cast<int> (timerTicks_ / 12));
             const auto cpu = sampleFooterHostCpuPercent();
+            performanceCpu_=cpu;
+            performanceRam_=evidence.memory.processAvailable?juce::var(static_cast<double>(evidence.memory.processWorkingSetMiB)):juce::var{};
+            performanceAvailableRam_=evidence.memory.systemAvailable?juce::var(static_cast<double>(evidence.memory.availablePhysicalMiB)):juce::var{};
             if (!cpu.isVoid())
                 health->setProperty ("footerProcessCpuPercent", cpu);
             if (evidence.memory.processAvailable)
@@ -17153,6 +17289,7 @@ private:
             recordAudioPathTransition(state);
             diagnostics_.record ("AUDIO_HEALTH", juce::JSON::toString (makeAudioHealthRecord (state,evidence.memory), true));
         }
+        servicePerformance(state);
         retireStaleRoutedEditors();
         annotateRecovery (state);
         state.getDynamicObject()->setProperty("mixerSessionStatus",mixerSessionStatus_);

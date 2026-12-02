@@ -104,17 +104,16 @@
       '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M6.4,19L5,17.6L10.6,12L5,6.4L6.4,5L12,10.6L17.6,5L19,6.4L13.4,12L19,17.6L17.6,19L12,13.4L6.4,19Z"/></svg></button></header>'+
       '<div data-latency-source></div><select aria-label="Destination" data-latency-path hidden></select>'+
       '<div data-latency-body></div><div role="status" data-latency-status></div>'+
-      '<label data-latency-wired-row hidden><input type="checkbox" data-latency-wired> Graph + device via wired return</label>'+
+      '<details data-latency-advanced><summary>Advanced · physical loopback</summary><label data-latency-wired-row hidden><input type="checkbox" data-latency-wired> Graph + device via wired return</label><button type="button" data-latency-device>Device RTL…</button></details>'+
       '<div class="latency-actions"><button type="button" data-latency-copy disabled>Copy Result</button>'+
       '<button type="button" data-latency-measure disabled>Measure &amp; Copy</button>'+
-      '<button type="button" data-latency-cancel hidden>Cancel</button>'+
-      '<button type="button" data-latency-device>Device RTL…</button></div>';
+      '<button type="button" data-latency-cancel hidden>Cancel</button></div>';
     document.body.appendChild(latencyCard);
     const latencyEl=key=>latencyCard.querySelector("[data-latency-"+key+"]");
     let latencySerial=0,latencyIdentity=null,latencyRequest="",latencyCopy="",latencyRunning=false,latencyAnchor=null;
     function latencySend(action,requestId=latencyRequest){
       backend.emitEvent("arMixAction",{action,requestId,...latencyIdentity,key:latencyEl("path").value,
-        physical:!latencyEl("wired-row").hidden&&latencyEl("wired").checked});
+        physical:latencyEl("advanced").open&&!latencyEl("wired-row").hidden&&latencyEl("wired").checked});
     }
     function placeLatency(){
       if(latencyCard.hidden)return;
@@ -143,7 +142,7 @@
       latencyEl("body").textContent="";
       latencyEl("path").replaceChildren();latencyEl("path").hidden=true;
       latencyEl("cancel").hidden=true;
-      latencyEl("wired").checked=false;latencyEl("wired-row").hidden=true;
+      latencyEl("wired").checked=false;latencyEl("wired-row").hidden=true;latencyEl("advanced").open=false;
       latencyCard.hidden=false;placeLatency();readLatency();
       latencyEl("close").focus({preventScroll:true});
     }
@@ -288,7 +287,7 @@
           '<button role="menuitem" data-menu="rack-insert">Insert Saved FX…</button>'+
           '<div class="detail">Disarm MAIN / STREAM first</div>';
       }else if(kind==="fx"){
-        menu.innerHTML=
+        menu.innerHTML=(hooks.performanceCheckTarget?.(menuTrack,menuSlot)?'<button role="menuitem" data-menu="performance-check">Performance Check</button>':'')+
           (hooks.canConvertReverbReturn?.(menuTrack,menuSlot)?
             '<button role="menuitem" data-menu="convert-reverb-return">Move to FX Return…</button>':'')+
           (hooks.rackFileTarget?.(menuTrack)?
@@ -1029,6 +1028,7 @@
         dismissMenu();deleteStrip(track);return;
       }
       dismissMenu();
+      if(action==="performance-check"){hooks.performanceCheck?.(track,slot);return;}
       if(action==="latency-check"){
         const anchor=document.querySelector('.strip[data-id="'+track?.id+'"] .strip-identity-top');
         openLatency(track,anchor);return;

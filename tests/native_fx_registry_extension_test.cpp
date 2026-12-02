@@ -915,7 +915,9 @@ int main() {
     // MIDI scalar mappings by modifying the accepted DSP implementation.
     // A separate control adapter must qualify before these targets appear.
     static_assert(!std::is_base_of_v<armix::builtin_fx::NativeMidiScalarOwner,armix::builtin_fx::SonKuSpatialProcessor>);
+#if defined(ARMIX_IMMERSIB_RELEASE_CANDIDATE) && ARMIX_IMMERSIB_RELEASE_CANDIDATE
     static_assert(!std::is_base_of_v<armix::builtin_fx::NativeMidiScalarOwner,armix::builtin_fx::ImerSipP92Processor>);
+#endif
     verifyNativeMidiScalarLease<armix::builtin_fx::GuitarRigProcessor>("gate.threshold","amp.gain");
     // Reverb stable IDs come directly from the vendor parameter descriptor.
     verifyNativeMidiScalarLease<armix::builtin_fx::VocalReverbProcessor>(

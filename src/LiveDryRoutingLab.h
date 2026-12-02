@@ -3545,6 +3545,51 @@ public:
             nativePublisher_.latencyPlanSummary(epoch(),nativeAccepted_.pcmRevision):
             armix::mixer::DynamicPreparedMixerBlock::LatencyPlanSummary{};
     }
+    static juce::var performanceStats(const armix::rt::PerformanceObservation::Snapshot& s) {
+        if(!s.coherent||!s.calls)return {};
+        auto v=std::make_unique<juce::DynamicObject>();
+        v->setProperty("calls",static_cast<double>(s.calls));v->setProperty("totalUs",s.totalNs/1000.);
+        v->setProperty("budgetUs",s.budgetNs/1000.);v->setProperty("avgUs",s.totalNs/(1000.*s.calls));
+        v->setProperty("p95Us",s.p95Ns/1000.);v->setProperty("p99Us",s.p99Ns/1000.);
+        v->setProperty("peakUs",s.peakNs/1000.);v->setProperty("over",static_cast<double>(s.over));
+        return juce::var(v.release());
+    }
+    juce::var performanceRows(std::uint64_t ep,std::uint64_t rev,std::uint64_t token,bool paths=false) const {
+        if(!nativeTopologyMatches(ep,rev)||renderedNativeRevision()!=rev||!nativeAccepted_.fxOwners)return {};
+        const auto& bank=*nativeAccepted_.fxOwners;
+        juce::Array<juce::var> rows;juce::String identity;
+        for(const auto& channel:nativeAccepted_.graph.roster.channels()){
+            identity<<juce::String(std::to_string(channel.id.value))<<"/"<<juce::String(channel.name)<<"/";
+            juce::var mainFirst,mainLast;
+            if(paths&&bank.insertCount(channel.id)){
+                for(const auto& path:nativePublisher_.latencyPaths(ep,rev,channel.id))
+                    if(path.role==armix::mixer::ChannelRole::main&&!path.direct){
+                        mainFirst=path.earliest.total();mainLast=path.latest.total();break;
+                    }
+            }
+            for(std::size_t i=0;i<bank.insertCount(channel.id);++i){
+                const auto* lease=bank.ownerForControl(channel.id,i);if(!lease||!*lease)continue;
+                const auto& fx=**lease;
+                const bool bypass=globalFxBypassed_.load(std::memory_order_acquire)||bank.rackBypassed(channel.id)||
+                    fx.bypassRequested.load(std::memory_order_acquire);
+                const bool fault=fx.processFaulted()||fx.latencyChanged.load(std::memory_order_acquire);
+                auto row=std::make_unique<juce::DynamicObject>();
+                row->setProperty("instance",fx.instanceId);row->setProperty("name",fx.name);
+                row->setProperty("channel",juce::String(channel.name));
+                row->setProperty("channelId",juce::String(std::to_string(channel.id.value)));
+                row->setProperty("state",fault?"FAULT":bypass?"BYPASS_REQUESTED":fx.dspSleeping.load(std::memory_order_relaxed)?"IDLE":"ENABLED");
+                row->setProperty("declaredSamples",fx.latencySamples);
+                row->setProperty("stats",performanceStats(fx.performanceObservation.snapshot(token)));
+                row->setProperty("hostScratchBytes",static_cast<double>((fx.dryLeft.capacity()+fx.dryRight.capacity())*sizeof(float)+fx.dryDelay.samples()*2*sizeof(float)));
+                if(paths){row->setProperty("mainFirst",mainFirst);row->setProperty("mainLast",mainLast);}
+                identity<<fx.instanceId<<"/"<<fx.catalogId<<"/"<<fx.latencySamples<<"/"<<static_cast<int>(bypass)<<"/"<<static_cast<int>(fault)<<";";
+                rows.add(juce::var(row.release()));
+            }
+        }
+        auto v=std::make_unique<juce::DynamicObject>();v->setProperty("rows",juce::var(rows));
+        v->setProperty("identity",identity);v->setProperty("legacyExternalUnsupported",bank.externalChannel().value!=0);
+        return juce::var(v.release());
+    }
     juce::var latencyCheckGraph(std::uint64_t ep,std::uint64_t rev,armix::mixer::ChannelId source) const {
         using namespace armix::mixer;
         if(!nativeTopologyMatches(ep,rev)||renderedNativeRevision()!=rev)return {};
