@@ -449,7 +449,14 @@ def exercise(browser,out,width,height):
     accepted_snapshot(page,state,sceneState,applied=scene["requestId"])
     assert room.get_attribute("aria-pressed")=="true"
     assert room.evaluate("n=>getComputedStyle(n).boxShadow")!=released
-    assert room.evaluate("n=>getComputedStyle(n).transform")=="none"
+    # Approved V12 room key remains mechanically latched 1px below its
+    # released face, not visually popped back up after the native ACK.
+    page.wait_for_function("""()=>{
+      const n=document.querySelector('#mxNativeSonKu [data-sk-room="2"]');
+      const t=getComputedStyle(n).transform;
+      return n.getAttribute('aria-pressed')==='true' && t!=='none' &&
+        Math.abs(new DOMMatrixReadOnly(t).m42-1)<.02;
+    }""")
     assert editor.locator("#skDistance").is_enabled()
     editor.screenshot(path=f"arsonmix-sonku-hardware-latched-{width}.png")
     assert editor.locator("#skAmbience").is_enabled()
