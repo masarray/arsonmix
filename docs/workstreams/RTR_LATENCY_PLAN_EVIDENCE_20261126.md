@@ -4,7 +4,7 @@
 
 The native mixer aligns MAIN feeders that share upstream PCM, including different strips patched to the same capture pin or player deck. Feeder sets with distinct sources sum at their own arrival times. A BUS still aligns its incoming audio before processing or forwarding it. Route separate captures that intentionally require phase alignment, such as multiple microphones on the same instrument, through a common BUS. An explicitly aligned hardware MONITOR retains its shared timing with MAIN.
 
-All delay targets and capture relationships are prepared on CONTROL. A same-format source change that would put one capture on different MAIN timings uses the existing prepared source transaction. An unsettled source fade keeps its prior pins protected until callback readback. Previously installed FX remain active according to their rack state and retain declared latency, including aligned bypass.
+All delay targets and capture relationships are prepared on CONTROL. A source change that would put one capture on different MAIN timings, or separate previously shared captures, uses the existing prepared source transaction. An unsettled source fade keeps its prior pins protected until callback readback. Previously installed FX remain active according to their rack state and retain declared latency, including aligned bypass.
 
 The MAIN indicator shows a range when admitted paths have different delays. The earliest and latest include common MAIN FX. Driver input and output hints remain separate from the callback period and are not wired-loopback results.
 

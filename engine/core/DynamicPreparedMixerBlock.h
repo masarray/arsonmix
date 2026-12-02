@@ -1756,9 +1756,12 @@ private:
             }
         }
         std::vector<int> timeline(feeders.size(),0);
+        int earliestFeeder=latest;
         for(std::size_t i=0;i<feeders.size();++i){
+            const int delay=output[feeders[i].first];
             auto& target=timeline[root(i)];
-            target=std::max(target,output[feeders[i].first]);
+            target=std::max(target,delay);
+            earliestFeeder=std::min(earliestFeeder,delay);
         }
         int earliest=latest;
         targets.resize(edges_.size(),latest);
@@ -1767,7 +1770,9 @@ private:
             targets[feeders[i].second]=delay;
             earliest=std::min(earliest,delay);
         }
-        if(earliest<latest){
+        // Even an entirely aligned MAIN can be held by an existing capture
+        // alias. Removing it must rebuild the plan if the feeders differ.
+        if(earliestFeeder<latest){
             mainSourceTimeline_.resize(lanes_.size(),-1);
             for(const auto i:renderOrder_)
                 if(lanes_[i].inputL>=0&&owners[i]!=notScheduled)
@@ -1781,15 +1786,22 @@ private:
     // existing prepared source transaction. Unsettled fades also own old pins.
     bool canRetargetMainSource(std::size_t i,int left,int right) const noexcept {
         if(mainSourceTimeline_.empty()||mainSourceTimeline_[i]<0)return true;
-        const auto requested=sourceTargets_[i].load(std::memory_order_acquire);
-        if(static_cast<std::uint32_t>(requested)==packPhysical(left,right))return true;
+        const auto previous=static_cast<std::uint32_t>(sourceTargets_[i].load(std::memory_order_acquire));
+        const auto next=packPhysical(left,right);
+        if(previous==next)return true;
+        const auto overlaps=[](std::uint32_t a,std::uint32_t b){
+            const int l=physicalLeft(a),r=physicalRight(a);
+            return l==physicalLeft(b)||l==physicalRight(b)||
+                (r>=0&&(r==physicalLeft(b)||r==physicalRight(b)));
+        };
         for(std::size_t j=0;j<mainSourceTimeline_.size();++j){
-            if(mainSourceTimeline_[j]<0||mainSourceTimeline_[j]==mainSourceTimeline_[i])continue;
+            if(i==j||mainSourceTimeline_[j]<0)continue;
             const auto other=sourceTargets_[j].load(std::memory_order_acquire);
             if(sourceAppliedTargets_[j].load(std::memory_order_acquire)!=other)return false;
             const auto pair=static_cast<std::uint32_t>(other);
-            const int l=physicalLeft(pair),r=physicalRight(pair);
-            if(left==l||left==r||(right>=0&&(right==l||right==r)))return false;
+            const bool sharesNext=overlaps(next,pair);
+            if((sharesNext&&mainSourceTimeline_[j]!=mainSourceTimeline_[i])||
+               (!sharesNext&&overlaps(previous,pair)))return false;
         }
         return true;
     }

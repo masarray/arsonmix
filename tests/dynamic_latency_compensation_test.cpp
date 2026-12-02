@@ -685,6 +685,8 @@ static void verifyLiveFirstMainPhase() {
             assert(pub.setPhysicalSource(80,1,id[0],4,5,true));
             assert(!pub.canSwitchPhysicalSource(80,1,id[1],4,5,true));
         }
+        if(!dryOnly&&sharedPin)
+            assert(!pub.canSwitchPhysicalSource(80,1,id[0],4,5,true));
     }
     std::puts("LIVE_FIRST_DRY_0_PARALLEL_9_MUSIC_256_SHARED_CAPTURE_256_ZERO_HEAP_PASS");
 }
