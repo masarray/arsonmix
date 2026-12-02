@@ -5146,7 +5146,7 @@ private:
         job.token=armix::rt::PerformanceObservation::begin();
         if(!job.token)return emitPerformance(request,"UNAVAILABLE");
         job.started=juce::Time::getMillisecondCounter();
-        performanceSystemTotal_=performanceSystemIdle_=0;performanceSystemCpu_={};
+        performanceSystemTotal_=performanceSystemIdle_=0;performanceSystemCpu_=juce::var{};
         performanceJob_=std::move(job);emitPerformance(request,"COLLECTING");
     }
     static juce::String performanceReport(const juce::var& data) {
