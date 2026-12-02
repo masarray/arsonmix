@@ -846,6 +846,24 @@ static void verifyMultiSourceLiveFirstDownstream() {
         const auto summary=pub.latencyPlanSummary(81,1);
         assert(summary.valid&&summary.mainEarliestSamples==micAt&&
             summary.alignedSamples==bAt);
+        for(const auto source:{id[0],id[1],id[2]}){
+            const auto paths=pub.latencyPaths(81,1,source,true);
+            const auto it=std::find_if(paths.begin(),paths.end(),[&](const auto& p){return p.destination==id[4]&&!p.direct;});
+            assert(it!=paths.end());
+            for(const auto* witness:{&it->earliest,&it->latest}){
+                int fxSum=0,pdcSum=0,mainRack=-1,busRack=-1;
+                using Kind=DynamicPreparedMixerBlock::LatencyStep::Kind;
+                for(const auto& step:witness->steps){
+                    fxSum+=step.fx;pdcSum+=step.pdc;
+                    if(step.kind==Kind::rack&&step.channel==id[4])mainRack=step.fx;
+                    if(step.kind==Kind::rack&&step.channel==id[3])busRack=step.fx;
+                    if(step.kind==Kind::wire)assert(step.edge!=0);
+                }
+                assert(fxSum==witness->fx&&pdcSum==witness->pdc&&mainRack==main);
+                assert(busRack==((source==id[0]||alignedBus)?bus:-1));
+                assert(witness->total()==(source==id[0]?micAt:source==id[1]?aAt:bAt));
+            }
+        }
         std::array<float,512> mic{},a{},b{},l{},r{};
         const float* pins[]{mic.data(),mic.data(),a.data(),a.data(),b.data(),b.data()};
         for(int t=0;t<=bAt;t+=frames){

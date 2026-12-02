@@ -500,3 +500,16 @@ test("channel and FX performance copy uses exact native scope and completed obse
   assert.match(host,/juce::SystemClipboard::getTextFromClipboard\(\)/);
   assert.match(host,/callback\/CPU\/RAM are mixer-wide context/);
 });
+
+
+test("field diagnostic reports retain exact prepared path contribution and honest resource window",()=>{
+  const graph=read("engine/core/DynamicPreparedMixerBlock.h");
+  const lab=read("src/LiveDryRoutingLab.h");
+  assert.match(graph,/LatencyStep pad\{lanes_\[edges_\[e\]\.destination\]\.id,edges_\[e\]\.id,0,/);
+  assert.match(lab,/latencyPaths\(ep,rev,source,true\)/);
+  assert.match(lab,/setProperty\("unattributed",step\.fx-listed\)/);
+  assert.match(host,/describe\("Earliest path",path\.getProperty\("firstSteps",\{\}\)\)/);
+  assert.match(host,/ARSONMIX - PERFORMANCE CHECK v1/);
+  assert.match(host,/performanceCpu_=performanceRam_=performanceAvailableRam_=performanceSystemCpu_=juce::var\{\}/);
+  assert.match(host,/Deadline miss rate:/);
+});

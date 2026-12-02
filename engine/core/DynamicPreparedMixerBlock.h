@@ -676,8 +676,17 @@ public:
     }
     int latencySamples() const noexcept {return latencySamples_;}
 
+    // Optional CONTROL-only witness for a selected earliest/latest route.
+    // Each contribution comes from the exact prepared rack or delay ring.
+    struct LatencyStep final {
+        ChannelId channel{};
+        std::uint64_t edge=0;
+        int fx=0,pdc=0;
+        enum class Kind {rack,wire,terminal,direct} kind=Kind::rack;
+    };
     struct PathDelay final {
         int fx=0,pdc=0;
+        std::vector<LatencyStep> steps;
         int total() const noexcept {return fx+pdc;}
     };
     struct LatencyPath final {
@@ -688,7 +697,7 @@ public:
     };
     // CONTROL only. Walk the admitted routes using the existing prepared
     // rings. Reference is the selected strip immediately before its rack.
-    std::vector<LatencyPath> latencyPaths(ChannelId source) const {
+    std::vector<LatencyPath> latencyPaths(ChannelId source,bool detailed=false) const {
         const auto found=controlIndex_.find(source.value);
         if(!latencyPlan_.valid||retimePending()||found==controlIndex_.end()||
            !channelScheduled(source))return {};
@@ -704,23 +713,28 @@ public:
             if(!a.present)continue;
             const auto& lane=lanes_[i];
             if(Word::decode(channelTargets_[i].state.load(std::memory_order_acquire)).mute)continue;
-            a.first.fx+=insertLatencies_[i];a.last.fx+=insertLatencies_[i];
+            const auto extend=[detailed](PathDelay value,LatencyStep step){
+                value.fx+=step.fx;value.pdc+=step.pdc;
+                if(detailed)value.steps.push_back(step);
+                return value;
+            };
+            const LatencyStep rack{lane.id,0,insertLatencies_[i],0,LatencyStep::Kind::rack};
+            a.first=extend(std::move(a.first),rack);a.last=extend(std::move(a.last),rack);
             if(i==main_||i==monitor_||i!=found->second){
-                const auto pad=delay(sinkDelays_,i);
-                paths.push_back({lane.id,lane.role,false,
-                    {a.first.fx,a.first.pdc+pad},{a.last.fx,a.last.pdc+pad}});
+                const LatencyStep pad{lane.id,0,0,delay(sinkDelays_,i),LatencyStep::Kind::terminal};
+                paths.push_back({lane.id,lane.role,false,extend(a.first,pad),extend(a.last,pad)});
             }
             const auto direct=appliedExternalOutput(lane.id);
             if(direct.first>=0&&direct==externalOutput(lane.id)){
-                const auto pad=delay(externalDelays_,i);
-                paths.push_back({lane.id,lane.role,true,
-                    {a.first.fx,a.first.pdc+pad},{a.last.fx,a.last.pdc+pad}});
+                const LatencyStep pad{lane.id,0,0,delay(externalDelays_,i),LatencyStep::Kind::direct};
+                paths.push_back({lane.id,lane.role,true,extend(a.first,pad),extend(a.last,pad)});
             }
             for(auto e=lane.first;e<lane.last;++e){
                 if(!sendTargets_[e].enabled.load(std::memory_order_acquire)||
                    sendTargets_[e].gain.load(std::memory_order_acquire)<=0.f)continue;
-                const auto pad=delay(edgeDelays_,e);
-                const PathDelay first{a.first.fx,a.first.pdc+pad},last{a.last.fx,a.last.pdc+pad};
+                const LatencyStep pad{lanes_[edges_[e].destination].id,edges_[e].id,0,
+                    delay(edgeDelays_,e),LatencyStep::Kind::wire};
+                const auto first=extend(a.first,pad),last=extend(a.last,pad);
                 auto& target=arrivals[edges_[e].destination];
                 if(!target.present||first.total()<target.first.total())target.first=first;
                 if(!target.present||last.total()>target.last.total())target.last=last;

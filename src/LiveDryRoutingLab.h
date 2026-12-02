@@ -3655,7 +3655,42 @@ public:
                 }
             }
         }
-        for(const auto& path:nativePublisher_.latencyPaths(ep,rev,source)){
+        const auto describe=[&](const DynamicPreparedMixerBlock::PathDelay& delay){
+            juce::Array<juce::var> steps;
+            for(const auto& step:delay.steps){
+                using Kind=DynamicPreparedMixerBlock::LatencyStep::Kind;
+                auto entry=std::make_unique<juce::DynamicObject>();
+                const auto* channel=roster.find(step.channel);
+                entry->setProperty("channelId",id(step.channel));
+                entry->setProperty("channel",channel?juce::String(channel->name):id(step.channel));
+                entry->setProperty("kind",step.kind==Kind::rack?"RACK":step.kind==Kind::wire?"WIRE":
+                    step.kind==Kind::direct?"DIRECT PAD":"TERMINAL PAD");
+                if(step.edge)entry->setProperty("edgeId",juce::String(std::to_string(step.edge)));
+                entry->setProperty("fx",step.fx);entry->setProperty("pdc",step.pdc);
+                if(step.kind==Kind::rack){
+                    juce::Array<juce::var> inserts;
+                    int listed=0;
+                    if(bank)for(std::size_t i=0;i<bank->insertCount(step.channel);++i){
+                        const auto* lease=bank->ownerForControl(step.channel,i);
+                        if(!lease||!*lease)continue;
+                        const auto& fx=**lease;
+                        if(fx.latencySamples<=0)continue;
+                        auto item=std::make_unique<juce::DynamicObject>();
+                        item->setProperty("name",fx.name);
+                        item->setProperty("samples",fx.latencySamples);
+                        item->setProperty("bypassed",globalFxBypassed_.load(std::memory_order_acquire)||
+                            bank->rackBypassed(step.channel)||fx.bypassRequested.load(std::memory_order_acquire));
+                        listed+=fx.latencySamples;
+                        inserts.add(juce::var(item.release()));
+                    }
+                    entry->setProperty("inserts",juce::var(inserts));
+                    entry->setProperty("unattributed",step.fx-listed);
+                }
+                steps.add(juce::var(entry.release()));
+            }
+            return juce::var(steps);
+        };
+        for(const auto& path:nativePublisher_.latencyPaths(ep,rev,source,true)){
             if(path.role==ChannelRole::monitor&&!nativeAccepted_.hardware.monitorEnabled)continue;
             const auto* target=roster.find(path.destination);
             if(!target)continue;
@@ -3670,6 +3705,8 @@ public:
             entry->setProperty("firstPdc",path.earliest.pdc);
             entry->setProperty("lastFx",path.latest.fx);
             entry->setProperty("lastPdc",path.latest.pdc);
+            entry->setProperty("firstSteps",describe(path.earliest));
+            entry->setProperty("lastSteps",describe(path.latest));
             paths.add(juce::var(entry.release()));
         }
         result->setProperty("paths",juce::var(paths));

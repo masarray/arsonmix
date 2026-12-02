@@ -5291,22 +5291,28 @@ private:
         job.token=armix::rt::PerformanceObservation::begin();
         if(!job.token)return emitPerformance(request,"WAITING_CALLBACK");
         job.started=juce::Time::getMillisecondCounter();
-        performanceSystemTotal_=performanceSystemIdle_=0;performanceSystemCpu_=juce::var{};
+        performanceSystemTotal_=performanceSystemIdle_=0;
+        performanceCpu_=performanceRam_=performanceAvailableRam_=performanceSystemCpu_=juce::var{};
         performanceJob_=std::move(job);emitPerformance(request,"COLLECTING");
     }
     static juce::String performanceReport(const juce::var& data) {
         const auto fmt=[](const juce::var& x){return x.isVoid()?juce::String("UNAVAILABLE"):juce::String(static_cast<double>(x),2);};
-        juce::String report="ARSONMIX — PERFORMANCE CHECK v1\nObserved live workload; not standardized benchmark or physical RTL.\n";
+        juce::String report="ARSONMIX - PERFORMANCE CHECK v1\nObserved live workload; not standardized benchmark or physical RTL.\n";
         const auto cfg=data.getProperty("config",{});
         report<<"Build: "<<cfg.getProperty("version",{}).toString()<<" / "<<cfg.getProperty("build",{}).toString()<<"\nCPU: "<<cfg.getProperty("cpu",{}).toString()<<"\n";
         report<<"Device: "<<cfg.getProperty("driver",{}).toString()<<" / "<<cfg.getProperty("device",{}).toString()<<" · "<<cfg.getProperty("rate",{}).toString()<<" Hz / "<<cfg.getProperty("buffer",{}).toString()<<" frames\n";
         report<<"Capture: "<<cfg.getProperty("inputDevice",{}).toString()<<" · Playback: "<<cfg.getProperty("outputDevice",{}).toString()<<" · masks "<<cfg.getProperty("activeInputMaskHex",{}).toString()<<"/"<<cfg.getProperty("activeOutputMaskHex",{}).toString()<<" · graph "<<cfg.getProperty("graphRevision",{}).toString()<<" · muted "<<cfg.getProperty("outputMuted",{}).toString()<<"\n";
         report<<"Scope: "<<cfg.getProperty("scopeLabel",{}).toString()<<" (FX rack attribution; callback/CPU/RAM are mixer-wide context)\n";
         report<<"Routing/lease fingerprint: "<<cfg.getProperty("routingFingerprint",{}).toString()<<"\n";
-        report<<"Window: "<<fmt(data.getProperty("seconds",{}))<<" s; process CPU/RAM latest 1 Hz samples, not window averages.\n";
+        report<<"Window: "<<fmt(data.getProperty("seconds",{}))<<" s; process CPU/RAM latest in-window 1 Hz samples, not window averages.\n";
         report<<"System CPU % (Windows GetSystemTimes processor group): "<<fmt(data.getProperty("systemCpu",{}))<<" | process CPU %: "<<fmt(data.getProperty("cpu",{}))<<" | working set MiB: "<<fmt(data.getProperty("ram",{}))<<" | available system MiB: "<<fmt(data.getProperty("availableRam",{}))<<"\n";
         const auto c=data.getProperty("callback",{});
         report<<"Callback calls "<<fmt(c.getProperty("calls",{}))<<" | avg/P95/P99/peak us "<<fmt(c.getProperty("avgUs",{}))<<"/"<<fmt(c.getProperty("p95Us",{}))<<"/"<<fmt(c.getProperty("p99Us",{}))<<"/"<<fmt(c.getProperty("peakUs",{}))<<" | RT load % "<<fmt(c.getProperty("loadPct",{}))<<" | mean deadline us "<<fmt(c.getProperty("meanDeadlineUs",{}))<<" | headroom % "<<fmt(c.getProperty("headroomPct",{}))<<" | deadline misses "<<fmt(c.getProperty("over",{}))<<"\n";
+        if(!c.isVoid()){
+            const double calls=c.getProperty("calls",0.);
+            if(calls>0.)report<<"Deadline miss rate: "<<fmt(100.*static_cast<double>(c.getProperty("over",0.))/calls)
+                <<"% | observed frames: "<<fmt(c.getProperty("frames",{}))<<" | mean headroom is not worst-case margin.\n";
+        }
         report<<"Driver XRuns start/end: "<<fmt(cfg.getProperty("xrunStart",{}))<<"/"<<fmt(data.getProperty("xrunEnd",{}))<<" ("<<cfg.getProperty("backendXrunMeaning",{}).toString()<<")\n";
         report<<"FX | channel | instance | state | calls | avg/P95/P99/peak us | approximate RT budget % | declared samples | channel→MAIN calculated samples | host scratch bytes\n";
         const auto rows=data.getProperty("rows",{});
@@ -5505,12 +5511,29 @@ private:
                 path.getProperty("lastPdc",0).toString()<<" samples";
             report<<"\n";
         }
-        const auto rack=data.getProperty("rack",{});
-        if(const auto* fx=rack.getArray())for(const auto& insert:*fx)
-            if(static_cast<int>(insert.getProperty("samples",0))>0)
-                report<<"Source FX: "<<insert.getProperty("name",{}).toString()<<" · "<<
-                    insert.getProperty("samples",0).toString()<<" samples"<<
-                    (static_cast<bool>(insert.getProperty("bypassed",false))?" · aligned bypass":"")<<"\n";
+        const auto describe=[&](const char* title,const juce::var& steps){
+            report<<title<<" (pre-rack boundary; one admitted route witness):\n";
+            if(const auto* list=steps.getArray())for(const auto& step:*list){
+                const auto kind=step.getProperty("kind",{}).toString();
+                report<<"  "<<step.getProperty("channel",{}).toString()<<" [CH "<<
+                    step.getProperty("channelId",{}).toString()<<"] "<<kind;
+                if(kind=="WIRE")report<<" edge "<<step.getProperty("edgeId",{}).toString();
+                report<<": FX "<<step.getProperty("fx",0).toString()<<" / PDC "<<
+                    step.getProperty("pdc",0).toString()<<" samples\n";
+                const auto inserts=step.getProperty("inserts",{});
+                if(const auto* fx=inserts.getArray())for(const auto& insert:*fx)
+                    report<<"    "<<insert.getProperty("name",{}).toString()<<": "<<
+                        insert.getProperty("samples",0).toString()<<" samples"<<
+                        (static_cast<bool>(insert.getProperty("bypassed",false))?" (aligned bypass)":"")<<"\n";
+                const int residual=step.getProperty("unattributed",0);
+                if(residual!=0)report<<"    Rack attribution incomplete: signed difference "<<residual<<" samples\n";
+            }
+        };
+        if(!path.isVoid()){
+            describe("Earliest path",path.getProperty("firstSteps",{}));
+            if(static_cast<int>(path.getProperty("first",0))!=static_cast<int>(path.getProperty("last",0)))
+                describe("Latest path",path.getProperty("lastSteps",{}));
+        }
         if(static_cast<bool>(data.getProperty("unreportedLegacyRack",false)))
             report<<"Calculated graph excludes latency from the external legacy CH1 rack.\n";
         const auto driver=data.getProperty("driver",{});

@@ -679,9 +679,9 @@ public:
         const auto* current=publisher_.controlPrepared(epoch,revision);
         return current?&current->routing:nullptr;
     }
-    auto latencyPaths(std::uint64_t epoch,std::uint64_t revision,ChannelId source) const {
+    auto latencyPaths(std::uint64_t epoch,std::uint64_t revision,ChannelId source,bool detailed=false) const {
         const auto* current=publisher_.controlPrepared(epoch,revision);
-        return current?current->graph->latencyPaths(source):
+        return current?current->graph->latencyPaths(source,detailed):
             std::vector<DynamicPreparedMixerBlock::LatencyPath>{};
     }
     GraphLatencyObservation& latencyObservation() noexcept {return latencyObservation_;}
