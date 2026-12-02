@@ -624,6 +624,8 @@ target_link_libraries(ARMixConsole PRIVATE
 
 include(CTest)
 if(BUILD_TESTING)
+  add_test(NAME SonKuNativeGuiPilotSourceAndAssetContract
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/sonku_native_gui_pilot_contract.py")
   add_executable(ARMixAutoDuckerCoreTests tests/auto_ducker_core_test.cpp)
   target_compile_features(ARMixAutoDuckerCoreTests PRIVATE cxx_std_20)
   add_test(NAME NativeAutoDuckerCoreTimingStereoAndKeyLoss COMMAND ARMixAutoDuckerCoreTests)

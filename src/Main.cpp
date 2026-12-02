@@ -6005,10 +6005,11 @@ private:
         const auto read=[safe,channel,instance,epoch,slot=req.slot]{
             return safe?safe->readNativeSonKuPilot(channel,instance,epoch,slot):armix::ui::SonKuNativeViewState{};
         };
-        const auto submit=[safe,read](const juce::String& request,const juce::var& settings,bool hold) {
+        const auto submit=[safe,read](const juce::String& request,const juce::var& settings,const juce::var& expected,bool hold) {
             if(!safe)return false;
             auto current=read();
-            if(!current.valid||current.busy)return false;
+            if(!current.valid||current.busy||
+               juce::JSON::toString(current.settings)!=juce::JSON::toString(expected))return false;
             auto* obj=current.context.getDynamicObject();
             obj->setProperty("action","nativeSonKuSet");obj->setProperty("requestId",request);
             obj->setProperty("settings",settings);

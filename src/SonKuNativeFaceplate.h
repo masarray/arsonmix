@@ -193,7 +193,7 @@ private: juce::Image cap_,thumb_;
 class SonKuNativeFaceplate final : public juce::Component, private juce::Timer {
 public:
     using Read=std::function<SonKuNativeViewState()>;
-    using Submit=std::function<bool(const juce::String&,const juce::var&,bool)>;
+    using Submit=std::function<bool(const juce::String&,const juce::var&,const juce::var&,bool)>;
     using Power=std::function<void(bool)>;
     SonKuNativeFaceplate(Read read,Submit submit,Power power,std::function<void()> close)
         : read_(std::move(read)),submit_(std::move(submit)),power_(std::move(power)) {
@@ -336,7 +336,8 @@ private:
         edit(keys_[i],v);
     }
     void edit(const juce::String& key,juce::var value,bool stopMotion=false,bool hold=false){
-        if(!state_.valid||!has(state_.settings,key.toRawUTF8()))return;
+        if(!state_.valid||!has(state_.settings,key.toRawUTF8())||
+           (state_.busy&&pending_.isEmpty()))return;
         queued_=Edit{key,std::move(value),stopMotion,hold};flush();
     }
     void flush(){
@@ -353,20 +354,30 @@ private:
         const auto ticks=static_cast<juce::int64>(juce::Time::getHighResolutionTicks());
         const auto n=juce::jmax(lastSequence_+1,ticks>0?ticks:1);
         lastSequence_=n;const auto req="sonku-"+juce::String(n);
-        if(submit_&&submit_(req,next,hold)){
+        if(submit_&&submit_(req,next,state_.settings,hold)){
             pending_=req;state_.busy=true;status_.setText("AWAITING DSP",juce::dontSendNotification);
         }else{queued_.reset();status_.setText("REJECTED - READBACK",juce::dontSendNotification);}
         lastRead_=0;
     }
+    struct Preset {bool moving;double speed,spread,trim,distance,room,ambience;int voicing;};
+    static constexpr Preset factory_[]={{true,12,127,1.8,2.7,1,.77,1},{true,6.5,82,1.9,3.1,1,.62,1},
+        {false,12,76,1.65,4.8,.94,.72,2},{false,12,98,1.7,7.5,1,.84,3},
+        {false,12,106,1.8,10,1,1,0},{true,8.5,82,1.75,6.5,1,.83,0}};
+    static int matchPreset(const juce::var& s){
+        if(!has(s,"sceneVoicing")||sonkuNumber(s,"renderMode")!=9||
+           !bool(s.getProperty("clockwise",false))||std::abs(sonkuNumber(s,"startAzimuthDegrees"))>.00002||
+           std::abs(sonkuNumber(s,"spatialMix")-1)>.00002||sonkuNumber(s,"spacePreset")!=3)return 1;
+        for(int i=0;i<6;++i){const auto& q=factory_[i];
+            auto same=[&](const char* k,double v){return std::abs(sonkuNumber(s,k)-v)<.00002;};
+            if(bool(s.getProperty("moving",false))==q.moving&&same("revolutionSeconds",q.speed)&&
+               same("stereoSpreadDegrees",q.spread)&&same("outputTrim",q.trim)&&same("sourceDistanceMeters",q.distance)&&
+               same("roomAmount",q.room)&&same("ambience",q.ambience)&&same("sceneVoicing",q.voicing))return i+2;
+        }return 1;
+    }
     void applyPreset(int id){
         if(id<2||id>7||state_.busy||pending_.isNotEmpty()||!has(state_.settings,"sceneVoicing")||
            sonkuNumber(state_.settings,"renderMode")!=9)return;
-        // Values exactly match the existing SonKu factoryPresets JS contract.
-        struct Preset {bool moving;double speed,spread,trim,distance,room,ambience;int voicing;};
-        constexpr Preset p[]={{true,12,127,1.8,2.7,1,.77,1},{true,6.5,82,1.9,3.1,1,.62,1},
-            {false,12,76,1.65,4.8,.94,.72,2},{false,12,98,1.7,7.5,1,.84,3},
-            {false,12,106,1.8,10,1,1,0},{true,8.5,82,1.75,6.5,1,.83,0}};
-        const auto q=p[id-2];
+        const auto q=factory_[id-2];
         auto next=copySettings(state_.settings);auto* o=next.getDynamicObject();
         o->setProperty("moving",q.moving);o->setProperty("clockwise",true);o->setProperty("startAzimuthDegrees",0.0);
         o->setProperty("revolutionSeconds",q.speed);o->setProperty("stereoSpreadDegrees",q.spread);
@@ -418,6 +429,7 @@ private:
         powerButton_.setEnabled(state_.valid&&!state_.rackOff&&!state_.busy);
         motion_.setEnabled(editable&&pending_.isEmpty());direction_.setEnabled(editable&&pending_.isEmpty());
         preset_.setEnabled(editable&&pending_.isEmpty()&&has(s,"sceneVoicing")&&mode==9);
+        if(pending_.isEmpty())preset_.setSelectedId(matchPreset(s),juce::dontSendNotification);
         for(int i=0;i<4;++i){rooms_[i].setEnabled(editable&&pending_.isEmpty());rooms_[i].setToggleState(i==room,juce::dontSendNotification);}
         for(std::size_t i=0;i<sliders_.size();++i){
             auto& slider=sliders_[i];
@@ -427,8 +439,9 @@ private:
             auto v=sonkuNumber(s,keys_[i],defaults_[i]);
             if(i==3)v=juce::jmax(-24.,20.*std::log10(juce::jmax(.00001,v)));
             if(i>=7)v*=100;
-            if(i==4)slider.setRange(1.6,roomMax(room),.1);
-            if(i==1)slider.setRange(mode==2?20:0,mode==2?120:180,1);
+            if(i==4&&slider.getMaximum()!=roomMax(room))slider.setRange(1.6,roomMax(room),.1);
+            if(i==1&&(slider.getMinimum()!=(mode==2?20:0)||slider.getMaximum()!=(mode==2?120:180)))
+                slider.setRange(mode==2?20:0,mode==2?120:180,1);
             if(i==5&&supported){const auto l=elevationLimits(s);if(l.first<=l.second)slider.setRange(l.first,l.second,.1);}
             if(i==6&&supported){const auto elev=sonkuNumber(s,"directElevationDegrees");slider.setRange(juce::jmax(-30.,-40.-elev),juce::jmin(20.,60.-elev),.1);}
             slider.setValue(v,juce::dontSendNotification);updateValue(i,v);
@@ -438,6 +451,9 @@ private:
     }
     void timerCallback() override {
         if(!isShowing()){deactivate();return;}
+        if(auto* window=findParentComponentOfClass<juce::DocumentWindow>();window&&window->isMinimised()){
+            lastTick_=0;lastRead_=0;if(getTimerInterval()!=250)startTimerHz(4);return;
+        }
         const auto now=juce::Time::getMillisecondCounterHiRes();
         if(lastRead_==0||now-lastRead_>=(pending_.isNotEmpty()||drag_>=0?83.:250.))refresh();
         if(running_&&state_.valid&&state_.powered){

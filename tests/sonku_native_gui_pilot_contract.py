@@ -23,4 +23,18 @@ assert "queueSettings(" not in h and "pollCompletion(" not in h and "WebBrowserC
 assert "ARSONMIX_SONKU_NATIVE_GUI" in main and "nativeSonKuEditorOpen" in main
 assert "safe->onAction(current.context)" in main
 assert "s?.raw?.sonkuNativeGuiPilot===true" in js and "api.open(p.track,p.slot,true)" in js
-print("SonKu native GUI pilot source/asset contract PASS (not runtime qualification)")
+# Native preset constants must not silently drift from the established web table.
+import re
+p=re.search(r"factory_\[\]=\{(.*?)\};",h,re.S).group(1)
+native=re.findall(r"\{([^{}]+)\}",p)
+assert len(native)==6
+keys=("moving","revolutionSeconds","stereoSpreadDegrees","outputTrim",
+      "sourceDistanceMeters","roomAmount","ambience","sceneVoicing")
+for name,values in zip(("orbitStage","music","studio","wide","deep","orbit"),native):
+    web=re.search(r"\b"+name+r":Object\.freeze\(\{([^}]+)\}",js).group(1)
+    fields=dict(part.strip().split(":",1) for part in web.split(","))
+    def value(s):
+        s=s.strip()
+        return s if s in ("true","false") else float(s)
+    assert [value(x) for x in values.split(",")]==[value(fields[k]) for k in keys],name
+print("SonKu native GUI pilot source/asset/preset contract PASS (not runtime qualification)")
