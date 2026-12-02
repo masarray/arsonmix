@@ -1,0 +1,35 @@
+cmake_minimum_required(VERSION 3.22)
+project(ArSonMixNativeMixerHardware LANGUAGES C CXX)
+# Development-only JUCE renderer qualification. No audio engine or WebView.
+if(NOT DEFINED JUCE_ROOT)
+  message(FATAL_ERROR "Pass the pinned JUCE_ROOT (8.0.15)")
+endif()
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+get_filename_component(REPO "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+set(ART "${CMAKE_CURRENT_BINARY_DIR}/original-artwork")
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${REPO}/scripts/stage_native_mixer_artwork.py" --out "${ART}"
+                RESULT_VARIABLE result)
+if(NOT result EQUAL 0)
+  message(FATAL_ERROR "Original artwork staging failed")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${REPO}/scripts/stage_native_mixer_artwork.py"
+  "${REPO}/design-references/native-svg-mixer/assets.json"
+  "${REPO}/site/preview-v2/assets/mixer-hardware-artwork.css"
+  "${REPO}/site/preview-v2/assets/mixer-gain-knob-brushed-steel.png"
+  "${REPO}/site/preview-buttons/assets/mixer-keys-thin-flat-v9-approved-off-shadow-57x30.png"
+  "${REPO}/site/preview-buttons/assets/mixer-keys-thin-flat-v9-pfl-font-matched-57x30.png"
+  "${REPO}/site/preview-v2/index.html")
+add_subdirectory("${JUCE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/juce")
+juce_add_binary_data(NativeMixerArtwork NAMESPACE NativeMixerArtworkBinary
+  HEADER_NAME NativeMixerArtworkBinary.h SOURCES
+  "${ART}/keys.png" "${ART}/pfl.png" "${ART}/silver.png" "${ART}/rose.png"
+  "${ART}/pan.png" "${ART}/gain.png" "${ART}/route.svg" "${ART}/fx.svg")
+juce_add_console_app(ARMixNativeMixerHardwareProbe PRODUCT_NAME "ArSonMix Native Mixer Hardware Probe")
+target_sources(ARMixNativeMixerHardwareProbe PRIVATE "${REPO}/tests/native_mixer_hardware_probe.cpp")
+target_include_directories(ARMixNativeMixerHardwareProbe PRIVATE "${REPO}/src/native_mixer")
+target_compile_features(ARMixNativeMixerHardwareProbe PRIVATE cxx_std_20)
+target_compile_definitions(ARMixNativeMixerHardwareProbe PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(ARMixNativeMixerHardwareProbe PRIVATE NativeMixerArtwork juce::juce_gui_basics juce::juce_recommended_config_flags)
+enable_testing()
+add_test(NAME NativeMixerHardwareSourcePixelsAndAcceptedState COMMAND ARMixNativeMixerHardwareProbe "${CMAKE_CURRENT_BINARY_DIR}/native-hardware.png")

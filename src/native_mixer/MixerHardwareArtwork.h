@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "MixerHardwareGeometry.h"
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "NativeMixerArtworkBinary.h"
+#include <array>
+#include <stdexcept>
+
+namespace armix::native_mixer {
+// One cache per native mixer view owner. Construct on the message thread.
+// PNG decode, cell extraction and SVG parsing happen once, never in paint.
+class HardwareArtwork final {
+public:
+    HardwareArtwork()
+        : keys(load(NativeMixerArtworkBinary::keys_png,NativeMixerArtworkBinary::keys_pngSize)),
+          pfl(load(NativeMixerArtworkBinary::pfl_png,NativeMixerArtworkBinary::pfl_pngSize)),
+          silver(load(NativeMixerArtworkBinary::silver_png,NativeMixerArtworkBinary::silver_pngSize)),
+          rose(load(NativeMixerArtworkBinary::rose_png,NativeMixerArtworkBinary::rose_pngSize)),
+          pan(load(NativeMixerArtworkBinary::pan_png,NativeMixerArtworkBinary::pan_pngSize)),
+          gain(load(NativeMixerArtworkBinary::gain_png,NativeMixerArtworkBinary::gain_pngSize)),
+          route(svg(NativeMixerArtworkBinary::route_svg,NativeMixerArtworkBinary::route_svgSize)),
+          fx(svg(NativeMixerArtworkBinary::fx_svg,NativeMixerArtworkBinary::fx_svgSize)) {
+        if (keys.getWidth()!=228 || keys.getHeight()!=90 || pfl.getWidth()!=114 || pfl.getHeight()!=30)
+            throw std::runtime_error("Invalid hardware atlas dimensions");
+        for (int row=0;row<3;++row)
+            for(int col=0;col<4;++col)
+                keyCells[static_cast<size_t>(row*4+col)]=keys.getClippedImage({col*57,row*30,57,30}).createCopy();
+        for(int col=0;col<2;++col)
+            pflCells[static_cast<size_t>(col)]=pfl.getClippedImage({col*57,0,57,30}).createCopy();
+    }
+    HardwareArtwork(const HardwareArtwork&)=delete;
+    HardwareArtwork& operator=(const HardwareArtwork&)=delete;
+    const juce::Image& face(KeyKind kind, KeyFace state) const {
+        const auto c=cell(kind,state);
+        if(!c) throw std::invalid_argument("Invalid hardware key face");
+        return c->pflAtlas ? pflCells[static_cast<size_t>(c->column)]
+                           : keyCells[static_cast<size_t>(c->row*4+c->column)];
+    }
+    const juce::Image& cap(bool main) const noexcept {return main?rose:silver;}
+    const juce::Image& panCap() const noexcept {return pan;}
+    const juce::Image& gainKnob() const noexcept {return gain;}
+    void drawRail(juce::Graphics& g, bool effects, juce::Rectangle<float> b) const {
+        (effects?fx:route)->drawWithin(g,b,juce::RectanglePlacement::centred,1.0f);
+    }
+    static void drawImage(juce::Graphics& g,const juce::Image& image,juce::Rectangle<float> b) {
+        g.drawImage(image,b,juce::RectanglePlacement::stretchToFit);
+    }
+    void drawKey(juce::Graphics& g,KeyKind kind,KeyFace state,Rect bounds) const {
+        const auto b=keyFaceBounds(bounds);
+        drawImage(g,face(kind,state),{b.x,b.y,b.w,b.h});
+    }
+private:
+    static juce::Image load(const void* bytes,int size) {
+        auto image=juce::ImageFileFormat::loadFrom(bytes,static_cast<size_t>(size));
+        if(!image.isValid()) throw std::runtime_error("Invalid original hardware PNG");
+        return image;
+    }
+    static std::unique_ptr<juce::Drawable> svg(const char* bytes,int size) {
+        auto xml=juce::parseXML(juce::String::fromUTF8(bytes,size));
+        auto drawable=xml?juce::Drawable::createFromSVG(*xml):nullptr;
+        if(!drawable) throw std::runtime_error("Invalid source rail SVG");
+        return drawable;
+    }
+    const juce::Image keys,pfl,silver,rose,pan,gain;
+    std::array<juce::Image,12> keyCells;
+    std::array<juce::Image,2> pflCells;
+    const std::unique_ptr<juce::Drawable> route,fx;
+};
+
+// Native button emits intent only. Accepted projection is the only setter
+// of the hardware face; no optimistic toggle, duplicate graph or fake ACK.
+// Caller owns channel identity/revision, pending lifetime and command routing.
+class HardwareKey final : public juce::Button {
+public:
+    HardwareKey(const HardwareArtwork& assets,KeyKind kind,juce::String label)
+        : juce::Button(label),artwork(assets),type(kind),
+          accepted(kind==KeyKind::tap?KeyFace::pre:KeyFace::off) {
+        setTitle(label);
+        setClickingTogglesState(false);
+        setWantsKeyboardFocus(true);
+    }
+    bool setAcceptedFace(KeyFace next) {
+        if(!cell(type,next)) return false;
+        if(next==accepted) return true;
+        accepted=next;
+        if(type!=KeyKind::tap)
+            setToggleState(next==KeyFace::on,juce::dontSendNotification);
+        repaint();
+        return true;
+    }
+    KeyFace acceptedFace() const noexcept {return accepted;}
+    void setIntentAvailable(bool available) {setEnabled(available);}
+protected:
+    void paintButton(juce::Graphics& g,bool,bool) override {
+        g.setOpacity(isEnabled()?1.0f:0.75f);
+        const auto r=getLocalBounds().toFloat();
+        artwork.drawKey(g,type,accepted,{r.getX(),r.getY(),r.getWidth(),r.getHeight()});
+        g.setOpacity(1.0f);
+        if(hasKeyboardFocus(true)){
+            g.setColour(juce::Colour(0xff9eddec));
+            g.drawRect(r.reduced(1.0f),1.0f);
+        }
+    }
+private:
+    const HardwareArtwork& artwork; // cache outlives all controls
+    const KeyKind type;
+    KeyFace accepted;
+};
+}
