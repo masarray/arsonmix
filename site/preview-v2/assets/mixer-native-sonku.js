@@ -107,11 +107,14 @@ const snapshot=()=>window.__ARMIX_NATIVE_M2__?.fxEditorState?.()||
 const angle=(v)=>((v%360)+360)%360;
 // Owner-approved V12 camera projection; native acoustic angles are unchanged.
 const sceneGeometry=Object.freeze({w:560,h:315,cx:280,cy:171,rx:188,ry:64,perspective:.22,sw:42,sh:64.64});
-function projectPair(phase,spread,yaw){
+function projectPair(phase,spread,yaw,pair=[{i:0},{i:1}]){
  const g=sceneGeometry;
- const pair=[0,1].map(i=>{const deg=angle(phase-yaw+(i?1:-1)*spread/2),a=deg*Math.PI/180;
+ for(let i=0;i<2;i++){
+  const p=pair[i],deg=angle(phase-yaw+(i?1:-1)*spread/2),a=deg*Math.PI/180;
   const depth=Math.cos(a),scale=1/(1+g.perspective*depth);
-  return {i,deg,depth,scale,x:g.cx+g.rx*Math.sin(a)*scale,y:g.cy-g.ry*depth*scale};});
+  p.deg=deg;p.depth=depth;p.scale=scale;
+  p.x=g.cx+g.rx*Math.sin(a)*scale;p.y=g.cy-g.ry*depth*scale;
+ }
  // Adaptive tangent spacing only for nearly equal camera depths. The actual
  // orbit/azimuth never changes. Ensure the two sprites do not overlap at a
  // depth-order crossover, including 0-degree spread. Blend out continuously
@@ -128,8 +131,10 @@ function projectPair(phase,spread,yaw){
   pair[0].x-=ux*offset;pair[0].y-=uy*offset;pair[1].x+=ux*offset;pair[1].y+=uy*offset;
  }
  // Back-to-front camera depth. Tie-break by immutable channel identity.
- const ordered=pair.slice().sort((a,b)=>b.depth-a.depth||a.i-b.i);
- let far=1,near=4;for(const p of ordered)p.z=p.depth>=0?far++:near++;
+ const first=pair[0].depth>=pair[1].depth?pair[0]:pair[1];
+ const second=pair[1-first.i];
+ first.z=first.depth>=0?1:4;
+ second.z=second.depth>=0?2:first.depth>=0?4:5;
  return pair;
 }
 
@@ -184,8 +189,6 @@ function syncPower(){
     !insert||insert.catalogId!==ID||typeof insert.bypassed!=="boolean"?"unknown":
     (lane.fxRackBypassed||globalOff)?"rack-off":insert.bypassed?"off":"on");
  const previous=root.dataset.fxState;
- p.dataset.fxState=state;
- p.disabled=state==="unknown"||state==="rack-off";
  // The native insert does not render PCM/advance azimuth while bypassed.
  // Freeze the LAST rendered pose; do not keep extrapolating an absent PCM
  // clock, and do not PLL-correct stale observed azimuth upon re-enable.
@@ -193,15 +196,18 @@ function syncPower(){
  if(previous!==state){
   visualAt=0;
   if(state!=="on")observedAt=0;
- }
- p.setAttribute("aria-pressed",String(state==="on"));
+  p.dataset.fxState=state;
+  p.disabled=state==="unknown"||state==="rack-off";
+  p.setAttribute("aria-pressed",String(state==="on"));
  p.ariaDescription=state==="on"?"SONKU ON · click to bypass this insert":
     state==="off"?"SONKU BYPASSED · click to enable":
     state==="rack-off"?"FX RACK DISABLED · enable rack first":
     "SONKU STATE UNAVAILABLE · waiting for native readback";
  p.setAttribute("aria-label",p.ariaDescription);
- root.dataset.fxState=state;
- $("skScreenState").textContent=state==="on"?(draft.moving?"ORBIT ACTIVE":"STATIC FIELD"):state==="off"?"BYPASSED":state==="rack-off"?"RACK BYPASSED":"UNAVAILABLE";
+  root.dataset.fxState=state;
+ }
+ const screen=$("skScreenState"),label=state==="on"?(draft.moving?"ORBIT ACTIVE":"STATIC FIELD"):state==="off"?"BYPASSED":state==="rack-off"?"RACK BYPASSED":"UNAVAILABLE";
+ if(screen.textContent!==label)screen.textContent=label;
 
 }
 const context=()=>{
@@ -215,6 +221,18 @@ const context=()=>{
   deviceEpoch:s.logical?"0":s.device.epoch,
   ...(s.logical?{workspaceToken:s.workspaceToken}:{}),graphRevision:s.graph.revision};
 };
+// Readbacks carry a running phase even when every control is unchanged.
+ // Keep this key at control cadence, never inside rAF. Include capability
+ // and transaction state because identical settings alone are insufficient.
+let lastControlKey=null;
+function controlKey(){
+ return JSON.stringify([draft,Boolean(pending),Boolean(pending?.timedOut),
+  Boolean(pending?.holdOrbitPhase),Boolean(current),native(),Boolean(context()),
+  xyzCapable,p83Capable,p84Capable,p85Capable,p86Capable,p87Capable,p88Capable,
+  p89Capable,p90Capable,p91p92Capable,p94Capable,p95Capable,p96Capable,p97Capable,
+  p98Capable,p99Capable,musicSafeStereo,p8TransparentBass,p82MultibandRoom,
+  ...rangeEdits]);
+}
 function render(){
  const s=draft;
  // A timed-out request may still be queued in the native audio callback.
@@ -385,6 +403,7 @@ function render(){
    p8TransparentBass?"NATIVE P8 ACOUSTICS · RESEARCH":
    musicSafeStereo?"NATIVE MUSIC SAFE · RESEARCH":"NATIVE HRTF"):
   "NATIVE UNAVAILABLE"):"VISUAL ONLY · NO AUDIO";
+ lastControlKey=controlKey();
  syncVisualFrame();
 }
 function paintAz(phase,yaw,time){
@@ -393,36 +412,52 @@ function paintAz(phase,yaw,time){
  const az=String(Math.round(angle(phase-yaw))%360).padStart(3,"0");
  if(az!==previousAz){$("skAzimuth").textContent="AZ "+az+"°";previousAz=az;}
 }
+// Two reusable projection records; DOM diagnostics run at UI cadence.
+const speakerPose=[{i:0},{i:1}];
+let lastMetadataAt=-Infinity;
 function drawSpeakers(time){
  const s=draft,phase=s.moving?visualPhase:s.startAzimuthDegrees,yaw=s.headYawDegrees??0;
- if(phase===lastSpeakerPhase&&s.stereoSpreadDegrees===lastSpeakerSpread&&yaw===lastSpeakerYaw){paintAz(phase,yaw,time);return;}
- lastSpeakerPhase=phase;lastSpeakerSpread=s.stereoSpreadDegrees;lastSpeakerYaw=yaw;
- const g=sceneGeometry,pair=projectPair(phase,s.stereoSpreadDegrees,yaw);
- for(const p of pair){
-  const n=speakerNodes[p.i],cache=speakerCache[p.i];
-  const transform=`translate(${(p.x/g.sw*100-50).toFixed(4)}%, ${(p.y/g.sh*100-50).toFixed(4)}%) scale(${p.scale.toFixed(5)})`;
-  if(cache.transform!==transform){n.style.transform=transform;cache.transform=transform;}
-  if(cache.z!==p.z){n.style.zIndex=String(p.z);cache.z=p.z;}
-  const world=angle(phase+(p.i?1:-1)*s.stereoSpreadDegrees/2),value=String(Math.round(world>180?world-360:world));
-  if(cache.val!==value){n.setAttribute("aria-valuenow",value);n.setAttribute("aria-valuetext",value+"°");cache.val=value;}
-  const depth=p.depth>=0?"far":"near";
-  if(n.dataset.depth!==depth)n.dataset.depth=depth;
-  const anchorX=g.cx+g.rx*Math.sin(p.deg*Math.PI/180)*p.scale,anchorY=g.cy-g.ry*p.depth*p.scale;
-  const metadata={acousticX:anchorX.toFixed(2),acousticY:anchorY.toFixed(2),visualX:p.x.toFixed(2),visualY:p.y.toFixed(2),depthFactor:p.depth.toFixed(4)};
-  for(const [key,v] of Object.entries(metadata))if(n.dataset[key]!==v)n.dataset[key]=v;
+ const changed=phase!==lastSpeakerPhase||s.stereoSpreadDegrees!==lastSpeakerSpread||yaw!==lastSpeakerYaw;
+ const metadataDue=time===undefined||time-lastMetadataAt>=125;
+ if(changed){
+  lastSpeakerPhase=phase;lastSpeakerSpread=s.stereoSpreadDegrees;lastSpeakerYaw=yaw;
+  projectPair(phase,s.stereoSpreadDegrees,yaw,speakerPose);
  }
+ const g=sceneGeometry;
+ for(let i=0;i<2;i++){
+  const p=speakerPose[i],n=speakerNodes[i],cache=speakerCache[i];
+  if(changed){
+   const transform=`translate3d(${(p.x/g.sw*100-50).toFixed(4)}%, ${(p.y/g.sh*100-50).toFixed(4)}%, 0) scale(${p.scale.toFixed(5)})`;
+   if(cache.transform!==transform){n.style.transform=transform;cache.transform=transform;}
+   if(cache.z!==p.z){n.style.zIndex=String(p.z);cache.z=p.z;}
+  }
+  if(metadataDue){
+   const world=angle(phase+(i?1:-1)*s.stereoSpreadDegrees/2),value=String(Math.round(world>180?world-360:world));
+   if(cache.val!==value){n.setAttribute("aria-valuenow",value);n.setAttribute("aria-valuetext",value+"°");cache.val=value;}
+   const depth=p.depth>=0?"far":"near";
+   if(n.dataset.depth!==depth)n.dataset.depth=depth;
+   const anchorX=g.cx+g.rx*Math.sin(p.deg*Math.PI/180)*p.scale,anchorY=g.cy-g.ry*p.depth*p.scale;
+   const metadata={acousticX:anchorX.toFixed(2),acousticY:anchorY.toFixed(2),visualX:p.x.toFixed(2),visualY:p.y.toFixed(2),depthFactor:p.depth.toFixed(4)};
+   for(const [key,v] of Object.entries(metadata))if(n.dataset[key]!==v)n.dataset[key]=v;
+  }
+ }
+ if(metadataDue&&time!==undefined)lastMetadataAt=time;
  paintAz(phase,yaw,time);
 }
 // rAF is a VISUAL interpolator, not an audio clock or optimistic DSP ACK.
 // A bounded phase-locked correction follows the real native callback without
-// teleporting at each ~250ms readback. Only SVG geometry is painted per frame.
+// teleporting at each ~250ms readback. Only sprite transforms and changed
+// depth order are painted at display cadence.
 function canAnimate(){
  return !root.hidden && !document.hidden && !!current &&
   draft.moving && !drag && !visualReduce.matches && root.dataset.fxState==="on";
 }
 function syncVisualFrame(){
  if(!canAnimate()){
-  if(frame!==null)cancelAnimationFrame(frame);
+  if(frame!==null){
+   cancelAnimationFrame(frame);
+   if(current&&!root.hidden&&!document.hidden)drawSpeakers();
+  }
   frame=null;visualAt=0;
  }else if(frame===null){
   visualAt=0;frame=requestAnimationFrame(animate);
@@ -432,15 +467,16 @@ function animate(time){
  frame=null;
  if(!canAnimate()){visualAt=0;return;}
  if(visualAt){
-  const dt=Math.max(0,Math.min(.08,(time-visualAt)*.001));
+  const dt=Math.max(0,(time-visualAt)*.001);
   const speed=(draft.clockwise?1:-1)*360/draft.revolutionSeconds;
   visualPhase=angle(visualPhase+speed*dt);
-  if(observedAt&&!pending){
+  if(observedAt&&!pending&&time-observedAt<=1500){
    const expected=angle(observed+(time-observedAt)*.001*speed);
    const error=((expected-visualPhase+540)%360)-180;
-   // No hard reset to a delayed readback; max 1.5deg/frame correction.
-   const correction=error*(1-Math.exp(-dt/.32));
-   visualPhase=angle(visualPhase+Math.max(-1.5,Math.min(1.5,correction)));
+   // Bound slew in degrees/second, independent of refresh rate. A delayed
+   // frame advances elapsed orbit time but cannot apply a large PLL jump.
+   const correction=error*(1-Math.exp(-dt/.32)),limit=90*Math.min(dt,.08);
+   visualPhase=angle(visualPhase+Math.max(-limit,Math.min(limit,correction)));
   }
   drawSpeakers(time);
   }
@@ -672,7 +708,9 @@ backend()?.addEventListener?.("arMixBuiltinSonKuSnapshot",r=>{
   if(!observedAt)visualPhase=angle(r.observedAzimuthDegrees);
   observed=r.observedAzimuthDegrees;observedAt=performance.now();
  }
- render();
+ syncPower();
+ if(controlKey()!==lastControlKey)render();
+ else {if(!canAnimate())drawSpeakers();syncVisualFrame();}
 });
 let windowGesture=null,windowParked=false;
 const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
@@ -925,7 +963,7 @@ const api={
  open(track,slot){
   cancelLiveTimer();pending=null;latest=null;readId="";readSentAt=0;dialDrag=null;
   observedAt=0;visualAt=0;visualPhase=0;lastLiveAt=0;
-  lastSpeakerPhase=lastSpeakerSpread=lastSpeakerYaw=null;lastAzAt=-Infinity;previousAz="";
+  lastSpeakerPhase=lastSpeakerSpread=lastSpeakerYaw=null;lastAzAt=lastMetadataAt=-Infinity;previousAz="";lastControlKey=null;
   drag=null;rangeEdits.clear();gestureStart.clear();
   accepted=defaults();draft=defaults();xyzCapable=false;
   p83Capable=p84Capable=p85Capable=p86Capable=p87Capable=p88Capable=

@@ -149,6 +149,12 @@ for(let i=0;i<100;++i)paint.draw();
 assert.deepEqual(paint.counts(),firstPaint,"Identical static snapshots must not mutate orbit");
 paint.set(.01,127);paint.draw();const smallPaint=paint.counts();
 assert(smallPaint[0]>firstPaint[0]);assert.equal(smallPaint[1],firstPaint[1]);
+// The moving hot path publishes transform/depth each frame, but semantic
+// metadata is bounded to UI cadence and static interactions remain exact.
+paint.set(5,127);paint.draw(1000);const firstFrame=paint.counts();
+paint.set(10,127);paint.draw(1016);const nextFrame=paint.counts();
+assert(nextFrame[0]>firstFrame[0]);assert.equal(nextFrame[1],firstFrame[1]);
+paint.set(15,127);paint.draw(1130);assert(paint.counts()[1]>nextFrame[1]);
 const forward=[];
 for(let phase=0;phase<360;phase++){paint.set(phase,35);paint.draw();forward.push(paint.pose());}
 for(let phase=359;phase>=0;phase--){paint.set(phase,35);paint.draw();assert.deepEqual(paint.pose(),forward[phase]);}

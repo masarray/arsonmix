@@ -125,7 +125,10 @@ def verify_workspace_restore(browser, out):
     emit(page,"arMixPerformanceCheck",dict(requestId=bench["requestId"],state="COPIED",data=paired))
     assert "copied" in monitor.locator("[data-perf-note]").inner_text()
     monitor.locator("[data-perf-close]").click()
+    # Bank commands belong to the actual Mixer ribbon, not the FX workflow.
+    page.get_by_role("tab",name="Mixer",exact=True).click()
     bank=page.locator('#bankSelect')
+    assert bank.is_visible()
     assert bank.locator('option').count()>1
     previous_bank=str(bank.locator('option').count()-1)
     bank.select_option(previous_bank)

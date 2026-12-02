@@ -1218,6 +1218,7 @@ body:has(#fxWindowStatus) #mxNativeSonKu{transform:none}
 #mxNativeSonKu .skv12-room-art{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
 #mxNativeSonKu .skv12-listener-art{position:absolute;left:36.07142857%;top:36.50793651%;width:27.85714286%;height:53.96825397%;pointer-events:none;z-index:3}
 #mxNativeSonKu .skv12-scene .skv12-speaker{position:absolute;left:0;top:0;width:7.5%;height:20.52063492%;transform-origin:50% 50%;cursor:grab;touch-action:none;user-select:none;outline-offset:2px}
+#mxNativeSonKu[data-fx-state="on"]:not([hidden]) .skv12-scene .skv12-speaker{will-change:transform}
 #mxNativeSonKu .skv12-scene .skv12-speaker img{width:100%;height:100%;display:block;pointer-events:none;user-select:none}
 #mxNativeSonKu .skv12-scene .skv12-speaker:active{cursor:grabbing}
 #mxNativeSonKu .skv12-scene .skv12-speaker:focus-visible{outline:none}
