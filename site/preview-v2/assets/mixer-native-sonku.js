@@ -225,6 +225,14 @@ const context=()=>{
  // Keep this key at control cadence, never inside rAF. Include capability
  // and transaction state because identical settings alone are insufficient.
 let lastControlKey=null;
+// Logical snapshots instantiate an isolated processor on CONTROL. Keep a
+// bounded fallback refresh for external edits, with immediate reads after
+// identity changes or ACK. Never use that offline readback as a PCM clock.
+let logicalReadKey="",logicalReadAt=-Infinity;
+function logicalSnapshotKey(c){
+ return c.workspaceToken===undefined?"":JSON.stringify([
+  c.channelId,c.slot,c.instanceId,c.workspaceToken,c.graphRevision]);
+}
 function controlKey(){
  return JSON.stringify([draft,Boolean(pending),Boolean(pending?.timedOut),
   Boolean(pending?.holdOrbitPhase),Boolean(current),native(),Boolean(context()),
@@ -467,18 +475,31 @@ function animate(time){
  frame=null;
  if(!canAnimate()){visualAt=0;return;}
  if(visualAt){
+  const probe=window.ArSonMixPerf;
+  const profile=probe?.active===true;
+  const start=profile?performance.now():0;
   const dt=Math.max(0,(time-visualAt)*.001);
+  if(profile)probe.sample("sonku.frameInterval",dt*1000);
   const speed=(draft.clockwise?1:-1)*360/draft.revolutionSeconds;
   visualPhase=angle(visualPhase+speed*dt);
   if(observedAt&&!pending&&time-observedAt<=1500){
    const expected=angle(observed+(time-observedAt)*.001*speed);
    const error=((expected-visualPhase+540)%360)-180;
+   if(profile)probe.sample("sonku.phaseErrorDegrees",Math.abs(error));
    // Bound slew in degrees/second, independent of refresh rate. A delayed
    // frame advances elapsed orbit time but cannot apply a large PLL jump.
-   const correction=error*(1-Math.exp(-dt/.32)),limit=90*Math.min(dt,.08);
+   // An absolute 90 deg/s limit could reverse a 30 deg/s orbit. Bound
+   // correction to 20% of the requested speed, so direction cannot reverse
+   // or stall, even if a readback is delayed or crosses 0/360.
+   const correction=error*(1-Math.exp(-dt/.32)),limit=Math.abs(speed)*.2*Math.min(dt,.08);
    visualPhase=angle(visualPhase+Math.max(-limit,Math.min(limit,correction)));
   }
+  const drawStart=profile?performance.now():0;
   drawSpeakers(time);
+  if(profile){
+   probe.sample("sonku.drawMs",performance.now()-drawStart);
+   probe.sample("sonku.frameWorkMs",performance.now()-start);
+  }
   }
   visualAt=time;
  frame=requestAnimationFrame(animate);
@@ -493,7 +514,10 @@ function hint(s){
 }
 function requestSnapshot(force=false){
  const c=context();if(!c)return;
- const now=performance.now();
+ const now=performance.now(),key=logicalSnapshotKey(c);
+ // Only idle logical refreshes are coalesced. ACK/recovery and identity
+ // changes still request exact readback immediately. Never skip live PCM.
+ if(!force&&!pending&&key&&key===logicalReadKey&&now-logicalReadAt<2000)return;
  // Avoid replacing an unanswered request at each 250ms render tick.
  if(!force && readId && now-readSentAt<1500)return;
  readId="sk-read-"+String(Date.now())+"-"+(++seq);
@@ -700,13 +724,25 @@ backend()?.addEventListener?.("arMixBuiltinSonKuSnapshot",r=>{
  musicSafeStereo=measured && r.musicSafeStereo===true;
  p8TransparentBass=musicSafeStereo && r.p8TransparentBass===true;
  p82MultibandRoom=p8TransparentBass && r.p82MultibandRoom===true;
+ const receiptAt=performance.now(),logicalKey=logicalSnapshotKey(c);
+ if(window.ArSonMixPerf?.active)window.ArSonMixPerf.sample("sonku.snapshotRttMs",Math.max(0,receiptAt-readSentAt));
  readId="";readSentAt=0;
  if(!acceptSettingsReadback(incoming,r.appliedRequestId,c))return;
+ const firstLogicalRead=Boolean(logicalKey)&&!logicalReadKey;
+ if(logicalKey){logicalReadKey=logicalKey;logicalReadAt=receiptAt;}
+ else {logicalReadKey="";logicalReadAt=-Infinity;}
  if(Number.isFinite(r.observedAzimuthDegrees) && root.dataset.fxState==="on"){
   // Disabled PCM has no running phase: never oscillate around stale native
   // readbacks or repeatedly restart a non-existent bypassed audio orbit.
-  if(!observedAt)visualPhase=angle(r.observedAzimuthDegrees);
-  observed=r.observedAzimuthDegrees;observedAt=performance.now();
+  if(logicalKey){
+   // Offline readback is a saved scene, not a running callback clock.
+   // Preserve the visual preview, without dragging it back every refresh.
+   if(firstLogicalRead)visualPhase=angle(r.observedAzimuthDegrees);
+   observedAt=0;
+  }else{
+   if(!observedAt)visualPhase=angle(r.observedAzimuthDegrees);
+   observed=r.observedAzimuthDegrees;observedAt=receiptAt;
+  }
  }
  syncPower();
  if(controlKey()!==lastControlKey)render();
@@ -964,6 +1000,7 @@ const api={
   cancelLiveTimer();pending=null;latest=null;readId="";readSentAt=0;dialDrag=null;
   observedAt=0;visualAt=0;visualPhase=0;lastLiveAt=0;
   lastSpeakerPhase=lastSpeakerSpread=lastSpeakerYaw=null;lastAzAt=lastMetadataAt=-Infinity;previousAz="";lastControlKey=null;
+  logicalReadKey="";logicalReadAt=-Infinity;
   drag=null;rangeEdits.clear();gestureStart.clear();
   accepted=defaults();draft=defaults();xyzCapable=false;
   p83Capable=p84Capable=p85Capable=p86Capable=p87Capable=p88Capable=
