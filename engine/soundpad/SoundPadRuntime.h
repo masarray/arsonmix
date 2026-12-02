@@ -102,7 +102,13 @@ public:
     }
     Receipt stop(std::size_t pad) noexcept {
         if(pad>=padCount)return {Result::invalid};
-        return enqueue(Kind::stop,pad,generation_[pad],epoch(),1.f);
+        const auto ep=epoch();
+        // A vacant pad has no current-epoch render lease. A pending clear
+        // already stops the old voice in queue order; epoch advance also
+        // resets old voices. In either case no extra STOP is needed.
+        // Offline Loop Play metadata edits must not fill an unserviced queue.
+        if(!current_[pad]||assignmentEpoch_[pad]!=ep)return {Result::accepted};
+        return enqueue(Kind::stop,pad,generation_[pad],ep,1.f);
     }
     // Priority stop-all independent of ordinary queue space. Older triggers
     // not yet consumed are cancelled; assignment edits are not discarded.

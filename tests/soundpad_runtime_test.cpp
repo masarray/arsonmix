@@ -129,6 +129,61 @@ int main(){
         looping.invalidate();assert(looping.render(l.data(),rr.data(),64)&&looping.status(s)&&!s.active);
         looping.collect();assert(looping.ownedBytes()==0);
     }
+    // Loop mode edits use STOP before changing metadata. Empty/stale pads
+    // must remain editable indefinitely, including without an AUDIO callback.
+    {
+        Runtime offline(8192,4);
+        for(std::size_t i=0;i<Runtime::capacity*4;++i){
+            auto stopped=offline.stop(i%Runtime::padCount);
+            assert(stopped.result==Result::accepted&&stopped.sequence==0);
+        }
+        assert(!offline.hasWork());
+        auto a=clip(.25f);auto b=clip(.5f);
+        auto first=offline.assign(0,a),second=offline.assign(1,b);
+        assert(first.result==Result::accepted&&second.result==Result::accepted);
+        assert(offline.trigger(0,first.sequence,1.f,true).result==Result::accepted);
+        assert(offline.trigger(1,second.sequence,1.f,true).result==Result::accepted);
+        assert(offline.render(l.data(),rr.data(),64)&&l[63]==.75f);
+        assert(offline.status(s)&&s.active==3);
+        // Explicit stop on one pad is ordered and leaves the other looping.
+        auto stopped=offline.stop(0);
+        assert(stopped.result==Result::accepted&&stopped.sequence>0);
+        assert(offline.render(l.data(),rr.data(),64)&&l[63]==.5f);
+        assert(offline.status(s)&&s.active==2);
+        auto replacement=clip(.125f);
+        auto assigned=offline.assign(1,replacement);
+        assert(assigned.result==Result::accepted);
+        // Replacement stops the old looping voice, never auto-starts.
+        assert(offline.render(l.data(),rr.data(),64)&&l[63]==0.f);
+        assert(offline.status(s)&&s.active==0);
+        offline.collect();
+        assert(offline.trigger(1,assigned.sequence,1.f,true).result==Result::accepted);
+        assert(offline.render(l.data(),rr.data(),64)&&l[63]==.125f);
+        assert(offline.clear(1).result==Result::accepted);
+        // The clear already carries its ordered stop.
+        for(std::size_t i=0;i<Runtime::capacity*2;++i)
+            assert(offline.stop(1).result==Result::accepted);
+        assert(offline.render(l.data(),rr.data(),64)&&l[63]==0.f);
+        assert(offline.status(s)&&s.active==0);
+        offline.invalidate();
+        for(std::size_t i=0;i<Runtime::capacity*2;++i)
+            assert(offline.stop(0).result==Result::accepted);
+        assert(offline.render(l.data(),rr.data(),64)&&l[63]==0.f);
+        offline.collect();assert(offline.ownedBytes()==0);
+        auto fresh=clip();auto next=offline.assign(0,fresh);
+        assert(next.result==Result::accepted);
+        assert(offline.render(l.data(),rr.data(),64));
+        // An actual queued voice still needs ordered admission; an empty pad
+        // does not compete with it for the final slot.
+        for(std::size_t i=0;i<Runtime::capacity;++i)
+            assert(offline.trigger(0,next.sequence,1.f,true).result==Result::accepted);
+        assert(offline.stop(1).result==Result::accepted);
+        assert(offline.stop(0).result==Result::full);
+        offline.stopAll();
+        for(std::size_t i=0;i<Runtime::capacity/Runtime::maxPerBlock;++i)
+            assert(offline.render(l.data(),rr.data(),64)&&l[63]==0.f);
+        assert(offline.status(s)&&s.active==0);
+    }
     Runtime concurrent(128*1024,4);std::atomic<bool> done{false};
     std::thread audio([&]{std::array<float,64> x{},y{};while(!done.load())concurrent.render(x.data(),y.data(),64);for(int i=0;i<8;++i)concurrent.render(x.data(),y.data(),64);});
     for(int i=0;i<10000;++i){auto x=clip();auto p=concurrent.assign(i%Runtime::padCount,x);if(p.result==Result::accepted)concurrent.trigger(i%Runtime::padCount,p.sequence,.5f);else assert(p.result==Result::full||p.result==Result::budget);if(i%17==0)concurrent.stopAll();if(i%29==0)concurrent.invalidate();concurrent.collect();}
