@@ -44,4 +44,5 @@ int runFaderPanelProbe(int argc,char** argv){
     std::cerr<<"FADER_PROBE: teardown\n";
     check(commands==1,"readback emitted command");
     std::cout<<"PASS: actual JUCE fader panel, original grain, two cap roles, keyboard/availability/readback; 1000 offscreen paints "<<ms<<" ms (not product frame or RAM benchmark)\n";
+    return 0;
 }

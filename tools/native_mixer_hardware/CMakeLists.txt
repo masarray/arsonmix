@@ -27,7 +27,7 @@ juce_add_binary_data(NativeMixerArtwork NAMESPACE NativeMixerArtworkBinary
   "${ART}/keys.png" "${ART}/pfl.png" "${ART}/silver.png" "${ART}/rose.png"
   "${ART}/pan.png" "${ART}/gain.png" "${ART}/grain.png" "${ART}/route.svg" "${ART}/fx.svg")
 juce_add_console_app(ARMixNativeMixerHardwareProbe PRODUCT_NAME "ArSonMix Native Mixer Hardware Probe")
-target_sources(ARMixNativeMixerHardwareProbe PRIVATE "${REPO}/tests/native_mixer_hardware_probe.cpp" "${REPO}/tests/native_mixer_fader_probe.cpp")
+target_sources(ARMixNativeMixerHardwareProbe PRIVATE "${REPO}/tests/native_mixer_hardware_probe.cpp" "${REPO}/tests/native_mixer_fader_probe.cpp" "${REPO}/tests/native_mixer_wire_probe.cpp")
 target_include_directories(ARMixNativeMixerHardwareProbe PRIVATE "${REPO}/src/native_mixer")
 target_compile_features(ARMixNativeMixerHardwareProbe PRIVATE cxx_std_20)
 target_compile_definitions(ARMixNativeMixerHardwareProbe PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
@@ -40,3 +40,16 @@ target_include_directories(ARMixNativeMixerLayoutTest PRIVATE "${REPO}/src/nativ
 target_compile_features(ARMixNativeMixerLayoutTest PRIVATE cxx_std_20)
 add_test(NAME NativeMixerLayoutAndTaper COMMAND ARMixNativeMixerLayoutTest)
 add_test(NAME NativeMixerFaderPanel COMMAND ARMixNativeMixerHardwareProbe --fader "${CMAKE_CURRENT_BINARY_DIR}/native-fader-panels.png")
+
+add_executable(ARMixNativeMixerWireMotionTest "${REPO}/tests/native_mixer_wire_motion_test.cpp")
+target_include_directories(ARMixNativeMixerWireMotionTest PRIVATE "${REPO}/src/native_mixer")
+target_compile_features(ARMixNativeMixerWireMotionTest PRIVATE cxx_std_20)
+add_test(NAME NativeMixerWireMotion COMMAND ARMixNativeMixerWireMotionTest)
+add_test(NAME NativeMixerWirePanel COMMAND ARMixNativeMixerHardwareProbe --wire "${CMAKE_CURRENT_BINARY_DIR}/native-wire-panels.png")
+# Catch falling off a non-void probe at compile time, without changing JUCE flags.
+set(PROBE_SOURCES "${REPO}/tests/native_mixer_hardware_probe.cpp" "${REPO}/tests/native_mixer_fader_probe.cpp" "${REPO}/tests/native_mixer_wire_probe.cpp" "${REPO}/tests/native_mixer_layout_test.cpp" "${REPO}/tests/native_mixer_wire_motion_test.cpp")
+if(MSVC)
+  set_source_files_properties(${PROBE_SOURCES} PROPERTIES COMPILE_OPTIONS "/we4715")
+elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  set_source_files_properties(${PROBE_SOURCES} PROPERTIES COMPILE_OPTIONS "-Werror=return-type")
+endif()

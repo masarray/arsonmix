@@ -59,7 +59,7 @@ public:
         if(deck.isValid())g.drawImageAt(deck,0,0);
         else g.fillAll(juce::Colour(0xff282b2e));
         const auto b=travel();
-        if(b.getHeight()<=0)return;
+        if(b.getHeight()<=0||getWidth()<100||getHeight()<130)return;
         const float shown=dragging?draft:state.db;
         const float y=b.getY()+b.getHeight()*(1-faderPercent(shown,state.edge!=0)/100);
         g.setColour(state.accent.withAlpha(0.47f));
@@ -137,28 +137,48 @@ private:
         art.drawFaderMetal(g,getLocalBounds());
         const auto b=travel();
         auto pocket=b.expanded(0,27);
-        g.setColour(juce::Colour(0xff191b1d));g.fillRoundedRectangle(pocket,3);
-        g.setColour(juce::Colour(0xff51565a));g.drawRoundedRectangle(pocket.reduced(.5f),3,1);
+        art.drawFaderPocket(g,pocket);
         g.setColour(juce::Colour(0xff080e12));g.fillRect(b.withSizeKeepingCentre(5,b.getHeight()));
         g.setColour(juce::Colour(0xff090c0e));g.fillRoundedRectangle(juce::Rectangle<float>(3,6,float(w-6),31),2);
-        g.setColour(juce::Colour(0xff090e12));g.fillRoundedRectangle(juce::Rectangle<float>(3,43,float(w-78),float(h-49)),3);
+        const juce::Rectangle<float> lens(4,43,float(w-82),float(h-49));
+        g.setColour(juce::Colour(0xff061219));g.fillRoundedRectangle(lens,3);
+        g.setColour(juce::Colour(0xff111f27));g.drawRoundedRectangle(lens.reduced(.5f),3,1);
+        const int bottom=meterBottom(),rows=meterRows();
+        for(int lane=0;lane<(state.stereo?2:1);++lane){
+            const int x=meterX(lane);
+            g.setColour(juce::Colour(0xff02080d));g.fillRect(x-1,bottom-rows*14-1,8,rows*14+2);
+            g.setColour(juce::Colour(0xff26343b));
+            for(int i=0;i<rows;++i)g.fillRect(x,bottom-(i+1)*14,6,12);
+        }
+        g.setFont(juce::FontOptions(9.0f));
+        const float scaleX=lens.getRight()-25;
+        for(int db=0;db>=-60;db-=6){
+            const int y=int(std::round(bottom+(float(db)/60)*rows*14));
+            const bool major=db%12==0;
+            g.setColour(juce::Colour(major?0xff9ab5c0:0xff526875));
+            g.drawHorizontalLine(y,scaleX,scaleX+(major?5:3));
+            if(major)g.drawText(juce::String(db),int(scaleX+6),y-5,18,10,juce::Justification::centredRight);
+        }
         g.setFont(juce::FontOptions(9.0f));
         for(float db:faderDb){
-            if(db==6||db==-6)continue;
             if(state.edge&&db==10)continue;
             const float y=b.getY()+b.getHeight()*(1-faderPercent(db,state.edge!=0)/100);
             g.setColour(juce::Colour(0xffa6c0cc));
             g.drawHorizontalLine(int(std::round(y)),b.getRight()+5,b.getRight()+(db==0?14:10));
-            g.drawText(juce::String(int(db)),int(b.getRight()+10),int(y)-6,22,12,juce::Justification::centredRight);
+            if(db!=6&&db!=-6)g.drawText((db>0?juce::String("+"):juce::String())+juce::String(int(db)),int(b.getRight()+10),int(y)-6,22,12,juce::Justification::centredRight);
         }
     }
+    int meterBottom() const noexcept{return getHeight()-15;}
+    int meterRows() const noexcept{return std::max(1,(meterBottom()-60)/14);}
+    int meterX(int lane) const noexcept{return state.stereo?10+lane*12:19;}
     void drawMeter(juce::Graphics& g,float db,int lane) const {
-        const int top=60,bottom=getHeight()-15,rows=std::max(1,(bottom-top)/14);
-        const int lit=meterSteps(db,rows),x=8+lane*12;
-        for(int i=0;i<rows;++i){
-            const int y=bottom-(i+1)*14;
-            g.setColour(i<lit?(i>=rows-1?juce::Colour(0xffe85a42):i>=rows-3?juce::Colour(0xffd9b84f):juce::Colour(0xff47b98a)):juce::Colour(0xff19272e));
-            g.fillRect(x,y,7,12);
+        const int bottom=meterBottom(),rows=meterRows();
+        const int lit=meterSteps(db,rows),x=meterX(lane);
+        for(int i=0;i<lit;++i){
+            const float ratio=float(i)/float(std::max(1,rows-1));
+            const auto green=juce::Colour(0xff39ed79),yellow=juce::Colour(0xffffce26),red=juce::Colour(0xfff74635);
+            g.setColour(ratio<.72f?green:ratio<.92f?yellow:red);
+            g.fillRect(x,bottom-(i+1)*14,6,12);
         }
     }
 };

@@ -52,6 +52,21 @@ public:
         g.setGradientFill(tint);g.fillRect(bounds);
         g.setColour(juce::Colour(0x99060708));g.drawHorizontalLine(bounds.getY(),float(bounds.getX()),float(bounds.getRight()));
     }
+    void drawFaderPocket(juce::Graphics& g,juce::Rectangle<float> bounds) const {
+        juce::Graphics::ScopedSaveState saved(g);
+        juce::Path mask;mask.addRoundedRectangle(bounds,3.0f);
+        g.reduceClipRegion(mask);
+        g.setColour(juce::Colour(0xff282b2d));g.fillRect(bounds);
+        g.setTiledImageFill(grain,int(bounds.getX()),int(bounds.getY()),1.0f);g.fillRect(bounds);
+        juce::ColourGradient tint(juce::Colour(0xdb232629),bounds.getX(),0,
+                                  juce::Colour(0xdb202326),bounds.getRight(),0,false);
+        tint.addColour(0.34,juce::Colour(0xb8303336));
+        tint.addColour(0.78,juce::Colour(0xca292c2f));
+        g.setGradientFill(tint);g.fillRect(bounds);
+        g.setColour(juce::Colour(0xff101316));g.drawRoundedRectangle(bounds.reduced(.5f),3,1);
+        g.setColour(juce::Colour(0xff51565a));
+        g.drawHorizontalLine(int(bounds.getBottom())-1,bounds.getX()+3,bounds.getRight()-3);
+    }
     void drawRail(juce::Graphics& g, bool effects, juce::Rectangle<float> b) const {
         (effects?fx:route)->drawWithin(g,b,juce::RectanglePlacement::centred,1.0f);
     }
