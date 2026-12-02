@@ -39,6 +39,7 @@ def verify_custom_input(page,out):
     # Mixer + Anti Noiz may subscribe to the same real JUCE event.
     assert page.evaluate("()=>window.__nativeListenerCount('arMixConsoleSnapshot')") >= 2
     state=snapshot()
+    state["workspaceGeneration"]="0"
     state["productionCallbackLive"]=True
     state["device"].update(backend="ASIO",captureDevice="Test ASIO",playbackDevice="Test ASIO",
         enabledInputs=[0,2,3],inputEndpoints=[
@@ -62,6 +63,28 @@ def verify_custom_input(page,out):
         content.evaluate("e=>e.scrollTop=e.scrollHeight")
         assert close.evaluate("e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}"),tab
         content.evaluate("e=>e.scrollTop=0")
+    # Actual assembled channel context menu and scope-correlated clipboard intent.
+    dialog.locator("[data-audio-close]").click()
+    page.locator('#tracks .strip[data-id="1"] .strip-identity-top').click(button="right")
+    page.locator('[data-menu="channel-performance-check"]').click()
+    page.wait_for_function("()=>window.__actions.some(x=>x.action==='performanceStart'&&x.channelId)")
+    req=page.evaluate("()=>window.__actions.filter(x=>x.action==='performanceStart').at(-1)")
+    assert req["channelId"]==SOURCE and req["instanceId"]=="",req
+    copy_report=dialog.locator("[data-perf-copy]")
+    assert copy_report.is_disabled()
+    data={"rows":[],"config":{"scopeLabel":"CH03","rate":48000},"callback":{"calls":100}}
+    emit(page,"arMixPerformanceCheck",{"requestId":"stale","state":"OBSERVING","data":data})
+    assert copy_report.is_disabled()
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"OBSERVING","data":data})
+    assert copy_report.is_enabled()
+    copy_report.click()
+    assert page.evaluate("()=>window.__actions.at(-1)") == {"action":"performanceCopy","requestId":req["requestId"]}
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"COPIED","data":data})
+    assert copy_report.is_enabled()
+    assert "copied" in dialog.locator("[data-perf-note]").inner_text().lower()
+    copy_report.click()
+    assert page.evaluate("()=>window.__actions.at(-1)") == {"action":"performanceCopy","requestId":req["requestId"]}
+    dialog.locator("[data-audio-tab=inputs]").click()
     # Native store fixture: save does not mutate mixer; ACK alone does not
     # publish the preset. Only independent correlated disk readback does.
     inventory["namedPatches"]={"revision":0,"readOnly":False,"entries":[]}

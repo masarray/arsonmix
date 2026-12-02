@@ -5070,12 +5070,13 @@ private:
 
     // Bounded native performance observation; never an audio control action.
     struct PerformanceJob {
-        juce::String request,identity;
+        juce::String request,identity,channel,instance,scopeLabel;
         std::uint64_t token=0,epoch=0,revision=0,workspace=0;
-        juce::uint32 started=0;bool benchmark=false,muted=false;
+        juce::uint32 started=0,finishAt=0;bool benchmark=false,muted=false,copyRequested=false,finishing=false;
         juce::var config;
     };
-    std::optional<PerformanceJob> performanceJob_;
+    std::optional<PerformanceJob> performanceJob_,performanceCompletedJob_;
+    juce::var performanceCompletedData_;
     juce::var performanceCpu_,performanceRam_,performanceAvailableRam_,performanceSystemCpu_;
     std::uint64_t performanceSystemTotal_=0,performanceSystemIdle_=0;
     juce::var samplePerformanceSystemCpu() noexcept {
@@ -5115,7 +5116,21 @@ private:
         if(request.isEmpty()||request.length()>64)return;
         if(action=="performanceStop"){
             if(performanceJob_&&performanceJob_->request==request)stopPerformance("STOPPED");
+            if(performanceCompletedJob_&&performanceCompletedJob_->request==request){performanceCompletedJob_.reset();performanceCompletedData_=juce::var{};}
             return;
+        }
+        if(action=="performanceCopy"){
+            if(performanceJob_&&performanceJob_->request==request){performanceJob_->copyRequested=true;return;}
+            if(performanceCompletedJob_&&performanceCompletedJob_->request==request){
+                const auto& completed=*performanceCompletedJob_;
+                const auto current=engine_.performanceRows(completed.epoch,completed.revision,0);
+                if(!performanceScopeCurrent(completed)||current.isVoid()||current.getProperty("identity",{}).toString()!=completed.identity){
+                    performanceCompletedJob_.reset();performanceCompletedData_=juce::var{};return emitPerformance(request,"CONFIGURATION_CHANGED");
+                }
+                juce::SystemClipboard::copyTextToClipboard(performanceReport(performanceCompletedData_));
+                return emitPerformance(request,"COPIED",performanceCompletedData_);
+            }
+            return emitPerformance(request,"UNAVAILABLE");
         }
         PerformanceJob job;job.request=request;
         using armix::console::approvedNativeId;
@@ -5127,7 +5142,25 @@ private:
         if(!performanceScopeCurrent(job))return emitPerformance(request,"UNAVAILABLE");
         const auto rows=engine_.performanceRows(job.epoch,job.revision,0);
         if(rows.isVoid())return emitPerformance(request,"UNAVAILABLE");
-        stopPerformance("STOPPED");job.identity=rows.getProperty("identity",{}).toString();
+        job.channel=args.getProperty("channelId",{}).toString();job.instance=args.getProperty("instanceId",{}).toString();
+        job.scopeLabel="All FX";
+        if(!job.channel.isEmpty()){
+            std::uint64_t id=0;if(!approvedNativeId(args.getProperty("channelId",{}),id))return emitPerformance(request,"UNAVAILABLE");
+            bool found=false;const auto channels=rows.getProperty("channels",{});
+            if(const auto* list=channels.getArray())for(const auto& target:*list)if(target.getProperty("id",{}).toString()==job.channel){
+                found=true;job.scopeLabel=target.getProperty("name",{}).toString();break;
+            }
+            if(!found)return emitPerformance(request,"UNAVAILABLE");
+        }
+        if(!job.instance.isEmpty()){
+            if(job.channel.isEmpty())return emitPerformance(request,"UNAVAILABLE");
+            bool found=false;const auto effects=rows.getProperty("rows",{});
+            if(const auto* list=effects.getArray())for(const auto& row:*list)if(row.getProperty("channelId",{}).toString()==job.channel&&row.getProperty("instance",{}).toString()==job.instance){
+                found=true;job.scopeLabel<<" / "<<row.getProperty("name",{}).toString();break;
+            }
+            if(!found)return emitPerformance(request,"UNAVAILABLE");
+        }
+        stopPerformance("STOPPED");performanceCompletedJob_.reset();performanceCompletedData_=juce::var{};job.identity=rows.getProperty("identity",{}).toString();
         job.benchmark=action=="performanceBenchmark";
         const auto status=engine_.status();
         auto config=std::make_unique<juce::DynamicObject>();
@@ -5138,6 +5171,7 @@ private:
         config->setProperty("cpu",juce::SystemStats::getCpuModel());
         config->setProperty("graphRevision",juce::String(std::to_string(job.revision)));
         config->setProperty("outputMuted",job.muted);
+        config->setProperty("scopeLabel",job.scopeLabel);config->setProperty("channelId",job.channel);config->setProperty("instanceId",job.instance);
         config->setProperty("parameterFingerprint","UNAVAILABLE");
         config->setProperty("routingFingerprint",juce::SHA256(job.identity.toRawUTF8(),job.identity.getNumBytesAsUTF8()).toHexString());
         config->setProperty("xrunStart",status.getProperty("backendXrunCount",{}));
@@ -5156,6 +5190,7 @@ private:
         report<<"Build: "<<cfg.getProperty("version",{}).toString()<<" / "<<cfg.getProperty("build",{}).toString()<<"\nCPU: "<<cfg.getProperty("cpu",{}).toString()<<"\n";
         report<<"Device: "<<cfg.getProperty("driver",{}).toString()<<" / "<<cfg.getProperty("device",{}).toString()<<" · "<<cfg.getProperty("rate",{}).toString()<<" Hz / "<<cfg.getProperty("buffer",{}).toString()<<" frames\n";
         report<<"Capture: "<<cfg.getProperty("inputDevice",{}).toString()<<" · Playback: "<<cfg.getProperty("outputDevice",{}).toString()<<" · masks "<<cfg.getProperty("activeInputMaskHex",{}).toString()<<"/"<<cfg.getProperty("activeOutputMaskHex",{}).toString()<<" · graph "<<cfg.getProperty("graphRevision",{}).toString()<<" · muted "<<cfg.getProperty("outputMuted",{}).toString()<<"\n";
+        report<<"Scope: "<<cfg.getProperty("scopeLabel",{}).toString()<<" (FX rack attribution; callback/CPU/RAM are mixer-wide context)\n";
         report<<"Routing/lease fingerprint: "<<cfg.getProperty("routingFingerprint",{}).toString()<<"\n";
         report<<"Window: "<<fmt(data.getProperty("seconds",{}))<<" s; process CPU/RAM latest 1 Hz samples, not window averages.\n";
         report<<"System CPU % (Windows GetSystemTimes processor group): "<<fmt(data.getProperty("systemCpu",{}))<<" | process CPU %: "<<fmt(data.getProperty("cpu",{}))<<" | working set MiB: "<<fmt(data.getProperty("ram",{}))<<" | available system MiB: "<<fmt(data.getProperty("availableRam",{}))<<"\n";
@@ -5178,17 +5213,18 @@ private:
     }
     void servicePerformance(const juce::var& state) {
         if(!performanceJob_)return;
-        const auto& job=*performanceJob_;
+        auto& job=*performanceJob_;
         if(!performanceScopeCurrent(job))return stopPerformance("CONFIGURATION_CHANGED");
         const auto elapsed=juce::Time::getMillisecondCounter()-job.started;
-        const bool done=elapsed>=(job.benchmark?10000u:60000u);
+        const bool done=job.copyRequested||elapsed>=(job.benchmark?10000u:60000u);
         if(!done&&timerTicks_%3!=0)return;
         // Disable new callbacks, then poll the admitted callback on CONTROL.
         // Never wait on AUDIO; a stalled callback produces an incomplete report.
         if(done){
+            if(!job.finishing){job.finishing=true;job.finishAt=juce::Time::getMillisecondCounter();}
             armix::rt::PerformanceObservation::stop(job.token);
             if(armix::rt::PerformanceObservation::busy(job.token)){
-                if(elapsed<(job.benchmark?10250u:60250u))return;
+                if(juce::Time::getMillisecondCounter()-job.finishAt<250u)return;
                 return stopPerformance("INCOMPLETE_CALLBACK");
             }
         }
@@ -5207,6 +5243,10 @@ private:
         }
         auto rows=data.getProperty("rows",{});
         if(auto* list=rows.getArray()){
+            for(int i=list->size();--i>=0;){const auto& row=list->getReference(i);
+                if((job.channel.isNotEmpty()&&row.getProperty("channelId",{}).toString()!=job.channel)||
+                   (job.instance.isNotEmpty()&&row.getProperty("instance",{}).toString()!=job.instance))list->remove(i);
+            }
             for(auto& row:*list){
                 auto stats=row.getProperty("stats",{});
                 if(auto* s=stats.getDynamicObject();s&&budget>0.)
@@ -5222,7 +5262,8 @@ private:
         obj->setProperty("cpu",performanceCpu_);obj->setProperty("systemCpu",performanceSystemCpu_);obj->setProperty("ram",performanceRam_);
         obj->setProperty("availableRam",performanceAvailableRam_);obj->setProperty("xrunEnd",state.getProperty("backendXrunCount",{}));
         if(done){
-            const auto request=job.request;const bool copy=job.benchmark&&!callback.isVoid();
+            const auto request=job.request;const bool copy=(job.benchmark||job.copyRequested)&&!callback.isVoid();
+            if(!callback.isVoid()){performanceCompletedJob_=job;performanceCompletedData_=data;}
             performanceJob_.reset();
             if(copy)juce::SystemClipboard::copyTextToClipboard(performanceReport(data));
             emitPerformance(request,copy?"COPIED":callback.isVoid()?"NO_SAMPLES":"COMPLETE",data);
@@ -10936,7 +10977,7 @@ private:
         }
         if(action=="fxRackFile")return chooseFxRackFile(args);
         if(action=="fxRackFileReadback")return readFxRackFileResult(args);
-        if(action=="performanceStart"||action=="performanceBenchmark"||action=="performanceStop")
+        if(action=="performanceStart"||action=="performanceBenchmark"||action=="performanceStop"||action=="performanceCopy")
             return requestPerformance(args,action);
         if(action=="latencyCheckRead"||action=="latencyCheckCopy"||
            action=="latencyCheckMeasure"||action=="latencyCheckCancel")

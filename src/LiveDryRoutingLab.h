@@ -3559,10 +3559,13 @@ public:
     juce::var performanceRows(std::uint64_t ep,std::uint64_t rev,std::uint64_t token,bool paths=false) const {
         if(!nativeTopologyMatches(ep,rev)||renderedNativeRevision()!=rev||!nativeAccepted_.fxOwners)return {};
         const auto& bank=*nativeAccepted_.fxOwners;
-        juce::Array<juce::var> rows;juce::String identity;
+        juce::Array<juce::var> rows,channels;juce::String identity;
         for(const auto& input:nativeAccepted_.graph.request.sources)
             identity<<juce::String(std::to_string(input.id.value))<<"/"<<input.inputL<<"/"<<input.inputR<<"/"<<juce::String(std::to_string(input.deckId))<<"\n";
         for(const auto& channel:nativeAccepted_.graph.roster.channels()){
+            auto target=std::make_unique<juce::DynamicObject>();
+            target->setProperty("id",juce::String(std::to_string(channel.id.value)));
+            target->setProperty("name",juce::String(channel.name));channels.add(juce::var(target.release()));
             identity<<juce::String(std::to_string(channel.id.value))<<"/"<<juce::String(channel.name)<<"/"<<
                 static_cast<int>(channel.role)<<"/"<<static_cast<int>(channel.format)<<"/"<<channel.inputGainLinear<<"/"<<
                 channel.wireSumGainLinear<<"/"<<channel.faderLinear<<"/"<<channel.pan<<"/"<<
@@ -3605,6 +3608,7 @@ public:
             }
         }
         auto v=std::make_unique<juce::DynamicObject>();v->setProperty("rows",juce::var(rows));
+        v->setProperty("channels",juce::var(channels));
         v->setProperty("identity",identity);v->setProperty("legacyExternalUnsupported",bank.externalChannel().value!=0);
         return juce::var(v.release());
     }

@@ -268,6 +268,8 @@
           menu.innerHTML='<button role="menuitem" data-menu="rename">Rename…</button>'+
             (hooks.latencyCheckTarget?.(menuTrack)?
               '<button role="menuitem" data-menu="latency-check"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 2h4m-2 12 3-3"/><circle cx="12" cy="14" r="8"/></svg>Latency Check</button>':'')+
+            (hooks.channelPerformanceCheckTarget?.(menuTrack)?
+              '<button role="menuitem" data-menu="channel-performance-check">Performance Check</button>':'')+
             (hooks.canGroupSelected?.()?'<button role="menuitem" data-menu="group-selected">Group Selected</button>':'')+
             (hooks.canUngroupSelected?.()?'<button role="menuitem" data-menu="ungroup-selected">Ungroup Selected</button>':'')+
             '<button role="menuitem" class="danger" data-menu="delete" '+
@@ -1029,6 +1031,7 @@
       }
       dismissMenu();
       if(action==="performance-check"){hooks.performanceCheck?.(track,slot);return;}
+      if(action==="channel-performance-check"){hooks.channelPerformanceCheck?.(track);return;}
       if(action==="latency-check"){
         const anchor=document.querySelector('.strip[data-id="'+track?.id+'"] .strip-identity-top');
         openLatency(track,anchor);return;

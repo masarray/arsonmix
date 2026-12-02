@@ -475,3 +475,20 @@ test("P11 driver lifecycle or callback clock regression invalidates a measured w
     assert.equal(result.segments[0].comparable,false);
   }
 });
+
+test("channel and FX performance copy uses exact native scope and completed observation",()=>{
+  const bridge=read("web/approved-native-bridge.js");
+  const menu=read("web/approved-native-context-menu.js");
+  const lab=read("src/LiveDryRoutingLab.h");
+  assert.match(menu,/data-menu="channel-performance-check"/);
+  assert.match(menu,/action==="channel-performance-check"\)\{hooks\.channelPerformanceCheck/);
+  assert.match(bridge,/channelId:performanceChannel,instanceId:performanceSelected/);
+  assert.match(bridge,/action:"performanceCopy",requestId/);
+  assert.match(lab,/v->setProperty\("channels",juce::var\(channels\)\)/);
+  assert.match(host,/row\.getProperty\("channelId",\{\}\)\.toString\(\)!=job\.channel/);
+  assert.match(host,/row\.getProperty\("instance",\{\}\)\.toString\(\)!=job\.instance/);
+  assert.match(host,/job\.copyRequested\|\|elapsed>=/);
+  assert.match(host,/PerformanceObservation::busy\(job.token\)/);
+  assert.match(host,/copyTextToClipboard\(performanceReport\(performanceCompletedData_\)\)/);
+  assert.match(host,/callback\/CPU\/RAM are mixer-wide context/);
+});
