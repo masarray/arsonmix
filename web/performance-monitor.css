@@ -1,0 +1,54 @@
+/* Feature-local brushed chassis; shared close button and approved Inter assets. */
+html[data-armix-performance-window=true],html[data-armix-performance-window=true] body{margin:0;width:100%;height:100%;min-width:0;min-height:0;overflow:hidden;background:#24282b}
+#armixPerformanceMonitor{
+ --pm-brush:repeating-linear-gradient(0deg,#ffffff04 0px,#ffffff04 1px,#00000008 1px,#00000008 2px,transparent 2px,transparent 4px),linear-gradient(105deg,#ffffff07,transparent 42%,#00000019 78%,#ffffff05);
+ --pm-ink:#dce5e8;--pm-dim:#a5b5bd;--pm-accent:#91cfc8;
+ box-sizing:border-box;display:flex;flex-direction:column;min-width:0;min-height:0;
+ width:min(760px,calc(100vw - 16px));height:min(430px,calc(100vh - 16px));
+ background-color:#282b2e;background-image:var(--pm-brush);color:var(--pm-ink);
+ border:1px solid #717a7f;border-radius:7px;overflow:hidden;
+ font:11px/1.35 "ArSonMix Inter",Inter,"Segoe UI",sans-serif;
+ box-shadow:0 0 0 1px #08090b,inset 0 1px #d0d2d355,0 4px 0 #101316,0 10px 24px #0009;
+ color-scheme:dark;
+}
+#armixPerformanceMonitor *{box-sizing:border-box}
+#armixPerformanceMonitor[data-desktop=false]{position:fixed;z-index:10027;left:max(8px,calc((100vw - 760px)/2));top:max(8px,calc((100vh - 430px)/2))}
+html[data-armix-performance-window=true] #armixPerformanceMonitor{width:100%;height:100%;max-width:none;max-height:none;box-shadow:none;border-radius:5px}
+#armixPerformanceMonitor .pm-head{display:flex;align-items:center;flex:none;height:34px;gap:8px;padding:0 7px;background:linear-gradient(#393e41,#1e2327);border-bottom:1px solid #090c0e;box-shadow:inset 0 1px #ffffff28;cursor:grab;user-select:none;touch-action:none}
+#armixPerformanceMonitor .pm-head:active{cursor:grabbing}
+#armixPerformanceMonitor .pm-head strong{font-size:12px;font-weight:600;letter-spacing:.1px;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#armixPerformanceMonitor .pm-accent{width:3px;height:13px;flex:none;background:var(--pm-accent);box-shadow:0 0 0 1px #0a1819}
+#armixPerformanceMonitor .pm-status{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--pm-dim);font-size:10px;max-width:48%;font-variant-numeric:tabular-nums}
+#armixPerformanceMonitor[data-state=OBSERVING] .pm-status,#armixPerformanceMonitor[data-state=COPIED] .pm-status{color:#9de3c5}
+#armixPerformanceMonitor[data-state=WAITING_GRAPH] .pm-status,#armixPerformanceMonitor[data-state=WAITING_CALLBACK] .pm-status,#armixPerformanceMonitor[data-state=CONFIGURATION_CHANGED] .pm-status{color:#e1c487}
+#armixPerformanceMonitor .pm-metrics{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));padding:6px 7px;gap:4px;flex:none;border-bottom:1px solid #0f1315;background:#303538}
+#armixPerformanceMonitor .pm-metrics>div{min-width:0;border:1px solid #101517;box-shadow:inset 0 1px 3px #0009,0 1px #ffffff16;border-radius:3px;background:#161f23;padding:3px 5px}
+#armixPerformanceMonitor .pm-metrics small{display:block;font-size:9px;color:var(--pm-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.1px}
+#armixPerformanceMonitor .pm-metrics span{display:block;color:#d8e7e9;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#armixPerformanceMonitor .pm-tools{flex:none;display:flex;align-items:center;gap:5px;padding:5px 7px;border-bottom:1px solid #111518}
+#armixPerformanceMonitor .pm-tools .pm-scope{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#c9d6da;font-size:10px}
+#armixPerformanceMonitor .pm-key{appearance:none;flex:none;height:25px;min-height:25px;min-width:0;padding:0 8px;border:1px solid #0b0d0f;border-radius:5px;background:linear-gradient(145deg,#777e83 0%,#4c5257 5%,#30363b 50%,#252a2f 95%);box-shadow:inset 0 1px #d4d8db66,inset 1px 0 #ffffff22,inset -1px 0 #0007,inset 0 -3px #181c20,0 2px 3px #0008;color:#e1e3e4;text-shadow:0 1px #000;font:500 10px/1 "ArSonMix Inter",Inter,"Segoe UI",sans-serif;cursor:pointer}
+#armixPerformanceMonitor .pm-key:hover:enabled{filter:brightness(1.13)}
+#armixPerformanceMonitor .pm-key:active:enabled{background:linear-gradient(145deg,#282e33,#42494f);box-shadow:inset 0 3px 9px #000b,0 1px #a3a8aa33}
+#armixPerformanceMonitor .pm-key[aria-pressed=true]{color:#9de3c5;border-color:#568e78}
+#armixPerformanceMonitor .pm-key:disabled{color:#929a9e;background:linear-gradient(145deg,#41474b,#2b3034);cursor:default}
+#armixPerformanceMonitor .pm-table{flex:1;min-height:0;overflow:auto;margin:0 7px;background:#151e22;border:1px solid #0d1316;box-shadow:inset 0 1px 4px #0008;scrollbar-width:thin}
+#armixPerformanceMonitor table{width:100%;border-collapse:collapse;white-space:nowrap;font:11px/1.25 "ArSonMix Inter",Inter,"Segoe UI",sans-serif;table-layout:auto;font-variant-numeric:tabular-nums}
+#armixPerformanceMonitor th{position:sticky;top:0;z-index:1;background:#32393d;color:#c3d0d5;font-weight:500;text-align:right;padding:0;border-bottom:1px solid #0f171b}
+#armixPerformanceMonitor th:first-child,#armixPerformanceMonitor th:nth-child(2),#armixPerformanceMonitor th:last-child{text-align:left}
+#armixPerformanceMonitor th button{appearance:none;display:flex;justify-content:flex-end;align-items:center;gap:2px;width:100%;height:24px;padding:0 5px;border:0;border-radius:0;background:transparent;box-shadow:none;color:inherit;text-shadow:none;font:inherit;cursor:pointer;white-space:nowrap}
+#armixPerformanceMonitor th:first-child button,#armixPerformanceMonitor th:nth-child(2) button,#armixPerformanceMonitor th:last-child button{justify-content:flex-start}
+#armixPerformanceMonitor th[aria-sort=ascending] button,#armixPerformanceMonitor th[aria-sort=descending] button{color:var(--pm-accent)}
+#armixPerformanceMonitor th button svg{width:10px;height:10px;flex:none}
+#armixPerformanceMonitor td{padding:3px 5px;height:23px;border-bottom:1px solid #ffffff0a;text-align:right;white-space:nowrap}
+#armixPerformanceMonitor td:first-child,#armixPerformanceMonitor td:nth-child(2),#armixPerformanceMonitor td:last-child{text-align:left}
+#armixPerformanceMonitor td:first-child{max-width:180px;overflow:hidden;text-overflow:ellipsis}
+#armixPerformanceMonitor tbody tr:nth-child(even){background:#ffffff04}
+#armixPerformanceMonitor tbody tr:hover{background:#ffffff0c}
+#armixPerformanceMonitor tr[data-fault=true]{color:#e5aa99}
+#armixPerformanceMonitor td.pm-empty{text-align:center;color:var(--pm-dim);padding:14px}
+#armixPerformanceMonitor .pm-detail{flex:none;margin:5px 7px 6px;color:var(--pm-dim);font-size:10px;max-height:36%;overflow:auto;scrollbar-width:thin}
+#armixPerformanceMonitor .pm-detail summary{cursor:pointer;user-select:none;line-height:20px}
+#armixPerformanceMonitor .pm-detail p{margin:3px 0}
+#armixPerformanceMonitor :is(button,summary):focus-visible{outline:1px solid #9bdde9;outline-offset:-2px}
+@media(max-width:580px){#armixPerformanceMonitor .pm-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}#armixPerformanceMonitor .pm-tools{flex-wrap:wrap}#armixPerformanceMonitor .pm-tools .pm-scope{flex-basis:100%}}

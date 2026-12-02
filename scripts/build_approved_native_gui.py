@@ -31,6 +31,7 @@ ADAPTER_MARKER = ('<script defer src="assets/approved-native-contract.js"></scri
                   '<script defer src="assets/approved-channel-strip-view-model.js"></script>\n'
                   '<script defer src="assets/approved-fx-rack-view-model.js"></script>\n'
                   '<script defer src="assets/approved-wire-view-model.js"></script>\n'
+                  '<script defer src="assets/performance-monitor.js"></script>\n'
                   '<script defer src="assets/approved-native-bridge.js"></script>\n'
                   '<script defer src="assets/anti-noiz-native.js"></script>\n'
                   '<script defer src="assets/enhancer-native.js"></script>\n'
@@ -484,6 +485,9 @@ def stage(out: Path) -> dict:
         stage_keycontrol(ROOT / "tools/key-control/web/ArSonMix_KeyControl_V6.html",
                          out / "assets")
         shutil.copy2(NATIVE_ADAPTER, out / "assets" / "approved-native-bridge.js")
+        # Native monitor shares its renderer with the assembled browser fallback.
+        for name in ("performance-monitor.js", "performance-monitor.css", "performance-window.html"):
+            shutil.copy2(ROOT / "web" / name, out / "assets" / name)
         # Native-only MIDI presentation; never install or simulate a host in public Pages.
         for name in ("midi-view-model.js", "midi-manager.js", "midi-manager.css", "midi-window.js", "midi-window.html"):
             shutil.copy2(CANONICAL / "assets" / name, out / "assets" / name)

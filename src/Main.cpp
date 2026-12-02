@@ -786,6 +786,61 @@ private:
     juce::Component& mixer_;Relay relay_;Browser browser_;bool everPresented_=false;
 };
 
+class PerformanceDesktopWindow final : public juce::TopLevelWindow {
+public:
+    using Relay=std::function<void(const juce::String&,const juce::var&)>;
+    PerformanceDesktopWindow(juce::Component& mixer,Relay relay)
+        : TopLevelWindow("Performance Monitor",false),mixer_(mixer),relay_(std::move(relay)),
+          browser_(webViewOptions().withNativeIntegrationEnabled()
+            .withEventListener("arMixPerformanceWindowReady",[this](juce::var){
+                browser_.loaded=true;if(isVisible())relay_("arMixPerformanceWindowReady",{});
+            })
+            .withEventListener("arMixPerformanceWindowIntent",[this](juce::var cmd){
+                if(browser_.loaded&&isVisible())relay_("arMixPerformanceWindowIntent",cmd);
+            })
+            .withEventListener("arMixPerformanceWindowHide",[this](juce::var){hide();})
+            .withEventListener("arMixPerformanceWindowDrag",[this](juce::var){
+#if JUCE_WINDOWS
+                if(!isVisible()||!(GetAsyncKeyState(VK_LBUTTON)&0x8000))return;
+                if(auto* peer=getPeer()){
+                    auto hwnd=static_cast<HWND>(peer->getNativeHandle());
+                    if(hwnd&&::IsWindow(hwnd)){::ReleaseCapture();::PostMessageW(hwnd,WM_SYSCOMMAND,SC_MOVE|HTCAPTION,0);}
+                }
+#endif
+            }).withResourceProvider(assetFor)) {
+        setUsingNativeTitleBar(false);setOpaque(true);addAndMakeVisible(browser_);
+        const auto* display=juce::Desktop::getInstance().getDisplays().getDisplayForRect(mixer.getScreenBounds());
+        const auto area=display?display->userArea:juce::Rectangle<int>(0,0,1366,768);
+        centreWithSize(juce::jmin(760,area.getWidth()),juce::jmin(430,area.getHeight()));
+        addToDesktop();
+        browser_.goToURL(juce::WebBrowserComponent::getResourceProviderRoot()+"assets/performance-window.html");
+    }
+    void resized() override {browser_.setBounds(getLocalBounds());}
+    void userTriedToCloseWindow() override {hide();}
+    void hide(){if(isVisible()){setVisible(false);visibility(false);}}
+    bool present(){
+        if(!armix::ui::attachOwnedFloatingWindow(*this,mixer_))return false;
+        armix::ui::placeFloatingEditor(*this,mixer_,!everPresented_);
+        everPresented_=true;setVisible(true);toFront(true);visibility(true);
+        if(browser_.loaded)relay_("arMixPerformanceWindowReady",{});
+        return true;
+    }
+    bool ready() const noexcept {return browser_.loaded&&isVisible();}
+    void emit(const juce::String& event,const juce::var& state){
+        if(browser_.loaded&&isVisible())browser_.emitEventIfBrowserIsVisible(event,state);
+    }
+    void visibility(bool visible){
+        auto state=std::make_unique<juce::DynamicObject>();state->setProperty("visible",visible);
+        relay_("arMixPerformanceWindowVisibility",juce::var(state.release()));
+    }
+protected:
+    int getDesktopWindowStyleFlags() const override {
+        return juce::TopLevelWindow::getDesktopWindowStyleFlags() & ~juce::ComponentPeer::windowAppearsOnTaskbar;
+    }
+private:
+    juce::Component& mixer_;Relay relay_;Browser browser_;bool everPresented_=false;
+};
+
 // A post-install GUI probe must not open the owner's last audio interface,
 // restore or overwrite the last .smix, or automatically resume live output.
 // Only the supervisor creates the canonical 36-character GUID env token.
@@ -869,6 +924,8 @@ public:
                   serviceMidi();
                   if(midi_.active()&&!midiPollTimer_.isTimerRunning())midiPollTimer_.startTimer(midi_.cadenceMs());
               })
+              .withEventListener ("arMixPerformanceWindowOpen",[this](juce::var scope){openPerformanceWindow(scope);})
+              .withEventListener ("arMixPerformanceAssistant",[this](juce::var state){if(performanceWindow_)performanceWindow_->emit("arMixPerformanceAssistant",state);})
               .withEventListener ("arMixMidiWindowOpen",[this](juce::var){
 #if JUCE_WINDOWS
                   if(updaterProbeMode_||sessionLifecycleShuttingDown_||!midi_.active())return;
@@ -1239,6 +1296,7 @@ public:
 #endif
         catalog_.onChanged = nullptr;
         soundPadChooser_.reset();
+        stopPerformance("STOPPED");performanceCompletedJob_.reset();performanceWindow_.reset();
         midiWindow_.reset();
         soundPadWindow_.reset();
         soundPad_.finish();
@@ -1307,6 +1365,8 @@ private:
     std::unique_ptr<juce::FileChooser> soundPadChooser_;
     std::unique_ptr<SoundPadDesktopWindow> soundPadWindow_;
     std::unique_ptr<MidiDesktopWindow> midiWindow_;
+    std::unique_ptr<PerformanceDesktopWindow> performanceWindow_;
+    juce::var performanceWindowScope_;
     std::uint64_t soundPadPublished_=0;
     bool soundPadSubscribed_=false;
     VstOrbitController orbit_;
@@ -4150,6 +4210,9 @@ private:
             // PCM-authoritative global A/B readback; not a mirrored button state.
             obj->setProperty("globalFxBypassed",engine_.globalFxBypassed());
             obj->setProperty("workspaceGeneration",juce::String(std::to_string(workspaceGeneration_)));
+#if JUCE_WINDOWS
+            obj->setProperty("performanceOwnedWindowSupported",true);
+#endif
             obj->setProperty("retainedOfflineFxPending",retainedOfflineFxActive_);
             obj->setProperty("operatorOutputMuted",operatorOutputMuted_);
             obj->setProperty("outputHoldReason",outputHoldReason_);
@@ -5093,11 +5156,55 @@ private:
         return {};
 #endif
     }
+    // CONTROL-only, strictly typed workspace identity: zero is the first valid generation.
+    bool performanceWorkspaceMatches(const juce::var& value) const {
+        return value.isString()&&value.toString()==juce::String(std::to_string(workspaceGeneration_));
+    }
+    void openPerformanceWindow(const juce::var& scope) {
+#if JUCE_WINDOWS
+        if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
+        if(!scope.isObject())return;
+        performanceWindowScope_=scope;
+        if(!performanceWindow_)performanceWindow_=std::make_unique<PerformanceDesktopWindow>(*this,
+          [this](const juce::String& name,const juce::var& payload){
+            if(name=="arMixPerformanceWindowReady"){
+                if(performanceWindow_)performanceWindow_->emit("arMixPerformanceWindowScope",performanceWindowScope_);
+            }else if(name=="arMixPerformanceWindowVisibility"){
+                if(!bool(payload.getProperty("visible",false))){
+                    stopPerformance("STOPPED");performanceCompletedJob_.reset();performanceCompletedData_=juce::var{};
+                }
+                if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(name,payload);
+            }else if(name=="arMixPerformanceWindowIntent"){
+                const auto action=payload.getProperty("action",{}).toString();
+                if(action=="performanceStop"||action=="performanceCopy"){requestPerformance(payload,action);return;}
+                if(action!="performanceStart"&&action!="performanceBenchmark")return;
+                const auto request=payload.getProperty("requestId",{}).toString();
+                if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
+                const auto snap=approvedNativeSnapshot();
+                const auto channel=payload.getProperty("channelId",{}).toString();
+                if(channel.isNotEmpty()&&!performanceWorkspaceMatches(performanceWindowScope_.getProperty("workspaceGeneration",{})))
+                    return emitPerformance(request,"TARGET_CHANGED");
+                auto args=std::make_unique<juce::DynamicObject>();
+                args->setProperty("requestId",request);
+                args->setProperty("deviceEpoch",snap.getProperty("device",{}).getProperty("epoch",{}));
+                args->setProperty("graphRevision",snap.getProperty("graph",{}).getProperty("revision",{}));
+                args->setProperty("workspaceGeneration",snap.getProperty("workspaceGeneration",{}));
+                args->setProperty("channelId",channel);
+                args->setProperty("instanceId",payload.getProperty("instanceId",{}));
+                requestPerformance(juce::var(args.release()),action);
+            }
+          });
+        if(!performanceWindow_->present()){performanceWindow_->hide();emitNotice("Unable to open Performance Monitor",true);}
+#else
+        juce::ignoreUnused(scope);
+#endif
+    }
     void emitPerformance(const juce::String& request,const juce::String& state,const juce::var& data={}) {
-        if(!browser_.loaded)return;
         auto v=std::make_unique<juce::DynamicObject>();
         v->setProperty("requestId",request);v->setProperty("state",state);v->setProperty("data",data);
-        browser_.emitEventIfBrowserIsVisible("arMixPerformanceCheck",juce::var(v.release()));
+        const juce::var message(v.release());
+        if(performanceWindow_&&performanceWindow_->ready())performanceWindow_->emit("arMixPerformanceCheck",message);
+        else if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixPerformanceCheck",message);
     }
     void stopPerformance(const juce::String& reason) {
         if(!performanceJob_)return;
@@ -5136,12 +5243,13 @@ private:
         using armix::console::approvedNativeId;
         if(!approvedNativeId(args.getProperty("deviceEpoch",{}),job.epoch)||
            !approvedNativeId(args.getProperty("graphRevision",{}),job.revision)||
-           !approvedNativeId(args.getProperty("workspaceGeneration",{}),job.workspace))
-            return emitPerformance(request,"UNAVAILABLE");
+           !performanceWorkspaceMatches(args.getProperty("workspaceGeneration",{})))
+            return emitPerformance(request,"WAITING_GRAPH");
+        job.workspace=workspaceGeneration_;
         job.muted=engine_.isOutputMuted();
-        if(!performanceScopeCurrent(job))return emitPerformance(request,"UNAVAILABLE");
+        if(!performanceScopeCurrent(job))return emitPerformance(request,"WAITING_GRAPH");
         const auto rows=engine_.performanceRows(job.epoch,job.revision,0);
-        if(rows.isVoid())return emitPerformance(request,"UNAVAILABLE");
+        if(rows.isVoid())return emitPerformance(request,"WAITING_GRAPH");
         job.channel=args.getProperty("channelId",{}).toString();job.instance=args.getProperty("instanceId",{}).toString();
         job.scopeLabel="All FX";
         if(!job.channel.isEmpty()){
@@ -5176,9 +5284,9 @@ private:
         config->setProperty("routingFingerprint",juce::SHA256(job.identity.toRawUTF8(),job.identity.getNumBytesAsUTF8()).toHexString());
         config->setProperty("xrunStart",status.getProperty("backendXrunCount",{}));
         job.config=juce::var(config.release());
-        if(!performanceScopeCurrent(job))return emitPerformance(request,"UNAVAILABLE");
+        if(!performanceScopeCurrent(job))return emitPerformance(request,"WAITING_GRAPH");
         job.token=armix::rt::PerformanceObservation::begin();
-        if(!job.token)return emitPerformance(request,"UNAVAILABLE");
+        if(!job.token)return emitPerformance(request,"WAITING_CALLBACK");
         job.started=juce::Time::getMillisecondCounter();
         performanceSystemTotal_=performanceSystemIdle_=0;performanceSystemCpu_=juce::var{};
         performanceJob_=std::move(job);emitPerformance(request,"COLLECTING");
@@ -5259,6 +5367,8 @@ private:
         }
         obj->setProperty("rows",rows);obj->setProperty("config",job.config);
         obj->setProperty("callback",callback);obj->setProperty("seconds",elapsed/1000.);
+        for(const char* key:{"nativeLatencyPlanValid","nativeLatencyPlanHasMonitor","nativeLatencyPlanMainIndependent","nativeLatencyPlanMonitorIndependent","nativeLatencyPlanMonitorPolicy","nativeLatencyPlanMainEarliestSamples","nativeLatencyPlanAlignedSamples","nativeLatencyPlanMonitorEarliestSamples","nativeLatencyPlanMonitorOutputSamples"})
+            obj->setProperty(juce::Identifier(key),state.getProperty(juce::Identifier(key),{}));
         obj->setProperty("cpu",performanceCpu_);obj->setProperty("systemCpu",performanceSystemCpu_);obj->setProperty("ram",performanceRam_);
         obj->setProperty("availableRam",performanceAvailableRam_);obj->setProperty("xrunEnd",state.getProperty("backendXrunCount",{}));
         if(done){
@@ -5267,7 +5377,7 @@ private:
             performanceJob_.reset();
             if(copy)juce::SystemClipboard::copyTextToClipboard(performanceReport(data));
             emitPerformance(request,copy?"COPIED":callback.isVoid()?"NO_SAMPLES":"COMPLETE",data);
-        }else emitPerformance(job.request,"OBSERVING",data);
+        }else emitPerformance(job.request,callback.isVoid()?"COLLECTING":"OBSERVING",data);
     }
 
     using LatencyObservation=armix::mixer::GraphLatencyObservation;
@@ -5446,7 +5556,8 @@ private:
         if(job.key.length()>25||!approvedNativeId(args.getProperty("deviceEpoch",{}),job.epoch)||
            !approvedNativeId(args.getProperty("graphRevision",{}),job.revision)||
            !approvedNativeId(args.getProperty("channelId",{}),job.channel)||
-           !approvedNativeId(args.getProperty("workspaceGeneration",{}),job.workspace))return;
+           !performanceWorkspaceMatches(args.getProperty("workspaceGeneration",{})))return;
+        job.workspace=workspaceGeneration_;
         auto data=readLatencyCheck(job);
         if(data.isVoid())return emitLatencyCheck(job.request,"UNAVAILABLE",job.physical?
             "Graph + device needs the same verified wired MAIN setup, MAIN armed and STREAM disarmed.":
@@ -16821,7 +16932,7 @@ private:
         (void)persistSecondaryPreference();
         servicePhysicalLoopback();
         serviceLatencyCheck();
-        if(performanceJob_&&(!browser_.loaded||!performanceScopeCurrent(*performanceJob_)))stopPerformance("CONFIGURATION_CHANGED");
+        if(performanceJob_&&((!browser_.loaded&&!(performanceWindow_&&performanceWindow_->ready()))||!performanceScopeCurrent(*performanceJob_)))stopPerformance("CONFIGURATION_CHANGED");
         // Always disabled unless the user explicitly starts a bounded trace.
         const bool timing = guiPerf_.active;
         const double tickStart = timing ? juce::Time::getMillisecondCounterHiRes() : 0.0;

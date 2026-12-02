@@ -4634,6 +4634,8 @@ public:
             o->setProperty("nativeLatencyPlanMainBeforeAlignment",latencyPlan.mainBeforeAlignment);
             o->setProperty("nativeLatencyPlanMainAlignmentPad",latencyPlan.alignedSamples-latencyPlan.mainBeforeAlignment);
             o->setProperty("nativeLatencyPlanHasMonitor",latencyPlan.hasMonitor);
+            o->setProperty("nativeLatencyPlanMainIndependent",latencyPlan.mainIndependent);
+            o->setProperty("nativeLatencyPlanMonitorIndependent",latencyPlan.monitorIndependent);
             o->setProperty("nativeLatencyPlanMonitorPolicy",
                 latencyPlan.monitorPolicy==armix::mixer::MonitorLatencyPolicy::independent?
                     "INDEPENDENT_MONITOR":"GLOBAL_ALIGNED");

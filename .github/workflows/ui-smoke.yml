@@ -498,6 +498,7 @@ jobs:
           name: ArSonMix-Audio-IO-${{ github.run_id }}
           path: |
             audio-io-custom-stereo.png
+            performance-monitor-*.png
             native-external-output-matrix.png
             operator-ux-application-menu-*.png
             v6-direct-sof-*.png

@@ -3995,65 +3995,16 @@
   // M4: presentation-only. Only the native 1 Hz status event calculates new
   // evidence; accepted graph snapshot changes merely invalidate stale display.
   function paintSmartPerformance(force=false) {
-    const panel=devicePanel?.querySelector("[data-m4-performance]");
-    if(!panel||devicePanel.hidden ||
-       devicePanel.querySelector(".armix-audio-dialog")?.dataset.audioTab!=="performance")return;
+    if(!performanceView&&!performanceWindowVisible)return;
     const p=lastM4Performance;
-    const epoch=hardware?.device?.epoch||"";
-    const valid=p?.cursor?.epoch===epoch&&
+    const valid=p?.cursor?.epoch===hardware?.device?.epoch&&
       p?.cursor?.graphRevision===hardware?.graph?.revision&&
-      p?.cursor?.armed===(hardware?.device?.outputArmed===true)&&
-      hardware?.admitted===true&&!hardware.retained;
-    const key=(valid?p.cursor.epoch+":"+p.cursor.seq:"unavailable:"+epoch+":"+String(hardware?.device?.outputArmed));
-    if(!force&&key===m4PaintKey)return;
-    m4PaintKey=key;
-    const put=(field,value)=>{
-      const el=panel.querySelector("[data-m4-"+field+"]");
-      if(el&&el.textContent!==value)el.textContent=value;
-    };
-    const status=valid?p.state:"UNAVAILABLE";
-    const stateLabel={UNAVAILABLE:"No verified live evidence",
-      COLLECTING:"Collecting 1-second evidence",PRESSURE:"Render budget pressure",
-      TIGHT:"Limited render headroom",OBSERVED_MARGIN:"Measured headroom",
-      MUTED:"Outputs disarmed"}[status]||"Evidence pending";
-    const state=panel.querySelector("[data-m4-state]");
-    if(state)state.dataset.state=status;
-    put("state",stateLabel);
-    put("budget",valid&&p.headroom?
-      "P99 "+p.headroom.p99+" of deadline · margin "+p.headroom.margin:
-      "P99 — · one-second evidence unavailable");
-    put("over",valid&&p.callbacks!==null?
-      p.over+" / "+p.callbacks+" host render blocks over budget":
-      "Deadline events —");
-    put("fx",valid&&p.fxPeak?p.fxPeak.name+" · historical max "+
-      p.fxPeak.percent+" of period"+(p.fxPeak.sampled?" · sampled":""):
-      "No attributable FX peak");
-    put("latency",valid&&p.latency?
-      "MAIN "+(p.latency.main||"—")+" · MONITOR "+(p.latency.monitor||"—")+
-      " · "+p.latency.policy:"Graph latency —");
-    put("correlation",valid&&p.correlation?
-      "Last 64 pairs: "+p.correlation.withinLate+" late after in-budget · "+
-        p.correlation.overLate+" late after over-budget":
-      "Callback pairing not available");
-    const rows=panel.querySelector("[data-m4-reviews]");
-    const advice=panel.querySelector("[data-m4-advice]");
-    const addRows=(host,items)=>{
-      if(!host)return;
-      // Stable text rows need no DOM allocation or layout invalidation.
-      if(host.children.length===items.length&&items.every((v,i)=>host.children[i].textContent===v))return;
-      host.replaceChildren(...items.map(value=>{
-        const row=document.createElement("div");
-        row.className="armix-m4-line";
-        row.textContent=value; // Plugin names are data, never markup.
-        return row;
-      }));
-    };
-    addRows(rows,valid&&p.reviews.length?p.reviews.map(x=>
-      x.name+" · "+(x.channel||"FX")+" · "+x.action+
-      (x.window!=="—"?" · last 32 mean "+x.window:"")+
-      (x.sampled?" · sampled":"")):["No FX requires review from available evidence"]);
-    addRows(advice,valid?p.recommendations:
-      ["Open a verified native audio device; no risk rating is inferred from demo or stale data."]);
+      p?.cursor?.armed===(hardware?.device?.outputArmed===true)&&hardware?.admitted===true&&!hardware.retained;
+    const key=valid?p.cursor.epoch+":"+p.cursor.seq:"unavailable";
+    if(!force&&key===m4PaintKey)return;m4PaintKey=key;
+    const data=valid?p:null;
+    if(performanceView)performanceView.assistant(data);
+    if(performanceWindowVisible)backend.emitEvent("arMixPerformanceAssistant",data||{});
   }
 
   function updateHardwarePanel(next,paintRouting=true) {
@@ -4590,48 +4541,30 @@
     refreshAdditionalInventory();
   }
   let audioIoReturnFocus=null,startupAudioSetupPresented=false;
-  let performanceRequest="",performanceCompleted="",performanceSelected="",performanceChannel="",performanceRows=[],performanceSort="totalUs",performanceSerial=0;
-  function stopPerformanceUI(){
-    const requestId=performanceRequest||performanceCompleted;
-    if(requestId)backend.emitEvent("arMixAction",{action:"performanceStop",requestId});
-    performanceRequest="";performanceCompleted="";
-    const copy=devicePanel?.querySelector("[data-perf-copy]");if(copy)copy.disabled=true;
-  }
-  function invalidatePerformanceUI(){
-    if(!performanceRequest&&!performanceRows.length)return;
-    stopPerformanceUI();performanceRows=[];performanceSelected="";performanceChannel="";paintPerformanceRows();
-    const note=devicePanel?.querySelector("[data-perf-note]"),summary=devicePanel?.querySelector("[data-perf-summary]");
-    if(note)note.textContent="Configuration changed · restart";if(summary)summary.textContent="—";
-  }
-  function startPerformanceUI(benchmark=false){
-    stopPerformanceUI();
-    performanceRows=[];paintPerformanceRows();
-    const note=devicePanel?.querySelector("[data-perf-note]"),summary=devicePanel?.querySelector("[data-perf-summary]");
-    if(summary)summary.textContent="—";
+  let performanceView=null,performanceWindowVisible=false;
+  function openPerformanceMonitor(channelId="",instanceId=""){
     const current=controller?.state()?.current;
-    if(!current?.admitted||current.retained||!current.raw?.workspaceGeneration){
-      if(note)note.textContent="Native processing unavailable";return;
+    const target={channelId,instanceId,workspaceGeneration:current?.raw?.workspaceGeneration};
+    if(current?.raw?.performanceOwnedWindowSupported===true){
+      backend.emitEvent("arMixPerformanceWindowOpen",target);return;
     }
-    performanceRequest="performance-"+Date.now()+"-"+ ++performanceSerial;
-    if(note)note.textContent="Collecting live workload…";
-    backend.emitEvent("arMixAction",{action:benchmark?"performanceBenchmark":"performanceStart",requestId:performanceRequest,
-      deviceEpoch:current.device?.epoch,graphRevision:current.graph?.revision,workspaceGeneration:current.raw.workspaceGeneration,
-      channelId:performanceChannel,instanceId:performanceSelected});
+    // The assembled browser fixture and non-Windows fallback share the
+    // exact renderer, but cannot claim desktop overlap.
+    if(!performanceView){
+      performanceView=window.ArSonPerformanceMonitor.mount(document.body,{
+        desktop:false,
+        send(cmd){
+          const c=controller?.state()?.current;
+          backend.emitEvent("arMixAction",{...cmd,deviceEpoch:c?.device?.epoch,
+            graphRevision:c?.graph?.revision,workspaceGeneration:c?.raw?.workspaceGeneration});
+        },
+        close(){performanceView=null;},
+        drag:null
+      });
+    }
+    performanceView.scope(target);paintSmartPerformance(true);
   }
-  function paintPerformanceRows(){
-    const body=devicePanel?.querySelector("[data-perf-rows]");if(!body)return;
-    const fmt=(n,d=1)=>typeof n==="number"&&Number.isFinite(n)?n.toFixed(d):"—";
-    const rows=performanceRows.filter(r=>(!performanceChannel||r.channelId===performanceChannel)&&(!performanceSelected||r.instance===performanceSelected)).slice();
-    const value=r=>performanceSort==="latency"?r.declaredSamples:(r.stats?.[performanceSort]??-1);
-    rows.sort((a,b)=>value(b)-value(a));
-    const rate=Number(devicePanel.dataset.performanceRate)||0;
-    body.replaceChildren(...rows.map(row=>{
-      const tr=document.createElement("tr");tr.setAttribute("aria-label",row.state+" · "+row.instance+" · P95 "+fmt(row.stats?.p95Us)+" µs · calls "+fmt(row.stats?.calls,0));
-      for(const v of [row.name+(row.isolated?" · Worker "+fmt(row.workerStats?.avgUs)+" µs":"")+(row.state==="ENABLED"?"":" · "+row.state),row.channel,fmt(row.stats?.avgUs),fmt(row.stats?.p99Us),fmt(row.stats?.peakUs),fmt(row.stats?.loadPct),rate>0?fmt(1000*row.declaredSamples/rate,2):"—"]){
-        const td=document.createElement("td");td.textContent=v;tr.append(td);
-      }return tr;
-    }));
-  }
+  function invalidatePerformanceUI(){if(performanceView)performanceView.invalidate();}
   function maybePresentStartupAudioSetup(live){
     if(!deviceVM.startupAudioSetupDecision(live,{presented:startupAudioSetupPresented,
        busy:deviceBusy()}))return;
@@ -4644,7 +4577,6 @@
   }
   function closeNativeAudioIO(){
     if(!devicePanel||devicePanel.hidden)return;
-    stopPerformanceUI();performanceSelected="";performanceChannel="";
     if(loopbackPending)backend.emitEvent("arMixAction",{action:"audioLoopbackCancel"});
     loopbackId="";
     loopbackPending=false;
@@ -4699,7 +4631,7 @@
     if(!devicePanel)return;
     const dialog=devicePanel.querySelector(".armix-audio-dialog");
     const content=dialog.querySelector(".armix-audio-content");
-    if(dialog.dataset.audioTab!==page){content.scrollTop=0;if(page!=="performance"){stopPerformanceUI();performanceSelected="";performanceChannel="";}}
+    if(dialog.dataset.audioTab!==page)content.scrollTop=0;
     dialog.dataset.audioTab=page;
     content.setAttribute("aria-labelledby","armix-audio-tab-"+page);
     for(const item of devicePanel.querySelectorAll("button[data-audio-tab]")){
@@ -4711,7 +4643,7 @@
     apply.hidden=page==="routing"||page==="inputs"||page==="diagnostics"||page==="performance";
     if(page==="routing")mountInlineAdditionalOutput();
     if(page==="inputs"||page==="routing")paintPhysicalOutputs(hardware);
-    if(page==="performance"){paintSmartPerformance(true);if(!performanceRequest)startPerformanceUI();}
+
     if(!deviceBusy())apply.textContent=page==="pins"?"Apply pins":"Apply device";
   }
   function openNativeAudioIO(trigger=null,startup=false){
@@ -4929,39 +4861,9 @@
           </div>
           <div class="armix-device-note">Apply device to discover its hardware pins.</div>
         </div>
-        <section class="armix-m4-performance" data-m4-performance role="region" aria-label="Smart Performance Assistant">
-          <div class="armix-m4-head">
-            <div><strong>Smart Performance Assistant</strong>
-              <div class="armix-m4-meta">Native DSP evidence · advisory only · 1 Hz</div></div>
-            <span class="armix-m4-status" data-m4-state>Waiting for native audio</span>
-          </div>
-          <div class="armix-m4-metrics">
-            <div class="armix-m4-metric"><small>RENDER HEADROOM</small><span data-m4-budget>—</span></div>
-            <div class="armix-m4-metric"><small>DEADLINE PRESSURE</small><span data-m4-over>—</span></div>
-            <div class="armix-m4-metric"><small>HIGHEST OBSERVED FX PEAK</small><span data-m4-fx>—</span></div>
-            <div class="armix-m4-metric"><small>DECLARED GRAPH PDC</small><span data-m4-latency>—</span></div>
-          </div>
-          <div class="armix-m4-section"><strong>Performance Monitor</strong>
-            <div class="armix-device-actions"><button type="button" data-perf-live>Live Monitor</button><button type="button" data-perf-bench>Benchmark &amp; Copy</button><button type="button" data-perf-copy disabled>Copy Report</button><button type="button" data-perf-all>All FX</button></div>
-            <div class="armix-m4-line" data-perf-note role="status">Observe current processing; no signal injection.</div>
-            <div class="armix-m4-line" data-perf-summary>—</div>
-            <div style="overflow:auto;max-height:270px"><table style="width:100%;border-collapse:collapse;font-size:11px;white-space:nowrap;text-align:left" aria-label="Observed FX performance"><thead><tr>
-              <th>FX</th><th>Channel</th><th><button data-perf-sort="avgUs" type="button">Avg µs</button></th><th><button data-perf-sort="p99Us" type="button">P99 µs</button></th><th><button data-perf-sort="peakUs" type="button">Peak µs</button></th><th><button data-perf-sort="loadPct" type="button">RT %</button></th><th><button data-perf-sort="latency" type="button">Latency ms</button></th>
-            </tr></thead><tbody data-perf-rows></tbody></table></div>
-            <div class="armix-m4-note">Host-observed inclusive time, percentile ceilings; RT share is approximate observed callback budget, not CPU usage. Latency is declared. Worker: accepted DSP receipts, separate from host time. No per-plugin RAM/worker CPU attribution. Live RT shares are approximate; final window uses completed callbacks. Live window 60 s; benchmark 10 s.</div>
-          </div>
-          <div class="armix-m4-section"><strong>Callback timing context</strong>
-            <div class="armix-m4-line" data-m4-correlation>—</div>
-          </div>
-          <div class="armix-m4-section"><strong>FX to review</strong>
-            <div data-m4-reviews></div>
-          </div>
-          <div class="armix-m4-section"><strong>Recommended next steps</strong>
-            <div data-m4-advice></div>
-          </div>
-          <div class="armix-m4-note">P99 is a bucket ceiling from the latest 1-second host render interval.
-            FX peaks are historical; callback lateness is not proven driver XRUN.
-            No setting, plugin or audio buffer is changed automatically.</div>
+        <section class="armix-m4-performance" data-m4-performance>
+          <div class="armix-device-note">Open the independent monitor to inspect live FX and callback performance.</div>
+          <div class="armix-device-actions"><button type="button" data-perf-open>Open Performance Monitor</button></div>
         </section>
         <section class="armix-audio-diagnostics">
           <div class="armix-device-note" data-audio-period></div>
@@ -5040,16 +4942,7 @@
         </div></section>`;
       if(audioDiagnosticTools)devicePanel.querySelector(".armix-audio-diagnostics").append(audioDiagnosticTools);
       devicePanel.querySelector("[data-audio-close]").onclick=closeNativeAudioIO;
-      devicePanel.querySelector("[data-perf-live]").onclick=()=>startPerformanceUI();
-      devicePanel.querySelector("[data-perf-bench]").onclick=()=>startPerformanceUI(true);
-      devicePanel.querySelector("[data-perf-copy]").onclick=()=>{
-        const requestId=performanceRequest||performanceCompleted;if(!requestId)return;
-        devicePanel.querySelector("[data-perf-copy]").disabled=true;
-        backend.emitEvent("arMixAction",{action:"performanceCopy",requestId});
-      };
-      devicePanel.querySelector("[data-perf-all]").onclick=()=>{performanceSelected="";performanceChannel="";startPerformanceUI();};
-      for(const button of devicePanel.querySelectorAll("[data-perf-sort]"))
-        button.onclick=()=>{performanceSort=button.dataset.perfSort;paintPerformanceRows();};
+      devicePanel.querySelector("[data-perf-open]").onclick=()=>{closeNativeAudioIO();openPerformanceMonitor();};
       // Vendor settings are distinct from choosing a different audio device.
       devicePanel.querySelector("[data-audio-driver-panel]").onclick=()=>{
         if(deviceBusy()||!deviceInventory||!deviceChoice||
@@ -6884,25 +6777,10 @@
       paintAdditionalOutput();
       paintPhysicalOutputs(hardware);
     });
-    backend.addEventListener("arMixPerformanceCheck",message=>{
-      const m=message?.detail??message;
-      if(!m?.requestId||![performanceRequest,performanceCompleted].includes(m.requestId)||!devicePanel||devicePanel.hidden)return;
-      const note=devicePanel.querySelector("[data-perf-note]"),summary=devicePanel.querySelector("[data-perf-summary]");
-      const d=m.data;
-      const labels={COLLECTING:"Collecting live workload…",OBSERVING:"Observing live workload",COPIED:"Benchmark report copied",COMPLETE:"Observation complete",NO_SAMPLES:"No qualified render samples",CONFIGURATION_CHANGED:"Configuration changed · restart",UNAVAILABLE:"Native processing unavailable",STOPPED:"Stopped"};
-      note.textContent=labels[m.state]||({INCOMPLETE_CALLBACK:"Incomplete callback · restart",NO_TARGET_SAMPLES:"No observed processing for selected target",COPYING:"Finalizing report…"}[m.state]||"Unavailable");
-      if(d&&Array.isArray(d.rows)){
-        performanceRows=d.rows;devicePanel.dataset.performanceRate=String(d.config?.rate||0);
-        const f=(n,d=1)=>typeof n==="number"&&Number.isFinite(n)?n.toFixed(d):"—";
-        const c=d.callback;
-        summary.textContent=(d.config?.scopeLabel?d.config.scopeLabel+" · Mixer context: ":"")+"App CPU "+f(d.cpu)+"% · System "+f(d.systemCpu)+"% · RAM "+f(d.ram,0)+" MiB · available "+f(d.availableRam,0)+" MiB · RT "+f(c?.loadPct)+"% · headroom "+f(c?.headroomPct)+"% · Avg/P99/peak "+f(c?.avgUs)+"/"+f(c?.p99Us)+"/"+f(c?.peakUs)+" µs · deadline "+f(c?.meanDeadlineUs)+" µs · misses "+f(c?.over,0)+" · "+f(d.seconds)+" s";
-        paintPerformanceRows();
-      }else if(m.state!=="COLLECTING"){performanceRows=[];paintPerformanceRows();summary.textContent="—";}
-      const copy=devicePanel.querySelector("[data-perf-copy]");
-      if(copy)copy.disabled=!d?.callback?.calls||m.state==="NO_TARGET_SAMPLES"||m.state==="COPYING";
-      if(!["COLLECTING","OBSERVING","COPYING"].includes(m.state)){
-        performanceCompleted=["COMPLETE","COPIED"].includes(m.state)?m.requestId:"";performanceRequest="";
-      }
+    backend.addEventListener("arMixPerformanceCheck",message=>performanceView?.accept(message?.detail??message));
+    backend.addEventListener("arMixPerformanceWindowVisibility",message=>{
+      performanceWindowVisible=(message?.detail??message)?.visible===true;
+      if(performanceWindowVisible)paintSmartPerformance(true);
     });
     backend.addEventListener("arMixStatus", live=>{
       maybePresentStartupAudioSetup(live);
@@ -7360,7 +7238,7 @@
     channelPerformanceCheckTarget(track){return rackFileTarget(track)?.channelId||null;},
     channelPerformanceCheck(track){
       const target=rackFileTarget(track);if(!target)return;
-      openNativeAudioIO();stopPerformanceUI();performanceChannel=target.channelId;performanceSelected="";selectAudioSetupPage("performance");
+      openPerformanceMonitor(target.channelId);
     },
     performanceCheckTarget(track,slot){
       const target=rackFileTarget(track),insert=target?.channel?.inserts?.[slot];
@@ -7369,7 +7247,7 @@
     performanceCheck(track,slot){
       const target=rackFileTarget(track),insert=target?.channel?.inserts?.[slot];
       if(!insert?.id)return;
-      openNativeAudioIO();stopPerformanceUI();performanceChannel=target.channelId;performanceSelected=insert.id;selectAudioSetupPage("performance");
+      openPerformanceMonitor(target.channelId,insert.id);
     },
     latencyCheckDeviceSetup(){
       openNativeAudioIO();selectAudioSetupPage("diagnostics");

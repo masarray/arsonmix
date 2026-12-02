@@ -1565,8 +1565,8 @@
       main:range(live.nativeLatencyPlanMainEarliestSamples,live.nativeLatencyPlanAlignedSamples),
       monitor:live.nativeLatencyPlanHasMonitor===true?
         range(live.nativeLatencyPlanMonitorEarliestSamples,live.nativeLatencyPlanMonitorOutputSamples):null,
-      policy:live.nativeLatencyPlanMonitorPolicy==="INDEPENDENT_MONITOR"?
-        "Independent singer monitor":"Globally aligned",
+      policy:live.nativeLatencyPlanMainIndependent===true?"MAIN live-first":live.nativeLatencyPlanMainIndependent===false?"MAIN aligned":"MAIN policy unavailable",
+      monitorPolicy:live.nativeLatencyPlanHasMonitor===true?(live.nativeLatencyPlanMonitorIndependent===true?"MONITOR independent":live.nativeLatencyPlanMonitorIndependent===false?"MONITOR aligned":"MONITOR policy unavailable"):null,
       largest:ms(live.nativeMaxInsertLatencySamples),
       largestName:typeof live.nativeMaxInsertLatencyName==="string"?
         live.nativeMaxInsertLatencyName.slice(0,90):"",

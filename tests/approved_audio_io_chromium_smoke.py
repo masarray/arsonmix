@@ -63,28 +63,6 @@ def verify_custom_input(page,out):
         content.evaluate("e=>e.scrollTop=e.scrollHeight")
         assert close.evaluate("e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))}"),tab
         content.evaluate("e=>e.scrollTop=0")
-    # Actual assembled channel context menu and scope-correlated clipboard intent.
-    dialog.locator("[data-audio-close]").click()
-    page.locator('#tracks .strip[data-id="1"] .strip-identity-top').click(button="right")
-    page.locator('[data-menu="channel-performance-check"]').click()
-    page.wait_for_function("()=>window.__actions.some(x=>x.action==='performanceStart'&&x.channelId)")
-    req=page.evaluate("()=>window.__actions.filter(x=>x.action==='performanceStart').at(-1)")
-    assert req["channelId"]==SOURCE and req["instanceId"]=="",req
-    copy_report=dialog.locator("[data-perf-copy]")
-    assert copy_report.is_disabled()
-    data={"rows":[],"config":{"scopeLabel":"CH03","rate":48000},"callback":{"calls":100}}
-    emit(page,"arMixPerformanceCheck",{"requestId":"stale","state":"OBSERVING","data":data})
-    assert copy_report.is_disabled()
-    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"OBSERVING","data":data})
-    assert copy_report.is_enabled()
-    copy_report.click()
-    assert page.evaluate("()=>window.__actions.at(-1)") == {"action":"performanceCopy","requestId":req["requestId"]}
-    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"COPIED","data":data})
-    assert copy_report.is_enabled()
-    assert "copied" in dialog.locator("[data-perf-note]").inner_text().lower()
-    copy_report.click()
-    assert page.evaluate("()=>window.__actions.at(-1)") == {"action":"performanceCopy","requestId":req["requestId"]}
-    dialog.locator("[data-audio-tab=inputs]").click()
     # Native store fixture: save does not mutate mixer; ACK alone does not
     # publish the preset. Only independent correlated disk readback does.
     inventory["namedPatches"]={"revision":0,"readOnly":False,"entries":[]}
@@ -1371,11 +1349,110 @@ def verify_startup_audio_setup(page,out,manual=False):
     emit(page,"arMixOpenAudioIO",True)
     assert dialog.is_visible() and dialog.count()==1
 
+def verify_performance_monitor(page,out):
+    """Real assembled renderer with explicit mock native receipts (not hardware)."""
+    page.add_init_script(NATIVE_EVENTS + """window.__actions=[];
+      window.__JUCE__={backend:{
+        emitEvent(name,payload){window.__actions.push({name,...payload});},
+        ...window.__nativeListenerMethods
+      }};""")
+    page.goto((out/"index.html").as_uri())
+    page.wait_for_function("()=>window.__ARMIX_NATIVE_M2__?.enabled")
+    state=snapshot()
+    state["workspaceGeneration"]="0"
+    state["productionCallbackLive"]=True
+    emit(page,"arMixConsoleSnapshot",state)
+    page.locator('#tracks .strip[data-id="1"] .strip-identity-top').click(button="right")
+    page.locator('[data-menu="channel-performance-check"]').click()
+    monitor=page.get_by_role("dialog",name="Performance Monitor")
+    monitor.wait_for()
+    assert monitor.get_attribute("aria-modal")=="false"
+    assert not page.locator(".armix-audio-dialog").is_visible()
+    req=page.evaluate("()=>window.__actions.filter(x=>x.action==='performanceStart').at(-1)")
+    assert req["channelId"]==SOURCE and req["instanceId"]=="" and req["workspaceGeneration"]=="0",req
+    copy_report=monitor.locator("[data-perf-copy]")
+    assert copy_report.is_disabled()
+    data={"rows":[
+        {"instance":"fixture-1","name":"ArSonEQ","channel":"CH03","channelId":SOURCE,"state":"ENABLED","declaredSamples":0,"stats":{"calls":240,"avgUs":8,"p95Us":10,"p99Us":12,"peakUs":16,"loadPct":0.6}},
+        {"instance":"fixture-2","name":"VST3 Fixture","channel":"CH03","channelId":SOURCE,"state":"ENABLED","declaredSamples":64,"stats":{"calls":240,"avgUs":24,"p95Us":32,"p99Us":40,"peakUs":50,"loadPct":1.8},"isolated":True,"workerStats":{"calls":239,"avgUs":17}},
+        {"instance":"fixture-3","name":"ArSonComp","channel":"CH03","channelId":SOURCE,"state":"BYPASS_REQUESTED","declaredSamples":0,"stats":{"calls":240,"avgUs":4,"p95Us":6,"p99Us":8,"peakUs":10,"loadPct":0.3}}
+    ],"config":{"scopeLabel":"CH03","rate":48000},"callback":{"calls":240,"loadPct":5.5,"headroomPct":94.5,"meanDeadlineUs":1333.3,"over":0},"cpu":2.2,"systemCpu":12.1,"ram":242,"seconds":4,
+    "nativeLatencyPlanValid":True,"nativeLatencyPlanMainIndependent":True,"nativeLatencyPlanHasMonitor":False,"nativeLatencyPlanMainEarliestSamples":0,"nativeLatencyPlanAlignedSamples":64}
+    emit(page,"arMixPerformanceCheck",{"requestId":"stale","state":"OBSERVING","data":data})
+    assert copy_report.is_disabled()
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"OBSERVING","data":data})
+    assert copy_report.is_enabled()
+    assert monitor.locator("tbody tr").count()==3
+    assert monitor.locator("tbody tr").first.get_attribute("data-instance")=="fixture-2"
+    assert monitor.locator('[data-pm-metric="cpu"]').inner_text()=="2.2%"
+    monitor.locator('[data-perf-sort="name"]').click()
+    assert monitor.locator("tbody tr").first.get_attribute("data-instance")=="fixture-3"
+    assert monitor.locator('th[aria-sort="ascending"]').count()==1
+    assert not monitor.locator("details").evaluate("el=>el.open")
+    monitor.screenshot(path="performance-monitor-"+str(page.viewport_size["width"])+".png")
+    monitor.locator("details summary").click()
+    assert "Accepted MAIN: independent / live-first" in monitor.locator("[data-pm-assistant]").inner_text()
+    monitor.locator("details summary").click()
+    copy_report.click()
+    cmd=page.evaluate("()=>window.__actions.at(-1)")
+    assert cmd["action"]=="performanceCopy" and cmd["requestId"]==req["requestId"]
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"COPIED","data":data})
+    assert copy_report.is_enabled()
+    assert "copied" in monitor.locator("[data-perf-note]").inner_text().lower()
+    copy_report.click()
+    cmd=page.evaluate("()=>window.__actions.at(-1)")
+    assert cmd["action"]=="performanceCopy" and cmd["requestId"]==req["requestId"]
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"COPIED","data":data})
+    monitor.locator("[data-perf-bench]").click()
+    cmd=page.evaluate("()=>window.__actions.at(-1)")
+    assert cmd["action"]=="performanceBenchmark" and cmd["channelId"]==SOURCE
+    assert copy_report.is_disabled()
+    monitor.locator("[data-perf-close]").click()
+    assert not monitor.is_visible()
+    assert page.evaluate("()=>window.__actions.at(-1).action")=="performanceStop"
+    # Native-owned capability must dispatch the desktop-open event, not DOM overlay.
+    state["performanceOwnedWindowSupported"]=True
+    state["graph"]["revision"]="3"
+    state["mixerSession"]["routeRevision"]="3"
+    emit(page,"arMixConsoleSnapshot",state)
+    page.locator('#tracks .strip[data-id="1"] .strip-identity-top').click(button="right")
+    page.locator('[data-menu="channel-performance-check"]').click()
+    assert page.evaluate("()=>window.__actions.at(-1).name")=="arMixPerformanceWindowOpen"
+    assert not monitor.is_visible()
+
+def verify_performance_desktop_renderer(page,out):
+    """Same HTML/JS/CSS loaded by owned WebView2; browser transport emulation."""
+    page.add_init_script(NATIVE_EVENTS + """window.__actions=[];
+      window.__JUCE__={backend:{emitEvent(name,payload){window.__actions.push({name,...payload});},...window.__nativeListenerMethods}};""")
+    page.goto((out/"assets"/"performance-window.html").as_uri())
+    page.wait_for_function("()=>window.__actions.some(x=>x.name==='arMixPerformanceWindowReady')")
+    emit(page,"arMixPerformanceWindowScope",{"channelId":"","instanceId":"","workspaceGeneration":"0"})
+    monitor=page.get_by_role("dialog",name="Performance Monitor")
+    assert monitor.is_visible()
+    req=page.evaluate("()=>window.__actions.at(-1)")
+    assert req["name"]=="arMixPerformanceWindowIntent" and req["action"]=="performanceStart"
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"WAITING_GRAPH"})
+    assert "Waiting" in monitor.locator("[data-perf-note]").inner_text()
+    page.wait_for_function("(id)=>window.__actions.some(x=>x.action==='performanceStart'&&x.requestId!==id)",arg=req["requestId"])
+    req=page.evaluate("()=>window.__actions.at(-1)")
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"OBSERVING","data":{"rows":[{"name":"ArSonEQ","channel":"CH03","instance":"native-fixture","state":"ENABLED","declaredSamples":0,"stats":{"calls":200,"avgUs":5,"p99Us":8,"peakUs":12,"loadPct":0.4}}],"callback":{"calls":200,"loadPct":4,"headroomPct":96,"meanDeadlineUs":1333,"over":0},"cpu":2,"ram":240,"config":{"rate":48000,"scopeLabel":"All FX"}}})
+    assert monitor.locator("tbody tr").first.get_attribute("data-instance")=="native-fixture"
+    monitor.screenshot(path="performance-monitor-desktop-renderer.png")
+    monitor.locator("[data-perf-close]").click()
+    assert page.evaluate("()=>window.__actions.at(-1).name")=="arMixPerformanceWindowHide"
+
 def main():
     with tempfile.TemporaryDirectory(prefix="armix-audio-io-") as tmp,sync_playwright() as p:
         out=Path(tmp)
         bundle.stage(out)
         browser=p.chromium.launch(headless=True)
+        for width,height in [(1366,768),(800,520)]:
+            page=browser.new_page(viewport={"width":width,"height":height})
+            verify_performance_monitor(page,out)
+            page.close()
+        page=browser.new_page(viewport={"width":760,"height":430})
+        verify_performance_desktop_renderer(page,out)
+        page.close()
         for width,height,pins in [(1650,930,8),(1100,620,8),(880,540,32)]:
             page=browser.new_page(viewport={"width":width,"height":height})
             verify_audio_io_shell(page,out,pins)

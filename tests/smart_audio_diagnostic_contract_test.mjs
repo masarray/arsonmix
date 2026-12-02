@@ -482,8 +482,15 @@ test("channel and FX performance copy uses exact native scope and completed obse
   const lab=read("src/LiveDryRoutingLab.h");
   assert.match(menu,/data-menu="channel-performance-check"/);
   assert.match(menu,/action==="channel-performance-check"\)\{hooks\.channelPerformanceCheck/);
-  assert.match(bridge,/channelId:performanceChannel,instanceId:performanceSelected/);
-  assert.match(bridge,/action:"performanceCopy",requestId/);
+  const view=read("web/performance-monitor.js");
+  assert.match(bridge,/openPerformanceMonitor\(target.channelId,insert.id\)/);
+  assert.match(bridge,/backend.emitEvent\("arMixPerformanceWindowOpen",target\)/);
+  assert.match(view,/send\("performanceCopy",id\)/);
+  assert.match(host,/class PerformanceDesktopWindow final : public juce::TopLevelWindow/);
+  assert.match(host,/performanceWorkspaceMatches\(args.getProperty\("workspaceGeneration",\{\}\)\)/);
+  assert.match(host,/value.isString\(\)&&value.toString\(\)==juce::String\(std::to_string\(workspaceGeneration_\)\)/);
+  assert.match(host,/job.workspace=workspaceGeneration_/);
+  assert.match(view,/arMixPerformanceWindowScope/);
   assert.match(lab,/v->setProperty\("channels",juce::var\(channels\)\)/);
   assert.match(host,/row\.getProperty\("channelId",\{\}\)\.toString\(\)!=job\.channel/);
   assert.match(host,/row\.getProperty\("instance",\{\}\)\.toString\(\)!=job\.instance/);

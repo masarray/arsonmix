@@ -525,7 +525,7 @@ public:
     // Immutable, CONTROL-only evidence from the exact accepted PDC plan.
     // A potential direct tap is not proof that a hardware patch is armed.
     struct LatencyPlanSummary final {
-        bool valid=false,hasMonitor=false,retiming=false;
+        bool valid=false,hasMonitor=false,retiming=false,mainIndependent=false,monitorIndependent=false;
         MonitorLatencyPolicy monitorPolicy=MonitorLatencyPolicy::aligned;
         int alignedSamples=0,mainBeforeAlignment=0,monitorBeforeAlignment=0;
         int mainEarliestSamples=0,monitorEarliestSamples=0;
@@ -611,6 +611,7 @@ public:
             mainTiming==MainLatencyPolicy::liveFirst &&
             monitorLatencyPolicy_==MonitorLatencyPolicy::independent &&
             lanes_[monitor_].keyFirst==lanes_[monitor_].keyLast;
+        summary.mainIndependent=independentMain;summary.monitorIndependent=independentMonitor;
         std::vector<int> liveTargets;
         for(auto& timeline:sourceTimelines_)timeline.clear();
         summary.mainEarliestSamples=mainTerminal;

@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Shared presentation for the owned desktop peer and contained browser fallback.
+// Only native accepted observations can populate measurements; no demo metrics.
+(function(){
+"use strict";
+const fmt=(v,d=1)=>typeof v==="number"&&Number.isFinite(v)?v.toFixed(d):"—";
+const metric=(v,s,d=1)=>typeof v==="number"&&Number.isFinite(v)?v.toFixed(d)+s:"—";
+const columns=[["name","FX"],["channel","Channel"],["avgUs","Avg µs"],["p99Us","P99 µs"],["peakUs","Peak µs"],["loadPct","RT %"],["worker","Worker µs"],["latency","PDC ms"],["state","State"]];
+const labels={INACTIVE:"Inactive",COLLECTING:"Collecting…",OBSERVING:"Live",COPIED:"Report copied",COMPLETE:"Complete",STOPPED:"Stopped",WAITING_GRAPH:"Waiting for verified render",WAITING_CALLBACK:"Waiting for callback boundary",CONFIGURATION_CHANGED:"Configuration changed",UNAVAILABLE:"Native processing unavailable",TARGET_CHANGED:"Target changed · reopen",NO_SAMPLES:"No qualified render samples",INCOMPLETE_CALLBACK:"Incomplete callback · restart"};
+const svg=(path)=>'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+path+'</svg>';
+function mount(host,options){
+ const root=document.createElement("section");
+ root.id="armixPerformanceMonitor";root.dataset.desktop=String(options.desktop);root.dataset.state="INACTIVE";
+ root.setAttribute("role","dialog");root.setAttribute("aria-label","Performance Monitor");root.setAttribute("aria-modal","false");
+ if(!document.querySelector('link[data-performance-style]')&&!options.desktop){
+   const link=document.createElement("link");link.rel="stylesheet";link.href="assets/performance-monitor.css";link.dataset.performanceStyle="true";document.head.append(link);
+ }
+ root.innerHTML='<header class="pm-head"><span class="pm-accent"></span><strong>Performance Monitor</strong><span class="pm-status" role="status" data-perf-note>Inactive</span><button type="button" class="armix-floating-close" data-perf-close aria-label="Close Performance Monitor">'+svg('<path d="M18 6 6 18M6 6l12 12"/>')+'</button></header>'+
+ '<div class="pm-metrics">'+[["cpu","App CPU"],["systemCpu","System CPU"],["ram","App RAM"],["rt","RT Load"],["headroom","Headroom"],["budget","Callback budget"]].map(([k,v])=>'<div><small>'+v+'</small><span data-pm-metric="'+k+'">—</span></div>').join("")+'</div>'+
+ '<div class="pm-tools"><span class="pm-scope" data-perf-summary>All FX · deadline misses —</span><button type="button" class="pm-key" data-perf-live aria-pressed="false">Live Monitor</button><button type="button" class="pm-key" data-perf-bench>Benchmark &amp; Copy</button><button type="button" class="pm-key" data-perf-copy disabled>Copy Report</button><button type="button" class="pm-key" data-perf-all>All FX</button></div>'+
+ '<div class="pm-table"><table aria-label="Observed FX performance"><thead><tr>'+columns.map(([k,v])=>'<th scope="col" aria-sort="none"><button type="button" data-perf-sort="'+k+'">'+v+'<span aria-hidden="true"></span></button></th>').join("")+'</tr></thead><tbody data-perf-rows></tbody></table></div>'+
+ '<details class="pm-detail"><summary>Smart Performance Assistant · details</summary><div data-pm-assistant></div><p>App CPU and RAM are host-process only. RT share is inclusive host elapsed time against observed callback budgets, not CPU usage; rows must not be summed. Worker is actual accepted DSP receipt wall time, not worker CPU. PDC is declared insert latency; no physical RTL claim. P95/P99 require 20/100 samples. Live windows are 60 s; benchmark 10 s. No signal injection or automatic engine settings.</p></details>';
+ host.append(root);
+ const q=s=>root.querySelector(s);
+ let request="",completed="",target={channelId:"",instanceId:""},serial=0,mode="inactive",data=null,sort="loadPct",direction=-1,retry=null,closed=false,copyPending=false,assistant=null;
+ const stopRetry=()=>{if(retry!==null){clearTimeout(retry);retry=null;}};
+ function send(action,id,extra={}){options.send({action,requestId:id,...extra});}
+ function stop(){
+   stopRetry();const id=request||completed;request=completed="";copyPending=false;
+   if(id)send("performanceStop",id);
+ }
+ function state(s){root.dataset.state=s;q("[data-perf-note]").textContent=labels[s]||s;q("[data-perf-live]").setAttribute("aria-pressed",String(mode==="live"));}
+ function start(benchmark=false){
+   if(closed)return;
+   stop();mode=benchmark?"benchmark":"live";data=null;state("COLLECTING");paint();
+   request="performance-"+Date.now()+"-"+(++serial);
+   send(benchmark?"performanceBenchmark":"performanceStart",request,{channelId:target.channelId,instanceId:target.instanceId});
+ }
+ function schedule(){
+   stopRetry();if(closed||mode!=="live")return;
+   retry=setTimeout(()=>{retry=null;start(false);},650);
+ }
+ function paint(){
+   const d=data||{},c=d.callback||{},rate=d.config?.rate||0;
+   const metrics={cpu:metric(d.cpu,"%"),systemCpu:metric(d.systemCpu,"%"),ram:metric(d.ram," MiB",0),rt:metric(c.loadPct,"%"),headroom:metric(c.headroomPct,"%"),budget:metric(c.meanDeadlineUs," µs",0)};
+   for(const [k,v] of Object.entries(metrics))q('[data-pm-metric="'+k+'"]').textContent=v;
+   q("[data-perf-summary]").textContent=(d.config?.scopeLabel||(target.channelId?"Selected target":"All FX"))+" · misses "+fmt(c.over,0)+" · "+metric(d.seconds," s");
+   q("[data-perf-copy]").disabled=copyPending||!(c.calls>0)||!(request||completed);
+   q("[data-perf-all]").disabled=!target.channelId&&!target.instanceId;
+   const rows=Array.isArray(d.rows)?d.rows.slice():[];
+   const val=r=>sort==="latency"?r.declaredSamples:sort==="worker"?r.workerStats?.avgUs:["name","channel","state"].includes(sort)?r[sort]:r.stats?.[sort];
+   rows.sort((a,b)=>{const x=val(a),y=val(b);if(x==null)return y==null?String(a.instance).localeCompare(String(b.instance)):1;if(y==null)return -1;return direction*(typeof x==="string"?x.localeCompare(y):x-y)||String(a.instance).localeCompare(String(b.instance));});
+   for(const b of root.querySelectorAll("[data-perf-sort]")){
+     const active=b.dataset.perfSort===sort;b.closest("th").setAttribute("aria-sort",active?(direction===1?"ascending":"descending"):"none");
+     b.querySelector("span").innerHTML=active?svg(direction===1?'<path d="m6 15 6-6 6 6"/>':'<path d="m6 9 6 6 6-6"/>'):"";
+   }
+   const body=q("[data-perf-rows]");
+   const nodes=rows.map(r=>{
+     const tr=document.createElement("tr");tr.dataset.instance=String(r.instance||"");tr.dataset.fault=String(r.state==="FAULT");
+     const stats=r.stats||{},worker=r.workerStats||{};
+     tr.setAttribute("aria-label",String(r.name||"")+" · "+String(r.channel||"")+" · "+String(r.instance||"")+" · P95 "+fmt(stats.p95Us)+" µs · calls "+fmt(stats.calls,0));
+     const state=r.state==="ENABLED"?(stats.calls>0?"Active":"Not sampled"):r.state==="BYPASS_REQUESTED"?"Bypass":r.state||"—";
+     for(const v of [r.name,r.channel,fmt(stats.avgUs),fmt(stats.p99Us),fmt(stats.peakUs),fmt(stats.loadPct),r.isolated?fmt(worker.avgUs):"—",rate>0?fmt(1000*r.declaredSamples/rate,2):"—",state]){
+       const td=document.createElement("td");td.textContent=v??"—";tr.append(td);
+     }return tr;
+   });
+   if(!nodes.length){const tr=document.createElement("tr"),td=document.createElement("td");td.colSpan=columns.length;td.className="pm-empty";td.textContent=d.config?"No FX in this scope":labels[root.dataset.state]||"Waiting for verified native data";tr.append(td);nodes.push(tr);}
+   body.replaceChildren(...nodes);
+ }
+ function renderAssistant(){
+   const host=q("[data-pm-assistant]"),p=assistant,d=data||{},lines=[];
+   if(d.nativeLatencyPlanValid===true){
+     const label=x=>x===true?"independent / live-first":x===false?"aligned":"unavailable";
+     const rate=d.config?.rate;
+     const range=(a,b)=>rate>0&&Number.isFinite(a)&&Number.isFinite(b)?fmt(a*1000/rate,2)+(a!==b?"–"+fmt(b*1000/rate,2):"")+" ms":"—";
+     lines.push("Accepted MAIN: "+label(d.nativeLatencyPlanMainIndependent)+" · "+range(d.nativeLatencyPlanMainEarliestSamples,d.nativeLatencyPlanAlignedSamples));
+     if(d.nativeLatencyPlanHasMonitor===true)lines.push("Accepted MONITOR: "+label(d.nativeLatencyPlanMonitorIndependent)+" · "+range(d.nativeLatencyPlanMonitorEarliestSamples,d.nativeLatencyPlanMonitorOutputSamples));
+   }
+   if(p?.headroom)lines.push("Recent render: P99 "+p.headroom.p99+" · headroom "+p.headroom.margin);
+   if(p?.fxPeak)lines.push("Historical FX peak: "+p.fxPeak.name+" · "+p.fxPeak.percent+" of period");
+   if(p?.correlation)lines.push("Late callbacks: "+p.correlation.withinLate+" after in-budget / "+p.correlation.overLate+" after over-budget");
+   for(const r of p?.reviews||[])lines.push(r.name+" · "+r.action);
+   for(const r of p?.recommendations||[])lines.push(r);
+   if(Number.isFinite(d.availableRam))lines.push("Available system RAM: "+fmt(d.availableRam,0)+" MiB");
+   if(!lines.length)lines.push("No verified advisory evidence.");
+   host.replaceChildren(...lines.map(v=>{const p=document.createElement("p");p.textContent=v;return p;}));
+ }
+ function accept(m){
+   if(closed||!m?.requestId||![request,completed].includes(m.requestId))return;
+   const s=m.state;if(m.data&&Array.isArray(m.data.rows))data=m.data;
+   else if(!["COLLECTING","OBSERVING"].includes(s))data=null;
+   if(s==="COPIED"||s==="COMPLETE"){completed=m.requestId;request="";copyPending=false;mode="inactive";}
+   else if(!["COLLECTING","OBSERVING"].includes(s)){
+      request=completed="";copyPending=false;
+      if(["WAITING_GRAPH","WAITING_CALLBACK","CONFIGURATION_CHANGED"].includes(s)&&mode==="live")schedule();
+      else mode="inactive";
+   }
+   state(s);paint();renderAssistant();
+ }
+ function close(){if(closed)return;closed=true;stop();root.remove();options.close();}
+ q("[data-perf-close]").onclick=close;
+ q("[data-perf-live]").onclick=()=>{if(mode==="live"){stop();mode="inactive";state("STOPPED");paint();}else start(false);};
+ q("[data-perf-bench]").onclick=()=>start(true);
+ q("[data-perf-copy]").onclick=()=>{const id=request||completed;if(!id)return;copyPending=true;paint();send("performanceCopy",id);};
+ q("[data-perf-all]").onclick=()=>{target={channelId:"",instanceId:""};start(false);};
+ for(const b of root.querySelectorAll("[data-perf-sort]"))b.onclick=()=>{const next=b.dataset.perfSort;direction=sort===next?-direction:["name","channel","state"].includes(next)?1:-1;sort=next;paint();};
+ root.addEventListener("keydown",e=>{if(e.key==="Escape"){e.stopPropagation();close();}});
+ const header=q(".pm-head");
+ header.addEventListener("pointerdown",e=>{
+   if(e.button!==0||e.target.closest("button"))return;
+   e.preventDefault();if(options.drag){options.drag();return;}
+   const rect=root.getBoundingClientRect(),dx=e.clientX-rect.left,dy=e.clientY-rect.top;
+   header.setPointerCapture(e.pointerId);
+   const move=m=>{root.style.left=Math.max(0,Math.min(innerWidth-96,m.clientX-dx))+"px";root.style.top=Math.max(0,Math.min(innerHeight-34,m.clientY-dy))+"px";};
+   const end=()=>{header.removeEventListener("pointermove",move);header.removeEventListener("pointerup",end);header.removeEventListener("pointercancel",end);};
+   header.addEventListener("pointermove",move);header.addEventListener("pointerup",end);header.addEventListener("pointercancel",end);
+ });
+ paint();renderAssistant();
+ return {accept,assistant(p){assistant=p;renderAssistant();},scope(t){target={channelId:t?.channelId||"",instanceId:t?.instanceId||""};start(false);},invalidate(){if(mode==="live"){stop();data=null;state("CONFIGURATION_CHANGED");paint();schedule();}else{stop();data=null;mode="inactive";state("CONFIGURATION_CHANGED");paint();}},close};
+}
+window.ArSonPerformanceMonitor=Object.freeze({mount});
+if(document.documentElement.dataset.armixPerformanceWindow==="true"){
+ const backend=window.__JUCE__?.backend;if(!backend)return;
+ let view=null;
+ backend.addEventListener("arMixPerformanceWindowScope",message=>{
+   if(!view)view=mount(document.body,{desktop:true,send:cmd=>backend.emitEvent("arMixPerformanceWindowIntent",cmd),close(){view=null;backend.emitEvent("arMixPerformanceWindowHide",{});},drag(){backend.emitEvent("arMixPerformanceWindowDrag",{});}});
+   view.scope(message?.detail??message);
+ });
+ backend.addEventListener("arMixPerformanceCheck",message=>view?.accept(message?.detail??message));
+ backend.addEventListener("arMixPerformanceAssistant",message=>view?.assistant(message?.detail??message));
+ backend.addEventListener("arMixPerformanceWindowCloseRequest",()=>view?.close());
+ backend.emitEvent("arMixPerformanceWindowReady",{});
+}
+})();

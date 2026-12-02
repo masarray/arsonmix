@@ -555,6 +555,8 @@ static void verifyKeyControlMonitorPdc(){
         const int mainMicLatency=liveFirst&&(!monitor||independent)?micFxLatency:delay;
         const int monitorLatency=!monitor?0:independent?micFxLatency:delay;
         assert(summary.valid&&summary.mainBeforeAlignment==delay);
+        assert(summary.mainIndependent==(liveFirst&&(!monitor||independent)));
+        assert(summary.monitorIndependent==(liveFirst&&monitor&&independent));
         assert(summary.mainEarliestSamples==mainMicLatency);
         assert(summary.monitorOutputSamples==monitorLatency);
         const auto micPaths=pub.latencyPaths(71,1,mic);
