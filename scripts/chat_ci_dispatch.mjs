@@ -2,7 +2,8 @@
 // GitHub connector -> owner PR comment -> exact-SHA milestone. Runs on main.
 import {readFileSync} from 'node:fs';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {requiredLanes} from './required_pr_merge_gate.mjs';
+import {requiredLanes,recentScopedMilestones,recentExactHeadRuns,exactPrRun,sourceRun} from './required_pr_merge_gate.mjs';
+export {recentScopedMilestones} from './required_pr_merge_gate.mjs';
 import {selectWindowsFeatureScope} from './windows_feature_scope.mjs';
 
 export function parseMilestoneCommand(body) {
@@ -73,41 +74,6 @@ export function parseImmerSIBFocusedRun(run) {
     .exec(run.display_title||'');
   return m?{number:Number(m[1]),sha:m[2]}:null;
 }
-// No valid owner milestone can predate its PR. Search only that PR's
-// lifetime, and split busy intervals before GitHub's 1,000-result search
-// cap. Exhaustion fails closed; never silently ignore an active or red run.
-export async function recentScopedMilestones(api,workflow,createdAt,now=Date.now()) {
-  const from=Math.floor(Date.parse(createdAt)/1000),until=Math.floor(now/1000);
-  if(!Number.isSafeInteger(from)||!Number.isSafeInteger(until)||from>until)throw Error('CI_PR_CREATED_AT_INVALID');
-  const iso=n=>new Date(n*1000).toISOString().replace('.000Z','Z');
-  const found=new Map();let requests=0;
-  async function scan(lo,hi) {
-    const query='/actions/workflows/'+workflow+'/runs?event=workflow_dispatch&created='+encodeURIComponent(iso(lo)+'..'+iso(hi))+'&per_page=100&page=';
-    async function read(page) {
-      if(++requests>100)throw Error('CI_DISPATCH_HISTORY_BUDGET');
-      const response=await api(query+page);
-      if(!Array.isArray(response?.workflow_runs))throw Error('CI_DISPATCH_RUNS_INVALID');
-      return response;
-    }
-    const first=await read(1);
-    if(Number.isSafeInteger(first.total_count)&&first.total_count>400) {
-      if(lo===hi)throw Error('CI_DISPATCH_HISTORY_DENSITY');
-      const mid=Math.floor((lo+hi)/2);
-      await scan(lo,mid);await scan(mid+1,hi);return;
-    }
-    for(let page=1;page<=10;page++) {
-      const response=page===1?first:await read(page);
-      for(const run of response.workflow_runs) {
-        if(!Number.isSafeInteger(run.id))throw Error('CI_DISPATCH_RUN_ID_INVALID');
-        found.set(run.id,run);
-      }
-      if(response.workflow_runs.length<100)return;
-    }
-    throw Error('CI_DISPATCH_RUNS_PAGINATION_LIMIT');
-  }
-  await scan(from,until);
-  return [...found.values()].sort((a,b)=>b.id-a.id);
-}
 async function recentImmerSIBFocusedRuns(api,target) {
   return recentScopedMilestones(api,'immersib-focused-native.yml',target.createdAt);
 }
@@ -165,7 +131,10 @@ export async function guardWindowsMilestone({target,api}) {
   if(target.lane==='field'){
     const existing=same.find(({run,identity})=>['fat','field'].includes(identity.lane) &&
       (isActiveWindowsRun(run)||run.conclusion==='success'));
-    return existing?{kind:'skipped',reason:'portable-already-available-or-scheduled',target}:null;
+    if(existing)return {kind:'skipped',reason:'portable-already-available-or-scheduled',target};
+    if(same.some(({identity})=>identity.lane==='field'))
+      throw Error('CI_FIELD_FAILED_FIX_SOURCE_BEFORE_REDISPATCH');
+    return null;
   }
   const activeFat=runs.find(x=>x.identity.lane==='fat'&&isActiveWindowsRun(x.run));
   // Never cancel an RC package build even after later PR edits: it is
@@ -374,25 +343,36 @@ const fastJobs=[
 // Fail closed if *any* required fast lane is missing, failed, cancelled or
 // stale. Checking only the target Windows quick lane can miss UI/release reds
 // on a mixed PR and burn 30+ minutes of CI unnecessarily.
-export async function verifySmartFast({target,scope,api,waitForQuick=()=>sleep(5000),waitForRegistration=false}) {
+export async function verifySmartFast({target,scope,api,waitForQuick=(ms=5000)=>sleep(ms),waitForRegistration=false}) {
   const proof=[];
+  // FAST/QUALIFY/RESUME can arrive while the exact-head fast job is still
+  // compiling portable C++ tests. Share one six-minute wait budget across
+  // all lanes, rather than multiplying timeouts or redispatching builds.
+  let remainingRecoveryWaits=36;
+  let recent=null;
   for(const [key,workflow,jobName] of fastJobs) {
     if(!scope[key])continue;
     const url='/actions/workflows/'+workflow+'/runs?event=pull_request&branch='+
       encodeURIComponent(target.branch)+'&per_page=100';
-    for(let attempt=0;attempt<=12;attempt++){
+    for(let attempt=0;;attempt++){
+      const exhausted=waitForRegistration?remainingRecoveryWaits===0:attempt===12;
       const body=await api(url);
       if(!Array.isArray(body?.workflow_runs))throw Error('CI_SMART_FAST_RUNS_INVALID');
-      const exact=body.workflow_runs.filter(r=>r.head_sha===target.sha &&
-        r.event==='pull_request' &&
-        (r.path===undefined ||
-          r.path.split('@',1)[0]==='.github/workflows/'+workflow))
+      const scoped=body.workflow_runs.filter(r=>r.head_sha===target.sha &&
+        r.event==='pull_request' && Number.isSafeInteger(r.id) &&
+        (r.path===undefined || exactPrRun(r,workflow,target.sha,target.number)) &&
+        (!Array.isArray(r.pull_requests)||!r.pull_requests.length||
+          r.pull_requests.some(p=>p.number===target.number)));
+      // A missing workflow-index entry does not imply the run was never
+      // registered. Recover only exact, independently identified PR runs.
+      if(!scoped.length && recent===null)recent=await recentExactHeadRuns(api,target.sha);
+      const exact=[...scoped,...(recent||[]).filter(r=>exactPrRun(r,workflow,target.sha,target.number))]
         .sort((a,b)=>b.id-a.id)[0];
-      if(!exact&&(!waitForRegistration||attempt===12))throw Error('CI_SMART_FAST_MISSING: '+key+' '+target.sha);
+      if(!exact&&(!waitForRegistration||exhausted))throw Error('CI_SMART_FAST_MISSING: '+key+' '+target.sha);
       const jobs=exact?(await api('/actions/runs/'+exact.id+'/jobs?per_page=100'))?.jobs:[];
       if(!Array.isArray(jobs))throw Error('CI_SMART_FAST_JOBS_INVALID: '+key);
       const job=jobs.filter(j=>j.name===jobName);
-      if(job.length>1||(!job.length&&(!waitForRegistration||attempt===12||exact?.status==='completed')))
+      if(job.length>1||(!job.length&&(!waitForRegistration||exhausted||exact?.status==='completed')))
         throw Error('CI_SMART_FAST_JOB_MISSING: '+key);
       if(job[0]?.conclusion==='success'){
         proof.push({lane:key,run:exact.id,job:jobName});
@@ -400,8 +380,10 @@ export async function verifySmartFast({target,scope,api,waitForQuick=()=>sleep(5
       }
       if(job[0]?.conclusion)
         throw Error('CI_SMART_FAST_FAILED: '+key+' '+job[0].conclusion);
-      if(attempt===12)throw Error('CI_SMART_FAST_PENDING: '+key);
-      await waitForQuick();
+      if(exhausted)throw Error('CI_SMART_FAST_PENDING: '+key);
+      if(waitForRegistration)--remainingRecoveryWaits;
+      await waitForQuick(waitForRegistration?10000:5000);
+      recent=null; // registration can change between attempts
       // A pushed commit during verification invalidates all earlier proof.
       const current=await api('/pulls/'+target.number);
       if(current?.head?.sha!==target.sha)throw Error('CI_STALE_SHA');
@@ -411,7 +393,7 @@ export async function verifySmartFast({target,scope,api,waitForQuick=()=>sleep(5
 }
 
 export async function performSmartMilestone({event,repo,api,
-  waitForQuick=()=>sleep(5000)}) {
+  waitForQuick=(ms=5000)=>sleep(ms)}) {
   if(!isTrustedOwnerComment(event,repo))throw Error('CI_OWNER_ONLY');
   const target=validateMilestone(event,repo,
     await api('/pulls/'+event.issue.number));
@@ -426,9 +408,9 @@ export async function performSmartMilestone({event,repo,api,
     if(comments.length<100)break;
     if(page===20)throw Error('CI_COMMENTS_PAGINATION_LIMIT');
   }
-  // Serialized owner-only RESUME/QUALIFY are repeatable: actual run
+  // Serialized owner-only FAST/RESUME/QUALIFY are repeatable: actual run
   // identities, rather than an earlier comment, decide whether work exists.
-  const recoverable=['resume','qualify'].includes(target.lane);
+  const recoverable=['fast','resume','qualify'].includes(target.lane);
   if(!recoverable&&hadEarlierIdenticalRequest(earlier,event,repo))
     return {kind:'skipped',reason:'duplicate',target};
   const files=await readChangedFiles(api,target.number);
@@ -449,7 +431,7 @@ export async function performSmartMilestone({event,repo,api,
     } catch(error) {
       // One known red lane must not prevent recovery of another missing lane.
       // Never convert unexpected API/auth/stale errors to success.
-      if(!recoverable||!/^CI_(?:NATIVE|FAT)_FAILED_FIX_SOURCE_BEFORE_REDISPATCH$/.test(error.message))throw error;
+      if(!recoverable||!/^CI_(?:NATIVE|FAT|FIELD)_FAILED_FIX_SOURCE_BEFORE_REDISPATCH$/.test(error.message))throw error;
       results.push({lane,kind:'skipped',reason:error.message});
     }
   }

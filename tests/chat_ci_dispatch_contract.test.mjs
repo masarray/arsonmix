@@ -383,14 +383,16 @@ test('smart FAST uses existing FIELD portable and FULL selects independent nativ
   for(const [mode,expected] of [['fast',['field']],['full',['ui','native']]]){
     const calls=[];
     const request=event('/arsonmix-ci '+mode+' '+sha);
+    const pauses=[];
     const api=async(path,method,data)=>{
       calls.push({path,method:method||'GET',data});
       if(path.startsWith('/pulls/418/files'))return [
         {filename:'src/LiveAudioEngine.h'},{filename:'web/mixer-layout.js'}];
       if(path.startsWith('/pulls/418'))return pr();
+      if(path==='/actions/runs?per_page=100')return {workflow_runs:[]};
       if(path.startsWith('/issues/418/comments'))return [];
       if(path.includes('/actions/workflows/p1-windows.yml/runs?event=pull_request'))
-        return {workflow_runs:[{id:101,head_sha:sha,event:'pull_request'}]};
+        return {workflow_runs:mode==='fast'&&pauses.length<2?[]:[{id:101,head_sha:sha,event:'pull_request'}]};
       if(path.includes('/actions/workflows/ui-smoke.yml/runs?event=pull_request'))
         return {workflow_runs:[{id:102,head_sha:sha,event:'pull_request'}]};
       if(path==='/actions/runs/101/jobs?per_page=100')return {jobs:[{
@@ -403,7 +405,8 @@ test('smart FAST uses existing FIELD portable and FULL selects independent nativ
       if(path.endsWith('/dispatches'))return null;
       throw Error('UNEXPECTED_API '+path);
     };
-    const out=await performSmartMilestone({event:request,repo,api});
+    const out=await performSmartMilestone({event:request,repo,api,waitForQuick:async ms=>{pauses.push(ms);}});
+    assert.deepEqual(pauses,mode==='fast'?[10000,10000]:[]);
     assert.equal(out.kind,'selected');
     assert.deepEqual(out.results.map(r=>r.lane),expected);
     const writes=calls.filter(c=>c.method==='POST');
@@ -452,7 +455,7 @@ test('smart FAST/FULL never spend Windows on red, missing or stale quick source'
       event:request,repo,api,waitForQuick:async()=>{waits++;}
     }),err);
     assert.equal(calls.some(c=>c.method==='POST'),false);
-    assert.equal(waits,state==='stale'?1:0);
+    assert.equal(waits,state==='missing'?36:state==='stale'?1:0);
   }
 });
 
@@ -617,6 +620,7 @@ test('QUALIFY is repeatable after timeout, waits for job registration and never 
       calls.push({path,method,data});
       if(path.startsWith('/pulls/418/files'))return [{filename:'engine/core/Example.h'}];
       if(path.startsWith('/pulls/418'))return pr();
+      if(path==='/actions/runs?per_page=100')return {workflow_runs:[]};
       if(path.startsWith('/issues/418/comments'))return [
         {id:47,body:req.comment.body,author_association:'OWNER',user:{login:'masarray'}},
         {id:46,body:'/arsonmix-ci fat '+sha,author_association:'OWNER',user:{login:'masarray'}}
@@ -692,4 +696,66 @@ test('integrated development is portable-only; full CTest and installer require 
   assert.match(build,/P12_NATIVE_TEST_EVIDENCE_INCOMPLETE/);
   assert.match(build,/P12_INTERNAL_INSTALLER_SOFTWARE_FAT_PASS/);
   assert.equal((build.match(/cmake --build build --parallel 2 --target ARMixConsole/g)||[]).length,1);
+});
+
+
+test('recoverable fast proof tolerates long native compilation without wasting another FAT',async()=>{
+  const target=validateMilestone(event('/arsonmix-ci qualify '+sha),repo,pr());
+  const pauses=[];
+  const api=async path=>{
+    if(path.startsWith('/pulls/418'))return pr();
+    if(path.includes('/p1-windows.yml/runs?'))return {workflow_runs:[{id:101,head_sha:sha,event:'pull_request',status:'in_progress'}]};
+    if(path.includes('/ui-smoke.yml/runs?'))return {workflow_runs:[{id:102,head_sha:sha,event:'pull_request',status:'in_progress'}]};
+    if(path.startsWith('/actions/runs/101/jobs'))return {jobs:[{name:'Fast native contracts (no Windows / JUCE checkout)',conclusion:pauses.length>=20?'success':null}]};
+    if(path.startsWith('/actions/runs/102/jobs'))return {jobs:[{name:'Fast UI contracts (every relevant PR commit)',conclusion:pauses.length>=25?'success':null}]};
+    throw Error('UNEXPECTED_API '+path);
+  };
+  const proof=await verifySmartFast({target,scope:{nativeFast:true,uiFast:true},api,waitForRegistration:true,waitForQuick:async ms=>{pauses.push(ms);}});
+  assert.deepEqual(proof.map(x=>x.run),[101,102]);
+  assert.equal(pauses.length,25);
+  assert.ok(pauses.every(ms=>ms===10000));
+});
+
+test('recoverable fast timeout is one shared budget; stale head and red checks still fail closed',async()=>{
+  const target=validateMilestone(event('/arsonmix-ci qualify '+sha),repo,pr());
+  for(const mode of ['pending','stale','red']){
+    let waits=0;
+    const api=async path=>{
+      if(path.startsWith('/pulls/418'))return pr(mode==='stale'&&waits>=15?'b'.repeat(40):sha);
+      if(path.includes('/p1-windows.yml/runs?'))return {workflow_runs:[{id:101,head_sha:sha,event:'pull_request',status:'in_progress'}]};
+      if(path.includes('/ui-smoke.yml/runs?'))return {workflow_runs:[{id:102,head_sha:sha,event:'pull_request',status:'in_progress'}]};
+      if(path.startsWith('/actions/runs/101/jobs'))return {jobs:[{name:'Fast native contracts (no Windows / JUCE checkout)',conclusion:waits>=20?'success':null}]};
+      if(path.startsWith('/actions/runs/102/jobs'))return {jobs:[{name:'Fast UI contracts (every relevant PR commit)',conclusion:mode==='red'?'failure':null}]};
+      throw Error('UNEXPECTED_API '+path);
+    };
+    await assert.rejects(verifySmartFast({target,scope:{nativeFast:true,uiFast:true},api,waitForRegistration:true,waitForQuick:async()=>{waits++;}}),mode==='pending'?/CI_SMART_FAST_PENDING: uiFast/:mode==='stale'?/CI_STALE_SHA/:/CI_SMART_FAST_FAILED: uiFast failure/);
+    assert.equal(waits,mode==='pending'?36:mode==='stale'?15:20);
+  }
+});
+
+test('FAST recovers a missing filtered run, retries a failed request but never duplicates FIELD',async()=>{
+  for(const state of ['missing','active','red','green']){
+    const req=event('/arsonmix-ci fast '+sha),calls=[];
+    const native={id:201,head_sha:sha,event:'pull_request',path:'.github/workflows/p1-windows.yml',pull_requests:[{number:418}]};
+    const wrong={...native,id:202,pull_requests:[{number:419}]};
+    const api=async(path,method,data)=>{
+      calls.push({path,method,data});
+      if(path.startsWith('/pulls/418/files'))return [{filename:'engine/core/Example.h'}];
+      if(path.startsWith('/pulls/418'))return pr();
+      if(path.startsWith('/issues/418/comments'))return [{id:47,body:req.comment.body,author_association:'OWNER',user:{login:'masarray'}}];
+      if(path.includes('/runs?event=pull_request'))return {workflow_runs:[]};
+      if(path==='/actions/runs?per_page=100')return {workflow_runs:[wrong,native]};
+      if(path.startsWith('/actions/runs/201/jobs'))return {jobs:[{name:'Fast native contracts (no Windows / JUCE checkout)',conclusion:'success'}]};
+      if(path.includes('event=workflow_dispatch'))return {workflow_runs:state==='missing'?[]:[{
+        id:203,event:'workflow_dispatch',display_title:'ArSonMix FIELD PR418 '+sha,
+        status:state==='active'?'in_progress':'completed',conclusion:state==='green'?'success':state==='red'?'failure':null
+      }]};
+      if(path.endsWith('/dispatches'))return null;
+      throw Error('UNEXPECTED_API '+path);
+    };
+    const out=await performSmartMilestone({event:req,repo,api});
+    assert.equal(out.proof[0].run,201);
+    assert.equal(out.results[0].kind,state==='missing'?'dispatched':'skipped');
+    assert.equal(calls.filter(c=>c.method==='POST').length,state==='missing'?1:0);
+  }
 });

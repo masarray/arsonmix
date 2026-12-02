@@ -147,14 +147,26 @@ export function sourceRun(run,workflow,sha,event) {
   return !!run && run.head_sha===sha && run.event===event &&
     workflowPath(run,workflow);
 }
+// The filtered Actions index can lag even after a run and its jobs exist.
+ // Read a bounded recent repository page as supplemental discovery only.
+ // Exact source identity and the required job still decide qualification.
+export async function recentExactHeadRuns(api,sha) {
+  const body=await api("/actions/runs?per_page=100");
+  if(!Array.isArray(body?.workflow_runs))throw Error("CI_RECENT_RUNS_INVALID");
+  return body.workflow_runs.filter(r=>Number.isSafeInteger(r?.id)&&r.id>0&&r.head_sha===sha&&
+    ["pull_request","workflow_dispatch"].includes(r.event));
+}
+export function exactPrRun(run,workflow,sha,number) {
+  return sourceRun(run,workflow,sha,"pull_request")&&
+    (!Array.isArray(run.pull_requests)||!run.pull_requests.length||
+      run.pull_requests.some(p=>p.number===number));
+}
 export function expectedWindowsTitle(prNumber,sha) {
   return "ArSonMix NATIVE PR"+prNumber+" "+sha;
 }
 export function findRuns(runs,number,sha) {
   const automatic=(workflow)=>runs.filter(r=>
-    sourceRun(r,workflow,sha,"pull_request")&&
-    (!Array.isArray(r.pull_requests)||r.pull_requests.length===0||
-      r.pull_requests.some(p=>p.number===number)))
+    exactPrRun(r,workflow,sha,number))
     .sort((a,b)=>b.id-a.id)[0];
   const fullUi=runs.filter(r=>sourceRun(r,workflowNames.ui,sha,"workflow_dispatch"))
     .sort((a,b)=>b.id-a.id)[0];
@@ -221,6 +233,42 @@ async function allPages(api,path,key,max=7) {
   }
   throw Error("PR_CI_PAGINATION_LIMIT_"+path);
 }
+// No valid owner milestone can predate its PR. Search only that PR's
+// lifetime, and split busy intervals before GitHub's 1,000-result search
+// cap. Exhaustion fails closed; never silently ignore an active or red run.
+export async function recentScopedMilestones(api,workflow,createdAt,now=Date.now()) {
+  const from=Math.floor(Date.parse(createdAt)/1000),until=Math.floor(now/1000);
+  if(!Number.isSafeInteger(from)||!Number.isSafeInteger(until)||from>until)throw Error('CI_PR_CREATED_AT_INVALID');
+  const iso=n=>new Date(n*1000).toISOString().replace('.000Z','Z');
+  const found=new Map();let requests=0;
+  async function scan(lo,hi) {
+    const query='/actions/workflows/'+workflow+'/runs?event=workflow_dispatch&created='+encodeURIComponent(iso(lo)+'..'+iso(hi))+'&per_page=100&page=';
+    async function read(page) {
+      if(++requests>100)throw Error('CI_DISPATCH_HISTORY_BUDGET');
+      const response=await api(query+page);
+      if(!Array.isArray(response?.workflow_runs))throw Error('CI_DISPATCH_RUNS_INVALID');
+      return response;
+    }
+    const first=await read(1);
+    if(Number.isSafeInteger(first.total_count)&&first.total_count>400) {
+      if(lo===hi)throw Error('CI_DISPATCH_HISTORY_DENSITY');
+      const mid=Math.floor((lo+hi)/2);
+      await scan(lo,mid);await scan(mid+1,hi);return;
+    }
+    for(let page=1;page<=10;page++) {
+      const response=page===1?first:await read(page);
+      for(const run of response.workflow_runs) {
+        if(!Number.isSafeInteger(run.id))throw Error('CI_DISPATCH_RUN_ID_INVALID');
+        found.set(run.id,run);
+      }
+      if(response.workflow_runs.length<100)return;
+    }
+    throw Error('CI_DISPATCH_RUNS_PAGINATION_LIMIT');
+  }
+  await scan(from,until);
+  return [...found.values()].sort((a,b)=>b.id-a.id);
+}
+
 export function extractPrNumbers(event) {
   if(event.pull_request?.number)return [event.pull_request.number];
   const run=event.workflow_run;
@@ -258,13 +306,15 @@ export function associatedCurrentPrNumbers(event,related,repo) {
   ).map(pr=>pr.number))];
 }
 
-export async function refreshOne(repo,number,api) {
+export async function refreshOne(repo,number,api,{dedupe=false,expectedSha,skipDraft=false}={}) {
   const pr=await api("/pulls/"+number);
   if(pr?.state!=="open"||pr?.base?.ref!=="main"||
      pr?.base?.repo?.full_name!==repo)
     return {kind:"ignored",number};
   const sha=pr.head.sha;
   if(!/^[a-f0-9]{40}$/.test(sha))throw Error("INVALID_PR_SHA");
+  if((expectedSha && sha!==expectedSha)||(skipDraft && pr.draft))
+    return {kind:"ignored",number,reason:"head or readiness changed"};
   // GitHub exposes at most 3000 changed PR files. Read the complete
   // inventory (including the 31st empty page at exactly 3000), never
   // silently classify only the first 700 files of a large integration.
@@ -280,25 +330,81 @@ export async function refreshOne(repo,number,api) {
     "workflow_runs",6);
   // Manual Windows runs have main's head_sha. Their trusted run title
   // includes the validated exact PR head SHA; never infer it from main.
-  const winRuns=lanes.nativeFull?await allPages(api,
-    "/actions/workflows/p1-windows.yml/runs?event=workflow_dispatch",
-    "workflow_runs",6):[];
-  const matched=findRuns([...allRuns,...winRuns],number,sha);
+  const winRuns=lanes.nativeFull?await recentScopedMilestones(api,"p1-windows.yml",pr.created_at):[];
+  let matched=findRuns([...allRuns,...winRuns],number,sha);
+  if((lanes.nativeFast&&!matched.native)||(lanes.uiFast&&!matched.ui)||
+     (lanes.releaseFast&&!matched.release)||(lanes.securityRegression&&!matched.security)||
+     (lanes.uiFull&&!matched.fullUi)){
+    const recent=await recentExactHeadRuns(api,sha);
+    matched=findRuns([...recent,...allRuns,...winRuns],number,sha);
+  }
   const jobs={};
   for(const run of new Set(Object.values(matched).filter(Boolean)))
     jobs[run.id]=(await allPages(api,"/actions/runs/"+run.id+"/jobs","jobs",2));
   const result=evaluate(lanes,matched,jobs);
+  const target_url="https://github.com/"+repo+"/pull/"+number+"/checks";
+  // Scheduled recovery must not consume the per-SHA status limit by
+  // appending identical statuses every time it sees an unchanged PR.
+  const previous=dedupe?(await api("/commits/"+sha+"/status?per_page=100"))?.statuses:null;
+  if(dedupe&&!Array.isArray(previous))throw Error("INVALID_COMMIT_STATUS_READBACK");
   // A concurrent head/base change invalidates the paginated inventory.
   const current=await api("/pulls/"+number);
   if(current?.state!=="open"||current.head?.sha!==sha||
      current.base?.sha!==pr.base?.sha||current.base?.ref!=="main"||
-     current.base?.repo?.full_name!==repo||current.changed_files!==count)
+     current.base?.repo?.full_name!==repo||current.changed_files!==count||
+     (skipDraft&&current.draft))
     throw Error("PR_CI_STALE_INVENTORY");
+  if(previous?.some(st=>st.context===context&&st.state===result.state&&
+      st.description===result.description&&st.target_url===target_url))
+    return {kind:"unchanged",number,sha,lanes,...result};
   await api("/statuses/"+sha,"POST",{
-    state:result.state,context,description:result.description,
-    target_url:"https://github.com/"+repo+"/pull/"+number+"/checks"
+    state:result.state,context,description:result.description,target_url
   });
   return {kind:"published",number,sha,lanes,...result};
+}
+
+// Independent, trusted recovery: do not depend on a particular completion
+// webhook or on commit->PR association becoming visible immediately.
+// Scan current ready PRs, including previously green ones (a later rerun can
+// invalidate them). Never dispatch CI or infer qualification from a status.
+async function openMainPrs(api) {
+  return allPages(api,"/pulls?state=open&base=main",null,7);
+}
+export async function reconcileOpenPullRequests(repo,api) {
+  const open=await openMainPrs(api);
+  const candidates=open.filter(pr=>pr?.state==="open"&&!pr.draft&&
+    pr.base?.ref==="main"&&pr.base?.repo?.full_name===repo&&
+    Number.isSafeInteger(pr.number)&&pr.number>0&&/^[a-f0-9]{40}$/.test(pr.head?.sha||""));
+  const results=[];
+  for(const pr of candidates) {
+    try {
+      results.push(await refreshOne(repo,pr.number,api,
+        {dedupe:true,expectedSha:pr.head.sha,skipDraft:true}));
+    } catch(e) {
+      // A moving or temporarily unavailable PR must not starve the others.
+      // Do not publish a synthetic result. Report failure to the workflow.
+      results.push({kind:"error",number:pr.number,error:String(e?.message||e)});
+    }
+  }
+  return results;
+}
+export async function resolveEventPrNumbers(event,repo,api) {
+  const direct=extractPrNumbers(event);
+  if(direct.length)return direct;
+  const sha=fallbackSourceForWorkflowRun(event);
+  if(!sha)return [];
+  const related=await allPages(api,"/commits/"+sha+"/pulls",null,7);
+  const associated=associatedCurrentPrNumbers(event,related,repo);
+  if(associated.length)return associated;
+  // GitHub's commit association may be empty for a dispatched branch.
+  // Only a current, exact head on this repository's main target qualifies.
+  return associatedCurrentPrNumbers(event,await openMainPrs(api),repo);
+}
+export function manualPrNumber(event) {
+  const value=String(event?.inputs?.pr_number??"");
+  if(!/^[1-9][0-9]*$/.test(value)||!Number.isSafeInteger(Number(value)))
+    throw Error("INVALID_MANUAL_PR_NUMBER");
+  return Number(value);
 }
 
 async function main(){
@@ -309,17 +415,24 @@ async function main(){
   const event=JSON.parse(await (await import("node:fs/promises"))
     .readFile(process.env.GITHUB_EVENT_PATH,"utf8"));
   const api=(path,method="GET",payload)=>request(repo,path,token,method,payload);
-  const prs=extractPrNumbers(event);
-  for(const n of prs)console.log(JSON.stringify(await refreshOne(repo,n,api)));
-  // Completion events can omit pull_requests. Approved manual UI is the
-  // only workflow_dispatch fallback; manual Windows already has a verified
-  // PR+SHA title, and unrelated dispatches must not mutate PR statuses.
-  const fallbackSha=prs.length ? null : fallbackSourceForWorkflowRun(event);
-  if(fallbackSha) {
-    const related=await api("/commits/"+fallbackSha+"/pulls?per_page=100");
-    for(const n of associatedCurrentPrNumbers(event,related,repo))
-      console.log(JSON.stringify(await refreshOne(repo,n,api)));
+  const eventName=process.env.GITHUB_EVENT_NAME;
+  if(eventName==="schedule"){
+    const results=await reconcileOpenPullRequests(repo,api);
+    for(const result of results)console.log(JSON.stringify(result));
+    console.log(JSON.stringify({kind:"reconciliation-summary",count:results.length,
+      errors:results.filter(r=>r.kind==="error").length}));
+    if(results.some(r=>r.kind==="error"))throw Error("PR_CI_RECONCILIATION_INCOMPLETE");
+    return;
   }
+  if(eventName==="workflow_dispatch"){
+    console.log(JSON.stringify(await refreshOne(repo,manualPrNumber(event),api,{dedupe:true})));
+    return;
+  }
+  const prs=await resolveEventPrNumbers(event,repo,api);
+  console.log(JSON.stringify({kind:"event-association",event:eventName,
+    runId:event.workflow_run?.id,head:event.workflow_run?.head_sha,
+    path:event.workflow_run?.path,prs}));
+  for(const n of prs)console.log(JSON.stringify(await refreshOne(repo,n,api)));
 }
 if(process.argv[1]?.endsWith("required_pr_merge_gate.mjs"))
   main().catch(e=>{console.error(e.stack||e.message);process.exitCode=1;});

@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {context,requiredLanes,expectedWindowsTitle,workflowPath,findRuns,evaluate,
   extractPrNumbers,refreshOne,fallbackSourceForWorkflowRun,
-  associatedCurrentPrNumbers} from "../scripts/required_pr_merge_gate.mjs";
+  associatedCurrentPrNumbers,resolveEventPrNumbers,reconcileOpenPullRequests,manualPrNumber} from "../scripts/required_pr_merge_gate.mjs";
 
 const sha="478cf65d18f05d3bdb62285ab32e56e427304930";
 const repo="masarray/arsonmix",number=753;
@@ -193,15 +193,19 @@ test("only server event identifiers drive PR reconciliation",()=>{
 });
 test("status publication is exact-head and uses deterministic scoped checks",async()=>{
   const writes=[];
-  const pr={state:"open",changed_files:1,base:{ref:"main",repo:{full_name:repo}},
+  const pr={state:"open",created_at:"2026-01-01T00:00:00Z",changed_files:1,base:{ref:"main",repo:{full_name:repo}},
     head:{sha,repo:{full_name:"contributor/fork"}}};
   const runs=[automatic(10,"p1-windows.yml"),dispatched(12,"p1-windows.yml")];
   const api=async(path,method,payload)=>{
     if(path==="/pulls/753")return pr;
     if(path.startsWith("/pulls/753/files?"))return [file("src/NativeLogicalMixerWorkspace.h")];
     if(path.startsWith("/actions/runs?"))return {workflow_runs:[runs[0]]};
-    if(path.startsWith("/actions/workflows/p1-windows.yml/runs?"))
-      return {workflow_runs:[runs[1]]};
+    if(path.startsWith("/actions/workflows/p1-windows.yml/runs?")){
+      const params=new URL("https://api.example"+path).searchParams;
+      assert.equal(params.get("event"),"workflow_dispatch");
+      assert.ok(params.get("created").startsWith(pr.created_at+".."));
+      return {total_count:1,workflow_runs:[runs[1]]};
+    }
     if(path.startsWith("/actions/runs/10/jobs?"))return {jobs:[job(names.native)]};
     if(path.startsWith("/actions/runs/12/jobs?"))return {jobs:[job(names.windows)]};
     if(path==="/statuses/"+sha && method==="POST") {
@@ -216,6 +220,31 @@ test("status publication is exact-head and uses deterministic scoped checks",asy
   assert.equal(writes[0].context,context);
 });
 
+test("bounded Windows dispatch history preserves latest exact failure across split intervals",async()=>{
+  const pr={state:"open",created_at:"2026-01-01T00:00:00Z",changed_files:1,
+    base:{ref:"main",repo:{full_name:repo}},head:{sha}};
+  const fast=automatic(10,"p1-windows.yml");
+  const earlier=dispatched(12,"p1-windows.yml"),latest=dispatched(14,"p1-windows.yml");
+  let windowsReads=0;const writes=[];
+  const api=async(path,method,payload)=>{
+    if(path==="/pulls/753")return pr;
+    if(path.startsWith("/pulls/753/files?"))return [file("src/NativeLogicalMixerWorkspace.h")];
+    if(path.startsWith("/actions/runs?"))return {workflow_runs:[fast]};
+    if(path.startsWith("/actions/workflows/p1-windows.yml/runs?")){
+      assert.ok(new URL("https://api.example"+path).searchParams.get("created"));
+      windowsReads++;
+      if(windowsReads===1)return {total_count:1001,workflow_runs:[]};
+      return {total_count:1,workflow_runs:[windowsReads===2?earlier:latest]};
+    }
+    if(path.startsWith("/actions/runs/10/jobs?"))return {jobs:[job(names.native)]};
+    if(path.startsWith("/actions/runs/14/jobs?"))return {jobs:[job(names.windows,"failure")]};
+    if(path==="/statuses/"+sha&&method==="POST"){writes.push(payload);return {};}
+    throw Error("Unexpected API "+path);
+  };
+  const result=await refreshOne(repo,number,api);
+  assert.equal(windowsReads,3);assert.equal(result.state,"failure");
+  assert.equal(writes.length,1);assert.equal(writes[0].state,"failure");
+});
 test("completed manual UI exact-head can refresh when workflow_run omits pull_requests",()=>{
   const event={workflow_run:{event:"workflow_dispatch",status:"completed",
     path:".github/workflows/ui-smoke.yml",head_sha:sha,pull_requests:[]}};
@@ -279,7 +308,7 @@ test("Security regression requires exact-head run and actual successful job",()=
 test("large PR inventory reads all 713 files; late security path gates merge",async()=>{
   const rows=Array.from({length:712},(_,i)=>file("docs/page-"+i+".md"));
   rows.push(file("src/StudioBackup.h"));
-  const pr={state:"open",changed_files:rows.length,base:{ref:"main",sha:"b".repeat(40),repo:{full_name:repo}},head:{sha}};
+  const pr={state:"open",created_at:"2026-01-01T00:00:00Z",changed_files:rows.length,base:{ref:"main",sha:"b".repeat(40),repo:{full_name:repo}},head:{sha}};
   const writes=[],pages=[];
   const api=async(path,method,payload)=>{
     if(path==="/pulls/753")return pr;
@@ -316,4 +345,102 @@ test("truncated, duplicate, over-cap or changed inventory never publishes green"
     await assert.rejects(refreshOne(repo,number,api),/INVALID_PR_FILE_COUNT|INCOMPLETE_PR_FILE_INVENTORY|PR_CI_STALE_INVENTORY/);
     assert.equal(writes,0);
   }
+});
+
+test("manual full UI completion resolves exact current PR even when commit association is empty",async()=>{
+  const event={workflow_run:{event:"workflow_dispatch",status:"completed",
+    path:".github/workflows/ui-smoke.yml",head_sha:sha,pull_requests:[]}};
+  const good={number,state:"open",head:{sha},base:{ref:"main",repo:{full_name:repo}}};
+  const wrong={...good,number:754,head:{sha:"a".repeat(40)}};
+  const calls=[];
+  const api=async(path)=>{
+    calls.push(path);
+    if(path.startsWith("/commits/"+sha+"/pulls?"))return [];
+    if(path.startsWith("/pulls?state=open&base=main&"))return [wrong,good];
+    throw Error("Unexpected API "+path);
+  };
+  assert.deepEqual(await resolveEventPrNumbers(event,repo,api),[number]);
+  assert.equal(calls.length,2);
+  assert.deepEqual(await resolveEventPrNumbers({workflow_run:{...event.workflow_run,
+    path:".github/workflows/unknown.yml"}},repo,api),[]);
+  assert.equal(calls.length,2);
+});
+
+test("reconciliation repairs missed completion without new CI, duplicate status or draft work",async()=>{
+  const ready={number,state:"open",draft:false,changed_files:1,
+    base:{ref:"main",sha:"b".repeat(40),repo:{full_name:repo}},head:{sha}};
+  const draft={...ready,number:754,draft:true};
+  const closed={...ready,number:755,state:"closed"};
+  const foreign={...ready,number:756,base:{...ready.base,repo:{full_name:"other/repo"}}};
+  const fast=automatic(20,"ui-smoke.yml"),full=dispatched(30,"ui-smoke.yml");
+  const target_url="https://github.com/"+repo+"/pull/"+number+"/checks";
+  let previous={context,state:"pending",description:"uiFull: not dispatched",target_url};
+  const writes=[];
+  const api=async(path,method,payload)=>{
+    if(path.startsWith("/pulls?state=open&base=main&"))return [ready,draft,closed,foreign];
+    if(path==="/pulls/"+number)return ready;
+    if(path.startsWith("/pulls/"+number+"/files?"))return [file("web/styles.css")];
+    if(path.startsWith("/actions/runs?"))return {workflow_runs:[fast,full]};
+    if(path.startsWith("/actions/runs/20/jobs?"))return {jobs:[job(names.ui)]};
+    if(path.startsWith("/actions/runs/30/jobs?"))return {jobs:[job(names.browser)]};
+    if(path==="/commits/"+sha+"/status?per_page=100")return {statuses:[previous]};
+    if(path==="/statuses/"+sha&&method==="POST"){writes.push(payload);previous=payload;return {};}
+    throw Error("Unexpected API "+path);
+  };
+  const first=await reconcileOpenPullRequests(repo,api);
+  assert.equal(first.length,1);
+  assert.equal(first[0].kind,"published");
+  assert.equal(first[0].state,"success");
+  assert.equal(writes.length,1);
+  const again=await reconcileOpenPullRequests(repo,api);
+  assert.equal(again[0].kind,"unchanged");
+  assert.equal(writes.length,1);
+  // Do not preserve stale green when latest qualifying run is cancelled.
+  full.conclusion="cancelled";
+  const retry=await reconcileOpenPullRequests(repo,api);
+  assert.equal(retry[0].state,"failure");
+  assert.equal(writes.length,2);
+});
+
+test("reconciliation isolates one API error and ignores moved heads",async()=>{
+  const ready={number,state:"open",draft:false,changed_files:1,
+    base:{ref:"main",sha:"b".repeat(40),repo:{full_name:repo}},head:{sha}};
+  const moved={...ready,number:754};
+  const failed={...ready,number:755};
+  const api=async(path)=>{
+    if(path.startsWith("/pulls?state=open&base=main&"))return [failed,moved];
+    if(path==="/pulls/755")throw Error("transient");
+    if(path==="/pulls/754")return {...moved,head:{sha:"c".repeat(40)}};
+    throw Error("Unexpected API "+path);
+  };
+  const result=await reconcileOpenPullRequests(repo,api);
+  assert.deepEqual(result.map(r=>r.kind),["error","ignored"]);
+  assert.equal(result[0].error,"transient");
+});
+
+test("manual reconciliation requires a safe positive integer PR number",()=>{
+  assert.equal(manualPrNumber({inputs:{pr_number:"1016"}}),1016);
+  for(const value of ["",0,-1,"1/2","1e3","01","9007199254740992",null])
+    assert.throws(()=>manualPrNumber({inputs:{pr_number:value}}),/INVALID_MANUAL_PR_NUMBER/);
+});
+
+test("filtered head index missing required runs recovers only matching recent PR evidence",async()=>{
+  const pr={state:"open",created_at:"2026-01-01T00:00:00Z",changed_files:1,
+    base:{ref:"main",repo:{full_name:repo}},head:{sha}};
+  const good=automatic(20,"ui-smoke.yml");
+  const newer=automatic(22,"ui-smoke.yml");
+  const foreign={...automatic(23,"ui-smoke.yml"),pull_requests:[{number:754}]};
+  const wrong={...automatic(24,"ui-smoke.yml"),head_sha:"b".repeat(40)};
+  const writes=[];let recentReads=0;
+  const api=async(path,method,payload)=>{
+    if(path==="/pulls/753")return pr;
+    if(path.startsWith("/pulls/753/files?"))return [file("tests/chat_ci_dispatch_contract.test.mjs")];
+    if(path.startsWith("/actions/runs?head_sha="))return {workflow_runs:[]};
+    if(path==="/actions/runs?per_page=100"){recentReads++;return {workflow_runs:[good,newer,foreign,wrong]};}
+    if(path.startsWith("/actions/runs/22/jobs?"))return {jobs:[job(names.ui,"failure")]};
+    if(path==="/statuses/"+sha&&method==="POST"){writes.push(payload);return {};}
+    throw Error("Unexpected "+path);
+  };
+  const result=await refreshOne(repo,number,api);
+  assert.equal(recentReads,1);assert.equal(result.state,"failure");assert.equal(writes[0].state,"failure");
 });
