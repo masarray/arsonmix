@@ -93,6 +93,11 @@ class NativeParametricEqIntegration(unittest.TestCase):
         self.assertNotIn('id="skOrbitRail"',sonku)
         self.assertIn('const speakerNodes=',sonku)
         self.assertIn('function projectPair(',sonku)
+        bridge=(ROOT/"web/approved-native-bridge.js").read_text("utf-8")
+        # Native inline clip owns positioning, never the V12 face dimensions.
+        self.assertNotIn("#mxNativeSonKu{width:790px",bridge)
+        self.assertNotIn("#mxNativeSonKu .sk-dial{width:",bridge)
+        self.assertNotIn("#mxNativeSonKu .sk-content{grid-template-columns:",bridge)
         self.assertIn('arMixBuiltinSonKuAck',sonku)
         self.assertIn('nativeSonKuSet',sonku)
         self.assertNotIn("new AudioContext",sonku)

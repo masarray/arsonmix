@@ -197,9 +197,12 @@ def exercise(browser,out,width,height):
     assert editor.locator("#skElevationRow").is_visible()
     assert editor.locator("#skHrtfAlignRow").is_visible()
     assert editor.locator("#skTrimValue").inner_text()=="+5.1 dB"
+    assert abs(editor.bounding_box()["width"]-900)<2,editor.bounding_box()
+    assert editor.locator(".sk-dial").first.evaluate("n=>Math.abs(n.getBoundingClientRect().width-70)<1")
     editor.screenshot(path="arsonmix-sonku-editor-v12-large.png")
     editor.locator('[data-size-mode="small"]').click()
-    assert abs(editor.bounding_box()["width"]-720)<2
+    assert abs(editor.bounding_box()["width"]-720)<2,editor.bounding_box()
+    assert editor.locator(".sk-dial").first.evaluate("n=>Math.abs(n.getBoundingClientRect().width-56)<1")
     editor.screenshot(path="arsonmix-sonku-editor-v12-small.png")
     editor.locator('[data-size-mode="large"]').click()
     assert abs(editor.bounding_box()["width"]-900)<2
