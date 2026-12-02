@@ -141,8 +141,10 @@ public:
         return commit(std::move(candidate),std::move(completion),NativeMixerSessionStore::ArchiveMode::resetIo);
     }
 
-    bool exportTo(const juce::File& file,Completion completion) {
-        return !readOnly_ && worker_.save(studio_,workspace_.document(),
+    bool exportTo(const juce::File& file,Completion completion,const juce::var& soundPadBank={}) {
+        auto doc=workspace_.document();
+        if(!soundPadBank.isVoid())doc.soundPadBank=soundPadBank;
+        return !readOnly_ && worker_.save(studio_,std::move(doc),
             workspace_.states(),std::move(completion),file);
     }
 

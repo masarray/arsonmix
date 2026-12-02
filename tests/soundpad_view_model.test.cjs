@@ -39,7 +39,7 @@ assert.equal(vm.accept(looped,{...looped,pads:looped.pads.map((p,i)=>i===0?{...p
 assert.equal(vm.icons.length,32);assert.equal(new Set(vm.icons).size,32);
 assert.equal(vm.swatches.length,32);assert.equal(new Set(vm.swatches).size,32);
 assert.ok(vm.swatches.every(c=>vm.validColor(c)&&c!==""));assert.equal(vm.palette.length,20);
-const native=fs.readFileSync(path.join(__dirname,"../src/NativeSoundPadController.h"),"utf8");
+const native=fs.readFileSync(path.join(__dirname,"../src/NativeSoundPadBank.h"),"utf8");
 assert.deepEqual(JSON.parse("["+native.match(/static constexpr const char\* icons\[\]=\{([^}]+)\}/)[1]+"]"),vm.icons);
 const renderer=fs.readFileSync(path.join(__dirname,"../site/preview-v2/assets/soundpad.js"),"utf8");
 const glyphs=JSON.parse(renderer.match(/const glyphs=Object\.freeze\((\{[\s\S]*?\})\);/)[1]);

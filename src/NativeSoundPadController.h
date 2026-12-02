@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "LiveAudioEngine.h"
+#include "NativeSoundPadBank.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <future>
 #include <optional>
@@ -20,35 +21,37 @@ public:
         : engine_(engine),bank_(std::move(bank)) {}
     void restore() {
         if(!bank_.existsAsFile())return;
-        if(bank_.getSize()>65536){error_="SoundPad bank too large; original preserved";writable_=false;return;}
-        auto doc=juce::JSON::parse(bank_.loadFileAsString());
-        const auto rows=doc.getProperty("pads",{});const auto* a=rows.getArray();
-        if(doc.getProperty("schema","").toString()!="arsonmix.soundpad.v1"||!a||(a->size()!=8&&a->size()!=16&&a->size()!=static_cast<int>(padCount))){
+        if(bank_.getSize()>BankCodec::maxBytes){error_="SoundPad bank too large; original preserved";writable_=false;return;}
+        BankCodec::Bank decoded;
+        if(!BankCodec::decode(juce::JSON::parse(bank_.loadFileAsString()),decoded)){
             error_="Invalid SoundPad bank; original preserved";writable_=false;return;
         }
-        auto next=pads_;
-        for(int i=0;i<a->size();++i){
-            const auto& row=(*a)[i];if(!row.isObject()){writable_=false;error_="Invalid SoundPad bank";return;}
-            const auto path=row.getProperty("file","").toString();
-            const auto label=row.getProperty("label","").toString();
-            const auto icon=row.getProperty("icon","").toString();
-            const auto rawColor=row.getProperty("color","");
-            const auto color=rawColor.toString().toLowerCase();
-            const auto rawGain=row.getProperty("gain",.25);
-            const auto loop=row.getProperty("loop",false);
-            const auto gain=static_cast<float>(rawGain);
-            if(path.length()>4096||(!path.isEmpty()&&!juce::File::isAbsolutePath(path))||
-               label.length()>64||!loop.isBool()||!validIcon(icon)||!rawColor.isString()||!validColor(color)||!std::isfinite(gain)||gain<0.f||gain>1.f){
-                writable_=false;error_="Invalid SoundPad bank; original preserved";return;
-            }
-            next[static_cast<std::size_t>(i)].file=path.isEmpty()?juce::File{}:juce::File(path);
-            next[static_cast<std::size_t>(i)].label=label;
-            next[static_cast<std::size_t>(i)].icon=icon;
-            next[static_cast<std::size_t>(i)].color=color;
-            next[static_cast<std::size_t>(i)].gain=gain;
-            next[static_cast<std::size_t>(i)].loop=bool(loop);
+        installMetadata(decoded);hasLocalBank_=true;changed();
+    }
+    juce::var captureBank() const {
+        BankCodec::Bank bank{};
+        for(std::size_t i=0;i<padCount;++i)bank[i]=pads_[i];
+        return BankCodec::encode(bank);
+    }
+    std::uint64_t bankRevision() const noexcept {return bankRevision_;}
+    // Explicit successful Open/Show only. Legacy sessions keep the local
+    // bank but never continue old voices. Retire old PCM at the AUDIO epoch,
+    // not with twenty queue commands; pending worker results are discarded.
+    void recallBank(const juce::var& value){
+        if(value.isVoid()){
+            engine_.soundPadStopAll();++bankRevision_;
+            if(preparing()&&pads_[jobPad_].preparedEpoch!=engine_.soundPadEpoch())pads_[jobPad_].attemptedEpoch=0;
+            changed();return;
         }
-        pads_=std::move(next);changed();
+        BankCodec::Bank decoded;
+        if(!BankCodec::decode(value,decoded)){setError("Invalid SoundPad session bank");return;}
+        engine_.soundPadInvalidateBank();++bankRevision_;
+        installMetadata(decoded);status_={};setError({});dirty();
+    }
+    // Crash recovery: a valid local journal is newer than checkpoint metadata.
+    // Only recover checkpoint bank if no local bank was successfully restored.
+    void recoverBank(const juce::var& value){
+        if(!hasLocalBank_&&!value.isVoid())recallBank(value);
     }
     bool load(std::size_t pad,const juce::File& file) {
         if(pad>=padCount||file==juce::File{})return false;
@@ -175,7 +178,8 @@ public:
             bool complete=true;
             try {
                 auto& r=*staged_;auto& p=pads_[jobPad_];
-                if(r.error.isNotEmpty())setError(r.error);
+                if(jobBankRevision_!=bankRevision_){} // obsolete session worker result
+                else if(r.error.isNotEmpty())setError(r.error);
                 else if(jobOffline_){
                     // Validated file selected without a live device. Commit only
                     // metadata; prepare the PCM at the eventual device rate.
@@ -256,7 +260,7 @@ public:
             row->setProperty("loop",p.loop);
             row->setProperty("loaded",p.file!=juce::File{});
             row->setProperty("ready",ready(i));
-            row->setProperty("loading",preparing()&&jobPad_==i);
+            row->setProperty("loading",preparing()&&jobBankRevision_==bankRevision_&&jobPad_==i);
             row->setProperty("active",status_.epoch==engine_.soundPadEpoch()&&(status_.active&(1u<<i))!=0);
             row->setProperty("generation",decimal(p.generation));
             row->setProperty("lastTrigger",decimal(status_.lastTrigger[i]));
@@ -270,26 +274,17 @@ public:
         if(dirty_&&writable_){try{(void)saveBank(bank_,encode());}catch(...){}}
     }
 private:
-    struct Pad {
-        juce::File file;juce::String label,icon="wave",color;
-        float gain=.25f;
-        bool loop=false;
+    struct Pad : BankPad {
         std::uint64_t generation=0,preparedEpoch=0,attemptedEpoch=0;
     };
     struct Loaded {Runtime::ValidatedClip clip;juce::String error;};
     static juce::String decimal(std::uint64_t v){return juce::String(std::to_string(v));}
-    static bool validIcon(const juce::String& s){
-        // Stable persisted v1 IDs: old bank rows remain valid.
-        static constexpr const char* icons[]={"wave","laugh","clap","horn","bell","star","heart","drum","music","music-2","mic","headphones","speaker","volume-2","radio","guitar","piano","disc-3","party-popper","sparkles","zap","flame","bomb","siren","trophy","smile","ghost","dog","cloud-lightning","timer","circle-alert","car"};
-        for(const auto* icon:icons)if(s==icon)return true;
-        return false;
-    }
-    // Empty means the slot's original palette color (v1 bank compatibility).
-    static bool validColor(const juce::String& s){
-        if(s.isEmpty())return true;
-        if(s.length()!=7||s[0]!='#')return false;
-        for(int i=1;i<7;++i)if(juce::CharacterFunctions::getHexDigitValue(s[i])<0)return false;
-        return true;
+    static bool validIcon(const juce::String& s){return BankCodec::validIcon(s);}
+    static bool validColor(const juce::String& s){return BankCodec::validColor(s);}
+    void installMetadata(const BankCodec::Bank& bank){
+        for(std::size_t i=0;i<padCount;++i){
+            pads_[i]=Pad{};static_cast<BankPad&>(pads_[i])=bank[i];
+        }
     }
     void commitFile(Pad& p){
         // Keep an operator-authored caption when replacing media; only an
@@ -300,7 +295,7 @@ private:
     }
     void changed() noexcept {++revision_;}
     void setError(const juce::String& s){if(error_!=s){error_=s;changed();}}
-    void dirty(){dirty_=true;dirtyAt_=std::chrono::steady_clock::now();changed();}
+    void dirty(){hasLocalBank_=true;dirty_=true;dirtyAt_=std::chrono::steady_clock::now();changed();}
     bool ready(std::size_t i)const noexcept{
         const auto& p=pads_[i];
         return p.generation&&p.preparedEpoch==engine_.soundPadEpoch()&&
@@ -319,7 +314,7 @@ private:
         if(offline)available=Runtime::nativeBankBudget;
         try{
             auto next=std::async(std::launch::async,[file,rate,available,offline]{return decode(file,rate,available,offline);});
-            jobPad_=pad;jobFile_=file;jobEpoch_=epoch;jobRate_=rate;jobManual_=manual;jobOffline_=offline;
+            jobBankRevision_=bankRevision_;jobPad_=pad;jobFile_=file;jobEpoch_=epoch;jobRate_=rate;jobManual_=manual;jobOffline_=offline;
             load_=std::move(next);changed();return true;
         }catch(...){return false;}
     }
@@ -387,17 +382,7 @@ private:
         }
         return result;
     }
-    juce::String encode()const{
-        auto root=std::make_unique<juce::DynamicObject>();root->setProperty("schema","arsonmix.soundpad.v1");
-        juce::Array<juce::var> rows;
-        for(const auto& p:pads_){
-            auto row=std::make_unique<juce::DynamicObject>();
-            row->setProperty("file",p.file.getFullPathName());row->setProperty("label",p.label);
-            row->setProperty("icon",p.icon);row->setProperty("color",p.color);row->setProperty("gain",static_cast<double>(p.gain));row->setProperty("loop",p.loop);
-            rows.add(juce::var(row.release()));
-        }
-        root->setProperty("pads",juce::var(rows));return juce::JSON::toString(juce::var(root.release()),false);
-    }
+    juce::String encode()const{return juce::JSON::toString(captureBank(),false);}
     static bool saveBank(const juce::File& bank,const juce::String& json){
         juce::TemporaryFile staging(bank);
         return staging.getFile().replaceWithText(json)&&staging.overwriteTargetFileWithTemporary();
@@ -419,6 +404,7 @@ private:
     std::size_t jobPad_=0;int jobRate_=0;bool jobManual_=false,jobOffline_=false,routed_=false;
     juce::File jobFile_;juce::String error_;
     std::future<Loaded> load_;std::optional<Loaded> staged_;std::future<bool> save_;
-    bool dirty_=false,writable_=true;std::chrono::steady_clock::time_point dirtyAt_{};
+    std::uint64_t bankRevision_=1,jobBankRevision_=0;
+    bool hasLocalBank_=false,dirty_=false,writable_=true;std::chrono::steady_clock::time_point dirtyAt_{};
 };
 } // namespace armix::soundpad

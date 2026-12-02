@@ -3103,7 +3103,36 @@ static void verifySharedRestoreBlobPreflight(){
     std::cout<<"SHARED_RESTORE_BLOB_PREFLIGHT_PASS\n";
 }
 
+static void checkSoundPadSessionBank(){
+    using Bank=armix::soundpad::BankCodec;
+    Bank::Bank pads{};
+    pads[0].file=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("soundpad sample.wav");
+    pads[0].label="Intro";pads[0].icon="guitar";pads[0].color="#19bfff";pads[0].gain=.75f;pads[0].loop=true;
+    pads[19].icon="car";
+    auto doc=makeSession();
+    const auto legacy=Codec::encode(doc);
+    MixerSessionDocument read;
+    assert(Codec::decode(legacy,read)&&read.soundPadBank.isVoid());
+    doc.soundPadBank=Bank::encode(pads);
+    const auto json=Codec::encode(doc);
+    assert(Codec::decode(json,read)&&Codec::encode(read)==json);
+    Bank::Bank restored{};
+    assert(Bank::decode(read.soundPadBank,restored));
+    assert(restored[0].file==pads[0].file&&restored[0].label=="Intro"&&restored[0].loop&&restored[0].gain==.75f);
+    assert(restored[0].icon=="guitar"&&restored[19].icon=="car"&&restored[0].color=="#19bfff");
+    auto bad=Bank::encode(pads);
+    auto badRows=bad.getProperty("pads",{});(*badRows.getArray())[0].getDynamicObject()->setProperty("loop","true");
+    doc.soundPadBank=bad;
+    assert(!Codec::decode(Codec::encode(doc),read));
+    assert(!Bank::decode(bad,restored)&&restored[0].label=="Intro");
+    doc.soundPadBank=Bank::encode(pads);
+    auto invalid=Bank::encode(pads);
+    auto invalidRows=invalid.getProperty("pads",{});(*invalidRows.getArray())[0].getDynamicObject()->setProperty("file","relative.wav");
+    doc.soundPadBank=invalid;
+    assert(!Codec::decode(Codec::encode(doc),read));
+}
 int main(){
+    checkSoundPadSessionBank();
     verifySharedRestoreBlobPreflight();
     checkLiveControlsCheckpoint();
     checkCheckpointCadenceAndRecoveredMute();

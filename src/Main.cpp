@@ -3613,6 +3613,7 @@ private:
             doc.resumeMain=pending.resumeMain && !operatorOutputMuted_;
             doc.savedMs=juce::Time::currentTimeMillis();
             if(hotkeys_.activeSession()==doc.id)doc.hotkeys=hotkeys_.sessionEntries();
+            doc.soundPadBank=soundPad_.captureBank();
             error=resolveMixerSessionCatalog(doc,true);
             if(error.isEmpty()) {
                 // Reuse the one durable .smix commit worker. Keep recovery
@@ -3980,6 +3981,7 @@ private:
         previous.id=mixerSessionId_.isNotEmpty()?mixerSessionId_:juce::Uuid().toDashedString().toLowerCase();
         previous.resumeMain.reset();
         if(hotkeys_.activeSession()==previous.id)previous.hotkeys=hotkeys_.sessionEntries();
+        previous.soundPadBank=soundPad_.captureBank();
         error=resolveMixerSessionCatalog(previous,true);
         if(error.isNotEmpty())return emitMixerSessionAck("NEW_LIVE",error);
         previous.savedMs=1;
@@ -4010,6 +4012,7 @@ private:
                 if(error.isNotEmpty())return reject(error);
                 current.id=oldId;current.savedMs=1;current.resumeMain.reset();
                 if(self.hotkeys_.activeSession()==oldId)current.hotkeys=self.hotkeys_.sessionEntries();
+                current.soundPadBank=self.soundPad_.captureBank();
                 error=self.resolveMixerSessionCatalog(current,true);
                 if(error.isNotEmpty())return reject(error);
                 if(armix::session::Codec::encode(current)!=expected)
@@ -7880,9 +7883,11 @@ private:
         const auto restoredId=doc.id;
         const auto restoredHotkeys=doc.hotkeys;
         const auto restoredMidi=doc.midiMappings;
-        const auto acceptSessionIdentity=[this,restoredId,restoredHotkeys,restoredMidi] {
+        const auto restoredSoundPad=doc.soundPadBank;
+        const auto acceptSessionIdentity=[this,restoredId,restoredHotkeys,restoredMidi,restoredSoundPad] {
             mixerSessionId_=restoredId;
             acceptPortableMidi(restoredId,restoredMidi);
+            soundPad_.recoverBank(restoredSoundPad);
             (void)hotkeys_.activateSession(mixerSessionId_);
             if(hotkeys_.sessionEntries().empty() && !restoredHotkeys.empty()) {
                 const auto issue=hotkeys_.activateSession(mixerSessionId_,&restoredHotkeys);
@@ -8146,6 +8151,7 @@ private:
         doc.savedMs=juce::Time::currentTimeMillis();
         doc.resumeMain=engine_.wantsMainContinuation()&&!operatorOutputMuted_;
         if(hotkeys_.activeSession()==doc.id)doc.hotkeys=hotkeys_.sessionEntries();
+        doc.soundPadBank=soundPad_.captureBank();
         error=resolveMixerSessionCatalog(doc,true);
         if(error.isNotEmpty())return error;
         const auto pendingId=doc.id;
@@ -8224,7 +8230,7 @@ private:
             auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
             if(!logicalMixer_.exportTo(exportFile,[safe](juce::String error){
                 if(safe!=nullptr)safe->emitMixerSessionAck("SAVE",error);
-            }))return "Mixer session IO worker unavailable";
+            },soundPad_.captureBank()))return "Mixer session IO worker unavailable";
             return {};
         }
         // A known failed live FX cannot supply authoritative binary state.
@@ -8277,6 +8283,7 @@ private:
         // Shortcut entries are additive .smix data, never callback state.
         if(hotkeys_.activeSession()==doc.id)
             doc.hotkeys=hotkeys_.sessionEntries();
+        doc.soundPadBank=soundPad_.captureBank();
         // Use the verified installed vendor identity; never load using a
         // browser-provided plugin name or relocate an arbitrary VST3 path.
         error=resolveMixerSessionCatalog(doc,true);
@@ -8356,13 +8363,14 @@ private:
             if(archived && error.isNotEmpty())return safe->emitMixerSessionAck("ARCHIVE",error);
             const auto importedHotkeys=doc.hotkeys;
             const auto importedMidi=doc.midiMappings;
+            const auto importedSoundPad=doc.soundPadBank;
             const auto importedId=doc.id;
             if(error.isEmpty() && decision.action==Recovery::OpenAction::openLogical) {
                 // Open the real .smix into the same stable-ID logical
                 // document. Never demand audio hardware or instantiate VST3
                 // just to inspect and edit a saved mixer.
                 if(!safe->logicalMixer_.open(std::move(doc),std::move(states),
-                        [safe,file,importedHotkeys,importedMidi,importedId,archived](juce::String openError){
+                        [safe,file,importedHotkeys,importedMidi,importedSoundPad,importedId,archived](juce::String openError){
                     if(safe==nullptr || safe->sessionLifecycleShuttingDown_)return;
                     if(openError.isEmpty()) {
                         // Explicit saved-session Open supersedes the previous
@@ -8374,6 +8382,7 @@ private:
                         ++safe->workspaceGeneration_; // durable logical Open/Archive commit
                         safe->mixerSessionId_=importedId;
                         safe->acceptPortableMidi(importedId,importedMidi);
+                        safe->soundPad_.recallBank(importedSoundPad);
                         const auto keyError=safe->hotkeys_.activateSession(importedId,&importedHotkeys);
                         if(keyError.isNotEmpty())safe->emitNotice("Hotkey import: "+keyError,true);
                         safe->mixerSessionStatus_="LOGICAL_SESSION_OPENED_UNBOUND";
@@ -8481,6 +8490,7 @@ private:
         auto& engine=engine_;
         const auto importedHotkeys=doc.hotkeys;
         const auto importedMidi=doc.midiMappings;
+        const auto importedSoundPad=doc.soundPadBank;
         if(error.isEmpty()) {
             const auto id=doc.id;
             bool sameOutputs=false;
@@ -8504,6 +8514,7 @@ private:
                 ++workspaceGeneration_; // admitted physical Open commit
                 mixerSessionId_=id;
                 acceptPortableMidi(id,importedMidi);
+                soundPad_.recallBank(importedSoundPad);
                 const auto keyError=hotkeys_.activateSession(id,&importedHotkeys);
                 if(keyError.isNotEmpty())emitNotice("Hotkey import: "+keyError,true);
                 mixerSessionRecoveryPending_=false;
@@ -8601,6 +8612,7 @@ private:
         if(error.isNotEmpty())return fail(error);
         doc.id=mixerSessionId_.isNotEmpty()?mixerSessionId_:juce::Uuid().toDashedString().toLowerCase();
         if(hotkeys_.activeSession()==doc.id)doc.hotkeys=hotkeys_.sessionEntries();
+        doc.soundPadBank=soundPad_.captureBank();
         doc.savedMs=juce::Time::currentTimeMillis();
         doc.resumeMain=false;
         error=resolveMixerSessionCatalog(doc,true);
@@ -10277,14 +10289,15 @@ private:
             const auto raw=args.getProperty("pad",{});
             if(!raw.isInt()||static_cast<int>(raw)<0||static_cast<int>(raw)>=static_cast<int>(armix::soundpad::NativeSoundPadController::padCount)||soundPadChooser_)return;
             const auto pad=static_cast<std::size_t>(static_cast<int>(raw));
+            const auto bankRevision=soundPad_.bankRevision();
             soundPadChooser_=std::make_unique<juce::FileChooser>("Load SoundPad sample",
                 juce::File::getSpecialLocation(juce::File::userMusicDirectory),
                 "*.wav;*.aif;*.aiff;*.mp3;*.flac;*.ogg",true);
             soundPadChooser_->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,
-                [safe=juce::Component::SafePointer<ConsoleWindow>(this),pad](const juce::FileChooser& picker){
+                [safe=juce::Component::SafePointer<ConsoleWindow>(this),pad,bankRevision](const juce::FileChooser& picker){
                     if(!safe)return;
                     const auto file=picker.getResult();
-                    if(file!=juce::File{}&&safe->soundPad_.load(pad,file)&&
+                    if(file!=juce::File{}&&safe->soundPad_.bankRevision()==bankRevision&&safe->soundPad_.load(pad,file)&&
                        !safe->operatorOutputMuted_&&!safe->deviceApply_.busy()&&
                        !safe->nativeShowBusy_&&!safe->studioBackupBusy_&&
                        !safe->engine_.soundPadCanTrigger()){
