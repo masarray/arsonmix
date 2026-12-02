@@ -249,13 +249,13 @@ let drawn=9, required=9, width=800, hidden=false;
 let renderCount=0, wireCount=0;
 const raf=[], events=new Map(), docEvents=new Map();
 const node={clientWidth:width,clientHeight:600};
-const root={style:{getPropertyValue:()=>String(drawn)},addEventListener:(name,handler)=>docEvents.set(name,handler)};
+const geometryRoot={style:{getPropertyValue:()=>String(drawn)},addEventListener:(name,handler)=>docEvents.set(name,handler)};
 const oldConnector={},newConnector={};let geometryTargets=[oldConnector];
 const observed=new Set(),observeCalls=[],unobserveCalls=[];
 const dom={
  get hidden(){return hidden;},
  getElementById:()=>{node.clientWidth=width;return node;},
- querySelector:()=>root,
+ querySelector:()=>geometryRoot,
  querySelectorAll:()=>geometryTargets,
  addEventListener:(name,handler)=>docEvents.set(name,handler)
 };
