@@ -147,14 +147,26 @@ export function sourceRun(run,workflow,sha,event) {
   return !!run && run.head_sha===sha && run.event===event &&
     workflowPath(run,workflow);
 }
+// The filtered Actions index can lag even after a run and its jobs exist.
+ // Read a bounded recent repository page as supplemental discovery only.
+ // Exact source identity and the required job still decide qualification.
+export async function recentExactHeadRuns(api,sha) {
+  const body=await api("/actions/runs?per_page=100");
+  if(!Array.isArray(body?.workflow_runs))throw Error("CI_RECENT_RUNS_INVALID");
+  return body.workflow_runs.filter(r=>Number.isSafeInteger(r?.id)&&r.id>0&&r.head_sha===sha&&
+    ["pull_request","workflow_dispatch"].includes(r.event));
+}
+export function exactPrRun(run,workflow,sha,number) {
+  return sourceRun(run,workflow,sha,"pull_request")&&
+    (!Array.isArray(run.pull_requests)||!run.pull_requests.length||
+      run.pull_requests.some(p=>p.number===number));
+}
 export function expectedWindowsTitle(prNumber,sha) {
   return "ArSonMix NATIVE PR"+prNumber+" "+sha;
 }
 export function findRuns(runs,number,sha) {
   const automatic=(workflow)=>runs.filter(r=>
-    sourceRun(r,workflow,sha,"pull_request")&&
-    (!Array.isArray(r.pull_requests)||r.pull_requests.length===0||
-      r.pull_requests.some(p=>p.number===number)))
+    exactPrRun(r,workflow,sha,number))
     .sort((a,b)=>b.id-a.id)[0];
   const fullUi=runs.filter(r=>sourceRun(r,workflowNames.ui,sha,"workflow_dispatch"))
     .sort((a,b)=>b.id-a.id)[0];
@@ -319,7 +331,13 @@ export async function refreshOne(repo,number,api,{dedupe=false,expectedSha,skipD
   // Manual Windows runs have main's head_sha. Their trusted run title
   // includes the validated exact PR head SHA; never infer it from main.
   const winRuns=lanes.nativeFull?await recentScopedMilestones(api,"p1-windows.yml",pr.created_at):[];
-  const matched=findRuns([...allRuns,...winRuns],number,sha);
+  let matched=findRuns([...allRuns,...winRuns],number,sha);
+  if((lanes.nativeFast&&!matched.native)||(lanes.uiFast&&!matched.ui)||
+     (lanes.releaseFast&&!matched.release)||(lanes.securityRegression&&!matched.security)||
+     (lanes.uiFull&&!matched.fullUi)){
+    const recent=await recentExactHeadRuns(api,sha);
+    matched=findRuns([...recent,...allRuns,...winRuns],number,sha);
+  }
   const jobs={};
   for(const run of new Set(Object.values(matched).filter(Boolean)))
     jobs[run.id]=(await allPages(api,"/actions/runs/"+run.id+"/jobs","jobs",2));

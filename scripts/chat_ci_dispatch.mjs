@@ -2,7 +2,7 @@
 // GitHub connector -> owner PR comment -> exact-SHA milestone. Runs on main.
 import {readFileSync} from 'node:fs';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {requiredLanes,recentScopedMilestones} from './required_pr_merge_gate.mjs';
+import {requiredLanes,recentScopedMilestones,recentExactHeadRuns,exactPrRun,sourceRun} from './required_pr_merge_gate.mjs';
 export {recentScopedMilestones} from './required_pr_merge_gate.mjs';
 import {selectWindowsFeatureScope} from './windows_feature_scope.mjs';
 
@@ -131,7 +131,10 @@ export async function guardWindowsMilestone({target,api}) {
   if(target.lane==='field'){
     const existing=same.find(({run,identity})=>['fat','field'].includes(identity.lane) &&
       (isActiveWindowsRun(run)||run.conclusion==='success'));
-    return existing?{kind:'skipped',reason:'portable-already-available-or-scheduled',target}:null;
+    if(existing)return {kind:'skipped',reason:'portable-already-available-or-scheduled',target};
+    if(same.some(({identity})=>identity.lane==='field'))
+      throw Error('CI_FIELD_FAILED_FIX_SOURCE_BEFORE_REDISPATCH');
+    return null;
   }
   const activeFat=runs.find(x=>x.identity.lane==='fat'&&isActiveWindowsRun(x.run));
   // Never cancel an RC package build even after later PR edits: it is
@@ -346,6 +349,7 @@ export async function verifySmartFast({target,scope,api,waitForQuick=(ms=5000)=>
   // compiling portable C++ tests. Share one six-minute wait budget across
   // all lanes, rather than multiplying timeouts or redispatching builds.
   let remainingRecoveryWaits=36;
+  let recent=null;
   for(const [key,workflow,jobName] of fastJobs) {
     if(!scope[key])continue;
     const url='/actions/workflows/'+workflow+'/runs?event=pull_request&branch='+
@@ -354,10 +358,15 @@ export async function verifySmartFast({target,scope,api,waitForQuick=(ms=5000)=>
       const exhausted=waitForRegistration?remainingRecoveryWaits===0:attempt===12;
       const body=await api(url);
       if(!Array.isArray(body?.workflow_runs))throw Error('CI_SMART_FAST_RUNS_INVALID');
-      const exact=body.workflow_runs.filter(r=>r.head_sha===target.sha &&
-        r.event==='pull_request' &&
-        (r.path===undefined ||
-          r.path.split('@',1)[0]==='.github/workflows/'+workflow))
+      const scoped=body.workflow_runs.filter(r=>r.head_sha===target.sha &&
+        r.event==='pull_request' && Number.isSafeInteger(r.id) &&
+        (r.path===undefined || exactPrRun(r,workflow,target.sha,target.number)) &&
+        (!Array.isArray(r.pull_requests)||!r.pull_requests.length||
+          r.pull_requests.some(p=>p.number===target.number)));
+      // A missing workflow-index entry does not imply the run was never
+      // registered. Recover only exact, independently identified PR runs.
+      if(!scoped.length && recent===null)recent=await recentExactHeadRuns(api,target.sha);
+      const exact=[...scoped,...(recent||[]).filter(r=>exactPrRun(r,workflow,target.sha,target.number))]
         .sort((a,b)=>b.id-a.id)[0];
       if(!exact&&(!waitForRegistration||exhausted))throw Error('CI_SMART_FAST_MISSING: '+key+' '+target.sha);
       const jobs=exact?(await api('/actions/runs/'+exact.id+'/jobs?per_page=100'))?.jobs:[];
@@ -374,6 +383,7 @@ export async function verifySmartFast({target,scope,api,waitForQuick=(ms=5000)=>
       if(exhausted)throw Error('CI_SMART_FAST_PENDING: '+key);
       if(waitForRegistration)--remainingRecoveryWaits;
       await waitForQuick(waitForRegistration?10000:5000);
+      recent=null; // registration can change between attempts
       // A pushed commit during verification invalidates all earlier proof.
       const current=await api('/pulls/'+target.number);
       if(current?.head?.sha!==target.sha)throw Error('CI_STALE_SHA');
@@ -398,14 +408,14 @@ export async function performSmartMilestone({event,repo,api,
     if(comments.length<100)break;
     if(page===20)throw Error('CI_COMMENTS_PAGINATION_LIMIT');
   }
-  // Serialized owner-only RESUME/QUALIFY are repeatable: actual run
+  // Serialized owner-only FAST/RESUME/QUALIFY are repeatable: actual run
   // identities, rather than an earlier comment, decide whether work exists.
-  const recoverable=['resume','qualify'].includes(target.lane);
+  const recoverable=['fast','resume','qualify'].includes(target.lane);
   if(!recoverable&&hadEarlierIdenticalRequest(earlier,event,repo))
     return {kind:'skipped',reason:'duplicate',target};
   const files=await readChangedFiles(api,target.number);
   const {scope,targets}=planSmartMilestone(files,target.lane);
-  const proof=await verifySmartFast({target,scope,api,waitForQuick,waitForRegistration:recoverable||target.lane==='fast'});
+  const proof=await verifySmartFast({target,scope,api,waitForQuick,waitForRegistration:recoverable});
   // One last current HEAD check immediately before any dispatch.
   validateMilestone(event,repo,await api('/pulls/'+target.number));
   if(targets.length===0)
@@ -421,7 +431,7 @@ export async function performSmartMilestone({event,repo,api,
     } catch(error) {
       // One known red lane must not prevent recovery of another missing lane.
       // Never convert unexpected API/auth/stale errors to success.
-      if(!recoverable||!/^CI_(?:NATIVE|FAT)_FAILED_FIX_SOURCE_BEFORE_REDISPATCH$/.test(error.message))throw error;
+      if(!recoverable||!/^CI_(?:NATIVE|FAT|FIELD)_FAILED_FIX_SOURCE_BEFORE_REDISPATCH$/.test(error.message))throw error;
       results.push({lane,kind:'skipped',reason:error.message});
     }
   }

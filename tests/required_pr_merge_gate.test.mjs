@@ -423,3 +423,24 @@ test("manual reconciliation requires a safe positive integer PR number",()=>{
   for(const value of ["",0,-1,"1/2","1e3","01","9007199254740992",null])
     assert.throws(()=>manualPrNumber({inputs:{pr_number:value}}),/INVALID_MANUAL_PR_NUMBER/);
 });
+
+test("filtered head index missing required runs recovers only matching recent PR evidence",async()=>{
+  const pr={state:"open",created_at:"2026-01-01T00:00:00Z",changed_files:1,
+    base:{ref:"main",repo:{full_name:repo}},head:{sha}};
+  const good=automatic(20,"ui-smoke.yml");
+  const newer=automatic(22,"ui-smoke.yml");
+  const foreign={...automatic(23,"ui-smoke.yml"),pull_requests:[{number:754}]};
+  const wrong={...automatic(24,"ui-smoke.yml"),head_sha:"b".repeat(40)};
+  const writes=[];let recentReads=0;
+  const api=async(path,method,payload)=>{
+    if(path==="/pulls/753")return pr;
+    if(path.startsWith("/pulls/753/files?"))return [file("tests/chat_ci_dispatch_contract.test.mjs")];
+    if(path.startsWith("/actions/runs?head_sha="))return {workflow_runs:[]};
+    if(path==="/actions/runs?per_page=100"){recentReads++;return {workflow_runs:[good,newer,foreign,wrong]};}
+    if(path.startsWith("/actions/runs/22/jobs?"))return {jobs:[job(names.ui,"failure")]};
+    if(path==="/statuses/"+sha&&method==="POST"){writes.push(payload);return {};}
+    throw Error("Unexpected "+path);
+  };
+  const result=await refreshOne(repo,number,api);
+  assert.equal(recentReads,1);assert.equal(result.state,"failure");assert.equal(writes[0].state,"failure");
+});
