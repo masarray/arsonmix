@@ -911,8 +911,11 @@ int main() {
 #endif
     verifyNativeMidiScalarLease<armix::builtin_fx::GraphicEq31Processor>("band0","band1");
     verifyNativeMidiScalarLease<armix::builtin_fx::vocal_delay::JuceVocalDelayProcessor>("echo","duck");
-    verifyNativeMidiScalarLease<armix::builtin_fx::SonKuSpatialProcessor>("spread","ambience");
-    verifyNativeMidiScalarLease<armix::builtin_fx::ImerSipP92Processor>("spread","ambience");
+    // Spatial PCM owners are exact-source pinned. Do not expose direct
+    // MIDI scalar mappings by modifying the accepted DSP implementation.
+    // A separate control adapter must qualify before these targets appear.
+    static_assert(!std::is_base_of_v<armix::builtin_fx::NativeMidiScalarOwner,armix::builtin_fx::SonKuSpatialProcessor>);
+    static_assert(!std::is_base_of_v<armix::builtin_fx::NativeMidiScalarOwner,armix::builtin_fx::ImerSipP92Processor>);
     verifyNativeMidiScalarLease<armix::builtin_fx::GuitarRigProcessor>("gate.threshold","amp.gain");
     // Reverb stable IDs come directly from the vendor parameter descriptor.
     verifyNativeMidiScalarLease<armix::builtin_fx::VocalReverbProcessor>(

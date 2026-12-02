@@ -39,15 +39,6 @@ public:
         if(++issued_==0)++issued_;
         return issued_;
     }
-    std::optional<MidiScalarSpec> midiSpec(size_t i)const noexcept override{
-        auto spec=SonKuSpatialProcessor::midiSpec(i);
-        if(!spec)return {};
-        if(i==4){spec->low=imersipP92MinDistance();spec->high=imersipP92MaxDistance(acceptedSettings().spacePreset);}
-#if defined(SONKU_P83_PHYSICAL_SPEAKER_RESEARCH) && SONKU_P83_PHYSICAL_SPEAKER_RESEARCH
-        if(i==2)spec->high=1.8;
-#endif
-        return spec;
-    }
     bool queueSettings(const armix::sonku::Settings& scene,
                        std::uint64_t requestId) noexcept {
         if(!validImerSipP92Scene(scene) || requestId==0)return false;
