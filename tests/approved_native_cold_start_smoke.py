@@ -59,6 +59,8 @@ def verify_workspace_restore(browser, out):
     page.get_by_role("menuitem",name="Latency Check").click()
     card=page.get_by_role("dialog",name="Latency Check")
     assert card.is_visible()
+    assert card.locator("[data-latency-advanced]").get_attribute("open") is None
+    assert not card.get_by_role("button",name="Device RTL…").is_visible()
     request=page.evaluate("""()=>window.__events.map(e=>e.payload)
         .filter(p=>p?.action?.startsWith('latencyCheck')).at(-1)""")
     assert request['action']=="latencyCheckRead" and request['channelId']==rows[0]['id']
@@ -82,6 +84,7 @@ def verify_workspace_restore(browser, out):
     card.get_by_role("button",name="Measure & Copy").click()
     measure=page.evaluate("()=>window.__events.at(-1).payload")
     assert measure['action']=="latencyCheckMeasure" and measure['key']=="15"
+    assert measure['physical'] is False
     emit(page,"arMixLatencyCheck",dict(requestId=measure['requestId'],state="CAPTURING",message="Observing"))
     page.keyboard.press("Escape")
     assert not card.is_visible()

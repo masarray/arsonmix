@@ -889,8 +889,35 @@ template<class P> static void verifyNativeMidiScalarLease(const char* id1,const 
     av=p->midiRead(*a);bv=p->midiRead(*b);
     assert(av&&bv&&!p->midiPending()&&!av->settledOk&&!bv->settledOk&&std::abs(av->value-.75)<1e-6&&std::abs(bv->value-.65)<1e-6);
 }
+static void verifyPerformanceLease(){
+    using armix::rt::PerformanceObservation;
+    using Lease=armix::mixer::LiveChannelFxGraph::FxInstance;
+    constexpr int frames=128;
+    const float gain=.5f;
+    auto make=[&](){return fixture.prepare(48000.,frames,&gain,sizeof(gain));};
+    Lease a(make(),fixture.id,"Profile fixture A",frames);
+    Lease b(make(),fixture.id,"Profile fixture B",frames);
+    std::array<float,frames> l{},r{},refL{},refR{};
+    l.fill(.25f);r.fill(-.25f);refL=l;refR=r;
+    b.render(refL.data(),refR.data(),frames);
+    const auto token=PerformanceObservation::begin();
+    a.render(l.data(),r.data(),frames);
+    PerformanceObservation::stop(token);
+    const auto snap=a.performanceObservation.snapshot(token);
+    assert(l==refL&&r==refR&&snap.calls==1&&snap.budgetNs>0);
+    assert(b.performanceObservation.snapshot(token).calls==0);
+    for(int i=0;i<16;++i)a.render(l.data(),r.data(),frames,true);
+    const auto next=PerformanceObservation::begin();
+    a.render(l.data(),r.data(),frames,true);
+    assert(a.performanceObservation.snapshot(next).calls==0);
+    a.render(l.data(),r.data(),frames,false);
+    PerformanceObservation::stop(next);
+    assert(a.performanceObservation.snapshot(next).calls==1);
+    assert(b.performanceObservation.snapshot(next).calls==0);
+}
 int main() {
     juce::ScopedJuceInitialiser_GUI init;
+    verifyPerformanceLease();
     verifyKeyControlCandidateLease();
     verifyNativeMidiScalarLease<armix::builtin_fx::ChannelCompressorProcessor>("threshold","ratio");
     verifyNativeMidiScalarLease<armix::builtin_fx::ChannelEqProcessor>("peq-1.frequency","peq-1.gain");
