@@ -148,6 +148,18 @@ public:
         if(image.isValid()&&image.getWidth()>=62&&image.getHeight()>=62)
             cap_=image.getClippedImage({7,7,image.getWidth()-14,image.getHeight()-14});
         thumb_=sonkuArtwork("sonku_thumb_png");
+        // One immutable SVG atlas, rasterized once per editor at 3x.
+        // Exact-size cells avoid stretching a bevel on the narrow keys.
+        int bytes=0;
+        if(const auto* data=BinaryData::getNamedResource("sonku_button_skin_svg",bytes);data&&bytes>0)
+            if(auto art=juce::Drawable::createFromImageData(data,static_cast<std::size_t>(bytes))){
+                juce::Image atlas(juce::Image::ARGB,775*3,128*3,true);
+                juce::Graphics g(atlas);
+                art->drawWithin(g,atlas.getBounds().toFloat(),juce::RectanglePlacement::stretchToFit,1.f);
+                constexpr int w[]={151,69}, height[]={35,29}, y[]={0,39};
+                for(int row=0;row<2;++row)for(int state=0;state<5;++state)
+                    keys_[row][state]=atlas.getClippedImage({state*155*3,y[row]*3,w[row]*3,height[row]*3});
+            }
         setColour(juce::TextButton::textColourOffId,sonkuColour(0xc6cdca));
         setColour(juce::TextButton::textColourOnId,sonkuColour(0xe7c49a));
         setColour(juce::ComboBox::backgroundColourId,sonkuColour(0x151b19));
@@ -158,10 +170,39 @@ public:
     }
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,
                               bool hover,bool down) override {
+        const int row=metalKeyRow(b);
+        if(row>=0){
+            const int state=!b.isEnabled()?4:down?2:b.getToggleState()?3:hover?1:0;
+            const auto& image=keys_[static_cast<std::size_t>(row)][static_cast<std::size_t>(state)];
+            if(image.isValid()){
+                g.drawImage(image,b.getLocalBounds().toFloat(),juce::RectanglePlacement::stretchToFit);
+                if(hover&&state==3){g.setColour(juce::Colours::white.withAlpha(.035f));g.fillRoundedRectangle(b.getLocalBounds().toFloat().reduced(2.f),4.f);}
+                if(b.hasKeyboardFocus(false)){g.setColour(sonkuColour(0xffc16e));g.drawRoundedRectangle(b.getLocalBounds().toFloat().reduced(3.f),3.f,1.f);}
+                return;
+            }
+        }
         const auto r=b.getLocalBounds().toFloat().reduced(.7f);
         g.setGradientFill(juce::ColourGradient(sonkuColour(down?0x242724:hover?0x555a55:0x474c47),
             r.getX(),r.getY(),sonkuColour(b.getToggleState()?0x3a382b:0x222824),r.getX(),r.getBottom(),false));
         g.fillRoundedRectangle(r,4);g.setColour(sonkuColour(0x141916));g.drawRoundedRectangle(r,4,1);
+    }
+    void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool hover,bool down) override {
+        const int row=metalKeyRow(b);
+        if(row<0){juce::LookAndFeel_V4::drawButtonText(g,b,hover,down);return;}
+        const bool selected=b.getToggleState();
+        const auto font=juce::Font(juce::FontOptions(row==0?11.f:10.f,juce::Font::bold));
+        g.setFont(font);
+        const auto label=b.getButtonText();
+        // State is accepted readback, never a speculative toggle on click.
+        const auto ink=sonkuColour(!b.isEnabled()?(selected?0xb39d7e:0x929a9e):selected?0xe7c49a:0xe1e3e4);
+        const int textShift=row==0?4:3;
+        auto bounds=b.getLocalBounds().translated(textShift,down?1:-1).reduced(5,1);
+        g.setColour(juce::Colours::black.withAlpha(.7f));g.drawFittedText(label,bounds.translated(0,1),juce::Justification::centred,1);
+        g.setColour(ink);g.drawFittedText(label,bounds,juce::Justification::centred,1);
+        const float cx=row==0?static_cast<float>(b.getWidth())*.18f:8.f;
+        const float cy=static_cast<float>(b.getHeight())*.5f+(down?1.f:-1.f);
+        g.setColour(sonkuColour(0x101417));g.fillEllipse(cx-2.5f,cy-2.5f,5,5);
+        g.setColour(selected?ink:sonkuColour(0x31383b));g.fillEllipse(cx-1.6f,cy-1.6f,3.2f,3.2f);
     }
     void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float pos,
                           float start,float end,juce::Slider&) override {
@@ -187,7 +228,14 @@ public:
         g.setColour(sonkuColour(0x0e1511));g.fillRoundedRectangle(static_cast<float>(x),cy-3,static_cast<float>(w),6,2);
         if(thumb_.isValid())g.drawImage(thumb_,{pos-9,cy-16,18,32},juce::RectanglePlacement::stretchToFit);
     }
-private: juce::Image cap_,thumb_;
+private:
+    static int metalKeyRow(const juce::Button& b) noexcept {
+        if(b.getWidth()==151&&b.getHeight()==35)return 0;
+        if(b.getWidth()==69&&b.getHeight()==29)return 1;
+        return -1;
+    }
+    std::array<std::array<juce::Image,5>,2> keys_;
+    juce::Image cap_,thumb_;
 };
 
 class SonKuNativeFaceplate final : public juce::Component, private juce::Timer {
@@ -425,6 +473,8 @@ private:
         channel_.setText(state_.channel,juce::dontSendNotification);
         motion_.setButtonText(bool(s.getProperty("moving",false))?"ORBIT":"STATIC");
         direction_.setButtonText(bool(s.getProperty("clockwise",true))?"CLOCKWISE":"COUNTER-CW");
+        motion_.setToggleState(state_.valid&&bool(s.getProperty("moving",false)),juce::dontSendNotification);
+        direction_.setToggleState(state_.valid&&bool(s.getProperty("clockwise",true)),juce::dontSendNotification);
         powerButton_.setButtonText(state_.rackOff?"--":state_.bypassed?"OFF":"ON");
         powerButton_.setEnabled(state_.valid&&!state_.rackOff&&!state_.busy);
         motion_.setEnabled(editable&&pending_.isEmpty());direction_.setEnabled(editable&&pending_.isEmpty());

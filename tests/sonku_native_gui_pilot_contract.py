@@ -38,3 +38,19 @@ for name,values in zip(("orbitStage","music","studio","wide","deep","orbit"),nat
         return s if s in ("true","false") else float(s)
     assert [value(x) for x in values.split(",")]==[value(fields[k]) for k in keys],name
 print("SonKu native GUI pilot source/asset/preset contract PASS (not runtime qualification)")
+
+# Premium metal atlas is the source for both reference faceplate and native cache.
+atlas=ET.parse(art/"sonku_button_skin.svg").getroot()
+assert atlas.attrib["viewBox"]=="0 0 775 128"
+cells={n.attrib.get("id"):n for n in atlas.iter()}
+for row,(x,y) in enumerate(((572,76),(587,170),(732,7),(783,7))):
+    for state in ("idle","hover","pressed","selected","disabled"):
+        assert "metal-"+str(row)+"-"+state in cells
+    face=by_id["premium-key-"+str(x)+"-"+str(y)]
+    source=cells["metal-"+str(row)+"-"+("selected" if row in (0,3) else "idle")]
+    for a,b in zip(source,face):
+        assert a.tag==b.tag and a.attrib==b.attrib
+assert 'sonku_button_skin_svg' in h and 'atlas.getClippedImage' in h
+assert 'motion_.setToggleState(state_.valid' in h
+assert 'direction_.setToggleState(state_.valid' in h
+print("SonKu premium metal atlas, visual source parity and readback projection PASS")
