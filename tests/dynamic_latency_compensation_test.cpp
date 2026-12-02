@@ -769,7 +769,89 @@ static void verifyIndependentDirectOutputPdc() {
     }
 }
 
+// Independent MAIN groups with two unrelated non-block-multiple delays.
+// A common downstream insert is necessarily paid by every source. The
+// explicitly ALIGNED BUS case preserves sample coincidence by design.
+static void verifyMultiSourceLiveFirstDownstream() {
+    constexpr int musicA=73,musicB=257,busFx=11,mainFx=13;
+    struct Fx {
+        std::array<ChannelId,4> ids{};
+        std::array<armix::dsp::StereoLatencyDelay,4> delays;
+    };
+    for(const int frames : {32,64,128,256,512})
+    for(const bool alignedBus : {false,true})
+    for(const bool downstreamFx : {false,true}) {
+        DynamicChannelRoster roster;
+        std::array<ChannelEdit,5> edits{};
+        for(int i=0;i<5;++i){
+            auto& e=edits[i];e.kind=ChannelEdit::Kind::add;e.position=i;
+            e.role=i==4?ChannelRole::main:i==3?ChannelRole::group:ChannelRole::input;
+            e.format=ProcessingFormat::stereo;e.text="Independent PCM";
+        }
+        const auto made=roster.edit(0,edits);assert(made.ok());
+        const auto& id=made.createdIds;
+        const auto send=[](ChannelId from,ChannelId to){
+            ChannelEdit e;e.kind=ChannelEdit::Kind::addSendReference;
+            e.id=from;e.target=to;e.value=1.f;return e;
+        };
+        const std::array links{send(id[0],id[3]),
+            send(id[1],alignedBus?id[3]:id[4]),
+            send(id[2],alignedBus?id[3]:id[4]),send(id[3],id[4])};
+        assert(roster.edit(1,links).ok());
+        auto fx=std::make_shared<Fx>();
+        fx->ids={id[1],id[2],id[3],id[4]};
+        assert(fx->delays[0].prepare(musicA)&&fx->delays[1].prepare(musicB)&&
+            fx->delays[2].prepare(downstreamFx?busFx:0)&&
+            fx->delays[3].prepare(downstreamFx?mainFx:0));
+        DynamicGraphRequest req;req.physicalInputs=6;req.maxFrames=frames;
+        req.sources={{id[0],0,1,true},{id[1],2,3,true},{id[2],4,5,true}};
+        DynamicNativeSessionPublisher pub{
+            alignedBus?MainLatencyPolicy::aligned:MainLatencyPolicy::liveFirst};
+        DynamicNativeSessionPublisher::FxPlan plan;
+        plan.owner=fx;plan.context=fx.get();plan.deviceEpoch=81;plan.graphRevision=1;
+        plan.latency=+[](void* context,ChannelId lane) noexcept {
+            const auto& f=*static_cast<Fx*>(context);
+            for(std::size_t i=0;i<f.ids.size();++i)
+                if(f.ids[i]==lane)return static_cast<int>(f.delays[i].samples());
+            return 0;
+        };
+        plan.render=+[](void* context,ChannelId lane,float* l,float* r,int n) noexcept {
+            auto& f=*static_cast<Fx*>(context);
+            for(std::size_t i=0;i<f.ids.size();++i)
+                if(f.ids[i]==lane&&f.delays[i].active())
+                    for(int j=0;j<n;++j)f.delays[i].process(l[j],r[j]);
+        };
+        assert(pub.commit(roster,req,0,81,81,true,plan).ok());
+        const int bus=downstreamFx?busFx:0,main=downstreamFx?mainFx:0;
+        const int micAt=(alignedBus?musicB:0)+bus+main;
+        const int aAt=alignedBus?micAt:musicA+main;
+        const int bAt=alignedBus?micAt:musicB+main;
+        const auto summary=pub.latencyPlanSummary(81,1);
+        assert(summary.valid&&summary.mainEarliestSamples==micAt&&
+            summary.alignedSamples==bAt);
+        std::array<float,512> mic{},a{},b{},l{},r{};
+        const float* pins[]{mic.data(),mic.data(),a.data(),a.data(),b.data(),b.data()};
+        for(int t=0;t<=bAt;t+=frames){
+            mic[0]=t==0?.125f:0.f;
+            a[0]=t==0?.25f:0.f;
+            b[0]=t==0?.5f:0.f;
+            const auto before=allocations;
+            assert(pub.render(81,pins,6,l.data(),r.data(),frames,false,
+                [](ChannelId,float*,float*,int) noexcept{}));
+            assert(allocations==before);
+            for(int i=0;i<frames;++i){
+                const float expected=(t+i==micAt?.125f:0.f)+
+                    (t+i==aAt?.25f:0.f)+(t+i==bAt?.5f:0.f);
+                assert(l[i]==expected&&r[i]==expected);
+            }
+        }
+        std::printf("MULTI_SOURCE_PCM frames=%d policy=%s downstream=%d MIC=%d A=%d B=%d\n",
+            frames,alignedBus?"aligned-bus":"live-first",downstreamFx?1:0,micAt,aAt,bAt);
+    }
+}
+
 int main(){
+    verifyMultiSourceLiveFirstDownstream();
     verifyLiveFirstMainPhase();
     verifyIndependentDirectOutputPdc();
     verifyKeyControlMonitorPdc();
