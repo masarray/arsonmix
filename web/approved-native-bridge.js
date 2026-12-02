@@ -7269,6 +7269,15 @@
   }
   const nativeHooks=Object.freeze({
     rackFileTarget,rackFile:requestRackFile,
+    latencyCheckTarget(track){
+      const target=rackFileTarget(track),workspaceGeneration=controller?.state()?.current?.raw?.workspaceGeneration;
+      if(!target||!workspaceGeneration)return null;
+      const {channelId,deviceEpoch,graphRevision}=target;
+      return {channelId,deviceEpoch,graphRevision,workspaceGeneration};
+    },
+    latencyCheckDeviceSetup(){
+      openNativeAudioIO();selectAudioSetupPage("diagnostics");
+    },
     paintMainMonitor, // synchronous presentation only; no native command
     enabled:connected,
     requestDeleteTrack:requestNativeTrackDelete,

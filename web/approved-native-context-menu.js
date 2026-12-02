@@ -20,6 +20,12 @@
       "#armixOrbit .head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:14px;font-weight:550;cursor:grab;touch-action:none}",
       "#armixOrbit .head:active{cursor:grabbing}",
       "#armixContext button:disabled{opacity:.35;cursor:default}",
+      "#armixContext [data-menu=latency-check] svg{vertical-align:middle;margin-right:6px}",
+      "#armixLatencyCheck{position:fixed;z-index:10026;width:296px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);box-sizing:border-box;overflow:auto;padding:10px;border:1px solid #4b7081;border-radius:7px;background:#142832;color:#e1eef3;box-shadow:0 15px 35px #000b;font:12px/1.4 'ArSonMix Inter',Inter,system-ui,sans-serif}",
+      "#armixLatencyCheck[hidden]{display:none!important}#armixLatencyCheck header{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}",
+      "#armixLatencyCheck select,#armixLatencyCheck .latency-actions button{font:inherit;border:1px solid #426a7b;border-radius:4px;background:#0d202a;color:inherit;padding:4px 6px}",
+      "#armixLatencyCheck select{max-width:100%;margin:4px 0}#armixLatencyCheck button:disabled{opacity:.45}#armixLatencyCheck .latency-actions{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}",
+      "#armixLatencyCheck [data-latency-body]{white-space:pre-line;margin:7px 0;overflow-wrap:anywhere}#armixLatencyCheck [role=status]{color:#a9c2ca;font-size:11px}",
       "#armixHotkeyCard[hidden],#armixHotkeyRegister[hidden],#armixFxParamBrowse[hidden]{display:none!important}",
       "#armixFxParamBrowse{position:fixed;z-index:10026;width:355px;max-width:calc(100vw - 16px);max-height:76vh;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;padding:11px;border:1px solid #507584;border-radius:7px;background:#142933;box-shadow:0 15px 35px #000b;color:#e0edf2;font:12px Inter,system-ui,sans-serif}",
       "#armixFxParamBrowse input{width:100%;box-sizing:border-box;height:29px;padding:5px 8px;background:#0d202a;color:#e5f4f6;border:1px solid #426a7b;border-radius:4px}",
@@ -91,6 +97,122 @@
       '<div class="armix-hk-state" role="status" data-fxparam-state>Reading VST3 parameters…</div>'+
       '<div class="armix-param-list" data-fxparam-list></div>';
     document.body.appendChild(fxParamPanel);
+    const latencyCard=document.createElement("section");
+    latencyCard.id="armixLatencyCheck";latencyCard.hidden=true;
+    latencyCard.setAttribute("role","dialog");latencyCard.setAttribute("aria-label","Latency Check");
+    latencyCard.innerHTML='<header><span>Latency Check</span><button type="button" class="armix-floating-close" data-latency-close aria-label="Close Latency Check">'+
+      '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M6.4,19L5,17.6L10.6,12L5,6.4L6.4,5L12,10.6L17.6,5L19,6.4L13.4,12L19,17.6L17.6,19L12,13.4L6.4,19Z"/></svg></button></header>'+
+      '<div data-latency-source></div><select aria-label="Destination" data-latency-path hidden></select>'+
+      '<div data-latency-body></div><div role="status" data-latency-status></div>'+
+      '<label data-latency-wired-row hidden><input type="checkbox" data-latency-wired> Graph + device via wired return</label>'+
+      '<div class="latency-actions"><button type="button" data-latency-copy disabled>Copy Result</button>'+
+      '<button type="button" data-latency-measure disabled>Measure &amp; Copy</button>'+
+      '<button type="button" data-latency-cancel hidden>Cancel</button>'+
+      '<button type="button" data-latency-device>Device RTL…</button></div>';
+    document.body.appendChild(latencyCard);
+    const latencyEl=key=>latencyCard.querySelector("[data-latency-"+key+"]");
+    let latencySerial=0,latencyIdentity=null,latencyRequest="",latencyCopy="",latencyRunning=false,latencyAnchor=null;
+    function latencySend(action,requestId=latencyRequest){
+      backend.emitEvent("arMixAction",{action,requestId,...latencyIdentity,key:latencyEl("path").value,
+        physical:!latencyEl("wired-row").hidden&&latencyEl("wired").checked});
+    }
+    function placeLatency(){
+      if(latencyCard.hidden)return;
+      const box=latencyAnchor?.getBoundingClientRect();
+      if(box)place(latencyCard,box.left,box.bottom+4);
+    }
+    function readLatency(){
+      latencyRequest="latency-"+Date.now()+"-"+ ++latencySerial;
+      latencyCopy="";
+      latencyEl("copy").disabled=latencyEl("measure").disabled=true;
+      latencyEl("status").textContent="Reading accepted route…";
+      latencySend("latencyCheckRead");
+    }
+    function closeLatency(focus){
+      if(latencyRunning)latencySend("latencyCheckCancel");
+      latencyRunning=false;latencyCard.hidden=true;latencyRequest="";latencyIdentity=null;
+      if(focus)latencyAnchor?.focus({preventScroll:true});
+      latencyAnchor=null;
+    }
+    function openLatency(track,anchor){
+      const target=hooks.latencyCheckTarget?.(track);
+      if(!target)return;
+      closeLatency(false);
+      latencyAnchor=anchor;latencyIdentity=target;
+      latencyEl("source").textContent=track.name;
+      latencyEl("body").textContent="";
+      latencyEl("path").replaceChildren();latencyEl("path").hidden=true;
+      latencyEl("cancel").hidden=true;
+      latencyEl("wired").checked=false;latencyEl("wired-row").hidden=true;
+      latencyCard.hidden=false;placeLatency();readLatency();
+      latencyEl("close").focus({preventScroll:true});
+    }
+    latencyEl("close").onclick=()=>closeLatency(true);
+    latencyEl("path").onchange=readLatency;
+    latencyEl("copy").onclick=()=>latencySend("latencyCheckCopy",latencyCopy);
+    latencyEl("cancel").onclick=()=>latencySend("latencyCheckCancel");
+    latencyEl("device").onclick=()=>{closeLatency(false);hooks.latencyCheckDeviceSetup?.();};
+    latencyEl("measure").onclick=()=>{
+      latencyRequest="latency-"+Date.now()+"-"+ ++latencySerial;latencyRunning=true;
+      latencyEl("measure").disabled=true;latencyEl("path").disabled=true;
+      latencyEl("cancel").hidden=false;latencySend("latencyCheckMeasure");
+    };
+    backend.addEventListener("arMixLatencyCheck",message=>{
+      const reply=message?.detail??message;
+      if(latencyCard.hidden||!reply)return;
+      if(reply.state==="COPIED"&&reply.requestId===latencyCopy){
+        latencyEl("status").textContent="Result copied.";return;
+      }
+      if(reply.state==="STALE_COPY"&&reply.requestId===latencyCopy){
+        latencyEl("status").textContent=reply.message;
+        latencyEl("copy").disabled=latencyEl("measure").disabled=true;
+        return;
+      }
+      if(reply.requestId!==latencyRequest)return;
+      const data=reply.data;
+      latencyRunning=reply.state==="CAPTURING";
+      latencyEl("cancel").hidden=!latencyRunning;
+      latencyEl("path").disabled=latencyRunning;
+      latencyEl("wired").disabled=latencyRunning;
+      latencyEl("status").textContent=reply.message||"";
+      if(!data?.paths){
+        if(!latencyRunning&&latencyCopy)latencyEl("measure").disabled=false;
+        return;
+      }
+      latencyEl("source").textContent=data.channel+(data.path?" → "+data.path.name:"");
+      const options=latencyEl("path");
+      options.replaceChildren(...data.paths.map(x=>new Option(x.name,x.key)));
+      options.hidden=data.paths.length<2;options.value=data.path?.key||"";
+      const ms=n=>(1000*n/data.rate).toFixed(2)+" ms";
+      const path=data.path,m=data.measured;
+      latencyEl("wired-row").hidden=!data.wiredAvailable;
+      if(!data.wiredAvailable)latencyEl("wired").checked=false;
+      const lines=[];
+      if(path){
+        const range=path.first!==path.last;
+        lines.push("Graph latency · "+ms(path.first)+(range?" – "+ms(path.last):""),
+          "FX / PDC · "+path.firstFx+" / "+path.firstPdc+" samples"+
+          (range?" first; "+path.lastFx+" / "+path.lastPdc+" last":""));
+        if(Number.isInteger(data.driver))lines.push("Device I/O hint · "+ms(data.driver));
+      }else lines.push("No admitted destination");
+      for(const fx of data.rack||[])if(fx.samples)
+        lines.push(fx.name+" · "+fx.samples+" samples"+(fx.bypassed?" · aligned bypass":""));
+      if(m){
+        lines.push((m.physical?"Measured graph + device":"Measured graph")+" · "+ms(m.median)+" · "+m.accepted+"/5 accepted",
+          "Min–max · "+m.minimum+"–"+m.maximum+" samples");
+        if(Number.isInteger(m.delta))lines.push("A/B · "+(m.delta>0?"+":"")+m.delta+" samples ("+ms(m.delta)+")");
+        else if(m.previousIncompatible)lines.push("Previous result uses a different configuration.");
+      }
+      if(Number.isInteger(data.deviceRtl))lines.push("Saved Device RTL · "+ms(data.deviceRtl));
+      if(data.policy)lines.push(data.policy);
+      lines.push(data.device+" · "+data.rate+" Hz · "+data.buffer+" fr");
+      latencyEl("body").textContent=lines.join("\n");
+      if(!reply.message)latencyEl("status").textContent="Physical latency: not measured. Device RTL is in Audio I/O.";
+      latencyCopy=reply.requestId;latencyEl("copy").disabled=false;
+      latencyEl("measure").disabled=!path||!["MAIN","MONITOR"].includes(path.role)||path.first!==path.last;
+      placeLatency();
+    });
+    window.addEventListener("resize",placeLatency);
     let fxParamSelection=null,fxParamStatus=null,fxParamRequest="";
     const moreTools=document.querySelector("#moreTools .more-tools-panel");
     if(moreTools){
@@ -145,6 +267,8 @@
           menuTrack?.kind==="fx"?"AUX":"BUS";
           const canDelete=menuTrack?.kind!=="master" && hooks.canDeleteStrip?.(menuTrack);
           menu.innerHTML='<button role="menuitem" data-menu="rename">Rename…</button>'+
+            (hooks.latencyCheckTarget?.(menuTrack)?
+              '<button role="menuitem" data-menu="latency-check"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 2h4m-2 12 3-3"/><circle cx="12" cy="14" r="8"/></svg>Latency Check</button>':'')+
             (hooks.canGroupSelected?.()?'<button role="menuitem" data-menu="group-selected">Group Selected</button>':'')+
             (hooks.canUngroupSelected?.()?'<button role="menuitem" data-menu="ungroup-selected">Ungroup Selected</button>':'')+
             '<button role="menuitem" class="danger" data-menu="delete" '+
@@ -905,6 +1029,10 @@
         dismissMenu();deleteStrip(track);return;
       }
       dismissMenu();
+      if(action==="latency-check"){
+        const anchor=document.querySelector('.strip[data-id="'+track?.id+'"] .strip-identity-top');
+        openLatency(track,anchor);return;
+      }
       if(action==="rename"){
         const anchor=document.querySelector('.strip[data-id="'+track?.id+'"] .strip-identity-top');
         hooks.renameStrip?.(track,anchor);return;
@@ -946,6 +1074,7 @@
     });
     document.addEventListener("pointerdown",e=>{
       if(!menu.hidden&&!menu.contains(e.target))dismissMenu();
+      if(!latencyCard.hidden&&!latencyCard.contains(e.target))closeLatency(false);
     },true);
     document.addEventListener("keydown",e=>{
       if(!menu.hidden&&["ArrowDown","ArrowUp","Home","End"].includes(e.key)){
@@ -970,6 +1099,12 @@
           }
           showMenu(r.left,r.bottom,"midi");return;
         }
+        const identity=e.target.closest?.(".strip-identity-top");
+        const track=identity&&scope.findTrack(identity);
+        if(track&&hooks.latencyCheckTarget?.(track)){
+          e.preventDefault();e.stopImmediatePropagation();dismissMenu();
+          menuTrack=track;const r=identity.getBoundingClientRect();showMenu(r.left,r.bottom,"strip");return;
+        }
       }
       if(e.key==="Delete"){
         if(e.defaultPrevented||e.repeat||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey||
@@ -989,6 +1124,7 @@
         return;
       }
       if(e.key!=="Escape")return;
+      if(!latencyCard.hidden){e.preventDefault();e.stopImmediatePropagation();closeLatency(true);return;}
       if(!menu.hidden){e.preventDefault();e.stopImmediatePropagation();dismissMenu();}
       else if(!fxParamPanel.hidden){e.preventDefault();closeFxParamBrowser();}
       else if(!hotkeyRegister.hidden){e.preventDefault();hotkeyRegister.hidden=true;}

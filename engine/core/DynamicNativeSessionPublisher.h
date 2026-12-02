@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "GraphLatencyObservation.h"
 #include "DynamicPreparedMixerBlock.h"
 #include "../device/MultiDeviceInputPlan.h"
 #include "DynamicConsoleRoutingView.h"
@@ -612,7 +613,10 @@ public:
         // NEVER invoke both: that would double-compress or double-reverb.
         // Snapshot ownership pins the M4 instance throughout this callback;
         // only control-thread retirement releases the shared owner.
+        const bool observing=latencyObservation_.begin(deviceEpoch,snap->graphRevision,frames,
+            physical,physicalCount,hardwareOutputs&&hardwareOutputCount>0);
         const auto dispatch=[&](ChannelId id,float* l,float* r,int n) noexcept {
+            if(observing)latencyObservation_.reference(id,l,r);
             // Analysis source is the installed ChannelId MUSIC PCM, before
             // its VST rack; never microphone/echo/main unless explicitly
             // selected and role-checked on CONTROL. No analysis on AUDIO.
@@ -631,6 +635,7 @@ public:
              physical,physicalCount,mainL,mainR,frames,
              dispatch,monitorL,monitorR,channelPeaksL,channelPeaksR,playerPcm,
               hardwareOutputs,hardwareOutputCount,allowUnmappedMonitor,pfl?pfl:nativePfl,programme);
+        if(observing)latencyObservation_.finish(ok,mainL,mainR,monitorL,monitorR);
         cueBus_.finish(ok,monitorL,monitorR,frames);
         // Never layer two private auditions into one physical monitor.
         pflMonitor_.finish(ok&&!cueBus_.hasPublishedRequest(),monitorL,monitorR,frames);
@@ -674,6 +679,12 @@ public:
         const auto* current=publisher_.controlPrepared(epoch,revision);
         return current?&current->routing:nullptr;
     }
+    auto latencyPaths(std::uint64_t epoch,std::uint64_t revision,ChannelId source) const {
+        const auto* current=publisher_.controlPrepared(epoch,revision);
+        return current?current->graph->latencyPaths(source):
+            std::vector<DynamicPreparedMixerBlock::LatencyPath>{};
+    }
+    GraphLatencyObservation& latencyObservation() noexcept {return latencyObservation_;}
 
     // O1 CONTROL only: one epoch/revision-guarded target in the same PCM graph.
     // Caller validates actual driver pins and MAIN/MONITOR collision first.
@@ -872,6 +883,7 @@ public:
     void revokePfl() noexcept {pflMonitor_.revokePublished();}
     void unpublish() noexcept {
         cancelDeferredRetirement();
+        latencyObservation_.cancel();
         cueBus_.cancel(false);pflMonitor_.cancel();publisher_.unpublish();independentMonitorPublished_=false;continuityEpoch_=0;
     }
     void pollRetirement() noexcept {
@@ -909,6 +921,7 @@ private:
     NativeMusicTempoMonitor musicTempo_{};
     NativeFxCueBus cueBus_{};
     NativePflMonitor pflMonitor_{};
+    GraphLatencyObservation latencyObservation_;
     std::atomic_flag rendering_=ATOMIC_FLAG_INIT;
 };
 } // namespace armix::mixer

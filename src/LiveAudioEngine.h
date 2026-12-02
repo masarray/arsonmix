@@ -3314,6 +3314,10 @@ public:
     bool rackOutputRevisionObserved(std::uint64_t ep,std::uint64_t rev) const noexcept {
         return nativeTopologyMatches(ep,rev)&&dryRoutingLab_.renderedNativeRevision()==rev;
     }
+    juce::var latencyCheckGraph(std::uint64_t ep,std::uint64_t rev,armix::mixer::ChannelId source) const {
+        return dryRoutingLab_.latencyCheckGraph(ep,rev,source);
+    }
+    auto& latencyObservation() noexcept {return dryRoutingLab_.latencyObservation();}
     LiveDryRoutingLab::NativeBusResult convertNativeReverbReturn(std::uint64_t ep,
             std::uint64_t revision,std::uint64_t roster,armix::mixer::ChannelId source,
             std::size_t slot,const juce::String& token) {

@@ -559,6 +559,7 @@ public:
         std::size_t bytes=scratch_.size()*sizeof(float);
         edgeDelays_.resize(edges_.size());physicalDelays_.resize(lanes_.size());
         sinkDelays_.resize(lanes_.size());externalDelays_.resize(lanes_.size());
+        insertLatencies_.resize(lanes_.size());
         const auto allocate=[&](armix::dsp::StereoRetimeDelay& delay,int samples) {
             if(samples<0||samples>armix::dsp::StereoLatencyDelay::maximumSamples)return false;
             const auto need=static_cast<std::size_t>(samples)*2*sizeof(float);
@@ -576,6 +577,7 @@ public:
                 error={DynamicGraphFault::scratchBudget,lanes_[i].id};return false;
             }
             bytes+=dryBytes; // prepared VST bypass delay is part of PDC budget
+            insertLatencies_[i]=own;
             output[i]=arrival[i]+own;
             for(std::size_t e=lanes_[i].first;e<lanes_[i].last;++e)
                 arrival[edges_[e].destination]=std::max(arrival[edges_[e].destination],output[i]);
@@ -672,6 +674,60 @@ public:
         latencyPlan_=summary;return true;
     }
     int latencySamples() const noexcept {return latencySamples_;}
+
+    struct PathDelay final {
+        int fx=0,pdc=0;
+        int total() const noexcept {return fx+pdc;}
+    };
+    struct LatencyPath final {
+        ChannelId destination{};
+        ChannelRole role{};
+        bool direct=false;
+        PathDelay earliest{},latest{};
+    };
+    // CONTROL only. Walk the admitted routes using the existing prepared
+    // rings. Reference is the selected strip immediately before its rack.
+    std::vector<LatencyPath> latencyPaths(ChannelId source) const {
+        const auto found=controlIndex_.find(source.value);
+        if(!latencyPlan_.valid||retimePending()||found==controlIndex_.end()||
+           !channelScheduled(source))return {};
+        struct Arrival {bool present=false;PathDelay first{},last{};};
+        std::vector<Arrival> arrivals(lanes_.size());
+        std::vector<LatencyPath> paths;
+        arrivals[found->second].present=true;
+        const auto delay=[](const auto& rings,std::size_t i){
+            return static_cast<int>(rings[i].samples());
+        };
+        for(const auto i:renderOrder_){
+            auto a=arrivals[i];
+            if(!a.present)continue;
+            const auto& lane=lanes_[i];
+            if(Word::decode(channelTargets_[i].state.load(std::memory_order_acquire)).mute)continue;
+            a.first.fx+=insertLatencies_[i];a.last.fx+=insertLatencies_[i];
+            if(i==main_||i==monitor_||i!=found->second){
+                const auto pad=delay(sinkDelays_,i);
+                paths.push_back({lane.id,lane.role,false,
+                    {a.first.fx,a.first.pdc+pad},{a.last.fx,a.last.pdc+pad}});
+            }
+            const auto direct=appliedExternalOutput(lane.id);
+            if(direct.first>=0&&direct==externalOutput(lane.id)){
+                const auto pad=delay(externalDelays_,i);
+                paths.push_back({lane.id,lane.role,true,
+                    {a.first.fx,a.first.pdc+pad},{a.last.fx,a.last.pdc+pad}});
+            }
+            for(auto e=lane.first;e<lane.last;++e){
+                if(!sendTargets_[e].enabled.load(std::memory_order_acquire)||
+                   sendTargets_[e].gain.load(std::memory_order_acquire)<=0.f)continue;
+                const auto pad=delay(edgeDelays_,e);
+                const PathDelay first{a.first.fx,a.first.pdc+pad},last{a.last.fx,a.last.pdc+pad};
+                auto& target=arrivals[edges_[e].destination];
+                if(!target.present||first.total()<target.first.total())target.first=first;
+                if(!target.present||last.total()>target.last.total())target.last=last;
+                target.present=true;
+            }
+        }
+        return paths;
+    }
 
     struct ContinuityPlan final {
         std::vector<std::pair<std::size_t,std::size_t>> lanes,edges; // new, old
@@ -1879,5 +1935,6 @@ private:
     bool mainMonoAfterFx_=false;
     int capacity_=0,physicalInputs_=0;
     std::array<std::vector<int>,2> sourceTimelines_; // CONTROL-only MAIN/MONITOR retarget fences
+    std::vector<int> insertLatencies_; // exact rack delay used by the planner
 };
 } // namespace armix::mixer

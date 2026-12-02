@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include <juce_cryptography/juce_cryptography.h>
 #include "Vst3DescriptionCache.h"
 #include "RuntimeVendorCrashJournal.h"
 #include "RuntimeVst3GraphProcessor.h"
@@ -3544,6 +3545,74 @@ public:
             nativePublisher_.latencyPlanSummary(epoch(),nativeAccepted_.pcmRevision):
             armix::mixer::DynamicPreparedMixerBlock::LatencyPlanSummary{};
     }
+    juce::var latencyCheckGraph(std::uint64_t ep,std::uint64_t rev,armix::mixer::ChannelId source) const {
+        using namespace armix::mixer;
+        if(!nativeTopologyMatches(ep,rev)||renderedNativeRevision()!=rev)return {};
+        const auto& roster=nativeAccepted_.graph.roster;
+        const auto* row=roster.find(source);
+        if(!row)return {};
+        auto result=std::make_unique<juce::DynamicObject>();
+        result->setProperty("channel",juce::String(row->name));
+        const auto timing=nativePcmLatencyPlan();
+        result->setProperty("policy",timing.hasMonitor&&timing.monitorPolicy==MonitorLatencyPolicy::aligned?
+            "MAIN/MONITOR aligned":timing.hasMonitor?"LIVE-FIRST · independent MONITOR":"LIVE-FIRST MAIN");
+        juce::Array<juce::var> paths,sourceFx;
+        const auto bank=nativeAccepted_.fxOwners;
+        juce::String fingerprint;
+        const auto id=[](ChannelId ch){return juce::String(std::to_string(ch.value));};
+        for(const auto& input:nativeAccepted_.graph.request.sources)
+            fingerprint<<id(input.id)<<"/"<<input.inputL<<"/"<<input.inputR<<"/"<<
+                juce::String(std::to_string(input.deckId))<<"\n";
+        for(const auto& channel:roster.channels()){
+            fingerprint<<id(channel.id)<<"/"<<static_cast<int>(channel.role)<<"/"<<
+                static_cast<int>(channel.format)<<"/"<<channel.inputGainLinear<<"/"<<
+                channel.wireSumGainLinear<<"/"<<channel.faderLinear<<"/"<<channel.pan<<"/"<<
+                static_cast<int>(channel.mute)<<"/"<<static_cast<int>(channel.solo)<<"\n";
+            for(const auto& edge:channel.sends)
+                fingerprint<<id(edge.destination)<<"/"<<edge.gain<<"/"<<edge.pan<<"/"<<
+                    static_cast<int>(edge.enabled)<<"/"<<static_cast<int>(edge.preFader)<<"\n";
+            if(!bank)continue;
+            for(std::size_t i=0;i<bank->insertCount(channel.id);++i){
+                const auto* lease=bank->ownerForControl(channel.id,i);
+                if(!lease||!*lease)continue;
+                if((*lease)->latencyChanged.load(std::memory_order_acquire))return {};
+                const bool bypass=globalFxBypassed_.load(std::memory_order_acquire)||
+                    bank->rackBypassed(channel.id)||(*lease)->bypassRequested.load(std::memory_order_acquire);
+                fingerprint<<(*lease)->catalogId<<"/"<<(*lease)->latencySamples<<"/"<<static_cast<int>(bypass)<<"\n";
+                if(channel.id==source){
+                    auto effect=std::make_unique<juce::DynamicObject>();
+                    effect->setProperty("name",(*lease)->name);
+                    effect->setProperty("samples",(*lease)->latencySamples);
+                    effect->setProperty("bypassed",bypass);
+                    sourceFx.add(juce::var(effect.release()));
+                }
+            }
+        }
+        for(const auto& path:nativePublisher_.latencyPaths(ep,rev,source)){
+            if(path.role==ChannelRole::monitor&&!nativeAccepted_.hardware.monitorEnabled)continue;
+            const auto* target=roster.find(path.destination);
+            if(!target)continue;
+            auto entry=std::make_unique<juce::DynamicObject>();
+            entry->setProperty("key",id(path.destination)+(path.direct?":out":""));
+            entry->setProperty("name",(path.direct?juce::String("Direct OUT · "):juce::String{})+juce::String(target->name));
+            entry->setProperty("role",path.direct?"DIRECT":path.role==ChannelRole::main?"MAIN":
+                path.role==ChannelRole::monitor?"MONITOR":"BUS");
+            entry->setProperty("first",path.earliest.total());
+            entry->setProperty("last",path.latest.total());
+            entry->setProperty("firstFx",path.earliest.fx);
+            entry->setProperty("firstPdc",path.earliest.pdc);
+            entry->setProperty("lastFx",path.latest.fx);
+            entry->setProperty("lastPdc",path.latest.pdc);
+            paths.add(juce::var(entry.release()));
+        }
+        result->setProperty("paths",juce::var(paths));
+        result->setProperty("rack",juce::var(sourceFx));
+        result->setProperty("unreportedLegacyRack",bank&&bank->externalLeaseForControl()!=nullptr);
+        result->setProperty("fingerprint",juce::SHA256(fingerprint.toRawUTF8(),
+            fingerprint.getNumBytesAsUTF8()).toHexString());
+        return juce::var(result.release());
+    }
+    auto& latencyObservation() noexcept {return nativePublisher_.latencyObservation();}
     // CONTROL snapshot: genuine stable ChannelIds from the SAME publisher
     // as physical PCM. No guessed IDs, synthetic UI routes or JS DSP.
 

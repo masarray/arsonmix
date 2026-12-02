@@ -5068,6 +5068,281 @@ private:
     std::optional<LoopbackJob> loopbackJob_;
     std::future<LiveAudioEngine::Loopback::Result> loopbackAnalysis_;
 
+    using LatencyObservation=armix::mixer::GraphLatencyObservation;
+    struct LatencyCheckJob {
+        juce::String request,key,signature;
+        std::uint64_t epoch=0,revision=0,channel=0,workspace=0;
+        juce::uint32 started=0;
+        bool outputMuted=false,cancelled=false,physical=false;
+    };
+    std::optional<LatencyCheckJob> latencyCheckJob_;
+    std::future<LatencyObservation::Result> latencyCheckAnalysis_;
+    std::optional<LatencyCheckJob> latencyCheckCopyJob_;
+    juce::String latencyCheckCopyText_;
+
+    static juce::File latencyCheckWiredSetupFile() {
+        return settingsDirectory().getChildFile("latency-check-wired-v1.json");
+    }
+    std::optional<LiveAudioEngine::LoopbackPins> latencyCheckWiredSetup() {
+        const auto file=latencyCheckWiredSetupFile();
+        if(!file.existsAsFile()||file.getSize()>4096)return {};
+        const auto record=juce::JSON::parse(file);
+        const auto input=record.getProperty("inputPin",{}),output=record.getProperty("outputPin",{});
+        if(!input.isInt()||!output.isInt()||
+           record.getProperty("provenance",{}).toString()!="MEASURED_LOOPBACK"||
+           static_cast<int>(record.getProperty("frames",0))<=0||
+           static_cast<double>(record.getProperty("confidence",0))<.70)return {};
+        auto pins=engine_.inspectLoopback(static_cast<int>(input),static_cast<int>(output));
+        if(!pins||pins->identity.isEmpty()||pins->identity!=record.getProperty("identity",{}).toString())return {};
+        auto* device=engine_.devices().getCurrentAudioDevice();
+        if(!device)return {};
+        const auto physicalLabel=[](const juce::String& name){
+            const auto lower=" "+name.trim().toLowerCase()+" ";
+            return name.isNotEmpty()&&!lower.contains("loopback")&&!lower.contains("virtual")&&
+                !lower.contains("cable")&&!lower.contains(" vc ");
+        };
+        if(!physicalLabel(device->getInputChannelNames()[static_cast<int>(input)])||
+           !physicalLabel(device->getOutputChannelNames()[static_cast<int>(output)]))return {};
+        return pins;
+    }
+
+    void emitLatencyCheck(const juce::String& id,const juce::String& state,
+                          const juce::String& message={},const juce::var& data={}) {
+        if(!browser_.loaded)return;
+        auto response=std::make_unique<juce::DynamicObject>();
+        response->setProperty("requestId",id);response->setProperty("state",state);
+        response->setProperty("message",message);response->setProperty("data",data);
+        browser_.emitEventIfBrowserIsVisible("arMixLatencyCheck",juce::var(response.release()));
+    }
+    juce::var readLatencyCheck(const LatencyCheckJob& job) {
+        if(job.workspace!=workspaceGeneration_||deviceApply_.busy()||
+           nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy()||
+           automaticDriverLifecycleBlocked()||!engine_.directRouteAuthorized())return {};
+        auto* device=engine_.devices().getCurrentAudioDevice();
+        if(!device||!device->isOpen())return {};
+        auto graph=engine_.latencyCheckGraph(job.epoch,job.revision,{job.channel});
+        auto* data=graph.getDynamicObject();
+        if(!data)return {};
+        const auto paths=graph.getProperty("paths",{});
+        juce::var path;
+        if(const auto* a=paths.getArray())for(const auto& candidate:*a){
+            if(job.key.isNotEmpty()){
+                if(candidate.getProperty("key",{}).toString()==job.key){path=candidate;break;}
+            }else if(path.isVoid()||candidate.getProperty("role",{}).toString()=="MAIN")
+                path=candidate;
+        }
+        data->setProperty("path",path);
+        const int rate=static_cast<int>(device->getCurrentSampleRate());
+        const int buffer=device->getCurrentBufferSizeSamples();
+        if(rate<=0||buffer<=0)return {};
+        data->setProperty("rate",rate);data->setProperty("buffer",buffer);
+        data->setProperty("device",device->getName());data->setProperty("backend",device->getTypeName());
+        const int input=device->getInputLatencyInSamples(),output=device->getOutputLatencyInSamples();
+        data->setProperty("driver",input>=0&&output>=0?juce::var(input+output):juce::var());
+        const auto wired=path.getProperty("role",{}).toString()=="MAIN"?latencyCheckWiredSetup():
+            std::optional<LiveAudioEngine::LoopbackPins>{};
+        data->setProperty("wiredAvailable",wired.has_value());
+        if(job.physical&&(!wired||wired->epoch!=job.epoch||engine_.isOutputMuted()||engine_.secondaryArmed()))
+            return {};
+        if(wired){
+            data->setProperty("returnOrdinal",wired->inputOrdinal);
+            const auto setup=juce::JSON::parse(latencyCheckWiredSetupFile());
+            data->setProperty("wiredInput",setup.getProperty("inputPin",{}));
+            data->setProperty("wiredOutput",setup.getProperty("outputPin",{}));
+            data->setProperty("deviceRtl",setup.getProperty("frames",{}));
+        }
+        juce::String identity;
+        identity<<device->getTypeName()<<"\n"<<device->getName()<<"\n"<<rate<<"\n"<<buffer<<"\n"<<
+            device->getActiveInputChannels().toString(16)<<"\n"<<device->getActiveOutputChannels().toString(16)<<"\n"<<
+            device->getInputChannelNames().joinIntoString("\n")<<"\n"<<device->getOutputChannelNames().joinIntoString("\n")<<"\n"<<
+            juce::String(std::to_string(job.channel))<<"\n"<<path.getProperty("key",{}).toString()<<"\n"<<
+            graph.getProperty("policy",{}).toString()<<"\n"<<graph.getProperty("fingerprint",{}).toString();
+        if(job.physical)identity<<"\nphysical-return\n"<<wired->identity;
+        data->setProperty("signature",juce::SHA256(identity.toRawUTF8(),identity.getNumBytesAsUTF8()).toHexString());
+        return graph;
+    }
+    static juce::String latencyCheckText(const LatencyCheckJob& job,const juce::var& data) {
+        const auto path=data.getProperty("path",{});
+        const auto rate=static_cast<int>(data.getProperty("rate",0));
+        const auto ms=[rate](int n){return juce::String(1000.0*n/rate,2)+" ms";};
+        juce::String report;
+        report<<"ARSONMIX — LATENCY CHECK v1\nBuild "<<ARMIX_BUILD_SOURCE_SHA<<" · "<<
+            juce::Time::getCurrentTime().toISO8601(true)<<"\n"<<data.getProperty("device",{}).toString()<<
+            " · "<<data.getProperty("backend",{}).toString()<<" · "<<rate<<" Hz / "<<
+            static_cast<int>(data.getProperty("buffer",0))<<" frames\n"<<
+            data.getProperty("channel",{}).toString()<<" [CH "<<juce::String(std::to_string(job.channel))<<"] → "<<
+            path.getProperty("name","No admitted destination").toString()<<" · graph "<<
+            juce::String(std::to_string(job.revision))<<"\n"<<data.getProperty("policy",{}).toString()<<"\n";
+        if(!path.isVoid()){
+            const int first=path.getProperty("first",0),last=path.getProperty("last",0);
+            report<<"Graph latency (calculated): "<<first;
+            if(last!=first)report<<"–"<<last;
+            report<<" samples · "<<ms(first);
+            if(last!=first)report<<"–"<<ms(last);
+            report<<"\nFX/PDC earliest: "<<path.getProperty("firstFx",0).toString()<<"/"<<
+                path.getProperty("firstPdc",0).toString()<<" samples";
+            if(last!=first)report<<" · latest: "<<path.getProperty("lastFx",0).toString()<<"/"<<
+                path.getProperty("lastPdc",0).toString()<<" samples";
+            report<<"\n";
+        }
+        const auto rack=data.getProperty("rack",{});
+        if(const auto* fx=rack.getArray())for(const auto& insert:*fx)
+            if(static_cast<int>(insert.getProperty("samples",0))>0)
+                report<<"Source FX: "<<insert.getProperty("name",{}).toString()<<" · "<<
+                    insert.getProperty("samples",0).toString()<<" samples"<<
+                    (static_cast<bool>(insert.getProperty("bypassed",false))?" · aligned bypass":"")<<"\n";
+        if(static_cast<bool>(data.getProperty("unreportedLegacyRack",false)))
+            report<<"Calculated graph excludes latency from the external legacy CH1 rack.\n";
+        const auto driver=data.getProperty("driver",{});
+        if(!driver.isVoid())report<<"Device I/O hint: "<<driver.toString()<<" samples · "<<ms(static_cast<int>(driver))<<"\n";
+        const auto measured=data.getProperty("measured",{});
+        if(!measured.isVoid()){
+            const int median=measured.getProperty("median",0);
+            if(job.physical)
+                report<<"Measured graph + device · pre-rack → MAIN DAC → unused ADC return\n"
+                      <<"Confirmed output pin "<<(static_cast<int>(data.getProperty("wiredOutput",0))+1)<<
+                        " · return pin "<<(static_cast<int>(data.getProperty("wiredInput",0))+1)<<"\n";
+            else report<<"Measured graph · pre-rack → post-"<<path.getProperty("role",{}).toString()<<" (native PCM)\n";
+            report<<measured.getProperty("accepted",0).toString()<<"/"<<LatencyObservation::trials<<
+                " accepted · median "<<median<<" samples / "<<ms(median)<<" · min/max "<<
+                measured.getProperty("minimum",0).toString()<<"/"<<measured.getProperty("maximum",0).toString()<<
+                " samples · Valid\n";
+            if(!measured.getProperty("delta",{}).isVoid())
+                report<<"Compatible previous result: "<<measured.getProperty("previousBuild",{}).toString()<<
+                    " · delta "<<measured.getProperty("delta",0).toString()<<" samples / "<<
+                    ms(static_cast<int>(measured.getProperty("delta",0)))<<"\n";
+        }
+        if(!data.getProperty("deviceRtl",{}).isVoid())
+            report<<"Saved Device RTL (post-render probe): "<<data.getProperty("deviceRtl",0).toString()<<" samples\n";
+        if(!job.physical||measured.isVoid())report<<"Physical graph loop: NOT MEASURED";
+        return report;
+    }
+    void requestLatencyCheck(const juce::var& args,const juce::String& action) {
+        using armix::console::approvedNativeId;
+        LatencyCheckJob job;
+        job.request=args.getProperty("requestId",{}).toString();
+        if(job.request.isEmpty()||job.request.length()>64)return;
+        if(action=="latencyCheckCancel"){
+            if(latencyCheckJob_&&latencyCheckJob_->request==job.request){
+                latencyCheckJob_->cancelled=true;engine_.latencyObservation().cancel();
+            }
+            return;
+        }
+        if(action=="latencyCheckCopy"){
+            if(latencyCheckCopyJob_&&latencyCheckCopyJob_->request==job.request){
+                const auto current=readLatencyCheck(*latencyCheckCopyJob_);
+                if(current.getProperty("signature",{}).toString()!=latencyCheckCopyJob_->signature)
+                    return emitLatencyCheck(job.request,"STALE_COPY","The configuration changed. Reopen Latency Check.");
+                juce::SystemClipboard::copyTextToClipboard(latencyCheckCopyText_);
+                emitLatencyCheck(job.request,"COPIED");
+            }
+            return;
+        }
+        job.key=args.getProperty("key",{}).toString();
+        job.physical=action=="latencyCheckMeasure"&&args.getProperty("physical",{}).isBool()&&
+            static_cast<bool>(args.getProperty("physical",false));
+        if(job.key.length()>25||!approvedNativeId(args.getProperty("deviceEpoch",{}),job.epoch)||
+           !approvedNativeId(args.getProperty("graphRevision",{}),job.revision)||
+           !approvedNativeId(args.getProperty("channelId",{}),job.channel)||
+           !approvedNativeId(args.getProperty("workspaceGeneration",{}),job.workspace))return;
+        auto data=readLatencyCheck(job);
+        if(data.isVoid())return emitLatencyCheck(job.request,"UNAVAILABLE",job.physical?
+            "Graph + device needs the same verified wired MAIN setup, MAIN armed and STREAM disarmed.":
+            "The accepted audio route changed. Reopen Latency Check.");
+        if(action=="latencyCheckRead"){
+            job.key=data.getProperty("path",{}).getProperty("key",{}).toString();
+            job.signature=data.getProperty("signature",{}).toString();
+            latencyCheckCopyJob_=job;latencyCheckCopyText_=latencyCheckText(job,data);
+            return emitLatencyCheck(job.request,"SNAPSHOT",{},data);
+        }
+        if(latencyCheckJob_||loopbackJob_)return emitLatencyCheck(job.request,"UNAVAILABLE","A latency measurement is already running.");
+        const auto path=data.getProperty("path",{});
+        const auto role=path.getProperty("role",{}).toString();
+        if(role!="MAIN"&&role!="MONITOR")return emitLatencyCheck(job.request,"UNAVAILABLE","Graph observation requires a MAIN or MONITOR destination.");
+        if(path.getProperty("first",{})!=path.getProperty("last",{}))
+            return emitLatencyCheck(job.request,"UNAVAILABLE","Multiple arrival times. Use the calculated range for this path.");
+        job.key=path.getProperty("key",{}).toString();
+        job.signature=data.getProperty("signature",{}).toString();
+        job.started=juce::Time::getMillisecondCounter();job.outputMuted=engine_.isOutputMuted();
+        try{
+            const int latest=static_cast<int>(path.getProperty("last",0))+
+                (job.physical?static_cast<int>(data.getProperty("deviceRtl",0)):0);
+            if(!engine_.latencyObservation().start(job.epoch,job.revision,{job.channel},
+                 role=="MONITOR",data.getProperty("rate",0),latest,
+                 job.physical?static_cast<int>(data.getProperty("returnOrdinal",-1)):-1))
+                return emitLatencyCheck(job.request,"UNAVAILABLE","This graph or delay exceeds the supported observation window.");
+        }catch(const std::bad_alloc&){
+            return emitLatencyCheck(job.request,"UNAVAILABLE","Could not allocate the bounded capture.");
+        }
+        latencyCheckJob_=job;
+        emitLatencyCheck(job.request,"CAPTURING","Speak or play a clear signal on the selected strip.");
+    }
+    void serviceLatencyCheck() {
+        if(!latencyCheckJob_)return;
+        const auto& job=*latencyCheckJob_;
+        auto& probe=engine_.latencyObservation();
+        using State=LatencyObservation::State;
+        const auto finish=[this,&job](const juce::String& state,const juce::String& message,
+                                      const juce::var& data={}){
+            emitLatencyCheck(job.request,state,message,data);latencyCheckJob_.reset();
+        };
+        const bool stale=job.cancelled||job.workspace!=workspaceGeneration_||
+            !engine_.nativeTopologyMatches(job.epoch,job.revision)||
+            job.outputMuted!=engine_.isOutputMuted()||deviceApply_.busy()||
+            juce::Time::getMillisecondCounter()-job.started>5000u;
+        if(stale)probe.cancel();
+        if(probe.state()==State::cancelled){
+            (void)probe.take();return finish("ABORTED","Capture stopped or the audio route changed.");
+        }
+        try{
+            if(probe.state()==State::complete){
+                auto capture=probe.take();
+                if(stale)return finish("ABORTED","Capture stopped or the audio route changed.");
+                latencyCheckAnalysis_=std::async(std::launch::async,[pcm=std::move(capture)]{
+                    return LatencyObservation::analyse(pcm);
+                });
+            }
+            if(!latencyCheckAnalysis_.valid()||
+               latencyCheckAnalysis_.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
+            const auto result=latencyCheckAnalysis_.get();
+            auto data=stale?juce::var():readLatencyCheck(job);
+            if(data.getProperty("signature",{}).toString()!=job.signature)
+                return finish("ABORTED","Routing, FX or device configuration changed.");
+            if(juce::String(result.quality)!="Valid")
+                return finish("INCONCLUSIVE",juce::String(result.quality)+" · "+
+                    juce::String(result.accepted)+"/"+juce::String(LatencyObservation::trials)+" accepted");
+            auto value=std::make_unique<juce::DynamicObject>();
+            value->setProperty("accepted",result.accepted);value->setProperty("median",result.median);
+            value->setProperty("minimum",result.minimum);value->setProperty("maximum",result.maximum);
+            value->setProperty("signature",job.signature);value->setProperty("build",ARMIX_BUILD_SOURCE_SHA);
+            const juce::String method=job.physical?"MEASURED_GRAPH_DEVICE_PRE_RACK_V1":"MEASURED_GRAPH_PRE_RACK_V1";
+            value->setProperty("method",method);
+            value->setProperty("physical",job.physical);
+            value->setProperty("channelId",juce::String(std::to_string(job.channel)));
+            value->setProperty("destinationKey",job.key);
+            for(const char* key:{"device","backend","rate","buffer","policy","fingerprint","rack","wiredInput","wiredOutput"})
+                value->setProperty(juce::Identifier(key),data.getProperty(juce::Identifier(key),{}));
+            value->setProperty("timestamp",juce::Time::getCurrentTime().toISO8601(true));
+            const auto file=settingsDirectory().getChildFile("latency-check-v1.json");
+            const auto previous=file.existsAsFile()&&file.getSize()<4096?juce::JSON::parse(file):juce::var();
+            const auto previousMedian=previous.getProperty("median",{});
+            if(previous.getProperty("method",{}).toString()==method&&
+               previous.getProperty("signature",{}).toString()==job.signature&&previousMedian.isInt()&&
+               static_cast<int>(previousMedian)>=0&&static_cast<int>(previousMedian)<=LatencyObservation::maximumDelay){
+                value->setProperty("delta",result.median-static_cast<int>(previousMedian));
+                value->setProperty("previousBuild",previous.getProperty("build",{}));
+            }else if(!previous.isVoid())value->setProperty("previousIncompatible",true);
+            const juce::var measured(value.release());
+            data.getDynamicObject()->setProperty("measured",measured);
+            (void)file.replaceWithText(juce::JSON::toString(measured,true));
+            latencyCheckCopyJob_=job;latencyCheckCopyText_=latencyCheckText(job,data);
+            juce::SystemClipboard::copyTextToClipboard(latencyCheckCopyText_);
+            finish("MEASURED",job.physical?"Measured graph + device result copied.":"Measured graph result copied.",data);
+        }catch(const std::exception&){
+            finish("ABORTED","Could not complete bounded PCM analysis.");
+        }
+    }
+
     static juce::File loopbackCalibrationFile(const juce::String& identity)
     {
         const juce::SHA256 digest(identity.toRawUTF8(),identity.getNumBytesAsUTF8());
@@ -5098,6 +5373,8 @@ private:
     {
         const auto id=args.getProperty("requestId",{}).toString();
         if (id.isEmpty() || id.length()>64) return;
+        if(measure&&latencyCheckJob_)
+            return emitLoopback(id,"UNKNOWN","Finish or cancel the graph observation first.");
         if (loopbackJob_)
             return emitLoopback(id,"UNKNOWN","A round-trip measurement is already in progress.");
         const auto inputValue=args.getProperty("inputPin",-1);
@@ -5191,10 +5468,13 @@ private:
             record->setProperty("frames",result.frames);
             record->setProperty("rate",job.rate);
             record->setProperty("confidence",result.confidence);
+            record->setProperty("inputPin",job.input);
+            record->setProperty("outputPin",job.output);
             const juce::var saved(record.release());
             const auto file=loopbackCalibrationFile(job.identity);
             const bool written=file.getParentDirectory().createDirectory().wasOk() &&
                 file.replaceWithText(juce::JSON::toString(saved,true));
+            if(written)(void)latencyCheckWiredSetupFile().replaceWithText(juce::JSON::toString(saved,true));
             finish("MEASURED_LOOPBACK",written ?
                 "Saved for these ASIO pins · FX excluded" : "Measured · calibration file could not be saved",saved);
         } catch (const std::exception&) {
@@ -10495,6 +10775,9 @@ private:
         }
         if(action=="fxRackFile")return chooseFxRackFile(args);
         if(action=="fxRackFileReadback")return readFxRackFileResult(args);
+        if(action=="latencyCheckRead"||action=="latencyCheckCopy"||
+           action=="latencyCheckMeasure"||action=="latencyCheckCancel")
+            return requestLatencyCheck(args,action);
         if(action=="floatingBuiltinOpen")return; // retired: built-in FX stays in ONE mixer WebView
         if (action=="audioLoopbackRead" || action=="audioLoopbackMeasure") {
             if (!deviceApply_.busy())
@@ -16333,6 +16616,7 @@ private:
         serviceSecondaryInventory();
         (void)persistSecondaryPreference();
         servicePhysicalLoopback();
+        serviceLatencyCheck();
         // Always disabled unless the user explicitly starts a bounded trace.
         const bool timing = guiPerf_.active;
         const double tickStart = timing ? juce::Time::getMillisecondCounterHiRes() : 0.0;

@@ -557,6 +557,12 @@ static void verifyKeyControlMonitorPdc(){
         assert(summary.valid&&summary.mainBeforeAlignment==delay);
         assert(summary.mainEarliestSamples==mainMicLatency);
         assert(summary.monitorOutputSamples==monitorLatency);
+        const auto micPaths=pub.latencyPaths(71,1,mic);
+        const auto micMain=std::find_if(micPaths.begin(),micPaths.end(),[main](const auto& path){
+            return path.destination==main&&!path.direct;
+        });
+        assert(micMain!=micPaths.end()&&micMain->earliest.fx==micFxLatency&&
+               micMain->earliest.total()==mainMicLatency);
         std::array<float,block> a{},ar{},b{},br{},l{},r{},ml{},mr{};
         const float* pins[]{a.data(),ar.data(),b.data(),br.data()};
         int time=0;
@@ -859,7 +865,106 @@ static void verifyMultiSourceLiveFirstDownstream() {
     }
 }
 
+static void verifyLatencyCheckObservation(){
+    using Observation=GraphLatencyObservation;
+    for(const int delay:{0,1,63,256,1408,5708}){
+        DynamicChannelRoster roster;
+        ChannelEdit source;source.kind=ChannelEdit::Kind::add;
+        source.role=ChannelRole::input;source.format=ProcessingFormat::stereo;
+        source.text="Source";source.connectMainOnCreate=true;
+        ChannelEdit main=source;main.position=1;main.role=ChannelRole::main;
+        main.text="MAIN";main.connectMainOnCreate=false;
+        const std::array edits{source,main};
+        const auto created=roster.edit(0,edits);assert(created.ok());
+        const auto input=created.createdIds[0],sink=created.createdIds[1];
+        struct FX {ChannelId source{};armix::dsp::StereoLatencyDelay delay;};
+        auto fx=std::make_shared<FX>();fx->source=input;assert(fx->delay.prepare(delay));
+        DynamicGraphRequest request;request.physicalInputs=2;request.maxFrames=64;
+        request.sources={{input,0,1,true}};
+        DynamicNativeSessionPublisher publisher{MainLatencyPolicy::liveFirst};
+        DynamicNativeSessionPublisher::FxPlan plan;
+        plan.owner=fx;plan.context=fx.get();plan.deviceEpoch=42;plan.graphRevision=1;
+        plan.latency=+[](void* context,ChannelId channel) noexcept {
+            const auto& state=*static_cast<FX*>(context);
+            return channel==state.source?static_cast<int>(state.delay.samples()):0;
+        };
+        plan.render=+[](void* context,ChannelId channel,float* l,float* r,int n) noexcept {
+            auto& state=*static_cast<FX*>(context);
+            if(channel==state.source)
+                for(int i=0;i<n;++i)state.delay.process(l[i],r[i]);
+        };
+        assert(publisher.commit(roster,request,0,42,42,true,plan).ok());
+        const auto paths=publisher.latencyPaths(42,1,input);
+        assert(paths.size()==1&&paths[0].destination==sink&&paths[0].earliest.fx==delay&&
+               paths[0].earliest.pdc==0&&paths[0].latest.total()==delay);
+        assert(publisher.latencyPaths(42,2,input).empty());
+        auto& observation=publisher.latencyObservation();
+        assert(observation.start(42,1,input,false,48000,delay));
+        assert(!observation.start(42,1,input,false,48000,delay));
+        std::array<float,64> in{},outL{},outR{};
+        const float* physical[]{in.data(),in.data()};
+        std::uint32_t random=0x5b8f3d11;
+        int callbacks=0;
+        while(observation.state()==Observation::State::armed){
+            for(auto& sample:in){
+                random^=random<<13;random^=random>>17;random^=random<<5;
+                sample=(static_cast<int>(random%2048)-1024)/8192.f;
+            }
+            const auto before=allocations;
+            assert(publisher.render(42,physical,2,outL.data(),outR.data(),64,false,
+                [](ChannelId,float*,float*,int) noexcept{}));
+            assert(allocations==before&&++callbacks<2048);
+        }
+        assert(observation.state()==Observation::State::complete);
+        auto pcm=observation.take();
+        const auto measured=Observation::analyse(pcm);
+        assert(std::string_view(measured.quality)=="Valid"&&measured.accepted==5&&
+               measured.median==delay&&measured.minimum==delay&&measured.maximum==delay);
+        if(delay==0){
+            for(auto& n:pcm.pcm[2])n=-n;
+            for(auto& n:pcm.pcm[3])n=-n;
+            assert(std::string_view(Observation::analyse(pcm).quality)=="Valid");
+            for(auto& n:pcm.pcm[2])n=0;
+            for(auto& n:pcm.pcm[3])n=0;
+            assert(Observation::analyse(pcm).accepted==0);
+            pcm.pcm[2][0]=1.f;
+            assert(std::string_view(Observation::analyse(pcm).quality)=="Clipped or invalid PCM");
+            // Simulated raw ADC return, one common sample timeline.
+            assert(observation.start(42,1,input,false,48000,304,1));
+            const float* missing[]{in.data(),nullptr};
+            assert(!observation.begin(42,1,64,missing,2,true));
+            assert(observation.state()==Observation::State::cancelled);
+            (void)observation.take();
+            assert(observation.start(42,1,input,false,48000,304,1));
+            std::array<float,64> reference{},adc{};
+            const float* pins[]{reference.data(),adc.data()};
+            for(std::size_t at=0;observation.state()==Observation::State::armed;at+=64){
+                for(std::size_t i=0;i<64;++i){
+                    reference[i]=at+i<pcm.pcm[0].size()?pcm.pcm[0][at+i]:0.f;
+                    adc[i]=at+i>=304&&at+i-304<pcm.pcm[0].size()?pcm.pcm[0][at+i-304]:0.f;
+                }
+                assert(observation.begin(42,1,64,pins,2,true));
+                observation.reference(input,reference.data(),reference.data());
+                observation.finish(true,nullptr,nullptr,nullptr,nullptr);
+            }
+            const auto wired=Observation::analyse(observation.take());
+            assert(std::string_view(wired.quality)=="Valid"&&wired.median==304&&wired.accepted==5);
+        }
+        assert(observation.start(42,1,input,false,48000,delay));
+        observation.cancel();
+        assert(observation.state()==Observation::State::cancelled);
+        (void)observation.take();
+        assert(observation.start(42,2,input,false,48000,delay));
+        assert(publisher.render(42,physical,2,outL.data(),outR.data(),64,false,
+            [](ChannelId,float*,float*,int) noexcept{}));
+        assert(observation.state()==Observation::State::cancelled);
+        (void)observation.take();
+    }
+    std::puts("LATENCY_CHECK_REAL_PCM_0_1_63_256_1408_5708_NO_ALLOC_CANCEL_PASS");
+}
+
 int main(){
+    verifyLatencyCheckObservation();
     verifyMultiSourceLiveFirstDownstream();
     verifyLiveFirstMainPhase();
     verifyIndependentDirectOutputPdc();

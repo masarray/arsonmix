@@ -54,6 +54,38 @@ def verify_workspace_restore(browser, out):
     g['destinations']=[{k:row[k] for k in ('id','role','name')} for row in g['channels']]
     state['mixerSession'].update(channels=copy.deepcopy(g['channels']),main={'db':-60,'mute':False})
     emit(page,'arMixConsoleSnapshot',state)
+    strip=page.locator("#tracks .strip .strip-identity-top").first
+    strip.click(button="right")
+    page.get_by_role("menuitem",name="Latency Check").click()
+    card=page.get_by_role("dialog",name="Latency Check")
+    assert card.is_visible()
+    request=page.evaluate("""()=>window.__events.map(e=>e.payload)
+        .filter(p=>p?.action?.startsWith('latencyCheck')).at(-1)""")
+    assert request['action']=="latencyCheckRead" and request['channelId']==rows[0]['id']
+    main=dict(key="15",name="MAIN",role="MAIN",first=0,last=0,firstFx=0,firstPdc=0)
+    bus=dict(key="20",name="BUS",role="BUS",first=256,last=256,firstFx=0,firstPdc=256)
+    data=dict(channel="CH 01",paths=[main,bus],path=main,rack=[],
+              device="ASIO Fixture",rate=48000,buffer=64,driver=304)
+    emit(page,"arMixLatencyCheck",dict(requestId=request['requestId'],state="SNAPSHOT",data=data))
+    assert "Graph latency · 0.00 ms" in card.inner_text()
+    assert card.locator("[data-latency-path]").is_visible()
+    card.get_by_role("button",name="Copy Result").click()
+    assert page.evaluate("()=>window.__events.at(-1).payload.action")=="latencyCheckCopy"
+    card.get_by_label("Destination").select_option("20")
+    read_bus=page.evaluate("()=>window.__events.at(-1).payload")
+    assert read_bus['action']=="latencyCheckRead" and read_bus['key']=="20"
+    emit(page,"arMixLatencyCheck",dict(requestId=read_bus['requestId'],state="SNAPSHOT",data={**data,'path':bus}))
+    assert card.get_by_role("button",name="Measure & Copy").is_disabled()
+    card.get_by_label("Destination").select_option("15")
+    read_main=page.evaluate("()=>window.__events.at(-1).payload")
+    emit(page,"arMixLatencyCheck",dict(requestId=read_main['requestId'],state="SNAPSHOT",data=data))
+    card.get_by_role("button",name="Measure & Copy").click()
+    measure=page.evaluate("()=>window.__events.at(-1).payload")
+    assert measure['action']=="latencyCheckMeasure" and measure['key']=="15"
+    emit(page,"arMixLatencyCheck",dict(requestId=measure['requestId'],state="CAPTURING",message="Observing"))
+    page.keyboard.press("Escape")
+    assert not card.is_visible()
+    assert page.evaluate("()=>window.__events.at(-1).payload.action")=="latencyCheckCancel"
     bank=page.locator('#bankSelect')
     assert bank.locator('option').count()>1
     previous_bank=str(bank.locator('option').count()-1)

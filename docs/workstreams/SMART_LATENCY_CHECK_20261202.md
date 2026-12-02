@@ -1,0 +1,9 @@
+# Smart Latency Check
+
+On the native mixer, right-click a strip identity and choose **Latency Check**. The card reads the accepted graph once, lists reachable destinations, and copies the displayed result only on request. Graph totals use prepared WIRE and terminal delay rings and the rack delays already admitted by the PDC planner. The boundary is the selected strip just before its rack, after local input alignment and gain. A range represents different arrivals along the selected path. Driver input/output hints remain separate.
+
+**Measure & Copy** observes the actual selected signal while the operator speaks or plays it. The reference is pre-rack and the destination is post-graph MAIN or MONITOR, before the host output ramp. Five bounded correlation windows use the same sample clock. Low signal, clipping, ambiguous peaks, route changes and cancellation produce no valid measurement and no automatic copy. BUS and direct OUT currently expose prepared delays only.
+
+**Device RTL** uses the existing Audio I/O wired calibration. Its probe is emitted after render. **Graph + device via wired return** becomes selectable after a successful compatible wired calibration on an unused physical return and an actual MAIN pin. This observation traces pre-rack PCM through MAIN, the DAC, cable and spare ADC return. It uses the existing signal, with MAIN already authorized and STREAM disarmed. Virtual loopback labels are ineligible. Missing or incoherent return PCM remains inconclusive. The boundary does not include the original source ADC.
+
+A single local record retains the latest valid measurement. A/B uses matching boundaries, device/pin configuration, rate, buffer, graph and installed/bypass FX metadata across builds. Graph + device measurements and Device RTL are distinct. The raw captured audio is transient and is neither written nor copied.
