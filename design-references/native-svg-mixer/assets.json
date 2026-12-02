@@ -1,0 +1,32 @@
+{
+  "sourceCommit": "2385a6e4ff6f24c8fe5a444c5357f85502889ec0",
+  "assets": {
+    "keys": {
+      "path": "site/preview-buttons/assets/mixer-keys-thin-flat-v9-approved-off-shadow-57x30.png",
+      "gitBlob": "ad6382ec1c4fa71a2f72cf0f23effcb2d750d44b"
+    },
+    "pfl": {
+      "path": "site/preview-buttons/assets/mixer-keys-thin-flat-v9-pfl-font-matched-57x30.png",
+      "gitBlob": "1c3174d26f569c3b1e9ae900c14d3110f8da756c"
+    },
+    "gain": {
+      "path": "site/preview-v2/assets/mixer-gain-knob-brushed-steel.png",
+      "gitBlob": "7bae3ba396c9c952d7e549e7236bf4ece257d147"
+    },
+    "silver": {
+      "path": "site/preview-v2/assets/mixer-hardware-artwork.css",
+      "gitBlob": "c87f1818c38cdba3bc6406b1bcd341a0c6ffecb4",
+      "cssVariable": "--ari-silver"
+    },
+    "rose": {
+      "path": "site/preview-v2/assets/mixer-hardware-artwork.css",
+      "gitBlob": "c87f1818c38cdba3bc6406b1bcd341a0c6ffecb4",
+      "cssVariable": "--ari-rose"
+    },
+    "pan": {
+      "path": "site/preview-v2/assets/mixer-hardware-artwork.css",
+      "gitBlob": "c87f1818c38cdba3bc6406b1bcd341a0c6ffecb4",
+      "cssVariable": "--ari-pan"
+    }
+  }
+}
