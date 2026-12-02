@@ -4064,7 +4064,7 @@
        prev?.device?.outputArmed!==hardware?.device?.outputArmed||
        prev?.graph?.revision!==hardware?.graph?.revision||
        prev?.admitted!==hardware?.admitted||prev?.retained!==hardware?.retained)
-      lastM4Performance=null;
+      {lastM4Performance=null;invalidatePerformanceUI();}
     refreshRealM4Inputs(next);
     const d=next?.device;
     const deviceOpen=Boolean(d?.backend && d.sampleRate>0 &&
@@ -4594,6 +4594,12 @@
   function stopPerformanceUI(){
     if(performanceRequest)backend.emitEvent("arMixAction",{action:"performanceStop",requestId:performanceRequest});
     performanceRequest="";
+  }
+  function invalidatePerformanceUI(){
+    if(!performanceRequest&&!performanceRows.length)return;
+    stopPerformanceUI();performanceRows=[];performanceSelected="";paintPerformanceRows();
+    const note=devicePanel?.querySelector("[data-perf-note]"),summary=devicePanel?.querySelector("[data-perf-summary]");
+    if(note)note.textContent="Configuration changed · restart";if(summary)summary.textContent="—";
   }
   function startPerformanceUI(benchmark=false){
     stopPerformanceUI();
@@ -6881,7 +6887,7 @@
         performanceRows=d.rows;devicePanel.dataset.performanceRate=String(d.config?.rate||0);
         const f=(n,d=1)=>typeof n==="number"&&Number.isFinite(n)?n.toFixed(d):"—";
         const c=d.callback;
-        summary.textContent="CPU "+f(d.cpu)+"% · RAM "+f(d.ram,0)+" MiB · RT "+f(c?.loadPct)+"% · headroom "+f(c?.headroomPct)+"% · P99 "+f(c?.p99Us)+" µs · misses "+f(c?.over,0)+" · "+f(d.seconds)+" s";
+        summary.textContent="App CPU "+f(d.cpu)+"% · System "+f(d.systemCpu)+"% · RAM "+f(d.ram,0)+" MiB · available "+f(d.availableRam,0)+" MiB · RT "+f(c?.loadPct)+"% · headroom "+f(c?.headroomPct)+"% · Avg/P99/peak "+f(c?.avgUs)+"/"+f(c?.p99Us)+"/"+f(c?.peakUs)+" µs · deadline "+f(c?.meanDeadlineUs)+" µs · misses "+f(c?.over,0)+" · "+f(d.seconds)+" s";
         paintPerformanceRows();
       }else if(m.state!=="COLLECTING"){performanceRows=[];paintPerformanceRows();summary.textContent="—";}
       if(!["COLLECTING","OBSERVING"].includes(m.state))performanceRequest="";

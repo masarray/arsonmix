@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 from playwright.sync_api import sync_playwright
 from native_event_fixture import NATIVE_EVENTS
-from approved_native_wire_gain_smoke import snapshot, emit, ack, SOURCE, RECEIVER, MAIN, open_audio_io_command, select_ribbon_workflow, open_menu_category
+from approved_native_wire_gain_smoke import snapshot, emit, ack, SOURCE, RECEIVER, MAIN, open_audio_io_command, open_verified_audio_io, select_ribbon_workflow, open_menu_category
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -89,6 +89,28 @@ def verify_workspace_restore(browser, out):
     page.keyboard.press("Escape")
     assert not card.is_visible()
     assert page.evaluate("()=>window.__events.at(-1).payload.action")=="latencyCheckCancel"
+    open_verified_audio_io(page,state,"performance")
+    perf=page.evaluate("()=>window.__events.map(e=>e.payload).filter(p=>p?.action==='performanceStart').at(-1)")
+    assert perf['workspaceGeneration']=='1'
+    payload=dict(config=dict(rate=48000),seconds=2,cpu=1.5,ram=120,rows=[
+        dict(instance="fixture-a",name="Small FX",channel="CH 01",state="ENABLED",declaredSamples=48,stats=dict(avgUs=2,p99Us=4,peakUs=5,totalUs=20,loadPct=.1)),
+        dict(instance="fixture-b",name="Large FX",channel="CH 02",state="ENABLED",declaredSamples=0,stats=dict(avgUs=8,p99Us=16,peakUs=20,totalUs=80,loadPct=.4)),
+        dict(instance="fixture-c",name="Bypassed FX",channel="CH 03",state="BYPASS_REQUESTED",declaredSamples=0,stats=None)])
+    emit(page,"arMixPerformanceCheck",dict(requestId=perf["requestId"],state="OBSERVING",data=payload))
+    table=page.locator("[data-perf-rows]")
+    assert "Large FX" in table.locator("tr").first.inner_text()
+    assert "—" in table.locator("tr").last.inner_text()
+    page.locator('[data-perf-sort="latency"]').click()
+    assert "Small FX" in table.locator("tr").first.inner_text()
+    page.locator("[data-perf-bench]").click()
+    bench=page.evaluate("()=>window.__events.map(e=>e.payload).filter(p=>p?.action==='performanceBenchmark').at(-1)")
+    assert bench['requestId']!=perf['requestId']
+    emit(page,"arMixPerformanceCheck",dict(requestId=perf["requestId"],state="OBSERVING",data=payload))
+    assert table.locator("tr").count()==0
+    emit(page,"arMixPerformanceCheck",dict(requestId=bench["requestId"],state="COPIED",data=payload))
+    assert "Benchmark report copied" in page.locator("[data-perf-note]").inner_text()
+    page.locator('[data-audio-tab="device"]').click()
+    page.keyboard.press("Escape")
     bank=page.locator('#bankSelect')
     assert bank.locator('option').count()>1
     previous_bank=str(bank.locator('option').count()-1)

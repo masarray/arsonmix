@@ -3558,8 +3558,16 @@ public:
         if(!nativeTopologyMatches(ep,rev)||renderedNativeRevision()!=rev||!nativeAccepted_.fxOwners)return {};
         const auto& bank=*nativeAccepted_.fxOwners;
         juce::Array<juce::var> rows;juce::String identity;
+        for(const auto& input:nativeAccepted_.graph.request.sources)
+            identity<<juce::String(std::to_string(input.id.value))<<"/"<<input.inputL<<"/"<<input.inputR<<"/"<<juce::String(std::to_string(input.deckId))<<"\n";
         for(const auto& channel:nativeAccepted_.graph.roster.channels()){
-            identity<<juce::String(std::to_string(channel.id.value))<<"/"<<juce::String(channel.name)<<"/";
+            identity<<juce::String(std::to_string(channel.id.value))<<"/"<<juce::String(channel.name)<<"/"<<
+                static_cast<int>(channel.role)<<"/"<<static_cast<int>(channel.format)<<"/"<<channel.inputGainLinear<<"/"<<
+                channel.wireSumGainLinear<<"/"<<channel.faderLinear<<"/"<<channel.pan<<"/"<<
+                static_cast<int>(channel.mute)<<"/"<<static_cast<int>(channel.solo)<<"\n";
+            for(const auto& edge:channel.sends)
+                identity<<juce::String(std::to_string(edge.destination.value))<<"/"<<edge.gain<<"/"<<edge.pan<<"/"<<
+                    static_cast<int>(edge.enabled)<<"/"<<static_cast<int>(edge.preFader)<<"\n";
             juce::var mainFirst,mainLast;
             if(paths&&bank.insertCount(channel.id)){
                 for(const auto& path:nativePublisher_.latencyPaths(ep,rev,channel.id))

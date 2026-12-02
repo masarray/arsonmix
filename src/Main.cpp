@@ -5076,7 +5076,22 @@ private:
         juce::var config;
     };
     std::optional<PerformanceJob> performanceJob_;
-    juce::var performanceCpu_,performanceRam_,performanceAvailableRam_;
+    juce::var performanceCpu_,performanceRam_,performanceAvailableRam_,performanceSystemCpu_;
+    std::uint64_t performanceSystemTotal_=0,performanceSystemIdle_=0;
+    juce::var samplePerformanceSystemCpu() noexcept {
+#if defined(_WIN32)
+        FILETIME idle{},kernel{},user{};
+        if(!::GetSystemTimes(&idle,&kernel,&user))return {};
+        const auto count=[](const FILETIME& f){return (static_cast<std::uint64_t>(f.dwHighDateTime)<<32)|f.dwLowDateTime;};
+        const auto total=count(kernel)+count(user),idleCount=count(idle);
+        const auto prior=performanceSystemTotal_,priorIdle=performanceSystemIdle_;
+        performanceSystemTotal_=total;performanceSystemIdle_=idleCount;
+        if(!prior||total<=prior||idleCount<priorIdle||idleCount-priorIdle>total-prior)return {};
+        return juce::var(100.*static_cast<double>((total-prior)-(idleCount-priorIdle))/static_cast<double>(total-prior));
+#else
+        return {};
+#endif
+    }
     void emitPerformance(const juce::String& request,const juce::String& state,const juce::var& data={}) {
         if(!browser_.loaded)return;
         auto v=std::make_unique<juce::DynamicObject>();
@@ -5124,12 +5139,14 @@ private:
         config->setProperty("graphRevision",juce::String(std::to_string(job.revision)));
         config->setProperty("outputMuted",job.muted);
         config->setProperty("parameterFingerprint","UNAVAILABLE");
+        config->setProperty("routingFingerprint",juce::SHA256(job.identity.toRawUTF8(),job.identity.getNumBytesAsUTF8()).toHexString());
         config->setProperty("xrunStart",status.getProperty("backendXrunCount",{}));
         job.config=juce::var(config.release());
         if(!performanceScopeCurrent(job))return emitPerformance(request,"UNAVAILABLE");
         job.token=armix::rt::PerformanceObservation::begin();
         if(!job.token)return emitPerformance(request,"UNAVAILABLE");
         job.started=juce::Time::getMillisecondCounter();
+        performanceSystemTotal_=performanceSystemIdle_=0;performanceSystemCpu_={};
         performanceJob_=std::move(job);emitPerformance(request,"COLLECTING");
     }
     static juce::String performanceReport(const juce::var& data) {
@@ -5139,10 +5156,11 @@ private:
         report<<"Build: "<<cfg.getProperty("version",{}).toString()<<" / "<<cfg.getProperty("build",{}).toString()<<"\nCPU: "<<cfg.getProperty("cpu",{}).toString()<<"\n";
         report<<"Device: "<<cfg.getProperty("driver",{}).toString()<<" / "<<cfg.getProperty("device",{}).toString()<<" · "<<cfg.getProperty("rate",{}).toString()<<" Hz / "<<cfg.getProperty("buffer",{}).toString()<<" frames\n";
         report<<"Capture: "<<cfg.getProperty("inputDevice",{}).toString()<<" · Playback: "<<cfg.getProperty("outputDevice",{}).toString()<<" · masks "<<cfg.getProperty("activeInputMaskHex",{}).toString()<<"/"<<cfg.getProperty("activeOutputMaskHex",{}).toString()<<" · graph "<<cfg.getProperty("graphRevision",{}).toString()<<" · muted "<<cfg.getProperty("outputMuted",{}).toString()<<"\n";
+        report<<"Routing/lease fingerprint: "<<cfg.getProperty("routingFingerprint",{}).toString()<<"\n";
         report<<"Window: "<<fmt(data.getProperty("seconds",{}))<<" s; process CPU/RAM latest 1 Hz samples, not window averages.\n";
-        report<<"Process CPU %: "<<fmt(data.getProperty("cpu",{}))<<" | working set MiB: "<<fmt(data.getProperty("ram",{}))<<" | available system MiB: "<<fmt(data.getProperty("availableRam",{}))<<"\n";
+        report<<"System CPU % (Windows GetSystemTimes processor group): "<<fmt(data.getProperty("systemCpu",{}))<<" | process CPU %: "<<fmt(data.getProperty("cpu",{}))<<" | working set MiB: "<<fmt(data.getProperty("ram",{}))<<" | available system MiB: "<<fmt(data.getProperty("availableRam",{}))<<"\n";
         const auto c=data.getProperty("callback",{});
-        report<<"Callback calls "<<fmt(c.getProperty("calls",{}))<<" | avg/P95/P99/peak us "<<fmt(c.getProperty("avgUs",{}))<<"/"<<fmt(c.getProperty("p95Us",{}))<<"/"<<fmt(c.getProperty("p99Us",{}))<<"/"<<fmt(c.getProperty("peakUs",{}))<<" | RT load % "<<fmt(c.getProperty("loadPct",{}))<<" | deadline misses "<<fmt(c.getProperty("over",{}))<<"\n";
+        report<<"Callback calls "<<fmt(c.getProperty("calls",{}))<<" | avg/P95/P99/peak us "<<fmt(c.getProperty("avgUs",{}))<<"/"<<fmt(c.getProperty("p95Us",{}))<<"/"<<fmt(c.getProperty("p99Us",{}))<<"/"<<fmt(c.getProperty("peakUs",{}))<<" | RT load % "<<fmt(c.getProperty("loadPct",{}))<<" | mean deadline us "<<fmt(c.getProperty("meanDeadlineUs",{}))<<" | headroom % "<<fmt(c.getProperty("headroomPct",{}))<<" | deadline misses "<<fmt(c.getProperty("over",{}))<<"\n";
         report<<"Driver XRuns start/end: "<<fmt(cfg.getProperty("xrunStart",{}))<<"/"<<fmt(data.getProperty("xrunEnd",{}))<<" ("<<cfg.getProperty("backendXrunMeaning",{}).toString()<<")\n";
         report<<"FX | channel | instance | state | calls | avg/P95/P99/peak us | approximate RT budget % | declared samples | channel→MAIN calculated samples | host scratch bytes\n";
         const auto rows=data.getProperty("rows",{});
@@ -5151,7 +5169,7 @@ private:
             report<<row.getProperty("name",{}).toString()<<" | "<<row.getProperty("channel",{}).toString()<<" | "<<row.getProperty("instance",{}).toString()<<" | "<<row.getProperty("state",{}).toString()<<" | "<<fmt(s.getProperty("calls",{}))<<" | "<<fmt(s.getProperty("avgUs",{}))<<"/"<<fmt(s.getProperty("p95Us",{}))<<"/"<<fmt(s.getProperty("p99Us",{}))<<"/"<<fmt(s.getProperty("peakUs",{}))<<" | "<<fmt(s.getProperty("loadPct",{}))<<" | "<<row.getProperty("declaredSamples",{}).toString()<<" | "<<fmt(row.getProperty("mainFirst",{}))<<"–"<<fmt(row.getProperty("mainLast",{}))<<" | "<<fmt(row.getProperty("hostScratchBytes",{}))<<"\n";
         }
         if(bool(data.getProperty("legacyExternalUnsupported",false)))report<<"Legacy external rack per-instance coverage UNAVAILABLE.\n";
-        report<<"Percentiles are conservative bucket ceilings. Host processBlock inclusive elapsed, not worker CPU; snapshots are not simultaneous, never sum rows as callback load. Bypass may still process; no samples means unavailable. System CPU/GPU/per-plugin memory and worker CPU unsupported. Path samples are pre-rack to MAIN, not incremental FX latency. Parameter fingerprint unavailable; A/B compatibility not asserted.\n";
+        report<<"Percentiles are conservative bucket ceilings. Host processBlock inclusive elapsed, not worker CPU; snapshots are not simultaneous, never sum rows as callback load. Bypass may still process; no samples means unavailable. GPU/per-plugin memory and worker CPU unsupported. Path samples are pre-rack to MAIN, not incremental FX latency. Parameter fingerprint unavailable; A/B compatibility not asserted.\n";
         return report;
     }
     void servicePerformance(const juce::var& state) {
@@ -5173,6 +5191,8 @@ private:
         if(auto* c=callback.getDynamicObject();c&&budget>0.){
             const double load=100.*static_cast<double>(callback.getProperty("totalUs",0.))/budget;
             c->setProperty("loadPct",load);c->setProperty("headroomPct",100.-load);
+            const double calls=static_cast<double>(callback.getProperty("calls",0.));
+            if(calls>0.)c->setProperty("meanDeadlineUs",budget/calls);
         }
         auto rows=data.getProperty("rows",{});
         if(auto* list=rows.getArray()){
@@ -5188,7 +5208,7 @@ private:
         }
         obj->setProperty("rows",rows);obj->setProperty("config",job.config);
         obj->setProperty("callback",callback);obj->setProperty("seconds",elapsed/1000.);
-        obj->setProperty("cpu",performanceCpu_);obj->setProperty("ram",performanceRam_);
+        obj->setProperty("cpu",performanceCpu_);obj->setProperty("systemCpu",performanceSystemCpu_);obj->setProperty("ram",performanceRam_);
         obj->setProperty("availableRam",performanceAvailableRam_);obj->setProperty("xrunEnd",state.getProperty("backendXrunCount",{}));
         if(done){
             const auto request=job.request;const bool copy=job.benchmark&&!callback.isVoid();
@@ -17275,6 +17295,7 @@ private:
                                  static_cast<int> (timerTicks_ / 12));
             const auto cpu = sampleFooterHostCpuPercent();
             performanceCpu_=cpu;
+            if(performanceJob_)performanceSystemCpu_=samplePerformanceSystemCpu();
             performanceRam_=evidence.memory.processAvailable?juce::var(static_cast<double>(evidence.memory.processWorkingSetMiB)):juce::var{};
             performanceAvailableRam_=evidence.memory.systemAvailable?juce::var(static_cast<double>(evidence.memory.availablePhysicalMiB)):juce::var{};
             if (!cpu.isVoid())
