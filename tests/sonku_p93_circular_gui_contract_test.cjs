@@ -133,7 +133,7 @@ assert.equal(tx.state().events,3);
 assert.match(source,/picker\.value==="orbitStage"&&!p99Capable/);
 assert.match(source,/root\.dataset\.fxState==="on"/);
 assert.match(source,/if\(previous!==state\)/);
-assert.match(css,/\.mx-sonku \.sk-space-panel\{display:grid/);
+assert(css.includes(".skv12-module{display:flex"));
 assert.match(source,/current\.track\.slotBypass\[current\.slot\]/);
 // Actual production draw function, not a duplicate geometry algorithm.
 const draw=between("function paintAz(","// rAF is a VISUAL");

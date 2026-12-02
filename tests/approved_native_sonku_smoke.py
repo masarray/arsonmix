@@ -146,96 +146,23 @@ def exercise(browser,out,width,height):
         "Missing native FX rack bypass readback must NOT fake power ON")
     assert editor.locator("#skPreset").is_disabled(),(
         "Old schema v2 must NOT offer P9.1+P9.2 factory scenes")
-    assert editor.locator("#skMap .sk-speaker-shell").count()==2
-    assert editor.locator("#skMap ellipse#skOrbitRail").count()==1
-    assert editor.locator("#skMap #skFarArc, #skMap #skNearArc").count()==0
-
-    # Exactly one painted ellipse; only far silhouette subtracts alpha.
-    assert page.evaluate("""() => {
-      const map=document.querySelector('#skMap');
-      const rail=map.querySelector('#skOrbitRail');
-      const art=map.querySelector('#skListenerArt');
-      const near=map.querySelector('#skNearSources');
-      return Boolean((art.compareDocumentPosition(rail)&Node.DOCUMENT_POSITION_FOLLOWING) &&
-                     (rail.compareDocumentPosition(near)&Node.DOCUMENT_POSITION_FOLLOWING) &&
-                     rail.getAttribute('rx')==='148' && rail.getAttribute('ry')==='83' &&
-                     rail.getAttribute('mask')==='url(#skRailOcclusion)' &&
-                     rail.getAttribute('stroke-width')==='1.15' &&
-                     !map.querySelector('use[href="#skOrbitRail"]') &&
-                     getComputedStyle(map.querySelector('#skGlass')).display!=='none');
-    }"""), "Single-pass rail / optical stack incorrect"
-    assert editor.locator("#skRenderMode, .sk-control-title, .sk-guide").count()==0
+    assert editor.locator("#skMap .sk-src").count()==2
+    assert editor.locator("#skMap svg, #skOrbitRail").count()==0
     assert editor.locator(".sk-stage .sk-rotary-grid .sk-dial").count()==4
-    assert editor.locator(".sk-dial-cap").first.evaluate(
-        """n=>getComputedStyle(n).backgroundImage.includes('mixer-gain-knob-brushed-steel.png')""")
-    assert page.evaluate("""async()=>{const im=new Image();
-      im.src='assets/mixer-gain-knob-brushed-steel.png';
-      await im.decode();return im.naturalWidth>0&&im.naturalHeight>0;
-    }"""),"Shared metal PNG missing from compiled bundle"
-    assert editor.locator("#skMap .sk-glass").get_attribute("pointer-events")=="none"
-    # Both cabinets have one material and the L/R labels retain identity.
-    # Chassis texture is decoded once and visible through both transparent decks.
+    assert editor.locator("#skListenerArt").get_attribute("data-orientation")=="front-up-rear"
+    assert editor.locator("#skListenerArt").get_attribute("src")=="assets/sonku-v12-listener-preview.png"
     assert editor.evaluate("""async n=>{
-      const im=new Image();im.src='assets/geq31-brushed-metal.jpg';await im.decode();
-      const cs=el=>getComputedStyle(el);
-      const sources=[...n.querySelectorAll('.sk-src')];
-      const shells=sources.map(el=>cs(el.querySelector('.sk-speaker-shell')).stroke);
-      const labels=sources.map(el=>cs(el.querySelector('.sk-speaker-label')).fill);
-      return im.naturalWidth>0 && cs(n).backgroundImage.includes('geq31-brushed-metal.jpg') &&
-        ['.sk-stage','.sk-controls'].every(sel=>cs(n.querySelector(sel)).backgroundImage==='none' &&
-          cs(n.querySelector(sel)).backgroundColor==='rgba(0, 0, 0, 0)') &&
-        shells.length===2 && shells[0]===shells[1] &&
-        labels[0]===labels[1] &&
-        sources[0].querySelector('.sk-tether').getAttribute('stroke')===
-          sources[1].querySelector('.sk-tether').getAttribute('stroke');
-    }"""),"Brushed chassis or unified speaker material missing"
-    # Each moving speaker is depth-sorted against the listener alpha silhouette.
-    assert page.evaluate("""() => {
-      const map=document.querySelector('#skMap');
-      const far=map.querySelector('#skFarSources');
-      const art=map.querySelector('#skListenerArt');
-      const near=map.querySelector('#skNearSources');
-      const rail=map.querySelector('#skOrbitRail');
-      const glass=map.querySelector('.sk-glass');
-      return Boolean((art.compareDocumentPosition(rail)&Node.DOCUMENT_POSITION_FOLLOWING) &&
-                     (rail.compareDocumentPosition(far)&Node.DOCUMENT_POSITION_FOLLOWING) &&
-                     (far.compareDocumentPosition(near)&Node.DOCUMENT_POSITION_FOLLOWING) &&
-                     (near.compareDocumentPosition(glass)&Node.DOCUMENT_POSITION_FOLLOWING) &&
-                     far.getAttribute('mask')==='url(#skFarSpeakerOcclusion)' &&
-                     !near.hasAttribute('mask') &&
-                     [...map.querySelectorAll('.sk-src')].every(n=>getComputedStyle(n).opacity==='1'));
-    }"""),"Opaque speaker cabinets must cover the rail and respect listener occlusion"
-    # Every rotation input remains an accessible native range, wrapped in
-    # a tactile rotary shell: no browser PCM, no fake processed state.
-    assert editor.locator(".sk-rotary-grid .sk-dial").count()==4
+      const assets=['brushed-graphite.jpg','fastener.svg','PAN-SLIDER.png','room-3d.png','listener-preview.png','speaker-approved.png','knob.png'];
+      for(const name of assets){const im=new Image();im.src='assets/sonku-v12-'+name;await im.decode();if(!im.naturalWidth)return false;}
+      const map=n.querySelector('#skMap'),box=map.getBoundingClientRect();
+      return Math.abs(box.width/box.height-16/9)<.02 &&
+        getComputedStyle(n.querySelector('#skListenerArt')).zIndex==='3' &&
+        [...map.querySelectorAll('.sk-src')].every(x=>x.parentElement===map) &&
+        getComputedStyle(n.querySelector('.skv12-face')).backgroundImage.includes('sonku-v12-brushed-graphite.jpg');
+    }"""),"V12 bundled assets or optical stack incorrect"
     for knob in ("skSpeed","skSpread","skHeadYaw","skTrim"):
         assert editor.locator("#"+knob).get_attribute("type")=="range"
         assert editor.locator("#"+knob).evaluate("(n)=>n.closest('.sk-dial')!==null")
-    art=editor.locator("#skListenerArt")
-    assert art.count()==1 and art.get_attribute("data-orientation")=="front-up-rear"
-    assert art.get_attribute("href")=="assets/sonku-listener-top.png"
-    # The rear-view alpha PNG must actually resolve in the BUILT
-    # native /preview/ bundle, as the true-color RGBA asset.
-    assert page.evaluate("""async () => new Promise(resolve => {
-       const image=document.querySelector('#skListenerArt');
-       const href=image.getAttribute('href');
-       // file:// origins prohibit fetch(); SVG images still resolve from
-       // the compiled GUI resource. Exercise actual Image.decode instead.
-       const im=new Image();
-       im.onload=()=>resolve(im.naturalWidth===512&&im.naturalHeight===512);
-       im.onerror=()=>resolve(false);
-       im.src=href;
-    })"""),"Rear-view transparent PNG missing from native GUI bundle"
-    # SVG <text> is not HTML text: Chromium 158 no longer exposes usable
-    # HTMLElement.innerText for these nodes. Read SVG textContent and verify
-    # the actual anchors, so front/rear cannot silently flip in the GUI.
-    direction=editor.locator("#skMap .sk-direction")
-    labels=direction.evaluate_all(
-        "(nodes)=>nodes.map(n=>({text:n.textContent.trim(),x:Number(n.getAttribute('x')),y:Number(n.getAttribute('y'))}))")
-    assert [x["text"] for x in labels]==["FRONT","REAR","LEFT","RIGHT"],labels
-    assert labels[0]["y"]<60 and labels[1]["y"]>290,labels
-    assert labels[2]["x"]<50 and labels[3]["x"]>300,labels
-    assert editor.locator("#skListenerArt").get_attribute("pointer-events")=="none"
     assert editor.locator("#skMotion").inner_text()=="ORBIT"
     assert editor.locator("#skDirection").inner_text()=="CLOCKWISE"
     assert editor.locator("#skMode").text_content()=="NATIVE HRTF"
@@ -301,7 +228,8 @@ def exercise(browser,out,width,height):
         "requestId":command["requestId"],"status":"APPLIED"})
     accepted_snapshot(page,state,{**SETTINGS,"moving":False,"startAzimuthDegrees":127.0},
         applied=command["requestId"])
-    assert editor.locator("#skMotion").inner_text()=="STATIC"
+    assert editor.locator("#skMotion").inner_text()=="ORBIT"
+    assert editor.locator("#skMotion").get_attribute("aria-pressed")=="false"
     assert int(editor.locator("#skMap [aria-valuenow]").first.get_attribute("aria-valuenow"))==round(127-SETTINGS["stereoSpreadDegrees"]/2)
     assert "ACCEPTED" in editor.locator("#skHint").inner_text()
     # Verify native HRTF azimuth is unchanged while screen orientation
@@ -319,47 +247,34 @@ def exercise(browser,out,width,height):
           vx:Number(n.dataset.visualX),vy:Number(n.dataset.visualY),
           value:Number(n.getAttribute('aria-valuenow')),
           layer:n.parentElement.id,depth:n.dataset.depth,
-          scale:Number(n.getAttribute('transform').match(/scale\(([^)]+)\)/)?.[1]||0),
-          shade:Number(n.querySelector('.sk-speaker-shade').getAttribute('opacity')),
+          scale:new DOMMatrixReadOnly(getComputedStyle(n).transform).a,
+          z:Number(getComputedStyle(n).zIndex),
           opacity:Number(getComputedStyle(n).opacity)}))""")
         assert len(data)==2 and data[0]["value"]==data[1]["value"]==degrees,data
         assert abs(data[0]["ax"]-data[1]["ax"])<.01,data
         assert abs(data[0]["ay"]-data[1]["ay"])<.01,data
-        separation=((data[0]["vx"]-data[1]["vx"])**2+
-                    (data[0]["vy"]-data[1]["vy"])**2)**.5
-        assert separation>=44,("Two studio speakers overlap at zero spread",data)
-        # Independent painter planes alter only visual depth, never HRIR azimuth.
-        if degrees in (0,180):
-            expected="skFarSources" if degrees==0 else "skNearSources"
-            assert data[0]["layer"]==data[1]["layer"]==expected,(degrees,data)
+        scale=(data[0]["scale"]+data[1]["scale"])/2
+        assert (abs(data[0]["vx"]-data[1]["vx"])>=42*scale-.02 or
+                abs(data[0]["vy"]-data[1]["vy"])>=64.64*scale-.02),data
+        assert all(n["layer"]=="skMap" for n in data),data
         return data[0]["ax"],data[0]["ay"],data[0]
-    x,y,front=pose(0);assert abs(x-200)<1 and y<100,("FRONT",x,y)
+    x,y,front=pose(0);assert abs(x-280)<1 and abs(y-(171-64/1.22))<1,("FRONT",x,y)
     editor.locator("#skMap").screenshot(path=f"arsonmix-sonku-editor-front-depth-{width}.png")
-    x,y,right=pose(90);assert x>335 and abs(y-174)<1,("RIGHT",x,y)
-    x,y,rear=pose(180);assert abs(x-200)<1 and y>245,("REAR",x,y)
+    x,y,right=pose(90);assert abs(x-468)<1 and abs(y-171)<1,("RIGHT",x,y)
+    x,y,rear=pose(180);assert abs(x-280)<1 and abs(y-(171+64/.78))<1,("REAR",x,y)
     editor.locator("#skMap").screenshot(path=f"arsonmix-sonku-editor-rear-depth-{width}.png")
-    x,y,left=pose(-90);assert x<60 and abs(y-174)<1,("LEFT",x,y)
-    # Approved top-rear oblique perspective: full 360° azimuth with an SVG
-    # ellipse, not a flattened physical/acoustic source orbit.
-    for x,y in ((200,91),(348,174),(200,257),(52,174)):
-        assert abs(((x-200)/148)**2+((y-174)/83)**2-1)<.001
-    assert editor.locator(".sk-controls > .sk-space-panel").count()==1,(
-        "SPACE has one owner on the right; primary dials occupy the LCD deck")
+    x,y,left=pose(-90);assert abs(x-92)<1 and abs(y-171)<1,("LEFT",x,y)
+    assert editor.locator(".sk-controls > .sk-space-panel").count()==1
     assert editor.locator("#skPreset").count()==1
     assert editor.locator("#skPower.armix-builtin-fx-power").count()==1
     assert front["depth"]=="far" and rear["depth"]=="near"
-    assert front["scale"]<right["scale"]<rear["scale"],(front,right,rear)
-    assert rear["scale"]-front["scale"]>=.39,(front,rear)
-    assert front["shade"]>rear["shade"],(front,rear)
-    assert front["opacity"]==right["opacity"]==rear["opacity"]==1,(front,right,rear)
-    # At the edge-on horizons: layer swaps while 3D scaling remains continuous.
+    assert front["scale"]<right["scale"]<rear["scale"]
+    assert front["z"]<3<rear["z"]
     _,_,far_side=pose(89)
     _,_,near_side=pose(91)
     assert far_side["depth"]=="far" and near_side["depth"]=="near"
-    assert far_side["layer"]=="skFarSources" and near_side["layer"]=="skNearSources"
-    assert abs(far_side["scale"]-near_side["scale"])<.02,(far_side,near_side)
-    assert abs(far_side["shade"]-near_side["shade"])<.02,(far_side,near_side)
-    assert far_side["opacity"]==near_side["opacity"]==1,(far_side,near_side)
+    assert far_side["layer"]==near_side["layer"]=="skMap"
+    assert abs(far_side["scale"]-near_side["scale"])<.02
     # L and R belong to independent near/far planes when they straddle 90°.
     # Native control snapshots are request-correlated; allow a fresh read
     # instead of reusing the previous consumed requestId (rejected as stale).
@@ -387,9 +302,8 @@ def exercise(browser,out,width,height):
     assert svg
     def screen(x,y):
         return tuple(editor.locator("#skMap").evaluate("""(map,xy)=>{
-            const p=map.createSVGPoint();p.x=xy[0];p.y=xy[1];
-            const screen=p.matrixTransform(map.getScreenCTM());
-            return [screen.x,screen.y];
+            const b=map.getBoundingClientRect();
+            return [b.left+xy[0]*b.width/560,b.top+xy[1]*b.height/315];
         }""",[x,y]))
 
     # SVG speaker movement must affect the JUCE PCM route BEFORE mouseup.
@@ -397,7 +311,12 @@ def exercise(browser,out,width,height):
     source=editor.locator('.sk-src[data-index="0"]')
     sx,sy=screen(float(source.get_attribute("data-visual-x")),
                  float(source.get_attribute("data-visual-y")))
-    ex,ey=screen(200,91)
+    import math
+    vx,vy=float(source.get_attribute("data-visual-x")),float(source.get_attribute("data-visual-y"))
+    pointer_angle=math.degrees(math.atan2((vx-280)/188,-(vy-171)/64))
+    offset=((-90-pointer_angle+180)%360)-180
+    a=math.radians(-offset)
+    ex,ey=screen(280+188*math.sin(a),171-64*math.cos(a))
     before=command_count()
     page.mouse.move(sx,sy)
     page.mouse.down()
@@ -711,7 +630,7 @@ def exercise(browser,out,width,height):
             sweep:parseFloat(cs.getPropertyValue('--sk-sweep')),
             needle:Math.atan2(m.b,m.a)*180/Math.PI,
             duration:needle.transitionDuration,
-            gradient:track.backgroundImage};
+            lit:[...d.querySelectorAll('.skv12-led-segment')].map((e,i)=>e.classList.contains('skv12-lit')?i:-1).filter(i=>i>=0)};
         }""")
         sweep=135+value*.75
         assert arc["bipolar"] and abs(arc["sweep"]-sweep)<.011,arc
@@ -719,10 +638,8 @@ def exercise(browser,out,width,height):
         assert abs(arc["end"]-max(135,sweep))<.011,arc
         assert abs(arc["needle"]-(sweep-135))<.02,arc
         assert arc["duration"]=="0s",arc
-        # Verify the actually computed paint, not merely custom properties.
-        import re
-        stops=re.findall(r"rgb\(121, 198, 209\) ([0-9.]+)deg",arc["gradient"])
-        assert len(stops)==2 and abs(float(stops[0])-arc["start"])<.011 and abs(float(stops[1])-arc["end"])<.011,arc
+        idx=round((value+180)/360*20)
+        assert arc["lit"]==list(range(min(10,idx),max(10,idx)+1)),arc
     for value in (-180,-90,0,90,180):
         before=command_count()
         yaw.evaluate("""(n,v)=>{n.value=String(v);n.dispatchEvent(new Event('input',{bubbles:true}));}""",value)
@@ -847,29 +764,33 @@ def exercise(browser,out,width,height):
     def native_layout():
         return editor.evaluate("""n=>{
           const box=n.getBoundingClientRect(),head=n.querySelector('.sk-head');
-          const map=n.querySelector('#skMap'),m=map.getScreenCTM(),p=map.createSVGPoint();
-          p.x=348;p.y=174;
-          const back=p.matrixTransform(m).matrixTransform(m.inverse());
+          const map=n.querySelector('#skMap'),b=map.getBoundingClientRect();
           return {width:box.width,scroll:n.scrollWidth,client:n.clientWidth,
             headScroll:head.scrollWidth,headClient:head.clientWidth,
             mapWidth:map.getBoundingClientRect().width,mapHeight:map.getBoundingClientRect().height,
             columns:getComputedStyle(n.querySelector('.sk-content')).gridTemplateColumns,
             spaceColumns:getComputedStyle(n.querySelector('.sk-space-panel')).gridTemplateColumns,
-            roundTrip:Math.hypot(back.x-348,back.y-174)};
+            roundTrip:Math.abs(b.width/b.height-16/9)};
         }""")
+    before=command_count()
+    editor.locator('[data-size-mode="small"]').click()
+    assert abs(editor.bounding_box()["width"]-720)<2
+    editor.locator('[data-size-mode="large"]').click()
+    assert abs(editor.bounding_box()["width"]-900)<2
+    assert command_count()==before,"Size switch must not edit DSP"
     baseline=native_layout()
     for viewport in ({"width":680,"height":740},{"width":390,"height":740}):
         page.set_viewport_size(viewport)
         page.wait_for_timeout(100)
         layout=native_layout()
-        assert abs(layout["width"]-790)<2,layout
+        assert abs(layout["width"]-900)<2,layout
         assert layout["scroll"]<=layout["client"]+1,layout
         assert layout["headScroll"]<=layout["headClient"]+1,layout
         assert layout["columns"]==baseline["columns"],layout
         assert layout["spaceColumns"]==baseline["spaceColumns"],layout
         assert abs(layout["mapWidth"]-baseline["mapWidth"])<1,layout
         assert abs(layout["mapHeight"]-baseline["mapHeight"])<1,layout
-        assert layout["roundTrip"]<.001,layout
+        assert layout["roundTrip"]<.02,layout
         page.screenshot(path=f"arsonmix-sonku-editor-native-clipped-{viewport['width']}.png")
         # Use the actual production pan owner, then verify the close target
         # is physically reachable in the clipped viewport.
@@ -879,7 +800,7 @@ def exercise(browser,out,width,height):
         }""")
         close=editor.locator("#skClose").bounding_box()
         assert close and close["x"]>=0 and close["x"]+close["width"]<=viewport["width"],close
-        assert abs(editor.bounding_box()["width"]-790)<2
+        assert abs(editor.bounding_box()["width"]-900)<2
         page.screenshot(path=f"arsonmix-sonku-editor-native-panned-{viewport['width']}.png")
     editor.locator("#skClose").click()
     assert editor.is_hidden()
