@@ -525,3 +525,15 @@ test("one paired field benchmark keeps profiler OFF then ON without changing aud
   assert.match(view,/BASELINE:"Baseline/);
   assert.match(view,/mode==="benchmark"\|\|!\(c\.calls>0\)/);
 });
+
+
+test("paired benchmark publishes native OFF inventory, progress and bounded terminal state",()=>{
+  const view=read("web/performance-monitor.js");
+  assert.match(host,/emitPerformanceBaseline\(job,identity,now-job\.started,false\)/);
+  assert.match(host,/filterPerformanceRows\(rows,job\)/);
+  assert.match(host,/job\.requestedAt>30000u/);
+  assert.match(host,/stopPerformance\("BENCHMARK_TIMEOUT"\)/);
+  assert.match(view,/Cancel benchmark/);
+  assert.match(view,/35000/);
+  assert.match(view,/phaseElapsed/);
+});

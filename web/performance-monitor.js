@@ -6,7 +6,7 @@
 const fmt=(v,d=1)=>typeof v==="number"&&Number.isFinite(v)?v.toFixed(d):"—";
 const metric=(v,s,d=1)=>typeof v==="number"&&Number.isFinite(v)?v.toFixed(d)+s:"—";
 const columns=[["name","FX"],["channel","Channel"],["avgUs","Avg µs"],["p99Us","P99 µs"],["peakUs","Peak µs"],["loadPct","RT %"],["worker","Worker µs"],["latency","PDC ms"],["state","State"]];
-const labels={INACTIVE:"Inactive",BASELINE:"Baseline · profiler OFF",COLLECTING:"Collecting…",OBSERVING:"Live",COPIED:"Report copied",COPY_FAILED:"Clipboard unavailable · retry",COMPLETE:"Complete",STOPPED:"Stopped",WAITING_GRAPH:"Waiting for verified render",WAITING_CALLBACK:"Waiting for callback boundary",CONFIGURATION_CHANGED:"Configuration changed",UNAVAILABLE:"Native processing unavailable",TARGET_CHANGED:"Target changed · reopen",NO_SAMPLES:"No qualified render samples",INCOMPLETE_CALLBACK:"Incomplete callback · restart"};
+const labels={INACTIVE:"Inactive",BASELINE:"Baseline · profiler OFF",COLLECTING:"Collecting…",OBSERVING:"Live",COPIED:"Report copied",COPY_FAILED:"Clipboard unavailable · retry",COMPLETE:"Complete",STOPPED:"Stopped",WAITING_GRAPH:"Waiting for verified render",WAITING_CALLBACK:"Waiting for callback boundary",CONFIGURATION_CHANGED:"Configuration changed",UNAVAILABLE:"Native processing unavailable",TARGET_CHANGED:"Target changed · reopen",NO_SAMPLES:"No qualified render samples",INCOMPLETE_CALLBACK:"Incomplete callback · restart",BENCHMARK_TIMEOUT:"Benchmark timed out · retry"};
 const svg=(path)=>'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+path+'</svg>';
 function mount(host,options){
  const root=document.createElement("section");
@@ -18,22 +18,29 @@ function mount(host,options){
  root.innerHTML='<header class="pm-head"><span class="pm-accent"></span><strong>Performance Monitor</strong><span class="pm-status" role="status" data-perf-note>Inactive</span><button type="button" class="armix-floating-close" data-perf-close aria-label="Close Performance Monitor">'+svg('<path d="M18 6 6 18M6 6l12 12"/>')+'</button></header>'+
  '<div class="pm-metrics">'+[["cpu","App CPU"],["systemCpu","System CPU"],["ram","App RAM"],["rt","RT Load"],["headroom","Headroom"],["budget","Callback budget"]].map(([k,v])=>'<div><small>'+v+'</small><span data-pm-metric="'+k+'">—</span></div>').join("")+'</div>'+
  '<div class="pm-tools"><span class="pm-scope" data-perf-summary>All FX · deadline misses —</span><button type="button" class="pm-key" data-perf-live aria-pressed="false">Live Monitor</button><button type="button" class="pm-key" data-perf-bench>Benchmark &amp; Copy</button><button type="button" class="pm-key" data-perf-copy disabled>Copy Report</button><button type="button" class="pm-key" data-perf-all>All FX</button></div>'+
+ '<div class="pm-progress" data-perf-progress hidden role="progressbar" aria-label="Benchmark progress" aria-valuemin="0" aria-valuemax="20" aria-valuenow="0"><span></span></div>'+
  '<div class="pm-table"><table aria-label="Observed FX performance"><thead><tr>'+columns.map(([k,v])=>'<th scope="col" aria-sort="none"><button type="button" data-perf-sort="'+k+'">'+v+'<span aria-hidden="true"></span></button></th>').join("")+'</tr></thead><tbody data-perf-rows></tbody></table></div>'+
  '<details class="pm-detail"><summary>Smart Performance Assistant · details</summary><div data-pm-assistant></div><p>App CPU and RAM are host-process only. RT share is inclusive host elapsed time against observed callback budgets, not CPU usage; rows must not be summed. Worker is actual accepted DSP receipt wall time, not worker CPU. PDC is declared insert latency; no physical RTL claim. P95/P99 require 20/100 samples. Live windows are 60 s; benchmark 10 s OFF + 10 s ON when comparable. No signal injection or automatic engine settings.</p></details>';
  host.append(root);
  const q=s=>root.querySelector(s);
- let request="",completed="",target={channelId:"",instanceId:""},serial=0,mode="inactive",data=null,sort="loadPct",direction=-1,retry=null,closed=false,copyPending=false,assistant=null;
+ let request="",completed="",target={channelId:"",instanceId:""},serial=0,mode="inactive",data=null,sort="loadPct",direction=-1,retry=null,closed=false,copyPending=false,assistant=null,benchmarkTimeout=null;
  const stopRetry=()=>{if(retry!==null){clearTimeout(retry);retry=null;}};
  function send(action,id,extra={}){options.send({action,requestId:id,...extra});}
+ const stopBenchmarkTimeout=()=>{if(benchmarkTimeout!==null){clearTimeout(benchmarkTimeout);benchmarkTimeout=null;}};
  function stop(){
-   stopRetry();const id=request||completed;request=completed="";copyPending=false;
+   stopRetry();stopBenchmarkTimeout();const id=request||completed;request=completed="";copyPending=false;
    if(id)send("performanceStop",id);
  }
  function state(s){root.dataset.state=s;q("[data-perf-note]").textContent=s==="OBSERVING"&&mode==="benchmark"?"Profiling · ON":labels[s]||s;q("[data-perf-live]").setAttribute("aria-pressed",String(mode==="live"));}
  function start(benchmark=false){
    if(closed)return;
-   stop();mode=benchmark?"benchmark":"live";data=null;state("COLLECTING");paint();
+   stop();mode=benchmark?"benchmark":"live";data=null;
    request="performance-"+Date.now()+"-"+(++serial);
+   state("COLLECTING");paint();
+   if(benchmark)benchmarkTimeout=setTimeout(()=>{
+     if(closed||mode!=="benchmark")return;
+     stop();mode="inactive";data=null;state("BENCHMARK_TIMEOUT");paint();renderAssistant();
+   },35000);
    send(benchmark?"performanceBenchmark":"performanceStart",request,{channelId:target.channelId,instanceId:target.instanceId});
  }
  function schedule(){
@@ -46,7 +53,22 @@ function mount(host,options){
    for(const [k,v] of Object.entries(metrics))q('[data-pm-metric="'+k+'"]').textContent=v;
    q("[data-perf-summary]").textContent=(d.config?.scopeLabel||(target.channelId?"Selected target":"All FX"))+" · misses "+fmt(c.over,0)+" · "+metric(d.seconds," s");
    q("[data-perf-copy]").disabled=copyPending||mode==="benchmark"||!(c.calls>0)||!(request||completed);
-   q("[data-perf-all]").disabled=!target.channelId&&!target.instanceId;
+   const benchmarking=mode==="benchmark",baseline=root.dataset.state==="BASELINE";
+   const progress=q("[data-perf-progress]");
+   progress.hidden=!benchmarking;
+   const elapsed=Number.isFinite(d.phaseElapsed)?Math.max(0,Math.min(10,d.phaseElapsed)):0;
+   const observed=baseline?elapsed:root.dataset.state==="OBSERVING"?10+elapsed:0;
+   progress.setAttribute("aria-valuenow",String(observed));
+   progress.firstElementChild.style.width=(observed*5)+"%";
+   const phase=baseline?(d.baselineWaiting?"Waiting for verified render":"1/2 · Baseline · profiler OFF"):root.dataset.state==="OBSERVING"?"2/2 · Profiling · ON":"Starting benchmark";
+   if(benchmarking){
+     q("[data-perf-note]").textContent=phase+(baseline&&!d.baselineWaiting||root.dataset.state==="OBSERVING"?" · "+fmt(elapsed,0)+"/10 s":"");
+     q("[data-perf-summary]").textContent=(d.config?.scopeLabel||(target.channelId?"Selected target":"All FX"))+" · "+(baseline?"FX timing paused":"Collecting live FX timing");
+   }
+   q("[data-perf-bench]").textContent=benchmarking?"Cancel benchmark":"Benchmark & Copy";
+   q("[data-perf-bench]").setAttribute("aria-pressed",String(benchmarking));
+   q("[data-perf-live]").disabled=benchmarking;
+   q("[data-perf-all]").disabled=benchmarking||(!target.channelId&&!target.instanceId);
    const rows=Array.isArray(d.rows)?d.rows.slice():[];
    const val=r=>sort==="latency"?r.declaredSamples:sort==="worker"?r.workerStats?.avgUs:["name","channel","state"].includes(sort)?r[sort]:r.stats?.[sort];
    rows.sort((a,b)=>{const x=val(a),y=val(b);if(x==null)return y==null?String(a.instance).localeCompare(String(b.instance)):1;if(y==null)return -1;return direction*(typeof x==="string"?x.localeCompare(y):x-y)||String(a.instance).localeCompare(String(b.instance));});
@@ -89,9 +111,9 @@ function mount(host,options){
    if(closed||!m?.requestId||![request,completed].includes(m.requestId))return;
    const s=m.state;if(m.data&&Array.isArray(m.data.rows))data=m.data;
    else if(!["BASELINE","COLLECTING","OBSERVING"].includes(s))data=null;
-   if(s==="COPIED"||s==="COMPLETE"||s==="COPY_FAILED"){completed=m.requestId;request="";copyPending=false;mode="inactive";}
+   if(s==="COPIED"||s==="COMPLETE"||s==="COPY_FAILED"){stopBenchmarkTimeout();completed=m.requestId;request="";copyPending=false;mode="inactive";}
    else if(!["BASELINE","COLLECTING","OBSERVING"].includes(s)){
-      request=completed="";copyPending=false;
+      stopBenchmarkTimeout();request=completed="";copyPending=false;
       if(["WAITING_GRAPH","WAITING_CALLBACK","CONFIGURATION_CHANGED"].includes(s)&&mode==="live")schedule();
       else mode="inactive";
    }
@@ -100,7 +122,7 @@ function mount(host,options){
  function close(){if(closed)return;closed=true;stop();root.remove();options.close();}
  q("[data-perf-close]").onclick=close;
  q("[data-perf-live]").onclick=()=>{if(mode==="live"){stop();mode="inactive";state("STOPPED");paint();}else start(false);};
- q("[data-perf-bench]").onclick=()=>start(true);
+ q("[data-perf-bench]").onclick=()=>{if(mode==="benchmark"){stop();mode="inactive";data=null;state("STOPPED");paint();renderAssistant();}else start(true);};
  q("[data-perf-copy]").onclick=()=>{const id=request||completed;if(!id)return;copyPending=true;paint();send("performanceCopy",id);};
  q("[data-perf-all]").onclick=()=>{target={channelId:"",instanceId:""};start(false);};
  for(const b of root.querySelectorAll("[data-perf-sort]"))b.onclick=()=>{const next=b.dataset.perfSort;direction=sort===next?-direction:["name","channel","state"].includes(next)?1:-1;sort=next;paint();};

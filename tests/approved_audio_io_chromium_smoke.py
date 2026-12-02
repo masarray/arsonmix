@@ -1420,11 +1420,33 @@ def verify_performance_monitor(page,out):
     cmd=page.evaluate("()=>window.__actions.at(-1)")
     assert cmd["action"]=="performanceBenchmark" and cmd["channelId"]==SOURCE
     assert copy_report.is_disabled()
-    emit(page,"arMixPerformanceCheck",{"requestId":cmd["requestId"],"state":"BASELINE"})
+    baseline={**data,"rows":[{**r,"stats":None,"workerStats":None} for r in data["rows"]],
+              "callback":None,"phaseElapsed":4,"phaseDuration":10,"baselineWaiting":False}
+    emit(page,"arMixPerformanceCheck",{"requestId":cmd["requestId"],"state":"BASELINE","data":baseline})
     assert "profiler OFF" in monitor.locator("[data-perf-note]").inner_text()
-    emit(page,"arMixPerformanceCheck",{"requestId":cmd["requestId"],"state":"OBSERVING","data":data})
+    assert "4/10 s" in monitor.locator("[data-perf-note]").inner_text()
+    assert monitor.locator("tbody tr").count()==3
+    assert "Not sampled" in monitor.locator("tbody").inner_text()
+    assert monitor.locator('[data-pm-metric="rt"]').inner_text()=="—"
+    assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuenow")=="4"
+    assert monitor.locator("[data-perf-bench]").inner_text()=="Cancel benchmark"
+    monitor.screenshot(path="performance-monitor-baseline-"+str(page.viewport_size["width"])+".png")
+    emit(page,"arMixPerformanceCheck",{"requestId":cmd["requestId"],"state":"OBSERVING","data":{**data,"phaseElapsed":5}})
     assert copy_report.is_disabled()
     assert "Profiling" in monitor.locator("[data-perf-note]").inner_text()
+    assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuenow")=="15"
+    emit(page,"arMixPerformanceCheck",{"requestId":cmd["requestId"],"state":"COPIED","data":data})
+    assert copy_report.is_enabled()
+    assert not monitor.locator("[data-perf-progress]").is_visible()
+    assert monitor.locator("[data-perf-bench]").inner_text()=="Benchmark & Copy"
+    monitor.locator("[data-perf-bench]").click()
+    second=page.evaluate("()=>window.__actions.at(-1)")
+    monitor.locator("[data-perf-bench]").click()
+    assert page.evaluate("()=>window.__actions.at(-1).action")=="performanceStop"
+    assert page.evaluate("()=>window.__actions.at(-1).requestId")==second["requestId"]
+    emit(page,"arMixPerformanceCheck",{"requestId":second["requestId"],"state":"COPIED","data":data})
+    assert "Stopped" in monitor.locator("[data-perf-note]").inner_text()
+    monitor.locator("[data-perf-live]").click()
     monitor.locator("[data-perf-close]").click()
     assert not monitor.is_visible()
     assert page.evaluate("()=>window.__actions.at(-1).action")=="performanceStop"

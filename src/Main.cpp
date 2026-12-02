@@ -5198,7 +5198,7 @@ private:
     struct PerformanceJob {
         juce::String request,identity,channel,instance,scopeLabel;
         std::uint64_t token=0,epoch=0,revision=0,workspace=0;
-        juce::uint32 started=0,finishAt=0;bool benchmark=false,muted=false,copyRequested=false,finishing=false;
+        juce::uint32 started=0,requestedAt=0,finishAt=0;bool benchmark=false,muted=false,copyRequested=false,finishing=false;
         std::optional<PerformanceHealthPoint> baselineStart,activeStart;
         juce::var config,baselineResult;
     };
@@ -5282,6 +5282,28 @@ private:
             engine_.directRouteAuthorized()&&engine_.nativeTopologyMatches(job.epoch,job.revision)&&
             engine_.isOutputMuted()==job.muted;
     }
+    // CONTROL only: the OFF phase lists the actual installed FX but never
+    // presents prior ON measurements as current. Reuse the same scoped rows.
+    static void filterPerformanceRows(juce::var& rows,const PerformanceJob& job) {
+        if(auto* list=rows.getArray())for(int i=list->size();--i>=0;){
+            const auto& row=list->getReference(i);
+            if((job.channel.isNotEmpty()&&row.getProperty("channelId",{}).toString()!=job.channel)||
+               (job.instance.isNotEmpty()&&row.getProperty("instance",{}).toString()!=job.instance))list->remove(i);
+        }
+    }
+    void emitPerformanceBaseline(const PerformanceJob& job,juce::var data,juce::uint32 elapsed,bool waiting) {
+        auto* obj=data.getDynamicObject();
+        if(!obj)return;
+        auto rows=data.getProperty("rows",{});
+        filterPerformanceRows(rows,job);
+        obj->setProperty("rows",rows);obj->setProperty("config",job.config);
+        obj->setProperty("phaseElapsed",elapsed/1000.);
+        obj->setProperty("phaseDuration",10.);
+        obj->setProperty("baselineWaiting",waiting);
+        obj->setProperty("cpu",performanceCpu_);obj->setProperty("systemCpu",performanceSystemCpu_);
+        obj->setProperty("ram",performanceRam_);obj->setProperty("availableRam",performanceAvailableRam_);
+        emitPerformance(job.request,"BASELINE",data);
+    }
     void requestPerformance(const juce::var& args,const juce::String& action) {
         const auto request=args.getProperty("requestId",{}).toString();
         if(request.isEmpty()||request.length()>64)return;
@@ -5356,11 +5378,13 @@ private:
             job.token=armix::rt::PerformanceObservation::begin();
             if(!job.token)return emitPerformance(request,"WAITING_CALLBACK");
         }
-        job.started=juce::Time::getMillisecondCounter();
+        job.requestedAt=job.started=juce::Time::getMillisecondCounter();
         performanceSystemTotal_=performanceSystemIdle_=0;
         performanceCpu_=performanceRam_=performanceAvailableRam_=performanceSystemCpu_=juce::var{};
         const bool baseline=job.benchmark;
-        performanceJob_=std::move(job);emitPerformance(request,baseline?"BASELINE":"COLLECTING");
+        performanceJob_=std::move(job);
+        if(baseline)emitPerformanceBaseline(*performanceJob_,rows,0,true);
+        else emitPerformance(request,"COLLECTING");
     }
     static juce::String performanceReport(const juce::var& data) {
         const auto fmt=[](const juce::var& x){return x.isVoid()?juce::String("UNAVAILABLE"):juce::String(static_cast<double>(x),2);};
@@ -5426,6 +5450,8 @@ private:
         if(!performanceJob_)return;
         auto& job=*performanceJob_;
         if(!performanceScopeCurrent(job))return stopPerformance("CONFIGURATION_CHANGED");
+        if(job.benchmark&&juce::Time::getMillisecondCounter()-job.requestedAt>30000u)
+            return stopPerformance("BENCHMARK_TIMEOUT");
         if(job.benchmark&&!job.token){
             if(timerTicks_%3!=0)return;
             const auto identity=engine_.performanceRows(job.epoch,job.revision,0);
@@ -5438,13 +5464,13 @@ private:
             }
             const auto point=performanceHealthPoint(state,job.epoch,job.revision);
             if(!job.baselineStart){
-                if(point){job.baselineStart=point;job.started=now;return;}
-                if(now-job.started<2000u)return;
+                if(point){job.baselineStart=point;job.started=now;emitPerformanceBaseline(job,identity,0,false);return;}
+                if(now-job.started<2000u){emitPerformanceBaseline(job,identity,0,true);return;}
                 // Muted/unavailable render scope: preserve ON observation,
                 // but do not invent a matched OFF baseline.
             }else{
                 if(!point||point->scope!=job.baselineStart->scope)return stopPerformance("CONFIGURATION_CHANGED");
-                if(now-job.started<10000u)return;
+                if(now-job.started<10000u){emitPerformanceBaseline(job,identity,now-job.started,false);return;}
                 job.baselineResult=performanceHealthInterval(*job.baselineStart,*point);
                 job.activeStart=point;
             }
@@ -5483,11 +5509,8 @@ private:
             if(calls>0.)c->setProperty("meanDeadlineUs",budget/calls);
         }
         auto rows=data.getProperty("rows",{});
+        filterPerformanceRows(rows,job);
         if(auto* list=rows.getArray()){
-            for(int i=list->size();--i>=0;){const auto& row=list->getReference(i);
-                if((job.channel.isNotEmpty()&&row.getProperty("channelId",{}).toString()!=job.channel)||
-                   (job.instance.isNotEmpty()&&row.getProperty("instance",{}).toString()!=job.instance))list->remove(i);
-            }
             for(auto& row:*list){
                 auto stats=row.getProperty("stats",{});
                 if(auto* s=stats.getDynamicObject();s&&budget>0.)
@@ -5500,6 +5523,7 @@ private:
         }
         obj->setProperty("rows",rows);obj->setProperty("config",job.config);
         obj->setProperty("callback",callback);obj->setProperty("seconds",elapsed/1000.);
+        if(job.benchmark){obj->setProperty("phaseElapsed",elapsed/1000.);obj->setProperty("phaseDuration",10.);}
         if(done&&job.benchmark){
             obj->setProperty("pairedBenchmark",true);
             const auto end=performanceHealthPoint(state,job.epoch,job.revision);
