@@ -9,71 +9,34 @@ const between=(a,b)=>{
  assert(i>=0&&j>i,"Production SonKu code boundary missing: "+a);
  return source.slice(i,j);
 };
-const geometry=between("const STAGE=Object.freeze","const root=document.createElement");
-const g=vm.runInNewContext("(function(){const angle=(v)=>((v%360)+360)%360;"+
- geometry+"return {STAGE,stagePoint,stageAzimuth,displayPair};})()",{});
-// The ellipse is the APPROVED oblique 3D visualization of a circular world
-// orbit. A 360° spatial acoustic scene must not be confused with SVG shape.
-assert.equal(g.STAGE.rx,148);
-assert.equal(g.STAGE.ry,83);
-for(const azimuth of [0,22.5,45,90,135,180,225,270,315,359.9,-90,-179.9]){
- const p=g.stagePoint(azimuth);
- assert(Math.abs(((p.x-200)/148)**2+((p.y-174)/83)**2-1)<1.e-8);
- const recovered=g.stageAzimuth(p.x,p.y);
- assert(Math.abs((((recovered-azimuth+540)%360)+360)%360-180)<1.e-7);
-}
-const same=g.displayPair([0,0]);
-assert(Math.abs(same[0].anchor.x-same[1].anchor.x)<1.e-9);
-assert(Math.hypot(same[0].visible.x-same[1].visible.x,
-                  same[0].visible.y-same[1].visible.y)>=45);
-assert.match(source,/<ellipse id="skOrbitRail"[^>]*cx="200" cy="174" rx="148" ry="83"/);
-assert.equal((source.match(/id="skOrbitRail"/g)||[]).length,1);
-assert.match(source,/<ellipse id="skOrbitRail"[^>]*stroke-width="1.15" mask="url\(#skRailOcclusion\)"/);
-assert.doesNotMatch(source,/<use[^>]*href="#skOrbitRail"|skForegroundClip|skListenerCoverage/);
-assert.match(source,/<g id="skFarSources"[^>]*mask="url\(#skFarSpeakerOcclusion\)"/);
-assert(source.indexOf('<ellipse id="skOrbitRail"')<source.indexOf('<g id="skFarSources"'));
-assert(source.indexOf('<g id="skFarSources"')<source.indexOf('<g id="skNearSources"'));
-assert.doesNotMatch(source,/g\.style\.opacity=/);
-assert.match(source,/speakerShades\[source\]\.setAttribute\("opacity",\(\.12\+\.10\*depth\)/);
-assert.match(source,/<g clip-path="url\(#skFarOcclusion\)"><image[^>]*filter="url\(#skAlphaBlack\)"/);
-assert.doesNotMatch(source,/id="skRenderMode"|class="sk-control-title"|M193 68 L200 60 L207 68/);
-assert.match(source,/class="sk-glass"[^>]*pointer-events="none"/);
-assert.match(css,/mixer-gain-knob-brushed-steel\.png/);
-const material=css.slice(css.indexOf("/* 8D-SonKu"),css.indexOf("/* GEQ31 / ONE approved browser",css.indexOf("/* 8D-SonKu")));
-assert.match(material,/background-image:linear-gradient\([^;]+url\("geq31-brushed-metal\.jpg"\)/);
-assert.match(material,/\.sk-stage\{[^}]+background:transparent/);
-assert.match(material,/\.sk-controls\{[^}]+background:transparent/);
-assert.doesNotMatch(material,/\.sk-right[^}]*\{[^}]*color:/);
-assert.equal((source.match(/class="sk-tether"[^>]*stroke="#91dcef"/g)||[]).length,2);
-assert.match(material,/box-shadow:var\(--sk-button-raised\)/);
-assert.match(material,/--sk-button-raised:[^;]*#141e2570/);
-assert.doesNotMatch(material,/--sk-button-raised:[^;]*#fff/i);
-assert.match(material,/position:relative;border:1px solid #202b32;border-bottom-color:#10191f/);
-assert.match(material,/\[aria-pressed="true"\]\{[^}]*box-shadow:var\(--sk-button-latched\)/);
-assert.match(material,/:active:not\(:disabled\)\{[^}]*transform:translateY\(1px\)[^}]*box-shadow:inset/);
-assert.match(material,/linear-gradient\(to right,#528a98 0 var\(--sk-fill\),#05080b var\(--sk-fill\) 100%\)/);
-assert.match(material,/::-webkit-slider-runnable-track\{[^}]*box-shadow:inset 0 1px 3px/);
-assert.match(material,/::-moz-range-track\{[^}]*background:#05080b/);
-assert.doesNotMatch(source,/skFarArc|skNearArc|sk-secondary-rail/);
-assert.match(source,/map\.getScreenCTM\(\)/);
-assert.match(source,/p\.matrixTransform\(matrix\.inverse\(\)\)/);
-assert.doesNotMatch(css,/#sk(?:Far|Near)Sources\s+\.sk-src\s*\{[^}]*filter/);
-// Exhaustive projected near-plane clearance from the existing cranial
-// silhouette envelope (body/shoulder may naturally be behind foreground).
-for(let phase=0;phase<360;++phase)for(let spread=0;spread<=180;spread+=5){
- const az=[phase-spread/2,phase+spread/2];
- const pair=g.displayPair(az);
- for(let i=0;i<2;++i){
-  const cos=Math.cos(az[i]*Math.PI/180);
-  if(cos>=0)continue; // far plane is correctly occluded by the PNG
-  const scale=.96-.20*cos,p=pair[i].visible;
-  const left=p.x-14*scale,right=p.x+14*scale;
-  const top=p.y-18*scale,bottom=p.y+18*scale;
-  // Conservative head + ears box in the unchanged SVG viewBox.
-  assert(right<150||left>250||bottom<100||top>193,
-    "Foreground speaker penetrates head envelope "+JSON.stringify({phase,spread,p}));
+const geometry=between("const sceneGeometry=Object.freeze","const root=document.createElement");
+const g=vm.runInNewContext("(function(){const angle=v=>((v%360)+360)%360;"+geometry+"return {sceneGeometry,projectPair};})()",{});
+const G=g.sceneGeometry;
+assert.equal(G.w,560);assert.equal(G.h,315);
+for(let spread=0;spread<=180;spread++){
+ let last=g.projectPair(359,spread,0);
+ for(let phase=0;phase<360;phase++){
+  const pair=g.projectPair(phase,spread,0);
+  for(const p of pair){
+   assert(p.x-p.scale*G.sw/2>=0&&p.x+p.scale*G.sw/2<=G.w);
+   assert(p.y-p.scale*G.sh/2>=0&&p.y+p.scale*G.sh/2<=G.h);
+   assert(p.depth>=0?p.z<3:p.z>3);
+   assert(Math.hypot(p.x-last[p.i].x,p.y-last[p.i].y)<5);
+  }
+  if(pair[0].depth>pair[1].depth)assert(pair[0].z<pair[1].z);
+  if(pair[1].depth>pair[0].depth)assert(pair[1].z<pair[0].z);
+  last=pair;
  }
 }
+assert.deepEqual(g.projectPair(60,35,45),g.projectPair(15,35,0));
+assert.doesNotMatch(source,/id="skOrbitRail"|id="skFarSources"|id="skNearSources"/);
+assert.match(source,/sonku-v12-room-3d\.png/);
+assert.match(source,/sonku-v12-listener-preview\.png/);
+assert.equal((source.match(/src="assets\/sonku-v12-speaker-approved\.png"/g)||[]).length,2);
+assert.match(css,/sonku-v12-brushed-graphite\.jpg/);
+assert.match(css,/sonku-v12-PAN-SLIDER\.png/);
+assert.match(css,/aspect-ratio:16\/9/);
+assert.match(source,/map\.getBoundingClientRect\(\)/);
 const f=between("const factoryPresets=Object.freeze","const valid=s=>");
 const p=vm.runInNewContext("(function(){"+f+
  "return {factoryPresets,matchFactoryPreset};})()",{});
@@ -107,7 +70,7 @@ const state={graph:{channels:[{id:"ch-1",fxRackBypassed:false,
 const element={dataset:{},disabled:true,
  setAttribute(k,v){this[k]=v}};
 const root={dataset:{},querySelector(){return {textContent:""};}},current={track:{},slot:0};
-const power=vm.runInNewContext("(function(){let current=__current;"+
+const power=vm.runInNewContext("(function(){let current=__current,draft={moving:true};"+
  "let root=__root;const ID=\"armix.builtin.8d-sonku.v1\";let $=()=>__element;let snapshot=()=>__state;"+
  "let native=()=>true;"+sync+"return syncPower;})()",{
  __current:current,__root:root,__element:element,__state:state,
@@ -128,14 +91,14 @@ assert.equal(element.dataset.fxState,"on");assert.equal(element.disabled,false);
 state.graph.channels[0].inserts[0].catalogId="unrelated-fx";power();
 assert.equal(element.dataset.fxState,"unknown");assert.equal(element.disabled,true);
 assert.match(source,/consumeAction\?\.\(\s*current\.track,"slotPower"/);
-assert.match(source,/root\.querySelector\("\.sk-stage"\)\.appendChild\(root\.querySelector\("\.sk-rotary-grid"\)\)/);
+assert(source.includes('class="skv12-deck sk-rotary-grid"'));
 assert.match(source,/head\.setPointerCapture\(e\.pointerId\)/);
 assert.match(source,/window\.addEventListener\("resize",constrainWindow\)/);
 assert.match(source,/if\(!p91p92Capable\|\|draft\.renderMode!==9\|\|!preset\|\|pending\|\|/);
 assert.match(source,/const ACK_DEADLINE_MS=3000/);
 assert.match(source,/if\(!pending\|\|pending\.ack\|\|pending\.timedOut\)requestSnapshot\(\)/);
 assert.match(source,/if\(!pending\.ack\|\|appliedRequestId!==pending\.requestId\|\|/);
-assert.match(source,/if\(pending\?\.timedOut\)\{render\(\);return false;\}/);
+assert.match(source,/if\(pending\?\.timedOut\|\|pending\?\.holdOrbitPhase\)\{render\(\);return false;\}/);
 assert.match(source,/if\(!recovered\)flushLatest\(\)/);
 assert.match(source,/DSP TIMEOUT · WAITING FOR ACK/);
 // Deterministic real publisher/readback test with controllable time. No
@@ -170,30 +133,29 @@ assert.equal(tx.state().events,3);
 assert.match(source,/picker\.value==="orbitStage"&&!p99Capable/);
 assert.match(source,/root\.dataset\.fxState==="on"/);
 assert.match(source,/if\(previous!==state\)/);
-assert.match(css,/\.mx-sonku \.sk-space-panel\{display:grid/);
+assert(css.includes(".skv12-module{display:flex"));
 assert.match(source,/current\.track\.slotBypass\[current\.slot\]/);
 // Actual production draw function, not a duplicate geometry algorithm.
-const draw=between("function drawSpeakers(){","// rAF is a VISUAL");
+const draw=between("function paintAz(","// rAF is a VISUAL");
 const paint=vm.runInNewContext("(function(){"+
- "let draft={moving:false,startAzimuthDegrees:0,stereoSpreadDegrees:127},visualPhase=0,lastSpeakerPhase=null,lastSpeakerSpread=null;"+
- "let writes=0,aria=0;const layer={appendChild(n){n.parentNode=this;writes++}};const depthLayers={near:layer,far:layer};"+
- "const document={activeElement:null};const angle=v=>((v%360)+360)%360;"+
- "function node(){return {parentNode:layer,dataset:new Proxy({},{set(t,k,v){writes++;t[k]=v;return true}}),style:{},attrs:{},setAttribute(k,v){writes++;if(k.startsWith('aria-'))aria++;this.attrs[k]=v},getAttribute(k){return this.attrs[k]}}};"+
- "const speakerNodes=[node(),node()],speakerShades=[node(),node()],speakerTethers=[node(),node()];"+
- "const displayPair=__pair;"+draw+
- "return {draw:drawSpeakers,counts:()=>[writes,aria],set(phase,spread){draft.startAzimuthDegrees=phase;draft.stereoSpreadDegrees=spread},reset(){lastSpeakerPhase=lastSpeakerSpread=null}}})()",{__pair:g.displayPair});
-paint.draw();const firstPaint=paint.counts();
-assert(firstPaint[0]>0);
+ "let draft={moving:false,startAzimuthDegrees:0,stereoSpreadDegrees:127},visualPhase=0,lastSpeakerPhase=null,lastSpeakerSpread=null,lastSpeakerYaw=null,lastAzAt=-Infinity,previousAz='';"+
+ "let writes=0,aria=0;const angle=v=>((v%360)+360)%360;const sceneGeometry=__g.sceneGeometry,projectPair=__g.projectPair;"+
+ "function tracked(){return new Proxy({},{set(t,k,v){writes++;t[k]=v;return true}})};"+
+ "function node(){return {dataset:tracked(),style:tracked(),attrs:{},setAttribute(k,v){writes++;if(k.startsWith('aria-'))aria++;this.attrs[k]=v}}};"+
+ "const speakerNodes=[node(),node()],speakerCache=[{},{}],az=tracked(),$=()=>az;"+draw+
+ "return {draw:drawSpeakers,counts:()=>[writes,aria],set(phase,spread){draft.startAzimuthDegrees=phase;draft.stereoSpreadDegrees=spread},pose:()=>speakerNodes.map(n=>[n.style.transform,n.style.zIndex])}})()",{__g:g});
+paint.draw();const firstPaint=paint.counts();assert(firstPaint[0]>0);
 for(let i=0;i<100;++i)paint.draw();
 assert.deepEqual(paint.counts(),firstPaint,"Identical static snapshots must not mutate orbit");
 paint.set(.01,127);paint.draw();const smallPaint=paint.counts();
 assert(smallPaint[0]>firstPaint[0]);assert.equal(smallPaint[1],firstPaint[1]);
-paint.set(90,127);paint.draw();assert(paint.counts()[1]>smallPaint[1]);
-const beforeReset=paint.counts()[0];paint.reset();paint.draw();assert(paint.counts()[0]>beforeReset);
+const forward=[];
+for(let phase=0;phase<360;phase++){paint.set(phase,35);paint.draw();forward.push(paint.pose());}
+for(let phase=359;phase>=0;phase--){paint.set(phase,35);paint.draw();assert.deepEqual(paint.pose(),forward[phase]);}
 const scheduler=between("function canAnimate(){","function hint(s)");
 const visual=vm.runInNewContext("(function(){"+
  "let root={hidden:false,dataset:{fxState:'on'}},current={},draft={moving:true,revolutionSeconds:24,clockwise:true},drag=null,frame=null,visualAt=0,visualPhase=0,observedAt=0,pending=null,observed=0;"+
- "let document={hidden:false,addEventListener(){}};let queue=new Map(),id=0,draws=0;"+
+ "let document={hidden:false,addEventListener(){}};const visualReduce={matches:false,addEventListener(){}};let queue=new Map(),id=0,draws=0;"+
  "const angle=v=>((v%360)+360)%360;const drawSpeakers=()=>draws++;"+
  "const requestAnimationFrame=cb=>{queue.set(++id,cb);return id};const cancelAnimationFrame=n=>queue.delete(n);"+
  scheduler+
@@ -206,5 +168,5 @@ for(const [k,stop,resume] of [["moving",false,true],["power","off","on"],["drag"
  visual.set(k,resume);assert.equal(visual.state()[0],1);
  visual.tick(10000);assert.equal(visual.state()[2],phaseBefore);
 }
-assert.match(css,/:root:not\(\.armix-native-desktop\) \.mx-sonku \.sk-stage svg\{max-height:37vh\}/);
+assert(css.includes("width:900px")&&css.includes("width:720px"));
 console.log("PASS SonKu P9.3: approved perspective orbit, inverse drag, native power readback, draggable window, five historic + gated new default Orbit presets, compact SPACE placement");

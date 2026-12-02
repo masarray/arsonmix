@@ -18,6 +18,8 @@
 <!-- ARSONMIX_HARDWARE_VISUAL_LANGUAGE_20261202 -->
 ## Binding owner visual language — hardware realism (2 Dec 2026)
 
+**Owner-selected 8D-SonKu V12 (2 Dec 2026):** use the exact approved local V12 design, normal titlebar typography (no Story Script/Allison), original V12 assets, stable depth-sorted sprites, and native ACK/readback; see [V12 visual baseline](docs/SONKU_V12_APPROVED_GUI_20261202.md). KeyControl V6.1 is the product-wide aesthetic reference for future work, not permission to modify already accepted components.
+
 Read [Hardware visual and interaction contract](docs/ARSONMIX_HARDWARE_VISUAL_CONTRACT.md) before any GUI work. The approved SoundPad, dark-brushed MIDI Manager/Quick Learn, existing mixer hardware and KeyControl RESET are material references, not permission to redesign accepted controls. One shared close component, Lucide SVG icons centered in their own hitboxes, and real owned modeless desktop windows where external overlap is expected. Preserve accepted DSP/GUI and compact information density. Require actual assembled browser screenshots and interaction assertions for changed UI; desktop overlap requires native Windows evidence, not a DOM screenshot. No alternate public renderer or blanket reskin.
 <!-- END_ARSONMIX_HARDWARE_VISUAL_LANGUAGE_20261202 -->
 

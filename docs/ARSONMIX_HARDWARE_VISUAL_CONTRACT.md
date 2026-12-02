@@ -2,6 +2,8 @@
 
 Owner acceptance 2026-12-02: SoundPad face/idle/active and MIDI Manager dark brushed body and metal buttons are approved. Preserve these actual components; do not restart design exploration.
 
+Owner decision (2 Dec 2026): KeyControl V6.1 is the primary boutique premium audio hardware aesthetic reference across future internal FX and mixer work; preserve existing accepted component behavior. For SonKu specifically the owner-selected **V12** is binding, including normal title typography and exact assets. See [SonKu V12 acceptance baseline](SONKU_V12_APPROVED_GUI_20261202.md). V13–V16 and font explorations are rejected.
+
 - Chassis: dark brushed-metal body, fine low-contrast grain, restrained bevel and recessed displays. Reuse approved mixer/KeyControl material; avoid flat generic dashboard, gratuitous glow, large cards or duplicated CSS overrides.
 - Keys: KeyControl V6.1 RESET and existing mixer hardware controls are references for mechanical face, relief, hover/press and legible disabled state. SoundPad uses subdued off-white silicone at idle, barely visible occupied tint, neutral empty, full RGB only while pressed/active. Keep existing mechanical geometry.
 - Icons: Lucide SVG path geometry for chevrons and other navigation. Center with flex/grid, use currentColor, consistent stroke/size, no text glyph arrow, no dependency/network font. For native select use a centered local SVG background; retain native keyboard/accessibility semantics.

@@ -105,157 +105,53 @@ const native=()=>typeof backend()?.emitEvent==="function";
 const snapshot=()=>window.__ARMIX_NATIVE_M2__?.fxEditorState?.()||
  window.__ARMIX_NATIVE_M2__?.state?.()?.current;
 const angle=(v)=>((v%360)+360)%360;
-// TOP-REAR camera looks toward FRONT (image top): FRONT=0°, RIGHT=+90°, REAR=180°,
-// LEFT=-90°. Presentation-only SVG projection; native HRIR ITD/ILD
-// and audio rotation coordinates NEVER change.
-const STAGE=Object.freeze({x:200,y:174,rx:148,ry:83});
-const stagePoint=(azimuthDegrees)=>{
- const rad=angle(azimuthDegrees)*Math.PI/180;
- return {x:STAGE.x+STAGE.rx*Math.sin(rad),
-         y:STAGE.y-STAGE.ry*Math.cos(rad)};
-};
-const stageAzimuth=(screenX,screenY)=>
- Math.atan2((screenX-STAGE.x)/STAGE.rx,
-            (STAGE.y-screenY)/STAGE.ry)*180/Math.PI;
-// At SPREAD=0 the two actual HRIR directions coincide. Separate the
-// drawings (not their acoustic coordinates) tangentially, with tiny tethers
-// identifying the shared acoustic point. L and R remain independently draggable.
-const displayPair=(azimuths)=>{
- const anchors=azimuths.map(stagePoint);
- const distance=Math.hypot(anchors[0].x-anchors[1].x,anchors[0].y-anchors[1].y);
- const mid=(azimuths[0]+azimuths[1])*0.5*Math.PI/180;
- const tangent={x:STAGE.rx*Math.cos(mid),y:STAGE.ry*Math.sin(mid)};
- const n=Math.hypot(tangent.x,tangent.y)||1;
- const offset=Math.max(0,(46-distance)*0.5);
- return anchors.map((anchor,i)=>({
-  anchor,visible:{x:anchor.x+(i===0?-1:1)*offset*tangent.x/n,
-                  y:anchor.y+(i===0?-1:1)*offset*tangent.y/n}
- }));
-};
+// Owner-approved V12 camera projection; native acoustic angles are unchanged.
+const sceneGeometry=Object.freeze({w:560,h:315,cx:280,cy:171,rx:188,ry:64,perspective:.22,sw:42,sh:64.64});
+function projectPair(phase,spread,yaw){
+ const g=sceneGeometry;
+ const pair=[0,1].map(i=>{const deg=angle(phase-yaw+(i?1:-1)*spread/2),a=deg*Math.PI/180;
+  const depth=Math.cos(a),scale=1/(1+g.perspective*depth);
+  return {i,deg,depth,scale,x:g.cx+g.rx*Math.sin(a)*scale,y:g.cy-g.ry*depth*scale};});
+ // Adaptive tangent spacing only for nearly equal camera depths. The actual
+ // orbit/azimuth never changes. Ensure the two sprites do not overlap at a
+ // depth-order crossover, including 0-degree spread. Blend out continuously
+ // as the depth difference increases, preserving natural perspective overlap.
+ const dx=pair[1].x-pair[0].x,dy=pair[1].y-pair[0].y,dist=Math.hypot(dx,dy);
+ const a=(phase-yaw)*Math.PI/180,d=Math.cos(a),k=1/(1+g.perspective*d);
+ const tx=g.rx*(d+g.perspective)*k*k,ty=g.ry*Math.sin(a)*k*k,n=Math.hypot(tx,ty)||1;
+ const ux=dist>1e-8?dx/dist:tx/n,uy=dist>1e-8?dy/dist:ty/n;
+ const halfScale=(pair[0].scale+pair[1].scale)/2;
+ const gap=Math.min((g.sw*halfScale+4)/Math.max(Math.abs(ux),1e-8),(g.sh*halfScale+4)/Math.max(Math.abs(uy),1e-8));
+ const t=Math.min(1,Math.max(0,(Math.abs(pair[0].depth-pair[1].depth)-.035)/.115));
+ const minDist=12+(Math.max(12,gap)-12)*(1-t*t*(3-2*t));
+ if(dist<minDist){const offset=(minDist-dist)/2;
+  pair[0].x-=ux*offset;pair[0].y-=uy*offset;pair[1].x+=ux*offset;pair[1].y+=uy*offset;
+ }
+ // Back-to-front camera depth. Tie-break by immutable channel identity.
+ const ordered=pair.slice().sort((a,b)=>b.depth-a.depth||a.i-b.i);
+ let far=1,near=4;for(const p of ordered)p.z=p.depth>=0?far++:near++;
+ return pair;
+}
+
 const root=document.createElement("section");
 root.id="mxNativeSonKu";root.className="mx-sonku";root.hidden=true;
 root.setAttribute("role","dialog");root.setAttribute("aria-modal","false");
 root.setAttribute("aria-label","8D-SonKu binaural spatial audio");
-root.innerHTML=[
- '<header class="sk-head"><span class="sk-brand">8D<span>·</span>SonKu</span>',
- '<select id="skPreset" class="sk-preset" aria-label="SonKu ready-to-use sound presets" aria-description="Ready-to-use spatial scenes; settings remain editable">',
- '<option value="CUSTOM">CUSTOM · MANUAL</option>',
- '<option value="orbitStage">ORBIT STAGE · DEFAULT</option>',
- '<option value="music">SIGNATURE · IMMERSIVE</option>',
- '<option value="studio">LARGE STUDIO · LIVE</option>',
- '<option value="wide">CINEMA · GRAND STAGE</option>',
- '<option value="deep">VENUE · MEGA SPACE</option>',
- '<option value="orbit">LIVE ORBIT · SOUND SYSTEM</option></select>',
- '<span id="skChannel" class="sk-channel"></span>',
- '<span class="armix-fx-caption-pair"><button type="button" id="skPower" class="armix-builtin-fx-power" data-fx-state="unknown" aria-label="SonKu FX state unavailable" aria-pressed="false" disabled>⏻</button>',
- '<button type="button" id="skClose" class="sk-close armix-builtin-fx-close armix-floating-close" aria-label="Close 8D-SonKu">×</button></span></header>',
- '<div class="sk-content"><div class="sk-stage">',
- '<div class="sk-lcd"><svg id="skMap" viewBox="0 0 400 330" role="group" aria-label="Top-rear listener with two depth-aware draggable binaural speakers">',
-
- '<defs><radialGradient id="skBg" cx="50%" cy="42%" r="72%"><stop offset="0" stop-color="#203a49"/><stop offset=".52" stop-color="#112633"/><stop offset="1" stop-color="#07121b"/></radialGradient>',
- '<radialGradient id="skFloor" cx="50%" cy="55%" r="65%"><stop offset="0" stop-color="#64bac9" stop-opacity=".15"/><stop offset="1" stop-color="#46758b" stop-opacity="0"/></radialGradient>',
- '<radialGradient id="skShadow"><stop stop-color="#02070c" stop-opacity=".66"/><stop offset="1" stop-color="#02070c" stop-opacity="0"/></radialGradient>',
- '<linearGradient id="skRail" gradientUnits="userSpaceOnUse" x1="200" x2="200" y1="91" y2="257"><stop stop-color="#304852"/><stop offset=".50" stop-color="#435e69"/><stop offset="1" stop-color="#597881"/></linearGradient>',
- // A SINGLE painted ellipse. Only the far half of the alpha silhouette
- // subtracts from its coverage; the rear stroke is never drawn twice.
- '<clipPath id="skFarOcclusion" clipPathUnits="userSpaceOnUse"><rect width="400" height="174"/></clipPath>',
- '<filter id="skAlphaBlack" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0"/></filter>',
- '<mask id="skRailOcclusion" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" x="0" y="0" width="400" height="330" style="mask-type:luminance"><rect width="400" height="330" fill="white"/><g clip-path="url(#skFarOcclusion)"><image href="assets/sonku-listener-top.png" x="103" y="90" width="194" height="202" preserveAspectRatio="xMidYMid meet" filter="url(#skAlphaBlack)"/></g></mask>',
- '<mask id="skFarSpeakerOcclusion" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse" x="0" y="0" width="400" height="330" style="mask-type:luminance"><rect width="400" height="330" fill="white"/><image href="assets/sonku-listener-top.png" x="103" y="90" width="194" height="202" preserveAspectRatio="xMidYMid meet" filter="url(#skAlphaBlack)"/></mask>',
- '<linearGradient id="skCabinet" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#798791"/><stop offset=".23" stop-color="#37444d"/><stop offset="1" stop-color="#111a20"/></linearGradient>',
- '<linearGradient id="skBaffle" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#28323a"/><stop offset=".55" stop-color="#141e25"/><stop offset="1" stop-color="#0a1218"/></linearGradient>',
- '<radialGradient id="skCone" cx=".43" cy=".34" r=".69"><stop stop-color="#778791"/><stop offset=".25" stop-color="#4a5963"/><stop offset=".61" stop-color="#202b32"/><stop offset=".84" stop-color="#10191e"/><stop offset="1" stop-color="#4d606c"/></radialGradient>',
- '<radialGradient id="skDome" cx=".35" cy=".25" r=".75"><stop stop-color="#b0bec5"/><stop offset=".45" stop-color="#4c5c67"/><stop offset="1" stop-color="#172129"/></radialGradient>',
- '<linearGradient id="skGlass" x1="0" y1="0" x2=".72" y2="1"><stop stop-color="#e0f5ff" stop-opacity=".085"/><stop offset=".34" stop-color="#e0f5ff" stop-opacity=".018"/><stop offset=".35" stop-color="#e0f5ff" stop-opacity="0"/><stop offset="1" stop-color="#d8efff" stop-opacity=".015"/></linearGradient>',
- '</defs>',
- '<rect width="400" height="330" fill="url(#skBg)"/>',
- '<ellipse cx="200" cy="174" rx="148" ry="83" fill="url(#skFloor)"/>',
- '<path class="sk-axis" d="M200 79V270 M45 174H355" fill="none" stroke="#597d89" stroke-opacity=".21" stroke-width=".8" stroke-dasharray="2 9"/>',
- // FRONT is the far upper orbit, behind head from this top-rear camera.
- '<text class="sk-direction sk-front" x="200" y="55" text-anchor="middle">FRONT</text>',
- '<text class="sk-direction" x="200" y="317" text-anchor="middle">REAR</text>',
- '<text class="sk-direction" x="11" y="149">LEFT</text><text class="sk-direction" x="352" y="149">RIGHT</text>',
- // Rear/top-view translucent PNG: back of skull, protruding ears and shoulders.
- // Listener looks toward FRONT at top; native source azimuth is unchanged.
- '<ellipse class="sk-head-shadow" cx="200" cy="252" rx="101" ry="28" fill="url(#skShadow)"/>',
- '<image id="skListenerArt" class="sk-listener-art" href="assets/sonku-listener-top.png" x="103" y="90" width="194" height="202" preserveAspectRatio="xMidYMid meet" data-orientation="front-up-rear" aria-label="Rear/top-view listener facing front at top" pointer-events="none"/>',
- // One continuous stroke above the PNG, with only far silhouette occlusion.
- '<ellipse id="skOrbitRail" class="sk-orbit-rail" cx="200" cy="174" rx="148" ry="83" fill="none" stroke="url(#skRail)" stroke-width="1.15" mask="url(#skRailOcclusion)" pointer-events="none"/>',
- // Both cabinet layers paint ABOVE the rail. The far layer subtracts the
- // listener's full alpha silhouette, retaining actual head occlusion.
- '<g id="skFarSources" class="sk-far-sources" mask="url(#skFarSpeakerOcclusion)"></g>',
- // Near cabinets remain unmasked and above the listener's back.
- '<g id="skNearSources" class="sk-near-sources"></g>',
- '<rect class="sk-glass" x="0" y="0" width="400" height="330" fill="url(#skGlass)" pointer-events="none" aria-hidden="true"/>',
- // No circle markers: each emitter is a small raised studio monitor.
- // Offsets at coincident directions are display-only; native azimuth stays equal.
- '<g class="sk-src" data-index="0" tabindex="0" role="slider" aria-label="Left virtual source position" aria-valuemin="-180" aria-valuemax="180">',
- '<path class="sk-tether" d="" fill="none" stroke="#91dcef" stroke-width=".9" stroke-dasharray="2 2"/>',
- '<rect class="sk-speaker-shell" x="-13" y="-17" width="26" height="34" rx="3.3" fill="url(#skCabinet)"/>',
- '<path d="M9 -14L12 -16V14L9 16Z" fill="#0b1118" opacity=".85"/>',
- '<rect class="sk-speaker-inner" x="-10" y="-14" width="19" height="28" rx="2" fill="url(#skBaffle)"/>',
- '<circle cx="-.5" cy="-7.4" r="4.3" fill="#080e14" stroke="#4f626d" stroke-width=".65"/>',
- '<circle cx="-.5" cy="-7.4" r="2.65" fill="url(#skDome)"/>',
- '<circle cx="-.5" cy="5" r="8" fill="#050b10" stroke="#5b6b75" stroke-width=".65"/>',
- '<circle cx="-.5" cy="5" r="6.65" fill="url(#skCone)"/>',
- '<circle cx="-.5" cy="5" r="2.55" fill="url(#skDome)" stroke="#151f26" stroke-width=".5"/>',
- '<path d="M-8 12H-4" stroke="currentColor" stroke-width="1" stroke-linecap="round"/>',
- '<rect class="sk-speaker-shade" x="-13" y="-17" width="26" height="34" rx="3.3" fill="#03090e" opacity=".12" pointer-events="none"/>',
- '<text class="sk-speaker-label" x="0" y="-22" text-anchor="middle">L</text></g>',
- '<g class="sk-src sk-right" data-index="1" tabindex="0" role="slider" aria-label="Right virtual source position" aria-valuemin="-180" aria-valuemax="180">',
- '<path class="sk-tether" d="" fill="none" stroke="#91dcef" stroke-width=".9" stroke-dasharray="2 2"/>',
- '<rect class="sk-speaker-shell" x="-13" y="-17" width="26" height="34" rx="3.3" fill="url(#skCabinet)"/>',
- '<path d="M9 -14L12 -16V14L9 16Z" fill="#0b1118" opacity=".85"/>',
- '<rect class="sk-speaker-inner" x="-10" y="-14" width="19" height="28" rx="2" fill="url(#skBaffle)"/>',
- '<circle cx="-.5" cy="-7.4" r="4.3" fill="#080e14" stroke="#4f626d" stroke-width=".65"/>',
- '<circle cx="-.5" cy="-7.4" r="2.65" fill="url(#skDome)"/>',
- '<circle cx="-.5" cy="5" r="8" fill="#050b10" stroke="#5b6b75" stroke-width=".65"/>',
- '<circle cx="-.5" cy="5" r="6.65" fill="url(#skCone)"/>',
- '<circle cx="-.5" cy="5" r="2.55" fill="url(#skDome)" stroke="#151f26" stroke-width=".5"/>',
- '<path d="M-8 12H-4" stroke="currentColor" stroke-width="1" stroke-linecap="round"/>',
- '<rect class="sk-speaker-shade" x="-13" y="-17" width="26" height="34" rx="3.3" fill="#03090e" opacity=".12" pointer-events="none"/>',
- '<text class="sk-speaker-label" x="0" y="-22" text-anchor="middle">R</text></g>',
- '</svg></div><span class="sk-stage-caption sk-sr">HEADPHONES · HRIR 0° ELEVATION · 44.1 / 48 kHz</span>',
-
- '</div><aside class="sk-controls">',
- '<button type="button" id="skUpgrade" class="sk-upgrade" hidden aria-description="Switch the saved legacy sound to the current engine. Audio will change only after native acceptance.">Use current spatial sound</button>',
- '<div class="sk-buttons"><button type="button" id="skMotion">ORBIT</button><button type="button" id="skDirection">CLOCKWISE</button></div>',
- '<div class="sk-rotary-grid">',
- '<label class="sk-rotary"><span class="sk-param-name">REVOLUTION</span><span class="sk-dial"><span class="sk-dial-track"></span><span class="sk-dial-cap"><span class="sk-dial-needle"></span></span><input id="skSpeed" type="range" min="0.5" max="30" step="0.1" value="12" aria-description="Drag up/down, arrow keys or double-click to reset"/></span><output id="skSpeedValue">12.0 s</output></label>',
- '<label class="sk-rotary"><span class="sk-param-name">SPREAD</span><span class="sk-dial"><span class="sk-dial-track"></span><span class="sk-dial-cap"><span class="sk-dial-needle"></span></span><input id="skSpread" type="range" min="0" max="180" step="1" value="60" aria-description="Drag up/down, arrow keys or double-click to reset"/></span><output id="skSpreadValue">60°</output></label>',
- '<label class="sk-rotary"><span class="sk-param-name">HEAD YAW</span><span class="sk-dial sk-dial-bipolar"><span class="sk-dial-track"></span><span class="sk-dial-cap"><span class="sk-dial-needle"></span></span><input id="skHeadYaw" type="range" min="-180" max="180" step="1" value="0" aria-description="Turn listener left/right; double-click to center" aria-label="Head yaw"/></span><output id="skYawValue">0°</output></label>',
- '<label class="sk-rotary"><span class="sk-param-name">OUTPUT GAIN</span><span class="sk-dial"><span class="sk-dial-track"></span><span class="sk-dial-cap"><span class="sk-dial-needle"></span></span><input id="skTrim" type="range" min="-24" max="12" step="0.5" value="-2.5" aria-description="Gain in dB (-24 to +12). Double-click for unity 0 dB."/></span><output id="skTrimValue">-2.5 dB</output></label>',
- '</div><div class="sk-space-panel" aria-label="Room simulation controls">',
- '<div class="sk-space-head"><span>SPACE</span><output id="skSpaceText">DIRECT ONLY</output></div>',
- '<div class="sk-space-options" role="group" aria-label="Room size">',
- '<button type="button" data-sk-room="0">OFF</button>',
- '<button type="button" data-sk-room="1">SQUARE</button>',
- '<button type="button" data-sk-room="2">CHAMBER</button>',
- '<button type="button" data-sk-room="3">LARGE</button></div>',
- '<label class="sk-space-slider" for="skDistance">DISTANCE <output id="skDistanceValue">1.6 m</output>',
- '<input id="skDistance" type="range" min="1.6" max="10" step="0.1" value="1.6"/></label>',
- '<label class="sk-space-slider" id="skElevationRow" for="skElevation" hidden>ELEVATION <output id="skElevationValue">0.0°</output>',
- '<input id="skElevation" type="range" min="-30" max="45" step="0.1" value="0" aria-label="Direct source elevation in degrees" aria-description="Measured binaural source height · native experimental schema v3 only"/></label>',
- '<label class="sk-space-slider" id="skHrtfAlignRow" for="skHrtfAlign" hidden>EAR ALIGN <output id="skHrtfAlignValue">0.0°</output>',
- '<input id="skHrtfAlign" type="range" min="-30" max="20" step="0.1" value="0" aria-label="Calibrate headphone HRTF perceived elevation, not physical XYZ source height" aria-description="Ear-level alignment: changes measured KEMAR spectral angle, not room speaker height"/></label>',
- '<label class="sk-space-slider" for="skReflections">REFLECTIONS <output id="skReflectionsValue">55%</output>',
- '<input id="skReflections" type="range" min="0" max="100" step="1" value="55" aria-description="First-wall reflections level, 0 is dry"/></label>',
- '<label class="sk-space-slider" for="skAmbience">REVERB <output id="skAmbienceValue">30%</output>',
- '<input id="skAmbience" type="range" min="0" max="100" step="1" value="30"/></label>',
- '</div>',
- '</aside></div>',
- '<footer class="sk-status"><span id="skMode" class="sk-sr">VISUAL PREVIEW</span><span id="skHint" role="status">No browser audio</span></footer>'
-].join("");
-// One panel, one set of native controls. Four primary knobs form the LCD deck;
- // room and movement parameters occupy the right-hand column.
-root.querySelector(".sk-stage").appendChild(root.querySelector(".sk-rotary-grid"));
-root.querySelector(".sk-controls").prepend(root.querySelector(".sk-buttons"));
+root.dataset.size="large";
+root.innerHTML=`<div class="skv12-panel"><header class="skv12-titlebar sk-head"><span class="skv12-brand">ArSonMix</span><span class="skv12-bar"></span><span class="skv12-name">8D<b>·</b>SonKu</span><span class="skv12-preset-wrap"><select id="skPreset" class="skv12-preset sk-preset" aria-label="SonKu ready-to-use sound presets" aria-description="Ready-to-use spatial scenes; settings remain editable"><option value="CUSTOM">CUSTOM · MANUAL</option><option value="orbitStage">ORBIT STAGE · DEFAULT</option><option value="music">SIGNATURE · IMMERSIVE</option><option value="studio">LARGE STUDIO · LIVE</option><option value="wide">CINEMA · GRAND STAGE</option><option value="deep">VENUE · MEGA SPACE</option><option value="orbit">LIVE ORBIT · SOUND SYSTEM</option></select></span><span id="skChannel" class="skv12-channel">CHANNEL · FX</span><div class="skv12-size-switch" id="sizeSwitch" role="group" aria-label="Editor size"><button type="button" class="skv12-key" data-size="small" data-size-mode="small" aria-label="Small, 80 percent" aria-pressed="false"><i class="skv12-led" aria-hidden="true"></i>SMALL</button><button type="button" class="skv12-key" data-size="large" data-size-mode="large" aria-label="Large, 100 percent" aria-pressed="true"><i class="skv12-led" aria-hidden="true"></i>LARGE</button></div><span class="armix-fx-caption-pair"><button type="button" id="skPower" class="armix-builtin-fx-power" data-fx-state="unknown" aria-label="SonKu FX state unavailable" aria-pressed="false" disabled>⏻</button><button type="button" id="skClose" class="sk-close armix-builtin-fx-close armix-floating-close" aria-label="Close 8D-SonKu">×</button></span></header>
+<div class="skv12-face"><i class="skv12-screw skv12-s1"></i><i class="skv12-screw skv12-s2"></i><i class="skv12-screw skv12-s3"></i><i class="skv12-screw skv12-s4"></i><div class="skv12-layout sk-content"><div class="skv12-left sk-stage"><div class="skv12-instrument-label"><span>BINAURAL SPATIAL FIELD</span><span class="skv12-tag"><span id="skAzimuth" class="skv12-azimuth">AZ 000°</span><i class="skv12-lamp"></i><span id="skScreenState">ORBIT ACTIVE</span></span></div><div class="skv12-glass sk-lcd"><div id="skMap" class="skv12-scene" role="group" aria-label="3D spatial room with movable left and right sources">
+<img class="skv12-room-art" src="assets/sonku-v12-room-3d.png" alt="" draggable="false">
+<img id="skListenerArt" class="skv12-listener-art sk-listener-art" data-orientation="front-up-rear" src="assets/sonku-v12-listener-preview.png" alt="" draggable="false">
+<div id="skSourceL" class="skv12-speaker sk-src" data-index="0" tabindex="0" role="slider" aria-label="Left speaker azimuth" aria-valuemin="-180" aria-valuemax="180"><img src="assets/sonku-v12-speaker-approved.png" draggable="false" alt=""></div>
+<div id="skSourceR" class="skv12-speaker sk-src" data-index="1" tabindex="0" role="slider" aria-label="Right speaker azimuth" aria-valuemin="-180" aria-valuemax="180"><img src="assets/sonku-v12-speaker-approved.png" draggable="false" alt=""></div>
+</div></div><span class="sk-stage-caption sk-sr"></span><div class="skv12-deck sk-rotary-grid"><label class="skv12-rotary sk-rotary"><span class="skv12-caption sk-param-name">REVOLUTION</span><span class="skv12-knob sk-dial"><span class="skv12-well"></span><span class="skv12-knob-body"><span class="skv12-cap sk-dial-cap"><img draggable="false" alt="" src="assets/sonku-v12-knob.png"></span></span><svg viewBox="0 0 100 100" aria-hidden="true"><g class="skv12-arc sk-dial-track"><line class="skv12-led-segment" x1="21.291" y1="82.103" x2="17.897" y2="78.709"/><line class="skv12-led-segment" x1="14.59" y1="74.514" x2="12.082" y2="70.421"/><line class="skv12-led-segment" x1="9.846" y1="65.57" x2="8.363" y2="61.005"/><line class="skv12-led-segment" x1="7.321" y1="55.766" x2="6.944" y2="50.981"/><line class="skv12-led-segment" x1="7.154" y1="45.644" x2="7.905" y2="40.903"/><line class="skv12-led-segment" x1="9.355" y1="35.762" x2="11.192" y2="31.327"/><line class="skv12-led-segment" x1="13.802" y1="26.667" x2="16.623" y2="22.784"/><line class="skv12-led-segment" x1="20.249" y1="18.861" x2="23.899" y2="15.744"/><line class="skv12-led-segment" x1="28.34" y1="12.776" x2="32.617" y2="10.597"/><line class="skv12-led-segment" x1="37.628" y1="8.748" x2="42.296" y2="7.628"/><line class="skv12-led-segment" x1="47.6" y1="7" x2="52.4" y2="7"/><line class="skv12-led-segment" x1="57.704" y1="7.628" x2="62.372" y2="8.748"/><line class="skv12-led-segment" x1="67.383" y1="10.597" x2="71.66" y2="12.776"/><line class="skv12-led-segment" x1="76.101" y1="15.744" x2="79.751" y2="18.861"/><line class="skv12-led-segment" x1="83.377" y1="22.784" x2="86.198" y2="26.667"/><line class="skv12-led-segment" x1="88.808" y1="31.327" x2="90.645" y2="35.762"/><line class="skv12-led-segment" x1="92.095" y1="40.903" x2="92.846" y2="45.644"/><line class="skv12-led-segment" x1="93.056" y1="50.981" x2="92.679" y2="55.766"/><line class="skv12-led-segment" x1="91.637" y1="61.005" x2="90.154" y2="65.57"/><line class="skv12-led-segment" x1="87.918" y1="70.421" x2="85.41" y2="74.514"/><line class="skv12-led-segment" x1="82.103" y1="78.709" x2="78.709" y2="82.103"/></g></svg><span class="skv12-pointer sk-dial-needle"></span><input id="skSpeed" type="range" min="0.5" max="30" step="0.1" value="12" aria-description="Drag up/down, arrow keys or double-click to reset"/></span><output class="skv12-value" id="skSpeedValue"></output></label><label class="skv12-rotary sk-rotary"><span class="skv12-caption sk-param-name">SPEAKER ANGLE</span><span class="skv12-knob sk-dial"><span class="skv12-well"></span><span class="skv12-knob-body"><span class="skv12-cap sk-dial-cap"><img draggable="false" alt="" src="assets/sonku-v12-knob.png"></span></span><svg viewBox="0 0 100 100" aria-hidden="true"><g class="skv12-arc sk-dial-track"><line class="skv12-led-segment" x1="21.291" y1="82.103" x2="17.897" y2="78.709"/><line class="skv12-led-segment" x1="14.59" y1="74.514" x2="12.082" y2="70.421"/><line class="skv12-led-segment" x1="9.846" y1="65.57" x2="8.363" y2="61.005"/><line class="skv12-led-segment" x1="7.321" y1="55.766" x2="6.944" y2="50.981"/><line class="skv12-led-segment" x1="7.154" y1="45.644" x2="7.905" y2="40.903"/><line class="skv12-led-segment" x1="9.355" y1="35.762" x2="11.192" y2="31.327"/><line class="skv12-led-segment" x1="13.802" y1="26.667" x2="16.623" y2="22.784"/><line class="skv12-led-segment" x1="20.249" y1="18.861" x2="23.899" y2="15.744"/><line class="skv12-led-segment" x1="28.34" y1="12.776" x2="32.617" y2="10.597"/><line class="skv12-led-segment" x1="37.628" y1="8.748" x2="42.296" y2="7.628"/><line class="skv12-led-segment" x1="47.6" y1="7" x2="52.4" y2="7"/><line class="skv12-led-segment" x1="57.704" y1="7.628" x2="62.372" y2="8.748"/><line class="skv12-led-segment" x1="67.383" y1="10.597" x2="71.66" y2="12.776"/><line class="skv12-led-segment" x1="76.101" y1="15.744" x2="79.751" y2="18.861"/><line class="skv12-led-segment" x1="83.377" y1="22.784" x2="86.198" y2="26.667"/><line class="skv12-led-segment" x1="88.808" y1="31.327" x2="90.645" y2="35.762"/><line class="skv12-led-segment" x1="92.095" y1="40.903" x2="92.846" y2="45.644"/><line class="skv12-led-segment" x1="93.056" y1="50.981" x2="92.679" y2="55.766"/><line class="skv12-led-segment" x1="91.637" y1="61.005" x2="90.154" y2="65.57"/><line class="skv12-led-segment" x1="87.918" y1="70.421" x2="85.41" y2="74.514"/><line class="skv12-led-segment" x1="82.103" y1="78.709" x2="78.709" y2="82.103"/></g></svg><span class="skv12-pointer sk-dial-needle"></span><input id="skSpread" type="range" min="0" max="180" step="1" value="60" aria-description="Drag up/down, arrow keys or double-click to reset"/></span><output class="skv12-value" id="skSpreadValue"></output></label><label class="skv12-rotary sk-rotary"><span class="skv12-caption sk-param-name">HEAD YAW</span><span class="skv12-knob sk-dial sk-dial-bipolar"><span class="skv12-well"></span><span class="skv12-knob-body"><span class="skv12-cap sk-dial-cap"><img draggable="false" alt="" src="assets/sonku-v12-knob.png"></span></span><svg viewBox="0 0 100 100" aria-hidden="true"><g class="skv12-arc sk-dial-track"><line class="skv12-led-segment" x1="21.291" y1="82.103" x2="17.897" y2="78.709"/><line class="skv12-led-segment" x1="14.59" y1="74.514" x2="12.082" y2="70.421"/><line class="skv12-led-segment" x1="9.846" y1="65.57" x2="8.363" y2="61.005"/><line class="skv12-led-segment" x1="7.321" y1="55.766" x2="6.944" y2="50.981"/><line class="skv12-led-segment" x1="7.154" y1="45.644" x2="7.905" y2="40.903"/><line class="skv12-led-segment" x1="9.355" y1="35.762" x2="11.192" y2="31.327"/><line class="skv12-led-segment" x1="13.802" y1="26.667" x2="16.623" y2="22.784"/><line class="skv12-led-segment" x1="20.249" y1="18.861" x2="23.899" y2="15.744"/><line class="skv12-led-segment" x1="28.34" y1="12.776" x2="32.617" y2="10.597"/><line class="skv12-led-segment" x1="37.628" y1="8.748" x2="42.296" y2="7.628"/><line class="skv12-led-segment" x1="47.6" y1="7" x2="52.4" y2="7"/><line class="skv12-led-segment" x1="57.704" y1="7.628" x2="62.372" y2="8.748"/><line class="skv12-led-segment" x1="67.383" y1="10.597" x2="71.66" y2="12.776"/><line class="skv12-led-segment" x1="76.101" y1="15.744" x2="79.751" y2="18.861"/><line class="skv12-led-segment" x1="83.377" y1="22.784" x2="86.198" y2="26.667"/><line class="skv12-led-segment" x1="88.808" y1="31.327" x2="90.645" y2="35.762"/><line class="skv12-led-segment" x1="92.095" y1="40.903" x2="92.846" y2="45.644"/><line class="skv12-led-segment" x1="93.056" y1="50.981" x2="92.679" y2="55.766"/><line class="skv12-led-segment" x1="91.637" y1="61.005" x2="90.154" y2="65.57"/><line class="skv12-led-segment" x1="87.918" y1="70.421" x2="85.41" y2="74.514"/><line class="skv12-led-segment" x1="82.103" y1="78.709" x2="78.709" y2="82.103"/></g></svg><span class="skv12-pointer sk-dial-needle"></span><input id="skHeadYaw" type="range" min="-180" max="180" step="1" value="0" aria-description="Turn listener left/right; double-click to center" aria-label="Head yaw"/></span><output class="skv12-value" id="skYawValue"></output></label><label class="skv12-rotary sk-rotary"><span class="skv12-caption sk-param-name">OUTPUT GAIN</span><span class="skv12-knob sk-dial"><span class="skv12-well"></span><span class="skv12-knob-body"><span class="skv12-cap sk-dial-cap"><img draggable="false" alt="" src="assets/sonku-v12-knob.png"></span></span><svg viewBox="0 0 100 100" aria-hidden="true"><g class="skv12-arc sk-dial-track"><line class="skv12-led-segment" x1="21.291" y1="82.103" x2="17.897" y2="78.709"/><line class="skv12-led-segment" x1="14.59" y1="74.514" x2="12.082" y2="70.421"/><line class="skv12-led-segment" x1="9.846" y1="65.57" x2="8.363" y2="61.005"/><line class="skv12-led-segment" x1="7.321" y1="55.766" x2="6.944" y2="50.981"/><line class="skv12-led-segment" x1="7.154" y1="45.644" x2="7.905" y2="40.903"/><line class="skv12-led-segment" x1="9.355" y1="35.762" x2="11.192" y2="31.327"/><line class="skv12-led-segment" x1="13.802" y1="26.667" x2="16.623" y2="22.784"/><line class="skv12-led-segment" x1="20.249" y1="18.861" x2="23.899" y2="15.744"/><line class="skv12-led-segment" x1="28.34" y1="12.776" x2="32.617" y2="10.597"/><line class="skv12-led-segment" x1="37.628" y1="8.748" x2="42.296" y2="7.628"/><line class="skv12-led-segment" x1="47.6" y1="7" x2="52.4" y2="7"/><line class="skv12-led-segment" x1="57.704" y1="7.628" x2="62.372" y2="8.748"/><line class="skv12-led-segment" x1="67.383" y1="10.597" x2="71.66" y2="12.776"/><line class="skv12-led-segment" x1="76.101" y1="15.744" x2="79.751" y2="18.861"/><line class="skv12-led-segment" x1="83.377" y1="22.784" x2="86.198" y2="26.667"/><line class="skv12-led-segment" x1="88.808" y1="31.327" x2="90.645" y2="35.762"/><line class="skv12-led-segment" x1="92.095" y1="40.903" x2="92.846" y2="45.644"/><line class="skv12-led-segment" x1="93.056" y1="50.981" x2="92.679" y2="55.766"/><line class="skv12-led-segment" x1="91.637" y1="61.005" x2="90.154" y2="65.57"/><line class="skv12-led-segment" x1="87.918" y1="70.421" x2="85.41" y2="74.514"/><line class="skv12-led-segment" x1="82.103" y1="78.709" x2="78.709" y2="82.103"/></g></svg><span class="skv12-pointer sk-dial-needle"></span><input id="skTrim" type="range" min="-24" max="12" step="0.5" value="-2.5" aria-description="Gain in dB (-24 to +12). Double-click for unity 0 dB."/></span><output class="skv12-value" id="skTrimValue"></output></label></div></div>
+<div class="skv12-right sk-controls"><div class="skv12-instrument-label"><span>MOTION CONTROL</span></div><button type="button" id="skUpgrade" class="skv12-key sk-upgrade" hidden aria-description="Switch the saved legacy sound to the current engine. Audio will change only after native acceptance.">Use current spatial sound</button><div class="skv12-transport sk-buttons"><button class="skv12-key" id="skMotion" aria-pressed="true"><i class="skv12-led"></i><span>ORBIT</span></button><button class="skv12-key" id="skDirection" aria-pressed="true"><i class="skv12-led"></i><span>CLOCKWISE</span></button></div><section class="skv12-module sk-space-panel" aria-label="Space controls"><div class="skv12-module-head"><h2>SPACE</h2><output id="skSpaceText" class="skv12-space-val">28.8 × 28.8 m</output></div><div class="skv12-rooms-wrap"><div class="skv12-rooms sk-space-options" role="group" aria-label="Room size"><button class="skv12-key" data-sk-room="0" aria-pressed="false"><i class="skv12-led"></i>OFF</button><button class="skv12-key" data-sk-room="1" aria-pressed="false"><i class="skv12-led"></i>SQUARE</button><button class="skv12-key" data-sk-room="2" aria-pressed="false"><i class="skv12-led"></i>CHAMBER</button><button class="skv12-key" data-sk-room="3" aria-pressed="true"><i class="skv12-led"></i>LARGE</button></div></div><div class="skv12-divider"></div><div class="skv12-sliders"><label class="skv12-fader sk-space-slider" for="skDistance">DISTANCE <output id="skDistanceValue">1.6 m</output><input id="skDistance" type="range" min="1.6" max="10" step="0.1" value="1.6"/></label><label class="skv12-fader sk-space-slider" id="skElevationRow" for="skElevation" hidden>ELEVATION <output id="skElevationValue">0.0°</output><input id="skElevation" type="range" min="-30" max="45" step="0.1" value="0" aria-label="Direct source elevation in degrees" aria-description="Measured binaural source height · native experimental schema v3 only"/></label><label class="skv12-fader sk-space-slider" id="skHrtfAlignRow" for="skHrtfAlign" hidden>EAR ALIGN <output id="skHrtfAlignValue">0.0°</output><input id="skHrtfAlign" type="range" min="-30" max="20" step="0.1" value="0" aria-label="Calibrate headphone HRTF perceived elevation, not physical XYZ source height" aria-description="Ear-level alignment: changes measured KEMAR spectral angle, not room speaker height"/></label><label class="skv12-fader sk-space-slider" for="skReflections">REFLECTIONS <output id="skReflectionsValue">55%</output><input id="skReflections" type="range" min="0" max="100" step="1" value="55" aria-description="First-wall reflections level, 0 is dry"/></label><label class="skv12-fader sk-space-slider" for="skAmbience">REVERB <output id="skAmbienceValue">30%</output><input id="skAmbience" type="range" min="0" max="100" step="1" value="30"/></label></div></section></div></div></div></div><footer class="sk-status"><span id="skMode" class="sk-sr">VISUAL PREVIEW</span><span id="skHint" role="status">No browser audio</span></footer>`;
 const $=id=>root.querySelector("#"+id);
-// Cache fixed SVG node references; only their transforms change at 60fps.
+// Permanent HTML sprites, ordered by camera depth without reparenting.
 const speakerNodes=[...root.querySelectorAll("#skMap .sk-src")];
-const speakerTethers=speakerNodes.map(n=>n.querySelector(".sk-tether"));
-const speakerShades=speakerNodes.map(n=>n.querySelector(".sk-speaker-shade"));
-const depthLayers={far:$("skFarSources"),near:$("skNearSources")};
+const speakerCache=[{},{}];
+let lastSpeakerYaw=null,lastAzAt=-Infinity,previousAz="";
+const visualReduce=matchMedia("(prefers-reduced-motion: reduce)");
 function paintSlider(el){
  const min=Number(el.min),max=Number(el.max),value=Number(el.value);
  const p=max>min?Math.max(0,Math.min(1,(value-min)/(max-min))):0;
@@ -305,6 +201,7 @@ function syncPower(){
     "SONKU STATE UNAVAILABLE · waiting for native readback";
  p.setAttribute("aria-label",p.ariaDescription);
  root.dataset.fxState=state;
+ $("skScreenState").textContent=state==="on"?(draft.moving?"ORBIT ACTIVE":"STATIC FIELD"):state==="off"?"BYPASSED":state==="rack-off"?"RACK BYPASSED":"UNAVAILABLE";
 
 }
 const context=()=>{
@@ -352,9 +249,9 @@ function render(){
  const rawYaw=s.headYawDegrees??0;
  const yaw=rawYaw>=-180&&rawYaw<=180?rawYaw:((rawYaw+540)%360)-180;
  speakerNodes[1].style.display=p83Capable&&s.renderMode===1?"none":"";
- $("skMotion").textContent=s.moving?"ORBIT":"STATIC";
+ $("skMotion").setAttribute("aria-label",s.moving?"Orbit enabled":"Static position");
  $("skMotion").setAttribute("aria-pressed",String(s.moving));
- $("skDirection").textContent=s.clockwise?"CLOCKWISE":"COUNTER-CW";
+ $("skDirection").setAttribute("aria-label",s.clockwise?"Clockwise rotation":"Counterclockwise rotation");
  $("skDirection").setAttribute("aria-pressed",String(s.clockwise));
  const vals=[["skSpeed",s.revolutionSeconds,"skSpeedValue",s.revolutionSeconds.toFixed(1)+" s"],
   ["skSpread",s.stereoSpreadDegrees,"skSpreadValue",Math.round(s.stereoSpreadDegrees)+"°"],
@@ -368,6 +265,9 @@ function render(){
   const sweep=p*270;
   dial.style.setProperty("--sk-sweep",sweep.toFixed(2)+"deg");
   dial.style.setProperty("--sk-needle",(sweep-135).toFixed(2)+"deg");
+  dial.style.setProperty("--deg",(sweep-135)+"deg");
+  const idx=Math.round(p*20),low=input==="skHeadYaw"?Math.min(10,idx):0,high=input==="skHeadYaw"?Math.max(10,idx):idx;
+  dial.querySelectorAll(".skv12-led-segment").forEach((seg,j)=>seg.classList.toggle("skv12-lit",j>=low&&j<=high&&(input==="skHeadYaw"||p>0)));
   // Same angular coordinate for both pointer and bipolar arc. Zero is
   // twelve o'clock, not the counter-clockwise end of a unipolar knob.
   if(input==="skHeadYaw"){
@@ -487,61 +387,38 @@ function render(){
   "NATIVE UNAVAILABLE"):"VISUAL ONLY · NO AUDIO";
  syncVisualFrame();
 }
-function drawSpeakers(){
- const s=draft;
- const phase=s.moving?visualPhase:s.startAzimuthDegrees;
- // Native snapshot polling must not repaint unchanged static SVG geometry.
- // Cache only the two exact presentation inputs, never native audio state.
- if(phase===lastSpeakerPhase&&s.stereoSpreadDegrees===lastSpeakerSpread)return;
- lastSpeakerPhase=phase;lastSpeakerSpread=s.stereoSpreadDegrees;
- const angles=[phase-s.stereoSpreadDegrees/2,phase+s.stereoSpreadDegrees/2];
- const pair=displayPair(angles);
- for(let source=0;source<2;++source) {
-  const deg=angle(angles[source]);
-  const {anchor,visible}=pair[source];
-  const g=speakerNodes[source];
-  // View-only: positive cosine = far FRONT, negative = near REAR.
-  // Continuous perspective at each side horizon; never change native HRIR angles.
-  const depth=Math.cos(deg*Math.PI/180);
-  const near=depth<0;
-  const layer=near?depthLayers.near:depthLayers.far;
-  if(g.parentNode!==layer){
-   // Preserve the proven front/back painter ordering and map-owned pointer
-   // capture. A focused monitor must remain keyboard-accessible at crossover.
-   const focused=document.activeElement===g;
-   layer.appendChild(g);
-   if(focused)g.focus({preventScroll:true});
-  }
-  const scale=(.96-.20*depth).toFixed(3); // far .76, side .96, near 1.16
-  g.setAttribute("transform","translate("+visible.x.toFixed(2)+","+visible.y.toFixed(2)+") scale("+scale+")");
-  // Real speaker cabinets are opaque. Continuous shading gives depth
-  // without leaking the orbit rail through the cabinet.
-  speakerShades[source].setAttribute("opacity",(.12+.10*depth).toFixed(3));
-  g.dataset.depth=near?"near":"far";
-  g.dataset.depthFactor=depth.toFixed(4);
-  g.dataset.acousticX=anchor.x.toFixed(2);
-  g.dataset.acousticY=anchor.y.toFixed(2);
-  g.dataset.visualX=visible.x.toFixed(2);
-  g.dataset.visualY=visible.y.toFixed(2);
-  const deltaX=anchor.x-visible.x,deltaY=anchor.y-visible.y;
-  const leader=speakerTethers[source];
-  leader.setAttribute("d","M0 0 L"+deltaX.toFixed(2)+" "+deltaY.toFixed(2));
-  leader.style.opacity=Math.hypot(deltaX,deltaY)>4?".65":"0";
-  // Screen-reader value is integer degrees. Do not emit accessibility
-  // mutations at display frame rate when the spoken value did not change.
-  const value=String(Math.round(deg>180?deg-360:deg));
-  if(g.getAttribute("aria-valuenow")!==value)g.setAttribute("aria-valuenow",value);
-  const direction=deg<45||deg>=315?"FRONT":deg<135?"RIGHT":deg<225?"REAR":"LEFT";
-  const spoken=direction+" "+Math.round(deg)+"° ("+(near?"near":"far")+" view)";
-  if(g.getAttribute("aria-valuetext")!==spoken)g.setAttribute("aria-valuetext",spoken);
+function paintAz(phase,yaw,time){
+ if(time!==undefined&&time-lastAzAt<125)return;
+ if(time!==undefined)lastAzAt=time;
+ const az=String(Math.round(angle(phase-yaw))%360).padStart(3,"0");
+ if(az!==previousAz){$("skAzimuth").textContent="AZ "+az+"°";previousAz=az;}
+}
+function drawSpeakers(time){
+ const s=draft,phase=s.moving?visualPhase:s.startAzimuthDegrees,yaw=s.headYawDegrees??0;
+ if(phase===lastSpeakerPhase&&s.stereoSpreadDegrees===lastSpeakerSpread&&yaw===lastSpeakerYaw){paintAz(phase,yaw,time);return;}
+ lastSpeakerPhase=phase;lastSpeakerSpread=s.stereoSpreadDegrees;lastSpeakerYaw=yaw;
+ const g=sceneGeometry,pair=projectPair(phase,s.stereoSpreadDegrees,yaw);
+ for(const p of pair){
+  const n=speakerNodes[p.i],cache=speakerCache[p.i];
+  const transform=`translate(${(p.x/g.sw*100-50).toFixed(4)}%, ${(p.y/g.sh*100-50).toFixed(4)}%) scale(${p.scale.toFixed(5)})`;
+  if(cache.transform!==transform){n.style.transform=transform;cache.transform=transform;}
+  if(cache.z!==p.z){n.style.zIndex=String(p.z);cache.z=p.z;}
+  const world=angle(phase+(p.i?1:-1)*s.stereoSpreadDegrees/2),value=String(Math.round(world>180?world-360:world));
+  if(cache.val!==value){n.setAttribute("aria-valuenow",value);n.setAttribute("aria-valuetext",value+"°");cache.val=value;}
+  const depth=p.depth>=0?"far":"near";
+  if(n.dataset.depth!==depth)n.dataset.depth=depth;
+  const anchorX=g.cx+g.rx*Math.sin(p.deg*Math.PI/180)*p.scale,anchorY=g.cy-g.ry*p.depth*p.scale;
+  const metadata={acousticX:anchorX.toFixed(2),acousticY:anchorY.toFixed(2),visualX:p.x.toFixed(2),visualY:p.y.toFixed(2),depthFactor:p.depth.toFixed(4)};
+  for(const [key,v] of Object.entries(metadata))if(n.dataset[key]!==v)n.dataset[key]=v;
  }
+ paintAz(phase,yaw,time);
 }
 // rAF is a VISUAL interpolator, not an audio clock or optimistic DSP ACK.
 // A bounded phase-locked correction follows the real native callback without
 // teleporting at each ~250ms readback. Only SVG geometry is painted per frame.
 function canAnimate(){
  return !root.hidden && !document.hidden && !!current &&
-  draft.moving && !drag && root.dataset.fxState==="on";
+  draft.moving && !drag && !visualReduce.matches && root.dataset.fxState==="on";
 }
 function syncVisualFrame(){
  if(!canAnimate()){
@@ -565,12 +442,13 @@ function animate(time){
    const correction=error*(1-Math.exp(-dt/.32));
    visualPhase=angle(visualPhase+Math.max(-1.5,Math.min(1.5,correction)));
   }
-  drawSpeakers();
- }
- visualAt=time;
+  drawSpeakers(time);
+  }
+  visualAt=time;
  frame=requestAnimationFrame(animate);
 }
 document.addEventListener("visibilitychange",syncVisualFrame);
+visualReduce.addEventListener("change",syncVisualFrame);
 function hint(s){
  $("skHint").textContent=s;
  // Keep accepted/pending diagnostics accessible without a noisy footer.
@@ -843,6 +721,12 @@ head.addEventListener("dblclick",e=>{
  e.preventDefault();
 });
 window.addEventListener("resize",constrainWindow);
+$("sizeSwitch").addEventListener("click",e=>{
+ const b=e.target.closest("[data-size-mode]");if(!b)return;
+ root.dataset.size=b.dataset.sizeMode;
+ for(const key of $("sizeSwitch").querySelectorAll("[data-size-mode]"))key.setAttribute("aria-pressed",String(key.dataset.sizeMode===root.dataset.size));
+ constrainWindow();
+});
 $("skPower").addEventListener("click",()=>{
  if(!current || $("skPower").disabled)return;
  if(native()){
@@ -994,51 +878,46 @@ for(const input of root.querySelectorAll('input[type="range"]'))
  window.ArMixFxGesture.bindRange(input,{target:input.closest(".sk-dial")||input,enabled:()=>!!current&&(!native()||!!context())});
 const map=$("skMap");
 function toAzimuth(e) {
- // SVG user-space is authoritative despite CSS borders/DPI/letterboxing.
- const matrix=map.getScreenCTM();
- if(!matrix)return null;
- const p=map.createSVGPoint();
- p.x=e.clientX;p.y=e.clientY;
- const local=p.matrixTransform(matrix.inverse());
- return Number.isFinite(local.x)&&Number.isFinite(local.y)?
-  stageAzimuth(local.x,local.y):null;
+ const r=map.getBoundingClientRect(),g=sceneGeometry;
+ if(!r.width||!r.height)return null;
+ const x=(e.clientX-r.left)/r.width*g.w,y=(e.clientY-r.top)/r.height*g.h;
+ return angle(Math.atan2((x-g.cx)/g.rx,-(y-g.cy)/g.ry)*180/Math.PI);
 }
+const signed=v=>((v+540)%360)-180;
 map.addEventListener("pointerdown",e=>{
- const g=e.target.closest(".sk-src");if(!g)return;
- drag={source:Number(g.dataset.index),pointer:e.pointerId,
-       starting:{...draft}};
- syncVisualFrame();
- map.setPointerCapture?.(e.pointerId);e.preventDefault();
+ const node=e.target.closest(".sk-src");if(!node||e.button!==0)return;
+ const az=toAzimuth(e);if(az===null)return;
+ const source=Number(node.dataset.index),phase=draft.moving?visualPhase:draft.startAzimuthDegrees,yaw=draft.headYawDegrees??0;
+ node.focus({preventScroll:true});
+ drag={source,pointer:e.pointerId,starting:{...draft},moved:false,
+   offset:signed(angle(phase-yaw+(source?1:-1)*draft.stereoSpreadDegrees/2)-az)};
+ syncVisualFrame();map.setPointerCapture?.(e.pointerId);e.preventDefault();
 });
 map.addEventListener("pointermove",e=>{
  if(!drag||drag.pointer!==e.pointerId)return;
- const azimuth=toAzimuth(e);
- if(azimuth===null)return;
- const value=azimuth-(drag.source?1:-1)*draft.stereoSpreadDegrees/2;
- liveInput({...draft,startAzimuthDegrees:Math.max(-360,Math.min(360,value)),
-  moving:false});
+ const az=toAzimuth(e);if(az===null)return;
+ const value=signed(angle(az+drag.offset+(draft.headYawDegrees??0)-(drag.source?1:-1)*draft.stereoSpreadDegrees/2));
+ drag.moved=true;liveInput({...draft,startAzimuthDegrees:value,moving:false});
 });
 map.addEventListener("pointerup",e=>{
  if(!drag||drag.pointer!==e.pointerId)return;
- drag=null;map.releasePointerCapture?.(e.pointerId);
- commitInput({...draft});syncVisualFrame();
+ const moved=drag.moved;drag=null;
+ if(map.hasPointerCapture?.(e.pointerId))map.releasePointerCapture(e.pointerId);
+ if(moved)commitInput({...draft});syncVisualFrame();
 });
-map.addEventListener("pointercancel",e=>{
+function cancelSourceDrag(e){
  if(!drag||drag.pointer!==e.pointerId)return;
- const prior=drag.starting;drag=null;
- commitInput(prior);syncVisualFrame();
-});
+ const prior=drag.starting,moved=drag.moved;drag=null;
+ if(moved)commitInput(prior);syncVisualFrame();
+}
+map.addEventListener("pointercancel",cancelSourceDrag);
+map.addEventListener("lostpointercapture",cancelSourceDrag);
 map.addEventListener("keydown",e=>{
- const g=e.target.closest(".sk-src");if(!g)return;
- if(!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;
+ if(!e.target.closest(".sk-src")||!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;
  e.preventDefault();
- // Screen-space arrow nudges preserve anatomical orientation on every quadrant.
- const source=Number(g.dataset.index),offset=(source?1:-1)*draft.stereoSpreadDegrees/2;
- const point=stagePoint(draft.startAzimuthDegrees+offset);
- const deltaX=e.key==="ArrowLeft"?-7:e.key==="ArrowRight"?7:0;
- const deltaY=e.key==="ArrowUp"?-7:e.key==="ArrowDown"?7:0;
- const next=stageAzimuth(point.x+deltaX,point.y+deltaY)-offset;
- send({...draft,startAzimuthDegrees:Math.max(-360,Math.min(360,next)),moving:false});
+ const phase=draft.moving?visualPhase:draft.startAzimuthDegrees;
+ const delta=(e.key==="ArrowRight"||e.key==="ArrowUp"?1:-1)*(e.shiftKey?10:1);
+ send({...draft,startAzimuthDegrees:signed(angle(phase+delta)),moving:false});
 });
 const api={
  id:ID,
@@ -1046,7 +925,7 @@ const api={
  open(track,slot){
   cancelLiveTimer();pending=null;latest=null;readId="";readSentAt=0;dialDrag=null;
   observedAt=0;visualAt=0;visualPhase=0;lastLiveAt=0;
-  lastSpeakerPhase=lastSpeakerSpread=null;
+  lastSpeakerPhase=lastSpeakerSpread=lastSpeakerYaw=null;lastAzAt=-Infinity;previousAz="";
   drag=null;rangeEdits.clear();gestureStart.clear();
   accepted=defaults();draft=defaults();xyzCapable=false;
   p83Capable=p84Capable=p85Capable=p86Capable=p87Capable=p88Capable=
