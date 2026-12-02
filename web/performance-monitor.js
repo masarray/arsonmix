@@ -17,22 +17,22 @@ function mount(host,options){
  }
  root.innerHTML='<header class="pm-head"><span class="pm-accent"></span><strong>Performance Monitor</strong><span class="pm-status" role="status" data-perf-note>Ready</span><button type="button" class="armix-floating-close" data-perf-close aria-label="Close Performance Monitor">'+svg('<path d="M18 6 6 18M6 6l12 12"/>')+'</button></header>'+
  '<div class="pm-metrics">'+[["cpu","App CPU"],["systemCpu","System CPU"],["ram","App RAM"],["rt","RT Load"],["headroom","Headroom"],["budget","Callback budget"]].map(([k,v])=>'<div><small>'+v+'</small><span data-pm-metric="'+k+'">—</span></div>').join("")+'</div>'+
- '<div class="pm-tools"><span class="pm-scope" data-perf-summary>All FX · deadline misses —</span><button type="button" class="pm-key" data-perf-live aria-pressed="false">Record 60s</button><button type="button" class="pm-key" data-perf-bench>Benchmark &amp; Copy</button><button type="button" class="pm-key" data-perf-copy disabled>Copy Report</button><button type="button" class="pm-key" data-perf-all>All FX</button></div>'+
+ '<div class="pm-tools"><span class="pm-scope" data-perf-summary>All FX · deadline misses —</span><button type="button" class="pm-key" data-perf-live aria-pressed="false">Start Recording</button><button type="button" class="pm-key" data-perf-stop disabled>Stop</button><button type="button" class="pm-key" data-perf-bench>Run Benchmark</button><button type="button" class="pm-key" data-perf-cancel disabled>Cancel</button><button type="button" class="pm-key" data-perf-copy disabled>Copy Report</button><button type="button" class="pm-key" data-perf-all>All FX</button></div>'+
  '<div class="pm-progress" data-perf-progress hidden role="progressbar" aria-label="Measurement progress" aria-valuemin="0" aria-valuemax="20" aria-valuenow="0"><span></span></div>'+
  '<div class="pm-table"><table aria-label="Observed FX performance"><thead><tr>'+columns.map(([k,v])=>'<th scope="col" aria-sort="none"><button type="button" data-perf-sort="'+k+'">'+v+'<span aria-hidden="true"></span></button></th>').join("")+'</tr></thead><tbody data-perf-rows></tbody></table></div>'+
- '<details class="pm-detail"><summary>Smart Performance Assistant · details</summary><div data-pm-assistant></div><p>App CPU and RAM are host-process only. RT share is inclusive host elapsed time against observed callback budgets, not CPU usage; rows must not be summed. Worker is actual accepted DSP receipt wall time, not worker CPU. PDC is declared insert latency; no physical RTL claim. P95/P99 require 20/100 samples. Record 60s retains a finished report; Stop &amp; Copy ends early and labels the actual window. Benchmark &amp; Copy measures 10 s OFF + 10 s ON. Configuration changes interrupt capture; restart explicitly. No signal injection or automatic engine settings.</p></details>';
+ '<details class="pm-detail"><summary>Smart Performance Assistant · details</summary><div data-pm-assistant></div><p>App CPU and RAM are host-process only. RT share is inclusive host elapsed time against observed callback budgets, not CPU usage; rows must not be summed. Worker is actual accepted DSP receipt wall time, not worker CPU. PDC is declared insert latency; no physical RTL claim. P95/P99 require 20/100 samples. Start Recording measures up to 60 s; Stop retains the actual elapsed report. Run Benchmark measures 10 s OFF + 10 s ON. Cancel discards the active measurement. Only Copy Report writes the clipboard. Configuration changes interrupt capture; restart explicitly. No signal injection or automatic engine settings.</p></details>';
  host.append(root);
  const q=s=>root.querySelector(s);
- let request="",completed="",target={channelId:"",instanceId:""},serial=0,mode="inactive",data=null,sort="loadPct",direction=-1,closed=false,copyPending=false,assistant=null,benchmarkTimeout=null,resultKind="",scopeKey="";
+ let request="",completed="",target={channelId:"",instanceId:""},serial=0,mode="inactive",data=null,sort="loadPct",direction=-1,closed=false,copyPending=false,finishPending=false,assistant=null,benchmarkTimeout=null,resultKind="",scopeKey="";
  function send(action,id,extra={}){options.send({action,requestId:id,...extra});}
  const stopBenchmarkTimeout=()=>{if(benchmarkTimeout!==null){clearTimeout(benchmarkTimeout);benchmarkTimeout=null;}};
  function stop(){
-   stopBenchmarkTimeout();const id=request||completed;request=completed="";copyPending=false;
+   stopBenchmarkTimeout();const id=request||completed;request=completed="";copyPending=finishPending=false;
    if(id)send("performanceStop",id);
  }
  function state(s){root.dataset.state=s;q("[data-perf-note]").textContent=s==="OBSERVING"&&mode==="benchmark"?"Profiling · ON":labels[s]||s;q("[data-perf-live]").setAttribute("aria-pressed",String(mode==="live"));}
  function start(benchmark=false){
-   if(closed)return;
+   if(closed||mode!=="inactive"||copyPending)return;
    stop();mode=benchmark?"benchmark":"live";data=null;resultKind="";
    request="performance-"+Date.now()+"-"+(++serial);
    state("COLLECTING");paint();
@@ -51,8 +51,8 @@ function mount(host,options){
    const benchmarking=mode==="benchmark",recording=mode==="live",busy=benchmarking||recording,baseline=root.dataset.state==="BASELINE";
    const duration=Number.isFinite(d.seconds)?fmt(d.seconds,1)+"s":"";
    const copy=q("[data-perf-copy]");
-   copy.disabled=copyPending||benchmarking||!(c.calls>0)||!(request||completed);
-   copy.textContent=copyPending?"Copying…":recording?"Stop & Copy"+(duration?" ("+duration+")":""):completed?(resultKind==="benchmark"?"Copy Benchmark":"Copy "+duration+" Report"):"Copy Report";
+   copy.disabled=copyPending||busy||!(c.calls>0)||!completed;
+   copy.textContent="Copy Report";
    const progress=q("[data-perf-progress]");
    progress.hidden=!busy&&!completed;
    const elapsed=Number.isFinite(d.phaseElapsed)?Math.max(0,Math.min(10,d.phaseElapsed)):0;
@@ -62,7 +62,7 @@ function mount(host,options){
    progress.setAttribute("aria-valuemax",String(limit));
    progress.setAttribute("aria-valuenow",String(observed));
    progress.firstElementChild.style.width=(observed/limit*100)+"%";
-   if(recording)q("[data-perf-note]").textContent=copyPending?"Finalizing report…":"Recording · "+fmt(observed,1)+"/60 s";
+   if(recording)q("[data-perf-note]").textContent=finishPending?"Finalizing report…":"Recording · "+fmt(observed,1)+"/60 s";
    if(completed&&!copyPending){
      const result=resultKind==="benchmark"?"Benchmark":d.captureStatus==="EARLY_STOP"?"Early stop":"Report";
      q("[data-perf-note]").textContent=result+" · "+duration+(root.dataset.state==="COPIED"?" · copied":root.dataset.state==="COPY_FAILED"?" · copy failed, retry":" · ready");
@@ -72,11 +72,11 @@ function mount(host,options){
      q("[data-perf-note]").textContent=phase+(baseline&&!d.baselineWaiting||phaseOn?" · "+fmt(elapsed,0)+"/10 s":"");
      q("[data-perf-summary]").textContent=(d.config?.scopeLabel||(target.channelId?"Selected target":"All FX"))+" · "+(baseline?"FX timing paused":"Collecting live FX timing");
    }
-   q("[data-perf-bench]").textContent=benchmarking?"Cancel benchmark":"Benchmark & Copy";
    q("[data-perf-bench]").setAttribute("aria-pressed",String(benchmarking));
-   q("[data-perf-live]").textContent=recording?"Cancel recording":"Record 60s";
-   q("[data-perf-live]").disabled=benchmarking||copyPending;
-   q("[data-perf-bench]").disabled=recording||copyPending;
+   q("[data-perf-live]").disabled=busy||copyPending;
+   q("[data-perf-stop]").disabled=!recording||finishPending;
+   q("[data-perf-bench]").disabled=busy||copyPending;
+   q("[data-perf-cancel]").disabled=!busy;
    q("[data-perf-all]").disabled=busy||copyPending||(!target.channelId&&!target.instanceId);
    const rows=Array.isArray(d.rows)?d.rows.slice():[];
    const val=r=>sort==="latency"?r.declaredSamples:sort==="worker"?r.workerStats?.avgUs:["name","channel","state"].includes(sort)?r[sort]:r.stats?.[sort];
@@ -118,23 +118,33 @@ function mount(host,options){
  }
  function accept(m){
    if(closed||!m?.requestId||![request,completed].includes(m.requestId))return;
-   const s=m.state;if(completed&&["BASELINE","COLLECTING","OBSERVING"].includes(s))return;
+   const s=m.state;if(completed&&(!copyPending||!["COPIED","COPY_FAILED","UNAVAILABLE"].includes(s)))return;
+   if(completed&&s==="UNAVAILABLE"){copyPending=false;state("COPY_FAILED");paint();return;}
    if(m.data&&Array.isArray(m.data.rows))data=m.data;
-   else if(!["BASELINE","COLLECTING","OBSERVING"].includes(s))data=null;
+   else if(!completed&&!["BASELINE","COLLECTING","OBSERVING"].includes(s))data=null;
    if(s==="COPIED"||s==="COMPLETE"||s==="COPY_FAILED"){
       stopBenchmarkTimeout();if(!completed)resultKind=mode==="benchmark"?"benchmark":"record";
-      completed=m.requestId;request="";copyPending=false;mode="inactive";
+      completed=m.requestId;request="";copyPending=finishPending=false;mode="inactive";
    }else if(!["BASELINE","COLLECTING","OBSERVING"].includes(s)){
-      stopBenchmarkTimeout();request=completed="";copyPending=false;mode="inactive";
+      stopBenchmarkTimeout();request=completed="";copyPending=finishPending=false;mode="inactive";
    }
    state(s);paint();renderAssistant();
  }
  function close(){if(closed)return;closed=true;stop();root.remove();options.close();}
  q("[data-perf-close]").onclick=close;
- q("[data-perf-live]").onclick=()=>{if(mode==="live"){stop();mode="inactive";data=null;state("STOPPED");paint();renderAssistant();}else start(false);};
- q("[data-perf-bench]").onclick=()=>{if(mode==="benchmark"){stop();mode="inactive";data=null;state("STOPPED");paint();renderAssistant();}else start(true);};
- q("[data-perf-copy]").onclick=()=>{const id=request||completed;if(!id)return;copyPending=true;paint();send("performanceCopy",id);};
- q("[data-perf-all]").onclick=()=>{target={channelId:"",instanceId:""};scopeKey="";start(false);};
+ q("[data-perf-live]").onclick=()=>start(false);
+ q("[data-perf-bench]").onclick=()=>start(true);
+ q("[data-perf-stop]").onclick=()=>{if(mode!=="live"||finishPending||!request)return;finishPending=true;paint();send("performanceFinish",request);};
+ q("[data-perf-cancel]").onclick=()=>{if(mode==="inactive")return;stop();mode="inactive";data=null;state("STOPPED");paint();renderAssistant();};
+ q("[data-perf-copy]").onclick=()=>{const id=completed;if(!id||copyPending||mode!=="inactive")return;copyPending=true;paint();send("performanceCopy",id);};
+ function selectScope(t){
+   const key=JSON.stringify([t?.workspaceGeneration??"",t?.channelId||"",t?.instanceId||""]);
+   if(scopeKey===key)return;
+   if(mode!=="inactive"){stop();mode="inactive";data=null;state("CONFIGURATION_CHANGED");}
+   scopeKey=key;target={channelId:t?.channelId||"",instanceId:t?.instanceId||""};
+   if(!completed)state("INACTIVE");paint();renderAssistant();
+ }
+ q("[data-perf-all]").onclick=()=>selectScope({});
  for(const b of root.querySelectorAll("[data-perf-sort]"))b.onclick=()=>{const next=b.dataset.perfSort;direction=sort===next?-direction:["name","channel","state"].includes(next)?1:-1;sort=next;paint();};
  root.addEventListener("keydown",e=>{if(e.key==="Escape"){e.stopPropagation();close();}});
  const header=q(".pm-head");
@@ -148,7 +158,7 @@ function mount(host,options){
    header.addEventListener("pointermove",move);header.addEventListener("pointerup",end);header.addEventListener("pointercancel",end);
  });
  paint();renderAssistant();
- return {accept,assistant(p){assistant=p;renderAssistant();},scope(t){const key=JSON.stringify([t?.workspaceGeneration??"",t?.channelId||"",t?.instanceId||""]);if(scopeKey===key)return;scopeKey=key;target={channelId:t?.channelId||"",instanceId:t?.instanceId||""};start(false);},invalidate(){if(completed)return;if(mode!=="inactive"){stop();data=null;mode="inactive";state("CONFIGURATION_CHANGED");paint();renderAssistant();}},close};
+ return {accept,assistant(p){assistant=p;renderAssistant();},scope:selectScope,invalidate(){if(completed)return;if(mode!=="inactive"){stop();data=null;mode="inactive";state("CONFIGURATION_CHANGED");paint();renderAssistant();}},close};
 }
 window.ArSonPerformanceMonitor=Object.freeze({mount});
 if(document.documentElement.dataset.armixPerformanceWindow==="true"){

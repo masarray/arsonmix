@@ -39,11 +39,13 @@ def assert_pinned(page, width):
     dst = page.locator('#tracks .strip[data-id="3"] .wire-node-in .wire-arrow')
     cable = page.locator('#wireLayer path.wire-outgoing-line[data-from="5"][data-to="3"]')
     assert cable.count() == 1, (width, "committed WIRE disappeared", cable.count())
-    source, dest = path_points(cable)
-    pin = center(src)
-    socket = center(dst)
-    actual = ((pin[0] - vp["x"], pin[1] - vp["y"]),
-              (socket[0] - vp["x"], socket[1] - vp["y"]))
+    source, dest = cable.evaluate("""p=>{
+      const m=p.getScreenCTM(), end=p.getTotalLength();
+      return [p.getPointAtLength(0),p.getPointAtLength(end)].map(v=>{
+        const t=new DOMPoint(v.x,v.y).matrixTransform(m);return [t.x,t.y];
+      });
+    }""")
+    actual = (center(src),center(dst))
     for label, got, expect in zip(("OUT", "IN"), (source, dest), actual):
         assert abs(got[0] - expect[0]) < .6 and abs(got[1] - expect[1]) < .6, (
             width, label, "stale cable endpoint after resize", got, expect)
@@ -55,13 +57,12 @@ def assert_pinned(page, width):
     # depending on an edge-ID change.
     main = page.locator('#tracks .strip[data-id="5"] .wire-main-fragment path.wire-main-jacket')
     if main.count():
-        p0, _ = path_points(main)
+        p0 = main.evaluate("""p=>{const q=p.getPointAtLength(0);
+          const t=new DOMPoint(q.x,q.y).matrixTransform(p.getScreenCTM());return [t.x,t.y]}""")
         section = page.locator('#tracks .strip[data-id="5"] .send-section.wire-section')
         pin = center(section.locator('.wire-node-out .wire-pin'))
-        rect = section.bounding_box()
-        assert abs(p0[0] - (pin[0] - rect["x"])) < .65 and abs(
-            p0[1] - (pin[1] - rect["y"])) < .65, (
-                width, "MAIN mini cable detached from physical pin", p0, pin, rect)
+        assert abs(p0[0] - pin[0]) < .65 and abs(p0[1] - pin[1]) < .65, (
+                width, "MAIN mini cable detached from physical pin", p0, pin)
 
 
 def main():
@@ -102,9 +103,27 @@ def main():
                 page.wait_for_function("""()=> {
                     const svg=document.querySelector('#wireLayer');
                     const vp=document.querySelector('#viewport');
-                    return !!svg&&!!vp&&svg.viewBox.baseVal.width===vp.getBoundingClientRect().width;
+                    return !!svg&&!!vp&&Math.abs(svg.viewBox.baseVal.width-svg.getBoundingClientRect().width)<.01;
                 }""")
                 assert_pinned(page, width)
+                page.screenshot(path=f"wire-geometry-{width}-{height}.png")
+
+            # Same viewport dimensions but different rendered SVG origin:
+            # reproduce compositor/border/scroll offset independently of resize.
+            page.locator("#wireLayer").evaluate("el=>el.style.transform='translate(7px, 3px)'")
+            page.evaluate("()=>window.dispatchEvent(new Event('resize'))")
+            page.wait_for_timeout(100)
+            assert_pinned(page, "overlay translated")
+            page.locator("#wireLayer").evaluate("el=>el.style.transform=''")
+            page.evaluate("()=>window.dispatchEvent(new Event('resize'))")
+            page.wait_for_timeout(100)
+            assert_pinned(page, "overlay restored")
+            page.locator('.section-rail [data-section="send"]').click()
+            assert page.locator("#wireLayer path.wire-outgoing-line").count()==0
+            page.locator('.section-rail [data-section="send"]').click()
+            page.wait_for_function("()=>!!document.querySelector('#wireLayer path.wire-outgoing-line')")
+            assert_pinned(page, "WIRE re-expanded")
+            page.screenshot(path="wire-geometry-reexpanded.png")
 
             # Start an OUT gesture, then force a bank remount via narrow resize.
             # The pointer-capture owner gets detached; the gesture must be

@@ -58,7 +58,8 @@ html[data-armix-performance-window=true] #armixPerformanceMonitor{width:100%;hei
 #armixPerformanceMonitor .pm-progress[hidden]{display:none}
 #armixPerformanceMonitor .pm-progress>span{display:block;width:0;height:100%;background:#91cfc8}
 
-#armixPerformanceMonitor [data-perf-copy]{min-width:124px}
-#armixPerformanceMonitor [data-perf-live]{min-width:91px}
-#armixPerformanceMonitor [data-perf-bench]{min-width:108px}
+#armixPerformanceMonitor [data-perf-copy]{min-width:76px}
+#armixPerformanceMonitor [data-perf-live]{min-width:98px}
+#armixPerformanceMonitor [data-perf-bench]{min-width:98px}
+#armixPerformanceMonitor [data-perf-stop],#armixPerformanceMonitor [data-perf-cancel]{min-width:48px}
 #armixPerformanceMonitor[data-state=COMPLETE] .pm-status{color:#9de3c5}

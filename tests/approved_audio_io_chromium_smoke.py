@@ -1368,6 +1368,8 @@ def verify_performance_monitor(page,out):
     monitor.wait_for()
     assert monitor.get_attribute("aria-modal")=="false"
     assert not page.locator(".armix-audio-dialog").is_visible()
+    assert page.evaluate("()=>!window.__actions.some(x=>x.action==='performanceStart')")
+    monitor.locator("[data-perf-live]").click()
     req=page.evaluate("()=>window.__actions.filter(x=>x.action==='performanceStart').at(-1)")
     assert req["channelId"]==SOURCE and req["instanceId"]=="" and req["workspaceGeneration"]=="0",req
     copy_report=monitor.locator("[data-perf-copy]")
@@ -1381,7 +1383,7 @@ def verify_performance_monitor(page,out):
     emit(page,"arMixPerformanceCheck",{"requestId":"stale","state":"OBSERVING","data":data})
     assert copy_report.is_disabled()
     emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"OBSERVING","data":data})
-    assert copy_report.is_enabled()
+    assert copy_report.is_disabled()
     assert monitor.locator("tbody tr").count()==3
     assert monitor.locator("tbody tr").first.get_attribute("data-instance")=="fixture-2"
     assert monitor.locator('[data-pm-metric="cpu"]').inner_text()=="2.2%"
@@ -1402,14 +1404,15 @@ def verify_performance_monitor(page,out):
     monitor.locator("details summary").click()
     assert "Accepted MAIN: independent / live-first" in monitor.locator("[data-pm-assistant]").inner_text()
     monitor.locator("details summary").click()
-    assert copy_report.inner_text()=="Stop & Copy (4.0s)"
+    assert copy_report.inner_text()=="Copy Report" and copy_report.is_disabled()
     assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuemax")=="60"
-    copy_report.click()
+    monitor.locator("[data-perf-stop]").click()
     cmd=page.evaluate("()=>window.__actions.at(-1)")
-    assert cmd["action"]=="performanceCopy" and cmd["requestId"]==req["requestId"]
-    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"COPIED","data":{**data,"captureStatus":"EARLY_STOP"}})
+    assert cmd["action"]=="performanceFinish" and cmd["requestId"]==req["requestId"]
+    emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"COMPLETE","data":{**data,"captureStatus":"EARLY_STOP"}})
     assert copy_report.is_enabled()
-    assert "copied" in monitor.locator("[data-perf-note]").inner_text().lower()
+    assert "Early stop" in monitor.locator("[data-perf-note]").inner_text()
+    assert page.evaluate("()=>!window.__actions.some(x=>x.action==='performanceCopy')")
     copy_report.click()
     cmd=page.evaluate("()=>window.__actions.at(-1)")
     assert cmd["action"]=="performanceCopy" and cmd["requestId"]==req["requestId"]
@@ -1431,7 +1434,7 @@ def verify_performance_monitor(page,out):
     assert "Not sampled" in monitor.locator("tbody").inner_text()
     assert monitor.locator('[data-pm-metric="rt"]').inner_text()=="—"
     assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuenow")=="4"
-    assert monitor.locator("[data-perf-bench]").inner_text()=="Cancel benchmark"
+    assert monitor.locator("[data-perf-cancel]").is_enabled()
     monitor.screenshot(path="performance-monitor-baseline-"+str(page.viewport_size["width"])+".png")
     emit(page,"arMixPerformanceCheck",{"requestId":cmd["requestId"],"state":"COLLECTING","data":{**baseline,"phaseElapsed":0,"phaseOn":True}})
     assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuenow")=="10"
@@ -1439,14 +1442,16 @@ def verify_performance_monitor(page,out):
     assert copy_report.is_disabled()
     assert "Profiling" in monitor.locator("[data-perf-note]").inner_text()
     assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuenow")=="15"
-    emit(page,"arMixPerformanceCheck",{"requestId":cmd["requestId"],"state":"COPIED","data":data})
+    count=page.evaluate("()=>window.__actions.length")
+    emit(page,"arMixPerformanceCheck",{"requestId":cmd["requestId"],"state":"COMPLETE","data":data})
+    assert page.evaluate("()=>window.__actions.length")==count
     assert copy_report.is_enabled()
     assert monitor.locator("[data-perf-progress]").get_attribute("aria-valuenow")=="20"
-    assert copy_report.inner_text()=="Copy Benchmark"
-    assert monitor.locator("[data-perf-bench]").inner_text()=="Benchmark & Copy"
+    assert copy_report.inner_text()=="Copy Report"
+    assert monitor.locator("[data-perf-bench]").inner_text()=="Run Benchmark"
     monitor.locator("[data-perf-bench]").click()
     second=page.evaluate("()=>window.__actions.at(-1)")
-    monitor.locator("[data-perf-bench]").click()
+    monitor.locator("[data-perf-cancel]").click()
     assert page.evaluate("()=>window.__actions.at(-1).action")=="performanceStop"
     assert page.evaluate("()=>window.__actions.at(-1).requestId")==second["requestId"]
     emit(page,"arMixPerformanceCheck",{"requestId":second["requestId"],"state":"COPIED","data":data})
@@ -1461,6 +1466,7 @@ def verify_performance_monitor(page,out):
     assert setup.locator("[data-perf-rows]").count()==0
     setup.locator("[data-perf-open]").click()
     assert not setup.is_visible() and monitor.is_visible()
+    monitor.locator("[data-perf-live]").click()
     assert page.evaluate("()=>window.__actions.at(-1).action")=="performanceStart"
     monitor.locator("[data-perf-close]").click()
     # Native-owned capability must dispatch the desktop-open event, not DOM overlay.
@@ -1482,6 +1488,8 @@ def verify_performance_desktop_renderer(page,out):
     emit(page,"arMixPerformanceWindowScope",{"channelId":"","instanceId":"","workspaceGeneration":"0"})
     monitor=page.get_by_role("dialog",name="Performance Monitor")
     assert monitor.is_visible()
+    assert page.evaluate("()=>!window.__actions.some(x=>x.action==='performanceStart')")
+    monitor.locator("[data-perf-live]").click()
     req=page.evaluate("()=>window.__actions.at(-1)")
     assert req["name"]=="arMixPerformanceWindowIntent" and req["action"]=="performanceStart"
     emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"WAITING_GRAPH"})
@@ -1496,14 +1504,15 @@ def verify_performance_desktop_renderer(page,out):
     final={"rows":[{"name":"ArSonEQ","channel":"CH03","instance":"native-fixture","state":"ENABLED","declaredSamples":0,"stats":{"calls":45000,"avgUs":5}}],
            "callback":{"calls":45000,"loadPct":4,"headroomPct":96,"meanDeadlineUs":1333,"over":0},"config":{"rate":48000,"scopeLabel":"All FX"},"seconds":60.1,"captureStatus":"COMPLETED_60S"}
     emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"COMPLETE","data":final})
-    assert monitor.locator("[data-perf-copy]").inner_text()=="Copy 60.1s Report"
-    assert monitor.locator("[data-perf-live]").inner_text()=="Record 60s"
+    assert monitor.locator("[data-perf-copy]").inner_text()=="Copy Report"
+    assert monitor.locator("[data-perf-live]").inner_text()=="Start Recording"
     count=page.evaluate("()=>window.__actions.length")
     emit(page,"arMixPerformanceWindowScope",{"channelId":"","instanceId":"","workspaceGeneration":"0"})
     emit(page,"arMixPerformanceCheck",{"requestId":req["requestId"],"state":"OBSERVING","data":{**final,"seconds":1}})
     page.wait_for_timeout(800)
     assert page.evaluate("()=>window.__actions.length")==count
-    assert monitor.locator("[data-perf-copy]").inner_text()=="Copy 60.1s Report"
+    assert monitor.locator("[data-perf-copy]").inner_text()=="Copy Report"
+    assert "60.1s" in monitor.locator("[data-perf-note]").inner_text()
     monitor.screenshot(path="performance-monitor-desktop-complete.png")
     monitor.locator("[data-perf-copy]").click()
     assert page.evaluate("()=>window.__actions.at(-1).requestId")==req["requestId"]
@@ -1526,7 +1535,7 @@ def verify_performance_desktop_renderer(page,out):
     monitor.screenshot(path="performance-monitor-desktop-baseline.png")
     emit(page,"arMixPerformanceCheck",{"requestId":bench["requestId"],"state":"BENCHMARK_TIMEOUT"})
     assert "timed out" in monitor.locator("[data-perf-note]").inner_text()
-    assert monitor.locator("[data-perf-bench]").inner_text()=="Benchmark & Copy"
+    assert monitor.locator("[data-perf-bench]").inner_text()=="Run Benchmark"
     assert not monitor.locator("[data-perf-progress]").is_visible()
     monitor.locator("[data-perf-close]").click()
     assert page.evaluate("()=>window.__actions.at(-1).name")=="arMixPerformanceWindowHide"

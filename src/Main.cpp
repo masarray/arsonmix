@@ -5198,7 +5198,7 @@ private:
     struct PerformanceJob {
         juce::String request,identity,channel,instance,scopeLabel;
         std::uint64_t token=0,epoch=0,revision=0,workspace=0;
-        juce::uint32 started=0,requestedAt=0,finishAt=0;bool benchmark=false,muted=false,copyRequested=false,finishing=false;
+        juce::uint32 started=0,requestedAt=0,finishAt=0;bool benchmark=false,muted=false,stopRequested=false,finishing=false;
         std::optional<PerformanceHealthPoint> baselineStart,activeStart;
         juce::var config,baselineResult;
     };
@@ -5240,7 +5240,7 @@ private:
                 if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(name,payload);
             }else if(name=="arMixPerformanceWindowIntent"){
                 const auto action=payload.getProperty("action",{}).toString();
-                if(action=="performanceStop"||action=="performanceCopy"){requestPerformance(payload,action);return;}
+                if(action=="performanceStop"||action=="performanceFinish"||action=="performanceCopy"){requestPerformance(payload,action);return;}
                 if(action!="performanceStart"&&action!="performanceBenchmark")return;
                 const auto request=payload.getProperty("requestId",{}).toString();
                 if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
@@ -5313,11 +5313,12 @@ private:
             if(performanceCompletedJob_&&performanceCompletedJob_->request==request){performanceCompletedJob_.reset();performanceCompletedData_=juce::var{};}
             return;
         }
+        if(action=="performanceFinish"){
+            if(performanceJob_&&performanceJob_->request==request&&!performanceJob_->benchmark)
+                performanceJob_->stopRequested=true;
+            return;
+        }
         if(action=="performanceCopy"){
-            if(performanceJob_&&performanceJob_->request==request){
-                if(!performanceJob_->benchmark)performanceJob_->copyRequested=true;
-                return;
-            }
             if(performanceCompletedJob_&&performanceCompletedJob_->request==request){
                 // A completed report is an immutable historical receipt, not
                 // an authorization to operate on the currently installed graph.
@@ -5481,8 +5482,8 @@ private:
             emitPerformanceBaseline(job,identity,0,false,true);
             return;
         }
-        const auto elapsed=juce::Time::getMillisecondCounter()-job.started;
-        const bool done=job.copyRequested||elapsed>=(job.benchmark?10000u:60000u);
+        const auto elapsed=(job.finishing?job.finishAt:juce::Time::getMillisecondCounter())-job.started;
+        const bool done=job.stopRequested||elapsed>=(job.benchmark?10000u:60000u);
         if(!done&&timerTicks_%3!=0)return;
         // Disable new callbacks, then poll the admitted callback on CONTROL.
         // Never wait on AUDIO; a stalled callback produces an incomplete report.
@@ -5539,12 +5540,13 @@ private:
         obj->setProperty("cpu",performanceCpu_);obj->setProperty("systemCpu",performanceSystemCpu_);obj->setProperty("ram",performanceRam_);
         obj->setProperty("availableRam",performanceAvailableRam_);obj->setProperty("xrunEnd",state.getProperty("backendXrunCount",{}));
         if(done){
-            obj->setProperty("captureStatus",job.benchmark?"PAIRED_BENCHMARK":job.copyRequested&&elapsed<60000u?"EARLY_STOP":"COMPLETED_60S");
-            const auto request=job.request;const bool copy=(job.benchmark||job.copyRequested)&&!callback.isVoid();
+            obj->setProperty("captureStatus",job.benchmark?"PAIRED_BENCHMARK":job.stopRequested&&elapsed<60000u?"EARLY_STOP":"COMPLETED_60S");
+            const auto request=job.request;
             if(!callback.isVoid()){performanceCompletedJob_=job;performanceCompletedData_=data;}
             performanceJob_.reset();
-            const bool copied=copy&&copyPerformanceReport(data);
-            emitPerformance(request,copy?(copied?"COPIED":"COPY_FAILED"):callback.isVoid()?"NO_SAMPLES":"COMPLETE",data);
+            // Recording and benchmarking never write the clipboard. Only an
+            // explicit Copy Report for the retained native receipt may do so.
+            emitPerformance(request,callback.isVoid()?"NO_SAMPLES":"COMPLETE",data);
         }else emitPerformance(job.request,callback.isVoid()?"COLLECTING":"OBSERVING",data);
     }
 
@@ -11273,7 +11275,7 @@ private:
         }
         if(action=="fxRackFile")return chooseFxRackFile(args);
         if(action=="fxRackFileReadback")return readFxRackFileResult(args);
-        if(action=="performanceStart"||action=="performanceBenchmark"||action=="performanceStop"||action=="performanceCopy")
+        if(action=="performanceStart"||action=="performanceBenchmark"||action=="performanceStop"||action=="performanceFinish"||action=="performanceCopy")
             return requestPerformance(args,action);
         if(action=="latencyCheckRead"||action=="latencyCheckCopy"||
            action=="latencyCheckMeasure"||action=="latencyCheckCancel")

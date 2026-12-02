@@ -946,6 +946,8 @@ function render(pageOverride){
  syncGlobalFxButton();
  masterEl.innerHTML=strip(master);
  document.getElementById('viewport').scrollLeft=0;
+ refreshWireGeometryTargets();
+ wireFragmentGeometryDirty=true;
  document.getElementById('bankPrev').disabled=count<=1;
  document.getElementById('bankNext').disabled=count<=1;
  document.getElementById('trackCount').textContent=tracks.filter(t=>t.kind==='audio').length+' audio · '+tracks.filter(t=>t.kind==='bus').length+' bus · '+tracks.filter(t=>t.kind==='fx').length+' FX return · master';
@@ -1703,11 +1705,19 @@ function paintMainWireFragment(strip,edge,isMain){
  if(layer?.dataset.edgeId===String(edge.id)&&!wireFragmentGeometryDirty)return;
  const jack=section.querySelector(isMain?'.wire-node-in .wire-arrow':'.wire-node-out .wire-pin');
  const sectionRect=section.getBoundingClientRect(),pin=jack?.getBoundingClientRect();
- if(!pin||!sectionRect.width||!sectionRect.height)return;
- const x=pin.left+pin.width/2-sectionRect.left;
- const y=pin.top+pin.height/2-sectionRect.top;
- const lower=Math.min(sectionRect.height-2,Math.max(y+5,sectionRect.height-2));
- const dx=Math.min(8,Math.max(3,sectionRect.width*.07));
+ if(!pin?.width||!sectionRect.width||!sectionRect.height){layer?.remove();return;}
+ if(!layer){
+  layer=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  layer.setAttribute('class','wire-main-fragment');
+  layer.setAttribute('aria-hidden','true');
+  section.appendChild(layer);
+ }
+ const bounds=layer.getBoundingClientRect();
+ if(!bounds.width||!bounds.height){layer.remove();return;}
+ const x=pin.left+pin.width/2-bounds.left;
+ const y=pin.top+pin.height/2-bounds.top;
+ const lower=bounds.height-2;
+ const dx=Math.min(8,Math.max(3,bounds.width*.07));
  const start=isMain?[x+dx,lower]:[x,y];
  const end=isMain?[x,y]:[x+dx,lower];
  const c1=isMain?[start[0],start[1]-Math.max(8,(lower-y)*.65)]:
@@ -1718,16 +1728,10 @@ function paintMainWireFragment(strip,edge,isMain){
   ' C'+c1.map(n=>n.toFixed(2)).join(' ')+','+
   c2.map(n=>n.toFixed(2)).join(' ')+','+
   end.map(n=>n.toFixed(2)).join(' ');
- const sig=edge.id+':'+sectionRect.width.toFixed(1)+':'+sectionRect.height.toFixed(1)+':'+path;
- if(layer?.dataset.geometry===sig)return;
- if(!layer){
-  layer=document.createElementNS('http://www.w3.org/2000/svg','svg');
-  layer.setAttribute('class','wire-main-fragment');
-  layer.setAttribute('aria-hidden','true');
-  section.appendChild(layer);
- }
+ const sig=edge.id+':'+bounds.width.toFixed(1)+':'+bounds.height.toFixed(1)+':'+path;
+ if(layer.dataset.geometry===sig)return;
  layer.dataset.geometry=sig;layer.dataset.edgeId=String(edge.id);
- layer.setAttribute('viewBox','0 0 '+sectionRect.width+' '+sectionRect.height);
+ layer.setAttribute('viewBox','0 0 '+bounds.width+' '+bounds.height);
  const p=(className,d)=>'<path class="'+className+'" d="'+d+'"/>';
  layer.innerHTML=p('wire-main-shadow',path)+p('wire-main-jacket',path)+
   p('wire-main-sheen',path)+
@@ -1815,9 +1819,14 @@ function renderWireRouting(){
   syncVisibleWireDots(svg); // no visible cables means no illuminated receiving rings
   return;
  }
- const vp=viewport.getBoundingClientRect?.();
+ // Anchor against the rendered SVG surface, not its scrolling/bordered
+ // parent. Match the viewBox to its screen rect so every point uses one space.
+ const vp=svg.getBoundingClientRect?.();
  const wireBay=viewport.querySelector('.strip .send-section')?.getBoundingClientRect?.();
- if(vp&&wireBay)svg.style.clipPath='inset('+Math.max(0,wireBay.top-vp.top)+'px 0px '+Math.max(0,vp.bottom-wireBay.bottom)+'px 0px)';
+ if(vp&&wireBay&&vp.height>0){
+  const scale=svg.clientHeight/vp.height;
+  svg.style.clipPath='inset('+Math.max(0,(wireBay.top-vp.top)*scale)+'px 0px '+Math.max(0,(vp.bottom-wireBay.bottom)*scale)+'px 0px)';
+ }
  const fromEl=viewport.querySelector?.('.strip[data-id="'+source.id+'"] .wire-node-out');
  const from=wireJackRect(fromEl);
  const visibleSource=!!from?.width;
@@ -2907,7 +2916,7 @@ function setWireExpansion(expanded){
  rail.setAttribute('aria-expanded',String(expanded));
  rail.setAttribute('aria-pressed',String(expanded));
  rail.title=expanded?'Collapse WIRE section':'Expand WIRE section';
- requestAnimationFrame(renderWireRouting);
+ scheduleWireGeometryReflow();
  return true;
 }
 function syncGlobalFxButton(){
@@ -3606,17 +3615,25 @@ function scheduleWireGeometryReflow(){
 }
 // WebView2 can resize its child compositor one event AFTER the parent HWND.
 // Observe stable mixer boxes rather than polling or assuming old viewport width.
-if(typeof ResizeObserver==='function'){
- const wireGeometryObserver=new ResizeObserver(scheduleWireGeometryReflow);
- for(const id of ['viewport','tracks','master']){
-  const el=document.getElementById(id);
-  if(el)wireGeometryObserver.observe(el);
- }
- wireGeometryObserver.observe(document.querySelector('.console-body'));
+const wireGeometryObserver=typeof ResizeObserver==='function'?new ResizeObserver(scheduleWireGeometryReflow):null;
+const observedWireGeometry=new Set();
+function refreshWireGeometryTargets(){
+ if(!wireGeometryObserver)return;
+ const next=new Set([...['viewport','tracks','master','wireLayer'].map(id=>document.getElementById(id)),
+  document.querySelector('.console-body'),
+  ...document.querySelectorAll('.strip .send-section,.strip .wire-pin,.strip .wire-arrow')].filter(Boolean));
+ for(const el of observedWireGeometry)if(!next.has(el)){wireGeometryObserver.unobserve(el);observedWireGeometry.delete(el);}
+ for(const el of next)if(!observedWireGeometry.has(el)){wireGeometryObserver.observe(el);observedWireGeometry.add(el);}
 }
+refreshWireGeometryTargets();
 window.addEventListener('resize',scheduleWireGeometryReflow,{passive:true});
 window.visualViewport?.addEventListener?.('resize',scheduleWireGeometryReflow,{passive:true});
 document.getElementById('viewport')?.addEventListener?.('scroll',scheduleWireGeometryReflow,{passive:true});
+window.visualViewport?.addEventListener?.('scroll',scheduleWireGeometryReflow,{passive:true});
+document.querySelector('.console-body')?.addEventListener('transitionend',e=>{
+ if(/^(width|height|top|left|transform|padding|margin|flex|grid|gap)/.test(e.propertyName))scheduleWireGeometryReflow();
+});
+document.fonts?.addEventListener?.('loadingdone',scheduleWireGeometryReflow);
 window.addEventListener('focus',scheduleWireGeometryReflow,{passive:true});
 window.addEventListener('pageshow',scheduleWireGeometryReflow,{passive:true});
 document.addEventListener('visibilitychange',()=>{
