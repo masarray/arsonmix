@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "MixerLayoutModel.h"
+#include <iostream>
+#include <cstdlib>
+#include <limits>
+using namespace armix::native_mixer;
+void check(bool v,const char* msg){if(!v){std::cerr<<msg<<"\n";std::exit(1);}}
+int main(){
+    // Exact qualification oracle, both GAIN and FX (same rack geometry).
+    for(auto view:{ProcessingView::effects,ProcessingView::gain}){
+        check(solveLayout(804,{false,false,false,view}).heights==std::array<float,8>{25,23,23,27,37,40,585,44},"000 geometry");
+        check(solveLayout(804,{true,true,false,view}).heights==std::array<float,8>{25,108,230,27,37,40,293,44},"110 geometry");
+        check(solveLayout(804,{true,true,true,view}).heights==std::array<float,8>{25,108,164,112,37,40,288,44},"111 geometry");
+    }
+    for(int h=240;h<=1600;h+=17)for(int mask=0;mask<8;++mask){
+        auto l=solveLayout(h,{bool(mask&4),bool(mask&2),bool(mask&1)});
+        check(l.height(Row::fader)>=130&&l.extent()>=610,"minimum geometry");
+        for(float n:l.heights)check(n>0,"nonpositive row");
+    }
+    auto a=solveLayout(804,{true,true,false}),b=solveLayout(804,{false,false,false});
+    FoldMotion motion(a);motion.retarget(b,100);
+    check(motion.at(100).heights==a.heights&&motion.active(100),"motion start");
+    auto midway=motion.at(190);
+    motion.retarget(a,190);
+    check(motion.at(190).heights==midway.heights,"reversal discontinuity");
+    check(motion.at(370).heights==a.heights&&!motion.active(370),"reversal endpoint");
+    motion.retarget(b,400,false);
+    check(motion.at(400).heights==b.heights&&!motion.active(400),"immediate geometry");
+    for(bool send:{false,true})for(int i=-600;i<=(send?60:100);++i){
+        float db=float(i)/10;
+        check(std::abs(faderFromPercent(faderPercent(db,send),send)-db)<0.001f,"taper roundtrip");
+    }
+    check(faderPercent(0)==77&&faderPercent(-60)==0&&faderPercent(10)==100,"source taper knots");
+    bool latch=false;check(dragFader(50,190,false,false,latch)==0&&latch,"unity capture");
+    check(dragFader(54,190,false,false,latch)==0&&latch,"unity release hysteresis");
+    check(dragFader(58,190,false,false,latch)!=0&&!latch,"unity release");
+    check(dragFader(50,190,false,true,latch)!=0&&!latch,"alt bypass");
+    check(meterSteps(-60,15)==0&&meterSteps(0,15)==15&&meterSteps(-30,15)==8,"meter mapping");
+    check(meterSteps(std::numeric_limits<float>::quiet_NaN(),15)==0,"nonfinite meter");
+    std::cout<<"PASS: 6 exact geometry fixtures; 8 folds x 81 heights; reversible motion; 1362 taper roundtrips; detent; meter bounds\n";
+}

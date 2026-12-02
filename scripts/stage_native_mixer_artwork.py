@@ -57,8 +57,21 @@ def main():
         (out / f"{name}.svg").write_bytes(data)
         result[name] = {"sha256": hashlib.sha256(data).hexdigest(),
                         "sourceSha256": hashlib.sha256(raw).hexdigest(), "viewBox": [0, 0, 64, 64]}
+    # Preserve the exact original satin chassis PNG; source composer is authoritative.
+    composer = (ROOT / "scripts/compose_operator_ux.py").read_bytes()
+    grain_matches = re.findall(rb'--armix-grain:url\("data:image/png;base64,([A-Za-z0-9+/=]+)"\)', composer)
+    if len(grain_matches) != 1:
+        raise ValueError("Expected one approved grain texture")
+    grain = base64.b64decode(grain_matches[0], validate=True)
+    if hashlib.sha256(grain).hexdigest() != "f9513d386547cd662c01e4f6041f95423bef7c41bbfc91929ae1a85ca8a210d2":
+        raise ValueError("Original approved grain drift")
+    if struct.unpack(">II", grain[16:24]) != (256, 128):
+        raise ValueError("Original grain dimension drift")
+    (out / "grain.png").write_bytes(grain)
+    result["grain"] = {"sha256": hashlib.sha256(grain).hexdigest(), "width": 256, "height": 128,
+                       "sourceGitBlob": blob_hash(composer)}
     (out / "provenance.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    print("PASS: 6 original PNGs + 2 source SVG rail icons staged")
+    print("PASS: 7 original PNGs (including grain) + 2 source SVG rail icons staged")
 
 if __name__ == "__main__":
     main()

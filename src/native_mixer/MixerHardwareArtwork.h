@@ -18,6 +18,7 @@ public:
           rose(load(NativeMixerArtworkBinary::rose_png,NativeMixerArtworkBinary::rose_pngSize)),
           pan(load(NativeMixerArtworkBinary::pan_png,NativeMixerArtworkBinary::pan_pngSize)),
           gain(load(NativeMixerArtworkBinary::gain_png,NativeMixerArtworkBinary::gain_pngSize)),
+          grain(load(NativeMixerArtworkBinary::grain_png,NativeMixerArtworkBinary::grain_pngSize)),
           route(svg(NativeMixerArtworkBinary::route_svg,NativeMixerArtworkBinary::route_svgSize)),
           fx(svg(NativeMixerArtworkBinary::fx_svg,NativeMixerArtworkBinary::fx_svgSize)) {
         if (keys.getWidth()!=228 || keys.getHeight()!=90 || pfl.getWidth()!=114 || pfl.getHeight()!=30)
@@ -39,6 +40,18 @@ public:
     const juce::Image& cap(bool main) const noexcept {return main?rose:silver;}
     const juce::Image& panCap() const noexcept {return pan;}
     const juce::Image& gainKnob() const noexcept {return gain;}
+    // Same original tile, base and translucent tint stops as approved satin fader deck.
+    // Paint only when the panel cache is regenerated.
+    void drawFaderMetal(juce::Graphics& g,juce::Rectangle<int> bounds) const {
+        g.setColour(juce::Colour(0xff282b2e));g.fillRect(bounds);
+        g.setTiledImageFill(grain,bounds.getX(),bounds.getY(),1.0f);g.fillRect(bounds);
+        juce::ColourGradient tint(juce::Colour(0xe0232629),0,float(bounds.getY()),
+                                  juce::Colour(0xdd26292c),0,float(bounds.getBottom()),false);
+        tint.addColour(0.14,juce::Colour(0xd9292c2f));
+        tint.addColour(0.90,juce::Colour(0xd9292c2f));
+        g.setGradientFill(tint);g.fillRect(bounds);
+        g.setColour(juce::Colour(0x99060708));g.drawHorizontalLine(bounds.getY(),float(bounds.getX()),float(bounds.getRight()));
+    }
     void drawRail(juce::Graphics& g, bool effects, juce::Rectangle<float> b) const {
         (effects?fx:route)->drawWithin(g,b,juce::RectanglePlacement::centred,1.0f);
     }
@@ -61,7 +74,7 @@ private:
         if(!drawable) throw std::runtime_error("Invalid source rail SVG");
         return drawable;
     }
-    const juce::Image keys,pfl,silver,rose,pan,gain;
+    const juce::Image keys,pfl,silver,rose,pan,gain,grain;
     std::array<juce::Image,12> keyCells;
     std::array<juce::Image,2> pflCells;
     const std::unique_ptr<juce::Drawable> route,fx;

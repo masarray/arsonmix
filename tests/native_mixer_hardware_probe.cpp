@@ -7,7 +7,9 @@ using namespace armix::native_mixer;
 static void require(bool condition,const char* message) {
     if(!condition){std::cerr<<message<<"\n";std::exit(1);}
 }
+int runFaderPanelProbe(int argc,char** argv);
 int main(int argc,char** argv) {
+    if(argc>2&&juce::String::fromUTF8(argv[1])=="--fader")return runFaderPanelProbe(argc-1,argv+1);
     juce::ScopedJuceInitialiser_GUI gui;
     try {
         HardwareArtwork assets;

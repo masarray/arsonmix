@@ -6,6 +6,8 @@ on:
       - 'src/native_mixer/**'
       - 'tools/native_mixer_hardware/**'
       - 'tests/native_mixer_hardware_probe.cpp'
+      - 'tests/native_mixer_fader_probe.cpp'
+      - 'tests/native_mixer_layout_test.cpp'
       - 'scripts/stage_native_mixer_artwork.py'
       - '.github/workflows/native-mixer-hardware.yml'
 permissions:
@@ -45,6 +47,7 @@ jobs:
           name: native-mixer-hardware-${{ github.event.pull_request.head.sha }}
           path: |
             build-native-hardware/native-hardware.png
+            build-native-hardware/native-fader-panels.png
             build-native-hardware/original-artwork/provenance.json
           if-no-files-found: error
           retention-days: 14
