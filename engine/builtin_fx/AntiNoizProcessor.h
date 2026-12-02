@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "NativeMidiScalarOwner.h"
 #include "anti_noiz/AntiNoizNativeSession.h"
 #include "../core/RealtimeNativeFxControl.h"
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -7,7 +8,7 @@ namespace armix::builtin_fx {
 // Actual JUCE adapter for the existing native FX registry and approved
 // inline editor. No new render graph or private audio callback.
 class AntiNoizProcessor final : public juce::AudioProcessor,
-                               public armix::mixer::RealtimeNativeFxControl {
+                               public armix::mixer::RealtimeNativeFxControl, public NativeMidiScalarOwner {
 public:
     static constexpr const char* catalogIdentity="armix.builtin.anti-noiz.v1";
     using Core=anti_noiz::Core;
@@ -58,11 +59,60 @@ public:
     bool stateSnapshotQuiescent() const noexcept override {return session_.quiescent();}
     bool isReady() const noexcept {return session_.ready();}
     Core::Settings acceptedSettings() const noexcept {return session_.acceptedSettings();}
-    bool queueSettings(Core::Settings s,std::uint64_t id) noexcept {return session_.submit({id,Control::Kind::settings,s});}
-    bool queueLearn(std::uint64_t id) noexcept {return session_.submit({id,Control::Kind::learn,{}});}
-    bool queueClearProfile(std::uint64_t id) noexcept {return session_.submit({id,Control::Kind::clearProfile,{}});}
-    bool queueAudition(std::uint64_t id) noexcept {return session_.submit({id,Control::Kind::audition,{}});}
-    bool pollCompletion(Control::Completion& c) noexcept {return session_.poll(c);}
+    bool queueSettings(Core::Settings s,std::uint64_t id) noexcept {return !midiPending()&&session_.submit({id,Control::Kind::settings,s});}
+    bool queueLearn(std::uint64_t id) noexcept {return !midiPending()&&session_.submit({id,Control::Kind::learn,{}});}
+    bool queueClearProfile(std::uint64_t id) noexcept {return !midiPending()&&session_.submit({id,Control::Kind::clearProfile,{}});}
+    bool queueAudition(std::uint64_t id) noexcept {return !midiPending()&&session_.submit({id,Control::Kind::audition,{}});}
+    bool pollCompletion(Control::Completion& c) noexcept {if(!session_.poll(c))return false;return !settleMidiScalar(c.id,c.applied);}
+    size_t midiCount()const noexcept override{return 8;}
+    bool midiNativeReady()const noexcept override{return isReady();}
+    bool midiNativeQuiescent()const noexcept override{return stateSnapshotQuiescent();}
+    std::optional<MidiScalarSpec> midiSpec(size_t i)const noexcept override{
+        static constexpr std::array<MidiScalarSpec,8> specs{{
+            {"clean","Clean",0,40,false,0},
+            {"silence","Silence",0,48,false,0},
+            {"music-protect","Music Protect",0,1,false,0},
+            {"noise-offset","Noise Offset",-20,20,false,0},
+            {"artifact","Artifact Control",0,1,false,0},
+            {"vocal-protect","Vocal Protection",0,1,false,0},
+            {"enabled","Power",0,1,false,2},
+            {"spectral","Spectral Enable",0,1,false,2},
+        }};
+        return i<specs.size()?std::optional<MidiScalarSpec>{specs[i]}:std::nullopt;
+    }
+    double midiRaw(size_t i)const noexcept override{
+        const auto settings=session_.acceptedSettings();
+        switch(i){
+            case 0:return settings.cleanDb;
+            case 1:return settings.silenceDb;
+            case 2:return settings.musicProtect;
+            case 3:return settings.noiseOffsetDb;
+            case 4:return settings.artifactControl;
+            case 5:return settings.vocalProtection;
+            case 6:return settings.enabled;
+            case 7:return settings.spectralEnabled;
+            default:return 0;
+        }
+    }
+    void serviceMidiScalar()noexcept override{if(midiPending()){Completion ignored{};(void)pollCompletion(ignored);}}
+protected:
+    bool midiSubmit(size_t i,double raw,uint64_t request,const std::atomic<uint64_t>* fence,uint64_t generation)noexcept override{
+        if(!midiSpec(i))return false;
+        auto settings=session_.acceptedSettings();
+        switch(i){
+            case 0:settings.cleanDb=static_cast<float>(raw);break;
+            case 1:settings.silenceDb=static_cast<float>(raw);break;
+            case 2:settings.musicProtect=static_cast<float>(raw);break;
+            case 3:settings.noiseOffsetDb=static_cast<float>(raw);break;
+            case 4:settings.artifactControl=static_cast<float>(raw);break;
+            case 5:settings.vocalProtection=static_cast<float>(raw);break;
+            case 6:settings.enabled=raw>=.5;break;
+            case 7:settings.spectralEnabled=raw>=.5;break;
+            default:return false;
+        }
+        return session_.submit({request,Control::Kind::settings,settings,fence,generation});
+    }
+public:
     bool pollTelemetry(Snapshot& s) noexcept {return session_.pollTelemetry(s);}
     // CONTROL-only bounded drain. No DSP state read on this thread.
     Snapshot readObservation() noexcept {

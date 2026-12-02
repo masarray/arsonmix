@@ -903,6 +903,11 @@ int main() {
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
     verifyNativeLimiterRegistry();
 #endif
+    verifyNativeMidiScalarLease<armix::builtin_fx::AntiNoizProcessor>("clean","silence");
+    verifyNativeMidiScalarLease<armix::builtin_fx::DeEzzerProcessor>("amount","sensitivity");
+#if defined(ARMIX_NATIVE_ENHANCER_CANDIDATE)
+    verifyNativeMidiScalarLease<armix::builtin_fx::EnhancerProcessor>("amount","bass");
+#endif
     verifyVocalDelayNativeInsert();
     verifyDeEzzerNativeInsert();
 #if defined(ARMIX_NATIVE_ENHANCER_CANDIDATE)

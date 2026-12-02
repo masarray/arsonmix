@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include <atomic>
 #include "DeEzzerCore.h"
 #include "DeEzzerMonitor.h"
 #include "../FxSpsc.h"
@@ -9,7 +10,7 @@ namespace armix::builtin_fx::de_ezzer {
 enum class Audition { Normal, Detect, Delta };
 enum class AckCode { Applied, WrongIdentity, StaleSequence, Invalid };
 struct Identity { std::uint64_t instance=0,epoch=0; bool operator==(const Identity&) const noexcept=default; };
-struct Command { Identity id; std::uint64_t sequence=0; Settings settings; Audition audition=Audition::Normal; };
+struct Command { Identity id; std::uint64_t sequence=0; Settings settings; Audition audition=Audition::Normal; const std::atomic<uint64_t>* fence=nullptr;uint64_t generation=0; };
 struct Snapshot {
     Identity id; std::uint64_t appliedSequence=0,frames=0;
     Settings settings; Audition audition=Audition::Normal;
@@ -96,6 +97,7 @@ private:
     AckCode apply(const Command& cmd) noexcept {
         if(cmd.id!=id_)return AckCode::WrongIdentity;
         if(cmd.sequence==0||cmd.sequence<=lastSeen_)return AckCode::StaleSequence;
+        if(cmd.fence&&cmd.fence->load(std::memory_order_acquire)!=cmd.generation)return AckCode::Invalid;
         lastSeen_=cmd.sequence;
         if(cmd.audition!=Audition::Normal&&cmd.audition!=Audition::Detect&&cmd.audition!=Audition::Delta)return AckCode::Invalid;
         if(!cmd.settings.enabled&&cmd.audition!=Audition::Normal)return AckCode::Invalid;
