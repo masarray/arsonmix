@@ -342,7 +342,7 @@ const fastJobs=[
 // on a mixed PR and burn 30+ minutes of CI unnecessarily.
 export async function verifySmartFast({target,scope,api,waitForQuick=(ms=5000)=>sleep(ms),waitForRegistration=false}) {
   const proof=[];
-  // QUALIFY/RESUME can arrive while the exact-head fast job is still
+  // FAST/QUALIFY/RESUME can arrive while the exact-head fast job is still
   // compiling portable C++ tests. Share one six-minute wait budget across
   // all lanes, rather than multiplying timeouts or redispatching builds.
   let remainingRecoveryWaits=36;
@@ -405,7 +405,7 @@ export async function performSmartMilestone({event,repo,api,
     return {kind:'skipped',reason:'duplicate',target};
   const files=await readChangedFiles(api,target.number);
   const {scope,targets}=planSmartMilestone(files,target.lane);
-  const proof=await verifySmartFast({target,scope,api,waitForQuick,waitForRegistration:recoverable});
+  const proof=await verifySmartFast({target,scope,api,waitForQuick,waitForRegistration:recoverable||target.lane==='fast'});
   // One last current HEAD check immediately before any dispatch.
   validateMilestone(event,repo,await api('/pulls/'+target.number));
   if(targets.length===0)

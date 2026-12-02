@@ -383,6 +383,7 @@ test('smart FAST uses existing FIELD portable and FULL selects independent nativ
   for(const [mode,expected] of [['fast',['field']],['full',['ui','native']]]){
     const calls=[];
     const request=event('/arsonmix-ci '+mode+' '+sha);
+    const pauses=[];
     const api=async(path,method,data)=>{
       calls.push({path,method:method||'GET',data});
       if(path.startsWith('/pulls/418/files'))return [
@@ -390,7 +391,7 @@ test('smart FAST uses existing FIELD portable and FULL selects independent nativ
       if(path.startsWith('/pulls/418'))return pr();
       if(path.startsWith('/issues/418/comments'))return [];
       if(path.includes('/actions/workflows/p1-windows.yml/runs?event=pull_request'))
-        return {workflow_runs:[{id:101,head_sha:sha,event:'pull_request'}]};
+        return {workflow_runs:mode==='fast'&&pauses.length<2?[]:[{id:101,head_sha:sha,event:'pull_request'}]};
       if(path.includes('/actions/workflows/ui-smoke.yml/runs?event=pull_request'))
         return {workflow_runs:[{id:102,head_sha:sha,event:'pull_request'}]};
       if(path==='/actions/runs/101/jobs?per_page=100')return {jobs:[{
@@ -403,7 +404,8 @@ test('smart FAST uses existing FIELD portable and FULL selects independent nativ
       if(path.endsWith('/dispatches'))return null;
       throw Error('UNEXPECTED_API '+path);
     };
-    const out=await performSmartMilestone({event:request,repo,api});
+    const out=await performSmartMilestone({event:request,repo,api,waitForQuick:async ms=>{pauses.push(ms);}});
+    assert.deepEqual(pauses,mode==='fast'?[10000,10000]:[]);
     assert.equal(out.kind,'selected');
     assert.deepEqual(out.results.map(r=>r.lane),expected);
     const writes=calls.filter(c=>c.method==='POST');
@@ -452,7 +454,7 @@ test('smart FAST/FULL never spend Windows on red, missing or stale quick source'
       event:request,repo,api,waitForQuick:async()=>{waits++;}
     }),err);
     assert.equal(calls.some(c=>c.method==='POST'),false);
-    assert.equal(waits,state==='stale'?1:0);
+    assert.equal(waits,state==='missing'?36:state==='stale'?1:0);
   }
 });
 
