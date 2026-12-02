@@ -30,9 +30,14 @@ public:
         installMetadata(decoded);hasLocalBank_=true;changed();
     }
     juce::var captureBank() const {
-        BankCodec::Bank bank{};
-        for(std::size_t i=0;i<padCount;++i)bank[i]=pads_[i];
-        return BankCodec::encode(bank);
+        // Shared immutable metadata, rebuilt only on bank edits, not on
+        // meter/active state, callback status or periodic session capture.
+        if(cachedBank_.isVoid()){
+            BankCodec::Bank bank{};
+            for(std::size_t i=0;i<padCount;++i)bank[i]=pads_[i];
+            cachedBank_=BankCodec::encode(bank);
+        }
+        return cachedBank_;
     }
     std::uint64_t bankRevision() const noexcept {return bankRevision_;}
     // Explicit successful Open/Show only. Legacy sessions keep the local
@@ -55,7 +60,7 @@ public:
         if(!hasLocalBank_&&!value.isVoid())recallBank(value);
     }
     bool load(std::size_t pad,const juce::File& file) {
-        if(pad>=padCount||file==juce::File{})return false;
+        if(pad>=padCount||file==juce::File{}||file.getFullPathName().length()>4096)return false;
         if(preparing()){setError("Another sample is preparing");return false;}
         if(!start(pad,file,true)){setError("Unable to prepare sample");return false;}
         return true;
@@ -289,6 +294,7 @@ private:
     static bool validIcon(const juce::String& s){return BankCodec::validIcon(s);}
     static bool validColor(const juce::String& s){return BankCodec::validColor(s);}
     void installMetadata(const BankCodec::Bank& bank){
+        cachedBank_={};
         for(std::size_t i=0;i<padCount;++i){
             pads_[i]=Pad{};static_cast<BankPad&>(pads_[i])=bank[i];
         }
@@ -302,7 +308,7 @@ private:
     }
     void changed() noexcept {++revision_;}
     void setError(const juce::String& s){if(error_!=s){error_=s;changed();}}
-    void dirty(){hasLocalBank_=true;dirty_=true;dirtyAt_=std::chrono::steady_clock::now();changed();}
+    void dirty(){cachedBank_={};hasLocalBank_=true;dirty_=true;dirtyAt_=std::chrono::steady_clock::now();changed();}
     bool ready(std::size_t i)const noexcept{
         const auto& p=pads_[i];
         return p.generation&&p.preparedEpoch==engine_.soundPadEpoch()&&
@@ -450,6 +456,7 @@ private:
     juce::File jobFile_;juce::String error_;
     NativeSoundPadStreamReader streamReader_; // outlives decoding future and staged receipts
     std::future<Loaded> load_;std::optional<Loaded> staged_;std::future<bool> save_;
+    mutable juce::var cachedBank_; // immutable after publication to session IO
     std::uint64_t bankRevision_=1,jobBankRevision_=0;
     bool hasLocalBank_=false,dirty_=false,writable_=true;std::chrono::steady_clock::time_point dirtyAt_{};
 };

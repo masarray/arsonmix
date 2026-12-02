@@ -3121,6 +3121,14 @@ static void checkSoundPadSessionBank(){
     assert(Bank::decode(read.soundPadBank,restored));
     assert(restored[0].file==pads[0].file&&restored[0].label=="Intro"&&restored[0].loop&&restored[0].gain==.75f);
     assert(restored[0].icon=="guitar"&&restored[19].icon=="car"&&restored[0].color=="#19bfff");
+    {
+        juce::TemporaryFile file(juce::String(".smix"));
+        std::vector<BinaryState> states;
+        assert(NativeMixerSessionStore::writeFile(file.getFile(),doc,states).isEmpty());
+        MixerSessionDocument reopened;
+        assert(NativeMixerSessionStore::readFile(file.getFile(),reopened,states).isEmpty());
+        assert(Bank::decode(reopened.soundPadBank,restored)&&restored[0].loop&&restored[19].icon=="car");
+    }
     auto bad=Bank::encode(pads);
     auto badRows=bad.getProperty("pads",{});(*badRows.getArray())[0].getDynamicObject()->setProperty("loop","true");
     doc.soundPadBank=bad;

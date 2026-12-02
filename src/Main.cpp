@@ -2637,6 +2637,7 @@ private:
         if(found && !mixerSessionStartupInspected_)
             mixerSessionRecoveryPending_=true;
         if(error.isEmpty()) {
+            if(found&&!updaterProbeMode_)soundPad_.recoverBank(logicalMixer_.workspace().document().soundPadBank);
             if(found && hotkeys_.activeSession()!=logicalMixer_.workspace().document().id) {
                 const auto& document=logicalMixer_.workspace().document();
                 (void)hotkeys_.activateSession(document.id);

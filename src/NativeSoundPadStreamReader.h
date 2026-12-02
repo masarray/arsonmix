@@ -92,14 +92,17 @@ private:
                 for(auto& incoming:pending_)if(incoming)
                     for(auto& slot:active)if(!slot){slot=std::move(incoming);break;}
             }
-            bool work=false;
+            bool work=false,playing=false,any=false;
             for(auto& record:active)if(record){
                 if(record->cache.use_count()==1){record.reset();continue;}
+                any=true;playing=record->cache->requested()||playing;
                 // One page per visit, no head-of-line drain of an entire
                 // long clip before serving the other active pads.
                 work=record->serviceOne()||work;
             }
-            if(!work)wait(3);
+            // Empty/idle bank sleeps longer. New registration notifies;
+            // active triggers have a primed prefix and three ready pages.
+            if(!work)wait(playing?3:any?20:100);
         }
     }
     std::mutex mutex_;

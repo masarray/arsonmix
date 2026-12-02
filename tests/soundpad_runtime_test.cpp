@@ -2,6 +2,8 @@
 #include <array>
 #include <cassert>
 #include <thread>
+#include <cstdio>
+#include <chrono>
 using Runtime=armix::soundpad::SoundPadRuntime;
 using Result=Runtime::Result;
 static Runtime::Clip clip(float value=.25f){return {std::vector<float>(128,value),std::vector<float>(128,-value)};}
@@ -229,6 +231,56 @@ int main(){
         assert(streamed.status(s)&&s.active==2&&s.streamFaults==1&&l[63]==.25f);
         streamed.invalidate();assert(streamed.render(l.data(),rr.data(),64));
         streamed.collect();assert(streamed.ownedBytes()==0&&streamed.status(s)&&!s.active&&!s.streamFaults);
+    }
+    // Real temporary-file IO on a separate worker. Deliberately seek and
+    // jump over pages while the render owner holds a page lease; verify
+    // every delivered frame, bounded misses, cleanup and no cross-thread
+    // writes to a leased page. The waits below are TEST ONLY, never AUDIO.
+    {
+        using Cache=armix::soundpad::StreamCache;
+        constexpr std::size_t length=Cache::pageFrames*9+33;
+        auto cache=std::make_unique<Cache>(length);
+        auto* file=std::tmpfile();assert(file);
+        auto sample=[](std::size_t i){return Cache::Frame{float(i%251)/256.f,-float(i%251)/256.f};};
+        std::vector<Cache::Frame> page(Cache::pageFrames);
+        for(std::size_t start=0;start<length;start+=Cache::pageFrames){
+            const auto n=std::min(Cache::pageFrames,length-start);
+            for(std::size_t i=0;i<n;++i)page[i]=sample(start+i);
+            if(start<Cache::prefixFrames)assert(cache->appendPrefix(page.data(),n));
+            else assert(std::fwrite(page.data(),sizeof(Cache::Frame),n,file)==n);
+        }
+        assert(std::fflush(file)==0);
+        std::atomic<bool> finish{false};
+        std::thread worker([&]{
+            while(!finish.load(std::memory_order_acquire)){
+                if(!cache->serviceOne([&](std::size_t start,std::size_t n,Cache::Frame* dst){
+                    return std::fseek(file,static_cast<long>((start-Cache::prefixFrames)*sizeof(Cache::Frame)),SEEK_SET)==0&&
+                        std::fread(dst,sizeof(Cache::Frame),n,file)==n;
+                }))std::this_thread::sleep_for(std::chrono::microseconds(100));
+            }
+        });
+        {
+            Cache::Cursor cursor;
+            for(std::size_t n=0;n<256;++n){
+                const auto position=n%7==0?0:Cache::prefixFrames+((n*12289)%(length-Cache::prefixFrames));
+                cache->request(position);
+                Cache::Frame actual;
+                bool received=false;
+                for(int retry=0;retry<4000&&!received;++retry){
+                    received=cursor.read(*cache,position,actual);
+                    if(!received)std::this_thread::sleep_for(std::chrono::microseconds(50));
+                }
+                const auto expected=sample(position);
+                assert(received&&actual.l==expected.l&&actual.r==expected.r);
+                // Consecutive data must remain exact while worker fills.
+                for(std::size_t i=1;i<16&&position+i<length;++i){
+                    if(!cursor.read(*cache,position+i,actual))break;
+                    const auto e=sample(position+i);assert(actual.l==e.l&&actual.r==e.r);
+                }
+            }
+        }
+        cache->deactivate();finish.store(true,std::memory_order_release);worker.join();
+        assert(!cache->failed());assert(std::fclose(file)==0);
     }
     Runtime concurrent(128*1024,4);std::atomic<bool> done{false};
     std::thread audio([&]{std::array<float,64> x{},y{};while(!done.load())concurrent.render(x.data(),y.data(),64);for(int i=0;i<8;++i)concurrent.render(x.data(),y.data(),64);});

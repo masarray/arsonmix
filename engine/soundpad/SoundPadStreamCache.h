@@ -37,6 +37,7 @@ public:
     }
     void request(std::size_t frame) noexcept {position_.store(frame,std::memory_order_release);}
     void deactivate() noexcept {request(idle);}
+    bool requested() const noexcept {return position_.load(std::memory_order_acquire)!=idle;}
 private:
     enum State:unsigned {vacant,writing,ready,reading};
     struct Page {
