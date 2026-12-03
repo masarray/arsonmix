@@ -77,7 +77,7 @@ close_all=main.split("void closeAllPluginEditors() noexcept {",1)[1].split("void
 assert close_all.index("closeLimiterWeb(true);") < close_all.index("closePluginEditor();") < close_all.index("closeImmerSIBEditor();") < close_all.index("sonkuNativeWindow_.reset();") < close_all.index("floatingBuiltinFx_.clear();")
 
 pose=h.split("void setPose(",1)[1].split("std::array<Point,2> displayed_",1)[0]
-assert "getUnion(dirtyBounds(displayed_[i]))" in pose and "repaint(dirty)" in pose and "repaint();" not in pose
+assert "getUnion(displayed_[i].rect)" in pose and "repaint(dirty)" in pose and "repaint();" not in pose
 assert "clipRegionIntersects" in h and "controlChanged" in h
 assert "stage_.cancelGesture()" in h and "pending_.clear()" in h
 
@@ -141,7 +141,7 @@ assert struct.unpack(">II",original[16:24])==(96,96)
 assert "sonku_artist_" not in h
 assert "tickGeometry_[21][4]" in h and "const bool bipolar=slider.getName()" in h
 assert "sonkuPassiveSnapshot_={};" not in main
-assert "dialBase_=juce::Image" in h and "sonku_listener_top_png" in h and "g.drawImage(foreground_,area" in h
+assert "dialBase_=juce::Image" in h and 'sonkuArtwork("sonku_v12_listener_preview_png")' in h
 assert "sonkuSettingsEqual(next.settings,state_.settings)" in h
 assert "const auto snap=reuse?sonkuPassiveSnapshot_:approvedNativeSnapshot();" in main
 assert "now-sonkuPassiveSnapshotAt_<=200." in main
@@ -162,22 +162,26 @@ assert "drag_=-1;forceProjection_=true;stage_.cancelGesture()" in h
 assert "if(getTimerInterval()!=1000/desiredHz)startTimerHz(desiredHz)" in h
 print("SonKu multi-control ACK queue and idle lifecycle source guard PASS (not runtime)")
 
-# V12 original alpha and source SVG geometry; no heuristic pixel mask.
-listener=(ROOT/"site/preview-v2/assets/sonku-listener-top.png").read_bytes()
-assert hashlib.sha1(b"blob "+str(len(listener)).encode()+b"\0"+listener).hexdigest()=="31de77d1126d318d81ff43297d97adb2187bccfa"
-for name,ids in {"sonku_v12_stage_back.svg":("skBg","skFloor","skShadow","skRail"),"sonku_v12_stage_front.svg":("skRail",),"sonku_v12_stage_glass.svg":("skGlass",),"sonku_v12_cabinet.svg":("skCabinet","skBaffle","skCone","skDome")}.items():
-    svg_source=(art/name).read_text()
-    parsed=ET.fromstring(svg_source)
-    for id_ in ids:
-        gradient=re.search(r'<(?:radialGradient|linearGradient) id="'+id_+r'"[^>]*>.*?</(?:radialGradient|linearGradient)>',js).group(0)
-        assert gradient in svg_source,(name,id_)
-    assert name in (ROOT/"CMakeLists.txt").read_text()
-assert 'sonkuArtwork("sonku_listener_top_png")' in h
+# Owner-approved Flagship V12, NOT the stale legacy SVG branch.
+APPROVED_V12={
+    "sonku_v12_pan_slider.png": "f9f9699de7fb312b282553d138701017546775bf",
+    "sonku_v12_brushed_graphite.jpg": "a5400c767444b44ee2ce9e5683be59dfc46d14b7",
+    "sonku_v12_fastener.svg": "97685d0770e94e7db2187d66e5425b4bb4d60b2c",
+    "sonku_v12_knob.png": "7bae3ba396c9c952d7e549e7236bf4ece257d147",
+    "sonku_v12_listener_preview.png": "039becc58b034553bbfac22a942cc928f309523a",
+    "sonku_v12_room_3d.png": "9407b19ace271883e87b8746ce2a3aa6d8a3cd76",
+    "sonku_v12_speaker_approved.png": "9311055a21e2fc48cb4dcc734e569337842661e6"
+}
+for name,expected in APPROVED_V12.items():
+    data=(art/name).read_bytes()
+    assert hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()==expected,name
+    assert name in (ROOT/"CMakeLists.txt").read_text(),name
+assert 'stage_.setBounds(20,77,534,301)' in h
+assert 'const int cx=84+135*i' in h and 'sliders_[i].setBounds(cx-34,416,68,70)' in h
 stage=h.split("class SonKuNativeStage final",1)[1].split("class SonKuNativeLook final",1)[0]
-assert "getPixelAt" not in stage and "setPixelAt" not in stage
-assert "juce::Drawable::createFromSVG" in stage and "M52 174" in (art/"sonku_v12_stage_back.svg").read_text()
-assert "stage_.setBounds(20,77,534,440)" in h
-assert "46.f*s-gap" in stage and ".96-.20*d" in stage
-assert "148.f*static_cast<float>(std::cos(mid))" in stage
-assert stage.index("if(p[backIndex].depth>=0)draw(backIndex)") < stage.index("g.drawImage(foreground_,area") < stage.index("if(p[backIndex].depth<0)draw(backIndex)")
-print("SonKu V12 original listener alpha, cached SVG stage, geometry and layout source guard PASS (not runtime)")
+assert 'getPixelAt' not in stage and 'setPixelAt' not in stage
+assert 'azimuth_-yaw_' in stage and '1./(1.+.22*d)' in stage
+assert '64.64*halfScale' in stage and 't*t*(3.-2.*t)' in stage
+assert 'sonku_v12_brushed_graphite_jpg' in h and 'sonku_v12_pan_slider_png' in h
+assert 'sonku_v12_fastener_svg' in h and 'geq31_brushed_metal_jpg' not in h
+print("Flagship V12 exact seven asset blobs and native source geometry guard PASS (not actual render)")

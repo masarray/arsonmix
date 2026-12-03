@@ -1,5 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="400" height="330" viewBox="0 0 400 330">
-<defs><linearGradient id="skRail" gradientUnits="userSpaceOnUse" x1="200" x2="200" y1="91" y2="257"><stop stop-color="#304852"/><stop offset=".50" stop-color="#435e69"/><stop offset="1" stop-color="#597881"/></linearGradient></defs>
-<rect width="400" height="330" fill="#000000" fill-opacity="0"/>
-<path d="M52 174 A148 83 0 0 0 348 174" fill="none" stroke="url(#skRail)" stroke-width="1.15"/>
-</svg>

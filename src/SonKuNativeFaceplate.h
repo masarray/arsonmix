@@ -38,166 +38,113 @@ struct SonKuNativeViewState {
     bool valid=false, powered=false, bypassed=false, rackOff=false, busy=true;
 };
 
-// Source geometry and cabinet artwork follow the current WebView V12 SVG.
 class SonKuNativeStage final : public juce::Component {
 public:
-    SonKuNativeStage() {
+    SonKuNativeStage() : room_(sonkuArtwork("sonku_v12_room_3d_png")),
+        speaker_(sonkuArtwork("sonku_v12_speaker_approved_png")),
+        listener_(sonkuArtwork("sonku_v12_listener_preview_png")) {
         setOpaque(true);setWantsKeyboardFocus(true);setTitle("Binaural speaker field");
-        background_=raster("sonku_v12_stage_back_svg",800,660);
-        glass_=raster("sonku_v12_stage_glass_svg",800,660);
-        speaker_=raster("sonku_v12_cabinet_svg",120,160);
-        const auto listener=sonkuArtwork("sonku_listener_top_png");
-        const auto rail=raster("sonku_v12_stage_front_svg",800,660);
-        if(background_.isValid()){
-            juce::Graphics g(background_);g.addTransform(juce::AffineTransform::scale(2.f));
-            g.setColour(sonkuColour(0xa1dce4));g.setFont(juce::FontOptions(10.f));
-            g.drawText("FRONT",150,43,100,15,juce::Justification::centred);
-            g.setColour(sonkuColour(0x9ebcc6));g.setFont(juce::FontOptions(9.f));
-            g.drawText("REAR",150,305,100,15,juce::Justification::centred);
-            g.drawText("LEFT",11,137,45,15,juce::Justification::centredLeft);
-            g.drawText("RIGHT",352,137,45,15,juce::Justification::centredLeft);
-        }
-        // Use the original PNG alpha, not a heuristic colour-key mask or a
-        // screenshot crop. The original PNG is already in the approved bundle.
-        if(listener.isValid()&&rail.isValid()){
-            foreground_=juce::Image(juce::Image::ARGB,800,660,true);
-            juce::Graphics g(foreground_);
-            g.drawImage(listener,{206.f,180.f,388.f,404.f},juce::RectanglePlacement::centred);
-            g.drawImageAt(rail,0,0);
-        }
     }
-    bool ready() const {return background_.isValid()&&speaker_.isValid()&&foreground_.isValid()&&glass_.isValid();}
+    bool ready() const {return room_.isValid()&&speaker_.isValid()&&listener_.isValid();}
     std::function<void(double)> onAzimuth;
-    void pose(double az,double spread,bool enabled) {
-        enabled_=enabled;
-        if(!enabled_)cancelGesture();
-        if(drag_>=0)return;
-        setPose(az,spread);
+    void pose(double az,double spread,double yaw,bool enabled) {
+        enabled_=enabled;if(!enabled_)cancelGesture();if(drag_>=0)return;
+        setPose(az,spread,yaw);
     }
     void resized() override {displayed_=points();repaint();}
     void cancelGesture() noexcept {drag_=-1;dragPhase_.reset();}
     void paint(juce::Graphics& g) override {
-        g.fillAll(sonkuColour(0x08151e));if(!ready())return;
+        g.fillAll(sonkuColour(0x071116));if(!ready())return;
         const auto area=viewport();
-        g.drawImage(background_,area,juce::RectanglePlacement::stretchToFit);
+        g.drawImage(room_,area,juce::RectanglePlacement::stretchToFit);
         const auto& p=displayed_;
-        const auto draw=[&](int index){
-            const auto& q=p[index];
-            if(!g.clipRegionIntersects(dirtyBounds(q).getSmallestIntegerContainer()))return;
-            const auto factor=q.factor;
-            if(q.anchor.getDistanceFrom(q.centre)>4.f*viewScale()){
-                g.setColour(sonkuColour(0x91dcef).withAlpha(.65f));
-                const float dash[]={2.f*viewScale(),2.f*viewScale()};
-                g.drawDashedLine(juce::Line<float>(q.centre,q.anchor),dash,2,.9f*viewScale());
-            }
-            g.drawImage(speaker_,q.rect,juce::RectanglePlacement::stretchToFit);
-            g.setColour(sonkuColour(0x03090e).withAlpha(static_cast<float>(.12+.10*q.depth)));
-            g.fillRoundedRectangle(q.rect.reduced(2.f*factor,3.f*factor),3.3f*factor);
-            g.setFont(juce::FontOptions(11.f*factor));
-            const auto label=juce::Rectangle<float>(q.centre.x-12.f*factor,q.centre.y-34.f*factor,24.f*factor,14.f*factor);
-            g.setColour(sonkuColour(0x08141d));
-            g.drawText(index==0?"L":"R",label.translated(0.f,1.f).getSmallestIntegerContainer(),juce::Justification::centred);
-            g.setColour(sonkuColour(0xd0e1e6));
-            g.drawText(index==0?"L":"R",label.getSmallestIntegerContainer(),juce::Justification::centred);
+        const auto draw=[&](int i){
+            if(g.clipRegionIntersects(p[i].rect.getSmallestIntegerContainer().expanded(2)))
+                g.drawImage(speaker_,p[i].rect,juce::RectanglePlacement::stretchToFit);
         };
         const int backIndex=p[0].depth>=p[1].depth?0:1, frontIndex=1-backIndex;
         if(p[backIndex].depth>=0)draw(backIndex);
         if(p[frontIndex].depth>=0)draw(frontIndex);
-        // Original alpha silhouette occludes the rear cabinet. Front rail
-        // remains above the listener, and foreground cabinets remain on top.
-        g.drawImage(foreground_,area,juce::RectanglePlacement::stretchToFit);
+        const auto s=scale();
+        g.drawImage(listener_,{area.getX()+202.f*s,area.getY()+115.f*s,156.f*s,170.f*s},
+            juce::RectanglePlacement::stretchToFit);
         if(p[backIndex].depth<0)draw(backIndex);
         if(p[frontIndex].depth<0)draw(frontIndex);
-        g.drawImage(glass_,area,juce::RectanglePlacement::stretchToFit);
     }
     void mouseDown(const juce::MouseEvent& e) override {
-        if(!enabled_||!e.mods.isLeftButtonDown())return;
-        const auto& p=displayed_;
-        const int n=p[0].depth<p[1].depth?0:1;
-        const auto pt=e.position;
-        drag_=p[n].rect.contains(pt)?n:p[1-n].rect.contains(pt)?1-n:-1;
-        if(drag_>=0)grabKeyboardFocus();
+        if(!enabled_||!e.mods.isLeftButtonDown()||scale()<=0)return;
+        const auto& p=displayed_;const int n=p[0].depth<p[1].depth?0:1;
+        drag_=p[n].rect.contains(e.position)?n:p[1-n].rect.contains(e.position)?1-n:-1;
+        if(drag_>=0){
+            dragOffset_=sonkuDelta(azimuth_-yaw_+(drag_==0?-spread_*.5:spread_*.5),pointerAzimuth(e.position));
+            grabKeyboardFocus();
+        }
     }
     void mouseDrag(const juce::MouseEvent& e) override {
-        if(drag_<0)return;
-        const auto q=ellipse();
-        const auto a=std::atan2((e.position.x-q.getCentreX())/(q.getWidth()*.5f),
-            (q.getCentreY()-e.position.y)/(q.getHeight()*.5f))*180.0/juce::MathConstants<double>::pi;
-        dragPhase_=sonkuAngle(a-(drag_==0?-spread_*.5:spread_*.5));
-        setPose(*dragPhase_,spread_);
+        if(drag_<0||scale()<=0)return;
+        dragPhase_=sonkuAngle(pointerAzimuth(e.position)+dragOffset_+yaw_-(drag_==0?-spread_*.5:spread_*.5));
+        setPose(*dragPhase_,spread_,yaw_);
     }
     void mouseUp(const juce::MouseEvent&) override {
         const auto a=dragPhase_;dragPhase_.reset();drag_=-1;
-        if(a&&enabled_&&onAzimuth)onAzimuth(*a);
+        if(a&&enabled_&&onAzimuth)onAzimuth(std::remainder(*a,360.));
     }
     bool keyPressed(const juce::KeyPress& key) override {
         if(!enabled_||!onAzimuth)return false;
-        if(key==juce::KeyPress::leftKey||key==juce::KeyPress::rightKey) {
-            onAzimuth(sonkuAngle(azimuth_+(key==juce::KeyPress::leftKey?-2:2)));return true;
-        }
-        return false;
+        const bool negative=key.getKeyCode()==juce::KeyPress::leftKey||key.getKeyCode()==juce::KeyPress::downKey;
+        const bool positive=key.getKeyCode()==juce::KeyPress::rightKey||key.getKeyCode()==juce::KeyPress::upKey;
+        if(!negative&&!positive)return false;
+        onAzimuth(std::remainder(azimuth_+(negative?-1.:1.)*(key.getModifiers().isShiftDown()?10.:1.),360.));return true;
     }
 private:
-    static juce::Image raster(const char* name,int w,int h){
-        int size=0;const auto* bytes=BinaryData::getNamedResource(name,size);
-        if(!bytes||size<=0)return {};
-        auto xml=juce::XmlDocument::parse(juce::String::fromUTF8(bytes,size));
-        auto vector=xml?juce::Drawable::createFromSVG(*xml):nullptr;
-        if(!vector)return {};
-        juce::Image image(juce::Image::ARGB,w,h,true);juce::Graphics g(image);
-        vector->drawWithin(g,{0.f,0.f,float(w),float(h)},juce::RectanglePlacement::stretchToFit,1.f);
-        return image;
+    struct Point {juce::Rectangle<float> rect;double depth=0;};
+    float scale()const{return juce::jmin(getWidth()/560.f,getHeight()/315.f);}
+    juce::Rectangle<float> viewport()const{return getLocalBounds().toFloat().withSizeKeepingCentre(560.f*scale(),315.f*scale());}
+    double pointerAzimuth(juce::Point<float> pt)const{
+        const auto v=viewport();const auto s=scale();
+        return sonkuAngle(std::atan2((pt.x-v.getX()-280*s)/(188*s),
+            -(pt.y-v.getY()-171*s)/(64*s))*180./juce::MathConstants<double>::pi);
     }
-    struct Point {juce::Rectangle<float> rect;juce::Point<float> anchor,centre;double depth=0;float factor=0;};
-    float viewScale() const {return juce::jmin(getWidth()/400.f,getHeight()/330.f);}
-    juce::Rectangle<float> viewport() const {
-        const auto s=viewScale();return getLocalBounds().toFloat().withSizeKeepingCentre(400.f*s,330.f*s);
-    }
-    juce::Rectangle<float> ellipse() const {
-        const auto v=viewport();const auto s=viewScale();
-        return {v.getX()+52.f*s,v.getY()+91.f*s,296.f*s,166.f*s};
-    }
-    static juce::Rectangle<float> dirtyBounds(const Point& p){
-        const auto r=p.rect.expanded(4.f*p.factor,16.f*p.factor);
-        return r.getUnion(juce::Rectangle<float>(p.anchor.x-2.f,p.anchor.y-2.f,4.f,4.f));
-    }
-    void setPose(double az,double spread) {
-        az=sonkuAngle(az);
-        if(az==azimuth_&&spread==spread_)return;
-        const auto old=displayed_;azimuth_=az;spread_=spread;displayed_=points();
+    void setPose(double az,double spread,double yaw) {
+        az=sonkuAngle(az);if(az==azimuth_&&spread==spread_&&yaw==yaw_)return;
+        const auto old=displayed_;azimuth_=az;spread_=spread;yaw_=yaw;displayed_=points();
         for(std::size_t i=0;i<displayed_.size();++i){
-            const auto dirty=dirtyBounds(old[i]).getUnion(dirtyBounds(displayed_[i]))
+            const auto dirty=old[i].rect.getUnion(displayed_[i].rect)
                 .getSmallestIntegerContainer().expanded(2).getIntersection(getLocalBounds());
             if(!dirty.isEmpty())repaint(dirty);
         }
     }
     std::array<Point,2> displayed_{};
     std::array<Point,2> points() const {
-        const auto q=ellipse();const auto s=viewScale();
-        std::array<Point,2> p;
+        // Approved canonical projectPair: 560x315 camera coordinates.
+        struct Pose {double x=0,y=0,depth=0,k=0;};
+        std::array<Pose,2> p{};
+        constexpr double pi=juce::MathConstants<double>::pi;
         for(int i=0;i<2;++i){
-            const auto a=(azimuth_+(i==0?-spread_*.5:spread_*.5))*juce::MathConstants<double>::pi/180.0;
-            const auto d=std::cos(a);
-            const auto x=q.getCentreX()+q.getWidth()*.5f*static_cast<float>(std::sin(a));
-            const auto y=q.getCentreY()-q.getHeight()*.5f*static_cast<float>(d);
-            p[i].anchor=p[i].centre={x,y};p[i].depth=d;p[i].factor=s*static_cast<float>(.96-.20*d);
+            const auto a=(azimuth_-yaw_+(i?1:-1)*spread_*.5)*pi/180.;
+            const auto d=std::cos(a),k=1./(1.+.22*d);
+            p[i]={280.+188.*std::sin(a)*k,171.-64.*d*k,d,k};
         }
-        // V12: separate coincident display targets tangentially; DSP angles
-        // are unmodified. Tethers show each actual acoustic anchor.
-        const auto gap=p[1].anchor.getDistanceFrom(p[0].anchor);
-        const auto mid=azimuth_*juce::MathConstants<double>::pi/180.0;
-        const auto tangent=juce::Point<float>(148.f*static_cast<float>(std::cos(mid)),83.f*static_cast<float>(std::sin(mid)));
-        const auto norm=tangent.getDistanceFromOrigin();
-        const auto offset=juce::jmax(0.f,(46.f*s-gap)*.5f);
+        const auto dx=p[1].x-p[0].x,dy=p[1].y-p[0].y,dist=std::hypot(dx,dy);
+        const auto a=(azimuth_-yaw_)*pi/180.,d=std::cos(a),k=1./(1.+.22*d);
+        const auto tx=188.*(d+.22)*k*k,ty=64.*std::sin(a)*k*k,n=std::hypot(tx,ty);
+        const auto ux=dist>1e-8?dx/dist:tx/n,uy=dist>1e-8?dy/dist:ty/n;
+        const auto halfScale=(p[0].k+p[1].k)*.5;
+        const auto gap=std::min((42.*halfScale+4.)/std::max(std::abs(ux),1e-8),
+            (64.64*halfScale+4.)/std::max(std::abs(uy),1e-8));
+        const auto t=juce::jlimit(0.,1.,(std::abs(p[0].depth-p[1].depth)-.035)/.115);
+        const auto minDist=12.+(std::max(12.,gap)-12.)*(1.-t*t*(3.-2.*t));
+        if(dist<minDist){const auto offset=(minDist-dist)*.5;
+            p[0].x-=ux*offset;p[0].y-=uy*offset;p[1].x+=ux*offset;p[1].y+=uy*offset;}
+        const auto v=viewport();const auto s=scale();std::array<Point,2> result{};
         for(int i=0;i<2;++i){
-            if(norm>0.f)p[i].centre+=tangent*((i==0?-1.f:1.f)*offset/norm);
-            const auto f=p[i].factor;
-            p[i].rect={p[i].centre.x-15.f*f,p[i].centre.y-20.f*f,30.f*f,40.f*f};
+            const auto w=static_cast<float>(42.*p[i].k*s),h=static_cast<float>(64.64*p[i].k*s);
+            result[i]={{v.getX()+static_cast<float>(p[i].x*s)-w*.5f,v.getY()+static_cast<float>(p[i].y*s)-h*.5f,w,h},p[i].depth};
         }
-        return p;
+        return result;
     }
-    juce::Image background_,speaker_,foreground_,glass_;
-    double azimuth_=0,spread_=60;
+    juce::Image room_,speaker_,listener_;
+    double azimuth_=0,spread_=60,yaw_=0,dragOffset_=0;
     bool enabled_=false;int drag_=-1;std::optional<double> dragPhase_;
 };
 
@@ -207,7 +154,7 @@ public:
         // The original SonKu WebView V12 artwork is the visual authority.
         // No Guitar FX substitution, screenshot crop or generated gold cap.
         cap_=sonkuArtwork("sonku_v12_knob_png").createCopy();
-        thumb_=sonkuArtwork("sonku_thumb_png");
+        thumb_=sonkuArtwork("sonku_v12_pan_slider_png");
         if(cap_.isValid()){
             // CSS filter: sepia(1) saturate(1.48) hue-rotate(350deg)
             // brightness(1.16). Apply once to the ORIGINAL 96x96 PNG.
@@ -414,7 +361,7 @@ public:
             pos=static_cast<float>(static_cast<double>(slider.getProperties()["sonkuVisualPosition"]));
         const auto cy=y+h*.5f;
         g.setColour(sonkuColour(0x0e1511));g.fillRoundedRectangle(static_cast<float>(x),cy-3,static_cast<float>(w),6,2);
-        if(thumb_.isValid())g.drawImage(thumb_,{pos-9,cy-16,18,32},juce::RectanglePlacement::stretchToFit);
+        if(thumb_.isValid())g.drawImage(thumb_,{pos-9,cy-20,18,40},juce::RectanglePlacement::stretchToFit);
     }
 private:
     static int metalKeyRow(const juce::Button& b) noexcept {
@@ -481,7 +428,7 @@ public:
         for(int i=0;i<4;++i)button(rooms_[i],roomNames[i],[this,i]{edit("spacePreset",i);});
         preset_.addItem("CUSTOM - MANUAL",1);
         const char* presets[]={"ORBIT STAGE - DEFAULT","SIGNATURE - IMMERSIVE","LARGE STUDIO - LIVE",
-                               "WIDE - STATIC","DEEP - STATIC","ORBIT"};
+                               "CINEMA - GRAND STAGE","VENUE - MEGA SPACE","LIVE ORBIT - SOUND SYSTEM"};
         for(int i=0;i<6;++i)preset_.addItem(presets[i],i+2);
         preset_.addSeparator();
         preset_.addItem("USE CURRENT SPATIAL SOUND",8);
@@ -538,24 +485,24 @@ public:
         running_=false;lastTick_=0;lastRead_=0;observedAt_=0;state_={};resetPresentation();
     }
     void resized() override {
-        stage_.setBounds(20,77,534,440);
+        stage_.setBounds(20,77,534,301);
         preset_.setBounds(172,7,193,24);status_.setBounds(375,7,230,24);
         channel_.setBounds(608,7,113,24);
         small_.setBounds(732,7,48,24);large_.setBounds(783,7,46,24);
         powerButton_.setBounds(839,7,24,24);closeButton_.setBounds(868,7,24,24);
         az_.setBounds(407,46,144,22);
         motion_.setBounds(572,76,151,35);direction_.setBounds(731,76,151,35);
-        space_.setBounds(584,241,100,24);roomSize_.setBounds(772,241,99,24);
-        for(int i=0;i<4;++i)rooms_[i].setBounds(587+71*i,270,69,29);
+        space_.setBounds(584,128,100,30);roomSize_.setBounds(772,130,99,27);
+        for(int i=0;i<4;++i)rooms_[i].setBounds(587+71*i,170,69,29);
         for(int i=0;i<4;++i){
-            const int cx=610+78*i;
-            labels_[i].setBounds(cx-38,118,76,20);
-            sliders_[i].setBounds(cx-34,139,68,70);values_[i].setBounds(cx-34,211,68,21);
+            const int cx=84+135*i;
+            labels_[i].setBounds(cx-65,393,130,21);
+            sliders_[i].setBounds(cx-34,416,68,70);values_[i].setBounds(cx-39,493,78,25);
         }
         for(int i=0;i<5;++i){
-            const int y=306+i*42;
-            labels_[i+4].setBounds(583,y,175,19);values_[i+4].setBounds(814,y,57,19);
-            sliders_[i+4].setBounds(583,y+19,288,24);
+            const int y=235+i*58;
+            labels_[i+4].setBounds(583,y-14,175,21);values_[i+4].setBounds(814,y-13,57,23);
+            sliders_[i+4].setBounds(583,y+10,288,32);
         }
     }
     void paint(juce::Graphics& g) override {g.drawImageAt(chassis_,0,0);}
@@ -568,10 +515,12 @@ private:
     void buildChassis(){
         chassis_=juce::Image(juce::Image::RGB,898,535,true);juce::Graphics g(chassis_);
         g.fillAll(sonkuColour(0x313431));
-        auto metal=sonkuArtwork("geq31_brushed_metal_jpg");
+        auto metal=sonkuArtwork("sonku_v12_brushed_graphite_jpg");
         if(metal.isValid())g.drawImage(metal,{2.f,38.f,894.f,495.f},juce::RectanglePlacement::stretchToFit);
-        g.setColour(juce::Colour(0xb5141917));g.fillRect(2,38,894,495);
-        g.setGradientFill(juce::ColourGradient(sonkuColour(0x343b3c),0,0,sonkuColour(0x141b1d),0,37,false));
+        juce::ColourGradient face(juce::Colour(0x22d4cbb6),0,38,juce::Colour(0x48101315),0,533,false);
+        face.addColour(.17,juce::Colour(0x3525272a));face.addColour(.66,juce::Colour(0x3541403d));
+        g.setGradientFill(face);g.fillRect(2,38,894,495);
+        g.setGradientFill(juce::ColourGradient(sonkuColour(0x41413f),0,0,sonkuColour(0x181b1c),0,37,false));
         g.fillRect(0,0,898,37);
         g.setColour(sonkuColour(0x75807c));g.drawRect(0,0,898,535,1);
         g.setColour(sonkuColour(0xe5e8e5));g.setFont(juce::FontOptions(14.f,juce::Font::bold));
@@ -580,21 +529,23 @@ private:
         g.setColour(sonkuColour(0xc7cdc8));g.setFont(juce::FontOptions(10.f));
         g.drawText("BINAURAL SPATIAL FIELD",20,45,240,23,juce::Justification::centredLeft);
         g.drawText("MOTION CONTROL",573,45,200,23,juce::Justification::centredLeft);
-        g.setColour(sonkuColour(0x101719));g.fillRoundedRectangle(18,75,538,444,7);
-        g.setColour(sonkuColour(0x707874));g.drawRoundedRectangle(18,75,538,444,7,1);
-        g.setColour(sonkuColour(0x282d29));g.fillRoundedRectangle(572,238,310,280,6);
-        g.setColour(sonkuColour(0x141917));g.drawRoundedRectangle(572,238,310,280,6,1);
-        g.setColour(sonkuColour(0x111613));g.fillRoundedRectangle(583,267,288,35,4);
-        g.fillRect(583,304,288,1);
+        g.setColour(sonkuColour(0x101719));g.fillRoundedRectangle(18,75,538,305,7);
+        g.setColour(sonkuColour(0x707874));g.drawRoundedRectangle(18,75,538,305,7,1);
+        g.setColour(sonkuColour(0x282d29));g.fillRoundedRectangle(572,119,310,399,6);
+        g.setColour(sonkuColour(0x141917));g.drawRoundedRectangle(572,119,310,399,6,1);
+        g.setColour(sonkuColour(0x111613));g.fillRoundedRectangle(583,166,288,37,4);
+        g.fillRect(583,213,288,1);
         auto display=[&](int x,int y,int w,int h){g.setColour(sonkuColour(0x111613));g.fillRoundedRectangle(static_cast<float>(x),static_cast<float>(y),static_cast<float>(w),static_cast<float>(h),4);
             g.setColour(sonkuColour(0x545950));g.drawRoundedRectangle(static_cast<float>(x),static_cast<float>(y),static_cast<float>(w),static_cast<float>(h),4,1);};
-        display(772,241,99,24);
-        for(int i=0;i<4;++i)display(610+78*i-34,211,68,21);
-        for(int i=0;i<5;++i)display(814,306+i*42,57,19);
-        for(auto x:{11,888})for(auto y:{47,524}){
-            g.setColour(sonkuColour(0x454944));g.fillEllipse(static_cast<float>(x-4),static_cast<float>(y-4),8,8);
-            g.setColour(sonkuColour(0xa2a59c));g.drawLine(static_cast<float>(x-2),static_cast<float>(y+2),static_cast<float>(x+2),static_cast<float>(y-2),1);
-        }
+        display(772,130,99,27);
+        for(int i=0;i<4;++i)display(84+135*i-39,493,78,25);
+        for(int i=0;i<5;++i)display(814,222+i*58,57,23);
+        int size=0;
+        const auto* bytes=BinaryData::getNamedResource("sonku_v12_fastener_svg",size);
+        if(bytes&&size>0)if(auto xml=juce::XmlDocument::parse(juce::String::fromUTF8(bytes,size)))
+            if(auto screw=juce::Drawable::createFromSVG(*xml))
+                for(auto x:{5,882})for(auto y:{42,519})
+                    screw->drawWithin(g,{float(x),float(y),11.f,11.f},juce::RectanglePlacement::centred,1.f);
     }
     static juce::var copySettings(const juce::var& v){
         auto* obj=v.getDynamicObject();auto out=std::make_unique<juce::DynamicObject>();
@@ -836,14 +787,15 @@ private:
         }
     }
     void updateStage(bool enabled,double dt){
-        if(!state_.valid){stage_.pose(phase_,displaySpread_,false);geometryInitialized_=false;return;}
-        // The V12 stage is a fixed orbit rail. Distance/elevation remain DSP
-        // controls; only phase and speaker angle move the stage artwork.
-        const auto target=sonkuNumber(state_.settings,"stereoSpreadDegrees",60);
-        if(!geometryInitialized_){displaySpread_=target;geometryInitialized_=true;}
-        else if(std::abs(displaySpread_-target)<.002)displaySpread_=target;
-        else{displaySpread_+=(target-displaySpread_)*(1-std::exp(-dt/.045));visualMoving_=true;}
-        stage_.pose(phase_,displaySpread_,enabled);
+        if(!state_.valid){stage_.pose(phase_,geometry_[0],geometry_[1],false);geometryInitialized_=false;return;}
+        const auto& s=state_.settings;
+        const std::array<double,2> target={sonkuNumber(s,"stereoSpreadDegrees",60),sonkuNumber(s,"headYawDegrees")};
+        if(!geometryInitialized_){geometry_=target;geometryInitialized_=true;}
+        else for(std::size_t i=0;i<geometry_.size();++i){
+            auto& v=geometry_[i];if(std::abs(v-target[i])<.002)v=target[i];
+            else{v+=(target[i]-v)*(1-std::exp(-dt/.045));visualMoving_=true;}
+        }
+        stage_.pose(phase_,geometry_[0],geometry_[1],enabled);
     }
     void timerCallback() override {
         if(auto* window=findParentComponentOfClass<juce::DocumentWindow>();
@@ -871,7 +823,7 @@ private:
         // frame is painted; never keep the high-rate timer for a static GUI.
         const int desiredHz=running_||pending_.isNotEmpty()||drag_>=0||visualMoving_?60:4;
         if(getTimerInterval()!=1000/desiredHz)startTimerHz(desiredHz);
-        const auto txt="AZ "+juce::String(static_cast<int>(sonkuAngle(phase_)))+juce::String::fromUTF8("\xc2\xb0");
+        const auto txt="AZ "+juce::String(juce::roundToInt(sonkuAngle(phase_-geometry_[1]))%360).paddedLeft('0',3)+juce::String::fromUTF8("\xc2\xb0");
         if(az_.getText()!=txt)az_.setText(txt,juce::dontSendNotification);
         lastTick_=now;
     }
@@ -898,7 +850,7 @@ private:
     bool presetWasOpen_=false;
     double lastMotionAt_=0;
     std::array<bool,9> visualActive_{};
-    double displaySpread_=60.;
+    std::array<double,2> geometry_{};
     void resetPresentation(){
         visualInitialized_=geometryInitialized_=visualMoving_=forceProjection_=false;
         presetPendingId_=0;presetWasOpen_=false;lastMotionAt_=0;visualActive_.fill(false);
