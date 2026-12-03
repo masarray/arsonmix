@@ -434,6 +434,57 @@ inline juce::var fxMoveValue(const juce::String& instance,std::uint64_t destinat
 
 // Editor navigation is not a PCM mutation. The canonical presentation
 // receipt is sufficient; never occupy the scalar/graph gate.
+// Rack archive operations use the existing host file chooser and terminal
+// receipt, not a second serialization service. A chooser is NOT completion.
+class FxRackFileIntent {
+public:
+    struct Pending {std::uint64_t epoch,workspace,channel;juce::String request,op;};
+    std::optional<Pending> pending;
+    juce::String status;
+    static bool allows(const MixerProjection& p,const ChannelView& c,const juce::String& op){
+        if(!p.admitted||!c.known||c.role=="MONITOR")return false;
+        if(op=="SAVE"||op=="SAVE_SINGLE")return !c.effects.empty();
+        if(op=="DEACTIVATE")return !c.effects.empty()&&p.allows(c,"REMOVE_INSERT");
+        if(op=="OPEN")return p.allows(c,"LOAD_INSERT");
+        if(op=="INSERT")return p.allows(c,"LOAD_INSERT")&&c.effects.size()<8;
+        return false;
+    }
+    juce::var begin(const MixerProjection& p,std::uint64_t id,const juce::String& op,
+                    std::size_t slot=0,const juce::String& instance={}){
+        const auto* c=p.find(id);
+        if(pending||!c||!allows(p,*c,op))return {};
+        const bool single=op=="SAVE_SINGLE"||op=="DEACTIVATE";
+        if(single&&(slot>=c->effects.size()||instance.isEmpty()||c->effects[slot].instance!=instance))return {};
+        auto r=std::make_unique<juce::DynamicObject>();
+        auto request="fx-rack-file-"+juce::Uuid().toDashedString();
+        r->setProperty("action","fxRackFile");r->setProperty("requestId",request);
+        r->setProperty("operation",op);r->setProperty("channelId",decimalText(id));
+        r->setProperty("deviceEpoch",decimalText(p.epoch));r->setProperty("graphRevision",decimalText(p.revision));
+        r->setProperty("rosterRevision",decimalText(p.roster));
+        if(single){r->setProperty("slot",int(slot));r->setProperty("instanceId",instance);}
+        pending=Pending{p.epoch,p.workspace,id,request,op};status="FX rack file: opening chooser";
+        return juce::var(r.release());
+    }
+    void observe(const MixerProjection& p){
+        if(pending&&(p.epoch!=pending->epoch||p.workspace!=pending->workspace)){
+            pending.reset();status="FX rack file context changed; verify result before retrying";
+        }
+    }
+    bool acceptAck(const juce::var& receipt){
+        if(!pending||receipt.getProperty("requestId",{}).toString()!=pending->request||
+           receipt.getProperty("operation",{}).toString()!=pending->op||
+           receipt.getProperty("channelId",{}).toString()!=decimalText(pending->channel))return false;
+        const auto phase=receipt.getProperty("phase",{}).toString();
+        status=receipt.getProperty("message","FX rack file: result unavailable").toString();
+        if(phase!="CHOOSER"){
+            if(phase!="COMPLETED"&&phase!="FAILED"&&phase!="CANCELLED"&&phase!="UNKNOWN")
+                status="FX rack file: unrecognized result; verify before retrying";
+            pending.reset();
+        }
+        return true;
+    }
+    void invalidate(){pending.reset();status.clear();}
+};
 class FxEditorIntent {
 public:
     struct Pending {std::uint64_t epoch,workspace,channel;std::size_t slot;juce::String request,instance;double started;};

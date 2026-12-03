@@ -9709,6 +9709,9 @@ private:
             receipt.getProperty("channelId",{})==args.getProperty("channelId",{});
     }
     void publishFxRackFileReceipt(const juce::var& receipt) {
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+        if(nativeMixerPilot_)nativeMixerPilot_->ack(receipt);
+#endif
         if(browser_.loaded)
             browser_.emitEventIfBrowserIsVisible("arMixFxRackFileResult",receipt);
     }
@@ -17753,9 +17756,10 @@ private:
                 try {
                     nativeMixerPilot_=std::make_unique<armix::native_mixer::NativeMixerPilotWindow>([this](juce::var request){
                         if(!nativeMixerPilot_||!nativeMixerPilot_->isVisible()||sessionLifecycleShuttingDown_||updaterProbeMode_)return;
-                        cancelPhysicalLoopback();
-                        if(request.getProperty("action",{}).isString())onAction(request);
-                        else handleApprovedNativeControl(request);
+                        if(request.getProperty("action",{}).isString()){
+                            if(request.getProperty("action",{}).toString()!="routingFxEditor")cancelPhysicalLoopback();
+                            onAction(request);
+                        }else{cancelPhysicalLoopback();handleApprovedNativeControl(request);}
                     }, settingsDirectory().getChildFile("native-mixer-layout-v1.json"));
                     nativeMixerPilot_->setFxCatalogReader([this]{return canonicalFxCatalog();});
                     nativeMixerPilot_->setVisible(true);

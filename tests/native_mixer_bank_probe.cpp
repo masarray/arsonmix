@@ -105,6 +105,35 @@ int runBankProbe(int argc,char** argv){
         check(editor.begin(rack,row.id,0,"second-lease",8).isObject(),"editor reopen");
         ++rack.workspace;editor.observe(rack,9);check(!editor.pending,"editor workspace fence");
     }
+    {
+        const auto catalog=juce::JSON::parse(R"JSON({"builtIns":[{"id":"eq","name":"Parametric EQ","category":"EQ","showInPicker":true},{"id":"hidden","name":"Old FX","showInPicker":false}],"items":[{"id":"waves","name":"R Vox","vendor":"Waves","category":"Dynamics","favorite":true},{"id":"waves","name":"Duplicate"}],"scanning":false})JSON");
+        const auto choices=readFxChoices(catalog);
+        check(choices.size()==2&&choices.front().id=="waves","catalog exact ID dedup and favorite ordering");
+        const auto matches=filterFxChoices(choices,"waves dynamics",1);
+        check(matches.size()==1&&choices[matches.front()].id=="waves","catalog multi-term search");
+        check(filterFxChoices(choices,"",2).size()==1&&filterFxChoices(choices,"",4).size()==1,"catalog type and favorite filters");
+        auto scanning=juce::JSON::parse(juce::JSON::toString(catalog));
+        scanning.getDynamicObject()->setProperty("scanning",true);
+        check(readFxChoices(scanning).size()==1,"busy scanner does not admit VST3 picker rows");
+        auto rack=*p;rack.ops.add("LOAD_INSERT");rack.ops.add("REMOVE_INSERT");
+        FxRackFileIntent file;
+        const auto id=rack.channels.front().id;
+        check(!file.begin(rack,id,"DEACTIVATE",0,"wrong").isObject(),"archive exact instance fence");
+        auto request=file.begin(rack,id,"SAVE_SINGLE",0,"exact-test-lease");
+        check(request.isObject()&&request.getProperty("action",{}).toString()=="fxRackFile"&&
+              request.getProperty("instanceId",{}).toString()=="exact-test-lease","archive canonical request");
+        check(decimalId(request.getProperty("channelId",{}))==std::optional<std::uint64_t>(id),"archive uint64 identity");
+        auto receipt=std::make_unique<juce::DynamicObject>();
+        for(auto* key:{"requestId","operation","channelId"})receipt->setProperty(key,request.getProperty(key,{}));
+        receipt->setProperty("phase","CHOOSER");
+        const juce::var response(receipt.release());
+        check(file.acceptAck(response)&&file.pending,"chooser not terminal");
+        ++rack.revision;file.observe(rack);check(file.pending.has_value(),"archive survives valid publication");
+        response.getDynamicObject()->setProperty("phase","CANCELLED");
+        check(file.acceptAck(response)&&!file.pending,"archive cancellation terminal");
+        check(file.begin(rack,id,"OPEN").isObject(),"archive open admitted");
+        ++rack.workspace;file.observe(rack);check(!file.pending,"archive workspace fence");
+    }
     MixerIntentGate gate;auto r=gate.begin(*p,p->channels[0].id,"SET_FADER",-3.,1);
     check(r.isObject()&&r.getProperty("targetChannelId","").toString()=="9007199254740993","exact intent identity");
     check(!gate.begin(*p,p->main,"SET_FADER",0.,1).isObject(),"pending fenced");
@@ -213,7 +242,7 @@ int runBankProbe(int argc,char** argv){
         check(access&&access->isVisible()&&access->isEnabled()&&access->getWantsKeyboardFocus(),"full rack keyboard menu target");
         click(*access);check(accessed==row.id,"count opens exact channel rack");
         auto area=strip.row(Row::effects).reduced(6,5).withTrimmedTop(27);
-        const int capacity=(area.getHeight()+2)/32;
+        const int capacity=(area.getHeight()+NativeMixerStrip::fxRowGap)/NativeMixerStrip::fxPitch;
         check(capacity>0&&capacity<8,"compact fixture overflows");
         const auto source=juce::Desktop::getInstance().getMainMouseSource();
         const auto time=juce::Time::getCurrentTime();
@@ -222,7 +251,7 @@ int runBankProbe(int argc,char** argv){
         };
         juce::MouseWheelDetails wheel{};wheel.deltaY=-1.0f;
         for(int i=0;i<12;++i)strip.mouseWheelMove(event(area.getCentre().toFloat(),{}),wheel);
-        const juce::Point<float> last{float(area.getX()+45),float(area.getY()+(capacity-1)*32+15)};
+        const juce::Point<float> last{float(area.getX()+45),float(area.getY()+(capacity-1)*NativeMixerStrip::fxPitch+NativeMixerStrip::fxRowHeight/2)};
         strip.mouseDown(event(last,juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
         check(clicked==7,"eighth FX reachable by local scroll");
         strip.setLayout(solveLayout(610,{true,false,true,ProcessingView::effects},true),{true,false,true,ProcessingView::effects});
