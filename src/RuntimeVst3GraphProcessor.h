@@ -422,6 +422,15 @@ public:
     // CONTROL-only, nonwaiting; use the existing control tick. No per-FX
     // timer/thread. Retry rate is bounded even for permanently broken DLLs.
     void serviceRecovery() {
+        // Adoption alone is not recovery: a broken DLL can start normally
+        // then hang on its very first processBlock. Require a generation-
+        // matched valid wet receipt before reopening the restart budget.
+        const auto proven=wetProofGeneration_.load(std::memory_order_acquire);
+        if(!offeredToAudio_&&proven!=lastProvenGeneration_&&
+           proven==workerGeneration_.load(std::memory_order_acquire)){
+            lastProvenGeneration_=proven;
+            recoveryBudget_.verifiedWet();
+        }
         // AUDIO owns the offered mapping until its exact receipt, including
         // latency recovery. Keep its mapping pinned but continue supervision:
         // a worker can die while the device has no callback to consume it.
@@ -435,7 +444,6 @@ public:
             if(receipt==1){
                 active_->retireWithoutWait();
                 active_=std::move(pending_);
-                recoveryBudget_.adopted();
                 observedStateRevision_=active_->shared()->parameterRevision.load(std::memory_order_acquire);
                 latencyFromCheckpoint_=false;latencyStateReady_=false;latencyCandidateVerified_=false;
                 captureAfterClose_=false;invalidateFreshState();
@@ -569,7 +577,7 @@ private:
     void adoptOfferedAtExclusiveBoundary() noexcept {
         if(auto* next=offered_.exchange(nullptr,std::memory_order_acq_rel)){
             const bool replaced=host_.replaceFaultedMailbox(next->pcm,vendorLatency_);
-            if(replaced)workerGeneration_.fetch_add(1,std::memory_order_release);
+            if(replaced)unprovenGeneration_=workerGeneration_.fetch_add(1,std::memory_order_release)+1;
             // Release receipt only after host has stopped using old mapping.
             receipt_.store(replaced?1:2,std::memory_order_release);
         }
@@ -578,6 +586,10 @@ private:
         adoptOfferedAtExclusiveBoundary();
         const auto token=armix::rt::PerformanceObservation::current();
         const auto rendered=host_.render(left,right,static_cast<std::uint32_t>(frames_),token);
+        if(unprovenGeneration_&&rendered.result==Host::Result::wet){
+            wetProofGeneration_.store(unprovenGeneration_,std::memory_order_release);
+            unprovenGeneration_=0; // at most one atomic publication per generation
+        }
         if(rendered.workerToken&&rate_>0.)
             workerPerformance_.observe(rendered.workerToken,rendered.workerNs,static_cast<std::uint64_t>(1e9*frames_/rate_),static_cast<std::uint64_t>(frames_));
         if(rendered.result==Host::Result::reprepareRequired)
@@ -923,7 +935,9 @@ private:
     const std::uint32_t vendorLatency_;
     Host host_;
     armix::rt::PerformanceObservation workerPerformance_;
-    std::atomic<std::uint64_t> workerGeneration_{1};
+    std::atomic<std::uint64_t> workerGeneration_{1},wetProofGeneration_{1};
+    std::uint64_t unprovenGeneration_=0; // exclusive PCM/detached adoption owner
+    std::uint64_t lastProvenGeneration_=1; // CONTROL only
     std::unique_ptr<QuantumAdapter> variable_; // prepared once on CONTROL
     std::atomic<RuntimeVst3Shared*> offered_{nullptr};
     std::atomic<int> receipt_{0};

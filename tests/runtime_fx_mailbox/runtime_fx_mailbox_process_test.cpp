@@ -107,7 +107,7 @@ int main(int argc,char** argv){
         for(unsigned i=0;i<budget.maxAttempts;++i)assert(budget.tryLaunch());
         assert(budget.exhausted());
         for(int i=0;i<1000;++i)assert(!budget.tryLaunch());
-        budget.adopted();assert(!budget.exhausted()&&budget.tryLaunch());
+        budget.verifiedWet();assert(!budget.exhausted()&&budget.tryLaunch());
         float l[]{0.f,0.25f},r[]{-0.f,std::numeric_limits<float>::denorm_min()};
         assert(armix::rt::finiteStereo(l,r,2));
         l[1]=std::numeric_limits<float>::quiet_NaN();

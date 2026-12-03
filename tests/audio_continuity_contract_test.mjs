@@ -1388,7 +1388,10 @@ test('legacy CH1 and native external FX reject nonfinite PCM locally',()=>{
 test('isolated worker restart circuit and UI fault evidence stay owner-local',()=>{
  const proxy=read('src/RuntimeVst3GraphProcessor.h');
  const recovery=proxy.split('void serviceRecovery()')[1].split('bool latencyReplacementRequired()')[0];
- assert.match(recovery,/recoveryBudget_\.adopted\(\)/);
+ assert.match(recovery,/proven==workerGeneration_\.load\(std::memory_order_acquire\)/);
+ assert.match(recovery,/recoveryBudget_\.verifiedWet\(\)/);
+ assert.match(proxy,/unprovenGeneration_&&rendered\.result==Host::Result::wet/);
+ assert.doesNotMatch(recovery,/recoveryBudget_\.adopted/);
  assert.match(recovery,/!recoveryBudget_\.tryLaunch\(\)/);
  assert.match(proxy,/latencyFromCheckpoint_&&!recoveryBudget_\.tryLaunch\(\)/);
  const lab=read('src/LiveDryRoutingLab.h');

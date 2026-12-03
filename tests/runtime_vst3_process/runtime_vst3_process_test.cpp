@@ -1397,6 +1397,7 @@ int main(int argc,char** argv){
         await([&]{newProxy->serviceRecovery();return newProxy->pendingSharedForControl()!=nullptr;},20s);
         assert(newProxy->activeSharedForControl()==crashed);
         assert(crashed->pcm.workerRevoked.load(std::memory_order_acquire));
+        assert(newProxy->runtimeUnavailableForControl()); // even before callback
         auto* candidate=const_cast<RuntimeVst3Shared*>(newProxy->pendingSharedForControl());
         await([&]{return candidate->status.load(std::memory_order_acquire)==RuntimeVst3Shared::ready;},15s);
         candidate->pcm.latencyChanged.store(1,std::memory_order_release);
@@ -1423,6 +1424,8 @@ int main(int argc,char** argv){
         for(int i=0;i<12;++i){tickNew(.125f);readyNew();}
         assert(newProxy->fault()==Host::Fault::none&&!newProxy->needsReprepare());
         exact(l,.5f);exact(r,-.5f);
+        newProxy->serviceRecovery(); // consume exact wet proof, not startup
+        assert(!newProxy->runtimeUnavailableForControl()&&!newProxy->recoveryExhaustedForControl());
         std::cout<<"REVOKED_STARTUP_REPLACEMENT_RETRIES_WITHOUT_PERMANENT_REPREPARE_PASS\n";
         std::cout<<"REAL_WORKER_PREWARMS_DURING_CALLBACK_ABSENCE_FIRST_RETURN_ADOPTION_PASS\n";
         std::cout<<"OFFERED_WORKER_SUPERVISION_PINS_MAPPING_UNTIL_AUDIO_REJECTION_PASS\n";

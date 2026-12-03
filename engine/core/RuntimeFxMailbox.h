@@ -11,10 +11,11 @@
 #include <utility>
 #include <type_traits>
 #include "StereoLatencyDelay.h"
+#include "FxLifecyclePolicy.h"
 
 namespace armix::vst {
 // CONTROL-owned restart circuit. Three replacement launches per unresolved
-// fault episode; a successfully adopted generation resets the budget.
+// fault episode; only a replacement with a verified wet receipt resets it.
 // No retry accounting in PCM, no global mixer gate. Manual remove/replace
 // creates a new owner with a fresh budget.
 class RuntimeFxRecoveryBudget final {
@@ -25,7 +26,7 @@ public:
         ++attempts_;return true;
     }
     bool exhausted() const noexcept {return attempts_>=maxAttempts;}
-    void adopted() noexcept {attempts_=0;}
+    void verifiedWet() noexcept {attempts_=0;}
 private:
     unsigned attempts_=0;
 };
@@ -174,10 +175,7 @@ public:
             if(state==Mailbox::ready||state==Mailbox::failed) {
                 if(!validReceipt&&state==Mailbox::ready&&sequence_>1&&
                     slot.sequence==sequence_-1&&slot.frames==frames) {
-                    bool finite=true;
-                    for(std::uint32_t i=0;i<frames;++i)
-                        if(!std::isfinite(slot.left[i])||!std::isfinite(slot.right[i])){finite=false;break;}
-                    if(finite){
+                    if(armix::rt::finiteStereo(slot.left.data(),slot.right.data(),static_cast<int>(frames))){
                         validReceipt=true;
                         // New vendor delay history must fill before wet
                         // re-entry. Keep aligned dry/silence while feeding.
