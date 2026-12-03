@@ -354,7 +354,7 @@ public:
             if(i<4)s.setRotaryParameters(juce::MathConstants<float>::pi*1.25f,
                                        juce::MathConstants<float>::pi*2.75f,true);
             s.setDoubleClickReturnValue(true,defaults_[i]);
-            s.onDragStart=[this,i]{drag_=static_cast<int>(i);sliders_[i].getProperties().remove("sonkuVisualPosition");
+            s.onDragStart=[this,i]{drag_=static_cast<int>(i);visualActive_[i]=false;sliders_[i].getProperties().remove("sonkuVisualPosition");
                 if(getTimerInterval()!=1000/60)startTimerHz(60);};
             s.onDragEnd=[this]{drag_=-1;forceProjection_=true;flush();};
             s.onValueChange=[this,i]{sliderEdit(i);};
@@ -503,7 +503,7 @@ private:
         lastSequence_=n;const auto req="sonku-"+juce::String(n);
         if(submit_&&submit_(req,next,state_.settings,hold)){
             pending_=req;state_.busy=true;status_.setText("AWAITING DSP",juce::dontSendNotification);
-        }else{queued_.reset();status_.setText("REJECTED - READBACK",juce::dontSendNotification);}
+        }else{queued_.reset();forceProjection_=true;status_.setText("REJECTED - READBACK",juce::dontSendNotification);}
         lastRead_=juce::Time::getMillisecondCounterHiRes();
         if(getTimerInterval()!=1000/60)startTimerHz(60);
     }
@@ -569,7 +569,7 @@ private:
         auto next=read_?read_():SonKuNativeViewState{};
         const auto now=juce::Time::getMillisecondCounterHiRes();
         if(!next.valid){
-            state_=std::move(next);queued_.reset();pending_.clear();running_=false;
+            state_=std::move(next);queued_.reset();pending_.clear();running_=false;drag_=-1;resetPresentation();
             status_.setText("TARGET UNAVAILABLE",juce::dontSendNotification);updateControls();
             lastRead_=now;if(getTimerInterval()!=250)startTimerHz(4);return;
         }
@@ -586,13 +586,15 @@ private:
             next.applied!=state_.applied||next.inFlight!=state_.inFlight||
             juce::JSON::toString(next.settings)!=juce::JSON::toString(state_.settings);
         observedAt_=now;state_=std::move(next);
-        if(pending_.isNotEmpty()&&state_.inFlight!=pending_){
+        const bool finished=pending_.isNotEmpty()&&state_.inFlight!=pending_;
+        if(finished){
             const bool applied=state_.applied==pending_;
             pending_.clear();presetPendingId_=0;
             if(!applied)queued_.reset();
             status_.setText(applied?"DSP APPLIED":"REJECTED - READBACK",juce::dontSendNotification);
         }else if(pending_.isEmpty())status_.setText(state_.busy?"DSP BUSY":state_.powered?"LIVE":"BYPASSED",juce::dontSendNotification);
-        if(controlChanged||pending_.isNotEmpty()||drag_>=0)updateControls();
+        if(controlChanged||finished||(!preset_.isPopupActive()&&presetWasOpen_))updateControls();
+        presetWasOpen_=preset_.isPopupActive();
         forceProjection_=false;
         flush();
         lastRead_=now;
@@ -659,7 +661,7 @@ private:
         visualMoving_=false;
         for(std::size_t i=4;i<sliders_.size();++i){
             auto& slider=sliders_[i];
-            if(!visualActive_[i]||static_cast<int>(i)==drag_)continue;
+            if(!visualActive_[i]||static_cast<int>(i)==drag_||!slider.getProperties().contains("sonkuVisualPosition"))continue;
             const auto target=static_cast<double>(slider.getPositionOfValue(slider.getValue()));
             const auto old=static_cast<double>(slider.getProperties()["sonkuVisualPosition"]);
             const auto next=old+(target-old)*(1-std::exp(-dt/.045));
@@ -670,7 +672,7 @@ private:
         }
     }
     void updateStage(bool enabled,double dt){
-        if(!state_.valid){stage_.cancelGesture();geometryInitialized_=false;return;}
+        if(!state_.valid){stage_.pose(phase_,geometry_[0],geometry_[1],geometry_[2],false);geometryInitialized_=false;return;}
         const auto& s=state_.settings;
         const std::array<double,3> target={sonkuNumber(s,"stereoSpreadDegrees",60),sonkuNumber(s,"sourceDistanceMeters",2.7),sonkuNumber(s,"directElevationDegrees")};
         if(!geometryInitialized_){geometry_=target;geometryInitialized_=true;}
@@ -701,7 +703,7 @@ private:
             phase_=sonkuAngle(phase_+juce::jlimit(-limit,limit,correction));
         }
         animateReadback(frameDt);
-        updateStage(state_.valid&&!state_.busy,frameDt);
+        updateStage(state_.valid&&(!state_.busy||pending_.isNotEmpty()),frameDt);
         if(visualMoving_&&getTimerInterval()!=1000/60)startTimerHz(60);
         const auto txt="AZ "+juce::String(static_cast<int>(sonkuAngle(phase_)))+juce::String::fromUTF8("\xc2\xb0");
         if(az_.getText()!=txt)az_.setText(txt,juce::dontSendNotification);
@@ -727,12 +729,13 @@ private:
     juce::int64 lastSequence_=0;
     bool projecting_=false,forceProjection_=false,visualInitialized_=false,geometryInitialized_=false,visualMoving_=false;
     int presetCapability_=-1,presetPendingId_=0;
+    bool presetWasOpen_=false;
     double lastMotionAt_=0;
     std::array<bool,9> visualActive_{};
     std::array<double,3> geometry_{};
     void resetPresentation(){
         visualInitialized_=geometryInitialized_=visualMoving_=forceProjection_=false;
-        presetPendingId_=0;lastMotionAt_=0;visualActive_.fill(false);
+        presetPendingId_=0;presetWasOpen_=false;lastMotionAt_=0;visualActive_.fill(false);
         for(auto& slider:sliders_)slider.getProperties().remove("sonkuVisualPosition");
     }
 };

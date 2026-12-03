@@ -103,3 +103,27 @@ assert 'slider.setEnabled(editable&&supported);' in h and 'const bool editable=s
 assert 'running_=wantsMotion&&(moved||(running_&&now-lastMotionAt_<1000.0))' in h
 assert 'void updateStage(bool enabled,double dt)' in h and 'sonku.power' in h and 'sonku.close' in h
 print("SonKu clean assets and stable presentation source guard PASS (not runtime)")
+
+# Pixel interpolation is presentation-only. Check monotonic non-overshooting
+# response over irregular frame pacing and convergence in 0.5 s at 60 Hz.
+import math,zlib
+for begin,end in ((0.,260.),(260.,0.),(31.,31.)):
+    for dt in (1/240,1/120,1/60,1/30,.1):
+        v=begin
+        for _ in range(math.ceil(.5/dt)):
+            v_next=v+(end-v)*(1-math.exp(-dt/.045))
+            assert min(v,end)-1e-9<=v_next<=max(v,end)+1e-9
+            v=v_next
+        assert abs(v-end)<.01
+# Check PNG pixel payload, not just the header. New asset is filter 0 RGBA.
+chunks=[];p=8
+while p<len(cap):
+    n=struct.unpack(">I",cap[p:p+4])[0]
+    if cap[p+4:p+8]==b"IDAT":chunks.append(cap[p+8:p+8+n])
+    p+=12+n
+rgba=zlib.decompress(b"".join(chunks));stride=192*4+1
+assert len(rgba)==192*stride and all(rgba[y*stride]==0 for y in range(192))
+assert rgba[4]==0 and rgba[96*stride+1+96*4+3]==255
+assert 'visualActive_[i]=false;sliders_[i].getProperties().remove("sonkuVisualPosition")' in h
+assert 'if(controlChanged||finished||' in h
+print("SonKu presentation interpolation arithmetic and clean RGBA payload PASS")
