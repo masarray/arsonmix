@@ -81,6 +81,14 @@ int main(){
         q->processBlock(impulse,midi);
         CHECK(std::abs(impulse.getSample(0,q->getLatencySamples())-std::pow(10.f,-6.f/20.f))<.001f);
     }
+    // Host automation may call setValue directly, without a listener message.
+    q->getParameters()[10]->setValue(q->parameter(10).convertTo0to1(0.f));
+    CHECK(!q->stateSnapshotQuiescent());
+    juce::AudioBuffer<float> settle(2,8192);settle.clear();q->processBlock(settle,midi);
+    CHECK(q->stateSnapshotQuiescent());
+    juce::AudioBuffer<float> unity(2,q->getLatencySamples()+1);unity.clear();
+    unity.setSample(0,0,1.f);unity.setSample(1,0,1.f);q->processBlock(unity,midi);
+    CHECK(std::abs(unity.getSample(0,q->getLatencySamples())-1.f)<.001f);
     p->onRealtimeBypass(false,false);
     b.clear();
     for(int i=0;i<200;++i)p->processBlock(b,midi);

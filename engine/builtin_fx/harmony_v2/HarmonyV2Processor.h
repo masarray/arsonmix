@@ -8,7 +8,19 @@
 
 namespace arsonmix::harmony_v2 {
 class HarmonyV2Processor final : public juce::AudioProcessor,
-    public armix::mixer::RealtimeNativeFxControl, private juce::AudioProcessorParameter::Listener {
+    public armix::mixer::RealtimeNativeFxControl {
+    // JUCE host setValue() need not notify parameter listeners. Track the
+    // underlying value change so both direct automation and UI edits invalidate
+    // the same realtime revision, without relying on host notification policy.
+    class TrackedParameter final : public juce::AudioParameterFloat {
+    public:
+        TrackedParameter(const ParameterSpec& s,std::atomic<std::uint32_t>& revision)
+            : juce::AudioParameterFloat(juce::ParameterID{s.id,1},s.label,
+                  juce::NormalisableRange<float>{s.low,s.high,s.step},s.initial), revision_(revision) {}
+    private:
+        void valueChanged(float) override {revision_.fetch_add(1,std::memory_order_release);}
+        std::atomic<std::uint32_t>& revision_;
+    };
 public:
     static constexpr auto catalogIdentity = arsonmix::harmony_v2::catalogIdentity;
     HarmonyV2Processor() : AudioProcessor(BusesProperties()
@@ -17,16 +29,12 @@ public:
     {
         for (std::size_t i = 0; i < specs_.size(); ++i) {
             const auto& s = specs_[i];
-            auto param = std::make_unique<juce::AudioParameterFloat>(
-                juce::ParameterID{s.id,1},s.label,
-                juce::NormalisableRange<float>{s.low,s.high,s.step},s.initial);
+            auto param = std::make_unique<TrackedParameter>(s,requested_);
             parameters_[i] = param.get();
             addParameter(param.release());
-            parameters_[i]->addListener(this);
         }
     }
 
-    ~HarmonyV2Processor() override {for(auto* p:parameters_)p->removeListener(this);}
     const juce::String getName() const override { return "Harmony V2"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
@@ -163,8 +171,6 @@ public:
 
 private:
     static constexpr auto specs_=parameterSpecs;
-    void parameterValueChanged(int,float) override {requested_.fetch_add(1,std::memory_order_release);}
-    void parameterGestureChanged(int,bool) override {}
     void publishVisual(HarmonyMeter::Frame frame,const std::array<float,3>& ratios,
                        std::uint32_t output,float pitchHz=0.f) noexcept {
         const float hz=std::isfinite(pitchHz)&&pitchHz>=65.f&&pitchHz<=900.f?pitchHz:0.f;
