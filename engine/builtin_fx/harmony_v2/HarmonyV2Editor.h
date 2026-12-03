@@ -374,7 +374,7 @@ private:
         key_.setEnabled(ok&&!shift);scale_.setEnabled(ok&&!shift);preset_.setEnabled(ok);ab_.setEnabled(ok);mode_.setEnabled(ok);
         mode_.setSelectedId(int(v[modeIndex])+1,juce::dontSendNotification);
         dials_[3].setEnabled(ok&&!shift); // fixed-centre monophonic Shift wet; Widener is Harmony-only
-        dials_[0].setTooltip(shift?"Independent wet pitch in semitones":v[modeIndex]==float(Mode::harmony)?"Harmony register transpose; octave-folded within supported ratio":"Legacy backing transpose; out-of-range roles muted");
+        if(changed||dials_[0].getTooltip()=="Pitch")dials_[0].setTooltip(shift?"Independent wet pitch in semitones":v[modeIndex]==float(Mode::harmony)?"Harmony register transpose; octave-folded within supported ratio":"Legacy backing transpose; out-of-range roles muted");
         key_.setSelectedId(int(v[0])+1,juce::dontSendNotification);
         scale_.setSelectedId(int(v[1])+1,juce::dontSendNotification);
         int selection=99;

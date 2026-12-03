@@ -7,7 +7,7 @@ namespace arsonmix::harmony_v2 {
 inline bool verifySemanticM1(){
     constexpr double pi=3.14159265358979323846;
     constexpr double rate=48000.,source=146.8324;
-    const auto tone=[&]{std::vector<float> x(96000);for(std::size_t i=0;i<x.size();++i)x[i]=float(.23*std::sin(2*pi*source*i/rate)+.12*std::sin(4*pi*source*i/rate)+.05*std::sin(6*pi*source*i/rate));return x;};
+    const auto tone=[&](bool pure=false){std::vector<float> x(96000);for(std::size_t i=0;i<x.size();++i)x[i]=float(.23*std::sin(2*pi*source*i/rate)+(pure?0.:.12*std::sin(4*pi*source*i/rate)+.05*std::sin(6*pi*source*i/rate)));return x;};
     const auto amp=[&](const auto& x,double hz){double a=0,b=0;for(std::size_t i=x.size()/2;i<x.size();++i){const auto p=2*pi*hz*i/rate;a+=x[i]*std::cos(p);b+=x[i]*std::sin(p);}return 4*std::hypot(a,b)/x.size();};
     HarmonyLiveRenderer r;
     HarmonyVoiceCore core;
@@ -25,7 +25,9 @@ inline bool verifySemanticM1(){
         }
         c.mode=Mode::shift;c.mix=1.f;c.voices=0;c.lowCutHz=0;c.highCutHz=15000;c.widener=0;
         if(!r.prepare(rate)||!r.setControls(c))return false;
-        auto left=tone(),right=left,split=left,splitR=right;
+        // Pure input excludes the octave-up false positive from an existing
+        // source harmonic. Downshift must create real subharmonic energy.
+        auto left=tone(true),right=left,split=left,splitR=right;
         r.process(left.data(),right.data(),int(left.size()));
         const double target=source*std::exp2(semitones/12.);
         const double magnitude=amp(left,target);
@@ -39,6 +41,12 @@ inline bool verifySemanticM1(){
     if(!r.prepare(rate)||!r.setControls(c))return false;
     auto x=tone(),y=x,original=x;r.process(x.data(),y.data(),int(x.size()));
     for(std::size_t i=1920;i<x.size();++i)if(x[i]!=original[i-1920]||y[i]!=original[i-1920])return false;
+    // Live voice-count edit must converge to the same delayed dry path.
+    c.voices=3;if(!r.setControls(c))return false;
+    x=original;y=original;r.process(x.data(),y.data(),int(x.size()));
+    c.voices=0;if(!r.setControls(c))return false;
+    x=original;y=original;r.process(x.data(),y.data(),int(x.size()));
+    for(std::size_t i=x.size()/2;i<x.size();++i)if(x[i]!=original[i-1920]||y[i]!=original[i-1920])return false;
     // Legacy zero-role fully wet remains silent: compatibility, not a new mode.
     c.mode=Mode::legacy;
     if(!r.prepare(rate)||!r.setControls(c))return false;
@@ -49,6 +57,12 @@ inline bool verifySemanticM1(){
     if(!r.setControls(c))return false;
     x=original;y=original;r.process(x.data(),y.data(),int(x.size()));
     if(amp(x,source*2)<.035||!std::all_of(x.begin(),x.end(),[](float v){return std::isfinite(v);}))return false;
+    // Shift with unvoiced audio must not become a wet-only mute.
+    if(!r.prepare(rate)||!r.setControls(c))return false;
+    std::uint32_t random=123u;for(auto& sample:x){random=random*1664525u+1013904223u;sample=(float(random>>8)/16777216.f-.5f)*.2f;}
+    y=x;const auto input=x;r.process(x.data(),y.data(),int(x.size()));
+    double power=0.,inputPower=0.;for(std::size_t i=x.size()/2;i<x.size();++i){power+=double(x[i])*x[i];inputPower+=double(input[i-1920])*input[i-1920];}
+    if(power<inputPower*.25||r.trackedHz()!=0.f)return false;
     std::puts("M1 semantic PCM and exhaustive register planning PASS");return true;
 }
 }

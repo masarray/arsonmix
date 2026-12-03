@@ -65,6 +65,25 @@ jobs:
             echo 'No native preset target changes at HEAD; Windows CTest already qualified earlier'
           fi
 
+  harmony-v2-semantic:
+    name: Harmony V2 standalone semantic and PCM qualification (Linux)
+    needs: scope
+    if: ${{ needs.scope.outputs.build == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Compile and run exact-head portable V2 regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          for test in verify_scale verify_pcm verify_live verify_meter verify_waveform verify_semantic_m1; do
+            echo "HARMONY_V2_TEST:$test"
+            c++ -std=c++20 -O2 -Wall -Wextra -Werror -Iengine/builtin_fx/harmony_v2 "tools/harmony-v2/$test.cpp" -o "/tmp/$test"
+            "/tmp/$test"
+          done
   native-preset:
     name: Windows MSVC two-target disk + accepted DSP CTest (Release)
     needs: scope

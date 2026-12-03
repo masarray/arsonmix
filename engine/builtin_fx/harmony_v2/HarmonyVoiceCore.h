@@ -102,7 +102,7 @@ public:
         voice_.reset();
         meter_.prepare(rate_);
         primed_ = false;
-        transition_ = 1.f;
+        transition_ = harmonyBlend_ = 1.f;
         transitionStep_ = rate_ > 0. ? float(1. / (rate_ * .008)) : 1.f;
         activeControls_ = {}; activeVoicing_ = {};
         return rate_ > 0.;
@@ -111,6 +111,7 @@ public:
     int latencySamples() const noexcept { return static_cast<int>(delay_); }
 
     HarmonyMeter::Frame meterFrame() const noexcept { return meter_.frame(); }
+    std::array<float,3> renderedRatios() const noexcept {return activeVoicing_.ratios;}
 
     bool prepareControls(Controls c, PreparedControls& out) const noexcept
     {
@@ -148,6 +149,7 @@ public:
             lower_ = controls.lowCutAlpha;
             upper_ = controls.highCutAlpha;
             activeControls_ = controls; activeVoicing_ = voicing;
+            harmonyBlend_ = controls.values.mode==Mode::harmony&&controls.values.voices==0?0.f:1.f;
             primed_ = true;
         }
         // Old mode keeps its accepted controls while fading to aligned dry.
@@ -171,6 +173,7 @@ public:
                 if (transition_ == 0.f) {
                     voice_.reset(); roleGain_.fill(0.f); roleRatio_.fill(0.f); rolePeriod_.fill(0.f);
                     activeControls_ = controls; activeVoicing_ = voicing;
+                    harmonyBlend_ = controls.values.mode==Mode::harmony&&controls.values.voices==0?0.f:1.f;
                 }
             } else transition_ = std::min(1.f, transition_ + transitionStep_);
             const auto& cfg = activeControls_;
@@ -206,7 +209,7 @@ public:
                 approach(roleGain_[role], active && v.ready ? 1.f : 0.f);
                 const float coverage = shift ? std::clamp(v.coverage,0.f,1.f) : 1.f;
                 const float voice = v.sample * roleGain_[role] * (shift ? coverage : .38f);
-                meter_.observe(role+1,voice);
+                if (!shift) meter_.observe(role+1,voice);
                 if (shift) {
                     shiftCoverage = roleGain_[role] * coverage;
                     sum[0] += voice; sum[1] += voice;
@@ -221,11 +224,14 @@ public:
             if (shift) {
                 sum[0] += dryLeft_[dry] * (1.f-shiftCoverage);
                 sum[1] += dryRight_[dry] * (1.f-shiftCoverage);
+                meter_.observe(1,std::max(std::abs(sum[0]),std::abs(sum[1])));
             }
             const auto wetLeft = processWet(sum[0],0), wetRight = processWet(sum[1],1);
-            const bool noHarmony = harmony && cfg.values.voices == 0;
-            // Zero harmony roles is explicit dry-through, not a mute command.
-            const float blend = noHarmony ? 0.f : wetAmount;
+            // Zero harmony roles is dry-through, with a sample-continuous
+            // crossfade for live voice-count edits. Legacy remains unchanged.
+            const float targetBlend = harmony&&cfg.values.voices==0?0.f:1.f;
+            if(harmony){approach(harmonyBlend_,targetBlend);if(std::abs(harmonyBlend_-targetBlend)<.00001f)harmonyBlend_=targetBlend;}
+            const float blend = harmony ? wetAmount*harmonyBlend_ : wetAmount;
             left[i] = (dryLeft_[dry] * (1.f-blend) + wetLeft * blend) * gain_;
             right[i] = (dryRight_[dry] * (1.f-blend) + wetRight * blend) * gain_;
             meter_.finishSample();
@@ -257,7 +263,7 @@ private:
     bool primed_ = false;
     PreparedControls activeControls_{};
     Voicing activeVoicing_{};
-    float transition_=1.f, transitionStep_=1.f;
+    float transition_=1.f, transitionStep_=1.f, harmonyBlend_=1.f;
 };
 
 } // namespace arsonmix::harmony_v2
