@@ -6865,16 +6865,12 @@ private:
         auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::secondaryOutput);
         if(!lease||mixerSessionWorker_.busy()||pendingRetainedFxCapture_||
            retainedOfflineFxActive_||pendingSecondaryStop_||
-           nativeShowBusy_||studioBackupBusy_||ep!=engine_.dryRoutingLabEpoch()||
+           nativeShowBusy_||studioBackupBusy_||directCallbackStalled_||ep!=engine_.dryRoutingLabEpoch()||
            !engine_.nativeTopologyMatches(ep,rev))return result;
-        // A caught FX exception is already isolated on its exact render
-        // owner. Permit continuity-proven local edits, including retirement
-        // of the failed channel, without muting healthy MAIN/STREAM.
-        // Do not turn a failed local proof into a global gated transaction.
-        if(!silentAddition&&engine_.hasRuntimeFxFault()) {
-            result.error="Remove or replace the faulted FX before a gated route change";
-            return result;
-        }
+        // A returned FX fault is not a stopped device or blocked callback.
+        // Reuse the admitted graph/endpoint gates, including the late gate
+        // for edits that genuinely require a temporary output transition.
+        // Never use a global FX-health flag as hardware authorization.
         const auto beforeControlRevision=engine_.outputArmRevision();
         if(silentAddition){
             // Carry the same authorized endpoint lease, never issue a new
@@ -6902,7 +6898,7 @@ private:
                 reason=="DELETE_REQUIRES_MUTED_OUTPUTS_PDC_OR_ROUTING"||
                 reason=="ACTIVE_REMOVE_CONTINUITY_NOT_VERIFIED";
             if(result.accepted||!lateEdit||!continuityRejected||
-               engine_.hasRuntimeFxFault()||engine_.dryRoutingLabEpoch()!=ep||
+               directCallbackStalled_||engine_.dryRoutingLabEpoch()!=ep||
                engine_.outputArmRevision()!=beforeControlRevision||
                !engine_.nativeTopologyMatches(ep,rev))return result;
         }
@@ -6922,7 +6918,7 @@ private:
         bool gated=false;
         const auto gate=[&]{
             if(gated||generation!=secondaryRetry_.generation()||pendingSecondaryStop_||
-               engine_.hasRuntimeFxFault()||
+               directCallbackStalled_||
                ep!=engine_.dryRoutingLabEpoch()||engine_.outputArmRevision()!=beforeControlRevision||
                !engine_.nativeTopologyMatches(ep,rev))return false;
             if(engine_.secondaryArmed()){
@@ -15186,7 +15182,7 @@ private:
             LiveDryRoutingLab::NativeBusResult result;
             result.error="Wait for audio to finish applying";
             if(!nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_.busy()&&
-               !pendingRetainedFxCapture_&&!retainedOfflineFxActive_&&
+               !pendingRetainedFxCapture_&&!retainedOfflineFxActive_&&!directCallbackStalled_&&
                armix::console::approvedNativeId(value.getProperty("deviceEpoch",{}),ep)&&
                armix::console::approvedNativeId(value.getProperty("graphRevision",{}),rev)&&
                armix::console::approvedNativeId(value.getProperty("rosterRevision",{}),roster))
@@ -15232,7 +15228,7 @@ private:
                    (intent&&!engine_.secondarySourceMatches(*intent))||
                    !engine_.secondaryResumeReady()||ep!=engine_.dryRoutingLabEpoch()||
                    !engine_.nativeTopologyMatches(ep,rev)||mixerSessionWorker_.busy()||
-                   pendingSecondaryStop_||pendingRetainedFxCapture_||retainedOfflineFxActive_||engine_.hasRuntimeFxFault())
+                   pendingSecondaryStop_||pendingRetainedFxCapture_||retainedOfflineFxActive_||directCallbackStalled_)
                     error=bool(enable)?"Connect the additional output and wait for audio to be ready":
                         "Wait for the verified ASIO route before restoring MAIN";
                 else {
