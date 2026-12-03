@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="330" viewBox="0 0 400 330">
+<defs><linearGradient id="skGlass" x1="0" y1="0" x2=".72" y2="1"><stop stop-color="#e0f5ff" stop-opacity=".085"/><stop offset=".34" stop-color="#e0f5ff" stop-opacity=".018"/><stop offset=".35" stop-color="#e0f5ff" stop-opacity="0"/><stop offset="1" stop-color="#d8efff" stop-opacity=".015"/></linearGradient></defs>
+<rect class="sk-glass" x="0" y="0" width="400" height="330" fill="url(#skGlass)" pointer-events="none" aria-hidden="true"/>
+</svg>

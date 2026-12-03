@@ -77,7 +77,7 @@ close_all=main.split("void closeAllPluginEditors() noexcept {",1)[1].split("void
 assert close_all.index("closeLimiterWeb(true);") < close_all.index("closePluginEditor();") < close_all.index("closeImmerSIBEditor();") < close_all.index("sonkuNativeWindow_.reset();") < close_all.index("floatingBuiltinFx_.clear();")
 
 pose=h.split("void setPose(",1)[1].split("std::array<Point,2> displayed_",1)[0]
-assert "getUnion(displayed_[i].rect)" in pose and "repaint(dirty)" in pose and "repaint();" not in pose
+assert "getUnion(dirtyBounds(displayed_[i]))" in pose and "repaint(dirty)" in pose and "repaint();" not in pose
 assert "clipRegionIntersects" in h and "controlChanged" in h
 assert "stage_.cancelGesture()" in h and "pending_.clear()" in h
 
@@ -141,7 +141,7 @@ assert struct.unpack(">II",original[16:24])==(96,96)
 assert "sonku_artist_" not in h
 assert "tickGeometry_[21][4]" in h and "const bool bipolar=slider.getName()" in h
 assert "sonkuPassiveSnapshot_={};" not in main
-assert "dialBase_=juce::Image" in h and "rearOverlap&&g.clipRegionIntersects(listener)" in h
+assert "dialBase_=juce::Image" in h and "sonku_listener_top_png" in h and "g.drawImage(foreground_,area" in h
 assert "sonkuSettingsEqual(next.settings,state_.settings)" in h
 assert "const auto snap=reuse?sonkuPassiveSnapshot_:approvedNativeSnapshot();" in main
 assert "now-sonkuPassiveSnapshotAt_<=200." in main
@@ -161,3 +161,23 @@ assert "queued_.reset()" not in h
 assert "drag_=-1;forceProjection_=true;stage_.cancelGesture()" in h
 assert "if(getTimerInterval()!=1000/desiredHz)startTimerHz(desiredHz)" in h
 print("SonKu multi-control ACK queue and idle lifecycle source guard PASS (not runtime)")
+
+# V12 original alpha and source SVG geometry; no heuristic pixel mask.
+listener=(ROOT/"site/preview-v2/assets/sonku-listener-top.png").read_bytes()
+assert hashlib.sha1(b"blob "+str(len(listener)).encode()+b"\0"+listener).hexdigest()=="31de77d1126d318d81ff43297d97adb2187bccfa"
+for name,ids in {"sonku_v12_stage_back.svg":("skBg","skFloor","skShadow","skRail"),"sonku_v12_stage_front.svg":("skRail",),"sonku_v12_stage_glass.svg":("skGlass",),"sonku_v12_cabinet.svg":("skCabinet","skBaffle","skCone","skDome")}.items():
+    svg_source=(art/name).read_text()
+    parsed=ET.fromstring(svg_source)
+    for id_ in ids:
+        gradient=re.search(r'<(?:radialGradient|linearGradient) id="'+id_+r'"[^>]*>.*?</(?:radialGradient|linearGradient)>',js).group(0)
+        assert gradient in svg_source,(name,id_)
+    assert name in (ROOT/"CMakeLists.txt").read_text()
+assert 'sonkuArtwork("sonku_listener_top_png")' in h
+stage=h.split("class SonKuNativeStage final",1)[1].split("class SonKuNativeLook final",1)[0]
+assert "getPixelAt" not in stage and "setPixelAt" not in stage
+assert "juce::Drawable::createFromSVG" in stage and "M52 174" in (art/"sonku_v12_stage_back.svg").read_text()
+assert "stage_.setBounds(20,77,534,440)" in h
+assert "46.f*s-gap" in stage and ".96-.20*d" in stage
+assert "148.f*static_cast<float>(std::cos(mid))" in stage
+assert stage.index("if(p[backIndex].depth>=0)draw(backIndex)") < stage.index("g.drawImage(foreground_,area") < stage.index("if(p[backIndex].depth<0)draw(backIndex)")
+print("SonKu V12 original listener alpha, cached SVG stage, geometry and layout source guard PASS (not runtime)")

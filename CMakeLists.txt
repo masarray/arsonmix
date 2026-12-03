@@ -424,8 +424,10 @@ option(ARMIX_SONKU_NATIVE_GUI_PILOT "Compile native SonKu SVG/PNG editor pilot" 
 if(ARMIX_SONKU_NATIVE_GUI_PILOT)
   target_compile_definitions(ARMixConsole PRIVATE ARMIX_SONKU_NATIVE_GUI_PILOT=1)
   set(ARMIX_SONKU_NATIVE_ARTWORK
-      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_room.png"
-      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_speaker.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_v12_stage_back.svg"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_v12_stage_front.svg"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_v12_stage_glass.svg"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_v12_cabinet.svg"
       "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_thumb.png"
       "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_knob_reference.png"
       "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_button_skin.svg"

@@ -38,67 +38,81 @@ struct SonKuNativeViewState {
     bool valid=false, powered=false, bypassed=false, rackOff=false, busy=true;
 };
 
+// Source geometry and cabinet artwork follow the current WebView V12 SVG.
 class SonKuNativeStage final : public juce::Component {
 public:
-    SonKuNativeStage() : room_(sonkuArtwork("sonku_room_png")),
-        speaker_(sonkuArtwork("sonku_speaker_png")) {
-        setOpaque(true);
-        setWantsKeyboardFocus(true);
-        setTitle("Binaural speaker field");
-        // The approved SVG's provisional room PNG contains the listener.
-        // Extract ONLY its cyan foreground once, within its known crop.
-        // Overpaint this foreground after back sprites; no per-frame mask,
-        // SVG filter, image decoding, image allocation or GPU readback.
-        if(room_.isValid()) {
-            foreground_=juce::Image(juce::Image::ARGB,room_.getWidth(),room_.getHeight(),true);
-            for(int y=0;y<room_.getHeight();++y)for(int x=0;x<room_.getWidth();++x) {
-                if(x<room_.getWidth()*0.34||x>room_.getWidth()*0.66||
-                   y<room_.getHeight()*0.34||y>room_.getHeight()*0.91)continue;
-                auto c=room_.getPixelAt(x,y);
-                const int blue=c.getBlue(),green=c.getGreen(),red=c.getRed();
-                if(blue>65&&blue-red>23&&green-red>15)
-                    foreground_.setPixelAt(x,y,c.withAlpha(1.0f));
-            }
+    SonKuNativeStage() {
+        setOpaque(true);setWantsKeyboardFocus(true);setTitle("Binaural speaker field");
+        background_=raster("sonku_v12_stage_back_svg",800,660);
+        glass_=raster("sonku_v12_stage_glass_svg",800,660);
+        speaker_=raster("sonku_v12_cabinet_svg",120,160);
+        const auto listener=sonkuArtwork("sonku_listener_top_png");
+        const auto rail=raster("sonku_v12_stage_front_svg",800,660);
+        if(background_.isValid()){
+            juce::Graphics g(background_);g.addTransform(juce::AffineTransform::scale(2.f));
+            g.setColour(sonkuColour(0xa1dce4));g.setFont(juce::FontOptions(10.f));
+            g.drawText("FRONT",150,43,100,15,juce::Justification::centred);
+            g.setColour(sonkuColour(0x9ebcc6));g.setFont(juce::FontOptions(9.f));
+            g.drawText("REAR",150,305,100,15,juce::Justification::centred);
+            g.drawText("LEFT",11,137,45,15,juce::Justification::centredLeft);
+            g.drawText("RIGHT",352,137,45,15,juce::Justification::centredLeft);
+        }
+        // Use the original PNG alpha, not a heuristic colour-key mask or a
+        // screenshot crop. The original PNG is already in the approved bundle.
+        if(listener.isValid()&&rail.isValid()){
+            foreground_=juce::Image(juce::Image::ARGB,800,660,true);
+            juce::Graphics g(foreground_);
+            g.drawImage(listener,{206.f,180.f,388.f,404.f},juce::RectanglePlacement::centred);
+            g.drawImageAt(rail,0,0);
         }
     }
-    bool ready() const {return room_.isValid()&&speaker_.isValid()&&foreground_.isValid();}
+    bool ready() const {return background_.isValid()&&speaker_.isValid()&&foreground_.isValid()&&glass_.isValid();}
     std::function<void(double)> onAzimuth;
-    void pose(double az,double spread,double distance,double elevation,bool enabled) {
+    void pose(double az,double spread,bool enabled) {
         enabled_=enabled;
         if(!enabled_)cancelGesture();
         if(drag_>=0)return;
-        setPose(az,spread,distance,elevation);
+        setPose(az,spread);
     }
     void resized() override {displayed_=points();repaint();}
     void cancelGesture() noexcept {drag_=-1;dragPhase_.reset();}
     void paint(juce::Graphics& g) override {
-        if(!ready()){g.fillAll(sonkuColour(0x11191d));return;}
-        const auto area=getLocalBounds().toFloat();
-        if(room_.getWidth()==getWidth()&&room_.getHeight()==getHeight())g.drawImageAt(room_,0,0);
-        else g.drawImage(room_,area,juce::RectanglePlacement::stretchToFit);
+        g.fillAll(sonkuColour(0x08151e));if(!ready())return;
+        const auto area=viewport();
+        g.drawImage(background_,area,juce::RectanglePlacement::stretchToFit);
         const auto& p=displayed_;
-        auto draw=[&](const Point& q){
-            if(g.clipRegionIntersects(q.rect.getSmallestIntegerContainer().expanded(2)))
-                g.drawImage(speaker_,q.rect,juce::RectanglePlacement::stretchToFit);
+        const auto draw=[&](int index){
+            const auto& q=p[index];
+            if(!g.clipRegionIntersects(dirtyBounds(q).getSmallestIntegerContainer()))return;
+            const auto factor=q.factor;
+            if(q.anchor.getDistanceFrom(q.centre)>4.f*viewScale()){
+                g.setColour(sonkuColour(0x91dcef).withAlpha(.65f));
+                const float dash[]={2.f*viewScale(),2.f*viewScale()};
+                g.drawDashedLine(juce::Line<float>(q.centre,q.anchor),dash,2,.9f*viewScale());
+            }
+            g.drawImage(speaker_,q.rect,juce::RectanglePlacement::stretchToFit);
+            g.setColour(sonkuColour(0x03090e).withAlpha(static_cast<float>(.12+.10*q.depth)));
+            g.fillRoundedRectangle(q.rect.reduced(2.f*factor,3.f*factor),3.3f*factor);
+            g.setFont(juce::FontOptions(11.f*factor));
+            const auto label=juce::Rectangle<float>(q.centre.x-12.f*factor,q.centre.y-34.f*factor,24.f*factor,14.f*factor);
+            g.setColour(sonkuColour(0x08141d));
+            g.drawText(index==0?"L":"R",label.translated(0.f,1.f).getSmallestIntegerContainer(),juce::Justification::centred);
+            g.setColour(sonkuColour(0xd0e1e6));
+            g.drawText(index==0?"L":"R",label.getSmallestIntegerContainer(),juce::Justification::centred);
         };
         const int backIndex=p[0].depth>=p[1].depth?0:1, frontIndex=1-backIndex;
-        if(p[backIndex].depth>=0)draw(p[backIndex]);
-        if(p[frontIndex].depth>=0)draw(p[frontIndex]);
-        const auto listener=juce::Rectangle<float>(area.getWidth()*.34f,area.getHeight()*.34f,
-            area.getWidth()*.32f,area.getHeight()*.57f).getSmallestIntegerContainer().expanded(2);
-        const bool rearOverlap=(p[0].depth>=0&&p[0].rect.intersects(listener.toFloat()))||
-                               (p[1].depth>=0&&p[1].rect.intersects(listener.toFloat()));
-        if(rearOverlap&&g.clipRegionIntersects(listener)){
-            if(foreground_.getWidth()==getWidth()&&foreground_.getHeight()==getHeight())g.drawImageAt(foreground_,0,0);
-            else g.drawImage(foreground_,area,juce::RectanglePlacement::stretchToFit);
-        }
-        if(p[backIndex].depth<0)draw(p[backIndex]);
-        if(p[frontIndex].depth<0)draw(p[frontIndex]);
+        if(p[backIndex].depth>=0)draw(backIndex);
+        if(p[frontIndex].depth>=0)draw(frontIndex);
+        // Original alpha silhouette occludes the rear cabinet. Front rail
+        // remains above the listener, and foreground cabinets remain on top.
+        g.drawImage(foreground_,area,juce::RectanglePlacement::stretchToFit);
+        if(p[backIndex].depth<0)draw(backIndex);
+        if(p[frontIndex].depth<0)draw(frontIndex);
+        g.drawImage(glass_,area,juce::RectanglePlacement::stretchToFit);
     }
     void mouseDown(const juce::MouseEvent& e) override {
         if(!enabled_||!e.mods.isLeftButtonDown())return;
-        const auto p=points();
-        // Prefer the nearer sprite if their visual bounds overlap.
+        const auto& p=displayed_;
         const int n=p[0].depth<p[1].depth?0:1;
         const auto pt=e.position;
         drag_=p[n].rect.contains(pt)?n:p[1-n].rect.contains(pt)?1-n:-1;
@@ -110,7 +124,7 @@ public:
         const auto a=std::atan2((e.position.x-q.getCentreX())/(q.getWidth()*.5f),
             (q.getCentreY()-e.position.y)/(q.getHeight()*.5f))*180.0/juce::MathConstants<double>::pi;
         dragPhase_=sonkuAngle(a-(drag_==0?-spread_*.5:spread_*.5));
-        setPose(*dragPhase_,spread_,distance_,elevation_);
+        setPose(*dragPhase_,spread_);
     }
     void mouseUp(const juce::MouseEvent&) override {
         const auto a=dragPhase_;dragPhase_.reset();drag_=-1;
@@ -124,51 +138,67 @@ public:
         return false;
     }
 private:
-    struct Point {juce::Rectangle<float> rect;double depth=0;};
-    void setPose(double az,double spread,double distance,double elevation) {
+    static juce::Image raster(const char* name,int w,int h){
+        int size=0;const auto* bytes=BinaryData::getNamedResource(name,size);
+        if(!bytes||size<=0)return {};
+        auto xml=juce::XmlDocument::parse(juce::String::fromUTF8(bytes,size));
+        auto vector=xml?juce::Drawable::createFromSVG(*xml):nullptr;
+        if(!vector)return {};
+        juce::Image image(juce::Image::ARGB,w,h,true);juce::Graphics g(image);
+        vector->drawWithin(g,{0.f,0.f,float(w),float(h)},juce::RectanglePlacement::stretchToFit,1.f);
+        return image;
+    }
+    struct Point {juce::Rectangle<float> rect;juce::Point<float> anchor,centre;double depth=0;float factor=0;};
+    float viewScale() const {return juce::jmin(getWidth()/400.f,getHeight()/330.f);}
+    juce::Rectangle<float> viewport() const {
+        const auto s=viewScale();return getLocalBounds().toFloat().withSizeKeepingCentre(400.f*s,330.f*s);
+    }
+    juce::Rectangle<float> ellipse() const {
+        const auto v=viewport();const auto s=viewScale();
+        return {v.getX()+52.f*s,v.getY()+91.f*s,296.f*s,166.f*s};
+    }
+    static juce::Rectangle<float> dirtyBounds(const Point& p){
+        const auto r=p.rect.expanded(4.f*p.factor,16.f*p.factor);
+        return r.getUnion(juce::Rectangle<float>(p.anchor.x-2.f,p.anchor.y-2.f,4.f,4.f));
+    }
+    void setPose(double az,double spread) {
         az=sonkuAngle(az);
-        if(az==azimuth_&&spread==spread_&&distance==distance_&&elevation==elevation_)return;
-        const auto old=displayed_;
-        azimuth_=az;spread_=spread;distance_=distance;elevation_=elevation;
-        displayed_=points();
+        if(az==azimuth_&&spread==spread_)return;
+        const auto old=displayed_;azimuth_=az;spread_=spread;displayed_=points();
         for(std::size_t i=0;i<displayed_.size();++i){
-            const auto dirty=old[i].rect.getUnion(displayed_[i].rect)
+            const auto dirty=dirtyBounds(old[i]).getUnion(dirtyBounds(displayed_[i]))
                 .getSmallestIntegerContainer().expanded(2).getIntersection(getLocalBounds());
             if(!dirty.isEmpty())repaint(dirty);
         }
     }
     std::array<Point,2> displayed_{};
-    juce::Rectangle<float> ellipse() const {
-        const auto w=static_cast<float>(getWidth()),h=static_cast<float>(getHeight());
-        const auto f=static_cast<float>(juce::jlimit(.72,1.16,.72+distance_*.10));
-        return {w*.5f-w*.345f*f,h*.73f-h*.20f*f-static_cast<float>(elevation_)*h*.0018f,
-                w*.69f*f,h*.40f*f};
-    }
     std::array<Point,2> points() const {
-        const auto q=ellipse();
+        const auto q=ellipse();const auto s=viewScale();
         std::array<Point,2> p;
         for(int i=0;i<2;++i){
             const auto a=(azimuth_+(i==0?-spread_*.5:spread_*.5))*juce::MathConstants<double>::pi/180.0;
             const auto d=std::cos(a);
             const auto x=q.getCentreX()+q.getWidth()*.5f*static_cast<float>(std::sin(a));
             const auto y=q.getCentreY()-q.getHeight()*.5f*static_cast<float>(d);
-            const auto w=static_cast<float>(getWidth()*.09*(1-.22*d));
-            const auto h=w*73.0f/48.0f;
-            p[i]={{x-w*.5f,y-h*.88f,w,h},d};
+            p[i].anchor=p[i].centre={x,y};p[i].depth=d;p[i].factor=s*static_cast<float>(.96-.20*d);
         }
-        // Preserve two display targets at coincident acoustic directions.
-        const auto delta=p[1].rect.getCentre()-p[0].rect.getCentre();
-        const auto gap=delta.getDistanceFromOrigin();
-        const auto minGap=static_cast<float>(getWidth())*.063f;
-        if(gap<minGap) {
-            const auto offset=(minGap-gap)*.5f;
-            p[0].rect.translate(-offset,0);p[1].rect.translate(offset,0);
+        // V12: separate coincident display targets tangentially; DSP angles
+        // are unmodified. Tethers show each actual acoustic anchor.
+        const auto gap=p[1].anchor.getDistanceFrom(p[0].anchor);
+        const auto mid=azimuth_*juce::MathConstants<double>::pi/180.0;
+        const auto tangent=juce::Point<float>(148.f*static_cast<float>(std::cos(mid)),83.f*static_cast<float>(std::sin(mid)));
+        const auto norm=tangent.getDistanceFromOrigin();
+        const auto offset=juce::jmax(0.f,(46.f*s-gap)*.5f);
+        for(int i=0;i<2;++i){
+            if(norm>0.f)p[i].centre+=tangent*((i==0?-1.f:1.f)*offset/norm);
+            const auto f=p[i].factor;
+            p[i].rect={p[i].centre.x-15.f*f,p[i].centre.y-20.f*f,30.f*f,40.f*f};
         }
         return p;
     }
-    juce::Image room_,speaker_,foreground_;
-    double azimuth_=0,spread_=60,distance_=2.7,elevation_=0;
-    bool enabled_=false; int drag_=-1; std::optional<double> dragPhase_;
+    juce::Image background_,speaker_,foreground_,glass_;
+    double azimuth_=0,spread_=60;
+    bool enabled_=false;int drag_=-1;std::optional<double> dragPhase_;
 };
 
 class SonKuNativeLook final : public juce::LookAndFeel_V4 {
@@ -508,24 +538,24 @@ public:
         running_=false;lastTick_=0;lastRead_=0;observedAt_=0;state_={};resetPresentation();
     }
     void resized() override {
-        stage_.setBounds(20,77,534,301);
+        stage_.setBounds(20,77,534,440);
         preset_.setBounds(172,7,193,24);status_.setBounds(375,7,230,24);
         channel_.setBounds(608,7,113,24);
         small_.setBounds(732,7,48,24);large_.setBounds(783,7,46,24);
         powerButton_.setBounds(839,7,24,24);closeButton_.setBounds(868,7,24,24);
         az_.setBounds(407,46,144,22);
         motion_.setBounds(572,76,151,35);direction_.setBounds(731,76,151,35);
-        space_.setBounds(584,128,100,30);roomSize_.setBounds(772,130,99,27);
-        for(int i=0;i<4;++i)rooms_[i].setBounds(587+71*i,170,69,29);
+        space_.setBounds(584,241,100,24);roomSize_.setBounds(772,241,99,24);
+        for(int i=0;i<4;++i)rooms_[i].setBounds(587+71*i,270,69,29);
         for(int i=0;i<4;++i){
-            const int cx=84+135*i;
-            labels_[i].setBounds(cx-65,393,130,21);
-            sliders_[i].setBounds(cx-34,416,68,70);values_[i].setBounds(cx-39,493,78,25);
+            const int cx=610+78*i;
+            labels_[i].setBounds(cx-38,118,76,20);
+            sliders_[i].setBounds(cx-34,139,68,70);values_[i].setBounds(cx-34,211,68,21);
         }
         for(int i=0;i<5;++i){
-            const int y=235+i*58;
-            labels_[i+4].setBounds(583,y-14,175,21);values_[i+4].setBounds(814,y-13,57,23);
-            sliders_[i+4].setBounds(583,y+10,288,32);
+            const int y=306+i*42;
+            labels_[i+4].setBounds(583,y,175,19);values_[i+4].setBounds(814,y,57,19);
+            sliders_[i+4].setBounds(583,y+19,288,24);
         }
     }
     void paint(juce::Graphics& g) override {g.drawImageAt(chassis_,0,0);}
@@ -550,17 +580,17 @@ private:
         g.setColour(sonkuColour(0xc7cdc8));g.setFont(juce::FontOptions(10.f));
         g.drawText("BINAURAL SPATIAL FIELD",20,45,240,23,juce::Justification::centredLeft);
         g.drawText("MOTION CONTROL",573,45,200,23,juce::Justification::centredLeft);
-        g.setColour(sonkuColour(0x101719));g.fillRoundedRectangle(18,75,538,305,7);
-        g.setColour(sonkuColour(0x707874));g.drawRoundedRectangle(18,75,538,305,7,1);
-        g.setColour(sonkuColour(0x282d29));g.fillRoundedRectangle(572,119,310,399,6);
-        g.setColour(sonkuColour(0x141917));g.drawRoundedRectangle(572,119,310,399,6,1);
-        g.setColour(sonkuColour(0x111613));g.fillRoundedRectangle(583,166,288,37,4);
-        g.fillRect(583,213,288,1);
+        g.setColour(sonkuColour(0x101719));g.fillRoundedRectangle(18,75,538,444,7);
+        g.setColour(sonkuColour(0x707874));g.drawRoundedRectangle(18,75,538,444,7,1);
+        g.setColour(sonkuColour(0x282d29));g.fillRoundedRectangle(572,238,310,280,6);
+        g.setColour(sonkuColour(0x141917));g.drawRoundedRectangle(572,238,310,280,6,1);
+        g.setColour(sonkuColour(0x111613));g.fillRoundedRectangle(583,267,288,35,4);
+        g.fillRect(583,304,288,1);
         auto display=[&](int x,int y,int w,int h){g.setColour(sonkuColour(0x111613));g.fillRoundedRectangle(static_cast<float>(x),static_cast<float>(y),static_cast<float>(w),static_cast<float>(h),4);
             g.setColour(sonkuColour(0x545950));g.drawRoundedRectangle(static_cast<float>(x),static_cast<float>(y),static_cast<float>(w),static_cast<float>(h),4,1);};
-        display(772,130,99,27);
-        for(int i=0;i<4;++i)display(84+135*i-39,493,78,25);
-        for(int i=0;i<5;++i)display(814,222+i*58,57,23);
+        display(772,241,99,24);
+        for(int i=0;i<4;++i)display(610+78*i-34,211,68,21);
+        for(int i=0;i<5;++i)display(814,306+i*42,57,19);
         for(auto x:{11,888})for(auto y:{47,524}){
             g.setColour(sonkuColour(0x454944));g.fillEllipse(static_cast<float>(x-4),static_cast<float>(y-4),8,8);
             g.setColour(sonkuColour(0xa2a59c));g.drawLine(static_cast<float>(x-2),static_cast<float>(y+2),static_cast<float>(x+2),static_cast<float>(y-2),1);
@@ -806,15 +836,14 @@ private:
         }
     }
     void updateStage(bool enabled,double dt){
-        if(!state_.valid){stage_.pose(phase_,geometry_[0],geometry_[1],geometry_[2],false);geometryInitialized_=false;return;}
-        const auto& s=state_.settings;
-        const std::array<double,3> target={sonkuNumber(s,"stereoSpreadDegrees",60),sonkuNumber(s,"sourceDistanceMeters",2.7),sonkuNumber(s,"directElevationDegrees")};
-        if(!geometryInitialized_){geometry_=target;geometryInitialized_=true;}
-        else for(std::size_t i=0;i<geometry_.size();++i){
-            auto& v=geometry_[i];if(std::abs(v-target[i])<.002)v=target[i];
-            else{v+=(target[i]-v)*(1-std::exp(-dt/.045));visualMoving_=true;}
-        }
-        stage_.pose(phase_,geometry_[0],geometry_[1],geometry_[2],enabled);
+        if(!state_.valid){stage_.pose(phase_,displaySpread_,false);geometryInitialized_=false;return;}
+        // The V12 stage is a fixed orbit rail. Distance/elevation remain DSP
+        // controls; only phase and speaker angle move the stage artwork.
+        const auto target=sonkuNumber(state_.settings,"stereoSpreadDegrees",60);
+        if(!geometryInitialized_){displaySpread_=target;geometryInitialized_=true;}
+        else if(std::abs(displaySpread_-target)<.002)displaySpread_=target;
+        else{displaySpread_+=(target-displaySpread_)*(1-std::exp(-dt/.045));visualMoving_=true;}
+        stage_.pose(phase_,displaySpread_,enabled);
     }
     void timerCallback() override {
         if(auto* window=findParentComponentOfClass<juce::DocumentWindow>();
@@ -869,7 +898,7 @@ private:
     bool presetWasOpen_=false;
     double lastMotionAt_=0;
     std::array<bool,9> visualActive_{};
-    std::array<double,3> geometry_{};
+    double displaySpread_=60.;
     void resetPresentation(){
         visualInitialized_=geometryInitialized_=visualMoving_=forceProjection_=false;
         presetPendingId_=0;presetWasOpen_=false;lastMotionAt_=0;visualActive_.fill(false);
