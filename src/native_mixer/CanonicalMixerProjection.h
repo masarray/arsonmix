@@ -37,7 +37,7 @@ struct ChannelView {
     std::optional<double> inputGain,wireGain;
     juce::StringArray effects;
 };
-struct EdgeView {std::uint64_t id=0,from=0,to=0;double gain=0;bool primary=false,enabled=false,sendEnabled=true;juce::String tap;};
+struct EdgeView {std::uint64_t id=0,from=0,to=0;double gain=0;bool primary=false,enabled=false,sendEnabled=true;juce::String tap;bool operator==(const EdgeView&)const=default;};
 struct MixerProjection {
     std::uint64_t epoch=0,revision=0,roster=0,workspace=0,main=0;
     bool admitted=false,mainAvailable=false,pflAvailable=false,pflSettled=false;
@@ -168,7 +168,7 @@ class MixerIntentGate {
 public:
     struct Pending {std::uint64_t epoch,workspace,roster,channel,edge,revision;juce::String id,op;juce::var value;bool ack=false;double started=0;std::uint64_t legacyRevision=0;};
     std::optional<Pending> pending;
-    static bool topology(const juce::String& op){return op=="WIRE_CONNECT"||op=="WIRE_REMOVE"||op=="WIRE_TAP";}
+    static bool topology(const juce::String& op){return op=="WIRE_CONNECT"||op=="WIRE_REMOVE"||op=="WIRE_TAP"||op=="WIRE_ROUTE_ONLY"||op=="WIRE_CLEAR_PRIMARY";}
     static juce::String canonicalOp(const juce::String& op){return topology(op)?"APPLY_WIRE_TRANSACTION":op;}
     static const EdgeView* findSend(const MixerProjection& p,std::uint64_t channel,std::uint64_t edge){
         for(const auto& e:p.edges)if(e.id==edge&&e.from==channel&&e.enabled&&!e.primary)return &e;
@@ -184,7 +184,11 @@ public:
         const bool connect=op=="WIRE_CONNECT"&&target&&target->id!=channel&&
             (target->role=="INPUT"||target->role=="GROUP"||target->role=="FX_RETURN")&&
             std::none_of(p.edges.begin(),p.edges.end(),[&](const auto& e){return e.from==channel&&e.to==target->id;});
-        const bool valid=(op=="SET_PFL"&&value.isBool()&&bool(value)!=(p.pflRequested==channel))||connect||(op=="WIRE_REMOVE"&&send)||
+        const bool routeOnly=op=="WIRE_ROUTE_ONLY"&&target&&target->id!=channel&&target->id!=c->out&&
+            (target->role=="MAIN"||target->role=="INPUT"||target->role=="GROUP"||target->role=="FX_RETURN");
+        const bool clearPrimary=op=="WIRE_CLEAR_PRIMARY"&&c->out&&
+            std::count_if(p.edges.begin(),p.edges.end(),[&](const auto& e){return e.id==edge&&e.from==channel&&e.to==c->out&&e.enabled&&e.primary;})==1;
+        const bool valid=routeOnly||clearPrimary||(op=="SET_PFL"&&value.isBool()&&bool(value)!=(p.pflRequested==channel))||connect||(op=="WIRE_REMOVE"&&send)||
             (op=="WIRE_TAP"&&send&&(value.toString()=="PRE_FADER"||value.toString()=="POST_FADER")&&send->tap!=value.toString())||
             (op=="SET_SEND_ENABLED"&&send&&value.isBool()&&send->sendEnabled!=bool(value))||
             (op=="SET_FADER"&&n&&*n>=-60&&*n<=10)||
@@ -218,8 +222,8 @@ public:
         request->setProperty("targetChannelId",decimalText(channel));request->setProperty("operation",canonicalOp(op));
         if(topology(op)){
             auto change=std::make_unique<juce::DynamicObject>();change->setProperty("from",decimalText(channel));
-            if(connect){change->setProperty("op","CONNECT");change->setProperty("to",value);change->setProperty("tap","POST_FADER");change->setProperty("gainLinear",1.);}
-            else{change->setProperty("op",op=="WIRE_REMOVE"?"REMOVE":"SET_TAP");change->setProperty("edgeId",decimalText(edge));if(op=="WIRE_TAP")change->setProperty("tap",value);}
+            if(connect||routeOnly){change->setProperty("op",routeOnly?"ROUTE_ONLY":"CONNECT");change->setProperty("to",value);change->setProperty("tap","POST_FADER");change->setProperty("gainLinear",1.);}
+            else{change->setProperty("op",op=="WIRE_REMOVE"||clearPrimary?"REMOVE":"SET_TAP");change->setProperty("edgeId",decimalText(edge));if(op=="WIRE_TAP")change->setProperty("tap",value);}
             juce::Array<juce::var> changes;changes.add(juce::var(change.release()));payload->setProperty("changes",juce::var(changes));
         }else if(op=="SET_SEND_ENABLED"){payload->setProperty("edgeId",decimalText(edge));payload->setProperty("enabled",value);}
         else if(op=="SET_WIRE_GAIN"){payload->setProperty("edgeId",decimalText(edge));payload->setProperty("gainLinear",*n<=-60?0.:std::pow(10.,*n/20.));}
@@ -266,6 +270,8 @@ public:
         else if(q.op=="SET_WIRE_SUM_GAIN")ok=c.wireGain&&matchesValue(*c.wireGain);
         else if(q.op=="SET_WIRE_GAIN"){const auto* send=findSend(p,q.channel,q.edge);ok=send&&matchesValue(send->gain>0?20*std::log10(send->gain):-60.);}
         else if(q.op=="WIRE_CONNECT"){auto to=decimalId(q.value);if(to)for(const auto& e:p.edges)if(e.from==q.channel&&e.to==*to&&e.enabled&&!e.primary&&e.tap=="POST_FADER"&&std::abs(e.gain-1.)<.001)ok=true;}
+        else if(q.op=="WIRE_ROUTE_ONLY"){auto to=decimalId(q.value);ok=to&&c.out==*to&&std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& e){return e.from==q.channel&&e.to==*to&&e.enabled&&e.primary;});}
+        else if(q.op=="WIRE_CLEAR_PRIMARY")ok=c.out==0&&std::none_of(p.edges.begin(),p.edges.end(),[&](const auto& e){return e.id==q.edge;});
         else if(q.op=="WIRE_REMOVE")ok=std::none_of(p.edges.begin(),p.edges.end(),[&](const auto& e){return e.id==q.edge;});
         else if(q.op=="WIRE_TAP"){auto* e=findSend(p,q.channel,q.edge);ok=e&&e->tap==q.value.toString();}
         else if(q.op=="SET_SEND_ENABLED"){auto* e=findSend(p,q.channel,q.edge);ok=e&&e->sendEnabled==bool(q.value);}

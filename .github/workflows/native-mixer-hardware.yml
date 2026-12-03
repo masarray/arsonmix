@@ -10,6 +10,7 @@ on:
       - 'tests/native_mixer_layout_test.cpp'
       - 'tests/native_mixer_wire_*.cpp'
       - 'tests/native_mixer_bank_probe.cpp'
+      - 'tests/native_mixer_scalar_queue_test.cpp'
       - 'scripts/stage_native_mixer_artwork.py'
       - '.github/workflows/native-mixer-hardware.yml'
 permissions:

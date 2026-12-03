@@ -46,3 +46,8 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   # Compile the same probe with the legacy Win32 near macro defined, even on Linux.
   set_source_files_properties("${REPO}/tests/native_mixer_bank_probe.cpp" PROPERTIES COMPILE_DEFINITIONS "near=")
 endif()
+
+add_executable(ARMixNativeMixerScalarQueueTest "${REPO}/tests/native_mixer_scalar_queue_test.cpp")
+target_include_directories(ARMixNativeMixerScalarQueueTest PRIVATE "${REPO}/src/native_mixer")
+target_compile_features(ARMixNativeMixerScalarQueueTest PRIVATE cxx_std_20)
+add_test(NAME NativeMixerScalarCoalescing COMMAND ARMixNativeMixerScalarQueueTest)

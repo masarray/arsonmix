@@ -35,6 +35,15 @@ int runBankProbe(int argc,char** argv){
     p->edges.push_back(edge);
     check(gate.begin(*p,edge.from,"SET_SEND_ENABLED",false,11,edge.id).isObject(),"send OFF does not delete wire");
     gate.invalidate();
+    for(auto& c:p->channels)if(c.id==edge.from)c.out=p->main;
+    EdgeView primary{100,edge.from,p->main,1,true,true,true,"POST_FADER"};
+    p->edges.push_back(primary);
+    auto clear=gate.begin(*p,edge.from,"WIRE_CLEAR_PRIMARY",{},11.1,primary.id);
+    check(clear.isObject()&&clear.getProperty("payload",{}).getProperty("changes",{})[0].getProperty("op","").toString()=="REMOVE","clear exact primary edge");
+    gate.invalidate();
+    check(!gate.begin(*p,edge.from,"WIRE_CLEAR_PRIMARY",{},11.2,edge.id).isObject(),"parallel send cannot clear primary");
+    check(gate.begin(*p,edge.from,"WIRE_ROUTE_ONLY",decimalText(edge.to),11.3).isObject(),"primary route-only gateway");
+    gate.invalidate();
     // Actual MAIN/PFL transport identity and subsequent receipt settlement.
     p->mainAvailable=true;p->legacyRevision=3;
     auto master=gate.begin(*p,p->main,"SET_FADER",-2.,12);
@@ -82,7 +91,7 @@ int runBankProbe(int argc,char** argv){
     }
     auto appearance=std::make_unique<juce::DynamicObject>();appearance->setProperty("entries",juce::var(styles));
     full.getDynamicObject()->setProperty("channelAppearance",juce::var(appearance.release()));
-    bank.setBounds(0,0,1680,866);bank.acceptSnapshot(full);check(bank.visibleStrips()==11,"ten channels plus MAIN");
+    bank.setBounds(0,0,1680,860);bank.acceptSnapshot(full);check(bank.visibleStrips()==11,"ten channels plus MAIN");
     auto writeFrame=[&](const char* suffix){
         if(argc<=1)return;
         auto image=bank.createComponentSnapshot(bank.getLocalBounds(),true,1.f);
