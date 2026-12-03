@@ -269,6 +269,7 @@ test('transient isolated quantum interruption replaces only the worker and never
 
 // Recovery bytes must never be confused with a live Apply/Save snapshot.
 test('terminal isolated FX fault permits a review-required detached workspace only',()=>{
+  const lab=read('src/LiveDryRoutingLab.h');
   const capture=main.slice(main.indexOf('void serviceRetainedFxCapture()'),main.indexOf('void openRetainedFxOffline('));
   assert.match(capture,/!pending\.capture\.usedRecoveryCheckpoint/);
   assert.match(capture,/retainedOfflineRecoveryReviewRequired_=pending\.capture\.usedRecoveryCheckpoint/);
