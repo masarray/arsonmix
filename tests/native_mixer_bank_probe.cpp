@@ -225,6 +225,35 @@ int runBankProbe(int argc,char** argv){
     bank.setBounds(0,0,626,866);
     bank.acceptSnapshot(snapshot);
     check(bank.visibleStrips()==3,"bank and MAIN");
+    {
+        NativeMixerBank interlock;
+        interlock.setVisible(true);interlock.setSize(626,866);
+        interlock.acceptSnapshot(snapshot);
+        NativeMixerStrip* host=nullptr;
+        for(auto* child:interlock.getChildren())if(auto* strip=dynamic_cast<NativeMixerStrip*>(child))
+            if(strip->identity()==9007199254740993ULL)host=strip;
+        check(host!=nullptr,"structural/scalar fixture");
+        NativeFaderPanel* fader=nullptr;
+        for(auto* child:host->getChildren())if(auto* f=dynamic_cast<NativeFaderPanel*>(child))fader=f;
+        check(fader!=nullptr,"fader target");
+        std::vector<juce::var> sent;
+        interlock.onIntent=[&](juce::var command){sent.push_back(command);};
+        auto area=host->row(Row::effects).reduced(6,5).withTrimmedTop(27);
+        const auto pos=juce::Point<float>(float(area.getRight()-10),float(area.getY()+NativeMixerStrip::fxRowHeight/2));
+        const auto source=juce::Desktop::getInstance().getMainMouseSource();
+        const auto time=juce::Time::getCurrentTime();
+        host->mouseDown(juce::MouseEvent(source,pos,juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),0,0,0,0,0,host,host,time,pos,time,1,false));
+        check(sent.size()==1,"one rack mutation dispatched");
+        check(fader->keyPressed(juce::KeyPress(juce::KeyPress::downKey)),"fader accepts local gesture during rack edit");
+        check(sent.size()==1,"scalar held behind rack transaction");
+        auto ack=std::make_unique<juce::DynamicObject>();
+        ack->setProperty("requestId",sent.front().getProperty("requestId",{}));
+        ack->setProperty("status","REJECTED");
+        check(interlock.acceptAck(juce::var(ack.release())),"rack rejection correlated");
+        check(sent.size()==1,"ACK alone does not release scalar");
+        interlock.acceptSnapshot(snapshot);
+        check(sent.size()==2,"fresh authoritative snapshot releases queued scalar");
+    }
     const auto findButton = [&](const juce::String& name) -> juce::Button* {
         for (auto* child : bank.getChildren())
             if (child->getName() == name)

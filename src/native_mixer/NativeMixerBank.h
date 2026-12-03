@@ -557,9 +557,20 @@ public:
             g.setColour(juce::Colour(0xffc7d0d5));
             g.drawText(r==Row::identity?"CH":r==Row::pan?"○":r==Row::keys?"MSC":r==Row::fader?"dB":"■",cell,juce::Justification::centred);
         }
+        // No synthetic strips or fictitious meters while the producer has
+        // not admitted a workspace. Keep the user oriented, including on
+        // an audio-free startup probe or first-run device recovery.
+        if(strips.empty()){
+            auto message=getLocalBounds().withTrimmedTop(commandHeight+44).withTrimmedLeft(28).reduced(20,0);
+            auto title=message.removeFromTop(28);
+            g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(16.f,juce::Font::bold));
+            g.drawText("Waiting for mixer workspace",title,juce::Justification::centredLeft,true);
+            g.setFont(juce::FontOptions(12.f));g.setColour(juce::Colour(0xff93a9b4));
+            g.drawText("No admitted channels. Open Compatibility Tools for Audio I/O or session recovery.",message.removeFromTop(24),juce::Justification::centredLeft,true);
+        }
         g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(12.f));
         g.drawText(projection.admitted?"Native mixer qualification - "+(rackGate.pending?"FX "+rackGate.status:editor.pending?editor.status:gate.status.isNotEmpty()?gate.status:rackGate.status)+(rackGate.status.isNotEmpty()&&!rackGate.pending?" | FX "+rackGate.status:juce::String{})+(editor.status.isNotEmpty()&&!editor.pending?" | "+editor.status:juce::String{}):"No admitted ChannelId graph - read-only",getLocalBounds().removeFromTop(commandHeight).withTrimmedLeft(500),juce::Justification::centredLeft,true);
-        g.drawText(fileGate.status.isNotEmpty()?fileGate.status:juce::String("Qualification only - device, session and safety controls remain in approved console"),getLocalBounds().removeFromBottom(statusHeight).reduced(4,1),juce::Justification::centredLeft,true);
+        g.drawText(fileGate.status.isNotEmpty()?fileGate.status:juce::String("Native mixer FIELD - device and session setup in Compatibility Tools"),getLocalBounds().removeFromBottom(statusHeight).reduced(4,1),juce::Justification::centredLeft,true);
     }
     void visibilityChanged()override{if(!isShowing()){dismissFxPicker();cancelWireDraft();stopTimer();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;}}
 private:
@@ -578,6 +589,7 @@ private:
     double lastDispatch=-1000,lastSnapshot=-1000;
     Layout paintedLayout;FoldState paintedFold;
     juce::String paintedStatus;
+    bool paintedEmpty=true;
     std::vector<std::unique_ptr<NativeMixerStrip>> strips;NativeWireLayer layer;
     juce::TextButton prev{"<"},next{">"},io{"I/O"},fx{"FX RACK"},gain{"GAIN"},wire{"WIRE"},sofButton{"SOF"};
     SectionRailButton railRoute{art, Row::route, "Input/output section"};
@@ -599,7 +611,9 @@ private:
         else{gate.status="Control not admitted";repaint(0,0,getWidth(),commandHeight);}
     }
     void drainScalar(){
-        if(!onIntent||gate.pending||freshReceipt||!projection.admitted||now()-lastSnapshot>2500)return;
+        // A scalar may queue while an FX graph edit is in flight, but must
+        // not dispatch against the old graph before its terminal readback.
+        if(!onIntent||gate.pending||freshReceipt||rackGate.pending||rackFreshReceipt||fileGate.pending||!projection.admitted||now()-lastSnapshot>2500)return;
         queue.retain(scalarContext());
         if(auto q=queue.take(now(),lastDispatch)){
             const auto op=q->target.op;
@@ -844,10 +858,13 @@ private:
             addAndMakeVisible(*s);strips.push_back(std::move(s));
         }
         for(i=0;i<strips.size();++i)strips[i]->bind(projection,*visible[i],gate.pending&&MixerIntentGate::structural(gate.pending->op),selection==visible[i]->id,sof);
+        prev.setEnabled(page>0);next.setEnabled((page+1)*cap<count);
         sofButton.setEnabled(selectedEdge!=0);sofButton.setButtonText(sof?"SOF ON":"SOF");
         applyLayout(motion.at(now()));
-        const auto statusKey=gate.status+"|"+rackGate.status+"|"+editor.status+"|"+fileGate.status;
+        const auto statusKey=juce::String(projection.admitted?"admitted":"unadmitted")+"|"+gate.status+"|"+rackGate.status+"|"+editor.status+"|"+fileGate.status;
         if(paintedStatus!=statusKey){paintedStatus=statusKey;repaint(0,0,getWidth(),commandHeight);repaint(0,getHeight()-statusHeight,getWidth(),statusHeight);}
+        const bool empty=strips.empty();
+        if(empty!=paintedEmpty){paintedEmpty=empty;repaint();}
     }
     void applyLayout(Layout l){
         if(!layoutDirty&&paintedLayout.heights==l.heights&&paintedFold==fold)return;

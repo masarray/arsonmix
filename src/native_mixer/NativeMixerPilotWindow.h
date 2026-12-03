@@ -81,6 +81,7 @@ public:
         stop.onClick=[this]{if(onPanic)onPanic();};
     }
     void showNative(bool next){
+        if(initialized&&nativeSelected==next)return;
         initialized=true;nativeSelected=next;
         // Hide the HWND-backed browser BEFORE exposing JUCE components.
         // KeepPageLoadedWhenBrowserIsHidden preserves the sole host session.
@@ -130,6 +131,6 @@ private:
     NativeMixerSurface native;
     juce::TextButton mode{"COMPATIBILITY TOOLS"},stop{"PANIC / STOP"};
     bool initialized=false,nativeSelected=false,noticeError=false;
-    juce::String outputState{"OUTPUT DISARMED"},noticeText{"Native FIELD · setup and unmigrated tools available"};
+    juce::String outputState{"OUTPUT DISARMED"},noticeText{"Native FIELD - setup and unmigrated tools available"};
 };
 }

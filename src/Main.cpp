@@ -1451,8 +1451,10 @@ private:
     }
     bool presentNativeMixerPrimary(){
         if(!nativeMixerHost_)return false;
-        nativeMixerHost_->showNative(true);
-        nativeMixerPresentationChanged(true);
+        if(!nativeMixerHost_->nativeActive()){
+            nativeMixerHost_->showNative(true);
+            nativeMixerPresentationChanged(true);
+        }
         return nativeMixerHost_->nativeActive();
     }
     bool verifyNativeStartupProbe(){
@@ -17884,7 +17886,7 @@ private:
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if(nativeMixerHost_){
             nativeMixerHost_->setOutputState(engine_.isMonitorEnabled(),engine_.secondaryArmed());
-            if(setupNeeded)nativeMixerHost_->notice("Audio I/O setup required · open COMPATIBILITY TOOLS",true);
+            if(setupNeeded)nativeMixerHost_->notice("Audio I/O setup required - open COMPATIBILITY TOOLS",true);
         }
 #endif
         browser_.emitEventIfBrowserIsVisible ("arMixStatus", state);
