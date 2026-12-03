@@ -1359,7 +1359,8 @@
         // syncReceiverSumLevelAdmission owns enabling/disabling the pot.
         if(!scope?.wireGainDragging&&Number.isFinite(sumDb)&&
            document.activeElement!==sumKnob){
-          sumKnob.value=String(Math.max(-60,Math.min(6,sumDb)));
+          const accepted=Math.max(-60,Math.min(6,sumDb));
+          if(Number(sumKnob.value)!==accepted)sumKnob.value=String(accepted);
           scope?.paintWireKnob?.(sumKnob,Number(sumKnob.value));
         }
       }
@@ -1374,7 +1375,7 @@
       const root=document.querySelector('.strip[data-id="'+t.id+'"]');
       const knob=root?.querySelector('.center-pan');
       if(knob&&scope.activeFaderId!==t.id&&
-         document.activeElement!==knob && Number.isFinite(pan))
+         document.activeElement!==knob && Number.isFinite(pan)&&Number(knob.value)!==pan)
         knob.value=String(pan);
     }
     return true;
@@ -2737,7 +2738,7 @@
         paintFaderReadback(t,visualDb,changed);
         const panKnob=document.querySelector(
           '.strip[data-id="'+t.id+'"] .center-pan');
-        if(panKnob && document.activeElement!==panKnob)
+        if(panKnob && document.activeElement!==panKnob&&Number(panKnob.value)!==pan)
           panKnob.value=String(pan);
       }
       if(scope.master && Number.isFinite(session.main?.db)){

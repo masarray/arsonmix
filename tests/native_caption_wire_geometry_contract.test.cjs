@@ -338,3 +338,20 @@ const bankCtx={document:{querySelector:s=>s===".console-body"?bankRoot:s===".sec
 vm.runInNewContext(page.slice(budgetStart,budgetEnd),bankCtx);
 for(const mode of ["comfort","standard","compact"]){density=mode;for(const w of [390,620,900,1080,1366,1920,3840]){panelWidth=w;docked=false;const before=bankCtx.bankGeometry();docked=true;const after=bankCtx.bankGeometry();assert.equal(after.unit,before.unit);assert.equal(after.capacity,before.capacity>1?before.capacity-1:before.capacity);assert.equal(after.dock,before.capacity>1?"docked":"overlay");assert.ok(Math.abs(after.usable-(after.capacity+1)*after.unit)<.00001);}}
 console.log('Dock reserves one complete channel cell; narrow overlay preserves geometry PASS');
+
+// Source-bound matrix and viewBox contract: actual SVG projection, not rect origin.
+const mapStart=page.indexOf('function wireClientMapper('),mapEnd=page.indexOf('/* One pair of short MAIN-colored stubs',mapStart);
+assert.ok(mapStart>=0&&mapEnd>mapStart);
+const mapping={};vm.runInNewContext(page.slice(mapStart,mapEnd),mapping);
+const bounds={left:40,top:100,width:1200,height:700};
+let viewBox='',viewWrites=0;
+const surface={getAttribute:()=>viewBox,setAttribute:(k,v)=>{viewBox=v;viewWrites++;},getScreenCTM:()=>({inverse:()=>({a:1,b:0,c:0,d:1,e:-40,f:-70.275})})};
+mapping.syncWireViewBox(surface,bounds);mapping.syncWireViewBox(surface,bounds);
+assert.equal(viewWrites,1,'unchanged viewBox must not invalidate SVG');
+const toUser=mapping.wireClientMapper(surface,bounds);
+const point=mapping.wireJackPoint(toUser,{left:708.859375,top:460.203125,width:10,height:10});
+assert.ok(Math.abs(point[0]+40-713.859375)<1e-8);
+assert.ok(Math.abs(point[1]+70.275-465.203125)<1e-8);
+assert.equal(mapping.wireClientMapper({getScreenCTM:()=>null},bounds),null);
+assert.equal(mapping.wireClientMapper({getScreenCTM:()=>({inverse:()=>({a:NaN,b:0,c:0,d:1,e:0,f:0})})},bounds),null);
+console.log('WIRE client-space matrix projection and dirty viewBox PASS');

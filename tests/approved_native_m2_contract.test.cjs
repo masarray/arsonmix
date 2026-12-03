@@ -8373,14 +8373,23 @@ test("LIVE-OPS accepted fader repaints a stale range, cap and readout without em
  const html=read("site/preview-v2/index.html");
  const start=html.indexOf("function syncFaderVisual("),end=html.indexOf("\nfunction setDensity",start);
  assert.ok(start>=0&&end>start);
- const range={value:"-60"},lcd={textContent:""},db={textContent:""},css=new Map();
- const box={style:{setProperty:(k,v)=>css.set(k,v)}};
+ let writes=0,calculations=0;
+ const field=(initial,key)=>{let value=initial;return {get [key](){return value;},set [key](v){writes++;value=v;}};};
+ const range=field("-60","value"),lcd=field("","textContent"),db=field("","textContent"),css=new Map();
+ const box={style:{getPropertyValue:k=>css.get(k)||"",setProperty:(k,v)=>{writes++;css.set(k,v);}}};
  const root={querySelector:s=>({"input.fader":range,".fader-readout":lcd,".fader-box":box,".db-value":db})[s]};
  const vm=require("node:vm");
- const context={document:{querySelector:()=>root},sofEnabled:false,formatDb:v=>String(v),faderPercent:v=>v+60};
+ const context={document:{querySelector:()=>root},sofEnabled:false,formatDb:v=>String(v),faderPercent:v=>{calculations++;return v+60;}};
  vm.runInNewContext(html.slice(start,end)+"\nsyncFaderVisual({id:1,level:-9});",context);
  assert.equal(range.value,"-9");assert.equal(lcd.textContent,"-9 dB");
  assert.equal(db.textContent,"-9");assert.equal(css.get("--fader-y"),"49%");
+ assert.equal(writes,7);assert.equal(calculations,1);
+ for(let i=0;i<120;i++)context.syncFaderVisual({id:1,level:-9});
+ assert.equal(writes,7,"steady readback must not mutate mounted DOM");
+ assert.equal(calculations,121,"one fader projection per call");
+ lcd.textContent="stale";const before=writes;
+ context.syncFaderVisual({id:1,level:-9});
+ assert.equal(lcd.textContent,"-9 dB");assert.equal(writes,before+1,"repair only stale field");
 });
 
 test("P0-B unsafe live topology requests explain the explicit safe fallback",()=>{

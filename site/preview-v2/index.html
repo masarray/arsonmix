@@ -963,11 +963,16 @@ function syncFaderVisual(t,element,previewDb){
  const range=root.querySelector('input.fader');
  if(range&&Number.isFinite(v)&&Math.abs(Number(range.value)-v)>.049)range.value=String(v);
  const readout=root.querySelector('.fader-readout');
- if(readout)readout.textContent=(isSend?'SEND ':'')+value+' dB';
+ const label=(isSend?'SEND ':'')+value+' dB';
+ if(readout&&readout.textContent!==label)readout.textContent=label;
  const box=root.querySelector('.fader-box');
- if(box?.style?.setProperty){box.style.setProperty('--fader-fill',faderPercent(v,isSend)+'%');box.style.setProperty('--fader-lit',String(faderPercent(v,isSend)/100));box.style.setProperty('--fader-frac',String(faderPercent(v,isSend)/100));box.style.setProperty('--fader-y',(100-faderPercent(v,isSend))+'%');}
- const db=root.querySelector('.db-value');
- if(db)db.textContent=(isSend?'S ':'')+value;
+ if(box?.style?.setProperty){
+  const pct=faderPercent(v,isSend),fraction=String(pct/100);
+  const set=(key,next)=>{if(box.style.getPropertyValue?.(key)!==next)box.style.setProperty(key,next);};
+  set('--fader-fill',pct+'%');set('--fader-lit',fraction);set('--fader-frac',fraction);set('--fader-y',(100-pct)+'%');
+ }
+ const db=root.querySelector('.db-value'),dbLabel=(isSend?'S ':'')+value;
+ if(db&&db.textContent!==dbLabel)db.textContent=dbLabel;
 }
 function faderVisualNeedsSync(t){
  const root=document.querySelector('.strip[data-id="'+t.id+'"]');
@@ -1703,7 +1708,23 @@ function wireJackRect(button){
  const dot=button.querySelector?.(button.classList.contains('wire-node-out')?'.wire-pin':'.wire-arrow');
  return dot?.getBoundingClientRect?.()||null;
 }
-/* One pair of short MAIN-colored stubs is a projection of ONE real edgeId. */
+// A CSS-zoomed SVG can have a different client origin from its bounding rect.
+ // Use the same matrix the browser uses to project path points. One inverse
+ // per geometry pass; plain rect fallback only for non-browser test doubles.
+ function wireClientMapper(svg,bounds){
+  if(typeof svg.getScreenCTM!=='function')return (x,y)=>[x-bounds.left,y-bounds.top];
+  const m=svg.getScreenCTM();
+  if(!m)return null;
+  const inv=m.inverse();
+  if(![inv.a,inv.b,inv.c,inv.d,inv.e,inv.f].every(Number.isFinite))return null;
+  return (x,y)=>[inv.a*x+inv.c*y+inv.e,inv.b*x+inv.d*y+inv.f];
+ }
+ function wireJackPoint(map,rect){return map(rect.left+rect.width*.5,rect.top+rect.height*.5);}
+ function syncWireViewBox(svg,bounds){
+  const value='0 0 '+bounds.width+' '+bounds.height;
+  if(svg.getAttribute?.('viewBox')!==value)svg.setAttribute('viewBox',value);
+ }
+ /* One pair of short MAIN-colored stubs is a projection of ONE real edgeId. */
 /* One accepted CH→MAIN edge is represented by two local cable fragments.
    Physical coordinates are measured from actual sockets; never connect strips
    with a long SVG crossing banks or alter the audio graph. */
@@ -1733,8 +1754,10 @@ function paintMainWireFragment(strip,edge,isMain){
  }
  const bounds=layer.getBoundingClientRect();
  if(!bounds.width||!bounds.height){layer.remove();return;}
- const x=pin.left+pin.width/2-bounds.left;
- const y=pin.top+pin.height/2-bounds.top;
+ syncWireViewBox(layer,bounds);
+ const map=wireClientMapper(layer,bounds);
+ if(!map){layer.remove();return;}
+ const [x,y]=wireJackPoint(map,pin);
  const lower=bounds.height-2;
  const dx=Math.min(8,Math.max(3,bounds.width*.07));
  const start=isMain?[x+dx,lower]:[x,y];
@@ -1750,7 +1773,6 @@ function paintMainWireFragment(strip,edge,isMain){
  const sig=edge.id+':'+bounds.width.toFixed(1)+':'+bounds.height.toFixed(1)+':'+path;
  if(layer.dataset.geometry===sig)return;
  layer.dataset.geometry=sig;layer.dataset.edgeId=String(edge.id);
- layer.setAttribute('viewBox','0 0 '+bounds.width+' '+bounds.height);
  const p=(className,d)=>'<path class="'+className+'" d="'+d+'"/>';
  layer.innerHTML=p('wire-main-shadow',path)+p('wire-main-jacket',path)+
   p('wire-main-sheen',path)+
@@ -1846,7 +1868,8 @@ function renderWireRouting(){
  const wireBay=viewport.querySelector('.strip .send-section')?.getBoundingClientRect?.();
  if(vp&&wireBay&&vp.height>0){
   const scale=svg.clientHeight/vp.height;
-  svg.style.clipPath='inset('+Math.max(0,(wireBay.top-vp.top)*scale)+'px 0px '+Math.max(0,(vp.bottom-wireBay.bottom)*scale)+'px 0px)';
+  const clip='inset('+Math.max(0,(wireBay.top-vp.top)*scale)+'px 0px '+Math.max(0,(vp.bottom-wireBay.bottom)*scale)+'px 0px)';
+  if(svg.style.clipPath!==clip)svg.style.clipPath=clip;
  }
  const fromEl=viewport.querySelector?.('.strip[data-id="'+source.id+'"] .wire-node-out');
  const from=wireJackRect(fromEl);
@@ -1854,12 +1877,14 @@ function renderWireRouting(){
  const bankIn=viewport.querySelector?.('#tracks .strip .wire-node-in');
  const bankRect=wireJackRect(bankIn);
  if(!vp||!vp.width||!vp.height||(!visibleSource&&!bankRect?.width)){svg.innerHTML='';syncVisibleWireDots(svg);return;}
- svg.setAttribute('viewBox','0 0 '+vp.width+' '+vp.height);
+ syncWireViewBox(svg,vp);
+ const map=wireClientMapper(svg,vp);
+ if(!map){svg.replaceChildren();syncVisibleWireDots(svg);return;}
  // An off-bank SOURCE enters via the left patch-bay boundary. This is a
  // labelled portal, never a fabricated channel position across unseen banks.
  const anchor=visibleSource?from:bankRect;
- const x0=visibleSource?from.left-vp.left+from.width/2:12;
- const y0=anchor.top-vp.top+anchor.height*.5;
+ const [anchorX,y0]=wireJackPoint(map,anchor);
+ const x0=visibleSource?anchorX:12;
  const well=(visibleSource?fromEl:bankIn).closest?.('.send-section')?.getBoundingClientRect?.();
  const sagLimit=wireSagClearance(anchor,well);
  const paths=[];
@@ -1879,9 +1904,8 @@ function renderWireRouting(){
   // An off-bank source starts at the left patch-bay portal. Never fake a
   // hidden strip position or suppress a real incoming signal cable.
   const offBank=!fromRect?.width;
-  const xb=toRect.left-vp.left+toRect.width*.5,yb=toRect.top-vp.top+toRect.height*.5;
-  const xa=offBank?11:fromRect.left-vp.left+fromRect.width*.5;
-  const ya=offBank?yb+Math.min(9,offBankIncoming++*3):fromRect.top-vp.top+fromRect.height*.5;
+  const [xb,yb]=wireJackPoint(map,toRect);
+  const [xa,ya]=offBank?[11,yb+Math.min(9,offBankIncoming++*3)]:wireJackPoint(map,fromRect);
   const senderBay=fromNode?.closest?.('.send-section')?.getBoundingClientRect?.();
   const rise=offBank?wireSagClearance(toRect,toNode.closest?.('.send-section')?.getBoundingClientRect?.()):
     wireSagClearance(fromRect,senderBay);
@@ -1908,7 +1932,7 @@ function renderWireRouting(){
   if(!dest)continue;
   const rect=wireJackRect(viewport.querySelector?.('.strip[data-id="'+dest.id+'"] .wire-node-in'));
   if(!rect||!rect.width)continue;
-  const x1=rect.left-vp.left+rect.width/2,y1=rect.top-vp.top+rect.height/2;
+  const [x1,y1]=wireJackPoint(map,rect);
   const d=wirePathFor(edge,x0,visibleSource?y0:y1,x1,y1,sagLimit),color=source.color||'#93e5b4';
   paths.push('<path class="wire-outgoing-shadow" data-cable-key="'+wireCableKey(edge)+'" d="'+d+'" stroke="#06151b" stroke-width="'+(edge.preview?4:6)+'" opacity="'+(edge.preview?'.18':'.6')+'" fill="none" stroke-linecap="round"/>'+
    '<path class="wire-outgoing-line" data-cable-key="'+wireCableKey(edge)+'" data-from="'+source.id+'" data-to="'+edge.destId+
@@ -1920,16 +1944,16 @@ function renderWireRouting(){
   paths.push('<circle class="wire-offbank-entry" cx="'+x0+'" cy="'+y0+'" r="4" fill="'+source.color+'" stroke="#c9dfe6" stroke-width="1"/>');
  }
  if(dragging){
-  let x1=Math.max(2,Math.min(vp.width-2,wireGesture.point.x-vp.left));
-  let y1=Math.max(2,Math.min(vp.height-2,wireGesture.point.y-vp.top));
+  const [pointerX,pointerY]=map(wireGesture.point.x,wireGesture.point.y);
+  let x1=Math.max(2,Math.min(vp.width-2,pointerX));
+  let y1=Math.max(2,Math.min(vp.height-2,pointerY));
   const snap=tracks.concat(master).find(t=>t.id===wireGesture.snapId);
   const rect=snap?wireJackRect(viewport.querySelector?.('.strip[data-id="'+snap.id+'"] .wire-node-in')):null;
   if(rect?.width){
    // True magnetic PREVIEW: if the receiving ring is lit, the cable endpoint
    // visibly docks into that ring. Exiting 24px undocks immediately and
    // continues with the mouse. This never commits route state during drag.
-   x1=rect.left-vp.left+rect.width*.5;
-   y1=rect.top-vp.top+rect.height*.5;
+   [x1,y1]=wireJackPoint(map,rect);
   }
   const d=wirePathData(x0,y0,x1,y1,sagLimit);
   paths.push('<path class="wire-drag-line" d="'+d+'" stroke="#06151b" stroke-width="6" opacity=".25" fill="none" stroke-linecap="round"/>'+
