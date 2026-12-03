@@ -3824,7 +3824,7 @@ test("native Windows operator can explicitly patch first physical input, arm and
  const main=read("src/Main.cpp");
  const engine=read("src/LiveAudioEngine.h");
  assert.match(js,/AUDIO \/ SAFETY/);
- assert.match(js,/function openNativeAudioIO\(trigger=null,startup=false\)/);
+ assert.match(js,/function openNativeAudioIO\(trigger=null,startup=false,recovery=false\)/);
  assert.match(js,/action:"audioDeviceInventory"/);
  assert.match(read("web/approved-device-view-model.js"),/action:"audioDeviceApply"/);
  assert.match(js,/backend\.emitEvent\("arMixAction",begun\.request\)/);
