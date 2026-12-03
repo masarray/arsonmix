@@ -9,7 +9,7 @@ $root = (Resolve-Path -LiteralPath $OutputDir).Path
 $manifest = Get-Content (Join-Path $root 'BUILD_PROVENANCE.json') -Raw | ConvertFrom-Json
 $exe = Join-Path $root 'ArSonMix-GUI10CH-P012-Windows-x64.exe'
 if ($manifest.sourceCommit -ne $ExpectedSha -or
-    $manifest.mixerPresentation -ne 'NATIVE_JUCE_PRIMARY__EXPLICIT_COMPATIBILITY_TOOLS' -or
+    $manifest.mixerPresentation -ne 'NATIVE_JUCE_PRIMARY__LAZY_COMPATIBILITY' -or
     (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.exeSha256) {
     throw 'NATIVE_PRIMARY_PACKAGE_IDENTITY_MISMATCH'
 }
@@ -48,6 +48,8 @@ try {
     $r = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
     if ($r.sourceCommit -ne $ExpectedSha -or $r.renderer -ne 'NATIVE_JUCE_PRIMARY' -or
         $r.nativeShowing -ne $true -or $r.legacyShowing -ne $false -or
+        $r.browserCreated -ne $false -or $r.browserReady -ne $false -or
+        $r.visibleStrips -lt 1 -or $r.logicalOnly -ne $true -or
         $r.audioDeviceOpened -ne $false -or $r.width -lt 600 -or $r.height -lt 400 -or
         (Get-Item -LiteralPath $png).Length -lt 1000) {
         throw 'NATIVE_PRIMARY_VISIBLE_SURFACE_ASSERTION_FAILED'
@@ -55,7 +57,7 @@ try {
     $r | Add-Member -NotePropertyName exeSha256 -NotePropertyValue $manifest.exeSha256 -Force
     $r | Add-Member -NotePropertyName screenshotSha256 -NotePropertyValue (Get-FileHash $png -Algorithm SHA256).Hash.ToLowerInvariant() -Force
     $r | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $receipt -Encoding utf8
-    Write-Host "NATIVE_PRIMARY_STARTUP_PASS: $ExpectedSha / $($manifest.exeSha256) / no physical audio"
+    Write-Host "NATIVE_PRIMARY_STARTUP_PASS: $ExpectedSha / $($manifest.exeSha256) / browser never constructed / populated logical workspace / no physical audio"
 } finally {
     if ($process -and !$process.HasExited) { Stop-Process -Id $process.Id -Force }
     $env:ARSONMIX_UPDATE_PROBE = $null

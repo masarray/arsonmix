@@ -511,6 +511,7 @@ public:
         freshReceipt=true;return true;
     }
     std::size_t visibleStrips()const noexcept{return strips.size();}
+    bool logicalOnly()const noexcept{return projection.logicalOnly;}
     FoldState foldState() const noexcept { return fold; }
 
     void setViewportSize(int width, int height, int scrollbarWidth) {
@@ -569,7 +570,7 @@ public:
             g.drawText("No admitted channels. Open Compatibility Tools for Audio I/O or session recovery.",message.removeFromTop(24),juce::Justification::centredLeft,true);
         }
         g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(12.f));
-        g.drawText(projection.admitted?"Native mixer qualification - "+(rackGate.pending?"FX "+rackGate.status:editor.pending?editor.status:gate.status.isNotEmpty()?gate.status:rackGate.status)+(rackGate.status.isNotEmpty()&&!rackGate.pending?" | FX "+rackGate.status:juce::String{})+(editor.status.isNotEmpty()&&!editor.pending?" | "+editor.status:juce::String{}):"No admitted ChannelId graph - read-only",getLocalBounds().removeFromTop(commandHeight).withTrimmedLeft(500),juce::Justification::centredLeft,true);
+        g.drawText(projection.admitted?"Native mixer qualification - "+(rackGate.pending?"FX "+rackGate.status:editor.pending?editor.status:gate.status.isNotEmpty()?gate.status:rackGate.status)+(rackGate.status.isNotEmpty()&&!rackGate.pending?" | FX "+rackGate.status:juce::String{})+(editor.status.isNotEmpty()&&!editor.pending?" | "+editor.status:juce::String{}):projection.logicalOnly?"Offline workspace - read-only / no PCM":"No admitted ChannelId graph - read-only",getLocalBounds().removeFromTop(commandHeight).withTrimmedLeft(500),juce::Justification::centredLeft,true);
         g.drawText(fileGate.status.isNotEmpty()?fileGate.status:juce::String("Native mixer FIELD - device and session setup in Compatibility Tools"),getLocalBounds().removeFromBottom(statusHeight).reduced(4,1),juce::Justification::centredLeft,true);
     }
     void visibilityChanged()override{if(!isShowing()){dismissFxPicker();cancelWireDraft();stopTimer();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;}}
@@ -861,7 +862,7 @@ private:
         prev.setEnabled(page>0);next.setEnabled((page+1)*cap<count);
         sofButton.setEnabled(selectedEdge!=0);sofButton.setButtonText(sof?"SOF ON":"SOF");
         applyLayout(motion.at(now()));
-        const auto statusKey=juce::String(projection.admitted?"admitted":"unadmitted")+"|"+gate.status+"|"+rackGate.status+"|"+editor.status+"|"+fileGate.status;
+        const auto statusKey=juce::String(projection.admitted?"admitted":projection.logicalOnly?"offline":"unadmitted")+"|"+gate.status+"|"+rackGate.status+"|"+editor.status+"|"+fileGate.status;
         if(paintedStatus!=statusKey){paintedStatus=statusKey;repaint(0,0,getWidth(),commandHeight);repaint(0,getHeight()-statusHeight,getWidth(),statusHeight);}
         const bool empty=strips.empty();
         if(empty!=paintedEmpty){paintedEmpty=empty;repaint();}

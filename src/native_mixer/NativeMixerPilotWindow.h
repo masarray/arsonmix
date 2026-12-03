@@ -34,6 +34,8 @@ public:
     bool ack(const juce::var& a){return bank.acceptAck(a);}
     void setFxCatalogReader(std::function<juce::var()> reader){bank.readFxCatalog=std::move(reader);}
     bool bankShowing()const{return bank.isShowing();}
+    std::size_t visibleStrips()const{return bank.visibleStrips();}
+    bool logicalOnly()const{return bank.logicalOnly();}
 private:
     void layoutViewport(){bank.setViewportSize(viewport.getWidth(),viewport.getHeight(),viewport.getScrollBarThickness());}
     NativeMixerBank bank;
@@ -61,15 +63,15 @@ private:
 // One real top-level ConsoleWindow remains the owner of dialogs, editors,
 // audio/session lifecycle and browser compatibility tools. Exactly one
 // mixer surface is visible; switching never creates a second engine.
-// Initially allow the existing WebView handshake BEHIND the startup splash;
-// primary presentation is selected before stage 2 dismisses that splash.
+// Native is selected before attaching the top-level peer. Compatibility
+// is created lazily by the host only on an explicit operator request.
 class NativeMixerHostSurface final:public juce::Component {
 public:
     NativeMixerHostSurface(juce::Component& compatibility,std::function<void(juce::var)> dispatch,
                            juce::File preferences={}):
         legacy(compatibility),native(std::move(dispatch),std::move(preferences)){
         setOpaque(true);
-        addAndMakeVisible(legacy);addChildComponent(native);
+        addChildComponent(legacy);legacy.setVisible(false);addChildComponent(native);
         for(auto* button:{&mode,&stop}){
             addChildComponent(*button);
             button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));

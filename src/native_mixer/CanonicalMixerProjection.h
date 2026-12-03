@@ -55,7 +55,7 @@ struct ChannelView {
 struct EdgeView {std::uint64_t id=0,from=0,to=0;double gain=0;bool primary=false,enabled=false,sendEnabled=true;juce::String tap;bool operator==(const EdgeView&)const=default;};
 struct MixerProjection {
     std::uint64_t epoch=0,revision=0,roster=0,workspace=0,main=0;
-    bool admitted=false,mainAvailable=false,pflAvailable=false,pflSettled=false;
+    bool admitted=false,logicalOnly=false,mainAvailable=false,pflAvailable=false,pflSettled=false;
     std::optional<bool> globalFxBypassed;
     std::uint64_t legacyRevision=0,pflRequested=0,pflApplied=0;
     std::unordered_set<std::uint64_t> pflEligible;
@@ -79,14 +79,25 @@ struct MixerProjection {
     static std::optional<MixerProjection> read(const juce::var& s){
         if(!s.getProperty("schemaVersion",{}).isInt()||s.getProperty("schemaVersion",{})!=juce::var(6))return {};
         auto g=s.getProperty("graph",{}),d=s.getProperty("device",{}),caps=g.getProperty("capabilities",{});
-        auto e=decimalId(d.getProperty("epoch",{})),r=decimalId(g.getProperty("revision",{}),true),
+        // Display the actual saved/empty logical document while physical
+        // callback ownership is absent. It must NEVER grant live control.
+        const auto logical=s.getProperty("logicalMixer",{});
+        const bool offline=caps.getProperty("callbackOwnsChannelIds",{})!=juce::var(true)&&
+            logical.getProperty("schema",{})==juce::var("arsonmix.native.logical-mixer.v1")&&
+            logical.getProperty("authority",{})==juce::var("LOGICAL_ONLY")&&
+            logical.getProperty("physicalOutputAdmitted",{})==juce::var(false)&&
+            logical.getProperty("outputArmed",{})==juce::var(false)&&
+            logical.getProperty("readOnly",{})==juce::var(false);
+        if(offline){g=logical.getProperty("graph",{});caps=g.getProperty("capabilities",{});}
+        auto e=offline?std::optional<std::uint64_t>(0):decimalId(d.getProperty("epoch",{})),r=decimalId(g.getProperty("revision",{}),true),
              rr=decimalId(g.getProperty("rosterRevision",{}),true),w=decimalId(s.getProperty("workspaceGeneration",{}),true),
              mainId=decimalId(g.getProperty("mainChannelId",{}));
         const auto rows=g.getProperty("channels",{}),edges=g.getProperty("edges",{}),operations=caps.getProperty("supportedOps",{});
         if(!e||!r||!rr||!w||!mainId||!rows.isArray()||!edges.isArray()||!operations.isArray()||
            rows.getArray()->size()>1024||edges.getArray()->size()>16384)return {};
         MixerProjection p;p.epoch=*e;p.revision=*r;p.roster=*rr;p.workspace=*w;p.main=*mainId;
-        p.admitted=caps.getProperty("callbackOwnsChannelIds",{})==juce::var(true)&&
+        p.logicalOnly=offline;
+        p.admitted=!offline&&caps.getProperty("callbackOwnsChannelIds",{})==juce::var(true)&&
             s.getProperty("retainedOfflineFxPending",false)!=juce::var(true)&&
             s.getProperty("nativeShowBusy",false)!=juce::var(true);
         const auto global=s.getProperty("globalFxBypassed",{});
@@ -94,7 +105,7 @@ struct MixerProjection {
         for(const auto& op:*operations.getArray())if(op.isString())p.ops.addIfNotAlreadyThere(op.toString());
         auto telemetry=s.getProperty("telemetry",{});
         // Only matching graph-revision meters are meaningful.
-        const auto meters=telemetry.getProperty("channelMeterGraphRevision",{})==g.getProperty("revision",{})?
+        const auto meters=!offline&&telemetry.getProperty("channelMeterGraphRevision",{})==g.getProperty("revision",{})?
             telemetry.getProperty("channelMeterRmsPeak",{}):juce::var{};
         std::unordered_set<std::uint64_t> ids,edgeIds;
         for(const auto& row:*rows.getArray()){
@@ -110,7 +121,7 @@ struct MixerProjection {
             if(c.known){c.db=float(*db);c.pan=float(*pan);c.mute=bool(mute);c.solo=bool(solo);}
             c.inputGain=finiteNumber(ctl.getProperty("inputGainDb",{}));c.wireGain=finiteNumber(ctl.getProperty("wireSumGainDb",{}));
             const auto source=row.getProperty("source",{});
-            c.source=source.isObject()?source.getProperty("label",source.getProperty("kind","")).toString():juce::String{};
+            c.source=offline?"None":source.isObject()?source.getProperty("label",source.getProperty("kind","")).toString():juce::String{};
             const auto inserts=row.getProperty("inserts",{});if(!inserts.isArray()||inserts.getArray()->size()>8)return {};
             const auto rack = row.getProperty("fxRackBypassed", {});
             if (rack.isBool()) c.rackBypassed = bool(rack);
@@ -140,7 +151,7 @@ struct MixerProjection {
             auto gain=finiteNumber(x.getProperty("gainLinear",{}));
             if(!id||!a||!b||!gain||*gain<0||*gain>4||*a==*b||!ids.count(*a)||!ids.count(*b)||!edgeIds.insert(*id).second)return {};
             if(!x.getProperty("primaryOutput",{}).isBool()||!x.getProperty("enabled",{}).isBool())return {};
-            const auto tap=x.getProperty("tap","").toString();
+            const auto tap=x.getProperty(offline?"tapStage":"tap","").toString();
             const auto send=x.getProperty("sendEnabled",{});
             if((tap!="PRE_FADER"&&tap!="POST_FADER")||!send.isBool())return {};
             p.edges.push_back({*id,*a,*b,*gain,bool(x.getProperty("primaryOutput",{})),bool(x.getProperty("enabled",{})),bool(send),tap});

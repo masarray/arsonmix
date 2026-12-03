@@ -356,6 +356,42 @@ public:
     void pageFinishedLoading (const juce::String&) override {}
 };
 
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+// The native mixer must not allocate a browser or touch its profile on cold
+// launch. Compatibility is an explicit legacy tool, not a startup dependency.
+class LazyMixerBrowser final : public juce::Component {
+public:
+    explicit LazyMixerBrowser(std::function<juce::WebBrowserComponent::Options()> options)
+        : factory(std::move(options)) {}
+    bool loaded=false;
+    std::function<void(const juce::String&,const juce::var&)> onNativeEvent;
+    bool created() const noexcept { return inner!=nullptr; }
+    bool openCompatibility(){
+        if(inner)return true;
+        try {
+            const auto options=factory();
+            if(!juce::WebBrowserComponent::areOptionsSupported(options))return false;
+            inner=std::make_unique<Browser>(options);
+            addAndMakeVisible(*inner);
+            resized();
+            inner->goToURL(juce::WebBrowserComponent::getResourceProviderRoot());
+            return true;
+        } catch(...) { inner.reset();loaded=false;return false; }
+    }
+    void resized() override {
+        if(inner){inner->loaded=loaded;inner->setBounds(getLocalBounds());inner->resized();}
+    }
+    void paint(juce::Graphics& g) override {g.fillAll(juce::Colour(0xff101921));}
+    void emitEventIfBrowserIsVisible(const juce::String& event,const juce::var& payload){
+        if(inner&&loaded)inner->emitEventIfBrowserIsVisible(event,payload);
+        if(onNativeEvent)onNativeEvent(event,payload);
+    }
+private:
+    std::function<juce::WebBrowserComponent::Options()> factory;
+    std::unique_ptr<Browser> inner;
+};
+#endif
+
 class PluginEditorWindow final : public juce::DocumentWindow
 {
 public:
@@ -873,7 +909,11 @@ public:
           presets_ (settingsDirectory().getChildFile ("presets"), settingsDirectory()),
           onStartupStage_ (std::move (onStartupStage)),
           onUpdateCenter_ (std::move (onUpdateCenter)),
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+          browser_ ([this]{return webViewOptions()
+#else
           browser_ (webViewOptions()
+#endif
               .withNativeIntegrationEnabled()
               .withEventListener ("arMixGuiReady", [this] (juce::var ready)
               {
@@ -909,7 +949,12 @@ public:
                               safe->browser_.resized();
                       });
                   browser_.repaint();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                  // Compatibility readiness must not restart splash/device startup.
+                  emitCatalog();emitChain();emitApprovedNativeSnapshot();
+#else
                   if (onStartupStage_) onStartupStage_ (1);
+#endif
               })
               .withEventListener ("arMixAudioSetupPresented", [this] (juce::var) {
                   // Presentation acknowledgement only; no device or audio mutation.
@@ -1004,7 +1049,12 @@ public:
                       : "https://github.com/masarray/arsonmix";
                   juce::URL (source).launchInDefaultBrowser();
               })
-              .withResourceProvider (assetFor))
+              .withResourceProvider (assetFor)
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+              ;})
+#else
+              )
+#endif
     {
         settingsDirectory().createDirectory();
         // Original native event publisher remains UNIQUE. Broadcast only
@@ -1072,7 +1122,10 @@ public:
             armix::hotkey::Mapping mapping;mapping.operation="PANIC_MUTE";fireNativeHotkey(mapping);
         };
         nativeMixerHost_->onModeChanged=[this](bool native){nativeMixerPresentationChanged(native);};
+        // Select before attaching to the visible top-level peer.
+        nativeMixerHost_->showNative(true);
         setContentNonOwned(nativeMixerHost_.get(),false);
+        setName("ArSonMix - Native SVG / JUCE FIELD");
 #else
         setContentNonOwned (&browser_, false);
 #endif
@@ -1094,7 +1147,9 @@ public:
         // Begin WebView navigation BEFORE any synchronous JUCE driver setup.
         // Device startup on cold PCs otherwise blocks the very first GUI.
         webViewStartupTick_ = juce::Time::getMillisecondCounter();
+#if !defined(ARMIX_NATIVE_MIXER_PRIMARY)
         browser_.goToURL (juce::WebBrowserComponent::getResourceProviderRoot());
+#endif
         startTimerHz (12);
         // The existing 12Hz message-thread tick starts the audio engine after
         // an authenticated GUI handshake and initial compositor paint.
@@ -1429,7 +1484,11 @@ private:
     armix::storage::BuiltInFxUserPresetStore builtinFxUserPresets_{settingsDirectory()};
     std::function<void(int)> onStartupStage_;
     std::function<juce::var(const juce::var&)> onUpdateCenter_;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    LazyMixerBrowser browser_;
+#else
     Browser browser_;
+#endif
 #if defined(ARMIX_NATIVE_MIXER_PILOT)
     std::unique_ptr<armix::native_mixer::NativeMixerPilotWindow> nativeMixerPilot_;
     bool nativeMixerPilotOffered_=false;
@@ -1441,6 +1500,11 @@ private:
             if(!operatorFullscreen_)setTitleBarHeight(31);
             consoleSubscribed_=true; // native subscriber, not a browser dependency
         }else{
+            if(!browser_.openCompatibility()){
+                nativeMixerHost_->showNative(true);
+                nativeMixerHost_->notice("Compatibility browser unavailable - native mixer remains active",true);
+                return;
+            }
             ribbonChromeActive_=false;lastRibbonWindowState_=-1;
             playerWindowCapabilityPublished_=false;
             if(browser_.isShowing())browser_.resized();
@@ -1460,8 +1524,13 @@ private:
     bool verifyNativeStartupProbe(){
         // Use the same presentation branch as normal double-click startup.
         // No synthetic graph and no physical device open in the health probe.
-        if(!nativeMixerHost_||!nativeMixerHost_->nativeActive()||browser_.isShowing()||
+        if(!nativeMixerHost_||!nativeMixerHost_->nativeActive()||browser_.isShowing()||browser_.created()||
            !isShowing()||engine_.devices().getCurrentAudioDevice()!=nullptr)return false;
+        // Actual canonical, logical-only session readback, never a synthetic
+        // fixture or claimed PCM admission. The startup raster must show it.
+        nativeMixerHost_->nativeSurface().snapshot(approvedNativeSnapshot());
+        const auto strips=nativeMixerHost_->nativeSurface().visibleStrips();
+        if(strips==0)return false;
         const auto path=juce::SystemStats::getEnvironmentVariable("ARMIX_NATIVE_STARTUP_EVIDENCE",{});
         if(path.isEmpty())return true; // existing updater health probe
         const juce::File dir(path);
@@ -1477,6 +1546,10 @@ private:
         result->setProperty("renderer","NATIVE_JUCE_PRIMARY");
         result->setProperty("nativeShowing",nativeMixerHost_->nativeActive());
         result->setProperty("legacyShowing",browser_.isShowing());
+        result->setProperty("browserCreated",browser_.created());
+        result->setProperty("browserReady",browser_.loaded);
+        result->setProperty("visibleStrips",static_cast<int>(strips));
+        result->setProperty("logicalOnly",nativeMixerHost_->nativeSurface().logicalOnly());
         result->setProperty("audioDeviceOpened",false);
         result->setProperty("width",image.getWidth());result->setProperty("height",image.getHeight());
         return dir.getChildFile("native-startup.json").replaceWithText(juce::JSON::toString(juce::var(result.release()),true));
@@ -4448,9 +4521,16 @@ private:
 #endif
         if (browser_.loaded) browser_.emitEventIfBrowserIsVisible("arMixNativeFxPowerAck", ack);
     }
+    bool mixerPresentationReady() {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        return nativeMixerTarget()!=nullptr || browser_.loaded;
+#else
+        return browser_.loaded;
+#endif
+    }
     void emitApprovedNativeSnapshot()
     {
-        if (consoleSubscribed_ && browser_.loaded){
+        if (consoleSubscribed_ && mixerPresentationReady()){
             const auto snapshot=approvedNativeSnapshot();
             if(midi_.active())midi_.observe(snapshot,engine_,midiActionOptions());
             browser_.emitEventIfBrowserIsVisible("arMixConsoleSnapshot",snapshot);
@@ -17324,7 +17404,19 @@ private:
         {
             webViewPeerWarmed_ = true;
             setVisible (true);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(!presentNativeMixerPrimary()){
+                diagnostics_.record("NATIVE_MIXER_PRIMARY_FAILED","Native surface did not become visible");
+                stopTimer();engine_.stop();setEnabled(false);
+                if(onStartupStage_)onStartupStage_(3);
+                return;
+            }
+            consoleSubscribed_=true;
+            guiReadyTick_=juce::Time::getMillisecondCounter();
+            if(onStartupStage_)onStartupStage_(1);
+#else
             browser_.resized(); // first visible HWND, not its pre-splash size
+#endif
         }
         publishRibbonWindowState();
         // Startup navigation may have queried while the WebView was hidden.
@@ -17333,6 +17425,7 @@ private:
             publishPlayerWindowState();
         // Existing message-thread 12 Hz timer: no extra worker or DSP work.
         // Never allow a hidden broken GUI to continue unattended audio.
+#if !defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if (!browser_.loaded && !webViewStartupNoticeSent_ &&
             juce::Time::getMillisecondCounter() - webViewStartupTick_ > 25000u)
         {
@@ -17351,6 +17444,7 @@ private:
                 writeStartupDiagnostic("WEBVIEW_GUI_READY_TIMEOUT");
             return;
         }
+#endif
         // Health probes verify WebView/native readiness without opening any
         // audio device, restoring plugins or writing a replacement .smix.
         if (updaterProbeMode_ && audioEngineStarted_)
@@ -17359,7 +17453,7 @@ private:
         // existing timer; never add a worker or poll the audio callback.
         if (!audioEngineStarted_)
         {
-            if (!browser_.loaded || mixerSessionWorker_.busy() || logicalVendorEditor_ ||
+            if (!mixerPresentationReady() || mixerSessionWorker_.busy() || logicalVendorEditor_ ||
                 juce::Time::getMillisecondCounter() - guiReadyTick_ < 150u)
                 return;
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
@@ -17370,7 +17464,7 @@ private:
                 stopTimer();engine_.stop();setEnabled(false);
                 if(onStartupStage_)onStartupStage_(3);
                 if(updaterProbeMode_)juce::JUCEApplication::getInstance()->systemRequestedQuit();
-                else showWebViewStartupError("Native mixer primary presentation failed. No audio started.");
+                else showRecoveryNotice("Native mixer startup failed","Native JUCE presentation failed. No audio started.","Close",{},[](bool){juce::JUCEApplication::getInstance()->systemRequestedQuit();});
                 return;
             }
 #endif
@@ -17483,7 +17577,7 @@ private:
         }
         // Do not clear the marker as soon as constructors return: Waves and
         // other VST3 vendors may crash in their first audio callbacks.
-        if(startupFxGuard_ && !startupIsolatedRestorePending_ && browser_.loaded &&
+        if(startupFxGuard_ && !startupIsolatedRestorePending_ && mixerPresentationReady() &&
            juce::Time::getMillisecondCounter()-startupFxGuardTick_>=15000u) {
             if(startupFxGuard_->complete())startupFxGuard_.reset();
         }
@@ -17845,7 +17939,7 @@ private:
             diagnostics_.record ("AUDIO_HEALTH", juce::JSON::toString (makeAudioHealthRecord (state,evidence.memory), true));
         }
         servicePerformance(state);
-        if(!browser_.loaded)return; // owned Performance Monitor has its own WebView
+        if(!mixerPresentationReady())return; // native subscriber is independent of browser
 #if defined(ARMIX_NATIVE_MIXER_PILOT) && !defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if(!nativeMixerPilotOffered_&&consoleSubscribed_&&!updaterProbeMode_&&!sessionLifecycleShuttingDown_){
             nativeMixerPilotOffered_=true;
@@ -18067,6 +18161,7 @@ public:
            armix::storage::PortableWorkspace::hasManagedPayloadShape(appFolder)){
             setApplicationReturnValue(1);quit();return;
         }
+#if !defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if(!supervised && !isAutoUpdateHealthProbe() &&
            armix::storage::PortableWorkspace::launcherEnabledAt(appFolder)){
             const auto shell=juce::File::getSpecialLocation(juce::File::windowsSystemDirectory)
@@ -18083,6 +18178,7 @@ public:
                 setApplicationReturnValue(1);
             quit();return;
         }
+#endif
         // Per-user-session installer handshake. An Inno update requests the
         // ordinary JUCE quit path on the MESSAGE thread: the native mixer
         // persists accepted .smix state before the installer replaces the PE.
@@ -18158,6 +18254,9 @@ public:
             return;
         }
         startupAttempted_ = true;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        writeStartupDiagnostic("NATIVE_JUCE_STARTUP");
+#else
         writeStartupDiagnostic("WEBVIEW_PROFILE_PREFLIGHT");
         // Remain active only as a lightweight update handshake (4 Hz).
         // Do not touch audio-device selection, callback, or GUI geometry.
@@ -18189,6 +18288,10 @@ public:
             return;
         }
         writeStartupDiagnostic("WEBVIEW_AWAITING_GUI_READY");
+#endif
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        startTimer(250);
+#endif
         window_ = std::make_unique<ConsoleWindow> ([this] (int stage)
         {
             if (splash_) splash_->setStage (stage);
@@ -18439,6 +18542,9 @@ private:
 #if defined(_WIN32)
     bool smartUpdaterPortableEligible() const
     {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        return false; // development FIELD must never select canonical payload
+#endif
         const auto exe=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
         const auto dir=exe.getParentDirectory();
         return exe.getFileName().equalsIgnoreCase("ArSonMix-GUI10CH-P012-Windows-x64.exe") &&
@@ -18450,6 +18556,9 @@ private:
     }
     bool smartUpdaterInstallEligible() const
     {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        return false;
+#endif
         const auto installedExe=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
         const auto installDir=installedExe.getParentDirectory();
         return installedExe.getFileName().equalsIgnoreCase("ArSonMix.exe") &&
@@ -18459,6 +18568,9 @@ private:
     }
     void serviceSmartUpdateAcknowledgement(bool explicitReview=false)
     {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        juce::ignoreUnused(explicitReview);return;
+#endif
         // The separately running updater has already staged and SHA-checked
         // both packages. Never claim a prompt can validate publisher identity.
         if (!window_) return;
@@ -18526,6 +18638,9 @@ private:
     }
     bool launchSmartUpdater (bool applyStaged,bool checkNow=false)
     {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        juce::ignoreUnused(applyStaged,checkNow);return false;
+#endif
         if(!applyStaged)lastSmartUpdateCheckTick_=juce::Time::getMillisecondCounter();
         // Windows per-user installation only: independent updater process.
         // On normal exit, apply only a previously prepared transaction.

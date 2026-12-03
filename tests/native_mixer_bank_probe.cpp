@@ -13,12 +13,22 @@ int runBankProbe(int argc,char** argv){
     const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","globalFxBypassed":false,"device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED","LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
     auto p=MixerProjection::read(snapshot);check(p.has_value(),"canonical fixture");
     {
+        auto offline=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","graph":{"capabilities":{"callbackOwnsChannelIds":false}},"logicalMixer":{"schema":"arsonmix.native.logical-mixer.v1","authority":"LOGICAL_ONLY","physicalOutputAdmitted":false,"outputArmed":false,"readOnly":false,"graph":{"revision":"2","rosterRevision":"2","mainChannelId":"15","capabilities":{"callbackOwnsChannelIds":false,"supportedOps":["SET_FADER"]},"channels":[{"id":"1","name":"Saved Vocal","role":"INPUT","processingFormat":"MONO","primaryOutId":"15","controls":{"faderDb":-3,"pan":0,"mute":false,"solo":false},"inserts":[]},{"id":"15","name":"Main","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":true,"solo":false},"inserts":[]}],"edges":[{"edgeId":"1","from":"1","to":"15","gainLinear":1,"enabled":true,"sendEnabled":true,"primaryOutput":true,"tap":"SPLIT_PRE","tapStage":"PRE_FADER"}]}}})JSON");
+        auto q=MixerProjection::read(offline);
+        check(q&&q->logicalOnly&&!q->admitted&&q->channels.size()==2&&!q->allows(*q->find(1),"SET_FADER"),"actual logical schema read-only projection");
+        check(q->find(1)->peakL==-60&&q->edges.front().tap=="PRE_FADER","offline never invents PCM or legacy PRE tap");
+        NativeMixerBank bank;bank.setVisible(true);bank.setSize(626,866);bank.acceptSnapshot(offline);
+        check(bank.visibleStrips()==2&&bank.logicalOnly(),"offline workspace rendered as native strips");
+        offline.getProperty("logicalMixer",{}).getDynamicObject()->setProperty("outputArmed",true);
+        check(!MixerProjection::read(offline),"reject forged logical output authority");
+    }
+    {
         // Same primary host component as the Windows FIELD, no fake browser
         // state and no extra engine: exercise exclusive renderer visibility.
         juce::Component compatibility;
         NativeMixerHostSurface host(compatibility,[](auto){});
         host.setSize(1440,900);host.setVisible(true);
-        check(compatibility.isVisible()&&!host.nativeSurface().isVisible(),"startup handshake surface");
+        check(!compatibility.isVisible()&&!host.nativeSurface().isVisible(),"no compatibility surface before native selection");
         host.showNative(true);
         check(!compatibility.isVisible()&&host.nativeSurface().isVisible(),"native primary exclusive");
         juce::Button* mode=nullptr;juce::Button* panic=nullptr;
