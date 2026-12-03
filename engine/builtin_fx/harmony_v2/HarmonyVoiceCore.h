@@ -205,7 +205,8 @@ public:
                 const auto v = voice_.process(static_cast<int>(role), time_, write, mono_,
                     rolePeriod_[role], roleRatio_[role],
                     static_cast<float>(delay_), cfg.resonance,
-                    true, true, true, active);
+                    true, true, true, active, false, true, false, nullptr, false, false, true,
+                    cfg.values.mode!=Mode::legacy);
                 approach(roleGain_[role], active && v.ready ? 1.f : 0.f);
                 const float coverage = shift ? std::clamp(v.coverage,0.f,1.f) : 1.f;
                 const float voice = v.sample * roleGain_[role] * (shift ? coverage : .38f);

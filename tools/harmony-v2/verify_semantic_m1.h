@@ -32,7 +32,9 @@ inline bool verifySemanticM1(){
         const double target=source*std::exp2(semitones/12.);
         const double magnitude=amp(left,target);
         std::printf("M1 shift %.1f st -> %.2f Hz magnitude %.5f\n",double(semitones),target,magnitude);
-        if(magnitude<.035||!std::all_of(left.begin(),left.end(),[](float v){return std::isfinite(v);}))return false;
+        const double residual=amp(left,source);
+        std::printf("M1 source residual %.5f\n",residual);
+        if(magnitude<.035||(semitones!=0.f&&magnitude<2.*residual)||!std::all_of(left.begin(),left.end(),[](float v){return std::isfinite(v);}))return false;
         if(!r.prepare(rate)||!r.setControls(c))return false;
         for(int i=0;i<int(split.size());i+=127)r.process(split.data()+i,splitR.data()+i,std::min(127,int(split.size())-i));
         if(split!=left||splitR!=right)return false;
@@ -55,8 +57,8 @@ inline bool verifySemanticM1(){
     // Continuous mode changes, no non-finite output and no zero-energy tail.
     c.mode=Mode::shift;c.pitchSemitones=12;c.lowCutHz=0;c.highCutHz=15000;
     if(!r.setControls(c))return false;
-    x=original;y=original;r.process(x.data(),y.data(),int(x.size()));
-    if(amp(x,source*2)<.035||!std::all_of(x.begin(),x.end(),[](float v){return std::isfinite(v);}))return false;
+    x=tone(true);y=x;r.process(x.data(),y.data(),int(x.size()));
+    if(amp(x,source*2)<.035||amp(x,source*2)<2.*amp(x,source)||!std::all_of(x.begin(),x.end(),[](float v){return std::isfinite(v);}))return false;
     // Shift with unvoiced audio must not become a wet-only mute.
     if(!r.prepare(rate)||!r.setControls(c))return false;
     std::uint32_t random=123u;for(auto& sample:x){random=random*1664525u+1013904223u;sample=(float(random>>8)/16777216.f-.5f)*.2f;}
