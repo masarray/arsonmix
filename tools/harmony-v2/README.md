@@ -17,7 +17,7 @@ selected to support the 65 Hz source floor and .5× backing ratio at every suppo
 At repository root:
 
 ```sh
-for test in verify_scale verify_pcm verify_live; do
+for test in verify_scale verify_pcm verify_live verify_meter; do
   c++ -std=c++20 -O2 -Wall -Wextra -Werror -Iengine/builtin_fx/harmony_v2 \
     "tools/harmony-v2/$test.cpp" -o "/tmp/arsonmix-$test" &&
     "/tmp/arsonmix-$test" || exit
@@ -30,6 +30,14 @@ uses the existing native prepare/restore registry. The picker flag stays off unt
 the approved HARMONY editor, retained editor lease and parameter/telemetry binding
 are ready. The verified local PCM path covers 32–192 kHz and block partitions.
 
+The audio-owned meter collects four 10 ms peak envelopes from delayed dry PCM
+and the three actual synthesized voice stems (before shared wet processing and
+mix). A single lock-free 64-bit latest-frame mailbox exposes the completed lanes
+to the JUCE message thread. It is a display envelope, not PCM waveform capture or
+post-mix metering. Non-finite input samples are replaced with zero before storage.
+The editor must smooth this envelope and clear stale presentation on bypass or
+lease loss; it must not read renderer internals. No display is enabled yet.
+
 Remaining: JUCE executable runtime and graph/session round trip, approved waveform
-telemetry and editor, factory/user preset UX, end-to-end PDC/bypass qualification,
+editor binding, factory/user preset UX, end-to-end PDC/bypass qualification,
 Windows FIELD, vocal A/B and physical CPU/latency.

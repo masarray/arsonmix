@@ -3,6 +3,7 @@
 #include "../HarmonyPitchSynchronous.h"
 #include "HarmonyScalePlan.h"
 #include "LivePitch.h"
+#include "HarmonyMeter.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -87,11 +88,14 @@ public:
         wet_ = drive_ = width_ = lower_ = 0.f;
         upper_ = gain_ = 1.f;
         voice_.reset();
+        meter_.prepare(rate_);
         primed_ = false;
         return rate_ > 0.;
     }
 
     int latencySamples() const noexcept { return static_cast<int>(delay_); }
+
+    HarmonyMeter::Frame meterFrame() const noexcept { return meter_.frame(); }
 
     bool prepareControls(Controls c, PreparedControls& out) const noexcept
     {
@@ -133,11 +137,14 @@ public:
         constexpr std::array<float,3> pan{-.72f,.80f,-.17f};
         for (std::size_t i = 0; i < count; ++i, ++time_) {
             const auto write = static_cast<std::size_t>(time_) & (capacity - 1);
-            dryLeft_[write] = left[i];
-            dryRight_[write] = right[i];
-            mono_[write] = .5f * (left[i] + right[i]);
+            // Reject non-finite PCM before it can contaminate the delayed
+            // history, pitch detector and recursive wet filters.
+            dryLeft_[write] = std::isfinite(left[i]) ? left[i] : 0.f;
+            dryRight_[write] = std::isfinite(right[i]) ? right[i] : 0.f;
+            mono_[write] = .5f * (dryLeft_[write] + dryRight_[write]);
             if (detector) detector->push(mono_[write]);
             const auto dry = (write + capacity - delay_) & (capacity - 1);
+            meter_.observe(0,std::max(std::abs(dryLeft_[dry]),std::abs(dryRight_[dry])));
             approach(wet_, controls.values.mix);
             approach(drive_, controls.values.drive);
             approach(width_, controls.values.widener);
@@ -164,11 +171,13 @@ public:
                     true, true, true, active);
                 approach(roleGain_[role], active && v.ready ? 1.f : 0.f);
                 const float voice = v.sample * roleGain_[role] * .38f;
+                meter_.observe(role+1,voice);
                 sum[0] += voice * (1.f - width_ * pan[role]);
                 sum[1] += voice * (1.f + width_ * pan[role]);
             }
             left[i] = (dryLeft_[dry] * (1.f-wet_) + processWet(sum[0],0) * wet_) * gain_;
             right[i] = (dryRight_[dry] * (1.f-wet_) + processWet(sum[1],1) * wet_) * gain_;
+            meter_.finishSample();
         }
     }
 
@@ -185,6 +194,7 @@ private:
     }
 
     armix::harmony::PitchSynchronousVoice<capacity,3> voice_;
+    HarmonyMeter meter_;
     std::array<float,capacity> mono_{}, dryLeft_{}, dryRight_{};
     std::array<float,3> roleGain_{}, roleRatio_{}, rolePeriod_{};
     std::array<float,2> lowState_{},highState_{};

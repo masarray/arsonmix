@@ -24,6 +24,7 @@ public:
     }
     int latencySamples() const noexcept { return core_.latencySamples(); }
     float trackedHz() const noexcept { return detector_.hz(); }
+    HarmonyMeter::Frame meterFrame() const noexcept { return core_.meterFrame(); }
 
     void process(float* left,float* right,int count) noexcept
     {

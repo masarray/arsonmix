@@ -40,9 +40,12 @@ public:
                layout.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
     }
     bool isReady() const noexcept { return ready_; }
+    // UI may read the latest complete frame only, never the renderer state.
+    HarmonyMeter::Frame meterFrame() const noexcept { return meterFrame_.load(std::memory_order_relaxed); }
 
     void prepareToPlay(double rate,int frames) override
     {
+        meterFrame_.store(0,std::memory_order_relaxed);
         ready_ = renderer_.prepare(rate);
         if (ready_) {
             setRateAndBufferSizeDetails(rate,frames);
@@ -51,7 +54,10 @@ public:
         }
         setLatencySamples(ready_ ? renderer_.latencySamples() : 0);
     }
-    void releaseResources() override { ready_ = false; }
+    void releaseResources() override {
+        ready_ = false;
+        meterFrame_.store(0,std::memory_order_relaxed);
+    }
 
     void processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&) override
     {
@@ -60,6 +66,7 @@ public:
             return;
         updateControls();
         renderer_.process(buffer.getWritePointer(0),buffer.getWritePointer(1),buffer.getNumSamples());
+        meterFrame_.store(renderer_.meterFrame(),std::memory_order_relaxed);
     }
     using juce::AudioProcessor::processBlock;
 
@@ -117,6 +124,8 @@ private:
     std::array<juce::AudioParameterFloat*,specs_.size()> parameters_{};
     std::array<float,specs_.size()> last_{};
     HarmonyLiveRenderer renderer_;
+    static_assert(std::atomic<HarmonyMeter::Frame>::is_always_lock_free);
+    std::atomic<HarmonyMeter::Frame> meterFrame_{0};
     bool ready_ = false;
 };
 }
