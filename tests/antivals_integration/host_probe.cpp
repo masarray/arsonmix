@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Opt-in host evidence. Uses the actual VST3 binary and the existing native
 // Doubler, no copy of either DSP and no changes to production routing.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../../src/VstBusLayout.h"
 #include "../../engine/core/DynamicChannelFxLeaseBank.h"
 #include "../../engine/core/DynamicNativeSessionPublisher.h"
-#include "../../src/NativeFxRackArchive.h"
+#include <windows.h>
+#include <cwchar>
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -17,6 +21,17 @@ void require(bool ok,const char* s){if(!ok){std::cerr<<"FAIL "<<s<<'\n';std::exi
 using namespace armix::mixer;
 constexpr int frames=128;
 constexpr double rate=48000.;
+float valueOf(juce::AudioPluginInstance& p,const char* name){
+    for(auto* param:p.getParameters())if(param->getName(128).trim()==name)return param->getValue();
+    require(false,name);return 0;
+}
+BOOL CALLBACK findNativeChild(HWND child,LPARAM context){
+    wchar_t name[128]{};
+    if(GetClassNameW(child,name,128)&&std::wcsncmp(name,L"AntiValsEditor_",15)==0){
+        *reinterpret_cast<bool*>(context)=true;return FALSE;
+    }
+    return TRUE;
+}
 void set(juce::AudioPluginInstance& p,const char* name,float value){
     for(auto* param:p.getParameters())if(param->getName(128).trim()==name){
         param->beginChangeGesture();param->setValueNotifyingHost(value);param->endChangeGesture();
@@ -51,7 +66,10 @@ int main(int argc,char** argv){
         require(bool(editor),"JUCE editor create/reopen");
         editor->addToDesktop(0);editor->setVisible(true);
         juce::MessageManager::getInstance()->runDispatchLoopUntil(80);
-        require(editor->getWidth()>0&&editor->getHeight()>0,"editor geometry");
+        require(editor->getWidth()>0&&editor->getHeight()>0&&editor->getPeer(),"editor geometry and peer");
+        bool attached=false;
+        EnumChildWindows(static_cast<HWND>(editor->getPeer()->getNativeHandle()),findNativeChild,reinterpret_cast<LPARAM>(&attached));
+        require(attached,"actual AntiVals HWND attached inside JUCE peer");
         editor->setVisible(false);editor->removeFromDesktop();
     }
     hard(*p);
@@ -66,6 +84,7 @@ int main(int argc,char** argv){
     require(corrected>215&&corrected<225,"audible correction");
     juce::MemoryBlock state;p->getStateInformation(state);require(state.getSize()>0,"VST3 state");
     auto restored=open(formats,d);restored->setStateInformation(state.getData(),int(state.getSize()));
+    require(valueOf(*restored,"Speed")==0&&valueOf(*restored,"Amount")>.999f&&std::abs(valueOf(*restored,"Scale Mask")-float(1<<9)/4095.f)<.001f,"actual JUCE state recall");
     p->releaseResources();p=std::move(restored);
     auto doubler=std::make_unique<armix::builtin_fx::ChannelHarmonyProcessor>();
     doubler->prepareToPlay(rate,frames);require(doubler->isReady(),"native Doubler prepare");
@@ -118,5 +137,6 @@ int main(int argc,char** argv){
     int first=-1;unsigned nonzero=0;
     for(int b=0;b<64;++b){in.fill(0);if(!b)in[0]=.25f;require(render(),"rack impulse");for(int i=0;i<frames;++i)if(std::abs(l[i])+std::abs(r[i])>1e-7){if(first<0)first=b*frames+i;++nonzero;}}
     require(first==latency&&nonzero==1,"actual combined PDC impulse");
+    std::cout<<"JUCE native HWND attachment/reopen and restored parameters PASS\n";
     std::cout<<"ARSONMIX_ANTIVALS PASS corrected_hz="<<corrected<<" anti_samples="<<voice->latencySamples<<" doubler_samples="<<doubleFx->latencySamples<<" rack_samples="<<latency<<" independent_strip_samples=0 peak="<<peak<<" stereo_delta="<<stereo<<" impulse="<<first<<'\n';
 }
