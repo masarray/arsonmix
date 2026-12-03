@@ -11,7 +11,7 @@ namespace armix::native_mixer {
 struct FaderProjection {
     std::uint64_t channel=0, edge=0;
     float db=-60, meterLeft=-60, meterRight=-60;
-    bool stereo=false, main=false, available=false, clip=false;
+    bool stereo=false, main=false, available=false, clip=false, readable=false;
     juce::Colour accent{0xff72bbcc};
 };
 struct FaderIntent {
@@ -37,13 +37,13 @@ public:
         if(next.channel!=state.channel||next.edge!=state.edge||next.main!=state.main||!next.available)
             cancelGesture();
         if(!std::isfinite(next.db)) {next.db=-60;next.available=false;cancelGesture();}
-        next.db=std::clamp(next.db,-60.0f,next.edge?6.0f:10.0f);
+        next.db=std::clamp(next.db,-60.0f,next.edge?6.0f:12.0f);
         const auto old=state;
         const bool staticChange=old.main!=next.main||old.stereo!=next.stereo||old.accent!=next.accent||old.edge!=next.edge;
         state=next;
         if(staticChange){invalidateDeck();repaint();}
         else {
-            if(old.db!=state.db||old.available!=state.available||(wasDragging&&!dragging)){repaint(faderDirty());repaint(0,0,getWidth(),43);}
+            if(old.db!=state.db||old.available!=state.available||old.readable!=state.readable||(wasDragging&&!dragging)){repaint(faderDirty());repaint(0,0,getWidth(),43);}
             if(old.meterLeft!=state.meterLeft||old.meterRight!=state.meterRight) repaint(meterDirty());
             if(old.clip!=state.clip) repaint(getWidth()-30,12,24,21);
         }
@@ -68,7 +68,7 @@ public:
         art.drawImage(g,art.cap(state.main),{b.getCentreX()-13.5f,y-27,27,54});
         g.setColour(state.available?(state.main?juce::Colour(0xffddc1a1):juce::Colour(0xff79d3e3)):juce::Colour(0xff7c8589));
         g.setFont(juce::FontOptions(15.0f));
-        g.drawText(state.available?juce::String(shown,1)+" dB":"-- dB",5,6,getWidth()-35,31,juce::Justification::centred);
+        g.drawText((state.available||state.readable)?juce::String(shown,1)+" dB":"-- dB",5,6,getWidth()-35,31,juce::Justification::centred);
         g.setColour(state.clip?juce::Colour(0xffd54b42):juce::Colour(0xff57332e));
         g.drawRect(getWidth()-30,12,24,21,1);
         g.setFont(juce::FontOptions(9.0f));
@@ -153,7 +153,7 @@ private:
         g.setFont(juce::FontOptions(9.0f));
         const float scaleX=lens.getRight()-25;
         for(int db=0;db>=-60;db-=6){
-            const int y=int(std::round(bottom+(float(db)/60)*rows*14));
+            const int y=int(std::round(bottom-(1.0f+float(db)/60)*rows*14));
             const bool major=db%12==0;
             g.setColour(juce::Colour(major?0xff9ab5c0:0xff526875));
             g.drawHorizontalLine(y,scaleX,scaleX+(major?5:3));

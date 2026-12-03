@@ -9,6 +9,7 @@ on:
       - 'tests/native_mixer_fader_probe.cpp'
       - 'tests/native_mixer_layout_test.cpp'
       - 'tests/native_mixer_wire_*.cpp'
+      - 'tests/native_mixer_bank_probe.cpp'
       - 'scripts/stage_native_mixer_artwork.py'
       - '.github/workflows/native-mixer-hardware.yml'
 permissions:
@@ -59,6 +60,7 @@ jobs:
             build-native-hardware/native-hardware.png
             build-native-hardware/native-fader-panels.png
             build-native-hardware/native-wire-panels.png
+            build-native-hardware/native-mixer-bank.png
             build-native-hardware/native-fader-debug.png
             build-native-hardware/native-fader-backtrace.txt
             build-native-hardware/Testing/Temporary/LastTest.log

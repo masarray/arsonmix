@@ -9,9 +9,11 @@ static void require(bool condition,const char* message) {
 }
 int runFaderPanelProbe(int argc,char** argv);
 int runWirePanelProbe(int argc,char** argv);
+int runBankProbe(int argc,char** argv);
 int main(int argc,char** argv) {
     if(argc>2&&juce::String::fromUTF8(argv[1])=="--fader")return runFaderPanelProbe(argc-1,argv+1);
     if(argc>2&&juce::String::fromUTF8(argv[1])=="--wire")return runWirePanelProbe(argc-1,argv+1);
+    if(argc>2&&juce::String::fromUTF8(argv[1])=="--bank")return runBankProbe(argc-1,argv+1);
     juce::ScopedJuceInitialiser_GUI gui;
     try {
         HardwareArtwork assets;
