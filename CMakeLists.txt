@@ -435,20 +435,7 @@ foreach(ARMIX_LEGAL_RESOURCE IN LISTS ARMIX_LEGAL_RESOURCE_FILES)
     message(FATAL_ERROR "Missing legal BinaryData source: ${ARMIX_LEGAL_RESOURCE}")
   endif()
 endforeach()
-# Native SonKu visual pilot: always compile on this development branch, but
-# expose its live editor only with the explicit runtime environment opt-in.
-option(ARMIX_SONKU_NATIVE_GUI_PILOT "Compile native SonKu SVG/PNG editor pilot" ON)
-if(ARMIX_SONKU_NATIVE_GUI_PILOT)
-  target_compile_definitions(ARMixConsole PRIVATE ARMIX_SONKU_NATIVE_GUI_PILOT=1)
-  set(ARMIX_SONKU_NATIVE_ARTWORK
-      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_room.png"
-      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_speaker.png"
-      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_thumb.png"
-      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_knob_reference.png"
-      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_button_skin.svg")
-endif()
 juce_add_binary_data(ARMixAssets SOURCES
-    ${ARMIX_SONKU_NATIVE_ARTWORK}
     "${ARMIX_APPROVED_GUI_DIR}/index.html"
     "${ARMIX_APPROVED_GUI_DIR}/fx-window.html"
     "${ARMIX_APPROVED_GUI_DIR}/player-window.html" ${ARMIX_APPROVED_GUI_BINARIES}
@@ -642,8 +629,6 @@ target_link_libraries(ARMixConsole PRIVATE
 
 include(CTest)
 if(BUILD_TESTING)
-  add_test(NAME SonKuNativeGuiPilotSourceAndAssetContract
-      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/sonku_native_gui_pilot_contract.py")
   if(WIN32)
     include("${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime_vst3_process/targets.cmake")
   endif()

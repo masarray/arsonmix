@@ -161,7 +161,8 @@ for(let phase=359;phase>=0;phase--){paint.set(phase,35);paint.draw();assert.deep
 const scheduler=between("function canAnimate(){","function hint(s)");
 const visual=vm.runInNewContext("(function(){"+
  "let root={hidden:false,dataset:{fxState:'on'}},current={},draft={moving:true,revolutionSeconds:24,clockwise:true},drag=null,frame=null,visualAt=0,visualPhase=0,observedAt=0,pending=null,observed=0;"+
- "const window={};let document={hidden:false,addEventListener(){}};const visualReduce={matches:false,addEventListener(){}};let queue=new Map(),id=0,draws=0;"+
+ "const window={};let document={hidden:false,addEventListener(){}};const visualReduce={matches:false,addEventListener(){}};let queue=new Map(),id=0,draws=0;"+ 
+ "let compositorOrbit=null,compositorUnavailable=false,lastSpeakerPhase=null;const speakerNodes=[{},{}];"+
  "const angle=v=>((v%360)+360)%360;const drawSpeakers=()=>draws++;"+
  "const requestAnimationFrame=cb=>{queue.set(++id,cb);return id};const cancelAnimationFrame=n=>queue.delete(n);"+
  scheduler+
@@ -191,5 +192,26 @@ for(const clockwise of [true,false])for(const seconds of [0.5,12,120]){
   assert(Math.abs(advance)<=Math.abs(expected)*1.2001);
  }
 }
+// Verify the same production transform keyframes, not a second animation model.
+const orbitSource=between("function speakerTransform(p){","let lastMetadataAt=");
+const orbit=vm.runInNewContext("(function(){const angle=v=>((v%360)+360)%360;"+
+ "const sceneGeometry=__g.sceneGeometry,projectPair=__g.projectPair;"+orbitSource+
+ "return orbitKeyframes;})()",{__g:g});
+let maxError=0;
+for(const spread of [0,1,35,60,127,179,180])for(const yaw of [-180,-45,0,73,180])for(const dir of [1,-1]){
+ const frames=orbit(spread,yaw,dir);
+ for(let i=0;i<2;i++){
+  assert.equal(frames[i].length,721);assert.equal(frames[i][0].transform,frames[i][720].transform);
+  for(let k=0;k<720;k++){
+   const nums=x=>[...x.matchAll(/-?\d+(?:\.\d+)?/g)].map(m=>Number(m[0])).slice(1);
+   const a=nums(frames[i][k].transform),b=nums(frames[i][k+1].transform);
+   const p=g.projectPair(dir*(k*.5+.25),spread,yaw)[i];
+   const x=((a[0]+b[0])/200+.5)*G.sw,y=((a[1]+b[1])/200+.5)*G.sh;
+   maxError=Math.max(maxError,Math.hypot(x-p.x,y-p.y));
+  }
+ }
+}
+assert(maxError<1,"Subpixel compositor interpolation error: "+maxError);
+assert(!css.includes("body:has(#fxWindowStatus)")&&!css.includes("body:not(:has(#fxWindowStatus))"));
 assert(css.includes("width:900px")&&css.includes("width:720px"));
 console.log("PASS SonKu P9.3: approved perspective orbit, inverse drag, native power readback, draggable window, five historic + gated new default Orbit presets, compact SPACE placement");

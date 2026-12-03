@@ -210,6 +210,12 @@ def exercise(browser,out,width,height):
     accepted_snapshot(page,state,SETTINGS)
     # A true visual animation must advance BETWEEN native readbacks.
     # The old 250ms setInterval was ~4fps despite valid DSP PCM.
+    # Actual browser animation effects: both transforms run on one timeline,
+    # never animate layout or z-index. The existing depth metadata remains
+    # authoritative at each JS observation.
+    page.wait_for_function("""()=>[...document.querySelectorAll('#skMap .sk-src')].every(n=>
+      n.getAnimations().some(a=>a.effect.getKeyframes().length===721 &&
+        a.effect.getKeyframes().every(k=>typeof k.transform==='string')))""")
     vx0=editor.locator('.sk-src[data-index="0"]').get_attribute("data-visual-x")
     page.wait_for_timeout(150)
     vx1=editor.locator('.sk-src[data-index="0"]').get_attribute("data-visual-x")
@@ -225,6 +231,7 @@ def exercise(browser,out,width,height):
     page.wait_for_timeout(450)
     still_x=editor.locator('.sk-src[data-index="0"]').get_attribute("data-visual-x")
     assert freeze_x==still_x,("Bypassed PCM must freeze last speaker icon",freeze_x,still_x)
+    assert editor.locator('#skMap .sk-src').evaluate_all("els=>els.every(n=>n.getAnimations().length===0)")
     state["graph"]["channels"][0]["inserts"][0]["bypassed"]=False
     emit(page,"arMixConsoleSnapshot",state)
     page.wait_for_function("""()=>document.getElementById('mxNativeSonKu')

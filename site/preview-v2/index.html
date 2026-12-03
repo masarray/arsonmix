@@ -770,7 +770,8 @@ function displayMeterDbfs(fill,dbfs,ts,key){
  const steps=Math.max(0,Math.min(geometry.rows,
    Math.round(meterDbfsPercent(dbfs)*geometry.rows/100)));
  const litPx=Math.min(geometry.height,steps*METER_STEP_PX);
- fill.style.setProperty('--lit',(100*litPx/geometry.height)+'%');
+ const lit=(100*litPx/geometry.height)+'%';
+ if(fill.style.getPropertyValue('--lit')!==lit)fill.style.setProperty('--lit',lit);
  let peak=meterPeakHolds.get(key);
  if(!peak||steps>peak.steps){
   peak={steps,holdUntil:ts+METER_HOLD_MS,lastRelease:ts};
@@ -784,12 +785,14 @@ function displayMeterDbfs(fill,dbfs,ts,key){
  }
  const marker=lane.querySelector('.meter-peak-hold');
  if(marker){
-  marker.style.opacity=peak.steps>0?'1':'0';
+  const opacity=peak.steps>0?'1':'0';
+  if(marker.style.opacity!==opacity)marker.style.opacity=opacity;
   // A full 6x12 portrait LED, one grid cell beyond the live level.
   // Clip the SAME full-height gradient (no recomputed peak color).
   const markerRow=Math.min(geometry.rows-1,Math.max(0,peak.steps));
   const extent=(markerRow+1)*METER_STEP_PX-2;
-  marker.style.setProperty('--peak-extent',extent+'px');
+  const peakExtent=extent+'px';
+  if(marker.style.getPropertyValue('--peak-extent')!==peakExtent)marker.style.setProperty('--peak-extent',peakExtent);
  }
 }
 /* Safe read-only calibration probe: exposes pure scale math and a tiny demo

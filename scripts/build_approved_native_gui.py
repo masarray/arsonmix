@@ -398,7 +398,7 @@ body :is(#mxNativePeq,#mxNativeComp,#mxNativeDucker,#mxNativeGeq31,#mxNativeHarm
 <script defer src="assets/mixer-builtin-fx-gesture.js"></script>
 <script defer src="assets/mixer-builtin-fx-preset-bar.js"></script>
 <script defer src="assets/approved-floating-fx-bridge.js"></script>
-</head><body><output id="fxWindowStatus" role="status">Loading owned FX editor…</output>
+</head><body id="fxWindowBody"><output id="fxWindowStatus" role="status">Loading owned FX editor…</output>
 <button id="fxWindowAbort" type="button" aria-label="Close unavailable FX editor"
  aria-description="Close FX editor">×</button></body></html>
 """

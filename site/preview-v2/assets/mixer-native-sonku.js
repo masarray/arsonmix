@@ -422,6 +422,21 @@ function paintAz(phase,yaw,time){
 }
 // Two reusable projection records; DOM diagnostics run at UI cadence.
 const speakerPose=[{i:0},{i:1}];
+let compositorOrbit=null,compositorUnavailable=false;
+function speakerTransform(p){
+ const g=sceneGeometry;
+ return `translate3d(${(p.x/g.sw*100-50).toFixed(4)}%, ${(p.y/g.sh*100-50).toFixed(4)}%, 0) scale(${p.scale.toFixed(5)})`;
+}
+function orbitKeyframes(spread,yaw,direction){
+ const pair=[{i:0},{i:1}],keys=[[],[]];
+ // Half-degree samples preserve the approved projected path at all speeds.
+ // Only two transform animations, allocated on orbit configuration changes.
+ for(let k=0;k<=720;k++){
+  projectPair(direction*k*.5,spread,yaw,pair);
+  for(let i=0;i<2;i++)keys[i].push({offset:k/720,transform:speakerTransform(pair[i])});
+ }
+ return keys;
+}
 let lastMetadataAt=-Infinity;
 function drawSpeakers(time){
  const s=draft,phase=s.moving?visualPhase:s.startAzimuthDegrees,yaw=s.headYawDegrees??0;
@@ -435,8 +450,13 @@ function drawSpeakers(time){
  for(let i=0;i<2;i++){
   const p=speakerPose[i],n=speakerNodes[i],cache=speakerCache[i];
   if(changed){
-   const transform=`translate3d(${(p.x/g.sw*100-50).toFixed(4)}%, ${(p.y/g.sh*100-50).toFixed(4)}%, 0) scale(${p.scale.toFixed(5)})`;
-   if(cache.transform!==transform){n.style.transform=transform;cache.transform=transform;}
+   // In orbit the compositor owns transform; never write the same
+   // animation through the DOM at refresh rate. Keep depth ordering exact
+   // at every main-thread observation, including interactive/static poses.
+   if(!compositorOrbit){
+    const transform=speakerTransform(p);
+    if(cache.transform!==transform){n.style.transform=transform;cache.transform=transform;}
+   }
    if(cache.z!==p.z){n.style.zIndex=String(p.z);cache.z=p.z;}
   }
   if(metadataDue){
@@ -460,12 +480,55 @@ function canAnimate(){
  return !root.hidden && !document.hidden && !!current &&
   draft.moving && !drag && !visualReduce.matches && root.dataset.fxState==="on";
 }
+function stopOrbitCompositor(){
+ if(!compositorOrbit)return;
+ for(const a of compositorOrbit.animations)a.cancel();
+ compositorOrbit=null;
+ // Restore the exact inline static pose even if the last observation
+ // had identical phase. No animations survive close, bypass or drag.
+ lastSpeakerPhase=null;
+}
+function compositorPhase(orbit){
+ const time=orbit.animations[0].currentTime;
+ return typeof time==="number"&&Number.isFinite(time)?
+  angle(orbit.direction*time/orbit.duration*360):null;
+}
+function ensureOrbitCompositor(){
+ if(compositorUnavailable||!speakerNodes.every(n=>typeof n.animate==="function"))return false;
+ const direction=draft.clockwise?1:-1,duration=draft.revolutionSeconds*1000;
+ const key=[draft.stereoSpreadDegrees,draft.headYawDegrees??0,direction,duration].join("|");
+ if(compositorOrbit&&compositorOrbit.key===key&&visualAt)return true;
+ // A reset (first authoritative readback, transport ACK, reconnect) owns
+ // visualPhase. For a regular parameter edit keep the displayed phase.
+ if(compositorOrbit&&visualAt){
+  const phase=compositorPhase(compositorOrbit);
+  if(phase!==null)visualPhase=phase;
+ }
+ stopOrbitCompositor();
+ const animations=[];
+ try{
+  const keys=orbitKeyframes(draft.stereoSpreadDegrees,draft.headYawDegrees??0,direction);
+  const start=angle(direction*visualPhase)/360*duration;
+  for(let i=0;i<2;i++){
+   const a=speakerNodes[i].animate(keys[i],{duration,iterations:Infinity,easing:"linear"});
+   animations.push(a);
+   if(typeof a.updatePlaybackRate!=="function")throw Error("No continuous playback-rate support");
+   a.currentTime=start;
+  }
+  compositorOrbit={animations,direction,duration,key,rate:1,rateAt:-Infinity};
+  return true;
+ }catch{
+  for(const a of animations)a.cancel();
+  compositorUnavailable=true; // deterministic old visual path, not a retry loop
+  return false;
+ }
+}
 function syncVisualFrame(){
  if(!canAnimate()){
-  if(frame!==null){
-   cancelAnimationFrame(frame);
-   if(current&&!root.hidden&&!document.hidden)drawSpeakers();
-  }
+  const active=frame!==null||compositorOrbit!==null;
+  if(frame!==null)cancelAnimationFrame(frame);
+  stopOrbitCompositor();
+  if(active&&current&&!root.hidden&&!document.hidden)drawSpeakers();
   frame=null;visualAt=0;
  }else if(frame===null){
   visualAt=0;frame=requestAnimationFrame(animate);
@@ -473,7 +536,8 @@ function syncVisualFrame(){
 }
 function animate(time){
  frame=null;
- if(!canAnimate()){visualAt=0;return;}
+ if(!canAnimate()){stopOrbitCompositor();visualAt=0;return;}
+ const composited=ensureOrbitCompositor();
  if(visualAt){
   const probe=window.ArSonMixPerf;
   const profile=probe?.active===true;
@@ -481,8 +545,11 @@ function animate(time){
   const dt=Math.max(0,(time-visualAt)*.001);
   if(profile)probe.sample("sonku.frameInterval",dt*1000);
   const speed=(draft.clockwise?1:-1)*360/draft.revolutionSeconds;
-  visualPhase=angle(visualPhase+speed*dt);
-  if(observedAt&&!pending&&time-observedAt<=1500){
+  const presentedPhase=composited?compositorPhase(compositorOrbit):null;
+  if(presentedPhase!==null)visualPhase=presentedPhase;
+  else visualPhase=angle(visualPhase+speed*dt);
+  const fresh=observedAt&&!pending&&time-observedAt<=1500;
+  if(fresh){
    const expected=angle(observed+(time-observedAt)*.001*speed);
    const error=((expected-visualPhase+540)%360)-180;
    if(profile)probe.sample("sonku.phaseErrorDegrees",Math.abs(error));
@@ -492,7 +559,20 @@ function animate(time){
    // correction to 20% of the requested speed, so direction cannot reverse
    // or stall, even if a readback is delayed or crosses 0/360.
    const correction=error*(1-Math.exp(-dt/.32)),limit=Math.abs(speed)*.2*Math.min(dt,.08);
-   visualPhase=angle(visualPhase+Math.max(-limit,Math.min(limit,correction)));
+   if(!composited)visualPhase=angle(visualPhase+Math.max(-limit,Math.min(limit,correction)));
+   else if(time-compositorOrbit.rateAt>=125){
+    // Same bounded proportional slew, but the compositor advances the
+    // visual clock independently while main-thread work is delayed.
+    const rate=1+Math.max(-.2,Math.min(.2,error/(speed*.32)));
+    if(Math.abs(rate-compositorOrbit.rate)>=.002){
+     for(const a of compositorOrbit.animations)a.updatePlaybackRate(rate);
+     compositorOrbit.rate=rate;
+    }
+    compositorOrbit.rateAt=time;
+   }
+  }else if(composited&&compositorOrbit.rate!==1){
+   for(const a of compositorOrbit.animations)a.updatePlaybackRate(1);
+   compositorOrbit.rate=1;compositorOrbit.rateAt=time;
   }
   const drawStart=profile?performance.now():0;
   drawSpeakers(time);
@@ -826,7 +906,7 @@ $("skPreset").addEventListener("change",()=>{
  if(!p98Capable)delete scene.sceneVoicing;
  if(!send(scene))render();
 });
-$("skClose").addEventListener("click",()=>{nativePilotOpen=null;root.hidden=true;current=null;xyzCapable=false;p85Capable=false;p86Capable=false;p87Capable=false;p88Capable=false;p89Capable=false;p90Capable=false;p91p92Capable=false;p94Capable=false;p95Capable=false;p96Capable=false;p97Capable=false;p98Capable=false;p99Capable=false;musicSafeStereo=false;p8TransparentBass=false;p82MultibandRoom=false;
+$("skClose").addEventListener("click",()=>{stopOrbitCompositor();root.hidden=true;current=null;xyzCapable=false;p85Capable=false;p86Capable=false;p87Capable=false;p88Capable=false;p89Capable=false;p90Capable=false;p91p92Capable=false;p94Capable=false;p95Capable=false;p96Capable=false;p97Capable=false;p98Capable=false;p99Capable=false;musicSafeStereo=false;p8TransparentBass=false;p82MultibandRoom=false;
  cancelLiveTimer();pending=null;latest=null;readId="";readSentAt=0;dialDrag=null;
  drag=null;windowGesture=null;rangeEdits.clear();gestureStart.clear();lastLiveAt=0;
  if(clock!==null){clearInterval(clock);clock=null;}
@@ -961,6 +1041,10 @@ const signed=v=>((v+540)%360)-180;
 map.addEventListener("pointerdown",e=>{
  const node=e.target.closest(".sk-src");if(!node||e.button!==0)return;
  const az=toAzimuth(e);if(az===null)return;
+ if(draft.moving&&compositorOrbit){
+  const phase=compositorPhase(compositorOrbit);
+  if(phase!==null)visualPhase=phase;
+ }
  const source=Number(node.dataset.index),phase=draft.moving?visualPhase:draft.startAzimuthDegrees,yaw=draft.headYawDegrees??0;
  node.focus({preventScroll:true});
  drag={source,pointer:e.pointerId,starting:{...draft},moved:false,
@@ -989,16 +1073,19 @@ map.addEventListener("lostpointercapture",cancelSourceDrag);
 map.addEventListener("keydown",e=>{
  if(!e.target.closest(".sk-src")||!["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key))return;
  e.preventDefault();
+ if(draft.moving&&compositorOrbit){
+  const phase=compositorPhase(compositorOrbit);
+  if(phase!==null)visualPhase=phase;
+ }
  const phase=draft.moving?visualPhase:draft.startAzimuthDegrees;
  const delta=(e.key==="ArrowRight"||e.key==="ArrowUp"?1:-1)*(e.shiftKey?10:1);
  send({...draft,startAzimuthDegrees:signed(angle(phase+delta)),moving:false});
 });
-let nativePilotOpen=null;
 const api={
  id:ID,
  insert(target){return Boolean(window.__ARMIX_NATIVE_M2__?.insertPlugin?.(ID,target));},
- open(track,slot,skipNativePilot=false){
-  nativePilotOpen=null;
+ open(track,slot){
+  stopOrbitCompositor();
   cancelLiveTimer();pending=null;latest=null;readId="";readSentAt=0;dialDrag=null;
   observedAt=0;visualAt=0;visualPhase=0;lastLiveAt=0;
   lastSpeakerPhase=lastSpeakerSpread=lastSpeakerYaw=null;lastAzAt=lastMetadataAt=-Infinity;previousAz="";lastControlKey=null;
@@ -1012,18 +1099,6 @@ const api={
   const s=snapshot(),id=window.__ARMIX_NATIVE_M2__?.nativeIdFor?.(track);
   const fx=s?.graph?.channels?.find(x=>x.id===id)?.inserts?.[slot];
   if(native()&&(s?.admitted||s?.logical)&&fx?.catalogId===ID)current.instanceId=fx.id;
-  // Opt-in live-only native pilot; logical/offline and ordinary builds
-  // retain the existing editor. A rejected native open explicitly falls back.
-  const nativeContext=context();
-  if(!skipNativePilot&&native()&&s?.admitted&&!s?.logical&&s?.raw?.sonkuNativeGuiPilot===true&&nativeContext){
-   root.hidden=true;
-   if(clock!==null){clearInterval(clock);clock=null;}
-   if(frame!==null){cancelAnimationFrame(frame);frame=null;}
-   const requestId="sk-open-"+String(Date.now())+"-"+(++seq);
-   nativePilotOpen={requestId,track,slot,instanceId:nativeContext.instanceId};
-   backend().emitEvent("arMixAction",{action:"nativeSonKuEditorOpen",requestId,...nativeContext});
-   return;
-  }
   $("skChannel").textContent=String(track.name)+" · FX "+(slot+1);
   root.dataset.fxTrackId=String(track.id);root.dataset.fxSlot=String(slot);
   root.hidden=false;
@@ -1038,12 +1113,5 @@ const api={
  },
  close(){$("skClose").click();}
 };
-backend()?.addEventListener?.("arMixSonKuNativeOpen",reply=>{
- const p=nativePilotOpen;
- if(!p||reply?.requestId!==p.requestId||reply?.instanceId!==p.instanceId)return;
- nativePilotOpen=null;
- if(reply.ok!==true)api.open(p.track,p.slot,true);
- else current=null; // no hidden WebView polling / second editor owner
-});
 window.ArSonMixNativeSonKu=Object.freeze(api);
 })();
