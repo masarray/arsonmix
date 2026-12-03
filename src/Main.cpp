@@ -2214,9 +2214,8 @@ private:
             emitNotice(error,true);
     }
 
-    void emitCatalog()
+    juce::var canonicalFxCatalog()
     {
-        if(!browser_.loaded)return;
         auto catalog=catalog_.snapshot();
         juce::Array<juce::var> builtIns;
         for(const auto& fx:armix::builtin_fx::nativeBuiltInFx) {
@@ -2228,7 +2227,11 @@ private:
             builtIns.add(juce::var(entry.release()));
         }
         catalog.getDynamicObject()->setProperty("builtIns",juce::var(builtIns));
-        browser_.emitEventIfBrowserIsVisible("arMixCatalog",catalog);
+        return catalog;
+    }
+    void emitCatalog()
+    {
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixCatalog",canonicalFxCatalog());
     }
 
     // Every plugin insert request gets a structured result. A toast behind
@@ -17754,6 +17757,7 @@ private:
                         if(request.getProperty("action",{}).isString())onAction(request);
                         else handleApprovedNativeControl(request);
                     }, settingsDirectory().getChildFile("native-mixer-layout-v1.json"));
+                    nativeMixerPilot_->setFxCatalogReader([this]{return canonicalFxCatalog();});
                     nativeMixerPilot_->setVisible(true);
                 }catch(const std::exception& e){
                     diagnostics_.record("NATIVE_MIXER_PILOT_UNAVAILABLE",juce::String(e.what()));

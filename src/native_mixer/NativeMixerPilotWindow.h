@@ -49,6 +49,7 @@ public:
     void closeButtonPressed()override{setVisible(false);}
     void snapshot(const juce::var& s){if(isVisible())bank.acceptSnapshot(s);}
     bool ack(const juce::var& a){return bank.acceptAck(a);}
+    void setFxCatalogReader(std::function<juce::var()> reader){bank.readFxCatalog=std::move(reader);}
 private:
     void layoutViewport() {
         bank.setViewportSize(viewport.getWidth(), viewport.getHeight(), viewport.getScrollBarThickness());

@@ -32,6 +32,7 @@ inline float amplitudeDb(const juce::var& v){
 struct InsertView {
     juce::String name, instance;
     std::optional<bool> bypassed;
+    juce::String catalog;
     bool operator==(const InsertView&) const = default;
 };
 struct ChannelView {
@@ -58,6 +59,8 @@ struct MixerProjection {
     }
     bool allows(const ChannelView& c,const juce::String& op)const {
         if(!admitted||!c.known)return false;
+        if(op=="LOAD_INSERT"||op=="MOVE_INSERT"||op=="REMOVE_INSERT")
+            return (c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN"||c.role=="MAIN")&&ops.contains(op);
         if(c.id==main)return mainAvailable&&(op=="SET_FADER"||op=="SET_MUTE");
         if(op=="SET_PFL")return pflAvailable&&pflEligible.count(c.id)!=0;
         if (op == "FX_RACK_POWER" || op == "FX_SLOT_POWER")
@@ -105,7 +108,8 @@ struct MixerProjection {
                 const auto instance = fx.getProperty("id", {}); // Published ChannelId instance token.
                 c.effects.push_back({fx.getProperty("name", "").toString(),
                                      instance.isString() ? instance.toString() : juce::String{},
-                                     state.isBool() ? std::optional<bool>(bool(state)) : std::nullopt});
+                                     state.isBool() ? std::optional<bool>(bool(state)) : std::nullopt,
+                                     fx.getProperty("catalogId", "").toString()});
             }
             const auto meter=meters.getProperty(juce::Identifier(decimalText(c.id)),{});
             c.peakL=amplitudeDb(meter.getProperty("peakL",{}));c.peakR=amplitudeDb(meter.getProperty("peakR",{}));
@@ -182,12 +186,12 @@ struct MixerProjection {
 // retries, session mutation, or stale context replay. Message-thread only.
 class MixerIntentGate {
 public:
-    struct Pending {std::uint64_t epoch,workspace,roster,channel,edge,revision;juce::String id,op;juce::var value;bool ack=false;double started=0;std::uint64_t legacyRevision=0;juce::String fxInstance;std::vector<juce::String> expectedRack;};
+    struct Pending {std::uint64_t epoch,workspace,roster,channel,edge,revision;juce::String id,op;juce::var value;bool ack=false;double started=0;std::uint64_t legacyRevision=0;juce::String fxInstance;std::vector<juce::String> expectedRack;std::uint64_t destination=0;std::vector<juce::String> expectedDestination;juce::String catalog;};
     std::optional<Pending> pending;
     static bool fxPower(const juce::String& op) {
         return op == "FX_RACK_POWER" || op == "FX_SLOT_POWER";
     }
-    static bool rackEdit(const juce::String& op){return op=="MOVE_INSERT"||op=="REMOVE_INSERT";}
+    static bool rackEdit(const juce::String& op){return op=="MOVE_INSERT"||op=="REMOVE_INSERT"||op=="LOAD_INSERT";}
     static bool structural(const juce::String& op){return topology(op)||rackEdit(op);}
     static bool topology(const juce::String& op){return op=="WIRE_CONNECT"||op=="WIRE_REMOVE"||op=="WIRE_TAP"||op=="WIRE_ROUTE_ONLY"||op=="WIRE_CLEAR_PRIMARY";}
     static juce::String canonicalOp(const juce::String& op){return topology(op)?"APPLY_WIRE_TRANSACTION":op;}
@@ -223,32 +227,66 @@ public:
             return juce::var(request.release());
         }
         if(rackEdit(op)){
-            if(edge>=c->effects.size())return {};
-            const auto& insert=c->effects[std::size_t(edge)];
-            if(insert.instance.isEmpty())return {};
-            std::vector<juce::String> expected;
-            for(const auto& item:c->effects){
-                if(item.instance.isEmpty()||std::find(expected.begin(),expected.end(),item.instance)!=expected.end())return {};
-                expected.push_back(item.instance);
-            }
-            const bool moving=op=="MOVE_INSERT";
-            if(moving&&(!value.isInt()||int(value)<0||std::size_t(int(value))>=expected.size()||std::size_t(int(value))==edge))return {};
-            if(!moving&&(!value.isString()||value.toString()!=insert.instance))return {};
-            expected.erase(expected.begin()+std::ptrdiff_t(edge));
-            if(moving)expected.insert(expected.begin()+int(value),insert.instance);
-            auto request=std::make_unique<juce::DynamicObject>();
+            const auto ids=[](const ChannelView& row)->std::optional<std::vector<juce::String>>{
+                std::vector<juce::String> result;
+                for(const auto& item:row.effects){
+                    if(item.instance.isEmpty()||std::find(result.begin(),result.end(),item.instance)!=result.end())return {};
+                    result.push_back(item.instance);
+                }
+                return result;
+            };
+            auto source=ids(*c);if(!source)return {};
+            const bool loading=op=="LOAD_INSERT",moving=op=="MOVE_INSERT";
+            juce::String token,catalog;
+            std::uint64_t destination=0;
+            std::vector<juce::String> expectedDestination;
+            int position=-1;
             auto payload=std::make_unique<juce::DynamicObject>();
-            auto id="native-mixer-"+juce::Uuid().toDashedString();
+            if(loading){
+                catalog=value.isString()?value.toString():juce::String{};
+                if(catalog.isEmpty()||catalog.getNumBytesAsUTF8()>256||edge!=source->size()||edge>=8)return {};
+                payload->setProperty("catalogId",catalog);
+            }else{
+                if(edge>=source->size())return {};
+                token=(*source)[std::size_t(edge)];
+                // Always carry the captured instance token through the menu,
+                // including same-rack moves. Never trust just a slot ordinal.
+                if(moving){
+                    if(!value.isObject()||value.getProperty("instanceId",{}).toString()!=token)return {};
+                    const auto to=decimalId(value.getProperty("toChannelId",{}));
+                    const auto pos=value.getProperty("toSlot",{});
+                    if(!to||!pos.isInt())return {};
+                    position=int(pos);
+                    const auto* target=p.find(*to);
+                    if(!target||!p.allows(*target,"MOVE_INSERT"))return {};
+                    auto dest=ids(*target);if(!dest)return {};
+                    const auto count=dest->size()-(*to==channel?1u:0u);
+                    if(position<0||std::size_t(position)>count||count>=8||
+                       (*to==channel&&std::size_t(position)==edge))return {};
+                    destination=*to;
+                    if(destination!=channel){
+                        if(std::find(dest->begin(),dest->end(),token)!=dest->end())return {};
+                        expectedDestination=std::move(*dest);
+                        expectedDestination.insert(expectedDestination.begin()+position,token);
+                    }
+                    payload->setProperty("toChannelId",decimalText(destination));
+                    payload->setProperty("toSlot",position);
+                }else if(!value.isString()||value.toString()!=token)return {};
+                source->erase(source->begin()+std::ptrdiff_t(edge));
+                if(moving&&destination==channel)source->insert(source->begin()+position,token);
+                payload->setProperty("instanceId",token);
+            }
+            payload->setProperty("slot",int(edge));
+            auto request=std::make_unique<juce::DynamicObject>();
+            const juce::String id="native-mixer-"+juce::Uuid().toDashedString();
             request->setProperty("requestId",id);
             request->setProperty("deviceEpoch",decimalText(p.epoch));
             request->setProperty("baseGraphRevision",decimalText(p.revision));
             request->setProperty("baseRosterRevision",decimalText(p.roster));
             request->setProperty("targetChannelId",decimalText(channel));
             request->setProperty("operation",op);
-            payload->setProperty("slot",int(edge));
-            payload->setProperty("instanceId",insert.instance);
-            if(moving){payload->setProperty("toChannelId",decimalText(channel));payload->setProperty("toSlot",value);}
-            pending=Pending{p.epoch,p.workspace,p.roster,channel,edge,p.revision,id,op,value,false,now,0,insert.instance,std::move(expected)};
+            request->setProperty("payload",juce::var(payload.release()));
+            pending=Pending{p.epoch,p.workspace,p.roster,channel,edge,p.revision,id,op,value,false,now,0,token,std::move(*source),destination,std::move(expectedDestination),catalog};
             status="Pending";return juce::var(request.release());
         }
         auto n=finiteNumber(value);
@@ -328,7 +366,7 @@ public:
     void observe(const MixerProjection& p,double now){
         if(!pending)return;
         auto& q=*pending;
-        if(!p.admitted||p.epoch!=q.epoch||p.workspace!=q.workspace||(p.roster!=q.roster&&(!structural(q.op)||q.ack))||!p.find(q.channel)||now-q.started>2500){
+        if(!p.admitted||p.epoch!=q.epoch||p.workspace!=q.workspace||(p.roster!=q.roster&&(!structural(q.op)||q.ack))||!p.find(q.channel)||now-q.started>(q.op=="LOAD_INSERT"?15000:2500)){
             pending.reset();status="Control changed or timed out";return;
         }
         if((q.legacyRevision&&(!p.mainAvailable||q.legacyRevision!=p.legacyRevision))||
@@ -347,9 +385,22 @@ public:
             ok = state && *state == bool(q.value);
         }
         else if(rackEdit(q.op)){
-            ok=c.effects.size()==q.expectedRack.size();
-            if(ok)for(std::size_t i=0;i<c.effects.size();++i)
-                if(c.effects[i].instance!=q.expectedRack[i]){ok=false;break;}
+            const auto matchesRack=[](const ChannelView& row,const std::vector<juce::String>& expected,bool appended=false){
+                if(row.effects.size()!=expected.size()+(appended?1u:0u))return false;
+                for(std::size_t i=0;i<expected.size();++i)if(row.effects[i].instance!=expected[i])return false;
+                return true;
+            };
+            const bool loading=q.op=="LOAD_INSERT";
+            ok=matchesRack(c,q.expectedRack,loading);
+            if(ok&&loading){
+                const auto& added=c.effects.back();
+                ok=added.catalog==q.catalog&&added.instance.isNotEmpty()&&
+                    std::find(q.expectedRack.begin(),q.expectedRack.end(),added.instance)==q.expectedRack.end();
+            }
+            if(ok&&q.destination&&q.destination!=q.channel){
+                const auto* target=p.find(q.destination);
+                ok=target&&matchesRack(*target,q.expectedDestination);
+            }
         }
         else if(q.op=="SET_FADER")ok=matchesValue(c.db);
         else if(q.op=="SET_PAN"){auto n=finiteNumber(q.value);ok=n&&std::abs(c.pan-*n)<=.002;}
@@ -372,6 +423,14 @@ public:
     }
     void invalidate(){pending.reset();status="Unavailable";}
 };
+
+inline juce::var fxMoveValue(const juce::String& instance,std::uint64_t destination,int slot){
+    auto value=std::make_unique<juce::DynamicObject>();
+    value->setProperty("instanceId",instance);
+    value->setProperty("toChannelId",decimalText(destination));
+    value->setProperty("toSlot",slot);
+    return juce::var(value.release());
+}
 
 // Editor navigation is not a PCM mutation. The canonical presentation
 // receipt is sufficient; never occupy the scalar/graph gate.

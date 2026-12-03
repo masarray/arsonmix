@@ -50,14 +50,15 @@ int runBankProbe(int argc,char** argv){
     {
         auto rack=*p;
         auto& row=rack.channels.front();
-        rack.ops.add("MOVE_INSERT");rack.ops.add("REMOVE_INSERT");
+        rack.ops.add(juce::String("MOVE_INSERT"));rack.ops.add(juce::String("REMOVE_INSERT"));rack.ops.add(juce::String("LOAD_INSERT"));
         row.effects.push_back({"Second FX","second-lease",true});
         MixerIntentGate edit;
-        auto move=edit.begin(rack,row.id,"MOVE_INSERT",1,0,0);
+        auto move=edit.begin(rack,row.id,"MOVE_INSERT",fxMoveValue("exact-test-lease",row.id,1),0,0);
+        check(move.isObject(),"same-rack move admitted");
         const auto payload=move.getProperty("payload",{});
-        check(payload.getProperty("instanceId",{}).toString()=="exact-test-lease"&&
-              payload.getProperty("toSlot",{})==juce::var(1)&&
-              payload.getProperty("toChannelId",{})==juce::var(decimalText(row.id)),"rack move exact identity");
+        check(payload.getProperty("instanceId",{}).toString()=="exact-test-lease","rack move exact instance");
+        check(payload.getProperty("toSlot",{}).isInt()&&int(payload.getProperty("toSlot",{}))==1,"rack move exact slot");
+        check(decimalId(payload.getProperty("toChannelId",{}))==std::optional<std::uint64_t>(row.id),"rack move exact destination");
         const auto receipt=[&](const juce::var& request){
             auto a=std::make_unique<juce::DynamicObject>();
             a->setProperty("requestId",request.getProperty("requestId",{}));
@@ -75,6 +76,23 @@ int runBankProbe(int argc,char** argv){
         ++rack.revision;edit.observe(rack,4);check(edit.pending.has_value(),"remove waits for producer");
         row.effects.pop_back();edit.observe(rack,5);
         check(!edit.pending&&edit.status=="Accepted","remove exact rack readback");
+        auto& target=rack.channels[1];
+        auto cross=edit.begin(rack,row.id,"MOVE_INSERT",fxMoveValue("second-lease",target.id,0),6,0);
+        check(cross.isObject()&&edit.acceptAck(receipt(cross)),"cross rack move admitted");
+        ++rack.revision;auto item=row.effects.front();row.effects.clear();
+        edit.observe(rack,7);check(edit.pending.has_value(),"source absence alone cannot settle move");
+        target.effects.push_back(item);edit.observe(rack,8);
+        check(!edit.pending&&edit.status=="Accepted","cross move both racks read back");
+        auto load=edit.begin(rack,row.id,"LOAD_INSERT",juce::String("armix.eq"),9,0);
+        check(load.isObject()&&load.getProperty("payload",{}).getProperty("catalogId",{}).toString()=="armix.eq","load canonical catalog");
+        check(edit.acceptAck(receipt(load)),"load ACK");
+        ++rack.revision;row.effects.push_back({"Wrong catalog","new-lease",false,"other"});
+        edit.observe(rack,10);check(edit.pending.has_value(),"wrong catalog cannot settle");
+        row.effects.front().catalog="armix.eq";edit.observe(rack,11);
+        check(!edit.pending&&edit.status=="Accepted","load exact catalog and new instance read back");
+        check(edit.begin(rack,rack.main,"LOAD_INSERT",juce::String("armix.eq"),12,0).isObject(),"MAIN FX admission independent of master scalar");
+        edit.invalidate();
+        row.effects.front().instance="second-lease";
         FxEditorIntent editor;
         auto open=editor.begin(rack,row.id,0,"second-lease",6);
         check(open.getProperty("action",{})==juce::var("routingFxEditor")&&
