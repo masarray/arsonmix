@@ -2,6 +2,7 @@
 #pragma once
 #include "CanonicalMixerProjection.h"
 #include "NativePhysicalPatch.h"
+#include "NativeLogicalIoIntent.h"
 #include "NativeFxCatalogPicker.h"
 #include "NativeFaderPanel.h"
 #include "NativeWireLayer.h"
@@ -487,9 +488,9 @@ public:
     std::function<juce::var()> readFxCatalog;
     void acceptSnapshot(const juce::var& s){
         auto p=MixerProjection::read(s);
-        if(!p){physical.invalidate();physicalSnapshot=juce::var{};cancelWireDraft();projection={};dismissFxPicker();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
+        if(!p){logicalIo.invalidate();physical.invalidate();physicalSnapshot=juce::var{};cancelWireDraft();projection={};dismissFxPicker();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
         freshReceipt=rackFreshReceipt=false;lastSnapshot=now();
-        physicalSnapshot=s;physical.observe(*p,s,lastSnapshot);
+        physicalSnapshot=s;physical.observe(*p,s,lastSnapshot);logicalIo.observe(*p,s,lastSnapshot);
         if(activeWire&&(activeWire->context.epoch!=p->epoch||activeWire->context.workspace!=p->workspace||activeWire->context.roster!=p->roster||activeWire->context.revision!=p->revision||!p->admitted))cancelWireDraft();
         if(!p->admitted)queue.clear();
         else queue.retain({p->epoch,p->workspace,p->roster});
@@ -510,6 +511,7 @@ public:
         drainScalar();
     }
     bool acceptAck(const juce::var& a){
+        if(logicalIo.acceptAck(a)){repaint(0,0,getWidth(),commandHeight);return true;}
         if(physical.acceptAck(a)){repaint(0,0,getWidth(),commandHeight);return true;}
         if(fileGate.acceptAck(a)){repaint();return true;}
         if(rackGate.acceptAck(a)){rackFreshReceipt=true;repaint(0,0,getWidth(),commandHeight);return true;}
@@ -522,8 +524,33 @@ public:
     FoldState foldState() const noexcept { return fold; }
     const HardwareArtwork& routingArtwork()const noexcept{return art;}
     bool routingReady()const{
-        return onIntent&&projection.admitted&&!physical.pending&&!gate.pending&&!freshReceipt&&
+        return onIntent&&projection.admitted&&!logicalIo.pending&&!physical.pending&&!gate.pending&&!freshReceipt&&
             !rackGate.pending&&!rackFreshReceipt&&!fileGate.pending&&!editor.pending&&!queue.size()&&now()-lastSnapshot<=2500;
+    }
+    const MixerProjection& routingProjection()const noexcept{return projection;}
+    const juce::var& routingSnapshot()const noexcept{return physicalSnapshot;}
+    juce::String logicalIoStatus()const{return logicalIo.status;}
+    bool logicalAllowed(const LogicalIoDraft& q)const{return routingReady()&&logicalEditAllowed(projection,physicalSnapshot,q);}
+    void editLogical(const LogicalIoDraft& q,std::uint64_t epoch,std::uint64_t workspace,std::uint64_t revision,std::uint64_t roster,const juce::String& logicalRevision){
+        if(!isShowing()||!logicalAllowed(q)||projection.epoch!=epoch||projection.workspace!=workspace||projection.revision!=revision||projection.roster!=roster||
+           logicalRegistry(physicalSnapshot,q.output).getProperty("revision",{})!=logicalRevision)return;
+        auto request=logicalIo.begin(projection,physicalSnapshot,q,now());
+        if(request.isObject()){auto callback=onIntent;callback(request);}
+    }
+    void crosspoint(std::uint64_t from,std::uint64_t to,bool primary,std::uint64_t epoch,std::uint64_t workspace,std::uint64_t revision,std::uint64_t roster){
+        if(!isShowing()||!routingReady()||projection.epoch!=epoch||projection.workspace!=workspace||projection.revision!=revision||projection.roster!=roster)return;
+        const auto* source=projection.find(from);const auto* dest=projection.find(to);
+        if(!source||!dest||from==to||!projection.allows(*source,"APPLY_WIRE_TRANSACTION"))return;
+        if(primary){
+            if(source->out!=to){send(from,"WIRE_ROUTE_ONLY",decimalText(to),0);return;}
+            for(const auto& e:projection.edges)if(e.from==from&&e.to==to&&e.primary&&e.enabled){send(from,"WIRE_CLEAR_PRIMARY",{},e.id);return;}
+        }else if(dest->role!="MAIN"&&dest->role!="MONITOR"){
+            for(const auto& e:projection.edges)if(e.from==from&&e.to==to){
+                if(!e.primary&&e.enabled)send(from,"WIRE_REMOVE",{},e.id);
+                return;
+            }
+            send(from,"WIRE_CONNECT",decimalText(to),0);
+        }
     }
     std::vector<RoutingMatrixRow> routingRows()const{
         return routingMatrixRows(projection,physicalSnapshot,routingReady());
@@ -596,7 +623,7 @@ public:
     }
     void visibilityChanged()override{if(!isShowing()){dismissFxPicker();cancelWireDraft();stopTimer();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;}}
 private:
-    HardwareArtwork art;MixerProjection projection;juce::var physicalSnapshot;PhysicalPatchIntent physical;MixerIntentGate gate,rackGate;FxRackFileIntent fileGate;FxEditorIntent editor;
+    HardwareArtwork art;MixerProjection projection;juce::var physicalSnapshot;PhysicalPatchIntent physical;LogicalIoIntent logicalIo;MixerIntentGate gate,rackGate;FxRackFileIntent fileGate;FxEditorIntent editor;
     juce::Component::SafePointer<juce::CallOutBox> fxPicker;
     void dismissFxPicker(){if(fxPicker)fxPicker->dismiss();fxPicker=nullptr;}ScalarGestureQueue queue;
     static constexpr int commandHeight=42;
@@ -661,7 +688,7 @@ private:
             }
             drainScalar();return;
         }
-        if(physical.pending){gate.status="Physical patch pending - topology edit deferred";repaint(0,0,getWidth(),commandHeight);return;}
+        if(physical.pending||logicalIo.pending){gate.status="Physical patch pending - topology edit deferred";repaint(0,0,getWidth(),commandHeight);return;}
         if(MixerIntentGate::rackEdit(op)){
             if(gate.pending||freshReceipt||rackGate.pending||rackFreshReceipt||queue.size()||editor.pending||fileGate.pending){
                 rackGate.status="Wait for current FX/control";repaint(0,0,getWidth(),commandHeight);return;
@@ -708,14 +735,14 @@ private:
         if(target)send(id,target==projection.main?"WIRE_ROUTE_ONLY":"WIRE_CONNECT",decimalText(target),0);
     }
     MenuContext menuContext()const{return {projection.epoch,projection.revision,projection.roster,projection.workspace};}
-    bool matches(MenuContext c)const{return isShowing()&&projection.admitted&&!physical.pending&&!gate.pending&&c.epoch==projection.epoch&&c.revision==projection.revision&&c.roster==projection.roster&&c.workspace==projection.workspace;}
+    bool matches(MenuContext c)const{return isShowing()&&projection.admitted&&!logicalIo.pending&&!physical.pending&&!gate.pending&&c.epoch==projection.epoch&&c.revision==projection.revision&&c.roster==projection.roster&&c.workspace==projection.workspace;}
     void openFxEditor(std::uint64_t id,std::size_t slot,const juce::String& instance){
         if(!onIntent||!projection.admitted||now()-lastSnapshot>2500||
            (gate.pending&&MixerIntentGate::structural(gate.pending->op))||rackGate.pending||rackFreshReceipt)return;
         auto request=editor.begin(projection,id,slot,instance,now());
         if(request.isObject()){repaint(0,0,getWidth(),commandHeight);auto callback=onIntent;callback(request);}
     }
-    bool rackReady()const{return !gate.pending&&!freshReceipt&&!rackGate.pending&&!rackFreshReceipt&&!queue.size()&&!editor.pending&&!fileGate.pending;}
+    bool rackReady()const{return !logicalIo.pending&&!gate.pending&&!freshReceipt&&!rackGate.pending&&!rackFreshReceipt&&!queue.size()&&!editor.pending&&!fileGate.pending;}
     void showFxAdd(std::uint64_t id){
         const auto* c=projection.find(id);
         if(!c||!rackReady()||!readFxCatalog||!projection.allows(*c,"LOAD_INSERT")||c->effects.size()>=8)return;
@@ -818,7 +845,7 @@ private:
         showFxActions(std::move(menu),std::move(actions),menuContext());
     }
     void showPhysicalMenu(std::uint64_t id,bool ext,juce::Component* anchor=nullptr){
-        if(!onIntent||physical.pending||gate.pending||freshReceipt||rackGate.pending||rackFreshReceipt||queue.size()||editor.pending||fileGate.pending||now()-lastSnapshot>2500)return;
+        if(!onIntent||logicalIo.pending||physical.pending||gate.pending||freshReceipt||rackGate.pending||rackFreshReceipt||queue.size()||editor.pending||fileGate.pending||now()-lastSnapshot>2500)return;
         auto choices=physicalChoices(projection,physicalSnapshot,id,ext);
         if(choices.empty())return;
         juce::PopupMenu menu;

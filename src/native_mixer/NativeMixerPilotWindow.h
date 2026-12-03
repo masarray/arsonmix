@@ -3,6 +3,7 @@
 #include "NativeMixerBank.h"
 #include "NativeAudioIoPanel.h"
 #include "NativeRoutingMatrix.h"
+#include "NativeLogicalIoPanel.h"
 namespace armix::native_mixer {
 // Reusable native surface: the primary host and the historical opt-in
 // pilot use exactly the same bank, artwork, layout and canonical adapter.
@@ -14,7 +15,7 @@ public:
         viewport.setScrollBarsShown(true,false);
         viewport.setViewedComponent(&bank,false);
         addAndMakeVisible(viewport);
-        addChildComponent(matrix);
+        addChildComponent(matrix);addChildComponent(logicalPanel);
         if(layoutPreferences.getFullPathName().isNotEmpty()){
             const auto saved=juce::JSON::parse(layoutPreferences);
             const auto route=saved.getProperty("route",{}),effects=saved.getProperty("effects",{}),wire=saved.getProperty("wire",{});
@@ -32,10 +33,11 @@ public:
         };
     }
     ~NativeMixerSurface()override{viewport.setViewedComponent(nullptr);}
-    void resized()override{viewport.setBounds(getLocalBounds());layoutViewport();matrix.setBounds(getLocalBounds().withSizeKeepingCentre(juce::jmin(720,getWidth()),juce::jmin(440,getHeight())));}
-    void snapshot(const juce::var& s){if(isShowing()){bank.acceptSnapshot(s);matrix.refresh();}}
-    void openRouting(){if(isShowing())matrix.open();}
-    void closeRouting(){matrix.hide();}
+    void resized()override{viewport.setBounds(getLocalBounds());layoutViewport();matrix.setBounds(getLocalBounds().withSizeKeepingCentre(juce::jmin(720,getWidth()),juce::jmin(440,getHeight())));logicalPanel.setBounds(matrix.getBounds());}
+    void snapshot(const juce::var& s){if(isShowing()){bank.acceptSnapshot(s);matrix.refresh();logicalPanel.refresh();}}
+    void openRouting(){if(isShowing()){logicalPanel.hide();matrix.open();}}
+    void openLogical(){if(isShowing()){matrix.hide();logicalPanel.open();}}
+    void closeRouting(){matrix.hide();logicalPanel.hide();}
     bool ack(const juce::var& a){return bank.acceptAck(a);}
     void setFxCatalogReader(std::function<juce::var()> reader){bank.readFxCatalog=std::move(reader);}
     bool bankShowing()const{return bank.isShowing();}
@@ -46,6 +48,7 @@ private:
     NativeMixerBank bank;
     juce::Viewport viewport;
     NativeRoutingMatrix matrix{bank};
+    NativeLogicalIoPanel logicalPanel{bank};
     const juce::File layoutPreferences;
 };
 // Historical opt-in development window, not used by primary FIELD builds.
@@ -78,7 +81,7 @@ public:
         legacy(compatibility),native(dispatch,std::move(preferences)),dispatchFile(std::move(dispatch)){
         setOpaque(true);
         addChildComponent(legacy);legacy.setVisible(false);addChildComponent(native);
-        for(auto* button:{&audioIo,&routing,&file,&mode,&stop}){
+        for(auto* button:{&audioIo,&routing,&logical,&file,&mode,&stop}){
             addChildComponent(*button);
             button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));
             button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffe0e9ed));
@@ -89,6 +92,7 @@ public:
         addChildComponent(audioPanel);
         audioIo.onClick=[this]{if(nativeActive()){native.closeRouting();audioPanel.open();}};
         routing.onClick=[this]{if(nativeActive()&&!audioPanel.busy()){audioPanel.setVisible(false);native.openRouting();}};
+        logical.onClick=[this]{if(nativeActive()&&!audioPanel.busy()){audioPanel.setVisible(false);native.openLogical();}};
         audioPanel.onInventory=[this]{dispatchAudioIo("nativeAudioIoInventory");};
         audioPanel.onApply=[this](juce::var request){if(dispatchFile)dispatchFile(std::move(request));};
         stop.onClick=[this]{if(onPanic)onPanic();};
@@ -114,7 +118,7 @@ public:
         // KeepPageLoadedWhenBrowserIsHidden preserves the sole host session.
         legacy.setVisible(!next);native.setVisible(next);
         mode.setButtonText(next?"COMPATIBILITY TOOLS":"RETURN TO NATIVE MIXER");
-        mode.setVisible(true);stop.setVisible(true);file.setVisible(next);audioIo.setVisible(next);routing.setVisible(next);if(!next){audioPanel.setVisible(false);native.closeRouting();}
+        mode.setVisible(true);stop.setVisible(true);file.setVisible(next);audioIo.setVisible(next);routing.setVisible(next);logical.setVisible(next);if(!next){audioPanel.setVisible(false);native.closeRouting();}
         resized();repaint();
     }
     bool nativeActive()const{return initialized&&nativeSelected&&native.isShowing()&&native.bankShowing()&&!legacy.isShowing();}
@@ -140,7 +144,7 @@ public:
             mode.setBounds(bar.removeFromRight(184));bar.removeFromRight(5);
             file.setBounds(bar.removeFromRight(60));bar.removeFromRight(5);
             audioIo.setBounds(bar.removeFromRight(84));bar.removeFromRight(5);
-            routing.setBounds(bar.removeFromRight(80));
+            routing.setBounds(bar.removeFromRight(80));bar.removeFromRight(5);logical.setBounds(bar.removeFromRight(82));
         }
         legacy.setBounds(area);native.setBounds(area);
         audioPanel.setBounds(area.withSizeKeepingCentre(juce::jmin(540,area.getWidth()),juce::jmin(360,area.getHeight())));
@@ -151,7 +155,7 @@ public:
         auto bar=getLocalBounds().removeFromTop(headerHeight);
         g.setGradientFill(juce::ColourGradient(juce::Colour(0xff303a40),0,0,juce::Colour(0xff141c20),0,float(headerHeight),false));g.fillRect(bar);
         g.setColour(juce::Colour(0xff535e64));g.drawHorizontalLine(headerHeight-1,0,float(getWidth()));
-        bar=bar.reduced(9,0);bar.removeFromRight(nativeSelected?555:316);
+        bar=bar.reduced(9,0);bar.removeFromRight(nativeSelected?642:316);
         g.setFont(juce::FontOptions(12.f,juce::Font::bold));
         g.setColour(juce::Colour(0xffe2e9eb));g.drawText(nativeSelected?"ARSONMIX / NATIVE JUCE":"ARSONMIX / COMPATIBILITY",bar.removeFromLeft(208),juce::Justification::centredLeft,true);
         g.setFont(juce::FontOptions(11.f));
@@ -171,7 +175,7 @@ private:
         dispatchFile(juce::var(request.release()));
     }
     NativeAudioIoPanel audioPanel;
-    juce::TextButton audioIo{"AUDIO I/O"},routing{"ROUTING"},file{"FILE"},mode{"COMPATIBILITY TOOLS"},stop{"PANIC / STOP"};
+    juce::TextButton audioIo{"AUDIO I/O"},routing{"ROUTING"},logical{"LOGICAL I/O"},file{"FILE"},mode{"COMPATIBILITY TOOLS"},stop{"PANIC / STOP"};
     bool initialized=false,nativeSelected=false,noticeError=false;
     juce::String outputState{"OUTPUT DISARMED"},noticeText{"Native FIELD - setup and unmigrated tools available"};
 };
