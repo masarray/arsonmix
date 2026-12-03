@@ -1356,6 +1356,8 @@ private:
     std::unique_ptr<armix::ui::SonKuNativeWindow> sonkuNativeWindow_;
     juce::String sonkuNativeChannel_,sonkuNativeInstance_,sonkuNativeEpoch_;
     int sonkuNativeSlot_=-1;
+    juce::var sonkuPassiveSnapshot_;
+    double sonkuPassiveSnapshotAt_=0;
     static bool sonkuNativeGuiEnabled() {
         // Independent migration branch: native by default; explicit 0 for A/B.
         // The canonical WebView release does not carry this pilot.
@@ -1416,6 +1418,7 @@ private:
     {
         bool active = false;
         unsigned int ticks = 0, statusReads = 0, snapshotEmits = 0, duplicateSnapshots = 0;
+        unsigned int sonkuPassiveReuse=0,sonkuFullReads=0;
         double prevTickMs = 0.0, maxTickGapMs = 0.0;
         double totalTickMs = 0.0, maxTickMs = 0.0;
         double totalStatusMs = 0.0, maxStatusMs = 0.0;
@@ -1451,6 +1454,8 @@ private:
             object->setProperty("snapshotMeanMs", average(guiPerf_.totalSnapshotMs, guiPerf_.snapshotEmits));
             object->setProperty("snapshotMaxMs", guiPerf_.maxSnapshotMs);
             object->setProperty("duplicateSnapshots", static_cast<int>(guiPerf_.duplicateSnapshots));
+            object->setProperty("sonkuPassiveReuse", static_cast<int>(guiPerf_.sonkuPassiveReuse));
+            object->setProperty("sonkuFullReads", static_cast<int>(guiPerf_.sonkuFullReads));
             const juce::var result(object.release());
             diagnostics_.record("GUI_PERF_NATIVE", juce::JSON::toString(result, false));
             browser_.emitEventIfBrowserIsVisible("arMixPerfNativeResult", result);
@@ -1979,6 +1984,7 @@ private:
         closeImmerSIBEditor();
 #if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
         sonkuNativeWindow_.reset(); // native SonKu UI before PCM engine cleanup
+        sonkuPassiveSnapshot_={};sonkuPassiveSnapshotAt_=0;
 #endif
         floatingBuiltinFx_.clear(); // owned WebViews before PCM engine cleanup
         // DO NOT disable browser_.onNativeEvent here: this is a session-reset
@@ -5923,10 +5929,17 @@ private:
     // Never retain an unverified raw processor pointer in the native editor.
     armix::ui::SonKuNativeViewState readNativeSonKuPilot(
             const juce::String& channel,const juce::String& instance,
-            const juce::String& epoch,int slot) {
+            const juce::String& epoch,int slot,bool fresh=true) {
         armix::ui::SonKuNativeViewState state;
         if(slot<0||slot>=LiveDryRoutingLab::maxFxPerLane)return state;
-        const auto snap=approvedNativeSnapshot();
+        const auto now=juce::Time::getMillisecondCounterHiRes();
+        const bool reuse=!fresh&&sonkuPassiveSnapshot_.isObject()&&
+            now-sonkuPassiveSnapshotAt_>=0&&now-sonkuPassiveSnapshotAt_<=200.;
+        const auto snap=reuse?sonkuPassiveSnapshot_:approvedNativeSnapshot();
+        if(guiPerf_.active){
+            if(reuse)++guiPerf_.sonkuPassiveReuse;
+            else ++guiPerf_.sonkuFullReads;
+        }
         const auto graph=snap.getProperty("graph",{});
         const auto device=snap.getProperty("device",{});
         const auto revision=graph.getProperty("revision",{});
@@ -5956,7 +5969,11 @@ private:
         auto owner=engine_.leaseNativeVst3Editor(ep,rev,armix::mixer::ChannelId{ch},
                                                 static_cast<std::size_t>(slot),instance);
         auto* p=owner?dynamic_cast<armix::builtin_fx::SonKuSpatialProcessor*>(owner->processor.get()):nullptr;
-        if(!p)return state;
+        if(!p){
+            // Revalidate after a graph revision, never retain a raw pointer.
+            if(reuse)return readNativeSonKuPilot(channel,instance,epoch,slot,true);
+            return state;
+        }
 #if defined(ARMIX_IMMERSIB_RELEASE_CANDIDATE) && ARMIX_IMMERSIB_RELEASE_CANDIDATE
         if(dynamic_cast<armix::builtin_fx::ImerSipP92Processor*>(p))return state;
 #endif
@@ -6005,16 +6022,19 @@ private:
             if(!ok)sonkuNativeWindow_.reset();
             return receipt(ok,ok?"":"WINDOW_PRESENTATION_FAILED");
         }
-        sonkuNativeWindow_.reset();
+        sonkuNativeWindow_.reset();sonkuPassiveSnapshot_={};sonkuPassiveSnapshotAt_=0;
         const auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
         const auto read=[safe,channel,instance,epoch,slot=req.slot]{
-            return safe?safe->readNativeSonKuPilot(channel,instance,epoch,slot):armix::ui::SonKuNativeViewState{};
+            return safe?safe->readNativeSonKuPilot(channel,instance,epoch,slot,false):armix::ui::SonKuNativeViewState{};
         };
-        const auto submit=[safe,read](const juce::String& request,const juce::var& settings,const juce::var& expected,bool hold) {
+        const auto readFresh=[safe,channel,instance,epoch,slot=req.slot]{
+            return safe?safe->readNativeSonKuPilot(channel,instance,epoch,slot,true):armix::ui::SonKuNativeViewState{};
+        };
+        const auto submit=[safe,readFresh](const juce::String& request,const juce::var& settings,const juce::var& expected,bool hold) {
             if(!safe)return false;
-            auto current=read();
+            auto current=readFresh();
             if(!current.valid||current.busy||
-               juce::JSON::toString(current.settings)!=juce::JSON::toString(expected))return false;
+               !armix::ui::sonkuSettingsEqual(current.settings,expected))return false;
             auto* obj=current.context.getDynamicObject();
             obj->setProperty("action","nativeSonKuSet");obj->setProperty("requestId",request);
             obj->setProperty("settings",settings);
@@ -6024,9 +6044,9 @@ private:
             safe->onAction(current.context);
             return safe&&safe->pendingNativeSonKu_.request==request&&bool(safe->pendingNativeSonKu_.owner);
         };
-        const auto power=[safe,read](bool bypass){
+        const auto power=[safe,readFresh](bool bypass){
             if(!safe)return;
-            auto current=read();
+            auto current=readFresh();
             if(!current.valid||current.busy||current.rackOff)return;
             auto* obj=current.context.getDynamicObject();
             obj->setProperty("action","routingNativeFxInsertBypass");
@@ -13743,8 +13763,14 @@ private:
         if (consoleSubscribed_)
         {
             const double snapshotStart = timing ? juce::Time::getMillisecondCounterHiRes() : 0.0;
-            browser_.emitEventIfBrowserIsVisible (
-                "arMixConsoleSnapshot", approvedNativeSnapshot(state));
+            const auto snapshot=approvedNativeSnapshot(state);
+#if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
+            if(sonkuNativeWindow_&&sonkuNativeWindow_->isShowing()){
+                sonkuPassiveSnapshot_=snapshot;
+                sonkuPassiveSnapshotAt_=juce::Time::getMillisecondCounterHiRes();
+            }else{sonkuPassiveSnapshot_={};sonkuPassiveSnapshotAt_=0;}
+#endif
+            browser_.emitEventIfBrowserIsVisible ("arMixConsoleSnapshot",snapshot);
             if (timing)
             {
                 const double elapsed = juce::Time::getMillisecondCounterHiRes() - snapshotStart;

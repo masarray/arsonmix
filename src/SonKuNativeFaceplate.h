@@ -25,6 +25,11 @@ inline double sonkuNumber(const juce::var& s,const char* k,double fallback=0) {
     const auto n=static_cast<double>(v);
     return std::isfinite(n)?n:fallback;
 }
+// Bridge settings are flat native scalar values; no JSON allocation.
+inline bool sonkuSettingsEqual(const juce::var& a,const juce::var& b){
+    const auto* x=a.getDynamicObject();const auto* y=b.getDynamicObject();
+    return x&&y&&x->getProperties()==y->getProperties();
+}
 struct SonKuNativeViewState {
     juce::var settings, context;
     juce::String channel, applied, inFlight;
@@ -68,7 +73,8 @@ public:
     void paint(juce::Graphics& g) override {
         if(!ready()){g.fillAll(sonkuColour(0x11191d));return;}
         const auto area=getLocalBounds().toFloat();
-        g.drawImage(room_,area,juce::RectanglePlacement::stretchToFit);
+        if(room_.getWidth()==getWidth()&&room_.getHeight()==getHeight())g.drawImageAt(room_,0,0);
+        else g.drawImage(room_,area,juce::RectanglePlacement::stretchToFit);
         const auto& p=displayed_;
         auto draw=[&](const Point& q){
             if(g.clipRegionIntersects(q.rect.getSmallestIntegerContainer().expanded(2)))
@@ -79,8 +85,12 @@ public:
         if(p[frontIndex].depth>=0)draw(p[frontIndex]);
         const auto listener=juce::Rectangle<float>(area.getWidth()*.34f,area.getHeight()*.34f,
             area.getWidth()*.32f,area.getHeight()*.57f).getSmallestIntegerContainer().expanded(2);
-        if(g.clipRegionIntersects(listener))
-            g.drawImage(foreground_,area,juce::RectanglePlacement::stretchToFit);
+        const bool rearOverlap=(p[0].depth>=0&&p[0].rect.intersects(listener.toFloat()))||
+                               (p[1].depth>=0&&p[1].rect.intersects(listener.toFloat()));
+        if(rearOverlap&&g.clipRegionIntersects(listener)){
+            if(foreground_.getWidth()==getWidth()&&foreground_.getHeight()==getHeight())g.drawImageAt(foreground_,0,0);
+            else g.drawImage(foreground_,area,juce::RectanglePlacement::stretchToFit);
+        }
         if(p[backIndex].depth<0)draw(p[backIndex]);
         if(p[frontIndex].depth<0)draw(p[frontIndex]);
     }
@@ -163,20 +173,49 @@ private:
 class SonKuNativeLook final : public juce::LookAndFeel_V4 {
 public:
     SonKuNativeLook() {
-        cap_=sonkuArtwork("sonku_knob_gold_clean_png");
+        cap_=sonkuArtwork("sonku_artist_knob_png");
         thumb_=sonkuArtwork("sonku_thumb_png");
-        // One immutable SVG atlas, rasterized once per editor at 3x.
-        // Exact-size cells avoid stretching a bevel on the narrow keys.
-        int bytes=0;
-        if(const auto* data=BinaryData::getNamedResource("sonku_button_skin_clean_svg",bytes);data&&bytes>0)
-            if(auto art=juce::Drawable::createFromImageData(data,static_cast<std::size_t>(bytes))){
-                juce::Image atlas(juce::Image::ARGB,775*3,128*3,true);
-                juce::Graphics g(atlas);
-                art->drawWithin(g,atlas.getBounds().toFloat(),juce::RectanglePlacement::stretchToFit,1.f);
-                constexpr int w[]={151,69,48,46}, height[]={35,29,24,24}, y[]={0,39,72,100};
-                for(int row=0;row<4;++row)for(int state=0;state<5;++state)
-                    keys_[row][state]=atlas.getClippedImage({state*155*3,y[row]*3,w[row]*3,height[row]*3});
+        const auto off=sonkuArtwork("sonku_artist_button_off_png");
+        const auto on=sonkuArtwork("sonku_artist_button_on_png");
+        // Original artist hardware. Cache once; preserve the corner and bevel
+        // aspect ratio across the four logical widths via horizontal slicing.
+        constexpr int w[]={151,69,48,46}, height[]={35,29,24,24};
+        for(int row=0;row<4;++row)for(int state=0;state<5;++state){
+            const auto& source=state==3?on:off;
+            if(!source.isValid())continue;
+            const int dw=w[row]*2,dh=height[row]*2;
+            auto& key=keys_[row][state];key=juce::Image(juce::Image::ARGB,dw,dh,true);
+            juce::Graphics g(key);
+            const int sw=source.getWidth(),sh=source.getHeight();
+            const int edge=juce::jmin(sw/3,sh/3);
+            const int de=juce::jlimit(1,dw/3,juce::roundToInt(edge*double(dh)/sh));
+            g.setOpacity(state==4?.62f:1.f);
+            g.drawImage(source,0,0,de,dh,0,0,edge,sh);
+            g.drawImage(source,de,0,dw-2*de,dh,edge,0,sw-2*edge,sh);
+            g.drawImage(source,dw-de,0,de,dh,sw-edge,0,edge,sh);
+            if(state==1||state==2){
+                g.setColour(state==1?juce::Colours::white.withAlpha(.045f):juce::Colours::black.withAlpha(.16f));
+                g.fillRoundedRectangle(3.f,3.f,float(dw)-6.f,float(dh)-6.f,5.f);
             }
+        }
+        // Cache the dial well and inactive ticks, rather than drawing them
+        // on every control repaint. The artist sprite supplies physical depth.
+        dialBase_=juce::Image(juce::Image::ARGB,136,140,true);
+        {
+            juce::Graphics g(dialBase_);
+            g.addTransform(juce::AffineTransform::scale(2.f));
+            g.setColour(juce::Colours::black.withAlpha(.38f));g.fillEllipse(6.f,8.f,56.f,56.f);
+            g.setGradientFill(juce::ColourGradient(sonkuColour(0x0c1011),34,8,sonkuColour(0x3c4140),34,67,false));
+            g.fillEllipse(3.f,4.f,62.f,62.f);
+            g.setColour(sonkuColour(0x111615));g.fillEllipse(8.f,9.f,52.f,52.f);
+            for(int i=0;i<=20;++i){
+                const auto a=juce::MathConstants<float>::pi*(1.25f+1.5f*i/20.f);
+                const auto si=std::sin(a),co=std::cos(a);
+                const float outer=30.f,inner=i%5==0?23.5f:25.f;
+                g.setColour(sonkuColour(0x0b1011));g.drawLine(34+si*outer,35-co*outer,34+si*inner,35-co*inner,3.3f);
+                g.setColour(sonkuColour(0x677679));g.drawLine(34+si*outer,35-co*outer,34+si*inner,35-co*inner,2.2f);
+            }
+        }
         setColour(juce::TextButton::textColourOffId,sonkuColour(0xc6cdca));
         setColour(juce::TextButton::textColourOnId,sonkuColour(0xe7c49a));
         setColour(juce::ComboBox::backgroundColourId,sonkuColour(0x151b19));
@@ -187,6 +226,7 @@ public:
         setColour(juce::PopupMenu::highlightedBackgroundColourId,sonkuColour(0x354349));
         setColour(juce::PopupMenu::highlightedTextColourId,sonkuColour(0xe7d1ae));
     }
+    bool ready()const noexcept{return cap_.isValid()&&thumb_.isValid()&&dialBase_.isValid()&&keys_[0][0].isValid()&&keys_[3][3].isValid();}
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,
                               bool hover,bool down) override {
         if(b.getComponentID()=="sonku.power"||b.getComponentID()=="sonku.close"){
@@ -262,22 +302,24 @@ public:
     }
     void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float pos,
                           float start,float end,juce::Slider& slider) override {
-        const float d=static_cast<float>(juce::jmin(w,h))-4,cx=x+w*.5f,cy=y+h*.5f,r=d*.5f;
-        const auto angle=start+pos*(end-start);
-        g.setColour(sonkuColour(0x101719));g.fillEllipse(cx-r,cy-r,d,d);
-        for(int i=0;i<=20;++i){
+        const float cx=x+w*.5f,cy=y+h*.5f;
+        const float scale=juce::jmin(w/68.f,h/70.f);
+        g.drawImage(dialBase_,{cx-34*scale,cy-35*scale,68*scale,70*scale},juce::RectanglePlacement::stretchToFit);
+        if(slider.isEnabled())for(int i=0;i<=20&&i/20.f<=pos;++i){
             const auto a=start+(end-start)*i/20.f;
             const auto si=std::sin(a),co=std::cos(a);
-            const float outer=r-2.f,inner=r-(i%5==0?9.f:7.f);
-            g.setColour(sonkuColour(0x090e10));g.drawLine(cx+si*outer,cy-co*outer,cx+si*inner,cy-co*inner,3.5f);
-            g.setColour(sonkuColour(slider.isEnabled()&&i/20.f<=pos?0x8bd1de:0x56656a));
-            g.drawLine(cx+si*outer,cy-co*outer,cx+si*inner,cy-co*inner,2.2f);
+            const float outer=30.f*scale,inner=(i%5==0?23.5f:25.f)*scale;
+            g.setColour(sonkuColour(0x99d8e1));
+            g.drawLine(cx+si*outer,cy-co*outer,cx+si*inner,cy-co*inner,2.2f*scale);
         }
-        const float radius=r*.70f;
-        if(cap_.isValid())g.drawImage(cap_,{cx-radius,cy-radius,2*radius,2*radius},juce::RectanglePlacement::stretchToFit);
-        const auto si=std::sin(angle),co=std::cos(angle);
-        g.setColour(sonkuColour(0x382616));g.drawLine(cx+si*radius*.49f,cy-co*radius*.49f,cx+si*radius*.83f,cy-co*radius*.83f,2.8f);
-        g.setColour(sonkuColour(0x170f09));g.drawLine(cx+si*radius*.49f,cy-co*radius*.49f,cx+si*radius*.83f,cy-co*radius*.83f,1.4f);
+        if(cap_.isValid()){
+            // Physical pointer and machined bevel already exist in the PNG.
+            const float size=54.f*scale;
+            const auto angle=start+pos*(end-start)-juce::MathConstants<float>::pi/6.f;
+            const auto transform=juce::AffineTransform::scale(size/cap_.getWidth(),size/cap_.getHeight())
+                .translated(-size*.5f,-size*.5f).rotated(angle).translated(cx,cy);
+            g.drawImageTransformed(cap_,transform);
+        }
     }
     void drawLinearSlider(juce::Graphics& g,int x,int y,int w,int h,float pos,
                           float,float,juce::Slider::SliderStyle,juce::Slider& slider) override {
@@ -296,7 +338,7 @@ private:
         return -1;
     }
     std::array<std::array<juce::Image,5>,4> keys_;
-    juce::Image cap_,thumb_;
+    juce::Image cap_,thumb_,dialBase_;
 };
 
 class SonKuNativeFaceplate final : public juce::Component, private juce::Timer {
@@ -370,7 +412,7 @@ public:
         buildChassis();resized();
     }
     ~SonKuNativeFaceplate() override {stopTimer();setLookAndFeel(nullptr);}
-    bool ready() const {return stage_.ready()&&chassis_.isValid();}
+    bool ready() const {return look_.ready()&&stage_.ready()&&chassis_.isValid();}
     void setSmallMode(bool compactMode){
         small_.setToggleState(compactMode,juce::dontSendNotification);
         large_.setToggleState(!compactMode,juce::dontSendNotification);
@@ -584,7 +626,7 @@ private:
         const bool controlChanged=forceProjection_||!had||next.busy!=state_.busy||next.powered!=state_.powered||
             next.rackOff!=state_.rackOff||next.bypassed!=state_.bypassed||next.channel!=state_.channel||
             next.applied!=state_.applied||next.inFlight!=state_.inFlight||
-            juce::JSON::toString(next.settings)!=juce::JSON::toString(state_.settings);
+            !sonkuSettingsEqual(next.settings,state_.settings);
         observedAt_=now;state_=std::move(next);
         const bool finished=pending_.isNotEmpty()&&state_.inFlight!=pending_;
         if(finished){

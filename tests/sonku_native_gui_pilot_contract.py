@@ -61,7 +61,7 @@ for row,(x,y) in enumerate(((572,76),(587,170),(732,7),(783,7))):
     source=cells["metal-"+str(row)+"-"+("selected" if row in (0,3) else "idle")]
     for a,b in zip(source,face):
         assert a.tag==b.tag and a.attrib==b.attrib
-assert 'sonku_button_skin_clean_svg' in h and 'atlas.getClippedImage' in h
+assert 'sonku_artist_button_off_png' in h and 'sonku_artist_button_on_png' in h and 'sw-2*edge' in h
 assert 'motion_.setToggleState(state_.valid' in h
 assert 'direction_.setToggleState(state_.valid' in h
 print("SonKu premium metal atlas, visual source parity and readback projection PASS")
@@ -82,7 +82,7 @@ assert "const int backIndex=" in h and "frontIndex=1-backIndex" in h
 
 # Small/Large use the approved header atlas, a single logical faceplate and
 # the same live DSP/identity path. This is a source guard, not a DPI test.
-assert 'w[]={151,69,48,46}' in h and 'y[]={0,39,72,100}' in h
+assert 'w[]={151,69,48,46}' in h and 'height[]={35,29,24,24}' in h
 assert 'small_.setBounds(732,7,48,24)' in h and 'large_.setBounds(783,7,46,24)' in h
 assert 'std::array<std::array<juce::Image,5>,4>' in h
 assert 'class ScaledContent final' in h and 'editor.setTransform(juce::AffineTransform::scale(scale))' in h
@@ -97,7 +97,7 @@ assert cap[:8]==b"\x89PNG\r\n\x1a\n" and struct.unpack(">IIBB",cap[16:26])==(192
 clean=ET.parse(art/"sonku_button_skin_clean.svg").getroot()
 assert clean.attrib["viewBox"]=="0 0 775 128"
 assert len([n for n in clean.iter() if n.attrib.get("id","").startswith("clean-")])==20
-assert 'cap_=sonkuArtwork("sonku_knob_gold_clean_png")' in h and 'drawImageTransformed(cap_' not in h
+assert 'cap_=sonkuArtwork("sonku_artist_knob_png")' in h and 'drawImageTransformed(cap_' in h
 assert 'sonkuVisualPosition' in h and 'void animateReadback(double dt)' in h
 assert 'slider.setEnabled(editable&&supported);' in h and 'const bool editable=state_.valid;' in h
 assert 'running_=wantsMotion&&(moved||(running_&&now-lastMotionAt_<1000.0))' in h
@@ -127,3 +127,15 @@ assert rgba[4]==0 and rgba[96*stride+1+96*4+3]==255
 assert 'visualActive_[i]=false;sliders_[i].getProperties().remove("sonkuVisualPosition")' in h
 assert 'if(controlChanged||finished||' in h
 print("SonKu presentation interpolation arithmetic and clean RGBA payload PASS")
+
+# Reuse original artist-source bytes; no screenshot crop.
+for suffix in ("knob","button_off","button_on"):
+    assert (art/("sonku_artist_"+suffix+".png")).read_bytes()==(ROOT/"design-references/guitar-fx/artist-source"/("gfx-"+suffix.replace("_","-")+".png")).read_bytes()
+assert "dialBase_=juce::Image" in h and "rearOverlap&&g.clipRegionIntersects(listener)" in h
+assert "sonkuSettingsEqual(next.settings,state_.settings)" in h
+assert "const auto snap=reuse?sonkuPassiveSnapshot_:approvedNativeSnapshot();" in main
+assert "now-sonkuPassiveSnapshotAt_<=200." in main
+assert "if(reuse)return readNativeSonKuPilot(channel,instance,epoch,slot,true);" in main
+assert "const auto submit=[safe,readFresh]" in main and "const auto power=[safe,readFresh]" in main
+assert "sonkuPassiveSnapshot_=snapshot;" in main
+print("SonKu artist assets and passive snapshot reuse source guard PASS (not measured runtime)")
