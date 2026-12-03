@@ -785,6 +785,48 @@ def exercise(browser,out,width,height):
         "requestId":applied["requestId"],"status":"APPLIED"})
     accepted_snapshot(page,state,proposed,applied=applied["requestId"],schema=11)
     assert factory.input_value()=="music","Native-accepted preset did not stay selected"
+    # Owner regression: real held speaker drag with repeated native ACKs.
+    factory.evaluate("""n=>{
+      window.__presetDragMutations=[];
+      window.__presetDragObserver=new MutationObserver(records=>{
+        for(const r of records)window.__presetDragMutations.push(r.attributeName||r.type);
+      });
+      window.__presetDragObserver.observe(n,{attributes:true,childList:true,
+        subtree:true,attributeFilter:['disabled']});
+    }""")
+    speaker=editor.locator('.sk-src[data-index="0"]')
+    rect=speaker.bounding_box()
+    assert rect
+    page.mouse.move(rect["x"]+rect["width"]/2,rect["y"]+rect["height"]/2)
+    page.mouse.down()
+    before=command_count()
+    for x,y in [(280,107),(468,171),(280,235)]:
+        page.wait_for_timeout(50)
+        page.mouse.move(*screen(x,y))
+        page.wait_for_function("""n=>window.__actions.filter(a=>a.action==='nativeSonKuSet').length===n""",
+                               arg=before+1,timeout=2000)
+        assert factory.is_enabled() and factory.input_value()=="music"
+        cmd=last_action(page,"nativeSonKuSet")
+        assert cmd["settings"]["moving"] is False
+        emit(page,"arMixBuiltinSonKuAck",{"requestId":cmd["requestId"],"status":"APPLIED"})
+        assert factory.is_enabled() and factory.input_value()=="music"
+        accepted_snapshot(page,state,cmd["settings"],applied=cmd["requestId"],schema=11)
+        assert factory.is_enabled() and factory.input_value()=="music"
+        before+=1
+    page.mouse.up()
+    assert command_count()==before,"Release replayed already accepted speaker edit"
+    assert factory.is_enabled() and factory.input_value()=="CUSTOM"
+    mutations=factory.evaluate("""()=>{
+      const obs=window.__presetDragObserver;
+      for(const r of obs.takeRecords())window.__presetDragMutations.push(r.attributeName||r.type);
+      obs.disconnect();return window.__presetDragMutations;
+    }""")
+    assert not mutations,("Preset selector DOM mutated during manual drag",mutations)
+    factory.select_option("music")
+    restored=last_action(page,"nativeSonKuSet")
+    emit(page,"arMixBuiltinSonKuAck",{"requestId":restored["requestId"],"status":"APPLIED"})
+    accepted_snapshot(page,state,restored["settings"],applied=restored["requestId"],schema=11)
+    assert factory.is_enabled() and factory.input_value()=="music"
     # P10.5: ACK received but accepted readback is lost. The existing
     # heartbeat must retry a READ, not replay SET or get stuck.
     before=command_count()

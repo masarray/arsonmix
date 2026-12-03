@@ -259,7 +259,8 @@ test("dedicated native FIELD starts without constructing or negotiating a WebVie
  assert.match(source,/#if !defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*browser_\.goToURL/);
  assert.match(source,/nativeMixerHost_->showNative\(true\);\s*setContentNonOwned/);
  assert.match(source,/#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*writeStartupDiagnostic\("NATIVE_JUCE_STARTUP"\);\s*#else\s*writeStartupDiagnostic\("WEBVIEW_PROFILE_PREFLIGHT"\)/);
- assert.match(source,/return nativeGuiReady_ \|\| browser_\.loaded/);
+ assert.match(source,/return nativeGuiReady_;\s*#else\s*return browser_\.loaded;/);
+ assert.doesNotMatch(source,/return nativeGuiReady_ \|\| browser_\.loaded/);
  assert.match(source,/if \(!mixerPresentationReady\(\) \|\| mixerSessionWorker_/);
  assert.match(source,/bool launchSmartUpdater \(bool applyStaged,bool checkNow=false\)\s*\{\s*#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*juce::ignoreUnused\(applyStaged,checkNow\);return false;/);
  assert.match(source,/browser_\.isShowing\(\)\|\|browser_\.created\(\)/);

@@ -1487,9 +1487,7 @@ public:
             DynamicNativeSessionPublisher::FxPlan fx;
             fx.owner=std::static_pointer_cast<void>(owner);
             fx.context=owner.get();
-            fx.render=+[](void* ctx,ChannelId id,float* l,float* r,int n) noexcept{
-                (*static_cast<DynamicChannelFxLeaseBank*>(ctx))(id,l,r,n);
-            };
+            fx.renderForRole=&DynamicChannelFxLeaseBank::renderForRole;
             fx.latency=+[](void* ctx,ChannelId id) noexcept {
                 return static_cast<DynamicChannelFxLeaseBank*>(ctx)->latencySamples(id);
             };
@@ -1569,9 +1567,7 @@ public:
             owner->bindGlobalRackOverride(&globalFxBypassed_);
             DynamicNativeSessionPublisher::FxPlan fx;
             fx.owner=owner;fx.context=owner.get();fx.deviceEpoch=ep;fx.graphRevision=revision+1;
-            fx.render=+[](void* p,ChannelId id,float* l,float* r,int n) noexcept {
-                (*static_cast<DynamicChannelFxLeaseBank*>(p))(id,l,r,n);
-            };
+            fx.renderForRole=&DynamicChannelFxLeaseBank::renderForRole;
             fx.latency=+[](void* p,ChannelId id) noexcept {
                 return static_cast<DynamicChannelFxLeaseBank*>(p)->latencySamples(id);
             };
@@ -1608,9 +1604,7 @@ public:
             owner->bindGlobalRackOverride(&globalFxBypassed_);
             DynamicNativeSessionPublisher::FxPlan fx;
             fx.owner=owner;fx.context=owner.get();fx.deviceEpoch=ep;fx.graphRevision=revision+1;
-            fx.render=+[](void* p,ChannelId id,float* l,float* r,int n) noexcept {
-                (*static_cast<DynamicChannelFxLeaseBank*>(p))(id,l,r,n);
-            };
+            fx.renderForRole=&DynamicChannelFxLeaseBank::renderForRole;
             fx.latency=+[](void* p,ChannelId id) noexcept {
                 return static_cast<DynamicChannelFxLeaseBank*>(p)->latencySamples(id);
             };
@@ -1661,9 +1655,7 @@ public:
             owner->bindGlobalRackOverride(&globalFxBypassed_);
             DynamicNativeSessionPublisher::FxPlan plan;
             plan.owner=owner;plan.context=owner.get();plan.deviceEpoch=ep;plan.graphRevision=revision+1;
-            plan.render=+[](void* p,ChannelId id,float* a,float* b,int n) noexcept{
-                (*static_cast<DynamicChannelFxLeaseBank*>(p))(id,a,b,n);
-            };
+            plan.renderForRole=&DynamicChannelFxLeaseBank::renderForRole;
             plan.latency=+[](void* p,ChannelId id) noexcept{
                 return static_cast<DynamicChannelFxLeaseBank*>(p)->latencySamples(id);
             };
@@ -1822,9 +1814,7 @@ public:
             owner->bindGlobalRackOverride(&globalFxBypassed_);
             DynamicNativeSessionPublisher::FxPlan fx;
             fx.owner=owner;fx.context=owner.get();fx.deviceEpoch=ep;fx.graphRevision=rev+1;
-            fx.render=+[](void* p,ChannelId id,float* left,float* right,int n) noexcept{
-                (*static_cast<DynamicChannelFxLeaseBank*>(p))(id,left,right,n);
-            };
+            fx.renderForRole=&DynamicChannelFxLeaseBank::renderForRole;
             fx.latency=+[](void* p,ChannelId id) noexcept{
                 return static_cast<DynamicChannelFxLeaseBank*>(p)->latencySamples(id);
             };
@@ -1874,9 +1864,7 @@ public:
                     owner->bindGlobalRackOverride(&globalFxBypassed_);
                     DynamicNativeSessionPublisher::FxPlan fx;
                     fx.owner=owner;fx.context=owner.get();fx.deviceEpoch=ep;fx.graphRevision=rev+1;
-                    fx.render=+[](void* p,ChannelId id,float* a,float* b,int n) noexcept{
-                        (*static_cast<DynamicChannelFxLeaseBank*>(p))(id,a,b,n);
-                    };
+                    fx.renderForRole=&DynamicChannelFxLeaseBank::renderForRole;
                     fx.latency=+[](void* p,ChannelId id) noexcept{
                         return static_cast<DynamicChannelFxLeaseBank*>(p)->latencySamples(id);
                     };
@@ -2226,9 +2214,7 @@ public:
             DynamicNativeSessionPublisher::FxPlan fx;
             fx.owner=std::static_pointer_cast<void>(owner);
             fx.context=owner.get();
-            fx.render=+[](void* ctx,ChannelId id,float* l,float* r,int n) noexcept {
-                (*static_cast<DynamicChannelFxLeaseBank*>(ctx))(id,l,r,n);
-            };
+            fx.renderForRole=&DynamicChannelFxLeaseBank::renderForRole;
             fx.latency=+[](void* ctx,ChannelId id) noexcept {
                 return static_cast<DynamicChannelFxLeaseBank*>(ctx)->latencySamples(id);
             };
@@ -2332,9 +2318,7 @@ public:
             DynamicNativeSessionPublisher::FxPlan fx;
             fx.owner=std::static_pointer_cast<void>(owner);
             fx.context=owner.get();
-            fx.render=+[](void* ctx,ChannelId id,float* l,float* r,int n) noexcept {
-                (*static_cast<DynamicChannelFxLeaseBank*>(ctx))(id,l,r,n);
-            };
+            fx.renderForRole=&DynamicChannelFxLeaseBank::renderForRole;
             fx.latency=+[](void* ctx,ChannelId id) noexcept {
                 return static_cast<DynamicChannelFxLeaseBank*>(ctx)->latencySamples(id);
             };
@@ -2551,9 +2535,7 @@ public:
             DynamicNativeSessionPublisher::FxPlan fx;
             fx.owner=std::static_pointer_cast<void>(owner);
             fx.context=owner.get();
-            fx.render=+[](void* ctx,ChannelId id,float* l,float* r,int n) noexcept {
-                (*static_cast<DynamicChannelFxLeaseBank*>(ctx))(id,l,r,n);
-            };
+            fx.renderForRole=&DynamicChannelFxLeaseBank::renderForRole;
             fx.latency=+[](void* ctx,ChannelId id) noexcept {
                 return static_cast<DynamicChannelFxLeaseBank*>(ctx)->latencySamples(id);
             };
@@ -2634,9 +2616,7 @@ public:
             DynamicNativeSessionPublisher::FxPlan fx;
             fx.owner=std::static_pointer_cast<void>(owner);
             fx.context=owner.get();
-            fx.render=+[](void* ctx,ChannelId channel,float* l,float* r,int n) noexcept {
-                (*static_cast<DynamicChannelFxLeaseBank*>(ctx))(channel,l,r,n);
-            };
+            fx.renderForRole=&DynamicChannelFxLeaseBank::renderForRole;
             fx.latency=+[](void* ctx,ChannelId channel) noexcept {
                 return static_cast<DynamicChannelFxLeaseBank*>(ctx)->latencySamples(channel);
             };
@@ -2811,9 +2791,7 @@ public:
             DynamicNativeSessionPublisher::FxPlan fx;
             fx.owner=std::static_pointer_cast<void>(owner);
             fx.context=owner.get();
-            fx.render=+[](void* ctx,ChannelId id,float* left,float* right,int n) noexcept {
-                (*static_cast<DynamicChannelFxLeaseBank*>(ctx))(id,left,right,n);
-            };
+            fx.renderForRole=&DynamicChannelFxLeaseBank::renderForRole;
             fx.latency=+[](void* ctx,ChannelId id) noexcept {
                 return static_cast<DynamicChannelFxLeaseBank*>(ctx)->latencySamples(id);
             };
@@ -2908,9 +2886,7 @@ public:
                 owner->bindGlobalRackOverride(&globalFxBypassed_);
                 DynamicNativeSessionPublisher::FxPlan fx;
                 fx.owner=owner;fx.context=owner.get();fx.deviceEpoch=ep;fx.graphRevision=rev+1;
-                fx.render=+[](void* ctx,ChannelId id,float* l,float* r,int n) noexcept{
-                    (*static_cast<DynamicChannelFxLeaseBank*>(ctx))(id,l,r,n);
-                };
+                fx.renderForRole=&DynamicChannelFxLeaseBank::renderForRole;
                 fx.latency=+[](void* ctx,ChannelId id) noexcept{
                     return static_cast<DynamicChannelFxLeaseBank*>(ctx)->latencySamples(id);
                 };
@@ -3085,9 +3061,7 @@ public:
                 owner->bindGlobalRackOverride(&globalFxBypassed_);
                 DynamicNativeSessionPublisher::FxPlan fx;
                 fx.owner=owner;fx.context=owner.get();fx.deviceEpoch=ep;fx.graphRevision=rev+1;
-                fx.render=+[](void* ctx,ChannelId id,float* l,float* r,int n) noexcept{
-                    (*static_cast<DynamicChannelFxLeaseBank*>(ctx))(id,l,r,n);
-                };
+                fx.renderForRole=&DynamicChannelFxLeaseBank::renderForRole;
                 fx.latency=+[](void* ctx,ChannelId id) noexcept{
                     return static_cast<DynamicChannelFxLeaseBank*>(ctx)->latencySamples(id);
                 };
@@ -3157,9 +3131,7 @@ public:
             DynamicNativeSessionPublisher::FxPlan fx;
             fx.owner=std::static_pointer_cast<void>(owner);
             fx.context=owner.get();
-            fx.render=+[](void* ctx,ChannelId id,float* l,float* rr,int n) noexcept{
-                (*static_cast<DynamicChannelFxLeaseBank*>(ctx))(id,l,rr,n);
-            };
+            fx.renderForRole=&DynamicChannelFxLeaseBank::renderForRole;
             fx.latency=+[](void* ctx,ChannelId id) noexcept {
                 return static_cast<DynamicChannelFxLeaseBank*>(ctx)->latencySamples(id);
             };
@@ -3257,9 +3229,7 @@ public:
             DynamicNativeSessionPublisher::FxPlan fx;
             fx.owner=std::static_pointer_cast<void>(owner);
             fx.context=owner.get();
-            fx.render=+[](void* ctx,ChannelId id,float* l,float* rr,int n) noexcept {
-                (*static_cast<DynamicChannelFxLeaseBank*>(ctx))(id,l,rr,n);
-            };
+            fx.renderForRole=&DynamicChannelFxLeaseBank::renderForRole;
             fx.latency=+[](void* ctx,ChannelId id) noexcept {
                 return static_cast<DynamicChannelFxLeaseBank*>(ctx)->latencySamples(id);
             };
@@ -4179,9 +4149,7 @@ public:
             owner->bindGlobalRackOverride(&globalFxBypassed_);
             DynamicNativeSessionPublisher::FxPlan fx;
             fx.owner=owner;fx.context=owner.get();fx.deviceEpoch=ep;fx.graphRevision=rev+1;
-            fx.render=+[](void* ctx,ChannelId id,float* l,float* rr,int n) noexcept{
-                (*static_cast<DynamicChannelFxLeaseBank*>(ctx))(id,l,rr,n);
-            };
+            fx.renderForRole=&DynamicChannelFxLeaseBank::renderForRole;
             fx.latency=+[](void* ctx,ChannelId id) noexcept {
                 return static_cast<DynamicChannelFxLeaseBank*>(ctx)->latencySamples(id);
             };
@@ -4303,9 +4271,7 @@ public:
             owner->bindGlobalRackOverride(&globalFxBypassed_);
             DynamicNativeSessionPublisher::FxPlan fx;
             fx.owner=owner;fx.context=owner.get();fx.deviceEpoch=ep;fx.graphRevision=rev+1;
-            fx.render=+[](void* p,ChannelId id,float* left,float* right,int n) noexcept{
-                (*static_cast<DynamicChannelFxLeaseBank*>(p))(id,left,right,n);
-            };
+            fx.renderForRole=&DynamicChannelFxLeaseBank::renderForRole;
             fx.latency=+[](void* p,ChannelId id) noexcept{
                 return static_cast<DynamicChannelFxLeaseBank*>(p)->latencySamples(id);
             };
@@ -4495,9 +4461,7 @@ public:
             fx.owner=std::static_pointer_cast<void>(bank);
             fx.context=bank.get();
             fx.deviceEpoch=generation;fx.graphRevision=previous+1;
-            fx.render=+[](void* p,ChannelId id,float* l,float* r,int n) noexcept {
-                (*static_cast<DynamicChannelFxLeaseBank*>(p))(id,l,r,n);
-            };
+            fx.renderForRole=&DynamicChannelFxLeaseBank::renderForRole;
             fx.latency=+[](void* p,ChannelId id) noexcept {
                 return static_cast<DynamicChannelFxLeaseBank*>(p)->latencySamples(id);
             };
@@ -4731,6 +4695,14 @@ public:
                 item->setProperty("name",(*lease)->name);
                 item->setProperty("latencySamples",(*lease)->latencySamples);
                 item->setProperty("latencyChanged",(*lease)->latencyChanged.load(std::memory_order_acquire));
+                // Exact owner health on CONTROL; no vendor call or mutation
+                // of the operator's remembered bypass preference.
+                bool runtimeFaulted=(*lease)->processFaulted();
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+                if(const auto* isolated=dynamic_cast<const armix::vst::RuntimeVst3GraphProcessor*>((*lease)->processor.get()))
+                    runtimeFaulted=runtimeFaulted||static_cast<int>(isolated->fault())!=0;
+#endif
+                item->setProperty("runtimeFaulted",runtimeFaulted);
                 const auto timing=(*lease)->processTiming.snapshot();
                 item->setProperty("processTimingSamples",static_cast<juce::int64>(timing.samples));
                 item->setProperty("processTimingFrames",static_cast<juce::int64>(timing.frames));
@@ -5042,9 +5014,7 @@ public:
             DynamicNativeSessionPublisher::FxPlan fx;
             fx.owner=owner;fx.context=owner.get();
             fx.deviceEpoch=newEpoch;fx.graphRevision=revision+1;
-            fx.render=+[](void* ctx,ChannelId id,float* l,float* r,int n) noexcept {
-                (*static_cast<DynamicChannelFxLeaseBank*>(ctx))(id,l,r,n);
-            };
+            fx.renderForRole=&DynamicChannelFxLeaseBank::renderForRole;
             fx.latency=+[](void* ctx,ChannelId id) noexcept {
                 return static_cast<DynamicChannelFxLeaseBank*>(ctx)->latencySamples(id);
             };

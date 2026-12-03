@@ -1117,6 +1117,17 @@ test("GUI-2 pure FX power readback preserves independent rack/slot/global states
  assert.equal(globalOff.slots[0].bypassed,false);
  assert.equal(globalOff.headerPressed,"false");
  assert.equal(JSON.stringify(channel),original,"projection cannot mutate native graph");
+ const failed={...channel,inserts:[{...channel.inserts[0],runtimeFaulted:true},
+  {...channel.inserts[1],bypassed:false}]};
+ const degraded=fxRackVM.powerReadback(failed,false,"Vocal");
+ assert.equal(degraded.headerPressed,"true");
+ assert.equal(degraded.slots[0].faulted,true);
+ assert.equal(degraded.slots[0].effective,false);
+ assert.equal(degraded.slots[0].bypassed,false,"fault cannot overwrite saved bypass");
+ assert.match(degraded.slots[0].faultTitle,/FX ERROR/);
+ assert.equal(degraded.slots[1].effective,true,"healthy insert remains active");
+ assert.equal(degraded.slots[1].faulted,false);
+ assert.equal(fxRackVM.powerReadback({...failed,inserts:[{...failed.inserts[0],runtimeFaulted:"true"}]},false,"Vocal"),null);
 
  // Missing/incomplete readback, including wrong type, is NOT a default ON.
  assert.equal(fxRackVM.powerReadback({},false,"Vocal"),null);
@@ -8373,14 +8384,23 @@ test("LIVE-OPS accepted fader repaints a stale range, cap and readout without em
  const html=read("site/preview-v2/index.html");
  const start=html.indexOf("function syncFaderVisual("),end=html.indexOf("\nfunction setDensity",start);
  assert.ok(start>=0&&end>start);
- const range={value:"-60"},lcd={textContent:""},db={textContent:""},css=new Map();
- const box={style:{setProperty:(k,v)=>css.set(k,v)}};
+ let writes=0,calculations=0;
+ const field=(initial,key)=>{let value=initial;return {get [key](){return value;},set [key](v){writes++;value=v;}};};
+ const range=field("-60","value"),lcd=field("","textContent"),db=field("","textContent"),css=new Map();
+ const box={style:{getPropertyValue:k=>css.get(k)||"",setProperty:(k,v)=>{writes++;css.set(k,v);}}};
  const root={querySelector:s=>({"input.fader":range,".fader-readout":lcd,".fader-box":box,".db-value":db})[s]};
  const vm=require("node:vm");
- const context={document:{querySelector:()=>root},sofEnabled:false,formatDb:v=>String(v),faderPercent:v=>v+60};
+ const context={document:{querySelector:()=>root},sofEnabled:false,formatDb:v=>String(v),faderPercent:v=>{calculations++;return v+60;}};
  vm.runInNewContext(html.slice(start,end)+"\nsyncFaderVisual({id:1,level:-9});",context);
  assert.equal(range.value,"-9");assert.equal(lcd.textContent,"-9 dB");
  assert.equal(db.textContent,"-9");assert.equal(css.get("--fader-y"),"49%");
+ assert.equal(writes,7);assert.equal(calculations,1);
+ for(let i=0;i<120;i++)context.syncFaderVisual({id:1,level:-9});
+ assert.equal(writes,7,"steady readback must not mutate mounted DOM");
+ assert.equal(calculations,121,"one fader projection per call");
+ lcd.textContent="stale";const before=writes;
+ context.syncFaderVisual({id:1,level:-9});
+ assert.equal(lcd.textContent,"-9 dB");assert.equal(writes,before+1,"repair only stale field");
 });
 
 test("P0-B unsafe live topology requests explain the explicit safe fallback",()=>{
@@ -9521,4 +9541,62 @@ test("Isolated M4 promotion requires correlated ACK and exact canonical FX readb
  assert.equal(settle(accepted,snap,"new-hw").kind,"STALE");
  const wrong=clone(snap);wrong.graph.channels[0].inserts[0].catalogId="other";
  assert.equal(settle(accepted,wrong).kind,"STALE");
+});
+
+test("SonKu preset stays stable through live speaker SET/ACK readback, but fails closed on recovery",()=>{
+ const source=read("site/preview-v2/assets/mixer-native-sonku.js");
+ const from=source.indexOf("function presetAvailable("),to=source.indexOf("function render(){",from);
+ assert.ok(from>=0&&to>from);
+ let writes=0;
+ const field=(key,initial)=>{let v=initial;return {get [key](){return v;},set [key](next){writes++;v=next;}};};
+ const picker=Object.assign(field("disabled",false),{querySelector:()=>option});
+ let selection="music";
+ Object.defineProperty(picker,"value",{get:()=>selection,set:v=>{writes++;selection=v;}});
+ const option=field("disabled",false);
+ const state={p91p92Capable:true,p99Capable:true,current:{},context:()=>({}),pending:null,drag:{presetValue:"music"},$:()=>picker,matchFactoryPreset:()=> "CUSTOM"};
+ const vm=require("node:vm");
+ vm.runInNewContext(source.slice(from,to),state);
+ for(let i=0;i<120;i++){
+  state.pending={ack:false};state.renderPresetPicker({renderMode:9});
+  state.pending={ack:true};state.renderPresetPicker({renderMode:9});
+  state.pending=null;state.renderPresetPicker({renderMode:9});
+ }
+ assert.equal(writes,0);assert.equal(picker.value,"music");assert.equal(picker.disabled,false);
+ state.drag=null;state.renderPresetPicker({renderMode:9});
+ assert.equal(picker.value,"CUSTOM");assert.equal(writes,1);
+ state.pending={holdOrbitPhase:true};state.renderPresetPicker({renderMode:9});
+ assert.equal(picker.disabled,true);
+ state.pending={timedOut:true};state.renderPresetPicker({renderMode:9});
+ assert.equal(picker.disabled,true);
+ state.pending=null;state.renderPresetPicker({renderMode:9});
+ assert.equal(picker.disabled,false);
+ state.context=()=>null;state.renderPresetPicker({renderMode:9});
+ assert.equal(picker.disabled,true);
+ state.context=()=>({});state.p99Capable=false;state.renderPresetPicker({renderMode:9});
+ assert.equal(option.disabled,true);assert.equal(picker.disabled,false);
+ state.p91p92Capable=false;state.renderPresetPicker({renderMode:9});
+ assert.equal(picker.disabled,true);
+ assert.match(source,/if\(!commitInput\(scene\)\)render\(\);/);
+});
+
+test("Returned FX fault does not block a verified hardware bus patch or programme tap",()=>{
+ const app=read("src/Main.cpp");
+ const part=(a,b)=>{const i=app.indexOf(a),j=app.indexOf(b,i+1);assert.ok(i>=0&&j>i);return app.slice(i,j);};
+ const bus=part("void handlePhysicalBusOutput(","std::optional<SecondaryContinuity> retainedSecondaryContinuity");
+ const source=part('if(action=="secondaryOutputSource"){','if(action=="routingNativePfl"){');
+ for(const scope of [bus,source]){
+  assert.doesNotMatch(scope,/hasRuntimeFxFault\(/);
+  assert.match(scope,/!directCallbackStalled_/);
+  assert.match(scope,/nativeTopologyMatches|nativeSessionTokenMatches/);
+ }
+ assert.match(bus,/confirmed.isBool\(\)/);
+ assert.match(source,/workspaceGeneration/);
+ assert.match(read("web/approved-native-bridge.js"),/caption\.style\.setProperty\("color","#ff6262","important"\)/);
+ assert.match(read("web/approved-native-bridge.js"),/caption\.style\.removeProperty\("color"\)/);
+});
+
+test("Faulted native FX cannot be re-entered by editor or Orbit",()=>{
+ const app=read("src/Main.cpp");
+ assert.match(app,/if\(owner->processFaulted\(\)\)\{\s*emitRoutingFxEditorReceipt\(args,false,false,/);
+ assert.match(app,/auto\* plugin=lease&&lease->processor&&!lease->processFaulted\(\)\?/);
 });

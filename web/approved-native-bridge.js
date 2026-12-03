@@ -1160,8 +1160,25 @@
       const button=row.querySelector('[data-action="slotPower"]');
       setFxReadbackAttribute(button,"aria-pressed",slot.pressed);
       setFxReadbackAttribute(button,"aria-label",slot.label);
-      const description=slot.title+(slot.latencyTitle?" · "+slot.latencyTitle:"");
+      const description=slot.title+(slot.latencyTitle?" · "+slot.latencyTitle:"")+
+        (slot.faultTitle?" · "+slot.faultTitle:"");
       setFxReadbackAttribute(button,"aria-description",description);
+      // Caption belongs to the exact mounted instance, not the rack/channel.
+      // Preserve the approved healthy palette without adding a CSS owner.
+      const caption=row.querySelector('[data-action="openPlugin"]');
+      if(caption){
+        if(slot.faulted){
+          if(row.dataset.fxRuntimeFault!=="true"){
+            row.dataset.fxRuntimeFault="true";
+            caption.style.setProperty("color","#ff6262","important");
+          }
+          setFxReadbackAttribute(caption,"aria-description",slot.faultTitle);
+        }else if(row.dataset.fxRuntimeFault==="true"){
+          delete row.dataset.fxRuntimeFault;
+          caption.style.removeProperty("color");
+          caption.removeAttribute("aria-description");
+        }
+      }
     }
     return true;
   }
@@ -1359,7 +1376,8 @@
         // syncReceiverSumLevelAdmission owns enabling/disabling the pot.
         if(!scope?.wireGainDragging&&Number.isFinite(sumDb)&&
            document.activeElement!==sumKnob){
-          sumKnob.value=String(Math.max(-60,Math.min(6,sumDb)));
+          const accepted=Math.max(-60,Math.min(6,sumDb));
+          if(Number(sumKnob.value)!==accepted)sumKnob.value=String(accepted);
           scope?.paintWireKnob?.(sumKnob,Number(sumKnob.value));
         }
       }
@@ -1374,7 +1392,7 @@
       const root=document.querySelector('.strip[data-id="'+t.id+'"]');
       const knob=root?.querySelector('.center-pan');
       if(knob&&scope.activeFaderId!==t.id&&
-         document.activeElement!==knob && Number.isFinite(pan))
+         document.activeElement!==knob && Number.isFinite(pan)&&Number(knob.value)!==pan)
         knob.value=String(pan);
     }
     return true;
@@ -2737,7 +2755,7 @@
         paintFaderReadback(t,visualDb,changed);
         const panKnob=document.querySelector(
           '.strip[data-id="'+t.id+'"] .center-pan');
-        if(panKnob && document.activeElement!==panKnob)
+        if(panKnob && document.activeElement!==panKnob&&Number(panKnob.value)!==pan)
           panKnob.value=String(pan);
       }
       if(scope.master && Number.isFinite(session.main?.db)){

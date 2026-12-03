@@ -124,7 +124,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m unittest discover -s tests -p approved_native_gui_bundle_test.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node --test tests/approved_native_m2_contract.test.cjs
+          node --test tests/approved_native_m2_contract.test.cjs tests/fx_drag_reorder_contract_test.mjs tests/main_v08_native_integration_test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -166,7 +166,7 @@ jobs:
           $manifest.fatStatus = 'FIELD_PREVIEW_FULL_CTEST_NOT_RUN'
           $manifest | Add-Member -NotePropertyName mixerPresentation -NotePropertyValue 'NATIVE_JUCE_PRIMARY__LAZY_COMPATIBILITY' -Force
           $manifest | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $path -Encoding utf8
-          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist
+          & ./scripts/verify_native_windows_artifact.ps1 -OutputDir dist -NativeMixerPrimary
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify actual packaged native primary startup without audio
         shell: pwsh

@@ -182,7 +182,11 @@ test('isolated cold startup restores only after worker preparation and never aut
  assert.match(restore,/plan\.replacePristineStartup,nullptr,plan\.bindingMode,&factory/);
  assert.match(restore,/const auto result=finish\(failure\)/);
  assert.match(restore,/startupIsolatedRestorePending_=true;\s*mixerSessionRecoveryPending_=true;/);
- assert.match(native,/if\(startupFxGuard_ && !startupIsolatedRestorePending_ && browser_\.loaded/);
+ assert.match(native,/if\(startupFxGuard_ && !startupIsolatedRestorePending_ && mixerPresentationReady\(\) &&\s*juce::Time::getMillisecondCounter\(\)-startupFxGuardTick_>=15000u\) \{\s*if\(startupFxGuard_->complete\(\)\)startupFxGuard_\.reset\(\);/);
+ const readiness=native.slice(native.indexOf('bool mixerPresentationReady()'),native.indexOf('void emitApprovedNativeSnapshot()'));
+ assert.match(readiness,/#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)[\s\S]*?return nativeGuiReady_;\s*#else\s*return browser_\.loaded;\s*#endif/);
+ assert.doesNotMatch(readiness,/nativeGuiReady_\s*\|\|\s*browser_\.loaded/);
+ assert.match(native,/if\(!presentNativeMixerPrimary\(\)\)\{[\s\S]*?stopTimer\(\);engine_\.stop\(\);setEnabled\(false\);[\s\S]*?return;\s*\}\s*nativeGuiReady_=true;/);
  assert.match(native,/if\(mixerSessionRecoveryPending_\)return; \/\/ saved session has not been restored/);
 });
 
