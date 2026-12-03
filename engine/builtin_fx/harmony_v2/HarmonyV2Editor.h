@@ -41,7 +41,7 @@ public:
                 if(!available())return;
                 write(index,static_cast<float>(dials_[i].getValue()),!dragging_[i]);
                 if(i<layout::lcds.size())repaint(rect(layout::lcds[i]));
-                else repaint(410,463,232,36);
+                else repaint(rect(layout::filterReadouts));
             };
             d.onDragEnd=[this,i,index]{
                 if(dragging_[i]){fx_.parameter(index).endChangeGesture();dragging_[i]=false;}
@@ -113,11 +113,11 @@ public:
         refreshPresets();refresh();
     }
     void resized() override {
-        preset_.setBounds(224,15,185,25);ab_.setBounds(424,15,66,25);
-        key_.setBounds(716,15,55,25);scale_.setBounds(847,15,165,25);
+        preset_.setBounds(rect(layout::preset));ab_.setBounds(rect(layout::compare));
+        key_.setBounds(rect(layout::key));scale_.setBounds(rect(layout::scale));
         for(std::size_t i=0;i<dials_.size();++i)dials_[i].setBounds(rect(layout::dials[i]));
-        for(std::size_t i=0;i<voice_.size();++i)voice_[i].setBounds(493+142*int(i),361,18,18);
-        bypass_.setBounds(20,582,78,19);
+        for(std::size_t i=0;i<voice_.size();++i)voice_[i].setBounds(rect(layout::voiceButtons[i]));
+        bypass_.setBounds(rect(layout::bypass));
     }
     void paint(juce::Graphics& g) override {
         g.fillAll(juce::Colour(0xff071219));
@@ -161,8 +161,8 @@ public:
         const auto hp=dials_[6].getX()+dials_[6].getPositionOfValue(dials_[6].getValue());
         const auto lp=dials_[7].getX()+dials_[7].getPositionOfValue(dials_[7].getValue());
         g.setColour(juce::Colour(0xff48d3e9));g.drawLine(hp,482.f,lp,482.f,2.4f);
-        text(g,frequency(displayed_[7]),416,501,105,22,15.f,0xffbcecf7);
-        text(g,frequency(displayed_[8]),531,501,105,22,15.f,0xffbcecf7);
+        text(g,frequency(float(dials_[6].getValue())),416,501,105,22,15.f,0xffbcecf7);
+        text(g,frequency(float(dials_[7].getValue())),531,501,105,22,15.f,0xffbcecf7);
         text(g,"HP",416,527,105,18,11.f);text(g,"LP",531,527,105,18,11.f);
         text(g,"OUTPUT",764,579,65,20,9.f);
         const float maximum=std::max(output_[0],output_[1]);
@@ -416,7 +416,7 @@ private:
         }
         if(waveChanged)repaint(waveRegion_);
         if(waveChanged)repaint(rect(layout::voices));
-        if(oldOutput!=output_)repaint(765,579,270,23);
+        if(oldOutput!=output_)repaint(rect(layout::outputMeter));
     }
     inline static const juce::Rectangle<int> waveRegion_{layout::wave.x,layout::wave.y,layout::wave.w,layout::wave.h};
     static constexpr std::array<std::size_t,8> dialIndices_{{3,4,5,6,9,10,7,8}};

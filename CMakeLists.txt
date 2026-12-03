@@ -447,6 +447,7 @@ foreach(ARMIX_LEGAL_RESOURCE IN LISTS ARMIX_LEGAL_RESOURCE_FILES)
     message(FATAL_ERROR "Missing legal BinaryData source: ${ARMIX_LEGAL_RESOURCE}")
   endif()
 endforeach()
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/HarmonyArtwork.cmake")
 juce_add_binary_data(ARMixAssets SOURCES
     "${ARMIX_APPROVED_GUI_DIR}/index.html"
     "${ARMIX_APPROVED_GUI_DIR}/fx-window.html"
@@ -459,7 +460,7 @@ juce_add_binary_data(ARMixAssets SOURCES
     "${ARMIX_BRAND_DIR}/arsonmix-256.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/arsonmix-splash-background.jpg"
     ${ARMIX_IMERSIB_SCENE_PNG_SOURCES}
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv5_chassis.png"
+    "${ARMIX_HARMONY_CHASSIS_RESOURCE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_pitch.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_small.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv4_machined_cap.png")

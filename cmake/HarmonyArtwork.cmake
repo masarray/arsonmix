@@ -1,0 +1,16 @@
+# Offline visual qualification only: never read loose artwork at runtime.
+set(ARMIX_HARMONY_PRECISION_CHASSIS "" CACHE FILEPATH "Exact approved Precision Raster PNG for an explicit local qualification build")
+set(ARMIX_HARMONY_CHASSIS_RESOURCE "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv5_chassis.png")
+if(ARMIX_HARMONY_PRECISION_CHASSIS)
+  if(NOT EXISTS "${ARMIX_HARMONY_PRECISION_CHASSIS}" OR IS_DIRECTORY "${ARMIX_HARMONY_PRECISION_CHASSIS}")
+    message(FATAL_ERROR "Harmony Precision Raster candidate not found")
+  endif()
+  file(SHA256 "${ARMIX_HARMONY_PRECISION_CHASSIS}" ARMIX_HARMONY_CANDIDATE_SHA)
+  if(NOT ARMIX_HARMONY_CANDIDATE_SHA STREQUAL "6d530b49100b51f1fed24a06212a57a4af414d1fdad987233404cff3eba3bb4b")
+    message(FATAL_ERROR "Harmony Precision Raster candidate SHA-256 mismatch; use the exact qualified PNG")
+  endif()
+  # Preserve the JUCE BinaryData resource key while embedding only one chassis.
+  set(ARMIX_HARMONY_CHASSIS_RESOURCE "${CMAKE_CURRENT_BINARY_DIR}/harmony-precision/hv5_chassis.png")
+  configure_file("${ARMIX_HARMONY_PRECISION_CHASSIS}" "${ARMIX_HARMONY_CHASSIS_RESOURCE}" COPYONLY)
+  message(STATUS "Harmony: exact Precision Raster qualification artwork embedded")
+endif()

@@ -18,7 +18,32 @@ struct HarmonyV2EditorVisualProbe {
             if(e.dials_[i].getBounds()!=HarmonyV2Editor::rect(layout::dials[i]))return false;
             if(i<layout::lcds.size()&&e.dials_[i].getBounds().intersects(HarmonyV2Editor::rect(layout::lcds[i])))return false;
         }
+        const std::array<const juce::Component*,16> controls{{&e.dials_[0],&e.dials_[1],&e.dials_[2],&e.dials_[3],&e.dials_[4],&e.dials_[5],&e.dials_[6],&e.dials_[7],&e.preset_,&e.ab_,&e.key_,&e.scale_,&e.bypass_,&e.voice_[0],&e.voice_[1],&e.voice_[2]}};
+        for(std::size_t i=0;i<controls.size();++i)if(controls[i]->getBounds()!=HarmonyV2Editor::rect(layout::hitTargets[i]))return false;
         return true;
+    }
+    static bool hitRouting(HarmonyV2Editor& e){
+        const std::array<juce::Component*,16> controls{{&e.dials_[0],&e.dials_[1],&e.dials_[2],&e.dials_[3],&e.dials_[4],&e.dials_[5],&e.dials_[6],&e.dials_[7],&e.preset_,&e.ab_,&e.key_,&e.scale_,&e.bypass_,&e.voice_[0],&e.voice_[1],&e.voice_[2]}};
+        for(std::size_t i=0;i<controls.size();++i){const auto r=controls[i]->getBounds();auto* hit=e.getComponentAt(r.getCentre());if(hit!=controls[i]&&(!hit||!controls[i]->isParentOf(hit)))return false;}
+        return true;
+    }
+    static bool editRouting(HarmonyV2Editor& e){
+        const auto baseline=e.fx_.values();
+        for(std::size_t i=0;i<e.dials_.size();++i){
+            const auto index=e.dialIndices_[i];const auto& spec=parameterSpecs[index];
+            const auto before=e.fx_.values();const auto target=before[index]==spec.low?spec.high:spec.low;
+            e.dials_[i].setValue(target,juce::sendNotificationSync);
+            const auto after=e.fx_.values();
+            for(std::size_t j=0;j<after.size();++j)if(std::abs(after[j]-(j==index?target:before[j]))>.002f)return false;
+        }
+        if(!e.fx_.applyValues(baseline))return false;e.refresh();
+        // Host loss must not commit a programmatic edit; reopening access restores readback.
+        e.bindHostAccess([]{return false;});
+        if(e.dials_[0].isEnabled())return false;
+        e.dials_[0].setValue(baseline[3]==-12.f?12.f:-12.f,juce::sendNotificationSync);
+        if(e.fx_.values()!=baseline)return false;
+        e.bindHostAccess([]{return true;});
+        return e.dials_[0].isEnabled()&&std::abs(e.dials_[0].getValue()-baseline[3])<.002;
     }
 };
 }
@@ -100,6 +125,8 @@ int main(){
         h->bindHostAccess([]{return true;});
         h->bindHostPower([](bool){return true;},[]{return HarmonyV2Editor::HostPower{true,false,false,false};});
         CHECK(editor->getNumChildComponents()>=16);CHECK(HarmonyV2EditorVisualProbe::geometry(*h));
+        CHECK(HarmonyV2EditorVisualProbe::hitRouting(*h));
+        CHECK(HarmonyV2EditorVisualProbe::editRouting(*h));
         const auto snapshot=editor->createComponentSnapshot(editor->getLocalBounds());
         CHECK(snapshot.isValid()&&snapshot.getWidth()==1040&&snapshot.getHeight()==612);
         if(i==0){
