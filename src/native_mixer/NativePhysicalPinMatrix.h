@@ -52,9 +52,9 @@ public:
         for(auto* button:{&prev,&next,&side}){addAndMakeVisible(*button);button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff26343a));button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdce7eb));}
         prev.onClick=[this]{if(page){--page;refresh();}};
         next.onClick=[this]{if((page+1)*pageSize<total){++page;refresh();}};
-        side.onClick=[this]{output=!output;page=0;side.setButtonText(output?"OUTPUT PINS":"INPUT PINS");refresh();repaint();};
+        panelPrimary(side);side.onClick=[this]{output=!output;page=0;side.setButtonText(output?"OUTPUT PINS":"INPUT PINS");refresh();repaint();};
         addAndMakeVisible(table);table.setModel(this);table.setRowHeight(27);table.setHeaderHeight(26);
-        table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff10171b));
+        table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff303539));
     }
     ~NativePhysicalPinMatrix()override{table.setModel(nullptr);}
     void refresh(){
@@ -80,7 +80,7 @@ public:
     }
     void resized()override{auto a=getLocalBounds();auto t=a.removeFromTop(28);prev.setBounds(t.removeFromLeft(38).reduced(2));next.setBounds(t.removeFromLeft(38).reduced(2));side.setBounds(t.removeFromRight(128).reduced(2));table.setBounds(a);fitTableColumns(table,headers.size(),176,58);}
     void paint(juce::Graphics& g)override{
-        g.fillAll(juce::Colour(0xff192126));g.setColour(juce::Colour(0xffadc0c8));g.setFont(juce::FontOptions(11.f));
+        bank.routingArtwork().drawUtilityMetal(g,getLocalBounds(),true);g.setColour(juce::Colour(0xffadc0c8));g.setFont(juce::FontOptions(11.f));
         g.drawText(lastStatus.isEmpty()?"Verified pins · select a crosspoint":lastStatus,80,0,std::max(0,getWidth()-212),28,juce::Justification::centredLeft,true);
     }
 private:
@@ -90,7 +90,7 @@ private:
     std::vector<int> pins;juce::StringArray headers;std::vector<PinRow> rows;juce::String lastStatus;
     juce::TextButton prev{"<"},next{">"},side{"INPUT PINS"};juce::TableListBox table;
     int getNumRows()override{return int(rows.size());}
-    void paintRowBackground(juce::Graphics& g,int row,int width,int height,bool selected)override{g.setColour(juce::Colour(selected?0xff273a43:row%2?0xff20292e:0xff192126));g.fillRect(0,0,width,height);}
+    void paintRowBackground(juce::Graphics& g,int row,int width,int height,bool selected)override{g.setColour(juce::Colour(selected?0xff273a43:row%2?0xff2b3034:0xff30363a));g.fillRect(0,0,width,height);}
     void paintCell(juce::Graphics& g,int row,int column,int width,int height,bool)override{
         if(column!=1||row<0||std::size_t(row)>=rows.size())return;
         g.setColour(juce::Colour(0xffdce7eb));g.setFont(juce::FontOptions(11.f));g.drawText(rows[std::size_t(row)].name,5,0,width-10,height,juce::Justification::centredLeft,true);
@@ -100,7 +100,7 @@ private:
         const auto& v=rows[std::size_t(row)];const auto i=std::size_t(column-2);
         if(i>=v.cells.size()){delete existing;return nullptr;}
         auto* b=static_cast<juce::TextButton*>(existing);if(!b){b=new juce::TextButton();b->setWantsKeyboardFocus(true);}
-        const auto& c=v.cells[i];b->setButtonText(c.face.isEmpty()?(c.enabled?"+":"—"):c.face);
+        const auto& c=v.cells[i];panelLcd(*b);b->setButtonText(c.face.isEmpty()?(c.enabled?"+":"—"):c.face);
         b->setColour(juce::TextButton::buttonColourId,juce::Colour(c.face.isEmpty()?0xff11181b:0xff245466));b->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdce7eb));
         b->setEnabled(c.enabled);b->setTitle(v.name+" / "+headers[int(i)]);
         b->onClick=[safe=juce::Component::SafePointer<NativePhysicalPinMatrix>(this),anchor=juce::Component::SafePointer<juce::Component>(b),id=v.id,bus=v.bus,out=output,pin=pins[i],ep=epoch,w=workspace,r=revision,rr=roster]{

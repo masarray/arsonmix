@@ -20,7 +20,7 @@ int runBankProbe(int argc,char** argv){
         active.getDynamicObject()->setProperty("authorized",true);
         library.getDynamicObject()->setProperty("readOnly",true);
         check(!namedPresetRequest(active,library,false,"audioNamedPatchEdit","SAVE",{}).isObject(),"named preset read-only preserved");
-        NativeNamedPresetPanel panel;panel.setSize(572,313);panel.setVisible(true);
+        HardwareArtwork presetArtwork;NativePanelLook presetLook;NativeNamedPresetPanel panel;panel.setArtwork(&presetArtwork);panel.setLookAndFeel(&presetLook);panel.setSize(572,313);panel.setVisible(true);
         juce::var request;panel.dispatch=[&](auto v){request=v;};panel.read();
         check(panel.busy()&&request.getProperty("action",{})==juce::var("audioNamedPatchRead"),"native named read dispatch");
         check(!panel.receive("arMixNamedPatchReadback",juce::JSON::parse(R"JSON({"requestId":"foreign"})JSON"))&&panel.busy(),"foreign receipt ignored");

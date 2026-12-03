@@ -26,7 +26,7 @@ public:
         table.setModel(this);
         table.setRowHeight(27);
         table.setHeaderHeight(26);
-        table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff10171b));
+        table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff303539));
         table.getHeader().addColumn("CHANNEL / ROLE",1,180,120,400);
         table.getHeader().addColumn("IN",2,170,80,500);
         table.getHeader().addColumn("OUT",3,150,80,400);
@@ -53,8 +53,7 @@ public:
         auto& hdr=table.getHeader();hdr.setColumnWidth(1,width*24/100);hdr.setColumnWidth(2,width*26/100);hdr.setColumnWidth(3,width*23/100);hdr.setColumnWidth(4,width-width*24/100-width*26/100-width*23/100);
     }
     void paint(juce::Graphics& g)override{
-        bank.routingArtwork().drawFaderMetal(g,getLocalBounds());
-        g.setColour(juce::Colour(0xff66747b));g.drawRect(getLocalBounds());
+        bank.routingArtwork().drawUtilityMetal(g,getLocalBounds());
         g.setColour(juce::Colour(0xffdce7eb));g.setFont(juce::FontOptions(13.f,juce::Font::bold));
         g.drawText("ROUTING MATRIX",getLocalBounds().reduced(14,0).removeFromTop(40),juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffa9bdc5));g.setFont(juce::FontOptions(11.f));
@@ -75,7 +74,7 @@ private:
     void timerCallback()override{refresh();}
     int getNumRows()override{return int(rows.size());}
     void paintRowBackground(juce::Graphics& g,int row,int width,int height,bool selected)override{
-        g.setColour(juce::Colour(selected?0xff273a43:row%2?0xff20292e:0xff192126));g.fillRect(0,0,width,height);
+        g.setColour(juce::Colour(selected?0xff273a43:row%2?0xff2b3034:0xff30363a));g.fillRect(0,0,width,height);
         g.setColour(juce::Colour(0xff354149));g.drawHorizontalLine(height-1,0,float(width));
     }
     void paintCell(juce::Graphics& g,int row,int column,int width,int height,bool)override{
@@ -88,7 +87,7 @@ private:
         if(column<2||column>4||row<0||std::size_t(row)>=rows.size()){delete existing;return nullptr;}
         auto* button=static_cast<juce::TextButton*>(existing);
         if(!button){
-            button=new juce::TextButton();
+            button=new juce::TextButton();panelLcd(*button,true);
             button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff11181b));
             button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffcce3ea));
             button->setWantsKeyboardFocus(true);

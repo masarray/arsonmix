@@ -41,6 +41,7 @@ public:
     void closeRouting(){matrix.hide();logicalPanel.hide();}
     bool ack(const juce::var& a){return bank.acceptAck(a);}
     void setFxCatalogReader(std::function<juce::var()> reader){bank.readFxCatalog=std::move(reader);}
+    const HardwareArtwork& artwork()const noexcept{return bank.routingArtwork();}
     bool bankShowing()const{return bank.isShowing();}
     std::size_t visibleStrips()const{return bank.visibleStrips();}
     bool logicalOnly()const{return bank.logicalOnly();}
@@ -87,10 +88,10 @@ public:
             button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));
             button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffe0e9ed));
         }
-        stop.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff833438));
+        stop.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff833438));panelDanger(stop);
         stop.setTitle("PANIC - stop every output");mode.setTitle("Switch mixer and compatibility tools");
         mode.onClick=[this]{if(audioPanel.busy())return;showNative(!nativeSelected);if(onModeChanged)onModeChanged(nativeSelected);};
-        addChildComponent(audioPanel);
+        addChildComponent(audioPanel);audioPanel.setArtwork(&native.artwork());
         audioIo.onClick=[this]{if(nativeActive()){native.closeRouting();audioPanel.open();}};
         routing.onClick=[this]{if(nativeActive()&&!audioPanel.busy()){audioPanel.setVisible(false);native.openRouting();}};
         logical.onClick=[this]{if(nativeActive()&&!audioPanel.busy()){audioPanel.setVisible(false);native.openLogical();}};
@@ -161,7 +162,7 @@ public:
         if(!initialized)return;
         const int height=headerHeight();
         auto bar=getLocalBounds().removeFromTop(height);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff303a40),0,0,juce::Colour(0xff141c20),0,float(height),false));g.fillRect(bar);
+        native.artwork().drawUtilityMetal(g,bar);
         g.setColour(juce::Colour(0xff535e64));g.drawHorizontalLine(height-1,0,float(getWidth()));
         bar=bar.removeFromTop(34).reduced(9,0);
         if(height==34)bar.removeFromRight(nativeSelected?642:316);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativePanelLook.h"
+#include "MixerHardwareArtwork.h"
 #include <vector>
 namespace armix::native_mixer {
 // Presentation-only adapter to NamedPatchStore. Presets describe desired
@@ -55,8 +56,9 @@ public:
             if(q.isObject()){q.getDynamicObject()->setProperty("profile",preview);preview=juce::var{};previewLease=juce::var{};send(q);}
         };
         refresh.onClick=[this]{read();};
-        panelTab(input,true);sync();
+        panelTab(input,true);panelPrimary(save);panelPrimary(importFile);sync();
     }
+    void setArtwork(const HardwareArtwork* a){artwork=a;repaint();}
     std::function<void(juce::var)> dispatch;
     std::function<void()> onBusyChanged;
     bool busy()const{return pending.isNotEmpty();}
@@ -109,7 +111,7 @@ public:
         a.removeFromTop(24);t=a.removeFromTop(30);openFile.setBounds(t.removeFromLeft(t.getWidth()/3).reduced(2));exportFile.setBounds(t.removeFromLeft(t.getWidth()/2).reduced(2));importFile.setBounds(t.reduced(2));
     }
     void paint(juce::Graphics& g)override{
-        g.fillAll(juce::Colour(0xff11191d));g.setFont(juce::FontOptions(11.f));g.setColour(juce::Colour(0xffa8bbc3));
+        g.fillAll(juce::Colour(0xff303539));if(artwork)artwork->drawUtilityMetal(g,getLocalBounds(),true);g.setFont(juce::FontOptions(11.f));g.setColour(juce::Colour(0xffa8bbc3));
         g.drawText("PRESET / NAME",16,32,getWidth()-32,22,juce::Justification::centredLeft,true);
         g.drawText("FORMAT / VERIFIED LEFT / RIGHT",16,84,getWidth()-32,23,juce::Justification::centredLeft,true);
         g.drawText("PROFILE FILE (.ario) · metadata only",16,174,getWidth()-32,24,juce::Justification::centredLeft,true);
@@ -117,6 +119,7 @@ public:
         g.setColour(juce::Colour(0xffadc2c8));g.drawFittedText("No routing or output arming is performed by preset management.",16,282,getWidth()-32,34,juce::Justification::centredLeft,2);
     }
 private:
+    const HardwareArtwork* artwork=nullptr;
     juce::TextButton input{"INPUTS"},output{"OUTPUTS"},save{"SAVE"},remove{"REMOVE"},openFile{"OPEN .ario"},exportFile{"EXPORT .ario"},importFile{"CONFIRM IMPORT"},refresh{"REFRESH"};
     juce::ComboBox presets,format,left,right;juce::TextEditor name;
     juce::var active,store,preview,previewLease,request;

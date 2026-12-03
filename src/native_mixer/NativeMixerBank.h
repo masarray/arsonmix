@@ -6,6 +6,7 @@
 #include "NativeFxCatalogPicker.h"
 #include "NativeFaderPanel.h"
 #include "NativeWireLayer.h"
+#include "NativePanelLook.h"
 #include "ScalarGestureQueue.h"
 #include <memory>
 
@@ -461,7 +462,7 @@ private:
 class NativeMixerBank final:public juce::Component,private juce::Timer {
 public:
     NativeMixerBank():motion(solveLayout(798,fold)){
-        for(auto* b:std::array<juce::TextButton*,7>{&prev,&next,&io,&fx,&gain,&wire,&sofButton})addAndMakeVisible(*b);
+        for(auto* b:std::array<juce::TextButton*,7>{&prev,&next,&io,&fx,&gain,&wire,&sofButton}){b->setLookAndFeel(&panelLook);addAndMakeVisible(*b);}
         prev.onClick=[this]{if(page){cancelWireDraft();queue.dropUnfinished();--page;layoutDirty=true;rebind();}};
         next.onClick=[this]{if((page+1)*capacity()<normalCount()){cancelWireDraft();queue.dropUnfinished();++page;layoutDirty=true;rebind();}};
         io.onClick=[this]{auto s=fold;s.route=!s.route;setFold(s);};
@@ -483,7 +484,7 @@ public:
         addAndMakeVisible(layer);layer.setAlwaysOnTop(true);
         setOpaque(true);
     }
-    ~NativeMixerBank()override{dismissFxPicker();for(auto& strip:strips)strip->onWireGesture={};stopTimer();}
+    ~NativeMixerBank()override{for(auto* b:{&prev,&next,&io,&fx,&gain,&wire,&sofButton})b->setLookAndFeel(nullptr);dismissFxPicker();for(auto& strip:strips)strip->onWireGesture={};stopTimer();}
     std::function<void(juce::var)> onIntent;
     std::function<juce::var()> readFxCatalog;
     void acceptSnapshot(const juce::var& s){
@@ -619,7 +620,7 @@ public:
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff171e22));
         const auto bar=getLocalBounds().removeFromTop(commandHeight);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff101519),0,0,juce::Colour(0xff090c0e),0,float(commandHeight),false));g.fillRect(bar);
+        art.drawUtilityMetal(g,bar);
         g.setColour(juce::Colour(0xff656a6e));g.drawHorizontalLine(commandHeight-1,0,float(getWidth()));
         const auto& l=paintedLayout;
         for(auto r:{Row::identity,Row::pan,Row::keys,Row::fader,Row::footer}){
@@ -647,6 +648,7 @@ public:
     }
     void visibilityChanged()override{if(!isShowing()){dismissFxPicker();cancelWireDraft();stopTimer();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;}}
 private:
+    NativePanelLook panelLook;
     HardwareArtwork art;MixerProjection projection;juce::var physicalSnapshot;PhysicalPatchIntent physical;PhysicalBusIntent busPatch;LogicalIoIntent logicalIo;MixerIntentGate gate,rackGate;FxRackFileIntent fileGate;FxEditorIntent editor;
     juce::Component::SafePointer<juce::CallOutBox> fxPicker;
     void dismissFxPicker(){if(fxPicker)fxPicker->dismiss();fxPicker=nullptr;}ScalarGestureQueue queue;
@@ -968,6 +970,7 @@ private:
         for(i=0;i<strips.size();++i)strips[i]->bind(projection,*visible[i],gate.pending&&(projection.logicalOnly||MixerIntentGate::structural(gate.pending->op)),selection==visible[i]->id,sof,projection.admitted?physicalExtLabel(physicalSnapshot,visible[i]->id):juce::String("Unavailable"));
         prev.setEnabled(page>0);next.setEnabled((page+1)*cap<count);
         sofButton.setEnabled(selectedEdge!=0);sofButton.setButtonText(sof?"SOF ON":"SOF");
+        panelTab(io,fold.route);panelTab(fx,fold.effects&&fold.view==ProcessingView::effects);panelTab(gain,fold.effects&&fold.view==ProcessingView::gain);panelTab(wire,fold.wire);panelTab(sofButton,sof!=0);
         applyLayout(motion.at(now()));
         const auto statusKey=juce::String(projection.admitted?"admitted":projection.logicalOnly?"offline":"unadmitted")+"|"+gate.status+"|"+rackGate.status+"|"+editor.status+"|"+fileGate.status+"|"+physical.status;
         if(paintedStatus!=statusKey){paintedStatus=statusKey;repaint(0,0,getWidth(),commandHeight);repaint(0,getHeight()-statusHeight,getWidth(),statusHeight);}

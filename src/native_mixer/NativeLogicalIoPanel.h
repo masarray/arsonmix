@@ -18,6 +18,7 @@ public:
         addAndMakeVisible(name);name.setInputRestrictions(48);name.setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff11181b));
         name.setColour(juce::TextEditor::textColourId,juce::Colour(0xffdce7eb));
         addAndMakeVisible(confirm);confirm.setColour(juce::ToggleButton::textColourId,juce::Colour(0xffdce7eb));
+        panelPrimary(bind);panelPrimary(assign);
         input.onClick=[this]{side(false);};output.onClick=[this]{side(true);};
         close.onClick=[this]{hide();};
         const auto changed=[this]{confirm.setToggleState(false,juce::dontSendNotification);update();};
@@ -92,10 +93,8 @@ public:
         confirm.setBounds(x+10,320,getWidth()-60,45);
     }
     void paint(juce::Graphics& g)override{
-        bank.routingArtwork().drawFaderMetal(g,getLocalBounds());
-        g.setColour(juce::Colour(0xff65727a));g.drawRect(getLocalBounds());
-        g.setColour(juce::Colour(0xff11191d));g.fillRect(8,42,getWidth()-16,juce::jmax(0,getHeight()-78));
-        g.setColour(juce::Colour(0xff49595f));g.drawRect(8,42,getWidth()-16,juce::jmax(0,getHeight()-78));
+        bank.routingArtwork().drawUtilityMetal(g,getLocalBounds());
+        bank.routingArtwork().drawUtilityMetal(g,{8,42,juce::jmax(0,getWidth()-16),juce::jmax(0,getHeight()-78)},true);
         g.setColour(juce::Colour(0xffe2e9eb));g.setFont(juce::FontOptions(14.f,juce::Font::bold));
         g.drawText("LOGICAL I/O",14,0,180,40,juce::Justification::centredLeft);
         const int col=(getWidth()-52)/2,x=20,x2=x+col+12;

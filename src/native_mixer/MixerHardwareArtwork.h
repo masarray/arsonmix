@@ -52,6 +52,19 @@ public:
         g.setGradientFill(tint);g.fillRect(bounds);
         g.setColour(juce::Colour(0x99060708));g.drawHorizontalLine(bounds.getY(),float(bounds.getX()),float(bounds.getRight()));
     }
+    // Same approved grain tile, elevated chassis and recessed utility well.
+    // Uses the already-decoded artwork; no secondary image cache/blur surfaces.
+    void drawUtilityMetal(juce::Graphics& g,juce::Rectangle<int> b,bool inset=false)const{
+        if(b.isEmpty())return;
+        juce::Graphics::ScopedSaveState state(g);
+        juce::ColourGradient tint(juce::Colour(inset?0xff22272b:0xff45494d),0,float(b.getY()),
+            juce::Colour(inset?0xff303539:0xff292e32),0,float(b.getBottom()),false);
+        tint.addColour(.19,juce::Colour(inset?0xff2b3034:0xff373c40));
+        g.setGradientFill(tint);g.fillRect(b);
+        g.setTiledImageFill(grain,b.getX(),b.getY(),inset?.24f:.42f);g.fillRect(b);
+        g.setColour(juce::Colour(inset?0xff151a1d:0xff797f83));g.drawRoundedRectangle(b.toFloat().reduced(.5f),4.f,1.f);
+        g.setColour(juce::Colour(inset?0x55000000:0x30ffffff));g.drawHorizontalLine(b.getY()+1,float(b.getX()+4),float(b.getRight()-4));
+    }
     void drawFaderPocket(juce::Graphics& g,juce::Rectangle<float> bounds) const {
         juce::Graphics::ScopedSaveState saved(g);
         juce::Path mask;mask.addRoundedRectangle(bounds,3.0f);

@@ -20,28 +20,85 @@ public:
         setColour(juce::PopupMenu::highlightedBackgroundColourId,juce::Colour(0xff254750));
         setColour(juce::PopupMenu::highlightedTextColourId,juce::Colour(0xffb7f5f8));
     }
-    void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour& base,bool hover,bool down)override{
-        auto area=b.getLocalBounds().toFloat().reduced(1.f);
-        if(area.isEmpty())return;
-        auto c=base;
-        if(!b.isEnabled())c=c.withMultipliedSaturation(.25f).darker(.18f);
-        else if(down)c=c.darker(.16f);
-        else if(hover)c=c.brighter(.12f);
-        // Dark crosspoints are recessed, larger action controls are shallow
-        // bevels. No shadows/blur surfaces are allocated in paint().
-        const bool recessed=c.getBrightness()<.18f;
-        g.setGradientFill(juce::ColourGradient(recessed?c.darker(.09f):c.brighter(.23f),0,area.getY(),
-            recessed?c.brighter(.06f):c.darker(.23f),0,area.getBottom(),false));
-        g.fillRoundedRectangle(area,2.f);
-        auto edge=b.getToggleState()?juce::Colour(0xff70c6d1):
-            recessed?juce::Colour(0xff34454c):juce::Colour(0xff56636a);
-        if(b.hasKeyboardFocus(false))edge=juce::Colour(0xff9de1e8);
-        g.setColour(edge.withMultipliedAlpha(b.isEnabled()?1.f:.65f));g.drawRoundedRectangle(area,2.f,1.f);
+    // BTN-180 semantic roles: raised steel action pads versus recessed
+    // LCD assignments. Latching changes colour, not geometry or depth.
+    static bool cellFace(juce::Button& b){return bool(b.getProperties().getWithDefault("armixLcd",false));}
+    static bool accent(juce::Button& b){return b.getToggleState()||bool(b.getProperties().getWithDefault("armixAccent",false));}
+    static bool danger(juce::Button& b){return bool(b.getProperties().getWithDefault("armixDanger",false));}
+    static void lcd(juce::Graphics& g,juce::Rectangle<float> a,juce::Colour low,juce::Colour high,juce::Colour edge){
+        if(a.isEmpty())return;
+        g.setGradientFill(juce::ColourGradient(low,0,a.getY(),high,0,a.getBottom(),false));g.fillRoundedRectangle(a,4.f);
+        g.setColour(juce::Colour(0x99040709));g.drawHorizontalLine(int(a.getY())+1,a.getX()+4,a.getRight()-4);
+        g.setColour(edge);g.drawRoundedRectangle(a,4.f,1.f);
+        g.setColour(juce::Colour(0x25ffffff));g.drawHorizontalLine(int(a.getBottom()),a.getX()+4,a.getRight()-4);
     }
-    juce::Font getTextButtonFont(juce::TextButton&,int height)override{
-        return juce::Font(juce::FontOptions(juce::jlimit(10.f,12.f,float(height)*.42f)));
+    void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour& base,bool hover,bool down)override{
+        auto area=b.getLocalBounds().toFloat().reduced(2.f);
+        if(area.isEmpty())return;
+        const bool enabled=b.isEnabled();
+        if(cellFace(b)){
+            auto low=base.darker(.34f),high=base.darker(.07f);
+            if(!enabled){low=low.withMultipliedSaturation(.35f);high=high.withMultipliedSaturation(.35f);}
+            else if(hover){low=low.brighter(.12f);high=high.brighter(.12f);}
+            lcd(g,area,low,high,b.hasKeyboardFocus(false)?juce::Colour(0xff9ceaff):juce::Colour(0xff536168));
+            return;
+        }
+        auto top=juce::Colour(danger(b)?0xffe8a6a6:accent(b)?0xffb7f6fa:0xffe5e8e8);
+        auto mid=juce::Colour(danger(b)?0xffcc7377:accent(b)?0xff94e8ed:0xffc4cbcd);
+        auto bottom=juce::Colour(danger(b)?0xffa6464e:accent(b)?0xff4da9b7:0xff939da0);
+        auto edge=juce::Colour(danger(b)?0xffb75c63:accent(b)?0xff3b9caa:0xff768184);
+        if(!enabled){top=juce::Colour(0xff62686b);mid=juce::Colour(0xff565d60);bottom=juce::Colour(0xff464d50);edge=juce::Colour(0xff494f53);}
+        else if(hover&&!down){top=top.brighter(.035f);mid=mid.brighter(.035f);}
+        if(down&&enabled)area.translate(0,1);
+        g.setColour(juce::Colour(0x99000000));g.fillRoundedRectangle(area.translated(0,1),4.f);
+        juce::ColourGradient face(top,0,area.getY(),bottom,0,area.getBottom(),false);face.addColour(.19,mid);
+        if(down&&enabled){face=juce::ColourGradient(mid.darker(.12f),0,area.getY(),bottom,0,area.getBottom(),false);}
+        g.setGradientFill(face);g.fillRoundedRectangle(area,4.f);
+        g.setColour(edge);g.drawRoundedRectangle(area,4.f,1.f);
+        g.setColour(juce::Colour(0x55ffffff));g.drawHorizontalLine(int(area.getY())+1,area.getX()+4,area.getRight()-4);
+        g.setColour(juce::Colour(0x55000000));g.drawHorizontalLine(int(area.getBottom())-1,area.getX()+4,area.getRight()-4);
+        if(b.hasKeyboardFocus(false)){g.setColour(juce::Colour(0xff9ceaff));g.drawRoundedRectangle(area.expanded(.8f),4.f,1.f);}
+    }
+    juce::Font getTextButtonFont(juce::TextButton& b,int height)override{
+        return juce::Font(juce::FontOptions(juce::jlimit(10.f,12.f,float(height)*.42f),cellFace(b)?juce::Font::plain:juce::Font::bold));
+    }
+    void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool,bool down)override{
+        g.setFont(getTextButtonFont(b,b.getHeight()));
+        const auto ink=cellFace(b)?b.findColour(juce::TextButton::textColourOffId):juce::Colour(!b.isEnabled()?0xffa2aaae:danger(b)?0xff32151e:accent(b)?0xff09252a:0xff172229);
+        g.setColour(cellFace(b)&&!b.isEnabled()?ink.withMultipliedAlpha(.65f):ink);
+        auto a=b.getLocalBounds().reduced(5,2);if(down&&b.isEnabled()&&!cellFace(b))a.translate(0,1);
+        if(bool(b.getProperties().getWithDefault("armixDropdown",false))){
+            auto arrow=a.removeFromRight(13).toFloat();chevron(g,arrow.getCentre(),ink);
+        }
+        g.drawFittedText(b.getButtonText(),a,juce::Justification::centred,1,.75f);
+    }
+    static void chevron(juce::Graphics& g,juce::Point<float> c,juce::Colour ink){
+        juce::Path p;p.startNewSubPath(c.x-3,c.y-1.5f);p.lineTo(c.x,c.y+1.5f);p.lineTo(c.x+3,c.y-1.5f);
+        g.setColour(ink);g.strokePath(p,juce::PathStrokeType(1.2f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+    }
+    void drawComboBox(juce::Graphics& g,int w,int h,bool,int,int,int,int,juce::ComboBox& b)override{
+        auto a=juce::Rectangle<float>(0,0,float(w),float(h)).reduced(1.f);
+        lcd(g,a,juce::Colour(0xff11191e),juce::Colour(0xff1b2429),b.hasKeyboardFocus(true)?juce::Colour(0xff9ceaff):juce::Colour(0xff536168));
+        chevron(g,{float(w)-12,float(h)/2},juce::Colour(b.isEnabled()?0xffa9bdc5:0xff65757b));
+    }
+    juce::Font getComboBoxFont(juce::ComboBox&)override{return juce::Font(juce::FontOptions(11.f));}
+    void positionComboBoxText(juce::ComboBox& b,juce::Label& l)override{
+        l.setBounds(8,1,juce::jmax(0,b.getWidth()-30),juce::jmax(0,b.getHeight()-2));l.setFont(getComboBoxFont(b));l.setJustificationType(juce::Justification::centredLeft);
+    }
+    void fillTextEditorBackground(juce::Graphics& g,int w,int h,juce::TextEditor&)override{
+        lcd(g,juce::Rectangle<float>(0,0,float(w),float(h)).reduced(1.f),juce::Colour(0xff11191e),juce::Colour(0xff1b2429),juce::Colour(0xff536168));
+    }
+    void drawTextEditorOutline(juce::Graphics& g,int w,int h,juce::TextEditor& b)override{
+        if(b.hasKeyboardFocus(true)){g.setColour(juce::Colour(0xff9ceaff));g.drawRoundedRectangle(juce::Rectangle<float>(0,0,float(w),float(h)).reduced(1.f),4.f,1.f);}
+    }
+    void drawTableHeaderBackground(juce::Graphics& g,juce::TableHeaderComponent& header)override{
+        auto a=header.getLocalBounds();g.setGradientFill(juce::ColourGradient(juce::Colour(0xff53595d),0,0,juce::Colour(0xff373e42),0,float(a.getHeight()),false));g.fillRect(a);
+        g.setColour(juce::Colour(0xff242a2e));g.drawHorizontalLine(a.getBottom()-1,0,float(a.getWidth()));
     }
 };
+inline void panelPrimary(juce::Button& b){b.getProperties().set("armixAccent",true);}
+inline void panelDanger(juce::Button& b){b.getProperties().set("armixDanger",true);}
+inline void panelLcd(juce::Button& b,bool dropdown=false){b.getProperties().set("armixLcd",true);b.getProperties().set("armixDropdown",dropdown);}
 inline void panelTab(juce::TextButton& b,bool selected){
     b.setToggleState(selected,juce::dontSendNotification);
 }

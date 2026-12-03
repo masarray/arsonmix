@@ -61,6 +61,7 @@ public:
         for(auto* b:{&refresh,&apply,&close}){
             addAndMakeVisible(*b);b->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));
         }
+        panelPrimary(apply);
         backend.onChange=[this]{endpoints(false);};
         capture.onChange=[this]{if(!separate)select(playback,capture.getText());formats();};
         playback.onChange=[this]{if(!separate)select(capture,playback.getText());formats();};
@@ -76,6 +77,7 @@ public:
         };
     }
     ~NativeAudioIoPanel()override{setLookAndFeel(nullptr);}
+    void setArtwork(const HardwareArtwork* a){artwork=a;named.setArtwork(a);repaint();}
     std::function<void()> onInventory;
     std::function<void(juce::var)> onApply;
     bool busy()const{return pending.isNotEmpty()||named.busy();}
@@ -113,10 +115,8 @@ public:
         refresh.setBounds(b.removeFromRight(100).reduced(2));
     }
     void paint(juce::Graphics& g)override{
-        g.fillAll(juce::Colour(0xff20292e));
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff39454a),0,0,juce::Colour(0xff1c2529),0,float(getHeight()),false));g.fillRect(getLocalBounds());
-        g.setColour(juce::Colour(0xff11191d));g.fillRect(getLocalBounds().reduced(8,0).withTrimmedTop(44).withTrimmedBottom(48));
-        g.setColour(juce::Colour(0xff65747a));g.drawRect(getLocalBounds());
+        g.fillAll(juce::Colour(0xff303539));
+        if(artwork){artwork->drawUtilityMetal(g,getLocalBounds());artwork->drawUtilityMetal(g,getLocalBounds().reduced(8,0).withTrimmedTop(44).withTrimmedBottom(48),true);}
         auto a=getLocalBounds().reduced(14);
         g.setColour(juce::Colour(0xffe2e9eb));g.setFont(juce::FontOptions(15.f,juce::Font::bold));
         g.drawText(presetMode?"AUDIO I/O / NAMED PRESETS":"AUDIO I/O / DEVICE SETUP",a.removeFromTop(35).withTrimmedRight(150),juce::Justification::centredLeft,true);
@@ -129,6 +129,7 @@ public:
     }
 private:
     NativePanelLook look;
+    const HardwareArtwork* artwork=nullptr;
     NativeNamedPresetPanel named;juce::TextButton presetTab{"NAMED PRESETS"};bool presetMode=false;
     void setPresetMode(bool next){
         presetMode=next;presetTab.setButtonText(next?"DEVICE SETUP":"NAMED PRESETS");named.setVisible(next);

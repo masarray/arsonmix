@@ -40,9 +40,9 @@ public:
         }
         prev.onClick=[this]{if(page>0){--page;refresh();}};
         next.onClick=[this]{if((page+1)*pageSize<total){++page;refresh();}};
-        mode.onClick=[this]{primary=!primary;mode.setButtonText(primary?"PRIMARY MODE":"SEND MODE");table.updateContent();table.repaint();};
+        panelPrimary(mode);mode.onClick=[this]{primary=!primary;mode.setButtonText(primary?"PRIMARY MODE":"SEND MODE");table.updateContent();table.repaint();};
         addAndMakeVisible(table);table.setModel(this);table.setRowHeight(27);table.setHeaderHeight(26);
-        table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff10171b));
+        table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff303539));
     }
     ~NativeCrosspointMatrix()override{table.setModel(nullptr);}
     void refresh(){
@@ -71,7 +71,7 @@ public:
         auto area=getLocalBounds();auto toolbar=area.removeFromTop(28);prev.setBounds(toolbar.removeFromLeft(38).reduced(2));next.setBounds(toolbar.removeFromLeft(38).reduced(2));mode.setBounds(toolbar.removeFromRight(130).reduced(2));table.setBounds(area);fitTableColumns(table,headers.size(),176,55);
     }
     void paint(juce::Graphics& g)override{
-        g.fillAll(juce::Colour(0xff192126));g.setColour(juce::Colour(0xffadc0c8));g.setFont(juce::FontOptions(11.f));
+        bank.routingArtwork().drawUtilityMetal(g,getLocalBounds(),true);g.setColour(juce::Colour(0xffadc0c8));g.setFont(juce::FontOptions(11.f));
         g.drawText("DESTINATIONS "+juce::String(int(page*pageSize+1))+"-"+juce::String(int(std::min(total,(page+1)*pageSize))),80,0,std::max(0,getWidth()-215),28,juce::Justification::centredLeft,true);
     }
 private:
@@ -82,7 +82,7 @@ private:
     juce::TextButton prev{"<"},next{">"},mode{"SEND MODE"};juce::TableListBox table;
     int getNumRows()override{return int(rows.size());}
     void paintRowBackground(juce::Graphics& g,int row,int width,int height,bool selected)override{
-        g.setColour(juce::Colour(selected?0xff273a43:row%2?0xff20292e:0xff192126));g.fillRect(0,0,width,height);
+        g.setColour(juce::Colour(selected?0xff273a43:row%2?0xff2b3034:0xff30363a));g.fillRect(0,0,width,height);
     }
     void paintCell(juce::Graphics& g,int row,int column,int width,int height,bool)override{
         if(column!=1||row<0||std::size_t(row)>=rows.size())return;
@@ -97,7 +97,7 @@ private:
         const auto* source=bank.routingProjection().find(v.id);
         const bool allowed=ready&&source&&target&&v.id!=to&&bank.routingProjection().allows(*source,"APPLY_WIRE_TRANSACTION")&&face!=CrosspointFace::blocked&&face!=CrosspointFace::unavailable&&
             (primary||(target->role!="MAIN"&&face!=CrosspointFace::primary));
-        b->setButtonText(face==CrosspointFace::primary?"PRIMARY":face==CrosspointFace::sendOn?"SEND":face==CrosspointFace::sendOff?"OFF":face==CrosspointFace::blocked?"!":face==CrosspointFace::empty&&allowed?"+":"—");
+        panelLcd(*b);b->setButtonText(face==CrosspointFace::primary?"PRIMARY":face==CrosspointFace::sendOn?"SEND":face==CrosspointFace::sendOff?"OFF":face==CrosspointFace::blocked?"!":face==CrosspointFace::empty&&allowed?"+":"—");
         b->setColour(juce::TextButton::buttonColourId,juce::Colour(face==CrosspointFace::primary?0xff255c49:face==CrosspointFace::sendOn?0xff245466:face==CrosspointFace::sendOff?0xff4c4332:0xff11181b));
         b->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdce7eb));b->setEnabled(allowed);
         b->setTitle(v.name+" to "+headers[column-2]+(primary?" primary":" send"));
