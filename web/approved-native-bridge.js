@@ -548,8 +548,9 @@
   function syncOfflineEditButton(next=hardware){
     if(!offlineEditButton)return;
     const available=next?.retained===true&&next.raw?.logicalMixer?.retainedOffline!==true;
-    offlineEditButton.hidden=!available;
-    offlineEditButton.disabled=!!pendingRetainedEditor;
+    if(offlineEditButton.hidden===available)offlineEditButton.hidden=!available;
+    const disabled=!!pendingRetainedEditor;
+    if(offlineEditButton.disabled!==disabled)offlineEditButton.disabled=disabled;
     const label=pendingRetainedEditor?"Preparing offline mixer…":"Edit mixer offline";
     if(offlineEditButton.textContent!==label)offlineEditButton.textContent=label;
   }
@@ -2008,8 +2009,8 @@
       for(const id of ["addBus","addFx","addGroupBus","addGroupSelected"]){
         const control=document.getElementById(id);
         if(!control)continue;
-        control.hidden=false;
-        control.disabled=unavailable;
+        if(control.hidden)control.hidden=false;
+        if(control.disabled!==unavailable)control.disabled=unavailable;
       }
     }
   }
@@ -6405,8 +6406,9 @@
       pendingTrackDelete=null;
     for(const id of ["addBus","addFx","addGroupBus","addGroupSelected"]){
       const addBus=document.getElementById(id);if(!addBus)continue;
-      addBus.hidden=false;
-      addBus.disabled=!nativeAdmitted||!caps?.supportedOps?.includes("CREATE_GROUP")||!!pendingBusCreate||!!pendingTrackDelete;
+      if(addBus.hidden)addBus.hidden=false;
+      const disabled=!nativeAdmitted||!caps?.supportedOps?.includes("CREATE_GROUP")||!!pendingBusCreate||!!pendingTrackDelete;
+      if(addBus.disabled!==disabled)addBus.disabled=disabled;
     }
     if (transientPlan.drainNativeSources &&
          !activeNativeSource && pendingNativeSources.size) {

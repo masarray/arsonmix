@@ -2183,7 +2183,8 @@ test("P0 actual Add BUS reaches the live ChannelId graph",()=>{
    'action:"routingNativeBusCreate"'));
  assert.match(bridge,/target.id==="addBus"/);
  assert.match(bridge,/arMixNativeBusAck/);
- assert.match(bridge,/addBus.disabled=!nativeAdmitted/);
+ assert.match(bridge,/const disabled=!nativeAdmitted\|\|!caps\?\.supportedOps\?\.includes\("CREATE_GROUP"\)\|\|!!pendingBusCreate\|\|!!pendingTrackDelete;/);
+ assert.match(bridge,/if\(addBus\.disabled!==disabled\)addBus\.disabled=disabled;/);
  assert.match(host,/if\(action=="routingNativeBusCreate" \|\| action=="routingNativeTrackCreate"\)/);
  assert.match(host,/engine_\.editNativeBus\(ep,rev,roster,/);
  assert.match(engine,/topologyPublicationMute_\.store\(/);

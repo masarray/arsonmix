@@ -7,12 +7,30 @@ namespace armix::native_mixer {
 // No second audio engine, workspace, driver, or renderer cutover.
 class NativeMixerPilotWindow final:public juce::DocumentWindow {
 public:
-    explicit NativeMixerPilotWindow(std::function<void(juce::var)> dispatch):
-        juce::DocumentWindow("ArSonMix - native mixer qualification",juce::Colour(0xff20282d),closeButton,true){
+    explicit NativeMixerPilotWindow(std::function<void(juce::var)> dispatch, juce::File preferences = {}):
+        juce::DocumentWindow("ArSonMix - native mixer qualification",juce::Colour(0xff20282d),closeButton,true), layoutPreferences(std::move(preferences)){
         bank.onIntent=std::move(dispatch);
         setUsingNativeTitleBar(true);setResizable(true,false);
         setContentNonOwned(&bank,false);setResizeLimits(680,680,3840,2160);
         centreWithSize(1440,900);
+        if (layoutPreferences.getFullPathName().isNotEmpty()) {
+            const auto saved = juce::JSON::parse(layoutPreferences);
+            const auto route = saved.getProperty("route", {});
+            const auto effects = saved.getProperty("effects", {});
+            const auto wire = saved.getProperty("wire", {});
+            const auto view = saved.getProperty("view", {}).toString();
+            if (route.isBool() && effects.isBool() && wire.isBool() && (view == "fx" || view == "gain"))
+                bank.setFold({bool(route), bool(effects), bool(wire),
+                              view == "gain" ? ProcessingView::gain : ProcessingView::effects}, false);
+            bank.onFoldChanged = [this](FoldState fold) {
+                auto saved = std::make_unique<juce::DynamicObject>();
+                saved->setProperty("route", fold.route);
+                saved->setProperty("effects", fold.effects);
+                saved->setProperty("wire", fold.wire);
+                saved->setProperty("view", fold.view == ProcessingView::gain ? "gain" : "fx");
+                layoutPreferences.replaceWithText(juce::JSON::toString(juce::var(saved.release()), true));
+            };
+        }
     }
     ~NativeMixerPilotWindow()override{clearContentComponent();}
     void closeButtonPressed()override{setVisible(false);}
@@ -20,5 +38,6 @@ public:
     bool ack(const juce::var& a){return bank.acceptAck(a);}
 private:
     NativeMixerBank bank;
+    const juce::File layoutPreferences;
 };
 }

@@ -119,14 +119,18 @@ public:
     KeyFace acceptedFace() const noexcept {return accepted;}
     void setIntentAvailable(bool available) {setEnabled(available);}
 protected:
-    void paintButton(juce::Graphics& g,bool,bool) override {
+    void paintButton(juce::Graphics& g,bool hovered,bool pressed) override {
         g.setOpacity(isEnabled()?1.0f:0.75f);
         const auto r=getLocalBounds().toFloat();
         artwork.drawKey(g,type,accepted,{r.getX(),r.getY(),r.getWidth(),r.getHeight()});
         g.setOpacity(1.0f);
-        if(hasKeyboardFocus(true)){
-            g.setColour(juce::Colour(0xff9eddec));
-            g.drawRect(r.reduced(1.0f),1.0f);
+        if (isEnabled() && (hovered || pressed)) {
+            g.setColour(pressed ? juce::Colour(0x30000000) : juce::Colour(0x12ffffff));
+            g.fillRoundedRectangle(r.reduced(3.0f, 4.0f), 3.0f);
+        }
+        if (hasKeyboardFocus(false)) {
+            g.setColour(juce::Colour(0xfff6ebc9));
+            g.fillRoundedRectangle(r.getCentreX() - 5.0f, r.getY() + 4.0f, 10.0f, 2.0f, 1.0f);
         }
     }
 private:

@@ -64,6 +64,62 @@ int runBankProbe(int argc,char** argv){
     p->pflSettled=true;p->pflApplied=edge.from;gate.observe(*p,18);check(!gate.pending&&gate.status=="Accepted","PFL callback readback");
     NativeMixerBank bank;bank.setBounds(0,0,626,866);bank.acceptSnapshot(snapshot);
     check(bank.visibleStrips()==3,"bank and MAIN");
+    const auto findButton = [&](const juce::String& name) -> juce::Button* {
+        for (auto* child : bank.getChildren())
+            if (child->getName() == name)
+                return dynamic_cast<juce::Button*>(child);
+        return nullptr;
+    };
+    auto* routeRail = findButton("Input/output section");
+    auto* effectsRail = findButton("FX rack or gain section");
+    auto* wireRail = findButton("Wire section");
+    auto* gainMode = findButton("GAIN");
+    check(routeRail && effectsRail && wireRail && gainMode, "rail and toolbar buttons exist");
+    check(routeRail->getWantsKeyboardFocus() && effectsRail->getWantsKeyboardFocus()
+          && wireRail->getWantsKeyboardFocus(), "rail supports focus traversal");
+    const auto checkRail = [&](juce::Button& button, Row row) {
+        const auto layout = solveLayout(bank.getHeight() - 62, bank.foldState(), bank.getHeight() < 800);
+        auto expected = juce::Rectangle<int>{0, 42 + int(layout.top(row)), 27, int(layout.height(row))};
+        check(button.getBounds() == expected, "rail row geometry");
+        check(bank.getComponentAt(expected.getCentre()) == &button, "rail pointer reaches button");
+        for (auto* child : bank.getChildren())
+            if (auto* strip = dynamic_cast<NativeMixerStrip*>(child))
+                check(strip->row(row).translated(0, strip->getY()).getVerticalRange()
+                      == expected.getVerticalRange(), "rail aligned with strip and MAIN");
+    };
+    const auto click = [](juce::Component& button) {
+        const auto source = juce::Desktop::getInstance().getMainMouseSource();
+        const auto position = button.getLocalBounds().getCentre().toFloat();
+        const auto time = juce::Time::getCurrentTime();
+        const auto event = [&](juce::ModifierKeys mods) {
+            return juce::MouseEvent(source, position, mods, 0, 0, 0, 0, 0, &button, &button,
+                                    time, position, time, 1, false);
+        };
+        button.mouseDown(event(juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        button.mouseUp(event({}));
+    };
+    for (int i = 0; i < 12; ++i) {
+        bank.setSize(i % 2 ? 750 : 626, i % 2 ? 760 : 866);
+        const auto routeWasExpanded = bank.foldState().route;
+        click(*routeRail);
+        check(routeRail->getToggleState() == bank.foldState().route
+              && bank.foldState().route != routeWasExpanded, "I/O click toggles the shared state");
+        checkRail(*routeRail, Row::route);
+        const auto wireWasExpanded = bank.foldState().wire;
+        click(*wireRail);
+        check(wireRail->getToggleState() == bank.foldState().wire
+              && bank.foldState().wire != wireWasExpanded, "WIRE click toggles the shared state");
+        checkRail(*wireRail, Row::wire);
+        gainMode->onClick();
+        check(bank.foldState().view == ProcessingView::gain, "toolbar selects gain");
+        const auto wasExpanded = bank.foldState().effects;
+        click(*effectsRail);
+        check(bank.foldState().view == ProcessingView::gain && bank.foldState().effects != wasExpanded,
+              "processing rail folds current mode");
+        checkRail(*effectsRail, Row::effects);
+    }
+    bank.setSize(626, 866);
+    bank.setFold({}, false);
     if(argc>1){
         auto image=bank.createComponentSnapshot(bank.getLocalBounds(),true,1.f);
         auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1]));
@@ -120,6 +176,15 @@ int runBankProbe(int argc,char** argv){
 #endif
     bank.setFold({false,false,true,ProcessingView::gain},false);
     bank.acceptSnapshot({});check(bank.visibleStrips()==0,"invalid projection fails closed");
-    std::cout<<"PASS: native bank, canonical uint64 snapshot/intent, amplitude meter, ACK/readback and epoch fencing\n";
+    auto& routeComponent = static_cast<juce::Component&>(*routeRail);
+    const auto routeWasExpanded = bank.foldState().route;
+    check(routeComponent.keyPressed(juce::KeyPress(juce::KeyPress::returnKey)), "rail accepts Return");
+    auto* messages = juce::MessageManager::getInstance();
+    check(juce::MessageManager::callAsync([&] {
+        check(bank.foldState().route != routeWasExpanded, "keyboard action toggles rail");
+        messages->stopDispatchLoop();
+    }), "post keyboard assertion");
+    messages->runDispatchLoop();
+    std::cout<<"PASS: pointer and keyboard rail activation, repeated fold and resize; native bank, canonical uint64 snapshot/intent, amplitude meter, ACK/readback and epoch fencing\n";
     return 0;
 }

@@ -1165,9 +1165,9 @@
 #mxNativeSonKu{position:fixed;z-index:1300;left:50%;transform:translateX(-50%);top:clamp(8px,6vh,64px);width:min(900px,calc(100vw - 24px));max-height:calc(100vh - 16px);overflow:auto;box-sizing:border-box;color:#d7d9d8}
 #mxNativeSonKu[data-size="small"]{width:min(720px,calc(100vw - 24px))}
 #mxNativeSonKu[data-size="small"]>.skv12-panel{zoom:.8}
-html.armix-native-desktop #mxNativeSonKu,body:has(#fxWindowStatus) #mxNativeSonKu{width:900px;max-height:none;overflow:visible}
-html.armix-native-desktop #mxNativeSonKu[data-size="small"],body:has(#fxWindowStatus) #mxNativeSonKu[data-size="small"]{width:720px}
-body:has(#fxWindowStatus) #mxNativeSonKu{transform:none}
+html.armix-native-desktop #mxNativeSonKu,body#fxWindowBody #mxNativeSonKu{width:900px;max-height:none;overflow:visible}
+html.armix-native-desktop #mxNativeSonKu[data-size="small"],body#fxWindowBody #mxNativeSonKu[data-size="small"]{width:720px}
+body#fxWindowBody #mxNativeSonKu{transform:none}
 #mxNativeSonKu .sk-head{cursor:move;user-select:none;touch-action:none}
 #mxNativeSonKu .sk-head :is(button,select){cursor:pointer;touch-action:auto}
 #mxNativeSonKu{color-scheme:dark;--ink:#d7d9d8;--amber:#f2c58c;--amber-2:#d99b53;--cyan:#8ccfd5;--muted:#a7b0b0;--black:#0a0d0f;font:12px/1.2 'Segoe UI',Arial,sans-serif}
@@ -1214,7 +1214,7 @@ body:has(#fxWindowStatus) #mxNativeSonKu{transform:none}
 #mxNativeSonKu:not([data-fx-state="on"]) .skv12-panel .skv12-lamp{background:#61686b;box-shadow:0 0 0 1px #111}
 #mxNativeSonKu .skv12-glass{position:relative;isolation:isolate;overflow:hidden;border:2px solid #090c0d;border-radius:7px;background:linear-gradient(180deg,#071116,#060d10);box-shadow:0 0 0 1px #51656b,inset 0 0 22px #000c,inset 0 1px #89b8c224,0 1px #ffffff10}
 #mxNativeSonKu .skv12-glass:before{content:'';position:absolute;inset:0;pointer-events:none;z-index:6;background:linear-gradient(148deg,#ffffff10 0,transparent 18%,transparent 78%,#ffffff03 100%)}
-#mxNativeSonKu .skv12-scene{position:relative;isolation:isolate;overflow:hidden;width:100%;aspect-ratio:16/9;touch-action:none;user-select:none}
+#mxNativeSonKu .skv12-scene{position:relative;isolation:isolate;contain:layout paint;overflow:hidden;width:100%;aspect-ratio:16/9;touch-action:none;user-select:none}
 #mxNativeSonKu .skv12-room-art{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
 #mxNativeSonKu .skv12-listener-art{position:absolute;left:36.07142857%;top:36.50793651%;width:27.85714286%;height:53.96825397%;pointer-events:none;z-index:3}
 #mxNativeSonKu .skv12-scene .skv12-speaker{position:absolute;left:0;top:0;width:7.5%;height:20.52063492%;transform-origin:50% 50%;cursor:grab;touch-action:none;user-select:none;outline-offset:2px}
@@ -1280,46 +1280,46 @@ body:has(#fxWindowStatus) #mxNativeSonKu{transform:none}
 #mxNativeSonKu .skv12-fader input::-moz-range-progress{height:6px;background:transparent;border:none}
 #mxNativeSonKu .skv12-fader input::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:18px;height:40px;margin-top:-15px;border:0;border-radius:0;background:url('sonku-v12-PAN-SLIDER.png') center/18px 40px no-repeat;box-shadow:none}
 #mxNativeSonKu .skv12-fader input::-moz-range-thumb{width:18px;height:40px;border:0;border-radius:0;background:url('sonku-v12-PAN-SLIDER.png') center/18px 40px no-repeat;box-shadow:none}
-@media(max-width:700px){html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-layout{grid-template-columns:1fr}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-channel{display:none}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-deck{grid-template-columns:repeat(4,minmax(0,1fr))}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-right{gap:10px}
+@media(max-width:700px){html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-layout{grid-template-columns:1fr}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-channel{display:none}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-deck{grid-template-columns:repeat(4,minmax(0,1fr))}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-right{gap:10px}
 }
-@media(max-width:500px){html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-face{padding:16px 12px 13px}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-knob{width:60px;height:60px}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-value{min-width:56px;font-size:12px}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-module-head h2{font-size:15px}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-space-val{min-width:82px;font-size:11px}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-preset{width:158px}
+@media(max-width:500px){html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-face{padding:16px 12px 13px}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-knob{width:60px;height:60px}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-value{min-width:56px;font-size:12px}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-module-head h2{font-size:15px}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-space-val{min-width:82px;font-size:11px}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-preset{width:158px}
 }
 #mxNativeSonKu .skv12-azimuth{color:var(--amber);font-variant-numeric:tabular-nums;min-width:47px;margin-right:5px;letter-spacing:.35px}
 #mxNativeSonKu .skv12-glass:before{background:linear-gradient(145deg,#ffffff06,transparent 18%,transparent 80%,#00000008)}
 #mxNativeSonKu .skv12-rotary .skv12-value{width:76px}
 #mxNativeSonKu .skv12-rotary .skv12-caption{letter-spacing:.25px;position:relative;top:-4px}
-@media(min-width:701px){html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-left{display:flex;flex-direction:column}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-left .skv12-deck{flex:1;align-content:end}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-right .skv12-module{min-height:0}
+@media(min-width:701px){html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-left{display:flex;flex-direction:column}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-left .skv12-deck{flex:1;align-content:end}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-right .skv12-module{min-height:0}
 }
-@media(max-width:500px){html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-titlebar{gap:5px;padding-inline:7px}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-brand{font-size:12px}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-name{font-size:12px}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-preset-wrap{flex:1;min-width:0}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-preset{width:100%;min-width:0;font-size:9px}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-chrome{flex:none}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-instrument-label{letter-spacing:.6px;font-size:8px}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-instrument-label .skv12-tag{font-size:8px;letter-spacing:.2px}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-azimuth{min-width:39px;margin-right:1px}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-rotary .skv12-value{width:60px}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-rotary .skv12-caption{font-size:8px;letter-spacing:0}
+@media(max-width:500px){html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-titlebar{gap:5px;padding-inline:7px}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-brand{font-size:12px}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-name{font-size:12px}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-preset-wrap{flex:1;min-width:0}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-preset{width:100%;min-width:0;font-size:9px}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-chrome{flex:none}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-instrument-label{letter-spacing:.6px;font-size:8px}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-instrument-label .skv12-tag{font-size:8px;letter-spacing:.2px}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-azimuth{min-width:39px;margin-right:1px}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-rotary .skv12-value{width:60px}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-rotary .skv12-caption{font-size:8px;letter-spacing:0}
 }
-@media(max-width:580px){html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-titlebar{height:auto;min-height:38px;flex-wrap:wrap;padding-block:5px;gap:5px}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-titlebar .skv12-preset-wrap{order:2;flex:1 0 100%;min-width:0}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-titlebar .skv12-preset{width:100%}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-titlebar .skv12-size-switch{margin-left:auto}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-titlebar .skv12-chrome{flex:none}
-html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-titlebar .skv12-bar{flex:none}
+@media(max-width:580px){html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-titlebar{height:auto;min-height:38px;flex-wrap:wrap;padding-block:5px;gap:5px}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-titlebar .skv12-preset-wrap{order:2;flex:1 0 100%;min-width:0}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-titlebar .skv12-preset{width:100%}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-titlebar .skv12-size-switch{margin-left:auto}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-titlebar .skv12-chrome{flex:none}
+html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-titlebar .skv12-bar{flex:none}
 }
-@media(max-width:360px){html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-titlebar .skv12-brand,html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .skv12-titlebar .skv12-bar{display:none}
+@media(max-width:360px){html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-titlebar .skv12-brand,html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .skv12-titlebar .skv12-bar{display:none}
 }
 @media(prefers-reduced-motion:reduce){#mxNativeSonKu .skv12-key{transition:none}
 }
@@ -1342,10 +1342,10 @@ html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .
 /* The V12 channel owns the flexible spacer; the shared caption pair must not consume a second one. */
 #mxNativeSonKu .armix-fx-caption-pair{flex:none;gap:6px;margin-inline-start:0!important}
 #mxNativeSonKu .sk-listener-art{pointer-events:none}
-html.armix-native-desktop #mxNativeSonKu .skv12-left,body:has(#fxWindowStatus) #mxNativeSonKu .skv12-left{display:flex;flex-direction:column}
-html.armix-native-desktop #mxNativeSonKu .skv12-left .skv12-deck,body:has(#fxWindowStatus) #mxNativeSonKu .skv12-left .skv12-deck{flex:1;align-content:end}
-html.armix-native-desktop #mxNativeSonKu .skv12-right .skv12-module,body:has(#fxWindowStatus) #mxNativeSonKu .skv12-right .skv12-module{min-height:0}
-@media(max-width:580px){html:not(.armix-native-desktop) body:not(:has(#fxWindowStatus)) #mxNativeSonKu .armix-fx-caption-pair{flex:none}}
+html.armix-native-desktop #mxNativeSonKu .skv12-left,body#fxWindowBody #mxNativeSonKu .skv12-left{display:flex;flex-direction:column}
+html.armix-native-desktop #mxNativeSonKu .skv12-left .skv12-deck,body#fxWindowBody #mxNativeSonKu .skv12-left .skv12-deck{flex:1;align-content:end}
+html.armix-native-desktop #mxNativeSonKu .skv12-right .skv12-module,body#fxWindowBody #mxNativeSonKu .skv12-right .skv12-module{min-height:0}
+@media(max-width:580px){html:not(.armix-native-desktop) body:not(#fxWindowBody) #mxNativeSonKu .armix-fx-caption-pair{flex:none}}
 
 
 /* Global bypass remains authoritative for all inserts. */

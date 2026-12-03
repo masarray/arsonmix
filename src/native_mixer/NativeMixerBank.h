@@ -217,6 +217,59 @@ private:
     }
 };
 
+class SectionRailButton final : public juce::Button {
+public:
+    SectionRailButton(const HardwareArtwork& artwork, Row section, const juce::String& label)
+        : juce::Button(label), art(artwork), row(section) {
+        setTitle(label);
+        setWantsKeyboardFocus(true);
+        setToggleable(true);
+    }
+
+    void setExpanded(bool expanded) {
+        setToggleState(expanded, juce::dontSendNotification);
+    }
+
+private:
+    void paintButton(juce::Graphics& g, bool hovered, bool pressed) override {
+        const auto bounds = getLocalBounds();
+        art.drawFaderMetal(g, bounds);
+        g.setColour(pressed ? juce::Colour(0x44000000) : hovered ? juce::Colour(0x28ffffff)
+                                    : getToggleState() ? juce::Colour(0x15000000) : juce::Colour(0x35000000));
+        g.fillRect(bounds);
+        g.setColour(juce::Colour(0xff4b5358));
+        g.drawRect(bounds, 1);
+
+        const auto centre = bounds.toFloat().getCentre();
+        const auto icon = juce::Rectangle<float>(14.0f, 14.0f).withCentre(centre.translated(-3.0f, 0.0f));
+        if (row == Row::wire) {
+            g.setColour(juce::Colour(0xffe0e3e5));
+            g.drawEllipse(icon.getX() + 1, centre.y - 2, 4, 4, 1);
+            g.drawEllipse(icon.getRight() - 5, centre.y - 2, 4, 4, 1);
+            g.drawLine(icon.getX() + 5, centre.y, icon.getRight() - 5, centre.y, 1);
+        } else {
+            art.drawRail(g, row == Row::effects, icon);
+        }
+
+        const float x = centre.x + 8.0f;
+        const float y = centre.y;
+        const float tip = getToggleState() ? -1.5f : 1.5f;
+        juce::Path chevron;
+        chevron.startNewSubPath(x - tip, y - 2.5f);
+        chevron.lineTo(x + tip, y);
+        chevron.lineTo(x - tip, y + 2.5f);
+        g.setColour(juce::Colour(0xffc7d0d5));
+        g.strokePath(chevron, juce::PathStrokeType(1.2f));
+        if (hasKeyboardFocus(false)) {
+            g.setColour(juce::Colour(0xfff6ebc9));
+            g.fillRoundedRectangle(5.0f, y + 8.0f, 10.0f, 2.0f, 1.0f);
+        }
+    }
+
+    const HardwareArtwork& art;
+    const Row row;
+};
+
 class NativeMixerBank final:public juce::Component,private juce::Timer {
 public:
     NativeMixerBank():motion(solveLayout(798,fold)){
@@ -227,6 +280,11 @@ public:
         fx.onClick=[this]{auto s=fold;if(s.view==ProcessingView::effects)s.effects=!s.effects;else{s.view=ProcessingView::effects;s.effects=true;}setFold(s);};
         gain.onClick=[this]{auto s=fold;if(s.view==ProcessingView::gain)s.effects=!s.effects;else{s.view=ProcessingView::gain;s.effects=true;}setFold(s);};
         wire.onClick=[this]{auto s=fold;s.wire=!s.wire;setFold(s);};
+        railRoute.onClick=io.onClick;
+        railEffects.onClick=[this]{auto s=fold;s.effects=!s.effects;setFold(s);};
+        railWire.onClick=wire.onClick;
+        for (auto* button : {&railRoute, &railEffects, &railWire})
+            addAndMakeVisible(*button);
         sofButton.onClick=[this]{if(selectedEdge){sof=sof?0:selectedEdge;rebind();}};
         layer.onSelect=[this](std::uint64_t id){
             for(const auto& e:projection.edges)if(e.id==id&&!e.primary){
@@ -267,10 +325,21 @@ public:
         freshReceipt=true;return true;
     }
     std::size_t visibleStrips()const noexcept{return strips.size();}
+    FoldState foldState() const noexcept { return fold; }
+    std::function<void(FoldState)> onFoldChanged;
     void setFold(FoldState s,bool animate=true){
-        cancelWireDraft();queue.dropUnfinished();layoutDirty=true;fold=s;motion.retarget(solveLayout(std::max(0,getHeight()-62),fold,getHeight()<800),now(),animate);
-        applyLayout(motion.at(now()));
-        if(animate&&isShowing())startTimerHz(60);else{stopTimer();applyLayout(solveLayout(std::max(0,getHeight()-62),fold,getHeight()<800));}
+        if (s == fold) return;
+        cancelWireDraft();
+        queue.dropUnfinished();
+        layoutDirty = true;
+        fold = s;
+        const auto time = now();
+        motion.retarget(solveLayout(std::max(0, getHeight() - 62), fold, getHeight() < 800),
+                        time, animate && isShowing());
+        applyLayout(motion.at(time));
+        if (motion.active(time)) startTimerHz(60);
+        else stopTimer();
+        if (onFoldChanged) onFoldChanged(fold);
     }
     void resized()override{
         cancelWireDraft();layoutDirty=true;
@@ -283,14 +352,14 @@ public:
         const auto bar=getLocalBounds().removeFromTop(commandHeight);
         g.setGradientFill(juce::ColourGradient(juce::Colour(0xff101519),0,0,juce::Colour(0xff090c0e),0,float(commandHeight),false));g.fillRect(bar);
         g.setColour(juce::Colour(0xff656a6e));g.drawHorizontalLine(commandHeight-1,0,float(getWidth()));
-        const auto l=motion.at(now());
-        for(auto r:{Row::identity,Row::route,Row::effects,Row::wire,Row::pan,Row::keys,Row::fader,Row::footer}){
+        const auto& l=paintedLayout;
+        for(auto r:{Row::identity,Row::pan,Row::keys,Row::fader,Row::footer}){
             const int y=commandHeight+int(std::round(l.top(r))),h=int(std::round(l.top(static_cast<Row>(std::size_t(r)+1))))-int(std::round(l.top(r)));
             juce::Rectangle<int> cell(0,y,27,h);if(cell.isEmpty())continue;
             art.drawFaderMetal(g,cell);g.setColour(juce::Colour(0xff4b5358));g.drawRect(cell,1);
-            if(r==Row::route||r==Row::effects)art.drawRail(g,r==Row::effects,cell.toFloat().withSizeKeepingCentre(18,18));
-            else{g.setFont(juce::FontOptions(10.f,juce::Font::bold));g.setColour(juce::Colour(0xffc7d0d5));
-                g.drawText(r==Row::identity?"CH":r==Row::wire?"⇄":r==Row::pan?"○":r==Row::keys?"MSC":r==Row::fader?"dB":"■",cell,juce::Justification::centred);}
+            g.setFont(juce::FontOptions(10.f,juce::Font::bold));
+            g.setColour(juce::Colour(0xffc7d0d5));
+            g.drawText(r==Row::identity?"CH":r==Row::pan?"○":r==Row::keys?"MSC":r==Row::fader?"dB":"■",cell,juce::Justification::centred);
         }
         g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(12.f));
         g.drawText(projection.admitted?"Native mixer qualification - "+gate.status:"No admitted ChannelId graph - read-only",getLocalBounds().removeFromTop(commandHeight).withTrimmedLeft(500),juce::Justification::centredLeft,true);
@@ -306,6 +375,9 @@ private:
     juce::String paintedStatus;
     std::vector<std::unique_ptr<NativeMixerStrip>> strips;NativeWireLayer layer;
     juce::TextButton prev{"<"},next{">"},io{"I/O"},fx{"FX RACK"},gain{"GAIN"},wire{"WIRE"},sofButton{"SOF"};
+    SectionRailButton railRoute{art, Row::route, "Input/output section"};
+    SectionRailButton railEffects{art, Row::effects, "FX rack or gain section"};
+    SectionRailButton railWire{art, Row::wire, "Wire section"};
     FoldState fold;FoldMotion motion;std::size_t page=0;std::uint64_t selection=0,sof=0,selectedEdge=0;
     static double now(){return juce::Time::getMillisecondCounterHiRes();}
     std::size_t capacity()const{return std::size_t(std::clamp((getWidth()-28)/149-1,1,24));}
@@ -459,6 +531,15 @@ private:
             strips[i]->setBounds(x,commandHeight,w,int(std::ceil(l.extent())));
             strips[i]->setLayout(l,fold);
         }
+        const auto placeRail = [&](SectionRailButton& button, Row row, bool expanded) {
+            const auto top = int(std::round(l.top(row)));
+            const auto bottom = int(std::round(l.top(static_cast<Row>(std::size_t(row) + 1))));
+            button.setBounds(0, commandHeight + top, 27, bottom - top);
+            button.setExpanded(expanded);
+        };
+        placeRail(railRoute, Row::route, fold.route);
+        placeRail(railEffects, Row::effects, fold.effects);
+        placeRail(railWire, Row::wire, fold.wire);
         const int top=commandHeight+int(std::round(l.top(Row::wire))),h=int(std::round(l.height(Row::wire)));
         repaint(0,commandHeight,28,getHeight()-commandHeight);
         layer.setBounds(0,top,getWidth(),std::max(0,h));
