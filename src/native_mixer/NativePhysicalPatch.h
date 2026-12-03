@@ -158,6 +158,55 @@ inline std::map<int,juce::String> verifiedPhysicalPins(const juce::var& s,bool o
     }
     return pins;
 }
+// Build a read-only NamedPatchStore input from the already published physical
+// endpoint projection. No device manager calls or extra snapshot polling.
+inline juce::var namedRecallActive(const juce::var& s,bool authorized){
+    const auto d=s.getProperty("device",{});
+    if(!authorized||s.getProperty("driverReadbackStale",{})!=juce::var(false)||
+       !d.isObject()||double(d.getProperty("sampleRate",0))<=0.0)return {};
+    auto active=std::make_unique<juce::DynamicObject>();
+    for(const auto* key:{"backend","captureDevice","playbackDevice"}){
+        const auto v=d.getProperty(key,{});if(!v.isString())return {};active->setProperty(key,v);
+    }
+    active->setProperty("authorized",true);active->setProperty("open",true);
+    for(bool output:{false,true}){
+        const auto pins=verifiedPhysicalPins(s,output);
+        juce::Array<juce::var> names,enabled;
+        for(int i=0;i<64;++i){const auto it=pins.find(i);names.add(it==pins.end()?juce::var(juce::String{}):juce::var(it->second));if(it!=pins.end())enabled.add(i);}
+        active->setProperty(output?"outputNames":"inputNames",juce::var(names));
+        active->setProperty(output?"enabledOutputs":"enabledInputs",juce::var(enabled));
+    }
+    active->setProperty("mainOutputs",s.getProperty("physicalMainOutputs",{}));
+    active->setProperty("monitorOutputs",s.getProperty("physicalMonitorOutputs",{}));
+    return juce::var(active.release());
+}
+struct NamedRecallChoice {
+    juce::String id,name;int revision=0;PhysicalChoice physical;
+    bool operator==(const NamedRecallChoice&)const=default;
+};
+inline std::vector<NamedRecallChoice> namedRecallChoices(const MixerProjection& p,const juce::var& s,
+    std::uint64_t channel,bool ext,const juce::var& library){
+    std::vector<NamedRecallChoice> result;
+    if(s.getProperty("driverReadbackStale",{})!=juce::var(false)||
+       library.getProperty("readOnly",{})!=juce::var(false))return result;
+    const auto revision=library.getProperty("revision",{}),entries=library.getProperty("entries",{});
+    if(!revision.isInt()||int(revision)<0||!entries.isArray())return result;
+    const auto device=s.getProperty("device",{});const auto pins=verifiedPhysicalPins(s,ext);
+    const auto physical=physicalChoices(p,s,channel,ext);
+    for(const auto& e:*entries.getArray()){
+        if(e.getProperty("available",{})!=juce::var(true)||e.getProperty("side",{})!=juce::var(ext?"output":"input"))continue;
+        bool same=true;for(const auto* k:{"backend","captureDevice","playbackDevice"}){
+            const auto v=device.getProperty(k,{});if(!v.isString()||e.getProperty(k,{})!=v)same=false;
+        }
+        const auto id=e.getProperty("id",{}),name=e.getProperty("name",{}),l=e.getProperty("left",{}),r=e.getProperty("right",{});
+        if(!same||!id.isString()||id.toString().isEmpty()||!name.isString()||name.toString().isEmpty()||!l.isInt()||!r.isInt())continue;
+        auto matchesPin=[&](int n,const char* key){const auto i=pins.find(n);return i!=pins.end()&&e.getProperty(key,{})==juce::var(i->second);};
+        if(!matchesPin(int(l),"leftName")||(int(r)!=-1&&!matchesPin(int(r),"rightName")))continue;
+        const auto choice=std::find_if(physical.begin(),physical.end(),[&](const auto& c){return c.mode!="NONE"&&e.getProperty("mode",{})==juce::var(c.mode)&&c.left==int(l)&&c.right==int(r);});
+        if(choice!=physical.end())result.push_back({id.toString(),name.toString(),int(revision),*choice});
+    }
+    return result;
+}
 inline juce::var busPairReadback(const juce::var& s,bool monitor){return s.getProperty(monitor?"physicalMonitorOutputs":"physicalMainOutputs",{});}
 inline std::vector<BusPair> busPairs(const MixerProjection& p,const juce::var& s,bool monitor){
     if(!physicalPatchAdmitted(p,s)||s.getProperty("device",{}).getProperty("backend",{})!=juce::var("ASIO")||

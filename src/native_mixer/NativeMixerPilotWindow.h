@@ -41,6 +41,7 @@ public:
     void closeRouting(){matrix.hide();logicalPanel.hide();}
     bool ack(const juce::var& a){return bank.acceptAck(a);}
     void setFxCatalogReader(std::function<juce::var()> reader){bank.readFxCatalog=std::move(reader);}
+    void setNamedPresetReader(std::function<juce::var(const juce::var&)> reader){bank.readNamedPresets=std::move(reader);}
     const HardwareArtwork& artwork()const noexcept{return bank.routingArtwork();}
     bool bankShowing()const{return bank.isShowing();}
     std::size_t visibleStrips()const{return bank.visibleStrips();}

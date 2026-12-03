@@ -510,6 +510,7 @@ public:
     ~NativeMixerBank()override{for(auto* b:{&prev,&next,&io,&fx,&gain,&wire,&sofButton})b->setLookAndFeel(nullptr);dismissFxPicker();for(auto& strip:strips)strip->onWireGesture={};stopTimer();}
     std::function<void(juce::var)> onIntent;
     std::function<juce::var()> readFxCatalog;
+    std::function<juce::var(const juce::var&)> readNamedPresets;
     void acceptSnapshot(const juce::var& s){
         auto p=MixerProjection::read(s);
         if(!p){busPatch.invalidate();logicalIo.invalidate();physical.invalidate();physicalSnapshot=juce::var{};cancelWireDraft();projection={};dismissFxPicker();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
@@ -900,20 +901,50 @@ private:
         if(pin>=0)choices.erase(std::remove_if(choices.begin(),choices.end(),[pin](const auto& c){return c.mode!="NONE"&&c.left!=pin&&c.right!=pin;}),choices.end());
         if(choices.empty())return;
         juce::PopupMenu menu;
-        for(std::size_t i=0;i<choices.size();++i){
-            const auto& c=choices[i];
-            const auto label=ext&&c.mode!="NONE"?"Assign "+c.label+" (confirm)":c.label;
-            menu.addItem(int(i+1),label,true,physicalChoiceMatches(physicalSnapshot,id,ext,c));
+        menu.addSectionHeader(ext?"EXT · Physical output":"IN · Physical input");
+        // Presets are aliases for the exact same admitted physical choices.
+        // Pin matrix clicks deliberately remain pin-specific.
+        const auto named=pin<0&&readNamedPresets?
+            namedRecallChoices(projection,physicalSnapshot,id,ext,readNamedPresets(physicalSnapshot)):std::vector<NamedRecallChoice>{};
+        menu.addItem(1,choices.front().label,true,physicalChoiceMatches(physicalSnapshot,id,ext,choices.front()));
+        if(!named.empty()){
+            juce::PopupMenu presets;
+            for(std::size_t i=0;i<named.size();++i){
+                const auto& n=named[i];
+                presets.addItem(int(choices.size()+i+1),n.name+" · "+n.physical.label+(ext?" (confirm)":""),
+                    true,physicalChoiceMatches(physicalSnapshot,id,ext,n.physical));
+            }
+            menu.addSubMenu("Named presets",presets);menu.addSeparator();
         }
+        juce::PopupMenu mono,stereo;
+        for(std::size_t i=1;i<choices.size();++i){
+            const auto& c=choices[i];
+            const auto label=ext?"Assign "+c.label+" (confirm)":c.label;
+            auto& target=c.mode=="MONO"?mono:stereo;
+            target.addItem(int(i+1),label,true,physicalChoiceMatches(physicalSnapshot,id,ext,c));
+        }
+        if(mono.getNumItems()>0)menu.addSubMenu("Mono inputs",mono);
+        if(stereo.getNumItems()>0)menu.addSubMenu(ext?"Stereo outputs":"Stereo inputs",stereo);
         const auto context=menuContext();
         auto target=juce::Component::SafePointer<juce::Component>(anchor?anchor:this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target.getComponent()),
-            [safe=juce::Component::SafePointer<NativeMixerBank>(this),target,context,id,ext,choices=std::move(choices)](int n){
-                if(!safe||!target||!target->isShowing()||!safe->matches(context)||n<=0||std::size_t(n)>choices.size()||
-                   safe->rackGate.pending||safe->rackFreshReceipt||safe->freshReceipt||safe->queue.size()||
-                   safe->fileGate.pending||safe->editor.pending||!safe->onIntent||now()-safe->lastSnapshot>2500)return;
+            [safe=juce::Component::SafePointer<NativeMixerBank>(this),target,context,id,ext,choices=std::move(choices),named](int n){
+                if(!safe||!target||!target->isShowing()||!safe->matches(context)||n<=0||!safe->routingReady())return;
                 if(ext&&hasLogicalOutputReference(safe->physicalSnapshot,id))return;
-                auto request=safe->physical.begin(safe->projection,safe->physicalSnapshot,id,ext,choices[std::size_t(n-1)],now());
+                PhysicalChoice choice;
+                const auto index=std::size_t(n-1);
+                if(index<choices.size())choice=choices[index];
+                else{
+                    const auto preset=index-choices.size();
+                    if(preset>=named.size()||!safe->readNamedPresets)return;
+                    const auto current=namedRecallChoices(safe->projection,safe->physicalSnapshot,id,ext,safe->readNamedPresets(safe->physicalSnapshot));
+                    if(std::find(current.begin(),current.end(),named[preset])==current.end()){
+                        safe->physical.status="Preset changed or unavailable · reopen routing menu";
+                        safe->repaint(0,0,safe->getWidth(),commandHeight);return;
+                    }
+                    choice=named[preset].physical;
+                }
+                auto request=safe->physical.begin(safe->projection,safe->physicalSnapshot,id,ext,choice,now());
                 if(request.isObject()){safe->busPatch.status.clear();safe->repaint(0,0,safe->getWidth(),commandHeight);auto callback=safe->onIntent;callback(request);}
             });
     }

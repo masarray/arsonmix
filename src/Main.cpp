@@ -1133,6 +1133,7 @@ public:
             [this](juce::var request){dispatchNativeMixerIntent(std::move(request));},
             settingsDirectory().getChildFile("native-mixer-layout-v1.json"));
         nativeMixerHost_->nativeSurface().setFxCatalogReader([this]{return canonicalFxCatalog();});
+        nativeMixerHost_->nativeSurface().setNamedPresetReader([this](const juce::var& s){return nativeNamedRecallLibrary(s);});
         nativeMixerHost_->onPanic=[this]{
             if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
             armix::hotkey::Mapping mapping;mapping.operation="PANIC_MUTE";fireNativeHotkey(mapping);
@@ -1585,6 +1586,18 @@ private:
     bool deliverMixerPilotAck(const juce::var& ack){
         if(auto* surface=nativeMixerTarget())return surface->ack(ack);
         return false;
+    }
+    juce::var nativeNamedRecallLibrary(const juce::var& s){
+        // This on-demand metadata read never opens/scans a driver. Compare
+        // against the current engine epoch before consulting the one store.
+        if(sessionLifecycleShuttingDown_||updaterProbeMode_||nativeShowBusy_||studioBackupBusy_||
+           deviceApply_.busy()||automaticDriverLifecycleBlocked()||!engine_.directRouteAuthorized())return {};
+        const auto live=engine_.status();
+        const auto epoch=live.getProperty("dryRoutingLab",{}).getProperty("epoch",{});
+        if(!(epoch.isInt()||epoch.isInt64())||juce::String(static_cast<juce::int64>(epoch))!=
+           s.getProperty("device",{}).getProperty("epoch",{}).toString())return {};
+        auto active=armix::native_mixer::namedRecallActive(s,true);
+        return active.isObject()?namedPatches_.snapshot(active):juce::var{};
     }
     void dispatchNativeMixerIntent(juce::var request){
         if(!nativeMixerTarget()||sessionLifecycleShuttingDown_||updaterProbeMode_)return;
@@ -18050,6 +18063,7 @@ private:
                         dispatchNativeMixerIntent(std::move(request));
                     }, settingsDirectory().getChildFile("native-mixer-layout-v1.json"));
                     nativeMixerPilot_->setFxCatalogReader([this]{return canonicalFxCatalog();});
+                    nativeMixerPilot_->nativeSurface().setNamedPresetReader([this](const juce::var& s){return nativeNamedRecallLibrary(s);});
                     nativeMixerPilot_->setVisible(true);
                 }catch(const std::exception& e){
                     diagnostics_.record("NATIVE_MIXER_PILOT_UNAVAILABLE",juce::String(e.what()));
