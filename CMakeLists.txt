@@ -39,6 +39,18 @@ endif()
 if(ARMIX_NATIVE_KEYCONTROL_CANDIDATE)
   add_compile_definitions(ARMIX_NATIVE_KEYCONTROL_CANDIDATE=1)
 endif()
+# Harmony V2 is a private candidate until physical acceptance and public guide admission.
+if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  option(ARMIX_NATIVE_HARMONY_V2_CANDIDATE "Enable Harmony V2 in private FIELD" ON)
+  if(NOT ARMIX_NATIVE_HARMONY_V2_CANDIDATE)
+    message(FATAL_ERROR "FIELD requires Harmony V2 candidate; reconfigure with ARMIX_NATIVE_HARMONY_V2_CANDIDATE=ON")
+  endif()
+else()
+  option(ARMIX_NATIVE_HARMONY_V2_CANDIDATE "Enable unaccepted Harmony V2 candidate" OFF)
+endif()
+if(ARMIX_NATIVE_HARMONY_V2_CANDIDATE)
+  add_compile_definitions(ARMIX_NATIVE_HARMONY_V2_CANDIDATE=1)
+endif()
 # ImmerSIB is owner-listening-approved and shipped in Windows public alpha.26.
 # Official Windows releases explicitly enable this per-product flag; ordinary
 # local/research builds default OFF, preserving approved SonKu P9.9 behavior.

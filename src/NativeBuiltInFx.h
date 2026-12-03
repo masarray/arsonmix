@@ -171,6 +171,7 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_HARMONY_UNSUPPORTED_AUDIO_FORMAT","NATIVE_HARMONY_PREPARE_OR_PDC_REJECTED",
         "NATIVE_HARMONY_PREPARE_EXCEPTION","Saved native Harmony state rejected; graph unchanged",
         prepareNativeBuiltInFx<ChannelHarmonyProcessor>},
+#if defined(ARMIX_NATIVE_HARMONY_V2_CANDIDATE)
     NativeBuiltInFx{arsonmix::harmony_v2::HarmonyV2Processor::catalogIdentity,
         "Harmony V2","Utility",
 #if defined(ARMIX_HARMONY_V2_NATIVE_EDITOR)
@@ -183,6 +184,7 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_HARMONY_V2_UNSUPPORTED_AUDIO_FORMAT","NATIVE_HARMONY_V2_PREPARE_REJECTED",
         "NATIVE_HARMONY_V2_PREPARE_EXCEPTION","Saved Harmony V2 state rejected; graph unchanged",
         prepareNativeBuiltInFx<arsonmix::harmony_v2::HarmonyV2Processor>},
+#endif
     NativeBuiltInFx{VocalThrowProcessor::catalogIdentity,"Vocal Delay","Utility",false,8000.,192000.,
         "NATIVE_THROW_HOST_UNAVAILABLE","NATIVE_THROW_DEVICE_CHANGED",
         "NATIVE_THROW_UNSUPPORTED_AUDIO_FORMAT","NATIVE_THROW_PREPARE_REJECTED",
