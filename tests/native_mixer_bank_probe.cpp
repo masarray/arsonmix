@@ -62,7 +62,10 @@ int runBankProbe(int argc,char** argv){
     check(gate.acceptAck(juce::var(cueAck.release()))&&gate.pending,"PFL ACK waits for callback");
     p->pflRequested=edge.from;gate.observe(*p,17);check(gate.pending.has_value(),"PFL requested is not applied");
     p->pflSettled=true;p->pflApplied=edge.from;gate.observe(*p,18);check(!gate.pending&&gate.status=="Accepted","PFL callback readback");
-    NativeMixerBank bank;bank.setBounds(0,0,626,866);bank.acceptSnapshot(snapshot);
+    NativeMixerBank bank;
+    bank.setVisible(true); // Component hit-testing requires visibility even offscreen.
+    bank.setBounds(0,0,626,866);
+    bank.acceptSnapshot(snapshot);
     check(bank.visibleStrips()==3,"bank and MAIN");
     const auto findButton = [&](const juce::String& name) -> juce::Button* {
         for (auto* child : bank.getChildren())
