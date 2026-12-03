@@ -110,11 +110,11 @@ int main(int argc,char** argv){
         budget.verifiedWet();assert(!budget.exhausted()&&budget.tryLaunch());
         float l[]{0.f,0.25f},r[]{-0.f,std::numeric_limits<float>::denorm_min()};
         assert(armix::rt::finiteStereo(l,r,2));
-        l[1]=std::numeric_limits<float>::quiet_NaN();
+        l[1]=std::bit_cast<float>(0x7fc00000u);
         assert(!armix::rt::finiteStereo(l,r,2));
-        l[1]=0.f;r[0]=std::numeric_limits<float>::infinity();
+        l[1]=0.f;r[0]=std::bit_cast<float>(0x7f800000u);
         assert(!armix::rt::finiteStereo(l,r,2));
-        r[0]=-std::numeric_limits<float>::infinity();
+        r[0]=std::bit_cast<float>(0xff800000u);
         assert(!armix::rt::finiteStereo(l,r,2));
     }
 #if defined(_WIN32)

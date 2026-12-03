@@ -1469,6 +1469,35 @@ int main(int argc,char** argv){
         for(int i=0;i<12;++i){tickNew(.125f);readyNew();}
         exact(l,.5f);exact(r,-.5f);
         std::cout<<"DETACHED_LATENCY_AND_WORKER_LOSS_FRESH_RECEIPT_RECOVERY_PASS\n";
+        // A DLL that starts successfully but repeatedly dies before its
+        // first wet receipt must not create an infinite recovery storm.
+        // Kill real child generations immediately after mailbox adoption,
+        // with no second callback that could consume their first receipt.
+        newProxy->serviceRecovery(); // previous generation has proven wet
+        const auto stopUnproven=[&]{
+            auto* child=const_cast<RuntimeVst3Shared*>(newProxy->activeSharedForControl());
+            child->stopRequested.store(1,std::memory_order_release);
+            await([&]{return child->status.load(std::memory_order_acquire)==RuntimeVst3Shared::stopped;});
+        };
+        stopUnproven();
+        for(unsigned attempt=0;attempt<RuntimeFxRecoveryBudget::maxAttempts;++attempt){
+            const auto* old=newProxy->activeSharedForControl();
+            await([&]{newProxy->serviceRecovery();return newProxy->replacementOfferedForControl();},20s);
+            assert(newProxy->activeSharedForControl()==old);
+            tickNew(.125f);newProxy->serviceRecovery();
+            assert(newProxy->activeSharedForControl()!=old);
+            assert(!newProxy->replacementOfferedForControl());
+            stopUnproven();
+        }
+        await([&]{newProxy->serviceRecovery();return newProxy->recoveryExhaustedForControl();});
+        for(int i=0;i<1000;++i){
+            newProxy->serviceRecovery();
+            assert(!newProxy->pendingSharedForControl()&&!newProxy->replacementOfferedForControl());
+            l.fill(.25f);r.fill(-.25f);next(healthy.id,l.data(),r.data(),64);
+            exact(l,.25f);exact(r,-.25f);
+        }
+        assert(newProxy->runtimeUnavailableForControl());
+        std::cout<<"REAL_WORKER_FIRST_WET_FAILURE_CIRCUIT_AND_HEALTHY_CHANNEL_PASS\n";
         // Changed-PDC candidate: the last verified binary was captured from
         // a real latency change, then the original worker dies. The old
         // 64-sample lease cannot adopt the new 80-sample mailbox. Detached
