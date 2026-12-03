@@ -11667,13 +11667,13 @@ private:
                 else if(browser_.loaded)
                     browser_.emitEventIfBrowserIsVisible(receipt.event,receipt.payload);
             }
-            else if(action=="routingNativeSourcePatch"||action=="routingExternalOutput"){
+            else if(action=="routingNativeSourcePatch"){
                 auto ack=std::make_unique<juce::DynamicObject>();
                 ack->setProperty("requestId",args.getProperty("requestId",{}));
                 ack->setProperty("channelId",args.getProperty("channelId",{}));
                 ack->setProperty("ok",false);
                 ack->setProperty("error","Audio configuration is finishing");
-                publishPhysicalPatchAck(action=="routingNativeSourcePatch"?"arMixNativeSourceAck":"arMixExternalOutputAck",juce::var(ack.release()));
+                publishPhysicalPatchAck("arMixNativeSourceAck",juce::var(ack.release()));
             } else if(action=="routingNativeTrackCreate"||action=="routingNativeBusCreate"||
                       action=="routingNativeTrackDelete"||action=="routingNativeBusDelete"){
                 const bool create=action=="routingNativeTrackCreate"||action=="routingNativeBusCreate";
