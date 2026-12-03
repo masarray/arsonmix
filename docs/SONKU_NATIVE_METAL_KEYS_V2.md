@@ -1,6 +1,6 @@
 # SonKu metallic controls V2 — 2026-12-03
 
-Scope: motion/direction and room keys only, plus Small/Large artwork in the design SVG (native small/large remains out of scope). Existing header close and power, knob, stage, DSP, geometry and command/ACK paths are unchanged.
+Scope: motion/direction and room keys only, plus the existing Small/Large header artwork now used by the native size controls (Windows runtime/DPI unqualified). Existing header close and power, knob, stage, DSP, geometry and command/ACK paths are unchanged.
 
 Visual authority: owner-approved hardware contract, KeyControl V6.1 RESET and MIDI Manager material at canonical #1034. Reuse its graphite diagonal highlights and mechanical relief, add fine low-contrast horizontal grain. Gold status ink/dot preserves SonKu identity. Five distinct cached states: idle, hover, pressed, selected, disabled. A depressed mouse state never changes accepted toggle state.
 

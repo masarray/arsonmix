@@ -177,8 +177,8 @@ public:
                 juce::Image atlas(juce::Image::ARGB,775*3,128*3,true);
                 juce::Graphics g(atlas);
                 art->drawWithin(g,atlas.getBounds().toFloat(),juce::RectanglePlacement::stretchToFit,1.f);
-                constexpr int w[]={151,69}, height[]={35,29}, y[]={0,39};
-                for(int row=0;row<2;++row)for(int state=0;state<5;++state)
+                constexpr int w[]={151,69,48,46}, height[]={35,29,24,24}, y[]={0,39,72,100};
+                for(int row=0;row<4;++row)for(int state=0;state<5;++state)
                     keys_[row][state]=atlas.getClippedImage({state*155*3,y[row]*3,w[row]*3,height[row]*3});
             }
         setColour(juce::TextButton::textColourOffId,sonkuColour(0xc6cdca));
@@ -216,10 +216,12 @@ public:
         const auto label=b.getButtonText();
         // State is accepted readback, never a speculative toggle on click.
         const auto ink=sonkuColour(!b.isEnabled()?(selected?0xb39d7e:0x929a9e):selected?0xe7c49a:0xe1e3e4);
-        const int textShift=row==0?4:3;
+        const int textShift=row==0?4:row==1?3:0;
         auto bounds=b.getLocalBounds().translated(textShift,down?1:-1).reduced(5,1);
         g.setColour(juce::Colours::black.withAlpha(.7f));g.drawFittedText(label,bounds.translated(0,1),juce::Justification::centred,1);
         g.setColour(ink);g.drawFittedText(label,bounds,juce::Justification::centred,1);
+        // Header size keys use the approved caption-only treatment.
+        if(row>=2)return;
         // Keep the LED adjacent to the centered caption, like the source faceplate.
         // Fixed positions for the four known captions avoid per-paint text measurement.
         const float cx=row==0?(label=="ORBIT"?54.f:label=="STATIC"?51.f:
@@ -256,9 +258,11 @@ private:
     static int metalKeyRow(const juce::Button& b) noexcept {
         if(b.getWidth()==151&&b.getHeight()==35)return 0;
         if(b.getWidth()==69&&b.getHeight()==29)return 1;
+        if(b.getWidth()==48&&b.getHeight()==24)return 2;
+        if(b.getWidth()==46&&b.getHeight()==24)return 3;
         return -1;
     }
-    std::array<std::array<juce::Image,5>,2> keys_;
+    std::array<std::array<juce::Image,5>,4> keys_;
     juce::Image cap_,thumb_;
 };
 
@@ -267,10 +271,12 @@ public:
     using Read=std::function<SonKuNativeViewState()>;
     using Submit=std::function<bool(const juce::String&,const juce::var&,const juce::var&,bool)>;
     using Power=std::function<void(bool)>;
-    SonKuNativeFaceplate(Read read,Submit submit,Power power,std::function<void()> close)
+    static constexpr int designWidth=898,designHeight=535;
+    SonKuNativeFaceplate(Read read,Submit submit,Power power,std::function<void()> close,
+                        std::function<void(bool)> sizeMode)
         : read_(std::move(read)),submit_(std::move(submit)),power_(std::move(power)) {
         setOpaque(true);setLookAndFeel(&look_);
-        setSize(898,535);
+        setSize(designWidth,designHeight);
         addAndMakeVisible(stage_);
         stage_.onAzimuth=[this](double a){edit("startAzimuthDegrees",a,true);};
         auto button=[&](juce::TextButton& b,const char* title,std::function<void()> action) {
@@ -280,6 +286,9 @@ public:
         button(direction_,"CLOCKWISE",[this]{edit("clockwise",!bool(state_.settings.getProperty("clockwise",true)));});
         button(powerButton_,"ON",[this]{if(state_.valid&&!state_.rackOff&&power_)power_(!state_.bypassed);});
         button(closeButton_,"X",std::move(close));
+        button(small_,"SMALL",[sizeMode]{if(sizeMode)sizeMode(true);});
+        button(large_,"LARGE",[sizeMode]{if(sizeMode)sizeMode(false);});
+        setSmallMode(false);
         constexpr const char* roomNames[]={"OFF","SQUARE","CHAMBER","LARGE"};
         for(int i=0;i<4;++i)button(rooms_[i],roomNames[i],[this,i]{edit("spacePreset",i);});
         preset_.addItem("CUSTOM - MANUAL",1);
@@ -314,6 +323,10 @@ public:
     }
     ~SonKuNativeFaceplate() override {stopTimer();setLookAndFeel(nullptr);}
     bool ready() const {return stage_.ready()&&chassis_.isValid();}
+    void setSmallMode(bool small){
+        small_.setToggleState(small,juce::dontSendNotification);
+        large_.setToggleState(!small,juce::dontSendNotification);
+    }
     void activate(){
         if(isTimerRunning())return;
         lastRead_=0;lastTick_=0;observedAt_=0;running_=false;
@@ -326,7 +339,9 @@ public:
     void resized() override {
         stage_.setBounds(20,77,534,301);
         preset_.setBounds(172,7,193,24);status_.setBounds(375,7,230,24);
-        channel_.setBounds(608,7,222,24);powerButton_.setBounds(839,7,24,24);closeButton_.setBounds(868,7,24,24);
+        channel_.setBounds(608,7,113,24);
+        small_.setBounds(732,7,48,24);large_.setBounds(783,7,46,24);
+        powerButton_.setBounds(839,7,24,24);closeButton_.setBounds(868,7,24,24);
         az_.setBounds(407,46,144,22);
         motion_.setBounds(572,76,151,35);direction_.setBounds(731,76,151,35);
         space_.setBounds(584,128,100,30);roomSize_.setBounds(772,130,99,27);
@@ -575,7 +590,7 @@ private:
     SonKuNativeLook look_; SonKuNativeStage stage_;
     std::array<juce::Slider,9> sliders_;std::array<juce::Label,9> labels_,values_;
     std::array<juce::TextButton,4> rooms_;
-    juce::TextButton motion_,direction_,powerButton_,closeButton_;
+    juce::TextButton motion_,direction_,powerButton_,closeButton_,small_,large_;
     juce::ComboBox preset_;juce::Label channel_,status_,az_,space_,roomSize_;
     juce::Image chassis_;
     Read read_;Submit submit_;Power power_;SonKuNativeViewState state_;
@@ -590,13 +605,17 @@ public:
                       SonKuNativeFaceplate::Submit submit,SonKuNativeFaceplate::Power power)
         : juce::DocumentWindow("8D-SonKu - JUCE SVG/PNG",sonkuColour(0x292d2a),0),mixer_(mixer) {
         setUsingNativeTitleBar(false);setTitleBarHeight(0);setResizable(false,false);
-        editor_=new SonKuNativeFaceplate(std::move(read),std::move(submit),std::move(power),[this]{closeButtonPressed();});
-        setContentOwned(editor_,true);centreWithSize(898,535);
+        auto content=std::make_unique<ScaledContent>(std::move(read),std::move(submit),std::move(power),
+            [this]{closeButtonPressed();},[this](bool small){setSizeMode(small);});
+        editor_=&content->editor;
+        setContentOwned(content.release(),true);
+        centreWithSize(SonKuNativeFaceplate::designWidth,SonKuNativeFaceplate::designHeight);
         addMouseListener(this,true);
     }
     ~SonKuNativeWindow() override {removeMouseListener(this);if(editor_)editor_->deactivate();clearContentComponent();editor_=nullptr;}
     bool ready()const{return editor_&&editor_->ready();}
     bool present(){
+        fitSizeToDisplay();
         placeFloatingEditor(*this,mixer_,!everPresented_);everPresented_=true;
         setVisible(true);(void)attachOwnedFloatingWindow(*this,mixer_);
         toFront(true);
@@ -609,8 +628,8 @@ public:
         return juce::DocumentWindow::keyPressed(k);
     }
     void mouseDown(const juce::MouseEvent& e) override {
-        const auto p=e.getEventRelativeTo(this).position;
-        dragWindow_=p.y<37&&p.x<172&&e.mods.isLeftButtonDown();
+        const auto p=e.getEventRelativeTo(editor_).position;
+        dragWindow_=p.y>=0&&p.y<37&&p.x>=0&&p.x<172&&e.mods.isLeftButtonDown();
         if(dragWindow_)dragger_.startDraggingComponent(this,e);
     }
     void mouseDrag(const juce::MouseEvent& e) override {
@@ -618,7 +637,47 @@ public:
     }
     void mouseUp(const juce::MouseEvent&) override {dragWindow_=false;}
 private:
+    // One logical faceplate: scale the presentation, not the control model,
+    // source artwork coordinates, DSP, or per-monitor native peer DPI.
+    class ScaledContent final : public juce::Component {
+    public:
+        ScaledContent(SonKuNativeFaceplate::Read read,SonKuNativeFaceplate::Submit submit,
+                      SonKuNativeFaceplate::Power power,std::function<void()> close,
+                      std::function<void(bool)> sizeMode)
+            : editor(std::move(read),std::move(submit),std::move(power),std::move(close),std::move(sizeMode)) {
+            setOpaque(true);addAndMakeVisible(editor);
+            setSize(SonKuNativeFaceplate::designWidth,SonKuNativeFaceplate::designHeight);
+        }
+        void paint(juce::Graphics& g) override {g.fillAll(sonkuColour(0x292d2a));}
+        void resized() override {
+            const auto scale=juce::jmin(getWidth()/static_cast<float>(SonKuNativeFaceplate::designWidth),
+                getHeight()/static_cast<float>(SonKuNativeFaceplate::designHeight));
+            if(scale>0.f)editor.setTransform(juce::AffineTransform::scale(scale));
+        }
+        SonKuNativeFaceplate editor;
+    };
+    void setSizeMode(bool small){
+        smallMode_=small;editor_->setSmallMode(small);fitSizeToDisplay();
+    }
+    void fitSizeToDisplay(){
+        const auto& displays=juce::Desktop::getInstance().getDisplays();
+        const auto* display=displays.getDisplayForRect(everPresented_?getScreenBounds():mixer_.getScreenBounds());
+        if(!display)display=displays.getPrimaryDisplay();
+        const auto scale=smallMode_?.8f:1.f;
+        auto fit=scale;
+        if(display){const auto area=display->userArea;
+            fit=juce::jmin(fit,juce::jmin(area.getWidth()/static_cast<float>(SonKuNativeFaceplate::designWidth),
+                area.getHeight()/static_cast<float>(SonKuNativeFaceplate::designHeight)));}
+        if(fit<=0.f)return;
+        const int w=juce::jmax(1,static_cast<int>(std::floor(SonKuNativeFaceplate::designWidth*fit)));
+        const int h=juce::jmax(1,static_cast<int>(std::floor(SonKuNativeFaceplate::designHeight*fit)));
+        if(getContentComponent()->getWidth()!=w||getContentComponent()->getHeight()!=h)
+            setContentComponentSize(w,h);
+        if(display&&everPresented_){const auto area=display->userArea;
+            setTopLeftPosition(juce::jlimit(area.getX(),juce::jmax(area.getX(),area.getRight()-getWidth()),getX()),
+                juce::jlimit(area.getY(),juce::jmax(area.getY(),area.getBottom()-getHeight()),getY()));}
+    }
     juce::Component& mixer_;SonKuNativeFaceplate* editor_=nullptr;
-    juce::ComponentDragger dragger_;bool dragWindow_=false,everPresented_=false;
+    juce::ComponentDragger dragger_;bool dragWindow_=false,everPresented_=false,smallMode_=false;
 };
 } // namespace armix::ui

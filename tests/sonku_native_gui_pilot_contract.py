@@ -76,3 +76,13 @@ assert "stage_.cancelGesture()" in h and "pending_.clear()" in h
 # Win32 headers define legacy near/far macros. Never use them as C++ identifiers.
 assert not re.search(r"\b(?:near|far)\b",h)
 assert "const int backIndex=" in h and "frontIndex=1-backIndex" in h
+
+# Small/Large use the approved header atlas, a single logical faceplate and
+# the same live DSP/identity path. This is a source guard, not a DPI test.
+assert 'w[]={151,69,48,46}' in h and 'y[]={0,39,72,100}' in h
+assert 'small_.setBounds(732,7,48,24)' in h and 'large_.setBounds(783,7,46,24)' in h
+assert 'std::array<std::array<juce::Image,5>,4>' in h
+assert 'class ScaledContent final' in h and 'editor.setTransform(juce::AffineTransform::scale(scale))' in h
+assert 'setContentComponentSize(w,h)' in h and 'getEventRelativeTo(editor_)' in h
+assert 'small_.setToggleState(small,juce::dontSendNotification)' in h
+print('SonKu Small/Large native presentation source contract PASS (not Windows DPI qualification)')
