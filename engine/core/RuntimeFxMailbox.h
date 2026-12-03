@@ -13,6 +13,22 @@
 #include "StereoLatencyDelay.h"
 
 namespace armix::vst {
+// CONTROL-owned restart circuit. Three replacement launches per unresolved
+// fault episode; a successfully adopted generation resets the budget.
+// No retry accounting in PCM, no global mixer gate. Manual remove/replace
+// creates a new owner with a fresh budget.
+class RuntimeFxRecoveryBudget final {
+public:
+    static constexpr unsigned maxAttempts=3;
+    bool tryLaunch() noexcept {
+        if(exhausted())return false;
+        ++attempts_;return true;
+    }
+    bool exhausted() const noexcept {return attempts_>=maxAttempts;}
+    void adopted() noexcept {attempts_=0;}
+private:
+    unsigned attempts_=0;
+};
 // Same-build x64 shared-memory ABI. Construct once in the parent before the
 // worker maps it; never reset or recycle a mapping while a worker owns it.
 // The host has exactly one RT caller; the worker has exactly one DSP caller.

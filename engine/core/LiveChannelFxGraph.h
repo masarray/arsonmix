@@ -378,14 +378,9 @@ public:
             // BEFORE the next serial insert, bus sum, meters or output.
             // Built-in native contracts and isolated worker receipts already
             // own their validation; scan only non-native returned blocks.
-            if(dspOk&&!nativeControl) {
-                for(int i=0;i<samples;++i) {
-                    if(!std::isfinite(left[i])||!std::isfinite(right[i])) {
-                        invalidPcm.store(true,std::memory_order_release);
-                        dspOk=false;
-                        break;
-                    }
-                }
+            if(dspOk&&!nativeControl&&!armix::rt::finiteStereo(left,right,samples)) {
+                invalidPcm.store(true,std::memory_order_release);
+                dspOk=false;
             }
             if(!dspOk){
                 if(faultDry){

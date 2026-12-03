@@ -5259,9 +5259,11 @@ private:
                 const bool silentInput=sampled&&armix::rt::exactSilentStereo(left,right,frames);
                 const auto start=sampled?std::chrono::steady_clock::now():
                     std::chrono::steady_clock::time_point{};
+                bool dspOk=true;
                 try {
                     slot.processor->processBlock(buffer,midi);
-                    if(sampled){
+                    dspOk=armix::rt::finiteStereo(left,right,frames);
+                    if(sampled&&dspOk){
                         const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(
                             std::chrono::steady_clock::now()-start).count();
                         graph.workload[physical].observe(static_cast<std::uint64_t>(
@@ -5270,7 +5272,11 @@ private:
                             armix::rt::exactSilentStereo(left,right,frames));
                     }
                 }
-                catch(...)
+                catch(...) {dspOk=false;}
+                // The borrowed legacy rack shares the same untrusted PCM
+                // boundary as the native ChannelId rack. Do not propagate
+                // corrupt samples or re-enter this exact vendor owner.
+                if(!dspOk)
                 {
                     if(slot.processFault)slot.processFault->store(true,std::memory_order_release);
                     if(faultDry){

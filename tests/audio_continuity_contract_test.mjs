@@ -1373,3 +1373,26 @@ test('live-safe complete session snapshot does not mute or take a render permit'
  assert.match(save,/automatic&&!shutdownCheckpoint&&!engine_\.allOutputsDisarmed\(\)&&!save\.liveCapture/);
  assert.match(main,/const bool liveFullCheckpoint=checkpointReady&&!engine_\.allOutputsDisarmed\(\)&&\s*engine_\.canCaptureLiveMixerSession\(\)/);
 });
+
+
+test('legacy CH1 and native external FX reject nonfinite PCM locally',()=>{
+ const legacy=engine.split('static void renderOriginalChannelOneGraph')[1].split('struct LegacyChannelOneLease')[0];
+ assert.match(legacy,/dspOk=armix::rt::finiteStereo\(left,right,frames\)/);
+ assert.match(legacy,/if\(!dspOk\)[\s\S]*?slot\.processFault->store\(true/);
+ assert.match(legacy,/if\(faultDry\)[\s\S]*?continue; \/\/ remaining healthy serial FX still run/);
+ const native=read('engine/core/LiveChannelFxGraph.h');
+ assert.match(native,/!armix::rt::finiteStereo\(left,right,samples\)/);
+ assert.doesNotMatch(legacy,/setOutputMuted|setMonitorEnabled|Thread::sleep/);
+});
+
+test('isolated worker restart circuit and UI fault evidence stay owner-local',()=>{
+ const proxy=read('src/RuntimeVst3GraphProcessor.h');
+ const recovery=proxy.split('void serviceRecovery()')[1].split('bool latencyReplacementRequired()')[0];
+ assert.match(recovery,/recoveryBudget_\.adopted\(\)/);
+ assert.match(recovery,/!recoveryBudget_\.tryLaunch\(\)/);
+ assert.match(proxy,/latencyFromCheckpoint_&&!recoveryBudget_\.tryLaunch\(\)/);
+ const lab=read('src/LiveDryRoutingLab.h');
+ assert.match(lab,/runtimeFaulted\|\|isolated->runtimeUnavailableForControl\(\)/);
+ assert.match(lab,/workerRecoveryExhausted/);
+ assert.doesNotMatch(recovery,/setOutputMuted|setMonitorEnabled|Thread::sleep/);
+});

@@ -3568,6 +3568,8 @@ public:
                     row->setProperty("isolated",true);
                     row->setProperty("workerStats",performanceStats(isolated->workerPerformance(token)));
                     row->setProperty("workerFault",static_cast<int>(isolated->fault()));
+                    row->setProperty("workerRecoveryExhausted",isolated->recoveryExhaustedForControl());
+                    if(isolated->runtimeUnavailableForControl())row->setProperty("state","FAULT");
                     identity<<"worker/"<<juce::String(std::to_string(isolated->workerPerformanceGeneration()))<<"/"<<static_cast<int>(isolated->fault())<<"/";
                 }
 #endif
@@ -4706,8 +4708,10 @@ public:
                 // of the operator's remembered bypass preference.
                 bool runtimeFaulted=(*lease)->processFaulted();
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-                if(const auto* isolated=dynamic_cast<const armix::vst::RuntimeVst3GraphProcessor*>((*lease)->processor.get()))
-                    runtimeFaulted=runtimeFaulted||static_cast<int>(isolated->fault())!=0;
+                if(const auto* isolated=dynamic_cast<const armix::vst::RuntimeVst3GraphProcessor*>((*lease)->processor.get())){
+                    runtimeFaulted=runtimeFaulted||isolated->runtimeUnavailableForControl();
+                    item->setProperty("workerRecoveryExhausted",isolated->recoveryExhaustedForControl());
+                }
 #endif
                 item->setProperty("runtimeFaulted",runtimeFaulted);
                 const auto timing=(*lease)->processTiming.snapshot();
@@ -4730,6 +4734,7 @@ public:
                 item->setProperty("workloadWindowOverBudget",static_cast<int>(workload.lastWindow.overBudget));
                 item->setProperty("processContentionCount",static_cast<juce::int64>((*lease)->contention.load(std::memory_order_relaxed)));
                 item->setProperty("processExceptionCount",static_cast<juce::int64>((*lease)->exceptions.load(std::memory_order_relaxed)));
+                item->setProperty("invalidPcm",(*lease)->invalidPcm.load(std::memory_order_acquire));
                 // CONTROL readback of the exact admitted ChannelId/instance.
                 // Retained unbound rows must not claim a live processing state.
                 item->setProperty("dspTelemetryLive",!retained);

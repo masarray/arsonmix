@@ -3,6 +3,7 @@
 #undef NDEBUG
 #endif
 #include "RuntimeFxMailbox.h"
+#include "FxLifecyclePolicy.h"
 #include <cassert>
 #include <chrono>
 #include <iostream>
@@ -101,6 +102,21 @@ static void workerReceiptEpoch(){
 }
 int main(int argc,char** argv){
     workerReceiptEpoch();
+    {
+        armix::vst::RuntimeFxRecoveryBudget budget;
+        for(unsigned i=0;i<budget.maxAttempts;++i)assert(budget.tryLaunch());
+        assert(budget.exhausted());
+        for(int i=0;i<1000;++i)assert(!budget.tryLaunch());
+        budget.adopted();assert(!budget.exhausted()&&budget.tryLaunch());
+        float l[]{0.f,0.25f},r[]{-0.f,std::numeric_limits<float>::denorm_min()};
+        assert(armix::rt::finiteStereo(l,r,2));
+        l[1]=std::numeric_limits<float>::quiet_NaN();
+        assert(!armix::rt::finiteStereo(l,r,2));
+        l[1]=0.f;r[0]=std::numeric_limits<float>::infinity();
+        assert(!armix::rt::finiteStereo(l,r,2));
+        r[0]=-std::numeric_limits<float>::infinity();
+        assert(!armix::rt::finiteStereo(l,r,2));
+    }
 #if defined(_WIN32)
     if(argc==4&&std::string(argv[1])=="--worker") {
         auto mapping=OpenFileMappingA(FILE_MAP_ALL_ACCESS,FALSE,argv[2]);assert(mapping);

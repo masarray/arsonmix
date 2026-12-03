@@ -407,6 +407,16 @@ public:
     bool needsReprepare() const noexcept{return reprepare_.load(std::memory_order_acquire)||
         latencyReprepare_.load(std::memory_order_acquire);}
     Host::Fault fault() const noexcept{return host_.fault();}
+    // CONTROL status includes revocation even before the next PCM block.
+    // Do not latch FxInstance::processFaulted: its callback must continue
+    // advancing the fallback timeline and adopt a valid replacement.
+    bool runtimeUnavailableForControl() const noexcept {
+        return needsReprepare()||fault()!=Host::Fault::none||
+            !active_||!active_->shared()||active_->shared()->pcm.revoked();
+    }
+    bool recoveryExhaustedForControl() const noexcept {
+        return recoveryBudget_.exhausted()&&!pending_&&!offeredToAudio_&&runtimeUnavailableForControl();
+    }
     auto workerPerformance(std::uint64_t token) const noexcept{return workerPerformance_.snapshot(token);}
     std::uint64_t workerPerformanceGeneration() const noexcept{return workerGeneration_.load(std::memory_order_acquire);}
     // CONTROL-only, nonwaiting; use the existing control tick. No per-FX
@@ -425,6 +435,7 @@ public:
             if(receipt==1){
                 active_->retireWithoutWait();
                 active_=std::move(pending_);
+                recoveryBudget_.adopted();
                 observedStateRevision_=active_->shared()->parameterRevision.load(std::memory_order_acquire);
                 latencyFromCheckpoint_=false;latencyStateReady_=false;latencyCandidateVerified_=false;
                 captureAfterClose_=false;invalidateFreshState();
@@ -510,7 +521,7 @@ public:
         // launching workers repeatedly. A matching callback permits the
         // normal checkpoint-based replacement, never a stale wet receipt.
         if(active_->running()||quantumMismatch_.load(std::memory_order_acquire)||
-           Clock::now()<nextAttempt_)return;
+           Clock::now()<nextAttempt_||!recoveryBudget_.tryLaunch())return;
         nextAttempt_=Clock::now()+std::chrono::seconds(2);
         auto candidate=std::make_unique<RuntimeVst3Process>();
         if(candidate->start(executable_,description_,rate_,frames_,checkpoint_,vendorLatency_))
@@ -672,7 +683,8 @@ private:
     void serviceLatencyCandidate() {
         if(!latencyFromCheckpoint_&&!latencySourceCurrent())return;
         if(!pending_){
-            if((latencyFromCheckpoint_&&active_->running())||Clock::now()<nextAttempt_)return;
+            if((latencyFromCheckpoint_&&active_->running())||Clock::now()<nextAttempt_||
+               (latencyFromCheckpoint_&&!recoveryBudget_.tryLaunch()))return;
             nextAttempt_=Clock::now()+std::chrono::seconds(2);
             auto candidate=std::make_unique<RuntimeVst3Process>();
             if(candidate->start(executable_,description_,rate_,frames_,checkpoint_,vendorLatency_))
@@ -942,6 +954,7 @@ private:
     std::uint64_t acceptedParameterWrites_=0,rejectedParameterWrites_=0,midiSerial_=0,inflightMidiTicket_=0;
     float inflightMidiValue_=0;
     Clock::time_point nextAttempt_{};
+    RuntimeFxRecoveryBudget recoveryBudget_;
     const int transitionSamples_;
     int remaining_=0,recoveryHoldFrames_=0;
     bool previousWet_=false;
