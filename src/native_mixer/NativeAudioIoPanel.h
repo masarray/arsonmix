@@ -49,7 +49,7 @@ class NativeAudioIoPanel final:public juce::Component{
 public:
     NativeAudioIoPanel(){
         setOpaque(true);setLookAndFeel(&look);
-        addChildComponent(named);addAndMakeVisible(presetTab);presetTab.onClick=[this]{if(!busy())setPresetMode(!presetMode);};
+        addChildComponent(named);addAndMakeVisible(presetTab);presetTab.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));presetTab.onClick=[this]{if(!busy())setPresetMode(!presetMode);};
         named.dispatch=[this](juce::var q){if(onApply)onApply(std::move(q));};
         named.onBusyChanged=[this]{presetTab.setEnabled(!busy());if(presetMode)close.setEnabled(!busy());};
         for(auto* c:{&backend,&capture,&playback,&rate,&buffer}){
@@ -81,7 +81,7 @@ public:
     bool busy()const{return pending.isNotEmpty()||named.busy();}
     bool namedReceipt(const char* event,const juce::var& v){return named.receive(event,v);}
     void open(){setVisible(true);toFront(false);if(!busy()){if(presetMode)named.read();else if(onInventory)onInventory();}}
-    void rejectInventory(const juce::String& reason){if(!busy()){inventory=juce::var{};message=reason;sync();repaint();}}
+    void rejectInventory(const juce::String& reason){if(!busy()){inventory=juce::var{};named.acceptInventory(inventory);message=reason;sync();repaint();}}
     void acceptInventory(const juce::var& value){
         if(busy())return;
         named.acceptInventory(value);inventory=value;const auto active=value.getProperty("active",{}),types=value.getProperty("types",{});

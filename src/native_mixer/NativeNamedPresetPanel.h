@@ -5,7 +5,7 @@ namespace armix::native_mixer {
 // Presentation-only adapter to NamedPatchStore. Presets describe desired
 // pins, never authorize audio, alter the graph or automatically remap.
 inline juce::var namedPresetRequest(const juce::var& active,const juce::var& store,
-    bool output,const juce::String& action,const juce::String& operation,const juce::String& id){
+    bool output,const juce::String& action,const juce::String& operation,const juce::String& id,bool makeId=true){
     const auto gen=active.getProperty("deviceGeneration",{}),rev=store.getProperty("revision",{});
     if(active.getProperty("driverReadbackStale",{})!=juce::var(false)||
        active.getProperty("open",{})!=juce::var(true)||active.getProperty("authorized",{})!=juce::var(true)||
@@ -20,7 +20,7 @@ inline juce::var namedPresetRequest(const juce::var& active,const juce::var& sto
     p->setProperty("action",action);p->setProperty("operation",operation);
     p->setProperty("id",id);p->setProperty("revision",rev);p->setProperty("deviceGeneration",gen);
     p->setProperty("side",output?"output":"input");
-    p->setProperty("requestId",(action=="audioNamedProfileFile"?"io-file-":"io-preset-")+juce::Uuid().toDashedString());
+    if(makeId)p->setProperty("requestId",(action=="audioNamedProfileFile"?"io-file-":"io-preset-")+juce::Uuid().toDashedString());
     return juce::var(p.release());
 }
 class NativeNamedPresetPanel final:public juce::Component{
@@ -68,7 +68,10 @@ public:
     }
     void acceptInventory(const juce::var& v){
         if(busy())return;
-        active=v.getProperty("active",{});store=v.getProperty("namedPatches",{});
+        const auto nextActive=v.getProperty("active",{}),nextStore=v.getProperty("namedPatches",{});
+        if(juce::JSON::toString(nextActive,true)==juce::JSON::toString(active,true)&&
+           juce::JSON::toString(nextStore,true)==juce::JSON::toString(store,true))return;
+        active=nextActive;store=nextStore;
         preview={};previewLease={};rebuild();
     }
     bool receive(const char* event,const juce::var& v){
@@ -78,7 +81,9 @@ public:
         if(kind=="arMixNamedPatchReadback"){
             active=v.getProperty("active",{});store=v.getProperty("namedPatches",{});
             preview={};previewLease={};rebuild();
-            if(message.isEmpty())message="Accepted preset library";
+            if(store.getProperty("readOnly",{})==juce::var(true))message=store.getProperty("error","Preset library is read-only").toString();
+            else if(!lease("audioNamedPatchEdit","SAVE",{}).isObject())message="No authorized device for this side · refresh after device setup";
+            else if(message.isEmpty())message="Accepted preset library";
         }else if(kind=="arMixNamedPatchAck"){
             message=v.getProperty("ok",{})==juce::var(true)?"Saved metadata · reading accepted library":v.getProperty("error",{}).toString();
             preview={};previewLease={};
@@ -116,7 +121,7 @@ private:
     juce::var active,store,preview,previewLease,request;
     juce::String pending,message;bool out=false;
     std::vector<juce::var> rows;std::vector<int> pins;juce::StringArray labels;
-    juce::var lease(const juce::String& action,const juce::String& op,const juce::String& id)const{return namedPresetRequest(active,store,out,action,op,id);}
+    juce::var lease(const juce::String& action,const juce::String& op,const juce::String& id)const{return namedPresetRequest(active,store,out,action,op,id,false);}
     bool sameLease(const juce::var& q)const{
         auto current=lease("audioNamedPatchEdit","SAVE",{});if(!current.isObject())return false;
         for(const auto* k:{"backend","captureDevice","playbackDevice","side","deviceGeneration","revision"})if(q.getProperty(k,{})!=current.getProperty(k,{}))return false;
@@ -124,7 +129,11 @@ private:
     }
     void send(const juce::var& q){
         if(busy()||!dispatch||!q.isObject())return;
-        pending=q.getProperty("requestId",{}).toString();request=q;sync();auto cb=dispatch;cb(q);
+        auto actual=q.clone();auto* data=actual.getDynamicObject();
+        if(!data)return;
+        if(actual.getProperty("requestId",{}).toString().isEmpty())
+            data->setProperty("requestId",(actual.getProperty("action",{})==juce::var("audioNamedProfileFile")?"io-file-":"io-preset-")+juce::Uuid().toDashedString());
+        pending=actual.getProperty("requestId",{}).toString();request=actual;sync();auto cb=dispatch;cb(actual);
     }
     void file(const char* op){preview={};previewLease={};auto q=lease("audioNamedProfileFile",op,{});if(q.isObject())send(q);}
     void side(bool value){if(busy()||out==value)return;out=value;preview={};previewLease={};message.clear();panelTab(input,!out);panelTab(output,out);rebuild();}

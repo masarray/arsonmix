@@ -20,13 +20,21 @@ int runBankProbe(int argc,char** argv){
         active.getDynamicObject()->setProperty("authorized",true);
         library.getDynamicObject()->setProperty("readOnly",true);
         check(!namedPresetRequest(active,library,false,"audioNamedPatchEdit","SAVE",{}).isObject(),"named preset read-only preserved");
-        NativeNamedPresetPanel panel;panel.setSize(572,311);panel.setVisible(true);
+        NativeNamedPresetPanel panel;panel.setSize(572,313);panel.setVisible(true);
         juce::var request;panel.dispatch=[&](auto v){request=v;};panel.read();
         check(panel.busy()&&request.getProperty("action",{})==juce::var("audioNamedPatchRead"),"native named read dispatch");
         check(!panel.receive("arMixNamedPatchReadback",juce::JSON::parse(R"JSON({"requestId":"foreign"})JSON"))&&panel.busy(),"foreign receipt ignored");
         auto receipt=juce::var(new juce::DynamicObject());receipt.getDynamicObject()->setProperty("requestId",request.getProperty("requestId",{}));
         receipt.getDynamicObject()->setProperty("active",active);receipt.getDynamicObject()->setProperty("namedPatches",library);
         check(panel.receive("arMixNamedPatchReadback",receipt)&&!panel.busy(),"correlated named library readback");
+        for(auto* child:panel.getChildren())check(!child->getBounds().isEmpty()&&panel.getLocalBounds().contains(child->getBounds()),"named preset controls fit panel");
+        auto raster=panel.createComponentSnapshot(panel.getLocalBounds(),true,1.f);
+        check(raster.isValid()&&raster.getWidth()==572&&raster.getHeight()==313,"named preset native raster");
+        if(argc>1){
+            auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile("native-mixer-named-presets.png");
+            check(!file.exists()||file.deleteFile(),"stale named preset raster");
+            juce::FileOutputStream stream(file);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"named preset raster saved");
+        }
     }
     const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","globalFxBypassed":false,"device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED","LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
     auto p=MixerProjection::read(snapshot);check(p.has_value(),"canonical fixture");

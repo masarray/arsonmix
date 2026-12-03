@@ -95,6 +95,7 @@ jobs:
             build-native-hardware/native-mixer-pin-matrix.png
             build-native-hardware/native-mixer-logical-inputs.png
             build-native-hardware/native-mixer-logical-outputs.png
+            build-native-hardware/native-mixer-named-presets.png
             build-native-hardware/native-fader-debug.png
             build-native-hardware/native-fader-backtrace.txt
             build-native-hardware/Testing/Temporary/LastTest.log
