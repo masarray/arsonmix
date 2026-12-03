@@ -15,6 +15,9 @@ on:
       - 'engine/builtin_fx/ChannelCompressorProcessor.h'
       - 'engine/builtin_fx/ChannelHarmonyProcessor.h'
       - 'engine/builtin_fx/VocalThrowProcessor.h'
+      - 'engine/builtin_fx/harmony_v2/**'
+      - 'tools/harmony-v2/**'
+      - 'assets/fx/harmony-v2/**'
       - '.github/workflows/builtin-fx-preset-native.yml'
       - 'CMakeLists.txt'
 
@@ -54,6 +57,7 @@ jobs:
              engine/builtin_fx/ChannelCompressorProcessor.h \
              engine/builtin_fx/ChannelHarmonyProcessor.h \
              engine/builtin_fx/VocalThrowProcessor.h \
+             engine/builtin_fx/harmony_v2 tools/harmony-v2 assets/fx/harmony-v2 \
              .github/workflows/builtin-fx-preset-native.yml | grep -q .; then
             echo 'build=true' >> "$GITHUB_OUTPUT"
           else
@@ -120,3 +124,26 @@ jobs:
             -R '^BuiltInFxUserPreset(NativePortableSaveAndRecovery|FourRealJuceAdaptersAndColdReopen)$'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host 'PRESET_NATIVE_TWO_TARGETS_STORE_AND_ACCEPTED_PCM_SNAPSHOT=PASS'
+
+      # Piggyback on this existing scoped Windows lane, never a second full FAT.
+      - name: Harmony V2 actual JUCE PCM and editor raster qualification
+        if: ${{ hashFiles('tools/harmony-v2/verify_native.cpp') != '' }}
+        shell: pwsh
+        env:
+          HARMONY_V2_VISUAL_ARTIFACT_DIR: ${{ github.workspace }}/harmony-v2-visual
+        run: |
+          cmake --build build --config Release --parallel 2 --target ARMixHarmonyV2NativeTests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release --output-on-failure -R '^HarmonyV2NativeAdapterAndEditor$'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($name in @('01-idle','02-voiced','03-voiced-next','04-return-to-idle')) {
+            if (!(Test-Path (Join-Path $env:HARMONY_V2_VISUAL_ARTIFACT_DIR "$name.png"))) { throw "HARMONY_RASTER_MISSING:$name" }
+          }
+      - name: Upload actual Harmony V2 native rasters
+        if: ${{ always() && hashFiles('harmony-v2-visual/*.png') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Harmony-V2-native-visual-${{ github.event.pull_request.head.sha }}
+          path: harmony-v2-visual/*.png
+          if-no-files-found: error
+          retention-days: 14

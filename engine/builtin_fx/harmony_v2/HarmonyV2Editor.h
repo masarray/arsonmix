@@ -159,6 +159,7 @@ public:
         if(!artworkReady_)text(g,"Artwork unavailable",300,420,440,20,12.f,0xffe6a65b);
     }
 private:
+    friend struct HarmonyV2EditorVisualProbe;
     static juce::Image loadImage(const char* name){
         int bytes=0;const auto* p=BinaryData::getNamedResource(name,bytes);
         return p&&bytes>0?juce::ImageFileFormat::loadFrom(p,static_cast<std::size_t>(bytes)):juce::Image{};
@@ -386,6 +387,10 @@ private:
         const auto power=readPower_?readPower_():HostPower{};
         const bool fresh=available()&&power.valid&&!power.slot&&!power.rack&&!power.global&&
             lastFrameMs_>0&&now-lastFrameMs_<200.;
+        advancePresentation(fresh,dt);
+        if(++refreshDivider_==3){refreshDivider_=0;refresh();}
+    }
+    void advancePresentation(bool fresh,double dt){
         const auto oldLanes=model_.lanes();const auto oldOutput=output_;
         model_.advance(visual_.stems,visual_.ratios,visual_.pitchHz,fresh,dt);
         for(std::size_t i=0;i<output_.size();++i){
@@ -401,7 +406,6 @@ private:
         if(waveChanged)repaint(waveRegion_);
         if(waveChanged)repaint(250,359,555,43);
         if(oldOutput!=output_)repaint(765,579,270,23);
-        if(++refreshDivider_==3){refreshDivider_=0;refresh();}
     }
     // Exact Figma waveform horizontal extent; cheek PNGs are painted above it.
     inline static const juce::Rectangle<int> waveRegion_{133,105,781,250};

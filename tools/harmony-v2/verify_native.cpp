@@ -5,6 +5,30 @@
 #include <memory>
 #include <limits>
 using namespace arsonmix::harmony_v2;
+namespace arsonmix::harmony_v2 {
+struct HarmonyV2EditorVisualProbe {
+    static void step(HarmonyV2Editor& e,const HarmonyV2Processor::VisualSnapshot& s,bool fresh,double dt) {
+        e.visual_=s;e.advancePresentation(fresh,dt);
+    }
+    static const auto& model(const HarmonyV2Editor& e){return e.model_;}
+};
+}
+static unsigned diffWave(const juce::Image& a,const juce::Image& b){
+    unsigned n=0;
+    for(int y=115;y<345;++y)for(int x=320;x<750;++x)
+        if(a.getPixelAt(x,y)!=b.getPixelAt(x,y))++n;
+    return n;
+}
+static bool saveSnapshot(const juce::Image& image,const juce::String& name){
+    const auto path=juce::SystemStats::getEnvironmentVariable("HARMONY_V2_VISUAL_ARTIFACT_DIR",{});
+    if(path.isEmpty())return true;
+    const juce::File dir(path);
+    if(dir.createDirectory().failed())return false;
+    auto file=dir.getChildFile(name+".png");
+    if(file.existsAsFile()&&!file.deleteFile())return false;
+    auto stream=file.createOutputStream();
+    return stream&&juce::PNGImageFormat().writeImageToStream(image,*stream);
+}
 #define CHECK(x) do { if(!(x)){std::cerr<<"FAIL: "<<#x<<" at "<<__LINE__<<"\n";return 1;} }while(false)
 int main(){
     juce::ScopedJuceInitialiser_GUI gui;
@@ -32,6 +56,13 @@ int main(){
     for(int channel=0;channel<2;++channel)for(int i=0;i<256;++i)CHECK(std::isfinite(b.getSample(channel,i)));
     p->onRealtimeBypass(true,true);p->processBlock(b,midi);
     HarmonyV2Processor::VisualSnapshot visual;CHECK(p->readVisual(visual));CHECK(visual.stems==0&&visual.output[0]==0.f&&visual.output[1]==0.f);
+    // Exercise the actual native editor with telemetry from real PCM; no
+    // screenshot mock, demo values or fake meter injected into the processor.
+    CHECK(p->applyValues(defaultValues()));
+    p->onRealtimeBypass(false,false);
+    b.clear();
+    for(int i=0;i<200;++i)p->processBlock(b,midi);
+    CHECK(p->readVisual(visual));CHECK(visual.stems==0&&visual.pitchHz==0.f);
     for(int i=0;i<2;++i){
         std::unique_ptr<juce::AudioProcessorEditor> editor(p->createEditor());
         CHECK(editor!=nullptr);CHECK(editor->getWidth()==1040&&editor->getHeight()==612);
@@ -40,6 +71,41 @@ int main(){
         CHECK(editor->getNumChildComponents()>=16);
         const auto snapshot=editor->createComponentSnapshot(editor->getLocalBounds());
         CHECK(snapshot.isValid()&&snapshot.getWidth()==1040&&snapshot.getHeight()==612);
+        if(i==0){
+            CHECK(saveSnapshot(snapshot,"01-idle"));
+            for(int block=0;block<240;++block){
+                for(int sample=0;sample<256;++sample){
+                    const double t=double(block*256+sample)/48000.;
+                    const float v=float(.23*std::sin(2.*3.141592653589793*146.8324*t)
+                        +.12*std::sin(4.*3.141592653589793*146.8324*t)
+                        +.05*std::sin(6.*3.141592653589793*146.8324*t));
+                    b.setSample(0,sample,v);b.setSample(1,sample,v);
+                }
+                p->processBlock(b,midi);
+                CHECK(p->readVisual(visual));
+                HarmonyV2EditorVisualProbe::step(*h,visual,true,256./48000.);
+            }
+            CHECK(std::abs(visual.pitchHz-146.8324f)<1.6f);
+            CHECK(HarmonyV2EditorVisualProbe::model(*h).active());
+            for(std::size_t lane=0;lane<4;++lane)
+                CHECK(HarmonyV2EditorVisualProbe::model(*h).lanes()[lane].level>.012f);
+            const auto active=editor->createComponentSnapshot(editor->getLocalBounds());
+            CHECK(diffWave(snapshot,active)>300);
+            CHECK(saveSnapshot(active,"02-voiced"));
+            HarmonyV2EditorVisualProbe::step(*h,visual,true,.05);
+            const auto moved=editor->createComponentSnapshot(editor->getLocalBounds());
+            CHECK(diffWave(active,moved)>300);
+            CHECK(saveSnapshot(moved,"03-voiced-next"));
+            for(int block=0;block<220;++block){
+                b.clear();p->processBlock(b,midi);CHECK(p->readVisual(visual));
+                HarmonyV2EditorVisualProbe::step(*h,visual,true,256./48000.);
+            }
+            CHECK(visual.stems==0&&visual.pitchHz==0.f);
+            CHECK(!HarmonyV2EditorVisualProbe::model(*h).active());
+            const auto silent=editor->createComponentSnapshot(editor->getLocalBounds());
+            CHECK(diffWave(snapshot,silent)==0);
+            CHECK(saveSnapshot(silent,"04-return-to-idle"));
+        }
     }
     p->releaseResources();q->releaseResources();
     std::cout<<"Harmony V2 native adapter, state, ACK and editor smoke PASS\n";
