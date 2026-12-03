@@ -24,6 +24,7 @@ struct HarmonyV2EditorVisualProbe {
     static void refresh(HarmonyV2Editor& e){e.refresh();}
     static bool geometry(const HarmonyV2Editor& e){
         if(!layout::valid()||e.back_.getWidth()!=layout::width||e.back_.getHeight()!=layout::height)return false;
+        if(!e.front_.isValid()||e.front_.getPixelAt(100,200).getAlpha()!=255||e.front_.getPixelAt(520,198).getAlpha()!=0)return false;
         for(std::size_t i=0;i<layout::dials.size();++i){
             if(e.dials_[i].getBounds()!=HarmonyV2Editor::rect(layout::dials[i]))return false;
             if(i<layout::lcds.size()&&e.dials_[i].getBounds().intersects(HarmonyV2Editor::rect(layout::lcds[i])))return false;

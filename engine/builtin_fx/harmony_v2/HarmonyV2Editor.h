@@ -53,8 +53,8 @@ public:
             box->setLookAndFeel(&skin_);
             box->setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff0b141b));
             box->setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff435968));
-            box->setColour(juce::ComboBox::textColourId,juce::Colour(0xff92efff));
-            box->setColour(juce::ComboBox::arrowColourId,juce::Colour(0xff92efff));
+            box->setColour(juce::ComboBox::textColourId,juce::Colour(0xffd6e5ed));
+            box->setColour(juce::ComboBox::arrowColourId,juce::Colour(0xffc4d0d8));
             addAndMakeVisible(*box);
         }
         key_.setComponentID("harmony-v2.key");scale_.setComponentID("harmony-v2.scale");
@@ -128,9 +128,11 @@ public:
         if(g.clipRegionIntersects(waveRegion_))paintWave(g);
         if(front_.isValid())g.drawImageAt(front_,0,0);
         if(g.clipRegionIntersects(rect(layout::notes)))paintNotes(g);
-        text(g,"HARMONY",62,18,138,24,19.f,0xffe4edf1,juce::Justification::centredLeft,juce::Font::bold);
-        text(g,"KEY",622,18,38,24,10.f);text(g,"SCALE",742,18,48,24,10.f);
+        text(g,"HARMONY",layout::brand.x,layout::brand.y,layout::brand.w,layout::brand.h,22.f,0xffb9f4fc,juce::Justification::centred,juce::Font::bold);
         const bool shift=displayed_[modeIndex]==float(Mode::shift);
+        const auto captionColour=shift?0xff60717c:0xff9daeb9;
+        text(g,"KEY",layout::keyCaption.x,layout::keyCaption.y,layout::keyCaption.w,layout::keyCaption.h,10.f,captionColour);
+        text(g,"SCALE",layout::scaleCaption.x,layout::scaleCaption.y,layout::scaleCaption.w,layout::scaleCaption.h,10.f,captionColour);
         text(g,shift?"PITCH SHIFT":"HARMONY VOICES",272,76,220,20,13.f,0xffd3dfe8,juce::Justification::centredLeft,juce::Font::bold);
         text(g,shift?juce::String("MONO WET"):juce::String(keys_[std::clamp(int(displayed_[0]),0,11)])+
             (displayed_[1]==0?" MAJOR":" MINOR"),548,76,220,20,11.f,0xff9cc6d2,juce::Justification::centredRight);
@@ -164,13 +166,14 @@ public:
         }
         constexpr const char* labels[]={"Drive","Widener","Mix","Output Gain"};
         for(std::size_t i=2;i<layout::labels.size();++i){const auto r=layout::labels[i];text(g,labels[i-2],r.x,r.y,r.w,r.h,12.f);}
-        text(g,"FILTERS",411,466,218,17,12.f,0xffd8e5eb,juce::Justification::centred,juce::Font::bold);
+        text(g,"FILTERS",402,516,236,18,12.f,0xffc4d0d8,juce::Justification::centred,juce::Font::bold);
         // One shared passband rail; native positions are authoritative.
         const auto hp=dials_[6].getX()+dials_[6].getPositionOfValue(dials_[6].getValue());
         const auto lp=dials_[7].getX()+dials_[7].getPositionOfValue(dials_[7].getValue());
-        g.setColour(juce::Colour(0xff48d3e9));g.drawLine(hp,492.f,lp,492.f,2.4f);
-        text(g,"HP  "+frequency(float(dials_[6].getValue())),411,506,105,17,12.f,0xffbcecf7);
-        text(g,"LP  "+frequency(float(dials_[7].getValue())),524,506,105,17,12.f,0xffbcecf7);
+        g.setColour(juce::Colour(0xff48d3e9).withAlpha(.16f));g.drawLine(hp,481.f,lp,481.f,5.f);
+        g.setColour(juce::Colour(0xff48d3e9));g.drawLine(hp,481.f,lp,481.f,2.4f);
+        text(g,"HP  "+frequency(float(dials_[6].getValue())),402,449,112,20,12.f,0xffbcecf7);
+        text(g,"LP  "+frequency(float(dials_[7].getValue())),526,449,112,20,12.f,0xffbcecf7);
         if(!artworkReady_)text(g,"Artwork unavailable",300,420,440,20,12.f,0xffe6a65b);
     }
 private:
@@ -188,7 +191,7 @@ private:
         g.setFont(juce::Font(juce::FontOptions(size,style)));
         // Engraved labels over polished metal need a dark optical separation.
         // Draw only static label shadows; meters and digital digits stay unchanged.
-        if(y==18||y==317||y==472||y==466){
+        if(y==12||y==317||y==516){
             g.setColour(juce::Colour(0xd9000000));
             g.drawFittedText(s,x,y+1,w,h,align,1);
         }
@@ -202,7 +205,7 @@ private:
     // centred as a single line; independent of the physical knob face.
     static void digital(juce::Graphics& g,const std::string& digits,const juce::String& unit,
                         juce::Rectangle<float> r,bool big) {
-        const float h=big?29.f:16.f,w=h*.52f,spacing=big?2.7f:1.7f;
+        const float h=big?29.f:14.f,w=h*.52f,spacing=big?2.7f:1.7f;
         constexpr unsigned masks[]={0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
         const auto width=[&](char c){return c=='.'?w*.30f:c=='-'?w*.65f:w;};
         float total=0.f;for(char c:digits)total+=width(c)+spacing;total-=spacing;
@@ -226,21 +229,42 @@ private:
     }
     struct Skin final:juce::LookAndFeel_V4 {
         juce::Image largeKnob,compactKnob,brushedCap;
-        juce::Font getComboBoxFont(juce::ComboBox&) override{return juce::Font(juce::FontOptions(13.f));}
+        juce::Font getComboBoxFont(juce::ComboBox&) override{return juce::Font(juce::FontOptions(12.f));}
+        static void consoleInset(juce::Graphics& g,juce::Rectangle<float> r,bool enabled,bool down,bool over){
+            const auto alpha=enabled?1.f:.42f;
+            juce::ColourGradient fill(juce::Colour(down?0xff0d2834:0xff070d13).withAlpha(alpha),0.f,r.getY(),
+                juce::Colour(over?0xff284451:0xff15222c).withAlpha(alpha),0.f,r.getBottom(),false);
+            g.setGradientFill(fill);g.fillRoundedRectangle(r,2.f);
+            g.setColour(juce::Colour(0xff354957).withAlpha(alpha));g.drawRoundedRectangle(r,2.f,1.f);
+        }
+        void drawComboBox(juce::Graphics& g,int width,int height,bool down,int,int,int,int,juce::ComboBox& box) override {
+            const auto r=juce::Rectangle<float>(0.f,0.f,float(width),float(height)).reduced(.5f);
+            consoleInset(g,r,box.isEnabled(),down,box.isMouseOver());
+            const float x=float(width)-10.f,y=float(height)*.5f;
+            juce::Path chevron;chevron.startNewSubPath(x-2.5f,y-1.f);chevron.lineTo(x,y+1.5f);chevron.lineTo(x+2.5f,y-1.f);
+            g.setColour(juce::Colour(0xffc4d0d8).withAlpha(box.isEnabled()?1.f:.42f));
+            g.strokePath(chevron,juce::PathStrokeType(1.f));
+        }
+        void positionComboBoxText(juce::ComboBox& box,juce::Label& label) override {
+            label.setBounds(3,1,box.getWidth()-17,box.getHeight()-2);
+            label.setFont(getComboBoxFont(box));label.setJustificationType(juce::Justification::centred);
+        }
         juce::Font getTextButtonFont(juce::TextButton&,int) override{return juce::Font(juce::FontOptions(11.f));}
         void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour& background,
                                   bool over,bool down) override {
             if(b.getComponentID()=="harmony-v2.bypass"){
                 const auto r=b.getLocalBounds().toFloat().reduced(.5f);
                 const bool on=b.isEnabled()&&!b.getToggleState();
-                g.setColour(juce::Colour(down?0xff193b47:over?0xff18313c:0xff0b161d));g.fillRoundedRectangle(r,4.f);
-                g.setColour(juce::Colour(0xff526b78));g.drawRoundedRectangle(r,4.f,.8f);
+                consoleInset(g,r,b.isEnabled(),down,over);
                 g.setColour(juce::Colour(on?0xff72e5f3:0xff77848c).withMultipliedAlpha(b.isEnabled()?1.f:.55f));
                 const auto centre=r.getCentre();
                 juce::Path symbol;symbol.addCentredArc(centre.x,centre.y+.5f,5.f,5.f,0.f,.8f,5.4831853f,true);
                 symbol.startNewSubPath(centre.x,centre.y-7.f);symbol.lineTo(centre.x,centre.y-.8f);
                 g.strokePath(symbol,juce::PathStrokeType(1.5f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
                 return;
+            }
+            if(b.getComponentID()=="harmony-v2.ab"){
+                consoleInset(g,b.getLocalBounds().toFloat().reduced(.5f),b.isEnabled(),down,over||b.getToggleState());return;
             }
             if(!b.getComponentID().startsWith("harmony-v2.voice-")){
                 juce::LookAndFeel_V4::drawButtonBackground(g,b,background,over,down);return;
@@ -293,8 +317,8 @@ private:
     void buildArtwork(){
         // Two cached static 1040x550 PNGs; waveform lies behind the alpha foreground.
         // No baked signal, note data or live controls.
-        back_=loadImage("hv11_optical_background_png");
-        front_=loadImage("hv11_side_foreground_png");
+        back_=loadImage("hv12_console_background_png");
+        front_=loadImage("hv12_opaque_side_foreground_png");
         artworkReady_=back_.isValid()&&back_.getWidth()==layout::width&&back_.getHeight()==layout::height
             &&front_.isValid()&&front_.getWidth()==layout::width&&front_.getHeight()==layout::height
             &&front_.getPixelAt(520,198).getAlpha()==0&&front_.getPixelAt(100,200).getAlpha()==255
