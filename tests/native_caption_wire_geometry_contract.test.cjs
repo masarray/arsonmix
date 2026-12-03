@@ -260,7 +260,8 @@ const dom={
  addEventListener:(name,handler)=>docEvents.set(name,handler)
 };
 const browser={addEventListener:(name,handler)=>events.set(name,handler)};
-const motion={token:7,key:'stale-edge',offset:3};
+const motion={token:7,key:'stale-edge',offset:3,geometry:[10,20,30,40,50],path:'M 10 20 L 30 40'};
+const liveGeometry=new Map([['stale-edge',[10,20,30,40,50]]]);
 const changed={graph:0,cancelled:0,captureReleased:0};
 class FakeResizeObserver{
  constructor(handler){this.handler=handler}
@@ -271,12 +272,13 @@ const sandbox={
  document:dom,window:browser,ResizeObserver:FakeResizeObserver,
  wireGesture:null,faderGesture:null,wireSuppressClick:false,
  setWireSnapTarget:()=>changed.cancelled++,
- wireMotion:motion,wireFragmentGeometryDirty:false,
+ wireMotion:motion,wireMotionGeometry:liveGeometry,wireFragmentGeometryDirty:false,
  requestAnimationFrame:fn=>{raf.push(fn);return raf.length;},
  bankGeometry:()=>({capacity:required,dock:"none"}),applyBankGeometry:()=>{},render:()=>{renderCount++},
  renderWireRouting:()=>{wireCount++;assert.equal(sandbox.wireFragmentGeometryDirty,true);sandbox.wireFragmentGeometryDirty=false;}
 };
-vm.runInNewContext(page.slice(begin,end),sandbox,{filename:'wire-reflow-runtime.js'});
+const springGuard=page.slice(page.indexOf('function sameWireSpringGeometry('),page.indexOf('function wireCableKey('));
+vm.runInNewContext(springGuard+page.slice(begin,end),sandbox,{filename:'wire-reflow-runtime.js'});
 assert.ok(observed.has(oldConnector),'rendered connectors must be observed');
 const firstObserveCount=observeCalls.length;
 sandbox.refreshWireGeometryTargets();
@@ -288,9 +290,14 @@ const frame=()=>{assert.equal(raf.length,1);raf.shift()();};
 events.get('resize')();events.get('resize')();
 frame();
 assert.equal(wireCount,1,'two resize events need just one geometry pass');
-assert.equal(motion.token,8,'in-flight wire animation cancels once');
-assert.equal(motion.key,null,'stale wire coordinates are retired');
+assert.equal(motion.token,7,'same-geometry observer must not cancel accepted impact');
+assert.equal(motion.key,'stale-edge');
+assert.equal(motion.path,'M 10 20 L 30 40');
 assert.equal(renderCount,0,'no full mixer rebuild within a bank');
+liveGeometry.set('stale-edge',[10,20,31,40,50]);events.get('resize')();frame();
+assert.equal(motion.token,8,'actual changed endpoints retire the animation once');
+assert.equal(motion.key,null,'stale wire coordinates are retired');
+assert.equal(motion.path,null);
 required=8;events.get('resize')();frame();
 assert.equal(renderCount,1,'bank boundary requires structural render');
 assert.equal(motion.token,9,'structural resize must also cancel old WIRE motion');
@@ -315,11 +322,11 @@ drawn=7; // simulate the structural render committing its new bank geometry
 hidden=true;events.get('resize')();
 assert.equal(raf.length,0,'hidden window must not repaint');
 hidden=false;docEvents.get('visibilitychange')();frame();
-assert.equal(wireCount,2,'restore repaints live pin geometry');
+assert.equal(wireCount,3,'restore repaints live pin geometry');
 width=0;events.get('focus')();frame();
-assert.equal(wireCount,2,'zero viewport must not paint stale SVG');
+assert.equal(wireCount,3,'zero viewport must not paint stale SVG');
 width=800;events.get('pageshow')();frame();
-assert.equal(wireCount,3,'recovered WebView viewport repaints');
+assert.equal(wireCount,4,'recovered WebView viewport repaints');
 console.log('Coalesced runtime WIRE resize / restore scheduler PASS');
 
 // The actual bank budget preserves pre-dock channel and MAIN geometry.
