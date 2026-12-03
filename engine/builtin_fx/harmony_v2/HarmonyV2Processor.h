@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "HarmonyLiveRenderer.h"
+#include "HarmonyV2Parameters.h"
+#include "../../core/RealtimeNativeFxControl.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <atomic>
 
 namespace arsonmix::harmony_v2 {
-class HarmonyV2Processor final : public juce::AudioProcessor {
+class HarmonyV2Processor final : public juce::AudioProcessor,
+    public armix::mixer::RealtimeNativeFxControl, private juce::AudioProcessorParameter::Listener {
 public:
     static constexpr auto catalogIdentity = arsonmix::harmony_v2::catalogIdentity;
     HarmonyV2Processor() : AudioProcessor(BusesProperties()
@@ -19,9 +22,11 @@ public:
                 juce::NormalisableRange<float>{s.low,s.high,s.step},s.initial);
             parameters_[i] = param.get();
             addParameter(param.release());
+            parameters_[i]->addListener(this);
         }
     }
 
+    ~HarmonyV2Processor() override {for(auto* p:parameters_)p->removeListener(this);}
     const juce::String getName() const override { return "Harmony V2"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
@@ -32,8 +37,13 @@ public:
     void setCurrentProgram(int) override {}
     const juce::String getProgramName(int) override { return "Current"; }
     void changeProgramName(int,const juce::String&) override {}
+#if defined(ARMIX_HARMONY_V2_NATIVE_EDITOR)
+    bool hasEditor() const override { return true; }
+    juce::AudioProcessorEditor* createEditor() override;
+#else
     bool hasEditor() const override { return false; }
     juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+#endif
     bool isBusesLayoutSupported(const BusesLayout& layout) const override
     {
         return layout.getMainInputChannelSet() == juce::AudioChannelSet::stereo() &&
@@ -42,10 +52,60 @@ public:
     bool isReady() const noexcept { return ready_; }
     // UI may read the latest complete frame only, never the renderer state.
     HarmonyMeter::Frame meterFrame() const noexcept { return meterFrame_.load(std::memory_order_relaxed); }
+    struct VisualSnapshot {
+        HarmonyMeter::Frame stems=0;
+        std::array<float,3> ratios{};
+        std::array<float,2> output{};
+        std::uint32_t sequence=0;
+    };
+    bool readVisual(VisualSnapshot& out) const noexcept {
+        const auto before=visualSequence_.load(std::memory_order_acquire);
+        if(before&1u)return false;
+        VisualSnapshot v;
+        v.stems=meterFrame_.load(std::memory_order_relaxed);
+        const auto r=visualRatios_.load(std::memory_order_relaxed);
+        const auto p=outputMeter_.load(std::memory_order_relaxed);
+        for(std::size_t i=0;i<3;++i)v.ratios[i]=float((r>>(16*i))&0xffffu)/32767.f;
+        for(std::size_t i=0;i<2;++i)v.output[i]=float((p>>(16*i))&0xffffu)/65535.f;
+        if(before!=visualSequence_.load(std::memory_order_acquire))return false;
+        v.sequence=before;out=v;return true;
+    }
+    ParameterValues values() const noexcept {
+        ParameterValues v{};
+        for(std::size_t i=0;i<v.size();++i)v[i]=parameters_[i]->get();
+        return v;
+    }
+    juce::AudioParameterFloat& parameter(std::size_t i) noexcept {return *parameters_[i];}
+    bool applyValues(const ParameterValues& v) {
+        if(!validValues(v))return false;
+        // Single CONTROL producer (editor/preset service). The RT reader
+        // attempts once per callback; never spins during a batch recall.
+        batch_.fetch_add(1,std::memory_order_acq_rel);
+        for(std::size_t i=0;i<v.size();++i){
+            auto& p=*parameters_[i];
+            if(p.get()!=v[i]){
+                p.beginChangeGesture();p.setValueNotifyingHost(p.convertTo0to1(v[i]));p.endChangeGesture();
+            }
+        }
+        batch_.fetch_add(1,std::memory_order_release);
+        if(!published_&&ready_)updateControls();
+        return true;
+    }
+    void consumeRealtimeEdits() noexcept override {(void)updateControls();}
+    bool requiresContinuousBypassProcessing() const noexcept override {return true;}
+    void sealForRealtime() noexcept override {published_=true;}
+    bool supportsLiveStateSnapshot() const noexcept override {return true;}
+    bool stateSnapshotQuiescent() const noexcept override {
+        return !(batch_.load(std::memory_order_acquire)&1u)&&
+            (!published_||applied_.load(std::memory_order_acquire)==requested_.load(std::memory_order_acquire));
+    }
+    void onRealtimeBypass(bool requested,bool) noexcept override {bypassed_=requested;}
+
 
     void prepareToPlay(double rate,int frames) override
     {
-        meterFrame_.store(0,std::memory_order_relaxed);
+        publishVisual(0,{},0);
+        bypassed_=false;
         ready_ = renderer_.prepare(rate);
         if (ready_) {
             setRateAndBufferSizeDetails(rate,frames);
@@ -56,7 +116,7 @@ public:
     }
     void releaseResources() override {
         ready_ = false;
-        meterFrame_.store(0,std::memory_order_relaxed);
+        publishVisual(0,{},0);
     }
 
     void processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&) override
@@ -66,7 +126,13 @@ public:
             return;
         updateControls();
         renderer_.process(buffer.getWritePointer(0),buffer.getWritePointer(1),buffer.getNumSamples());
-        meterFrame_.store(renderer_.meterFrame(),std::memory_order_relaxed);
+        const auto count=buffer.getNumSamples();
+        const auto peak=[&](int channel){
+            const float p=count>0?buffer.getMagnitude(channel,0,count):0.f;
+            return static_cast<std::uint32_t>(std::clamp(std::isfinite(p)?p:0.f,0.f,1.f)*65535.f+.5f);
+        };
+        if(bypassed_)publishVisual(0,{},0);
+        else publishVisual(renderer_.meterFrame(),renderer_.voiceRatios(),peak(0)|(peak(1)<<16));
     }
     using juce::AudioProcessor::processBlock;
 
@@ -79,46 +145,50 @@ public:
     }
     void setStateInformation(const void* data,int bytes) override
     {
+        // A published native insert only accepts validated CONTROL recalls.
         (void)restoreUnpublishedState(data,bytes);
     }
     bool restoreUnpublishedState(const void* data,int bytes)
     {
-        if (!data || bytes != static_cast<int>(4+4*specs_.size())) return false;
+        if (published_ || !data || bytes != static_cast<int>(4+4*specs_.size())) return false;
         juce::MemoryInputStream stream(data,static_cast<std::size_t>(bytes),false);
         if (stream.readInt() != 0x31563248) return false;
-        std::array<float,specs_.size()> state{};
-        for (std::size_t i = 0; i < state.size(); ++i) {
-            state[i] = stream.readFloat();
-            const auto& s = specs_[i];
-            if (!std::isfinite(state[i]) || state[i] < s.low || state[i] > s.high ||
-                (s.step == 1.f && state[i] != std::round(state[i])))
-                return false;
-        }
-        if (state[7] >= state[8]) return false;
-        for (std::size_t i = 0; i < state.size(); ++i)
-            parameters_[i]->setValueNotifyingHost(parameters_[i]->convertTo0to1(state[i]));
-        return true;
+        ParameterValues state{};
+        for(auto& v:state)v=stream.readFloat();
+        return applyValues(state);
     }
 
 private:
-    struct Spec { const char* id; const char* label; float low,high,step,initial; };
-    static constexpr std::array<Spec,11> specs_{{
-        {"key","Key",0,11,1,2},{"scale","Scale",0,1,1,1},{"voices","Voices",0,3,1,3},
-        {"pitch","Pitch",-12,12,.01f,0},{"formant","Formant",-1,1,.001f,0},
-        {"drive","Drive",0,1,.001f,0},{"widener","Widener",0,1,.001f,.55f},
-        {"hp","High pass",0,2000,0,80},{"lp","Low pass",2100,15000,0,12000},
-        {"mix","Mix",0,1,.001f,.38f},{"output","Output Gain",-24,12,.01f,0}
-    }};
+    static constexpr auto specs_=parameterSpecs;
+    void parameterValueChanged(int,float) override {requested_.fetch_add(1,std::memory_order_release);}
+    void parameterGestureChanged(int,bool) override {}
+    void publishVisual(HarmonyMeter::Frame frame,const std::array<float,3>& ratios,
+                       std::uint32_t output) noexcept {
+        std::uint64_t packed=0;
+        for(std::size_t i=0;i<ratios.size();++i)
+            packed|=static_cast<std::uint64_t>(std::clamp(ratios[i],0.f,2.f)*32767.f+.5f)<<(16*i);
+        visualSequence_.fetch_add(1,std::memory_order_acq_rel);
+        meterFrame_.store(frame,std::memory_order_relaxed);
+        visualRatios_.store(packed,std::memory_order_relaxed);
+        outputMeter_.store(output,std::memory_order_relaxed);
+        visualSequence_.fetch_add(1,std::memory_order_release);
+    }
     bool updateControls() noexcept
     {
-        std::array<float,specs_.size()> v{};
-        for (std::size_t i=0;i<v.size();++i) v[i]=parameters_[i]->get();
-        if (v==last_) return false;
+        if(!ready_)return false;
+        const auto epoch=batch_.load(std::memory_order_acquire);
+        if(epoch&1u)return false;
+        const auto revision=requested_.load(std::memory_order_acquire);
+        const auto v=values();
+        if(batch_.load(std::memory_order_acquire)!=epoch||
+            requested_.load(std::memory_order_acquire)!=revision)return false;
+        if(v==last_){applied_.store(revision,std::memory_order_release);return false;}
         const Controls desired{int(v[0]),v[1] == 0.f ? Scale::major : Scale::naturalMinor,
             unsigned(v[2]),v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10]};
         if (!renderer_.setControls(desired))
             return false;
         last_=v;
+        applied_.store(revision,std::memory_order_release);
         return true;
     }
     std::array<juce::AudioParameterFloat*,specs_.size()> parameters_{};
@@ -126,6 +196,12 @@ private:
     HarmonyLiveRenderer renderer_;
     static_assert(std::atomic<HarmonyMeter::Frame>::is_always_lock_free);
     std::atomic<HarmonyMeter::Frame> meterFrame_{0};
-    bool ready_ = false;
+    static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
+    std::atomic<std::uint64_t> visualRatios_{0};
+    std::atomic<std::uint32_t> outputMeter_{0},visualSequence_{0},batch_{0},requested_{0},applied_{0};
+    bool ready_ = false,published_=false,bypassed_=false;
 };
 }
+#if defined(ARMIX_HARMONY_V2_NATIVE_EDITOR)
+#include "HarmonyV2Editor.h"
+#endif

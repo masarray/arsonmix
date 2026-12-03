@@ -2671,6 +2671,39 @@ private:
             });
     }
 
+    void bindHarmonyV2UserPresets(arsonmix::harmony_v2::HarmonyV2Editor& editor,
+            std::function<arsonmix::harmony_v2::HarmonyV2Processor*()> current) {
+        using namespace arsonmix::harmony_v2;
+        constexpr auto catalog=HarmonyV2Processor::catalogIdentity;
+        editor.bindUserPresets(
+            [this,current,catalog]{
+                std::vector<HarmonyV2Editor::UserPreset> result;
+                if(current())for(const auto& item:builtinFxUserPresets_.enumerate(catalog))
+                    result.push_back({item.id,item.name});
+                return result;
+            },
+            [this,current,catalog](const juce::String& name){
+                auto* fx=current();
+                if(!fx||!fx->stateSnapshotQuiescent())return juce::String{};
+                armix::storage::BuiltInFxUserPreset entry;
+                entry.catalogId=catalog;entry.category="My Presets";entry.name=name;
+                entry.settings=PortablePreset::encode(fx->values());
+                const auto error=builtinFxUserPresets_.saveNew(entry);
+                if(error.isNotEmpty()){emitNotice("Harmony V2 preset not saved: "+error,true);return juce::String{};}
+                return entry.id;
+            },
+            [this,current,catalog](const juce::String& id)->std::optional<ParameterValues>{
+                if(!current())return {};
+                armix::storage::BuiltInFxUserPreset entry;
+                const auto error=builtinFxUserPresets_.read(catalog,id,entry);
+                ParameterValues values{};
+                if(error.isNotEmpty()||!PortablePreset::decode(entry.settings,values)){
+                    emitNotice("Harmony V2 preset rejected: "+error,true);return {};
+                }
+                return values;
+            });
+    }
+
     void openLogicalVendorEditor(const juce::var& request) {
         std::uint64_t channel=0;
         std::size_t slot=0;
@@ -2712,6 +2745,8 @@ private:
                         dynamic_cast<armix::builtin_fx::vocal_delay::SingerEditor*>(editor.get()));
                     const juce::Component::SafePointer<armix::builtin_fx::VocalReverbEditor> preparedReverb(
                         dynamic_cast<armix::builtin_fx::VocalReverbEditor*>(editor.get()));
+                    const juce::Component::SafePointer<arsonmix::harmony_v2::HarmonyV2Editor> preparedHarmonyV2(
+                        dynamic_cast<arsonmix::harmony_v2::HarmonyV2Editor*>(editor.get()));
                     prepared.window=std::make_unique<PluginEditorWindow>(
                         prepared.processor->getName(),std::move(editor),*this);
                     if(static_cast<bool>(request.getProperty("recenter",false)))
@@ -2720,6 +2755,18 @@ private:
                     prepared.instanceId=requestedInstance;
                     const bool visible=prepared.window->presentationConfirmed();
                     logicalVendorEditor_=std::move(prepared);
+                    if(auto* harmony=preparedHarmonyV2.getComponent()){
+                        auto* identity=logicalVendorEditor_->processor.get();
+                        const auto access=[this,identity]{return logicalVendorEditor_&&
+                            logicalVendorEditor_->processor.get()==identity&&
+                            logicalVendorEditor_->workspaceToken==logicalMixer_.workspace().workspaceToken()&&
+                            !mixerSessionWorker_.busy()&&!logicalMixer_.readOnly()&&
+                            !studioBackupBusy_&&!nativeShowBusy_&&logicalVendorSourceCurrent(*logicalVendorEditor_);};
+                        harmony->bindHostAccess(access);
+                        bindHarmonyV2UserPresets(*harmony,[identity,access]{
+                            return access()?dynamic_cast<arsonmix::harmony_v2::HarmonyV2Processor*>(identity):nullptr;
+                        });
+                    }
                     if(auto* delay=preparedDelay.getComponent()) {
                         auto* identity=logicalVendorEditor_->processor.get();
                         const auto access=[this,identity]{return logicalVendorEditor_&&
@@ -10985,6 +11032,32 @@ private:
                                     },readPower);
                             }
 #endif
+                            if(auto* harmony=dynamic_cast<arsonmix::harmony_v2::HarmonyV2Editor*>(editor)){
+                                auto held=owner;
+                                const auto access=[this,held,retainedEpoch]{return held&&
+                                    !nativeShowBusy_&&!studioBackupBusy_&&!engine_.independentClockActive()&&
+                                    !engine_.isGraphSwitchPending()&&engine_.retainsRoutedFxEditor(retainedEpoch,held);};
+                                harmony->bindHostAccess(access);
+                                harmony->bindHostPower(
+                                    [this,held,nativeTarget,nativeChannel,lane,slot,token](bool bypass){
+                                        const bool ok=nativeTarget?
+                                            engine_.bypassRetainedNativeFx(held,armix::mixer::ChannelId{nativeChannel},static_cast<std::size_t>(slot),token,bypass):
+                                            engine_.bypassRetainedRoutedFx(held,lane,slot,token,bypass);
+                                        if(ok)emitApprovedNativeSnapshot();
+                                        else emitNotice("Harmony V2 bypass rejected: FX lease changed",true);
+                                        return ok;
+                                    },
+                                    [this,held,nativeTarget,nativeChannel,lane,slot,token]{
+                                        const auto s=nativeTarget?
+                                            engine_.retainedNativeFxPower(held,armix::mixer::ChannelId{nativeChannel},static_cast<std::size_t>(slot),token):
+                                            engine_.retainedRoutedFxPower(held,lane,slot,token);
+                                        return arsonmix::harmony_v2::HarmonyV2Editor::HostPower{
+                                            s.valid,s.slotBypassed,s.rackBypassed,s.globalBypassed};
+                                    });
+                                bindHarmonyV2UserPresets(*harmony,[held,access]{
+                                    return access()?dynamic_cast<arsonmix::harmony_v2::HarmonyV2Processor*>(held->processor.get()):nullptr;
+                                });
+                            }
                             // Vocal Delay owns only internal wet power/TAIL. Rack
                             // bypass remains the existing independent hard safety gate.
                             if(auto* delay=dynamic_cast<armix::builtin_fx::vocal_delay::SingerEditor*>(editor)) {

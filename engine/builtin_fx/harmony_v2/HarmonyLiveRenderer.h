@@ -25,6 +25,7 @@ public:
     int latencySamples() const noexcept { return core_.latencySamples(); }
     float trackedHz() const noexcept { return detector_.hz(); }
     HarmonyMeter::Frame meterFrame() const noexcept { return core_.meterFrame(); }
+    std::array<float,3> voiceRatios() const noexcept { return voicing_.ratios; }
 
     void process(float* left,float* right,int count) noexcept
     {

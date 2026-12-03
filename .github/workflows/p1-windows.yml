@@ -232,7 +232,7 @@ jobs:
           # This independent FX is absent from historical source snapshots.
           # Once present, missing fixtures or failures must fail the quick gate.
           if [[ -f engine/builtin_fx/harmony_v2/HarmonyV2Processor.h ]]; then
-            for test in verify_scale verify_pcm verify_live verify_meter; do
+            for test in verify_scale verify_pcm verify_live verify_meter verify_waveform; do
               g++ -std=c++20 -O2 -Wall -Wextra -Werror -fno-fast-math \
                 -Iengine/builtin_fx/harmony_v2 "tools/harmony-v2/$test.cpp" -o "$RUNNER_TEMP/harmony-v2-$test"
               "$RUNNER_TEMP/harmony-v2-$test"

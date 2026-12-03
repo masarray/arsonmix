@@ -429,11 +429,23 @@ juce_add_binary_data(ARMixAssets SOURCES
     ${ARMIX_LEGAL_RESOURCE_FILES}
     "${ARMIX_BRAND_DIR}/arsonmix-256.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/arsonmix-splash-background.jpg"
-    ${ARMIX_IMERSIB_SCENE_PNG_SOURCES})
+    ${ARMIX_IMERSIB_SCENE_PNG_SOURCES}
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_lcd.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_cheek_left.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_header_footer.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_cheek_right.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_lower_panel.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_rail.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_pitch.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_small.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_formant.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_controls_1.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_controls_2.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_controls_3.svg")
 target_include_directories(ARMixConsole PRIVATE "${ARMIX_APPROVED_GUI_DIR}")
 # Only the production GUI embeds the owner's complete grouped EQ31 SVG; isolated native
 # FX tests use the procedural fallback without depending on BinaryData.
-target_compile_definitions(ARMixConsole PRIVATE ARMIX_GEQ31_VECTOR_ASSET=1)
+target_compile_definitions(ARMixConsole PRIVATE ARMIX_GEQ31_VECTOR_ASSET=1 ARMIX_HARMONY_V2_NATIVE_EDITOR=1)
 
 target_link_libraries(ARMixConsole PRIVATE ARMixArVerbCore)
 target_link_libraries(ARMixConsole PRIVATE ARMixReverbInterFont)
@@ -612,6 +624,12 @@ target_link_libraries(ARMixConsole PRIVATE
 
 include(CTest)
 if(BUILD_TESTING)
+  juce_add_console_app(ARMixHarmonyV2NativeTests PRODUCT_NAME "Harmony V2 Native Adapter and Editor")
+  target_sources(ARMixHarmonyV2NativeTests PRIVATE tools/harmony-v2/verify_native.cpp)
+  target_compile_features(ARMixHarmonyV2NativeTests PRIVATE cxx_std_20)
+  target_compile_definitions(ARMixHarmonyV2NativeTests PRIVATE ARMIX_HARMONY_V2_NATIVE_EDITOR=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+  target_link_libraries(ARMixHarmonyV2NativeTests PRIVATE ARMixAssets juce::juce_audio_processors juce::juce_recommended_config_flags)
+  add_test(NAME HarmonyV2NativeAdapterAndEditor COMMAND ARMixHarmonyV2NativeTests)
   add_executable(ARMixAutoDuckerCoreTests tests/auto_ducker_core_test.cpp)
   target_compile_features(ARMixAutoDuckerCoreTests PRIVATE cxx_std_20)
   add_test(NAME NativeAutoDuckerCoreTimingStereoAndKeyLoss COMMAND ARMixAutoDuckerCoreTests)

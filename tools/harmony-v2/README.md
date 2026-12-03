@@ -41,3 +41,9 @@ lease loss; it must not read renderer internals. No display is enabled yet.
 Remaining: JUCE executable runtime and graph/session round trip, approved waveform
 editor binding, factory/user preset UX, end-to-end PDC/bypass qualification,
 Windows FIELD, vocal A/B and physical CPU/latency.
+
+## Titanium V2 native editor candidate
+
+Original Figma frame TFtmFnyY1ycHSDoBjfDOAc / 3:2 (1040x612), original PNG fills and SVG geometry are stored in assets/fx/harmony-v2; no remote asset URLs at runtime. Static illustration values are excluded from the live controls. The source + third + fifth + lower-third visual labels reflect the actual three-backing DSP, rather than the four illustrative backing values. Formant is a normalized local waveform-dilation control, not calibrated semitones. Smooth envelope model ports the approved 34 ms attack, 145 ms release, 72 ms hold, 83 ms cycle smoothing and 176 samples per path; peak rather than RMS controls amplitude. Output meter is FX output before host bypass; bypass/stop/lease loss clears live display. Existing host owns access, bypass and user preset storage. Factory sounds are unqualified candidates. Full native editor/asset layout, graph/session behavior and Windows/hardware verification remain pending. The FX picker remains hidden until build verification.
+
+Native editor candidate is advertised only when the embedded editor is compiled in. The CTest `HarmonyV2NativeAdapterAndEditor` exercises real JUCE preparation, parameter/preset roundtrip, live ACK, bypass telemetry and editor creation with embedded art. Windows and acoustic qualification remain pending.
