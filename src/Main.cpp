@@ -77,6 +77,7 @@
 #endif
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
 #include "native_mixer/NativeAuxiliaryWindow.h"
+#include "native_mixer/NativePlayerPanel.h"
 #endif
 #include "DeEzzerNativeBridgeContract.h"
 #include "EnhancerNativeBridgeContract.h"
@@ -1085,6 +1086,9 @@ public:
                event=="arMixPlayerCatalogue"||event=="arMixPlayerMedia"||
                event=="arMixPlayerMediaReset"||event=="arMixPlayerCover") {
                 if(playerWindow_)playerWindow_->emit(event,payload);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                if(nativePlayerWindow_&&nativePlayerWindow_->ready())nativePlayerWindow_->panel.receive(event,payload);
+#endif
                 return;
             }
             const bool response=event.startsWith("arMixBuiltin") ||
@@ -1398,7 +1402,7 @@ public:
         midiWindow_.reset();
         soundPadWindow_.reset();
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-        nativePerformanceWindow_.reset();nativeSoundPadWindow_.reset();
+        nativePerformanceWindow_.reset();nativeSoundPadWindow_.reset();nativePlayerWindow_.reset();
 #endif
         soundPad_.finish();
         playerWindow_.reset(); // GUI only, before engine/relay teardown
@@ -1473,6 +1477,7 @@ private:
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
     std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativePerformancePanel>> nativePerformanceWindow_;
     std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativeSoundPadPanel>> nativeSoundPadWindow_;
+    std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativePlayerPanel>> nativePlayerWindow_;
 #endif
     juce::var performanceWindowScope_;
     std::uint64_t soundPadPublished_=0;
@@ -1625,6 +1630,7 @@ private:
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
             if(action=="nativeAuxPerformance"){openPerformanceWindow(juce::var(new juce::DynamicObject()));return;}
             if(action=="nativeAuxSoundPad"){openNativeSoundPad();return;}
+            if(action=="nativeAuxPlayer"){openNativePlayer();return;}
 #endif
             if(action!="routingFxEditor"&&action!="audioNamedPatchRead"&&
                action!="audioNamedPatchEdit"&&action!="audioNamedProfileFile")cancelPhysicalLoopback();
@@ -10758,6 +10764,26 @@ private:
         playerWindowCapabilityPublished_=true;
 #endif
     }
+    bool playerPresentationAvailable()const{
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativePlayerWindow_&&nativePlayerWindow_->ready())return true;
+#endif
+        return browser_.loaded;
+    }
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    void openNativePlayer(){
+        if(updaterProbeMode_||sessionLifecycleShuttingDown_||!nativeMixerHost_||!nativeMixerHost_->nativeActive())return;
+        if(playerWindow_&&playerWindow_->isVisible())playerWindow_->hide();
+        if(!nativePlayerWindow_){
+            using Window=armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativePlayerPanel>;
+            nativePlayerWindow_=std::make_unique<Window>(*this,"ArSon Player",nativeMixerHost_->nativeSurface().artwork(),480,640);
+            nativePlayerWindow_->panel.dispatch=[this](const juce::var& q){onAction(q);};
+            nativePlayerWindow_->onHidden=[this]{publishPlayerWindowState();};
+        }
+        if(!nativePlayerWindow_->present()){emitNotice("Unable to open native Player",true);return;}
+        playerActivityDirty_=true;emitPlayerState(true);emitPlayerCatalogue();
+    }
+#endif
     void subscribePlayerPresentation(){
         playerActivityDirty_=true;emitPlayerState(true);
         juce::Array<juce::var> batch;
@@ -10773,6 +10799,10 @@ private:
         const auto operation=args.getProperty("operation","").toString();
         if(operation=="QUERY"){publishPlayerWindowState();return;}
         if(operation!="OPEN"||!browser_.loaded||sessionLifecycleShuttingDown_)return;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeMixerHost_&&nativeMixerHost_->nativeActive()){openNativePlayer();return;}
+        if(nativePlayerWindow_&&nativePlayerWindow_->ready())nativePlayerWindow_->hide();
+#endif
         if(!playerWindow_){
             playerWindow_=std::make_unique<PlayerDesktopWindow>(*this,
                 [this](const juce::var& request){onAction(request);},
@@ -10792,7 +10822,7 @@ private:
 #endif
     }
     void emitPlayerCatalogue(){
-        if(!browser_.loaded)return;
+        if(!playerPresentationAvailable())return;
         juce::Array<juce::var> rows;
         for(std::size_t i=0;i<playerCatalogue_.size();++i){
             auto row=std::make_unique<juce::DynamicObject>();
@@ -10928,7 +10958,7 @@ private:
         return armix::player::PlayerShowTransitionPolicy::automatic(playerAutoNext_,mode,playerRepeat_);
     }
     void emitPlayerActivity(){
-        if(!browser_.loaded||!playerActivityDirty_)return;
+        if(!playerPresentationAvailable()||!playerActivityDirty_)return;
         auto event=std::make_unique<juce::DynamicObject>();
         event->setProperty("schema","arsonmix.activity.v1");
         event->setProperty("repeat",playerRepeat_);
@@ -10963,7 +10993,7 @@ private:
     }
     void emitPlayerState(bool includeLibrary=false,
                          bool includeTracks=true) {
-        if(!browser_.loaded)return;
+        if(!playerPresentationAvailable())return;
         using Projection=armix::player::PlayerStateProjection;
         const auto snapshot=Projection::build({
             playerLibrary_,playerTrackSettings_,playerSets_,playerQueue_,
@@ -11390,7 +11420,8 @@ private:
             nativeSoundPadWindow_->onHidden=[this]{publishSoundPad(true);};
         }
         if(!nativeSoundPadWindow_->present()){emitNotice("Unable to open native SoundPad",true);return;}
-        handleSoundPad("soundPadQuery",juce::var{});
+        const bool priorSubscription=soundPadSubscribed_;
+        handleSoundPad("soundPadQuery",juce::var{});soundPadSubscribed_=priorSubscription;
     }
 #endif
     void publishSoundPad(bool force=false){
@@ -11804,6 +11835,9 @@ private:
             // This is an explicit user-selected endpoint, never a fallback.
             playerOutputPendingIndex_=-1;
             if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixOpenAudioIO",juce::var(true));
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(nativeMixerHost_&&nativeMixerHost_->nativeActive())nativeMixerHost_->openAudioIo();
+#endif
             return emitPlayerState();
         }
         if(action=="playerSubscribe"){subscribePlayerPresentation();return;}
@@ -18062,7 +18096,7 @@ private:
                     playNextMusic(true);
                 }
             }
-            if(browser_.loaded && timerTicks_%3==0)emitPlayerState();
+            if(playerPresentationAvailable() && timerTicks_%3==0)emitPlayerState();
         }
         // Only UI/status publication depends on a ready presentation.
         // Native mixer and owned editors do not require WebView startup.

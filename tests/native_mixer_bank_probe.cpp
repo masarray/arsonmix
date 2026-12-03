@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "NativeMixerPilotWindow.h"
 #include "NativeAuxiliaryPanels.h"
+#include "NativePlayerPanel.h"
 #include <chrono>
 #if JUCE_LINUX
 #include <sys/resource.h>
@@ -23,6 +24,9 @@ int runBankProbe(int argc,char** argv){
         perf.start(false);receipt.getDynamicObject()->setProperty("requestId",perf.requestId());receipt.getDynamicObject()->setProperty("state","DEVICE_CHANGED");
         check(perf.receive(receipt)&&perf.hasReport(),"interrupted measurement preserves previous report");
         perf.reset();check(!perf.busy()&&!perf.hasReport(),"performance close clears observation state");
+        NativePlayerPanel player(artwork);player.setSize(480,610);
+        player.receive("arMixPlayerState",juce::JSON::parse(R"JSON({"schema":"arsonmix.player.v1","selected":0,"activeSetlist":0,"tracks":[{"id":0,"title":"Fixture"}],"transport":{"state":"STOPPED","durationSeconds":120,"currentSeconds":2,"volumePercent":50}})JSON"));
+        check(player.createComponentSnapshot(player.getLocalBounds()).isValid(),"native Player raster");
         NativeSoundPadPanel pad(artwork);pad.setSize(460,450);
         auto state=juce::JSON::parse(R"JSON({"epoch":"9007199254740993","pads":[{"id":0,"generation":"9007199254740995","ready":true,"loaded":true}]})JSON");
         const auto trigger=soundPadTriggerRequest(state,0);
