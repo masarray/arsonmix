@@ -20,7 +20,7 @@ public:
         setOpaque(true);setResizable(false,false);
         skin_.largePitch=loadImage("hv2_knob_pitch_png");
         skin_.largeFormant=loadImage("hv2_knob_formant_png");
-        skin_.small=loadImage("hv2_knob_small_png");
+        skin_.compactKnob=loadImage("hv2_knob_small_png");
         buildArtwork();
         for(std::size_t i=0;i<dials_.size();++i){
             auto& d=dials_[i];const auto index=dialIndices_[i];const auto& spec=parameterSpecs[index];
@@ -178,13 +178,13 @@ private:
         return juce::String(100.*v,0)+"%";
     }
     struct Skin final:juce::LookAndFeel_V4 {
-        juce::Image largePitch,largeFormant,small;
+        juce::Image largePitch,largeFormant,compactKnob;
         juce::Font getComboBoxFont(juce::ComboBox&) override{return juce::Font(juce::FontOptions(11.f));}
         juce::Font getTextButtonFont(juce::TextButton&,int) override{return juce::Font(juce::FontOptions(11.f));}
         void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float position,
                              float,float,juce::Slider& s) override {
             const auto r=juce::Rectangle<float>(float(x),float(y),float(w),float(h));
-            const auto& im=s.getName()=="pitch"?largePitch:s.getName()=="formant"?largeFormant:small;
+            const auto& im=s.getName()=="pitch"?largePitch:s.getName()=="formant"?largeFormant:compactKnob;
             drawImage(g,im,r);
             const auto centre=r.getCentre();const float radius=std::min(r.getWidth(),r.getHeight())*.385f;
             constexpr float a=-2.35f,b=2.35f;
@@ -224,7 +224,7 @@ private:
         drawImage(g,left,{6,50,272,394});drawImage(g,right,{799,50,235,394});
         drawImage(g,lower,{7,444,1026,127});drawImage(g,rails,{0,0,1040,612});
         artworkReady_=back_.isValid()&&left.isValid()&&right.isValid()&&lower.isValid()&&rails.isValid()&&
-            skin_.largePitch.isValid()&&skin_.largeFormant.isValid()&&skin_.small.isValid();
+            skin_.largePitch.isValid()&&skin_.largeFormant.isValid()&&skin_.compactKnob.isValid();
         auto drawSvg=[&](const char* name,bool dynamicGeometry){
             int size=0;const auto* data=BinaryData::getNamedResource(name,size);
             auto d=data&&size>0?juce::Drawable::createFromImageData(data,static_cast<std::size_t>(size)):nullptr;
