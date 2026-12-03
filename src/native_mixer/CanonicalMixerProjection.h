@@ -31,7 +31,7 @@ inline float amplitudeDb(const juce::var& v){
 }
 struct ChannelView {
     std::uint64_t id=0,out=0;
-    juce::String name,role,source;
+    juce::String name,role,source,color;
     bool stereo=false,mute=false,solo=false,known=false;
     float db=-60,pan=0,peakL=-60,peakR=-60;
     std::optional<double> inputGain,wireGain;
@@ -52,7 +52,7 @@ struct MixerProjection {
         return admitted&&c.known&&(c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN")&&ops.contains(op);
     }
     static std::optional<MixerProjection> read(const juce::var& s){
-        if(s.getProperty("schemaVersion",{})!=juce::var(6))return {};
+        if(!s.getProperty("schemaVersion",{}).isInt()||s.getProperty("schemaVersion",{})!=juce::var(6))return {};
         auto g=s.getProperty("graph",{}),d=s.getProperty("device",{}),caps=g.getProperty("capabilities",{});
         auto e=decimalId(d.getProperty("epoch",{})),r=decimalId(g.getProperty("revision",{}),true),
              rr=decimalId(g.getProperty("rosterRevision",{}),true),w=decimalId(s.getProperty("workspaceGeneration",{}),true),
@@ -90,6 +90,13 @@ struct MixerProjection {
             c.peakL=amplitudeDb(meter.getProperty("peakL",{}));c.peakR=amplitudeDb(meter.getProperty("peakR",{}));
             p.channels.push_back(std::move(c));
         }
+        const auto appearance=s.getProperty("channelAppearance",{}).getProperty("entries",{});
+        if(const auto* styles=appearance.getArray())for(const auto& a:*styles){
+            auto id=decimalId(a.getProperty("id",{}));if(!id)continue;
+            auto color=a.getProperty("color","").toString();
+            if(color.length()!=7||color[0]!='#'||!color.substring(1).containsOnly("0123456789abcdefABCDEF"))continue;
+            for(auto& c:p.channels)if(c.id==*id){c.color=color;auto name=a.getProperty("name","").toString();if(name.isNotEmpty())c.name=name;break;}
+        }
         const auto* mainRow=p.find(p.main);if(!mainRow||mainRow->role!="MAIN")return {};
         for(const auto& c:p.channels)if((c.role=="MAIN"&&c.id!=p.main)||(c.out&&!p.find(c.out)))return {};
         for(const auto& x:*edges.getArray()){
@@ -116,7 +123,7 @@ public:
         const bool valid=(op=="SET_FADER"&&n&&*n>=-60&&*n<=10)||
             (op=="SET_PAN"&&n&&std::abs(*n)<=1)||
             ((op=="SET_MUTE"||op=="SET_SOLO")&&value.isBool())||
-            (op=="SET_INPUT_GAIN"&&c->inputGain&&n&&*n>=-24&&*n<=24)||
+            (op=="SET_INPUT_GAIN"&&c->role=="INPUT"&&c->inputGain&&n&&*n>=-24&&*n<=24)||
             (op=="SET_WIRE_SUM_GAIN"&&c->wireGain&&n&&*n>=-60&&*n<=6)||
             (op=="SET_WIRE_GAIN"&&n&&*n>=-60&&*n<=6&&std::any_of(p.edges.begin(),p.edges.end(),[&](const auto& e){return e.id==edge&&e.from==channel&&e.enabled&&!e.primary;}));
         if(!valid)return {};
@@ -145,7 +152,7 @@ public:
         if(!p.admitted||p.epoch!=q.epoch||p.workspace!=q.workspace||p.roster!=q.roster||!p.find(q.channel)||now-q.started>2500){
             pending.reset();status="Control changed or timed out";return;
         }
-        if(!q.ack||p.revision<q.revision)return;
+        if(!q.ack||p.revision<q.revision||!p.find(q.channel)->known)return;
         const auto& c=*p.find(q.channel);bool ok=false;
         const auto near=[&](double v){auto n=finiteNumber(q.value);return n&&std::abs(v-*n)<=.12;};
         if(q.op=="SET_FADER")ok=near(c.db);

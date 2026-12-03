@@ -3,6 +3,7 @@
 #include "WireMotionModel.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <vector>
 
@@ -52,7 +53,7 @@ inline void strokeWire(juce::Graphics& g,const juce::Path& p,juce::Colour colour
 class NativeWireLayer final:public juce::Component,private juce::Timer {
 public:
     NativeWireLayer() {
-        setInterceptsMouseClicks(false,false);
+        setInterceptsMouseClicks(true,false);
         motionPath.preallocateSpace(256);
     }
     ~NativeWireLayer() override {stopTimer();}
@@ -76,6 +77,30 @@ public:
             Cached c{w,{}};setWirePath(c.path,wireCubic(w.geometry));next.push_back(std::move(c));
         }
         wires=std::move(next);repaint();return true;
+    }
+    std::function<void(std::uint64_t)> onSelect;
+    std::uint64_t edgeAt(juce::Point<float> at)const noexcept {
+        // Reserve the endpoint sockets. Only the middle 88% of the
+        // accepted path participates in edge hit testing.
+        double nearest=6.0;std::uint64_t id=0;
+        for(const auto& c:wires){
+            const auto curve=wireCubic(c.visual.geometry);
+            auto previous=cubicAt(curve,.06);
+            for(int i=1;i<=48;++i){
+                const auto q=cubicAt(curve,.06+.88*i/48.);
+                const auto dx=q.x-previous.x,dy=q.y-previous.y;
+                const auto den=dx*dx+dy*dy;
+                const auto t=den>0?std::clamp(((at.x-previous.x)*dx+(at.y-previous.y)*dy)/den,0.,1.):0.;
+                const auto d=std::hypot(at.x-previous.x-t*dx,at.y-previous.y-t*dy);
+                if(d<nearest){nearest=d;id=c.visual.edge;}
+                previous=q;
+            }
+        }
+        return id;
+    }
+    bool hitTest(int x,int y)override{return bool(edgeAt({float(x),float(y)}));}
+    void mouseDown(const juce::MouseEvent& e)override{
+        if(e.mods.isLeftButtonDown())if(auto edge=edgeAt(e.position);edge&&onSelect)onSelect(edge);
     }
     std::size_t visibleCount() const noexcept {return wires.size();}
     bool animationActive() const noexcept {return mode!=Mode::none;}

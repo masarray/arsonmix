@@ -72,6 +72,9 @@
 #endif
 #include "AntiNoizNativeBinding.h"
 #include "SonKuNativeBridgeContract.h"
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+#include "native_mixer/NativeMixerPilotWindow.h"
+#endif
 #include "DeEzzerNativeBridgeContract.h"
 #include "EnhancerNativeBridgeContract.h"
 #include "../engine/builtin_fx/DeEzzerProcessor.h"
@@ -1277,6 +1280,9 @@ public:
             juce::Desktop::getInstance().setKioskModeComponent(nullptr,false);
 #endif
         sessionLifecycleShuttingDown_=true;
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+        nativeMixerPilot_.reset();
+#endif
         engine_.cancelDeferredRetirement();pendingRetirementControl_.reset();
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         pendingRuntimeInsert_.reset();pendingRuntimeEditor_.reset();pendingRuntimeSave_.reset();
@@ -1408,6 +1414,10 @@ private:
     std::function<void(int)> onStartupStage_;
     std::function<juce::var(const juce::var&)> onUpdateCenter_;
     Browser browser_;
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+    std::unique_ptr<armix::native_mixer::NativeMixerPilotWindow> nativeMixerPilot_;
+    bool nativeMixerPilotOffered_=false;
+#endif
     armix::hotkey::Registry hotkeys_{settingsDirectory()};
     // One control-only timer, active only while mappings exist. Independent
     // of the slower GUI snapshot timer; never a keyboard hook or RT worker.
@@ -4334,11 +4344,20 @@ private:
             if(soundPad_.midiPadReady(i))r.push_back({Param::soundPadTrigger,i+1,"SoundPad - Pad "+std::to_string(i+1)});
         return r;
     }
+    void deliverApprovedMixerAck(juce::var ack) {
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+        if(nativeMixerPilot_&&nativeMixerPilot_->ack(ack))return;
+#endif
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixConsoleAck",ack);
+    }
     void emitApprovedNativeSnapshot()
     {
         if (consoleSubscribed_ && browser_.loaded){
             const auto snapshot=approvedNativeSnapshot();
             if(midi_.active())midi_.observe(snapshot,engine_,midiActionOptions());
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+            if(nativeMixerPilot_)nativeMixerPilot_->snapshot(snapshot);
+#endif
             browser_.emitEventIfBrowserIsVisible("arMixConsoleSnapshot",snapshot);
         }
     }
@@ -4467,7 +4486,7 @@ private:
             ack->setProperty("requestId",request.getProperty("requestId",{}));
             ack->setProperty("status","REJECTED");
             ack->setProperty("errorCode","AUDIO_DEVICE_APPLY_IN_PROGRESS");
-            browser_.emitEventIfBrowserIsVisible("arMixConsoleAck",juce::var(ack.release()));
+            deliverApprovedMixerAck(juce::var(ack.release()));
             return;
         }
         const auto beforeLive=engine_.status();
@@ -4862,9 +4881,7 @@ private:
                 ack->getProperty("errorCode").toString()+
                 " | secondaryArmed="+juce::String(engine_.secondaryArmed()?"YES":"NO"));
         }
-        if(browser_.loaded)
-            browser_.emitEventIfBrowserIsVisible("arMixConsoleAck",
-                                               juce::var(ack.release()));
+        deliverApprovedMixerAck(juce::var(ack.release()));
         // NEVER emit a same-handler optimistic snapshot. The approved browser
         // sends arMixConsoleSubscribe AFTER ACK and verifies a later producer
         // readback before moving fader/route UI from its accepted state.
@@ -17702,6 +17719,23 @@ private:
         }
         servicePerformance(state);
         if(!browser_.loaded)return; // owned Performance Monitor has its own WebView
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+        if(!nativeMixerPilotOffered_&&consoleSubscribed_&&!updaterProbeMode_&&!sessionLifecycleShuttingDown_){
+            nativeMixerPilotOffered_=true;
+            if(juce::SystemStats::getEnvironmentVariable("ARMIX_NATIVE_MIXER_PILOT",{})=="1"){
+                try {
+                    nativeMixerPilot_=std::make_unique<armix::native_mixer::NativeMixerPilotWindow>([this](juce::var request){
+                        if(!nativeMixerPilot_||!nativeMixerPilot_->isVisible()||sessionLifecycleShuttingDown_||updaterProbeMode_)return;
+                        cancelPhysicalLoopback();
+                        handleApprovedNativeControl(request);
+                    });
+                    nativeMixerPilot_->setVisible(true);
+                }catch(const std::exception& e){
+                    diagnostics_.record("NATIVE_MIXER_PILOT_UNAVAILABLE",juce::String(e.what()));
+                }
+            }
+        }
+#endif
         retireStaleRoutedEditors();
         annotateRecovery (state);
         state.getDynamicObject()->setProperty("mixerSessionStatus",mixerSessionStatus_);
@@ -17733,6 +17767,9 @@ private:
             const double snapshotStart = timing ? juce::Time::getMillisecondCounterHiRes() : 0.0;
             const auto snapshot=approvedNativeSnapshot(state);
             if(midi_.active())midi_.observe(snapshot,engine_,midiActionOptions());
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+            if(nativeMixerPilot_)nativeMixerPilot_->snapshot(snapshot);
+#endif
             browser_.emitEventIfBrowserIsVisible("arMixConsoleSnapshot",snapshot);
             if (timing)
             {

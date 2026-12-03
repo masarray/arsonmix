@@ -27,7 +27,7 @@ public:
         const bool nextWireGain=!busy&&p.allows(c,"SET_WIRE_SUM_GAIN")&&c.wireGain.has_value();
         if(channel.id!=c.id||panEnabled!=nextPan||gainEnabled!=nextGain||wireGainEnabled!=nextWireGain)drag=Drag::none;
         const bool changed=channel.id!=c.id||channel.name!=c.name||channel.source!=c.source||channel.effects!=c.effects||
-            channel.pan!=c.pan||channel.inputGain!=c.inputGain||channel.wireGain!=c.wireGain||channel.role!=c.role||
+            channel.pan!=c.pan||channel.inputGain!=c.inputGain||channel.wireGain!=c.wireGain||channel.role!=c.role||channel.color!=c.color||
             channel.stereo!=c.stereo||outName!=nextOut||chosen!=selected;
         channel=c;outName=nextOut;chosen=selected;panEnabled=nextPan;gainEnabled=nextGain;wireGainEnabled=nextWireGain;
         FaderProjection v;v.channel=c.id;v.main=c.role=="MAIN";v.stereo=c.stereo;v.db=c.db;v.readable=c.known;
@@ -46,7 +46,10 @@ public:
         if(changed)repaint();
     }
     std::uint64_t identity()const noexcept{return channel.id;}
-    juce::Colour accent()const {return channel.role=="MAIN"?juce::Colour(0xff9c6276):juce::Colour(0xff50a7bb);}
+    juce::Colour accent()const {
+        if(channel.color.isNotEmpty())return juce::Colour::fromString("ff"+channel.color.substring(1));
+        return channel.role=="MAIN"?juce::Colour(0xff9c6276):juce::Colour(0xff50a7bb);
+    }
     void setLayout(Layout l,FoldState s){
         if(layout.heights==l.heights&&fold==s)return;
         layout=l;fold=s;resized();repaint();
@@ -74,10 +77,12 @@ public:
         }else g.drawText("I/O",route,juce::Justification::centredLeft);
         auto fx=row(Row::effects).reduced(4,3);
         g.setColour(juce::Colour(0xffc0cbd1));g.drawText(fold.view==ProcessingView::gain?"GAIN":"FX RACK",fx.removeFromTop(20),juce::Justification::centredLeft);
-        if(fold.effects){
+        if(fold.effects&&fx.getHeight()>0){
+            juce::Graphics::ScopedSaveState clipped(g);
+            g.reduceClipRegion(fx);
             if(fold.view==ProcessingView::effects){
                 g.setColour(juce::Colour(0xff111719));g.fillRect(fx);
-                for(auto& name:channel.effects){auto r=fx.removeFromTop(29).reduced(1);g.setColour(juce::Colour(0xff283238));g.fillRect(r);g.setColour(juce::Colour(0xffc1d2d9));g.drawText(name,r.reduced(4),juce::Justification::centredLeft,true);}
+                for(auto& name:channel.effects){if(fx.getHeight()<29)break;auto r=fx.removeFromTop(29).reduced(1);g.setColour(juce::Colour(0xff283238));g.fillRect(r);g.setColour(juce::Colour(0xffc1d2d9));g.drawText(name,r.reduced(4),juce::Justification::centredLeft,true);}
             }else{
                 auto val=channel.inputGain?channel.inputGain:channel.wireGain;
                 auto dial=gainBounds();g.setOpacity(1);art.drawImage(g,art.gainKnob(),dial.toFloat());
@@ -100,7 +105,7 @@ public:
         selectChannel(channel.id);
         if(panEnabled&&row(Row::pan).contains(e.getPosition())){drag=Drag::pan;draft=channel.pan;}
         else if(fold.effects&&fold.view==ProcessingView::gain&&(gainEnabled||wireGainEnabled)&&gainBounds().contains(e.getPosition())){
-            drag=Drag::gain;draft=float(channel.inputGain.value_or(channel.wireGain.value_or(0)));
+            drag=Drag::gain;draft=float(gainEnabled?channel.inputGain.value_or(0):channel.wireGain.value_or(0));
         }
         start=draft;origin=e.position;latched=false;armed=false;
     }
@@ -140,13 +145,19 @@ private:
 class NativeMixerBank final:public juce::Component,private juce::Timer {
 public:
     NativeMixerBank():motion(solveLayout(804,fold)){
-        for(auto* b:std::array<juce::TextButton*,6>{&prev,&next,&io,&fx,&gain,&wire})addAndMakeVisible(*b);
+        for(auto* b:std::array<juce::TextButton*,7>{&prev,&next,&io,&fx,&gain,&wire,&sofButton})addAndMakeVisible(*b);
         prev.onClick=[this]{if(page){--page;rebind();}};
         next.onClick=[this]{if((page+1)*capacity()<normalCount()){++page;rebind();}};
         io.onClick=[this]{auto s=fold;s.route=!s.route;setFold(s);};
         fx.onClick=[this]{auto s=fold;if(s.view==ProcessingView::effects)s.effects=!s.effects;else{s.view=ProcessingView::effects;s.effects=true;}setFold(s);};
         gain.onClick=[this]{auto s=fold;if(s.view==ProcessingView::gain)s.effects=!s.effects;else{s.view=ProcessingView::gain;s.effects=true;}setFold(s);};
         wire.onClick=[this]{auto s=fold;s.wire=!s.wire;setFold(s);};
+        sofButton.onClick=[this]{if(selectedEdge){sof=sof?0:selectedEdge;rebind();}};
+        layer.onSelect=[this](std::uint64_t id){
+            for(const auto& e:projection.edges)if(e.id==id&&!e.primary){
+                selection=e.from;selectedEdge=id;sof=0;rebind();return;
+            }
+        };
         addAndMakeVisible(layer);layer.setAlwaysOnTop(true);
         setOpaque(true);
     }
@@ -155,9 +166,11 @@ public:
     void acceptSnapshot(const juce::var& s){
         auto p=MixerProjection::read(s);
         if(!p){projection={};gate.invalidate();selection=0;rebind();return;}
-        if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||projection.roster!=p->roster){selection=0;page=0;sof=0;}
+        if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||projection.roster!=p->roster){selection=0;page=0;sof=0;selectedEdge=0;}
         gate.observe(*p,now());
-        projection=std::move(*p);rebind();
+        projection=std::move(*p);
+        if(selectedEdge&&!std::any_of(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.id==selectedEdge&&!e.primary;})){selectedEdge=0;sof=0;}
+        rebind();
     }
     bool acceptAck(const juce::var& a){return gate.acceptAck(a);}
     std::size_t visibleStrips()const noexcept{return strips.size();}
@@ -168,20 +181,20 @@ public:
     }
     void resized()override{
         auto bar=getLocalBounds().removeFromTop(32).reduced(3);
-        for(auto* b:std::array<juce::TextButton*,6>{&prev,&next,&io,&fx,&gain,&wire})b->setBounds(bar.removeFromLeft(70).reduced(2));
+        for(auto* b:std::array<juce::TextButton*,7>{&prev,&next,&io,&fx,&gain,&wire,&sofButton})b->setBounds(bar.removeFromLeft(70).reduced(2));
         motion.retarget(solveLayout(std::max(0,getHeight()-62),fold,getHeight()<800),now(),false);stopTimer();rebind();
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff171e22));g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(12.f));
-        g.drawText(projection.admitted?"Native mixer qualification · "+gate.status:"No admitted ChannelId graph · read-only",getLocalBounds().removeFromTop(32).withTrimmedLeft(430),juce::Justification::centredLeft,true);
-        g.drawText("Qualification only · routing/FX editing and safety controls remain in approved console",getLocalBounds().removeFromBottom(24).reduced(4),juce::Justification::centredLeft,true);
+        g.drawText(projection.admitted?"Native mixer qualification - "+gate.status:"No admitted ChannelId graph - read-only",getLocalBounds().removeFromTop(32).withTrimmedLeft(500),juce::Justification::centredLeft,true);
+        g.drawText("Qualification only - routing/FX editing and safety controls remain in approved console",getLocalBounds().removeFromBottom(24).reduced(4),juce::Justification::centredLeft,true);
     }
     void visibilityChanged()override{if(!isShowing()){stopTimer();gate.invalidate();}}
 private:
     HardwareArtwork art;MixerProjection projection;MixerIntentGate gate;
     std::vector<std::unique_ptr<NativeMixerStrip>> strips;NativeWireLayer layer;
-    juce::TextButton prev{"<"},next{">"},io{"I/O"},fx{"FX RACK"},gain{"GAIN"},wire{"WIRE"};
-    FoldState fold;FoldMotion motion;std::size_t page=0;std::uint64_t selection=0,sof=0;
+    juce::TextButton prev{"<"},next{">"},io{"I/O"},fx{"FX RACK"},gain{"GAIN"},wire{"WIRE"},sofButton{"SOF"};
+    FoldState fold;FoldMotion motion;std::size_t page=0;std::uint64_t selection=0,sof=0,selectedEdge=0;
     static double now(){return juce::Time::getMillisecondCounterHiRes();}
     std::size_t capacity()const{return std::size_t(std::clamp((getWidth()-28)/149-1,1,24));}
     std::size_t normalCount()const{return std::count_if(projection.channels.begin(),projection.channels.end(),[](const auto& c){return c.role!="MAIN";});}
@@ -190,7 +203,7 @@ private:
         auto request=gate.begin(projection,id,op,std::move(value),now(),edge);
         if(request.isObject()){rebind();auto callback=onIntent;callback(request);}
     }
-    void select(std::uint64_t id){if(selection!=id){selection=id;sof=0;rebind();}}
+    void select(std::uint64_t id){if(selection!=id){selection=id;sof=0;selectedEdge=0;rebind();}}
     void rebind(){
         const auto count=normalCount(),cap=capacity();
         page=std::min(page,count?(count-1)/cap:std::size_t(0));
@@ -204,6 +217,7 @@ private:
             addAndMakeVisible(*s);strips.push_back(std::move(s));
         }
         for(i=0;i<strips.size();++i)strips[i]->bind(projection,*visible[i],gate.pending.has_value(),selection==visible[i]->id,sof);
+        sofButton.setEnabled(selectedEdge!=0);sofButton.setButtonText(sof?"SOF ON":"SOF");
         applyLayout(motion.at(now()));repaint(0,0,getWidth(),32);
     }
     void applyLayout(Layout l){
@@ -228,7 +242,7 @@ private:
                     {double(q.x+(b?b->getX():0)),double(q.y+32-top)},double(std::max(18,h-22))},a?a->accent():juce::Colour(0xff50a7bb)});
             }
         }
-        layer.setProjection(paths,selection,fold.wire);layer.toFront(false);
+        layer.setProjection(paths,selection,fold.wire);
     }
     void timerCallback()override{const auto t=now();applyLayout(motion.at(t));if(!motion.active(t)||!isShowing())stopTimer();}
 };

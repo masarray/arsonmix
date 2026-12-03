@@ -448,6 +448,14 @@ juce_add_binary_data(ARMixAssets SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/arsonmix-splash-background.jpg"
     ${ARMIX_IMERSIB_SCENE_PNG_SOURCES})
 target_include_directories(ARMixConsole PRIVATE "${ARMIX_APPROVED_GUI_DIR}")
+# Compiled qualification surface, never opened by default.
+option(ARMIX_NATIVE_MIXER_PILOT "Compile native mixer qualification surface" ON)
+if(ARMIX_NATIVE_MIXER_PILOT)
+  include(cmake/NativeMixerArtwork.cmake)
+  armix_stage_native_mixer_artwork("${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/native-mixer-artwork")
+  target_link_libraries(ARMixConsole PRIVATE NativeMixerArtwork)
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_MIXER_PILOT=1)
+endif()
 # Only the production GUI embeds the owner's complete grouped EQ31 SVG; isolated native
 # FX tests use the procedural fallback without depending on BinaryData.
 target_compile_definitions(ARMixConsole PRIVATE ARMIX_GEQ31_VECTOR_ASSET=1)

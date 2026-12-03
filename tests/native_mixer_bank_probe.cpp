@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#include "NativeMixerBank.h"
+#include "NativeMixerPilotWindow.h"
+#include <chrono>
+#if JUCE_LINUX
+#include <sys/resource.h>
+#endif
 #include <iostream>
 #include <cstdlib>
 using namespace armix::native_mixer;
@@ -27,6 +31,54 @@ int runBankProbe(int argc,char** argv){
         check(!file.exists()||file.deleteFile(),"stale render");
         juce::FileOutputStream stream(file);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"bank render");
     }
+    // Ten-channel fixture for offscreen workload and geometry; NOT field PCM.
+    auto full=juce::JSON::parse(juce::JSON::toString(snapshot,false));
+    auto rows=full.getProperty("graph",{}).getProperty("channels",{});
+    auto* channels=rows.getArray();
+    const std::array<juce::String,8> names{"Sound FX","Music Bed","Vocal 1","Vocal 2","Guitar","Keyboard","Playback","Ambience"};
+    const std::array<const char*,10> colours{"#2386a8","#a34560","#bc6a26","#ad923c","#38955d","#1c8f80","#227b9d","#2459a8","#743f94","#8f367c"};
+    juce::Array<juce::var> styles;
+    for(std::size_t i=0;i<names.size();++i){
+        auto c=juce::JSON::parse(juce::JSON::toString((*channels)[1],false));
+        c.getDynamicObject()->setProperty("id",decimalText(30+i));
+        c.getDynamicObject()->setProperty("name",names[i]);
+        channels->insert(2+int(i),c);
+    }
+    for(int i=0;i<10;++i){
+        auto a=std::make_unique<juce::DynamicObject>();
+        a->setProperty("id",(*channels)[i].getProperty("id",{}));
+        a->setProperty("color",colours[std::size_t(i)]);
+        a->setProperty("name",(*channels)[i].getProperty("name",{}));styles.add(juce::var(a.release()));
+    }
+    auto appearance=std::make_unique<juce::DynamicObject>();appearance->setProperty("entries",juce::var(styles));
+    full.getDynamicObject()->setProperty("channelAppearance",juce::var(appearance.release()));
+    bank.setBounds(0,0,1680,866);bank.acceptSnapshot(full);check(bank.visibleStrips()==11,"ten channels plus MAIN");
+    auto writeFrame=[&](const char* suffix){
+        if(argc<=1)return;
+        auto image=bank.createComponentSnapshot(bank.getLocalBounds(),true,1.f);
+        auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile(suffix);
+        check(!file.exists()||file.deleteFile(),"stale full render");
+        juce::FileOutputStream stream(file);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"full bank render");
+    };
+    writeFrame("native-mixer-full-fx.png");
+    bank.setFold({true,true,true,ProcessingView::gain},false);writeFrame("native-mixer-full-gain.png");
+    bank.setFold({true,true,false,ProcessingView::effects},false);
+    std::array<double,120> durations{};
+    auto meters=full.getProperty("telemetry",{}).getProperty("channelMeterRmsPeak",{}).getProperty("9007199254740993",{});
+    for(std::size_t i=0;i<durations.size();++i){
+        meters.getDynamicObject()->setProperty("peakL",double(i%60)/60.);
+        const auto start=std::chrono::steady_clock::now();
+        bank.acceptSnapshot(full);
+        auto image=bank.createComponentSnapshot(bank.getLocalBounds(),true,1.f);
+        check(image.isValid(),"offscreen image");
+        durations[i]=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    }
+    std::sort(durations.begin(),durations.end());
+    std::cout<<"DIAGNOSTIC: 11-strip full offscreen raster + snapshot p50 "<<durations[59]<<" ms; p95 "<<durations[113]<<" ms; max "<<durations.back()<<" ms (not real frame/PCM)\n";
+#if JUCE_LINUX
+    struct rusage usage{};
+    if(getrusage(RUSAGE_SELF,&usage)==0)std::cout<<"DIAGNOSTIC: probe process peak RSS "<<usage.ru_maxrss<<" KiB; not incremental GUI memory or Windows/WebView comparison\n";
+#endif
     bank.setFold({false,false,true,ProcessingView::gain},false);
     bank.acceptSnapshot({});check(bank.visibleStrips()==0,"invalid projection fails closed");
     std::cout<<"PASS: native bank, canonical uint64 snapshot/intent, amplitude meter, ACK/readback and epoch fencing\n";
