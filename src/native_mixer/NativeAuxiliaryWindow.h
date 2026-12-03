@@ -13,14 +13,14 @@ public:
         setResizeLimits(width,height,width*2,height*2);centreWithSize(width,height);
     }
     ~NativeAuxiliaryWindow()override{clearContentComponent();}
-    std::function<void()> onHidden;
+    std::function<void()> beforeHide,onHidden;
     Panel panel;
     bool present(){
         if(!armix::ui::attachOwnedFloatingWindow(*this,mixer))return false;
         armix::ui::placeFloatingEditor(*this,mixer,!presented);presented=true;setVisible(true);toFront(true);return true;
     }
     bool ready()const noexcept{return isVisible();}
-    void hide(){if(!isVisible())return;setVisible(false);panel.reset();if(onHidden)onHidden();}
+    void hide(){if(!isVisible())return;if(beforeHide)beforeHide();setVisible(false);panel.reset();if(onHidden)onHidden();}
     void closeButtonPressed()override{hide();}
 protected:
     int getDesktopWindowStyleFlags()const override{return juce::DocumentWindow::getDesktopWindowStyleFlags()&~juce::ComponentPeer::windowAppearsOnTaskbar;}

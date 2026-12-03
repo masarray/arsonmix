@@ -2,6 +2,7 @@
 #include "NativeMixerPilotWindow.h"
 #include "NativeAuxiliaryPanels.h"
 #include "NativePlayerPanel.h"
+#include "NativeMidiPanel.h"
 #include <chrono>
 #if JUCE_LINUX
 #include <sys/resource.h>
@@ -24,6 +25,11 @@ int runBankProbe(int argc,char** argv){
         perf.start(false);receipt.getDynamicObject()->setProperty("requestId",perf.requestId());receipt.getDynamicObject()->setProperty("state","DEVICE_CHANGED");
         check(perf.receive(receipt)&&perf.hasReport(),"interrupted measurement preserves previous report");
         perf.reset();check(!perf.busy()&&!perf.hasReport(),"performance close clears observation state");
+        NativeMidiPanel midi(artwork);midi.setSize(760,480);
+        auto projection=juce::JSON::parse(R"JSON({"schema":"arsonmix.midi-projection.v1","session":"9007199254740993","context":"9","revision":"7","phase":"idle"})JSON");
+        auto lease=midiAuxRequest(projection,"learn","12");check(lease.getProperty("expectedSessionId",{})==juce::var("9007199254740993")&&lease.getProperty("expectedMappingRevision",{})==juce::var("7"),"native MIDI exact lease");
+        check(!midiAuxRequest(juce::var{},"learn","12").isObject()&&midiAuxRequest(juce::var{},"list","13").isObject(),"MIDI commands require accepted projection");
+        midi.receive(projection);check(midi.createComponentSnapshot(midi.getLocalBounds()).isValid(),"native MIDI raster");
         NativePlayerPanel player(artwork);player.setSize(480,610);
         player.receive("arMixPlayerState",juce::JSON::parse(R"JSON({"schema":"arsonmix.player.v1","selected":0,"activeSetlist":0,"tracks":[{"id":0,"title":"Fixture"}],"transport":{"state":"STOPPED","durationSeconds":120,"currentSeconds":2,"volumePercent":50}})JSON"));
         check(player.createComponentSnapshot(player.getLocalBounds()).isValid(),"native Player raster");

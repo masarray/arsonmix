@@ -78,6 +78,7 @@
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
 #include "native_mixer/NativeAuxiliaryWindow.h"
 #include "native_mixer/NativePlayerPanel.h"
+#include "native_mixer/NativeMidiPanel.h"
 #endif
 #include "DeEzzerNativeBridgeContract.h"
 #include "EnhancerNativeBridgeContract.h"
@@ -1402,7 +1403,7 @@ public:
         midiWindow_.reset();
         soundPadWindow_.reset();
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-        nativePerformanceWindow_.reset();nativeSoundPadWindow_.reset();nativePlayerWindow_.reset();
+        nativePerformanceWindow_.reset();nativeSoundPadWindow_.reset();nativePlayerWindow_.reset();nativeMidiWindow_.reset();
 #endif
         soundPad_.finish();
         playerWindow_.reset(); // GUI only, before engine/relay teardown
@@ -1478,6 +1479,7 @@ private:
     std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativePerformancePanel>> nativePerformanceWindow_;
     std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativeSoundPadPanel>> nativeSoundPadWindow_;
     std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativePlayerPanel>> nativePlayerWindow_;
+    std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativeMidiPanel>> nativeMidiWindow_;
 #endif
     juce::var performanceWindowScope_;
     std::uint64_t soundPadPublished_=0;
@@ -1534,6 +1536,7 @@ private:
             if(!operatorFullscreen_)setTitleBarHeight(31);
             consoleSubscribed_=true; // native subscriber, not a browser dependency
         }else{
+            if(nativeMidiWindow_&&nativeMidiWindow_->ready())nativeMidiWindow_->hide();
             if(!browser_.openCompatibility()){
                 nativeMixerHost_->showNative(true);
                 nativeMixerHost_->notice("Compatibility browser unavailable - native mixer remains active",true);
@@ -1631,6 +1634,7 @@ private:
             if(action=="nativeAuxPerformance"){openPerformanceWindow(juce::var(new juce::DynamicObject()));return;}
             if(action=="nativeAuxSoundPad"){openNativeSoundPad();return;}
             if(action=="nativeAuxPlayer"){openNativePlayer();return;}
+            if(action=="nativeAuxMidi"){openNativeMidi();return;}
 #endif
             if(action!="routingFxEditor"&&action!="audioNamedPatchRead"&&
                action!="audioNamedPatchEdit"&&action!="audioNamedProfileFile")cancelPhysicalLoopback();
@@ -4622,6 +4626,26 @@ private:
         serviceMidi();
         if(midi_.active()&&!midiPollTimer_.isTimerRunning())midiPollTimer_.startTimer(midi_.cadenceMs());
     }
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    void openNativeMidi(){
+        if(!armix::midi::PlatformMidiInputEndpoint::supported||updaterProbeMode_||sessionLifecycleShuttingDown_||!nativeMixerHost_||!nativeMixerHost_->nativeActive())return;
+        if(midiWindow_&&midiWindow_->isVisible())midiWindow_->hide();
+        if(!nativeMidiWindow_){
+            using Window=armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativeMidiPanel>;
+            nativeMidiWindow_=std::make_unique<Window>(*this,"MIDI & Control Surfaces",nativeMixerHost_->nativeSurface().artwork(),760,510);
+            nativeMidiWindow_->panel.dispatch=[this](const juce::var& q){
+                if(sessionLifecycleShuttingDown_||updaterProbeMode_)return;
+                // LIST cancels armed/candidate Learn before draining MIDI.
+                if(q.getProperty("action",{})!=juce::var("list"))serviceMidi();
+                midi_.intent(q,monotonicMilliseconds());serviceMidi();
+                if(midi_.active()&&!midiPollTimer_.isTimerRunning())midiPollTimer_.startTimer(midi_.cadenceMs());
+            };
+            nativeMidiWindow_->beforeHide=[this]{nativeMidiWindow_->panel.cancelBeforeHide();};
+        }
+        if(!nativeMidiWindow_->present()){emitNotice("Unable to open native MIDI Manager",true);return;}
+        nativeMidiWindow_->panel.requestList();emitApprovedNativeSnapshot();
+    }
+#endif
     void serviceMidi(){
         if(!midi_.active()||sessionLifecycleShuttingDown_)return;
         const auto now=monotonicMilliseconds();
@@ -4679,18 +4703,32 @@ private:
         if(midiPollTimer_.getTimerInterval()!=cadence)midiPollTimer_.startTimer(cadence);
         // Native GUI projection at the normal console cadence, ACKs promptly.
         // MIDI scalar state is read by the existing 12 Hz mixer publication.
-        if(browser_.loaded&&browser_.isShowing()){
+        const bool browserMidi=browser_.loaded&&browser_.isShowing();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        const bool nativeMidi=nativeMidiWindow_&&nativeMidiWindow_->ready();
+#else
+        constexpr bool nativeMidi=false;
+#endif
+        if(browserMidi||nativeMidi){
             auto acks=midi_.takeAcks();
             if(!acks.empty()||now-lastMidiProjectionMs_>=80){
                 if(auto projection=midi_.projection();projection.isObject()){
 #if JUCE_WINDOWS
                     projection.getDynamicObject()->setProperty("desktopManager",true);
 #endif
-                    browser_.emitEventIfBrowserIsVisible("arMixMidiProjection",projection);
+                    if(browserMidi)browser_.emitEventIfBrowserIsVisible("arMixMidiProjection",projection);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                    if(nativeMidi)nativeMidiWindow_->panel.receive(projection);
+#endif
                     lastMidiProjectionMs_=now;
                 }
             }
-            for(const auto& ack:acks)browser_.emitEventIfBrowserIsVisible("arMixMidiAck",ack);
+            for(const auto& ack:acks){
+                if(browserMidi)browser_.emitEventIfBrowserIsVisible("arMixMidiAck",ack);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+                if(nativeMidi)nativeMidiWindow_->panel.ack(ack);
+#endif
+            }
         }
     }
     std::uint64_t lastMidiProjectionMs_=0;
@@ -18096,7 +18134,10 @@ private:
                     playNextMusic(true);
                 }
             }
-            if(playerPresentationAvailable() && timerTicks_%3==0)emitPlayerState();
+            if(browser_.loaded && timerTicks_%3==0)emitPlayerState();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            else if(nativePlayerWindow_&&nativePlayerWindow_->ready()&&timerTicks_%3==0)emitPlayerState();
+#endif
         }
         // Only UI/status publication depends on a ready presentation.
         // Native mixer and owned editors do not require WebView startup.

@@ -106,13 +106,13 @@ public:
             menu.addItem(1,"Open mixer (.smix)…");
             menu.addItem(2,"Save mixer (.smix)…");
             menu.addSeparator();menu.addSectionHeader("Native auxiliary tools");
-            menu.addItem(3,"Performance Monitor");menu.addItem(4,"ArSon SoundPad");menu.addItem(5,"ArSon Player");
+            menu.addItem(3,"Performance Monitor");menu.addItem(4,"ArSon SoundPad");menu.addItem(5,"ArSon Player");menu.addItem(6,"MIDI & Control Surfaces");
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&file),
                 [safe=juce::Component::SafePointer<NativeMixerHostSurface>(this)](int result){
-                    if(!safe||!safe->nativeActive()||!safe->dispatchFile||result<1||result>5)return;
+                    if(!safe||!safe->nativeActive()||!safe->dispatchFile||result<1||result>6)return;
                     auto action=std::make_unique<juce::DynamicObject>();
                     if(result<=2)action->setProperty("action",result==1?"nativeMixerFileOpen":"nativeMixerFileSave");
-                    else action->setProperty("action",result==3?"nativeAuxPerformance":result==4?"nativeAuxSoundPad":"nativeAuxPlayer");
+                    else action->setProperty("action",result==3?"nativeAuxPerformance":result==4?"nativeAuxSoundPad":result==5?"nativeAuxPlayer":"nativeAuxMidi");
                     safe->dispatchFile(juce::var(action.release()));
                 });
         };
