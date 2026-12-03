@@ -15,8 +15,7 @@ namespace armix::vst {
 // CONTROL creates and services workers; AUDIO alone owns host_, transition
 // and PCM. The generation pointer is published once and acknowledged before
 // the previous mapping can be destroyed. No refcount or OS wait on AUDIO.
-// Do not admit into ordinary user sessions until editor/automation/state
-// transactions are wired to the existing accepted-state authority.
+// Mixer admission and editor/state transactions use the accepted graph.
 class RuntimeVst3GraphProcessor final : public juce::AudioPluginInstance,
                                         public mixer::RealtimeNativeFxControl {
 public:

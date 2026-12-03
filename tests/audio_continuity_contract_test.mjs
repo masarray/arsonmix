@@ -1322,7 +1322,7 @@ test('same verified device format change stages retained FX through existing own
  assert.match(wasapi,/pendingLiveApplyLease_\.emplace\(std::move\(applying\)\)/);
  assert.doesNotMatch(wasapi,/openSelectedAudioDevice|closeAudioDevice|createPluginInstance/);
  const panel=main.split('void showAsioControlPanel(')[1].split('void chooseStudioBackup()')[0];
- assert.match(panel,/if\(sameDriver&&LiveAudioEngine::qualifiedRuntimeVst3Enabled\(\)\)/);
+ assert.match(panel,/if\(sameDriver&&LiveAudioEngine::runtimeVst3IsolationRequired\(\)\)/);
  assert.match(panel,/finishPanel\(failure.isEmpty\(\)&&ownsBinding,ownsBinding\)/);
  assert.match(panel,/pendingLiveApplyLease_\.emplace\(std::move\(lease\)\)/);
  assert.match(panel,/retokenOfflineSecondaryIntent\(intent,streamEpoch,epoch\)/);

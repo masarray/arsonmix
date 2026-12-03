@@ -461,6 +461,9 @@ public:
                         return label+": invalid isolated routing owner";
                     ++insertCount;continue;
                 }
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+                return label+": VST3 requires a prepared isolated worker";
+#else
                 if(!(sampleRate>0.0) || deviceFrames<=0)
                     return "Audio device sample rate or buffer size is invalid";
                 auto* fmt=formats.getFormat(0);
@@ -505,6 +508,7 @@ public:
                        next->prepared->insertInstanceId(lane,slot),true))
                     return label+": cannot restore plugin bypass";
                 ++insertCount;
+#endif
             }
         }
         const auto epochAtPublish=deviceEpoch_.load(std::memory_order_acquire);
@@ -1389,6 +1393,10 @@ public:
         const char* error="NATIVE_GRAPH_NOT_READY";
         std::uint64_t sourceTicket=0;
     };
+    int m4AppendSlot(int lane,std::uint64_t ep,std::uint64_t rev) const {
+        const auto* graph=publisher_.controlPrepared(ep,rev);
+        return graph?graph->insertsOn(lane):-1;
+    }
     bool qualifiedM4InsertCurrent(int lane,int slot,std::uint64_t ep,std::uint64_t rev,
             const FxSelection& selected) const {
         if(channelIdPhysicalPcmActive()||nativeControlDirty_||

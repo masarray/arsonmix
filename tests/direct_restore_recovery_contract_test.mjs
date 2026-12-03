@@ -196,7 +196,7 @@ test('a held primary render defers even device and FX diagnostic readback',()=>{
 
  test('isolated offline recovery stages workers before publication and retains newest workspace authority',()=>{
   const service=main.slice(main.indexOf('void serviceRetainedOfflineRecovery()'),main.indexOf('void serviceAsioMixerRestart()'));
-  assert.match(service,/vendor&&\(!LiveAudioEngine::qualifiedRuntimeVst3Enabled\(\)\|\|vendorSafeRecoveryActive\(\)\)/);
+  assert.match(service,/vendor&&\(!LiveAudioEngine::runtimeVst3IsolationRequired\(\)\|\|vendorSafeRecoveryActive\(\)\)/);
   assert.ok(service.indexOf('Binding::apply(preflight')<service.indexOf('mixerSessionWorker_.rackArchive('));
   assert.match(service,/job->batch.stage\(job->doc,job->states/);
   assert.match(service,/currentWorkspace.workspaceToken\(\)!=token\|\|currentWorkspace.revision\(\)!=revision/);

@@ -1,4 +1,21 @@
-# Runtime VST3 fault boundary — transport milestone (NOT product integration)
+# Runtime VST3 fault boundary
+
+## Windows mixer admission
+
+The mixer now requires an isolated worker for third-party VST3 on Windows.
+The production host has no environment switch back to in-process DSP. Current
+ChannelId, M4 compatibility and CH1 catalog insert commands share the existing
+asynchronous worker admission and canonical graph. Session, rack and legacy
+preset paths must supply a prepared worker before vendor publication. A failed
+admission preserves the current graph.
+
+A worker hang can affect its insert, but cannot wait on or seize the mixer
+callback. Unknown vendor inserts retain the existing per-insert silence fallback
+until the worker recovers or the operator enables bypass. The proxy reports the
+transport and vendor delay on the affected rack. Native FX remain in-process.
+This boundary does not handle an ASIO driver that hangs independently of a VST3.
+
+The following entries record earlier milestones and their status at the time.
 
 The production mixer still calls third-party VST3 in its primary callback. A permanently blocked vendor call cannot be safely interrupted by a thread watchdog. This draft adds a real two-slot, fixed-capacity shared PCM transport with an independent host-side dry history and sequence-exact receipts. The host never waits on a worker, and no worker writes the host's callback buffers.
 
