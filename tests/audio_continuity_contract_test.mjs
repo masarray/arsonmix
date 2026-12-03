@@ -1119,7 +1119,7 @@ test('logical external NONE uses one existing PCM target and never requires glob
  assert.ok(clear.indexOf('nativePublisher_.setExternalOutput')<clear.indexOf('++logicalOutputRevision_'));
  assert.doesNotMatch(clear,/nativePublisher_\.commit|JuceActivePortSnapshot|setOutputMuted|disarmSecondary|allOutputsDisarmed\(/);
  const host=engine.split('NativeBusResult editNativeLogicalOutput(')[1].split('NativeBusResult editNativeLogicalInput(')[0];
- assert.ok(host.indexOf('clearExternalLogicalOutput(')<host.indexOf('if(!allOutputsDisarmed()'));
+ assert.ok(host.indexOf('clearExternalLogicalOutput(')<host.indexOf('if(!disarmed&&!local)'));
  assert.match(host,/edit\.operation==Op::clear&&dryRoutingLab_\.externalLogicalOutputChannel/);
  assert.ok(host.indexOf('clearExternalLogicalOutput(')<host.indexOf('JuceActivePortSnapshot'));
  for(const [action,next,output] of [['routingLogicalInputEdit','routingLogicalOutputEdit',false],['routingLogicalOutputEdit','routingNativeSourcePatch',true]]){
@@ -1135,9 +1135,9 @@ test('logical output UI exposes live definitions and external clear; physical ed
  assert.match(ui,/operation==="CLEAR"&&[\s\S]*?r\.role==="EXTERNAL"/);
  assert.match(ui,/channel\.disabled=pending/);
  assert.match(ui,/buttons\.CLEAR\.disabled=pending\|\|\(!muted\(next\)&&!externalClear\(next,"CLEAR"\)\)/);
- assert.match(ui,/\(definitionOnly\(operation\)\|\|muted\(hardware\)\|\|externalClear\(hardware,operation\)\)/);
+ assert.match(ui,/\(definitionOnly\(operation\)\|\|muted\(hardware\)\|\|externalClear\(hardware,operation\)\|\|localExternal\(hardware,operation\)\)/);
  assert.match(ui,/buttons\.RENAME\.disabled=pending\|\|!p/);
- assert.match(ui,/buttons\.BIND\.disabled=locked/);
+ assert.match(ui,/buttons\.BIND\.disabled=locked\("BIND"\)/);
  assert.match(ui,/if\(before!==draft\(\)\|\|!current\(\)\)return/);
  assert.match(ui,/disconnect\?"Clear output":"Apply output"/);
 });
@@ -1408,9 +1408,26 @@ test('logical output definitions precede mute and device inventory and preserve 
  const lab=read('src/LiveDryRoutingLab.h');
  const host=engine.split('NativeBusResult editNativeLogicalOutput(')[1].split('NativeBusResult editNativeLogicalInput(')[0];
  const definition=host.indexOf('editNativeLogicalOutputDefinition(');
- assert.ok(definition>=0&&definition<host.indexOf('if(!allOutputsDisarmed()')&&definition<host.indexOf('JuceActivePortSnapshot'));
+ assert.ok(definition>=0&&definition<host.indexOf('if(!disarmed&&!local)')&&definition<host.indexOf('JuceActivePortSnapshot'));
  const path=lab.split('NativeBusResult editNativeLogicalOutputDefinition(')[1].split('NativeBusResult clearExternalLogicalOutput(')[0];
  assert.match(path,/P\.editDefinition|P::editDefinition/);
  assert.match(path,/\+\+logicalOutputRevision_/);
  assert.doesNotMatch(path,/nativePublisher_\.commit|setExternalOutput\(|setOutputMuted\(|JuceActivePortSnapshot|RealtimeRenderPermit|sleep\(/);
+});
+
+test('single external logical target edits reuse existing PCM without reauthorizing unrelated routes',()=>{
+ const lab=read('src/LiveDryRoutingLab.h');
+ const method=lab.split('NativeBusResult editNativeLogicalOutput(')[1].split('NativeBusResult setNativePrimaryOutput(')[0];
+ const local=method.split('if(local){')[1].split('}else if(graphChanged){')[0];
+ assert.match(local,/auto amended=externalOutputAssignments_/);
+ assert.match(local,/std::erase\(verified,target.value\)/);
+ assert.match(local,/canRestoreExternalOutput/);
+ assert.match(local,/nativePublisher_\.setExternalOutput\(ep,rev,target,left,right,pins.outputCount\)/);
+ assert.doesNotMatch(local,/nativePublisher_\.commit|reuseRevision|setOutputMuted|sleep\(/);
+ assert.match(method,/\(!outputsDisarmed&&!local\)/);
+ const eligible=lab.split('bool localLogicalOutputEdit(')[1].split('NativeBusResult editNativeLogicalOutput(')[0];
+ assert.match(eligible,/ref.role!=Role::external\|\|\+\+count>1/);
+ const host=engine.split('NativeBusResult editNativeLogicalOutput(')[1].split('NativeBusResult editNativeLogicalInput(')[0];
+ assert.match(host,/if\(driverReadbackBlocked_\|\|deviceManager_/);
+ assert.match(host,/nativeBusPatchAwaitingCallback\(\)/);
 });

@@ -3678,14 +3678,21 @@ public:
             if(!acceptedMixerBinding_||acceptedMixerBinding_->backend!="ASIO")return fail;
             return dryRoutingLab_.editNativeLogicalOutputDefinition(ep,rev,roster,logical,std::move(edit));
         }
-        if(deviceManager_.getCurrentAudioDeviceType()!="ASIO")return fail;
+        if(!acceptedMixerBinding_||acceptedMixerBinding_->backend!="ASIO")return fail;
         // A confirmed external disconnect cannot energize any pin. Use the
         // same target slot as physical NONE without touching the driver.
         using Op=armix::session::LogicalOutputProjection::Operation;
         if(edit.operation==Op::clear&&dryRoutingLab_.externalLogicalOutputChannel({edit.channel}))
             return dryRoutingLab_.clearExternalLogicalOutput(ep,rev,roster,logical,edit.channel,edit.confirmed);
+        const bool local=dryRoutingLab_.localLogicalOutputEdit(edit);
+        const bool disarmed=allOutputsDisarmed()&&!wantsMainContinuation();
         fail.error="LOGICAL_OUTPUT_MUTE_MAIN_AND_STREAM";
-        if(!allOutputsDisarmed()||wantsMainContinuation())return fail;
+        if(!disarmed&&!local)return fail;
+        // A hung driver is not an inventory source. NONE above still needs
+        // no readback. New output pins require the same bus proof as direct OUT.
+        fail.error="LOGICAL_OUTPUT_DEVICE_READBACK_UNAVAILABLE";
+        if(driverReadbackBlocked_||deviceManager_.getCurrentAudioDeviceType()!="ASIO"||
+           (local&&edit.operation!=Op::unbind&&dryRoutingLab_.nativeBusPatchAwaitingCallback()))return fail;
         try{
             auto* device=deviceManager_.getCurrentAudioDevice();
             armix::device::JuceActivePortSnapshot pins;
@@ -3695,8 +3702,10 @@ public:
             const auto live=readMixerBinding(*device);
             if(!armix::session::MixerDeviceBindingPolicy::sameBinding(*acceptedMixerBinding_,live)||
                acceptedMixerBinding_->outputNames!=live.outputNames||deviceManager_.getCurrentAudioDevice()!=device||
-               !dryRoutingLab_.matchesSessionDevice(pins)||!allOutputsDisarmed())return fail;
-            return dryRoutingLab_.editNativeLogicalOutput(ep,rev,roster,logical,std::move(edit),pins,true);
+               !dryRoutingLab_.matchesSessionDevice(pins)||
+               (!local&&(!allOutputsDisarmed()||wantsMainContinuation()))||
+               driverReadbackBlocked_)return fail;
+            return dryRoutingLab_.editNativeLogicalOutput(ep,rev,roster,logical,std::move(edit),pins,disarmed);
         }catch(...){fail.error="LOGICAL_OUTPUT_PUBLICATION_EXCEPTION";return fail;}
     }
     LiveDryRoutingLab::NativeBusResult editNativeLogicalInput(std::uint64_t ep,std::uint64_t rev,

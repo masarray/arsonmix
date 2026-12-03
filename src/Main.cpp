@@ -13766,7 +13766,11 @@ private:
             if(valid){
                 acceptedControlRequests_.add(request);
                 if(acceptedControlRequests_.size()>512)acceptedControlRequests_.remove(0);
-                result=engine_.editNativeLogicalOutput(ep,rev,roster,logical,std::move(edit));
+                // Serialize CONTROL ownership across vendor inventory reads.
+                // A reentrant driver message loop must not start another
+                // device or topology transaction before this publication.
+                auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::secondaryOutput);
+                if(lease)result=engine_.editNativeLogicalOutput(ep,rev,roster,logical,std::move(edit));
             }
             auto ack=std::make_unique<juce::DynamicObject>();
             ack->setProperty("requestId",request);ack->setProperty("ok",valid&&result.accepted);
