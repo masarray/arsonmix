@@ -82,7 +82,7 @@ struct Harness {
         const auto report=publisher.commit(roster,request,0,epoch,epoch,true);
         assert(report.ok()&&report.revision==1);
     }
-    bool render(int activePorts=8,DynamicProgrammeTap* programme=nullptr,int quantum=frames) {
+    bool render(int activePorts=8,DynamicProgrammeTap* programme=nullptr,int quantum=frames,bool missingMonitor=false) {
         auto fx=[this](ChannelId id,float* l,float* r,int n) noexcept {
             // Native insert once per BLOCK, even with MAIN+EXTERNAL fan-out.
             if(id==busA) {
@@ -96,9 +96,9 @@ struct Harness {
         };
         return publisher.render(epoch,inputPointers.data(),4,
             output[0].data(),output[1].data(),quantum,false,fx,
-            monitor.value?output[6].data():nullptr,
-            monitor.value?output[7].data():nullptr,{},{},{},
-            outputPointers.data(),activePorts,{},0,nullptr,nullptr,false,nullptr,0,programme);
+            monitor.value&&!missingMonitor?output[6].data():nullptr,
+            monitor.value&&!missingMonitor?output[7].data():nullptr,{},{},{},
+            outputPointers.data(),activePorts,{},0,nullptr,nullptr,missingMonitor,nullptr,0,programme);
     }
 };
 static void verifyDisconnectedZeroDelayTapThenWake() {
@@ -792,7 +792,38 @@ static void verifyWholeCallbackProgramme() {
     assert(dormant.callsA==0&&dormant.callsB==0);
     std::puts("WHOLE_CALLBACK_PROGRAMME_PCM_PASS");
 }
+static void verifyMissingMonitorAndReadbackRecovery() {
+    Harness h(false,true,true);
+    assert(h.publisher.setExternalOutput(h.epoch,1,h.busA,2,3,8));
+    const std::array<DynamicSourcePatch,2> swap{{{h.voice,2,3,true},{h.music,0,1,true}}};
+    assert(h.publisher.setPhysicalSources(h.epoch,1,swap));
+    assert(h.render());
+    const auto ticket=h.publisher.appliedPhysicalSourceTicket(h.epoch,1,h.voice);
+    assert(ticket!=0);
+    DynamicProgrammeTap tap;tap.requested=h.busA;
+    h.outputPointers[7]=nullptr;
+    assert(h.render(8,&tap,64,true));
+    assert(near(h.output[6].back(),0.f)&&near(h.output[0].back(),.89f));
+    assert(near(h.output[2].back(),.14f)&&near(tap.left().back(),.14f));
+    h.outputPointers[7]=h.output[7].data();
+    assert(h.render());
+    assert(near(h.output[6].front(),.75f/64)&&near(h.output[6].back(),.75f));
+    h.inputPointers[3]=nullptr;
+    assert(h.render(8,&tap));
+    assert(h.publisher.requestedPhysicalSourceTicket(h.epoch,1,h.voice)==ticket);
+    assert(h.publisher.appliedPhysicalSourceTicket(h.epoch,1,h.voice)==0);
+    assert(near(tap.left().back(),0.f)&&near(h.output[0].back(),.75f));
+    h.inputPointers[3]=h.input[3].data();
+    assert(h.render(0,nullptr,64,true));
+    assert(h.publisher.appliedPhysicalSourceTicket(h.epoch,1,h.voice)==ticket);
+    assert(h.publisher.appliedExternalOutput(h.epoch,1,h.busA).first==-1);
+    assert(h.render());
+    assert(near(h.output[2].front(),.14f/64)&&near(h.output[2].back(),.14f));
+    std::puts("MONITOR_AND_PHYSICAL_READBACK_RECOVERY_PASS");
+}
+
 int main() {
+    verifyMissingMonitorAndReadbackRecovery();
     verifyWholeCallbackProgramme();
     verifyIndependentProgrammeTap();
     verifyAssignBeforeSourceAndRestore();

@@ -1730,13 +1730,22 @@ public:
                 outputL[f]=mono;outputR[f]=mono;
             }
         }
-        if(monitorL)copySink(monitor_,monitorL,monitorR);
-        else if(retiming&&monitor_!=notScheduled&&!sinkDelays_.empty()){
-            auto& delay=sinkDelays_[monitor_];
-            if(lanes_[monitor_].enabled&&lanes_[monitor_].slot<renderOrder_.size()){
-                const auto* l=scratch_.data()+lanes_[monitor_].slot*2*block;
-                delay.advanceHistory(l,l+block,frames);
-            }else delay.advanceSilence(frames);
+        if(monitorL){
+            copySink(monitor_,monitorL,monitorR);
+            for(int f=0;f<frames&&monitorReturnRemaining_>0;++f){
+                const auto gain=1.f-static_cast<float>(--monitorReturnRemaining_)/
+                    armix::dsp::RealtimeSlew64::samples;
+                monitorL[f]*=gain;monitorR[f]*=gain;
+            }
+        }else if(monitor_!=notScheduled){
+            monitorReturnRemaining_=armix::dsp::RealtimeSlew64::samples;
+            if(!sinkDelays_.empty()){
+                auto& delay=sinkDelays_[monitor_];
+                if(lanes_[monitor_].enabled&&lanes_[monitor_].slot<renderOrder_.size()){
+                    const auto* l=scratch_.data()+lanes_[monitor_].slot*2*block;
+                    delay.advanceHistory(l,l+block,frames);
+                }else delay.advanceSilence(frames);
+            }
         }
         // External hardware taps consume the SAME post-FX/post-fader scratch.
         // All input reads and native plugin calls are already complete. The
@@ -1853,10 +1862,13 @@ public:
                     std::memory_order_release);
             }
         }
-        if(retiming&&(!hardwareOutputs||!hardwareOutputCount)){
+        if(!hardwareOutputs||!hardwareOutputCount){
             // A disconnected/unmapped hardware tap must not hold a retime
             // receipt hostage or retain stale samples for a later re-arm.
             for(const auto i:renderOrder_){
+                externalFades_[i]={};
+                externalAppliedTargets_[i].store(noExternal,std::memory_order_release);
+                if(externalDelays_.empty())continue;
                 auto& delay=externalDelays_[i];
                 if(!delay.active())continue;
                 const auto* l=scratch_.data()+lanes_[i].slot*2*block;
@@ -1883,6 +1895,8 @@ public:
                    (!lane.inputStereo||(b>=0&&b<physicalCount&&physical[b]))&&
                    !fade.remaining&&fade.current==pair)
                     sourceAppliedTargets_[i].store(target,std::memory_order_release);
+                else
+                    sourceAppliedTargets_[i].store(0,std::memory_order_release);
             }
             auto& t=channelTargets_[i];
             if(t.retireObserved&&t.retireGain==0.f&&
@@ -2070,6 +2084,7 @@ private:
     std::unique_ptr<std::atomic<std::uint32_t>[]> externalTargets_;
     std::unique_ptr<std::atomic<std::uint32_t>[]> externalAppliedTargets_;
     std::unique_ptr<ExternalFade[]> externalFades_;
+    int monitorReturnRemaining_=0;
     std::size_t main_=notScheduled,monitor_=notScheduled;
     bool mainMonoAfterFx_=false;
     int capacity_=0,physicalInputs_=0;

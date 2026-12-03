@@ -5439,17 +5439,27 @@ public:
         float* monitorR=nullptr;
         const int monitorLeft=channelIdRender?nativePin(native,2):
             snapshot->prepared->monitorOutputLeft();
+        bool missingNativeMonitor=false;
         if(channelIdRender?monitorLeft>=0:snapshot->prepared->monitorEnabled()) {
             const int l=monitorLeft;
             const int r=channelIdRender?nativePin(native,3):snapshot->prepared->monitorOutputRight();
             if(l<0||r<0||l>=outputCount||r>=outputCount||
                l==r||l==outLeft||l==outRight||r==outLeft||r==outRight||
-               !outputs[l]||!outputs[r]) {
+               (outputs[l]&&(outputs[l]==mainL||outputs[l]==mainR||outputs[l]==outputs[r]))||
+               (outputs[r]&&(outputs[r]==mainL||outputs[r]==mainR))){
                 topologyFault_.store(true,std::memory_order_release);
                 silence();return true;
             }
-            monitorL=outputs[l];monitorR=outputs[r];
-            if(actualMonitorPair)*actualMonitorPair={{l,r}};
+            if(!outputs[l]||!outputs[r]){
+                if(!channelIdRender){
+                    topologyFault_.store(true,std::memory_order_release);
+                    silence();return true;
+                }
+                missingNativeMonitor=true;
+            }else{
+                monitorL=outputs[l];monitorR=outputs[r];
+                if(actualMonitorPair)*actualMonitorPair={{l,r}};
+            }
         }
         // Return the callback indices from THIS leased prepared graph.
         // The post-render FX transition and meters must not re-read a
@@ -5561,8 +5571,8 @@ public:
                      meterOnly?0:outputCount,{},
                      privateCueAllowed&&!splitMain&&!masterMuted&&monitorL&&monitorR?native:0,
                      &sliceRevision,&sliceMeterCount,
-                     !splitMain&&!monitorL&&nativePin(native,2)<0&&nativePin(native,3)<0&&
-                         (native&nativeDormantMonitorBit)!=0,
+                     missingNativeMonitor||(!splitMain&&!monitorL&&nativePin(native,2)<0&&
+                         nativePin(native,3)<0&&(native&nativeDormantMonitorBit)!=0),
                      nullptr,privateCueAllowed&&!masterMuted&&monitorL&&monitorR?native:0,
                      captureProgramme?programme->slice():nullptr,&*nativeCallback);
                 if(processed) {
