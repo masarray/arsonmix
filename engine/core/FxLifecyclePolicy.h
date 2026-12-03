@@ -33,10 +33,15 @@ constexpr FxRenderAction chooseFxRenderAction(FxIdleCapability capability,
 }
 // Untrusted PCM boundary. Inspect exponent bits so fast-math/FTZ cannot
 // optimize away detection of NaN or infinity. Finite subnormals are valid.
+constexpr bool finitePcmSample(float sample) noexcept {
+    return (std::bit_cast<std::uint32_t>(sample)&0x7f800000u)!=0x7f800000u;
+}
+constexpr float finitePcmOrZero(float sample) noexcept {
+    return finitePcmSample(sample)?sample:0.f;
+}
 inline bool finiteStereo(const float* l,const float* r,int n) noexcept {
     for(int i=0;i<n;++i)
-        if((std::bit_cast<std::uint32_t>(l[i])&0x7f800000u)==0x7f800000u||
-           (std::bit_cast<std::uint32_t>(r[i])&0x7f800000u)==0x7f800000u)return false;
+        if(!finitePcmSample(l[i])||!finitePcmSample(r[i]))return false;
     return true;
 }
 // Sampled diagnostic evidence only. Never grant sleep from this observation.

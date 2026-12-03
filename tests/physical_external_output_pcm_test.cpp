@@ -9,6 +9,7 @@
 #include "../engine/core/NativeOutputTransition.h"
 #include "../engine/device/LogicalOutputRegistry.h"
 #include <array>
+#include <bit>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -33,7 +34,7 @@ struct Harness {
     DynamicNativeSessionPublisher publisher;
     DynamicChannelRoster roster;
     DynamicGraphRequest request;
-    ChannelId voice{},music{},busA{},busB{},main{};
+    ChannelId voice{},music{},busA{},busB{},main{},monitor{};
     std::array<std::array<float,frames>,4> input{};
     std::array<std::array<float,frames>,8> output{};
     std::array<const float*,4> inputPointers{};
@@ -41,7 +42,7 @@ struct Harness {
     int callsA=0,callsB=0;
     std::uint64_t epoch=9157,revision=1;
 
-    Harness(bool sourceOnly=false,bool withSources=true) {
+    Harness(bool sourceOnly=false,bool withSources=true,bool withMonitor=false) {
         const std::array<ChannelEdit,5> create{
             add(0,ChannelRole::input,"VOICE"),
             add(1,ChannelRole::input,"MUSIC"),
@@ -61,6 +62,15 @@ struct Harness {
             };
             result=roster.edit(1,links);assert(result.ok());
         }
+        if(withMonitor) {
+            const auto made=roster.edit(roster.revision(),
+                std::array{add(5,ChannelRole::monitor,"MONITOR")});
+            assert(made.ok());
+            monitor=made.createdIds[0];
+            ChannelEdit send;send.kind=ChannelEdit::Kind::addSendReference;
+            send.id=busB;send.target=monitor;send.value=1.f;
+            assert(roster.edit(roster.revision(),std::array{send}).ok());
+        }
         request.physicalInputs=4;request.maxFrames=frames;
         if(withSources)request.sources={{voice,0,1,true},{music,2,3,true}};
         for(int s=0;s<frames;++s){
@@ -72,7 +82,7 @@ struct Harness {
         const auto report=publisher.commit(roster,request,0,epoch,epoch,true);
         assert(report.ok()&&report.revision==1);
     }
-    bool render(int activePorts=8,DynamicProgrammeTap* programme=nullptr) {
+    bool render(int activePorts=8,DynamicProgrammeTap* programme=nullptr,int quantum=frames) {
         auto fx=[this](ChannelId id,float* l,float* r,int n) noexcept {
             // Native insert once per BLOCK, even with MAIN+EXTERNAL fan-out.
             if(id==busA) {
@@ -85,8 +95,9 @@ struct Harness {
             }
         };
         return publisher.render(epoch,inputPointers.data(),4,
-            output[0].data(),output[1].data(),frames,false,fx,
-            nullptr,nullptr,{},{},{},
+            output[0].data(),output[1].data(),quantum,false,fx,
+            monitor.value?output[6].data():nullptr,
+            monitor.value?output[7].data():nullptr,{},{},{},
             outputPointers.data(),activePorts,{},0,nullptr,nullptr,false,nullptr,0,programme);
     }
 };
@@ -341,6 +352,88 @@ static void verifyCrossExternalAliasFailsClosedAndRecovers() {
     assert(near(h.output[4][63],.21f)&&near(h.output[5][63],.12f));
     assert(near(h.output[0][63],.71f)&&near(h.output[1][63],.32f));
 }
+static void verifyMissingExternalPinStaysLocal() {
+    Harness h(false,true,true);
+    assert(h.publisher.setExternalOutput(h.epoch,1,h.busA,2,3,8));
+    assert(h.publisher.setExternalOutput(h.epoch,1,h.busB,4,5,8));
+    DynamicProgrammeBlock stream;
+    stream.requested=h.busB;
+    const auto render=[&] {
+        assert(stream.begin(h.epoch,Harness::frames));
+        assert(h.render(8,stream.slice()));
+        assert(stream.append(0,Harness::frames,h.epoch,1)&&stream.finish(h.epoch));
+        for(int f=0;f<Harness::frames;++f) {
+            assert(near(h.output[0][f],.71f)&&near(h.output[1][f],.32f));
+            assert(near(h.output[6][f],.21f)&&near(h.output[7][f],.12f));
+            assert(near(stream.pcm()[0][f],.21f)&&near(stream.pcm()[1][f],.12f));
+        }
+    };
+    render();
+    for(int missing:{2,3}) {
+        h.outputPointers[missing]=nullptr;
+        for(int i=0;i<16;++i) {
+            render();
+            for(int f=0;f<Harness::frames;++f) {
+                assert(near(h.output[5-missing][f],0.f));
+                assert(near(h.output[4][f],.21f)&&near(h.output[5][f],.12f));
+            }
+            assert(h.publisher.externalOutput(h.epoch,1,h.busA).first==2);
+            assert(h.publisher.appliedExternalOutput(h.epoch,1,h.busA).first==-1);
+            assert(h.publisher.appliedExternalOutput(h.epoch,1,h.busB).first==4);
+        }
+        h.outputPointers[missing]=h.output[missing].data();
+        render();
+        assert(near(h.output[2][0],.50f/64)&&near(h.output[3][0],.20f/64));
+        assert(near(h.output[2].back(),.50f)&&near(h.output[3].back(),.20f));
+        assert(h.publisher.appliedExternalOutput(h.epoch,1,h.busA).first==2);
+    }
+    // A verified pin can also disappear from the active ordinal span.
+    Harness shorter;
+    assert(shorter.publisher.setExternalOutput(shorter.epoch,1,shorter.busA,6,7,8));
+    assert(shorter.render(8)&&shorter.render(7));
+    assert(shorter.publisher.appliedExternalOutput(shorter.epoch,1,shorter.busA).first==-1);
+    assert(near(shorter.output[6].back(),0.f)&&near(shorter.output[0].back(),.71f));
+    // Lose the new pair halfway through a patch to a different amplifier.
+    Harness moving;
+    assert(moving.publisher.setExternalOutput(moving.epoch,1,moving.busA,2,3,8));
+    assert(moving.render());
+    assert(moving.publisher.setExternalOutput(moving.epoch,1,moving.busA,4,5,8));
+    assert(moving.render(8,nullptr,32));
+    moving.outputPointers[5]=nullptr;
+    assert(moving.render(8,nullptr,32));
+    assert(near(moving.output[4][31],0.f)&&near(moving.output[2][31],0.f));
+    assert(near(moving.output[0][31],.71f));
+    assert(moving.publisher.appliedExternalOutput(moving.epoch,1,moving.busA).first==-1);
+    moving.outputPointers[5]=moving.output[5].data();
+    assert(moving.render());
+    assert(near(moving.output[4][0],.50f/64)&&near(moving.output[5].back(),.20f));
+    std::puts("MISSING_EXTERNAL_PAIR_LOCAL_RECOVERY_MAIN_MONITOR_PROGRAMME_PCM_PASS");
+}
+
+static void verifyNonFiniteCaptureStaysLocal() {
+    Harness h(false,true,true);
+    assert(h.publisher.setExternalOutput(h.epoch,1,h.busA,2,3,8));
+    assert(h.publisher.setExternalOutput(h.epoch,1,h.busB,4,5,8));
+    DynamicProgrammeTap stream;
+    stream.requested=h.busA;
+    assert(h.render());
+    h.input[0][17]=std::bit_cast<float>(std::uint32_t{0x7fc00000}); // NaN
+    h.input[1][31]=std::bit_cast<float>(std::uint32_t{0x7f800000}); // +Inf
+    h.input[0][47]=std::bit_cast<float>(std::uint32_t{0xff800000}); // -Inf
+    assert(h.render(8,&stream));
+    for(int f=0;f<Harness::frames;++f) {
+        const auto voiceL=f==17||f==47?0.f:.50f;
+        const auto voiceR=f==31?0.f:.20f;
+        assert(near(h.output[0][f],voiceL+.21f)&&near(h.output[1][f],voiceR+.12f));
+        assert(near(h.output[2][f],voiceL)&&near(h.output[3][f],voiceR));
+        assert(near(h.output[4][f],.21f)&&near(h.output[5][f],.12f));
+        assert(near(h.output[6][f],.21f)&&near(h.output[7][f],.12f));
+        assert(near(stream.left()[f],voiceL)&&near(stream.right()[f],voiceR));
+    }
+    assert(std::bit_cast<std::uint32_t>(h.input[0][17])==0x7fc00000);
+    std::puts("CAPTURE_NAN_INF_SAMPLE_CONTAINMENT_ALL_SINKS_PCM_PASS");
+}
+
 static void verifyCurrentEpochRejectedQuantumRevokesPhysicalReadback() {
     Harness h;
     assert(h.publisher.setExternalOutput(h.epoch,1,h.busA,2,3,8));
@@ -715,6 +808,8 @@ int main() {
     verifyFailClosedAllPhysicalOutputBuffers();
     verifyAliasedCallbackPinFailsClosed();
     verifyCrossExternalAliasFailsClosedAndRecovers();
+    verifyMissingExternalPinStaysLocal();
+    verifyNonFiniteCaptureStaysLocal();
     verifyCurrentEpochRejectedQuantumRevokesPhysicalReadback();
     verifyMainOnlyMuteAndAllOutputFxTransitions();
     verifySourceOnlyAndSharedSums();

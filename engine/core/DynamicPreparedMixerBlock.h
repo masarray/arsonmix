@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "DynamicChannelRoster.h"
+#include "FxLifecyclePolicy.h"
 #include "AutoDuckerKeyContext.h"
 #include "RealtimeSlew64.h"
 #include "StereoLatencyDelay.h"
@@ -1555,12 +1556,12 @@ public:
                 auto* const physicalDelay=!physicalDelays_.empty() && physicalDelays_[i].active()?
                     &physicalDelays_[i]:nullptr;
                 for(int f=0;f<frames;++f) {
-                    float vl=oldL?oldL[f]:0.f,vr=oldR?oldR[f]:0.f;
+                    float vl=oldL?armix::rt::finitePcmOrZero(oldL[f]):0.f,vr=oldR?armix::rt::finitePcmOrZero(oldR[f]):0.f;
                     if(fade.remaining>0) {
                         const float alpha=1.f-static_cast<float>(fade.remaining-1)/
                             static_cast<float>(armix::dsp::RealtimeSlew64::samples);
-                        vl+=((newL?newL[f]:0.f)-vl)*alpha;
-                        vr+=((newR?newR[f]:0.f)-vr)*alpha;
+                        vl+=((newL?armix::rt::finitePcmOrZero(newL[f]):0.f)-vl)*alpha;
+                        vr+=((newR?armix::rt::finitePcmOrZero(newR[f]):0.f)-vr)*alpha;
                         if(--fade.remaining==0){fade.current=fade.next;oldL=newL;oldR=newR;}
                     }
                     if(physicalDelay)physicalDelay->process(vl,vr);
@@ -1763,22 +1764,24 @@ public:
                    out!=monitorL && out!=monitorR)
                     std::fill_n(out,frames,0.f);
             }
-            // Validate ALL targets before any sum. A misbehaving callback
-            // exposing aliased hardware pointers fails closed as a whole.
+            const auto physicalOutput=[&](int pin) noexcept -> float* {
+                return pin>=0&&pin<hardwareOutputCount?hardwareOutputs[pin]:nullptr;
+            };
+            const auto reserved=[&](const float* pin) noexcept {
+                return pin&&(pin==outputL||pin==outputR||pin==monitorL||pin==monitorR);
+            };
+            const auto available=[&](std::uint32_t pair) noexcept {
+                return physicalOutput(externalLeft(pair))&&physicalOutput(externalRight(pair));
+            };
+            // Preserve fail-closed behavior for ambiguous output ownership.
+            // A missing backing pin, however, affects only its stereo pair.
             for(const auto i:renderOrder_) {
-                const auto pair=externalBlockTargets_[i]; // one coherent block plan
                 const auto& fading=externalFades_[i];
-                const std::uint32_t targets[3]={pair,fading.current,fading.next};
+                const std::uint32_t targets[3]={externalBlockTargets_[i],fading.current,fading.next};
                 for(const auto target:targets) {
                     const int l=externalLeft(target),r=externalRight(target);
                     if(l<0)continue;
-                    if(r<0 || l>=hardwareOutputCount || r>=hardwareOutputCount ||
-                       l==r || !hardwareOutputs[l] || !hardwareOutputs[r] ||
-                       hardwareOutputs[l]==hardwareOutputs[r] ||
-                       hardwareOutputs[l]==outputL || hardwareOutputs[l]==outputR ||
-                       hardwareOutputs[r]==outputL || hardwareOutputs[r]==outputR ||
-                       hardwareOutputs[l]==monitorL || hardwareOutputs[l]==monitorR ||
-                       hardwareOutputs[r]==monitorL || hardwareOutputs[r]==monitorR)
+                    if(r<0||l==r||reserved(physicalOutput(l))||reserved(physicalOutput(r)))
                         {if(pfl)pfl->reset();return false;}
                 }
             }
@@ -1790,7 +1793,15 @@ public:
                    lane.role!=ChannelRole::group &&
                    lane.role!=ChannelRole::fxReturn)continue;
                 auto& fade=externalFades_[i];
-                const auto wanted=externalBlockTargets_[i]; // same preflighted target
+                const auto assigned=externalBlockTargets_[i];
+                const auto wanted=available(assigned)?assigned:noExternal;
+                // Drop a missing current pair as a unit. A restored pair
+                // fades back from zero with continuously advanced history.
+                if(fade.current!=noExternal&&!available(fade.current)) {
+                    fade.current=noExternal;fade.next=noExternal;fade.remaining=0;
+                }else if(fade.remaining>0&&!available(fade.next)) {
+                    fade.next=noExternal;
+                }
                 if(fade.remaining==0 && fade.current!=wanted) {
                     fade.next=wanted;
                     fade.remaining=armix::dsp::RealtimeSlew64::samples;
