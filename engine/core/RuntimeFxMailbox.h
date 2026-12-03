@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <cmath>
+#include <memory>
+#include <utility>
+#include <type_traits>
+#include "StereoLatencyDelay.h"
+
+namespace armix::vst {
+// Same-build x64 shared-memory ABI. Construct once in the parent before the
+// worker maps it; never reset or recycle a mapping while a worker owns it.
+// The host has exactly one RT caller; the worker has exactly one DSP caller.
+// No pointers, handles, mutexes, allocations or waits cross the PCM boundary.
+template<std::size_t MaxFrames>
+struct RuntimeFxMailbox final {
+    static_assert(MaxFrames>0 && MaxFrames<=8192);
+    static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
+    enum State : std::uint32_t { free, queued, processing, ready, failed };
+    struct alignas(64) Slot final {
+        std::atomic<std::uint32_t> state{free};
+        std::uint32_t frames=0;
+        std::uint64_t sequence=0;
+        // Same slot ownership as PCM; host request tag, worker duration.
+        std::uint64_t profileToken=0,workerNs=0;
+        std::array<float,MaxFrames> left{},right{};
+    };
+    std::array<Slot,2> slots{};
+    // Sticky worker-owned revocation: changed vendor PDC cannot publish wet PCM.
+    std::atomic<std::uint32_t> latencyChanged{0};
+    // CONTROL supervisor or exiting worker revokes this exact generation
+    // before termination. Independent of PCM callbacks and vendor latency.
+    std::atomic<std::uint32_t> workerRevoked{0};
+    bool revoked() const noexcept {
+        return workerRevoked.load(std::memory_order_acquire)!=0||
+               latencyChanged.load(std::memory_order_acquire)!=0;
+    }
+
+    // Worker only. A hung DLL may retain this slot forever, but never owns
+    // the parent PCM buffers. No exception crosses this process boundary.
+    template<class Process>
+    bool tryProcess(Process&& process) noexcept {
+        for(auto& slot:slots) {
+            auto expected=static_cast<std::uint32_t>(queued);
+            if(!slot.state.compare_exchange_strong(expected,processing,
+                    std::memory_order_acquire,std::memory_order_relaxed))continue;
+            bool ok=slot.frames>0 && slot.frames<=MaxFrames && slot.sequence!=0 &&
+                !revoked();
+            if(ok)try {
+                if constexpr(std::is_invocable_r_v<std::uint64_t,Process&,float*,float*,std::uint32_t,std::uint64_t>)
+                    slot.workerNs=process(slot.left.data(),slot.right.data(),slot.frames,slot.profileToken);
+                else {slot.profileToken=0;process(slot.left.data(),slot.right.data(),slot.frames);}
+            }
+            catch(...) {ok=false;}
+            // Central mailbox invariant: a revoked generation cannot issue a
+            // successful receipt, including notifications during vendor DSP.
+            if(revoked())ok=false;
+            slot.state.store(ok?ready:failed,std::memory_order_release);
+            return true;
+        }
+        return false;
+    }
+};
+
+// Parent-only adapter; one fixed quantum of transport latency. Its prepared
+// dry history is private to the parent, not trusted to the worker. Only the
+// previous block's exact receipt may reach output. Late/missing/failed work
+// never blocks the graph. Fallback is a prepared operator/host policy, not
+// automatic permission to bypass a generator, gate or safety processor.
+template<std::size_t MaxFrames>
+class RuntimeFxHost final {
+public:
+    using Mailbox=RuntimeFxMailbox<MaxFrames>;
+    enum class Fallback { silence, alignedDry };
+    enum class Result { priming, wet, fallback, reprepareRequired };
+    enum class Fault : std::uint32_t { none, missedDeadline, workerFailure, invalidPcm, interruptedQuantum, latencyChanged };
+    struct Receipt {Result result;bool submitted;std::uint64_t workerToken=0,workerNs=0;};
+    // CONTROL construction. Reuse the canonical graph delay for vendor PDC;
+    // the transport itself adds exactly one fixed block. No RT allocation.
+    RuntimeFxHost(Mailbox& mailbox,std::uint32_t frames,Fallback fallback,
+                  std::uint32_t vendorLatency=0)
+        : mailbox_(&mailbox),frames_(frames),fallback_(fallback),
+          vendorLatency_(vendorLatency),totalLatency_(preparedLatency(frames,vendorLatency)),
+          invalid_(totalLatency_==0),warmupRemaining_(warmupBlocks()) {
+        if(!invalid_&&fallback_==Fallback::alignedDry){
+            // Only aligned dry needs a private history. Silence-policy
+            // processors never allocate or copy these unused PCM buffers.
+            dry_=std::make_unique<DryHistory>();
+            if(vendorLatency_)vendorDryDelay_.prepare(static_cast<int>(vendorLatency_));
+        }
+    }
+    static constexpr std::uint32_t maxTotalLatency=
+        static_cast<std::uint32_t>(armix::dsp::StereoLatencyDelay::maximumSamples);
+    static constexpr std::uint32_t preparedLatency(std::uint32_t frames,
+                                                    std::uint32_t vendor) noexcept {
+        return frames>0&&frames<=MaxFrames&&frames<=maxTotalLatency&&
+               vendor<=maxTotalLatency-frames?frames+vendor:0;
+    }
+    RuntimeFxHost(const RuntimeFxHost&)=delete;
+    RuntimeFxHost& operator=(const RuntimeFxHost&)=delete;
+    std::uint32_t latencySamples() const noexcept {return totalLatency_;}
+    Fault fault() const noexcept {return fault_.load(std::memory_order_acquire);}
+    // AUDIO boundary only. CONTROL prepares a FRESH worker + mapping and
+    // publishes that owner through the existing graph lifetime mechanism.
+    // Old memory must remain mapped until readers retire; never recycle it.
+    // The private dry timeline continues across the replacement.
+    bool replaceFaultedMailbox(Mailbox& fresh,std::uint32_t vendorLatency=0) noexcept {
+        // A changed vendor latency requires the canonical graph/PDC reprepare.
+        // CONTROL can prepare a replacement while no PCM callbacks occur.
+        // Observe the old generation's revocation before checking the fault;
+        // do not require an extra callback to discard an already dead worker.
+        observeRevocation();
+        if(invalid_||vendorLatency!=vendorLatency_||fault()==Fault::none||&fresh==mailbox_||
+           fresh.revoked())return false;
+        for(auto& slot:fresh.slots)
+            if(slot.state.load(std::memory_order_acquire)!=Mailbox::free)return false;
+        mailbox_=&fresh;sequence_=1;warmupRemaining_=warmupBlocks();
+        fault_.store(Fault::none,std::memory_order_release);
+        return true;
+    }
+    // AUDIO only: an unexpected period interrupts the vendor timeline.
+    // Silence policy has no dry delay history to rebuild. Never accept
+    // any outstanding wet receipt from that generation after this break.
+    bool interruptSilenceTimeline() noexcept {
+        if(invalid_||fallback_!=Fallback::silence)return false;
+        historyValid_=false;
+        fault_.store(Fault::interruptedQuantum,std::memory_order_release);
+        return true;
+    }
+    Receipt render(float* left,float* right,std::uint32_t frames,std::uint64_t profileToken=0) noexcept {
+        if(invalid_||frames!=frames_||sequence_==std::numeric_limits<std::uint64_t>::max()) {
+            invalid_=true;
+            std::fill_n(left,frames,0.f);std::fill_n(right,frames,0.f);
+            return {Result::reprepareRequired,false};
+        }
+        const auto current=historyIndex_;
+        const auto previous=current^1u;
+        if(dry_){
+            std::copy_n(left,frames,(*dry_)[current][0].data());
+            std::copy_n(right,frames,(*dry_)[current][1].data());
+        }
+        // Keep a valid previous receipt owned until current input has been
+        // submitted. The other slot is free; the worker cannot touch READY.
+        // This removes the input->scratch->mailbox copy for silence policy.
+        typename Mailbox::Slot* wetSlot=nullptr;
+        bool validReceipt=false;
+        auto failure=Fault::none;
+        observeRevocation();
+        // Only the parent changes READY/FAILED to FREE. Never steal a
+        // processing slot; cancellation of queued work uses CAS.
+        if(fault()==Fault::none)for(auto& slot:mailbox_->slots) {
+            const auto state=slot.state.load(std::memory_order_acquire);
+            if(state==Mailbox::ready||state==Mailbox::failed) {
+                if(!validReceipt&&state==Mailbox::ready&&sequence_>1&&
+                    slot.sequence==sequence_-1&&slot.frames==frames) {
+                    bool finite=true;
+                    for(std::uint32_t i=0;i<frames;++i)
+                        if(!std::isfinite(slot.left[i])||!std::isfinite(slot.right[i])){finite=false;break;}
+                    if(finite){
+                        validReceipt=true;
+                        // New vendor delay history must fill before wet
+                        // re-entry. Keep aligned dry/silence while feeding.
+                        if(warmupRemaining_)--warmupRemaining_;
+                        else wetSlot=&slot;
+                    }else failure=Fault::invalidPcm;
+                }else if(state==Mailbox::failed&&sequence_>1&&slot.sequence==sequence_-1)
+                    failure=Fault::workerFailure;
+                if(wetSlot!=&slot)slot.state.store(Mailbox::free,std::memory_order_release);
+            }else if(state==Mailbox::queued) {
+                auto expected=static_cast<std::uint32_t>(Mailbox::queued);
+                (void)slot.state.compare_exchange_strong(expected,Mailbox::free,
+                    std::memory_order_acq_rel,std::memory_order_relaxed);
+            }
+        }
+        // The worker may revoke its latency AFTER our initial flag read but
+        // BEFORE publishing READY/FAILED. Acquire the flag again after slot
+        // acquisition, so the notification cannot be mistaken for valid wet
+        // PCM or a mere worker deadline/failure. Release only a parent-owned
+        // READY slot; never reclaim a worker-owned PROCESSING slot.
+        const auto revokeWet=[&]() noexcept {
+            observeRevocation();
+            if(fault()==Fault::none)return;
+            if(wetSlot){
+                wetSlot->state.store(Mailbox::free,std::memory_order_release);
+                wetSlot=nullptr;
+            }
+        };
+        if(fault()==Fault::none)revokeWet();
+        // Missing a block breaks the stateful DSP timeline. Stop feeding
+        // this generation instead of allowing unsynchronised wet re-entry.
+        if(fault()==Fault::none&&sequence_>1&&!validReceipt)
+            fault_.store(failure==Fault::none?Fault::missedDeadline:failure,std::memory_order_release);
+        bool submitted=false;
+        if(fault()==Fault::none)for(auto& slot:mailbox_->slots) {
+            if(slot.state.load(std::memory_order_acquire)!=Mailbox::free)continue;
+            slot.frames=frames;slot.sequence=sequence_;
+            slot.profileToken=profileToken;slot.workerNs=0;
+            std::copy_n(left,frames,slot.left.data());
+            std::copy_n(right,frames,slot.right.data());
+            slot.state.store(Mailbox::queued,std::memory_order_release);
+            submitted=true;break;
+        }
+        // Submit undelayed input to the worker first. Maintain a separate
+        // chronological dry timeline in the parent even while wet is healthy
+        // or the worker is dead. Previous block + vendor delay == total PDC.
+        if(dry_&&vendorDryDelay_.active())
+            for(std::uint32_t i=0;i<frames;++i)
+                vendorDryDelay_.process((*dry_)[current][0][i],(*dry_)[current][1][i]);
+        const bool priming=!historyValid_;
+        // A control-thread vendor notification may also arrive during the
+        // bounded submission/dry-history work. Linearize wet admission at
+        // the last acquire before copying the immutable receipt.
+        if(wetSlot)revokeWet();
+        std::uint64_t workerToken=0,workerNs=0;
+        if(wetSlot){
+            // Only final accepted exact-sequence wet receipts, never stale work.
+            if(profileToken&&wetSlot->profileToken==profileToken){workerToken=profileToken;workerNs=wetSlot->workerNs;}
+            std::copy_n(wetSlot->left.data(),frames,left);
+            std::copy_n(wetSlot->right.data(),frames,right);
+            wetSlot->state.store(Mailbox::free,std::memory_order_release);
+        }else if(historyValid_&&dry_) {
+            std::copy_n((*dry_)[previous][0].data(),frames,left);
+            std::copy_n((*dry_)[previous][1].data(),frames,right);
+        }else {std::fill_n(left,frames,0.f);std::fill_n(right,frames,0.f);}
+        historyValid_=true;historyIndex_^=1u;
+        if(fault()==Fault::none)++sequence_;
+        return {priming?Result::priming:wetSlot?Result::wet:Result::fallback,submitted,workerToken,workerNs};
+    }
+private:
+    // AUDIO only. Never touch the worker's PROCESSING slot or reset the
+    // private aligned-dry history when a CONTROL generation is revoked.
+    void observeRevocation() noexcept {
+        if(fault()!=Fault::none)return;
+        if(mailbox_->workerRevoked.load(std::memory_order_acquire))
+            fault_.store(Fault::workerFailure,std::memory_order_release);
+        else if(mailbox_->latencyChanged.load(std::memory_order_acquire))
+            fault_.store(Fault::latencyChanged,std::memory_order_release);
+    }
+    Mailbox* mailbox_;
+    const std::uint32_t frames_;
+    const Fallback fallback_;
+    const std::uint32_t vendorLatency_,totalLatency_;
+    bool invalid_;
+    std::uint32_t warmupBlocks() const noexcept {
+        return totalLatency_?vendorLatency_/frames_+(vendorLatency_%frames_!=0):0;
+    }
+    std::uint32_t warmupRemaining_=0;
+    armix::dsp::StereoLatencyDelay vendorDryDelay_;
+    std::atomic<Fault> fault_{Fault::none};
+    static_assert(std::atomic<Fault>::is_always_lock_free);
+    std::uint64_t sequence_=1;
+    unsigned historyIndex_=0;
+    bool historyValid_=false;
+    using DryHistory=std::array<std::array<std::array<float,MaxFrames>,2>,2>;
+    std::unique_ptr<DryHistory> dry_; // CONTROL allocation only when needed
+};
+
+// AUDIO-only segmentation of a variable callback into a fixed vendor
+// quantum. Two stereo blocks sized to the *prepared* period, not MaxFrames.
+// The extra block gives a real asynchronous worker one full quantum to
+// return its previous receipt even when the current callback straddles a
+// quantum boundary. No waits/allocations or sample-rate changes on AUDIO.
+template<std::size_t MaxFrames>
+class RuntimeFxQuantumAdapter final {
+public:
+    explicit RuntimeFxQuantumAdapter(std::uint32_t quantum)
+        : quantum_(quantum>0&&quantum<=MaxFrames?quantum:0),
+          storage_(quantum_?std::make_unique<float[]>(4u*quantum_):nullptr) {
+        if(quantum_){
+            inputL_=storage_.get();inputR_=inputL_+quantum_;
+            outputL_=inputR_+quantum_;outputR_=outputL_+quantum_;
+        }
+    }
+    static constexpr std::uint32_t preparedLatency(std::uint32_t quantum,
+                                                    std::uint32_t vendor) noexcept {
+        using Host=RuntimeFxHost<MaxFrames>;
+        return quantum>0&&quantum<=MaxFrames&&quantum<=Host::maxTotalLatency/2&&
+            vendor<=Host::maxTotalLatency-2*quantum?2*quantum+vendor:0;
+    }
+    // Only the negotiated maximum is admitted; larger calls require new
+    // graph preparation. A zero-length host callback does not alter time.
+    template<class RenderQuantum>
+    bool render(float* left,float* right,std::uint32_t frames,RenderQuantum&& renderQuantum) noexcept {
+        if(!quantum_||frames>quantum_)return false;
+        std::uint32_t cursor=0;
+        while(cursor<frames){
+            const auto count=std::min(frames-cursor,quantum_-position_);
+            // Store input before overwriting the caller's buffers.
+            std::copy_n(left+cursor,count,inputL_+position_);
+            std::copy_n(right+cursor,count,inputR_+position_);
+            std::copy_n(outputL_+position_,count,left+cursor);
+            std::copy_n(outputR_+position_,count,right+cursor);
+            cursor+=count;position_+=count;
+            if(position_==quantum_){
+                renderQuantum(inputL_,inputR_);
+                std::swap(inputL_,outputL_);std::swap(inputR_,outputR_);
+                position_=0;
+            }
+        }
+        return true;
+    }
+    void reset() noexcept {
+        if(storage_)std::fill_n(storage_.get(),4u*quantum_,0.f);
+        position_=0;
+    }
+private:
+    const std::uint32_t quantum_;
+    std::unique_ptr<float[]> storage_;
+    float *inputL_=nullptr,*inputR_=nullptr,*outputL_=nullptr,*outputR_=nullptr;
+    std::uint32_t position_=0;
+};
+} // namespace armix::vst

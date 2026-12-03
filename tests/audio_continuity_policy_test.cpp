@@ -4,19 +4,80 @@
  #undef NDEBUG
 #endif
 #include "../engine/device/AudioContinuityPolicy.h"
+#include "../engine/device/DirectRouteFence.h"
+#include "../engine/device/EndpointIdentityPolicy.h"
 #include "../engine/core/BusPatchEnvelope.h"
+#include "../engine/core/PerformanceCapturePolicy.h"
+#include <cstring>
 #include <array>
 #include <cassert>
 #include <cstdint>
 
 int main() {
     using namespace armix::device;
+    using armix::diagnostics::PerformanceCaptureScope;
+    using armix::diagnostics::performanceCaptureDurationMs;
+    static_assert(performanceCaptureDurationMs(false)==60000u);
+    static_assert(performanceCaptureDurationMs(true)==10000u);
+    // Model the actual 12 Hz CONTROL scope validation for 60 seconds.
+    // Async persistence may be busy on any tick; it is deliberately
+    // absent from the scope, not a reason to cancel a healthy render.
+    PerformanceCaptureScope capture;
+    for(std::uint32_t ms=0;ms<60000;ms+=83)
+        assert(capture.interruption()==nullptr);
+    const auto reason=[&](bool PerformanceCaptureScope::* field,bool value,const char* expected){
+        auto changed=capture;changed.*field=value;
+        assert(changed.interruption()!=nullptr);
+        assert(std::strcmp(changed.interruption(),expected)==0);
+    };
+    reason(&PerformanceCaptureScope::workspaceCurrent,false,"WORKSPACE_CHANGED");
+    reason(&PerformanceCaptureScope::deviceCurrent,false,"DEVICE_CHANGED");
+    reason(&PerformanceCaptureScope::topologyCurrent,false,"GRAPH_CHANGED");
+    reason(&PerformanceCaptureScope::outputCurrent,false,"OUTPUT_STATE_CHANGED");
+    reason(&PerformanceCaptureScope::routeAuthorized,false,"ROUTE_REVOKED");
+    reason(&PerformanceCaptureScope::callbackStalled,true,"RENDER_STALLED");
+    reason(&PerformanceCaptureScope::exclusiveTransaction,true,"CONTROL_TRANSACTION");
+    reason(&PerformanceCaptureScope::loopback,true,"DIAGNOSTIC_ROUTE");
+    reason(&PerformanceCaptureScope::windowAvailable,false,"WINDOW_UNAVAILABLE");
     static_assert(!AudioPowerPolicy::inspectDevice(NativePowerEvent::displayOff));
     static_assert(!AudioPowerPolicy::inspectDevice(NativePowerEvent::displayOn));
     static_assert(!AudioPowerPolicy::inspectDevice(NativePowerEvent::systemSuspend));
     static_assert(AudioPowerPolicy::inspectDevice(NativePowerEvent::systemResume));
     static_assert(!AudioPowerPolicy::changeMixerIntent(NativePowerEvent::systemResume));
 
+    CallbackProgressWatch watch;
+    assert(!watch.observe(100,1,true));
+    for(std::uint64_t now=600;now<3600;now+=500)
+        assert(!watch.observe(now,1,true));
+    assert(watch.observe(3600,1,true));
+    assert(watch.observe(10000,1,true)); // GUI pause cannot clear a proven stall
+    assert(watch.observe(9000,1,true)); // clock regression cannot clear it
+    assert(!watch.observe(9500,2,true)); // actual completed block
+    assert(!watch.observe(20000,2,true)); // UI pause alone cannot prove stall
+    assert(!watch.observe(20500,2,true));
+    assert(!watch.observe(21000,2,false)); // device/route removed
+    assert(!watch.observe(22000,2,true)); // fresh observation window
+    assert(!watch.observe(22500,3,true)); // normal callback progress
+    // A missing/fenced device can still have a callback on the stack.
+    // Losing eligibility is not a lifecycle receipt or permission to stop.
+    watch.reset();
+    assert(!watch.observe(100,3,true,true));
+    for(std::uint64_t now=600;now<3600;now+=500)
+        assert(!watch.observe(now,3,false,true));
+    assert(watch.observe(3600,3,false,true));
+    assert(watch.blocksDriverLifecycle(true));
+    assert(!watch.blocksDriverLifecycle(false)); // idle/absent callback may retry
+    assert(watch.observe(9000,3,false,true));
+    assert(watch.blocksDriverLifecycle(true));
+    assert(!watch.observe(9500,4,true,true)); // completed block, even if next is active
+    assert(!watch.blocksDriverLifecycle(true));
+    assert(!watch.observe(10000,4,false,false));
+    assert(!watch.observe(10500,4,true,false));
+    for(std::uint64_t now=11000;now<14000;now+=500)
+        assert(!watch.observe(now,4,true,false));
+    assert(watch.observe(14000,4,true,false)); // absent callbacks, not a held render owner
+    assert(!watch.blocksDriverLifecycle(false));
+    assert(!watch.observe(14500,4,false,false));
     OutputContinuityIntent output;
     output.operatorRequested(true);
     output.deviceInterrupted();
@@ -46,6 +107,88 @@ int main() {
     assert(!output.mayResumeTemporaryMute(true,true,false));
     output.operatorRequested(true);
     assert(output.mayResumeTemporaryMute(true,true,false));
+
+    // A successful MAIN arm survives same-epoch publication/capture mute.
+    assert(output.mayResumeVerifiedEpoch(17,17,false));
+    assert(!output.mayResumeVerifiedEpoch(0,17,false));
+    assert(!output.mayResumeVerifiedEpoch(17,18,false));
+    assert(!output.mayResumeVerifiedEpoch(17,17,true));
+    output.deviceInterrupted();
+    assert(!output.mayResumeVerifiedEpoch(17,17,false));
+    output.operatorRequested(false);
+    assert(!output.mayResumeVerifiedEpoch(17,17,false));
+    output.deviceRecovered();
+    assert(!output.mayResumeVerifiedEpoch(17,17,false));
+    output.operatorRequested(true);
+    assert(output.mayResumeVerifiedEpoch(18,18,false));
+
+    // OS fallback must never become the approved endpoint. Same label with
+    // another MMDevice ID is not the same route; original exact pins can return.
+    DirectRouteFence fence;
+    using Endpoint=EndpointIdentityPolicy;
+    const Endpoint::Selection original{L"Mic",L"Speakers",L"capture-id",L"render-id"};
+    const Endpoint::Selection replacement{L"Mic",L"Speakers",L"capture-id",L"different-id"};
+    assert(fence.approve("Windows Audio","Speakers","1","3"));
+    assert(!fence.observeStart("Windows Audio","Fallback","1","3"));
+    assert(!fence.permitted());
+    assert(!Endpoint::sameIdentity(original,replacement));
+    assert(!fence.resumeExpected("Windows Audio","Fallback","1","3"));
+    assert(!fence.resumeExpected("Windows Audio","Speakers","1","c"));
+    assert(!fence.permitted());
+    assert(Endpoint::sameIdentity(original,original));
+    assert(fence.resumeExpected("Windows Audio","Speakers","1","3"));
+    assert(fence.permitted());
+    // Device authorization is not operator RUNNING authorization.
+    output.operatorRequested(false);
+    assert(!output.mayResumeVerifiedEpoch(18,18,false));
+
+    // STOP/START may advance the device epoch more than once. Only a
+    // retained owner, unchanged workspace and exact selected source carry intent.
+    static_assert(mayCarrySecondaryAcrossDeviceEpoch(17,17,19,3,3,42,42));
+    static_assert(mayCarrySecondaryAcrossDeviceEpoch(17,17,19,3,3,0,0));
+    static_assert(!mayCarrySecondaryAcrossDeviceEpoch(17,17,17,3,3,42,42));
+    static_assert(!mayCarrySecondaryAcrossDeviceEpoch(17,18,19,3,3,42,42));
+    static_assert(!mayCarrySecondaryAcrossDeviceEpoch(17,17,19,3,4,42,42));
+    static_assert(!mayCarrySecondaryAcrossDeviceEpoch(17,17,19,3,3,42,0));
+    static_assert(!mayCarrySecondaryAcrossDeviceEpoch(17,17,19,3,3,0,42));
+    static_assert(!mayCarrySecondaryAcrossDeviceEpoch(0,0,19,3,3,42,42));
+    static_assert(!mayCarrySecondaryAcrossDeviceEpoch(17,17,19,0,0,42,42));
+
+    // The offline document can be edited without replacing its identity.
+    // MAIN and a surviving custom ChannelId retain the previous permission.
+    static_assert(mayCarryOfflineSecondaryProgramme(true,17,17,0,false));
+    static_assert(mayCarryOfflineSecondaryProgramme(true,17,17,42,true));
+    static_assert(!mayCarryOfflineSecondaryProgramme(true,17,17,42,false));
+    static_assert(!mayCarryOfflineSecondaryProgramme(false,17,17,0,true));
+    static_assert(!mayCarryOfflineSecondaryProgramme(false,17,17,42,true));
+    static_assert(!mayCarryOfflineSecondaryProgramme(true,17,18,42,true));
+    static_assert(!mayCarryOfflineSecondaryProgramme(true,0,0,0,true));
+
+    // Capture before render; disarm/re-arm during the render is a hard
+    // session boundary even when the same WASAPI name/rate is selected.
+    SecondaryOutputGeneration sink;
+    assert(sink.capture()==0&&!sink.valid(0));
+    const auto first=sink.beginRearm();
+    assert(sink.capture()==0&&!sink.valid(first));
+    assert(sink.authorize(first)&&sink.capture()==first);
+    sink.revoke();
+    assert(!sink.valid(first)&&sink.capture()==0);
+    const auto second=sink.beginRearm();
+    assert(second!=first&&sink.authorize(second));
+    assert(!sink.valid(first)&&sink.valid(second));
+    // A source/device fault during reset invalidates the pending ARM.
+    const auto interrupted=sink.beginRearm();
+    sink.revoke();
+    assert(!sink.authorize(interrupted)&&sink.capture()==0);
+    const auto recovered=sink.beginRearm();
+    assert(sink.authorize(recovered)&&sink.capture()==recovered);
+    for(int i=0;i<10000;++i){
+        const auto stale=sink.capture();
+        sink.revoke();
+        const auto next=sink.beginRearm();
+        assert(!sink.valid(stale)&&sink.authorize(next)&&sink.valid(next));
+        assert(!sink.valid(stale));
+    }
 
     AudioContinuityRetry retry;
     retry.fault(100);

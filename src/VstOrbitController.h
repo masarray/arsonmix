@@ -6,6 +6,7 @@
 #include "../engine/core/OrbitMotion.h"
 #include "../engine/core/DearVrPolarPolicy.h"
 #include <cmath>
+#include <atomic>
 #include <utility>
 
 // Only the JUCE message thread owns the vendor parameter gestures and timer.
@@ -13,6 +14,7 @@
 class VstOrbitController final : private juce::Timer
 {
 public:
+    explicit VstOrbitController(std::atomic<bool>* hostWrite=nullptr) noexcept : hostWrite_(hostWrite) {}
     ~VstOrbitController() override { stop(); }
 
     juce::String start(juce::AudioPluginInstance* plugin,int slot,int azimuthIndex,
@@ -20,6 +22,7 @@ public:
                        int distanceIndex=-1,int elevationIndex=-1,
                        double nearDistance=0.2,double farDistance=0.7)
     {
+        HostWriteGuard guard(hostWrite_);
         if(!plugin) return "VST3 processor is no longer available";
         if(!armix::core::isDearVrPro2(plugin->getName().toStdString()))
             return "Auto Orbit is supported for dearVR PRO 2 only";
@@ -98,7 +101,9 @@ public:
 
     void stop()
     {
+        HostWriteGuard guard(hostWrite_);
         stopTimer();
+        statePauseMs_=-1.;
         if(azimuth_)std::exchange(azimuth_,nullptr)->endChangeGesture();
         if(distance_)std::exchange(distance_,nullptr)->endChangeGesture();
         if(elevation_)std::exchange(elevation_,nullptr)->endChangeGesture();
@@ -107,7 +112,18 @@ public:
         elevationIndex_=-1;
     }
     void pauseForGraphEdit() { if(active())stopTimer(); }
-    void resumeAfterGraphEdit() { if(active())startTimerHz(60); }
+    void resumeAfterGraphEdit() { if(active()&&statePauseMs_<0.)startTimerHz(60); }
+    void pauseForStateCapture() {
+        if(active()&&statePauseMs_<0.){
+            statePauseMs_=juce::Time::getMillisecondCounterHiRes();stopTimer();
+        }
+    }
+    void resumeAfterStateCapture() {
+        if(statePauseMs_<0.)return;
+        const auto now=juce::Time::getMillisecondCounterHiRes();
+        startMs_+=now-statePauseMs_;previousTickMs_=now;statePauseMs_=-1.;
+        if(active())startTimerHz(60);
+    }
     // Existing processor stays stable when another FX is appended, moved, or removed.
     void rebindSlot(int slot) noexcept { if(active())slot_=slot; }
 
@@ -128,13 +144,21 @@ public:
     double phase() const noexcept
     {
         return active()?armix::core::orbitRamp(
-            phaseStart_,(juce::Time::getMillisecondCounterHiRes()-startMs_)/1000.0,
+            phaseStart_,((statePauseMs_>=0.?statePauseMs_:juce::Time::getMillisecondCounterHiRes())-startMs_)/1000.0,
             period_,reverse_):phaseStart_;
     }
 private:
+    struct HostWriteGuard {
+        std::atomic<bool>* flag;bool previous=false;
+        explicit HostWriteGuard(std::atomic<bool>* f) noexcept : flag(f) {
+            if(flag)previous=flag->exchange(true,std::memory_order_relaxed);
+        }
+        ~HostWriteGuard(){if(flag)flag->store(previous,std::memory_order_relaxed);}
+    };
     void timerCallback() override
     {
         if(!active())return;
+        HostWriteGuard guard(hostWrite_);
         const auto now=juce::Time::getMillisecondCounterHiRes();
         dispatch_.observe(now-previousTickMs_);
         previousTickMs_=now;
@@ -178,13 +202,14 @@ private:
             mix*(pos.elevation-initialElevation_),lastElev_,false,0);
     }
 
+    std::atomic<bool>* hostWrite_=nullptr;
     juce::AudioPluginInstance* processor_=nullptr; // borrowed, stable while its FX exists
     juce::AudioProcessorParameter* azimuth_=nullptr;
     juce::AudioProcessorParameter* distance_=nullptr;
     juce::AudioProcessorParameter* elevation_=nullptr;
     int slot_=-1,azimuthIndex_=-1,distanceIndex_=-1,elevationIndex_=-1;
     int shape_=0,azimuthSteps_=0;
-    double period_=20.0,startMs_=0.0,previousTickMs_=0.0;
+    double period_=20.0,startMs_=0.0,previousTickMs_=0.0,statePauseMs_=-1.;
     double nearDistance_=0.2,farDistance_=0.7,previousAbsolutePhase_=0.0;
     float phaseStart_=0.f,lastAz_=0.5f,lastDist_=0.5f,lastElev_=0.5f;
     float initialDistance_=0.5f,initialElevation_=0.5f;

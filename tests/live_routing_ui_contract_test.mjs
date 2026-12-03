@@ -378,6 +378,10 @@ test("P0 manual VST3 Open fences vendor preparation and retains Hotkey session",
   const instantiate=open.indexOf("engine.restoreNativeMixerSession(");
   assert.ok(arm>=0&&materialize>arm&&instantiate>materialize,
     "crash guard must arm BEFORE logical FX and vendor graph preparation");
+  const stage=open.indexOf("job->batch.stage(");
+  const completion=open.indexOf("safe->finishPhysicalMixerOpen(");
+  assert.ok(stage>materialize&&completion>stage&&instantiate>completion,
+    "isolated worker preparation and verified completion must precede the same physical Open commit");
   assert.match(open,/hadPreviousCrashEvidence=explicitRecovery->interrupted\(\)/);
   assert.match(open,/if\(error\.isNotEmpty\(\)&&explicitRecovery&&!hadPreviousCrashEvidence\)/);
   assert.match(open,/startupFxGuard_=std::move\(explicitRecovery\)/);
@@ -412,4 +416,15 @@ test('ZBSH09 caught DSP exceptions permanently mute the faulty owner instead of 
   assert.match(engine,/if\(slot\.processFaulted\(\)\)/);
   assert.match(main,/VST3_RUNTIME_FAULT_LATCHED/);
   assert.match(main,/if\(automatic && engine_\.hasRuntimeFxFault\(\)\)/);
+});
+
+test("routing-only recompilation cannot instantiate a vendor DLL on lease loss",()=>{
+  const apply=lab.slice(lab.indexOf("juce::String apply ("),lab.indexOf("juce::String fxInsertPreflight"));
+  const reuse=apply.indexOf("if(reused)continue;");
+  const fence=apply.indexOf("if(reuseOnly)return");
+  const load=apply.indexOf("formats.createPluginInstance");
+  assert.ok(reuse>=0&&fence>reuse&&load>fence);
+  const topology=lab.slice(lab.indexOf("juce::String publishRevisedTopology("),
+    lab.indexOf("// Native live control path."));
+  assert.match(topology,/nullptr,beforePublish,true\);/);
 });

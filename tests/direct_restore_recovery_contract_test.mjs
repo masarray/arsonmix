@@ -23,7 +23,8 @@ test('actual device recoveries occur on message thread, not inside audio callbac
   assert.match(main.slice(timer,graphAck),/serviceDirectRestore\(\)/);
   assert.match(main.slice(runner,main.indexOf('void emitNotice',runner)),
     /NativeDirectRestoreCoordinator::service/);
-  assert.match(coordinator,/engine\.setIndependentClockEnabled\(false\)/);
+  assert.match(main.slice(runner,main.indexOf('void emitNotice',runner)),/engine_\.setIndependentClockEnabled\(false\)/);
+  assert.match(coordinator,/const auto attempted=restore\(\);[\s\S]*?if\(!attempted\)return;/);
   assert.match(coordinator,/engine\.independentClockFaulted\(\)/);
   assert.doesNotMatch(coordinator,/audioDeviceIOCallbackWithContext/);
   assert.match(engine,/hasPendingDirectRestore\(\) const noexcept/);
@@ -160,7 +161,8 @@ test('retained workspace capture is bounded and independent of FX navigation',()
   const service=main.slice(start,end);
   assert.match(service,/engine_\.hasRetainedNativeSession\(\)/);
   assert.match(service,/offlineCaptureAttemptEpoch_==epoch && offlineCaptureAttemptOwner_==owner/);
-  assert.match(service,/findNativeBuiltInFx/);
+  assert.match(service,/retainedFxSafeForAutomaticCapture\(\)/);
+  assert.match(engine,/allAcceptedOwnedFx\([\s\S]*?findNativeBuiltInFx[\s\S]*?dynamic_cast<armix::vst::RuntimeVst3GraphProcessor\*>/);
   assert.match(service,/startRetainedWorkspaceCapture\(epoch,revision,\{\}\)/);
   assert.match(main,/serviceWasapiDeviceContinuity\(\);\s*serviceDetachedMixerWorkspace\(\);/);
   const capture=main.slice(main.indexOf('void serviceRetainedFxCapture()'),main.indexOf('void openRetainedFxOffline('));
@@ -183,4 +185,84 @@ test('retained workspace authority is published only after durable HEAD commit',
   assert.ok(finish.indexOf('pendingRetainedFxCapture_.reset()')<finish.indexOf('emitRetainedFxOfflineAck('));
   assert.match(main,/pendingRetainedFxCapture_ && !pendingRetainedFxCapture_->committing/);
   assert.match(main,/finishForShutdown\(logicalVendorEditor_\.has_value\(\) \|\|/);
+});
+
+test('a held primary render defers even device and FX diagnostic readback',()=>{
+  assert.ok(coordinator.indexOf('!canAttempt()')<coordinator.indexOf('engine.status()'));
+  assert.ok(coordinator.indexOf('engine.status()')<coordinator.indexOf('const auto attempted=restore()'));
+  const service=main.slice(main.indexOf('void serviceDirectRestore()'),main.indexOf('void emitNotice',main.indexOf('void serviceDirectRestore()')));
+  assert.match(service,/return !automaticDriverLifecycleBlocked\(\)&&!engine_\.directCallbackInFlight\(\)/);
+});
+
+ test('isolated offline recovery stages workers before publication and retains newest workspace authority',()=>{
+  const service=main.slice(main.indexOf('void serviceRetainedOfflineRecovery()'),main.indexOf('void serviceAsioMixerRestart()'));
+  assert.match(service,/vendor&&\(!LiveAudioEngine::qualifiedRuntimeVst3Enabled\(\)\|\|vendorSafeRecoveryActive\(\)\)/);
+  assert.ok(service.indexOf('Binding::apply(preflight')<service.indexOf('mixerSessionWorker_.rackArchive('));
+  assert.match(service,/job->batch.stage\(job->doc,job->states/);
+  assert.match(service,/currentWorkspace.workspaceToken\(\)!=token\|\|currentWorkspace.revision\(\)!=revision/);
+  assert.match(service,/safe->offlineAutoAttemptWorkspace_!=token/);
+  assert.match(service,/safe->retainedOfflineLastActivityMs_!=activity/);
+  assert.match(service,/stamp!=live.sessionCheckpointStamp\(\)/);
+  assert.match(service,/live.directCallbackCount\(\)!=callbacks/);
+  assert.match(service,/now-safe->offlineReturnProgressMs_<=500/);
+  assert.match(service,/!Binding::sameBinding\(binding,current.live\)/);
+  assert.ok(service.indexOf('job->batch.take(insert,state,out)')<service.indexOf('live.restoreNativeMixerSession(std::move(job->doc)'));
+  assert.ok(service.indexOf('live.restoreNativeMixerSession(std::move(job->doc)')<service.indexOf('safe->finishOfflineMixerRebind(failure,id,resume)'));
+  const finish=main.slice(main.indexOf('bool finishOfflineMixerRebind('),main.indexOf('bool finishAudioSetupAndRecoverMixer('));
+  assert.ok(finish.indexOf('return false;')<finish.indexOf('retainedOfflineFxActive_=false'));
+  assert.match(finish,/if\(resume && !operatorOutputMuted_\)requestAutomaticMain\(false\)/);
+ });
+
+test('fixed quantum isolated owners are never reused at incompatible device period',()=>{
+  const lab=read('src/LiveDryRoutingLab.h');
+  assert.match(lab,/proxy&&!proxy->preparedQuantumMatches\(frames\)/);
+  assert.equal([...lab.matchAll(/if\(!acceptsRetainedRuntimeQuantum\(deviceFrames\)\)return false;/g)].length,2);
+  assert.match(lab,/isolated->captureDetachedState\(bytes\)/);
+  const proxy=read('src/RuntimeVst3GraphProcessor.h');
+  const detached=proxy.split('FreshState captureDetachedState(')[1].split('bool needsReprepare()')[0];
+  assert.match(detached,/const auto status=prepareDetachedStateCapture\(\)/);
+  assert.match(detached,/if\(pending_\)discardLatencyCandidate\(\)/);
+  assert.match(detached,/latencyFromCheckpoint_\|\|!active_->ready\(\)/);
+  assert.match(main,/if\(!engine_\.retainedFxSafeForAutomaticCapture\(\)\)return;/);
+});
+
+test('explicit detached Apply defers its terminal receipt until the same isolated publication',()=>{
+  const apply=main.slice(main.indexOf('void applyCustomAudioDevice('),main.indexOf('// A Windows native Explorer picker'));
+  assert.match(apply,/mode!=MixerBindingMode::exact&&!previousMixerBound&&retainedOfflineFxActive_/);
+  assert.match(apply,/startOfflineRuntimeRestore\(mode,false,/);
+  assert.match(apply,/if\(restored\)\{[\s\S]*?send\(true,engine_\.isMonitorEnabled\(\)\?/);
+  assert.match(apply,/if\(error.isEmpty\(\)\)return \{\{\},false,false,true\}/);
+  const deferred=apply.slice(apply.indexOf('case Apply::Outcome::deferred:'),apply.indexOf('case Apply::Outcome::accepted:'));
+  assert.doesNotMatch(deferred,/send\(|requestAutomaticMain\(|deviceSettingsDirty_/);
+  const stage=main.slice(main.indexOf('juce::String startOfflineRuntimeRestore('),main.indexOf('void serviceAsioMixerRestart()'));
+  assert.match(stage,/if\(!automatic\)finish\(false,"Offline mixer changed during preparation"\)/);
+  assert.match(stage,/finish\(restored,failure\)/);
+  assert.match(stage,/safe->operatorOutputMuted_!=operatorMuted/);
+  assert.ok(stage.indexOf('if(failure.isEmpty()&&!applying)')<stage.indexOf('!live.verifiedRetainedWasapiReturn(true)'));
+  assert.match(apply,/send\(false,"RECOVERY_REQUIRED",failure,false,false\)/);
+  assert.match(engine,/samePinLayout\(\*current\) &&\s*\(allowFormatChange\|\|acceptedWasapiBinding_->rate==current->rate\)/);
+});
+
+test('isolated restore uses exact physical period, never rounded graph capacity',()=>{
+  assert.equal([...main.matchAll(/const auto frames=inspection\.live\.frames;/g)].length,2);
+  assert.match(main,/const auto frames=binding\.frames;/);
+  assert.doesNotMatch(main,/juce::jmax\(32,(?:inspection|current)\.live\.frames\)/);
+  assert.match(engine,/document.request.maxFrames=juce::jmax\(32,inspected.live.frames\)/);
+  assert.match(engine,/!proxy->preparedQuantumMatches\(inspected.live.frames\)/);
+  assert.match(engine,/!proxy->preparedQuantumMatches\(frames\)/);
+  assert.match(engine,/device->getCurrentBufferSizeSamples\(\)!=prepared.frames/);
+});
+
+test('transient isolated quantum interruption replaces only the worker and never replays wet data',()=>{
+  const proxy=read('src/RuntimeVst3GraphProcessor.h');
+  const host=read('engine/core/RuntimeFxMailbox.h');
+  assert.match(host,/bool interruptSilenceTimeline\(\) noexcept[\s\S]*?historyValid_=false;[\s\S]*?fault_.store\(Fault::interruptedQuantum/);
+  // In-range partitions remain on the same worker. Oversized periods
+  // revoke both the accumulated input and any queued old wet output.
+  assert.match(proxy,/if\(count>frames_\|\|\(!variable_&&count!=frames_\)\)\{[\s\S]*?quantumMismatch_.exchange\(true[\s\S]*?variable_->reset\(\)[\s\S]*?host_.interruptSilenceTimeline\(\)/);
+  assert.match(proxy,/variable_->render\(left,right,static_cast<std::uint32_t>\(count\)/);
+  assert.match(proxy,/QuantumAdapter::preparedLatency\(static_cast<std::uint32_t>\(frames_\),vendorLatency_\)/);
+  assert.match(host,/vendor<=Host::maxTotalLatency-2\*quantum\?2\*quantum\+vendor:0/);
+  assert.match(proxy,/if\(active_->running\(\)\|\|quantumMismatch_.load\(std::memory_order_acquire\)\|\|/);
+  assert.match(proxy,/quantumMismatch_.store\(false,std::memory_order_release\)/);
 });

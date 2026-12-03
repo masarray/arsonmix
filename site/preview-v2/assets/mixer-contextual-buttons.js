@@ -42,7 +42,7 @@
   playerButton.type='button';playerButton.className='tool';
   playerButton.id='playerToggle';
   playerButton.textContent='♫ Player';
-  playerButton.title='Music player and live setlist';
+  playerButton.ariaDescription='Music player and live setlist';
   playerButton.setAttribute('aria-expanded','false');
   playerButton.setAttribute('aria-controls','arsonPlayer');
   plugins.insertAdjacentElement('afterend',playerButton);
@@ -51,25 +51,25 @@
   panel.setAttribute('aria-label','ArSon music player and live setlist');
   panel.innerHTML=`
     <div id="playerScreen" class="ap-screen">
-    <div class="ap-top"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10v4M6 6v12M9 3v18M12 8v8M15 5v14M18 9v6M21 11v2"/></svg><span class="ap-brand">ArSon Player</span><div class="ap-chrome"><button id="playerMinimize" type="button" class="ap-icon" aria-label="Minimize to MiniPlayer" title="Minimize to MiniPlayer" ><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M8 15h8"/></svg></button><button id="playerOptions" type="button" class="ap-icon" aria-label="Player options" title="Player options" aria-haspopup="menu"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button><button id="playerClose" type="button" class="ap-close" aria-label="Close player" title="Close player" >×</button></div></div>
+    <div class="ap-top"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10v4M6 6v12M9 3v18M12 8v8M15 5v14M18 9v6M21 11v2"/></svg><span class="ap-brand">ArSon Player</span><div class="ap-chrome"><button id="playerMinimize" type="button" class="ap-icon" aria-label="Minimize to MiniPlayer" aria-description="Minimize to MiniPlayer" ><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M8 15h8"/></svg></button><button id="playerOptions" type="button" class="ap-icon" aria-label="Player options" aria-description="Player options" aria-haspopup="menu"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button><button id="playerClose" type="button" class="ap-close" aria-label="Close player" aria-description="Close player" >×</button></div></div>
     <section class="ap-hero">
       <div class="ap-nowhead"><div class="ap-trackmark" aria-label="Music artwork"><img id="playerArtwork" alt="Album artwork" hidden><span id="playerArtworkFallback" class="ap-cover-fallback" data-art="still" role="img" aria-label="No song loaded"></span></div><div class="ap-nowtext"><div class="ap-overline"><i></i><span id="playerState">NO TRACK</span></div><div id="playerNow" class="ap-title">No music loaded</div><div id="playerNowSubtitle" class="ap-subtitle">Music player</div><div id="playerNowMeta" class="ap-meta"></div></div><div class="ap-remaining"><output id="playerRemaining">−00:00</output><span>Remaining</span></div></div>
       <canvas id="playerWaveform" class="ap-waveform" width="256" height="70" aria-label="Progressive music waveform" role="img"></canvas><div class="ap-time"><span id="playerElapsed">00:00</span><input id="playerSeek" type="range" min="0" max="1000" step="1" value="0" aria-label="Seek through current song"><span id="playerDuration">00:00</span></div>
-      <div class="ap-transport"><button id="playerPrevious" type="button" class="ap-minor" aria-label="Play previous setlist song" title="Play previous setlist song" ><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><rect x="4" y="5" width="3" height="14" rx="1"/><path d="M20 5 9 12l11 7z"/></svg></button><button id="playerStop" type="button" class="ap-stop" aria-label="Stop" title="Stop" ><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button><button id="playerPlay" type="button" class="ap-play" aria-label="Play" title="Play" ><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M6 5Q6 4 7 4.5L18 11Q19.5 12 18 13L7 19.5Q6 20 6 19Z"/></svg></button><button id="playerNext" type="button" class="ap-minor" aria-label="Next song" title="Next song" ><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><rect x="17" y="5" width="3" height="14" rx="1"/><path d="M4 5l11 7-11 7z"/></svg></button><button id="playerLoopAB" type="button" class="ap-minor ap-repeat" aria-label="Loop A–B (saved IN and OUT markers)" title="Loop A–B (saved IN and OUT markers)" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 3 3 3-3 3M21 6H8a5 5 0 0 0-5 5m3 10-3-3 3-3m-3 3h13a5 5 0 0 0 5-5"/></svg></button></div>
-      <div class="ap-pitchtempo" aria-label="Music pitch and playback speed"><div class="ap-pitch-section"><span id="playerPitchTarget" class="ap-pitchtarget">KEY · CURRENT</span><div class="ap-step"><button id="playerKeyMinus" type="button" class="" aria-label="Lower music key one semitone" title="Lower music key one semitone" >−</button><output id="playerKeyValue" aria-live="polite">0 st</output><button id="playerKeyPlus" type="button" class="" aria-label="Raise music key one semitone" title="Raise music key one semitone" >+</button></div></div><div class="ap-pitch-section"><span>TEMPO</span><div class="ap-step"><button id="playerTempoMinus" type="button" class="" aria-label="Slow music by five percent" title="Slow music by five percent" >−</button><output id="playerTempoValue" aria-live="polite">100%</output><button id="playerTempoPlus" type="button" class="" aria-label="Speed music by five percent" title="Speed music by five percent" >+</button></div></div><button id="playerPitchReset" type="button" class="ap-icon" aria-label="Reset key and tempo" title="Reset key and tempo" ><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8a7 7 0 1 1-1 8M5 3v5h5"/></svg></button></div>
-      <div class="ap-statusbar"><span id="playerRouteLight" class="ap-route-light" aria-hidden="true"></span><div id="playerFeedback" class="ap-feedback" role="status" aria-live="polite">Add music to begin</div><button id="playerAutoNext" type="button" class="ap-mode" aria-label="Playback mode" title="Playback mode" aria-haspopup="menu" aria-expanded="false" aria-pressed="false"><span id="playerAutoText">Stop after song</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="ap-recovery"><button id="playerChooseOutput" type="button" class="" aria-label="Choose output" title="Choose output" hidden>Choose output</button><button id="playerRelink" type="button" class="" aria-label="Locate file" title="Locate file" hidden>Locate file</button></div>
-      <button id="playerNextCard" class="ap-upnext" type="button" title="Show upcoming songs"><span class="ap-nextname"><span id="playerNextLabel">UP NEXT</span><strong id="playerUpNext">End of setlist</strong></span><span id="playerNextMeta" class="ap-nextmeta"></span><span id="playerTransitionStatus" role="status" aria-live="polite"></span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+      <div class="ap-transport"><button id="playerPrevious" type="button" class="ap-minor" aria-label="Play previous setlist song" aria-description="Play previous setlist song" ><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><rect x="4" y="5" width="3" height="14" rx="1"/><path d="M20 5 9 12l11 7z"/></svg></button><button id="playerStop" type="button" class="ap-stop" aria-label="Stop" aria-description="Stop" ><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg></button><button id="playerPlay" type="button" class="ap-play" aria-label="Play" aria-description="Play" ><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M6 5Q6 4 7 4.5L18 11Q19.5 12 18 13L7 19.5Q6 20 6 19Z"/></svg></button><button id="playerNext" type="button" class="ap-minor" aria-label="Next song" aria-description="Next song" ><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><rect x="17" y="5" width="3" height="14" rx="1"/><path d="M4 5l11 7-11 7z"/></svg></button><button id="playerLoopAB" type="button" class="ap-minor ap-repeat" aria-label="Loop A–B (saved IN and OUT markers)" aria-description="Loop A–B (saved IN and OUT markers)" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 3 3 3-3 3M21 6H8a5 5 0 0 0-5 5m3 10-3-3 3-3m-3 3h13a5 5 0 0 0 5-5"/></svg></button></div>
+      <div class="ap-pitchtempo" aria-label="Music pitch and playback speed"><div class="ap-pitch-section"><span id="playerPitchTarget" class="ap-pitchtarget">KEY · CURRENT</span><div class="ap-step"><button id="playerKeyMinus" type="button" class="" aria-label="Lower music key one semitone" aria-description="Lower music key one semitone" >−</button><output id="playerKeyValue" aria-live="polite">0 st</output><button id="playerKeyPlus" type="button" class="" aria-label="Raise music key one semitone" aria-description="Raise music key one semitone" >+</button></div></div><div class="ap-pitch-section"><span>TEMPO</span><div class="ap-step"><button id="playerTempoMinus" type="button" class="" aria-label="Slow music by five percent" aria-description="Slow music by five percent" >−</button><output id="playerTempoValue" aria-live="polite">100%</output><button id="playerTempoPlus" type="button" class="" aria-label="Speed music by five percent" aria-description="Speed music by five percent" >+</button></div></div><button id="playerPitchReset" type="button" class="ap-icon" aria-label="Reset key and tempo" aria-description="Reset key and tempo" ><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8a7 7 0 1 1-1 8M5 3v5h5"/></svg></button></div>
+      <div class="ap-statusbar"><span id="playerRouteLight" class="ap-route-light" aria-hidden="true"></span><div id="playerFeedback" class="ap-feedback" role="status" aria-live="polite">Add music to begin</div><button id="playerAutoNext" type="button" class="ap-mode" aria-label="Playback mode" aria-description="Playback mode" aria-haspopup="menu" aria-expanded="false" aria-pressed="false"><span id="playerAutoText">Stop after song</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="ap-recovery"><button id="playerChooseOutput" type="button" class="" aria-label="Choose output" aria-description="Choose output" hidden>Choose output</button><button id="playerRelink" type="button" class="" aria-label="Locate file" aria-description="Locate file" hidden>Locate file</button></div>
+      <button id="playerNextCard" class="ap-upnext" type="button" aria-description="Show upcoming songs"><span class="ap-nextname"><span id="playerNextLabel">UP NEXT</span><strong id="playerUpNext">End of setlist</strong></span><span id="playerNextMeta" class="ap-nextmeta"></span><span id="playerTransitionStatus" role="status" aria-live="polite"></span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
     </section>
-    <div class="ap-listhead"><div class="ap-view-switch" role="group" aria-label="Player collection"><button id="playerSetlistView" type="button" class="" aria-label="Setlist" title="Setlist" aria-pressed="true">Setlist</button><button id="playerLibraryView" type="button" class="" aria-label="Global music library" title="Library: files in active setlist" aria-pressed="false">Library</button><button id="playerQueueView" type="button" class="" aria-label="Queue" title="Queue" aria-pressed="false">Queue (<span id="playerQueueCount">0</span>)</button></div><button id="playerAddFolder" type="button" class="ap-icon" aria-label="Add all music from a folder" title="Add all music from a folder" ><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5h6l2 3h10v11H3zM3 11h18M14 15v6m-3-3h6"/></svg></button><button id="playerAdd" type="button" class="ap-icon" aria-label="Add music files" title="Add music files" ><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
-    <div id="playerSetlistTools"><div class="ap-settools"><select id="playerSetlistSelect" aria-label="Active setlist"></select><span id="playerCount">0 songs</span><button id="playerSetOptions" type="button" class="ap-icon" aria-label="Setlist options" title="Setlist options" aria-haspopup="menu"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button><button id="playerUndoRemove" type="button" class="" aria-label="Undo remove" title="Undo remove" hidden>Undo</button></div><div id="playerLibraryNote" class="ap-meta ap-library-note" hidden>All imported music · double-click to add a track not in this setlist</div><select id="playerLibraryFilter" class="ap-library-filter" aria-label="Filter music library" hidden><option value="all">All music</option><option value="favorites">Favorites</option><option value="recent">Recently played · session</option></select><div class="ap-searchwrap"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="playerSearch" type="search" placeholder="Search songs..." title="Ctrl+F · Enter prepares · Ctrl+Enter queues" aria-label="Search music in setlist" autocomplete="off"></div><div class="ap-columns"><span>#</span><span>Title</span><span>Key</span><span>Time</span><span></span></div></div>
+    <div class="ap-listhead"><div class="ap-view-switch" role="group" aria-label="Player collection"><button id="playerSetlistView" type="button" class="" aria-label="Setlist" aria-description="Setlist" aria-pressed="true">Setlist</button><button id="playerLibraryView" type="button" class="" aria-label="Global music library" aria-description="Library: files in active setlist" aria-pressed="false">Library</button><button id="playerQueueView" type="button" class="" aria-label="Queue" aria-description="Queue" aria-pressed="false">Queue (<span id="playerQueueCount">0</span>)</button></div><button id="playerAddFolder" type="button" class="ap-icon" aria-label="Add all music from a folder" aria-description="Add all music from a folder" ><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5h6l2 3h10v11H3zM3 11h18M14 15v6m-3-3h6"/></svg></button><button id="playerAdd" type="button" class="ap-icon" aria-label="Add music files" aria-description="Add music files" ><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>
+    <div id="playerSetlistTools"><div class="ap-settools"><select id="playerSetlistSelect" aria-label="Active setlist"></select><span id="playerCount">0 songs</span><button id="playerSetOptions" type="button" class="ap-icon" aria-label="Setlist options" aria-description="Setlist options" aria-haspopup="menu"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button><button id="playerUndoRemove" type="button" class="" aria-label="Undo remove" aria-description="Undo remove" hidden>Undo</button></div><div id="playerLibraryNote" class="ap-meta ap-library-note" hidden>All imported music · double-click to add a track not in this setlist</div><select id="playerLibraryFilter" class="ap-library-filter" aria-label="Filter music library" hidden><option value="all">All music</option><option value="favorites">Favorites</option><option value="recent">Recently played · session</option></select><div class="ap-searchwrap"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="playerSearch" type="search" placeholder="Search songs..." aria-description="Ctrl+F · Enter prepares · Ctrl+Enter queues" aria-label="Search music in setlist" autocomplete="off"></div><div class="ap-columns"><span>#</span><span>Title</span><span>Key</span><span>Time</span><span></span></div></div>
     <div id="playerList" role="list" aria-label="Setlist songs"></div><div id="playerQueuePanel" class="ap-queue" hidden><div class="ap-queue-title">Playback order · drag to reorder</div><div id="playerQueueList" role="list" aria-label="Queued songs"></div><div id="playerQueueEmpty" class="ap-empty" hidden>Queue is empty. Add songs from their actions.</div></div>
-    <div class="ap-foot"><span>Native audio engine</span><button id="playerDetailsToggle" type="button" class="" aria-label="Song details" title="Song details" aria-expanded="false">Song details <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>
-    <section id="playerDetails" class="ap-details" hidden><div class="ap-showtools ap-volume"><label for="playerVolume">Player level</label><input id="playerVolume" type="range" min="0" max="100" step="1" value="50" aria-label="Player level before channel FX"><output id="playerVolumeDb" for="playerVolume">−6.0 dB</output></div><div class="ap-showtools"><label for="playerFadeMs">Transition</label><select id="playerFadeMs" aria-label="Player next song transition"><option value="0">Cut</option><option value="180" selected>Smooth 180 ms</option><option value="500">Crossfade 0.5 s</option><option value="1500">Crossfade 1.5 s</option></select></div><div class="ap-showtools"><label id="playerAfterSongTarget" for="playerAfterSong">After selected song</label><select id="playerAfterSong" aria-label="After selected song"><option value="-1">Use global mode</option><option value="0">Stop after song</option><option value="1">Continue automatically</option></select></div><div class="ap-cues"><span id="playerCueSummary">IN 00:00 · OUT end</span><button id="playerCueIn" type="button" class="" aria-label="Set song IN" title="Set song IN" >Set IN</button><button id="playerCueOut" type="button" class="" aria-label="Set song OUT" title="Set song OUT" >Set OUT</button><button id="playerCueGoIn" type="button" class="" aria-label="Seek to song IN" title="Seek to song IN" >Go IN</button><button id="playerCueClear" type="button" class="" aria-label="Clear non-destructive song markers" title="Clear non-destructive song markers" >Clear</button></div><details id="playerKeyboardHelp" class="ap-disclosure"><summary>Keyboard shortcuts</summary><div class="ap-shortcuts"><span>Find songs</span><kbd>Ctrl+F</kbd><span>Navigate tracks</span><kbd>↑ ↓ · Home · End</kbd><span>Prepare first search result</span><kbd>Enter (search)</kbd><span>Add focused song to queue</span><kbd>Ctrl+Enter</kbd><span>Play focused track</span><kbd>Enter (row)</kbd><span>Track actions</span><kbd>Shift+F10</kbd><span>Clear search / close menu</span><kbd>Esc</kbd></div></details><details id="playerSetManage" class="ap-disclosure"><summary>Manage setlist</summary><div class="ap-settools"><button id="playerNewSetlist" type="button" class="" aria-label="Create an empty setlist" title="Create an empty setlist" >New setlist</button><button id="playerDeleteSetlist" type="button" class="" aria-label="Remove this setlist, not its music files" title="Remove this setlist, not its music files" >Remove set</button></div><input id="playerSetlistName" type="text" maxlength="64" aria-label="Rename active setlist" placeholder="Setlist name"></details></section></div>
+    <div class="ap-foot"><span>Native audio engine</span><button id="playerDetailsToggle" type="button" class="" aria-label="Song details" aria-description="Song details" aria-expanded="false">Song details <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>
+    <section id="playerDetails" class="ap-details" hidden><div class="ap-showtools ap-volume"><label for="playerVolume">Player level</label><input id="playerVolume" type="range" min="0" max="100" step="1" value="50" aria-label="Player level before channel FX"><output id="playerVolumeDb" for="playerVolume">−6.0 dB</output></div><div class="ap-showtools"><label for="playerFadeMs">Transition</label><select id="playerFadeMs" aria-label="Player next song transition"><option value="0">Cut</option><option value="180" selected>Smooth 180 ms</option><option value="500">Crossfade 0.5 s</option><option value="1500">Crossfade 1.5 s</option></select></div><div class="ap-showtools"><label id="playerAfterSongTarget" for="playerAfterSong">After selected song</label><select id="playerAfterSong" aria-label="After selected song"><option value="-1">Use global mode</option><option value="0">Stop after song</option><option value="1">Continue automatically</option></select></div><div class="ap-cues"><span id="playerCueSummary">IN 00:00 · OUT end</span><button id="playerCueIn" type="button" class="" aria-label="Set song IN" aria-description="Set song IN" >Set IN</button><button id="playerCueOut" type="button" class="" aria-label="Set song OUT" aria-description="Set song OUT" >Set OUT</button><button id="playerCueGoIn" type="button" class="" aria-label="Seek to song IN" aria-description="Seek to song IN" >Go IN</button><button id="playerCueClear" type="button" class="" aria-label="Clear non-destructive song markers" aria-description="Clear non-destructive song markers" >Clear</button></div><details id="playerKeyboardHelp" class="ap-disclosure"><summary>Keyboard shortcuts</summary><div class="ap-shortcuts"><span>Find songs</span><kbd>Ctrl+F</kbd><span>Navigate tracks</span><kbd>↑ ↓ · Home · End</kbd><span>Prepare first search result</span><kbd>Enter (search)</kbd><span>Add focused song to queue</span><kbd>Ctrl+Enter</kbd><span>Play focused track</span><kbd>Enter (row)</kbd><span>Track actions</span><kbd>Shift+F10</kbd><span>Clear search / close menu</span><kbd>Esc</kbd></div></details><details id="playerSetManage" class="ap-disclosure"><summary>Manage setlist</summary><div class="ap-settools"><button id="playerNewSetlist" type="button" class="" aria-label="Create an empty setlist" aria-description="Create an empty setlist" >New setlist</button><button id="playerDeleteSetlist" type="button" class="" aria-label="Remove this setlist, not its music files" aria-description="Remove this setlist, not its music files" >Remove set</button></div><input id="playerSetlistName" type="text" maxlength="64" aria-label="Rename active setlist" placeholder="Setlist name"></details></section></div>
     <div id="playerSongMenu" class="ap-song-menu" role="menu" aria-label="Player actions" hidden></div>`;
   toolbar.insertAdjacentElement('afterend',panel);
   const mini=document.createElement('div');
   mini.id='playerMini';mini.hidden=true;mini.setAttribute('aria-label','ArSon MiniPlayer');
-  mini.innerHTML=`<span class="ap-mini-cover"><img id="playerMiniArtwork" alt="Album artwork" hidden><span id="playerMiniArtworkFallback" class="ap-cover-fallback" data-art="still" role="img" aria-label="No song loaded"></span></span><button id="playerMiniExpand" type="button" aria-label="Expand player"><span id="playerMiniTitle">No music loaded</span><small id="playerMiniTime">00:00 / 00:00</small></button><button id="playerMiniPlay" type="button" class="ap-mini-play" aria-label="Play" title="Play" ><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M6 5Q6 4 7 4.5L18 11Q19.5 12 18 13L7 19.5Q6 20 6 19Z"/></svg></button><button id="playerMiniNext" type="button" class="ap-mini-next" aria-label="Next song" title="Next song" ><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><rect x="17" y="5" width="3" height="14" rx="1"/><path d="M4 5l11 7-11 7z"/></svg></button>`;
+  mini.innerHTML=`<span class="ap-mini-cover"><img id="playerMiniArtwork" alt="Album artwork" hidden><span id="playerMiniArtworkFallback" class="ap-cover-fallback" data-art="still" role="img" aria-label="No song loaded"></span></span><button id="playerMiniExpand" type="button" aria-label="Expand player"><span id="playerMiniTitle">No music loaded</span><small id="playerMiniTime">00:00 / 00:00</small></button><button id="playerMiniPlay" type="button" class="ap-mini-play" aria-label="Play" aria-description="Play" ><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M6 5Q6 4 7 4.5L18 11Q19.5 12 18 13L7 19.5Q6 20 6 19Z"/></svg></button><button id="playerMiniNext" type="button" class="ap-mini-next" aria-label="Next song" aria-description="Next song" ><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><rect x="17" y="5" width="3" height="14" rx="1"/><path d="M4 5l11 7-11 7z"/></svg></button>`;
   playerButton.insertAdjacentElement('afterend',mini);
   const base=document.currentScript?.src||document.baseURI;
   // Player CSS is folded into the EXISTING approved runtime stylesheet.
@@ -96,14 +96,16 @@
 
 
 /* ArSonMiX shared floating-window movement.
-   One pointer controller for the modeless tools that did not have a drag
-   owner. The existing EQ/Compressor/Harmonice/Vocal Throw, identity editor
-   and Plugin Manager keep their proven gesture handlers.
+   One pointer controller for modeless mixer tools; FX editors retain their
+   existing native/preview gesture owners. Allow viewport clipping like GEQ31
+   with a reachable titlebar and explicit double-click recovery.
    This controller changes presentation geometry only: never mixer state,
    native control intent, audio routing, or plugin instance lifecycle. */
 (()=>{
   'use strict';
   const windows=[
+    ['#pluginBrowser','#pluginDragHandle'],
+    ['#channelIdentity','.identity-head'],
     ['#fastPicker','.fast-head'],
     ['#arsonPlayer','.ap-top'],
     ['#wireConfigWindow','.wire-config-head'],
@@ -117,7 +119,8 @@
     ['#nativeFxSelector .native-dialog','.native-dialog-header'],
     ['#nativePluginManager .native-dialog','.native-dialog-header'],
     ['#nativeMySounds .native-dialog','.native-dialog-header'],
-    ['#nativeOrbit .native-dialog','.native-dialog-header']
+    ['#nativeOrbit .native-dialog','.native-dialog-header'],
+    ['#armixMidiManagerHost','.am-midi-head']
   ];
   if(document.documentElement?.dataset?.armixPlayerWindow==="true")return;
   const gap=8, blocked='button,input,textarea,select,a,summary,[contenteditable="true"],[role="button"]';
@@ -127,10 +130,34 @@
     width:document.documentElement.clientWidth||window.innerWidth,
     height:document.documentElement.clientHeight||window.innerHeight
   });
-  const place=(panel,left,top)=>{
-    const size=viewport(),width=panel.offsetWidth,height=panel.offsetHeight;
-    panel.style.setProperty('left',clamp(left,gap,Math.max(gap,size.width-width-gap))+'px','important');
-    panel.style.setProperty('top',clamp(top,gap,Math.max(gap,size.height-height-gap))+'px','important');
+  // Constrain only the titlebar grip, never the entire face. The viewport
+  // naturally clips fixed-position pixels outside Chromium/WebView2.
+  const geometry=(panel,handle)=>{
+    const r=panel.getBoundingClientRect(),h=handle.getBoundingClientRect();
+    return {width:r.width,height:r.height,headX:h.left-r.left,
+      headY:h.top-r.top,headW:h.width,headH:h.height};
+  };
+  const midiWindow=panel=>panel.id==='armixMidiManagerHost';
+  const midiPositionKey='armix.midi.manager.position.v1';
+  const place=(panel,left,top,g,fit=false)=>{
+    fit=fit||midiWindow(panel);
+    const size=viewport(),gx=Math.min(g.headW,130,Math.max(56,Math.floor(size.width*.22)));
+    const gy=Math.min(g.headH,24);
+    const x=fit?clamp(left,gap,size.width-g.width-gap):
+      clamp(left,gx-g.headX-g.headW,size.width-gx-g.headX);
+    const y=fit?clamp(top,gap,size.height-g.height-gap):
+      clamp(top,gy-g.headY-g.headH,size.height-gy-g.headY);
+    panel.style.setProperty('left',x+'px','important');
+    panel.style.setProperty('top',y+'px','important');
+  };
+  const handleFor=panel=>{
+    const entry=windows.find(([selector])=>panel.matches(selector));
+    return entry&&panel.querySelector(entry[1]);
+  };
+  const recover=(panel,handle,center=false)=>{
+    const r=panel.getBoundingClientRect(),g=geometry(panel,handle),v=viewport();
+    place(panel,center?(v.width-g.width)/2:r.left,
+      center?(v.height-g.height)/2:r.top,g,center);
   };
   const isVisible=panel=>!panel.hidden && !panel.closest('[hidden]') &&
     panel.getClientRects().length>0;
@@ -142,13 +169,43 @@
       for(const entry of entries){
         const panel=entry.target;
         if(panel.classList.contains('armix-floating-moved')&&isVisible(panel)){
-          const rect=panel.getBoundingClientRect();
-          place(panel,rect.left,rect.top);
+          const handle=handleFor(panel);
+          if(handle){
+            if(moving?.panel===panel)moving.g=geometry(panel,handle);
+            else recover(panel,handle);
+          }
         }
       }
     }):null;
+  const observe=panel=>{
+    if(sizeObserver&&!observed.has(panel)){observed.add(panel);sizeObserver.observe(panel);}
+  };
+  const saveMidi=panel=>{
+    if(!midiWindow(panel))return;
+    const {left,top}=panel.getBoundingClientRect();
+    try{window.localStorage.setItem(midiPositionKey,JSON.stringify({left,top}));}catch{}
+  };
+  // MIDI is remounted on close/reopen. Reuse this controller and explicitly
+  // release its observation; stored geometry is presentation-only.
+  window.ArSonMixFloatingWindows=Object.freeze({
+    attach(panel){
+      if(!midiWindow(panel))return;
+      const handle=handleFor(panel);if(!handle)return;
+      const rect=panel.getBoundingClientRect();let left=rect.left,top=rect.top;
+      try{const saved=JSON.parse(window.localStorage.getItem(midiPositionKey));
+        if(Number.isFinite(saved?.left)&&Number.isFinite(saved?.top)){left=saved.left;top=saved.top;}}catch{}
+      panel.classList.add('armix-floating-moved');
+      panel.style.setProperty('right','auto','important');
+      place(panel,left,top,geometry(panel,handle),true);observe(panel);
+    },
+    detach(panel){
+      if(!midiWindow(panel))return;
+      if(moving?.panel===panel)finish();
+      if(observed.has(panel)){sizeObserver?.unobserve(panel);observed.delete(panel);}
+    }
+  });
   document.addEventListener('pointerdown',event=>{
-    if(event.button!==0||event.isPrimary===false||event.target.closest?.(blocked))return;
+    if(event.button!==0||event.isPrimary===false||event.target.closest?.(blocked)||moving)return;
     const item=windows.find(([selector,handle])=>{
       const panel=event.target.closest?.(selector);
       return panel&&isVisible(panel)&&panel.querySelector(handle)?.contains(event.target);
@@ -158,29 +215,30 @@
     const rect=panel.getBoundingClientRect();
     if(!rect.width||!rect.height)return;
     panel.classList.add('armix-floating-moved');
-    if(sizeObserver&&!observed.has(panel)){
-      observed.add(panel);sizeObserver.observe(panel);
-    }
+    observe(panel);
     panel.style.setProperty('position','fixed','important');
     panel.style.setProperty('right','auto','important');
     panel.style.setProperty('bottom','auto','important');
     panel.style.setProperty('transform','none','important');
     panel.style.setProperty('margin','0','important');
-    panel.style.setProperty('z-index',String(++layer),'important');
-    place(panel,rect.left,rect.top);
-    moving={panel,handle,id:event.pointerId,dx:event.clientX-rect.left,dy:event.clientY-rect.top};
+    if(!midiWindow(panel))panel.style.setProperty('z-index',String(++layer),'important');
+    const g=geometry(panel,handle);
+    place(panel,rect.left,rect.top,g);
+    moving={panel,handle,g,id:event.pointerId,dx:event.clientX-rect.left,dy:event.clientY-rect.top};
     try{handle.setPointerCapture?.(event.pointerId);}catch{}
     event.preventDefault(); // no text selection; do not cancel controls
   });
   window.addEventListener('pointermove',event=>{
     const drag=moving;
     if(!drag||drag.id!==event.pointerId)return;
-    place(drag.panel,event.clientX-drag.dx,event.clientY-drag.dy);
+    if(!isVisible(drag.panel)){finish();return;}
+    place(drag.panel,event.clientX-drag.dx,event.clientY-drag.dy,drag.g);
   },{passive:true});
   const finish=event=>{
     const drag=moving;
     if(!drag||(event&&event.pointerId!==drag.id))return;
     moving=null;
+    saveMidi(drag.panel);
     try{
       if(drag.handle.hasPointerCapture?.(drag.id))
         drag.handle.releasePointerCapture?.(drag.id);
@@ -188,12 +246,28 @@
   };
   window.addEventListener('pointerup',finish);
   window.addEventListener('pointercancel',finish);
+  window.addEventListener('lostpointercapture',finish,true);
+  document.addEventListener('dblclick',event=>{
+    if(event.target.closest?.(blocked))return;
+    const item=windows.find(([selector,head])=>{
+      const panel=event.target.closest?.(selector);
+      return panel&&isVisible(panel)&&panel.querySelector(head)?.contains(event.target);
+    });
+    if(!item)return;
+    const panel=event.target.closest(item[0]);
+    if(!panel.classList.contains('armix-floating-moved'))return;
+    recover(panel,panel.querySelector(item[1]),true);
+    saveMidi(panel);
+    event.preventDefault();
+  });
   window.addEventListener('blur',()=>finish());
   window.addEventListener('resize',()=>{
-    document.querySelectorAll('.armix-floating-moved').forEach(panel=>{
+    // The centred Player is already a single-anchor floating window,
+    // even if it has never been dragged. Keep it inside a resized viewport.
+    document.querySelectorAll('.armix-floating-moved,#arsonPlayer[data-armix-centered-once="true"]').forEach(panel=>{
       if(isVisible(panel)){
-        const rect=panel.getBoundingClientRect();
-        place(panel,rect.left,rect.top);
+        const handle=handleFor(panel);
+        if(handle)recover(panel,handle,!panel.classList.contains('armix-floating-moved'));
       }
     });
   },{passive:true});
@@ -278,7 +352,7 @@
     const toolbar=bankNext.parentElement;
     add.type='button';
     add.setAttribute('aria-label','Add audio channel');
-    add.title='Add audio channel';
+    add.ariaDescription='Add audio channel';
     const place=()=>{
       // Desktop: always visible beside BANK. Phone: retain the original
       // More-panel action so a 360px toolbar can scroll without hiding it.
@@ -501,4 +575,33 @@
    return matches.length?center(matches.at(-1).el):false;
   }
  });
+})();
+
+/* SoundPad is an additive module on the approved console. Keep the exact
+   canonical HTML assembly and existing controls, as with the Player loader. */
+(()=>{
+  "use strict";
+  if(!document.querySelector(".console-body")||!document.querySelector(".command-bar"))return;
+  const base=document.currentScript?.src||document.baseURI;
+  const load=()=>{
+   const vm=document.createElement("script");vm.src=new URL("soundpad-view-model.js",base).href;
+   vm.onload=()=>{const view=document.createElement("script");view.src=new URL("soundpad.js",base).href;document.body.append(view);};
+   document.body.append(vm);
+  };
+  // The official assembler already includes SoundPad in its single CSSOM.
+  // Raw authoring HTML is exercised by the historical visual regression;
+  // its 18 links intentionally omit the runtime-tail owner. Load that owner
+  // BEFORE mounting a strip (author CSS overrides the UA hidden rule).
+  // The reconstructed original-cascade fixture already links the tail.
+  const ownsCss=[...document.querySelectorAll('link[rel="stylesheet"]')].some(link=>{
+   const name=new URL(link.href,base).pathname.split("/").pop();
+   return name==="arsonmix-approved-runtime.css"||name==="soundpad.css";
+  });
+  if(ownsCss)load();
+  else{
+   const css=document.createElement("link");css.rel="stylesheet";
+   css.href=new URL("soundpad.css",base).href;
+   css.onload=load; // fail closed: no unstyled pad occupying mixer space
+   document.head.append(css);
+  }
 })();

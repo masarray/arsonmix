@@ -144,9 +144,9 @@ const meterMarkup=(name,gr=false)=>{
 };
 const knobs=[["gainDb","GAIN",-12,18,.1,"dB"],["thresholdDb","THRESHOLD",-19,11,.1,"dBFS"],["ceilingDb","CEILING",-24,0,.1,"dBFS"],["releaseMs","RELEASE",20,1000,1,"ms"]];
 const engrave=()=>'<svg class="mx-lim-scale" viewBox="0 0 100 100" aria-hidden="true"><path class="mx-lim-arc-track" d="M17.47 82.53 A46 46 0 1 1 82.53 82.53" fill="none" stroke-width="7" stroke-linecap="round"/><path class="mx-lim-arc-bed" d="M17.47 82.53 A46 46 0 1 1 82.53 82.53" fill="none" stroke-width="3.4" stroke-linecap="round"/><path class="mx-lim-arc-active" d="M17.47 82.53 A46 46 0 1 1 82.53 82.53" pathLength="100" fill="none" stroke-width="5.5" stroke-linecap="butt"/><path class="mx-lim-arc-core" d="M17.47 82.53 A46 46 0 1 1 82.53 82.53" pathLength="100" fill="none" stroke-width="2.5" stroke-linecap="butt"/></svg>';
-panel.innerHTML='<header class="mx-lim-head"><span class="mx-lim-brand">LIMITER</span><span class="mx-lim-channel"></span><span class="mx-lim-meta" title="0 added audio samples">0 SAMPLES</span><span class="armix-fx-caption-pair"><button class="armix-builtin-fx-power" data-fx-state="unknown" aria-label="Limiter power">⏻</button><button class="armix-builtin-fx-close" aria-label="Close Limiter">×</button></span></header>'+
+panel.innerHTML='<header class="mx-lim-head"><span class="mx-lim-brand">LIMITER</span><span class="mx-lim-channel"></span><span class="mx-lim-meta" aria-description="0 added audio samples">0 SAMPLES</span><span class="armix-fx-caption-pair"><button class="armix-builtin-fx-power" data-fx-state="unknown" aria-label="Limiter power">⏻</button><button class="armix-builtin-fx-close" aria-label="Close Limiter">×</button></span></header>'+
  '<div class="mx-lim-tools"><select data-preset aria-label="Limiter preset"><option value="CUSTOM">Custom</option></select><span class="mx-lim-status" role="status">Reading native state…</span></div>'+
- '<div class="mx-lim-lcd"><div class="mx-lim-graph"><div class="mx-lim-legend"><span>DRIVEN</span><span>LIMITED</span><span title="Gain reduction history: smoothed between measured interval extrema; 0–12+ dB. Linked stereo meter: 0–24 dB.">GAIN REDUCTION</span></div><canvas aria-label="Native peak envelope and gain reduction history"></canvas><div class="mx-lim-lcdfoot"><span>PEAK / GR</span><span data-history>3 s</span></div></div>'+meterMarkup("IN")+meterMarkup("GR",true)+meterMarkup("OUT")+'</div>'+
+ '<div class="mx-lim-lcd"><div class="mx-lim-graph"><div class="mx-lim-legend"><span>DRIVEN</span><span>LIMITED</span><span aria-description="Gain reduction history: smoothed between measured interval extrema; 0–12+ dB. Linked stereo meter: 0–24 dB.">GAIN REDUCTION</span></div><canvas aria-label="Native peak envelope and gain reduction history"></canvas><div class="mx-lim-lcdfoot"><span>PEAK / GR</span><span data-history>3 s</span></div></div>'+meterMarkup("IN")+meterMarkup("GR",true)+meterMarkup("OUT")+'</div>'+
  '<div class="mx-lim-deck">'+knobs.map(([key,label,min,max,step,unit])=>'<div class="mx-lim-knob" data-knob="'+key+'"><label>'+label+'</label><div class="mx-lim-dial" role="slider" tabindex="0" aria-label="'+label+'" aria-valuemin="'+min+'" aria-valuemax="'+max+'"><img src="assets/mixer-gain-knob-brushed-steel.png" alt="" draggable="false"><span class="mx-lim-pointer"></span>'+engrave()+'</div><div class="mx-lim-readout"><input type="number" aria-label="'+label+' value" aria-description="'+unit+'" min="'+min+'" max="'+max+'" step="'+step+'">'+(key==="releaseMs"?'<output class="mx-lim-auto-value" hidden>AUTO</output>':'')+'<span class="mx-lim-unit">'+unit+'</span></div></div>').join("")+
  '<div class="mx-lim-release"><span class="mx-lim-cap">AUTO RELEASE</span><label class="mx-lim-auto-switch"><input type="checkbox" role="switch" data-auto aria-label="Auto release"><span class="mx-lim-toggle-track" aria-hidden="true"><span class="mx-lim-toggle-state"></span><span class="mx-lim-toggle-thumb"></span></span></label></div><div class="mx-lim-style" role="group" aria-label="Release style"><button type="button" data-style="0">Natural</button><button type="button" data-style="1">Punch</button><button type="button" data-style="2">Smooth</button></div>'+
  '<div class="mx-lim-delivery"><span class="mx-lim-cap">DELIVERY TARGET · ADVISORY</span><select data-delivery aria-label="Delivery target"></select><span data-target>—</span><div class="mx-lim-custom" hidden><input type="number" min="-36" max="-6" step=".1" data-lufs aria-label="Target LUFS"><input type="number" min="-6" max="0" step=".1" data-tp aria-label="Target dBTP"></div></div></div>'+
@@ -239,13 +239,13 @@ function renderPeak(p,el,now,overload=false){
 }
 const meters=["inputL","inputR","gr","outputL","outputR"].map(name=>{
  const value=$('[data-level="'+name+'"]');
- value.title=(name==="gr"?"Recent maximum gain reduction":"Recent sample peak")+" · 1.2 s hold";
+ value.ariaDescription=(name==="gr"?"Recent maximum gain reduction":"Recent sample peak")+" · 1.2 s hold";
  return {name,fill:$('[data-lane="'+name+'"] .meter-fill'),value,peak:peakState()};
 });
 const readings=Array.from(panel.querySelectorAll(".mx-lim-reading"),node=>({key:node.dataset.key,value:node.querySelector("output")}));
 const tpPeak=peakState();
-readings.find(r=>r.key==="tp").value.title="Recent measured true peak · 2 s hold; MAX TP is the native measurement-segment maximum";
-readings.find(r=>r.key==="maxTp").value.title="Maximum measured true peak since native measurement segment/reset";
+readings.find(r=>r.key==="tp").value.ariaDescription="Recent measured true peak · 2 s hold; MAX TP is the native measurement-segment maximum";
+readings.find(r=>r.key==="maxTp").value.ariaDescription="Maximum measured true peak since native measurement segment/reset";
 const historyLabel=$("[data-history]"),maxGrLabel=$("[data-maxgr]"),analysisLabel=$("[data-analysis]");
 let tpGeneration=null,tpSegment=null,tpGaps=null,tpWindow=-1,tpNativeMax=undefined;
 function resetTp(){resetPeak(tpPeak);tpGeneration=tpSegment=tpGaps=null;tpWindow=-1;tpNativeMax=undefined;}
@@ -409,7 +409,7 @@ function paintControls(){
    setAttr(k.dial,"aria-valuenow",String(v));
    const ratio=clamp((v-k.min)/(k.max-k.min),0,1);
    setCss(k.dial,"--angle",(-135+ratio*270)+"deg");setCss(k.dial,"--arc",String(ratio*100));
-   setProp(k.dial,"title",k.key==="releaseMs"&&draft?.autoRelease?"Auto release · stored manual "+v+" ms":(k.key==="thresholdDb"?"Effective input threshold · linked to gain":k.key==="gainDb"?"Pre-limiter gain · raises loudness":k.key==="ceilingDb"?"Sample peak ceiling · not true-peak limiting":k.key)+" "+fmt(v));
+   setProp(k.dial,"ariaDescription",k.key==="releaseMs"&&draft?.autoRelease?"Auto release · stored manual "+v+" ms":(k.key==="thresholdDb"?"Effective input threshold · linked to gain":k.key==="gainDb"?"Pre-limiter gain · raises loudness":k.key==="ceilingDb"?"Sample peak ceiling · not true-peak limiting":k.key)+" "+fmt(v));
   }else{
    setProp(k.input,"value","");setCss(k.dial,"--arc","0");setCss(k.dial,"--angle","-135deg");
    if(k.dial.hasAttribute("aria-valuenow"))k.dial.removeAttribute("aria-valuenow");

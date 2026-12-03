@@ -5,6 +5,10 @@ import sys
 import shutil
 import tempfile
 import unittest
+import base64
+import hashlib
+import re
+import struct
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"scripts"))
@@ -31,7 +35,34 @@ class OperatorConsoleTests(unittest.TestCase):
             self.assertIn('id="densitySelect"',compiled) # stable legacy JS contract, hidden
             self.assertIn('id="densitySelect" class="density-select" hidden',compiled)
             self.assertEqual(compiled.count(CLOSE_ICON),6)
-            self.assertIn("V60 physical-fader-priority console",chrome)
+            self.assertIn("FX Rack V2 balanced processing/fader console",chrome)
+            # Normative approved prototype bytes, not a lookalike gradient.
+            grain=re.findall(r'data:image/png;base64,([A-Za-z0-9+/=]+)',chrome)
+            matched=[base64.b64decode(x) for x in grain if hashlib.sha256(base64.b64decode(x)).hexdigest()=="f9513d386547cd662c01e4f6041f95423bef7c41bbfc91929ae1a85ca8a210d2"]
+            self.assertEqual(len(matched),1)
+            self.assertEqual(struct.unpack(">II",matched[0][16:24]),(256,128))
+            self.assertRegex(chrome,r"--armix-chassis:[^;]+var\(--armix-grain\)")
+            self.assertIn("article.strip:is(.audio,.bus,.fx,.master)",chrome)
+            self.assertIn("article.strip .switch-section.mx-hw-row",chrome)
+            self.assertIn("article.strip :is(.gain-view-body,.sof-view-body)",chrome)
+            self.assertIn(":root{\n --armix-grain:",chrome)
+            for shell in ("#pluginBrowser","#fastPicker","#channelIdentity","#wireConfigWindow",
+                          "#wireWorkspace","#routeChoice",".armix-audio-dialog",".armix-stream-dialog",
+                          ".armix-confirm-dialog",".armix-update-center","#armixContext","#armixOrbit",
+                          "#armixFxParamBrowse","#armixHotkeyCard","#armixHotkeyRegister"):
+                self.assertIn(shell,chrome)
+            self.assertIn("border-left-color:transparent!important;",chrome)
+            self.assertIn("border-right-color:#1d2023!important;",chrome)
+            self.assertIn("--footer-h:44px!important;",chrome)
+            self.assertIn("--armix-meter-start:18px;",chrome)
+            self.assertIn("const fxExpanded=!root.classList.contains('collapsed-fx')",compiled)
+            self.assertIn("Math.ceil(2*(identity+route+send+fxReserve))",compiled)
+            self.assertIn("--armix-metal:#303336",chrome)
+            self.assertIn("--armix-fader-pocket:",chrome)
+            self.assertIn("--armix-glass-reflection:",chrome)
+            self.assertIn("--armix-glass-bevel:",chrome)
+            self.assertIn("--armix-glass-ribbon-reflection:",chrome)
+            self.assertIn(".meter-box::after",chrome)
             self.assertIn("position:fixed;z-index:115;left:8px",chrome)
             self.assertIn("max-height:calc(100dvh - 16px);overflow-y:auto",chrome)
             self.assertEqual(compiled.count('id="channelIdentity"'),1)

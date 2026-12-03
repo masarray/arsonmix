@@ -5,6 +5,7 @@
 #include <cassert>
 #include <iostream>
 #include "../src/NativeMixerSessionStore.h"
+#include "../src/NativeSoundPadStreamReader.h"
 #include "../src/NativeMixerSessionRecovery.h"
 #include "../src/SessionCheckpointCadence.h"
 #include "../src/LiveDryRoutingLab.h"
@@ -77,6 +78,26 @@ static void checkRecoveryPlan(const MixerSessionDocument& session) {
     assert(plan.restoreAllowed && plan.replacePristineStartup && plan.resumeMain);
     assert(plan.bindingMode==BindingMode::exact);
 
+    // A modern named vendor checkpoint uses the same recovery policy at
+    // cold startup as a hot device restart. Legacy unnamed stays exact.
+    doc.binding.inputNames={"Mic L","Mic R"};
+    doc.binding.outputNames={"Main L","Main R"};
+    plan=Recovery::plan(doc,context);
+    assert(plan.bindingMode==BindingMode::verifiedAsioRestart && plan.resumeMain);
+    auto captureLost=doc.binding;captureLost.inputMask="0";
+    auto recovered=doc;
+    const auto pair=MixerDeviceBindingPolicy::proposedOutputs(recovered,captureLost,2,plan.bindingMode);
+    assert(pair.valid());
+    assert(MixerDeviceBindingPolicy::apply(recovered,captureLost,pair,0,plan.bindingMode).isEmpty());
+    assert(recovered.request.sources.empty()&&recovered.waitingAsioInputs.size()==1);
+    assert(recovered.roster.revision()==doc.roster.revision());
+    auto wrongDriver=captureLost;wrongDriver.capture=wrongDriver.playback="Other ASIO";
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(doc,wrongDriver,2,plan.bindingMode).valid());
+    auto wrongOutput=captureLost;wrongOutput.outputNames={"VC L","VC R"};
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(doc,wrongOutput,2,plan.bindingMode).valid());
+    context.startupOnSavedDevice=false;
+    assert(Recovery::plan(doc,context).bindingMode==BindingMode::exact);
+    context.startupOnSavedDevice=true;
     doc.binding.playback="ASIO4ALL v2";
     plan=Recovery::plan(doc,context);
     assert(plan.bindingMode==BindingMode::verifiedAsioRestart && plan.resumeMain);
@@ -365,6 +386,26 @@ static void nativeDeviceRecovery() {
     std::vector<BinaryState> blobs{binary};
     juce::AudioPluginFormatManager formats;
     {
+        // Historical state: first slot has no durable identity, later slot
+        // owns exactly the ID the fresh allocator would otherwise issue.
+        auto mixed=verified;auto channels=mixed.roster.channels();
+        channels.front().insertCatalogIds.push_back(eqId);
+        assert(mixed.roster.restoreExact(mixed.acceptedRevision,channels));
+        auto second=mixed.inserts.front();second.slot=1;
+        using Owner=armix::mixer::LiveChannelFxGraph::FxInstance;
+        const auto namespaceNext=Owner::nextId.load();
+        assert(namespaceNext>=(std::uint64_t{1}<<58)&&namespaceNext<1000000000000000000ULL);
+        Owner::reserveRestoredInstanceId("g5c-42");
+        assert(Owner::nextId.load()==namespaceNext); // no legacy token reuse on a new process
+        second.instanceId="g5c-"+juce::String(static_cast<juce::int64>(Owner::nextId.load()));
+        mixed.inserts.push_back(second);
+        MixerSessionDocument decoded;assert(Codec::decode(Codec::encode(mixed),decoded));
+        std::shared_ptr<DynamicChannelFxLeaseBank> restored;
+        assert(NativeMixerSessionFxRestore::prepare(decoded,blobs,formats,48000.,480,1,1,restored).isEmpty());
+        const auto* first=restored->ownerForControl({1},0);const auto* durable=restored->ownerForControl({1},1);
+        assert(first&&durable&&*first&&*durable&&(*first)->instanceId!=second.instanceId&&(*durable)->instanceId==second.instanceId);
+    }
+    {
         LiveDryRoutingLab fresh;
         fresh.prepareDevice(&device);
         assert(fresh.startUnpatchedSession(true,false,0,formats,48000.,480).isEmpty());
@@ -380,10 +421,17 @@ static void nativeDeviceRecovery() {
         const auto roster=static_cast<std::uint64_t>(
             native.getProperty("rosterRevision",{}).toString().getLargeIntValue());
         int publications=0;
-        const auto publish=[&]{++publications;};
+        const auto publish=[&]() -> bool {++publications;return true;};
         assert(!fresh.createNativeInputChannel(epoch,graph+1,roster,"Stale",
             ProcessingFormat::stereo,true,publish).accepted);
         assert(publications==0);
+        // A control-plane veto must not install a new channel or advance PCM/roster.
+        int vetoes=0;
+        const auto veto=[&]() -> bool {++vetoes;return false;};
+        const auto rejected=fresh.createNativeInputChannel(epoch,graph,roster,"Track 11",
+            ProcessingFormat::stereo,true,veto);
+        assert(!rejected.accepted && vetoes==1 && publications==0);
+        assert(rejected.pcmRevision==graph && rejected.rosterRevision==roster);
         const auto added=fresh.createNativeInputChannel(epoch,graph,roster,"Track 11",
             ProcessingFormat::stereo,true,publish);
         assert(added.accepted && added.pcmRevision==graph+1 && publications==1);
@@ -521,16 +569,16 @@ static void nativeDeviceRecovery() {
     assert(outL.back()==0.f && outR.back()==0.f);
     process(false);
     assert(outL.back()>.02f && outR.back()>outL.back()+.01f);
-    const auto reattachAsio=[&](const HardwareBinding& previous,const HardwareBinding& live) {
+    const auto reattachAsio=[&](const HardwareBinding& previous,const HardwareBinding& live,
+                                BindingMode mode=BindingMode::verifiedAsioRestart) {
         mixer.deviceStopped();
         mixer.prepareDevice(&device);
         MixerSessionDocument draft;
         assert(mixer.describeRetainedAsioSession(draft));
         draft.binding=previous;
-        const auto pair=MixerDeviceBindingPolicy::proposedOutputs(draft,live,2,
-            BindingMode::verifiedAsioRestart);
+        const auto pair=MixerDeviceBindingPolicy::proposedOutputs(draft,live,2,mode);
         assert(MixerDeviceBindingPolicy::apply(draft,live,pair,
-            device.inputMask.countNumberOfSetBits(),BindingMode::verifiedAsioRestart).isEmpty());
+            device.inputMask.countNumberOfSetBits(),mode).isEmpty());
         armix::device::JuceActivePortSnapshot pins;
         armix::device::JuceActivePortSnapshot::Fault fault;
         assert(armix::device::JuceActivePortSnapshot::capture(&device,mixer.epoch(),pins,fault));
@@ -544,11 +592,82 @@ static void nativeDeviceRecovery() {
     assert(mixer.setNativeInputMix(mixer.epoch(),mixer.controlRevision(),{1},.6f,0.f));
     process(false);
     assert(outL.back()==0.f && outR.back()==0.f);
+    // Names may remain advertised even though the user has not enabled
+    // capture pins. Suggested corrections must not prevent reattachment
+    // of verified MAIN with the existing masks and leased processors.
+    juce::BigInteger suggestedCapture;
+    assert(MixerDeviceBindingPolicy::addReturningCapturePins(
+        mixer.waitingAsioInputs(),noCapture.inputNames,suggestedCapture));
+    assert(suggestedCapture.toString(16)=="6");
+    reattachAsio(noCapture,noCapture);
+    assert(mixer.channelIdPhysicalPcmActive() && mixer.waitingAsioInputCount()==1);
+    process(false);
+    assert(outL.back()==0.f && outR.back()==0.f);
+    // The newer offline document must also restore without enabling the
+    // dormant capture pins. Preserve its edited fader, WIRE and FX state.
+    MixerSessionDocument offlineDocument;
+    std::vector<BinaryState> offlineStates;
+    assert(mixer.captureNativeMixerSession(offlineDocument,offlineStates).isEmpty());
+    offlineDocument.binding=noCapture;
+    mixer.deviceStopped();
+    NativeLogicalMixerWorkspace offline;
+    assert(offline.load(std::move(offlineDocument),std::move(offlineStates)));
+    juce::var edit(new juce::DynamicObject());
+    edit.getDynamicObject()->setProperty("workspaceToken",offline.workspaceToken());
+    edit.getDynamicObject()->setProperty("baseRevision",juce::String(std::to_string(offline.revision())));
+    edit.getDynamicObject()->setProperty("operation","SET_FADER");
+    edit.getDynamicObject()->setProperty("channelId","1");
+    edit.getDynamicObject()->setProperty("value",-3.0);
+    assert(offline.apply(edit).accepted);
+    auto edited=offline.document();
+    const float editedFader=edited.roster.find({1})->faderLinear;
+    assert(std::abs(editedFader-std::pow(10.f,-3.f/20.f))<1.e-6f);
+    assert(edited.roster.find({1})->sends[1].edgeId==101);
+    assert(edited.inserts.size()==1 && edited.inserts[0].catalogId==eqId);
+    mixer.prepareDevice(&device);
+    const auto activePair=MixerDeviceBindingPolicy::proposedOutputs(
+        edited,noCapture,2,BindingMode::verifiedAsioRestart);
+    assert(MixerDeviceBindingPolicy::apply(edited,noCapture,activePair,0,
+        BindingMode::verifiedAsioRestart).isEmpty());
+    assert(restore(edited,offline.states(),true).isEmpty());
+    assert(mixer.channelIdPhysicalPcmActive() && mixer.waitingAsioInputCount()==1);
+    assert(device.inputMask.isZero());
+    process(false);
+    assert(outL.back()==0.f && outR.back()==0.f);
+    MixerSessionDocument installed;
+    std::vector<BinaryState> installedStates;
+    assert(mixer.captureNativeMixerSession(installed,installedStates).isEmpty());
+    assert(installed.roster.find({1})->faderLinear==editedFader);
+    assert(installed.roster.find({1})->sends[1].edgeId==101);
+    assert(installed.inserts.size()==1 && installed.inserts[0].catalogId==eqId);
     device.inputMask.setRange(1,2,true);
     reattachAsio(noCapture,reenumerated);
     assert(mixer.waitingAsioInputCount()==0);
     process(false);
     assert(outL.back()>.02f && outR.back()>outL.back()+.01f);
+    // Same-format explicit MAIN remap retains the actual processor instance,
+    // not just its saved catalog ID. Unknown label must not trigger vendor
+    // reconstruction. This exercises the same retained publication path.
+    MixerSessionDocument preMain;
+    std::vector<BinaryState> preMainStates;
+    assert(mixer.captureNativeMixerSession(preMain,preMainStates).isEmpty());
+    const auto oldFxId=preMain.inserts.front().instanceId;
+    const auto oldNames=device.outputNames;
+    auto generic=reenumerated;
+    generic.outputNames={"Other playback","HD Audio output 1","HD Audio output 2"};
+    device.outputNames=generic.outputNames;
+    reattachAsio(reenumerated,generic,BindingMode::verifiedMainPinApply);
+    assert(mixer.channelIdPhysicalPcmActive());
+    process(false);
+    assert(outL.back()>.02f && outR.back()>.02f);
+    MixerSessionDocument postMain;
+    std::vector<BinaryState> postMainStates;
+    assert(mixer.captureNativeMixerSession(postMain,postMainStates).isEmpty());
+    assert(!oldFxId.isEmpty()&&postMain.inserts.size()==1&&
+           postMain.inserts.front().instanceId==oldFxId);
+    assert(postMain.roster.find({1})->faderLinear==preMain.roster.find({1})->faderLinear);
+    assert(postMain.roster.find({1})->sends[1].edgeId==101);
+    device.outputNames=oldNames;
     device.inputMask.clearBit(2);device.inputMask.setBit(0);
     device.outputMask=device.inputMask;
 
@@ -1041,6 +1160,25 @@ static void verifyOfflineLogicalSessionAndFile() {
     std::vector<BinaryState> states;
     assert(NativeMixerSessionStore::readFile(file,restored,states).isEmpty());
     assert(restored.logicalOnly && states.empty());
+    // Portable MIDI metadata is additive, validated and round-trips through
+    // the real .smix codec without any driver or audio callback access.
+    {
+        auto portable=workspace.document();
+        using namespace armix::midi;
+        DeviceIdentity device{"Test controller","fixture:portable"};
+        StoreJob job{folder,portable.id,1,{},Registry{},Identities{}};
+        const auto binding=deviceBinding(device);job.identities.emplace(binding,device);
+        assert(job.rows.upsert({1,{binding,0,48,Family::note},{1,1,Param::globalFxBypass}})==Edit::ok);
+        portable.midiMappings=MappingStore::encode(job,1,false);
+        const auto path=folder.getChildFile("midi-portable.smix");
+        assert(NativeMixerSessionStore::writeFile(path,portable,{}).isEmpty());
+        MixerSessionDocument reopened;std::vector<BinaryState> noBlobs;
+        assert(NativeMixerSessionStore::readFile(path,reopened,noBlobs).isEmpty());
+        assert(noBlobs.empty()&&juce::JSON::toString(reopened.midiMappings,false)==juce::JSON::toString(portable.midiMappings,false));
+        auto wrong=juce::JSON::parse(Codec::encode(portable));
+        wrong.getProperty("midiMappings",{}).getDynamicObject()->setProperty("session","not-this-session");
+        assert(!Codec::decode(juce::JSON::toString(wrong,false),reopened));
+    }
     // The automatic HEAD generation must accept the identical unbound
     // file; re-open cannot depend on an installed ASIO/WASAPI device.
     NativeMixerSessionStore liveStore(folder);
@@ -1984,7 +2122,7 @@ static void verifyLogicalInputNativePcm(){
     assert(parseDecimal(state.getProperty("graphRevision",{}),revision));
     assert(parseDecimal(state.getProperty("rosterRevision",{}),roster));
     int publications=0;
-    const auto publish=[&]{++publications;};
+    const auto publish=[&]() -> bool {++publications;return true;};
     P::Edit edit;edit.port=port;edit.operation=P::Operation::rename;edit.name="Studio Vocal";
     const auto logical=mixer.logicalInputRevision();
     auto changed=mixer.editNativeLogicalInput(pins.epoch,revision,roster,logical,edit,d.binding,pins,publish);
@@ -1993,6 +2131,14 @@ static void verifyLogicalInputNativePcm(){
     edit.operation=P::Operation::bind;edit.binding={identity,1,-1,"Capture R",""};
     assert(!mixer.editNativeLogicalInput(pins.epoch,revision,roster,logical,edit,d.binding,pins,publish).accepted);
     assert(publications==0);
+    // Reject a prepared physical remap without publishing new PCM or metadata.
+    int vetoes=0;
+    const auto veto=[&]() -> bool {++vetoes;return false;};
+    const auto rejected=mixer.editNativeLogicalInput(pins.epoch,revision,roster,logical+1,edit,d.binding,pins,veto);
+    assert(!rejected.accepted && vetoes==1 && publications==0);
+    assert(rejected.pcmRevision==revision && mixer.logicalInputRevision()==logical+1);
+    render();
+    assert(outL.back()>.01f&&outR.back()>.01f);
     changed=mixer.editNativeLogicalInput(pins.epoch,revision,roster,logical+1,edit,d.binding,pins,publish);
     assert(changed.accepted&&changed.pcmRevision==revision+1&&publications==1);
     render();
@@ -2054,6 +2200,31 @@ static void checkLogicalOutputSession(){
     assert(loaded.logicalOutputs.clear(15));
     assert(LogicalOutputProjection::prepare(loaded,other)&&loaded.externalOutputs.size()==1);
     assert(loaded.logicalOutputs.assignedPort(16)==port);
+    // Explicit verified MAIN pair restores the original alias on new ASIO.
+    auto rebound=d;
+    auto replacement=d.binding;
+    replacement.capture=replacement.playback="Replacement ASIO";
+    replacement.outputMask="3";replacement.outputNames={"HP L","HP R"};
+    replacement.inputNames={"Capture L","Capture R"};
+    const auto pair=MixerDeviceBindingPolicy::proposedOutputs(
+        rebound,replacement,2,BindingMode::verifiedMainPinApply);
+    assert(pair.valid());
+    assert(MixerDeviceBindingPolicy::apply(rebound,replacement,pair,2,
+        BindingMode::verifiedMainPinApply).isEmpty());
+    assert(rebound.logicalOutputs.assignedPort(15)==20);
+    assert(rebound.logicalOutputs.find(20)->binding->device.playback=="Replacement ASIO");
+    assert(rebound.logicalOutputs.find(port)->binding->device.playback=="Verified ASIO");
+    const std::array<R::Pin,2> hp{{{0,0,"HP L"},{1,1,"HP R"}}};
+    const R::Inventory replacementLive{{"ASIO","Replacement ASIO"},8,hp,{},true};
+    assert(LogicalOutputProjection::prepare(rebound,replacementLive));
+    assert(rebound.externalOutputs.size()==1);
+    auto collision=d;
+    assert(collision.logicalOutputs.add(21,"Reserved amp"));
+    assert(collision.logicalOutputs.restoreIntent(21,{{"ASIO","Replacement ASIO"},0,1,"HP L","HP R"}));
+    const auto prior=Codec::encode(collision);
+    assert(MixerDeviceBindingPolicy::apply(collision,replacement,pair,2,
+        BindingMode::verifiedMainPinApply).startsWith("NEEDS_REMAP"));
+    assert(Codec::encode(collision)==prior);
     auto missing=pins;missing[2].name="Renamed";
     auto unavailable=live;unavailable.pins=missing;
     assert(LogicalOutputProjection::prepare(loaded,unavailable)&&loaded.externalOutputs.size()==1);
@@ -2169,6 +2340,45 @@ static void verifyDmxSplitNativePcm(){
     MixerSessionDocument dormant;assert(Codec::decode(Codec::encode(saved),dormant));
     assert(!dormant.outputs.secondaryMain()&&!dormant.outputs.monitorEnabled&&
         dormant.legacyIds.monitor==monitor);
+    // An absent optional monitor does not block MAIN or erase the WIRE.
+    auto dormantAlias=dormant;
+    using O=armix::device::LogicalOutputRegistry;
+    assert(dormantAlias.logicalOutputs.add(91,"Singer phones"));
+    assert(dormantAlias.logicalOutputs.restoreIntent(91,{{"ASIO","Other ASIO"},0,1,"Old L","Old R"}));
+    assert(dormantAlias.logicalOutputs.assign(monitor.value,91,O::Role::monitor));
+    const std::array<O::Pin,2> mainPins{{{0,0,"Main L"},{1,1,"Main R"}}};
+    const O::Inventory mainLive{{"ASIO","Verified ASIO"},pins.epoch,mainPins,{},true};
+    assert(LogicalOutputProjection::prepare(dormantAlias,mainLive));
+    assert(!dormantAlias.outputs.monitorEnabled&&dormantAlias.logicalOutputs.assignedPort(monitor.value)==91);
+    MixerSessionDocument roundTrip;
+    assert(Codec::decode(Codec::encode(dormantAlias),roundTrip));
+    assert(roundTrip.logicalOutputs.find(91)->binding->device.playback=="Other ASIO");
+    assert(monitorEdge(roundTrip).edgeId==originalEdge.edgeId);
+    {
+        // Restore the persisted dormant alias into a real native render
+        // graph and observe PCM and status, not just projection success.
+        FixtureDevice freshDevice(true);
+        freshDevice.outputMask.clear();freshDevice.outputMask.setRange(0,2,true);
+        LiveDryRoutingLab fresh;fresh.prepareDevice(&freshDevice);
+        armix::device::JuceActivePortSnapshot freshPins;
+        armix::device::JuceActivePortSnapshot::Fault freshFault{};
+        assert(armix::device::JuceActivePortSnapshot::capture(
+            &freshDevice,fresh.epoch(),freshPins,freshFault));
+        juce::AudioPluginFormatManager freshFormats;
+        std::shared_ptr<DynamicChannelFxLeaseBank> freshBank;
+        assert(NativeMixerSessionFxRestore::prepare(roundTrip,blobs,freshFormats,48000.,480,
+            freshPins.epoch,fresh.nativeGraphRevisionForRestore(),freshBank).isEmpty());
+        assert(fresh.restoreNativeMixerSession(roundTrip,std::move(freshBank),freshPins,true).isEmpty());
+        std::array<float,480> left{},right{};
+        float* mainOut[]={left.data(),right.data()};
+        for(int i=0;i<3;++i)
+            assert(fresh.process(in,2,mainOut,2,480,1.f,false,nullptr,nullptr,false,nullptr,nullptr,true));
+        assert(left.back()>.01f&&right.back()>.01f);
+        const auto state=fresh.nativeBusStatus();
+        const auto refs=state.getProperty("logicalOutputRegistry",{}).getProperty("references",{});
+        assert(refs.isArray()&&refs.getArray()->size()==1);
+        assert((*refs.getArray())[0].getProperty("state","").toString()=="NEEDS_REMAP");
+    }
     const auto retainedEdge=monitorEdge(dormant);
     assert(retainedEdge.edgeId==originalEdge.edgeId&&retainedEdge.gain==originalEdge.gain&&
         retainedEdge.preFader==originalEdge.preFader&&retainedEdge.enabled==originalEdge.enabled);
@@ -2856,7 +3066,118 @@ static void checkLiveControlsCheckpoint() {
     assert(fresh.deleteRecursively());
 }
 
+// Canonical factory preflight: malformed later state must reject before
+// even the first external factory call, with the prior bank unchanged.
+static void verifySharedRestoreBlobPreflight(){
+    auto d=makeSession();
+    auto rows=d.roster.channels();
+    for(auto& row:rows)if(row.id.value==1||row.id.value==2)
+        row.insertCatalogIds.push_back("fixture.restore");
+    assert(d.roster.restoreExact(d.acceptedRevision,rows));
+    BinaryState state;const char first[]="fixture-state";
+    state.bytes.append(first,sizeof(first));
+    state.sha256=juce::SHA256(state.bytes).toHexString();
+    d.inserts.push_back({{1},0,"fixture.restore",{},state.sha256,"Fixture",0,false,"g5c-99001"});
+    d.inserts.push_back({{2},0,"fixture.restore",{},state.sha256,"Fixture",0,false,"g5c-99002"});
+    juce::AudioPluginFormatManager formats;
+    int calls=0;
+    NativeMixerSessionFxRestore::ExternalFactory factory=[&](const StoredInsert&,const BinaryState& binary,
+            std::unique_ptr<juce::AudioProcessor>& out)->juce::String{
+        ++calls;assert(binary.sha256==state.sha256);
+        out=armix::builtin_fx::prepareNativeBuiltInFx<armix::builtin_fx::ChannelEqProcessor>(
+            48000.,256,nullptr,0);
+        return out?juce::String{}:juce::String("Fixture prepare failed");
+    };
+    std::shared_ptr<DynamicChannelFxLeaseBank> bank;
+    assert(NativeMixerSessionFxRestore::prepare(d,{state},formats,48000.,256,7,1,bank,&factory).isEmpty());
+    assert(calls==2&&bank);
+    assert(bank->ownerForControl({1},0)->get()!=bank->ownerForControl({2},0)->get());
+    auto prior=bank;
+    BinaryState bad;const char second[]="other-state";
+    bad.bytes.append(second,sizeof(second));
+    bad.sha256=juce::SHA256(bad.bytes).toHexString();
+    d.inserts[1].sha256=bad.sha256;
+    bad.bytes.append(first,sizeof(first)); // digest no longer matches
+    calls=0;
+    assert(NativeMixerSessionFxRestore::prepare(d,{state,bad},formats,48000.,256,7,2,bank,&factory).isNotEmpty());
+    assert(calls==0&&bank==prior);
+    std::cout<<"SHARED_RESTORE_BLOB_PREFLIGHT_PASS\n";
+}
+
+static void checkSoundPadSessionBank(){
+    using Bank=armix::soundpad::BankCodec;
+    assert(Bank::preferCheckpoint(false,"","A"));
+    assert(!Bank::preferCheckpoint(true,"","A")); // legacy global journal
+    assert(!Bank::preferCheckpoint(true,"A","A")); // same-session latest local edits
+    assert(Bank::preferCheckpoint(true,"A","B")); // never restore wrong-session journal
+    Bank::Bank pads{};
+    pads[0].file=juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("soundpad sample.wav");
+    pads[0].label="Intro";pads[0].icon="guitar";pads[0].color="#19bfff";pads[0].gain=.75f;pads[0].loop=true;
+    pads[19].icon="car";
+    auto doc=makeSession();
+    const auto legacy=Codec::encode(doc);
+    MixerSessionDocument read;
+    assert(Codec::decode(legacy,read)&&read.soundPadBank.isVoid());
+    doc.soundPadBank=Bank::encode(pads);
+    const auto json=Codec::encode(doc);
+    assert(Codec::decode(json,read)&&Codec::encode(read)==json);
+    Bank::Bank restored{};
+    assert(Bank::decode(read.soundPadBank,restored));
+    assert(restored[0].file==pads[0].file&&restored[0].label=="Intro"&&restored[0].loop&&restored[0].gain==.75f);
+    assert(restored[0].icon=="guitar"&&restored[19].icon=="car"&&restored[0].color=="#19bfff");
+    {
+        juce::TemporaryFile file(juce::String(".smix"));
+        std::vector<BinaryState> states;
+        assert(NativeMixerSessionStore::writeFile(file.getFile(),doc,states).isEmpty());
+        MixerSessionDocument reopened;
+        assert(NativeMixerSessionStore::readFile(file.getFile(),reopened,states).isEmpty());
+        assert(Bank::decode(reopened.soundPadBank,restored)&&restored[0].loop&&restored[19].icon=="car");
+    }
+    auto bad=Bank::encode(pads);
+    auto badRows=bad.getProperty("pads",{});(*badRows.getArray())[0].getDynamicObject()->setProperty("loop","true");
+    doc.soundPadBank=bad;
+    assert(!Codec::decode(Codec::encode(doc),read));
+    assert(!Bank::decode(bad,restored)&&restored[0].label=="Intro");
+    doc.soundPadBank=Bank::encode(pads);
+    auto invalid=Bank::encode(pads);
+    auto invalidRows=invalid.getProperty("pads",{});(*invalidRows.getArray())[0].getDynamicObject()->setProperty("file","relative.wav");
+    doc.soundPadBank=invalid;
+    assert(!Codec::decode(Codec::encode(doc),read));
+}
+static void checkSoundPadDiskReader(){
+    using Reader=armix::soundpad::NativeSoundPadStreamReader;
+    using Cache=armix::soundpad::StreamCache;
+    Reader worker;
+    constexpr auto length=Cache::prefixFrames+4*Cache::pageFrames+17;
+    auto record=worker.create(length);assert(record);
+    const auto cache=record->cache;
+    std::vector<Cache::Frame> prefix(Cache::prefixFrames,{.125f,-.125f});
+    assert(cache->appendPrefix(prefix.data(),prefix.size()));
+    {
+        juce::FileOutputStream out(record->file.getFile());
+        assert(!out.failedToOpen());
+        std::vector<Cache::Frame> tail(length-Cache::prefixFrames,{.25f,-.25f});
+        assert(out.write(tail.data(),tail.size()*sizeof(Cache::Frame)));
+        out.flush();assert(out.getStatus().wasOk());
+    }
+    const auto temp=record->file.getFile();
+    assert(worker.publish(record)&&!record&&temp.existsAsFile());
+    Cache::Cursor cursor;Cache::Frame sample;
+    assert(cursor.read(*cache,0,sample)&&sample.l==.125f);
+    assert(cursor.read(*cache,Cache::prefixFrames,sample)&&sample.l==.25f);
+    cache->request(Cache::prefixFrames+3*Cache::pageFrames);
+    bool received=false;
+    for(int n=0;n<200&&!received;++n){
+        received=cursor.read(*cache,length-1,sample);
+        if(!received)juce::Thread::sleep(2);
+    }
+    assert(received&&sample.l==.25f&&sample.r==-.25f);
+    cache->deactivate();
+}
 int main(){
+    checkSoundPadSessionBank();
+    checkSoundPadDiskReader();
+    verifySharedRestoreBlobPreflight();
     checkLiveControlsCheckpoint();
     checkCheckpointCadenceAndRecoveredMute();
     verifyLiveInsertWithSecondaryMainTap();
@@ -3124,6 +3445,32 @@ int main(){
                            "Realtek Speakers B 1","Realtek Speakers B 2"};
     assert(!MixerDeviceBindingPolicy::proposedOutputs(
         asio,ambiguous,4,BindingMode::verifiedAsioRestart).valid());
+    // Field replay: an unknown ASIO4ALL label is not proof of physical
+    // speaker identity. Explicit selection of the verified pair is enough
+    // to bind without classifying the vendor name or deleting mixer state.
+    auto hdAudio=nextSpeaker;
+    hdAudio.outputNames={"HD Audio output 1","HD Audio output 2"};
+    auto hdSession=asio;
+    const auto hdBefore=Codec::encode(hdSession);
+    const auto unknownPair=MixerDeviceBindingPolicy::proposedOutputs(
+        hdSession,hdAudio,2,BindingMode::verifiedDeviceApply);
+    assert(!unknownPair.valid());
+    assert(MixerDeviceBindingPolicy::apply(hdSession,hdAudio,unknownPair,2,
+        BindingMode::verifiedDeviceApply).startsWith("NEEDS_REMAP"));
+    assert(Codec::encode(hdSession)==hdBefore);
+    const auto explicitHd=MixerDeviceBindingPolicy::proposedOutputs(
+        hdSession,hdAudio,2,BindingMode::verifiedMainPinApply);
+    assert(explicitHd.valid()&&explicitHd.mainL==0&&explicitHd.mainR==1);
+    assert(MixerDeviceBindingPolicy::apply(hdSession,hdAudio,explicitHd,2,
+        BindingMode::verifiedMainPinApply).isEmpty());
+    assert(hdSession.roster.revision()==asio.roster.revision());
+    assert(hdSession.inserts.size()==asio.inserts.size());
+    assert(hdSession.binding.outputNames==hdAudio.outputNames);
+    assert(MixerDeviceBindingPolicy::proposedOutputs(hdSession,hdAudio,2,
+        BindingMode::verifiedAsioRestart).valid());
+    auto duplicateHd=hdAudio;duplicateHd.outputNames.add("HD Audio output 1");
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(asio,duplicateHd,2,
+        BindingMode::verifiedMainPinApply).valid());
     auto virtualCable=nextSpeaker;
     virtualCable.outputNames={"VB-Audio Point 1","VB-Audio Point 2"};
     assert(!MixerDeviceBindingPolicy::proposedOutputs(asio,virtualCable,2,
@@ -3134,6 +3481,73 @@ int main(){
         BindingMode::verifiedAsioRestart).valid());
     // A third-party ASIO driver must rebind only the SAME registered host
     // and verified physical MAIN, never guess a new output or capture device.
+    // Explicit ASIO4ALL -> different vendor: retain all logical topology
+    // and effects, never infer MAIN from a four-output inventory. Once
+    // the operator selects two verified pins, bind only that callback pair.
+    auto vendorSwitch=asio;
+    const auto vendorSwitchBefore=Codec::encode(vendorSwitch);
+    auto ps22=asio.binding;
+    ps22.capture=ps22.playback="MAONO PS22 ASIO";
+    ps22.inputMask="3";ps22.outputMask="f";
+    ps22.inputNames={"MIC 1","MIC 2"};
+    ps22.outputNames={"MAIN 1","MAIN 2","VC 1","VC 2"};
+    const auto unresolvedVendor=MixerDeviceBindingPolicy::proposedOutputs(
+        vendorSwitch,ps22,4,BindingMode::verifiedDeviceApply);
+    assert(!unresolvedVendor.valid());
+    assert(MixerDeviceBindingPolicy::apply(vendorSwitch,ps22,unresolvedVendor,2,
+        BindingMode::verifiedDeviceApply).startsWith("NEEDS_REMAP"));
+    assert(Codec::encode(vendorSwitch)==vendorSwitchBefore);
+    ps22.outputMask="3";
+    const auto verifiedVendorPair=MixerDeviceBindingPolicy::proposedOutputs(
+        vendorSwitch,ps22,2,BindingMode::verifiedMainPinApply);
+    assert(verifiedVendorPair.valid());
+    assert(MixerDeviceBindingPolicy::apply(vendorSwitch,ps22,verifiedVendorPair,2,
+        BindingMode::verifiedMainPinApply).isEmpty());
+    assert(vendorSwitch.roster.revision()==asio.roster.revision());
+    assert(vendorSwitch.inserts.size()==asio.inserts.size());
+    assert(vendorSwitch.request.sources.empty()); // no guessed mic or VC input
+    assert(vendorSwitch.binding.playback==ps22.playback);
+
+    // Field label inventory: Maono HP, Loopback and VC pairs. Exercise
+    // sparse/reordered callback ordinals and reject ambiguous or VC-only
+    // inventories. This is a synthetic replay, not a physical driver test.
+    auto maono=ps22;
+    maono.outputMask="ff";
+    maono.outputNames={"Maono VC Out 1","Maono VC Out 2",
+        "Maono Loopback 1","Maono Loopback 2","Maono HP Out 2","Maono HP Out 1",
+        "Maono VC Out 3","Maono VC Out 4"};
+    const auto hpPair=MixerDeviceBindingPolicy::proposedOutputs(
+        asio,maono,8,BindingMode::verifiedDeviceApply);
+    assert(hpPair.valid() && hpPair.mainL==5 && hpPair.mainR==4);
+    auto maonoBound=asio;
+    assert(MixerDeviceBindingPolicy::apply(maonoBound,maono,hpPair,2,
+        BindingMode::verifiedDeviceApply).isEmpty());
+    assert(maonoBound.roster.revision()==asio.roster.revision());
+    assert(maonoBound.inserts.size()==asio.inserts.size());
+    assert(maonoBound.request.sources.empty());
+    auto sparseHp=maono;sparseHp.outputMask="33";
+    const auto sparseHpPair=MixerDeviceBindingPolicy::proposedOutputs(
+        asio,sparseHp,4,BindingMode::verifiedDeviceApply);
+    assert(sparseHpPair.valid() && sparseHpPair.mainL==3 && sparseHpPair.mainR==2);
+    auto virtualOnlyMaono=maono;virtualOnlyMaono.outputMask="3";
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(
+        asio,virtualOnlyMaono,2,BindingMode::verifiedDeviceApply).valid());
+    auto twoHardwarePairs=maono;
+    twoHardwarePairs.outputNames.set(0,"Main Out 1");
+    twoHardwarePairs.outputNames.set(1,"Main Out 2");
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(
+        asio,twoHardwarePairs,8,BindingMode::verifiedDeviceApply).valid());
+    auto duplicateHp=maono;duplicateHp.outputNames.set(6,"Maono HP Out 1");
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(
+        asio,duplicateHp,8,BindingMode::verifiedDeviceApply).valid());
+    auto genericStereo=maono;genericStereo.outputMask="3";
+    genericStereo.outputNames={"Output 1","Output 2"};
+    assert(MixerDeviceBindingPolicy::proposedOutputs(
+        asio,genericStereo,2,BindingMode::verifiedDeviceApply).valid());
+    genericStereo.outputNames={"VC Out 1","VC Out 2"};
+    assert(!MixerDeviceBindingPolicy::proposedOutputs(
+        asio,genericStereo,2,BindingMode::verifiedDeviceApply).valid());
+
     auto genericAsio=asio;
     genericAsio.binding.capture=genericAsio.binding.playback="MAONO PS22 ASIO";
     auto vendorCurrent=genericAsio.binding;
@@ -3155,9 +3569,39 @@ int main(){
     lostCapture.inputMask="0";
     auto unboundCapture=genericAsio;
     assert(!unboundCapture.request.sources.empty());
+    // The vendor driver is still open with verified MAIN. Loss of capture
+    // must silence only the unavailable source, not reject the mixer.
     assert(MixerDeviceBindingPolicy::apply(unboundCapture,lostCapture,vendorMain,0,
-        BindingMode::verifiedAsioRestart).isNotEmpty());
-    assert(Codec::encode(unboundCapture)==Codec::encode(genericAsio));
+        BindingMode::verifiedAsioRestart).isEmpty());
+    assert(unboundCapture.request.sources.empty()&&unboundCapture.waitingAsioInputs.size()==1);
+    assert(unboundCapture.outputs.valid()&&unboundCapture.roster.revision()==genericAsio.roster.revision());
+    MixerSessionDocument vendorWaiting;
+    assert(Codec::decode(Codec::encode(unboundCapture),vendorWaiting));
+    assert(vendorWaiting.waitingAsioInputs[0].leftName==genericAsio.binding.inputNames[0]);
+    auto half=genericAsio.binding;half.inputMask="1";
+    assert(MixerDeviceBindingPolicy::apply(vendorWaiting,half,vendorMain,1,
+        BindingMode::verifiedAsioRestart).isEmpty());
+    assert(vendorWaiting.request.sources.empty()&&vendorWaiting.waitingAsioInputs.size()==1);
+    auto returned=genericAsio.binding;
+    returned.inputNames={"VB-Audio Point 2","VB-Audio Point 1"};
+    assert(MixerDeviceBindingPolicy::apply(vendorWaiting,returned,vendorMain,2,
+        BindingMode::verifiedAsioRestart).isEmpty());
+    assert(vendorWaiting.waitingAsioInputs.empty()&&vendorWaiting.request.sources.size()==1);
+    assert(vendorWaiting.request.sources[0].inputL==1&&vendorWaiting.request.sources[0].inputR==0);
+    auto unnamed=genericAsio;unnamed.binding.inputNames.clear();
+    auto missing=unnamed.binding;missing.inputMask="0";
+    assert(MixerDeviceBindingPolicy::apply(unnamed,missing,vendorMain,0,
+        BindingMode::verifiedAsioRestart).isEmpty());
+    assert(unnamed.waitingAsioInputs.size()==1);
+    assert(MixerDeviceBindingPolicy::apply(unnamed,genericAsio.binding,vendorMain,2,
+        BindingMode::verifiedAsioRestart).isEmpty());
+    assert(unnamed.request.sources.empty()&&unnamed.waitingAsioInputs.size()==1);
+    auto differentDriver=unboundCapture;auto other=genericAsio.binding;
+    other.capture=other.playback="Replacement vendor";
+    other.outputNames={"Output 1","Output 2"};
+    assert(MixerDeviceBindingPolicy::apply(differentDriver,other,vendorMain,2,
+        BindingMode::verifiedDeviceApply).isEmpty());
+    assert(differentDriver.request.sources.empty()&&differentDriver.waitingAsioInputs.empty());
     auto exact=d;
     assert(MixerDeviceBindingPolicy::apply(exact,d.binding,d.outputs,2,BindingMode::exact)
            .isEmpty());
@@ -3305,6 +3749,34 @@ int main(){
     assert(NativeMixerSessionStore::readFile(portable,roundTrip,readback).isNotEmpty());
     assert(readback.size()==1&&readback[0].bytes==binary.bytes);
     assert(!Codec::decode(deep,roundTrip));
+    // The Show container reuses the exact session codec, graph and blob store
+    // with an independent root. Inspection never changes the live workspace.
+    {
+        const auto showFolder=studio.getChildFile("Shows").getChildFile(juce::Uuid().toDashedString());
+        NativeMixerSessionStore show(showFolder);
+        auto snapshot=d;snapshot.resumeMain=false;
+        juce::String firstGeneration,secondGeneration,loadedGeneration;
+        assert(show.commit(snapshot,{binary},&firstGeneration).isEmpty());
+        assert(armix::shows::detail::uuid(firstGeneration));
+        MixerSessionDocument meta,restored;
+        std::vector<BinaryState> showStates;
+        assert(show.inspectGeneration(false,meta).isEmpty());
+        assert(Codec::encode(meta)==Codec::encode(snapshot));
+        assert(show.load(restored,showStates,&loadedGeneration).isEmpty());
+        assert(loadedGeneration==firstGeneration);
+        assert(Codec::encode(restored)==Codec::encode(snapshot));
+        assert(showStates.size()==1&&showStates[0].bytes==binary.bytes);
+        snapshot.masterGain=.18f;snapshot.savedMs+=1000;
+        assert(show.commit(snapshot,{binary},&secondGeneration).isEmpty());
+        assert(secondGeneration!=firstGeneration&&armix::shows::detail::uuid(secondGeneration));
+        assert(show.inspectGeneration(true,meta).isEmpty()&&meta.masterGain==d.masterGain);
+        assert(show.inspectGeneration(false,meta).isEmpty()&&meta.masterGain==.18f);
+        const auto head=showFolder.getChildFile("MixerSession").getChildFile("HEAD");
+        assert(head.replaceWithText("invalid"));
+        assert(show.inspectGeneration(false,meta).isNotEmpty()&&meta.masterGain==.18f);
+        assert(show.recoverPrevious(restored,showStates).isEmpty());
+        assert(restored.masterGain==d.masterGain&&!restored.resumeMain.value_or(true));
+    }
     const auto firstId=studio.getChildFile("MixerSession").getChildFile("HEAD")
         .loadFileAsString().trim();
     assert(armix::shows::detail::uuid(firstId));
@@ -3332,9 +3804,12 @@ int main(){
     assert(head.loadFileAsString().trim()==firstId);
     assert(head.replaceWithText(secondId+"\n")); // restore original test pointer
     assert(store.load(loaded,readback).isEmpty()&&loaded.masterGain==.35f);
-    const auto vendor=studio.getChildFile("MixerSession").getChildFile("versions")
-        .getChildFile(secondId).getChildFile("blobs")
-        .getChildFile(binary.sha256+".bin");
+    const auto generationBlob=[&](const juce::File& root,const juce::String& id){
+        const auto gen=root.getChildFile("versions").getChildFile(id);
+        const bool compact=gen.getChildFile("blob-layout").existsAsFile();
+        return gen.getChildFile("blobs").getChildFile(compact?juce::String("0.bin"):binary.sha256+".bin");
+    };
+    const auto vendor=generationBlob(studio.getChildFile("MixerSession"),secondId);
     assert(vendor.appendText("CORRUPTED"));
     assert(store.load(loaded,readback).isNotEmpty());
     assert(loaded.masterGain==.35f); // rejection did not replace output
@@ -3350,8 +3825,7 @@ int main(){
     assert(readback[0].bytes==binary.bytes);
     assert(!store.recoverPrevious().isEmpty());
     // A broken PREVIOUS can neither publish HEAD nor replace caller state.
-    const auto oldVendor=studio.getChildFile("MixerSession").getChildFile("versions")
-        .getChildFile(firstId).getChildFile("blobs").getChildFile(binary.sha256+".bin");
+    const auto oldVendor=generationBlob(studio.getChildFile("MixerSession"),firstId);
     assert(oldVendor.appendText("CORRUPTED"));
     checkpoint=Recovery::read(store,false,rejectedRecovery,rejectedStates,failedRetainedRead);
     assert(checkpoint.source==Recovery::Source::head && checkpoint.error.isNotEmpty());
@@ -3366,8 +3840,7 @@ int main(){
     assert(archived.isDirectory()&&!store.exists());
     assert(archived.getChildFile("HEAD").loadFileAsString().trim()==firstId);
     assert(archived.getChildFile("PREVIOUS").existsAsFile());
-    assert(archived.getChildFile("versions").getChildFile(firstId).getChildFile("blobs")
-        .getChildFile(binary.sha256+".bin").existsAsFile());
+    assert(generationBlob(archived,firstId).existsAsFile());
     assert(keep.loadFileAsString()=="preserve");
     juce::File again;
     assert(store.quarantineForStartupRecovery(again).isEmpty()&&again==juce::File{});

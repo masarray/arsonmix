@@ -27,6 +27,18 @@ endif()
 if(ARMIX_NATIVE_ENHANCER_CANDIDATE)
   add_compile_definitions(ARMIX_NATIVE_ENHANCER_CANDIDATE=1)
 endif()
+# KeyControl private FIELD candidate: real PCM and owned native editor.
+if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  option(ARMIX_NATIVE_KEYCONTROL_CANDIDATE "Enable KeyControl in private FIELD" ON)
+  if(NOT ARMIX_NATIVE_KEYCONTROL_CANDIDATE)
+    message(FATAL_ERROR "FIELD requires KeyControl candidate; reconfigure with ARMIX_NATIVE_KEYCONTROL_CANDIDATE=ON")
+  endif()
+else()
+  option(ARMIX_NATIVE_KEYCONTROL_CANDIDATE "Enable KeyControl candidate" OFF)
+endif()
+if(ARMIX_NATIVE_KEYCONTROL_CANDIDATE)
+  add_compile_definitions(ARMIX_NATIVE_KEYCONTROL_CANDIDATE=1)
+endif()
 # ImmerSIB is owner-listening-approved and shipped in Windows public alpha.26.
 # Official Windows releases explicitly enable this per-product flag; ordinary
 # local/research builds default OFF, preserving approved SonKu P9.9 behavior.
@@ -292,10 +304,15 @@ list(APPEND ARMIX_APPROVED_GUI_SOURCE_INPUTS
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/anti-noiz/web/editor.css"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/anti-noiz/web/native_transport.mjs"
     "${CMAKE_CURRENT_SOURCE_DIR}/tools/anti-noiz/web/native_entry.mjs"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/key-control/web/ArSonMix_KeyControl_V6.html"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/stage_keycontrol_native.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/key-control/web/native-frame.js"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/key-control/web/native-host.js"
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/stage_enhancer_native.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build_approved_native_gui.py"
     "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build_pages.py"
-    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/compose_native_peq.py")
+    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/compose_native_peq.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/compose_idle_mixer.py")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${ARMIX_APPROVED_GUI_SOURCE_INPUTS})
 execute_process(
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/build_approved_native_gui.py"
@@ -624,6 +641,9 @@ target_link_libraries(ARMixConsole PRIVATE
 
 include(CTest)
 if(BUILD_TESTING)
+  if(WIN32)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime_vst3_process/targets.cmake")
+  endif()
   juce_add_console_app(ARMixHarmonyV2NativeTests PRODUCT_NAME "Harmony V2 Native Adapter and Editor")
   target_sources(ARMixHarmonyV2NativeTests PRIVATE tools/harmony-v2/verify_native.cpp)
   target_compile_features(ARMixHarmonyV2NativeTests PRIVATE cxx_std_20)
@@ -1494,6 +1514,11 @@ if(BUILD_TESTING)
   add_test(NAME ArSonPlayerM2IndependentKeyTempoStereoPCM
       COMMAND ARMixPlayerPitchTempoTests)
   add_dependencies(ARMixMixerRoutingTests ARMixPlayerPitchTempoTests)
+  # KeyControl candidate: standalone real PCM/RT evidence, not picker admission.
+  add_executable(ARMixKeyControlCoreTests tests/key_control_core_test.cpp)
+  target_compile_features(ARMixKeyControlCoreTests PRIVATE cxx_std_20)
+  add_test(NAME KeyControlCandidateFixedLatencyStereoPCM COMMAND ARMixKeyControlCoreTests)
+  add_dependencies(ARMixMixerRoutingTests ARMixKeyControlCoreTests)
   # Windows release workflow builds ARMixMixerRoutingTests explicitly, then runs
   # all CTests. Make its native session regression a build dependency so the
   # new executable is actually present (without editing the CI target list).

@@ -71,6 +71,7 @@ public:
         return actual_;
     }
     Identity identity() const noexcept {return actual_.id;}
+    Settings acceptedSettings()const noexcept{return actual_.settings;}
     void requestAnalysis() noexcept {if(prepared_)control_.requestAnalysis();}
     void consumeRealtimeEdits() noexcept {control_.consumeRealtimeEdits();}
     bool processAudioWithCue(float* l,float* r,int n,CueMode mode,float* cueL,float* cueR) noexcept {return prepared_&&n<=maximumBlock_&&control_.processAudioWithCue(l,r,n,mode,cueL,cueR);}

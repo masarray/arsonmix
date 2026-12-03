@@ -51,6 +51,12 @@ jobs:
           if ! command -v ffmpeg; then sudo apt-get update && sudo apt-get install -y ffmpeg; fi
           python3 tools/enhancer/audition.py --renderer ./build-enhancer/enhancer_render --out enhancer-audition
           ./build-enhancer/enhancer_render --manifest > enhancer-audition/presets.json
+      - name: Native Enhancer editor live and logical transport (Chromium)
+        if: matrix.compiler == 'g++'
+        run: |
+          python3 -m pip install playwright
+          python3 -m playwright install chromium
+          python3 design-references/enhancer/native_smoke.py enhancer-audition/presets.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: matrix.compiler == 'g++' && success()
         with:

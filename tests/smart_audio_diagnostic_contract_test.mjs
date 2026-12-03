@@ -39,8 +39,13 @@ test('P0 capability report uses real independent endpoints and never auto-applie
   assert.match(engine,/juce::AudioIODevice\* diagnosticCaptureDevice\(\) noexcept/);
   assert.match(engine,/independent_\.active\(\) \? independent_\.renderDevice\(\)/);
   assert.match(engine,/independent_\.active\(\) \? independent_\.captureDevice\(\)/);
-  assert.match(host,/auto\* device = engine_\.diagnosticRenderDevice\(\)/);
-  assert.match(host,/auto\* capture = engine_\.diagnosticCaptureDevice\(\)/);
+  // Independent endpoint evidence remains real, but never query a stalled
+  // driver from the control thread. The guarded branch is the new contract.
+  const report=host.split('juce::String makeAudioReport()')[1].split('void emitNativeEqSnapshot(')[0];
+  assert.match(report,/const bool readbackBlocked=automaticDriverLifecycleBlocked\(\);\s*auto\* device = readbackBlocked\?nullptr:engine_\.diagnosticRenderDevice\(\);\s*auto\* capture = readbackBlocked\?nullptr:engine_\.diagnosticCaptureDevice\(\);/);
+  assert.match(report,/if\(readbackBlocked\)\{[\s\S]*?Driver readback unavailable[\s\S]*?\}else\{\s*juce::AudioDeviceManager::AudioDeviceSetup configured;\s*engine_\.devices\(\)\.getAudioDeviceSetup\(configured\)/);
+  assert.match(report,/if \(device != nullptr\)\s*\{[\s\S]*?device->getAvailableSampleRates\(\)[\s\S]*?device->getAvailableBufferSizes\(\)/);
+  assert.match(report,/readbackBlocked\?"Driver capabilities deferred\\n":"No active device\\n"/);
   assert.match(host,/PeriodCapabilityEvidence::inspect/);
   assert.match(host,/NOT_FAT_QUALIFIED_DO_NOT_AUTO_APPLY/);
   assert.match(host,/WASAPI shared can/);
@@ -406,10 +411,10 @@ test("P11 render timing covers final output publication and flags incomplete sam
   // is not evidence of armed physical hardware output. Verify both sinks.
   assert.match(engine,/const bool wroteMain=outputGate\.hardware&&routed&&!splitMain&&nativeMain\[0\]&&nativeMain\[1\];/);
   assert.match(engine,/const bool wroteMonitor=splitMain&&outputGate\.hardware&&routed&&nativeMonitor\[0\]&&nativeMonitor\[1\];/);
-  assert.match(engine,/if\(wroteMonitor\)\{[\s\S]*?publishDriverBufferPeaks\(l,r\);\s*\}else publishDriverBufferPeaks\(wroteMain\?audibleLeft:0\.f,wroteMain\?audibleRight:0\.f\);\s*const auto pressureRevision=nativePcm&&\(wroteMain\|\|wroteMonitor\)&&!cycle\.fadeIn&&!cycle\.fadeOut&&\s*routedFxMove==0&&!probePermit&&patchFade\.phase==armix::mixer::BusPatchEnvelope::idle\?\s*dryRoutingLab_\.renderedNativeRevision\(\):0;[\s\S]*?busPatchEnvelope_\.acknowledge\(patchFade\);\s*recordRenderTiming\(beginUs,periodUs,outputLease\.epoch,pressureRevision\);\s*return;/);
+  assert.match(engine,/if\(wroteMonitor\)\{[\s\S]*?publishDriverBufferPeaks\(l,r\);\s*\}else publishDriverBufferPeaks\(wroteMain\?audibleLeft:0\.f,wroteMain\?audibleRight:0\.f\);\s*const auto pressureRevision=nativePcm&&\(wroteMain\|\|wroteMonitor\)&&!cycle\.fadeIn&&!cycle\.fadeOut&&\s*routedFxMove==0&&!probePermit&&patchFade\.phase==armix::mixer::BusPatchEnvelope::idle\?\s*dryRoutingLab_\.renderedNativeRevision\(\):0;[\s\S]*?busPatchEnvelope_\.acknowledge\(patchFade\);\s*recordRenderTiming\(beginUs,periodUs,outputLease\.epoch,pressureRevision,nativePcm&&routed&&!probePermit\);\s*if\(nativePcm&&routed&&!probePermit\)performanceScope\.complete\(\);\s*return;/);
   // Diagnostics retain lifetime histogram coverage but cannot extend an
   // armed-native pressure segment (default zero epoch/revision).
-  assert.match(engine,/void recordRenderTiming\(std::uint64_t beginUs,double periodUs,\s*std::uint64_t epoch=0,std::uint64_t revision=0\) noexcept/);
+  assert.match(engine,/void recordRenderTiming\(std::uint64_t beginUs,double periodUs,\s*std::uint64_t epoch=0,std::uint64_t revision=0,bool profileNative=false\) noexcept/);
   assert.match(engine,/const auto endUs=clockMicros\(\);\s*if\(endUs<beginUs\)\{renderPressure_\.breakSequence\(\);cadence_\.breakSequence\(\);return;\}\s*const auto elapsedUs = endUs - beginUs;\s*renderPressure_\.finish\(epoch,revision,beginUs,elapsedUs,periodUs\)/);
   assert.equal((engine.match(/realtimeHistogram_\.observe \(elapsedUs, periodUs\)/g)||[]).length,1);
   assert.match(host,/"callbackTimingScope"/);
@@ -469,4 +474,105 @@ test("P11 driver lifecycle or callback clock regression invalidates a measured w
     assert.equal(result.segments[0].stableLifecycle,false);
     assert.equal(result.segments[0].comparable,false);
   }
+});
+
+test("channel and FX performance copy uses exact native scope and completed observation",()=>{
+  const bridge=read("web/approved-native-bridge.js");
+  const menu=read("web/approved-native-context-menu.js");
+  const lab=read("src/LiveDryRoutingLab.h");
+  assert.match(menu,/data-menu="channel-performance-check"/);
+  assert.match(menu,/action==="channel-performance-check"\)\{hooks\.channelPerformanceCheck/);
+  const view=read("web/performance-monitor.js");
+  assert.match(bridge,/openPerformanceMonitor\(target.channelId,insert.id\)/);
+  assert.match(bridge,/backend.emitEvent\("arMixPerformanceWindowOpen",target\)/);
+  assert.match(view,/send\("performanceCopy",id\)/);
+  assert.match(host,/class PerformanceDesktopWindow final : public juce::TopLevelWindow/);
+  assert.match(host,/performanceWorkspaceMatches\(args.getProperty\("workspaceGeneration",\{\}\)\)/);
+  assert.match(host,/value.isString\(\)&&value.toString\(\)==juce::String\(std::to_string\(workspaceGeneration_\)\)/);
+  assert.match(host,/job.workspace=workspaceGeneration_/);
+  assert.match(view,/arMixPerformanceWindowScope/);
+  assert.match(lab,/v->setProperty\("channels",juce::var\(channels\)\)/);
+  assert.match(host,/row\.getProperty\("channelId",\{\}\)\.toString\(\)!=job\.channel/);
+  assert.match(host,/row\.getProperty\("instance",\{\}\)\.toString\(\)!=job\.instance/);
+  assert.match(host,/job\.stopRequested\|\|elapsed>=/);
+  assert.match(host,/PerformanceObservation::busy\(job.token\)/);
+  assert.match(host,/copyPerformanceReport\(performanceCompletedData_\)/);
+  assert.match(host,/juce::SystemClipboard::getTextFromClipboard\(\)/);
+  assert.match(host,/callback\/CPU\/RAM are mixer-wide context/);
+});
+
+
+test("field diagnostic reports retain exact prepared path contribution and honest resource window",()=>{
+  const graph=read("engine/core/DynamicPreparedMixerBlock.h");
+  const lab=read("src/LiveDryRoutingLab.h");
+  assert.match(graph,/LatencyStep pad\{lanes_\[edges_\[e\]\.destination\]\.id,edges_\[e\]\.id,0,/);
+  assert.match(lab,/latencyPaths\(ep,rev,source,true\)/);
+  assert.match(lab,/setProperty\("unattributed",step\.fx-listed\)/);
+  assert.match(host,/describe\("Earliest path",path\.getProperty\("firstSteps",\{\}\)\)/);
+  assert.match(host,/ARSONMIX - PERFORMANCE CHECK v1/);
+  assert.match(host,/performanceCpu_=performanceRam_=performanceAvailableRam_=performanceSystemCpu_=juce::var\{\}/);
+  assert.match(host,/Deadline miss rate:/);
+});
+
+
+test("one paired field benchmark keeps profiler OFF then ON without changing audio settings",()=>{
+  const view=read("web/performance-monitor.js");
+  assert.match(host,/PerformanceObservation::quiescent\(\)/);
+  assert.match(host,/now-job\.started<10000u/);
+  assert.match(host,/performanceHealthInterval\(\*job\.baselineStart,\*point\)/);
+  assert.match(host,/first\.scope!=last\.scope/);
+  assert.match(host,/if\(!job\.baselineResult\.isVoid\(\)&&!active\.isVoid\(\)\)/);
+  assert.match(view,/BASELINE:"Baseline/);
+  assert.match(view,/copyPending\|\|busy\|\|!\(c\.calls>0\)\|\|!completed/);
+});
+
+
+test("paired benchmark publishes native OFF inventory, progress and bounded terminal state",()=>{
+  const view=read("web/performance-monitor.js");
+  assert.match(host,/emitPerformanceBaseline\(job,identity,now-job\.started,false\)/);
+  assert.match(host,/filterPerformanceRows\(rows,job\)/);
+  assert.match(host,/job\.requestedAt>30000u/);
+  assert.match(host,/stopPerformance\("BENCHMARK_TIMEOUT"\)/);
+  assert.match(view,/data-perf-cancel/);
+  assert.match(view,/35000/);
+  assert.match(view,/phaseElapsed/);
+});
+
+
+test("finite recording retains native completed report without auto-restarting",()=>{
+  const view=read("web/performance-monitor.js");
+  assert.match(view,/Start Recording/);
+  assert.match(view,/send\("performanceFinish",request\)/);
+  assert.match(view,/Run Benchmark/);
+  assert.match(view,/Copy Report/);
+  assert.doesNotMatch(view,/Stop & Copy|Benchmark & Copy/);
+  assert.match(host,/emitPerformance\(request,callback\.isVoid\(\)\?"NO_SAMPLES":"COMPLETE",data\)/);
+  assert.doesNotMatch(host,/copyPerformanceReport\(data\)/);
+  assert.doesNotMatch(view,/function schedule\(/);
+  assert.match(view,/if\(!copyPending\|\|!\["COPIED","COPY_FAILED","UNAVAILABLE"\]\.includes\(s\)\)return/);
+  assert.match(view,/if\(m\.requestId!==request\)return/);
+  assert.match(host,/captureStatus.*EARLY_STOP.*COMPLETED_60S/);
+  const copy=host.split('if(action=="performanceCopy"){')[1].split('PerformanceJob job;')[0];
+  assert.doesNotMatch(copy,/performanceInterruption|engine_\.performanceRows/);
+});
+
+test("one CONTROL capture authority separates persistence work from real scope changes",()=>{
+  const view=read("web/performance-monitor.js"),bridge=read("web/approved-native-bridge.js");
+  const scope=host.split("const char* performanceInterruption(")[1].split("static const char* performanceRowsInterruption")[0];
+  const executable=scope.replace(/\/\/[^\n]*/g,"");
+  assert.doesNotMatch(executable,/mixerSessionWorker_|nativeShowBusy_|studioBackupBusy_/);
+  assert.match(scope,/engine_\.nativeTopologyMatches\(job\.epoch,job\.revision\)/);
+  assert.match(scope,/engine_\.dryRoutingLabEpoch\(\)==job\.epoch/);
+  assert.match(host,/exclusiveTransactionObserved=true;\s*armix::rt::PerformanceObservation::stop\(performanceJob_->token\)/);
+  assert.match(host,/if\(const auto\* reason=performanceRowsInterruption\(job,data\)\)return stopPerformance\(reason\)/);
+  assert.match(host,/if\(rows\.isVoid\(\)\)return "RENDER_UNVERIFIED"/);
+  assert.match(host,/return "ROUTING_FX_CHANGED"/);
+  assert.doesNotMatch(host,/stopPerformance\("CONFIGURATION_CHANGED"\)/);
+  assert.doesNotMatch(bridge,/invalidatePerformanceUI|performanceView\.invalidate/);
+  assert.match(view,/retained=data=m\.data/);
+  assert.match(view,/data=retained;terminalNotice=s/);
+  assert.match(view,/cancelActive\(\);restoreReport\("STOPPED"\)/);
+  assert.match(view,/scopeKey=key;target=/);
+  assert.match(host,/if\(!browser_\.loaded&&!performanceJob_\)return/);
+  assert.match(host,/servicePerformance\(state\);\s*if\(!browser_\.loaded\)return/);
 });

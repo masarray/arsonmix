@@ -37,7 +37,8 @@ public:
     static constexpr std::size_t maxStates=16384;
 
     juce::String commit(const MixerSessionDocument& doc,
-                        const std::vector<armix::shows::BinaryState>& states) const {
+                        const std::vector<armix::shows::BinaryState>& states,
+                        juce::String* committedGeneration=nullptr) const {
         const auto head=root_.getChildFile("HEAD");
         // A missing HEAD with PREVIOUS is recovery evidence, not a new
         // workspace. A directory or invalid pointer is likewise not fresh.
@@ -84,17 +85,41 @@ public:
         if(!stage.getChildFile("mixer.json").replaceWithText(json)||
            !stage.getChildFile("mixer.sha256").replaceWithText(checksum))
             return "Cannot write mixer document or checksum";
-        for(const auto& state:states) {
-            const auto path=payload.getChildFile(state.sha256.toLowerCase()+".bin");
-            if(!path.replaceWithData(state.bytes.getData(),state.bytes.getSize())||
-               path.getSize()!=static_cast<juce::int64>(state.bytes.getSize())||
+        // Legacy hash filenames remain unchanged for short paths. On deep
+        // Windows/portable roots the hash plus TemporaryFile suffix can
+        // exceed MAX_PATH even though the generation directory is valid.
+        // Use deterministic ordinals of the FULL sorted SHA manifest only
+        // when necessary; document/schema, hashes and atomic HEAD are unchanged.
+        const bool compact=needsCompactBlobPaths(payload);
+        if(compact&&!stage.getChildFile("blob-layout").replaceWithText("ordinal-v1\n"))
+            return "Cannot stage compact mixer blob layout";
+        std::vector<const armix::shows::BinaryState*> ordered;
+        ordered.reserve(states.size());
+        for(const auto& state:states)ordered.push_back(&state);
+        std::sort(ordered.begin(),ordered.end(),[](const auto* a,const auto* b){
+            return a->sha256<b->sha256;
+        });
+        for(std::size_t i=0;i<ordered.size();++i){
+            const auto& state=*ordered[i];
+            const auto path=payload.getChildFile(blobFileName(state.sha256,i,compact));
+            // The generation directory is private staging, not yet visible
+            // from HEAD. No extra TemporaryFile or duplicate copy is needed.
+            auto output=path.createOutputStream();
+            if(!output||!output->openedOk()||
+               !output->write(state.bytes.getData(),state.bytes.getSize()))
+                return "Cannot write staged vendor state; verify storage path and permissions";
+            output->flush();
+            if(output->getStatus().failed())return "Cannot flush staged vendor state";
+            output.reset();
+            if(path.getSize()!=static_cast<juce::int64>(state.bytes.getSize())||
                !juce::SHA256(path).toHexString().equalsIgnoreCase(state.sha256))
-                return "Cannot durably stage verified vendor state";
+                return "Cannot verify staged vendor state";
         }
         MixerSessionDocument reread;
         std::vector<armix::shows::BinaryState> copies;
-        if(readGeneration(stage,reread,copies).isNotEmpty()||
-           Codec::encode(reread)!=json)return "Staged session readback changed";
+        const auto stageError=readGeneration(stage,reread,copies,true,false);
+        if(stageError.isNotEmpty())return "Staged session verification failed: "+stageError;
+        if(Codec::encode(reread)!=json)return "Staged session document readback changed";
         const auto committed=versions.getChildFile(id);
         if(committed.exists()||!stage.moveFileTo(committed))
             return "Cannot publish immutable mixer generation";
@@ -103,13 +128,15 @@ public:
             if(previous.isEmpty())return "Current mixer HEAD invalid; recover explicitly";
             MixerSessionDocument older;
             std::vector<armix::shows::BinaryState> oldStates;
-            const auto error=readGeneration(versions.getChildFile(previous),older,oldStates);
+            const auto error=readGeneration(versions.getChildFile(previous),older,oldStates,true,false);
             if(error.isNotEmpty())
                 return "Current mixer generation invalid; preserve it for recovery: "+error;
             const auto backupError=writePointer(root_.getChildFile("PREVIOUS"),previous);
             if(backupError.isNotEmpty())return backupError;
         }
-        return writePointer(head,id);
+        const auto error=writePointer(head,id);
+        if(error.isEmpty()&&committedGeneration)*committedGeneration=id;
+        return error;
     }
 
     // Explicit NEW replaces HEAD only after archiving the independently
@@ -119,7 +146,7 @@ public:
     juce::File archiveDirectory() const {return root_.getSiblingFile("SessionArchive");}
     juce::String commitNewSession(const MixerSessionDocument& doc,
                         const std::vector<armix::shows::BinaryState>& states,
-                        ArchiveMode mode=ArchiveMode::newSession) const {
+                        ArchiveMode mode=ArchiveMode::newSession,const juce::var& archivedSoundPadBank={}) const {
         const bool reset=mode==ArchiveMode::resetIo;
         const bool reopen=mode==ArchiveMode::reopenArchive;
         if(mode==ArchiveMode::none || doc.resumeMain.value_or(false) ||
@@ -134,6 +161,9 @@ public:
             std::vector<armix::shows::BinaryState> oldStates,checkedStates;
             auto error=load(old,oldStates);
             if(error.isNotEmpty())return error;
+            // The local SoundPad journal may be newer than the offline
+            // checkpoint; archive the operator-captured bank with old graph.
+            if(!archivedSoundPadBank.isVoid())old.soundPadBank=archivedSoundPadBank;
             if(reset){
                 if(old.id!=doc.id || !old.logicalOnly ||
                    !old.logicalInputs.references().empty() || !old.logicalOutputs.references().empty())
@@ -293,7 +323,8 @@ public:
 
     // Read normal HEAD only: no silent fallback to an older performance.
     juce::String load(MixerSessionDocument& out,
-                      std::vector<armix::shows::BinaryState>& states) const {
+                      std::vector<armix::shows::BinaryState>& states,
+                      juce::String* loadedGeneration=nullptr) const {
         const auto pointer=readPointer(root_.getChildFile("HEAD"));
         if(pointer.isEmpty())return "Mixer session HEAD missing or invalid";
         MixerSessionDocument doc;
@@ -317,7 +348,22 @@ public:
             if(recovered.isEmpty()||recovered==pointer)doc.resumeMain=false;
         }
         out=std::move(doc);states=std::move(binary);
+        if(loadedGeneration)*loadedGeneration=pointer;
         return {};
+    }
+    // Bounded metadata for Show browsing. No blob copies or vendor code;
+    // full load/recovery still validates every hash before recall.
+    juce::String inspectGeneration(bool previous,MixerSessionDocument& out) const {
+        const auto file=root_.getChildFile(previous?"PREVIOUS":"HEAD");
+        if(!Input::managedPath(root_,file))return "Unsafe mixer generation pointer";
+        const auto pointer=readPointer(file);
+        if(pointer.isEmpty())return "Mixer generation pointer missing";
+        MixerSessionDocument doc;
+        std::vector<armix::shows::BinaryState> unused;
+        auto error=readGeneration(root_.getChildFile("versions").getChildFile(pointer),doc,unused,false);
+        if(error.isNotEmpty())return error;
+        if(readPointer(file)!=pointer)return "Mixer generation changed during inspection";
+        out=std::move(doc);return {};
     }
     // Presence is distinct from validity; callers must load/recover.
     bool exists() const noexcept {
@@ -408,6 +454,14 @@ private:
         doc=std::move(candidate);
         return OverlayResult::applied;
     }
+    static bool needsCompactBlobPaths(const juce::File& payload) noexcept {
+        // UTF-8 byte count is conservative for Windows UTF-16 path length.
+        // Allow room for the legacy name, separator and temporary suffix.
+        return payload.getFullPathName().getNumBytesAsUTF8()+1u+68u+32u>=260u;
+    }
+    static juce::String blobFileName(const juce::String& hash,std::size_t ordinal,bool compact) {
+        return compact?juce::String(static_cast<int>(ordinal))+".bin":hash+".bin";
+    }
     static bool safeHash(const juce::String& hash) {
         return hash.length()==64 && hash.containsOnly("0123456789abcdef");
     }
@@ -433,7 +487,7 @@ private:
     static juce::String readGeneration(const juce::File& generation,
                        MixerSessionDocument& out,
                        std::vector<armix::shows::BinaryState>& states,
-                       bool verifyBlobs=true) {
+                       bool verifyBlobs=true,bool retainBlobs=true) {
         const auto jsonFile=generation.getChildFile("mixer.json");
         const auto sumFile=generation.getChildFile("mixer.sha256");
         if(!generation.isDirectory()||!jsonFile.existsAsFile()||
@@ -456,11 +510,20 @@ private:
         std::set<juce::String> hashes;
         for(const auto& insert:doc.inserts)hashes.insert(insert.sha256);
         if(hashes.size()>maxStates)return "Mixer vendor state reference count exceeded";
+        const auto layout=generation.getChildFile("blob-layout");
+        bool compact=false;
+        if(layout.exists()||layout.isSymbolicLink()){
+            juce::String mode;
+            if(!Input::managedPath(root,layout)||!Input::text(layout,32,mode)||
+                mode.trim()!="ordinal-v1")return "Invalid mixer blob layout";
+            compact=true;
+        }
         std::vector<armix::shows::BinaryState> binaries;
         juce::int64 total=0;
+        std::size_t ordinal=0;
         for(const auto& hash:hashes) {
             if(!safeHash(hash))return "Unsafe mixer state hash";
-            const auto file=generation.getChildFile("blobs").getChildFile(hash+".bin");
+            const auto file=generation.getChildFile("blobs").getChildFile(blobFileName(hash,ordinal++,compact));
             if(!file.existsAsFile()||file.getSize()<0||file.getSize()>maxState)
                 return "Mixer VST3 state missing or oversized";
             if(!Input::managedPath(root,file))return "Unsafe mixer blob path";
@@ -476,7 +539,9 @@ private:
                juce::SHA256(blob.bytes).toHexString()!=hash)
                 return "Mixer vendor state changed on disk";
             total+=static_cast<juce::int64>(blob.bytes.getSize());
-            binaries.push_back(std::move(blob));
+            // Commit verification needs every hash, not another resident
+            // copy of the entire 128 MB generation. Load/recall retain bytes.
+            if(retainBlobs)binaries.push_back(std::move(blob));
         }
         out=std::move(doc);states=std::move(binaries);
         return {};

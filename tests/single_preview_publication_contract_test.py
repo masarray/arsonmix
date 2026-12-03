@@ -2,13 +2,14 @@
 from pathlib import Path
 import json, re, sys, hashlib, shutil, tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'scripts'))
-from compile_approved_css import LINK, optimize_css, compile_runtime_bundle, link_runtime_bundle, RUNTIME_CSS
+from compile_approved_css import LINK, optimize_css, compile_runtime_bundle, link_runtime_bundle, RUNTIME_CSS, RUNTIME_TAIL_OWNERS
 from approved_fx_rack_power import apply_authoritative_fx_power
 from approved_fx_rack_interaction import apply_fx_rack_interaction
 from compose_native_peq import apply_native_peq
 from compose_operator_ux import apply_operator_ux
 from compose_clean_ribbon import apply_clean_ribbon
 from compose_rounded_micro_keys import apply_rounded_micro_keys
+from compose_idle_mixer import apply_idle_mixer_policy, apply_idle_mixer_chrome
 ROOT=Path(__file__).resolve().parents[1]
 DST=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else ROOT/'dist-pages'
 gui=DST/'preview'
@@ -50,7 +51,7 @@ expected=apply_native_peq(expected)
 # the source repository or the already optimized distribution.
 with tempfile.TemporaryDirectory(prefix="armix-operator-contract-") as td:
     owned=Path(td)
-    owners=("mixer-chrome-material.css","mixer-plugin-browser.css","mixer-fx-rack.css","mixer-utility-controls.css")
+    owners=("mixer-chrome-material.css","mixer-plugin-browser.css","mixer-fx-rack.css","mixer-utility-controls.css","mixer-contextual-buttons.css")
     for name in owners:
         shutil.copy2(ROOT/"site/preview-v2/assets"/name,owned/name)
     # Recreate the SAME handle-free FX CSS owner as the production assembler,
@@ -59,10 +60,12 @@ with tempfile.TemporaryDirectory(prefix="armix-operator-contract-") as td:
     expected=apply_operator_ux(expected,owned)
     expected=apply_clean_ribbon(expected,owned)
     apply_rounded_micro_keys(owned)
+    apply_idle_mixer_chrome(owned)
     composed_css={name:(owned/name).read_text(encoding="utf-8") for name in owners}
 # Stage C: the source HTML remains byte-exact, but the 18 deployed CSS files
 # contain only proven cascade winners. Verify every *generated* byte and query
 # hash; never approve an extra stylesheet, different owner or PNG mutation.
+expected=apply_idle_mixer_policy(expected)
 linked=[match.group(2) for match in LINK.finditer(expected)]
 require(len(linked)==18 and len(set(linked))==18,'approved CSS owners changed')
 source_css=[(name, composed_css[name] if name in composed_css else
@@ -92,7 +95,15 @@ def css_rewrite(match):
 expected=LINK.sub(css_rewrite,expected)
 # Stage D: exactly ONE CSS link used by the Pages/Windows WebView2 runtime,
 # while 18 source owners remain ordered and inspectable (not 18 CSSOM sheets).
-runtime=compile_runtime_bundle([(name,compiled[name]) for name in linked])
+tail=[(name,(ROOT/'site/preview-v2/assets'/name).read_text(encoding='utf-8'))
+      for name in RUNTIME_TAIL_OWNERS]
+require(record.get('runtimeTailOwners')=={
+    name:hashlib.sha256(css.encode('utf-8')).hexdigest()[:16] for name,css in tail},
+    'Runtime feature CSS ownership mismatch')
+for name,css in tail:
+    require((gui/'assets'/name).read_bytes()==css.encode('utf-8'),
+            'Runtime feature CSS source drift: '+name)
+runtime=compile_runtime_bundle([(name,compiled[name]) for name in linked]+tail)
 digest=hashlib.sha256(runtime.encode('utf-8')).hexdigest()[:16]
 require((gui/'assets'/RUNTIME_CSS).read_bytes()==runtime.encode('utf-8'),
         'actual runtime stylesheet differs from source-owned winner sequence')
@@ -100,7 +111,7 @@ require(record.get('runtimeBundleCssSHA256')==digest and
         record.get('runtimeBundleBytes')==len(runtime.encode('utf-8')),
         'runtime stylesheet integrity/provenance mismatch')
 require(record.get('runtimeStylesheetCount')==1 and
-        record.get('removedStylesheetRequests')==17 and
+        record.get('removedStylesheetRequests')==len(linked)+len(tail)-1 and
         record.get('addedOverrideStylesheets')==0,
         'Stage D loaded an extra CSS layer or a second renderer')
 expected=link_runtime_bundle(expected,digest)

@@ -6,6 +6,7 @@
 #include "StereoLatencyDelay.h"
 #include "RealtimeStereoControlWord.h"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <memory>
 #include <cmath>
@@ -43,10 +44,134 @@ struct DynamicPlayerPcmBlock final {
     const float* left=nullptr;
     const float* right=nullptr;
 };
+// Callback-local private PFL capture. Storage belongs to the host, never
+// aliases programme/physical output. A successful graph render publishes
+// only the selected strip's post-insert, pre-fader/pre-mute PCM; no WIRE,
+// SOLO, gain, monitor mix or DSP state is changed. A missing lane/invalid
+// quantum yields an empty receipt, never the previous block's samples.
+class DynamicPflCapture final {
+public:
+    static constexpr int capacity=4096;
+    ChannelId requested{};
+    void reset() noexcept {captured_={};frames_=0;}
+    void capture(ChannelId id,const float* l,const float* r,int frames) noexcept {
+        if(!requested.value||id!=requested||frames<1||frames>capacity)return;
+        std::copy_n(l,frames,left_.data());
+        std::copy_n(r,frames,right_.data());
+        captured_=id;frames_=frames;
+    }
+    ChannelId captured() const noexcept {return captured_;}
+    std::span<const float> left() const noexcept {return {left_.data(),static_cast<std::size_t>(frames_)};}
+    std::span<const float> right() const noexcept {return {right_.data(),static_cast<std::size_t>(frames_)};}
+private:
+    ChannelId captured_{};
+    int frames_=0;
+    std::array<float,capacity> left_{},right_{};
+};
+// Optional host-owned programme tap for an independent sink. This is NOT
+// PFL: it observes the causal post-insert, post-mute/solo/fader/pan lane,
+// before terminal/physical output alignment and host output envelopes.
+// No borrowed scratch pointer can escape the render lease. A known dormant
+// channel produces explicit silence; a missing/invalid request has no receipt.
+class DynamicProgrammeTap final {
+public:
+    static constexpr int capacity=8192; // same maximum as the native host quantum
+    enum class State : std::uint8_t { unavailable, dormant, rendered };
+    ChannelId requested{};
+    void reset() noexcept {captured_={};frames_=0;state_=State::unavailable;}
+    static bool eligible(ChannelRole role) noexcept {
+        return role==ChannelRole::input||role==ChannelRole::group||
+               role==ChannelRole::fxReturn;
+    }
+    void capture(ChannelId id,const float* l,const float* r,int frames) noexcept {
+        if(!requested.value||id!=requested||frames<1||frames>capacity||!l||!r)return;
+        std::copy_n(l,frames,left_.data());std::copy_n(r,frames,right_.data());
+        captured_=id;frames_=frames;state_=State::rendered;
+    }
+    void silence(ChannelId id,int frames) noexcept {
+        if(!requested.value||id!=requested||frames<1||frames>capacity)return;
+        std::fill_n(left_.data(),frames,0.f);std::fill_n(right_.data(),frames,0.f);
+        captured_=id;frames_=frames;state_=State::dormant;
+    }
+    ChannelId captured() const noexcept {return captured_;}
+    State state() const noexcept {return state_;}
+    std::span<const float> left() const noexcept {return {left_.data(),static_cast<std::size_t>(frames_)};}
+    std::span<const float> right() const noexcept {return {right_.data(),static_cast<std::size_t>(frames_)};}
+private:
+    ChannelId captured_{};
+    State state_=State::unavailable;
+    int frames_=0;
+    std::array<float,capacity> left_{},right_{};
+};
+// Host-owned whole-callback receipt. A driver interval may be rendered in
+// several native graph quanta; no partial or mixed-generation PCM escapes.
+// Allocate once outside the callback; append only into fixed stereo storage.
+// A failed optional tap does not invalidate otherwise valid hardware PCM.
+class DynamicProgrammeBlock final {
+public:
+    static constexpr int capacity=DynamicProgrammeTap::capacity;
+    ChannelId requested{};
+    void reset() noexcept {
+        source_={};epoch_=revision_=0;frames_=written_=0;valid_=complete_=false;
+        slice_.reset();slice_.requested={};
+    }
+    bool begin(std::uint64_t epoch,int frames) noexcept {
+        reset();
+        if(!requested.value||!epoch||frames<1||frames>capacity)return false;
+        source_=requested;epoch_=epoch;frames_=frames;valid_=true;
+        slice_.requested=source_;return true;
+    }
+    DynamicProgrammeTap* slice() noexcept {
+        if(!valid_||complete_)return nullptr;
+        slice_.reset();return &slice_;
+    }
+    bool append(int offset,int frames,std::uint64_t epoch,std::uint64_t revision) noexcept {
+        if(!valid_||complete_||epoch!=epoch_||!revision||
+           (revision_&&revision_!=revision)||offset!=written_||
+           frames<=0||frames>frames_-written_||slice_.captured()!=source_||
+           slice_.state()==DynamicProgrammeTap::State::unavailable||
+           slice_.left().size()!=static_cast<std::size_t>(frames)||
+           slice_.right().size()!=static_cast<std::size_t>(frames)){
+            reset();return false;
+        }
+        revision_=revision;
+        std::copy_n(slice_.left().data(),frames,left_.data()+offset);
+        std::copy_n(slice_.right().data(),frames,right_.data()+offset);
+        written_+=frames;slice_.reset();return true;
+    }
+    // Apply the host's existing startup/output ramp to the exact sample
+    // already assembled. Invalid/absent optional tap remains a no-op.
+    void scale(int index,float gain) noexcept {
+        if(valid_&&!complete_&&index>=0&&index<written_){
+            left_[index]*=gain;right_[index]*=gain;
+        }
+    }
+    bool finish(std::uint64_t epoch) noexcept {
+        if(!valid_||complete_||epoch!=epoch_||written_!=frames_){
+            reset();return false;
+        }
+        complete_=true;return true;
+    }
+    ChannelId captured() const noexcept {return complete_?source_:ChannelId{};}
+    std::uint64_t revision() const noexcept {return complete_?revision_:0;}
+    std::array<float*,2> pcm() noexcept {
+        return complete_?std::array<float*,2>{left_.data(),right_.data()}:
+                         std::array<float*,2>{nullptr,nullptr};
+    }
+    int frames() const noexcept {return complete_?frames_:0;}
+private:
+    DynamicProgrammeTap slice_;
+    ChannelId source_{};
+    std::uint64_t epoch_=0,revision_=0;
+    int frames_=0,written_=0;
+    bool valid_=false,complete_=false;
+    std::array<float,capacity> left_{},right_{};
+};
 // Default keeps all physical buses time-aligned. Independent monitoring
 // removes only the terminal MONITOR pad, never its own DSP or fan-in PDC.
 // This is an explicit prepared-graph policy, not a realtime control.
 enum class MonitorLatencyPolicy : std::uint8_t { aligned, independent };
+enum class MainLatencyPolicy : std::uint8_t { aligned, liveFirst };
 // Post-fader dynamics have two explicit timing contracts. Strict is useful
 // for callers requiring sample coincidence; live ducking consumes the actual
 // causal key, including source FX latency, without retiming the audible graph.
@@ -117,9 +242,9 @@ class DynamicPreparedMixerBlock final {
         std::atomic<float> inputGain{1.f}; // CONTROL writes, AUDIO reads
         std::atomic<float> wireSumGain{1.f};
         // A topology retirement is NOT a persisted MUTE/fader edit.
-        static_assert(std::atomic<int>::is_always_lock_free&&std::atomic<bool>::is_always_lock_free);
-        std::atomic<int> retireFrames{0};
-        std::atomic<bool> retireDone{false};
+        static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
+        std::atomic<std::uint64_t> retireRequest{0},retireReceipt{0};
+        std::uint64_t retireObserved=0; // AUDIO-only request for this block
         float retireGain=1.f,retireGoal=1.f,retireStep=0.f;
         int retireRemaining=0,retireDuration=64,retireDrain=0; // AUDIO only
     };
@@ -146,6 +271,10 @@ class DynamicPreparedMixerBlock final {
         std::atomic<float> gain{1.f};
         std::atomic<bool> enabled{true};
         armix::dsp::RealtimeSlew64 applied{};
+        // Transient structural retirement, not a persisted SEND enable edit.
+        std::atomic<std::uint64_t> retireRequest{0},retireReceipt{0};
+        std::uint64_t audioRetireTicket=0;
+        std::size_t retireDrain=0; // AUDIO only, removed edge delay ring
     };
     // O1: immutable lane roster + one lock-free control target per lane.
     // The callback owns the transition state; a physical tap is NOT a WIRE.
@@ -241,19 +370,50 @@ public:
     // instance never change; retain one latest target, no command FIFO.
     // A new source request during the 64-sample crossfade is coalesced and
     // starts only after the current ramp completes, avoiding a click.
-    bool setPhysicalSource(ChannelId id,int inputL,int inputR,
-                           bool stereo) noexcept {
+    bool canSwitchPhysicalSource(ChannelId id,int inputL,int inputR,
+                                 bool stereo) const noexcept {
         if(!id.value ||
            !validPhysicalPatch(physicalInputs_,inputL,inputR,stereo))
             return false;
         const auto it=controlIndex_.find(id.value);
         if(it==controlIndex_.end())return false;
         const auto& lane=lanes_[it->second];
-        if(lane.role!=ChannelRole::input || lane.inputL<0 ||
-           lane.playerDeckId!=0 || lane.inputStereo!=stereo)return false; // physical-only
-        sourceTargets_[it->second].store(packPhysical(inputL,inputR),
-                                          std::memory_order_release);
+        return lane.role==ChannelRole::input && lane.inputL>=0 &&
+           !lane.playerDeckId && lane.inputStereo==stereo &&
+           canRetargetSource(it->second,inputL,inputR);
+    }
+    // One lock-free word binds the pin pair to its request generation.
+    // A -> B -> A cannot settle on a receipt from the original A.
+    bool setPhysicalSource(ChannelId id,int inputL,int inputR,bool stereo,
+                           std::uint64_t* ticket=nullptr) noexcept {
+        if(!canSwitchPhysicalSource(id,inputL,inputR,stereo))return false;
+        const auto i=controlIndex_.find(id.value)->second;
+        const auto previous=sourceTargets_[i].load(std::memory_order_relaxed);
+        // Retrying the exact same target after a lost ACK/timeout must
+        // retain its receipt, not restart or supersede an in-flight ramp.
+        if((previous>>32)!=0&&static_cast<std::uint32_t>(previous)==packPhysical(inputL,inputR)){
+            if(ticket)*ticket=previous>>32;
+            return true;
+        }
+        const auto sequence=(previous>>32)+1;
+        if(sequence>0xffffffffull)return false;
+        const auto target=(sequence<<32)|packPhysical(inputL,inputR);
+        sourceTargets_[i].store(target,std::memory_order_release);
+        if(ticket)*ticket=sequence;
         return true;
+    }
+    std::uint64_t requestedPhysicalSourceTicket(ChannelId id) const noexcept {
+        const auto it=controlIndex_.find(id.value);
+        if(it==controlIndex_.end()||lanes_[it->second].inputL<0)return 0;
+        return sourceTargets_[it->second].load(std::memory_order_acquire)>>32;
+    }
+    std::uint64_t appliedPhysicalSourceTicket(ChannelId id) const noexcept {
+        const auto it=controlIndex_.find(id.value);
+        if(it==controlIndex_.end()||lanes_[it->second].inputL<0)return 0;
+        const auto i=it->second;
+        const auto target=sourceTargets_[i].load(std::memory_order_acquire);
+        return sourceAppliedTargets_[i].load(std::memory_order_acquire)==target?
+            target>>32:0;
     }
     bool setChannelMuteSolo(ChannelId id,bool mute,bool solo) noexcept {
         if(!id.value)return false;
@@ -281,6 +441,9 @@ public:
             const auto& edge=edges_[e];
             if(lanes_[edge.destination].id==destination &&
                edge.pre==preFader && !edge.primary) {
+                // A structural fade owns this exact edge until commit/cancel.
+                // Other SENDs remain writable, including those on this source.
+                if(sendTargets_[e].retireRequest.load(std::memory_order_acquire))return false;
                 sendTargets_[e].gain.store(gain,std::memory_order_release);
                 return true;
             }
@@ -297,6 +460,7 @@ public:
             const auto& edge=edges_[e];
             if(lanes_[edge.destination].id==destination&&
                edge.pre==preFader&&!edge.primary){
+                if(sendTargets_[e].retireRequest.load(std::memory_order_acquire))return false;
                 sendTargets_[e].enabled.store(enabled,std::memory_order_release);
                 return true;
             }
@@ -321,7 +485,9 @@ public:
         if(it==controlIndex_.end() || outputCount<2 || outputCount>256 ||
            (left<0 ? right!=-1 :
              (right<0 || left>=outputCount || right>=outputCount ||
-              left==right)) || !channelScheduled(id))return false;
+              left==right)))return false;
+        // Dormant strips already own a preallocated target slot, but no PCM
+        // scratch. Saving a destination must not wake DSP or require a source.
         const auto role=lanes_[it->second].role;
         if(role!=ChannelRole::input && role!=ChannelRole::group &&
            role!=ChannelRole::fxReturn)return false;
@@ -359,32 +525,42 @@ public:
     // Immutable, CONTROL-only evidence from the exact accepted PDC plan.
     // A potential direct tap is not proof that a hardware patch is armed.
     struct LatencyPlanSummary final {
-        bool valid=false,hasMonitor=false;
+        bool valid=false,hasMonitor=false,retiming=false,mainIndependent=false,monitorIndependent=false;
         MonitorLatencyPolicy monitorPolicy=MonitorLatencyPolicy::aligned;
         int alignedSamples=0,mainBeforeAlignment=0,monitorBeforeAlignment=0;
+        int mainEarliestSamples=0,monitorEarliestSamples=0;
         int potentialDirectMaxSamples=0,monitorOutputSamples=0;
         int monitorAlignmentPad() const noexcept {return monitorOutputSamples-monitorBeforeAlignment;}
-        int monitorIndependentSaving() const noexcept {return hasMonitor?alignedSamples-monitorBeforeAlignment:0;}
+        int monitorIndependentSaving() const noexcept {
+            return hasMonitor?std::max(0,alignedSamples-monitorBeforeAlignment):0;
+        }
+        int maxOutputSamples() const noexcept {
+            return std::max({alignedSamples,monitorOutputSamples,potentialDirectMaxSamples});
+        }
         ChannelId potentialDirectMaxChannel{};
         unsigned potentialDirectMaxTies=0;
-        bool directTapRaisesTarget() const noexcept {
-            return valid && potentialDirectMaxSamples >
-                std::max(mainBeforeAlignment,hasMonitor?monitorBeforeAlignment:0);
-        }
     };
-    LatencyPlanSummary latencyPlanSummary() const noexcept {return latencyPlan_;}
+    LatencyPlanSummary latencyPlanSummary() const noexcept {
+        auto summary=latencyPlan_;summary.retiming=retimePending();return summary;
+    }
+    // CONTROL observes only the release receipt, never AUDIO ring cursors.
+    bool retimePending() const noexcept {
+        return retimePending_&&retimePending_->load(std::memory_order_acquire);
+    }
 
-    // CONTROL-only DAG PDC. Every fan-in receives sample-aligned PCM,
-    // including a destination's own hardware capture and PRE-fader sends.
+    // CONTROL-only DAG PDC. BUS and aligned sinks retain sample alignment.
+    // LIVE-FIRST terminal sinks align only correlated feeders.
     // A failure discards the unpublished candidate; the old graph stays live.
     template<class Latency>
     bool prepareLatency(Latency&& latency,std::size_t budget,DynamicGraphError& error,
-                        SidechainTimingPolicy sidechainTiming=SidechainTimingPolicy::requireCoincidence) {
+                        SidechainTimingPolicy sidechainTiming=SidechainTimingPolicy::requireCoincidence,
+                        MainLatencyPolicy mainTiming=MainLatencyPolicy::aligned) {
         std::vector<int> arrival(lanes_.size(),0),output(lanes_.size(),0);
         std::size_t bytes=scratch_.size()*sizeof(float);
         edgeDelays_.resize(edges_.size());physicalDelays_.resize(lanes_.size());
         sinkDelays_.resize(lanes_.size());externalDelays_.resize(lanes_.size());
-        const auto allocate=[&](armix::dsp::StereoLatencyDelay& delay,int samples) {
+        insertLatencies_.resize(lanes_.size());
+        const auto allocate=[&](armix::dsp::StereoRetimeDelay& delay,int samples) {
             if(samples<0||samples>armix::dsp::StereoLatencyDelay::maximumSamples)return false;
             const auto need=static_cast<std::size_t>(samples)*2*sizeof(float);
             if(bytes>budget||need>budget-bytes)return false;
@@ -401,6 +577,7 @@ public:
                 error={DynamicGraphFault::scratchBudget,lanes_[i].id};return false;
             }
             bytes+=dryBytes; // prepared VST bypass delay is part of PDC budget
+            insertLatencies_[i]=own;
             output[i]=arrival[i]+own;
             for(std::size_t e=lanes_[i].first;e<lanes_[i].last;++e)
                 arrival[edges_[e].destination]=std::max(arrival[edges_[e].destination],output[i]);
@@ -420,47 +597,67 @@ public:
                 }
             }
         }
-        int terminal=0,externalTerminal=0;
         LatencyPlanSummary summary;
         summary.hasMonitor=monitor_!=notScheduled;
         summary.monitorPolicy=monitorLatencyPolicy_;
         summary.mainBeforeAlignment=output[main_];
         if(summary.hasMonitor)summary.monitorBeforeAlignment=output[monitor_];
+        const bool independentMain=mainTiming==MainLatencyPolicy::liveFirst &&
+           (!summary.hasMonitor || monitorLatencyPolicy_==MonitorLatencyPolicy::independent) &&
+           lanes_[main_].keyFirst==lanes_[main_].keyLast;
+        const int mainTerminal=independentMain?summary.mainBeforeAlignment:
+            std::max(summary.mainBeforeAlignment,summary.monitorBeforeAlignment);
+        const bool independentMonitor=summary.hasMonitor &&
+            mainTiming==MainLatencyPolicy::liveFirst &&
+            monitorLatencyPolicy_==MonitorLatencyPolicy::independent &&
+            lanes_[monitor_].keyFirst==lanes_[monitor_].keyLast;
+        summary.mainIndependent=independentMain;summary.monitorIndependent=independentMonitor;
+        std::vector<int> liveTargets;
+        for(auto& timeline:sourceTimelines_)timeline.clear();
+        summary.mainEarliestSamples=mainTerminal;
+        if(independentMain&&arrival[main_]>0){
+            const int earliest=prepareSinkTimelines(main_,arrival[main_],output,liveTargets,sourceTimelines_[0]);
+            summary.mainEarliestSamples-=arrival[main_]-earliest;
+        }
         for(const auto i:renderOrder_){
-            if(i==main_||i==monitor_)terminal=std::max(terminal,output[i]);
             if(lanes_[i].role==ChannelRole::input ||
                lanes_[i].role==ChannelRole::group ||
                lanes_[i].role==ChannelRole::fxReturn) {
-                if(output[i]>externalTerminal || summary.potentialDirectMaxTies==0) {
-                    externalTerminal=output[i];
+                if(output[i]>summary.potentialDirectMaxSamples || summary.potentialDirectMaxTies==0) {
+                    summary.potentialDirectMaxSamples=output[i];
                     summary.potentialDirectMaxChannel=lanes_[i].id;
                     summary.potentialDirectMaxTies=1;
-                } else if(output[i]==externalTerminal) {
+                } else if(output[i]==summary.potentialDirectMaxSamples) {
                     ++summary.potentialDirectMaxTies;
                 }
             }
         }
-        // Across independent physical buses, PDC shares a single target.
-        summary.potentialDirectMaxSamples=externalTerminal;
-        terminal=std::max(terminal,externalTerminal);
-        externalTerminal=terminal;
-        // MAIN and every potential direct output remain on the existing
-        // global reference, even when MONITOR is explicitly independent.
+        // MAIN/MONITOR pins are reserved and cannot sum with direct taps.
+        // Keep the MAIN/MONITOR timing policy and a separate common timeline
+        // for direct taps, which can share pins and be repatched live.
         summary.monitorOutputSamples=!summary.hasMonitor?0:
             monitorLatencyPolicy_==MonitorLatencyPolicy::independent?
-                summary.monitorBeforeAlignment:terminal;
+                summary.monitorBeforeAlignment:mainTerminal;
+        summary.monitorEarliestSamples=summary.monitorOutputSamples;
+        if(independentMonitor&&arrival[monitor_]>0){
+            const int earliest=prepareSinkTimelines(monitor_,arrival[monitor_],output,liveTargets,sourceTimelines_[1]);
+            summary.monitorEarliestSamples-=arrival[monitor_]-earliest;
+        }
         for(const auto i:renderOrder_) {
             const auto& lane=lanes_[i];
             if((lane.inputL>=0 || lane.playerDeckId!=0) &&
                !allocate(physicalDelays_[i],arrival[i])) {
                 error={DynamicGraphFault::scratchBudget,lane.id};return false;
             }
-            for(std::size_t e=lane.first;e<lane.last;++e)
-                if(!allocate(edgeDelays_[e],arrival[edges_[e].destination]-output[i])) {
+            for(std::size_t e=lane.first;e<lane.last;++e){
+                const auto destination=edges_[e].destination;
+                const int target=!liveTargets.empty()&&liveTargets[e]>=0?liveTargets[e]:arrival[destination];
+                if(!allocate(edgeDelays_[e],target-output[i])) {
                     error={DynamicGraphFault::scratchBudget,lane.id};return false;
                 }
+            }
             if((i==main_||i==monitor_)&&!allocate(sinkDelays_[i],
-                   (i==monitor_?summary.monitorOutputSamples:terminal)-output[i])) {
+                   (i==monitor_?summary.monitorOutputSamples:mainTerminal)-output[i])) {
                 error={DynamicGraphFault::scratchBudget,lane.id};return false;
             }
             // All potential direct taps are prepared on CONTROL so changing
@@ -468,66 +665,202 @@ public:
             if((lane.role==ChannelRole::input ||
                 lane.role==ChannelRole::group ||
                 lane.role==ChannelRole::fxReturn) &&
-               !allocate(externalDelays_[i],externalTerminal-output[i])) {
+               !allocate(externalDelays_[i],summary.potentialDirectMaxSamples-output[i])) {
                 error={DynamicGraphFault::scratchBudget,lane.id};return false;
             }
         }
-        latencySamples_=terminal;
-        summary.alignedSamples=terminal;summary.valid=true;
+        latencySamples_=mainTerminal;
+        latencyPreparedBytes_=bytes;latencyBudget_=budget;
+        summary.alignedSamples=mainTerminal;summary.valid=true;
         latencyPlan_=summary;return true;
     }
     int latencySamples() const noexcept {return latencySamples_;}
 
+    // Optional CONTROL-only witness for a selected earliest/latest route.
+    // Each contribution comes from the exact prepared rack or delay ring.
+    struct LatencyStep final {
+        ChannelId channel{};
+        std::uint64_t edge=0;
+        int fx=0,pdc=0;
+        enum class Kind {rack,wire,terminal,direct} kind=Kind::rack;
+    };
+    struct PathDelay final {
+        int fx=0,pdc=0;
+        std::vector<LatencyStep> steps;
+        int total() const noexcept {return fx+pdc;}
+    };
+    struct LatencyPath final {
+        ChannelId destination{};
+        ChannelRole role{};
+        bool direct=false;
+        PathDelay earliest{},latest{};
+    };
+    // CONTROL only. Walk the admitted routes using the existing prepared
+    // rings. Reference is the selected strip immediately before its rack.
+    std::vector<LatencyPath> latencyPaths(ChannelId source,bool detailed=false) const {
+        const auto found=controlIndex_.find(source.value);
+        if(!latencyPlan_.valid||retimePending()||found==controlIndex_.end()||
+           !channelScheduled(source))return {};
+        struct Arrival {bool present=false;PathDelay first{},last{};};
+        std::vector<Arrival> arrivals(lanes_.size());
+        std::vector<LatencyPath> paths;
+        arrivals[found->second].present=true;
+        const auto delay=[](const auto& rings,std::size_t i){
+            return static_cast<int>(rings[i].samples());
+        };
+        for(const auto i:renderOrder_){
+            auto a=arrivals[i];
+            if(!a.present)continue;
+            const auto& lane=lanes_[i];
+            if(Word::decode(channelTargets_[i].state.load(std::memory_order_acquire)).mute)continue;
+            const auto extend=[detailed](PathDelay value,LatencyStep step){
+                value.fx+=step.fx;value.pdc+=step.pdc;
+                if(detailed)value.steps.push_back(step);
+                return value;
+            };
+            const LatencyStep rack{lane.id,0,insertLatencies_[i],0,LatencyStep::Kind::rack};
+            a.first=extend(std::move(a.first),rack);a.last=extend(std::move(a.last),rack);
+            if(i==main_||i==monitor_||i!=found->second){
+                const LatencyStep pad{lane.id,0,0,delay(sinkDelays_,i),LatencyStep::Kind::terminal};
+                paths.push_back({lane.id,lane.role,false,extend(a.first,pad),extend(a.last,pad)});
+            }
+            const auto direct=appliedExternalOutput(lane.id);
+            if(direct.first>=0&&direct==externalOutput(lane.id)){
+                const LatencyStep pad{lane.id,0,0,delay(externalDelays_,i),LatencyStep::Kind::direct};
+                paths.push_back({lane.id,lane.role,true,extend(a.first,pad),extend(a.last,pad)});
+            }
+            for(auto e=lane.first;e<lane.last;++e){
+                if(!sendTargets_[e].enabled.load(std::memory_order_acquire)||
+                   sendTargets_[e].gain.load(std::memory_order_acquire)<=0.f)continue;
+                const LatencyStep pad{lanes_[edges_[e].destination].id,edges_[e].id,0,
+                    delay(edgeDelays_,e),LatencyStep::Kind::wire};
+                const auto first=extend(a.first,pad),last=extend(a.last,pad);
+                auto& target=arrivals[edges_[e].destination];
+                if(!target.present||first.total()<target.first.total())target.first=first;
+                if(!target.present||last.total()>target.last.total())target.last=last;
+                target.present=true;
+            }
+        }
+        return paths;
+    }
+
     struct ContinuityPlan final {
         std::vector<std::pair<std::size_t,std::size_t>> lanes,edges; // new, old
+        std::vector<std::size_t> retiringEdges; // old indices, CONTROL only
+        int retimeWarmup=0,retimeFrames=0;
+        std::size_t retainedDelayBytes=0;
+        bool changedDelay=false;
     };
-    // CONTROL: only identical surviving topology and PDC are admissible.
-    // Inbound wires may be removed with their already faded destination;
-    // live SOLO topology and changed PDC still require an explicit stopped edit.
+    // CONTROL: ordinary live edits still require identical surviving PDC.
+    // The explicit runtime latency-recovery transaction may retime only the
+    // same scheduled topology and monotonic global latency floor. No
+    // topology edit may inherit a half-adopted transition.
     bool prepareContinuity(const DynamicPreparedMixerBlock& old,ChannelId removed,
-                           ContinuityPlan& plan) {
+                           ContinuityPlan& plan,bool dormantRosterEdit=false,bool wireAddition=false,bool wireRemoval=false,
+                           bool runtimeLatencyRetime=false) {
+        const bool wireEdit=wireAddition||wireRemoval;
+        if(old.retimePending()||(runtimeLatencyRetime&&(removed.value||dormantRosterEdit||wireEdit||
+           latencySamples_<old.latencySamples_||
+           latencyPlan_.mainEarliestSamples<old.latencyPlan_.mainEarliestSamples||
+           latencyPlan_.monitorOutputSamples<old.latencyPlan_.monitorOutputSamples||
+           latencyPlan_.monitorEarliestSamples<old.latencyPlan_.monitorEarliestSamples||
+           latencyPlan_.potentialDirectMaxSamples<old.latencyPlan_.potentialDirectMaxSamples||
+           renderOrder_.size()!=old.renderOrder_.size())))return false;
+        if(wireEdit&&(removed.value||dormantRosterEdit||(wireAddition&&wireRemoval)||renderOrder_.size()!=old.renderOrder_.size()))return false;
+        if(wireEdit)for(std::size_t i=0;i<old.lanes_.size();++i)
+            if(Word::decode(old.channelTargets_[i].state.load(std::memory_order_acquire)).solo)return false;
         if(capacity_!=old.capacity_||physicalInputs_!=old.physicalInputs_||
            mainMonoAfterFx_!=old.mainMonoAfterFx_||
            monitorLatencyPolicy_!=old.monitorLatencyPolicy_||
-           latencySamples_!=old.latencySamples_||
-           lanes_.size()+(removed.value?1u:0u)!=old.lanes_.size())return false;
+           (!runtimeLatencyRetime&&latencySamples_!=old.latencySamples_)||
+           lanes_.size()+(removed.value?1u:0u)!=old.lanes_.size()+(dormantRosterEdit&&!removed.value?1u:0u))return false;
+        // A silent descriptor can change Kahn's tie-breaking through its
+        // default MAIN edge even though it has no scheduled PCM. Prove the
+        // same scheduled lane set, edges, keys and delays below, then reuse
+        // the previous audible order (including floating-point summation).
+        if(dormantRosterEdit&&renderOrder_.size()!=old.renderOrder_.size())return false;
+        // A live track retirement may keep independent MONITOR and secondary
+        // clocks armed ONLY when every surviving scheduled dependency, delay
+        // and processing order is unchanged. A downstream dormancy change
+        // or a changed post-fader key requires the ordinary gated edit.
+        const bool activeRemoval=removed.value&&!dormantRosterEdit;
+        if(activeRemoval&&(!old.channelScheduled(removed)||
+           renderOrder_.size()+1!=old.renderOrder_.size()))return false;
         if(removed.value){
             const auto found=old.controlIndex_.find(removed.value);
             if(found==old.controlIndex_.end()||controlIndex_.contains(removed.value))return false;
+            if(dormantRosterEdit){
+                const auto& retired=old.lanes_[found->second];
+                if(old.channelScheduled(removed)||retired.inputL>=0||retired.playerDeckId||
+                   (retired.role!=ChannelRole::input&&retired.role!=ChannelRole::group)||
+                   Word::decode(old.channelTargets_[found->second].state.load()).solo)return false;
+            }
             for(std::size_t i=0;i<old.lanes_.size();++i)
                 if(Word::decode(old.channelTargets_[i].state.load(std::memory_order_acquire)).solo)
                     return false;
         }
-        const auto delayEqual=[](const auto& a,std::size_t i,const auto& b,std::size_t j){
-            return i<a.size()&&j<b.size()&&a[i].samples()==b[j].samples();
+        const auto delayEqual=[&](const auto& a,std::size_t i,const auto& b,std::size_t j){
+            if(i>=a.size()||j>=b.size())return false;
+            if(a[i].samples()==b[j].samples())return true;
+            if(!runtimeLatencyRetime)return false;
+            // Account for the retained old ring in the same graph budget.
+            const auto need=b[j].samples()*2*sizeof(float);
+            if(latencyPreparedBytes_>latencyBudget_||
+               plan.retainedDelayBytes>latencyBudget_-latencyPreparedBytes_||
+               need>latencyBudget_-latencyPreparedBytes_-plan.retainedDelayBytes)return false;
+            plan.retainedDelayBytes+=need;
+            plan.changedDelay=true;
+            plan.retimeWarmup=std::max(plan.retimeWarmup,static_cast<int>(a[i].samples()));
+            return true;
         };
         for(std::size_t i=0;i<lanes_.size();++i){
             const auto& n=lanes_[i];const auto found=old.controlIndex_.find(n.id.value);
-            if(found==old.controlIndex_.end())return false;
+            if(found==old.controlIndex_.end()){
+                if(!dormantRosterEdit||removed.value||channelScheduled(n.id)||n.inputL>=0||n.playerDeckId||
+                   (n.role!=ChannelRole::input&&n.role!=ChannelRole::group)||
+                   n.first!=n.last||n.keyFirst!=n.keyLast||
+                   Word::decode(channelTargets_[i].state.load()).solo)return false;
+                continue;
+            }
             const auto j=found->second;const auto& o=old.lanes_[j];
             const bool wasScheduled=old.channelScheduled(n.id),nowScheduled=channelScheduled(n.id);
             if(n.role!=o.role||n.format!=o.format||n.monoPan!=o.monoPan||
                n.inputStereo!=o.inputStereo||n.playerDeckId!=o.playerDeckId||
-               (n.inputL>=0)!=(o.inputL>=0))return false;
+               (n.inputL>=0)!=(o.inputL>=0)||((wireEdit||runtimeLatencyRetime)&&n.enabled!=o.enabled))return false;
             // A fresh zero-latency Compressor may activate an unpatched
             // dormant lane. It has no physical/player input or prior history.
             // A downstream lane which becomes dormant has no physical/player
             // source or FX by compiler construction. Its removed contribution
             // has drained before publication; no live processor tail is lost.
+            if(dormantRosterEdit||activeRemoval||wireEdit||runtimeLatencyRetime){
+                if(wasScheduled!=nowScheduled||n.keyLast-n.keyFirst!=o.keyLast-o.keyFirst)return false;
+                for(std::size_t k=0;k<n.keyLast-n.keyFirst;++k)
+                    if(postKeys_[n.keyFirst+k].id!=old.postKeys_[o.keyFirst+k].id)return false;
+            }
             if(!wasScheduled&&nowScheduled&&!removed.value&&n.inputL<0&&!n.playerDeckId)continue;
             if(wasScheduled&&!nowScheduled&&removed.value&&n.inputL<0&&!n.playerDeckId)continue;
             if(wasScheduled!=nowScheduled||
                !delayEqual(physicalDelays_,i,old.physicalDelays_,j)||
                !delayEqual(sinkDelays_,i,old.sinkDelays_,j)||
                !delayEqual(externalDelays_,i,old.externalDelays_,j))return false;
-            if(n.inputL>=0 && sourceTargets_[i].load()!=old.sourceTargets_[j].load())return false;
+            if(n.inputL>=0) {
+                const auto previous=old.sourceTargets_[j].load();
+                if(static_cast<std::uint32_t>(sourceTargets_[i].load())!=
+                   static_cast<std::uint32_t>(previous))return false;
+                if((runtimeLatencyRetime||wireEdit) &&
+                   (hasSelectiveSinkTimelines()||old.hasSelectiveSinkTimelines()) &&
+                   old.sourceAppliedTargets_[j].load(std::memory_order_acquire)!=previous)return false;
+                sourceTargets_[i].store(previous);
+            }
             if(channelTargets_[i].state.load()!=old.channelTargets_[j].state.load()||
                channelTargets_[i].inputGain.load()!=old.channelTargets_[j].inputGain.load()||
                channelTargets_[i].wireSumGain.load()!=old.channelTargets_[j].wireSumGain.load())return false;
             std::size_t survivingEdges=0;
             for(std::size_t k=o.first;k<o.last;++k)
                 if(old.lanes_[old.edges_[k].destination].id!=removed)++survivingEdges;
-            if(n.last-n.first!=survivingEdges)return false;
+            if(wireAddition?n.last-n.first<survivingEdges:
+               wireRemoval?n.last-n.first>survivingEdges:n.last-n.first!=survivingEdges)return false;
+            std::size_t matchedEdges=0;
             plan.lanes.emplace_back(i,j);
             externalTargets_[i].store(old.externalTargets_[j].load(std::memory_order_acquire));
             for(std::size_t e=n.first;e<n.last;++e){
@@ -535,7 +868,14 @@ public:
                 const auto prior=std::find_if(old.edges_.begin()+o.first,old.edges_.begin()+o.last,
                     [&](const Edge& x){return x.id==edge.id&&
                         old.lanes_[x.destination].id==lanes_[edge.destination].id;});
-                if(prior==old.edges_.begin()+o.last)return false;
+                if(prior==old.edges_.begin()+o.last){
+                    if(!wireAddition||edge.primary)return false;
+                    // New SEND starts silent; its own 64-sample slew and
+                    // zero-initialized delay run in the existing renderer.
+                    sendTargets_[e].applied.reset(0.f);
+                    continue;
+                }
+                ++matchedEdges;
                 const auto k=static_cast<std::size_t>(prior-old.edges_.begin());
                 if(edge.pre!=prior->pre||edge.primary!=prior->primary||
                    edge.panL!=prior->panL||edge.panR!=prior->panR||
@@ -544,6 +884,63 @@ public:
                    !delayEqual(edgeDelays_,e,old.edgeDelays_,k))return false;
                 plan.edges.emplace_back(e,k);
             }
+            if(wireAddition&&matchedEdges!=survivingEdges)return false;
+            if(wireRemoval){
+                if(matchedEdges!=n.last-n.first)return false;
+                for(auto k=o.first;k<o.last;++k){
+                    const auto& prior=old.edges_[k];
+                    const auto retained=std::find_if(edges_.begin()+n.first,edges_.begin()+n.last,
+                        [&](const Edge& x){return x.id==prior.id&&
+                            lanes_[x.destination].id==old.lanes_[prior.destination].id;});
+                    if(retained==edges_.begin()+n.last){
+                        if(prior.primary)return false;
+                        plan.retiringEdges.push_back(k);
+                    }
+                }
+            }
+        }
+        if(runtimeLatencyRetime){
+            // No hidden accumulation-order or sidechain change at retime.
+            for(std::size_t k=0;k<renderOrder_.size();++k)
+                if(lanes_[renderOrder_[k]].id!=old.lanes_[old.renderOrder_[k]].id)return false;
+            if(plan.changedDelay){
+                // All rings fill on the old timeline, fade over a common
+                // 64-sample interval, then drain transitional PCM through
+                // downstream PDC before the recovered vendor is unmuted.
+                plan.retimeFrames=plan.retimeWarmup+armix::dsp::StereoRetimeDelay::fadeFrames+
+                    latencyPlan_.maxOutputSamples();
+                retimePending_=std::make_unique<std::atomic<bool>>(true);
+            }
+        }else if(wireEdit){
+            // Preserve audible accumulation order only if every new edge
+            // respects it. Post-fader key identities were verified above.
+            std::vector<std::size_t> position(lanes_.size(),lanes_.size());
+            for(std::size_t k=0;k<old.renderOrder_.size();++k){
+                const auto i=controlIndex_.at(old.lanes_[old.renderOrder_[k]].id.value);
+                position[i]=k;renderOrder_[k]=i;
+            }
+            for(auto i:renderOrder_)for(auto e=lanes_[i].first;e<lanes_[i].last;++e)
+                if(position[i]>=position[edges_[e].destination])return false;
+        }else if(dormantRosterEdit){
+            // All scheduled dependencies are already proven equivalent.
+            // Scratch slots and delay state are lane-indexed, not tied to
+            // this ordering; only the callback execution order is restored.
+            for(std::size_t k=0;k<renderOrder_.size();++k){
+                const auto id=old.lanes_[old.renderOrder_[k]].id;
+                renderOrder_[k]=controlIndex_.at(id.value);
+            }
+        }else if(activeRemoval){
+            // The old execution order minus the fully faded track is still
+            // a valid topological order: surviving edges and keys matched.
+            // Avoid reordering floating-point accumulation of unaffected PCM.
+            std::size_t k=0;
+            for(const auto index:old.renderOrder_){
+                const auto id=old.lanes_[index].id;
+                if(id==removed)continue;
+                if(k>=renderOrder_.size())return false;
+                renderOrder_[k++]=controlIndex_.at(id.value);
+            }
+            if(k!=renderOrder_.size())return false;
         }
         return true;
     }
@@ -557,32 +954,57 @@ public:
             n.retireGain=o.retireGain;n.retireGoal=o.retireGoal;n.retireStep=o.retireStep;
             n.retireRemaining=o.retireRemaining;n.retireDuration=o.retireDuration;
             sourceFades_[i]=old.sourceFades_[j];externalFades_[i]=old.externalFades_[j];
+            sourceAppliedTargets_[i].store(old.sourceAppliedTargets_[j].load(std::memory_order_acquire),
+                                           std::memory_order_release);
             externalAppliedTargets_[i].store(old.externalAppliedTargets_[j].load(std::memory_order_acquire),
                                              std::memory_order_release);
-            physicalDelays_[i].swapHistory(old.physicalDelays_[j]);
-            sinkDelays_[i].swapHistory(old.sinkDelays_[j]);
-            externalDelays_[i].swapHistory(old.externalDelays_[j]);
+            physicalDelays_[i].adoptHistory(old.physicalDelays_[j],plan.retimeWarmup);
+            sinkDelays_[i].adoptHistory(old.sinkDelays_[j],plan.retimeWarmup);
+            externalDelays_[i].adoptHistory(old.externalDelays_[j],plan.retimeWarmup);
         }
         for(const auto& [i,j]:plan.edges){
             sendTargets_[i].applied=old.sendTargets_[j].applied;
-            edgeDelays_[i].swapHistory(old.edgeDelays_[j]);
+            edgeDelays_[i].adoptHistory(old.edgeDelays_[j],plan.retimeWarmup);
         }
+        retimeRemaining_=plan.retimeFrames;
+    }
+    // CONTROL owns the request generation. AUDIO acknowledges only after
+    // this exact request's gain reaches zero and its own delay ring drains.
+    std::uint64_t beginWireRetirement(std::span<const std::size_t> edges) noexcept {
+        if(edges.empty()||wireRetireSequence_==std::numeric_limits<std::uint64_t>::max())return 0;
+        for(auto e:edges)if(e>=edges_.size()||edges_[e].primary||
+            sendTargets_[e].retireRequest.load(std::memory_order_acquire))return 0;
+        const auto ticket=++wireRetireSequence_;
+        for(auto e:edges)sendTargets_[e].retireRequest.store(ticket,std::memory_order_release);
+        return ticket;
+    }
+    bool wireRetirementComplete(std::span<const std::size_t> edges,std::uint64_t ticket) const noexcept {
+        if(!ticket)return false;
+        for(auto e:edges)if(sendTargets_[e].retireReceipt.load(std::memory_order_acquire)!=ticket)return false;
+        return true;
+    }
+    void cancelWireRetirement(std::span<const std::size_t> edges) noexcept {
+        for(auto e:edges)sendTargets_[e].retireRequest.store(0,std::memory_order_release);
     }
     bool beginRetirement(ChannelId id,int frames) noexcept {
         const auto it=controlIndex_.find(id.value);
         if(it==controlIndex_.end()||frames<1||frames>4096)return false;
         auto& t=channelTargets_[it->second];
-        t.retireDone.store(false,std::memory_order_relaxed);
-        t.retireFrames.store(frames,std::memory_order_release);return true;
+        if(t.retireRequest.load(std::memory_order_acquire)||
+           channelRetireSequence_==(std::numeric_limits<std::uint64_t>::max()>>13))return false;
+        const auto ticket=(++channelRetireSequence_<<13)|static_cast<std::uint64_t>(frames);
+        t.retireRequest.store(ticket,std::memory_order_release);return true;
     }
     bool retirementComplete(ChannelId id) const noexcept {
         const auto it=controlIndex_.find(id.value);
-        return it!=controlIndex_.end()&&
-            channelTargets_[it->second].retireDone.load(std::memory_order_acquire);
+        if(it==controlIndex_.end())return false;
+        const auto& t=channelTargets_[it->second];
+        const auto request=t.retireRequest.load(std::memory_order_acquire);
+        return request&&t.retireReceipt.load(std::memory_order_acquire)==request;
     }
     void cancelRetirement(ChannelId id) noexcept {
         const auto it=controlIndex_.find(id.value);
-        if(it!=controlIndex_.end())channelTargets_[it->second].retireFrames.store(0,std::memory_order_release);
+        if(it!=controlIndex_.end())channelTargets_[it->second].retireRequest.store(0,std::memory_order_release);
     }
 
 
@@ -842,7 +1264,8 @@ public:
         std::size_t slot=0;
         for(auto i:next.renderOrder_)next.lanes_[i].slot=slot++;
         next.scratch_.assign(active*2*frame,0.f);
-        next.sourceTargets_=std::make_unique<std::atomic<std::uint32_t>[]>(rows.size());
+        next.sourceTargets_=std::make_unique<std::atomic<std::uint64_t>[]>(rows.size());
+        next.sourceAppliedTargets_=std::make_unique<std::atomic<std::uint64_t>[]>(rows.size());
         next.sourceFades_=std::make_unique<SourceFade[]>(rows.size());
         next.sourceBlockTargets_.resize(rows.size());
         for(std::size_t i=0;i<rows.size();++i){
@@ -903,7 +1326,11 @@ public:
                  std::span<float> channelPeaksR={},
                  std::span<const DynamicPlayerPcmBlock> playerPcm={},
                  float* const* hardwareOutputs=nullptr,
-                 int hardwareOutputCount=0,bool allowUnmappedMonitor=false) noexcept {
+                 int hardwareOutputCount=0,bool allowUnmappedMonitor=false,
+                 DynamicPflCapture* pfl=nullptr,
+                 DynamicProgrammeTap* programme=nullptr) noexcept {
+        if(pfl)pfl->reset();
+        if(programme)programme->reset();
         if(frames<=0 || !outputL || !outputR)return false;
         // The physical 10CH/4AUX callback requests only the stable
         // legacy prefix of an expanded ChannelId roster. Dynamic extra
@@ -938,6 +1365,7 @@ public:
             return false;
         }
         const auto block=static_cast<std::size_t>(capacity_);
+        const bool retiming=retimeRemaining_>0;
         // One canonical 64-bit target per logical channel, read once/block.
         // Realtime SOLO closure reuses CONTROL-prepared order and CSR edges.
         // No allocation, mutex, VST3 lease/reference, sorting or worker on RT.
@@ -974,8 +1402,9 @@ public:
         for(auto& entry:duckerKeys_){
             const auto i=entry.laneIndex;
             const auto& lane=lanes_[i];
-            const auto pair=sourceTargets_[i].load(std::memory_order_acquire);
-            sourceBlockTargets_[i]=pair;
+            const auto target=sourceTargets_[i].load(std::memory_order_acquire);
+            const auto pair=static_cast<std::uint32_t>(target);
+            sourceBlockTargets_[i]=target;
             entry.key={};
             const auto& fade=sourceFades_[i];
             const bool audible=!blockTargets_[i].mute &&
@@ -997,6 +1426,8 @@ public:
         }
         // Incoming edges must accumulate AFTER sources have been mixed.
         // This separate clear pass is needed so later nodes keep their sends.
+        // Stage a view until the render succeeds. Copy BEFORE channel fader
+        // and mute because these scratch lanes are subsequently changed.
         for(const auto i:renderOrder_) {
             const auto& lane=lanes_[i];
             float* const l=scratch_.data()+lane.slot*2*block;
@@ -1006,9 +1437,9 @@ public:
             auto& sum=channelTargets_[i];
             sum.wireSumApplied.retarget(sum.wireSumGain.load(std::memory_order_acquire));
             sum.wireSumApplied.applyStereo(l,r,frames);
-            if(lane.inputL>=0 && physical) {
+            if(lane.inputL>=0 && (physical||retiming)) {
                 auto& fade=sourceFades_[i];
-                const auto desired=sourceBlockTargets_[i];
+                const auto desired=static_cast<std::uint32_t>(sourceBlockTargets_[i]);
                 if(fade.remaining==0 && desired!=fade.current) {
                     fade.next=desired;fade.remaining=armix::dsp::RealtimeSlew64::samples;
                 }
@@ -1017,7 +1448,7 @@ public:
                 const auto resolve=[&](std::uint32_t pair,int side) noexcept
                     ->const float* {
                     const int a=physicalLeft(pair),b=physicalRight(pair);
-                    if(a<0||a>=physicalCount||!physical[a])return nullptr;
+                    if(!physical||a<0||a>=physicalCount||!physical[a])return nullptr;
                     if(lane.inputStereo){
                         if(b<0||b>=physicalCount||!physical[b])return nullptr;
                         return side==0?physical[a]:physical[b];
@@ -1079,13 +1510,22 @@ public:
                 const AutoDuckerKeyScope keyScope(duckerKeys_,lane.id.value,frames,post);
                 processFx(lane.id,l,r,frames); // same adapter signature for CH1..N
             }
+            // PFL listens to the selected strip, including when its own
+            // fader or programme gate is closed. For a bus, incoming PCM
+            // remains exactly the authored mix; do not bypass upstream gates.
+            // Exclude terminal sinks to prevent recursive MONITOR audition.
+            if(pfl&&pfl->requested==lane.id&&
+               (lane.role==ChannelRole::input||lane.role==ChannelRole::group||
+                lane.role==ChannelRole::fxReturn))
+                pfl->capture(lane.id,l,r,frames);
             // A MUTE/SOLO transition must silence PRE and POST sends, but
             // keep the original processor alive. Ramp spans 64 real samples.
             auto& gate=channelTargets_[i].gate;
             gate.applyStereo(l,r,frames);
             // Fade after FX and before every PRE/POST/physical tap.
             auto& retirement=channelTargets_[i];
-            const int retire=retirement.retireFrames.load(std::memory_order_acquire);
+            retirement.retireObserved=retirement.retireRequest.load(std::memory_order_acquire);
+            const int retire=static_cast<int>(retirement.retireObserved&8191u);
             const float retireGoal=retire>0?0.f:1.f;
             if(retireGoal!=retirement.retireGoal){
                 retirement.retireGoal=retireGoal;
@@ -1093,7 +1533,7 @@ public:
                 retirement.retireRemaining=retirement.retireDuration;
                 retirement.retireStep=(retireGoal-retirement.retireGain)/
                     static_cast<float>(retirement.retireRemaining);
-                retirement.retireDrain=latencySamples_;
+                retirement.retireDrain=latencyPlan_.maxOutputSamples();
             }
             const bool alreadySilent=retirement.retireRemaining==0&&retirement.retireGain==0.f;
             if(retirement.retireRemaining||retirement.retireGain!=1.f){
@@ -1112,22 +1552,7 @@ public:
                 const auto& receiver=lanes_[edge.destination];
                 float* const dl=scratch_.data()+receiver.slot*2*block;
                 float* const dr=dl+block;
-                auto& target=sendTargets_[e];
-                const float stored=target.gain.load(std::memory_order_acquire);
-                const float goal=target.enabled.load(std::memory_order_acquire)?stored:0.f;
-                // Coalesced, callback-continuous 64 SAMPLE slew. A 4-frame
-                // ASIO callback advances only 4/64 of the requested change.
-                target.applied.retarget(goal);
-                auto* const edgeDelay=!edgeDelays_.empty() && edgeDelays_[e].active()?
-                    &edgeDelays_[e]:nullptr;
-                if(!edgeDelay)
-                    target.applied.accumulateStereo(l,r,dl,dr,frames,edge.panL,edge.panR);
-                else for(int f=0;f<frames;++f){
-                    const float applied=target.applied.next();
-                    float vl=l[f]*applied*edge.panL,vr=r[f]*applied*edge.panR;
-                    edgeDelay->process(vl,vr);
-                    dl[f]+=vl;dr[f]+=vr;
-                }
+                renderSend(e,l,r,dl,dr,frames);
             }
             auto& controls=channelTargets_[i];
             const auto& goal=blockTargets_[i];
@@ -1173,22 +1598,7 @@ public:
                 const auto& receiver=lanes_[edge.destination];
                 float* const dl=scratch_.data()+receiver.slot*2*block;
                 float* const dr=dl+block;
-                auto& target=sendTargets_[e];
-                const float stored=target.gain.load(std::memory_order_acquire);
-                const float goal=target.enabled.load(std::memory_order_acquire)?stored:0.f;
-                // Coalesced, callback-continuous 64 SAMPLE slew. A 4-frame
-                // ASIO callback advances only 4/64 of the requested change.
-                target.applied.retarget(goal);
-                auto* const edgeDelay=!edgeDelays_.empty() && edgeDelays_[e].active()?
-                    &edgeDelays_[e]:nullptr;
-                if(!edgeDelay)
-                    target.applied.accumulateStereo(l,r,dl,dr,frames,edge.panL,edge.panR);
-                else for(int f=0;f<frames;++f){
-                    const float applied=target.applied.next();
-                    float vl=l[f]*applied*edge.panL,vr=r[f]*applied*edge.panR;
-                    edgeDelay->process(vl,vr);
-                    dl[f]+=vl;dr[f]+=vr;
-                }
+                renderSend(e,l,r,dl,dr,frames);
             }
         }
         // Physical input PCM has been fully staged and processed into
@@ -1201,6 +1611,8 @@ public:
         const auto copySink=[&](std::size_t sink,float* l,float* r) noexcept {
             if(sink==notScheduled || !lanes_[sink].enabled ||
                lanes_[sink].slot>=renderOrder_.size()){
+                if(retiming&&sink!=notScheduled&&!sinkDelays_.empty())
+                    sinkDelays_[sink].advanceSilence(frames);
                 std::fill_n(l,frames,0.f);std::fill_n(r,frames,0.f);return;
             }
             const auto slot=lanes_[sink].slot;
@@ -1220,6 +1632,13 @@ public:
             }
         }
         if(monitorL)copySink(monitor_,monitorL,monitorR);
+        else if(retiming&&monitor_!=notScheduled&&!sinkDelays_.empty()){
+            auto& delay=sinkDelays_[monitor_];
+            if(lanes_[monitor_].enabled&&lanes_[monitor_].slot<renderOrder_.size()){
+                const auto* l=scratch_.data()+lanes_[monitor_].slot*2*block;
+                delay.advanceHistory(l,l+block,frames);
+            }else delay.advanceSilence(frames);
+        }
         // External hardware taps consume the SAME post-FX/post-fader scratch.
         // All input reads and native plugin calls are already complete. The
         // host must not clear these dedicated output buffers a second time.
@@ -1237,7 +1656,7 @@ public:
                 if(!hardwareOutputs[c])continue; // inactive pins cannot receive PCM
                 for(int earlier=0;earlier<c;++earlier)
                     if(hardwareOutputs[c]==hardwareOutputs[earlier])
-                        return false; // publisher clears ALL physical outputs
+                        {if(pfl)pfl->reset();return false;} // publisher clears ALL physical outputs
             }
             for(int c=0;c<hardwareOutputCount;++c) {
                 float* out=hardwareOutputs[c];
@@ -1262,7 +1681,7 @@ public:
                        hardwareOutputs[r]==outputL || hardwareOutputs[r]==outputR ||
                        hardwareOutputs[l]==monitorL || hardwareOutputs[l]==monitorR ||
                        hardwareOutputs[r]==monitorL || hardwareOutputs[r]==monitorR)
-                        return false;
+                        {if(pfl)pfl->reset();return false;}
                 }
             }
             // External tap delay advances even while the tap is disconnected,
@@ -1315,18 +1734,191 @@ public:
                     std::memory_order_release);
             }
         }
+        if(retiming&&(!hardwareOutputs||!hardwareOutputCount)){
+            // A disconnected/unmapped hardware tap must not hold a retime
+            // receipt hostage or retain stale samples for a later re-arm.
+            for(const auto i:renderOrder_){
+                auto& delay=externalDelays_[i];
+                if(!delay.active())continue;
+                const auto* l=scratch_.data()+lanes_[i].slot*2*block;
+                delay.advanceHistory(l,l+block,frames);
+            }
+        }
         // A completion receipt follows successful delivery, including PDC
         // drain and physical taps. A cancelled request never authorizes removal.
         for(const auto i:renderOrder_){
+            // Receipt for a completed physical crossfade, never a null
+            // capture pair or an unrendered request. Same loop as retirement.
+            const auto& lane=lanes_[i];
+            if(programme&&programme->requested==lane.id&&
+               DynamicProgrammeTap::eligible(lane.role)){
+                const float* const l=scratch_.data()+lane.slot*2*block;
+                programme->capture(lane.id,l,l+block,frames);
+            }
+            if(lane.inputL>=0){
+                const auto target=sourceBlockTargets_[i];
+                const auto pair=static_cast<std::uint32_t>(target);
+                const auto& fade=sourceFades_[i];
+                const int a=physicalLeft(pair),b=physicalRight(pair);
+                if(physical&&a>=0&&a<physicalCount&&physical[a]&&
+                   (!lane.inputStereo||(b>=0&&b<physicalCount&&physical[b]))&&
+                   !fade.remaining&&fade.current==pair)
+                    sourceAppliedTargets_[i].store(target,std::memory_order_release);
+            }
             auto& t=channelTargets_[i];
-            if(t.retireFrames.load(std::memory_order_acquire)>0&&t.retireGain==0.f&&
+            if(t.retireObserved&&t.retireGain==0.f&&
                t.retireRemaining==0&&t.retireDrain==0&&
                (hardwareOutputs||externalTargets_[i].load(std::memory_order_acquire)==noExternal))
-                t.retireDone.store(true,std::memory_order_release);
+                t.retireReceipt.store(t.retireObserved,std::memory_order_release);
+        }
+        // A dormant descriptor has no scratch slot. Resolve only when
+        // explicitly requested and not rendered; no DSP wake or fake PCM.
+        if(programme&&programme->requested.value&&
+           programme->state()==DynamicProgrammeTap::State::unavailable)
+            for(const auto& lane:lanes_)
+                if(lane.id==programme->requested&&DynamicProgrammeTap::eligible(lane.role)){
+                    programme->silence(lane.id,frames);break;
+                }
+        if(retiming){
+            retimeRemaining_=std::max(0,retimeRemaining_-frames);
+            if(retimeRemaining_==0)retimePending_->store(false,std::memory_order_release);
         }
         return true;
     }
 private:
+    // CONTROL only. At a terminal sink, join feeders with a shared upstream lane or
+    // capture/deck identity. A BUS or return already has its own aligned mix.
+    // Include dormant SEND targets: enabling an existing SEND must stay RT-safe.
+    int prepareSinkTimelines(std::size_t sink,int latest,const std::vector<int>& output,
+                             std::vector<int>& targets,std::vector<int>& sourceTimeline) {
+        std::vector<std::vector<std::size_t>> parents(lanes_.size());
+        std::vector<std::pair<std::size_t,std::size_t>> feeders; // lane, edge
+        for(const auto i:renderOrder_)
+            for(auto e=lanes_[i].first;e<lanes_[i].last;++e){
+                const auto destination=edges_[e].destination;
+                if(destination==sink)feeders.emplace_back(i,e);
+                else parents[destination].push_back(i);
+            }
+        if(feeders.size()<2||std::all_of(feeders.begin(),feeders.end(),[&](const auto& f){return output[f.first]==latest;}))return latest;
+        std::vector<std::size_t> components(feeders.size());
+        std::iota(components.begin(),components.end(),0);
+        const auto root=[&](std::size_t group){
+            while(group!=components[group]){
+                components[group]=components[components[group]];
+                group=components[group];
+            }
+            return group;
+        };
+        std::vector<std::size_t> owners(lanes_.size(),notScheduled);
+        std::vector<std::size_t> pins(physicalInputs_,notScheduled);
+        std::unordered_map<std::uint64_t,std::size_t> decks;
+        std::vector<std::size_t> pending;
+        for(std::size_t group=0;group<feeders.size();++group){
+            pending.push_back(feeders[group].first);
+            const auto join=[&](std::size_t& owner){
+                if(owner==notScheduled){owner=group;return;}
+                components[root(group)]=root(owner);
+            };
+            while(!pending.empty()){
+                const auto i=pending.back();pending.pop_back();
+                const bool visited=owners[i]!=notScheduled;
+                join(owners[i]);
+                if(visited)continue;
+                const auto& lane=lanes_[i];
+                if(lane.inputL>=0){
+                    join(pins[lane.inputL]);
+                    if(lane.inputR>=0)join(pins[lane.inputR]);
+                }
+                if(lane.playerDeckId){
+                    auto it=decks.try_emplace(lane.playerDeckId,group).first;
+                    join(it->second);
+                }
+                pending.insert(pending.end(),parents[i].begin(),parents[i].end());
+            }
+        }
+        std::vector<int> timeline(feeders.size(),0);
+        int earliestFeeder=latest;
+        for(std::size_t i=0;i<feeders.size();++i){
+            const int delay=output[feeders[i].first];
+            auto& target=timeline[root(i)];
+            target=std::max(target,delay);
+            earliestFeeder=std::min(earliestFeeder,delay);
+        }
+        int earliest=latest;
+        if(targets.empty())targets.assign(edges_.size(),-1);
+        for(std::size_t i=0;i<feeders.size();++i){
+            const int delay=timeline[root(i)];
+            targets[feeders[i].second]=delay;
+            earliest=std::min(earliest,delay);
+        }
+        // Even an entirely aligned sink can be held by an existing capture
+        // alias. Removing it must rebuild the plan if the feeders differ.
+        if(earliestFeeder<latest){
+            sourceTimeline.resize(lanes_.size(),-1);
+            for(const auto i:renderOrder_)
+                if(lanes_[i].inputL>=0&&owners[i]!=notScheduled)
+                    sourceTimeline[i]=timeline[root(owners[i])];
+        }
+        return earliest;
+    }
+
+    // A same-format live patch may reuse the graph only if it cannot put
+    // the same capture on two timings. A change that needs new PDC uses the
+    // existing prepared source transaction. Unsettled fades also own old pins.
+    bool hasSelectiveSinkTimelines() const noexcept {
+        return !sourceTimelines_[0].empty()||!sourceTimelines_[1].empty();
+    }
+    bool canRetargetSource(std::size_t i,int left,int right) const noexcept {
+        if(!hasSelectiveSinkTimelines())return true;
+        const auto previous=static_cast<std::uint32_t>(sourceTargets_[i].load(std::memory_order_acquire));
+        const auto next=packPhysical(left,right);
+        if(previous==next)return true;
+        const auto overlaps=[](std::uint32_t a,std::uint32_t b){
+            const int l=physicalLeft(a),r=physicalRight(a);
+            return l==physicalLeft(b)||l==physicalRight(b)||
+                (r>=0&&(r==physicalLeft(b)||r==physicalRight(b)));
+        };
+        for(const auto& timeline:sourceTimelines_){
+            if(timeline.empty()||timeline[i]<0)continue;
+            for(std::size_t j=0;j<timeline.size();++j){
+                if(i==j||timeline[j]<0)continue;
+                const auto other=sourceTargets_[j].load(std::memory_order_acquire);
+                if(sourceAppliedTargets_[j].load(std::memory_order_acquire)!=other)return false;
+                const auto pair=static_cast<std::uint32_t>(other);
+                const bool sharesNext=overlaps(next,pair);
+                if((sharesNext&&timeline[j]!=timeline[i])||
+                   (!sharesNext&&overlaps(previous,pair)))return false;
+            }
+        }
+        return true;
+    }
+    // Shared PRE/POST send path. One extra lock-free request read per edge,
+    // never per sample; the normal steady-state slew remains vectorizable.
+    void renderSend(std::size_t e,const float* l,const float* r,float* dl,float* dr,int frames) noexcept {
+        const auto& edge=edges_[e];
+        auto& target=sendTargets_[e];
+        auto* const delay=!edgeDelays_.empty()&&edgeDelays_[e].active()?&edgeDelays_[e]:nullptr;
+        const auto ticket=target.retireRequest.load(std::memory_order_acquire);
+        if(ticket!=target.audioRetireTicket){
+            target.audioRetireTicket=ticket;
+            target.retireDrain=ticket&&delay?delay->samples():0;
+        }
+        const float stored=target.gain.load(std::memory_order_acquire);
+        const float goal=!ticket&&target.enabled.load(std::memory_order_acquire)?stored:0.f;
+        target.applied.retarget(goal);
+        const bool silent=ticket&&target.applied.remaining==0&&target.applied.current==0.f;
+        if(!delay)target.applied.accumulateStereo(l,r,dl,dr,frames,edge.panL,edge.panR);
+        else for(int f=0;f<frames;++f){
+            const float applied=target.applied.next();
+            float vl=l[f]*applied*edge.panL,vr=r[f]*applied*edge.panR;
+            delay->process(vl,vr);dl[f]+=vl;dr[f]+=vr;
+        }
+        if(silent){
+            target.retireDrain-=std::min(target.retireDrain,static_cast<std::size_t>(frames));
+            if(!target.retireDrain)target.retireReceipt.store(ticket,std::memory_order_release);
+        }
+    }
+    std::uint64_t wireRetireSequence_=0,channelRetireSequence_=0; // CONTROL only
     std::vector<Lane> lanes_;
     std::unordered_map<std::uint64_t,std::size_t> controlIndex_; // CONTROL only
     std::vector<Edge> edges_;
@@ -1337,14 +1929,18 @@ private:
     std::vector<AutoDuckerKeyEntry> postKeys_;
     std::vector<std::vector<std::size_t>> postKeyPublish_;
     std::vector<AutoDuckerKeyEntry> duckerKeys_; // preallocated, callback-local views
-    std::vector<std::uint32_t> sourceBlockTargets_;
-    std::vector<armix::dsp::StereoLatencyDelay> edgeDelays_,physicalDelays_,sinkDelays_,externalDelays_;
+    std::vector<std::uint64_t> sourceBlockTargets_;
+    std::vector<armix::dsp::StereoRetimeDelay> edgeDelays_,physicalDelays_,sinkDelays_,externalDelays_;
+    std::size_t latencyPreparedBytes_=0,latencyBudget_=0; // immutable CONTROL evidence
+    std::unique_ptr<std::atomic<bool>> retimePending_; // allocated only on a retime transaction
+    int retimeRemaining_=0; // AUDIO only
     std::vector<std::uint32_t> externalBlockTargets_; // preallocated, AUDIO-only writes
     int latencySamples_=0;
     LatencyPlanSummary latencyPlan_{};
     MonitorLatencyPolicy monitorLatencyPolicy_=MonitorLatencyPolicy::aligned;
     std::unique_ptr<ChannelTarget[]> channelTargets_;
-    std::unique_ptr<std::atomic<std::uint32_t>[]> sourceTargets_;
+    static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
+    std::unique_ptr<std::atomic<std::uint64_t>[]> sourceTargets_,sourceAppliedTargets_;
     std::unique_ptr<SourceFade[]> sourceFades_;
     std::unique_ptr<SendTarget[]> sendTargets_;
     std::unique_ptr<std::atomic<std::uint32_t>[]> externalTargets_;
@@ -1353,5 +1949,7 @@ private:
     std::size_t main_=notScheduled,monitor_=notScheduled;
     bool mainMonoAfterFx_=false;
     int capacity_=0,physicalInputs_=0;
+    std::array<std::vector<int>,2> sourceTimelines_; // CONTROL-only MAIN/MONITOR retarget fences
+    std::vector<int> insertLatencies_; // exact rack delay used by the planner
 };
 } // namespace armix::mixer

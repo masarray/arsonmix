@@ -5,11 +5,14 @@
 #include "Vst3DescriptionCache.h"
 #include "RuntimeVendorCrashJournal.h"
 #include "NativeBuiltInFx.h"
+#include "RuntimeVst3SessionRestoreBatch.h"
+#include <functional>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <memory>
 #include <atomic>
 #include <algorithm>
 #include <unordered_map>
+#include <unordered_set>
 #include <string>
 #include <vector>
 
@@ -20,6 +23,13 @@ class NativeMixerSessionFxRestore final {
 public:
     using Bank=armix::mixer::DynamicChannelFxLeaseBank;
     using Lease=armix::mixer::LiveChannelFxGraph::InstanceLease;
+    // A preprepared external owner is consumed only by the existing bank
+    // factory. Built-ins and ordinary legacy callers retain their paths.
+    using ExternalFactory=std::function<juce::String(const StoredInsert&,
+        const armix::shows::BinaryState&,std::unique_ptr<juce::AudioProcessor>&)>;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+    using IsolatedBatch=armix::vst::RuntimeVst3SessionRestoreBatch;
+#endif
     // One factory for persisted inserts and hardware-independent editor instances.
     static juce::String prepareProcessor(const StoredInsert& insert,
             const armix::shows::BinaryState* state,
@@ -58,7 +68,7 @@ public:
              const std::vector<armix::shows::BinaryState>& states,
              juce::AudioPluginFormatManager& formats,double sampleRate,
              int frames,std::uint64_t epoch,std::uint64_t pcmRevision,
-             std::shared_ptr<Bank>& result) {
+             std::shared_ptr<Bank>& result,const ExternalFactory* external=nullptr) {
         if(!(sampleRate>=8000.&&sampleRate<=384000.)||frames<32||
            frames>armix::mixer::PreparedMixerBlock::hardFrameLimit||
            epoch==0||pcmRevision==0)
@@ -78,6 +88,29 @@ public:
             if(!byHash.emplace(state.sha256.toStdString(),&state).second)
                 return "Duplicate mixer vendor-state blob identity";
         try {
+            // Validate each referenced blob once before any processor is
+            // constructed. Cloned racks share state bytes, not FX owners.
+            // Reject a corrupt later insert before entering vendor code.
+            std::unordered_set<std::string> verified;
+            verified.reserve(states.size());
+            for(const auto& insert:doc.inserts){
+                const auto found=byHash.find(insert.sha256.toStdString());
+                if(found==byHash.end())return "Missing saved VST3 state";
+                if(!verified.insert(found->first).second)continue;
+                const auto& state=*found->second;
+                if(state.bytes.getSize()>8U*1024U*1024U||
+                   juce::SHA256(state.bytes).toHexString()!=insert.sha256)
+                    return "Missing or corrupt saved VST3 state";
+            }
+            // Mixed old/new manifests can contain an absent ID before a
+            // later durable g5c-N. Reserve the entire durable namespace
+            // first; never relax duplicate-owner rejection in the bank.
+            std::unordered_set<std::string> durableIds;
+            for(const auto& insert:doc.inserts)if(insert.instanceId.isNotEmpty()) {
+                if(!durableIds.insert(insert.instanceId.toStdString()).second)
+                    return "Duplicate saved FX instance identity";
+                armix::mixer::LiveChannelFxGraph::FxInstance::reserveRestoredInstanceId(insert.instanceId);
+            }
             for(const auto& ch:doc.roster.channels()) {
                 Bank::Assignment lane;
                 lane.id=ch.id;lane.format=ch.format;
@@ -94,12 +127,12 @@ public:
                     if(found==byHash.end())
                         return "Missing saved VST3 state";
                     const auto& state=*found->second;
-                    if(state.bytes.getSize()>8U*1024U*1024U||
-                       juce::SHA256(state.bytes).toHexString()!=insert.sha256)
-                        return "Missing or corrupt saved VST3 state";
                     std::unique_ptr<juce::AudioProcessor> processor;
-                    if(const auto error=prepareProcessor(insert,&state,formats,
-                            sampleRate,frames,processor);error.isNotEmpty())return error;
+                    const auto error=external&&!armix::builtin_fx::findNativeBuiltInFx(insert.catalogId)?
+                        (*external)(insert,state,processor):
+                        prepareProcessor(insert,&state,formats,sampleRate,frames,processor);
+                    if(error.isNotEmpty())return error;
+                    if(!processor)return "Saved FX prepared owner unavailable";
                     if(auto* native=dynamic_cast<armix::mixer::RealtimeNativeFxControl*>(processor.get());
                        native&&native->bypassToSilence()&&ch.role!=armix::mixer::ChannelRole::fxReturn)
                         return "Saved wet-only processor requires FX Return channel";

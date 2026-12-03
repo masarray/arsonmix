@@ -99,7 +99,7 @@ async def verify_phone(browser, width: int, height: int):
         menu = page.locator("#moreTools > summary")
         anchor = await menu.bounding_box()
         assert anchor and 0 <= anchor["x"] and anchor["x"] + anchor["width"] <= width
-        assert 0 <= anchor["y"] and anchor["y"] + anchor["height"] <= 40, anchor
+        assert 0 <= anchor["y"] and anchor["y"] + anchor["height"] <= 34, anchor
         # The fixed disclosure must actually receive touch after the bar scrolls.
         await menu.tap()
         panel = page.locator("#moreTools .more-tools-panel")
@@ -112,7 +112,7 @@ async def verify_phone(browser, width: int, height: int):
         }""")
         assert position["position"] == "fixed", position
         assert 0 <= position["left"] <= position["right"] <= width, position
-        assert position["top"] >= 40 and position["bottom"] <= height + 1, position
+        assert position["top"] >= 34 and position["bottom"] <= height + 1, position
         category = panel.locator('[data-menu-category="channel"]')
         await category.tap()
         child = panel.locator("#armix-menu-channel")

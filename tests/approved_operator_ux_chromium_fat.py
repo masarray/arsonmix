@@ -72,7 +72,8 @@ def assert_key(page, selector):
     page.mouse.up()
 
 def wait_balanced(page):
-    page.wait_for_function("""() => {
+    try:
+        page.wait_for_function("""() => {
       const root=document.querySelector('.console-body'),strip=document.querySelector('#tracks .strip');
       const pan=strip?.querySelector('.pan-section'),footer=strip?.querySelector('.bottom-section');
       if(!root||!pan||!footer)return false;
@@ -82,6 +83,43 @@ def wait_balanced(page):
       return Number.isFinite(parseFloat(root.style.getPropertyValue('--v13-fader-h'))) &&
         lower>=upper-2 && lower-upper<=100;
     }""",timeout=4000)
+    except Exception:
+        print("UX_BALANCE_FAILURE",json.dumps(metrics(page),sort_keys=True),flush=True)
+        raise
+
+def assert_edge_geometry(page):
+    # Real rendered bounds, including the pinned MAIN and classic scrollbars.
+    data=page.evaluate("""() => {
+      const rect=e=>{const r=e.getBoundingClientRect();return {
+        x:r.x,y:r.y,right:r.right,bottom:r.bottom,height:r.height};};
+      const q=s=>document.querySelector(s);
+      const pane=q('.console-pane'),root=q('.console-body'),master=q('#master');
+      const strips=[...root.querySelectorAll('article.strip')];
+      return {width:innerWidth,nav:rect(q('.window-title')),pane:rect(pane),
+        root:rect(root),master:rect(master),scroll:pane.scrollHeight-pane.clientHeight,
+        rows:strips.map(s=>({fader:rect(s.querySelector('.fader-section')),
+          footer:rect(s.querySelector('.bottom-section')),
+          label:rect(s.querySelector('.footer-label'))}))};
+    }""")
+    assert abs(data["nav"]["x"])<=.5 and abs(data["nav"]["y"])<=.5, data
+    for key in ("nav","pane","root","master"):
+        assert abs(data[key]["right"]-data["width"])<=1, (key,data)
+    assert data["rows"], data
+    for row in data["rows"]:
+        assert abs(row["footer"]["y"]-row["fader"]["bottom"])<=2, row
+        assert abs(row["label"]["y"]-row["footer"]["y"])<=2, row
+        assert row["label"]["height"]>=row["footer"]["height"]-3, row
+        assert abs(row["footer"]["bottom"]-row["label"]["bottom"])<=3, row
+    # Hiding scrollbar chrome must not disable actual vertical travel.
+    if data["scroll"]>4:
+        moved=page.evaluate("""() => {
+          const p=document.querySelector('.console-pane'),old=p.scrollTop;
+          p.scrollTop=p.scrollHeight;const moved=p.scrollTop>0;p.scrollTop=old;
+          return moved;
+        }""")
+        assert moved, data
+    print("UX_EDGE_GEOMETRY",json.dumps(data,sort_keys=True),flush=True)
+
 
 def inspect_page(page, width, height, scale, label):
     page.goto((Path(label)).as_uri())
@@ -113,6 +151,7 @@ def inspect_page(page, width, height, scale, label):
     wait_balanced(page)
     m=metrics(page)
     print("UX_BASE",width,height,scale,json.dumps(m,sort_keys=True),flush=True)
+    assert_edge_geometry(page)
     assert m and m['density']=='comfort'
     assert m['root']>=min(540,height-90),(width,height,m)
     assert m['fader']>=120 and m['fx']>=100,(width,height,m)
@@ -129,6 +168,7 @@ def inspect_page(page, width, height, scale, label):
     wait_balanced(page)
     m=metrics(page)
     print("UX_EXPANDED",width,height,scale,json.dumps(m,sort_keys=True),flush=True)
+    assert_edge_geometry(page)
     assert m['route']>=20 and m['fx']>=100 and m['wire']>=20,(width,height,m)
     assert m['upper']>0 and m['lower']>0
     assert abs(m['gap'])<=3,(width,height,m)
@@ -157,8 +197,9 @@ def inspect_page(page, width, height, scale, label):
     moved=win.bounding_box()
     assert moved and original and abs(moved['x']-original['x'])+abs(moved['y']-original['y'])>12,(
         "plugin drag inert",width,height,original,moved)
-    assert moved['x']>=-2 and moved['y']>=-2 and moved['x']+moved['width']<=width+4,(
-        "plugin escaped viewport",width,height,moved)
+    from approved_floating_window_chromium_smoke import check_clip_and_recover
+    check_clip_and_recover(page,'#pluginBrowser','#pluginDragHandle')
+    moved=win.bounding_box()
     page.screenshot(path=str(ROOT/f'operator-ux-drag-{width}x{height}-{scale}.png'))
     # The moved manager may cover CH01 at narrow viewports. Exercise a real
     # exposed mixer point (never click through the overlay), assert dismissal,

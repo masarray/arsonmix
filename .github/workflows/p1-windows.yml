@@ -251,15 +251,19 @@ jobs:
           # Historical pre-Reverb snapshots have no vendored source. A
           # current adapter must always carry its corresponding core test.
           if [[ -f engine/builtin_fx/VocalReverbProcessor.h ]]; then
-            g++ -std=c++17 -O2 -fno-fast-math -Ithird_party/arsonverb/include \
-              third_party/arsonverb/src/Reverb.cpp third_party/arsonverb/src/Presets.cpp \
-              third_party/arsonverb/tests/test_mix_air.cpp -o "$RUNNER_TEMP/armix-reverb-mix-air"
+            # The five executables have identical core flags. Compile each
+            # unchanged TU once; keep every independent PCM assertion and
+            # executable invocation. No LTO or binary/test-result cache.
+            flags=(-std=c++17 -O2 -fno-fast-math -Ithird_party/arsonverb/include)
+            g++ "${flags[@]}" -c third_party/arsonverb/src/Reverb.cpp -o "$RUNNER_TEMP/armix-reverb-core.o"
+            g++ "${flags[@]}" -c third_party/arsonverb/src/Presets.cpp -o "$RUNNER_TEMP/armix-reverb-presets.o"
+            objects=("$RUNNER_TEMP/armix-reverb-core.o" "$RUNNER_TEMP/armix-reverb-presets.o")
+            g++ "${flags[@]}" "${objects[@]}" third_party/arsonverb/tests/test_mix_air.cpp -o "$RUNNER_TEMP/armix-reverb-mix-air"
             "$RUNNER_TEMP/armix-reverb-mix-air"
             # Run density/phrase and both-profile RT stress in the same
             # cheap portable job; CTest remains the full Windows authority.
             for test in test_sonic_structure test_audio_regression test_stress test_rt60_tail; do
-              g++ -std=c++17 -O2 -fno-fast-math -Ithird_party/arsonverb/include \
-                third_party/arsonverb/src/Reverb.cpp third_party/arsonverb/src/Presets.cpp \
+              g++ "${flags[@]}" "${objects[@]}" \
                 "third_party/arsonverb/tests/${test}.cpp" -o "$RUNNER_TEMP/armix-${test}"
               "$RUNNER_TEMP/armix-${test}"
             done
@@ -267,8 +271,19 @@ jobs:
       - name: Reverb-Sis same-runner core CPU A/B (non-gating timing)
         if: ${{ github.event_name == 'pull_request' }}
         shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          if [[ -f scripts/benchmark_reverb_sis_ab.py ]]; then
+          set -euo pipefail
+          # This standalone benchmark compiles only arsonverb and its
+          # benchmark script. Shared mixer edits cannot change its inputs.
+          # Scope by exact tree contents, not PR title or changed-file count.
+          # Unknown base/fetch/diff => run, never waive a changed PCM gate.
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] &&
+             git fetch --no-tags --depth=1 origin "$BASE_SHA" >/dev/null 2>&1 &&
+             git diff --quiet "$BASE_SHA" HEAD -- third_party/arsonverb scripts/benchmark_reverb_sis_ab.py; then
+            echo 'REVERB_AB_NOT_APPLICABLE: exact benchmark inputs unchanged'
+          elif [[ -f scripts/benchmark_reverb_sis_ab.py ]]; then
             python scripts/benchmark_reverb_sis_ab.py --reference d1091783a5fc6cab9e8dd1653ec2ee27b0b538f5 --verify-pcm --signature --preserve-signature --anchor --studio --singer
           fi
       - name: WaveShell JUCE 8 class-index regression (source-aware)

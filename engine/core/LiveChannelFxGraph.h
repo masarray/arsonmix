@@ -7,6 +7,7 @@
 #include "ImmerSIBIdlePolicy.h"
 #include "FxTimingSampler.h"
 #include "FxWorkloadEvidence.h"
+#include "PerformanceObservation.h"
 #include "FxLifecyclePolicy.h"
 #include <chrono>
 #include <stdexcept>
@@ -54,13 +55,37 @@ public:
         std::atomic<bool> bypassRequested{false};
         armix::dsp::FxBypassEnvelope bypassFade; // RT exclusive state
         std::vector<float> dryLeft,dryRight; // CONTROL allocation
-        inline static std::atomic<std::uint64_t> nextId{1};
+        // A per-process allocation namespace prevents a deleted legacy
+        // insert's g5c-1, g5c-2, ... token from being recycled on restart.
+        // Preserve the existing <=18-digit .smix token format. A 40-bit
+        // random namespace and 18-bit monotonic local range keep independent
+        // processes from routinely reusing the same identities.
+        static constexpr std::uint64_t idRange=std::uint64_t{1}<<18;
+        static constexpr std::uint64_t idMask=idRange-1;
+        static std::uint64_t freshIdBase() noexcept {
+            const juce::Uuid uuid;
+            const auto* bytes=uuid.getRawData();
+            std::uint64_t prefix=0;
+            for(unsigned i=0;i<5;++i)prefix=(prefix<<8)|bytes[i];
+            return (std::uint64_t{1}<<58)|(prefix<<18);
+        }
+        inline static std::atomic<std::uint64_t> nextId{freshIdBase()+1};
+        static std::uint64_t allocateInstanceId() noexcept {
+            auto id=nextId.load(std::memory_order_relaxed);
+            for(;;){
+                // Never walk linearly into another process's namespace.
+                const auto next=(id&idMask)==idMask?freshIdBase()+1:id+1;
+                if(nextId.compare_exchange_weak(id,next,std::memory_order_relaxed))return id;
+            }
+        }
         std::atomic_flag processing=ATOMIC_FLAG_INIT;
         std::atomic<unsigned> contention{0};
         std::atomic<unsigned> exceptions{0}; // nonzero permanently latches this owner
         bool processFaulted() const noexcept {return exceptions.load(std::memory_order_acquire)!=0;}
         armix::rt::FxTimingSampler processTiming;
         armix::rt::FxWorkloadEvidence workloadEvidence;
+        armix::rt::PerformanceObservation performanceObservation;
+        double performanceNsPerFrame=0.;
         // Lease-local: survives MOVE and accepted graph revisions, not a new DSP owner.
         bool nativeExactIdleAdmitted=false; // explicit native processor contract
         bool immerseIdleAdmitted=false; // CONTROL only, exact trusted native identity
@@ -79,6 +104,27 @@ public:
                           std::memory_order_relaxed);
         }
 
+        // Reserve all durable IDs before allocating any missing legacy IDs.
+        static void reserveRestoredInstanceId(const juce::String& token) noexcept {
+            const auto number=token.startsWith("g5c-")?
+                token.substring(4):juce::String{};
+            if(number.isNotEmpty() && number.length()<=18 &&
+               number.containsOnly("0123456789")) {
+                const auto raw=number.getLargeIntValue();
+                if(raw>0) {
+                    const auto saved=static_cast<std::uint64_t>(raw);
+                    auto observed=nextId.load(std::memory_order_relaxed);
+                    // Only reserve tokens in the currently allocated
+                    // namespace. An unrelated restored/legacy namespace must
+                    // never push this process into its deleted ID history.
+                    while((saved&~idMask)==(observed&~idMask)&&observed<=saved){
+                        const auto next=(saved&idMask)==idMask?freshIdBase()+1:saved+1;
+                        if(nextId.compare_exchange_weak(observed,next,std::memory_order_relaxed))break;
+                    }
+                }
+            }
+        }
+
         FxInstance(std::unique_ptr<Processor> p,juce::String id,juce::String label,
                    int maxSamples,juce::String restoredInstance={})
             : processor(std::move(p)),catalogId(std::move(id)),name(std::move(label)),
@@ -86,30 +132,18 @@ public:
               // Newly-added FX still receive a fresh per-process token.
               instanceId(restoredInstance.isNotEmpty()?std::move(restoredInstance):
                   "g5c-"+juce::String(static_cast<juce::int64>(
-                      nextId.fetch_add(1,std::memory_order_relaxed)))),
+                      allocateInstanceId()))),
               latencySamples(processor?processor->getLatencySamples():0),
               dryLeft(static_cast<std::size_t>(maxSamples)),
               dryRight(static_cast<std::size_t>(maxSamples)) {
-            // CONTROL thread only. A restored ID must reserve its numeric
-            // space before subsequent Add FX operations in this process.
-            // The codec validates the prefix and decimal range; no RT work.
-            const auto number=instanceId.startsWith("g5c-")?
-                instanceId.substring(4):juce::String{};
-            if(number.isNotEmpty() && number.length()<=18 &&
-               number.containsOnly("0123456789")) {
-                const auto raw=number.getLargeIntValue();
-                if(raw>0) {
-                    const auto next=static_cast<std::uint64_t>(raw)+1u;
-                    auto observed=nextId.load(std::memory_order_relaxed);
-                    while(observed<next &&
-                          !nextId.compare_exchange_weak(observed,next,
-                              std::memory_order_relaxed)){}
-                }
-            }
+            reserveRestoredInstanceId(instanceId);
             if(!dryDelay.prepare(latencySamples))throw std::invalid_argument("VST3 latency exceeds prepared delay budget");
             midi.ensureSize(1024);
             processTiming.seed(static_cast<std::uint32_t>(instanceId.hashCode()));
             workloadEvidence.prepare(processor?processor->getSampleRate():0.);
+            const double profileRate=processor?processor->getSampleRate():0.;
+            if(std::isfinite(profileRate)&&profileRate>=8000.&&profileRate<=384000.)
+                performanceNsPerFrame=1.e9/profileRate;
             bypassFade.prepare(false,processor?processor->getSampleRate():48000.0,0);
             if(processor){
                 nativeControl=dynamic_cast<RealtimeNativeFxControl*>(processor.get());
@@ -312,6 +346,7 @@ public:
             dspSleeping.store(false,std::memory_order_relaxed);
             const bool sampled=processTiming.shouldSample();
             const bool silentInput=sampled&&armix::rt::exactSilentStereo(left,right,samples);
+            const auto profileToken=armix::rt::PerformanceObservation::current();
             const auto dspStart=std::chrono::steady_clock::now();
             bool dspOk=true;
             try {
@@ -333,6 +368,9 @@ public:
             const auto ns=static_cast<std::uint64_t>(std::max<std::int64_t>(0,
                 std::chrono::duration_cast<std::chrono::nanoseconds>(duration).count()));
             workloadEvidence.observe(ns,samples);
+            // Reuse existing inclusive host interval, never worker CPU.
+            if(profileToken&&performanceNsPerFrame>0.)
+                performanceObservation.observe(profileToken,ns,static_cast<std::uint64_t>(performanceNsPerFrame*samples),static_cast<std::uint64_t>(samples));
             if(sampled){
                 processTiming.record(ns,static_cast<unsigned>(samples),fullyBypassed);
                 if(dspOk)workloadEvidence.observeSilence(silentInput&&

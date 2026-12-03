@@ -76,6 +76,7 @@ public:
         if(lane<0||lane>=FxGraph::fxSlots||!nativeId.value)return false;
         Assignment staged;
         staged.id=nativeId;staged.format=format;
+        staged.rackBypassed=std::make_shared<std::atomic<bool>>(prior.rackBypassed(lane));
         for(int slot=0;slot<prior.insertsOn(lane);++slot){
             const auto& token=prior.insertInstanceId(lane,slot);
             if(token.isEmpty())return false;
@@ -461,6 +462,25 @@ public:
         if(!found) {
             Assignment a;a.id=target;a.format=format;
             a.inserts.push_back(std::move(plugin));
+            list.push_back(std::move(a));
+        }
+        return prepare(epoch,revision,list,destination,prior.external_);
+    }
+
+    // Replace one exact prepared owner without changing roster, catalog IDs,
+    // rack gate or any other processor identity. CONTROL only.
+    static Fault replacePreparedOwner(std::uint64_t epoch,std::uint64_t revision,
+            const DynamicChannelFxLeaseBank& prior,ChannelId target,std::size_t slot,
+            const Lease& expected,Lease replacement,DynamicChannelFxLeaseBank& destination) {
+        if(!epoch||epoch!=prior.epoch_||revision<=prior.revision_)return Fault::invalidEpoch;
+        const auto* old=prior.ownerForControl(target,slot);
+        if(!old||!*old||*old!=expected||!replacement||replacement==expected||
+           replacement->instanceId!=expected->instanceId||replacement->catalogId!=expected->catalogId)
+            return Fault::staleInstance;
+        std::vector<Assignment> list;list.reserve(prior.rows_.size());
+        for(const auto& row:prior.rows_){
+            Assignment a;a.id=row.id;a.format=row.format;a.rackBypassed=row.rackBypassed;
+            for(std::size_t i=0;i<row.count;++i)a.inserts.push_back(row.id==target&&i==slot?replacement:row.owners[i]);
             list.push_back(std::move(a));
         }
         return prepare(epoch,revision,list,destination,prior.external_);

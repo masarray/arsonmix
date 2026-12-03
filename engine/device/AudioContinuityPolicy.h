@@ -45,12 +45,113 @@ public:
     }
     // CONTROL-only temporary capture mute: a later operator STOP always wins,
     // even when the driver and routing revision did not change.
+    // A previously armed epoch is an authorization lease, not a new START.
+    // Driver STOP/START needs the separate verified device-rebind path.
+    bool mayResumeVerifiedEpoch(std::uint64_t authorizedEpoch,
+                                std::uint64_t currentEpoch,
+                                bool operatorMuted) const noexcept {
+        return authorizedEpoch!=0 && authorizedEpoch==currentEpoch &&
+            !operatorMuted && desired() && !interrupted();
+    }
     bool mayResumeTemporaryMute(bool wasArmed, bool sameRoute,
                                 bool operatorMuted) const noexcept {
         return wasArmed && sameRoute && !operatorMuted && desired() && !interrupted();
     }
 private:
     std::atomic<bool> desired_{false}, interrupted_{false};
+};
+
+// CONTROL-only liveness observation. An entry into a vendor callback is
+// not proof that the block returned. A long UI pause must not invent a
+// stall, nor clear an already confirmed stall without a completed block.
+class CallbackProgressWatch final {
+public:
+    bool observe(std::uint64_t now,std::uint64_t completed,bool eligible,
+                 bool inFlight=false) noexcept {
+        // A revoked route/device is not proof that its previous callback
+        // exited. Keep watching the existing render owner until it releases.
+        if(!eligible && !inFlight) { reset();return false; }
+        if(!observed_ || completed!=completed_) {
+            observed_=true;stalled_=false;progressMs_=now;
+        } else if(!stalled_) {
+            if(now<tickMs_ || now-tickMs_>1500)
+                progressMs_=now;
+            else if(now>=progressMs_ && now-progressMs_>=3500)
+                stalled_=true;
+        }
+        tickMs_=now;completed_=completed;
+        return stalled_;
+    }
+    // JUCE stop() flushes pending callback calls before returning. Never
+    // initiate an automatic synchronous lifecycle transaction on CONTROL
+    // while a confirmed stalled callback still owns the render permit.
+    // This is containment, not proof that a vendor call is otherwise safe.
+    bool blocksDriverLifecycle(bool inFlight) const noexcept {
+        return stalled_ && inFlight;
+    }
+    void reset() noexcept {
+        observed_=false;stalled_=false;tickMs_=progressMs_=completed_=0;
+    }
+private:
+    bool observed_=false,stalled_=false;
+    std::uint64_t tickMs_=0,progressMs_=0,completed_=0;
+};
+
+// A device epoch is disposable; the accepted mixer workspace and selected
+// programme are not. This proof grants only permission to carry intent,
+// never a producer ticket or permission to open a different driver.
+constexpr bool mayCarrySecondaryAcrossDeviceEpoch(
+        std::uint64_t capturedEpoch, std::uint64_t retainedEpoch,
+        std::uint64_t liveEpoch, std::uint64_t capturedWorkspace,
+        std::uint64_t liveWorkspace, std::uint64_t capturedSource,
+        std::uint64_t selectedSource) noexcept {
+    return capturedEpoch!=0 && retainedEpoch==capturedEpoch &&
+        liveEpoch!=0 && liveEpoch!=capturedEpoch &&
+        capturedWorkspace!=0 && capturedWorkspace==liveWorkspace &&
+        capturedSource==selectedSource;
+}
+
+// The captured offline workspace owns monotonically allocated ChannelIds.
+// A committed edit advances its revision but does not change that identity.
+// A different workspace, removed source, or changed retained owner must not
+// carry the old broadcast authorization. Source 0 is the MAIN programme.
+constexpr bool mayCarryOfflineSecondaryProgramme(
+        bool sameWorkspace,std::uint64_t capturedEpoch,
+        std::uint64_t retainedEpoch,std::uint64_t source,
+        bool sourceEligible) noexcept {
+    return sameWorkspace && capturedEpoch!=0 && capturedEpoch==retainedEpoch &&
+        (source==0 || sourceEligible);
+}
+
+// Secondary output authorization is captured BEFORE a primary render, not
+// when its PCM eventually arrives at the independent sink. One CONTROL
+// writer prepares/authorizes; callback/device faults may revoke concurrently.
+// SC operations intentionally pair with the producer/consumer lease counts:
+// after revoke, a reader that still holds the old ticket cannot enter the
+// ring, and one that entered earlier must be visible to the reset owner.
+class SecondaryOutputGeneration final {
+public:
+    using Ticket=std::uint64_t;
+    Ticket beginRearm() noexcept {return generation_.fetch_add(1)+1;}
+    void revoke() noexcept {generation_.fetch_add(1);}
+    bool current(Ticket ticket) const noexcept {
+        return ticket!=0&&generation_.load()==ticket;
+    }
+    bool authorize(Ticket ticket) noexcept {
+        if(!current(ticket))return false;
+        authorized_.store(ticket);
+        return valid(ticket); // concurrent revoke wins, even after publication
+    }
+    bool valid(Ticket ticket) const noexcept {
+        return ticket!=0&&authorized_.load()==ticket&&generation_.load()==ticket;
+    }
+    Ticket capture() const noexcept {
+        const auto ticket=authorized_.load();
+        return current(ticket)?ticket:0;
+    }
+private:
+    static_assert(std::atomic<Ticket>::is_always_lock_free);
+    std::atomic<Ticket> generation_{1},authorized_{0};
 };
 
 // CONTROL-thread scheduler: event-driven, non-blocking and generation-safe.

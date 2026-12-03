@@ -108,6 +108,7 @@ def verify_socket_impact(page, out):
     assert page.locator(selector).count() == 0
     assert page.evaluate("()=>window.__wireImpact.length") == 0
 
+    page.locator(".strip.master").click(position={"x":15,"y":15})
     drag()
     page.wait_for_function("()=>window.__nativeIntents.length===2")
     intent = page.evaluate("()=>window.__nativeIntents.at(-1)")
@@ -127,6 +128,10 @@ def verify_socket_impact(page, out):
     ack(page, after, intent)
     assert page.locator(selector).count() == 0, "ACK alone drew a cable"
     emit(page, "arMixConsoleSnapshot", after)
+    # A native roster remount can deliver ResizeObserver even when sockets
+    # have not moved. Explicitly reproduce that same-geometry notification.
+    # Never change the ACK/readback, minimum distinct poses or endpoint gate.
+    page.evaluate("()=>window.dispatchEvent(new Event('resize'))")
     page.wait_for_function("()=>window.__wireImpact.length>=6", timeout=3500)
     cable = page.locator(selector)
     page.wait_for_function("selector=>document.querySelector(selector)?.getAttribute('d')?.includes(' C ')",arg=selector)
@@ -220,14 +225,19 @@ def verify_inspector_rejected_gain(page, out):
       const id=Number(document.getElementById('wireWsGain').dataset.wsGain);
       return window.__ARMIX_NATIVE_SCOPE__.wireEdges.find(e=>e.id===id)?.levelDb;
     }"""))-(-6))<.11
-    # Requesting the exact same accepted -6 dB is a no-op: native must
-    # suppress redundant PCM writes AND settle the pending LCD by itself.
-    # No ACK, new snapshot or hidden user recovery action is available.
+    # A rejected transaction deliberately fences further dispatch until
+    # an independent authoritative snapshot arrives. Rollback above must
+    # not depend on that snapshot; a subsequent gesture must respect it.
+    # Queue the same gain while refresh is pending, then deliver the native
+    # subscription readback. The confirmed no-op needs no write or ACK.
     slider.evaluate("""el=>{
       el.value='-6';
       el.dispatchEvent(new Event('input',{bubbles:true}));
     }""")
     assert page.locator("#wireWsGainText").inner_text()=="PENDING · -6 dB"
+    assert len(page.evaluate(
+      "()=>window.__nativeIntents.filter(x=>x.operation==='SET_WIRE_GAIN')"))==1
+    emit(page,"arMixConsoleSnapshot",state)
     page.wait_for_function("""()=>{
       return document.getElementById('wireWsGainText')?.textContent==='-6 dB';
     }""",timeout=5000)
@@ -388,13 +398,15 @@ def verify_external_output(page, out):
     actions=page.evaluate("()=>window.__outActions.filter(x=>x.action==='routingExternalOutput')")
     assert len(actions)==2,actions
     accepted=actions[-1]
+    assert first.get_attribute("aria-busy")=="true"
     emit(page,"arMixExternalOutputAck",{"requestId":accepted["requestId"],"ok":True})
-    # ACK is NOT yet a callback-applied LIVE patch.
+    assert first.get_attribute("aria-busy")=="true","ACK without readback cannot settle"
+    # ACK + exact CONTROL target settles the edit, not audible PCM.
     state["externalOutputs"]=[{"channelId":SOURCE,"physicalLeft":4,"physicalRight":5,
                                "status":"PENDING"}]
     emit(page,"arMixConsoleSnapshot",state)
     assert first.get_attribute("data-status")=="PENDING"
-    assert first.get_attribute("aria-busy")=="true"
+    assert first.get_attribute("aria-busy") is None,"callback pending must not lock accepted assignment"
     state["externalOutputs"][0]["status"]="LIVE"
     emit(page,"arMixConsoleSnapshot",state)
     assert first.get_attribute("data-status")=="LIVE"

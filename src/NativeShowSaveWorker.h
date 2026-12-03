@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativeShowStore.h"
+#include "NativeMixerSessionStore.h"
 #include <juce_events/juce_events.h>
 #include <algorithm>
 #include <atomic>
@@ -28,6 +29,7 @@ public:
         juce::int64 requestEpoch=0,requestRevision=0;
         std::vector<Summary> items;
         SnapshotV2 loaded;
+        std::optional<session::MixerSessionDocument> channelDocument;
         std::vector<BinaryState> loadedStates; // fully checked bytes from IO worker
         bool ok() const noexcept {return error.isEmpty();}
     };
@@ -54,6 +56,19 @@ public:
         snapshot_=std::move(snapshot);
         blobs_=std::move(binaryStates);
         updateShowId_=std::move(updateShowId);
+        return startOrRelease();
+    }
+    // A Show is a named/versioned container around the canonical .smix
+    // document. Its UUID is independent of the mixer session UUID.
+    bool launchChannel(juce::File studio,session::MixerSessionDocument document,
+                std::vector<BinaryState> binaryStates,Completion completion,
+                juce::String updateShowId={}) {
+        if(!detail::uuid(document.id)||document.logicalOnly||
+           (updateShowId.isNotEmpty()&&!detail::uuid(updateShowId))||
+           !reserve(Operation::save,std::move(studio),std::move(completion)))return false;
+        document.resumeMain=false;
+        channelDocument_=std::move(document);
+        blobs_=std::move(binaryStates);updateShowId_=std::move(updateShowId);
         return startOrRelease();
     }
     bool list(juce::File studio,Completion completion) {
@@ -90,6 +105,7 @@ private:
     // started. No concurrent use with the caller/message thread.
     void releaseJob() {
         snapshot_=SnapshotV2{};
+        channelDocument_.reset();
         blobs_.clear();
         blobs_.shrink_to_fit();
         requestedId_={};
@@ -111,7 +127,10 @@ private:
         result.requestRevision=requestRevision_;
         try {
             NativeShowStore store(studio_);
-            if(operation_==Operation::save)save(store,result);
+            if(operation_==Operation::save){
+                if(channelDocument_)saveChannel(result);
+                else save(store,result);
+            }
             else if(operation_==Operation::list)listShows(store,result);
             else if(operation_==Operation::recover)recoverShow(store,result);
             else readShow(store,result);
@@ -129,15 +148,61 @@ private:
         // when JUCE queues an async callback on the message thread.
         auto delivered=std::make_shared<Result>(std::move(result));
         juce::MessageManager::callAsync(
-            [alive,done=std::move(done),delivered]() mutable {
-                if(alive->load(std::memory_order_acquire)&&done)
-                    done(std::move(*delivered));
+            [this,alive,done=std::move(done),delivered]() mutable {
+                if(alive->load(std::memory_order_acquire))
+                    deliverOnControl(std::move(done),std::move(delivered));
             });
+    }
+    void deliverOnControl(Completion done,std::shared_ptr<Result> delivered) {
+        // A save/recover ACK can immediately cause LIST in the WebView.
+        // JUCE may still own the previous thread handle when callAsync runs.
+        // Never advertise idle before that worker can really accept a job.
+        if(isThreadRunning()) {
+            juce::Timer::callAfterDelay(1,[this,alive=alive_,done=std::move(done),
+                                         delivered=std::move(delivered)]() mutable {
+                if(alive->load(std::memory_order_acquire))
+                    deliverOnControl(std::move(done),std::move(delivered));
+            });
+            return;
+        }
+        if(done)done(std::move(*delivered));
+    }
+    juce::File showFolder(const juce::String& id) const {
+        return studio_.getChildFile("Shows").getChildFile(id.toLowerCase());
+    }
+    bool safeShowFolder(const juce::File& folder) const {
+        return session::NativeMixerSessionStore::Input::managedPath(studio_,folder)&&
+            session::NativeMixerSessionStore::Input::managedPath(studio_,folder.getChildFile("MixerSession"));
+    }
+    static juce::String channelName(const session::MixerSessionDocument& doc) {
+        return "Native Show "+juce::Time(doc.savedMs).formatted("%Y%m%d %H%M%S");
+    }
+    void saveChannel(Result& result) {
+        result.showId=updateShowId_.isNotEmpty()?updateShowId_:juce::Uuid().toDashedString().toLowerCase();
+        const auto folder=showFolder(result.showId);
+        if(!safeShowFolder(folder)){result.error="Unsafe Show storage path";return;}
+        session::NativeMixerSessionStore store(folder);
+        if(updateShowId_.isNotEmpty()){
+            // Never overwrite a legacy Show with a different schema, or
+            // turn an unknown update UUID into a new Show.
+            if(!store.exists()){result.error="Select a ChannelId Show to update";return;}
+        }else if(folder.exists()){
+            result.error="Show identity already exists";return;
+        }
+        result.name=channelName(*channelDocument_);
+        result.error=store.commit(*channelDocument_,blobs_,&result.snapshotId);
+        // commit() validates staged canonical metadata + all binary hashes
+        // before HEAD, preserving the verified previous generation.
+        // Snapshot identity is the exact immutable generation, not session UUID.
     }
     void save(NativeShowStore& store,Result& result) {
         result.snapshotId=snapshot_.id;
         ShowV2 show;
         if(updateShowId_.isNotEmpty()) {
+            if(!safeShowFolder(showFolder(updateShowId_))||
+               showFolder(updateShowId_).getChildFile("MixerSession").exists()){
+                result.error="Select a legacy Show to update";return;
+            }
             // Verify every byte of the existing Show before introducing a
             // replacement generation. Never overwrite damaged or stale work.
             std::vector<SnapshotV2> verifiedOld;
@@ -182,7 +247,18 @@ private:
             }
             const auto folder=iter.getFile();
             const auto id=folder.getFileName();
-            if(!detail::uuid(id))continue;
+            if(!detail::uuid(id)||!safeShowFolder(folder))continue;
+            const auto canonicalRoot=folder.getChildFile("MixerSession");
+            if(canonicalRoot.exists()){
+                session::NativeMixerSessionStore canonical(folder);
+                session::MixerSessionDocument doc;
+                const bool prior=canonicalRoot.getChildFile("PREVIOUS").existsAsFile();
+                if(canonical.inspectGeneration(false,doc).isEmpty())
+                    result.items.push_back({id,channelName(doc),doc.savedMs,false,prior});
+                else if(prior&&canonical.inspectGeneration(true,doc).isEmpty())
+                    result.items.push_back({id,channelName(doc),doc.savedMs,true,true});
+                continue; // no fallback from damaged canonical to legacy
+            }
             const bool hasPrevious=folder.getChildFile("PREVIOUS").existsAsFile();
             const auto head=folder.getChildFile("HEAD");
             juce::String version;
@@ -213,6 +289,15 @@ private:
     }
     void recoverShow(NativeShowStore& store,Result& result) {
         result.showId=requestedId_;
+        const auto folder=showFolder(requestedId_);
+        if(!safeShowFolder(folder)){result.error="Unsafe Show storage path";return;}
+        if(folder.getChildFile("MixerSession").exists()){
+            session::NativeMixerSessionStore canonical(folder);
+            session::MixerSessionDocument doc;
+            result.error=canonical.recoverPrevious(doc,result.loadedStates);
+            if(result.ok())result.name=channelName(doc);
+            return;
+        }
         result.error=store.recoverPrevious(requestedId_);
         if(result.error.isNotEmpty())return;
         ShowV2 verified;
@@ -222,6 +307,20 @@ private:
     }
     void readShow(NativeShowStore& store,Result& result) {
         result.showId=requestedId_;
+        const auto folder=showFolder(requestedId_);
+        if(!safeShowFolder(folder)){result.error="Unsafe Show storage path";return;}
+        if(folder.getChildFile("MixerSession").exists()){
+            session::NativeMixerSessionStore canonical(folder);
+            session::MixerSessionDocument doc;
+            result.error=canonical.load(doc,result.loadedStates,&result.snapshotId);
+            if(result.ok()){
+                if(doc.logicalOnly){result.error="Show is not a physical mixer snapshot";return;}
+                doc.resumeMain=false;
+                result.name=channelName(doc);
+                result.channelDocument.emplace(std::move(doc));
+            }
+            return;
+        }
         ShowV2 show;
         std::vector<SnapshotV2> saved;
         result.error=store.loadWithStates(requestedId_,show,saved,result.loadedStates);
@@ -242,6 +341,7 @@ private:
     Operation operation_=Operation::save;
     juce::File studio_;
     SnapshotV2 snapshot_;
+    std::optional<session::MixerSessionDocument> channelDocument_;
     std::vector<BinaryState> blobs_; // captured on CONTROL, hashed/written on IO worker
     juce::String requestedId_;
     juce::String updateShowId_; // target of an EXPLICIT user version save
