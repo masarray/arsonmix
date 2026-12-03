@@ -26,7 +26,8 @@ public:
     RuntimeFxProcessWin& operator=(const RuntimeFxProcessWin&)=delete;
     ~RuntimeFxProcessWin(){ close(); }
     Shared* shared() const noexcept {return view_;}
-    bool create(const std::wstring& name) noexcept {
+    HANDLE wakeHandle() const noexcept {return wake_;}
+    bool create(const std::wstring& name,const std::wstring& wakeName={}) noexcept {
         if(mapping_||name.empty())return false;
         mapping_=CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,
             static_cast<DWORD>(sizeof(Shared)),name.c_str());
@@ -35,6 +36,11 @@ public:
         auto* view=MapViewOfFile(mapping_,FILE_MAP_ALL_ACCESS,0,0,sizeof(Shared));
         if(!view){close();return false;}
         view_=new(view) Shared{};
+        // Optional notification: failure degrades to polling, not rejection.
+        if(!wakeName.empty()){
+            wake_=CreateEventW(nullptr,FALSE,FALSE,wakeName.c_str());
+            if(wake_&&GetLastError()==ERROR_ALREADY_EXISTS){CloseHandle(wake_);wake_=nullptr;}
+        }
         return true;
     }
     // Pass only fixed worker flags and validated nonce tokens, never a shell.
@@ -96,17 +102,20 @@ public:
         if(process_){CloseHandle(process_);process_=nullptr;}
         if(view_){UnmapViewOfFile(view_);view_=nullptr;}
         if(mapping_){CloseHandle(mapping_);mapping_=nullptr;}
+        if(wake_){CloseHandle(wake_);wake_=nullptr;}
     }
     void close() noexcept {
         (void)stop();
         if(view_){UnmapViewOfFile(view_);view_=nullptr;}
         if(mapping_){CloseHandle(mapping_);mapping_=nullptr;}
+        if(wake_){CloseHandle(wake_);wake_=nullptr;}
     }
     // Worker-only mapping owner. Mapping is initialized by the parent
     // before process launch; the child must never construct it again.
     class WorkerView final {
     public:
-        explicit WorkerView(const std::wstring& name) noexcept {
+        explicit WorkerView(const std::wstring& name,const std::wstring& wakeName={}) noexcept {
+            if(!wakeName.empty())wake_=OpenEventW(SYNCHRONIZE,FALSE,wakeName.c_str());
             auto handle=OpenFileMappingW(FILE_MAP_ALL_ACCESS,FALSE,name.c_str());
             if(handle){
                 view_=static_cast<Shared*>(MapViewOfFile(handle,FILE_MAP_ALL_ACCESS,0,0,sizeof(Shared)));
@@ -115,13 +124,15 @@ public:
         }
         WorkerView(const WorkerView&)=delete;
         WorkerView& operator=(const WorkerView&)=delete;
-        ~WorkerView(){if(view_)UnmapViewOfFile(view_);}
+        ~WorkerView(){if(view_)UnmapViewOfFile(view_);if(wake_)CloseHandle(wake_);}
         Shared* get() const noexcept {return view_;}
+        HANDLE wakeHandle() const noexcept {return wake_;}
     private:
         Shared* view_=nullptr;
+        HANDLE wake_=nullptr;
     };
 private:
-    HANDLE mapping_=nullptr,job_=nullptr,process_=nullptr;
+    HANDLE mapping_=nullptr,job_=nullptr,process_=nullptr,wake_=nullptr;
     Shared* view_=nullptr;
 };
 } // namespace armix::vst

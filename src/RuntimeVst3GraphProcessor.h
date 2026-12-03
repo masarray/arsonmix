@@ -97,7 +97,7 @@ public:
     // as live-safe: the existing capture gate/transaction remains authoritative.
     bool stateSnapshotQuiescent() const noexcept override {
         return freshStateReady_&&!parameterWorkPending()&&!needsReprepare()&&fault()==Host::Fault::none&&
-            !pending_&&!editorCommand_&&!closeRequested_&&active_->ready()&&
+            !pending_&&!editorCommand_&&editorResult_!=EditorResult::pending&&!closeRequested_&&active_->ready()&&
             !active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)&&
             !active_->shared()->editorOpen.load(std::memory_order_acquire)&&
             (!orbitActive()||(active_->shared()->orbitHeld.load(std::memory_order_acquire)&&
@@ -117,7 +117,7 @@ public:
         if(active_->shared()->editorOpen.load(std::memory_order_acquire))
             return FreshState::rejected;
         if(stateSnapshotQuiescent())return FreshState::ready;
-        if(editorCommand_||closeRequested_||parameterWorkPending())return FreshState::pending;
+        if(editorCommand_||editorResult_==EditorResult::pending||closeRequested_||parameterWorkPending())return FreshState::pending;
         invalidateFreshState();
         if(!active_->beginFreshStateCapture())return FreshState::rejected;
         editorCommand_=4;
@@ -257,11 +257,12 @@ public:
     }
     enum class EditorResult {idle,pending,accepted,rejected};
     bool beginEditorOpen() {
-        if(editorCommand_||closeRequested_||!parameterControlReady()||
-           !active_->beginControl(RuntimeVst3Shared::openEditor))
-            return false;
+        if(editorResult_==EditorResult::pending||closeRequested_||!parameterControlReady()||
+           !active_->shared()->editorAvailable.load(std::memory_order_acquire))return false;
+        // A checkpoint/parameter receipt is not an editor failure. Accept
+        // the exact owner's navigation intent and serialize it on CONTROL.
         invalidateFreshState();
-        editorCommand_=1;editorResult_=EditorResult::pending;
+        editorResult_=EditorResult::pending;
         return true;
     }
     EditorResult pollEditorOpen() noexcept {
@@ -520,6 +521,7 @@ public:
                     latencyReprepare_.store(true,std::memory_order_release);return;
                 }
                 offeredToAudio_=true;
+                offeredWake_=pending_->wakeHandle();
                 offered_.store(pending_->shared(),std::memory_order_release);
                 return;
             }
@@ -601,7 +603,10 @@ private:
     void adoptOfferedAtExclusiveBoundary() noexcept {
         if(auto* next=offered_.exchange(nullptr,std::memory_order_acq_rel)){
             const bool replaced=host_.replaceFaultedMailbox(next->pcm,vendorLatency_);
-            if(replaced)unprovenGeneration_=workerGeneration_.fetch_add(1,std::memory_order_release)+1;
+            if(replaced){
+                host_.setWakeNotification(&RuntimeVst3Process::signalPcm,offeredWake_);
+                unprovenGeneration_=workerGeneration_.fetch_add(1,std::memory_order_release)+1;
+            }
             // Release receipt only after host has stopped using old mapping.
             receipt_.store(replaced?1:2,std::memory_order_release);
         }
@@ -769,7 +774,8 @@ private:
            (fault()!=Host::Fault::none||active_->shared()->pcm.revoked())&&
            !quantumMismatch_.load(std::memory_order_acquire)){
             offeredToAudio_=true;
-            offered_.store(pending_->shared(),std::memory_order_release);
+            offeredWake_=pending_->wakeHandle();
+                offered_.store(pending_->shared(),std::memory_order_release);
         }
     }
     void serviceLatencyStateCapture() {
@@ -888,7 +894,10 @@ private:
         if(open)invalidateFreshState();
         if(editorWasOpen_&&!open)captureAfterClose_=true;
         editorWasOpen_=open;
-        if(orbitStopRequested_){
+        if(editorResult_==EditorResult::pending&&!closeRequested_){
+            if(parameterControlReady()&&active_->beginControl(RuntimeVst3Shared::openEditor))editorCommand_=1;
+            else editorResult_=EditorResult::rejected;
+        }else if(orbitStopRequested_){
             if(!orbitActive())orbitStopRequested_=false;
             else{
                 RuntimeOrbitRequest request;request.action=RuntimeOrbitRequest::stop;request.slot=orbitSlot_;
@@ -938,9 +947,10 @@ private:
           checkpoint_(checkpoint),active_(std::move(prepared)),fallback_(fallback),
           vendorLatency_(active_->shared()->latency.load(std::memory_order_acquire)),
           host_(active_->shared()->pcm,static_cast<std::uint32_t>(frames_),
-                fallback_,vendorLatency_),
+                fallback_,vendorLatency_,Host::LatePolicy::preserveTimeline),
           variable_(mode==QuantumMode::variable?std::make_unique<QuantumAdapter>(static_cast<std::uint32_t>(frames_)):nullptr),
           transitionSamples_(std::clamp(static_cast<int>(rate_*0.0015),16,256)) {
+        host_.setWakeNotification(&RuntimeVst3Process::signalPcm,active_->wakeHandle());
         observedStateRevision_=active_->shared()->parameterRevision.load(std::memory_order_acquire);
         parameters_.reserve(identities.size());
         for(auto& identity:identities)parameters_.push_back({std::move(identity)});
@@ -964,6 +974,7 @@ private:
     std::uint64_t lastProvenGeneration_=1; // CONTROL only
     std::unique_ptr<QuantumAdapter> variable_; // prepared once on CONTROL
     std::atomic<RuntimeVst3Shared*> offered_{nullptr};
+    HANDLE offeredWake_=nullptr; // published with offered_, retained until adoption receipt
     std::atomic<int> receipt_{0};
     std::atomic<bool> reprepare_{false},quantumMismatch_{false},latencyReprepare_{false};
     bool latencyFromCheckpoint_=false,latencyStateReady_=false,latencyCandidateVerified_=false;

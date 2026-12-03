@@ -63,6 +63,8 @@ struct RuntimeFxMailbox final {
         std::array<float,MaxFrames> left{},right{};
     };
     std::array<Slot,2> slots{};
+    // Worker-only cursor; bounded chronological dispatch when both slots are queued.
+    std::size_t workerCursor=0;
     // Sticky worker-owned revocation: changed vendor PDC cannot publish wet PCM.
     std::atomic<std::uint32_t> latencyChanged{0};
     // CONTROL supervisor or exiting worker revokes this exact generation
@@ -77,7 +79,9 @@ struct RuntimeFxMailbox final {
     // the parent PCM buffers. No exception crosses this process boundary.
     template<class Process>
     bool tryProcess(Process&& process) noexcept {
-        for(auto& slot:slots) {
+        for(std::size_t n=0;n<slots.size();++n) {
+            const auto index=(workerCursor+n)%slots.size();
+            auto& slot=slots[index];
             auto expected=static_cast<std::uint32_t>(queued);
             if(!slot.state.compare_exchange_strong(expected,processing,
                     std::memory_order_acquire,std::memory_order_relaxed))continue;
@@ -93,6 +97,7 @@ struct RuntimeFxMailbox final {
             // successful receipt, including notifications during vendor DSP.
             if(revoked())ok=false;
             slot.state.store(ok?ready:failed,std::memory_order_release);
+            workerCursor=(index+1)%slots.size();
             return true;
         }
         return false;
@@ -109,14 +114,17 @@ class RuntimeFxHost final {
 public:
     using Mailbox=RuntimeFxMailbox<MaxFrames>;
     enum class Fallback { silence, alignedDry };
+    // Preserve every submitted input in order while capacity exists. The
+    // strict fixture/legacy contract remains selectable; no extra PDC.
+    enum class LatePolicy { strict, preserveTimeline };
     enum class Result { priming, wet, fallback, reprepareRequired };
     enum class Fault : std::uint32_t { none, missedDeadline, workerFailure, invalidPcm, interruptedQuantum, latencyChanged };
     struct Receipt {Result result;bool submitted;std::uint64_t workerToken=0,workerNs=0;};
     // CONTROL construction. Reuse the canonical graph delay for vendor PDC;
     // the transport itself adds exactly one fixed block. No RT allocation.
     RuntimeFxHost(Mailbox& mailbox,std::uint32_t frames,Fallback fallback,
-                  std::uint32_t vendorLatency=0)
-        : mailbox_(&mailbox),frames_(frames),
+                  std::uint32_t vendorLatency=0,LatePolicy late=LatePolicy::strict)
+        : mailbox_(&mailbox),frames_(frames),late_(late),
           vendorLatency_(vendorLatency),totalLatency_(preparedLatency(frames,vendorLatency)),
           invalid_(totalLatency_==0),warmupRemaining_(warmupBlocks()) {
         if(fallback==Fallback::alignedDry)prepareAlignedDry();
@@ -136,6 +144,9 @@ public:
     }
     RuntimeFxHost(const RuntimeFxHost&)=delete;
     RuntimeFxHost& operator=(const RuntimeFxHost&)=delete;
+    using WakeNotification=void(*)(void*) noexcept;
+    // Set before publication or at the exclusive mailbox adoption boundary.
+    void setWakeNotification(WakeNotification notify,void* context) noexcept {wake_=notify;wakeContext_=context;}
     std::uint32_t latencySamples() const noexcept {return totalLatency_;}
     Fault fault() const noexcept {return fault_.load(std::memory_order_acquire);}
     // AUDIO boundary only. CONTROL prepares a FRESH worker + mapping and
@@ -186,7 +197,12 @@ public:
         observeRevocation();
         // Only the parent changes READY/FAILED to FREE. Never steal a
         // processing slot; cancellation of queued work uses CAS.
-        if(fault()==Fault::none)for(auto& slot:mailbox_->slots) {
+        const bool preserve=late_==LatePolicy::preserveTimeline;
+        // Sequence parity reserves the next slot; consume older receipts
+        // first so even late completed blocks advance vendor warmup in order.
+        if(fault()==Fault::none)for(std::size_t n=0;n<mailbox_->slots.size();++n) {
+            const auto index=preserve&&sequence_>=3?(sequence_-3+n)%mailbox_->slots.size():n;
+            auto& slot=mailbox_->slots[index];
             const auto state=slot.state.load(std::memory_order_acquire);
             if(state==Mailbox::ready||state==Mailbox::failed) {
                 if(!validReceipt&&state==Mailbox::ready&&sequence_>1&&
@@ -198,10 +214,17 @@ public:
                         if(warmupRemaining_)--warmupRemaining_;
                         else wetSlot=&slot;
                     }else failure=Fault::invalidPcm;
-                }else if(state==Mailbox::failed&&sequence_>1&&slot.sequence==sequence_-1)
+                }else if(state==Mailbox::ready&&preserve&&sequence_>2&&slot.sequence==sequence_-2&&slot.frames==frames){
+                    // A late receipt is never emitted, but its input WAS
+                    // processed. Preserve the stateful chronology.
+                    if(!armix::rt::finiteStereo(slot.left.data(),slot.right.data(),static_cast<int>(frames)))
+                        failure=Fault::invalidPcm;
+                    else if(warmupRemaining_)--warmupRemaining_;
+                }else if(state==Mailbox::failed&&sequence_>1&&
+                         (slot.sequence==sequence_-1||(preserve&&sequence_>2&&slot.sequence==sequence_-2)))
                     failure=Fault::workerFailure;
                 if(wetSlot!=&slot)slot.state.store(Mailbox::free,std::memory_order_release);
-            }else if(state==Mailbox::queued) {
+            }else if(state==Mailbox::queued&&!preserve) {
                 auto expected=static_cast<std::uint32_t>(Mailbox::queued);
                 (void)slot.state.compare_exchange_strong(expected,Mailbox::free,
                     std::memory_order_acq_rel,std::memory_order_relaxed);
@@ -221,20 +244,29 @@ public:
             }
         };
         if(fault()==Fault::none)revokeWet();
-        // Missing a block breaks the stateful DSP timeline. Stop feeding
-        // this generation instead of allowing unsynchronised wet re-entry.
-        if(fault()==Fault::none&&sequence_>1&&!validReceipt)
-            fault_.store(failure==Fault::none?Fault::missedDeadline:failure,std::memory_order_release);
+        // A late output alone is not a broken plugin. With preservation
+        // enabled, feed the next input if the chronological slot is free.
+        // Only actual failure or exhausted capacity interrupts the timeline.
+        if(fault()==Fault::none&&failure!=Fault::none)
+            fault_.store(failure,std::memory_order_release);
+        if(fault()==Fault::none&&!preserve&&sequence_>1&&!validReceipt)
+            fault_.store(Fault::missedDeadline,std::memory_order_release);
         bool submitted=false;
-        if(fault()==Fault::none)for(auto& slot:mailbox_->slots) {
+        if(fault()==Fault::none)for(std::size_t n=0;n<mailbox_->slots.size();++n) {
+            if(preserve&&n!=(sequence_-1)%mailbox_->slots.size())continue;
+            auto& slot=mailbox_->slots[n];
             if(slot.state.load(std::memory_order_acquire)!=Mailbox::free)continue;
             slot.frames=frames;slot.sequence=sequence_;
             slot.profileToken=profileToken;slot.workerNs=0;
             std::copy_n(left,frames,slot.left.data());
             std::copy_n(right,frames,slot.right.data());
             slot.state.store(Mailbox::queued,std::memory_order_release);
-            submitted=true;break;
+            submitted=true;
+            if(wake_&&wakeContext_)wake_(wakeContext_);
+            break;
         }
+        if(preserve&&fault()==Fault::none&&!submitted)
+            fault_.store(Fault::missedDeadline,std::memory_order_release);
         // Submit undelayed input to the worker first. Maintain a separate
         // chronological dry timeline in the parent even while wet is healthy
         // or the worker is dead. Previous block + vendor delay == total PDC.
@@ -281,6 +313,9 @@ private:
     }
     Mailbox* mailbox_;
     const std::uint32_t frames_;
+    const LatePolicy late_;
+    WakeNotification wake_=nullptr;
+    void* wakeContext_=nullptr;
     const std::uint32_t vendorLatency_,totalLatency_;
     bool invalid_;
     std::uint32_t warmupBlocks() const noexcept {

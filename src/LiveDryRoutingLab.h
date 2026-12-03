@@ -4910,8 +4910,14 @@ public:
                 bool runtimeFaulted=(*lease)->processFaulted();
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
                 if(const auto* isolated=dynamic_cast<const armix::vst::RuntimeVst3GraphProcessor*>((*lease)->processor.get())){
-                    runtimeFaulted=runtimeFaulted||isolated->runtimeUnavailableForControl();
-                    item->setProperty("workerRecoveryExhausted",isolated->recoveryExhaustedForControl());
+                    using Fault=armix::vst::RuntimeVst3GraphProcessor::Host::Fault;
+                    const auto fault=isolated->fault();
+                    const bool exhausted=isolated->recoveryExhaustedForControl();
+                    // Timing / PDC transition is not a confirmed vendor error.
+                    runtimeFaulted=runtimeFaulted||fault==Fault::workerFailure||fault==Fault::invalidPcm||exhausted;
+                    item->setProperty("workerFault",static_cast<int>(fault));
+                    item->setProperty("workerRecoveryExhausted",exhausted);
+                    item->setProperty("runtimeRecovering",isolated->runtimeUnavailableForControl()&&!runtimeFaulted);
                 }
 #endif
                 item->setProperty("runtimeFaulted",runtimeFaulted);

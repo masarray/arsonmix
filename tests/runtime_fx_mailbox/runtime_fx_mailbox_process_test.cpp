@@ -288,6 +288,28 @@ int main(int argc,char** argv){
     integratedLiveMixer();
     std::array<float,64> l{},r{};
     {
+        // Two queued blocks are processed in source order. One missed
+        // output deadline does not revoke a healthy stateful worker.
+        Box box;Host host(box,64,Host::Fallback::alignedDry,0,Host::LatePolicy::preserveTimeline);
+        const auto render=[&](float v){l.fill(v);r.fill(-v);return host.render(l.data(),r.data(),64);};
+        assert(render(.125f).submitted);
+        auto missed=render(.25f);assert(missed.result==Host::Result::fallback&&missed.submitted);
+        exact(l,.125f);assert(host.fault()==Host::Fault::none);
+        int order=0;
+        const auto process=[&](float* a,float* b,std::uint32_t n){
+            assert(a[0]==(order++==0?.125f:.25f));
+            for(std::uint32_t i=0;i<n;++i){a[i]*=2;b[i]*=2;}
+        };
+        assert(box.tryProcess(process)&&box.tryProcess(process)&&order==2);
+        assert(render(.375f).result==Host::Result::wet);exact(l,.5f);exact(r,-.5f);
+        // A full backlog cannot preserve every future input. Revoke only
+        // this timeline, never steal worker slots or return stale PCM.
+        assert(render(.5f).submitted);exact(l,.375f);
+        assert(!render(.625f).submitted);exact(l,.5f);
+        assert(host.fault()==Host::Fault::missedDeadline);
+        std::cout<<"TRANSIENT_LATE_RECEIPT_ORDERED_RECOVERY_AND_LOCAL_BACKLOG_PASS\n";
+    }
+    {
         // A vendor notification in the DSP call must never publish READY.
         // The following queued callback must not enter vendor code either.
         Box box;Host host(box,64,Host::Fallback::alignedDry);

@@ -936,8 +936,10 @@ int main(int argc,char** argv){
         exact(l,.25f);exact(r,-.25f);
         await([&]{return slotState(controlOwner->activeSharedForControl()->pcm,Box::processing);});
         tick(.125f);
-        assert(controlOwner->fault()==Host::Fault::missedDeadline&&!lease->processFaulted());
-        assert(std::abs(l.front()-.25f)<.02f); // bounded transition, no step to .9375
+        assert(controlOwner->fault()==Host::Fault::none&&!lease->processFaulted());
+        assert(std::abs(l.front()-.25f)<.02f);
+        tick(.125f);
+        assert(controlOwner->fault()==Host::Fault::missedDeadline&&!lease->processFaulted()); // bounded transition, no step to .9375
         for(int i=0;i<10000;++i)tick(.125f);
         exact(l,.125f);exact(r,-.125f);
         // State save must reject, not accidentally serialize stale checkpoint.
@@ -969,7 +971,8 @@ int main(int argc,char** argv){
         shared->parameterRevision.fetch_add(1,std::memory_order_release);
         assert(!lease->tryCaptureState(invalidState));
         assert(controlOwner->requestFreshState()==Fresh::pending);
-        await([&]{controlOwner->serviceRecovery();return controlOwner->requestFreshState()==Fresh::ready;});
+        // Editor click while actual state capture owns the mailbox must
+        // queue, not return unavailable. No duplicate vendor instance.
         assert(controlOwner->beginEditorOpen());
         assert(!lease->tryCaptureState(invalidState)); // editor invalidates receipt
         using Editor=RuntimeVst3GraphProcessor::EditorResult;
@@ -1111,6 +1114,8 @@ int main(int argc,char** argv){
         controlOwner->serviceRecovery();
         tick(.9375f);
         await([&]{return slotState(controlOwner->activeSharedForControl()->pcm,Box::processing);});
+        tick(.125f);
+        assert(controlOwner->fault()==Host::Fault::none);
         tick(.125f);
         assert(controlOwner->fault()==Host::Fault::missedDeadline);
         await([&]{controlOwner->serviceRecovery();return controlOwner->replacementOfferedForControl();},20s);

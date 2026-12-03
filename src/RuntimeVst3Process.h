@@ -35,7 +35,7 @@ struct RuntimeOrbitRequest final {
     }
 };
 struct RuntimeVst3Shared final {
-    static constexpr std::uint32_t protocol=0x4152583au;
+    static constexpr std::uint32_t protocol=0x4152583bu;
     static constexpr std::size_t maxFrames=8192;
     enum Status : std::uint32_t { starting, ready, failed, stopped };
     std::uint32_t version=protocol,frames=0,minimumLatency=0;
@@ -115,7 +115,7 @@ public:
         if(xml.getNumBytesAsUTF8()>ScanIsolation::maxBytes||xml.contains("<!")||
             !directory_.getChildFile("plugin.xml").replaceWithText(xml)||
             (state.getSize()&&!directory_.getChildFile("state.bin").replaceWithData(state.getData(),state.getSize()))||
-            !transport_.create(runtimeMappingName(nonce_))) {stop();return false;}
+            !transport_.create(runtimeMappingName(nonce_),runtimeMappingName(nonce_)+L"-pcm")) {stop();return false;}
         auto* shared=transport_.shared();
         shared->rate=rate;shared->frames=static_cast<std::uint32_t>(frames);
         shared->minimumLatency=minimumLatency;
@@ -153,6 +153,8 @@ public:
         }
     }
     RuntimeVst3Shared* shared() const noexcept {return transport_.shared();}
+    HANDLE wakeHandle() const noexcept {return transport_.wakeHandle();}
+    static void signalPcm(void* handle) noexcept {if(handle)(void)SetEvent(handle);}
     bool running() const noexcept {return transport_.running();}
     std::uint32_t workerPid() const noexcept {return transport_.pid();}
     bool ready() const noexcept {
@@ -347,6 +349,7 @@ public:
             s->pcm.workerRevoked.store(1,std::memory_order_release);
             s->stopRequested.store(1,std::memory_order_release);
         }
+        signalPcm(wakeHandle());
         (void)transport_.waitForExit(200); // graceful vendor release or bounded job kill
         return transport_.stop();
     }
@@ -473,7 +476,7 @@ private:
         if(shared_)shared_->editorOpen.store(0,std::memory_order_release);
     }
     explicit RuntimeVst3Worker(const juce::String& nonce)
-        : view_(runtimeMappingName(nonce)),shared_(view_.get()),directory_(runtimeRequestDirectory(nonce)) {}
+        : view_(runtimeMappingName(nonce),runtimeMappingName(nonce)+L"-pcm"),shared_(view_.get()),directory_(runtimeRequestDirectory(nonce)) {}
     bool prepare(const juce::String& nonce) {
         if(!shared_||shared_->version!=RuntimeVst3Shared::protocol||
             shared_->frames<1||shared_->frames>RuntimeVst3Shared::maxFrames||
@@ -538,6 +541,22 @@ private:
         return shared_->pcm.latencyChanged.load(std::memory_order_acquire)!=0;
     }
     void process() noexcept {
+        // Optional OS multimedia scheduling; a missing/denied MMCSS service
+        // must never prevent a valid plugin from running. Load only system DLL.
+        struct Mmcss {
+            using Enter=HANDLE(WINAPI*)(LPCWSTR,LPDWORD);
+            using Leave=BOOL(WINAPI*)(HANDLE);
+            HMODULE library=LoadLibraryExW(L"avrt.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+            HANDLE task=nullptr;Leave leave=nullptr;
+            Mmcss() noexcept {
+                if(!library)return;
+                const auto enter=reinterpret_cast<Enter>(GetProcAddress(library,"AvSetMmThreadCharacteristicsW"));
+                leave=reinterpret_cast<Leave>(GetProcAddress(library,"AvRevertMmThreadCharacteristics"));
+                DWORD index=0;if(enter&&leave)task=enter(L"Pro Audio",&index);
+            }
+            ~Mmcss(){if(task&&leave)(void)leave(task);if(library)FreeLibrary(library);}
+        } mmcss;
+        const auto wake=view_.wakeHandle();
         while(!shared_->stopRequested.load(std::memory_order_acquire)){
             if(!shared_->pcm.tryProcess([this](float* left,float* right,std::uint32_t frames,std::uint64_t token)->std::uint64_t{
                 if(frames!=shared_->frames||latencyRevoked())throw 1;
@@ -553,7 +572,13 @@ private:
                     recoveryPad_.process(left[i],right[i]);
                 if(latencyRevoked())throw 1;
                 return ns;
-            }))std::this_thread::sleep_for(std::chrono::microseconds(100));
+            })){
+                // Wait only in the child DSP thread. Auto-reset notification
+                // follows release publication; timeout covers missed signals
+                // and standalone raw-mailbox tools without a notifier.
+                if(wake) (void)WaitForSingleObject(wake,1);
+                else std::this_thread::sleep_for(std::chrono::microseconds(100));
+            }
         }
         shared_->pcm.workerRevoked.store(1,std::memory_order_release);
         finished_.store(true,std::memory_order_release);
