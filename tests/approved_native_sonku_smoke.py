@@ -827,19 +827,44 @@ def exercise(browser,out,width,height):
     emit(page,"arMixBuiltinSonKuAck",{"requestId":restored["requestId"],"status":"APPLIED"})
     accepted_snapshot(page,state,restored["settings"],applied=restored["requestId"],schema=11)
     assert factory.is_enabled() and factory.input_value()=="music"
+    # Orbit transaction must not flash the accepted LED or preset availability.
+    motion=editor.locator("#skMotion")
+    page.evaluate("""()=>{
+      window.__orbitMutations=[];
+      const n=document.getElementById('skMotion'),p=document.getElementById('skPreset');
+      window.__orbitObserver=new MutationObserver(rs=>{
+        for(const r of rs)window.__orbitMutations.push([r.target.id,r.attributeName,r.oldValue]);
+      });
+      window.__orbitObserver.observe(n,{attributes:true,attributeOldValue:true,attributeFilter:['aria-pressed']});
+      window.__orbitObserver.observe(p,{attributes:true,attributeOldValue:true,attributeFilter:['disabled']});
+    }""")
     # P10.5: ACK received but accepted readback is lost. The existing
     # heartbeat must retry a READ, not replay SET or get stuck.
     before=command_count()
-    editor.locator("#skMotion").click()
+    motion.click()
     lost_read=last_action(page,"nativeSonKuSet")
     assert command_count()==before+1
+    assert factory.is_enabled() and factory.input_value()=="music"
+    assert motion.get_attribute("aria-pressed")=="true"
+    motion.evaluate("n=>n.click()")
+    assert command_count()==before+1,"Pending Orbit accepted a second SET"
+    assert not editor.locator(".sk-controls").evaluate("n=>n.inert")
+    assert page.evaluate("()=>window.__orbitMutations")==[]
     emit(page,"arMixBuiltinSonKuAck",{"requestId":lost_read["requestId"],"status":"APPLIED"})
     first_read=last_action(page,"nativeSonKuSnapshot")["requestId"]
     page.wait_for_function("""id=>window.__actions.filter(a=>a.action==='nativeSonKuSnapshot').at(-1).requestId!==id""",
                            arg=first_read,timeout=2500)
     assert command_count()==before+1
+    assert factory.is_enabled() and motion.get_attribute("aria-pressed")=="true"
     accepted_snapshot(page,state,lost_read["settings"],applied=lost_read["requestId"],schema=11)
     assert editor.locator("#skHint").inner_text()=="DSP APPLIED · ACCEPTED"
+    assert factory.is_enabled() and motion.get_attribute("aria-pressed")=="false"
+    mutations=page.evaluate("""()=>{
+      const o=window.__orbitObserver;
+      for(const r of o.takeRecords())window.__orbitMutations.push([r.target.id,r.attributeName,r.oldValue]);
+      o.disconnect();return window.__orbitMutations;
+    }""")
+    assert mutations==[["skMotion","aria-pressed","true"]],mutations
     # Missing ACK entirely. No optimistic success; readback must match the
     # exact applied request, not merely the same instance or settings.
     before=command_count()
