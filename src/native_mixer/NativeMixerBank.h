@@ -157,6 +157,11 @@ public:
         if(layout.heights==l.heights&&fold==s)return;
         layout=l;fold=s;resized();repaint();
     }
+    juce::Rectangle<int> physicalMenuBounds(bool ext)const{
+        auto route=row(Row::route).reduced(4,3);route.removeFromTop(21);
+        if(ext)route.removeFromTop(52);
+        return localAreaToGlobal(route.removeFromTop(26).withTrimmedLeft(24));
+    }
     juce::Rectangle<int> row(Row r)const{return {0,int(std::round(layout.top(r))),getWidth(),int(std::round(layout.top(static_cast<Row>(std::size_t(r)+1))))-int(std::round(layout.top(r)))};}
     void resized()override{
         auto r=row(Row::keys).reduced(5,5);
@@ -927,9 +932,13 @@ private:
         if(stereo.getNumItems()>0)menu.addSubMenu(ext?"Stereo outputs":"Stereo inputs",stereo);
         const auto context=menuContext();
         auto target=juce::Component::SafePointer<juce::Component>(anchor?anchor:this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target.getComponent()),
+        auto options=juce::PopupMenu::Options().withTargetComponent(target.getComponent());
+        if(auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent()))
+            options=options.withTargetScreenArea(strip->physicalMenuBounds(ext));
+        menu.showMenuAsync(options,
             [safe=juce::Component::SafePointer<NativeMixerBank>(this),target,context,id,ext,choices=std::move(choices),named](int n){
                 if(!safe||!target||!target->isShowing()||!safe->matches(context)||n<=0||!safe->routingReady())return;
+                if(auto* strip=dynamic_cast<NativeMixerStrip*>(target.getComponent());strip&&strip->identity()!=id)return;
                 if(ext&&hasLogicalOutputReference(safe->physicalSnapshot,id))return;
                 PhysicalChoice choice;
                 const auto index=std::size_t(n-1);
@@ -1013,8 +1022,8 @@ private:
             auto s=std::make_unique<NativeMixerStrip>(art,[this](auto id,const auto& op,auto v,auto edge,bool final){send(id,op,v,edge,final);},[this](auto id){select(id);},panelLook);
             s->onWireMenu=[this](auto id){showConnectMenu(id);};
             s->onOutMenu=[this](auto id){showOutMenu(id);};
-            s->onInMenu=[this](auto id){showPhysicalMenu(id,false);};
-            s->onExtMenu=[this](auto id){showPhysicalMenu(id,true);};
+            s->onInMenu=[this,strip=s.get()](auto id){showPhysicalMenu(id,false,strip);};
+            s->onExtMenu=[this,strip=s.get()](auto id){showPhysicalMenu(id,true,strip);};
             s->onFxSlot=[this](auto id,auto slot,auto instance,auto popup){showFxSlot(id,slot,instance,popup);};
             s->onFxAdd=[this](auto id){showFxAdd(id);};
             s->onFxRack=[this](auto id){showFxRack(id);};

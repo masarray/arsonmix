@@ -1593,6 +1593,7 @@ private:
         if(sessionLifecycleShuttingDown_||updaterProbeMode_||nativeShowBusy_||studioBackupBusy_||
            deviceApply_.busy()||automaticDriverLifecycleBlocked()||!engine_.directRouteAuthorized())return {};
         const auto live=engine_.status();
+        if(live.getProperty("driverReadbackStale",false)==juce::var(true))return {};
         const auto epoch=live.getProperty("dryRoutingLab",{}).getProperty("epoch",{});
         if(!(epoch.isInt()||epoch.isInt64())||juce::String(static_cast<juce::int64>(epoch))!=
            s.getProperty("device",{}).getProperty("epoch",{}).toString())return {};
