@@ -100,7 +100,7 @@ public:
         rolePeriod_.fill(0.f);
         lowState_.fill(0.f);
         highState_.fill(0.f);
-        hp_={};lp_={};
+        hp_={};lp_={};envelopeRunning_.fill(false);pitchHistory_.fill(0.f);
         hpG_=lpG_=hpBlend_=0.f;
         if(rate_>0.){for(auto& env:envelope_)env.prepare(rate_,true);stereo_.prepare(rate_);}
         wet_ = drive_ = width_ = lower_ = 0.f;
@@ -176,13 +176,19 @@ public:
             dryLeft_[write] = std::isfinite(left[i]) ? left[i] : 0.f;
             dryRight_[write] = std::isfinite(right[i]) ? right[i] : 0.f;
             mono_[write] = .5f * (dryLeft_[write] + dryRight_[write]);
-            if (detector) detector->push(mono_[write]);
+            if (detector) {
+                detector->push(mono_[write]);
+                if((write&31u)==0u)pitchHistory_[write/32]=detector->hz();
+            }
             const auto dry = (write + capacity - delay_) & (capacity - 1);
             meter_.observe(0,std::max(std::abs(dryLeft_[dry]),std::abs(dryRight_[dry])));
             if (activeControls_.values.mode != controls.values.mode) {
                 transition_ = std::max(0.f, transition_ - transitionStep_);
                 if (transition_ == 0.f) {
                     voice_.reset(); roleGain_.fill(0.f); roleRatio_.fill(0.f); rolePeriod_.fill(0.f);
+                    for(std::size_t role=0;role<envelope_.size();++role)if(envelopeRunning_[role]){
+                        envelope_[role].clearDormant();envelopeRunning_[role]=false;
+                    }
                     activeControls_ = controls; activeVoicing_ = voicing;
                     harmonyBlend_ = controls.values.mode==Mode::harmony&&controls.values.voices==0?0.f:1.f;
                 }
@@ -209,7 +215,7 @@ public:
                     roleRatio_[role] = ratio;
                     rolePeriod_[role] = current.sourcePeriod;
                 } else if (roleGain_[role] < .0001f) {
-                    if(cfg.values.mode!=Mode::legacy) (void)envelope_[role].process(0.f,0.f,false);
+                    if(envelopeRunning_[role]){envelope_[role].clearDormant();envelopeRunning_[role]=false;}
                     if (roleRatio_[role] > 0.f)
                         voice_.resetVoice(static_cast<int>(role));
                     roleGain_[role] = roleRatio_[role] = 0.f;
@@ -225,8 +231,17 @@ public:
                 float sample=v.sample;
                 if(cfg.values.mode!=Mode::legacy){
                     const float f0=rolePeriod_[role]>0.f?float(rate_)/rolePeriod_[role]:0.f;
-                    sample=envelope_[role].process(mono_[dry],sample,active&&v.ready&&v.coverage>.5f,
-                        f0,f0*roleRatio_[role],v.coverage,cfg.formantRatio);
+                    const float delayedF0=detector?(time_>=delay_?pitchHistory_[dry/32]:0.f):f0;
+                    // The detector is live while the source comparator is
+                    // delayed. Release the correction on disagreement rather
+                    // than fitting an envelope across unrelated note epochs.
+                    const bool trusted=active&&v.ready&&v.coverage>.5f&&delayedF0>=65.f&&
+                        std::abs(delayedF0-f0)<=.15f*f0;
+                    if(trusted||envelopeRunning_[role]){
+                        envelopeRunning_[role]=true;
+                        sample=envelope_[role].process(mono_[dry],sample,trusted,
+                            delayedF0,f0*roleRatio_[role],v.coverage,cfg.formantRatio);
+                    }
                 }
                 const float voice = sample * roleGain_[role] * (shift ? coverage : .38f);
                 if (!shift) meter_.observe(role+1,voice);
@@ -281,6 +296,8 @@ private:
     armix::harmony::PitchSynchronousVoice<capacity,3> voice_;
     HarmonyMeter meter_;
     std::array<armix::harmony::CausalEnvelope,3> envelope_{};
+    std::array<bool,3> envelopeRunning_{};
+    std::array<float,capacity/32> pitchHistory_{};
     std::array<AcousticFilter,2> hp_{},lp_{};
     ShiftStereo stereo_{};
     float hpG_=0.f,lpG_=0.f,hpBlend_=0.f;

@@ -1,0 +1,44 @@
+name: Harmony V2 M2 acoustic evidence
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    paths:
+      - 'engine/builtin_fx/harmony_v2/**'
+      - 'engine/builtin_fx/HarmonyCausalEnvelope.h'
+      - 'engine/builtin_fx/HarmonyPitchSynchronous.h'
+      - 'tools/harmony-v2/**'
+      - 'scripts/harmony_v2_m2_qualification.py'
+      - 'scripts/harmony_vocalset_qualification.py'
+      - '.github/workflows/harmony-v2-acoustic.yml'
+permissions:
+  contents: read
+concurrency:
+  group: harmony-v2-acoustic-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  acoustic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Compile and run M2 portable control and acoustic gates
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Iengine/builtin_fx/harmony_v2 tools/harmony-v2/verify_pcm.cpp -o /tmp/harmony-pcm
+          /tmp/harmony-pcm
+          g++ -std=c++20 -O2 -Wall -Wextra -Iengine/builtin_fx/harmony_v2 tools/harmony-v2/verify_semantic_m1.cpp -o /tmp/harmony-m1
+          /tmp/harmony-m1
+      - name: Spectral oracle and pinned singer corpus
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra tools/harmony-v2/verify_acoustic_m2.cpp -o /tmp/harmony-m2
+          python3 scripts/harmony_v2_m2_qualification.py /tmp/harmony-m2 "$RUNNER_TEMP/harmony-m2" "$(git rev-parse HEAD)"
+      - name: Publish acoustic evidence including failed oracle results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: harmony-v2-m2-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/harmony-m2/evidence/
+          if-no-files-found: warn
+          retention-days: 30

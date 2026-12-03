@@ -36,6 +36,16 @@ public:
             }
         }
     }
+    // Retire a silent role without recomputing prepared trigonometry.
+    // Called only after its audio fade or at a mode boundary.
+    void clearDormant() noexcept {
+        src_={};dst_={};blend_=0.f;trusted_=false;
+        decCounter_=hopCounter_=work_=warmCount_=0;
+        supportF0_=quality_=frameF0_=frameQuality_=0.f;
+        warp_=frameWarp_=1.f;logRatio_={};
+        neutral();
+        for(auto& e:eq_){e.c={1,0,0,0,0};e.z1=e.z2=e.gain=0.f;}
+    }
     static float harmonicSupport(float hz,float f0) noexcept {
         if(!std::isfinite(f0)||f0<=0.f)return 0.f;
         return std::clamp((hz/f0-1.5f)/2.5f,0.f,1.f);
