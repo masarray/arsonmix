@@ -55,7 +55,7 @@ class NativeWireLayer final:public juce::Component,private juce::Timer {
 public:
     NativeWireLayer() {
         setInterceptsMouseClicks(true,false);
-        motionPath.preallocateSpace(256);
+        motionPath.preallocateSpace(256);draftPath.preallocateSpace(64);
     }
     ~NativeWireLayer() override {stopTimer();}
     // Called by host on topology/selection/layout changes, not meter updates.
@@ -67,7 +67,7 @@ public:
             ++count;
         }
         if(same&&count==wires.size()&&expanded==open)return true;
-        cancelMotion();
+        cancelMotion();clearDraft();
         selection=selected;open=expanded;
         std::vector<Cached> next;
         next.reserve(count);
@@ -80,6 +80,15 @@ public:
         wires=std::move(next);repaint();return true;
     }
     std::function<void(std::uint64_t)> onSelect,onMenu;
+    bool draftVisible()const noexcept{return draftActive;}
+    // Temporary pointer preview only; it does NOT participate in accepted
+    // edge hit testing, visibility count, graph mutation or accepted motion.
+    bool setDraft(WireGeometry geometry,juce::Colour colour){
+        if(!open||!validPoint(geometry.out)||!validPoint(geometry.in)||!std::isfinite(geometry.limit)){clearDraft();return false;}
+        const auto previous=draftBounds();draftActive=true;draftColour=colour;
+        setWirePath(draftPath,wireCubic(geometry));repaint(previous.getUnion(draftBounds()));return true;
+    }
+    void clearDraft(){if(!draftActive)return;const auto previous=draftBounds();draftActive=false;draftPath.clear();repaint(previous);}
     std::optional<WireVisual> visualFor(std::uint64_t id)const{
         auto it=find(id);return it!=wires.end()?std::optional<WireVisual>(it->visual):std::nullopt;
     }
@@ -136,6 +145,7 @@ public:
             if(clip.intersects(c.path.getBounds().expanded(8).getSmallestIntegerContainer()))
                 strokeWire(g,c.path,c.visual.colour,c.visual.source==selection);
         }
+        if(draftActive)strokeWire(g,draftPath,draftColour.withMultipliedAlpha(.7f),true);
         if(mode!=Mode::none){
             strokeWire(g,motionPath,active.colour,active.source==selection,mode==Mode::retract);
             if(mode==Mode::retract&&radius>0){
@@ -144,8 +154,8 @@ public:
             }
         }
     }
-    void visibilityChanged() override {if(!isShowing())cancelMotion();}
-    void resized() override {cancelMotion();} // jack coordinates must be reprojected by host
+    void visibilityChanged() override {if(!isShowing()){cancelMotion();clearDraft();}}
+    void resized() override {cancelMotion();clearDraft();} // jack coordinates must be reprojected by host
 private:
     enum class Mode {none,impact,retract};
     struct Cached {WireVisual visual;juce::Path path;};
@@ -156,7 +166,9 @@ private:
     WireVisual active;
     WirePoint freeEnd,tip;
     double radius=0,started=0;
-    juce::Path motionPath;
+    juce::Path motionPath,draftPath;
+    bool draftActive=false;juce::Colour draftColour;
+    juce::Rectangle<int> draftBounds()const{return draftActive?draftPath.getBounds().expanded(9).getSmallestIntegerContainer():juce::Rectangle<int>{};}
     std::vector<Cached>::const_iterator find(std::uint64_t edge) const {
         return std::find_if(wires.begin(),wires.end(),[&](const auto& c){return c.visual.edge==edge;});
     }

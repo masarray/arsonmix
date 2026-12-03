@@ -19,6 +19,12 @@ int runWirePanelProbe(int argc,char** argv) {
     std::array duplicated{a,a};
     check(!layer.setProjection(duplicated,10,true)&&layer.visibleCount()==0,"duplicate EdgeId rejected");
     check(layer.setProjection(edges,10,true)&&layer.visibleCount()==2,"accepted wire projection");
+    check(layer.setDraft({{30,18},{190,95},72},a.colour)&&layer.draftVisible()&&layer.visibleCount()==2,"draft independent of accepted edge count");
+    check(layer.edgeAt({190,95})==0,"draft not selectable as accepted edge");
+    layer.clearDraft();check(!layer.draftVisible(),"draft cancel");
+    check(layer.setDraft(a.geometry,a.colour),"draft restored");
+    check(layer.setProjection(edges,10,false)&&!layer.draftVisible(),"fold cancels draft");
+    check(layer.setProjection(edges,10,true)&&layer.visibleCount()==2,"accepted projection survives draft");
     juce::Image image(juce::Image::ARGB,400,345,true);
     juce::Graphics g(image);
     g.fillAll(juce::Colour(0xff292c2f));

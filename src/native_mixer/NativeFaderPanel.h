@@ -101,7 +101,7 @@ public:
         return false;
     }
     juce::Rectangle<float> travel() const noexcept {
-        return {float(getWidth()-70),70,32,float(std::max(0,getHeight()-103))};
+        return {float(getWidth()-69),70,32,float(std::max(0,getHeight()-103))};
     }
     // Accessible host can use this for cancellation on scene/context switch.
     void cancelGesture() noexcept {dragging=false;latched=false;}
