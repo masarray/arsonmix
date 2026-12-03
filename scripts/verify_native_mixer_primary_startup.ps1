@@ -1,0 +1,66 @@
+# Dedicated exact packaged EXE startup proof; never open physical audio.
+param(
+    [Parameter(Mandatory=$true)][string]$OutputDir,
+    [Parameter(Mandatory=$true)][string]$EvidenceDir,
+    [Parameter(Mandatory=$true)][string]$ExpectedSha
+)
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path -LiteralPath $OutputDir).Path
+$manifest = Get-Content (Join-Path $root 'BUILD_PROVENANCE.json') -Raw | ConvertFrom-Json
+$exe = Join-Path $root 'ArSonMix-GUI10CH-P012-Windows-x64.exe'
+if ($manifest.sourceCommit -ne $ExpectedSha -or
+    $manifest.mixerPresentation -ne 'NATIVE_JUCE_PRIMARY__EXPLICIT_COMPATIBILITY_TOOLS' -or
+    (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.exeSha256) {
+    throw 'NATIVE_PRIMARY_PACKAGE_IDENTITY_MISMATCH'
+}
+$evidence = New-Item -ItemType Directory -Path $EvidenceDir -Force
+$receipt = Join-Path $evidence.FullName 'native-startup.json'
+$png = Join-Path $evidence.FullName 'native-startup.png'
+Remove-Item $receipt,$png -ErrorAction SilentlyContinue
+# Existing updater's GUI-only probe skips opening the device, restore, and
+# updater launcher. No legacy ARMIX_NATIVE_MIXER_PILOT environment override.
+# Test the exact normal-build selection in the ordinary ConsoleWindow.
+$env:ARMIX_NATIVE_MIXER_PILOT = $null
+$env:ARSONMIX_UPDATE_PROBE = [guid]::NewGuid().ToString()
+$env:ARMIX_NATIVE_STARTUP_EVIDENCE = $evidence.FullName
+$process = $null
+# Run an isolated byte-identical copy; the distributable must never acquire
+# probe Studio settings, browser cache, or updater health files.
+$probeRoot = Join-Path $env:RUNNER_TEMP ('armix-primary-probe-' + $PID)
+$probeLocal = Join-Path $probeRoot 'LocalAppData'
+$probeApp = Join-Path $probeRoot 'AppData'
+$oldLocal = $env:LOCALAPPDATA
+$oldApp = $env:APPDATA
+try {
+    New-Item -ItemType Directory -Path $probeRoot,$probeLocal,$probeApp -Force | Out-Null
+    $copy = Join-Path $probeRoot 'portable'
+    Copy-Item -LiteralPath $root -Destination $copy -Recurse -Force
+    $probeExe = Join-Path $copy 'ArSonMix-GUI10CH-P012-Windows-x64.exe'
+    if ((Get-FileHash $probeExe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.exeSha256) { throw 'NATIVE_PRIMARY_PROBE_COPY_MISMATCH' }
+    $env:LOCALAPPDATA = $probeLocal
+    $env:APPDATA = $probeApp
+    $process = Start-Process -FilePath $probeExe -WorkingDirectory $copy -PassThru
+    if (-not $process.WaitForExit(45000)) { throw 'NATIVE_PRIMARY_STARTUP_TIMEOUT' }
+    if ($process.ExitCode -ne 0) { throw "NATIVE_PRIMARY_PROCESS_FAILED: $($process.ExitCode)" }
+    if (!(Test-Path -LiteralPath $receipt) -or !(Test-Path -LiteralPath $png)) {
+        throw 'NATIVE_PRIMARY_STARTUP_EVIDENCE_MISSING'
+    }
+    $r = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
+    if ($r.sourceCommit -ne $ExpectedSha -or $r.renderer -ne 'NATIVE_JUCE_PRIMARY' -or
+        $r.nativeShowing -ne $true -or $r.legacyShowing -ne $false -or
+        $r.audioDeviceOpened -ne $false -or $r.width -lt 600 -or $r.height -lt 400 -or
+        (Get-Item -LiteralPath $png).Length -lt 1000) {
+        throw 'NATIVE_PRIMARY_VISIBLE_SURFACE_ASSERTION_FAILED'
+    }
+    $r | Add-Member -NotePropertyName exeSha256 -NotePropertyValue $manifest.exeSha256 -Force
+    $r | Add-Member -NotePropertyName screenshotSha256 -NotePropertyValue (Get-FileHash $png -Algorithm SHA256).Hash.ToLowerInvariant() -Force
+    $r | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $receipt -Encoding utf8
+    Write-Host "NATIVE_PRIMARY_STARTUP_PASS: $ExpectedSha / $($manifest.exeSha256) / no physical audio"
+} finally {
+    if ($process -and !$process.HasExited) { Stop-Process -Id $process.Id -Force }
+    $env:ARSONMIX_UPDATE_PROBE = $null
+    $env:ARMIX_NATIVE_STARTUP_EVIDENCE = $null
+    $env:LOCALAPPDATA = $oldLocal
+    $env:APPDATA = $oldApp
+    if (Test-Path -LiteralPath $probeRoot) { Remove-Item -LiteralPath $probeRoot -Recurse -Force -ErrorAction SilentlyContinue }
+}

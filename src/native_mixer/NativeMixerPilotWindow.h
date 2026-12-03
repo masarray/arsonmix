@@ -2,60 +2,134 @@
 #pragma once
 #include "NativeMixerBank.h"
 namespace armix::native_mixer {
-// Explicit development-only qualification surface. The approved console
-// remains available for STOP/PANIC, setup and unmigrated workflows.
-// No second audio engine, workspace, driver, or renderer cutover.
-class NativeMixerPilotWindow final:public juce::DocumentWindow {
+// Reusable native surface: the primary host and the historical opt-in
+// pilot use exactly the same bank, artwork, layout and canonical adapter.
+class NativeMixerSurface final:public juce::Component {
 public:
-    explicit NativeMixerPilotWindow(std::function<void(juce::var)> dispatch, juce::File preferences = {}):
-        juce::DocumentWindow("ArSonMix - native mixer qualification",juce::Colour(0xff20282d),closeButton,true), layoutPreferences(std::move(preferences)){
+    explicit NativeMixerSurface(std::function<void(juce::var)> dispatch={},juce::File preferences={}):
+        layoutPreferences(std::move(preferences)){
         bank.onIntent=std::move(dispatch);
-        setUsingNativeTitleBar(true);setResizable(true,false);
-        viewport.setScrollBarsShown(true, false);
-        viewport.setViewedComponent(&bank, false);
-        setContentNonOwned(&viewport, false);
-        setResizeLimits(680,680,3840,2160);
-        centreWithSize(1440,900);
-        if (layoutPreferences.getFullPathName().isNotEmpty()) {
-            const auto saved = juce::JSON::parse(layoutPreferences);
-            const auto route = saved.getProperty("route", {});
-            const auto effects = saved.getProperty("effects", {});
-            const auto wire = saved.getProperty("wire", {});
-            const auto view = saved.getProperty("view", {}).toString();
-            if (route.isBool() && effects.isBool() && wire.isBool() && (view == "fx" || view == "gain"))
-                bank.setFold({bool(route), bool(effects), bool(wire),
-                              view == "gain" ? ProcessingView::gain : ProcessingView::effects}, false);
+        viewport.setScrollBarsShown(true,false);
+        viewport.setViewedComponent(&bank,false);
+        addAndMakeVisible(viewport);
+        if(layoutPreferences.getFullPathName().isNotEmpty()){
+            const auto saved=juce::JSON::parse(layoutPreferences);
+            const auto route=saved.getProperty("route",{}),effects=saved.getProperty("effects",{}),wire=saved.getProperty("wire",{});
+            const auto view=saved.getProperty("view",{}).toString();
+            if(route.isBool()&&effects.isBool()&&wire.isBool()&&(view=="fx"||view=="gain"))
+                bank.setFold({bool(route),bool(effects),bool(wire),view=="gain"?ProcessingView::gain:ProcessingView::effects},false);
         }
-        bank.onFoldChanged = [this](FoldState fold) {
+        bank.onFoldChanged=[this](FoldState fold){
             layoutViewport();
-            if (layoutPreferences.getFullPathName().isEmpty()) return;
-            auto saved = std::make_unique<juce::DynamicObject>();
-            saved->setProperty("route", fold.route);
-            saved->setProperty("effects", fold.effects);
-            saved->setProperty("wire", fold.wire);
-            saved->setProperty("view", fold.view == ProcessingView::gain ? "gain" : "fx");
-            layoutPreferences.replaceWithText(juce::JSON::toString(juce::var(saved.release()), true));
+            if(layoutPreferences.getFullPathName().isEmpty())return;
+            auto saved=std::make_unique<juce::DynamicObject>();
+            saved->setProperty("route",fold.route);saved->setProperty("effects",fold.effects);
+            saved->setProperty("wire",fold.wire);saved->setProperty("view",fold.view==ProcessingView::gain?"gain":"fx");
+            layoutPreferences.replaceWithText(juce::JSON::toString(juce::var(saved.release()),true));
         };
-        layoutViewport();
     }
-    ~NativeMixerPilotWindow()override{
-        clearContentComponent();
-        viewport.setViewedComponent(nullptr);
-    }
-    void resized() override {
-        juce::DocumentWindow::resized();
-        if (getContentComponent() == &viewport) layoutViewport();
-    }
-    void closeButtonPressed()override{setVisible(false);}
-    void snapshot(const juce::var& s){if(isVisible())bank.acceptSnapshot(s);}
+    ~NativeMixerSurface()override{viewport.setViewedComponent(nullptr);}
+    void resized()override{viewport.setBounds(getLocalBounds());layoutViewport();}
+    void snapshot(const juce::var& s){if(isShowing())bank.acceptSnapshot(s);}
     bool ack(const juce::var& a){return bank.acceptAck(a);}
     void setFxCatalogReader(std::function<juce::var()> reader){bank.readFxCatalog=std::move(reader);}
+    bool bankShowing()const{return bank.isShowing();}
 private:
-    void layoutViewport() {
-        bank.setViewportSize(viewport.getWidth(), viewport.getHeight(), viewport.getScrollBarThickness());
-    }
+    void layoutViewport(){bank.setViewportSize(viewport.getWidth(),viewport.getHeight(),viewport.getScrollBarThickness());}
     NativeMixerBank bank;
     juce::Viewport viewport;
     const juce::File layoutPreferences;
+};
+// Historical opt-in development window, not used by primary FIELD builds.
+class NativeMixerPilotWindow final:public juce::DocumentWindow {
+public:
+    explicit NativeMixerPilotWindow(std::function<void(juce::var)> dispatch,juce::File preferences={}):
+        juce::DocumentWindow("ArSonMix - native mixer qualification",juce::Colour(0xff20282d),closeButton,true),
+        surface(std::move(dispatch),std::move(preferences)){
+        setUsingNativeTitleBar(true);setResizable(true,false);
+        setContentNonOwned(&surface,false);setResizeLimits(680,680,3840,2160);centreWithSize(1440,900);
+    }
+    ~NativeMixerPilotWindow()override{clearContentComponent();}
+    void closeButtonPressed()override{setVisible(false);}
+    void snapshot(const juce::var& s){surface.snapshot(s);}
+    bool ack(const juce::var& a){return surface.ack(a);}
+    void setFxCatalogReader(std::function<juce::var()> reader){surface.setFxCatalogReader(std::move(reader));}
+    NativeMixerSurface& nativeSurface(){return surface;}
+private:
+    NativeMixerSurface surface;
+};
+// One real top-level ConsoleWindow remains the owner of dialogs, editors,
+// audio/session lifecycle and browser compatibility tools. Exactly one
+// mixer surface is visible; switching never creates a second engine.
+// Initially allow the existing WebView handshake BEHIND the startup splash;
+// primary presentation is selected before stage 2 dismisses that splash.
+class NativeMixerHostSurface final:public juce::Component {
+public:
+    NativeMixerHostSurface(juce::Component& compatibility,std::function<void(juce::var)> dispatch,
+                           juce::File preferences={}):
+        legacy(compatibility),native(std::move(dispatch),std::move(preferences)){
+        setOpaque(true);
+        addAndMakeVisible(legacy);addChildComponent(native);
+        for(auto* button:{&mode,&stop}){
+            addChildComponent(*button);
+            button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));
+            button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffe0e9ed));
+        }
+        stop.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff833438));
+        stop.setTitle("PANIC - stop every output");mode.setTitle("Switch mixer and compatibility tools");
+        mode.onClick=[this]{showNative(!nativeSelected);if(onModeChanged)onModeChanged(nativeSelected);};
+        stop.onClick=[this]{if(onPanic)onPanic();};
+    }
+    void showNative(bool next){
+        initialized=true;nativeSelected=next;
+        // Hide the HWND-backed browser BEFORE exposing JUCE components.
+        // KeepPageLoadedWhenBrowserIsHidden preserves the sole host session.
+        legacy.setVisible(!next);native.setVisible(next);
+        mode.setButtonText(next?"COMPATIBILITY TOOLS":"RETURN TO NATIVE MIXER");
+        mode.setVisible(true);stop.setVisible(true);
+        resized();repaint();
+    }
+    bool nativeActive()const{return initialized&&nativeSelected&&native.isShowing()&&native.bankShowing()&&!legacy.isShowing();}
+    NativeMixerSurface& nativeSurface(){return native;}
+    std::function<void(bool)> onModeChanged;
+    std::function<void()> onPanic;
+    void setOutputState(bool main,bool secondary){
+        const auto next=main?(secondary?"MAIN + EXT ACTIVE":"MAIN ACTIVE"):(secondary?"EXT ACTIVE":"OUTPUT DISARMED");
+        if(outputState!=next){outputState=next;repaint(0,0,getWidth(),headerHeight);}
+    }
+    void notice(const juce::String& message,bool error){
+        if(message!=noticeText||noticeError!=error){noticeText=message;noticeError=error;repaint(0,0,getWidth(),headerHeight);}
+    }
+    void resized()override{
+        auto area=getLocalBounds();
+        if(initialized){
+            auto bar=area.removeFromTop(headerHeight).reduced(5,4);
+            stop.setBounds(bar.removeFromRight(116));bar.removeFromRight(5);
+            mode.setBounds(bar.removeFromRight(184));
+        }
+        legacy.setBounds(area);native.setBounds(area);
+    }
+    void paint(juce::Graphics& g)override{
+        g.fillAll(juce::Colour(0xff171e22));
+        if(!initialized)return;
+        auto bar=getLocalBounds().removeFromTop(headerHeight);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff303a40),0,0,juce::Colour(0xff141c20),0,float(headerHeight),false));g.fillRect(bar);
+        g.setColour(juce::Colour(0xff535e64));g.drawHorizontalLine(headerHeight-1,0,float(getWidth()));
+        bar=bar.reduced(9,0);bar.removeFromRight(316);
+        g.setFont(juce::FontOptions(12.f,juce::Font::bold));
+        g.setColour(juce::Colour(0xffe2e9eb));g.drawText(nativeSelected?"ARSONMIX / NATIVE JUCE":"ARSONMIX / COMPATIBILITY",bar.removeFromLeft(208),juce::Justification::centredLeft,true);
+        g.setFont(juce::FontOptions(11.f));
+        g.setColour(juce::Colour(outputState=="OUTPUT DISARMED"?0xffd6b77b:0xff95d8ab));
+        g.drawText(outputState,bar.removeFromLeft(132),juce::Justification::centredLeft,true);
+        g.setColour(juce::Colour(noticeError?0xfff2ae88:0xffacbdc5));
+        g.drawText(noticeText,bar,juce::Justification::centredLeft,true);
+    }
+private:
+    static constexpr int headerHeight=34;
+    juce::Component& legacy;
+    NativeMixerSurface native;
+    juce::TextButton mode{"COMPATIBILITY TOOLS"},stop{"PANIC / STOP"};
+    bool initialized=false,nativeSelected=false,noticeError=false;
+    juce::String outputState{"OUTPUT DISARMED"},noticeText{"Native FIELD · setup and unmigrated tools available"};
 };
 }

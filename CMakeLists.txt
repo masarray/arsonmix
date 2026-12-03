@@ -450,11 +450,18 @@ juce_add_binary_data(ARMixAssets SOURCES
 target_include_directories(ARMixConsole PRIVATE "${ARMIX_APPROVED_GUI_DIR}")
 # Compiled qualification surface, never opened by default.
 option(ARMIX_NATIVE_MIXER_PILOT "Compile native mixer qualification surface" ON)
+option(ARMIX_NATIVE_MIXER_PRIMARY "Launch native mixer as primary surface in dedicated development FIELD" OFF)
+if(ARMIX_NATIVE_MIXER_PRIMARY AND NOT ARMIX_NATIVE_MIXER_PILOT)
+  message(FATAL_ERROR "Native primary requires native mixer components")
+endif()
 if(ARMIX_NATIVE_MIXER_PILOT)
   include(cmake/NativeMixerArtwork.cmake)
   armix_stage_native_mixer_artwork("${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/native-mixer-artwork")
   target_link_libraries(ARMixConsole PRIVATE NativeMixerArtwork)
   target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_MIXER_PILOT=1)
+  if(ARMIX_NATIVE_MIXER_PRIMARY)
+    target_compile_definitions(ARMixConsole PRIVATE ARMIX_NATIVE_MIXER_PRIMARY=1)
+  endif()
 endif()
 # Only the production GUI embeds the owner's complete grouped EQ31 SVG; isolated native
 # FX tests use the procedural fallback without depending on BinaryData.

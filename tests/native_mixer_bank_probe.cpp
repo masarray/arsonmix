@@ -12,6 +12,34 @@ int runBankProbe(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
     const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","globalFxBypassed":false,"device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED","LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
     auto p=MixerProjection::read(snapshot);check(p.has_value(),"canonical fixture");
+    {
+        // Same primary host component as the Windows FIELD, no fake browser
+        // state and no extra engine: exercise exclusive renderer visibility.
+        juce::Component compatibility;
+        NativeMixerHostSurface host(compatibility,[](auto){});
+        host.setSize(1440,900);host.setVisible(true);
+        check(compatibility.isVisible()&&!host.nativeSurface().isVisible(),"startup handshake surface");
+        host.showNative(true);
+        check(!compatibility.isVisible()&&host.nativeSurface().isVisible(),"native primary exclusive");
+        juce::Button* mode=nullptr;juce::Button* panic=nullptr;
+        for(auto* child:host.getChildren())if(auto* button=dynamic_cast<juce::Button*>(child)){
+            if(button->getButtonText()=="COMPATIBILITY TOOLS")mode=button;
+            if(button->getButtonText()=="PANIC / STOP")panic=button;
+        }
+        check(mode&&panic&&panic->isVisible()&&panic->isEnabled(),"native compatibility and panic controls");
+        int stopped=0;host.onPanic=[&]{++stopped;};
+        const auto source=juce::Desktop::getInstance().getMainMouseSource();
+        const auto time=juce::Time::getCurrentTime();
+        const auto position=panic->getLocalBounds().getCentre().toFloat();
+        const auto event=[&](juce::ModifierKeys mods){return juce::MouseEvent(source,position,mods,0,0,0,0,0,panic,panic,time,position,time,1,false);};
+        panic->mouseDown(event(juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        panic->mouseUp(event({}));
+        host.showNative(false);
+        check(compatibility.isVisible()&&!host.nativeSurface().isVisible()&&panic->isVisible(),"explicit compatibility; panic retained");
+        host.showNative(true);
+        check(!compatibility.isVisible()&&host.nativeSurface().isVisible(),"return to native");
+        check(stopped==1,"panic callback independent of renderer");
+    }
     check(p->globalFxBypassed==false&&p->allows(*p->find(p->main),"FX_RACK_POWER"),"canonical MAIN FX power admission");
     check(fxPowerFace(false,false,false)==FxPowerFace::on&&fxPowerFace(false,true,false)==FxPowerFace::rackOff&&fxPowerFace(true,false,false)==FxPowerFace::rackOff&&fxPowerFace(false,false,true)==FxPowerFace::off&&fxPowerFace({},false,false)==FxPowerFace::unknown,"effective power state distinct from local slot preference");
     check(p->main==UINT64_MAX&&p->channels[0].id==9007199254740993ULL,"uint64 identity");
