@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativePanelLook.h"
+#include <vector>
 namespace armix::native_mixer {
 // Presentation-only adapter to NamedPatchStore. Presets describe desired
 // pins, never authorize audio, alter the graph or automatically remap.
@@ -51,7 +52,7 @@ public:
         importFile.onClick=[this]{
             if(!preview.isObject()||!sameLease(previewLease))return;
             auto q=lease("audioNamedPatchEdit","IMPORT",{});
-            if(q.isObject()){q.getDynamicObject()->setProperty("profile",preview);preview={};previewLease={};send(q);}
+            if(q.isObject()){q.getDynamicObject()->setProperty("profile",preview);preview=juce::var{};previewLease=juce::var{};send(q);}
         };
         refresh.onClick=[this]{read();};
         panelTab(input,true);sync();
@@ -72,21 +73,21 @@ public:
         if(juce::JSON::toString(nextActive,true)==juce::JSON::toString(active,true)&&
            juce::JSON::toString(nextStore,true)==juce::JSON::toString(store,true))return;
         active=nextActive;store=nextStore;
-        preview={};previewLease={};rebuild();
+        preview=juce::var{};previewLease=juce::var{};rebuild();
     }
     bool receive(const char* event,const juce::var& v){
         if(!busy()||v.getProperty("requestId",{}).toString()!=pending)return false;
-        const auto previous=request;pending.clear();request={};
+        const auto previous=request;pending.clear();request=juce::var{};
         const juce::String kind(event);
         if(kind=="arMixNamedPatchReadback"){
             active=v.getProperty("active",{});store=v.getProperty("namedPatches",{});
-            preview={};previewLease={};rebuild();
+            preview=juce::var{};previewLease=juce::var{};rebuild();
             if(store.getProperty("readOnly",{})==juce::var(true))message=store.getProperty("error","Preset library is read-only").toString();
             else if(!lease("audioNamedPatchEdit","SAVE",{}).isObject())message="No authorized device for this side · refresh after device setup";
             else if(message.isEmpty())message="Accepted preset library";
         }else if(kind=="arMixNamedPatchAck"){
             message=v.getProperty("ok",{})==juce::var(true)?"Saved metadata · reading accepted library":v.getProperty("error",{}).toString();
-            preview={};previewLease={};
+            preview=juce::var{};previewLease=juce::var{};
             // Separate canonical read after ACK, never fabricate accepted state.
             read();return true;
         }else if(kind=="arMixNamedProfileFileResult"){
@@ -135,8 +136,8 @@ private:
             data->setProperty("requestId",(actual.getProperty("action",{})==juce::var("audioNamedProfileFile")?"io-file-":"io-preset-")+juce::Uuid().toDashedString());
         pending=actual.getProperty("requestId",{}).toString();request=actual;sync();auto cb=dispatch;cb(actual);
     }
-    void file(const char* op){preview={};previewLease={};auto q=lease("audioNamedProfileFile",op,{});if(q.isObject())send(q);}
-    void side(bool value){if(busy()||out==value)return;out=value;preview={};previewLease={};message.clear();panelTab(input,!out);panelTab(output,out);rebuild();}
+    void file(const char* op){preview=juce::var{};previewLease=juce::var{};auto q=lease("audioNamedProfileFile",op,{});if(q.isObject())send(q);}
+    void side(bool value){if(busy()||out==value)return;out=value;preview=juce::var{};previewLease=juce::var{};message.clear();panelTab(input,!out);panelTab(output,out);rebuild();}
     juce::var selected()const{const int i=presets.getSelectedId()-2;return i>=0&&std::size_t(i)<rows.size()?rows[std::size_t(i)]:juce::var{};}
     int pin(const juce::ComboBox& c)const{const int i=c.getSelectedId()-2;return i>=0&&std::size_t(i)<pins.size()?pins[std::size_t(i)]:-1;}
     juce::String pinName(const juce::ComboBox& c)const{const int i=c.getSelectedId()-2;return i>=0&&i<labels.size()?labels[i]:juce::String{};}

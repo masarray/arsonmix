@@ -1597,7 +1597,9 @@ private:
                 emitDeviceInventory(false);return;
             }
 #endif
-            if(request.getProperty("action",{}).toString()!="routingFxEditor")cancelPhysicalLoopback();
+            const auto action=request.getProperty("action",{}).toString();
+            if(action!="routingFxEditor"&&action!="audioNamedPatchRead"&&
+               action!="audioNamedPatchEdit"&&action!="audioNamedProfileFile")cancelPhysicalLoopback();
             onAction(request);
         }else{
             cancelPhysicalLoopback();
