@@ -39,7 +39,15 @@ int runBankProbe(int argc,char** argv){
         check(trigger.isObject()&&trigger.getProperty("epoch",{})==juce::var("9007199254740993")&&trigger.getProperty("generation",{})==juce::var("9007199254740995"),"soundpad exact epoch and generation");
         state.getProperty("pads",{})[0].getDynamicObject()->setProperty("ready",false);
         check(!soundPadTriggerRequest(state,0).isObject()&&!soundPadTriggerRequest(state,20).isObject(),"unready or invalid pad cannot trigger");
-        check(perf.createComponentSnapshot(perf.getLocalBounds()).isValid()&&pad.createComponentSnapshot(pad.getLocalBounds()).isValid(),"auxiliary native raster");
+        juce::Array<juce::var> pads;for(int i=0;i<20;++i){auto v=juce::var(new juce::DynamicObject());auto* o=v.getDynamicObject();o->setProperty("id",i);o->setProperty("generation","2");o->setProperty("label","Pad "+juce::String(i+1));o->setProperty("loaded",i<4);o->setProperty("ready",i<4);pads.add(v);}
+        state.getDynamicObject()->setProperty("pads",juce::var(pads));pad.receive(state);
+        perf.start(false);receipt.getDynamicObject()->setProperty("requestId",perf.requestId());receipt.getDynamicObject()->setProperty("state","COMPLETE");check(perf.receive(receipt),"performance raster receipt");
+        const auto capture=[&](juce::Component& c,const char* name){
+            for(auto* child:c.getChildren())check(!child->getBounds().isEmpty()&&c.getLocalBounds().contains(child->getBounds()),"auxiliary control bounds");
+            auto raster=c.createComponentSnapshot(c.getLocalBounds(),true,1.f);check(raster.isValid(),"auxiliary native raster");
+            if(argc>1){auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile(name);check(!file.exists()||file.deleteFile(),"stale auxiliary raster");juce::FileOutputStream stream(file);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"auxiliary raster saved");}
+        };
+        capture(perf,"native-aux-performance.png");capture(pad,"native-aux-soundpad.png");capture(player,"native-aux-player.png");capture(midi,"native-aux-midi.png");
     }
     {
         auto active=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"open":true,"authorized":true,"deviceGeneration":42,"backend":"ASIO","captureDevice":"A","playbackDevice":"A"})JSON");

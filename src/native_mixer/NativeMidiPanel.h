@@ -61,10 +61,25 @@ public:
         if(v.getProperty("schema",{})!=juce::var("arsonmix.midi-projection.v1"))return;
         const auto oldMapping=mappingId();
         const auto oldDevice=selected(device,devices),oldTarget=selected(target,targets),oldSurface=selected(surface,surfaces),oldOutput=selected(output,outputs);
-        model=v;devices=v.getProperty("devices",{});targets=v.getProperty("targets",{});surfaces=v.getProperty("surfaceChannels",{});outputs=v.getProperty("feedback",{}).getProperty("outputs",{});mappings=v.getProperty("mappings",{});
-        rebuild(device,devices,oldDevice);rebuild(target,targets,oldTarget);rebuild(surface,surfaces,oldSurface);rebuild(output,outputs,oldOutput);
-        auto profiles=v.getProperty("profileNames",{});const auto oldProfile=profile.getText();profile.clear(juce::dontSendNotification);if(auto* list=profiles.getArray())for(const auto& item:*list)profile.addItem(item.toString(),profile.getNumItems()+1);profile.setText(oldProfile,juce::dontSendNotification);
-        table.updateContent();for(int i=0;i<getNumRows();++i)if(mapping(i).getProperty("id",{})==oldMapping){table.selectRow(i,false,true);break;}
+        const auto previousProfiles=model.getProperty("profileNames",{});model=v;
+        auto update=[&](juce::ComboBox& c,juce::var& dst,const juce::var& next,const juce::var& old){
+            if(juce::JSON::toString(dst,true)==juce::JSON::toString(next,true))return;
+            dst=next;rebuild(c,dst,old);
+        };
+        update(device,devices,v.getProperty("devices",{}),oldDevice);
+        update(target,targets,v.getProperty("targets",{}),oldTarget);
+        update(surface,surfaces,v.getProperty("surfaceChannels",{}),oldSurface);
+        update(output,outputs,v.getProperty("feedback",{}).getProperty("outputs",{}),oldOutput);
+        auto profiles=v.getProperty("profileNames",{});
+        if(juce::JSON::toString(previousProfiles,true)!=juce::JSON::toString(profiles,true)){
+            const auto oldProfile=profile.getText();profile.clear(juce::dontSendNotification);if(auto* list=profiles.getArray())for(const auto& item:*list)profile.addItem(item.toString(),profile.getNumItems()+1);profile.setText(oldProfile,juce::dontSendNotification);
+        }
+        const auto nextMappings=v.getProperty("mappings",{});
+        if(juce::JSON::toString(mappings,true)!=juce::JSON::toString(nextMappings,true)){
+            mappings=nextMappings;table.updateContent();int found=-1;
+            if(oldMapping.isString())for(int i=0;i<getNumRows();++i)if(mapping(i).getProperty("id",{})==oldMapping){found=i;break;}
+            if(found>=0)table.selectRow(found,false,true);else table.deselectAllRows();
+        }
         message=v.getProperty("message","").toString();sync();table.repaint();repaint();
     }
     bool ack(const juce::var& v){

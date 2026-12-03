@@ -96,6 +96,10 @@ jobs:
             build-native-hardware/native-mixer-logical-inputs.png
             build-native-hardware/native-mixer-logical-outputs.png
             build-native-hardware/native-mixer-named-presets.png
+            build-native-hardware/native-aux-performance.png
+            build-native-hardware/native-aux-soundpad.png
+            build-native-hardware/native-aux-player.png
+            build-native-hardware/native-aux-midi.png
             build-native-hardware/native-fader-debug.png
             build-native-hardware/native-fader-backtrace.txt
             build-native-hardware/Testing/Temporary/LastTest.log

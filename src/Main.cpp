@@ -10819,7 +10819,7 @@ private:
             nativePlayerWindow_->onHidden=[this]{publishPlayerWindowState();};
         }
         if(!nativePlayerWindow_->present()){emitNotice("Unable to open native Player",true);return;}
-        playerActivityDirty_=true;emitPlayerState(true);emitPlayerCatalogue();
+        subscribePlayerPresentation();emitPlayerCatalogue();
     }
 #endif
     void subscribePlayerPresentation(){
@@ -10873,7 +10873,7 @@ private:
         browser_.emitEventIfBrowserIsVisible("arMixPlayerCatalogue",juce::var(event.release()));
     }
     void emitPlayerMedia(const juce::Array<juce::var>& rows){
-        if(!browser_.loaded)return;
+        if(!playerPresentationAvailable())return;
         auto event=std::make_unique<juce::DynamicObject>();
         event->setProperty("schema","arsonmix.media.v1");event->setProperty("rows",juce::var(rows));
         browser_.emitEventIfBrowserIsVisible("arMixPlayerMedia",juce::var(event.release()));
@@ -10885,7 +10885,7 @@ private:
         browser_.emitEventIfBrowserIsVisible("arMixPlayerCover",juce::var(event.release()));
     }
     void pumpPlayerMedia(){
-        if(!browser_.loaded)return;
+        if(!playerPresentationAvailable())return;
         // Coalesce refresh while a bounded worker batch is in flight. Do
         // not reject the gesture or launch stale parallel workers.
         if(playerMediaRefreshRequested_){
@@ -11575,6 +11575,9 @@ private:
             const juce::var receipt(ack.release());
             if(soundPadSubscribed_&&browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSoundPadAck",receipt);
             if(soundPadWindow_)soundPadWindow_->emit("arMixSoundPadAck",receipt);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(nativeSoundPadWindow_&&nativeSoundPadWindow_->ready())nativeSoundPadWindow_->panel.ack(receipt);
+#endif
         }else (void)soundPad_.command(action,args,allow);
         publishSoundPad();
     }

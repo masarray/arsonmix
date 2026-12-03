@@ -162,9 +162,13 @@ public:
         iconApply.onClick=[this]{edit("soundPadIcon",icon.getText());};
         gainApply.onClick=[this]{edit("soundPadGain",gain.getValue());};
         mute.onClick=[this]{switchKey("mute");};solo.onClick=[this]{switchKey("solo");};pfl.onClick=[this]{switchKey("pfl");};
-        fader.onDragEnd=[this]{if(faderLease.isObject()){auto q=faderCommand("soundPadFader",faderLease);q.getDynamicObject()->setProperty("db",fader.getValue());emit(q);}faderLease=juce::var{};sync();};
-        fader.onDragStart=[this]{faderLease=state.getProperty("fader",{});};
-        fader.onValueChange=[this]{if(!fader.isMouseButtonDown()&&!faderLease.isObject()){auto q=faderCommand("soundPadFader",state.getProperty("fader",{}));q.getDynamicObject()->setProperty("db",fader.getValue());emit(q);}};
+        fader.onDragStart=[this]{faderLease=state.getProperty("fader",{});lastFaderDispatch=0;};
+        fader.onDragEnd=[this]{if(faderLease.isObject())sendFader(faderLease);faderLease=juce::var{};sync();};
+        fader.onValueChange=[this]{
+            if(faderLease.isObject()){
+                const auto now=juce::Time::getMillisecondCounter();if(now-lastFaderDispatch>=32){lastFaderDispatch=now;sendFader(faderLease);}
+            }else if(!fader.isMouseButtonDown())sendFader(state.getProperty("fader",{}));
+        };
         sync();
     }
     ~NativeSoundPadPanel()override{setLookAndFeel(nullptr);}
@@ -176,7 +180,8 @@ public:
         if(oldEpoch!=state.getProperty("epoch",{})||!sameRow(selected,before))loadDraft();
         sync();repaint();
     }
-    void reset(){state=juce::var{};faderLease=juce::var{};loadDraft();sync();}
+    void reset(){state=juce::var{};faderLease=juce::var{};triggerId.clear();triggerNotice.clear();loadDraft();sync();}
+    void ack(const juce::var& v){if(triggerId.isEmpty()||v.getProperty("requestId",{})!=juce::var(triggerId))return;triggerId.clear();triggerNotice=bool(v.getProperty("ok",false))?"Trigger admitted":"Trigger rejected · check pad and route";repaint();}
     void resized()override{
         auto a=getLocalBounds().reduced(10);a.removeFromTop(32);auto top=a.removeFromTop(30);stopAll.setBounds(top.removeFromRight(110).reduced(2));chooser.setBounds(top.removeFromLeft(125).reduced(2));
         a.removeFromTop(4);
@@ -199,13 +204,19 @@ public:
         if(f.getProperty("meterValid",{})==juce::var(true)){
             for(const auto* k:{"peakL","peakR"}){auto meter=status.removeFromTop(4);g.setColour(juce::Colour(0xff12191c));g.fillRect(meter);const auto value=double(f.getProperty(k,-60.));if(std::isfinite(value)){g.setColour(juce::Colour(0xff5bd28d));g.fillRect(meter.withWidth(int(meter.getWidth()*juce::jlimit(0.,1.,(value+60.)/60.))));}}
         }
-        g.setColour(juce::Colour(0xffd6c09a));g.drawFittedText(state.getProperty("error","").toString(),status,juce::Justification::centredLeft,2);
+        g.setColour(juce::Colour(0xffd6c09a));g.drawFittedText(state.getProperty("error","").toString().isNotEmpty()?state.getProperty("error","").toString():triggerNotice,status,juce::Justification::centredLeft,2);
     }
 private:
     const HardwareArtwork& art;NativePanelLook look;std::array<juce::TextButton,count> pads;
     juce::TextButton stopAll{"STOP ALL"},load{"LOAD / REPLACE"},stop{"STOP PAD"},clear{"CLEAR"},loop{"LOOP"},rename{"RENAME"},colour{"COLOR"},iconApply{"ICON"},gainApply{"PAD LEVEL"},mute{"MUTE"},solo{"SOLO"},pfl{"PFL"};
     juce::ComboBox chooser,icon;juce::TextEditor name,colorText;juce::Slider gain,fader;
-    juce::var state,faderLease;int selected=0;
+    juce::var state,faderLease;int selected=0;juce::uint32 lastFaderDispatch=0;juce::String triggerId,triggerNotice;
+    void sendFader(const juce::var& lease){
+        const auto current=state.getProperty("fader",{});
+        if(!lease.isObject()||lease.getProperty("channel","0").toString()=="0")return;
+        for(const auto* k:{"channel","deviceEpoch","graphRevision"})if(lease.getProperty(k,{})!=current.getProperty(k,{}))return;
+        auto q=faderCommand("soundPadFader",lease);q.getDynamicObject()->setProperty("db",fader.getValue());emit(q);
+    }
     juce::var row(int i)const{const auto p=state.getProperty("pads",{});return p.isArray()&&i>=0&&i<p.size()?p[i]:juce::var{};}
     bool sameRow(int id,const juce::var& old)const{const auto now=row(id);for(const auto* k:{"id","generation","label","color","icon","gain","loop","loaded"})if(now.getProperty(k,{})!=old.getProperty(k,{}))return false;return now.isObject();}
     void emit(const juce::var& q){if(q.isObject()&&dispatch)dispatch(q);}
@@ -217,7 +228,7 @@ private:
         const auto p=row(i);if(!p.isObject())return;
         selected=i;chooser.setSelectedId(i+1,juce::dontSendNotification);loadDraft();sync();
         if(p.getProperty("loading",{})==juce::var(true))return;
-        if(p.getProperty("loaded",{})==juce::var(false))edit("soundPadLoad");else emit(soundPadTriggerRequest(state,i));
+        if(p.getProperty("loaded",{})==juce::var(false))edit("soundPadLoad");else {auto q=soundPadTriggerRequest(state,i);if(q.isObject()){triggerId=q.getProperty("requestId",{}).toString();triggerNotice.clear();emit(q);}else{triggerNotice="Pad not ready";repaint();}}
     }
     juce::var faderCommand(const char* action,const juce::var& f)const{
         auto q=auxiliaryCommand(action);for(const auto* k:{"channel","deviceEpoch","graphRevision"})q.getDynamicObject()->setProperty(k,f.getProperty(k,{}));return q;
