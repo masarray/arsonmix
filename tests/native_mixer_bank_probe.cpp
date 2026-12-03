@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "NativeMixerPilotWindow.h"
+#include "NativeAuxiliaryPanels.h"
 #include <chrono>
 #if JUCE_LINUX
 #include <sys/resource.h>
@@ -10,6 +11,26 @@ using namespace armix::native_mixer;
 static void check(bool ok,const char* message){if(!ok){std::cerr<<message<<"\n";std::exit(1);}}
 int runBankProbe(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
+    {
+        HardwareArtwork artwork;NativePerformancePanel perf(artwork);perf.setSize(850,410);
+        juce::var command;perf.dispatch=[&](const auto& q){command=q;};
+        perf.start(true);const auto id=perf.requestId();
+        check(perf.busy()&&command.getProperty("action",{})==juce::var("performanceBenchmark"),"native performance benchmark command");
+        check(!perf.receive(juce::JSON::parse(R"JSON({"requestId":"other","state":"COMPLETE"})JSON"))&&perf.busy(),"foreign performance receipt ignored");
+        auto receipt=juce::JSON::parse(R"JSON({"state":"COMPLETE","data":{"rows":[],"callback":{"calls":100}}})JSON");
+        receipt.getDynamicObject()->setProperty("requestId",id);
+        check(perf.receive(receipt)&&!perf.busy()&&perf.hasReport(),"native performance qualified completion");
+        perf.start(false);receipt.getDynamicObject()->setProperty("requestId",perf.requestId());receipt.getDynamicObject()->setProperty("state","DEVICE_CHANGED");
+        check(perf.receive(receipt)&&perf.hasReport(),"interrupted measurement preserves previous report");
+        perf.reset();check(!perf.busy()&&!perf.hasReport(),"performance close clears observation state");
+        NativeSoundPadPanel pad(artwork);pad.setSize(460,450);
+        auto state=juce::JSON::parse(R"JSON({"epoch":"9007199254740993","pads":[{"id":0,"generation":"9007199254740995","ready":true,"loaded":true}]})JSON");
+        const auto trigger=soundPadTriggerRequest(state,0);
+        check(trigger.isObject()&&trigger.getProperty("epoch",{})==juce::var("9007199254740993")&&trigger.getProperty("generation",{})==juce::var("9007199254740995"),"soundpad exact epoch and generation");
+        state.getProperty("pads",{})[0].getDynamicObject()->setProperty("ready",false);
+        check(!soundPadTriggerRequest(state,0).isObject()&&!soundPadTriggerRequest(state,20).isObject(),"unready or invalid pad cannot trigger");
+        check(perf.createComponentSnapshot(perf.getLocalBounds()).isValid()&&pad.createComponentSnapshot(pad.getLocalBounds()).isValid(),"auxiliary native raster");
+    }
     {
         auto active=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"open":true,"authorized":true,"deviceGeneration":42,"backend":"ASIO","captureDevice":"A","playbackDevice":"A"})JSON");
         auto library=juce::JSON::parse(R"JSON({"revision":7,"readOnly":false,"entries":[]})JSON");

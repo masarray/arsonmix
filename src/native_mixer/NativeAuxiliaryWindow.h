@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "NativeAuxiliaryPanels.h"
+#include "../NativeOwnedFloatingWindow.h"
+namespace armix::native_mixer {
+// One reusable modeless owned peer. Closing a view never owns or tears down
+// the engine. The caller explicitly ends only its observation subscription.
+template<class Panel> class NativeAuxiliaryWindow final:public juce::DocumentWindow{
+public:
+    NativeAuxiliaryWindow(juce::Component& owner,const juce::String& title,const HardwareArtwork& art,int width,int height):
+        juce::DocumentWindow(title,juce::Colour(0xff303539),closeButton,true),mixer(owner),panel(art){
+        setUsingNativeTitleBar(true);setResizable(true,false);setContentNonOwned(&panel,false);
+        setResizeLimits(width,height,width*2,height*2);centreWithSize(width,height);
+    }
+    ~NativeAuxiliaryWindow()override{clearContentComponent();}
+    std::function<void()> onHidden;
+    Panel panel;
+    bool present(){
+        if(!armix::ui::attachOwnedFloatingWindow(*this,mixer))return false;
+        armix::ui::placeFloatingEditor(*this,mixer,!presented);presented=true;setVisible(true);toFront(true);return true;
+    }
+    bool ready()const noexcept{return isVisible();}
+    void hide(){if(!isVisible())return;setVisible(false);panel.reset();if(onHidden)onHidden();}
+    void closeButtonPressed()override{hide();}
+protected:
+    int getDesktopWindowStyleFlags()const override{return juce::DocumentWindow::getDesktopWindowStyleFlags()&~juce::ComponentPeer::windowAppearsOnTaskbar;}
+private:
+    juce::Component& mixer;bool presented=false;
+};
+}

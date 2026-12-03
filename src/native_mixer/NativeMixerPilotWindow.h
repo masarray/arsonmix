@@ -99,17 +99,19 @@ public:
         audioPanel.onInventory=[this]{dispatchAudioIo("nativeAudioIoInventory");};
         audioPanel.onApply=[this](juce::var request){if(dispatchFile)dispatchFile(std::move(request));};
         stop.onClick=[this]{if(onPanic)onPanic();};
-        file.setTitle("Open or save the canonical mixer session");
+        file.setTitle("Session files and native auxiliary tools");
         file.onClick=[this]{
             if(!nativeActive()||!dispatchFile)return;
             juce::PopupMenu menu;
             menu.addItem(1,"Open mixer (.smix)…");
             menu.addItem(2,"Save mixer (.smix)…");
+            menu.addSeparator();menu.addSectionHeader("Native auxiliary tools");
+            menu.addItem(3,"Performance Monitor");menu.addItem(4,"ArSon SoundPad");
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&file),
                 [safe=juce::Component::SafePointer<NativeMixerHostSurface>(this)](int result){
-                    if(!safe||!safe->nativeActive()||!safe->dispatchFile||(result!=1&&result!=2))return;
+                    if(!safe||!safe->nativeActive()||!safe->dispatchFile||result<1||result>4)return;
                     auto action=std::make_unique<juce::DynamicObject>();
-                    action->setProperty("action",result==1?"nativeMixerFileOpen":"nativeMixerFileSave");
+                    action->setProperty("action",result==1?"nativeMixerFileOpen":result==2?"nativeMixerFileSave":result==3?"nativeAuxPerformance":"nativeAuxSoundPad");
                     safe->dispatchFile(juce::var(action.release()));
                 });
         };
@@ -188,7 +190,7 @@ private:
         dispatchFile(juce::var(request.release()));
     }
     NativeAudioIoPanel audioPanel;
-    juce::TextButton audioIo{"AUDIO I/O"},routing{"ROUTING"},logical{"LOGICAL I/O"},file{"FILE"},mode{"COMPATIBILITY TOOLS"},stop{"PANIC / STOP"};
+    juce::TextButton audioIo{"AUDIO I/O"},routing{"ROUTING"},logical{"LOGICAL I/O"},file{"MENU"},mode{"COMPATIBILITY TOOLS"},stop{"PANIC / STOP"};
     bool initialized=false,nativeSelected=false,noticeError=false;
     juce::String outputState{"OUTPUT DISARMED"},noticeText{"Native FIELD - setup and unmigrated tools available"};
 };

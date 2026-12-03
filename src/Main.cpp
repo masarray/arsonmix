@@ -75,6 +75,9 @@
 #if defined(ARMIX_NATIVE_MIXER_PILOT)
 #include "native_mixer/NativeMixerPilotWindow.h"
 #endif
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+#include "native_mixer/NativeAuxiliaryWindow.h"
+#endif
 #include "DeEzzerNativeBridgeContract.h"
 #include "EnhancerNativeBridgeContract.h"
 #include "../engine/builtin_fx/DeEzzerProcessor.h"
@@ -1394,6 +1397,9 @@ public:
         stopPerformance("STOPPED");performanceCompletedJob_.reset();performanceWindow_.reset();
         midiWindow_.reset();
         soundPadWindow_.reset();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        nativePerformanceWindow_.reset();nativeSoundPadWindow_.reset();
+#endif
         soundPad_.finish();
         playerWindow_.reset(); // GUI only, before engine/relay teardown
         closeAllPluginEditors();
@@ -1464,6 +1470,10 @@ private:
     std::unique_ptr<SoundPadDesktopWindow> soundPadWindow_;
     std::unique_ptr<MidiDesktopWindow> midiWindow_;
     std::unique_ptr<PerformanceDesktopWindow> performanceWindow_;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativePerformancePanel>> nativePerformanceWindow_;
+    std::unique_ptr<armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativeSoundPadPanel>> nativeSoundPadWindow_;
+#endif
     juce::var performanceWindowScope_;
     std::uint64_t soundPadPublished_=0;
     bool soundPadSubscribed_=false;
@@ -1612,6 +1622,10 @@ private:
             }
 #endif
             const auto action=request.getProperty("action",{}).toString();
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(action=="nativeAuxPerformance"){openPerformanceWindow(juce::var(new juce::DynamicObject()));return;}
+            if(action=="nativeAuxSoundPad"){openNativeSoundPad();return;}
+#endif
             if(action!="routingFxEditor"&&action!="audioNamedPatchRead"&&
                action!="audioNamedPatchEdit"&&action!="audioNamedProfileFile")cancelPhysicalLoopback();
             onAction(request);
@@ -5486,8 +5500,7 @@ private:
         if(updaterProbeMode_||sessionLifecycleShuttingDown_)return;
         if(!scope.isObject())return;
         performanceWindowScope_=scope;
-        if(!performanceWindow_)performanceWindow_=std::make_unique<PerformanceDesktopWindow>(*this,
-          [this](const juce::String& name,const juce::var& payload){
+        auto relay=[this](const juce::String& name,const juce::var& payload){
             if(name=="arMixPerformanceWindowReady"){
                 if(performanceWindow_)performanceWindow_->emit("arMixPerformanceWindowScope",performanceWindowScope_);
             }else if(name=="arMixPerformanceWindowVisibility"){
@@ -5515,7 +5528,23 @@ private:
                 args->setProperty("instanceId",payload.getProperty("instanceId",{}));
                 requestPerformance(juce::var(args.release()),action);
             }
-          });
+          };
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeMixerHost_&&nativeMixerHost_->nativeActive()){
+            if(performanceWindow_&&performanceWindow_->isVisible())performanceWindow_->hide();
+            if(!nativePerformanceWindow_){
+                using Window=armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativePerformancePanel>;
+                nativePerformanceWindow_=std::make_unique<Window>(*this,"Performance Monitor",nativeMixerHost_->nativeSurface().artwork(),850,440);
+                nativePerformanceWindow_->panel.dispatch=[relay](const juce::var& q){relay("arMixPerformanceWindowIntent",q);};
+                nativePerformanceWindow_->onHidden=[this]{stopPerformance("STOPPED");performanceCompletedJob_.reset();performanceCompletedData_=juce::var{};};
+            }
+            nativePerformanceWindow_->panel.setScope(scope);
+            if(!nativePerformanceWindow_->present()){nativePerformanceWindow_->hide();emitNotice("Unable to open native Performance Monitor",true);}
+            return;
+        }
+        if(nativePerformanceWindow_&&nativePerformanceWindow_->ready())nativePerformanceWindow_->hide();
+#endif
+        if(!performanceWindow_)performanceWindow_=std::make_unique<PerformanceDesktopWindow>(*this,std::move(relay));
         if(!performanceWindow_->present()){performanceWindow_->hide();emitNotice("Unable to open Performance Monitor",true);}
 #else
         juce::ignoreUnused(scope);
@@ -5525,6 +5554,9 @@ private:
         auto v=std::make_unique<juce::DynamicObject>();
         v->setProperty("requestId",request);v->setProperty("state",state);v->setProperty("data",data);
         const juce::var message(v.release());
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativePerformanceWindow_&&nativePerformanceWindow_->ready()){nativePerformanceWindow_->panel.receive(message);return;}
+#endif
         if(performanceWindow_&&performanceWindow_->ready())performanceWindow_->emit("arMixPerformanceCheck",message);
         else if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixPerformanceCheck",message);
     }
@@ -5539,6 +5571,9 @@ private:
     const char* performanceInterruption(const PerformanceJob& job) const noexcept {
         armix::diagnostics::PerformanceCaptureScope scope;
         scope.windowAvailable=browser_.loaded||(performanceWindow_&&performanceWindow_->ready());
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        scope.windowAvailable=scope.windowAvailable||(nativePerformanceWindow_&&nativePerformanceWindow_->ready());
+#endif
         scope.exclusiveTransaction=job.exclusiveTransactionObserved||deviceApply_.busy();
         // Do not inspect the installed graph during a reentrant device lease.
         if(!scope.windowAvailable||scope.exclusiveTransaction)return scope.interruption();
@@ -11344,14 +11379,36 @@ private:
     }
 #endif
 
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    void openNativeSoundPad(){
+        if(updaterProbeMode_||sessionLifecycleShuttingDown_||!nativeMixerHost_||!nativeMixerHost_->nativeActive())return;
+        if(soundPadWindow_&&soundPadWindow_->isVisible())soundPadWindow_->hide();
+        if(!nativeSoundPadWindow_){
+            using Window=armix::native_mixer::NativeAuxiliaryWindow<armix::native_mixer::NativeSoundPadPanel>;
+            nativeSoundPadWindow_=std::make_unique<Window>(*this,"ArSon SoundPad",nativeMixerHost_->nativeSurface().artwork(),460,480);
+            nativeSoundPadWindow_->panel.dispatch=[this](const juce::var& q){onAction(q);};
+            nativeSoundPadWindow_->onHidden=[this]{publishSoundPad(true);};
+        }
+        if(!nativeSoundPadWindow_->present()){emitNotice("Unable to open native SoundPad",true);return;}
+        handleSoundPad("soundPadQuery",juce::var{});
+    }
+#endif
     void publishSoundPad(bool force=false){
-        const bool detached=soundPadWindow_&&soundPadWindow_->isVisible();
+        const bool legacyDetached=soundPadWindow_&&soundPadWindow_->isVisible();
+        bool detached=legacyDetached;
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        const bool nativeDetached=nativeSoundPadWindow_&&nativeSoundPadWindow_->ready();
+        detached=detached||nativeDetached;
+#endif
         if(!soundPadSubscribed_&&!detached)return;
         if(force||soundPadPublished_!=soundPad_.revision()){
             soundPadPublished_=soundPad_.revision();
             const auto state=soundPad_.snapshot(detached);
             if(soundPadSubscribed_&&browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSoundPadState",state);
-            if(detached)soundPadWindow_->emit("arMixSoundPadState",state);
+            if(legacyDetached)soundPadWindow_->emit("arMixSoundPadState",state);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(nativeDetached)nativeSoundPadWindow_->panel.receive(state);
+#endif
         }
     }
     void handleSoundPad(const juce::String& action,const juce::var& args){
@@ -11369,6 +11426,10 @@ private:
         }
         if(action=="soundPadUnsubscribe"){soundPadSubscribed_=false;return;}
         if(action=="soundPadDetach"){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(nativeMixerHost_&&nativeMixerHost_->nativeActive()){openNativeSoundPad();return;}
+            if(nativeSoundPadWindow_&&nativeSoundPadWindow_->ready())nativeSoundPadWindow_->hide();
+#endif
 #if JUCE_WINDOWS
             if(!soundPadWindow_)soundPadWindow_=std::make_unique<SoundPadDesktopWindow>(*this,
                 [this](const juce::var& request){onAction(request);},
@@ -11378,7 +11439,11 @@ private:
 #endif
             return;
         }
-        if(action=="soundPadDock"){if(soundPadWindow_)soundPadWindow_->hide();return;}
+        if(action=="soundPadDock"){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(nativeSoundPadWindow_)nativeSoundPadWindow_->hide();
+#endif
+            if(soundPadWindow_)soundPadWindow_->hide();return;}
         if(action=="soundPadAssignHotkey"){
             const auto pad=args.getProperty("pad",{});
             if(!pad.isInt()||static_cast<int>(pad)<0||
