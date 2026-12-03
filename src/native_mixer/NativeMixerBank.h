@@ -570,7 +570,7 @@ public:
             g.drawText("No admitted channels. Open Compatibility Tools for Audio I/O or session recovery.",message.removeFromTop(24),juce::Justification::centredLeft,true);
         }
         g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(12.f));
-        g.drawText(projection.admitted?"Native mixer qualification - "+(rackGate.pending?"FX "+rackGate.status:editor.pending?editor.status:gate.status.isNotEmpty()?gate.status:rackGate.status)+(rackGate.status.isNotEmpty()&&!rackGate.pending?" | FX "+rackGate.status:juce::String{})+(editor.status.isNotEmpty()&&!editor.pending?" | "+editor.status:juce::String{}):projection.logicalOnly?"Offline workspace - read-only / no PCM":"No admitted ChannelId graph - read-only",getLocalBounds().removeFromTop(commandHeight).withTrimmedLeft(500),juce::Justification::centredLeft,true);
+        g.drawText(projection.admitted?"Native mixer qualification - "+(rackGate.pending?"FX "+rackGate.status:editor.pending?editor.status:gate.status.isNotEmpty()?gate.status:rackGate.status)+(rackGate.status.isNotEmpty()&&!rackGate.pending?" | FX "+rackGate.status:juce::String{})+(editor.status.isNotEmpty()&&!editor.pending?" | "+editor.status:juce::String{}):projection.logicalOnly?(projection.logicalToken.isNotEmpty()?"Offline workspace - "+(gate.status.isNotEmpty()?gate.status:juce::String("editable"))+" / no PCM":juce::String("Offline workspace - read-only / no PCM")):"No admitted ChannelId graph - read-only",getLocalBounds().removeFromTop(commandHeight).withTrimmedLeft(500),juce::Justification::centredLeft,true);
         g.drawText(fileGate.status.isNotEmpty()?fileGate.status:juce::String("Native mixer FIELD - device and session setup in Compatibility Tools"),getLocalBounds().removeFromBottom(statusHeight).reduced(4,1),juce::Justification::centredLeft,true);
     }
     void visibilityChanged()override{if(!isShowing()){dismissFxPicker();cancelWireDraft();stopTimer();gate.invalidate();rackGate.invalidate();fileGate.invalidate();editor.invalidate();queue.clear();freshReceipt=rackFreshReceipt=false;}}
@@ -623,7 +623,14 @@ private:
         }
     }
     void send(std::uint64_t id,const juce::String& op,juce::var value,std::uint64_t edge,bool final=true){
-        if(!onIntent||!projection.admitted||now()-lastSnapshot>2500)return;
+        if(!onIntent||now()-lastSnapshot>2500)return;
+        if(projection.logicalOnly){
+            const auto* c=projection.find(id);
+            if(final&&!gate.pending&&!freshReceipt&&c&&projection.allows(*c,op))
+                dispatch(id,op,std::move(value),edge);
+            return;
+        }
+        if(!projection.admitted)return;
         if(auto kind=scalarOp(op)){
             const auto* c=projection.find(id);
             if(!c||!projection.allows(*c,op))return;
@@ -858,7 +865,7 @@ private:
             s->onWireGesture=[this](auto id,auto phase,auto point){wireGesture(id,phase,point);};
             addAndMakeVisible(*s);strips.push_back(std::move(s));
         }
-        for(i=0;i<strips.size();++i)strips[i]->bind(projection,*visible[i],gate.pending&&MixerIntentGate::structural(gate.pending->op),selection==visible[i]->id,sof);
+        for(i=0;i<strips.size();++i)strips[i]->bind(projection,*visible[i],gate.pending&&(projection.logicalOnly||MixerIntentGate::structural(gate.pending->op)),selection==visible[i]->id,sof);
         prev.setEnabled(page>0);next.setEnabled((page+1)*cap<count);
         sofButton.setEnabled(selectedEdge!=0);sofButton.setButtonText(sof?"SOF ON":"SOF");
         applyLayout(motion.at(now()));

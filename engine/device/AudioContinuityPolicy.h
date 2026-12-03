@@ -154,6 +154,22 @@ private:
     std::atomic<Ticket> generation_{1},authorized_{0};
 };
 
+// Presentation only: one recovery offer per sustained endpoint-loss episode.
+ // No hardware calls, PCM gate or mutation of operator intent. A busy control
+ // transaction suspends presentation rather than starting another episode.
+class AudioRecoveryOffer final {
+public:
+    std::uint64_t observe(std::uint64_t now,bool needsSetup,bool eligible) noexcept {
+        if(!eligible)return 0;
+        if(!needsSetup){tracking_=false;return 0;}
+        if(!tracking_){tracking_=true;since_=now;++episode_;}
+        return now>=since_ && now-since_>=1500 ? episode_ : 0;
+    }
+private:
+    bool tracking_=false;
+    std::uint64_t since_=0,episode_=0;
+};
+
 // CONTROL-thread scheduler: event-driven, non-blocking and generation-safe.
 // A device can be absent for hours; never exhaust all attempts permanently,
 // spin on each 12Hz tick, or substitute the Windows default audio endpoint.

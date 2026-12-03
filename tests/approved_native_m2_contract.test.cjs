@@ -9565,7 +9565,22 @@ test("SonKu preset stays stable through live speaker SET/ACK readback, but fails
  state.drag=null;state.renderPresetPicker({renderMode:9});
  assert.equal(picker.value,"CUSTOM");assert.equal(writes,1);
  state.pending={holdOrbitPhase:true};state.renderPresetPicker({renderMode:9});
- assert.equal(picker.disabled,true);
+ assert.equal(picker.disabled,false,"transport hold must not flicker the preset control");
+ const listeners={};state.root={addEventListener:(type,fn,opts)=>{assert.equal(opts.capture,true);listeners[type]=fn;}};
+ const fenceStart=source.indexOf('for(const type of ["pointerdown","pointermove","pointerup","click","dblclick","keydown","keyup","wheel","input"])');
+ const fenceEnd=source.indexOf('$("skPreset").addEventListener("change"',fenceStart);
+ assert.ok(fenceStart>=0&&fenceEnd>fenceStart,"capture admission fence present");
+ vm.runInNewContext(source.slice(fenceStart,fenceEnd),state);
+ function attempt(type,key="",inside=true){
+  let blocked=false,prevented=false;
+  listeners[type]({type,key,target:{closest:()=>inside},cancelable:true,preventDefault:()=>{prevented=true;},stopImmediatePropagation:()=>{blocked=true;}});
+  return blocked&&prevented;
+ }
+ for(const type of Object.keys(listeners))assert.equal(attempt(type),true,"hold blocks "+type);
+ assert.equal(Object.keys(listeners).length,9);
+ assert.equal(attempt("keydown","Tab"),false);assert.equal(attempt("click","",false),false);
+ state.pending=null;assert.equal(attempt("click"),false);
+ assert.match(source,/!presetAvailable\(draft\)\|\|!preset\|\|pending\?\.holdOrbitPhase/);
  state.pending={timedOut:true};state.renderPresetPicker({renderMode:9});
  assert.equal(picker.disabled,true);
  state.pending=null;state.renderPresetPicker({renderMode:9});

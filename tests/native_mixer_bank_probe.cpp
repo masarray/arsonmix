@@ -19,6 +19,25 @@ int runBankProbe(int argc,char** argv){
         check(q->find(1)->peakL==-60&&q->edges.front().tap=="PRE_FADER","offline never invents PCM or legacy PRE tap");
         NativeMixerBank bank;bank.setVisible(true);bank.setSize(626,866);bank.acceptSnapshot(offline);
         check(bank.visibleStrips()==2&&bank.logicalOnly(),"offline workspace rendered as native strips");
+        auto* logical=offline.getProperty("logicalMixer",{}).getDynamicObject();
+        const auto token=juce::Uuid().toDashedString().toLowerCase();
+        logical->setProperty("workspaceToken",token);logical->setProperty("revision","2");
+        q=MixerProjection::read(offline);
+        check(q&&q->logicalOnly&&!q->admitted&&q->allows(*q->find(1),"SET_FADER"),"valid logical authority enables offline fader");
+        MixerIntentGate edit;
+        auto request=edit.begin(*q,1,"SET_FADER",-6.,10.);
+        check(request.isObject()&&request.getProperty("workspaceToken",{})==juce::var(token)&&request.getProperty("operation",{}).toString()=="SET_FADER"&&request.getProperty("deviceEpoch",{}).isVoid(),"logical request not physical");
+        auto ack=juce::var(new juce::DynamicObject());
+        ack.getDynamicObject()->setProperty("requestId",request.getProperty("requestId",{}));
+        ack.getDynamicObject()->setProperty("revision","3");ack.getDynamicObject()->setProperty("status","ACCEPTED");ack.getDynamicObject()->setProperty("physicalOutputAdmitted",false);
+        check(edit.acceptAck(ack),"logical ACK correlated");
+        edit.observe(*q,20.);check(edit.pending.has_value(),"old logical readback does not complete");
+        auto changed=*q;changed.revision=3;changed.roster=3;
+        for(auto& c:changed.channels)if(c.id==1)c.db=-6.;
+        edit.observe(changed,30.);check(!edit.pending&&edit.status=="Accepted","logical commit waits for matching readback");
+        request=edit.begin(changed,1,"SET_FADER",-8.,40.);
+        changed.logicalToken=juce::Uuid().toDashedString().toLowerCase();
+        edit.observe(changed,50.);check(!edit.pending&&edit.status!="Accepted","workspace switch invalidates logical edit");
         offline.getProperty("logicalMixer",{}).getDynamicObject()->setProperty("outputArmed",true);
         check(!MixerProjection::read(offline),"reject forged logical output authority");
     }

@@ -58,7 +58,9 @@ test('native has six consistent empty inserts and one DSP reorder per drop',()=>
  assert.match(bridge,/window\.__arMixOpenChannelPatch\?\.\(id,"input"\)/);
  assert.doesNotMatch(bridge,/openPicker\(el,id,Math.max\(0,slot\)\)/);
  // Only the two narrowly identified helpers may coexist with the mixer.
- assert.match(native,/moreThanOneInstanceAllowed\(\) override \{\s*const auto args=getCommandLineParameterArray\(\);\s*#if defined\(_WIN32\) && JUCE_PLUGINHOST_VST3\s*if \(armix::vst::RuntimeVst3Worker::isWorker\(args\)\) return true;\s*#endif\s*return armix::vst::ScanIsolation::isWorker\(args\);\s*\}/);
+ assert.match(native,/moreThanOneInstanceAllowed\(\) override \{[\s\S]*?return true;[\s\S]*?const auto args=getCommandLineParameterArray\(\);[\s\S]*?return armix::vst::ScanIsolation::isWorker\(args\);/);
+ assert.match(native,/juceAppLock_ArSonMix/);
+ assert.match(native,/InterProcessLock/);
  const init=native.slice(native.indexOf('void initialise (const juce::String& commandLine) override'));
  const helper=init.indexOf('if (armix::vst::RuntimeVst3Worker::isWorker(args))');
  assert.ok(helper>=0&&helper<init.indexOf('if (armix::vst::ScanIsolation::isWorker(args))'));

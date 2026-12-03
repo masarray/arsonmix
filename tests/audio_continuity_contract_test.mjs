@@ -1344,3 +1344,17 @@ test('contained VST3 fault fences full binary capture but not verified live cont
  assert.match(attach,/old\.catalogId!=fx\.catalogId\|\|old\.path!=fx\.path\|\|old\.uid!=fx\.uid/);
  assert.match(attach,/fx\.sha256=old\.sha256/);
 });
+
+
+test('persistent endpoint loss offers existing setup without automatic output or driver changes',()=>{
+ const offer=main.split('const bool recoveryEligible=')[1].split('browser_.emitEventIfBrowserIsVisible ("arMixStatus"')[0];
+ assert.match(offer,/!automaticDriverLifecycleBlocked\(\)/);
+ assert.match(offer,/!deviceApply_\.busy\(\)/);
+ assert.match(offer,/pendingStartupWasapi_&&wasapiRecovery_\.attempts\(\)>=2/);
+ assert.match(offer,/audioRecoveryOffer_\.observe\(/);
+ assert.doesNotMatch(offer,/setOutputMuted|setMonitorEnabled|openSelectedAudioDevice|disarmSecondaryOutput/);
+ const ui=read('web/approved-native-bridge.js').split('function maybePresentRecoveryAudioSetup(live)')[1].split('function closeNativeAudioIO()')[0];
+ assert.match(ui,/lastAudioRecoveryEpisode/);
+ assert.match(ui,/openNativeAudioIO\(null,false,true\)/);
+ assert.doesNotMatch(ui,/audioDeviceApply|emitEvent/);
+});
