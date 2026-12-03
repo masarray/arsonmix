@@ -9,6 +9,7 @@
 #include <cmath>
 #include <functional>
 #include <optional>
+#include <deque>
 #include "NativeOwnedFloatingWindow.h"
 
 namespace armix::ui {
@@ -458,7 +459,7 @@ public:
         preset_.setSelectedId(1,juce::dontSendNotification);
         preset_.onChange=[this]{
             const int id=preset_.getSelectedId();
-            if(pending_.isNotEmpty()||state_.busy){
+            if(pending_.isNotEmpty()||!queued_.empty()||state_.busy){
                 preset_.setSelectedId(presetPendingId_?presetPendingId_:matchPreset(state_.settings),juce::dontSendNotification);
                 return;
             }
@@ -503,7 +504,7 @@ public:
         state_={};resetPresentation();startTimerHz(4);refresh();updateStage(state_.valid&&!state_.busy,0.);
     }
     void deactivate(){
-        stopTimer();queued_.reset();pending_.clear();drag_=-1;stage_.cancelGesture();
+        stopTimer();queued_.clear();pending_.clear();drag_=-1;stage_.cancelGesture();
         running_=false;lastTick_=0;lastRead_=0;observedAt_=0;state_={};resetPresentation();
     }
     void resized() override {
@@ -606,11 +607,22 @@ private:
            (state_.busy&&pending_.isEmpty())){
             forceProjection_=true;lastRead_=0;return;
         }
-        queued_=Edit{key,std::move(value),stopMotion,hold};flush();
+        // Coalesce only the same parameter; a later touch on another control
+        // must not overwrite a different waiting edit. At most one entry
+        // per supported control key; chronological order follows latest intent.
+        std::erase_if(queued_,[&](const Edit& e){return e.key==key;});
+        queued_.push_back(Edit{key,std::move(value),stopMotion,hold});flush();
     }
     void flush(){
-        if(!queued_||!pending_.isEmpty()||!state_.valid||state_.busy)return;
-        auto e=std::move(*queued_);queued_.reset();
+        if(queued_.empty()||pending_.isNotEmpty()||!state_.valid||state_.busy)return;
+        auto e=std::move(queued_.front());queued_.pop_front();
+        // Revalidate the key against the newest acknowledged mode before
+        // replay; never synthesize unsupported DSP properties.
+        if(!has(state_.settings,e.key.toRawUTF8())){
+            queued_.clear();forceProjection_=true;lastRead_=0;
+            status_.setText("CONTROL UNAVAILABLE - READBACK",juce::dontSendNotification);
+            return;
+        }
         auto next=copySettings(state_.settings);
         auto* o=next.getDynamicObject();
         o->setProperty(juce::Identifier(e.key),e.value);
@@ -625,7 +637,7 @@ private:
         lastSequence_=n;const auto req="sonku-"+juce::String(n);
         if(submit_&&submit_(req,next,state_.settings,hold)){
             pending_=req;state_.busy=true;status_.setText("AWAITING DSP",juce::dontSendNotification);
-        }else{queued_.reset();forceProjection_=true;status_.setText("REJECTED - READBACK",juce::dontSendNotification);}
+        }else{queued_.clear();forceProjection_=true;status_.setText("REJECTED - READBACK",juce::dontSendNotification);}
         lastRead_=juce::Time::getMillisecondCounterHiRes();
         if(getTimerInterval()!=1000/60)startTimerHz(60);
     }
@@ -691,7 +703,7 @@ private:
         auto next=read_?read_():SonKuNativeViewState{};
         const auto now=juce::Time::getMillisecondCounterHiRes();
         if(!next.valid){
-            state_=std::move(next);queued_.reset();pending_.clear();running_=false;drag_=-1;resetPresentation();
+            state_=std::move(next);queued_.clear();pending_.clear();running_=false;drag_=-1;resetPresentation();
             status_.setText("TARGET UNAVAILABLE",juce::dontSendNotification);updateControls();
             lastRead_=now;if(getTimerInterval()!=250)startTimerHz(4);return;
         }
@@ -712,7 +724,7 @@ private:
         if(finished){
             const bool applied=state_.applied==pending_;
             pending_.clear();presetPendingId_=0;
-            if(!applied)queued_.reset();
+            if(!applied)queued_.clear();
             status_.setText(applied?"DSP APPLIED":"REJECTED - READBACK",juce::dontSendNotification);
         }else if(pending_.isEmpty())status_.setText(state_.busy?"DSP BUSY":state_.powered?"LIVE":"BYPASSED",juce::dontSendNotification);
         if(controlChanged||finished||(!preset_.isPopupActive()&&presetWasOpen_))updateControls();
@@ -754,7 +766,7 @@ private:
             const bool supported=has(s,keys_[i])&&(i!=2||mode!=0)&&
                 ((i!=4&&i!=7&&i!=8)||room!=0)&&(i!=6||mode>=7);
             slider.setEnabled(editable&&supported);
-            if(!state_.valid||static_cast<int>(i)==drag_||!pending_.isEmpty()||(queued_&&queued_->key==keys_[i]))continue;
+            if(!state_.valid||static_cast<int>(i)==drag_||!pending_.isEmpty()||std::any_of(queued_.begin(),queued_.end(),[&](const Edit& e){return e.key==keys_[i];}))continue;
             if(!has(s,keys_[i])){values_[i].setText("--",juce::dontSendNotification);continue;}
             auto v=sonkuNumber(s,keys_[i],defaults_[i]);
             if(i==3)v=juce::jmax(-24.,20.*std::log10(juce::jmax(.00001,v)));
@@ -807,7 +819,7 @@ private:
     void timerCallback() override {
         if(auto* window=findParentComponentOfClass<juce::DocumentWindow>();
            window&&(window->isMinimised()||!window->isShowing())){
-            lastTick_=0;lastRead_=0;running_=false;stage_.cancelGesture();
+            lastTick_=0;lastRead_=0;running_=false;drag_=-1;forceProjection_=true;stage_.cancelGesture();
             if(getTimerInterval()!=250)startTimerHz(4);return;
         }
         if(!isShowing()){deactivate();return;}
@@ -826,7 +838,10 @@ private:
         }
         animateReadback(frameDt);
         updateStage(state_.valid&&(!state_.busy||pending_.isNotEmpty()),frameDt);
-        if(visualMoving_&&getTimerInterval()!=1000/60)startTimerHz(60);
+        // Settle immediately to the idle cadence once the final interpolation
+        // frame is painted; never keep the high-rate timer for a static GUI.
+        const int desiredHz=running_||pending_.isNotEmpty()||drag_>=0||visualMoving_?60:4;
+        if(getTimerInterval()!=1000/desiredHz)startTimerHz(desiredHz);
         const auto txt="AZ "+juce::String(static_cast<int>(sonkuAngle(phase_)))+juce::String::fromUTF8("\xc2\xb0");
         if(az_.getText()!=txt)az_.setText(txt,juce::dontSendNotification);
         lastTick_=now;
@@ -846,7 +861,7 @@ private:
     juce::ComboBox preset_;juce::Label channel_,status_,az_,space_,roomSize_;
     juce::Image chassis_;
     Read read_;Submit submit_;Power power_;SonKuNativeViewState state_;
-    std::optional<Edit> queued_;juce::String pending_;
+    std::deque<Edit> queued_;juce::String pending_;
     int drag_=-1;bool running_=false;double phase_=0,lastRead_=0,lastTick_=0,observedAt_=0;
     juce::int64 lastSequence_=0;
     bool projecting_=false,forceProjection_=false,visualInitialized_=false,geometryInitialized_=false,visualMoving_=false;

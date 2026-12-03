@@ -149,3 +149,15 @@ assert "if(reuse)return readNativeSonKuPilot(channel,instance,epoch,slot,true);"
 assert "const auto submit=[safe,readFresh]" in main and "const auto power=[safe,readFresh]" in main
 assert "sonkuPassiveSnapshot_=snapshot;" in main
 print("SonKu original V12 artwork and passive snapshot reuse source guard PASS (not measured runtime)")
+
+# Multi-control gestures must survive a pending DSP ACK independently.
+# Source guard, not a runtime input/ACK qualification.
+assert "std::deque<Edit> queued_" in h
+assert "std::erase_if(queued_,[&](const Edit& e){return e.key==key;});" in h
+assert "queued_.push_back(Edit{key,std::move(value),stopMotion,hold})" in h
+assert "queued_.front());queued_.pop_front()" in h
+assert "std::any_of(queued_.begin(),queued_.end()" in h
+assert "queued_.reset()" not in h
+assert "drag_=-1;forceProjection_=true;stage_.cancelGesture()" in h
+assert "if(getTimerInterval()!=1000/desiredHz)startTimerHz(desiredHz)" in h
+print("SonKu multi-control ACK queue and idle lifecycle source guard PASS (not runtime)")
