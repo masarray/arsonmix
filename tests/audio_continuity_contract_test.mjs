@@ -1323,3 +1323,24 @@ test('same verified device format change stages retained FX through existing own
  assert.match(panel,/pendingLiveApplyLease_\.emplace\(std::move\(lease\)\)/);
  assert.match(panel,/retokenOfflineSecondaryIntent\(intent,streamEpoch,epoch\)/);
 });
+
+
+test('contained VST3 fault fences full binary capture but not verified live control persistence',()=>{
+ const gate=main.split('const bool checkpointReady=')[1].split('if (engine_.finalizeGraphSwitch())')[0];
+ const common=gate.split('const auto checkpointNow')[0];
+ assert.doesNotMatch(common,/hasRuntimeFxFault\(\)/);
+ assert.match(common,/!directCallbackStalled_/);
+ assert.match(common,/!vendorSafeRecoveryActive\(\)/);
+ assert.match(common,/engine_\.directRouteAuthorized\(\)/);
+ assert.match(gate,/sessionCheckpointCadence_\.observe\(checkpointNow,engine_\.allOutputsDisarmed\(\),\s*checkpointReady&&!engine_\.hasRuntimeFxFault\(\)/);
+ assert.match(gate,/liveCheckpointCadence_\.observeLive\(checkpointNow,!engine_\.allOutputsDisarmed\(\),\s*checkpointReady,engine_\.sessionCheckpointStamp\(\)/);
+ const live=main.split('juce::String saveLiveMixerControls()')[1].split('juce::String saveMixerSession(')[0];
+ assert.match(live,/engine_\.captureLiveMixerControls\(doc\)/);
+ assert.match(live,/ArchiveMode::none,false,true/);
+ assert.doesNotMatch(live,/captureNativeMixerSession|getStateInformation|setOutputMuted|setMonitorEnabled/);
+ const store=read('src/NativeMixerSessionStore.h');
+ const attach=store.split('static bool attachLiveHashes(')[1].split('OverlayResult readLiveControls')[0];
+ assert.match(attach,/byId\.find\(fx\.instanceId\)/);
+ assert.match(attach,/old\.catalogId!=fx\.catalogId\|\|old\.path!=fx\.path\|\|old\.uid!=fx\.uid/);
+ assert.match(attach,/fx\.sha256=old\.sha256/);
+});
