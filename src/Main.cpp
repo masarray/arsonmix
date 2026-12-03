@@ -1510,7 +1510,7 @@ private:
     bool nativeMixerPilotOffered_=false;
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
     std::unique_ptr<armix::native_mixer::NativeMixerHostSurface> nativeMixerHost_;
-    bool nativeGuiReady_=false;
+    bool nativeGuiReady_=false, nativePrimaryStartupRecorded_=false, nativeSetupNoticeShown_=false;
     void nativeMixerPresentationChanged(bool native){
         if(native){
             ribbonChromeActive_=false;lastRibbonWindowState_=-1;
@@ -7082,16 +7082,12 @@ private:
         auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::secondaryOutput);
         if(!lease||mixerSessionWorker_.busy()||pendingRetainedFxCapture_||
            retainedOfflineFxActive_||pendingSecondaryStop_||
-           nativeShowBusy_||studioBackupBusy_||ep!=engine_.dryRoutingLabEpoch()||
+           nativeShowBusy_||studioBackupBusy_||directCallbackStalled_||ep!=engine_.dryRoutingLabEpoch()||
            !engine_.nativeTopologyMatches(ep,rev))return result;
-        // A caught FX exception is already isolated on its exact render
-        // owner. Permit continuity-proven local edits, including retirement
-        // of the failed channel, without muting healthy MAIN/STREAM.
-        // Do not turn a failed local proof into a global gated transaction.
-        if(!silentAddition&&engine_.hasRuntimeFxFault()) {
-            result.error="Remove or replace the faulted FX before a gated route change";
-            return result;
-        }
+        // A returned FX fault is not a stopped device or blocked callback.
+        // Reuse the admitted graph/endpoint gates, including the late gate
+        // for edits that genuinely require a temporary output transition.
+        // Never use a global FX-health flag as hardware authorization.
         const auto beforeControlRevision=engine_.outputArmRevision();
         if(silentAddition){
             // Carry the same authorized endpoint lease, never issue a new
@@ -7119,7 +7115,7 @@ private:
                 reason=="DELETE_REQUIRES_MUTED_OUTPUTS_PDC_OR_ROUTING"||
                 reason=="ACTIVE_REMOVE_CONTINUITY_NOT_VERIFIED";
             if(result.accepted||!lateEdit||!continuityRejected||
-               engine_.hasRuntimeFxFault()||engine_.dryRoutingLabEpoch()!=ep||
+               directCallbackStalled_||engine_.dryRoutingLabEpoch()!=ep||
                engine_.outputArmRevision()!=beforeControlRevision||
                !engine_.nativeTopologyMatches(ep,rev))return result;
         }
@@ -7139,7 +7135,7 @@ private:
         bool gated=false;
         const auto gate=[&]{
             if(gated||generation!=secondaryRetry_.generation()||pendingSecondaryStop_||
-               engine_.hasRuntimeFxFault()||
+               directCallbackStalled_||
                ep!=engine_.dryRoutingLabEpoch()||engine_.outputArmRevision()!=beforeControlRevision||
                !engine_.nativeTopologyMatches(ep,rev))return false;
             if(engine_.secondaryArmed()){
@@ -8780,6 +8776,10 @@ private:
         ack->setProperty("error",error);
         ack->setProperty("state",mixerSessionStatus_);
         ack->setProperty("saved",mixerSessionId_.isNotEmpty());
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeMixerHost_&&nativeMixerHost_->nativeActive())
+            nativeMixerHost_->notice(error.isEmpty()?"Session "+operation+" complete":operation+": "+error,error.isNotEmpty());
+#endif
         if(browser_.loaded)
             browser_.emitEventIfBrowserIsVisible("arMixNativeSessionAck",
                 juce::var(ack.release()));
@@ -15420,7 +15420,7 @@ private:
             LiveDryRoutingLab::NativeBusResult result;
             result.error="Wait for audio to finish applying";
             if(!nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_.busy()&&
-               !pendingRetainedFxCapture_&&!retainedOfflineFxActive_&&
+               !pendingRetainedFxCapture_&&!retainedOfflineFxActive_&&!directCallbackStalled_&&
                armix::console::approvedNativeId(value.getProperty("deviceEpoch",{}),ep)&&
                armix::console::approvedNativeId(value.getProperty("graphRevision",{}),rev)&&
                armix::console::approvedNativeId(value.getProperty("rosterRevision",{}),roster))
@@ -15466,7 +15466,7 @@ private:
                    (intent&&!engine_.secondarySourceMatches(*intent))||
                    !engine_.secondaryResumeReady()||ep!=engine_.dryRoutingLabEpoch()||
                    !engine_.nativeTopologyMatches(ep,rev)||mixerSessionWorker_.busy()||
-                   pendingSecondaryStop_||pendingRetainedFxCapture_||retainedOfflineFxActive_||engine_.hasRuntimeFxFault())
+                   pendingSecondaryStop_||pendingRetainedFxCapture_||retainedOfflineFxActive_||directCallbackStalled_)
                     error=bool(enable)?"Connect the additional output and wait for audio to be ready":
                         "Wait for the verified ASIO route before restoring MAIN";
                 else {
@@ -17665,19 +17665,21 @@ private:
         serviceVendorStreamRecovery();
         serviceSecondaryContinuity();
         serviceStartupSecondaryPreparation();
-        // Autosave only while ALL outputs are muted. Detect actual accepted
-        // mixer-control changes without hashing or calling vendor code on
-        // every timer tick. Unknown vendor edits still get periodic capture.
+        // Full FX autosave only while ALL outputs are muted and no vendor
+        // has faulted. A live control-only checkpoint never reads a vendor:
+        // its IO worker attaches the last verified binary hashes by exact
+        // instance/catalog/path/uid, or rejects without replacing HEAD.
+        // A contained insert fault must not lose unrelated mixer edits.
         // Disk commits stay on the existing serialized IO worker.
         const bool checkpointReady=audioEngineStarted_&&mixerSessionStartupInspected_&&
             !mixerSessionRecoveryPending_&&!startupFxGuard_&&!vendorSafeRecoveryActive()&&
-            !engine_.hasRuntimeFxFault()&&!retainedOfflineFxActive_&&!pendingRetainedFxCapture_&&
+            !retainedOfflineFxActive_&&!pendingRetainedFxCapture_&&
             !directCallbackStalled_&&engine_.directRouteAuthorized()&&engine_.hasBoundMixerRoute()&&
             !mixerSessionWorker_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!catalog_.busy()&&
             !logicalVendorEditor_&&!engine_.isGraphSwitchPending()&&!engine_.hasTemporaryDiagnosticDevice();
         const auto checkpointNow=monotonicMilliseconds();
         if(sessionCheckpointCadence_.observe(checkpointNow,engine_.allOutputsDisarmed(),
-                 checkpointReady,engine_.sessionCheckpointStamp())) {
+                 checkpointReady&&!engine_.hasRuntimeFxFault(),engine_.sessionCheckpointStamp())) {
             const auto error=saveMixerSession(false);
             if(error.isNotEmpty())sessionCheckpointCadence_.failed(checkpointNow);
         }
@@ -18024,7 +18026,9 @@ private:
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if(nativeMixerHost_){
             nativeMixerHost_->setOutputState(engine_.isMonitorEnabled(),engine_.secondaryArmed());
-            if(setupNeeded)nativeMixerHost_->notice("Audio I/O setup required - open COMPATIBILITY TOOLS",true);
+            if(setupNeeded&&!nativeSetupNoticeShown_)
+                nativeMixerHost_->notice("Audio I/O setup required - open COMPATIBILITY TOOLS",true);
+            nativeSetupNoticeShown_=setupNeeded;
         }
 #endif
         browser_.emitEventIfBrowserIsVisible ("arMixStatus", state);
@@ -18040,6 +18044,29 @@ private:
             browser_.emitEventIfBrowserIsVisible("arMixConsoleSnapshot",snapshot);
 #if defined(ARMIX_NATIVE_MIXER_PILOT)
             if(auto* surface=nativeMixerTarget())surface->snapshot(snapshot);
+#endif
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            // Ordinary runtime receipt, after the actual canonical snapshot.
+            // File I/O remains on the existing bounded diagnostic worker.
+            if(!nativePrimaryStartupRecorded_&&!updaterProbeMode_&&
+               mixerSessionStartupInspected_&&nativeGuiReady_&&nativeMixerHost_&&
+               nativeMixerHost_->nativeActive()&&nativeMixerHost_->nativeSurface().visibleStrips()>0&&getPeer()){
+                auto receipt=std::make_unique<juce::DynamicObject>();
+                receipt->setProperty("sourceCommit",juce::String(ARMIX_BUILD_SOURCE_SHA));
+                receipt->setProperty("renderer","NATIVE_JUCE_PRIMARY");
+                receipt->setProperty("noArguments",juce::JUCEApplication::getCommandLineParameterArray().isEmpty());
+                receipt->setProperty("nativeShowing",isShowing());
+                receipt->setProperty("browserCreated",browser_.created());
+                receipt->setProperty("browserReady",browser_.loaded);
+                receipt->setProperty("visibleStrips",int(nativeMixerHost_->nativeSurface().visibleStrips()));
+                receipt->setProperty("logicalOnly",nativeMixerHost_->nativeSurface().logicalOnly());
+                receipt->setProperty("audioDeviceOpened",engine_.devices().getCurrentAudioDevice()!=nullptr);
+                receipt->setProperty("outputsDisarmed",engine_.allOutputsDisarmed());
+                receipt->setProperty("deviceRecovery",startupDeviceQuarantined_);
+                receipt->setProperty("windowHandle",juce::String(std::to_string(reinterpret_cast<std::uintptr_t>(getPeer()->getNativeHandle()))));
+                diagnostics_.record("NATIVE_PRIMARY_NORMAL_STARTUP",juce::JSON::toString(juce::var(receipt.release()),true));
+                nativePrimaryStartupRecorded_=true;
+            }
 #endif
             if (timing)
             {
@@ -18137,11 +18164,17 @@ public:
     const juce::String getApplicationVersion() override { return "0.5.0-native-catalog"; }
     // Prevent competing audio-device owners and WebView2 sessions.
     bool moreThanOneInstanceAllowed() override {
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        // Replace JUCE's automatic old-instance broadcast with the SAME
+        // application exclusion lock acquired explicitly in initialise.
+        return true;
+#else
         const auto args=getCommandLineParameterArray();
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         if (armix::vst::RuntimeVst3Worker::isWorker(args)) return true;
 #endif
         return armix::vst::ScanIsolation::isWorker(args);
+#endif
     }
     void anotherInstanceStarted (const juce::String&) override
     {
@@ -18199,6 +18232,22 @@ public:
             quit();
             return;
         }
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        // Exact pinned JUCE lock, held until app destruction, after the
+        // mixer and device owners have been destroyed. Workers are exempt.
+        nativeMixerInstanceLock_=std::make_unique<juce::InterProcessLock>("juceAppLock_ArSonMix");
+        if(!nativeMixerInstanceLock_->enter(0)){
+            nativeMixerInstanceLock_.reset();
+            recoveryOnly_=true;
+            setApplicationReturnValue(2);
+            if(isMixerNoAudioProbe()){quit();return;}
+            showRecoveryNotice("ArSonMix already running",
+                "Close the existing ArSonMix mixer before opening this native FIELD. "
+                "No other mixer was activated, no audio device was opened and no session was modified.",
+                "Close",{},[this](bool){systemRequestedQuit();});
+            return;
+        }
+#endif
 #if defined(_WIN32)
         const bool supervised=juce::SystemStats::getEnvironmentVariable("ARSONMIX_PORTABLE_SUPERVISED",{})=="1";
         if(!supervised && !isAutoUpdateHealthProbe() &&
@@ -18440,6 +18489,9 @@ public:
 #endif
     }
 private:
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    std::unique_ptr<juce::InterProcessLock> nativeMixerInstanceLock_;
+#endif
     bool scanWorkerMode_=false;
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
     bool runtimeWorkerMode_=false;

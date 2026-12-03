@@ -846,14 +846,23 @@ test('interrupted automatic device open cannot replay hardware or VST3 restore o
 });
 
 
-test('a locally muted FX fault cannot block continuity-proven channel retirement or trigger a global mute fallback',()=>{
+test('returned FX faults never revoke verified topology; only actual callback/route failure denies gated transition',()=>{
  const wrapper=main.split('LiveDryRoutingLab::NativeBusResult withNativeTopologyContinuity(')[1].split('struct PendingPhysicalBusPatch')[0];
- const preflight=wrapper.split('if(!silentAddition&&engine_.hasRuntimeFxFault())')[0];
- assert.doesNotMatch(preflight,/hasRuntimeFxFault\(\)/);
- assert.ok(wrapper.indexOf('if(!silentAddition&&engine_.hasRuntimeFxFault())')<wrapper.indexOf('if(silentAddition){'));
- assert.match(wrapper,/if\(result.accepted\|\|!lateEdit\|\|!continuityRejected\|\|\s*engine_\.hasRuntimeFxFault\(\)/);
+ const preflight=wrapper.split('if(silentAddition){')[0];
+ assert.doesNotMatch(wrapper,/hasRuntimeFxFault\(\)/);
+ assert.match(preflight,/directCallbackStalled_\|\|ep!=engine_\.dryRoutingLabEpoch\(\)/);
+ assert.match(preflight,/!engine_\.nativeTopologyMatches\(ep,rev\)/);
+ // A local success is final. Only an explicit continuity-proof rejection
+ // may enter the existing gated transaction; a stalled callback never may.
+ assert.match(wrapper,/if\(result.accepted\|\|!lateEdit\|\|!continuityRejected\|\|\s*directCallbackStalled_\|\|engine_\.dryRoutingLabEpoch\(\)!=ep\|\|\s*engine_\.outputArmRevision\(\)!=beforeControlRevision\|\|\s*!engine_\.nativeTopologyMatches\(ep,rev\)\)return result;/);
+ assert.match(wrapper,/reason=="SILENT_REMOVE_CONTINUITY_NOT_VERIFIED"\|\|\s*reason=="DELETE_REQUIRES_MUTED_OUTPUTS_PDC_OR_ROUTING"\|\|\s*reason=="ACTIVE_REMOVE_CONTINUITY_NOT_VERIFIED"/);
  const gate=wrapper.split('const auto gate=[&]{')[1].split('result=lateEdit(gate)')[0];
- assert.ok(gate.indexOf('engine_.hasRuntimeFxFault()')<gate.indexOf('cancelSecondaryContinuity()'));
+ assert.match(gate,/if\(gated\|\|generation!=secondaryRetry_\.generation\(\)\|\|pendingSecondaryStop_\|\|\s*directCallbackStalled_/);
+ assert.ok(gate.indexOf('directCallbackStalled_')<gate.indexOf('cancelSecondaryContinuity()'));
+ assert.match(gate,/engine_\.outputArmRevision\(\)!=beforeControlRevision/);
+ assert.match(gate,/!engine_\.nativeTopologyMatches\(ep,rev\)/);
+ assert.match(gate,/current->endpointId!=stream->endpointId/);
+ assert.match(gate,/!engine_\.secondarySourceMatches\(\*stream\)/);
  const deferred=main.split('void serviceDeferredRetirementControl()')[1].split('void finishNativeDeleteControl(')[0];
  assert.match(deferred,/removeNativeInputChannelLive[\s\S]*?\},true\);/);
 });
@@ -1313,4 +1322,25 @@ test('same verified device format change stages retained FX through existing own
  assert.match(panel,/finishPanel\(failure.isEmpty\(\)&&ownsBinding,ownsBinding\)/);
  assert.match(panel,/pendingLiveApplyLease_\.emplace\(std::move\(lease\)\)/);
  assert.match(panel,/retokenOfflineSecondaryIntent\(intent,streamEpoch,epoch\)/);
+});
+
+
+test('contained VST3 fault fences full binary capture but not verified live control persistence',()=>{
+ const gate=main.split('const bool checkpointReady=')[1].split('if (engine_.finalizeGraphSwitch())')[0];
+ const common=gate.split('const auto checkpointNow')[0];
+ assert.doesNotMatch(common,/hasRuntimeFxFault\(\)/);
+ assert.match(common,/!directCallbackStalled_/);
+ assert.match(common,/!vendorSafeRecoveryActive\(\)/);
+ assert.match(common,/engine_\.directRouteAuthorized\(\)/);
+ assert.match(gate,/sessionCheckpointCadence_\.observe\(checkpointNow,engine_\.allOutputsDisarmed\(\),\s*checkpointReady&&!engine_\.hasRuntimeFxFault\(\)/);
+ assert.match(gate,/liveCheckpointCadence_\.observeLive\(checkpointNow,!engine_\.allOutputsDisarmed\(\),\s*checkpointReady,engine_\.sessionCheckpointStamp\(\)/);
+ const live=main.split('juce::String saveLiveMixerControls()')[1].split('juce::String saveMixerSession(')[0];
+ assert.match(live,/engine_\.captureLiveMixerControls\(doc\)/);
+ assert.match(live,/ArchiveMode::none,false,true/);
+ assert.doesNotMatch(live,/captureNativeMixerSession|getStateInformation|setOutputMuted|setMonitorEnabled/);
+ const store=read('src/NativeMixerSessionStore.h');
+ const attach=store.split('static bool attachLiveHashes(')[1].split('OverlayResult readLiveControls')[0];
+ assert.match(attach,/byId\.find\(fx\.instanceId\)/);
+ assert.match(attach,/old\.catalogId!=fx\.catalogId\|\|old\.path!=fx\.path\|\|old\.uid!=fx\.uid/);
+ assert.match(attach,/fx\.sha256=old\.sha256/);
 });

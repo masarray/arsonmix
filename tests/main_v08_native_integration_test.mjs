@@ -266,3 +266,32 @@ test("dedicated native FIELD starts without constructing or negotiating a WebVie
  assert.match(source,/browser_\.isShowing\(\)\|\|browser_\.created\(\)/);
  assert.match(source,/result->setProperty\("visibleStrips",static_cast<int>\(strips\)\)/);
 });
+
+test("native primary explicitly retains the pinned shared mixer lock after worker dispatch",()=>{
+ const source=readFileSync('src/Main.cpp','utf8');
+ const start=source.indexOf('void initialise (const juce::String& commandLine) override');
+ const init=source.slice(start,source.indexOf('void timerCallback() override',start));
+ const lock=init.indexOf('nativeMixerInstanceLock_=std::make_unique<juce::InterProcessLock>("juceAppLock_ArSonMix")');
+ assert.ok(lock>init.indexOf('armix::vst::ScanIsolation::isWorker(args)'));
+ assert.ok(lock<init.indexOf('updateRunningMutex_ = ::CreateMutexW'));
+ assert.ok(lock<init.indexOf('splash_ = std::make_unique<ArSonMixStartupSplash>'));
+ assert.match(init,/if\(!nativeMixerInstanceLock_->enter\(0\)\)\{[\s\S]*?setApplicationReturnValue\(2\);[\s\S]*?showRecoveryNotice\("ArSonMix already running"[\s\S]*?return;\s*\}/);
+ assert.match(source,/std::unique_ptr<juce::InterProcessLock> nativeMixerInstanceLock_/);
+});
+test("normal native startup observes the real canonical surface and no-argument launch",()=>{
+ const source=readFileSync('src/Main.cpp','utf8');
+ assert.match(source,/!nativePrimaryStartupRecorded_&&!updaterProbeMode_&&\s*mixerSessionStartupInspected_&&nativeGuiReady_/);
+ assert.match(source,/receipt->setProperty\("noArguments",juce::JUCEApplication::getCommandLineParameterArray\(\).isEmpty\(\)\)/);
+ assert.match(source,/receipt->setProperty\("outputsDisarmed",engine_\.allOutputsDisarmed\(\)\)/);
+ const script=readFileSync('scripts/verify_native_mixer_normal_launch.ps1','utf8');
+ assert.match(script,/Start-Process -FilePath \$probeExe -WorkingDirectory \$copy -PassThru/);
+ assert.doesNotMatch(script,/-ArgumentList/);
+ assert.match(script,/startup-device-open\.pending/);
+ assert.match(script,/NATIVE_NORMAL_LAUNCH_COLLISION_FAILED/);
+});
+test("native file menu reuses canonical session operations",()=>{
+ const host=readFileSync('src/native_mixer/NativeMixerPilotWindow.h','utf8');
+ const source=readFileSync('src/Main.cpp','utf8');
+ assert.match(host,/menu\.showMenuAsync[\s\S]*?safe->nativeActive\(\)[\s\S]*?"nativeMixerFileOpen":"nativeMixerFileSave"[\s\S]*?safe->dispatchFile/);
+ assert.match(source,/if\(action=="nativeMixerFileSave"\|\|action=="nativeMixerFileOpen"\) \{\s*chooseMixerFile\(action=="nativeMixerFileSave"\)/);
+});

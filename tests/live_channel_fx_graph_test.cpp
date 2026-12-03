@@ -274,9 +274,7 @@ static void verifyUniversalChannelIdFxLeaseAndLivePcm() {
     DynamicNativeSessionPublisher::FxPlan ownerPlan;
     ownerPlan.owner=std::static_pointer_cast<void>(acceptedOwner);
     ownerPlan.context=acceptedOwner.get();
-    ownerPlan.render=+[](void* ctx,ChannelId id,float* l,float* r,int n) noexcept {
-        (*static_cast<Bank*>(ctx))(id,l,r,n);
-    };
+    ownerPlan.renderForRole=&Bank::renderForRole;
     ownerPlan.deviceEpoch=epoch;ownerPlan.graphRevision=2;
     assert(ownerPlan.valid());
     // A mismatched raw callback context cannot be published or overwrite a

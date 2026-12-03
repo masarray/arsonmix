@@ -69,10 +69,10 @@ class NativeMixerHostSurface final:public juce::Component {
 public:
     NativeMixerHostSurface(juce::Component& compatibility,std::function<void(juce::var)> dispatch,
                            juce::File preferences={}):
-        legacy(compatibility),native(std::move(dispatch),std::move(preferences)){
+        legacy(compatibility),native(dispatch,std::move(preferences)),dispatchFile(std::move(dispatch)){
         setOpaque(true);
         addChildComponent(legacy);legacy.setVisible(false);addChildComponent(native);
-        for(auto* button:{&mode,&stop}){
+        for(auto* button:{&file,&mode,&stop}){
             addChildComponent(*button);
             button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));
             button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffe0e9ed));
@@ -81,6 +81,20 @@ public:
         stop.setTitle("PANIC - stop every output");mode.setTitle("Switch mixer and compatibility tools");
         mode.onClick=[this]{showNative(!nativeSelected);if(onModeChanged)onModeChanged(nativeSelected);};
         stop.onClick=[this]{if(onPanic)onPanic();};
+        file.setTitle("Open or save the canonical mixer session");
+        file.onClick=[this]{
+            if(!nativeActive()||!dispatchFile)return;
+            juce::PopupMenu menu;
+            menu.addItem(1,"Open mixer (.smix)…");
+            menu.addItem(2,"Save mixer (.smix)…");
+            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&file),
+                [safe=juce::Component::SafePointer<NativeMixerHostSurface>(this)](int result){
+                    if(!safe||!safe->nativeActive()||!safe->dispatchFile||(result!=1&&result!=2))return;
+                    auto action=std::make_unique<juce::DynamicObject>();
+                    action->setProperty("action",result==1?"nativeMixerFileOpen":"nativeMixerFileSave");
+                    safe->dispatchFile(juce::var(action.release()));
+                });
+        };
     }
     void showNative(bool next){
         if(initialized&&nativeSelected==next)return;
@@ -89,7 +103,7 @@ public:
         // KeepPageLoadedWhenBrowserIsHidden preserves the sole host session.
         legacy.setVisible(!next);native.setVisible(next);
         mode.setButtonText(next?"COMPATIBILITY TOOLS":"RETURN TO NATIVE MIXER");
-        mode.setVisible(true);stop.setVisible(true);
+        mode.setVisible(true);stop.setVisible(true);file.setVisible(next);
         resized();repaint();
     }
     bool nativeActive()const{return initialized&&nativeSelected&&native.isShowing()&&native.bankShowing()&&!legacy.isShowing();}
@@ -108,7 +122,8 @@ public:
         if(initialized){
             auto bar=area.removeFromTop(headerHeight).reduced(5,4);
             stop.setBounds(bar.removeFromRight(116));bar.removeFromRight(5);
-            mode.setBounds(bar.removeFromRight(184));
+            mode.setBounds(bar.removeFromRight(184));bar.removeFromRight(5);
+            file.setBounds(bar.removeFromRight(60));
         }
         legacy.setBounds(area);native.setBounds(area);
     }
@@ -118,7 +133,7 @@ public:
         auto bar=getLocalBounds().removeFromTop(headerHeight);
         g.setGradientFill(juce::ColourGradient(juce::Colour(0xff303a40),0,0,juce::Colour(0xff141c20),0,float(headerHeight),false));g.fillRect(bar);
         g.setColour(juce::Colour(0xff535e64));g.drawHorizontalLine(headerHeight-1,0,float(getWidth()));
-        bar=bar.reduced(9,0);bar.removeFromRight(316);
+        bar=bar.reduced(9,0);bar.removeFromRight(nativeSelected?381:316);
         g.setFont(juce::FontOptions(12.f,juce::Font::bold));
         g.setColour(juce::Colour(0xffe2e9eb));g.drawText(nativeSelected?"ARSONMIX / NATIVE JUCE":"ARSONMIX / COMPATIBILITY",bar.removeFromLeft(208),juce::Justification::centredLeft,true);
         g.setFont(juce::FontOptions(11.f));
@@ -131,7 +146,8 @@ private:
     static constexpr int headerHeight=34;
     juce::Component& legacy;
     NativeMixerSurface native;
-    juce::TextButton mode{"COMPATIBILITY TOOLS"},stop{"PANIC / STOP"};
+    std::function<void(juce::var)> dispatchFile;
+    juce::TextButton file{"FILE"},mode{"COMPATIBILITY TOOLS"},stop{"PANIC / STOP"};
     bool initialized=false,nativeSelected=false,noticeError=false;
     juce::String outputState{"OUTPUT DISARMED"},noticeText{"Native FIELD - setup and unmigrated tools available"};
 };

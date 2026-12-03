@@ -245,7 +245,7 @@ function controlKey(){
 // Keep the preset label stable while the speaker gesture owns its draft.
 function presetAvailable(s){
  return !!(p91p92Capable&&s.renderMode===9&&current&&context()&&
-  !pending?.timedOut&&!pending?.holdOrbitPhase);
+  !pending?.timedOut);
 }
 function renderPresetPicker(s){
  const presetPicker=$("skPreset");
@@ -264,9 +264,12 @@ function render(){
  // Never replay it or let another control write race it. Keep Close/Power
  // reachable so the user can recover an unavailable device.
  const recovering=Boolean(pending?.timedOut);
- const transportPending=Boolean(pending?.holdOrbitPhase);
- root.querySelector(".sk-stage").inert=recovering||transportPending;
- root.querySelector(".sk-controls").inert=recovering||transportPending;
+ // A normal transport ACK is not a capability loss. Keep the current
+ // accepted controls visually stable; capture-phase admission below owns
+ // the short transaction fence. Only real timeout recovery uses inert.
+ const stage=root.querySelector(".sk-stage"),controls=root.querySelector(".sk-controls");
+ if(stage.inert!==recovering)stage.inert=recovering;
+ if(controls.inert!==recovering)controls.inert=recovering;
  root.dataset.recovering=String(recovering);
  // Header identity is always authoritative, including v2 native, reconnect
  // and logical sessions. A missing capability must never unlock presets.
@@ -285,10 +288,13 @@ function render(){
  const rawYaw=s.headYawDegrees??0;
  const yaw=rawYaw>=-180&&rawYaw<=180?rawYaw:((rawYaw+540)%360)-180;
  speakerNodes[1].style.display=p83Capable&&s.renderMode===1?"none":"";
- $("skMotion").setAttribute("aria-label",s.moving?"Orbit enabled":"Static position");
- $("skMotion").setAttribute("aria-pressed",String(s.moving));
- $("skDirection").setAttribute("aria-label",s.clockwise?"Clockwise rotation":"Counterclockwise rotation");
- $("skDirection").setAttribute("aria-pressed",String(s.clockwise));
+ for(const [id,label,pressed] of [
+  ["skMotion",s.moving?"Orbit enabled":"Static position",s.moving],
+  ["skDirection",s.clockwise?"Clockwise rotation":"Counterclockwise rotation",s.clockwise]]){
+  const button=$(id);
+  if(button.getAttribute("aria-label")!==label)button.setAttribute("aria-label",label);
+  if(button.getAttribute("aria-pressed")!==String(pressed))button.setAttribute("aria-pressed",String(pressed));
+ }
  const vals=[["skSpeed",s.revolutionSeconds,"skSpeedValue",s.revolutionSeconds.toFixed(1)+" s"],
   ["skSpread",s.stereoSpreadDegrees,"skSpreadValue",Math.round(s.stereoSpreadDegrees)+"°"],
   ["skHeadYaw",yaw,"skYawValue",Math.round(yaw)+"°"],
@@ -525,7 +531,12 @@ function ensureOrbitCompositor(){
    if(typeof a.updatePlaybackRate!=="function")throw Error("No continuous playback-rate support");
    a.currentTime=start;
   }
-  compositorOrbit={animations,direction,duration,key,rate:1,rateAt:-Infinity};
+  // Both effects share one document timeline origin; avoid a separate
+  // initial phase per sprite. Keep the currentTime fallback for older hosts.
+  const timelineTime=document.timeline?.currentTime;
+  if(typeof timelineTime==="number"&&Number.isFinite(timelineTime))
+   for(const a of animations)a.startTime=timelineTime-start;
+  compositorOrbit={animations,direction,duration,key,rate:1,lastObservation:null};
   return true;
  }catch{
   for(const a of animations)a.cancel();
@@ -570,19 +581,23 @@ function animate(time){
    // or stall, even if a readback is delayed or crosses 0/360.
    const correction=error*(1-Math.exp(-dt/.32)),limit=Math.abs(speed)*.2*Math.min(dt,.08);
    if(!composited)visualPhase=angle(visualPhase+Math.max(-limit,Math.min(limit,correction)));
-   else if(time-compositorOrbit.rateAt>=125){
-    // Same bounded proportional slew, but the compositor advances the
-    // visual clock independently while main-thread work is delayed.
-    const rate=1+Math.max(-.2,Math.min(.2,error/(speed*.32)));
+   else if(compositorOrbit.lastObservation!==observedAt){
+    // One bounded slew update per NEW native phase observation, not a
+    // second control loop every 125 ms over the same old receipt.
+    // Smooth the rate change; never jump currentTime or reverse direction.
+    const target=1+Math.max(-.2,Math.min(.2,error/(speed*.32)));
+    const rate=compositorOrbit.rate+Math.max(-.025,Math.min(.025,(target-compositorOrbit.rate)*.5));
     if(Math.abs(rate-compositorOrbit.rate)>=.002){
      for(const a of compositorOrbit.animations)a.updatePlaybackRate(rate);
      compositorOrbit.rate=rate;
     }
-    compositorOrbit.rateAt=time;
+    compositorOrbit.lastObservation=observedAt;
    }
-  }else if(composited&&compositorOrbit.rate!==1){
+  }else if(composited&&!pending&&(!observedAt||time-observedAt>1500)&&compositorOrbit.rate!==1){
+   // A short SET/ACK is not a lost clock. Retain speed through it;
+   // truly stale PCM observations relax to the nominal orbit once.
    for(const a of compositorOrbit.animations)a.updatePlaybackRate(1);
-   compositorOrbit.rate=1;compositorOrbit.rateAt=time;
+   compositorOrbit.rate=1;
   }
   const drawStart=profile?performance.now():0;
   drawSpeakers(time);
@@ -651,10 +666,10 @@ function send(next,continuous=false,holdOrbitPhase=false){
  const id="sonku-"+String(Date.now()*1000+(++seq%1000));
  pending={requestId:id,settings:{...next},context:c,ack:false,sentAt:performance.now(),timedOut:false,holdOrbitPhase};
  hint(continuous?"DSP LIVE · AWAITING AUDIO ACK":"DSP QUEUED · AWAITING AUDIO ACK");
- // Render after recording pending so preset controls cannot appear
- // unlocked while a transaction is already in flight. Before emit also
- // prevents a synchronous native readback from being painted as pending.
- render();
+ // Orbit is ACK/readback-authoritative and has no optimistic draft.
+ // Do not repaint the accepted panel merely to fence a transport SET.
+ // The capture-phase gate is synchronous with pending assignment above.
+ if(!holdOrbitPhase)render();
  backend().emitEvent("arMixAction",{action:"nativeSonKuSet",requestId:id,...c,settings:next,...(holdOrbitPhase?{holdOrbitPhase:true}:{})});
  return true;
 }
@@ -902,10 +917,22 @@ $("skPower").addEventListener("click",()=>{
   syncPower();syncVisualFrame();
  }
 });
+// Preserve focus, LED and dropdown appearance through an ordinary Orbit
+// transaction. Block conflicting real gestures before any target handler
+// can edit draft. Tab navigation, Close, Power and window chrome remain usable.
+// Timeout still uses the existing inert/disabled recovery presentation.
+for(const type of ["pointerdown","pointermove","pointerup","click","dblclick","keydown","keyup","wheel","input"]){
+ root.addEventListener(type,e=>{
+  if(!pending?.holdOrbitPhase||!e.target.closest?.(".sk-stage,.sk-controls,#skPreset"))return;
+  if((type==="keydown"||type==="keyup")&&e.key==="Tab")return;
+  if(e.cancelable)e.preventDefault();
+  e.stopImmediatePropagation();
+ },{capture:true,passive:false});
+}
 $("skPreset").addEventListener("change",()=>{
  const picker=$("skPreset");
  const preset=factoryPresets[picker.value];
- if(!presetAvailable(draft)||!preset||drag||dialDrag||rangeEdits.size||
+ if(!presetAvailable(draft)||!preset||pending?.holdOrbitPhase||drag||dialDrag||rangeEdits.size||
     (picker.value==="orbitStage"&&!p99Capable)){
   render();return;
  }
