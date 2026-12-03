@@ -14151,7 +14151,7 @@ private:
                 engine_.leaseRoutedFxForEditor(lane,nativeSlot,ep,rev,insertId):
                 engine_.leaseNativeVst3Editor(ep,rev,armix::mixer::ChannelId{id},
                     static_cast<std::size_t>(nativeSlot),insertId);
-            auto* plugin=lease&&lease->processor?
+            auto* plugin=lease&&lease->processor&&!lease->processFaulted()?
                 dynamic_cast<juce::AudioPluginInstance*>(lease->processor.get()):nullptr;
             if(!plugin||!armix::core::isDearVrPro2(plugin->getName().toStdString())){
                 emitNotice("Orbit requires the verified dearVR PRO 2 VST3 instance.",true);
@@ -14342,6 +14342,11 @@ private:
                 } else owner=engine_.leaseRoutedFxForEditor(lane,slot,epoch,revision,token);
                 if(owner && owner->processor) {
                     retryable=false; // plugin/window failures are not retryable admission races
+                    if(owner->processFaulted()){
+                        emitRoutingFxEditorReceipt(args,false,false,
+                            "FX ERROR: this insert is quarantined; remove or replace it");
+                        return;
+                    }
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
                     if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(owner->processor.get())){
                         if(!pendingRuntimeEditor_&&isolated->beginEditorOpen()){

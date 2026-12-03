@@ -9594,3 +9594,9 @@ test("Returned FX fault does not block a verified hardware bus patch or programm
  assert.match(read("web/approved-native-bridge.js"),/caption\.style\.setProperty\("color","#ff6262","important"\)/);
  assert.match(read("web/approved-native-bridge.js"),/caption\.style\.removeProperty\("color"\)/);
 });
+
+test("Faulted native FX cannot be re-entered by editor or Orbit",()=>{
+ const app=read("src/Main.cpp");
+ assert.match(app,/if\(owner->processFaulted\(\)\)\{\s*emitRoutingFxEditorReceipt\(args,false,false,/);
+ assert.match(app,/auto\* plugin=lease&&lease->processor&&!lease->processFaulted\(\)\?/);
+});
