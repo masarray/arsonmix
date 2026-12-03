@@ -100,6 +100,7 @@ public:
         bool physicalOpen = false;
         bool directAuthorized = false;
         bool mainInterrupted = false;
+        bool liveCapture = false; // exact accepted owners support lock-free state readback
     };
     struct SavePlan {
         SaveAction action;
@@ -138,7 +139,8 @@ public:
            (!c.physicalOpen || !c.directAuthorized || c.mainInterrupted))
             return {SaveAction::reject,
                     "Automatic checkpoint paused until audio device recovery"};
-        if(c.secondaryArmed)
+        if(c.secondaryArmed && !(c.liveCapture&&c.channelIdInstalled&&
+            c.physicalOpen&&c.directAuthorized&&!c.retainedNative&&!c.mainInterrupted))
             return {SaveAction::reject, "Stop STREAM before saving the mixer"};
         return {SaveAction::captureInstalled, nullptr};
     }

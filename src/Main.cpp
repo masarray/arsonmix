@@ -9039,6 +9039,8 @@ private:
         save.physicalOpen=audio!=nullptr && audio->isOpen();
         save.directAuthorized=engine_.directRouteAuthorized();
         save.mainInterrupted=engine_.mainInterruptedByDevice();
+        save.liveCapture=!shutdownCheckpoint&&!engine_.allOutputsDisarmed()&&
+            engine_.canCaptureLiveMixerSession();
         const auto decision=Recovery::planSave(save);
         if(decision.action==Recovery::SaveAction::reject)
             return juce::String(decision.error);
@@ -9076,19 +9078,25 @@ private:
             auto lease=deviceApply_.tryBegin(
                 armix::device::NativeDeviceApplyCoordinator::Purpose::mixerSessionCapture);
             if(!lease)return "Audio configuration is finishing. Retry Save.";
-            const bool monitoring=engine_.isMonitorEnabled();
-            const auto epoch=engine_.dryRoutingLabEpoch();
-            const auto revision=engine_.outputArmRevision();
-            if(monitoring)engine_.setOutputMuted(true);
-            error=engine_.captureNativeMixerSession(doc,states);
-            const auto mayResume=[&]{
-                return engine_.mayResumeCapturedMain(monitoring,epoch,revision,operatorOutputMuted_) &&
-                       !vendorSafeRecoveryActive();
-            };
-            if(mayResume() && engine_.liveOutputArmFault(false).isEmpty() && mayResume())
-                engine_.setOutputMuted(false); // restore only the still-valid operator intent
-            else if(monitoring && !operatorOutputMuted_ && engine_.wantsMainContinuation())
-                diagnostics_.record("MAIN_RECOVERY_PENDING","Session capture ended; waiting for verified MAIN continuation");
+            if(save.liveCapture){
+                // Never downgrade a failed live snapshot into a muted retry.
+                // Pending native edits can settle naturally for the next Save.
+                error=engine_.captureNativeMixerSession(doc,states,false,true);
+            }else{
+                const bool monitoring=engine_.isMonitorEnabled();
+                const auto epoch=engine_.dryRoutingLabEpoch();
+                const auto revision=engine_.outputArmRevision();
+                if(monitoring)engine_.setOutputMuted(true);
+                error=engine_.captureNativeMixerSession(doc,states);
+                const auto mayResume=[&]{
+                    return engine_.mayResumeCapturedMain(monitoring,epoch,revision,operatorOutputMuted_) &&
+                           !vendorSafeRecoveryActive();
+                };
+                if(mayResume() && engine_.liveOutputArmFault(false).isEmpty() && mayResume())
+                    engine_.setOutputMuted(false); // restore only the still-valid operator intent
+                else if(monitoring && !operatorOutputMuted_ && engine_.wantsMainContinuation())
+                    diagnostics_.record("MAIN_RECOVERY_PENDING","Session capture ended; waiting for verified MAIN continuation");
+            }
         }
         if(error.isNotEmpty())return error;
         // The periodic autosave caller passes false because speakers must
@@ -9115,7 +9123,7 @@ private:
         auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
         if(!mixerSessionWorker_.save(settingsDirectory(),std::move(doc),
                   std::move(states),
-                  [safe,pendingId,fingerprint,automatic](juce::String failure){
+                  [safe,pendingId,fingerprint,automatic,liveCapture=save.liveCapture](juce::String failure){
             if(safe==nullptr)return;
             if(!automatic) {
                 safe->emitMixerSessionAck("SAVE",failure);
@@ -9125,7 +9133,7 @@ private:
                 safe->mixerSessionId_=pendingId;
                 safe->soundPad_.bindBankOwner(pendingId);
                 safe->lastMixerSessionFingerprint_=fingerprint;
-                safe->mixerSessionStatus_="SAVED_VERIFIED_MUTED";
+                safe->mixerSessionStatus_=liveCapture?"SAVED_VERIFIED_LIVE":"SAVED_VERIFIED_MUTED";
                 safe->mixerSessionError_.clear();
                 safe->diagnostics_.record("DYNAMIC_MIXER_SAVED",
                     "AUTO_CHECKPOINT");

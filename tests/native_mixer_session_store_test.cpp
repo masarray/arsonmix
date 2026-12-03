@@ -213,6 +213,15 @@ static void checkSessionControlPlans() {
     save.mainInterrupted=false;
     save.secondaryArmed=true;
     assert(Recovery::planSave(save).action==Save::reject);
+    save.liveCapture=true;
+    assert(Recovery::planSave(save).action==Save::captureInstalled);
+    save.retainedNative=true;
+    assert(Recovery::planSave(save).action==Save::reject);
+    save.retainedNative=false;
+    save.directAuthorized=false;
+    assert(Recovery::planSave(save).action==Save::reject);
+    save.directAuthorized=true;
+    save.liveCapture=false;
     save.secondaryArmed=false;
     save.graphPending=true;
     assert(Recovery::planSave(save).action==Save::reject);
@@ -2152,7 +2161,11 @@ static void verifyLogicalInputNativePcm(){
         assert(ref.getProperty("state","").toString()=="RESOLVED");
     }
     MixerSessionDocument captured;std::vector<BinaryState> blobs;
-    assert(mixer.captureNativeMixerSession(captured,blobs).isEmpty());
+    // Actual installed ChannelId graph, no FX requiring exclusive capture.
+    const auto beforeSnapshot=outL.back();
+    assert(mixer.captureNativeMixerSession(captured,blobs,false,true).isEmpty());
+    render();
+    assert(std::abs(outL.back()-beforeSnapshot)<1.e-5f);
     captured.id=d.id;captured.savedMs=d.savedMs;captured.binding=d.binding;
     assert(Codec::decode(Codec::encode(captured),decoded));
     assert(decoded.request.sources.empty()&&decoded.logicalInputs.assignedPort(1)==port&&
@@ -2739,9 +2752,24 @@ static void verifyDetachedPendingEqCapture(){
     auto owner=*bank->ownerForControl({5},0);
     auto* eq=dynamic_cast<Eq*>(owner->processor.get());assert(eq);
     assert(mixer.restoreNativeMixerSession(d,std::move(bank),pins,true).isEmpty());
+    MixerSessionDocument liveDoc;
+    std::vector<BinaryState> liveBlobs;
+    assert(owner->supportsLiveStateSnapshot());
+    {
+        // Simulate an occupied DSP owner: live snapshot reads accepted
+        // control state without acquiring the processor's callback gate.
+        armix::rt::RealtimeRenderPermit held(owner->processing);
+        assert(held);
+        assert(mixer.captureNativeMixerSession(liveDoc,liveBlobs,false,true).isEmpty());
+    }
+    assert(liveDoc.inserts.size()==1&&liveBlobs.size()==1);
+    assert(liveDoc.inserts.front().instanceId==owner->instanceId);
+    const auto previousHash=liveBlobs.front().sha256;
     auto band=eq->acceptedBands()[2];band.gainDb=6.f;
     assert(eq->queueBand(2,band,77));
     assert(!eq->stateSnapshotQuiescent());
+    assert(mixer.captureNativeMixerSession(liveDoc,liveBlobs,false,true).isNotEmpty());
+    assert(liveBlobs.size()==1&&liveBlobs.front().sha256==previousHash);
     mixer.deviceStopped();
     assert(mixer.hasRetainedNativeSession()&&!mixer.channelIdPhysicalPcmActive());
     LiveDryRoutingLab::RetainedMixerCapture detached;

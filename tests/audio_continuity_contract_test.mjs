@@ -1358,3 +1358,16 @@ test('persistent endpoint loss offers existing setup without automatic output or
  assert.match(ui,/openNativeAudioIO\(null,false,true\)/);
  assert.doesNotMatch(ui,/audioDeviceApply|emitEvent/);
 });
+
+
+test('live-safe complete session snapshot does not mute or take a render permit',()=>{
+ const save=main.split('juce::String saveMixerSession(bool resumeMain')[1].split('void openMixerFile(')[0];
+ assert.match(save,/save\.liveCapture=!shutdownCheckpoint&&!engine_\.allOutputsDisarmed\(\)&&\s*engine_\.canCaptureLiveMixerSession\(\)/);
+ const live=save.split('if(save.liveCapture){')[1].split('}else{')[0];
+ assert.match(live,/captureNativeMixerSession\(doc,states,false,true\)/);
+ assert.doesNotMatch(live,/setOutputMuted|setMonitorEnabled|disarmSecondaryOutput/);
+ const cap=lab.split('juce::String captureNativeMixerSession(')[1].split('// O1 CONTROL:')[0];
+ assert.match(cap,/if\(!live\)\{[\s\S]*?renderPermit\.emplace\(rendering_\)/);
+ assert.match(cap,/live\?\(\*owner\)->captureLiveState\(bytes\):\(\*owner\)->tryCaptureState\(bytes\)/);
+ assert.match(cap,/supportsLiveStateSnapshot\(\)&&!fx\.processFaulted\(\)/);
+});

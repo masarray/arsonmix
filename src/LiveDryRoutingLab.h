@@ -3873,7 +3873,7 @@ public:
     juce::String captureNativeMixerSession(
             armix::session::MixerSessionDocument& document,
             std::vector<armix::shows::BinaryState>& blobs,
-            bool retained=false) noexcept {
+            bool retained=false,bool live=false) noexcept {
         using namespace armix::mixer;
         const auto observedEpoch=epoch();
         const auto documentEpoch=retained?nativeAccepted_.deviceEpoch:observedEpoch;
@@ -3894,15 +3894,21 @@ public:
             return "No authoritative native ChannelId graph";
         if(nativeAccepted_.fxOwners->externalChannel().value)
             return "External CH1 FX owner cannot yet be serialized independently";
-        // MAIN and STREAM are muted by the caller. Wait briefly for the
-        // current callback to leave the vendor processors before capturing.
+        // Live mode is explicitly opt-in per accepted processor. It must
+        // never take the global render permit or the per-FX process gate.
+        if(live&&(retained||!allAcceptedOwnedFx([](const auto& fx){
+            return fx.supportsLiveStateSnapshot()&&!fx.processFaulted();
+        })))return "Mixer contains FX requiring offline state capture";
         std::optional<armix::rt::RealtimeRenderPermit> renderPermit;
-        for(int attempt=0;attempt<50;++attempt) {
-            renderPermit.emplace(rendering_);
-            if(*renderPermit)break;
-            juce::Thread::sleep(1);
+        if(!live){
+            // Legacy/vendor state capture: caller has disarmed all outputs.
+            for(int attempt=0;attempt<50;++attempt) {
+                renderPermit.emplace(rendering_);
+                if(*renderPermit)break;
+                juce::Thread::sleep(1);
+            }
+            if(!*renderPermit)return "Audio callback did not quiesce for mixer capture";
         }
-        if(!*renderPermit)return "Audio callback did not quiesce for mixer capture";
         try {
             armix::session::MixerSessionDocument draft;
             draft.roster=nativeAccepted_.graph.roster;
@@ -3929,8 +3935,9 @@ public:
                        (*owner)->catalogId.isEmpty())
                         return "Native FX lease missing during capture";
                     juce::MemoryBlock bytes;
-                    if(!(*owner)->tryCaptureState(bytes))
-                        return "VST3 state not quiescent: "+(*owner)->catalogId;
+                    const bool captured=live?(*owner)->captureLiveState(bytes):(*owner)->tryCaptureState(bytes);
+                    if(!captured)
+                        return "FX state not quiescent: "+(*owner)->catalogId;
                     total+=static_cast<juce::int64>(bytes.getSize());
                     if(total>128LL*1024LL*1024LL)
                         return "Native mixer vendor-state budget exceeded";
