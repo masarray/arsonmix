@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "HarmonyWaveformModel.h"
+#include "HarmonyVisualFormat.h"
 #include "HarmonyV2Parameters.h"
 #include <cassert>
 #include <limits>
@@ -9,23 +10,36 @@ int main(){
     const auto frame=HarmonyMeter::Frame{20000}|(HarmonyMeter::Frame{10000}<<16)|
         (HarmonyMeter::Frame{5000}<<32)|(HarmonyMeter::Frame{3000}<<48);
     const std::array<float,3> ratios{1.19f,1.5f,.8f};
-    m.advance(frame,ratios,true,.034);
-    assert(m.lanes()[0].level>.3f&&m.lanes()[0].level<.8f);
-    for(int i=0;i<60;++i)m.advance(frame,ratios,true,1./60.);
+    assert(!m.active());
+    for(std::size_t lane=0;lane<4;++lane)for(std::size_t j=0;j<m.points;++j)assert(m.y(lane,j)==0.f);
+    m.advance(frame,ratios,146.83f,true,.034);
+    assert(m.active()&&m.lanes()[0].level>.3f&&m.lanes()[0].level<.8f);
+    for(int i=0;i<60;++i)m.advance(frame,ratios,146.83f,true,1./60.);
     const auto steady=m.lanes();
     assert(steady[0].level>steady[1].level&&steady[1].level>steady[2].level);
     assert(steady[2].cycles>steady[1].cycles&&steady[3].cycles<steady[0].cycles);
-    for(std::size_t n=0;n<HarmonyWaveformModel::points;++n)
-        for(std::size_t i=0;i<4;++i)assert(std::isfinite(m.y(i,n))&&std::abs(m.y(i,n))<=1.f);
-    m.advance(0,ratios,true,.03);
-    assert(std::abs(m.lanes()[0].level-steady[0].level)<.001f);
-    m.advance(frame,ratios,false,.05);
-    assert(m.lanes()[0].level<steady[0].level&&m.lanes()[0].level>0.f);
-    for(int i=0;i<120;++i)m.advance(frame,ratios,false,1./60.);
-    for(const auto& lane:m.lanes())assert(lane.level==0.f);
-    m.reset();
-    m.advance(frame,{0,0,0},true,.1);
+    std::array<float,4> prior{};
+    for(std::size_t i=0;i<4;++i)prior[i]=m.y(i,83);
+    m.advance(frame,ratios,146.83f,true,1./60.);
+    for(std::size_t i=0;i<4;++i)assert(m.lanes()[i].phase!=steady[i].phase&&std::abs(m.y(i,83)-prior[i])>1e-5f);
+    for(int i=0;i<60;++i)m.advance(frame,ratios,293.66f,true,1./60.);
+    for(std::size_t i=0;i<4;++i)assert(m.lanes()[i].cycles>steady[i].cycles*1.3f);
+    for(std::size_t n=0;n<m.points;++n)for(std::size_t i=0;i<4;++i)
+        assert(std::isfinite(m.y(i,n))&&std::abs(m.y(i,n))<=1.f);
+    const float level=m.lanes()[0].level;
+    m.advance(0,ratios,293.66f,true,.03);
+    assert(std::abs(m.lanes()[0].level-level)<.001f);
+    for(int i=0;i<30;++i)m.advance(0,ratios,0.f,true,1./60.);
+    assert(!m.active());
+    for(const auto& l:m.lanes())assert(l.level==0.f);
+    m.advance(frame,ratios,146.83f,true,.1);m.advance(frame,ratios,146.83f,false,.016);
+    assert(!m.active());
+    m.advance(frame,{0,0,0},0.f,true,.1);
     assert(m.lanes()[0].level>0.f&&m.lanes()[1].level==0.f);
+    assert(fixedDial(-.000000047,1)=="0.0");
+    assert(fixedDial(4.74975e-06,0)=="0");
+    assert(fixedDial(-12.34,1)=="-12.3"&&fixedDial(55.,0)=="55");
+    assert(fixedDial(std::numeric_limits<double>::quiet_NaN(),1)=="--");
     assert(validValues(defaultValues()));
     for(const auto& p:factoryPresets)assert(validValues(p.values));
     auto invalid=defaultValues();invalid[2]=1.5f;assert(!validValues(invalid));

@@ -56,6 +56,7 @@ public:
         HarmonyMeter::Frame stems=0;
         std::array<float,3> ratios{};
         std::array<float,2> output{};
+        float pitchHz=0.f;
         std::uint32_t sequence=0;
     };
     bool readVisual(VisualSnapshot& out) const noexcept {
@@ -67,7 +68,9 @@ public:
         const auto p=outputMeter_.load(std::memory_order_relaxed);
         for(std::size_t i=0;i<3;++i)v.ratios[i]=float((r>>(16*i))&0xffffu)/32767.f;
         for(std::size_t i=0;i<2;++i)v.output[i]=float((p>>(16*i))&0xffffu)/65535.f;
-        if(before!=visualSequence_.load(std::memory_order_acquire))return false;
+        v.pitchHz=float((r>>48)&0xffffu)/64.f;
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if(before!=visualSequence_.load(std::memory_order_relaxed))return false;
         v.sequence=before;out=v;return true;
     }
     ParameterValues values() const noexcept {
@@ -132,7 +135,7 @@ public:
             return static_cast<std::uint32_t>(std::clamp(std::isfinite(p)?p:0.f,0.f,1.f)*65535.f+.5f);
         };
         if(bypassed_)publishVisual(0,{},0);
-        else publishVisual(renderer_.meterFrame(),renderer_.voiceRatios(),peak(0)|(peak(1)<<16));
+        else publishVisual(renderer_.meterFrame(),renderer_.voiceRatios(),peak(0)|(peak(1)<<16),renderer_.trackedHz());
     }
     using juce::AudioProcessor::processBlock;
 
@@ -163,8 +166,9 @@ private:
     void parameterValueChanged(int,float) override {requested_.fetch_add(1,std::memory_order_release);}
     void parameterGestureChanged(int,bool) override {}
     void publishVisual(HarmonyMeter::Frame frame,const std::array<float,3>& ratios,
-                       std::uint32_t output) noexcept {
-        std::uint64_t packed=0;
+                       std::uint32_t output,float pitchHz=0.f) noexcept {
+        const float hz=std::isfinite(pitchHz)&&pitchHz>=65.f&&pitchHz<=900.f?pitchHz:0.f;
+        std::uint64_t packed=static_cast<std::uint64_t>(hz*64.f+.5f)<<48;
         for(std::size_t i=0;i<ratios.size();++i)
             packed|=static_cast<std::uint64_t>(std::clamp(ratios[i],0.f,2.f)*32767.f+.5f)<<(16*i);
         visualSequence_.fetch_add(1,std::memory_order_acq_rel);

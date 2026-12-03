@@ -22,14 +22,18 @@
       const insert=channel.inserts[index];
       if(!insert || typeof insert.id!=="string" || !insert.id ||
          typeof insert.bypassed!=="boolean")return null;
-      const effective=enabled&&globalEnabled&&!insert.bypassed;
+      // Runtime health is independent of the user's saved BYPASS preference.
+      if(insert.runtimeFaulted!==undefined&&typeof insert.runtimeFaulted!=="boolean")return null;
+      const faulted=insert.runtimeFaulted===true;
+      const effective=enabled&&globalEnabled&&!insert.bypassed&&!faulted;
       const action=insert.bypassed?"Enable":"Bypass";
       const latencyTitle=insert.latencyChanged===true?
         "Plugin delay changed · aligned dry signal retained; reload the plugin before using its new delay":
         Number.isInteger(insert.latencySamples)?
           "Plugin delay: "+insert.latencySamples+" samples · compensated":null;
       slots.push({
-        index,insertId:insert.id,bypassed:insert.bypassed,effective,
+        index,insertId:insert.id,bypassed:insert.bypassed,effective,faulted,
+        faultTitle:faulted?"FX ERROR · isolated processor unavailable; remove or replace this insert":null,
         latencyTitle,
         pressed:String(effective),
         title:action+" only insert "+(index+1)+

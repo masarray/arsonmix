@@ -2,6 +2,7 @@
 #pragma once
 #include "HarmonyV2Processor.h"
 #include "HarmonyWaveformModel.h"
+#include "HarmonyVisualFormat.h"
 #include <BinaryData.h>
 #include <functional>
 #include <memory>
@@ -21,6 +22,7 @@ public:
         skin_.largePitch=loadImage("hv2_knob_pitch_png");
         skin_.largeFormant=loadImage("hv2_knob_formant_png");
         skin_.compactKnob=loadImage("hv2_knob_small_png");
+        skin_.brushedCap=loadImage("hv2_brushed_cap_png");
         buildArtwork();
         for(std::size_t i=0;i<dials_.size();++i){
             auto& d=dials_[i];const auto index=dialIndices_[i];const auto& spec=parameterSpecs[index];
@@ -77,7 +79,7 @@ public:
         };
         for(std::size_t i=0;i<voice_.size();++i){
             auto& b=voice_[i];b.setLookAndFeel(&skin_);b.setComponentID("harmony-v2.voice-"+juce::String(int(i+1)));
-            b.setButtonText("•");b.setTooltip("Set number of enabled harmony voices through this role");
+            b.setButtonText("");b.setTooltip("Set number of enabled harmony voices through this role");
             b.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff0b141b));
             b.setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff226177));
             b.onClick=[this,i]{if(!available())return;const int n=int(fx_.values()[2]);
@@ -133,9 +135,10 @@ public:
             const int x=262+143*i;
             g.setColour(juce::Colour(colours_[i]));g.fillRect(x-10,372,2,17);
             text(g,names[i],x,363,76,14,9.f,0xffaec1cd,juce::Justification::centredLeft);
-            juce::String value=i==0?"Original":(visual_.ratios[std::size_t(i-1)]>0.f&&
+            juce::String value=i==0?(visual_.pitchHz>=65.f&&model_.lanes()[0].level>.012f?
+                juce::String(fixedDial(visual_.pitchHz,0).c_str())+" Hz":"Original"):(visual_.ratios[std::size_t(i-1)]>0.f&&
                 model_.lanes()[std::size_t(i)].level>.012f?
-                juce::String(12.f*std::log2(visual_.ratios[std::size_t(i-1)]),1)+" st":"—");
+                juce::String(fixedDial(12.f*std::log2(visual_.ratios[std::size_t(i-1)]),1).c_str())+" st":"--");
             text(g,value,x,378,76,20,13.f,0xffe2eef2,juce::Justification::centredLeft);
         }
         text(g,"Drive",59,539,92,17,11.f);text(g,"Widener",248,539,92,17,11.f);
@@ -152,7 +155,7 @@ public:
             g.setColour(juce::Colour(on?0xff42cce9:0xff263b49));
             g.fillRect(838.f+6.2f*float(segment),585.f+8.f*float(channel),4.7f,4.f);
         }
-        text(g,maximum>.0001f?juce::String(20.f*std::log10(maximum),1)+" dB":"−∞ dB",966,579,65,21,10.f,0xffb5e8f5);
+        text(g,maximum>.0001f?juce::String(20.f*std::log10(maximum),1)+" dB":"-- dB",966,579,65,21,10.f,0xffb5e8f5);
         if(!artworkReady_)text(g,"Artwork unavailable",300,420,440,20,12.f,0xffe6a65b);
     }
 private:
@@ -171,14 +174,34 @@ private:
     static juce::String frequency(float hz){
         return hz>=1000.f?juce::String(hz/1000.f,1)+" kHz":juce::String(hz,0)+" Hz";
     }
-    static juce::String dialValue(const juce::Slider& s){
-        const auto n=s.getName();const auto v=s.getValue();
-        if(n=="pitch")return juce::String(v,1)+" st";
-        if(n=="output")return juce::String(v,1)+" dB";
-        return juce::String(100.*v,0)+"%";
+    // Compact recessed seven-segment readout. Digits are geometry, not a
+    // platform-dependent font or a floating-point text conversion.
+    static void digital(juce::Graphics& g,const std::string& digits,const juce::String& unit,
+                        juce::Rectangle<float> r,bool big) {
+        const float h=big?17.f:9.f,w=h*.55f,spacing=h*.17f;
+        const float total=float(digits.size())*(w+spacing)-spacing;
+        const float cy=r.getCentreY();
+        const auto panel=juce::Rectangle<float>(r.getCentreX()-total*.5f-5.f,cy-h*.5f-5.f,total+10.f,h+ (big?18.f:12.f));
+        g.setColour(juce::Colour(0xff08151a).withAlpha(.93f));g.fillRoundedRectangle(panel,3.f);
+        g.setColour(juce::Colour(0xff4b626c));g.drawRoundedRectangle(panel,3.f,.8f);
+        constexpr unsigned masks[]={0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
+        float x=r.getCentreX()-total*.5f,y=cy-h*.5f-1.f;
+        const float thickness=big?1.65f:1.f;
+        for(char c:digits){
+            unsigned mask=c>='0'&&c<='9'?masks[c-'0']:c=='-'?0x40u:0u;
+            const std::array<juce::Line<float>,7> seg{{
+                {x+1,y,x+w-1,y},{x+w,y+1,x+w,y+h*.5f-1},
+                {x+w,y+h*.5f+1,x+w,y+h-1},{x+1,y+h,x+w-1,y+h},
+                {x,y+h*.5f+1,x,y+h-1},{x,y+1,x,y+h*.5f-1},{x+1,y+h*.5f,x+w-1,y+h*.5f}}};
+            g.setColour(juce::Colour(0xffa6f5ff));
+            if(c=='.')g.fillEllipse(x+w*.38f,y+h-1.f,thickness+1.f,thickness+1.f);
+            else for(std::size_t k=0;k<seg.size();++k)if(mask&(1u<<k))g.drawLine(seg[k],thickness);
+            x+=w+spacing;
+        }
+        text(g,unit,int(panel.getX()),int(cy+h*.5f+1.f),int(panel.getWidth()),big?11:8,big?9.f:7.f,0xff9ac8d4);
     }
     struct Skin final:juce::LookAndFeel_V4 {
-        juce::Image largePitch,largeFormant,compactKnob;
+        juce::Image largePitch,largeFormant,compactKnob,brushedCap;
         juce::Font getComboBoxFont(juce::ComboBox&) override{return juce::Font(juce::FontOptions(11.f));}
         juce::Font getTextButtonFont(juce::TextButton&,int) override{return juce::Font(juce::FontOptions(11.f));}
         void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float position,
@@ -186,24 +209,26 @@ private:
             const auto r=juce::Rectangle<float>(float(x),float(y),float(w),float(h));
             const auto& im=s.getName()=="pitch"?largePitch:s.getName()=="formant"?largeFormant:compactKnob;
             drawImage(g,im,r);
-            const auto centre=r.getCentre();const float radius=std::min(r.getWidth(),r.getHeight())*.385f;
+            // Reuse the actual accepted SonKu brushed-steel PNG cap; keep
+            // Harmony's shadowed chassis/socket and the recessed LED groove.
+            const float d=std::min(r.getWidth(),r.getHeight());
+            drawImage(g,brushedCap,r.withSizeKeepingCentre(d*.72f,d*.72f));
+            const auto centre=r.getCentre();const float radius=d*.387f;
             constexpr float a=-2.35f,b=2.35f;
             const float angle=a+(b-a)*position;
+            const float stroke=w>100?4.8f:3.1f;
             juce::Path track;track.addCentredArc(centre.x,centre.y,radius,radius,0,a,b,true);
-            g.setColour(juce::Colour(0xff304552));g.strokePath(track,juce::PathStrokeType(1.2f));
-            juce::Path arc;arc.addCentredArc(centre.x,centre.y,radius,radius,0,a,angle,true);
-            g.setColour(juce::Colour(0xff29cbe6).withAlpha(.25f));
-            g.strokePath(arc,juce::PathStrokeType(5.f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
-            g.setColour(juce::Colour(0xff56e8fb));g.strokePath(arc,juce::PathStrokeType(2.f));
-            if(w>100)for(int i=0;i<=28;++i){
-                const float t=float(i)/28.f,theta=a+(b-a)*t;
-                const auto pt=[&](float rr){return juce::Point<float>(centre.x+std::sin(theta)*rr,centre.y-std::cos(theta)*rr);};
-                g.setColour(juce::Colour(t<=position?0xff56e8fb:0xff3d5260));
-                g.drawLine(juce::Line<float>(pt(radius-9.f),pt(radius-4.f)),1.15f);
+            g.setColour(juce::Colour(0xff091218));g.strokePath(track,juce::PathStrokeType(stroke+2.f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+            if(position>.0001f){
+                juce::Path arc;arc.addCentredArc(centre.x,centre.y,radius,radius,0,a,angle,true);
+                g.setColour(juce::Colour(0xff29cbe6).withAlpha(.20f));
+                g.strokePath(arc,juce::PathStrokeType(stroke+3.f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+                g.setColour(juce::Colour(0xff56e8fb));
+                g.strokePath(arc,juce::PathStrokeType(stroke,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
             }
-            const auto pt=[&](float rr){return juce::Point<float>(centre.x+std::sin(angle)*rr,centre.y-std::cos(angle)*rr);};
-            g.setColour(juce::Colour(0xffa9f7ff));g.drawLine(juce::Line<float>(pt(radius-8.f),pt(radius-2.f)),2.f);
-            text(g,dialValue(s),int(r.getX()),int(r.getY()),w,h,w>100?19.f:10.f,0xffe0ecf3);
+            const auto name=s.getName();const bool pitch=name=="pitch",output=name=="output";
+            digital(g,fixedDial(s.getValue()*(pitch||output?1.:100.),pitch||output?1:0),
+                pitch?"st":output?"dB":"%",r,w>100);
         }
         void drawLinearSlider(juce::Graphics& g,int x,int y,int w,int h,float pos,float,float,
                              juce::Slider::SliderStyle,juce::Slider&) override{
@@ -231,7 +256,7 @@ private:
         drawImage(g,left,{6,50,272,394});drawImage(g,right,{799,50,235,394});
         drawImage(g,lower,{7,444,1026,127});drawImage(g,rails,{0,0,1040,612});
         artworkReady_=back_.isValid()&&left.isValid()&&right.isValid()&&lower.isValid()&&rails.isValid()&&
-            skin_.largePitch.isValid()&&skin_.largeFormant.isValid()&&skin_.compactKnob.isValid();
+            skin_.largePitch.isValid()&&skin_.largeFormant.isValid()&&skin_.compactKnob.isValid()&&skin_.brushedCap.isValid();
         auto drawSvg=[&](const char* name,bool dynamicGeometry){
             int size=0;const auto* data=BinaryData::getNamedResource(name,size);
             auto d=data&&size>0?juce::Drawable::createFromImageData(data,static_cast<std::size_t>(size)):nullptr;
@@ -254,6 +279,8 @@ private:
     void paintWave(juce::Graphics& g){
         juce::Graphics::ScopedSaveState state(g);
         g.reduceClipRegion(waveRegion_);
+        // Explicit idle baseline, not an example sinusoid or blank LCD.
+        g.setColour(juce::Colour(0xff285662));g.drawHorizontalLine(230,133.f,913.f);
         for(int i=3;i>=0;--i){
             const auto lane=std::size_t(i);const auto& model=model_.lanes()[lane];
             if(model.level<.012f)continue;
@@ -289,7 +316,7 @@ private:
         preset_.clear(juce::dontSendNotification);preset_.addItem("Custom",99);
         for(std::size_t i=0;i<factoryPresets.size();++i)preset_.addItem(factoryPresets[i].name,int(i+1));
         for(std::size_t i=0;i<user_.size();++i)preset_.addItem(user_[i].name,1000+int(i));
-        if(savePreset_)preset_.addItem("Save As…",9000);
+        if(savePreset_)preset_.addItem("Save As...",9000);
     }
     void recall(int id){
         if(!available())return;
@@ -360,7 +387,7 @@ private:
         const bool fresh=available()&&power.valid&&!power.slot&&!power.rack&&!power.global&&
             lastFrameMs_>0&&now-lastFrameMs_<200.;
         const auto oldLanes=model_.lanes();const auto oldOutput=output_;
-        model_.advance(visual_.stems,visual_.ratios,fresh,dt);
+        model_.advance(visual_.stems,visual_.ratios,visual_.pitchHz,fresh,dt);
         for(std::size_t i=0;i<output_.size();++i){
             const float target=fresh?visual_.output[i]:0.f;
             output_[i]+=(target-output_[i])*static_cast<float>(-std::expm1(-std::clamp(dt,0.,.1)/(target>output_[i]?.034:.145)));
@@ -369,7 +396,7 @@ private:
         bool waveChanged=false;
         for(std::size_t i=0;i<oldLanes.size();++i){
             const auto& a=oldLanes[i];const auto& b=model_.lanes()[i];
-            waveChanged|=(a.level>=.012f||b.level>=.012f)&&(a.level!=b.level||a.cycles!=b.cycles);
+            waveChanged|=(a.level>=.012f||b.level>=.012f)&&(a.level!=b.level||a.cycles!=b.cycles||a.phase!=b.phase);
         }
         if(waveChanged)repaint(waveRegion_);
         if(waveChanged)repaint(250,359,555,43);

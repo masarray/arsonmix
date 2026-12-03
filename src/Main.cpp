@@ -7065,7 +7065,9 @@ private:
             if(id.startsWith("bus-out-")&&id.length()<=64&&(bus=="MAIN"||bus=="MONITOR")&&
                !deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_.busy()&&
                !pendingVendorStream_&&!secondaryRetry_.pending()&&!pendingSecondaryStop_&&
-               !pendingRetainedFxCapture_&&!retainedOfflineFxActive_&&!engine_.hasRuntimeFxFault()&&
+               !pendingRetainedFxCapture_&&!retainedOfflineFxActive_&&
+               // Hardware-only patch never calls vendor DSP.
+               // A latched insert fault cannot revoke verified I/O.
                !directCallbackStalled_&&engine_.devices().getCurrentAudioDeviceType()=="ASIO"&&
                engine_.secondaryResumeReady()&&engine_.hasBoundMixerRoute()&&
                confirmed.isBool()&&static_cast<bool>(confirmed)&&
@@ -11297,7 +11299,9 @@ private:
                !nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_.busy()&&
                !retainedOfflineFxActive_&&!pendingRetainedFxCapture_&&!vendorSafeRecoveryActive()&&
                !pendingPhysicalBusPatch_&&!pendingRackTransition_&&!pendingSecondaryStop_&&
-               !secondaryRecoveryPending()&&!engine_.hasRuntimeFxFault()&&
+               !secondaryRecoveryPending()&&!directCallbackStalled_&&
+               // Programme tap selection changes only the verified sink lease.
+               // The affected insert stays faulted; no vendor state is read.
                value.getProperty("workspaceGeneration",{}).toString()==juce::String(std::to_string(workspaceGeneration_))&&
                armix::console::approvedNativeId(value.getProperty("deviceEpoch",{}),ep)&&
                armix::console::approvedNativeId(value.getProperty("graphRevision",{}),rev)&&
@@ -14194,7 +14198,7 @@ private:
                 engine_.leaseRoutedFxForEditor(lane,nativeSlot,ep,rev,insertId):
                 engine_.leaseNativeVst3Editor(ep,rev,armix::mixer::ChannelId{id},
                     static_cast<std::size_t>(nativeSlot),insertId);
-            auto* plugin=lease&&lease->processor?
+            auto* plugin=lease&&lease->processor&&!lease->processFaulted()?
                 dynamic_cast<juce::AudioPluginInstance*>(lease->processor.get()):nullptr;
             if(!plugin||!armix::core::isDearVrPro2(plugin->getName().toStdString())){
                 emitNotice("Orbit requires the verified dearVR PRO 2 VST3 instance.",true);
@@ -14385,6 +14389,11 @@ private:
                 } else owner=engine_.leaseRoutedFxForEditor(lane,slot,epoch,revision,token);
                 if(owner && owner->processor) {
                     retryable=false; // plugin/window failures are not retryable admission races
+                    if(owner->processFaulted()){
+                        emitRoutingFxEditorReceipt(args,false,false,
+                            "FX ERROR: this insert is quarantined; remove or replace it");
+                        return;
+                    }
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
                     if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(owner->processor.get())){
                         if(!pendingRuntimeEditor_&&isolated->beginEditorOpen()){
@@ -17424,7 +17433,7 @@ private:
             const bool faulted=engine_.hasRuntimeFxFault();
             if(faulted&&!runtimeFxFaultNoticeSent_) {
                 diagnostics_.record("VST3_RUNTIME_FAULT_LATCHED","Affected FX path muted; replace or remove the failed instance");
-                emitNotice("An FX threw during processing. Its path is muted. Remove/re-add the failed FX or open a verified mixer file; the saved checkpoint is preserved.",true);
+                emitNotice("FX ERROR: affected insert path isolated. Remove or replace the failed FX; saved checkpoint preserved.",true);
             }
             runtimeFxFaultNoticeSent_=faulted;
         }
