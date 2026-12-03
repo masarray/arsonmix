@@ -182,11 +182,13 @@ struct MixerProjection {
 // retries, session mutation, or stale context replay. Message-thread only.
 class MixerIntentGate {
 public:
-    struct Pending {std::uint64_t epoch,workspace,roster,channel,edge,revision;juce::String id,op;juce::var value;bool ack=false;double started=0;std::uint64_t legacyRevision=0;juce::String fxInstance;};
+    struct Pending {std::uint64_t epoch,workspace,roster,channel,edge,revision;juce::String id,op;juce::var value;bool ack=false;double started=0;std::uint64_t legacyRevision=0;juce::String fxInstance;std::vector<juce::String> expectedRack;};
     std::optional<Pending> pending;
     static bool fxPower(const juce::String& op) {
         return op == "FX_RACK_POWER" || op == "FX_SLOT_POWER";
     }
+    static bool rackEdit(const juce::String& op){return op=="MOVE_INSERT"||op=="REMOVE_INSERT";}
+    static bool structural(const juce::String& op){return topology(op)||rackEdit(op);}
     static bool topology(const juce::String& op){return op=="WIRE_CONNECT"||op=="WIRE_REMOVE"||op=="WIRE_TAP"||op=="WIRE_ROUTE_ONLY"||op=="WIRE_CLEAR_PRIMARY";}
     static juce::String canonicalOp(const juce::String& op){return topology(op)?"APPLY_WIRE_TRANSACTION":op;}
     static const EdgeView* findSend(const MixerProjection& p,std::uint64_t channel,std::uint64_t edge){
@@ -219,6 +221,35 @@ public:
                               value, false, now, 0, insert ? insert->instance : juce::String{}};
             status = "Pending";
             return juce::var(request.release());
+        }
+        if(rackEdit(op)){
+            if(edge>=c->effects.size())return {};
+            const auto& insert=c->effects[std::size_t(edge)];
+            if(insert.instance.isEmpty())return {};
+            std::vector<juce::String> expected;
+            for(const auto& item:c->effects){
+                if(item.instance.isEmpty()||std::find(expected.begin(),expected.end(),item.instance)!=expected.end())return {};
+                expected.push_back(item.instance);
+            }
+            const bool moving=op=="MOVE_INSERT";
+            if(moving&&(!value.isInt()||int(value)<0||std::size_t(int(value))>=expected.size()||std::size_t(int(value))==edge))return {};
+            if(!moving&&(!value.isString()||value.toString()!=insert.instance))return {};
+            expected.erase(expected.begin()+std::ptrdiff_t(edge));
+            if(moving)expected.insert(expected.begin()+int(value),insert.instance);
+            auto request=std::make_unique<juce::DynamicObject>();
+            auto payload=std::make_unique<juce::DynamicObject>();
+            auto id="native-mixer-"+juce::Uuid().toDashedString();
+            request->setProperty("requestId",id);
+            request->setProperty("deviceEpoch",decimalText(p.epoch));
+            request->setProperty("baseGraphRevision",decimalText(p.revision));
+            request->setProperty("baseRosterRevision",decimalText(p.roster));
+            request->setProperty("targetChannelId",decimalText(channel));
+            request->setProperty("operation",op);
+            payload->setProperty("slot",int(edge));
+            payload->setProperty("instanceId",insert.instance);
+            if(moving){payload->setProperty("toChannelId",decimalText(channel));payload->setProperty("toSlot",value);}
+            pending=Pending{p.epoch,p.workspace,p.roster,channel,edge,p.revision,id,op,value,false,now,0,insert.instance,std::move(expected)};
+            status="Pending";return juce::var(request.release());
         }
         auto n=finiteNumber(value);
         auto dest=decimalId(value);const auto* send=findSend(p,channel,edge);
@@ -289,7 +320,7 @@ public:
             pending->ack=true;status="Awaiting readback";return true;
         }
         const auto e=decimalId(a.getProperty("deviceEpoch",{})),r=decimalId(a.getProperty("graphRevision",{}),true),rr=decimalId(a.getProperty("rosterRevision",{}),true);
-        if(a.getProperty("status","").toString()!="ACCEPTED"||!e||!r||!rr||*e!=pending->epoch||(topology(pending->op)?*rr<pending->roster:*rr!=pending->roster)||*r<pending->revision){
+        if(a.getProperty("status","").toString()!="ACCEPTED"||!e||!r||!rr||*e!=pending->epoch||(structural(pending->op)?*rr<pending->roster:*rr!=pending->roster)||*r<pending->revision){
             status=a.getProperty("errorCode","Rejected").toString();pending.reset();return true;
         }
         pending->revision=*r;pending->roster=*rr;pending->ack=true;status="Awaiting readback";return true;
@@ -297,7 +328,7 @@ public:
     void observe(const MixerProjection& p,double now){
         if(!pending)return;
         auto& q=*pending;
-        if(!p.admitted||p.epoch!=q.epoch||p.workspace!=q.workspace||(p.roster!=q.roster&&(!topology(q.op)||q.ack))||!p.find(q.channel)||now-q.started>2500){
+        if(!p.admitted||p.epoch!=q.epoch||p.workspace!=q.workspace||(p.roster!=q.roster&&(!structural(q.op)||q.ack))||!p.find(q.channel)||now-q.started>2500){
             pending.reset();status="Control changed or timed out";return;
         }
         if((q.legacyRevision&&(!p.mainAvailable||q.legacyRevision!=p.legacyRevision))||
@@ -314,6 +345,11 @@ public:
             }
             const auto state = c.effects[std::size_t(q.edge)].bypassed;
             ok = state && *state == bool(q.value);
+        }
+        else if(rackEdit(q.op)){
+            ok=c.effects.size()==q.expectedRack.size();
+            if(ok)for(std::size_t i=0;i<c.effects.size();++i)
+                if(c.effects[i].instance!=q.expectedRack[i]){ok=false;break;}
         }
         else if(q.op=="SET_FADER")ok=matchesValue(c.db);
         else if(q.op=="SET_PAN"){auto n=finiteNumber(q.value);ok=n&&std::abs(c.pan-*n)<=.002;}
@@ -335,5 +371,42 @@ public:
         if(ok){status="Accepted";pending.reset();}
     }
     void invalidate(){pending.reset();status="Unavailable";}
+};
+
+// Editor navigation is not a PCM mutation. The canonical presentation
+// receipt is sufficient; never occupy the scalar/graph gate.
+class FxEditorIntent {
+public:
+    struct Pending {std::uint64_t epoch,workspace,channel;std::size_t slot;juce::String request,instance;double started;};
+    std::optional<Pending> pending;
+    juce::String status;
+    juce::var begin(const MixerProjection& p,std::uint64_t id,std::size_t slot,const juce::String& instance,double now){
+        const auto* c=p.find(id);
+        if(pending||!p.admitted||!c||!c->known||c->role=="MONITOR"||slot>=c->effects.size()||
+           instance.isEmpty()||c->effects[slot].instance!=instance)return {};
+        auto r=std::make_unique<juce::DynamicObject>();
+        auto request="native-mixer-editor-"+juce::Uuid().toDashedString();
+        r->setProperty("action","routingFxEditor");r->setProperty("requestId",request);
+        r->setProperty("channelId",decimalText(id));r->setProperty("slot",int(slot));
+        r->setProperty("deviceEpoch",decimalText(p.epoch));r->setProperty("revision",decimalText(p.revision));
+        r->setProperty("instanceId",instance);
+        pending=Pending{p.epoch,p.workspace,id,slot,request,instance,now};status="Opening FX editor";
+        return juce::var(r.release());
+    }
+    void observe(const MixerProjection& p,double now){
+        if(!pending)return;
+        const auto* c=p.find(pending->channel);
+        if(!p.admitted||p.epoch!=pending->epoch||p.workspace!=pending->workspace||!c||
+           pending->slot>=c->effects.size()||c->effects[pending->slot].instance!=pending->instance||
+           now-pending->started>15000){pending.reset();status="FX editor target changed or timed out";}
+    }
+    bool acceptAck(const juce::var& a){
+        if(!pending||a.getProperty("requestId",{}).toString()!=pending->request)return false;
+        const bool opened=a.getProperty("ok",{})==juce::var(true)&&
+            a.getProperty("instanceId",{})==juce::var(pending->instance);
+        status=opened?"FX editor opened":"FX editor unavailable";
+        pending.reset();return true;
+    }
+    void invalidate(){pending.reset();status.clear();}
 };
 }

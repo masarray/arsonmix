@@ -47,6 +47,46 @@ int runBankProbe(int argc,char** argv){
         check(!fx.pending && fx.status == "Accepted", "rack settles without changing slot authority");
         check(!fx.begin(power, row.id, "FX_SLOT_POWER", false, 6, 8).isObject(), "invalid slot unavailable");
     }
+    {
+        auto rack=*p;
+        auto& row=rack.channels.front();
+        rack.ops.add("MOVE_INSERT");rack.ops.add("REMOVE_INSERT");
+        row.effects.push_back({"Second FX","second-lease",true});
+        MixerIntentGate edit;
+        auto move=edit.begin(rack,row.id,"MOVE_INSERT",1,0,0);
+        const auto payload=move.getProperty("payload",{});
+        check(payload.getProperty("instanceId",{}).toString()=="exact-test-lease"&&
+              payload.getProperty("toSlot",{})==juce::var(1)&&
+              payload.getProperty("toChannelId",{})==juce::var(decimalText(row.id)),"rack move exact identity");
+        const auto receipt=[&](const juce::var& request){
+            auto a=std::make_unique<juce::DynamicObject>();
+            a->setProperty("requestId",request.getProperty("requestId",{}));
+            a->setProperty("status","ACCEPTED");a->setProperty("deviceEpoch",decimalText(rack.epoch));
+            a->setProperty("graphRevision",decimalText(rack.revision+1));a->setProperty("rosterRevision",decimalText(rack.roster));
+            return juce::var(a.release());
+        };
+        check(edit.acceptAck(receipt(move)),"move ACK");
+        ++rack.revision;edit.observe(rack,1);check(edit.pending.has_value(),"unchanged order not settled");
+        std::swap(row.effects[0],row.effects[1]);edit.observe(rack,2);
+        check(!edit.pending&&edit.status=="Accepted","move exact ordered readback");
+        check(!edit.begin(rack,row.id,"REMOVE_INSERT","wrong-lease",3,1).isObject(),"stale remove rejected");
+        auto remove=edit.begin(rack,row.id,"REMOVE_INSERT","exact-test-lease",3,1);
+        check(remove.isObject()&&edit.acceptAck(receipt(remove)),"remove ACK");
+        ++rack.revision;edit.observe(rack,4);check(edit.pending.has_value(),"remove waits for producer");
+        row.effects.pop_back();edit.observe(rack,5);
+        check(!edit.pending&&edit.status=="Accepted","remove exact rack readback");
+        FxEditorIntent editor;
+        auto open=editor.begin(rack,row.id,0,"second-lease",6);
+        check(open.getProperty("action",{})==juce::var("routingFxEditor")&&
+              open.getProperty("instanceId",{})==juce::var("second-lease"),"editor canonical lease");
+        check(edit.begin(rack,row.id,"SET_FADER",-2.,7).isObject(),"editor does not block scalar gate");
+        auto ack=std::make_unique<juce::DynamicObject>();ack->setProperty("requestId",open.getProperty("requestId",{}));
+        ack->setProperty("instanceId","second-lease");ack->setProperty("ok",true);
+        check(editor.acceptAck(juce::var(ack.release()))&&editor.status=="FX editor opened","editor presentation receipt");
+        check(!editor.begin(rack,row.id,0,"old-lease",8).isObject(),"stale editor unavailable");
+        check(editor.begin(rack,row.id,0,"second-lease",8).isObject(),"editor reopen");
+        ++rack.workspace;editor.observe(rack,9);check(!editor.pending,"editor workspace fence");
+    }
     MixerIntentGate gate;auto r=gate.begin(*p,p->channels[0].id,"SET_FADER",-3.,1);
     check(r.isObject()&&r.getProperty("targetChannelId","").toString()=="9007199254740993","exact intent identity");
     check(!gate.begin(*p,p->main,"SET_FADER",0.,1).isObject(),"pending fenced");

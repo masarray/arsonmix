@@ -67,6 +67,7 @@ public:
         if(changed)repaint();
     }
     std::function<void(std::uint64_t)> onWireMenu,onOutMenu;
+    std::function<void(std::uint64_t,std::size_t,juce::String,bool)> onFxSlot;
     std::function<void(std::uint64_t,WireGesturePhase,juce::Point<float>)> onWireGesture;
     std::uint64_t identity()const noexcept{return channel.id;}
     juce::Colour accent()const {
@@ -173,21 +174,29 @@ public:
         if(e.mods.isPopupMenu()&&fold.wire&&row(Row::wire).contains(e.getPosition())){
             if(onWireMenu)onWireMenu(channel.id);return;
         }
-        if(!e.mods.isLeftButtonDown())return;
-        selectChannel(channel.id);
-        if (fxPowerAvailable && fold.effects && fold.view == ProcessingView::effects) {
+        if (fold.effects && fold.view == ProcessingView::effects &&
+            (e.mods.isLeftButtonDown()||e.mods.isPopupMenu())) {
             auto slots = row(Row::effects).reduced(6, 5).withTrimmedTop(27);
             const auto point = e.getPosition();
             for (std::size_t i = 0; i < channel.effects.size() && slots.getHeight() >= 30; ++i) {
-                const auto hit = slots.removeFromTop(30).removeFromLeft(25);
+                auto rowHit = slots.removeFromTop(30);
+                const auto hit = rowHit.removeFromLeft(25);
                 const auto& insert = channel.effects[i];
-                if (hit.contains(point) && insert.bypassed && insert.instance.isNotEmpty()) {
-                    submit(channel.id, "FX_SLOT_POWER", !*insert.bypassed, i, true);
+                if ((hit.contains(point)||rowHit.contains(point)) && insert.instance.isNotEmpty()) {
+                    const auto id=channel.id;
+                    const auto instance=insert.instance;
+                    const auto bypassed=insert.bypassed;
+                    selectChannel(id);
+                    if(!e.mods.isPopupMenu()&&hit.contains(point)){
+                        if(fxPowerAvailable&&bypassed)submit(id,"FX_SLOT_POWER",!*bypassed,i,true);
+                    }else if(onFxSlot)onFxSlot(id,i,instance,e.mods.isPopupMenu());
                     return;
                 }
                 slots.removeFromTop(2);
             }
         }
+        if(!e.mods.isLeftButtonDown())return;
+        selectChannel(channel.id);
         if(fold.wire&&channel.role!="MAIN"&&onWireGesture&&jack(true).getDistanceFrom(e.position)<=12.f){
             drag=Drag::wire;onWireGesture(channel.id,WireGesturePhase::begin,bankPoint(e.position));return;
         }
@@ -366,7 +375,7 @@ public:
     std::function<void(juce::var)> onIntent;
     void acceptSnapshot(const juce::var& s){
         auto p=MixerProjection::read(s);
-        if(!p){cancelWireDraft();projection={};gate.invalidate();queue.clear();freshReceipt=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
+        if(!p){cancelWireDraft();projection={};gate.invalidate();editor.invalidate();queue.clear();freshReceipt=false;selection=sof=selectedEdge=0;layoutDirty=true;rebind();return;}
         freshReceipt=false;lastSnapshot=now();
         if(activeWire&&(activeWire->context.epoch!=p->epoch||activeWire->context.workspace!=p->workspace||activeWire->context.roster!=p->roster||activeWire->context.revision!=p->revision||!p->admitted))cancelWireDraft();
         if(!p->admitted)queue.clear();
@@ -376,7 +385,7 @@ public:
         const auto pending=gate.pending;
         const auto removed=pending&&pending->op=="WIRE_REMOVE"?layer.visualFor(pending->edge):std::nullopt;
         if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||(selection&&!p->find(selection))){selection=0;page=0;sof=0;selectedEdge=0;layoutDirty=true;queue.clear();}
-        gate.observe(*p,now());
+        gate.observe(*p,now());editor.observe(*p,now());
         const bool completed=pending&&!gate.pending&&gate.status=="Accepted";
         projection=std::move(*p);
         if(selectedEdge&&!std::any_of(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.id==selectedEdge&&!e.primary;})){selectedEdge=0;sof=0;}
@@ -388,6 +397,7 @@ public:
         drainScalar();
     }
     bool acceptAck(const juce::var& a){
+        if(editor.acceptAck(a)){repaint(0,0,getWidth(),commandHeight);return true;}
         if(!gate.acceptAck(a))return false;
         freshReceipt=true;return true;
     }
@@ -439,12 +449,12 @@ public:
             g.drawText(r==Row::identity?"CH":r==Row::pan?"○":r==Row::keys?"MSC":r==Row::fader?"dB":"■",cell,juce::Justification::centred);
         }
         g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(12.f));
-        g.drawText(projection.admitted?"Native mixer qualification - "+gate.status:"No admitted ChannelId graph - read-only",getLocalBounds().removeFromTop(commandHeight).withTrimmedLeft(500),juce::Justification::centredLeft,true);
+        g.drawText(projection.admitted?"Native mixer qualification - "+(editor.pending||gate.status.isEmpty()?editor.status:gate.status)+(editor.status.isNotEmpty()&&!editor.pending&&gate.status.isNotEmpty()?" | "+editor.status:juce::String{}):"No admitted ChannelId graph - read-only",getLocalBounds().removeFromTop(commandHeight).withTrimmedLeft(500),juce::Justification::centredLeft,true);
         g.drawText("Qualification only - routing/FX editing and safety controls remain in approved console",getLocalBounds().removeFromBottom(statusHeight).reduced(4,1),juce::Justification::centredLeft,true);
     }
-    void visibilityChanged()override{if(!isShowing()){cancelWireDraft();stopTimer();gate.invalidate();queue.clear();freshReceipt=false;}}
+    void visibilityChanged()override{if(!isShowing()){cancelWireDraft();stopTimer();gate.invalidate();editor.invalidate();queue.clear();freshReceipt=false;}}
 private:
-    HardwareArtwork art;MixerProjection projection;MixerIntentGate gate;ScalarGestureQueue queue;
+    HardwareArtwork art;MixerProjection projection;MixerIntentGate gate;FxEditorIntent editor;ScalarGestureQueue queue;
     static constexpr int commandHeight=42;
     static constexpr int statusHeight=20;
     static constexpr int chromeHeight=commandHeight+statusHeight;
@@ -535,6 +545,35 @@ private:
     }
     MenuContext menuContext()const{return {projection.epoch,projection.revision,projection.roster,projection.workspace};}
     bool matches(MenuContext c)const{return isShowing()&&projection.admitted&&!gate.pending&&c.epoch==projection.epoch&&c.revision==projection.revision&&c.roster==projection.roster&&c.workspace==projection.workspace;}
+    void openFxEditor(std::uint64_t id,std::size_t slot,const juce::String& instance){
+        if(!onIntent||!projection.admitted||now()-lastSnapshot>2500||
+           (gate.pending&&MixerIntentGate::structural(gate.pending->op)))return;
+        auto request=editor.begin(projection,id,slot,instance,now());
+        if(request.isObject()){repaint(0,0,getWidth(),commandHeight);auto callback=onIntent;callback(request);}
+    }
+    void showFxSlot(std::uint64_t id,std::size_t slot,juce::String instance,bool popup){
+        const auto* c=projection.find(id);
+        if(!c||slot>=c->effects.size()||c->effects[slot].instance!=instance)return;
+        if(!popup){openFxEditor(id,slot,instance);return;}
+        if(!projection.admitted)return;
+        juce::PopupMenu menu;
+        menu.addItem(1,"Open editor",!editor.pending);
+        const bool moving=projection.allows(*c,"MOVE_INSERT")&&!gate.pending&&!queue.size();
+        menu.addItem(2,"Move up",moving&&slot>0);
+        menu.addItem(3,"Move down",moving&&slot+1<c->effects.size());
+        menu.addSeparator();
+        menu.addItem(4,"Remove FX",projection.allows(*c,"REMOVE_INSERT")&&!gate.pending&&!queue.size());
+        const auto context=menuContext();juce::Component::SafePointer<NativeMixerBank> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),[safe,context,id,slot,instance](int n){
+            if(!safe||!safe->matches(context))return;
+            const auto* current=safe->projection.find(id);
+            if(!current||slot>=current->effects.size()||current->effects[slot].instance!=instance)return;
+            if(n==1)safe->openFxEditor(id,slot,instance);
+            else if(n==2&&slot>0)safe->send(id,"MOVE_INSERT",int(slot-1),slot);
+            else if(n==3&&slot+1<current->effects.size())safe->send(id,"MOVE_INSERT",int(slot+1),slot);
+            else if(n==4)safe->send(id,"REMOVE_INSERT",instance,slot);
+        });
+    }
     void showOutMenu(std::uint64_t id){
         auto* source=projection.find(id);
         if(!source||gate.pending||queue.size()||!projection.allows(*source,"APPLY_WIRE_TRANSACTION"))return;
@@ -599,13 +638,15 @@ private:
             auto s=std::make_unique<NativeMixerStrip>(art,[this](auto id,const auto& op,auto v,auto edge,bool final){send(id,op,v,edge,final);},[this](auto id){select(id);});
             s->onWireMenu=[this](auto id){showConnectMenu(id);};
             s->onOutMenu=[this](auto id){showOutMenu(id);};
+            s->onFxSlot=[this](auto id,auto slot,auto instance,auto popup){showFxSlot(id,slot,instance,popup);};
             s->onWireGesture=[this](auto id,auto phase,auto point){wireGesture(id,phase,point);};
             addAndMakeVisible(*s);strips.push_back(std::move(s));
         }
-        for(i=0;i<strips.size();++i)strips[i]->bind(projection,*visible[i],gate.pending&&MixerIntentGate::topology(gate.pending->op),selection==visible[i]->id,sof);
+        for(i=0;i<strips.size();++i)strips[i]->bind(projection,*visible[i],gate.pending&&MixerIntentGate::structural(gate.pending->op),selection==visible[i]->id,sof);
         sofButton.setEnabled(selectedEdge!=0);sofButton.setButtonText(sof?"SOF ON":"SOF");
         applyLayout(motion.at(now()));
-        if(paintedStatus!=gate.status){paintedStatus=gate.status;repaint(0,0,getWidth(),commandHeight);}
+        const auto statusKey=gate.status+"|"+editor.status;
+        if(paintedStatus!=statusKey){paintedStatus=statusKey;repaint(0,0,getWidth(),commandHeight);}
     }
     void applyLayout(Layout l){
         if(!layoutDirty&&paintedLayout.heights==l.heights&&paintedFold==fold)return;

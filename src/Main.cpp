@@ -2204,8 +2204,12 @@ private:
         ack->setProperty("error",error);
         ack->setProperty("instanceId",args.getProperty("instanceId",{}));
         ack->setProperty("requestId",args.getProperty("requestId",juce::var()));
+        const auto receipt=juce::var(ack.release());
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+        if(nativeMixerPilot_&&nativeMixerPilot_->ack(receipt))return;
+#endif
         if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
-            "arMixRoutingFxEditorAck",juce::var(ack.release()));
+            "arMixRoutingFxEditorAck",receipt);
         if(!opened&&args.getProperty("requestId",juce::var()).isVoid())
             emitNotice(error,true);
     }
