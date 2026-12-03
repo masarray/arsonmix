@@ -11,7 +11,7 @@
 #include <vector>
 
 namespace arsonmix::harmony_v2 {
-// Titanium V3 static PNG hardware, dynamic native controls and PCM telemetry.
+// Black Titanium V4 static PNG hardware, dynamic native controls and PCM telemetry.
 // No WebView, no audio thread UI calls, no static example meter values.
 class HarmonyV2Editor final : public juce::AudioProcessorEditor,private juce::Timer {
 public:
@@ -22,7 +22,7 @@ public:
         setOpaque(true);setResizable(false,false);
         skin_.largeKnob=loadImage("hv2_knob_pitch_png");
         skin_.compactKnob=loadImage("hv2_knob_small_png");
-        skin_.brushedCap=loadImage("hv2_brushed_cap_png");
+        skin_.brushedCap=loadImage("hv4_machined_cap_png");
         buildArtwork();
         for(std::size_t i=0;i<dials_.size();++i){
             auto& d=dials_[i];const auto index=dialIndices_[i];const auto& spec=parameterSpecs[index];
@@ -243,8 +243,8 @@ private:
             const auto r=juce::Rectangle<float>(float(x),float(y),float(w),float(h));
             const auto& im=w>100?largeKnob:compactKnob;
             drawImage(g,im,r);
-            // Reuse the actual accepted SonKu brushed-steel PNG cap; keep
-            // Harmony's shadowed chassis/socket and the recessed LED groove.
+            // V4 photographic machined titanium cap; keep Harmony's existing
+            // shadowed socket, dynamic arc and recessed LED groove.
             const float d=std::min(r.getWidth(),r.getHeight());
             drawImage(g,brushedCap,r.withSizeKeepingCentre(d*.72f,d*.72f));
             const auto centre=r.getCentre();const float radius=d*.387f;
@@ -279,7 +279,7 @@ private:
         // One baked 1040x612 PNG: all titanium panels, optical display,
         // graticule, bezel apertures and static filter/meter wells.
         // No runtime texture tiling, resampling, SVG or example PCM values.
-        back_=loadImage("hv3_chassis_png");
+        back_=loadImage("hv4_chassis_png");
         artworkReady_=back_.isValid()&&back_.getWidth()==layout::width&&back_.getHeight()==layout::height
             &&skin_.largeKnob.isValid()&&skin_.compactKnob.isValid()&&skin_.brushedCap.isValid();
     }
