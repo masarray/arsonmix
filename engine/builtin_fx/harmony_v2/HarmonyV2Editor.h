@@ -11,7 +11,7 @@
 #include <vector>
 
 namespace arsonmix::harmony_v2 {
-// Black Titanium V4 static PNG hardware, dynamic native controls and PCM telemetry.
+// Sculpted Titanium V5 static PNG hardware, dynamic native controls and PCM telemetry.
 // No WebView, no audio thread UI calls, no static example meter values.
 class HarmonyV2Editor final : public juce::AudioProcessorEditor,private juce::Timer {
 public:
@@ -279,7 +279,7 @@ private:
         // One baked 1040x612 PNG: all titanium panels, optical display,
         // graticule, bezel apertures and static filter/meter wells.
         // No runtime texture tiling, resampling, SVG or example PCM values.
-        back_=loadImage("hv4_chassis_png");
+        back_=loadImage("hv5_chassis_png");
         artworkReady_=back_.isValid()&&back_.getWidth()==layout::width&&back_.getHeight()==layout::height
             &&skin_.largeKnob.isValid()&&skin_.compactKnob.isValid()&&skin_.brushedCap.isValid();
     }
