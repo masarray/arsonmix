@@ -23,13 +23,18 @@ inline bool physicalPatchAdmitted(const MixerProjection& p,const juce::var& s){
         g.getProperty("bindingState",{})!=juce::var("NEEDS_REMAP")&&
         d.getProperty("epoch",{})==decimalText(p.epoch);
 }
+inline bool hasLogicalOutputReference(const juce::var& s,std::uint64_t id){
+    const auto refs=s.getProperty("logicalOutputRegistry",{}).getProperty("references",{});
+    if(auto* rows=refs.getArray())for(const auto& x:*rows)if(x.getProperty("channelId",{})==decimalText(id))return true;
+    return false;
+}
 inline std::vector<PhysicalChoice> physicalChoices(const MixerProjection& p,const juce::var& s,
                                                     std::uint64_t id,bool ext){
     const auto* row=p.find(id);
     if(!row||!row->known||!physicalPatchAdmitted(p,s)||
        (ext?(row->role!="INPUT"&&row->role!="GROUP"&&row->role!="FX_RETURN"):row->role!="INPUT"))return {};
     const auto d=s.getProperty("device",{});
-    if(ext&&d.getProperty("backend",{})!=juce::var("ASIO"))return {};
+    if(ext&&(d.getProperty("backend",{})!=juce::var("ASIO")||hasLogicalOutputReference(s,id)))return {};
     const auto endpoints=d.getProperty(ext?"outputEndpoints":"inputEndpoints",{});
     const auto enabled=d.getProperty(ext?"enabledOutputs":"enabledInputs",{});
     if(!endpoints.isArray()||!enabled.isArray())return {};
@@ -131,7 +136,7 @@ inline std::vector<RoutingMatrixRow> routingMatrixRows(const MixerProjection& p,
                 admitted&&routed?physicalExtLabel(s,c.id):juce::String("Unavailable")};
         row.canInput=ready&&admitted&&c.known&&c.role=="INPUT"&&device.getProperty("inputEndpoints",{}).isArray()&&device.getProperty("enabledInputs",{}).isArray();
         row.canOutput=ready&&p.allows(c,"APPLY_WIRE_TRANSACTION");
-        row.canExternal=ready&&admitted&&c.known&&routed&&device.getProperty("backend",{})==juce::var("ASIO")&&device.getProperty("outputEndpoints",{}).isArray()&&device.getProperty("enabledOutputs",{}).isArray()&&s.getProperty("physicalMainOutputs",{}).isArray()&&s.getProperty("physicalMonitorOutputs",{}).isArray();
+        row.canExternal=ready&&admitted&&c.known&&routed&&!hasLogicalOutputReference(s,c.id)&&device.getProperty("backend",{})==juce::var("ASIO")&&device.getProperty("outputEndpoints",{}).isArray()&&device.getProperty("enabledOutputs",{}).isArray()&&s.getProperty("physicalMainOutputs",{}).isArray()&&s.getProperty("physicalMonitorOutputs",{}).isArray();
         rows.push_back(std::move(row));
     }
     return rows;
@@ -182,7 +187,8 @@ public:
     struct Pending{bool monitor;BusPair pair;juce::String request;std::uint64_t epoch,workspace,revision;double started;bool ack=false;};
     std::optional<Pending> pending;juce::String status;
     juce::var begin(const MixerProjection& p,const juce::var& s,bool monitor,const BusPair& pair,const juce::var& previous,double now){
-        if(pending||previous!=busPairReadback(s,monitor))return {};
+        const auto current=busPairReadback(s,monitor);
+        if(pending||!previous.isArray()||previous.size()!=2||!current.isArray()||current.size()!=2||previous[0]!=current[0]||previous[1]!=current[1])return {};
         const auto choices=busPairs(p,s,monitor);
         if(std::find(choices.begin(),choices.end(),pair)==choices.end())return {};
         const auto id="bus-out-"+juce::Uuid().toDashedString();
@@ -211,11 +217,6 @@ public:
     }
     void invalidate(){pending.reset();status.clear();}
 };
-inline bool hasLogicalOutputReference(const juce::var& s,std::uint64_t id){
-    const auto refs=s.getProperty("logicalOutputRegistry",{}).getProperty("references",{});
-    if(auto* rows=refs.getArray())for(const auto& x:*rows)if(x.getProperty("channelId",{})==decimalText(id))return true;
-    return false;
-}
 class PhysicalPatchIntent {
 public:
     struct Pending {std::uint64_t epoch,workspace,channel;bool ext;PhysicalChoice choice;juce::String request,ticket;double started;bool ack=false;};

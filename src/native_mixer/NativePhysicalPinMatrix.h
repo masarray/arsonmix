@@ -98,7 +98,7 @@ private:
         const auto& v=rows[std::size_t(row)];const auto i=std::size_t(column-2);
         if(i>=v.cells.size()){delete existing;return nullptr;}
         auto* b=static_cast<juce::TextButton*>(existing);if(!b){b=new juce::TextButton();b->setWantsKeyboardFocus(true);}
-        const auto& c=v.cells[i];b->setButtonText(c.face.isEmpty()?"+":c.face);
+        const auto& c=v.cells[i];b->setButtonText(c.face.isEmpty()?(c.enabled?"+":"—"):c.face);
         b->setColour(juce::TextButton::buttonColourId,juce::Colour(c.face.isEmpty()?0xff11181b:0xff245466));b->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdce7eb));
         b->setEnabled(c.enabled);b->setTitle(v.name+" / "+headers[int(i)]);
         b->onClick=[safe=juce::Component::SafePointer<NativePhysicalPinMatrix>(this),anchor=juce::Component::SafePointer<juce::Component>(b),id=v.id,bus=v.bus,out=output,pin=pins[i],ep=epoch,w=workspace,r=revision,rr=roster]{

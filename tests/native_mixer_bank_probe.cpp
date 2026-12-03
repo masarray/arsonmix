@@ -117,12 +117,19 @@ int runBankProbe(int argc,char** argv){
         logical.observe(*current,live,30);check(!logical.pending&&logical.status=="Logical I/O verified","logical ADD exact accepted readback");
         q.output=true;q.format="STEREO";
         check(!logical.begin(*current,live,q,40).isObject(),"logical output edit fails closed without explicit mute proof");
+        LogicalIoDraft binding;binding.operation="BIND";binding.port="101";binding.format="MONO";binding.left=3;binding.leftName="wrong label";
+        check(!logicalEditAllowed(*current,live,binding),"logical binding requires verified exact pin identity");
+        binding.leftName="Vocal";check(logicalEditAllowed(*current,live,binding),"verified mono logical binding");
+        auto bindReq=logical.begin(*current,live,binding,50);
+        check(bindReq.isObject(),"logical binding request");
+        auto switched=*current;switched.workspace++;
+        logical.observe(switched,live,60);check(!logical.pending&&logical.status=="Logical I/O context changed","logical workspace fencing");
         root->setProperty("physicalBusPatchSupported",true);root->setProperty("physicalBusOutputObserved",true);
         root->setProperty("logicalOutputRegistry",juce::JSON::parse(R"JSON({"revision":"1","ports":[{"bound":true,"playback":"A","backend":"ASIO","left":6,"right":7}],"references":[]})JSON"));
         const auto busOptions=busPairs(*current,live,false);
         check(busOptions.size()==1&&busOptions[0].left==4&&busOptions[0].right==5,"bus remap excludes monitor and logical reservations");
         PhysicalBusIntent bus;
-        auto busReq=bus.begin(*current,live,false,busOptions[0],busPairReadback(live,false),10);
+        auto busReq=bus.begin(*current,live,false,busOptions[0],busPairReadback(live,false).clone(),10);
         check(busReq.isObject()&&busReq.getProperty("previousLeft",{})==juce::var(0)&&busReq.getProperty("confirmed",{})==juce::var(true),"bus exact previous pair and confirmation");
         auto busAck=juce::JSON::parse(R"JSON({"ok":true})JSON");busAck.getDynamicObject()->setProperty("requestId",busReq.getProperty("requestId",{}));
         check(bus.acceptAck(busAck),"bus correlated ACK");
@@ -132,6 +139,33 @@ int runBankProbe(int argc,char** argv){
         root->setProperty("physicalMainOutputs",juce::JSON::parse("[0,1]"));
         const auto pins=pinRows(*current,live,true,{0,2,4,6},true);
         check(pins.size()>=3&&pins[0].cells[0].face=="L"&&!pins[0].cells[1].enabled&&pins[0].cells[2].enabled&&!pins[0].cells[3].enabled,"physical matrix reserved pins and actual bus pair");
+        // Exercise real JUCE panels and retain runtime raster evidence.
+        {
+            NativeMixerBank bank;bank.setSize(720,866);bank.setVisible(true);
+            bank.onIntent=[](auto){};bank.acceptSnapshot(live);
+            NativeRoutingMatrix panel(bank);panel.setSize(720,440);panel.open();
+            auto activate=[](juce::Component& parent,const juce::String& label){
+                for(auto* child:parent.getChildren())if(auto* b=dynamic_cast<juce::TextButton*>(child))
+                    if(b->getButtonText()==label&&b->isVisible()){b->onClick();return true;}
+                return false;
+            };
+            auto render=[&](juce::Component& component,const char* filename){
+                auto raster=component.createComponentSnapshot(component.getLocalBounds(),true,1.f);
+                check(raster.isValid()&&raster.getWidth()==720&&raster.getHeight()==440,"native routing panel raster geometry");
+                if(argc<=1)return;
+                auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile(filename);
+                check(!file.exists()||file.deleteFile(),"stale native routing evidence");
+                juce::FileOutputStream stream(file);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(raster,stream),"native routing raster saved");
+            };
+            render(panel,"native-mixer-routing-overview.png");
+            check(activate(panel,"CROSSPOINTS"),"native crosspoint mode switch");render(panel,"native-mixer-crosspoints.png");
+            check(activate(panel,"PIN MATRIX"),"native physical matrix mode switch");render(panel,"native-mixer-pin-matrix.png");
+            panel.hide();
+            NativeLogicalIoPanel logicalPanel(bank);logicalPanel.setSize(720,440);logicalPanel.open();
+            render(logicalPanel,"native-mixer-logical-inputs.png");
+            check(activate(logicalPanel,"OUTPUTS"),"native logical output mode switch");render(logicalPanel,"native-mixer-logical-outputs.png");
+            logicalPanel.hide();
+        }
         PhysicalPatchIntent patch;
         auto req=patch.begin(*current,live,id,true,outputs[1],100);
         check(req.isObject()&&req.getProperty("confirmed",{})==juce::var(true)&&req.getProperty("channelId",{})==decimalText(id),"exact channel identity and explicit EXT intent");

@@ -547,7 +547,7 @@ public:
             [safe=juce::Component::SafePointer<NativeMixerBank>(this),target,context,monitor,previous,choices=std::move(choices)](int n){
                 if(!safe||!target||!target->isShowing()||!safe->matches(context)||!safe->routingReady()||n<=0||std::size_t(n)>choices.size())return;
                 auto request=safe->busPatch.begin(safe->projection,safe->physicalSnapshot,monitor,choices[std::size_t(n-1)],previous,now());
-                if(request.isObject()){auto callback=safe->onIntent;callback(request);}
+                if(request.isObject()){safe->physical.status.clear();auto callback=safe->onIntent;callback(request);}
             });
     }
     const MixerProjection& routingProjection()const noexcept{return projection;}
@@ -889,7 +889,7 @@ private:
                    safe->fileGate.pending||safe->editor.pending||!safe->onIntent||now()-safe->lastSnapshot>2500)return;
                 if(ext&&hasLogicalOutputReference(safe->physicalSnapshot,id))return;
                 auto request=safe->physical.begin(safe->projection,safe->physicalSnapshot,id,ext,choices[std::size_t(n-1)],now());
-                if(request.isObject()){safe->repaint(0,0,safe->getWidth(),commandHeight);auto callback=safe->onIntent;callback(request);}
+                if(request.isObject()){safe->busPatch.status.clear();safe->repaint(0,0,safe->getWidth(),commandHeight);auto callback=safe->onIntent;callback(request);}
             });
     }
     void showOutMenu(std::uint64_t id,juce::Component* anchor=nullptr){
