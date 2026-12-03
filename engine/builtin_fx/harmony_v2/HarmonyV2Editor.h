@@ -11,7 +11,7 @@
 #include <vector>
 
 namespace arsonmix::harmony_v2 {
-// Sculpted Titanium V5 static PNG hardware, dynamic native controls and PCM telemetry.
+// Precision Raster V6 static PNG hardware, dynamic native controls and PCM telemetry.
 // No WebView, no audio thread UI calls, no static example meter values.
 class HarmonyV2Editor final : public juce::AudioProcessorEditor,private juce::Timer {
 public:
@@ -192,7 +192,14 @@ private:
     }
     static void text(juce::Graphics& g,const juce::String& s,int x,int y,int w,int h,float size,
                      std::uint32_t colour=0xffc4d0d8,juce::Justification align=juce::Justification::centred,int style=juce::Font::plain){
-        g.setColour(juce::Colour(colour));g.setFont(juce::Font(juce::FontOptions(size,style)));
+        g.setFont(juce::Font(juce::FontOptions(size,style)));
+        // Engraved labels over polished metal need a dark optical separation.
+        // Draw only static label shadows; meters and digital digits stay unchanged.
+        if(y==10||y==15||y==347||y==543||y==440||y==527){
+            g.setColour(juce::Colour(0xd9000000));
+            g.drawFittedText(s,x,y+1,w,h,align,1);
+        }
+        g.setColour(juce::Colour(colour));
         g.drawFittedText(s,x,y,w,h,align,1);
     }
     static juce::String frequency(float hz){
@@ -282,7 +289,7 @@ private:
         // One baked 1040x612 PNG: all titanium panels, optical display,
         // graticule, bezel apertures and static filter/meter wells.
         // No runtime texture tiling, resampling, SVG or example PCM values.
-        back_=loadImage("hv5_chassis_png");
+        back_=loadImage("hv6_precision_chassis_png");
         artworkReady_=back_.isValid()&&back_.getWidth()==layout::width&&back_.getHeight()==layout::height
             &&skin_.largeKnob.isValid()&&skin_.compactKnob.isValid()&&skin_.brushedCap.isValid();
     }
