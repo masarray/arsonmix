@@ -4560,7 +4560,7 @@
     paintAdditionalOutput();
     refreshAdditionalInventory();
   }
-  let audioIoReturnFocus=null,startupAudioSetupPresented=false;
+  let audioIoReturnFocus=null,startupAudioSetupPresented=false,lastAudioRecoveryEpisode="0";
   let performanceView=null,performanceWindowVisible=false;
   function openPerformanceMonitor(channelId="",instanceId=""){
     const current=controller?.state()?.current;
@@ -4594,6 +4594,19 @@
     if(deviceVM.startupAudioSetupDecision(live,{presented:startupAudioSetupPresented,
        busy:deviceBusy(),blocked}))
       openNativeAudioIO(null,true);
+  }
+  function maybePresentRecoveryAudioSetup(live){
+    const episode=live?.audioRecoverySetupEpisode;
+    if(typeof episode!=="string"||! /^[1-9][0-9]*$/.test(episode)||
+       episode===lastAudioRecoveryEpisode||deviceBusy()||document.visibilityState==="hidden")return;
+    // An already-open setup satisfies this episode. Never reset its draft
+    // or re-enumerate while the operator is choosing a replacement endpoint.
+    if(devicePanel&&!devicePanel.hidden){lastAudioRecoveryEpisode=episode;return;}
+    const blocked=[...document.querySelectorAll('[aria-modal="true"],dialog[open]')].some(el=>
+      !el.hidden&&el.getClientRects().length>0&&getComputedStyle(el).visibility!=="hidden");
+    if(blocked)return;
+    lastAudioRecoveryEpisode=episode;
+    openNativeAudioIO(null,false,true);
   }
   function closeNativeAudioIO(){
     if(!devicePanel||devicePanel.hidden)return;
@@ -4666,7 +4679,7 @@
 
     if(!deviceBusy())apply.textContent=page==="pins"?"Apply pins":"Apply device";
   }
-  function openNativeAudioIO(trigger=null,startup=false){
+  function openNativeAudioIO(trigger=null,startup=false,recovery=false){
     if(!devicePanel){
       const style=document.createElement("style");
       style.textContent=`
@@ -4861,6 +4874,10 @@
             choose playback and optional recording, then Apply device.
             Review Hardware Pins, assign channels in Inputs and destinations in Outputs.
             You can close this setup and edit the mixer offline.
+          </div>
+          <div class="armix-device-note" data-audio-recovery-guide hidden role="status">
+            <strong>Audio device needs attention</strong> · Choose an available interface or playback device, then Apply.
+            Your mixer settings are retained. You can close this window while automatic recovery continues.
           </div>
           <label>Audio driver<select data-audio-field="backend"></select></label>
           <label>Recording / input<select data-audio-field="capture"></select></label>
@@ -5069,6 +5086,7 @@
     devicePanel.hidden=false;
     if(opening){
       devicePanel.querySelector("[data-audio-startup-guide]").hidden=!startup;
+      devicePanel.querySelector("[data-audio-recovery-guide]").hidden=!recovery;
       devicePanel.querySelector("[data-audio-close]").focus({preventScroll:true});
     }
     if(!startupAudioSetupPresented){
@@ -6805,6 +6823,7 @@
     });
     backend.addEventListener("arMixStatus", live=>{
       maybePresentStartupAudioSetup(live);
+      maybePresentRecoveryAudioSetup(live);
       const previous=protocol.secondaryOutputView(hardware,extraLive);
       extraLive=live;++extraStatusSerial;
       settleAdditionalOutput(live);
