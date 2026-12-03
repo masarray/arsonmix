@@ -34,7 +34,7 @@ public:
     }
     ~NativeMixerSurface()override{viewport.setViewedComponent(nullptr);}
     void resized()override{viewport.setBounds(getLocalBounds());layoutViewport();matrix.setBounds(getLocalBounds().withSizeKeepingCentre(juce::jmin(720,getWidth()),juce::jmin(440,getHeight())));logicalPanel.setBounds(matrix.getBounds());}
-    void snapshot(const juce::var& s){if(isShowing()){bank.acceptSnapshot(s);matrix.refresh();logicalPanel.refresh();}}
+    void snapshot(const juce::var& s){if(isShowing()){bank.acceptSnapshot(s);}}
     void openRouting(){if(isShowing()){logicalPanel.hide();matrix.open();}}
     void openLogical(){if(isShowing()){matrix.hide();logicalPanel.open();}}
     void closeRouting(){matrix.hide();logicalPanel.hide();}

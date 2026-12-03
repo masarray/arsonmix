@@ -19,9 +19,10 @@ public:
         addAndMakeVisible(confirm);confirm.setColour(juce::ToggleButton::textColourId,juce::Colour(0xffdce7eb));
         input.onClick=[this]{side(false);};output.onClick=[this]{side(true);};
         close.onClick=[this]{hide();};
-        ports.onChange=[this]{loadPort();update();};format.onChange=[this]{update();};
-        left.onChange=right.onChange=channel.onChange=destination.onChange=[this]{update();};
-        name.onTextChange=[this]{update();};confirm.onClick=[this]{update();};
+        const auto changed=[this]{confirm.setToggleState(false,juce::dontSendNotification);update();};
+        ports.onChange=[this]{loadPort();update();};format.onChange=changed;
+        left.onChange=right.onChange=channel.onChange=destination.onChange=changed;
+        name.onTextChange=changed;confirm.onClick=[this]{update();};
         add.onClick=[this]{submit("ADD");};rename.onClick=[this]{submit("RENAME");};remove.onClick=[this]{submit("REMOVE");};
         bind.onClick=[this]{submit("BIND");};unbind.onClick=[this]{submit("UNBIND");};assign.onClick=[this]{submit("ASSIGN");};clear.onClick=[this]{submit("CLEAR");};
         primary.onClick=[this]{cross(true);};send.onClick=[this]{cross(false);};
@@ -45,13 +46,16 @@ public:
             ports.addItem("New logical port",1);ports.setSelectedId(1,juce::dontSendNotification);
             if(auto* list=reg.getProperty("ports",{}).getArray())for(const auto& x:*list){
                 const auto id=decimalId(x.getProperty("id",{}));if(!id)continue;
-                portIds.push_back(decimalText(*id));ports.addItem(x.getProperty("name",{}).toString()+" · "+x.getProperty("format",{}).toString(),int(portIds.size())+1);
+                int used=0;bool remap=false;
+                if(auto* refs=reg.getProperty("references",{}).getArray())for(const auto& ref:*refs)
+                    if(ref.getProperty("portId",{})==decimalText(*id)){++used;remap|=ref.getProperty("state",{})==juce::var("NEEDS_REMAP");}
+                portIds.push_back(decimalText(*id));ports.addItem(x.getProperty("name",{}).toString()+" · "+x.getProperty("format",{}).toString()+" · "+juce::String(used)+" used"+(remap?" · REMAP":""),int(portIds.size())+1);
             }
             format.addItem("Mono",1);format.addItem("Stereo",2);format.setSelectedId(isOutput?2:1,juce::dontSendNotification);
             const auto enabled=d.getProperty(isOutput?"enabledOutputs":"enabledInputs",{}),pins=d.getProperty(isOutput?"outputEndpoints":"inputEndpoints",{});
             left.addItem("Unselected",1);right.addItem("Unselected",1);
             if(enabled.isArray()&&pins.isArray())for(const auto& x:*pins.getArray()){
-                const auto n=x.getProperty("port",{}),label=x.getProperty("label",{}).toString();
+                const auto n=x.getProperty("port",{});const auto label=x.getProperty("label",{}).toString();
                 if(!n.isInt()||int(n)<0||int(n)>=64||!enabled.getArray()->contains(n)||x.getProperty("active",{})!=juce::var(true)||label.isEmpty())continue;
                 pinIds.push_back(int(n));pinLabels.push_back(label);auto title=juce::String(int(n)+1)+" · "+label;
                 left.addItem(title,int(pinIds.size())+1);right.addItem(title,int(pinIds.size())+1);
@@ -60,7 +64,15 @@ public:
                 if(c.role!="MONITOR"){
                     destinationIds.push_back(decimalText(c.id));destination.addItem(c.name,int(destinationIds.size()));
                 }
-                if(isOutput||c.role=="INPUT"){channelIds.push_back(decimalText(c.id));channel.addItem(c.name,int(channelIds.size()));}
+                if(isOutput||c.role=="INPUT"){
+                    auto label=c.name;
+                    if(auto* refs=reg.getProperty("references",{}).getArray())for(const auto& ref:*refs)
+                        if(ref.getProperty("channelId",{})==decimalText(c.id)){
+                            auto port=logicalPort(reg,ref.getProperty("portId",{}).toString());
+                            label+=" · "+port.getProperty("name",{}).toString()+" ["+ref.getProperty("state",{}).toString()+"]";break;
+                        }
+                    channelIds.push_back(decimalText(c.id));channel.addItem(label,int(channelIds.size()));
+                }
             }
             loadPort();
         }

@@ -11662,14 +11662,10 @@ private:
                 emitNotice("Audio device is busy · try again",true);
             else if(action=="routingPhysicalBusOutput")
                 emitPhysicalBusOutputAck(args,"BUS OUTPUT: audio transaction busy");
-            else if(action=="routingLogicalInputEdit"||action=="routingLogicalOutputEdit"){
-                auto ack=std::make_unique<juce::DynamicObject>();
-                ack->setProperty("requestId",args.getProperty("requestId",{}));ack->setProperty("ok",false);
-                ack->setProperty("error","Audio configuration is finishing");
-                publishPhysicalPatchAck(action=="routingLogicalInputEdit"?"arMixLogicalInputAck":"arMixLogicalOutputAck",juce::var(ack.release()));
-            }
             else if(const auto receipt=deviceApply_.busyCommandReceipt(action,args);receipt.event){
                 if(action=="routingExternalOutput")publishPhysicalPatchAck(receipt.event,receipt.payload);
+                else if(action=="routingLogicalInputEdit"||action=="routingLogicalOutputEdit")
+                    publishPhysicalPatchAck(receipt.event,receipt.payload);
                 else if(browser_.loaded)
                     browser_.emitEventIfBrowserIsVisible(receipt.event,receipt.payload);
             }

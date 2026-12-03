@@ -542,6 +542,7 @@ public:
         const auto* source=projection.find(from);const auto* dest=projection.find(to);
         if(!source||!dest||from==to||!projection.allows(*source,"APPLY_WIRE_TRANSACTION"))return;
         if(primary){
+            if(dest->role=="MONITOR")return;
             if(source->out!=to){send(from,"WIRE_ROUTE_ONLY",decimalText(to),0);return;}
             for(const auto& e:projection.edges)if(e.from==from&&e.to==to&&e.primary&&e.enabled){send(from,"WIRE_CLEAR_PRIMARY",{},e.id);return;}
         }else if(dest->role!="MAIN"&&dest->role!="MONITOR"){

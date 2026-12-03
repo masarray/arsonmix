@@ -142,6 +142,10 @@ int runBankProbe(int argc,char** argv){
     check(p->globalFxBypassed==false&&p->allows(*p->find(p->main),"FX_RACK_POWER"),"canonical MAIN FX power admission");
     check(fxPowerFace(false,false,false)==FxPowerFace::on&&fxPowerFace(false,true,false)==FxPowerFace::rackOff&&fxPowerFace(true,false,false)==FxPowerFace::rackOff&&fxPowerFace(false,false,true)==FxPowerFace::off&&fxPowerFace({},false,false)==FxPowerFace::unknown,"effective power state distinct from local slot preference");
     check(p->main==UINT64_MAX&&p->channels[0].id==9007199254740993ULL,"uint64 identity");
+    const auto cross=crosspointRows(*p,{p->channels[0].id,p->channels[1].id,p->main},true);
+    check(cross.size()==2&&cross[0].cells[0]==CrosspointFace::unavailable&&cross[0].cells[1]==CrosspointFace::sendOn&&cross[0].cells[2]==CrosspointFace::empty,"crosspoint exact identities and accepted sends");
+    const auto disabledCross=crosspointRows(*p,{p->channels[1].id},false);
+    check(disabledCross[0].cells[0]==CrosspointFace::sendOn&&disabledCross[1].cells[0]==CrosspointFace::unavailable,"pending crosspoint preserves accepted face");
     check(std::abs(p->channels[0].peakL+6.0206f)<.001f,"linear meter conversion");
     {
         auto power = *p;
