@@ -4350,6 +4350,12 @@ private:
 #endif
         if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixConsoleAck",ack);
     }
+    void deliverNativeFxPowerAck(const juce::var& ack) {
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+        if (nativeMixerPilot_ && nativeMixerPilot_->ack(ack)) return;
+#endif
+        if (browser_.loaded) browser_.emitEventIfBrowserIsVisible("arMixNativeFxPowerAck", ack);
+    }
     void emitApprovedNativeSnapshot()
     {
         if (consoleSubscribed_ && browser_.loaded){
@@ -11807,14 +11813,13 @@ private:
                 browser_.emitEventIfBrowserIsVisible(
                     "arMixGlobalFxAck",juce::var(ack.release()));
             }
-            if((action=="routingNativeFxRackBypass" ||
-                action=="routingNativeFxInsertBypass") && browser_.loaded) {
+            if(action=="routingNativeFxRackBypass" ||
+               action=="routingNativeFxInsertBypass") {
                 auto ack=std::make_unique<juce::DynamicObject>();
                 ack->setProperty("requestId",args.getProperty("requestId",{}));
                 ack->setProperty("ok",false);
                 ack->setProperty("error",reason);
-                browser_.emitEventIfBrowserIsVisible(
-                    "arMixNativeFxPowerAck",juce::var(ack.release()));
+                deliverNativeFxPowerAck(juce::var(ack.release()));
             }
             return emitNotice(reason,true);
         }
@@ -13597,8 +13602,7 @@ private:
             ack->setProperty("bypassed",value);
             ack->setProperty("error",applied?juce::String():
                 "Native FX power rejected: stale device/revision, Show busy or instance mismatch");
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
-                "arMixNativeFxPowerAck",juce::var(ack.release()));
+            deliverNativeFxPowerAck(juce::var(ack.release()));
             if(applied) {
                 synchronizeOpenImmerSIBPower();
                 // A native slot/rack ACK is not enough to repaint the

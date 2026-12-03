@@ -14,12 +14,18 @@ public:
     NativeMixerStrip(const HardwareArtwork& a,Submit fn,std::function<void(std::uint64_t)> select):
         art(a),submit(std::move(fn)),selectChannel(std::move(select)),fader(a),
         mute(a,KeyKind::mute,"Mute"),solo(a,KeyKind::solo,"Solo"),pfl(a,KeyKind::pfl,"PFL"){
-        for(auto* c:std::array<juce::Component*,4>{&fader,&mute,&solo,&pfl})addAndMakeVisible(*c);
+        for(auto* c:std::array<juce::Component*,5>{&fader,&mute,&solo,&pfl,&rackPower})addAndMakeVisible(*c);
         fader.onIntent=[this](FaderIntent i){submit(i.channel,i.edge?"SET_WIRE_GAIN":"SET_FADER",double(i.db),i.edge,i.final);};
         mute.onClick=[this]{submit(channel.id,"SET_MUTE",!channel.mute,0,true);};
         solo.onClick=[this]{submit(channel.id,"SET_SOLO",!channel.solo,0,true);};
         pfl.onClick=[this]{submit(channel.id,"SET_PFL",!pflRequested,0,true);};
         pfl.setIntentAvailable(false);
+        rackPower.setTitle("FX rack power");
+        rackPower.setToggleable(true);
+        rackPower.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff2f6563));
+        rackPower.onClick = [this] {
+            if (channel.rackBypassed) submit(channel.id, "FX_RACK_POWER", !*channel.rackBypassed, 0, true);
+        };
         setOpaque(true);
     }
     void bind(const MixerProjection& p,const ChannelView& c,bool busy,bool selected,std::uint64_t sof){
@@ -31,7 +37,7 @@ public:
         if(channel.id!=c.id||panEnabled!=nextPan||gainEnabled!=nextGain||wireGainEnabled!=nextWireGain)drag=Drag::none;
         const bool changed=channel.id!=c.id||channel.name!=c.name||channel.source!=c.source||channel.effects!=c.effects||
             channel.pan!=c.pan||channel.inputGain!=c.inputGain||channel.wireGain!=c.wireGain||channel.role!=c.role||channel.color!=c.color||
-            channel.stereo!=c.stereo||outName!=nextOut||chosen!=selected;
+            channel.stereo!=c.stereo||channel.rackBypassed!=c.rackBypassed||outName!=nextOut||chosen!=selected;
         const bool mainChanged=channel.role!=c.role;
         // Telemetry is consumed directly by the fader. Do not allocate a
         // second rack/string-array copy for an unchanged meter-only frame.
@@ -55,6 +61,9 @@ public:
         pflRequested=p.pflAvailable&&p.pflRequested==c.id;
         pfl.setAcceptedFace(p.pflAvailable&&p.pflApplied==c.id?KeyFace::on:KeyFace::off);
         pfl.setIntentAvailable(!busy&&p.allows(c,"SET_PFL"));
+        fxPowerAvailable = !busy && p.allows(c, "FX_RACK_POWER");
+        rackPower.setEnabled(fxPowerAvailable);
+        rackPower.setToggleState(c.rackBypassed == false, juce::dontSendNotification);
         if(changed)repaint();
     }
     std::function<void(std::uint64_t)> onWireMenu,onOutMenu;
@@ -80,6 +89,9 @@ public:
             solo.setBounds(r.removeFromLeft(w));r.removeFromLeft(4);pfl.setBounds(r);
         }
         fader.setBounds(row(Row::fader).withTrimmedRight(1));
+        const auto effects = row(Row::effects);
+        rackPower.setVisible(fold.effects && fold.view == ProcessingView::effects && effects.getHeight() >= 30);
+        rackPower.setBounds(effects.reduced(7, 7).removeFromTop(18).removeFromRight(24));
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff272a2d));g.setFont(juce::FontOptions(11.f));
@@ -110,7 +122,7 @@ public:
         g.drawText(fold.view==ProcessingView::gain?"GAIN":"FX RACK",fxHeader,juce::Justification::centredLeft);
         if(fold.effects&&fold.view==ProcessingView::effects){
             g.setFont(juce::FontOptions(10.f));g.setColour(juce::Colour(0xffa1b2bd));
-            g.drawText(juce::String(channel.effects.size())+"/8",fxHeader.removeFromRight(30),juce::Justification::centredRight);
+            g.drawText(juce::String(channel.effects.size())+"/8",fxHeader.withTrimmedRight(29).removeFromRight(30),juce::Justification::centredRight);
         }
         g.setFont(juce::FontOptions(11.f));
         if(fold.effects&&fx.getHeight()>0){
@@ -119,10 +131,19 @@ public:
             if(fold.view==ProcessingView::effects){
                 g.setColour(juce::Colour(0xff111315));g.fillRect(fx);
                 auto slots=fx.reduced(2,2);
-                for(auto& name:channel.effects){
-                    if(slots.getHeight()<30)break;auto r=slots.removeFromTop(30);
+                for (const auto& insert : channel.effects) {
+                    if (slots.getHeight() < 30) break;
+                    auto r = slots.removeFromTop(30);
                     art.drawFaderMetal(g,r);g.setColour(juce::Colour(0xff555b60));g.drawRoundedRectangle(r.toFloat().reduced(.5f),2,1);
-                    g.setColour(juce::Colour(0xffe1ebee));g.drawText(name,r.reduced(7),juce::Justification::centredLeft,true);slots.removeFromTop(2);
+                    auto label = r.reduced(5, 0);
+                    const auto power = label.removeFromLeft(18);
+                    if (insert.bypassed) {
+                        g.setColour(*insert.bypassed ? juce::Colour(0xff5d6b71) : juce::Colour(0xff91d0cc));
+                        g.fillEllipse(power.toFloat().withSizeKeepingCentre(6, 6));
+                    }
+                    g.setColour(insert.bypassed == true ? juce::Colour(0xffa4adb0) : juce::Colour(0xffe1ebee));
+                    g.drawText(insert.name,label,juce::Justification::centredLeft,true);
+                    slots.removeFromTop(2);
                 }
                 if(channel.effects.size()<8&&slots.getHeight()>=30){
                     auto r=slots.removeFromTop(30);g.setColour(juce::Colour(0xff1b1e20));g.fillRect(r);
@@ -154,6 +175,19 @@ public:
         }
         if(!e.mods.isLeftButtonDown())return;
         selectChannel(channel.id);
+        if (fxPowerAvailable && fold.effects && fold.view == ProcessingView::effects) {
+            auto slots = row(Row::effects).reduced(6, 5).withTrimmedTop(27);
+            const auto point = e.getPosition();
+            for (std::size_t i = 0; i < channel.effects.size() && slots.getHeight() >= 30; ++i) {
+                const auto hit = slots.removeFromTop(30).removeFromLeft(25);
+                const auto& insert = channel.effects[i];
+                if (hit.contains(point) && insert.bypassed && insert.instance.isNotEmpty()) {
+                    submit(channel.id, "FX_SLOT_POWER", !*insert.bypassed, i, true);
+                    return;
+                }
+                slots.removeFromTop(2);
+            }
+        }
         if(fold.wire&&channel.role!="MAIN"&&onWireGesture&&jack(true).getDistanceFrom(e.position)<=12.f){
             drag=Drag::wire;onWireGesture(channel.id,WireGesturePhase::begin,bankPoint(e.position));return;
         }
@@ -191,6 +225,8 @@ private:
     enum class Drag{none,pan,gain,wire};Drag drag=Drag::none;
     const HardwareArtwork& art;Submit submit;std::function<void(std::uint64_t)> selectChannel;
     NativeFaderPanel fader;HardwareKey mute,solo,pfl;
+    juce::TextButton rackPower{"FX"};
+    bool fxPowerAvailable = false;
     ChannelView channel;juce::String outName;Layout layout;FoldState fold;
     bool pflRequested=false;
     bool chosen=false,panEnabled=false,gainEnabled=false,wireGainEnabled=false,armed=false,latched=false;

@@ -10,10 +10,43 @@ using namespace armix::native_mixer;
 static void check(bool ok,const char* message){if(!ok){std::cerr<<message<<"\n";std::exit(1);}}
 int runBankProbe(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
-    const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"inserts":[{"name":"Parametric EQ"}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
+    const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
     auto p=MixerProjection::read(snapshot);check(p.has_value(),"canonical fixture");
     check(p->main==UINT64_MAX&&p->channels[0].id==9007199254740993ULL,"uint64 identity");
     check(std::abs(p->channels[0].peakL+6.0206f)<.001f,"linear meter conversion");
+    {
+        auto power = *p;
+        auto& row = power.channels.front();
+        MixerIntentGate fx;
+        auto request = fx.begin(power, row.id, "FX_SLOT_POWER", true, 0, 0);
+        check(request.getProperty("insertId", {}).toString() == "exact-test-lease"
+              && request.getProperty("action", {}).toString() == "routingNativeFxInsertBypass",
+              "slot power uses installed instance, not catalog");
+        const auto receipt = [](const juce::var& command) {
+            auto accepted = std::make_unique<juce::DynamicObject>();
+            accepted->setProperty("requestId", command.getProperty("requestId", {}));
+            accepted->setProperty("channelId", command.getProperty("channelId", {}));
+            accepted->setProperty("bypassed", command.getProperty("value", {}));
+            accepted->setProperty("ok", true);
+            return juce::var(accepted.release());
+        };
+        check(fx.acceptAck(receipt(request)), "slot power receipt consumed");
+        fx.observe(power, 1);
+        check(fx.pending.has_value(), "slot waits for installed readback");
+        row.effects.front().instance = "replacement-test-lease";
+        row.effects.front().bypassed = true;
+        fx.observe(power, 2);
+        check(!fx.pending && fx.status == "FX insert changed", "replacement cannot settle old power");
+        auto rack = fx.begin(power, row.id, "FX_RACK_POWER", true, 3);
+        check(rack.getProperty("action", {}).toString() == "routingNativeFxRackBypass"
+              && fx.acceptAck(receipt(rack)), "rack power uses canonical rack handler");
+        fx.observe(power, 4);
+        check(fx.pending.has_value(), "rack waits for accepted state");
+        row.rackBypassed = true;
+        fx.observe(power, 5);
+        check(!fx.pending && fx.status == "Accepted", "rack settles without changing slot authority");
+        check(!fx.begin(power, row.id, "FX_SLOT_POWER", false, 6, 8).isObject(), "invalid slot unavailable");
+    }
     MixerIntentGate gate;auto r=gate.begin(*p,p->channels[0].id,"SET_FADER",-3.,1);
     check(r.isObject()&&r.getProperty("targetChannelId","").toString()=="9007199254740993","exact intent identity");
     check(!gate.begin(*p,p->main,"SET_FADER",0.,1).isObject(),"pending fenced");
