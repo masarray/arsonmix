@@ -35,6 +35,24 @@ int runBankProbe(int argc,char** argv){
     p->edges.push_back(edge);
     check(gate.begin(*p,edge.from,"SET_SEND_ENABLED",false,11,edge.id).isObject(),"send OFF does not delete wire");
     gate.invalidate();
+    // Actual MAIN/PFL transport identity and subsequent receipt settlement.
+    p->mainAvailable=true;p->legacyRevision=3;
+    auto master=gate.begin(*p,p->main,"SET_FADER",-2.,12);
+    check(master.getProperty("action","").toString()=="routingM4Control"&&master.getProperty("parameter","").toString()=="masterGain","MAIN uses physical host gateway");
+    auto masterAck=std::make_unique<juce::DynamicObject>();masterAck->setProperty("requestId",master.getProperty("requestId",{}));masterAck->setProperty("ok",true);
+    masterAck->setProperty("channel",-1);masterAck->setProperty("parameter","masterGain");masterAck->setProperty("deviceEpoch",decimalText(p->epoch));masterAck->setProperty("routingRevision","3");
+    check(gate.acceptAck(juce::var(masterAck.release()))&&gate.pending,"MAIN ACK waits for readback");
+    gate.observe(*p,13);check(gate.pending.has_value(),"MAIN old value");
+    for(auto& c:p->channels)if(c.id==p->main)c.db=-2;
+    gate.observe(*p,14);check(!gate.pending&&gate.status=="Accepted","MAIN accepted readback");
+    check(!gate.begin(*p,edge.from,"SET_PFL",true,15).isObject(),"PFL unavailable without monitor");
+    p->pflAvailable=true;p->pflEligible.insert(edge.from);
+    auto cue=gate.begin(*p,edge.from,"SET_PFL",true,16);
+    check(cue.getProperty("action","").toString()=="routingNativePfl","PFL uses monitor gateway");
+    auto cueAck=std::make_unique<juce::DynamicObject>();cueAck->setProperty("requestId",cue.getProperty("requestId",{}));cueAck->setProperty("ok",true);
+    check(gate.acceptAck(juce::var(cueAck.release()))&&gate.pending,"PFL ACK waits for callback");
+    p->pflRequested=edge.from;gate.observe(*p,17);check(gate.pending.has_value(),"PFL requested is not applied");
+    p->pflSettled=true;p->pflApplied=edge.from;gate.observe(*p,18);check(!gate.pending&&gate.status=="Accepted","PFL callback readback");
     NativeMixerBank bank;bank.setBounds(0,0,626,866);bank.acceptSnapshot(snapshot);
     check(bank.visibleStrips()==3,"bank and MAIN");
     if(argc>1){

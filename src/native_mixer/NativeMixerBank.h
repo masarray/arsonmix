@@ -16,6 +16,7 @@ public:
         fader.onIntent=[this](FaderIntent i){if(i.final)submit(i.channel,i.edge?"SET_WIRE_GAIN":"SET_FADER",double(i.db),i.edge);};
         mute.onClick=[this]{submit(channel.id,"SET_MUTE",!channel.mute,0);};
         solo.onClick=[this]{submit(channel.id,"SET_SOLO",!channel.solo,0);};
+        pfl.onClick=[this]{submit(channel.id,"SET_PFL",!pflRequested,0);};
         pfl.setIntentAvailable(false);
         setOpaque(true);
     }
@@ -33,7 +34,7 @@ public:
         FaderProjection v;v.channel=c.id;v.main=c.role=="MAIN";v.stereo=c.stereo;v.db=c.db;v.readable=c.known;
         v.available=!busy&&p.allows(c,"SET_FADER")&&c.db<=10;v.meterLeft=c.peakL;v.meterRight=c.peakR;
         v.accent=accent();
-        if(sof){
+        if(sof&&!v.main){
             v.available=false;v.readable=false;v.edge=0;
             for(const auto& e:p.edges)if(e.id==sof&&e.from==c.id&&e.enabled&&!e.primary){
                 v.edge=e.id;v.db=e.gain>0?float(std::max(-60.,20*std::log10(e.gain))):-60.f;
@@ -43,6 +44,9 @@ public:
         fader.setAccepted(v);
         mute.setAcceptedFace(c.mute?KeyFace::on:KeyFace::off);solo.setAcceptedFace(c.solo?KeyFace::on:KeyFace::off);
         mute.setIntentAvailable(!busy&&p.allows(c,"SET_MUTE"));solo.setIntentAvailable(!busy&&p.allows(c,"SET_SOLO"));
+        pflRequested=p.pflAvailable&&p.pflRequested==c.id;
+        pfl.setAcceptedFace(p.pflAvailable&&p.pflApplied==c.id?KeyFace::on:KeyFace::off);
+        pfl.setIntentAvailable(!busy&&p.allows(c,"SET_PFL"));
         if(changed)repaint();
     }
     std::function<void(std::uint64_t)> onWireMenu;
@@ -135,6 +139,7 @@ private:
     const HardwareArtwork& art;Submit submit;std::function<void(std::uint64_t)> selectChannel;
     NativeFaderPanel fader;HardwareKey mute,solo,pfl;
     ChannelView channel;juce::String outName;Layout layout;FoldState fold;
+    bool pflRequested=false;
     bool chosen=false,panEnabled=false,gainEnabled=false,wireGainEnabled=false,armed=false,latched=false;
     juce::Point<float> origin;float start=0,draft=0;
     juce::Rectangle<int> panBounds()const{return row(Row::pan).reduced(32,5);}

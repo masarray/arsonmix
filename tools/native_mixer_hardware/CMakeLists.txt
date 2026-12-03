@@ -42,5 +42,7 @@ add_test(NAME NativeMixerBankCanonicalProjection COMMAND ARMixNativeMixerHardwar
 if(MSVC)
   set_source_files_properties("${REPO}/tests/native_mixer_bank_probe.cpp" PROPERTIES COMPILE_OPTIONS "/we4715")
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  set_source_files_properties("${REPO}/tests/native_mixer_bank_probe.cpp" PROPERTIES COMPILE_OPTIONS "-Werror=return-type")
+  set_source_files_properties("${REPO}/tests/native_mixer_bank_probe.cpp" PROPERTIES COMPILE_OPTIONS "-Werror=return-type;-Werror=dangling-else")
+  # Compile the same probe with the legacy Win32 near macro defined, even on Linux.
+  set_source_files_properties("${REPO}/tests/native_mixer_bank_probe.cpp" PROPERTIES COMPILE_DEFINITIONS "near=")
 endif()

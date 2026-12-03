@@ -11469,6 +11469,14 @@ private:
             auto ack=std::make_unique<juce::DynamicObject>();
             ack->setProperty("requestId",request);ack->setProperty("ok",ok);
             ack->setProperty("error",ok?"":"PFL needs a verified independent MONITOR pair and prepared channel");
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+            if(nativeMixerPilot_){
+                const auto receipt=juce::var(ack.release());
+                if(nativeMixerPilot_->ack(receipt))return;
+                if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixNativePflAck",receipt);
+                return;
+            }
+#endif
             if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixNativePflAck",juce::var(ack.release()));
             // ACK acknowledges the transient selection only. The next real
             // callback/snapshot, not this command, proves the blue key state.
@@ -13271,6 +13279,14 @@ private:
             ack->setProperty("parameter",name);
             ack->setProperty("error",applied?juce::String():
                 juce::String("Stale G0 route, invalid parameter or PCM authority changed"));
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+            if(nativeMixerPilot_){
+                const auto receipt=juce::var(ack.release());
+                if(nativeMixerPilot_->ack(receipt))return;
+                if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixM4ControlAck",receipt);
+                return;
+            }
+#endif
             if(browser_.loaded)
                 browser_.emitEventIfBrowserIsVisible("arMixM4ControlAck",
                     juce::var(ack.release()));
@@ -17878,7 +17894,8 @@ private:
                     nativeMixerPilot_=std::make_unique<armix::native_mixer::NativeMixerPilotWindow>([this](juce::var request){
                         if(!nativeMixerPilot_||!nativeMixerPilot_->isVisible()||sessionLifecycleShuttingDown_||updaterProbeMode_)return;
                         cancelPhysicalLoopback();
-                        handleApprovedNativeControl(request);
+                        if(request.getProperty("action",{}).isString())onAction(request);
+                        else handleApprovedNativeControl(request);
                     });
                     nativeMixerPilot_->setVisible(true);
                 }catch(const std::exception& e){
