@@ -239,7 +239,24 @@ function controlKey(){
   xyzCapable,p83Capable,p84Capable,p85Capable,p86Capable,p87Capable,p88Capable,
   p89Capable,p90Capable,p91p92Capable,p94Capable,p95Capable,p96Capable,p97Capable,
   p98Capable,p99Capable,musicSafeStereo,p8TransparentBass,p82MultibandRoom,
-  ...rangeEdits]);
+  Boolean(drag),...rangeEdits]);
+}
+// Ordinary scalar SET/ACK/readback is not a capability or recovery transition.
+// Keep the preset label stable while the speaker gesture owns its draft.
+function presetAvailable(s){
+ return !!(p91p92Capable&&s.renderMode===9&&current&&context()&&
+  !pending?.timedOut&&!pending?.holdOrbitPhase);
+}
+function renderPresetPicker(s){
+ const presetPicker=$("skPreset");
+ const disabled=!presetAvailable(s);
+ if(presetPicker.disabled!==disabled)presetPicker.disabled=disabled;
+ // Older schemas cannot advertise the P9.9-only default scene.
+ const defaultOrbitOption=presetPicker.querySelector('option[value="orbitStage"]');
+ if(defaultOrbitOption&&defaultOrbitOption.disabled!==!p99Capable)defaultOrbitOption.disabled=!p99Capable;
+ const factoryName=p91p92Capable?
+  (!disabled&&drag?drag.presetValue:matchFactoryPreset(s,p99Capable)):"CUSTOM";
+ if(presetPicker.value!==factoryName)presetPicker.value=factoryName;
 }
 function render(){
  const s=draft;
@@ -254,14 +271,7 @@ function render(){
  // Header identity is always authoritative, including v2 native, reconnect
  // and logical sessions. A missing capability must never unlock presets.
  syncPower();
- const presetPicker=$("skPreset");
- presetPicker.disabled=!p91p92Capable || s.renderMode!==9 || !current || Boolean(pending);
- // A saved P9.8 session may match the visible numbers but lacks P9.9
- // room coupling. Don't claim this P9.9 preset exists on that engine.
- const defaultOrbitOption=presetPicker.querySelector('option[value="orbitStage"]');
- if(defaultOrbitOption)defaultOrbitOption.disabled=!p99Capable;
- const factoryName=p91p92Capable?matchFactoryPreset(s,p99Capable):"CUSTOM";
- if(presetPicker.value!==factoryName)presetPicker.value=factoryName;
+ renderPresetPicker(s);
 
  // Latest native renderer is the normal product experience. Preserve any
  // restored mode exactly; offer an explicit upgrade only for legacy sessions
@@ -895,7 +905,7 @@ $("skPower").addEventListener("click",()=>{
 $("skPreset").addEventListener("change",()=>{
  const picker=$("skPreset");
  const preset=factoryPresets[picker.value];
- if(!p91p92Capable||draft.renderMode!==9||!preset||pending||
+ if(!presetAvailable(draft)||!preset||drag||dialDrag||rangeEdits.size||
     (picker.value==="orbitStage"&&!p99Capable)){
   render();return;
  }
@@ -904,7 +914,9 @@ $("skPreset").addEventListener("change",()=>{
  // P9.7/v11 native MUST NOT accept speculative v12 voicing fields.
  // Venue's acoustic numbers and stage ID=0 are identical to the checkpoint.
  if(!p98Capable)delete scene.sceneVoicing;
- if(!send(scene))render();
+ // Cancel a deferred scalar before queuing a complete scene. The existing
+ // single-in-flight ACK/readback queue remains the only native SET owner.
+ if(!commitInput(scene))render();
 });
 $("skClose").addEventListener("click",()=>{stopOrbitCompositor();root.hidden=true;current=null;xyzCapable=false;p85Capable=false;p86Capable=false;p87Capable=false;p88Capable=false;p89Capable=false;p90Capable=false;p91p92Capable=false;p94Capable=false;p95Capable=false;p96Capable=false;p97Capable=false;p98Capable=false;p99Capable=false;musicSafeStereo=false;p8TransparentBass=false;p82MultibandRoom=false;
  cancelLiveTimer();pending=null;latest=null;readId="";readSentAt=0;dialDrag=null;
@@ -1047,7 +1059,7 @@ map.addEventListener("pointerdown",e=>{
  }
  const source=Number(node.dataset.index),phase=draft.moving?visualPhase:draft.startAzimuthDegrees,yaw=draft.headYawDegrees??0;
  node.focus({preventScroll:true});
- drag={source,pointer:e.pointerId,starting:{...draft},moved:false,
+ drag={source,pointer:e.pointerId,starting:{...draft},moved:false,presetValue:$("skPreset").value,
    offset:signed(angle(phase-yaw+(source?1:-1)*draft.stereoSpreadDegrees/2)-az)};
  syncVisualFrame();map.setPointerCapture?.(e.pointerId);e.preventDefault();
 });
@@ -1061,12 +1073,12 @@ map.addEventListener("pointerup",e=>{
  if(!drag||drag.pointer!==e.pointerId)return;
  const moved=drag.moved;drag=null;
  if(map.hasPointerCapture?.(e.pointerId))map.releasePointerCapture(e.pointerId);
- if(moved)commitInput({...draft});syncVisualFrame();
+ if(moved)commitInput({...draft});else renderPresetPicker(draft);syncVisualFrame();
 });
 function cancelSourceDrag(e){
  if(!drag||drag.pointer!==e.pointerId)return;
  const prior=drag.starting,moved=drag.moved;drag=null;
- if(moved)commitInput(prior);syncVisualFrame();
+ if(moved)commitInput(prior);else renderPresetPicker(draft);syncVisualFrame();
 }
 map.addEventListener("pointercancel",cancelSourceDrag);
 map.addEventListener("lostpointercapture",cancelSourceDrag);

@@ -9531,3 +9531,39 @@ test("Isolated M4 promotion requires correlated ACK and exact canonical FX readb
  const wrong=clone(snap);wrong.graph.channels[0].inserts[0].catalogId="other";
  assert.equal(settle(accepted,wrong).kind,"STALE");
 });
+
+test("SonKu preset stays stable through live speaker SET/ACK readback, but fails closed on recovery",()=>{
+ const source=read("site/preview-v2/assets/mixer-native-sonku.js");
+ const from=source.indexOf("function presetAvailable("),to=source.indexOf("function render(){",from);
+ assert.ok(from>=0&&to>from);
+ let writes=0;
+ const field=(key,initial)=>{let v=initial;return {get [key](){return v;},set [key](next){writes++;v=next;}};};
+ const picker=Object.assign(field("disabled",false),{querySelector:()=>option});
+ let selection="music";
+ Object.defineProperty(picker,"value",{get:()=>selection,set:v=>{writes++;selection=v;}});
+ const option=field("disabled",false);
+ const state={p91p92Capable:true,p99Capable:true,current:{},context:()=>({}),pending:null,drag:{presetValue:"music"},$:()=>picker,matchFactoryPreset:()=> "CUSTOM"};
+ const vm=require("node:vm");
+ vm.runInNewContext(source.slice(from,to),state);
+ for(let i=0;i<120;i++){
+  state.pending={ack:false};state.renderPresetPicker({renderMode:9});
+  state.pending={ack:true};state.renderPresetPicker({renderMode:9});
+  state.pending=null;state.renderPresetPicker({renderMode:9});
+ }
+ assert.equal(writes,0);assert.equal(picker.value,"music");assert.equal(picker.disabled,false);
+ state.drag=null;state.renderPresetPicker({renderMode:9});
+ assert.equal(picker.value,"CUSTOM");assert.equal(writes,1);
+ state.pending={holdOrbitPhase:true};state.renderPresetPicker({renderMode:9});
+ assert.equal(picker.disabled,true);
+ state.pending={timedOut:true};state.renderPresetPicker({renderMode:9});
+ assert.equal(picker.disabled,true);
+ state.pending=null;state.renderPresetPicker({renderMode:9});
+ assert.equal(picker.disabled,false);
+ state.context=()=>null;state.renderPresetPicker({renderMode:9});
+ assert.equal(picker.disabled,true);
+ state.context=()=>({});state.p99Capable=false;state.renderPresetPicker({renderMode:9});
+ assert.equal(option.disabled,true);assert.equal(picker.disabled,false);
+ state.p91p92Capable=false;state.renderPresetPicker({renderMode:9});
+ assert.equal(picker.disabled,true);
+ assert.match(source,/if\(!commitInput\(scene\)\)render\(\);/);
+});
