@@ -24,7 +24,26 @@ struct HarmonyV2EditorVisualProbe {
     }
     static bool hitRouting(HarmonyV2Editor& e){
         const std::array<juce::Component*,16> controls{{&e.dials_[0],&e.dials_[1],&e.dials_[2],&e.dials_[3],&e.dials_[4],&e.dials_[5],&e.dials_[6],&e.dials_[7],&e.preset_,&e.ab_,&e.key_,&e.scale_,&e.bypass_,&e.voice_[0],&e.voice_[1],&e.voice_[2]}};
-        for(std::size_t i=0;i<controls.size();++i){const auto r=controls[i]->getBounds();auto* hit=e.getComponentAt(r.getCentre());if(hit!=controls[i]&&(!hit||!controls[i]->isParentOf(hit)))return false;}
+        // JUCE getComponentAt() rejects an invisible root, even for offscreen
+        // snapshots. Exercise both lifecycle states without creating a desktop peer.
+        e.setVisible(false);
+        for(auto* c:controls){
+            if(e.getComponentAt(c->getBounds().getCentre())!=nullptr){
+                std::cerr<<"Hidden editor unexpectedly routes "<<c->getComponentID().toStdString()<<"\n";return false;
+            }
+        }
+        e.setVisible(true);
+        for(auto* c:controls){
+            auto* hit=e.getComponentAt(c->getBounds().getCentre());
+            if(hit!=c&&(!hit||!c->isParentOf(hit))){
+                std::cerr<<"Hit target "<<c->getComponentID().toStdString()
+                    <<" resolved to "<<(hit?hit->getComponentID().toStdString():"<null>")<<"\n";
+                return false;
+            }
+            if(!c->isVisible()||!c->isEnabled()){
+                std::cerr<<"Unavailable control "<<c->getComponentID().toStdString()<<"\n";return false;
+            }
+        }
         return true;
     }
     static bool editRouting(HarmonyV2Editor& e){
