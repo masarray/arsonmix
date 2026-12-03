@@ -32,8 +32,9 @@ int runBankProbe(int argc,char** argv){
         const auto time=juce::Time::getCurrentTime();
         const auto position=panic->getLocalBounds().getCentre().toFloat();
         const auto event=[&](juce::ModifierKeys mods){return juce::MouseEvent(source,position,mods,0,0,0,0,0,panic,panic,time,position,time,1,false);};
-        panic->mouseDown(event(juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
-        panic->mouseUp(event({}));
+        auto& panicComponent=static_cast<juce::Component&>(*panic);
+        panicComponent.mouseDown(event(juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        panicComponent.mouseUp(event({}));
         host.showNative(false);
         check(compatibility.isVisible()&&!host.nativeSurface().isVisible()&&panic->isVisible(),"explicit compatibility; panic retained");
         host.showNative(true);
