@@ -555,7 +555,13 @@ public:
     // Process each M4 VST exactly once at its target ChannelId. CPU work is
     // proportional to that node's FX rack, not every Channel in the session.
     // Call only on the native audio thread after epoch/revision graph admission.
-    void operator()(ChannelId id,float* left,float* right,int frames) const noexcept {
+    static void renderForRole(void* context,ChannelId id,float* left,float* right,
+                              int frames,ChannelRole role) noexcept {
+        (*static_cast<DynamicChannelFxLeaseBank*>(context))(id,left,right,frames,
+            role==ChannelRole::input||role==ChannelRole::group||role==ChannelRole::main);
+    }
+    void operator()(ChannelId id,float* left,float* right,int frames,
+                    bool serialFaultDry=false) const noexcept {
         if(!left||!right||left==right||frames<=0)return;
         const Row* row=find(id);
         if(external_.id.value && external_.id==id && external_.render) {
@@ -570,8 +576,8 @@ public:
                 if(route<row->duckerRoutes.size()&&row->duckerRoutes[route].slot==i){
                     const auto& s=row->duckerRoutes[route++].settings;
                     const armix::builtin_fx::AutoDuckerSelectionScope selection({s.sources.data(),s.count});
-                    row->raw[i]->render(left,right,frames,rackOff);
-                }else row->raw[i]->render(left,right,frames,rackOff);
+                    row->raw[i]->render(left,right,frames,rackOff,serialFaultDry);
+                }else row->raw[i]->render(left,right,frames,rackOff,serialFaultDry);
             }
         }
         // Post-FX / pre-fader PCM tap of the selected OTHER ChannelId.

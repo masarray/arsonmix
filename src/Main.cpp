@@ -17359,7 +17359,7 @@ private:
             runtimeFxFaultPollTick_=faultNow;
             const bool faulted=engine_.hasRuntimeFxFault();
             if(faulted&&!runtimeFxFaultNoticeSent_) {
-                diagnostics_.record("VST3_RUNTIME_FAULT_LATCHED","Affected FX path muted; replace or remove the failed instance");
+                diagnostics_.record("VST3_RUNTIME_FAULT_LATCHED","Affected FX quarantined; serial aligned dry or policy silence; replace/remove failed instance");
                 emitNotice("FX ERROR: affected insert path isolated. Remove or replace the failed FX; saved checkpoint preserved.",true);
             }
             runtimeFxFaultNoticeSent_=faulted;

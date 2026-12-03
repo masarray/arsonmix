@@ -16,6 +16,7 @@
 #include <limits>
 #include <numeric>
 #include <span>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -1508,7 +1509,12 @@ public:
             {
                 const auto post=std::span<const AutoDuckerKeyEntry>(postKeys_).subspan(lane.keyFirst,lane.keyLast-lane.keyFirst);
                 const AutoDuckerKeyScope keyScope(duckerKeys_,lane.id.value,frames,post);
-                processFx(lane.id,l,r,frames); // same adapter signature for CH1..N
+                // The prepared lane owns its role; a MOVE cannot carry an
+                // obsolete serial fallback permission into a parallel return.
+                if constexpr(std::is_nothrow_invocable_v<Fx,ChannelId,float*,float*,int,ChannelRole>)
+                    processFx(lane.id,l,r,frames,lane.role);
+                else
+                    processFx(lane.id,l,r,frames); // existing portable adapters
             }
             // PFL listens to the selected strip, including when its own
             // fader or programme gate is closed. For a bus, incoming PCM

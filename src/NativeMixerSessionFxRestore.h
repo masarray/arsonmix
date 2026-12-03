@@ -34,7 +34,8 @@ public:
     static juce::String prepareProcessor(const StoredInsert& insert,
             const armix::shows::BinaryState* state,
             juce::AudioPluginFormatManager& formats,double sampleRate,int frames,
-            std::unique_ptr<juce::AudioProcessor>& out) {
+            std::unique_ptr<juce::AudioProcessor>& out,bool* faultDryEligible=nullptr) {
+        if(faultDryEligible)*faultDryEligible=false;
         if(const auto* builtIn=armix::builtin_fx::findNativeBuiltInFx(insert.catalogId)) {
             auto processor=builtIn->prepare(sampleRate,frames,
                 state?state->bytes.getData():nullptr,
@@ -61,6 +62,7 @@ public:
         processor->prepareToPlay(sampleRate,frames);
         if(state)processor->setStateInformation(state->bytes.getData(),
             static_cast<int>(state->bytes.getSize()));
+        if(faultDryEligible)*faultDryEligible=chosen->pluginFormatName=="VST3"&&!chosen->isInstrument;
         out=std::move(processor);
         return {};
     }
@@ -128,9 +130,10 @@ public:
                         return "Missing saved VST3 state";
                     const auto& state=*found->second;
                     std::unique_ptr<juce::AudioProcessor> processor;
+                    bool faultDryEligible=false;
                     const auto error=external&&!armix::builtin_fx::findNativeBuiltInFx(insert.catalogId)?
                         (*external)(insert,state,processor):
-                        prepareProcessor(insert,&state,formats,sampleRate,frames,processor);
+                        prepareProcessor(insert,&state,formats,sampleRate,frames,processor,&faultDryEligible);
                     if(error.isNotEmpty())return error;
                     if(!processor)return "Saved FX prepared owner unavailable";
                     if(auto* native=dynamic_cast<armix::mixer::RealtimeNativeFxControl*>(processor.get());
@@ -150,7 +153,7 @@ public:
                     auto owner=std::make_shared<armix::mixer::LiveChannelFxGraph::FxInstance>(
                         std::move(processor),insert.catalogId,displayName,
                         armix::mixer::PreparedMixerBlock::hardFrameLimit,
-                        insert.instanceId);
+                        insert.instanceId,faultDryEligible);
                     owner->bypassRequested.store(insert.bypass,std::memory_order_release);
                     lane.inserts.push_back(std::move(owner));
                 }

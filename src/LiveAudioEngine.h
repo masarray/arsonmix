@@ -3181,7 +3181,8 @@ public:
             auto lease=std::make_shared<
                 armix::mixer::LiveChannelFxGraph::FxInstance>(
                 std::move(instance),catalogId,chosen->name,
-                LiveDryRoutingLab::Block::hardFrameLimit);
+                LiveDryRoutingLab::Block::hardFrameLimit,juce::String{},
+                chosen->pluginFormatName=="VST3"&&!chosen->isInstrument);
             return dryRoutingLab_.attachNativeInsert(ep,pcmRevision,
                 rosterRevision,id,catalogId,std::move(lease),true,allOutputsDisarmed());
         } catch(...) {
@@ -3246,9 +3247,10 @@ public:
                         return "Isolated rack restore requires prepared workers";
 #endif
                     std::unique_ptr<juce::AudioProcessor> processor;
+                    bool faultDryEligible=false;
                     const auto error=vendor&&external?(*external)(insert,state,processor):
                         armix::session::NativeMixerSessionFxRestore::prepareProcessor(
-                            insert,&state,formats_,rate,juce::jmax(32,frames),processor);
+                            insert,&state,formats_,rate,juce::jmax(32,frames),processor,&faultDryEligible);
                     if(error.isNotEmpty())return error;
                     if(!processor)return "FX preparation failed";
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
@@ -3259,7 +3261,8 @@ public:
                     }
 #endif
                     auto lease=std::make_shared<armix::mixer::LiveChannelFxGraph::FxInstance>(
-                        std::move(processor),fx.catalogId,fx.name,LiveDryRoutingLab::Block::hardFrameLimit);
+                        std::move(processor),fx.catalogId,fx.name,LiveDryRoutingLab::Block::hardFrameLimit,
+                        juce::String{},faultDryEligible);
                     lease->bypassRequested.store(fx.bypass,std::memory_order_release);
                     next.leases.push_back(std::move(lease)); // fresh identity, never import tokens
                 }

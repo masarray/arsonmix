@@ -3090,6 +3090,41 @@ int main(int argc,char** argv) {
         assert(healthyRaw->renderCalls==2&&left==expected&&right==expected);
         assert(!healthy->processFaulted());
     }
+    // The production role-aware bank must bypass ONLY a verified serial
+    // effect; a return remains silent even if the same owner is moved.
+    for(int latency:{0,7,47}){
+        auto p=std::make_unique<GainFx>(2.f,latency);
+        auto* raw=p.get();p->prepareToPlay(48000,32);
+        auto failed=std::make_shared<LiveChannelFxGraph::FxInstance>(
+            std::move(p),"verified-stereo-fixture","Throw",32,juce::String{},true);
+        auto q=std::make_unique<GainFx>(3.f);
+        auto* healthyRaw=q.get();q->prepareToPlay(48000,32);
+        auto healthy=std::make_shared<LiveChannelFxGraph::FxInstance>(
+            std::move(q),"healthy-fixture","Gain",32);
+        using Bank=DynamicChannelFxLeaseBank;
+        Bank::Assignment a;a.id=ChannelId{42};a.inserts={failed,healthy};
+        Bank accepted;assert(Bank::prepare(17,1,std::span(&a,1),accepted)==Bank::Fault::none);
+        armix::dsp::StereoLatencyDelay reference;assert(reference.prepare(latency));
+        std::array<float,32> l{},r{},dl{},dr{};
+        for(int block=0;block<12;++block){
+            for(int i=0;i<32;++i){
+                l[i]=float(block*32+i+1)/1000.f;r[i]=-l[i];
+                dl[i]=l[i];dr[i]=r[i];reference.process(dl[i],dr[i]);
+            }
+            if(block==3)raw->throwOnProcess=true;
+            const auto allocations=heapCalls.load(std::memory_order_relaxed);
+            Bank::renderForRole(&accepted,a.id,l.data(),r.data(),32,ChannelRole::input);
+            assert(heapCalls.load(std::memory_order_relaxed)==allocations);
+            const float gain=block<3?6.f:3.f;
+            for(int i=0;i<32;++i){assert(near(l[i],gain*dl[i]));assert(near(r[i],gain*dr[i]));}
+        }
+        assert(failed->processFaulted()&&raw->renderCalls==4&&healthyRaw->renderCalls==12);
+        assert(!failed->bypassRequested.load()&&accepted.latencySamples(a.id)==latency);
+        l.fill(.25f);r.fill(.25f);
+        Bank::renderForRole(&accepted,a.id,l.data(),r.data(),32,ChannelRole::fxReturn);
+        assert(std::all_of(l.begin(),l.end(),[](float x){return x==0.f;}));
+        assert(raw->renderCalls==4&&healthyRaw->renderCalls==13);
+    }
     // Tests above use a real JUCE AudioProcessor processing seam. Vendor
     // VST3 formats and sound quality require separate Windows hardware FAT.
 }
