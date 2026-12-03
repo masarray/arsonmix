@@ -13708,7 +13708,9 @@ private:
             if(valid){
                 acceptedControlRequests_.add(request);
                 if(acceptedControlRequests_.size()>512)acceptedControlRequests_.remove(0);
-                result=withNativeTopologyContinuity(ep,rev,false,[&]{
+                if(P::definitionOnly(edit.operation))
+                    result=engine_.editNativeLogicalInputDefinition(ep,rev,roster,logical,std::move(edit));
+                else result=withNativeTopologyContinuity(ep,rev,false,[&]{
                     return engine_.editNativeLogicalInput(ep,rev,roster,logical,std::move(edit));
                 },false,[&](const auto& gate){
                     return engine_.editNativeLogicalInput(ep,rev,roster,logical,std::move(edit),gate);

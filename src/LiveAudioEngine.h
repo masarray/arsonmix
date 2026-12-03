@@ -1941,11 +1941,13 @@ public:
            diagnosticRoute_.load(std::memory_order_acquire)!=
                armix::diagnostics::Route::normal)
             return "EXTERNAL OUT: DIRECT ASIO output is not available";
-        if(deviceManager_.getCurrentAudioDeviceType()!="ASIO")
+        if(!acceptedMixerBinding_||acceptedMixerBinding_->backend!="ASIO")
             return "EXTERNAL OUT: active audio backend must be ASIO";
         if(physicalLeft==-1&&physicalRight==-1)
             return dryRoutingLab_.setExternalOutput(channel,expectedEpoch,
                 expectedRevision,physicalLeft,physicalRight,confirmed,nullptr);
+        if(driverReadbackBlocked_||deviceManager_.getCurrentAudioDeviceType()!="ASIO")
+            return "EXTERNAL OUT: verified device readback unavailable";
         auto* device=deviceManager_.getCurrentAudioDevice();
         armix::device::JuceActivePortSnapshot pins;
         armix::device::JuceActivePortSnapshot::Fault fault{};
@@ -3685,6 +3687,8 @@ public:
         if(edit.operation==Op::clear&&dryRoutingLab_.externalLogicalOutputChannel({edit.channel}))
             return dryRoutingLab_.clearExternalLogicalOutput(ep,rev,roster,logical,edit.channel,edit.confirmed);
         const bool local=dryRoutingLab_.localLogicalOutputEdit(edit);
+        if(local&&edit.operation==Op::unbind)
+            return dryRoutingLab_.unbindLocalLogicalOutput(ep,rev,roster,logical,edit);
         const bool disarmed=allOutputsDisarmed()&&!wantsMainContinuation();
         fail.error="LOGICAL_OUTPUT_MUTE_MAIN_AND_STREAM";
         if(!disarmed&&!local)return fail;
@@ -3708,10 +3712,24 @@ public:
             return dryRoutingLab_.editNativeLogicalOutput(ep,rev,roster,logical,std::move(edit),pins,disarmed);
         }catch(...){fail.error="LOGICAL_OUTPUT_PUBLICATION_EXCEPTION";return fail;}
     }
+    LiveDryRoutingLab::NativeBusResult editNativeLogicalInputDefinition(std::uint64_t ep,std::uint64_t rev,
+            std::uint64_t roster,std::uint64_t logical,armix::session::LogicalInputProjection::Edit edit){
+        LiveDryRoutingLab::NativeBusResult fail;fail.error="LOGICAL_INPUT_STALE_OR_UNAVAILABLE";
+        if(independent_.active()||!attached_||!directFence_.permitted()||handoff_.busy()||
+           savedDirectSetup_||savedLiveSetup_||routeReconfiguring_.load(std::memory_order_acquire)||
+           fxMovePhase_.load(std::memory_order_acquire)!=0||diagnosticRoute()!=armix::diagnostics::Route::normal||
+           !acceptedMixerBinding_||!nativeLogicalEditMatches(ep,rev,roster,logical,false))return fail;
+        return dryRoutingLab_.editNativeLogicalInputDefinition(ep,rev,roster,logical,std::move(edit));
+    }
     LiveDryRoutingLab::NativeBusResult editNativeLogicalInput(std::uint64_t ep,std::uint64_t rev,
             std::uint64_t roster,std::uint64_t logical,
             armix::session::LogicalInputProjection::Edit edit,
             const std::function<bool()>& lateSecondaryGate={}) {
+        if(armix::session::LogicalInputProjection::definitionOnly(edit.operation))
+            return editNativeLogicalInputDefinition(ep,rev,roster,logical,std::move(edit));
+        if(driverReadbackBlocked_){
+            LiveDryRoutingLab::NativeBusResult fail;fail.error="LOGICAL_INPUT_DEVICE_READBACK_UNAVAILABLE";return fail;
+        }
         return editNativeInputTopology(ep,"LOGICAL_INPUT_DEVICE_UNAVAILABLE",
             "LOGICAL_INPUT_PUBLICATION_EXCEPTION",[&](const auto& beforePublish){
                 LiveDryRoutingLab::NativeBusResult fail;fail.error="LOGICAL_INPUT_DEVICE_CHANGED";

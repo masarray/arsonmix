@@ -574,13 +574,12 @@ def verify_logical_outputs(page,out):
     title="Session logical outputs"
     page.get_by_text(title,exact=True).click()
     name=page.get_by_label("Logical output name",exact=True)
-    assert name.is_visible() and name.is_disabled()
-    # Close with a real mouse click, then reopen in the same task as the
-    # native mute readback that previously made the editor disappear.
+    assert name.is_visible() and name.is_enabled()
+    # Reopen on a fresh armed snapshot; metadata and individual external
+    # destinations do not require an operator STOP.
     page.get_by_text(title,exact=True).click()
     assert not name.is_visible()
-    state["device"]["outputArmed"]=False
-    state["operatorOutputMuted"]=True
+    state["physicalBusSecondaryArmed"]=True
     toggle_then_snapshot(page,title,state)
     assert name.is_visible() and name.is_enabled()
     name.fill("Stage Amp")
@@ -621,7 +620,7 @@ def verify_logical_outputs(page,out):
     page.get_by_role("button",name="Assign to channel",exact=True).click()
     page.get_by_role("dialog",name="Logical output").get_by_role("button",name="Apply output",exact=True).click()
     assign=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingLogicalOutputEdit').at(-1)")
-    new_rev=str(int(rev)+1)
+    new_rev=rev # same PCM graph, local external target only
     emit(page,"arMixLogicalOutputAck",{"requestId":assign["requestId"],"ok":True,
         "logicalRevision":"4","graphRevision":new_rev})
     assert "Stage Amp" not in channel.locator("option[value='"+SOURCE+"']").inner_text()
@@ -637,8 +636,8 @@ def verify_logical_outputs(page,out):
     row=page.locator("[data-audio-output-grid] tbody tr").filter(has_text="CH03")
     assert row.get_by_label("CH03 assignment",exact=True).count()==0
     assert row.locator(".armix-patch-cell").nth(4).get_attribute("data-mark")=="L"
-    # A live logical disconnect must not require operator STOP. All operations
-    # that could energize a new destination remain locked while armed.
+    # Live disconnect and individual external edits remain available.
+    # MAIN/MONITOR and multi-target rebinding remain gated.
     state["device"]["outputArmed"]=True
     state["operatorOutputMuted"]=False
     state["physicalBusSecondaryArmed"]=True
@@ -660,8 +659,17 @@ def verify_logical_outputs(page,out):
         disclosure.click()
     assert channel.is_enabled()
     channel.select_option(SOURCE)
-    assert page.get_by_role("button",name="Assign to channel",exact=True).is_disabled()
+    page.get_by_label("Logical output port",exact=True).select_option(portid)
+    assert page.get_by_role("button",name="Assign to channel",exact=True).is_enabled()
+    assert page.get_by_role("button",name="Apply output pair",exact=True).is_enabled()
+    # The exact same armed UI must reject a shared-port physical rebind.
+    other=next(c["id"] for c in state["graph"]["channels"] if c["id"]!=SOURCE and c["role"]=="INPUT")
+    state["logicalOutputRegistry"]["references"].append({"channelId":other,"portId":portid,"role":"EXTERNAL","state":"RESOLVED"})
+    emit(page,"arMixConsoleSnapshot",state)
     assert page.get_by_role("button",name="Apply output pair",exact=True).is_disabled()
+    assert page.get_by_role("button",name="Unbind port",exact=True).is_disabled()
+    state["logicalOutputRegistry"]["references"].pop()
+    emit(page,"arMixConsoleSnapshot",state)
     clear=page.get_by_role("button",name="Clear logical assignment",exact=True)
     assert clear.is_enabled()
     clear.click()

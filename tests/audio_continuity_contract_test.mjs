@@ -1111,7 +1111,7 @@ test('deep Windows Show roots retain full SHA verification with bounded compact 
 
 test('logical external NONE uses one existing PCM target and never requires global STOP or inventory',()=>{
  const lab=read('src/LiveDryRoutingLab.h');
- const clear=lab.split('NativeBusResult clearExternalLogicalOutput(')[1].split('NativeBusResult editNativeLogicalOutput(')[0];
+ const clear=lab.split('NativeBusResult clearExternalLogicalOutput(')[1].split('NativeBusResult unbindLocalLogicalOutput(')[0];
  assert.match(clear,/!confirmed\|\|!nativeLogicalEditMatches\(ep,rev,roster,logical,true\)/);
  assert.match(clear,/ref\.channel==channel&&ref\.role==Role::external/);
  assert.ok(clear.indexOf('registry.clear(channel)')<clear.indexOf('nativePublisher_.setExternalOutput'));
@@ -1430,4 +1430,19 @@ test('single external logical target edits reuse existing PCM without reauthoriz
  const host=engine.split('NativeBusResult editNativeLogicalOutput(')[1].split('NativeBusResult editNativeLogicalInput(')[0];
  assert.match(host,/if\(driverReadbackBlocked_\|\|deviceManager_/);
  assert.match(host,/nativeBusPatchAwaitingCallback\(\)/);
+});
+
+test('input definitions and external local unbind never depend on driver or render admission',()=>{
+ const lab=read('src/LiveDryRoutingLab.h');
+ const definition=lab.split('NativeBusResult editNativeLogicalInputDefinition(')[1].split('NativeBusResult editNativeLogicalInput(')[0];
+ const unbind=lab.split('NativeBusResult unbindLocalLogicalOutput(')[1].split('bool localLogicalOutputEdit(')[0];
+ assert.match(definition,/P::editDefinition\(registry,edit\)/);
+ assert.match(unbind,/nativePublisher_\.setExternalOutput\(ep,rev,target,-1,-1/);
+ for(const body of [definition,unbind])assert.doesNotMatch(body,/JuceActivePortSnapshot|nativePublisher_\.commit|setOutputMuted|RealtimeRenderPermit|sleep\(/);
+ const input=main.split('if(action=="routingLogicalInputEdit")').at(-1).split('if(action=="routingLogicalOutputEdit")')[0];
+ assert.match(input,/if\(P::definitionOnly\(edit.operation\)\)[\s\S]*?editNativeLogicalInputDefinition[\s\S]*?else result=withNativeTopologyContinuity/);
+ const output=engine.split('NativeBusResult editNativeLogicalOutput(')[1].split('NativeBusResult editNativeLogicalInputDefinition(')[0];
+ assert.ok(output.indexOf('unbindLocalLogicalOutput(')<output.indexOf('JuceActivePortSnapshot'));
+ const direct=engine.split('juce::String setPhysicalExternalOutput(')[1].split('juce::String repatchDryRoutingLabChannel(')[0];
+ assert.ok(direct.indexOf('confirmed,nullptr')<direct.indexOf('driverReadbackBlocked_'));
 });

@@ -2826,6 +2826,35 @@ public:
             reply.error="NATIVE_SOURCE_PREPARE_FAILED";return reply;
         }
     }
+    // Definitions are CONTROL metadata, not a physical source transaction.
+    NativeBusResult editNativeLogicalInputDefinition(std::uint64_t ep,std::uint64_t rev,
+            std::uint64_t roster,std::uint64_t logical,armix::session::LogicalInputProjection::Edit edit){
+        using P=armix::session::LogicalInputProjection;
+        NativeBusResult reply;reply.pcmRevision=nativeAccepted_.pcmRevision;
+        reply.rosterRevision=nativeAccepted_.graph.roster.revision();
+        reply.error="LOGICAL_INPUT_DEFINITION_REJECTED";
+        if(!P::definitionOnly(edit.operation)||!channelIdPhysicalPcmActive()||!ready()||
+           !nativeAccepted_.fxOwners||!nativeLogicalEditMatches(ep,rev,roster,logical,false)||
+           logicalInputRevision_==std::numeric_limits<std::uint64_t>::max())return reply;
+        try{
+            auto registry=logicalInputs_;
+            if(edit.operation==P::Operation::add){
+                if(edit.port)return reply;
+                for(int i=0;i<8&&!edit.port;++i){
+                    const auto id=static_cast<std::uint64_t>(juce::Random::getSystemRandom().nextInt64());
+                    if(id&&!registry.find(id))edit.port=id;
+                }
+                if(!edit.port)return reply;
+            }
+            if(!P::editDefinition(registry,edit)||!nativeLogicalEditMatches(ep,rev,roster,logical,false))
+                return reply;
+            logicalInputs_=std::move(registry);
+            ++logicalInputRevision_;
+            nativeControlDirty_=true;nativeStructureLive_=true;
+            reply.accepted=true;reply.error="";
+            return reply;
+        }catch(...){return reply;}
+    }
     // Metadata-only edits do not rebuild PCM. A used port remap prepares
     // all ChannelId references and publishes through the existing owner once.
     NativeBusResult editNativeLogicalInput(std::uint64_t ep,std::uint64_t rev,
@@ -2846,15 +2875,9 @@ public:
            !nativeAccepted_.matches(nativePublisher_,ep,rev)||
            rosterRev!=reply.rosterRevision||logicalRev!=logicalInputRevision_||
            logicalInputRevision_==std::numeric_limits<std::uint64_t>::max())return reply;
+        if(P::definitionOnly(edit.operation))
+            return editNativeLogicalInputDefinition(ep,rev,rosterRev,logicalRev,std::move(edit));
         try{
-            if(edit.operation==P::Operation::add){
-                if(edit.port)return reply;
-                for(int i=0;i<8&&!edit.port;++i){
-                    const auto id=static_cast<std::uint64_t>(juce::Random::getSystemRandom().nextInt64());
-                    if(id&&!logicalInputs_.find(id))edit.port=id;
-                }
-                if(!edit.port)return reply;
-            }
             std::vector<R::Pin> inputPins;
             inputPins.reserve(static_cast<std::size_t>(pins.inputs.enabledCount));
             for(int i=0;i<pins.inputs.enabledCount;++i){
@@ -3018,6 +3041,42 @@ public:
             return reply;
         }catch(...){return reply;}
     }
+    // Local UNBIND is de-authorization, not a new physical pin claim.
+    // Keep the logical reference but remove its binding and PCM target.
+    NativeBusResult unbindLocalLogicalOutput(std::uint64_t ep,std::uint64_t rev,
+            std::uint64_t roster,std::uint64_t logical,const armix::session::LogicalOutputProjection::Edit& edit){
+        using Op=armix::session::LogicalOutputProjection::Operation;
+        NativeBusResult reply;reply.pcmRevision=nativeAccepted_.pcmRevision;
+        reply.rosterRevision=nativeAccepted_.graph.roster.revision();
+        reply.error="LOGICAL_OUTPUT_UNBIND_REJECTED";
+        if(edit.operation!=Op::unbind||!edit.confirmed||!localLogicalOutputEdit(edit)||
+           !nativeLogicalEditMatches(ep,rev,roster,logical,true)||
+           logicalOutputRevision_==std::numeric_limits<std::uint64_t>::max())return reply;
+        try{
+            auto registry=logicalOutputs_;
+            if(!registry.unbind(edit.port))return reply;
+            auto assignments=externalOutputAssignments_;
+            auto verified=externalOutputVerified_;
+            armix::mixer::ChannelId target{};
+            for(const auto& ref:logicalOutputs_.references())
+                if(ref.port==edit.port){target={ref.channel};break;}
+            if(target.value){
+                std::erase_if(assignments,[&](const auto& p){return p.channel==target;});
+                std::erase(verified,target.value);
+            }
+            if(!nativeLogicalEditMatches(ep,rev,roster,logical,true))return reply;
+            if(target.value&&!nativePublisher_.setExternalOutput(ep,rev,target,-1,-1,nativeAccepted_.hardware.activeOutputChannels))
+                return reply;
+            logicalOutputs_=std::move(registry);
+            externalOutputAssignments_=std::move(assignments);
+            externalOutputVerified_=std::move(verified);
+            if(externalOutputVerified_.empty())externalOutputEpoch_=0;
+            ++logicalOutputRevision_;
+            nativeControlDirty_=true;nativeStructureLive_=true;
+            reply.accepted=true;reply.error="";
+            return reply;
+        }catch(...){return reply;}
+    }
     // Only a single target can change using the existing atomic target
     // publication. Shared-port rebinding and MAIN/MONITOR stay on the
     // verified disarmed transaction until a multi-target protocol exists.
@@ -3051,6 +3110,8 @@ public:
            logicalRev!=logicalOutputRevision_||logicalOutputRevision_==std::numeric_limits<std::uint64_t>::max())return reply;
         if(P::definitionOnly(edit.operation))
             return editNativeLogicalOutputDefinition(ep,rev,rosterRev,logicalRev,std::move(edit));
+        if(local&&edit.operation==P::Operation::unbind)
+            return unbindLocalLogicalOutput(ep,rev,rosterRev,logicalRev,edit);
         try{
             std::vector<R::Pin> outputPins;
             outputPins.reserve(static_cast<std::size_t>(pins.outputCount));

@@ -2134,8 +2134,13 @@ static void verifyLogicalInputNativePcm(){
     const auto publish=[&]() -> bool {++publications;return true;};
     P::Edit edit;edit.port=port;edit.operation=P::Operation::rename;edit.name="Studio Vocal";
     const auto logical=mixer.logicalInputRevision();
-    auto changed=mixer.editNativeLogicalInput(pins.epoch,revision,roster,logical,edit,d.binding,pins,publish);
+    const float inputBefore=outL.back();
+    auto changed=mixer.editNativeLogicalInputDefinition(pins.epoch,revision,roster,logical,edit);
     assert(changed.accepted&&changed.pcmRevision==revision&&publications==0);
+    render();assert(std::abs(outL.back()-inputBefore)<1.e-5f);
+    assert(!mixer.editNativeLogicalInputDefinition(pins.epoch,revision,roster,logical,edit).accepted);
+    P::Edit remove;remove.operation=P::Operation::remove;remove.port=port;
+    assert(!mixer.editNativeLogicalInputDefinition(pins.epoch,revision,roster,logical+1,remove).accepted);
     assert(mixer.logicalInputRevision()==logical+1);
     edit.operation=P::Operation::bind;edit.binding={identity,1,-1,"Capture R",""};
     assert(!mixer.editNativeLogicalInput(pins.epoch,revision,roster,logical,edit,d.binding,pins,publish).accepted);
@@ -2498,8 +2503,7 @@ static void verifyLogicalOutputNativePcm(){
     render();assert(mixer.logicalOutputRevision()==sharedRevision&&std::abs(buffers[4].back()-sharedLevel)<1.e-5f);
     assert(mixer.clearExternalLogicalOutput(pins.epoch,revision,roster,sharedRevision,1,true).accepted);
     render();assert(std::abs(buffers[4].back()-singleLevel)<1.e-5f);
-    changed=mixer.editNativeLogicalOutput(pins.epoch,revision,roster,
-        mixer.logicalOutputRevision(),e,pins,false);
+    changed=mixer.unbindLocalLogicalOutput(pins.epoch,revision,roster,mixer.logicalOutputRevision(),e);
     assert(changed.accepted&&changed.pcmRevision==revision);render();
     assert(std::abs(buffers[0].back()-mainBefore)<1.e-5f);
     assert(std::abs(buffers[4].back())<1.e-6f&&std::abs(buffers[5].back())<1.e-6f);
