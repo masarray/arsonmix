@@ -9,7 +9,7 @@ namespace arsonmix::harmony_v2 {
 // UI policy only. Canonical ranges and normalized host automation are unchanged.
 constexpr bool editableParameter(std::size_t index, Mode mode) noexcept {
     return index<parameterSpecs.size() &&
-        (mode!=Mode::shift || (index!=0&&index!=1&&index!=2&&index!=6));
+        (mode!=Mode::shift || (index!=0&&index!=1&&index!=2));
 }
 inline std::string_view trimControlText(std::string_view s) noexcept {
     while(!s.empty()&&(s.front()==' '||s.front()=='\t'))s.remove_prefix(1);

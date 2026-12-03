@@ -30,7 +30,7 @@ public:
             auto& d=dials_[i];const auto index=dialIndices_[i];const auto& spec=parameterSpecs[index];
             d.setComponentID(juce::String("harmony-v2.")+spec.id);
             d.setName(spec.id);d.setTitle(spec.label);d.setTooltip(spec.label);
-            if(index==4)d.setTooltip("Local waveform dilation, not a vocal-tract model");
+            if(index==4)d.setTooltip("Formant spectral target, normalized");
             d.setRange(spec.low,spec.high,spec.step);
             d.setSliderStyle(i>=6?juce::Slider::LinearHorizontal:juce::Slider::RotaryHorizontalVerticalDrag);
             d.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
@@ -41,7 +41,7 @@ public:
             if(index==7)d.setSkewFactorFromMidPoint(250.);
             if(index==8)d.setSkewFactorFromMidPoint(6000.);
             if(index!=4)d.setTooltip(juce::String(spec.label)+" | Ctrl-drag for precision; double-click to reset");
-            else d.setTooltip("Local waveform dilation, not independent spectral formant correction | Ctrl-drag for precision");
+            else d.setTooltip("Bounded spectral-envelope target in Harmony/Shift; legacy local dilation | Ctrl-drag for precision");
 
             d.onDragStart=[this,i,index]{
                 if(canEdit(index)&&!dragging_[i]){fx_.parameter(index).beginChangeGesture();dragging_[i]=true;}
@@ -152,7 +152,7 @@ public:
         text(g,"KEY",layout::keyCaption.x,layout::keyCaption.y,layout::keyCaption.w,layout::keyCaption.h,10.f,captionColour);
         text(g,"SCALE",layout::scaleCaption.x,layout::scaleCaption.y,layout::scaleCaption.w,layout::scaleCaption.h,10.f,captionColour);
         text(g,shift?"PITCH SHIFT":"HARMONY VOICES",272,76,220,20,13.f,0xffd3dfe8,juce::Justification::centredLeft,juce::Font::bold);
-        text(g,shift?juce::String("MONO WET"):juce::String(keys_[std::clamp(int(displayed_[0]),0,11)])+
+        text(g,shift?juce::String("SHIFT WET"):juce::String(keys_[std::clamp(int(displayed_[0]),0,11)])+
             (displayed_[1]==0?" MAJOR":" MINOR"),548,76,220,20,11.f,0xff9cc6d2,juce::Justification::centredRight);
         text(g,"PITCH",47,317,128,17,13.f,0xffdce5e9,juce::Justification::centred,juce::Font::bold);
         text(g,"FORMANT",865,317,128,17,13.f,0xffdce5e9,juce::Justification::centred,juce::Font::bold);

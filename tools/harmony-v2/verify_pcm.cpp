@@ -82,7 +82,7 @@ int main()
         core.process(l.data(),r.data(),l.size(),p,{});
         return amplitude(l,48000.,hz);
     };
-    Controls shift;shift.mode=Mode::shift;shift.mix=1;shift.lowCutHz=0;shift.highCutHz=15000;
+    Controls shift;shift.mode=Mode::shift;shift.mix=1;shift.lowCutHz=0;shift.highCutHz=15000;shift.widener=0;
     const auto low=wetTone(shift,150.);
     auto edited=shift;edited.lowCutHz=2000;
     assert(wetTone(edited,150.)<low*.15);
@@ -111,10 +111,32 @@ int main()
     assert(mono.first==mono.second);
     const auto target=source*std::exp2(3.f/12.f);
     assert(amplitude(wide.first,48000.,target)>amplitude(wide.second,48000.,target)*2);
-    // Dilation is audible in PCM, not proof of independent vocal formants.
+    // Spectral-target changes must affect PCM; no claim of measured formants.
     double delta=0;for(std::size_t i=24000;i<48000;++i)delta+=std::abs(mono.first[i]-colour.first[i]);
     assert(delta/24000.>1e-5);
-    std::puts("Wet HP/LP, drive, output gain, mix, width and dilation PCM response PASS.");
+    std::puts("Wet HP/LP, drive, output gain, mix, width and spectral target PCM response PASS.");
+    // Verify 2-pole cutoff and approximate 12dB/oct slope far below HP.
+    auto hp=shift;hp.lowCutHz=1000;
+    const auto atCut=wetTone(hp,1000.)/wetTone(shift,1000.);
+    const auto slope=wetTone(hp,200.)/wetTone(hp,100.);
+    std::printf("M2 HP cutoff %.4f slope %.2f dB/oct\\n",atCut,20*std::log10(slope));
+    assert(atCut>.69&&atCut<.73&&slope>3.8&&slope<4.2);
+    auto lp=shift;lp.highCutHz=3000;
+    const auto lpCut=wetTone(lp,3000.)/wetTone(shift,3000.);
+    assert(lpCut>.69&&lpCut<.74);
+    const auto renderWidth=[&](float width){
+        auto c=shift;c.widener=width;assert(core.prepare(48000.));PreparedControls p;assert(core.prepareControls(c,p));
+        std::vector<float> l(48000),r(l.size());for(std::size_t i=0;i<l.size();++i)l[i]=r[i]=float(.2*std::sin(2*pi*1000*i/48000.));
+        core.process(l.data(),r.data(),l.size(),p,{});
+        return std::make_pair(std::move(l),std::move(r));
+    };
+    const auto narrow=renderWidth(0),spread=renderWidth(1);double sideEnergy=0;
+    for(std::size_t i=24000;i<48000;++i){
+        assert(std::abs(.5f*(spread.first[i]+spread.second[i])-narrow.first[i])<1e-6f);
+        sideEnergy+=std::abs(spread.first[i]-spread.second[i]);
+    }
+    assert(narrow.first==narrow.second&&sideEnergy>10.);
+    std::puts("M2 Shift Widener mono-fold invariance PASS.");
     assert(core.prepare(192000.));
     assert(core.latencySamples()==7680);
 }

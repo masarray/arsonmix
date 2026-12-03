@@ -61,7 +61,7 @@ int main(){
     assert(!parseControlValue(8,"Off")&&!parseControlValue(7,"3 kHz"));
     for(std::size_t i=0;i<parameterSpecs.size();++i){
         assert(editableParameter(i,Mode::harmony)&&editableParameter(i,Mode::legacy));
-        assert(editableParameter(i,Mode::shift)==(i!=0&&i!=1&&i!=2&&i!=6));
+        assert(editableParameter(i,Mode::shift)==(i!=0&&i!=1&&i!=2));
     }
     assert(validValues(defaultValues()));
     for(const auto& p:factoryPresets)assert(validValues(p.values));

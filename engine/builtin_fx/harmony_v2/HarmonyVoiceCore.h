@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../HarmonyPitchSynchronous.h"
+#include "../HarmonyCausalEnvelope.h"
+#include "HarmonyAcousticWet.h"
 #include "HarmonyScalePlan.h"
 #include "HarmonyMode.h"
 #include "LivePitch.h"
@@ -19,7 +21,7 @@ struct Controls {
     Scale scale = Scale::naturalMinor;
     unsigned voices = 3;
     float pitchSemitones = 0.f;
-    float formant = 0.f; // normalized local waveform dilation
+    float formant = 0.f; // normalized spectral target; legacy local dilation
     float drive = 0.f;
     float widener = .55f;
     float lowCutHz = 80.f;
@@ -36,6 +38,7 @@ struct PreparedControls {
     float lowCutAlpha = 0.f;
     float highCutAlpha = 1.f;
     float outputGain = 1.f;
+    float hpG=0.f,lpG=0.f,hpBlend=0.f,formantRatio=1.f;
 };
 
 struct Voicing {
@@ -97,6 +100,9 @@ public:
         rolePeriod_.fill(0.f);
         lowState_.fill(0.f);
         highState_.fill(0.f);
+        hp_={};lp_={};
+        hpG_=lpG_=hpBlend_=0.f;
+        if(rate_>0.){for(auto& env:envelope_)env.prepare(rate_,true);stereo_.prepare(rate_);}
         wet_ = drive_ = width_ = lower_ = 0.f;
         upper_ = gain_ = 1.f;
         voice_.reset();
@@ -130,6 +136,10 @@ public:
         const auto alpha = [&](float hz) { return float(-std::expm1(-6.283185307179586 * hz / rate_)); };
         out = {c, std::exp2(c.pitchSemitones / 12.f), 1.f + .08f * c.formant,
                alpha(c.lowCutHz), alpha(c.highCutHz), std::pow(10.f, c.outputDb / 20.f)};
+        out.hpG=AcousticFilter::coefficient(rate_,std::max(20.f,c.lowCutHz));
+        out.lpG=AcousticFilter::coefficient(rate_,c.highCutHz);
+        out.hpBlend=c.lowCutHz>0.f?1.f:0.f;
+        out.formantRatio=std::exp2(.5f*c.formant); // bounded +/-6 st target, not calibrated output
         return true;
     }
 
@@ -148,6 +158,7 @@ public:
             gain_ = controls.outputGain;
             lower_ = controls.lowCutAlpha;
             upper_ = controls.highCutAlpha;
+            hpG_=controls.hpG;lpG_=controls.lpG;hpBlend_=controls.hpBlend;
             activeControls_ = controls; activeVoicing_ = voicing;
             harmonyBlend_ = controls.values.mode==Mode::harmony&&controls.values.voices==0?0.f:1.f;
             primed_ = true;
@@ -187,6 +198,7 @@ public:
             approach(lower_, cfg.lowCutAlpha);
             approach(upper_, cfg.highCutAlpha);
             approach(gain_, cfg.outputGain);
+            approach(hpG_,cfg.hpG);approach(lpG_,cfg.lpG);approach(hpBlend_,cfg.hpBlend);
             std::array<float,2> sum{};
             float shiftCoverage = 0.f;
             for (std::size_t role = 0; role < pan.size(); ++role) {
@@ -197,6 +209,7 @@ public:
                     roleRatio_[role] = ratio;
                     rolePeriod_[role] = current.sourcePeriod;
                 } else if (roleGain_[role] < .0001f) {
+                    if(cfg.values.mode!=Mode::legacy) (void)envelope_[role].process(0.f,0.f,false);
                     if (roleRatio_[role] > 0.f)
                         voice_.resetVoice(static_cast<int>(role));
                     roleGain_[role] = roleRatio_[role] = 0.f;
@@ -204,12 +217,18 @@ public:
                 }
                 const auto v = voice_.process(static_cast<int>(role), time_, write, mono_,
                     rolePeriod_[role], roleRatio_[role],
-                    static_cast<float>(delay_), cfg.resonance,
+                    static_cast<float>(delay_), cfg.values.mode==Mode::legacy?cfg.resonance:1.f,
                     true, true, true, active, false, true, false, nullptr, false, false, true,
                     cfg.values.mode!=Mode::legacy);
                 approach(roleGain_[role], active && v.ready ? 1.f : 0.f);
                 const float coverage = shift ? std::clamp(v.coverage,0.f,1.f) : 1.f;
-                const float voice = v.sample * roleGain_[role] * (shift ? coverage : .38f);
+                float sample=v.sample;
+                if(cfg.values.mode!=Mode::legacy){
+                    const float f0=rolePeriod_[role]>0.f?float(rate_)/rolePeriod_[role]:0.f;
+                    sample=envelope_[role].process(mono_[dry],sample,active&&v.ready&&v.coverage>.5f,
+                        f0,f0*roleRatio_[role],v.coverage,cfg.formantRatio);
+                }
+                const float voice = sample * roleGain_[role] * (shift ? coverage : .38f);
                 if (!shift) meter_.observe(role+1,voice);
                 if (shift) {
                     shiftCoverage = roleGain_[role] * coverage;
@@ -227,7 +246,12 @@ public:
                 sum[1] += dryRight_[dry] * (1.f-shiftCoverage);
                 meter_.observe(1,std::max(std::abs(sum[0]),std::abs(sum[1])));
             }
-            const auto wetLeft = processWet(sum[0],0), wetRight = processWet(sum[1],1);
+            const bool legacy=cfg.values.mode==Mode::legacy;
+            auto wetLeft = processWet(sum[0],0,legacy), wetRight = processWet(sum[1],1,legacy);
+            // Keep both filter histories warm across mode transitions. Side
+            // decoration is applied after nonlinear processing, preserving mid.
+            const float side=stereo_.side(.5f*(wetLeft+wetRight));
+            if(shift){const float extra=width_*side;wetLeft+=extra;wetRight-=extra;}
             // Zero harmony roles is dry-through, with a sample-continuous
             // crossfade for live voice-count edits. Legacy remains unchanged.
             const float targetBlend = harmony&&cfg.values.voices==0?0.f:1.f;
@@ -242,17 +266,24 @@ public:
 private:
     void approach(float& state, float target) const noexcept { state += smoothing_ * (target - state); }
 
-    float processWet(float value, std::size_t side) noexcept
+    float processWet(float value, std::size_t side,bool legacy) noexcept
     {
         lowState_[side] += lower_ * (value - lowState_[side]);
-        value -= lowState_[side];
-        highState_[side] += upper_ * (value - highState_[side]);
-        const float driven = highState_[side] * (1.f + 3.f * drive_);
+        const float oldHP=value-lowState_[side];
+        highState_[side] += upper_ * (oldHP - highState_[side]);
+        const float highpass=hp_[side].process(value,hpG_,true);
+        const float high= value+hpBlend_*(highpass-value);
+        const float filtered=lp_[side].process(high,lpG_,false);
+        const float driven = (legacy?highState_[side]:filtered) * (1.f + 3.f * drive_);
         return driven / (1.f + drive_ * std::abs(driven));
     }
 
     armix::harmony::PitchSynchronousVoice<capacity,3> voice_;
     HarmonyMeter meter_;
+    std::array<armix::harmony::CausalEnvelope,3> envelope_{};
+    std::array<AcousticFilter,2> hp_{},lp_{};
+    ShiftStereo stereo_{};
+    float hpG_=0.f,lpG_=0.f,hpBlend_=0.f;
     std::array<float,capacity> mono_{}, dryLeft_{}, dryRight_{};
     std::array<float,3> roleGain_{}, roleRatio_{}, rolePeriod_{};
     std::array<float,2> lowState_{},highState_{};

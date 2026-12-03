@@ -98,8 +98,9 @@ struct HarmonyV2EditorVisualProbe {
         const auto shift=e.fx_.values();
         e.key_.setSelectedId(2,juce::sendNotificationSync);
         e.scale_.setSelectedId(2,juce::sendNotificationSync);
-        e.voice_[0].onClick();e.dials_[3].setValue(.75,juce::sendNotificationSync);
-        if(e.commitText(3,"30")||e.fx_.values()!=shift||e.entry_[3].isEnabled())return false;
+        e.voice_[0].onClick();
+        if(e.fx_.values()!=shift||!e.entry_[3].isEnabled())return false;
+        if(!e.commitText(3,"30")||!near(e.fx_.values()[6],.3f))return false;
         e.mode_.setSelectedId(2,juce::sendNotificationSync);
         if(!e.entry_[3].isEnabled())return false;
         for(int i=0;i<3;++i){e.voice_[i].onClick();if(e.fx_.values()[2]!=float(i+1))return false;}
