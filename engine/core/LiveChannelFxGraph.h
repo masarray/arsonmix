@@ -82,7 +82,11 @@ public:
         std::atomic_flag processing=ATOMIC_FLAG_INIT;
         std::atomic<unsigned> contention{0};
         std::atomic<unsigned> exceptions{0}; // nonzero permanently latches this owner
-        bool processFaulted() const noexcept {return exceptions.load(std::memory_order_acquire)!=0;}
+        std::atomic<bool> invalidPcm{false}; // returned NaN/Inf, not a thrown exception
+        bool processFaulted() const noexcept {
+            return exceptions.load(std::memory_order_acquire)!=0 ||
+                   invalidPcm.load(std::memory_order_acquire);
+        }
         armix::rt::FxTimingSampler processTiming;
         armix::rt::FxWorkloadEvidence workloadEvidence;
         armix::rt::PerformanceObservation performanceObservation;
@@ -369,6 +373,21 @@ public:
                 // Vendor exceptions must never unwind through the callback.
                 exceptions.fetch_add(1,std::memory_order_release);
                 dspOk=false;
+            }
+            // A vendor can return normally with corrupt PCM. Contain it
+            // BEFORE the next serial insert, bus sum, meters or output.
+            // Built-in native contracts and isolated worker receipts already
+            // own their validation; scan only non-native returned blocks.
+            if(dspOk&&!nativeControl) {
+                for(int i=0;i<samples;++i) {
+                    if(!std::isfinite(left[i])||!std::isfinite(right[i])) {
+                        invalidPcm.store(true,std::memory_order_release);
+                        dspOk=false;
+                        break;
+                    }
+                }
+            }
+            if(!dspOk){
                 if(faultDry){
                     juce::FloatVectorOperations::copy(left,dryLeft.data(),samples);
                     juce::FloatVectorOperations::copy(right,dryRight.data(),samples);
