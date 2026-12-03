@@ -1117,6 +1117,17 @@ test("GUI-2 pure FX power readback preserves independent rack/slot/global states
  assert.equal(globalOff.slots[0].bypassed,false);
  assert.equal(globalOff.headerPressed,"false");
  assert.equal(JSON.stringify(channel),original,"projection cannot mutate native graph");
+ const failed={...channel,inserts:[{...channel.inserts[0],runtimeFaulted:true},
+  {...channel.inserts[1],bypassed:false}]};
+ const degraded=fxRackVM.powerReadback(failed,false,"Vocal");
+ assert.equal(degraded.headerPressed,"true");
+ assert.equal(degraded.slots[0].faulted,true);
+ assert.equal(degraded.slots[0].effective,false);
+ assert.equal(degraded.slots[0].bypassed,false,"fault cannot overwrite saved bypass");
+ assert.match(degraded.slots[0].faultTitle,/FX ERROR/);
+ assert.equal(degraded.slots[1].effective,true,"healthy insert remains active");
+ assert.equal(degraded.slots[1].faulted,false);
+ assert.equal(fxRackVM.powerReadback({...failed,inserts:[{...failed.inserts[0],runtimeFaulted:"true"}]},false,"Vocal"),null);
 
  // Missing/incomplete readback, including wrong type, is NOT a default ON.
  assert.equal(fxRackVM.powerReadback({},false,"Vocal"),null);
@@ -9566,4 +9577,20 @@ test("SonKu preset stays stable through live speaker SET/ACK readback, but fails
  state.p91p92Capable=false;state.renderPresetPicker({renderMode:9});
  assert.equal(picker.disabled,true);
  assert.match(source,/if\(!commitInput\(scene\)\)render\(\);/);
+});
+
+test("Returned FX fault does not block a verified hardware bus patch or programme tap",()=>{
+ const app=read("src/Main.cpp");
+ const part=(a,b)=>{const i=app.indexOf(a),j=app.indexOf(b,i+1);assert.ok(i>=0&&j>i);return app.slice(i,j);};
+ const bus=part("void handlePhysicalBusOutput(","std::optional<SecondaryContinuity> retainedSecondaryContinuity");
+ const source=part('if(action=="secondaryOutputSource"){','if(action=="routingNativePfl"){');
+ for(const scope of [bus,source]){
+  assert.doesNotMatch(scope,/hasRuntimeFxFault\(/);
+  assert.match(scope,/!directCallbackStalled_/);
+  assert.match(scope,/nativeTopologyMatches|nativeSessionTokenMatches/);
+ }
+ assert.match(bus,/confirmed.isBool\(\)/);
+ assert.match(source,/workspaceGeneration/);
+ assert.match(read("web/approved-native-bridge.js"),/caption\.style\.setProperty\("color","#ff6262","important"\)/);
+ assert.match(read("web/approved-native-bridge.js"),/caption\.style\.removeProperty\("color"\)/);
 });

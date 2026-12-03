@@ -1160,8 +1160,25 @@
       const button=row.querySelector('[data-action="slotPower"]');
       setFxReadbackAttribute(button,"aria-pressed",slot.pressed);
       setFxReadbackAttribute(button,"aria-label",slot.label);
-      const description=slot.title+(slot.latencyTitle?" · "+slot.latencyTitle:"");
+      const description=slot.title+(slot.latencyTitle?" · "+slot.latencyTitle:"")+
+        (slot.faultTitle?" · "+slot.faultTitle:"");
       setFxReadbackAttribute(button,"aria-description",description);
+      // Caption belongs to the exact mounted instance, not the rack/channel.
+      // Preserve the approved healthy palette without adding a CSS owner.
+      const caption=row.querySelector('[data-action="openPlugin"]');
+      if(caption){
+        if(slot.faulted){
+          if(row.dataset.fxRuntimeFault!=="true"){
+            row.dataset.fxRuntimeFault="true";
+            caption.style.setProperty("color","#ff6262","important");
+          }
+          setFxReadbackAttribute(caption,"aria-description",slot.faultTitle);
+        }else if(row.dataset.fxRuntimeFault==="true"){
+          delete row.dataset.fxRuntimeFault;
+          caption.style.removeProperty("color");
+          caption.removeAttribute("aria-description");
+        }
+      }
     }
     return true;
   }

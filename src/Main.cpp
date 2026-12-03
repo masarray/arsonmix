@@ -7018,7 +7018,9 @@ private:
             if(id.startsWith("bus-out-")&&id.length()<=64&&(bus=="MAIN"||bus=="MONITOR")&&
                !deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_.busy()&&
                !pendingVendorStream_&&!secondaryRetry_.pending()&&!pendingSecondaryStop_&&
-               !pendingRetainedFxCapture_&&!retainedOfflineFxActive_&&!engine_.hasRuntimeFxFault()&&
+               !pendingRetainedFxCapture_&&!retainedOfflineFxActive_&&
+               // Hardware-only patch never calls vendor DSP.
+               // A latched insert fault cannot revoke verified I/O.
                !directCallbackStalled_&&engine_.devices().getCurrentAudioDeviceType()=="ASIO"&&
                engine_.secondaryResumeReady()&&engine_.hasBoundMixerRoute()&&
                confirmed.isBool()&&static_cast<bool>(confirmed)&&
@@ -11250,7 +11252,9 @@ private:
                !nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_.busy()&&
                !retainedOfflineFxActive_&&!pendingRetainedFxCapture_&&!vendorSafeRecoveryActive()&&
                !pendingPhysicalBusPatch_&&!pendingRackTransition_&&!pendingSecondaryStop_&&
-               !secondaryRecoveryPending()&&!engine_.hasRuntimeFxFault()&&
+               !secondaryRecoveryPending()&&!directCallbackStalled_&&
+               // Programme tap selection changes only the verified sink lease.
+               // The affected insert stays faulted; no vendor state is read.
                value.getProperty("workspaceGeneration",{}).toString()==juce::String(std::to_string(workspaceGeneration_))&&
                armix::console::approvedNativeId(value.getProperty("deviceEpoch",{}),ep)&&
                armix::console::approvedNativeId(value.getProperty("graphRevision",{}),rev)&&
@@ -17351,7 +17355,7 @@ private:
             const bool faulted=engine_.hasRuntimeFxFault();
             if(faulted&&!runtimeFxFaultNoticeSent_) {
                 diagnostics_.record("VST3_RUNTIME_FAULT_LATCHED","Affected FX path muted; replace or remove the failed instance");
-                emitNotice("An FX threw during processing. Its path is muted. Remove/re-add the failed FX or open a verified mixer file; the saved checkpoint is preserved.",true);
+                emitNotice("FX ERROR: affected insert path isolated. Remove or replace the failed FX; saved checkpoint preserved.",true);
             }
             runtimeFxFaultNoticeSent_=faulted;
         }
