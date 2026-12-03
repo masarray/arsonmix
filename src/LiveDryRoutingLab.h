@@ -4343,7 +4343,10 @@ public:
             auto request=nativeAccepted_.graph.request;
             // A dormant MONITOR must not keep independent physical timing.
             // Preserve its authored sends and FX, not the temporary timing policy.
-            if(!enable)request.monitorLatencyPolicy=MonitorLatencyPolicy::aligned;
+            if(!enable){
+                request.monitorLatencyPolicy=MonitorLatencyPolicy::aligned;
+                request.alignLiveMonitor=false;
+            }
             const auto committed=nativePublisher_.commit(roster,request,
                 rev,ep,epoch(),true,std::move(fx));
             if(!committed.ok())return "DMX: PCM graph rejected";
@@ -4438,7 +4441,7 @@ public:
         const auto& old=nativeAccepted_.graph.request;
         if(!hw.valid()||hw.activeOutputChannels!=pins.outputCount||
            !MonitorTimingEdit::allowed(disarmed,nativeBusOutputObserved(),hw.monitorEnabled,
-              old.monitorLatencyPolicy,wanted,
+              nativePcmLatencyPlan().monitorPolicy,wanted,
               {pins.outputByCallback.data(),static_cast<std::size_t>(pins.outputCount)},
               {hw.mainL,hw.mainR},{hw.monitorL,hw.monitorR},expectedMain,expectedMonitor))
             return "MONITOR timing: distinct callback-observed MAIN/MONITOR pairs required";
@@ -4448,7 +4451,8 @@ public:
                 return "MONITOR timing: unique physical pin labels required";
         }
         try{
-            auto request=old;request.monitorLatencyPolicy=wanted;
+            auto request=old;
+            request.alignLiveMonitor=wanted==MonitorLatencyPolicy::aligned;
             auto owner=std::make_shared<DynamicChannelFxLeaseBank>();
             if(DynamicChannelFxLeaseBank::reuseRevision(ep,rev+1,*nativeAccepted_.fxOwners,*owner)
                 !=DynamicChannelFxLeaseBank::Fault::none)return "MONITOR timing: FX lease rejected";
@@ -4601,9 +4605,10 @@ public:
         if(document.request.maxFrames<32 || document.request.maxFrames>Block::hardFrameLimit)
             return "Invalid native mixer quantum";
         try {
-            // Independent timing is a session-only operator decision.
-            // Show recall / retained ASIO remap cannot silently inherit it.
+            // Explicit alignment is scoped to the verified hardware session.
+            // Restore and remap start with independent live channels.
             document.request.monitorLatencyPolicy=MonitorLatencyPolicy::aligned;
+            document.request.alignLiveMonitor=false;
             // The outer device binding policy and native snapshot attest
             // the exact current layout. Resolve logical inputs before the
             // single existing native graph publication, never on AUDIO.
@@ -5919,7 +5924,7 @@ private:
     std::atomic_flag rendering_=ATOMIC_FLAG_INIT; // one AUDIO producer
     armix::rt::ProductionRenderAudit renderAudit_; // per-process, RT-only writers
     Publisher publisher_;
-    armix::mixer::DynamicNativeSessionPublisher nativePublisher_{armix::mixer::MainLatencyPolicy::liveFirst};
+    armix::mixer::DynamicNativeSessionPublisher nativePublisher_{armix::mixer::MainLatencyPolicy::independentChannels};
     armix::mixer::UnifiedLegacyAccepted nativeAccepted_;
     std::atomic<std::uint64_t> channelIdPcmEpoch_{0};
     bool nativeStructureLive_=false; // CONTROL only; never read by callback

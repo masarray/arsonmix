@@ -863,7 +863,8 @@ public:
         armix::session::MixerSessionDocument document;
         if(!dryRoutingLab_.describeRetainedAsioSession(document))return false;
         document.binding=*acceptedMixerBinding_;
-        const bool resetIndependent=document.request.monitorLatencyPolicy==armix::mixer::MonitorLatencyPolicy::independent;
+        const bool resetTiming=document.request.alignLiveMonitor||
+            document.request.monitorLatencyPolicy==armix::mixer::MonitorLatencyPolicy::independent;
         MixerBindingInspection inspected;
         if(inspectNativeMixerSessionBinding(document,inspected,mode).isNotEmpty() ||
            inspected.live.rate!=document.binding.rate ||
@@ -879,7 +880,7 @@ public:
             secondaryProgrammeWorkspace_.store(dryRoutingLab_.programmeWorkspace(),std::memory_order_release);
             secondaryProgrammeAppliedTicket_.store(0,std::memory_order_release);
         }
-        if(resetIndependent)setMonitorEnabled(false); // explicit re-arm after changed timing domain
+        if(resetTiming)setMonitorEnabled(false); // explicit re-arm after changed timing domain
         return true;
     }
     // A SOURCE NONE starter is not an authored Show: it has no FX/WIRE to

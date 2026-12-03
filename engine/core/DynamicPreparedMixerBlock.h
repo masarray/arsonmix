@@ -172,7 +172,7 @@ private:
 // removes only the terminal MONITOR pad, never its own DSP or fan-in PDC.
 // This is an explicit prepared-graph policy, not a realtime control.
 enum class MonitorLatencyPolicy : std::uint8_t { aligned, independent };
-enum class MainLatencyPolicy : std::uint8_t { aligned, liveFirst };
+enum class MainLatencyPolicy : std::uint8_t { aligned, liveFirst, independentChannels };
 // Post-fader dynamics have two explicit timing contracts. Strict is useful
 // for callers requiring sample coincidence; live ducking consumes the actual
 // causal key, including source FX latency, without retiming the audible graph.
@@ -186,6 +186,7 @@ struct DynamicGraphRequest final {
     std::size_t maxScratchBytes=64U*1024U*1024U; // admission, not channel-count cap
     bool mainMonoAfterFx=false; // legacy MAIN mono occurs after MAIN VST+balance
     MonitorLatencyPolicy monitorLatencyPolicy=MonitorLatencyPolicy::aligned;
+    bool alignLiveMonitor=false; // explicitly selected for this hardware session
     std::vector<DynamicSidechainDependency> postFaderSidechains;
 };
 enum class DynamicGraphFault : std::uint8_t {
@@ -599,14 +600,22 @@ public:
         return retimePending_&&retimePending_->load(std::memory_order_acquire);
     }
 
-    // CONTROL-only DAG PDC. BUS and aligned sinks retain sample alignment.
-    // LIVE-FIRST terminal sinks align only correlated feeders.
+    // CONTROL-only DAG latency plan. Aligned mode compensates fan-in.
+    // Live-first aligns correlated sink feeders. Independent channels sum
+    // the available PCM as-is and retain only latency on the signal path.
     // A failure discards the unpublished candidate; the old graph stays live.
     template<class Latency>
     bool prepareLatency(Latency&& latency,std::size_t budget,DynamicGraphError& error,
                         SidechainTimingPolicy sidechainTiming=SidechainTimingPolicy::requireCoincidence,
                         MainLatencyPolicy mainTiming=MainLatencyPolicy::aligned) {
+        // An explicitly aligned MAIN/MONITOR pair retains its established
+        // fan-in and terminal alignment. Direct taps remain independent.
+        const bool independentTaps=mainTiming==MainLatencyPolicy::independentChannels;
+        const bool independentChannels=independentTaps&&
+            (monitor_==notScheduled||!alignLiveMonitor_);
+        const auto unreached=std::numeric_limits<int>::max();
         std::vector<int> arrival(lanes_.size(),0),output(lanes_.size(),0);
+        std::vector<int> earliest(independentChannels?lanes_.size():0,unreached);
         std::size_t bytes=scratch_.size()*sizeof(float);
         edgeDelays_.resize(edges_.size());physicalDelays_.resize(lanes_.size());
         sinkDelays_.resize(lanes_.size());externalDelays_.resize(lanes_.size());
@@ -630,8 +639,18 @@ public:
             bytes+=dryBytes; // prepared VST bypass delay is part of PDC budget
             insertLatencies_[i]=own;
             output[i]=arrival[i]+own;
-            for(std::size_t e=lanes_[i].first;e<lanes_[i].last;++e)
-                arrival[edges_[e].destination]=std::max(arrival[edges_[e].destination],output[i]);
+            if(independentChannels) {
+                const auto& lane=lanes_[i];
+                if(earliest[i]==unreached||lane.inputL>=0||lane.playerDeckId!=0)
+                    earliest[i]=0;
+                earliest[i]+=own;
+            }
+            for(std::size_t e=lanes_[i].first;e<lanes_[i].last;++e) {
+                const auto destination=edges_[e].destination;
+                arrival[destination]=std::max(arrival[destination],output[i]);
+                if(independentChannels)
+                    earliest[destination]=std::min(earliest[destination],earliest[i]);
+            }
         }
         // Strict clients retain the original coincidence fence. Native live
         // ducking instead uses actual post-fader PCM from this callback in DAG
@@ -650,22 +669,24 @@ public:
         }
         LatencyPlanSummary summary;
         summary.hasMonitor=monitor_!=notScheduled;
-        summary.monitorPolicy=monitorLatencyPolicy_;
+        summary.monitorPolicy=summary.hasMonitor&&independentChannels?
+            MonitorLatencyPolicy::independent:monitorLatencyPolicy_;
         summary.mainBeforeAlignment=output[main_];
         if(summary.hasMonitor)summary.monitorBeforeAlignment=output[monitor_];
         const bool independentMain=mainTiming==MainLatencyPolicy::liveFirst &&
            (!summary.hasMonitor || monitorLatencyPolicy_==MonitorLatencyPolicy::independent) &&
            lanes_[main_].keyFirst==lanes_[main_].keyLast;
-        const int mainTerminal=independentMain?summary.mainBeforeAlignment:
+        const int mainTerminal=(independentMain||independentChannels)?summary.mainBeforeAlignment:
             std::max(summary.mainBeforeAlignment,summary.monitorBeforeAlignment);
         const bool independentMonitor=summary.hasMonitor &&
             mainTiming==MainLatencyPolicy::liveFirst &&
             monitorLatencyPolicy_==MonitorLatencyPolicy::independent &&
             lanes_[monitor_].keyFirst==lanes_[monitor_].keyLast;
-        summary.mainIndependent=independentMain;summary.monitorIndependent=independentMonitor;
+        summary.mainIndependent=independentMain||independentChannels;
+        summary.monitorIndependent=independentMonitor||(summary.hasMonitor&&independentChannels);
         std::vector<int> liveTargets;
         for(auto& timeline:sourceTimelines_)timeline.clear();
-        summary.mainEarliestSamples=mainTerminal;
+        summary.mainEarliestSamples=independentChannels?earliest[main_]:mainTerminal;
         if(independentMain&&arrival[main_]>0){
             const int earliest=prepareSinkTimelines(main_,arrival[main_],output,liveTargets,sourceTimelines_[0]);
             summary.mainEarliestSamples-=arrival[main_]-earliest;
@@ -687,9 +708,10 @@ public:
         // Keep the MAIN/MONITOR timing policy and a separate common timeline
         // for direct taps, which can share pins and be repatched live.
         summary.monitorOutputSamples=!summary.hasMonitor?0:
-            monitorLatencyPolicy_==MonitorLatencyPolicy::independent?
+            summary.monitorPolicy==MonitorLatencyPolicy::independent?
                 summary.monitorBeforeAlignment:mainTerminal;
-        summary.monitorEarliestSamples=summary.monitorOutputSamples;
+        summary.monitorEarliestSamples=summary.hasMonitor&&independentChannels?
+            earliest[monitor_]:summary.monitorOutputSamples;
         if(independentMonitor&&arrival[monitor_]>0){
             const int earliest=prepareSinkTimelines(monitor_,arrival[monitor_],output,liveTargets,sourceTimelines_[1]);
             summary.monitorEarliestSamples-=arrival[monitor_]-earliest;
@@ -697,23 +719,23 @@ public:
         for(const auto i:renderOrder_) {
             const auto& lane=lanes_[i];
             if((lane.inputL>=0 || lane.playerDeckId!=0) &&
-               !allocate(physicalDelays_[i],arrival[i])) {
+               !independentChannels&&!allocate(physicalDelays_[i],arrival[i])) {
                 error={DynamicGraphFault::scratchBudget,lane.id};return false;
             }
             for(std::size_t e=lane.first;e<lane.last;++e){
                 const auto destination=edges_[e].destination;
                 const int target=!liveTargets.empty()&&liveTargets[e]>=0?liveTargets[e]:arrival[destination];
-                if(!allocate(edgeDelays_[e],target-output[i])) {
+                if(!independentChannels&&!allocate(edgeDelays_[e],target-output[i])) {
                     error={DynamicGraphFault::scratchBudget,lane.id};return false;
                 }
             }
-            if((i==main_||i==monitor_)&&!allocate(sinkDelays_[i],
+            if((i==main_||i==monitor_)&&!independentChannels&&!allocate(sinkDelays_[i],
                    (i==monitor_?summary.monitorOutputSamples:mainTerminal)-output[i])) {
                 error={DynamicGraphFault::scratchBudget,lane.id};return false;
             }
-            // All potential direct taps are prepared on CONTROL so changing
-            // an output never allocates or rebuilds a VST rack on AUDIO.
-            if((lane.role==ChannelRole::input ||
+            // Aligned clients prewarm every eligible tap for live repatching.
+            // Independent taps leave the prepared delay empty.
+            if(!independentTaps&&(lane.role==ChannelRole::input ||
                 lane.role==ChannelRole::group ||
                 lane.role==ChannelRole::fxReturn) &&
                !allocate(externalDelays_[i],summary.potentialDirectMaxSamples-output[i])) {
@@ -823,6 +845,7 @@ public:
         if(capacity_!=old.capacity_||physicalInputs_!=old.physicalInputs_||
            mainMonoAfterFx_!=old.mainMonoAfterFx_||
            monitorLatencyPolicy_!=old.monitorLatencyPolicy_||
+           alignLiveMonitor_!=old.alignLiveMonitor_||
            (!runtimeLatencyRetime&&latencySamples_!=old.latencySamples_)||
            lanes_.size()+(removed.value?1u:0u)!=old.lanes_.size()+(dormantRosterEdit&&!removed.value?1u:0u))return false;
         // A silent descriptor can change Kahn's tie-breaking through its
@@ -1082,6 +1105,7 @@ public:
         }
         DynamicPreparedMixerBlock next;
         next.monitorLatencyPolicy_=req.monitorLatencyPolicy;
+        next.alignLiveMonitor_=req.alignLiveMonitor;
         next.capacity_=req.maxFrames;
         next.physicalInputs_=req.physicalInputs;
         const auto& rows=roster.channels();
@@ -1783,6 +1807,16 @@ public:
                     externalAppliedTargets_[i].store(noExternal,std::memory_order_release);
                     continue;
                 }
+                if(!externalDelay&&fade.remaining==0){
+                    auto* const left=hardwareOutputs[externalLeft(fade.current)];
+                    auto* const right=hardwareOutputs[externalRight(fade.current)];
+                    for(int f=0;f<frames;++f){
+                        left[f]+=src[f];
+                        right[f]+=srcR[f];
+                    }
+                    externalAppliedTargets_[i].store(fade.current,std::memory_order_release);
+                    continue;
+                }
                 for(int f=0;f<frames;++f) {
                     float l=src[f],r=srcR[f];
                     if(externalDelay)externalDelay->process(l,r);
@@ -2016,6 +2050,7 @@ private:
     int latencySamples_=0;
     LatencyPlanSummary latencyPlan_{};
     MonitorLatencyPolicy monitorLatencyPolicy_=MonitorLatencyPolicy::aligned;
+    bool alignLiveMonitor_=false;
     std::unique_ptr<ChannelTarget[]> channelTargets_;
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
     std::unique_ptr<std::atomic<std::uint64_t>[]> sourceTargets_,sourceAppliedTargets_;
