@@ -136,6 +136,86 @@ inline std::vector<RoutingMatrixRow> routingMatrixRows(const MixerProjection& p,
     }
     return rows;
 }
+// Physical bus remap is a distinct canonical fade/recovery transaction.
+// Do not treat MAIN/MONITOR as ordinary external channel destinations.
+struct BusPair {
+    int left=-1,right=-1;
+    juce::String leftName,rightName;
+    bool operator==(const BusPair&)const=default;
+    juce::String label()const{return juce::String(left+1)+"/"+juce::String(right+1)+" · "+leftName+" + "+rightName;}
+};
+inline std::map<int,juce::String> verifiedPhysicalPins(const juce::var& s,bool output){
+    std::map<int,juce::String> pins;
+    const auto d=s.getProperty("device",{}),enabled=d.getProperty(output?"enabledOutputs":"enabledInputs",{}),endpoints=d.getProperty(output?"outputEndpoints":"inputEndpoints",{});
+    if(enabled.isArray()&&endpoints.isArray())for(const auto& x:*endpoints.getArray()){
+        const auto n=x.getProperty("port",{});const auto label=x.getProperty("label",{}).toString();
+        if(n.isInt()&&int(n)>=0&&int(n)<64&&enabled.getArray()->contains(n)&&x.getProperty("active",{})==juce::var(true)&&label.isNotEmpty())pins.emplace(int(n),label);
+    }
+    return pins;
+}
+inline juce::var busPairReadback(const juce::var& s,bool monitor){return s.getProperty(monitor?"physicalMonitorOutputs":"physicalMainOutputs",{});}
+inline std::vector<BusPair> busPairs(const MixerProjection& p,const juce::var& s,bool monitor){
+    if(!physicalPatchAdmitted(p,s)||s.getProperty("device",{}).getProperty("backend",{})!=juce::var("ASIO")||
+        s.getProperty("physicalBusPatchSupported",{})!=juce::var(true)||s.getProperty("physicalBusOutputObserved",{})!=juce::var(true))return {};
+    const auto own=busPairReadback(s,monitor),other=busPairReadback(s,!monitor),external=s.getProperty("externalOutputs",{}),registry=s.getProperty("logicalOutputRegistry",{});
+    if(!own.isArray()||own.size()!=2||!other.isArray()||!external.isArray()||!registry.getProperty("ports",{}).isArray()||!registry.getProperty("references",{}).isArray())return {};
+    const auto pins=verifiedPhysicalPins(s,true);
+    const auto l=own[0];const auto r=own[1];
+    if(!l.isInt()||!r.isInt()||int(l)==int(r)||!pins.count(int(l))||!pins.count(int(r)))return {};
+    for(const auto& ref:*registry.getProperty("references",{}).getArray())
+        if(ref.getProperty("role",{})==juce::var(monitor?"MONITOR":"MAIN"))return {};
+    std::unordered_set<int> reserved;
+    for(const auto& x:*other.getArray())if(x.isInt())reserved.insert(int(x));
+    for(const auto& x:*external.getArray())for(const auto* k:{"physicalLeft","physicalRight"})if(x.getProperty(k,{}).isInt())reserved.insert(int(x.getProperty(k,{})));
+    const auto d=s.getProperty("device",{});
+    for(const auto& x:*registry.getProperty("ports",{}).getArray())
+        if(x.getProperty("bound",{})==juce::var(true)&&x.getProperty("playback",{})==d.getProperty("playbackDevice",{})&&
+           (x.getProperty("backend",{}).toString().isEmpty()||x.getProperty("backend",{})==d.getProperty("backend",{})))
+            for(const auto* k:{"left","right"})if(x.getProperty(k,{}).isInt())reserved.insert(int(x.getProperty(k,{})));
+    std::vector<BusPair> choices;
+    for(const auto& [n,label]:pins)if(n%2==0&&pins.count(n+1)&&!reserved.count(n)&&!reserved.count(n+1)&&!(n==int(l)&&n+1==int(r)))
+        choices.push_back({n,n+1,label,pins.at(n+1)});
+    return choices;
+}
+class PhysicalBusIntent {
+public:
+    struct Pending{bool monitor;BusPair pair;juce::String request;std::uint64_t epoch,workspace,revision;double started;bool ack=false;};
+    std::optional<Pending> pending;juce::String status;
+    juce::var begin(const MixerProjection& p,const juce::var& s,bool monitor,const BusPair& pair,const juce::var& previous,double now){
+        if(pending||previous!=busPairReadback(s,monitor))return {};
+        const auto choices=busPairs(p,s,monitor);
+        if(std::find(choices.begin(),choices.end(),pair)==choices.end())return {};
+        const auto id="bus-out-"+juce::Uuid().toDashedString();
+        auto req=std::make_unique<juce::DynamicObject>();
+        req->setProperty("action","routingPhysicalBusOutput");req->setProperty("requestId",id);
+        req->setProperty("bus",monitor?"MONITOR":"MAIN");req->setProperty("deviceEpoch",decimalText(p.epoch));req->setProperty("revision",decimalText(p.revision));
+        req->setProperty("left",pair.left);req->setProperty("right",pair.right);req->setProperty("leftName",pair.leftName);req->setProperty("rightName",pair.rightName);
+        req->setProperty("previousLeft",previous[0]);req->setProperty("previousRight",previous[1]);req->setProperty("confirmed",true);
+        pending=Pending{monitor,pair,id,p.epoch,p.workspace,p.revision,now,false};status="Bus remap pending";return juce::var(req.release());
+    }
+    bool acceptAck(const juce::var& a){
+        if(!pending||a.getProperty("requestId",{})!=pending->request)return false;
+        if(a.getProperty("ok",{})!=juce::var(true)){pending.reset();status="Bus remap rejected: "+a.getProperty("error",{}).toString();return true;}
+        pending->ack=true;status="Bus remap awaiting callback";return true;
+    }
+    void observe(const MixerProjection& p,const juce::var& s,double now){
+        if(!pending)return;
+        if(p.epoch!=pending->epoch||p.workspace!=pending->workspace||p.revision!=pending->revision||!physicalPatchAdmitted(p,s)){
+            pending.reset();status="Bus remap lease expired";return;
+        }
+        const auto pair=busPairReadback(s,pending->monitor);
+        if(pending->ack&&s.getProperty("physicalBusOutputObserved",{})==juce::var(true)&&pair.isArray()&&pair.size()==2&&pair[0]==juce::var(pending->pair.left)&&pair[1]==juce::var(pending->pair.right)){
+            pending.reset();status="Bus mapping verified";return;
+        }
+        if(now-pending->started>5000){pending.reset();status="Bus remap timed out; verify Audio I/O";}
+    }
+    void invalidate(){pending.reset();status.clear();}
+};
+inline bool hasLogicalOutputReference(const juce::var& s,std::uint64_t id){
+    const auto refs=s.getProperty("logicalOutputRegistry",{}).getProperty("references",{});
+    if(auto* rows=refs.getArray())for(const auto& x:*rows)if(x.getProperty("channelId",{})==decimalText(id))return true;
+    return false;
+}
 class PhysicalPatchIntent {
 public:
     struct Pending {std::uint64_t epoch,workspace,channel;bool ext;PhysicalChoice choice;juce::String request,ticket;double started;bool ack=false;};

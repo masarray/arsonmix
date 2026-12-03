@@ -2,21 +2,24 @@
 #pragma once
 #include "NativeMixerBank.h"
 #include "NativeCrosspointMatrix.h"
+#include "NativePhysicalPinMatrix.h"
 
 namespace armix::native_mixer {
 // Modeless, virtualised route overview. Reuses the bank's exact same menu,
 // admission and ACK/readback paths. No independent device/graph dispatcher.
 class NativeRoutingMatrix final:public juce::Component,private juce::TableListBoxModel,private juce::Timer {
 public:
-    explicit NativeRoutingMatrix(NativeMixerBank& owner):bank(owner),crosspoints(owner){
+    explicit NativeRoutingMatrix(NativeMixerBank& owner):bank(owner),crosspoints(owner),physicalPins(owner){
         setOpaque(true);
         addAndMakeVisible(close);
         close.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));
         close.setColour(juce::TextButton::textColourOffId,juce::Colour(0xffe0e9ed));
         close.onClick=[this]{hide();};
         addAndMakeVisible(view);view.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));
-        addChildComponent(crosspoints);
-        view.onClick=[this]{crossMode=!crossMode;view.setButtonText(crossMode?"PHYSICAL I/O":"CROSSPOINTS");table.setVisible(!crossMode);crosspoints.setVisible(crossMode);refresh();repaint();};
+        addChildComponent(crosspoints);addChildComponent(physicalPins);
+        addAndMakeVisible(pinView);pinView.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));
+        view.onClick=[this]{setView(crossMode?0:1);};
+        pinView.onClick=[this]{setView(pinMode?0:2);};
         addAndMakeVisible(table);
         table.setModel(this);
         table.setRowHeight(28);
@@ -33,6 +36,7 @@ public:
     void refresh(){
         if(!isShowing())return;
         if(crossMode){crosspoints.refresh();return;}
+        if(pinMode){physicalPins.refresh();return;}
         auto next=bank.routingRows();
         if(next==rows)return;
         rows=std::move(next);table.updateContent();table.repaint();
@@ -40,8 +44,8 @@ public:
     void visibilityChanged()override{if(!isShowing())stopTimer();}
     void resized()override{
         auto area=getLocalBounds().reduced(7);
-        auto bar=area.removeFromTop(30);close.setBounds(bar.removeFromRight(58).reduced(2));view.setBounds(bar.removeFromRight(112).reduced(2));
-        area.removeFromBottom(23);table.setBounds(area);crosspoints.setBounds(area);
+        auto bar=area.removeFromTop(30);close.setBounds(bar.removeFromRight(58).reduced(2));view.setBounds(bar.removeFromRight(112).reduced(2));pinView.setBounds(bar.removeFromRight(112).reduced(2));
+        area.removeFromBottom(23);table.setBounds(area);crosspoints.setBounds(area);physicalPins.setBounds(area);
     }
     void paint(juce::Graphics& g)override{
         bank.routingArtwork().drawFaderMetal(g,getLocalBounds());
@@ -49,14 +53,18 @@ public:
         g.setColour(juce::Colour(0xffdce7eb));g.setFont(juce::FontOptions(13.f,juce::Font::bold));
         g.drawText("ROUTING MATRIX",getLocalBounds().reduced(12,7).removeFromTop(30),juce::Justification::centredLeft);
         g.setColour(juce::Colour(0xffa9bdc5));g.setFont(juce::FontOptions(11.f));
-        g.drawText(crossMode?"Accepted crosspoints · switch PRIMARY / SEND mode before editing":"Accepted routes only · MAIN / MONITOR read-only · select a cell to patch",
+        g.drawText(crossMode?"Accepted crosspoints · switch PRIMARY / SEND mode before editing":pinMode?"Verified hardware only · explicit destination confirmation":"Accepted routes only · MAIN / MONITOR remap in PIN MATRIX",
             getLocalBounds().reduced(10,7).removeFromBottom(23),juce::Justification::centredLeft,true);
     }
 private:
     NativeMixerBank& bank;
     std::vector<RoutingMatrixRow> rows;
-    juce::TextButton close{"CLOSE"},view{"CROSSPOINTS"};
-    NativeCrosspointMatrix crosspoints;bool crossMode=false;
+    juce::TextButton close{"CLOSE"},view{"CROSSPOINTS"},pinView{"PIN MATRIX"};
+    NativeCrosspointMatrix crosspoints;NativePhysicalPinMatrix physicalPins;bool crossMode=false,pinMode=false;
+    void setView(int mode){
+        crossMode=mode==1;pinMode=mode==2;table.setVisible(mode==0);crosspoints.setVisible(crossMode);physicalPins.setVisible(pinMode);
+        view.setButtonText(crossMode?"OVERVIEW":"CROSSPOINTS");pinView.setButtonText(pinMode?"OVERVIEW":"PIN MATRIX");refresh();repaint();
+    }
     juce::TableListBox table;
     void timerCallback()override{refresh();}
     int getNumRows()override{return int(rows.size());}

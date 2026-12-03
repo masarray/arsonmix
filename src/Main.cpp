@@ -7224,7 +7224,7 @@ private:
         auto ack=std::make_unique<juce::DynamicObject>();
         ack->setProperty("requestId",args.getProperty("requestId",{}));
         ack->setProperty("ok",error.isEmpty());ack->setProperty("error",error);
-        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixPhysicalBusOutputAck",juce::var(ack.release()));
+        publishPhysicalPatchAck("arMixPhysicalBusOutputAck",juce::var(ack.release()));
         if(error.isNotEmpty())emitNotice(error,true);
         emitApprovedNativeSnapshot();
     }

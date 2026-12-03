@@ -90,7 +90,7 @@ private:
         if(column<2||row<0||std::size_t(row)>=rows.size()||std::size_t(column-2)>=destinations.size()){delete existing;return nullptr;}
         auto* b=static_cast<juce::TextButton*>(existing);
         if(!b){b=new juce::TextButton();b->setWantsKeyboardFocus(true);}
-        const auto& v=rows[std::size_t(row)];const auto to=destinations[std::size_t(column-2)];const auto face=v.cells[std::size_t(column-2)];
+        const auto& v=rows[std::size_t(row)];if(std::size_t(column-2)>=v.cells.size()){delete b;return nullptr;}const auto to=destinations[std::size_t(column-2)];const auto face=v.cells[std::size_t(column-2)];
         const auto* target=bank.routingProjection().find(to);
         const auto* source=bank.routingProjection().find(v.id);
         const bool allowed=ready&&source&&target&&v.id!=to&&bank.routingProjection().allows(*source,"APPLY_WIRE_TRANSACTION")&&face!=CrosspointFace::blocked&&face!=CrosspointFace::unavailable&&
