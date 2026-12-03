@@ -2,6 +2,7 @@
 #pragma once
 #include "../HarmonyPitchSynchronous.h"
 #include "HarmonyScalePlan.h"
+#include "HarmonyMode.h"
 #include "LivePitch.h"
 #include "HarmonyMeter.h"
 #include <algorithm>
@@ -25,6 +26,7 @@ struct Controls {
     float highCutHz = 12000.f;
     float mix = .38f;
     float outputDb = 0.f;
+    Mode mode = Mode::legacy;
 };
 
 struct PreparedControls {
@@ -50,16 +52,26 @@ inline Voicing prepareVoicing(float hz, const PreparedControls& settings, double
         rate < 32000. || rate > 192000.)
         return result;
     const float note = 69.f + 12.f * std::log2(hz / 440.f);
+    result.sourcePeriod = static_cast<float>(rate / hz);
+    if (settings.values.mode == Mode::shift) {
+        result.ratios[0] = settings.pitchRatio; // independent monophonic wet transposition
+        return result;
+    }
     const auto plan = planVoices(static_cast<int>(std::lround(note)),
                                  settings.values.key, settings.values.scale);
     if (!plan)
         return result;
-    result.sourcePeriod = static_cast<float>(rate / hz);
     const auto count = std::min<std::size_t>(settings.values.voices, result.ratios.size());
     for (std::size_t i = 0; i < count; ++i) {
         if (!plan->targetMidi[i])
             continue;
-        const float ratio = settings.pitchRatio * std::exp2((*plan->targetMidi[i] - note) / 12.f);
+        float ratio = settings.pitchRatio * std::exp2((*plan->targetMidi[i] - note) / 12.f);
+        // Harmony register policy: preserve pitch class and fold only an
+        // unsupported octave into the causal renderer's range. Legacy is exact.
+        if (settings.values.mode == Mode::harmony) {
+            if (ratio > 2.f) ratio *= .5f;
+            else if (ratio < .5f) ratio *= 2.f;
+        }
         if (ratio >= .5f && ratio <= 2.f)
             result.ratios[i] = ratio;
     }
@@ -90,6 +102,9 @@ public:
         voice_.reset();
         meter_.prepare(rate_);
         primed_ = false;
+        transition_ = 1.f;
+        transitionStep_ = rate_ > 0. ? float(1. / (rate_ * .008)) : 1.f;
+        activeControls_ = {}; activeVoicing_ = {};
         return rate_ > 0.;
     }
 
@@ -103,7 +118,7 @@ public:
                             c.lowCutHz, c.highCutHz, c.mix, c.outputDb})
             if (!std::isfinite(value))
                 return false;
-        if (rate_ == 0. || c.key < 0 || c.key > 11 || c.voices > 3 ||
+        if (rate_ == 0. || !validMode(c.mode) || c.key < 0 || c.key > 11 || c.voices > 3 ||
             (c.scale != Scale::major && c.scale != Scale::naturalMinor) ||
             c.lowCutHz < 0.f || c.highCutHz <= c.lowCutHz ||
             c.highCutHz > .48 * rate_ || c.pitchSemitones < -12.f || c.pitchSemitones > 12.f ||
@@ -132,7 +147,13 @@ public:
             gain_ = controls.outputGain;
             lower_ = controls.lowCutAlpha;
             upper_ = controls.highCutAlpha;
+            activeControls_ = controls; activeVoicing_ = voicing;
             primed_ = true;
+        }
+        // Old mode keeps its accepted controls while fading to aligned dry.
+        // New mode begins from dry; do not feed new ratios to old grain clocks.
+        if (activeControls_.values.mode == controls.values.mode) {
+            activeControls_ = controls; activeVoicing_ = voicing;
         }
         constexpr std::array<float,3> pan{-.72f,.80f,-.17f};
         for (std::size_t i = 0; i < count; ++i, ++time_) {
@@ -145,20 +166,33 @@ public:
             if (detector) detector->push(mono_[write]);
             const auto dry = (write + capacity - delay_) & (capacity - 1);
             meter_.observe(0,std::max(std::abs(dryLeft_[dry]),std::abs(dryRight_[dry])));
-            approach(wet_, controls.values.mix);
-            approach(drive_, controls.values.drive);
-            approach(width_, controls.values.widener);
-            approach(lower_, controls.lowCutAlpha);
-            approach(upper_, controls.highCutAlpha);
-            approach(gain_, controls.outputGain);
+            if (activeControls_.values.mode != controls.values.mode) {
+                transition_ = std::max(0.f, transition_ - transitionStep_);
+                if (transition_ == 0.f) {
+                    voice_.reset(); roleGain_.fill(0.f); roleRatio_.fill(0.f); rolePeriod_.fill(0.f);
+                    activeControls_ = controls; activeVoicing_ = voicing;
+                }
+            } else transition_ = std::min(1.f, transition_ + transitionStep_);
+            const auto& cfg = activeControls_;
+            const auto& current = activeVoicing_;
+            const bool shift = cfg.values.mode == Mode::shift;
+            const bool harmony = cfg.values.mode == Mode::harmony;
+            const bool neutralShift = shift && cfg.values.pitchSemitones == 0.f && cfg.values.formant == 0.f;
+            approach(wet_, cfg.values.mix);
+            approach(drive_, cfg.values.drive);
+            approach(width_, cfg.values.widener);
+            approach(lower_, cfg.lowCutAlpha);
+            approach(upper_, cfg.highCutAlpha);
+            approach(gain_, cfg.outputGain);
             std::array<float,2> sum{};
+            float shiftCoverage = 0.f;
             for (std::size_t role = 0; role < pan.size(); ++role) {
-                const float ratio = voicing.ratios[role];
-                const bool active = ratio >= .5f && ratio <= 2.f &&
-                                    voicing.sourcePeriod >= 8.f && voicing.sourcePeriod <= 3200.f;
+                const float ratio = current.ratios[role];
+                const bool active = !neutralShift && (!shift || role == 0) && ratio >= .5f && ratio <= 2.f &&
+                                    current.sourcePeriod >= 8.f && current.sourcePeriod <= 3200.f;
                 if (active) {
                     roleRatio_[role] = ratio;
-                    rolePeriod_[role] = voicing.sourcePeriod;
+                    rolePeriod_[role] = current.sourcePeriod;
                 } else if (roleGain_[role] < .0001f) {
                     if (roleRatio_[role] > 0.f)
                         voice_.resetVoice(static_cast<int>(role));
@@ -167,16 +201,33 @@ public:
                 }
                 const auto v = voice_.process(static_cast<int>(role), time_, write, mono_,
                     rolePeriod_[role], roleRatio_[role],
-                    static_cast<float>(delay_), controls.resonance,
+                    static_cast<float>(delay_), cfg.resonance,
                     true, true, true, active);
                 approach(roleGain_[role], active && v.ready ? 1.f : 0.f);
-                const float voice = v.sample * roleGain_[role] * .38f;
+                const float coverage = shift ? std::clamp(v.coverage,0.f,1.f) : 1.f;
+                const float voice = v.sample * roleGain_[role] * (shift ? coverage : .38f);
                 meter_.observe(role+1,voice);
-                sum[0] += voice * (1.f - width_ * pan[role]);
-                sum[1] += voice * (1.f + width_ * pan[role]);
+                if (shift) {
+                    shiftCoverage = roleGain_[role] * coverage;
+                    sum[0] += voice; sum[1] += voice;
+                } else {
+                    sum[0] += voice * (1.f - width_ * pan[role]);
+                    sum[1] += voice * (1.f + width_ * pan[role]);
+                }
             }
-            left[i] = (dryLeft_[dry] * (1.f-wet_) + processWet(sum[0],0) * wet_) * gain_;
-            right[i] = (dryRight_[dry] * (1.f-wet_) + processWet(sum[1],1) * wet_) * gain_;
+            const float wetAmount = wet_ * transition_;
+            // Shift has a single unity-gain wet voice. Missing/unvoiced grain
+            // support crossfades to aligned stereo dry instead of silence.
+            if (shift) {
+                sum[0] += dryLeft_[dry] * (1.f-shiftCoverage);
+                sum[1] += dryRight_[dry] * (1.f-shiftCoverage);
+            }
+            const auto wetLeft = processWet(sum[0],0), wetRight = processWet(sum[1],1);
+            const bool noHarmony = harmony && cfg.values.voices == 0;
+            // Zero harmony roles is explicit dry-through, not a mute command.
+            const float blend = noHarmony ? 0.f : wetAmount;
+            left[i] = (dryLeft_[dry] * (1.f-blend) + wetLeft * blend) * gain_;
+            right[i] = (dryRight_[dry] * (1.f-blend) + wetRight * blend) * gain_;
             meter_.finishSample();
         }
     }
@@ -204,6 +255,9 @@ private:
     float smoothing_ = 0.f, wet_ = 0.f, drive_ = 0.f, width_ = 0.f;
     float gain_ = 1.f, lower_ = 0.f, upper_ = 1.f;
     bool primed_ = false;
+    PreparedControls activeControls_{};
+    Voicing activeVoicing_{};
+    float transition_=1.f, transitionStep_=1.f;
 };
 
 } // namespace arsonmix::harmony_v2

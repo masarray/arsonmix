@@ -17,10 +17,11 @@ struct PortablePreset {
         return juce::var(data.release());
     }
     static bool decode(const juce::var& object,ParameterValues& out) {
-        if(!object.isObject()||object.getDynamicObject()->getProperties().size()!=
-            static_cast<int>(parameterSpecs.size()))return false;
-        ParameterValues result{};
-        for(std::size_t i=0;i<result.size();++i) {
+        if(!object.isObject())return false;
+        const auto count=object.getDynamicObject()->getProperties().size();
+        if(count!=int(parameterSpecs.size())&&count!=int(legacyParameterCount))return false;
+        ParameterValues result{}; // old presets preserve legacy mode 0
+        for(std::size_t i=0;i<std::size_t(count);++i) {
             const auto value=object.getProperty(parameterSpecs[i].id,{});
             if(!(value.isInt()||value.isDouble())||
                 (parameterSpecs[i].step==1.f&&!value.isInt()))return false;

@@ -48,7 +48,7 @@ public:
             };
             addAndMakeVisible(d);
         }
-        for(auto* box:{&preset_,&key_,&scale_}){
+        for(auto* box:{&preset_,&key_,&scale_,&mode_}){
             box->setLookAndFeel(&skin_);
             box->setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff0b141b));
             box->setColour(juce::ComboBox::outlineColourId,juce::Colour(0xff435968));
@@ -58,6 +58,8 @@ public:
         }
         key_.setComponentID("harmony-v2.key");scale_.setComponentID("harmony-v2.scale");
         preset_.setComponentID("harmony-v2.preset");
+        mode_.setComponentID("harmony-v2.mode");mode_.addItem("Legacy Harmony",1);mode_.addItem("Harmony",2);mode_.addItem("Shift",3);
+        mode_.onChange=[this]{if(available()&&mode_.getSelectedId()>0){write(modeIndex,float(mode_.getSelectedId()-1),true);refresh();}};
         for(int i=0;i<12;++i)key_.addItem(keys_[i],i+1);
         scale_.addItem("Major",1);scale_.addItem("Natural Minor",2);
         key_.onChange=[this]{if(available()&&key_.getSelectedId()>0)write(0,float(key_.getSelectedId()-1),true);};
@@ -97,7 +99,7 @@ public:
             if(dragging_[i])fx_.parameter(dialIndices_[i]).endChangeGesture();
             dials_[i].setLookAndFeel(nullptr);
         }
-        for(auto* box:{&preset_,&key_,&scale_})box->setLookAndFeel(nullptr);
+        for(auto* box:{&preset_,&key_,&scale_,&mode_})box->setLookAndFeel(nullptr);
         for(auto* b:{&ab_,&bypass_})b->setLookAndFeel(nullptr);
         for(auto& b:voice_)b.setLookAndFeel(nullptr);
     }
@@ -114,7 +116,7 @@ public:
     }
     void resized() override {
         preset_.setBounds(rect(layout::preset));ab_.setBounds(rect(layout::compare));
-        key_.setBounds(rect(layout::key));scale_.setBounds(rect(layout::scale));
+        key_.setBounds(rect(layout::key));scale_.setBounds(rect(layout::scale));mode_.setBounds(rect(layout::mode));
         for(std::size_t i=0;i<dials_.size();++i)dials_[i].setBounds(rect(layout::dials[i]));
         for(std::size_t i=0;i<voice_.size();++i)voice_[i].setBounds(rect(layout::voiceButtons[i]));
         bypass_.setBounds(rect(layout::bypass));
@@ -125,8 +127,9 @@ public:
         if(g.clipRegionIntersects(waveRegion_))paintWave(g);
         text(g,"HARMONY",24,10,190,36,23.f,0xffe4edf1,juce::Justification::centredLeft,juce::Font::bold);
         text(g,"KEY",676,15,36,25,10.f);text(g,"SCALE",790,15,53,25,10.f);
-        text(g,"HARMONY VOICES",241,77,260,24,13.f,0xffd3dfe8,juce::Justification::centredLeft,juce::Font::bold);
-        text(g,juce::String(keys_[std::clamp(int(displayed_[0]),0,11)])+
+        const bool shift=displayed_[modeIndex]==float(Mode::shift);
+        text(g,shift?"PITCH SHIFT":"HARMONY VOICES",241,77,260,24,13.f,0xffd3dfe8,juce::Justification::centredLeft,juce::Font::bold);
+        text(g,shift?juce::String("MONO WET"):juce::String(keys_[std::clamp(int(displayed_[0]),0,11)])+
             (displayed_[1]==0?" MAJOR":" MINOR"),681,77,119,24,11.f,0xff9cc6d2,juce::Justification::centredRight);
         text(g,"PITCH",47,347,128,24,14.f,0xffdce5e9,juce::Justification::centred,juce::Font::bold);
         text(g,"FORMANT",865,347,128,24,14.f,0xffdce5e9,juce::Justification::centred,juce::Font::bold);
@@ -138,11 +141,11 @@ public:
             digital(g,fixedDial(dials_[i].getValue()*(pitch||gain?1.:100.),pitch||gain?1:0),
                 pitch?"st":gain?"dB":"%",bounds.toFloat(),i<2);
         }
-        const char* names[]={"INPUT","THIRD","FIFTH","LOWER THIRD"};
+        const char* names[]={"INPUT",shift?"SHIFTED":"THIRD",shift?"--":"FIFTH",shift?"--":"LOWER THIRD"};
         for(int i=0;i<4;++i){
             const int x=246+142*i;
             g.setColour(juce::Colour(colours_[i]));g.fillRect(x-7,360,2,23);
-            const bool enabled=i==0||displayed_[2]>=float(i);
+            const bool enabled=i==0||(shift?i==1:displayed_[2]>=float(i));
             text(g,names[i],x,350,104,16,12.f,enabled?0xffb8cdd6:0xff63747d,juce::Justification::centredLeft);
             juce::String value="-- st";
             if(i==0)value=visual_.pitchHz>=65.f&&model_.lanes()[0].level>.012f?
@@ -367,7 +370,11 @@ private:
             dials_[i].setEnabled(ok);
             if(!dragging_[i])dials_[i].setValue(v[dialIndices_[i]],juce::dontSendNotification);
         }
-        key_.setEnabled(ok);scale_.setEnabled(ok);preset_.setEnabled(ok);ab_.setEnabled(ok);
+        const bool shift=v[modeIndex]==float(Mode::shift);
+        key_.setEnabled(ok&&!shift);scale_.setEnabled(ok&&!shift);preset_.setEnabled(ok);ab_.setEnabled(ok);mode_.setEnabled(ok);
+        mode_.setSelectedId(int(v[modeIndex])+1,juce::dontSendNotification);
+        dials_[3].setEnabled(ok&&!shift); // fixed-centre monophonic Shift wet; Widener is Harmony-only
+        dials_[0].setTooltip(shift?"Independent wet pitch in semitones":v[modeIndex]==float(Mode::harmony)?"Harmony register transpose; octave-folded within supported ratio":"Legacy backing transpose; out-of-range roles muted");
         key_.setSelectedId(int(v[0])+1,juce::dontSendNotification);
         scale_.setSelectedId(int(v[1])+1,juce::dontSendNotification);
         int selection=99;
@@ -381,7 +388,7 @@ private:
         }
         preset_.setSelectedId(selection,juce::dontSendNotification);
         for(std::size_t i=0;i<voice_.size();++i){
-            voice_[i].setEnabled(ok);voice_[i].setToggleState(v[2]>=float(i+1),juce::dontSendNotification);
+            voice_[i].setEnabled(ok&&!shift);voice_[i].setToggleState(!shift&&v[2]>=float(i+1),juce::dontSendNotification);
         }
         const auto power=readPower_?readPower_():HostPower{};
         bypass_.setEnabled(ok&&power.valid&&!power.rack&&!power.global&&bool(writePower_));
@@ -429,7 +436,7 @@ private:
     std::array<juce::Slider,8> dials_{};
     std::array<bool,8> dragging_{};
     std::array<juce::TextButton,3> voice_{};
-    juce::ComboBox preset_,key_,scale_;juce::TextButton ab_,bypass_;
+    juce::ComboBox preset_,key_,scale_,mode_;juce::TextButton ab_,bypass_;
     std::function<bool()> access_;std::function<bool(bool)> writePower_;std::function<HostPower()> readPower_;
     std::function<std::vector<UserPreset>()> listPresets_;std::function<juce::String(const juce::String&)> savePreset_;
     std::function<std::optional<Values>(const juce::String&)> recallPreset_;

@@ -150,7 +150,7 @@ public:
     void getStateInformation(juce::MemoryBlock& data) override
     {
         juce::MemoryOutputStream stream(data,false);
-        stream.writeInt(0x31563248);
+        stream.writeInt(0x32563248); // H2 state, appended mode
         for (const auto* p : parameters_)
             stream.writeFloat(p->get());
     }
@@ -161,11 +161,13 @@ public:
     }
     bool restoreUnpublishedState(const void* data,int bytes)
     {
-        if (published_ || !data || bytes != static_cast<int>(4+4*specs_.size())) return false;
+        if (published_ || !data || (bytes != int(4+4*specs_.size()) && bytes != int(4+4*legacyParameterCount))) return false;
         juce::MemoryInputStream stream(data,static_cast<std::size_t>(bytes),false);
-        if (stream.readInt() != 0x31563248) return false;
-        ParameterValues state{};
-        for(auto& v:state)v=stream.readFloat();
+        const auto magic=stream.readInt();
+        const bool legacy=magic==0x31563248&&bytes==int(4+4*legacyParameterCount);
+        if(!legacy&&!(magic==0x32563248&&bytes==int(4+4*specs_.size())))return false;
+        ParameterValues state{}; // legacy mode by construction
+        for(std::size_t i=0;i<(legacy?legacyParameterCount:state.size());++i)state[i]=stream.readFloat();
         return applyValues(state);
     }
 
@@ -197,7 +199,7 @@ private:
             requested_.load(std::memory_order_acquire)!=revision)return false;
         if(controlsApplied_&&v==last_){applied_.store(revision,std::memory_order_release);return false;}
         const Controls desired{int(v[0]),v[1] == 0.f ? Scale::major : Scale::naturalMinor,
-            unsigned(v[2]),v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10]};
+            unsigned(v[2]),v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10],static_cast<Mode>(int(v[modeIndex]))};
         if (!renderer_.setControls(desired))
             return false;
         last_=v;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../../engine/builtin_fx/harmony_v2/HarmonyV2Processor.h"
 #include "../../engine/builtin_fx/harmony_v2/HarmonyV2Preset.h"
+#include "verify_semantic_m1.h"
 #include <iostream>
 #include <memory>
 #include <limits>
@@ -18,12 +19,12 @@ struct HarmonyV2EditorVisualProbe {
             if(e.dials_[i].getBounds()!=HarmonyV2Editor::rect(layout::dials[i]))return false;
             if(i<layout::lcds.size()&&e.dials_[i].getBounds().intersects(HarmonyV2Editor::rect(layout::lcds[i])))return false;
         }
-        const std::array<const juce::Component*,16> controls{{&e.dials_[0],&e.dials_[1],&e.dials_[2],&e.dials_[3],&e.dials_[4],&e.dials_[5],&e.dials_[6],&e.dials_[7],&e.preset_,&e.ab_,&e.key_,&e.scale_,&e.bypass_,&e.voice_[0],&e.voice_[1],&e.voice_[2]}};
+        const std::array<const juce::Component*,17> controls{{&e.dials_[0],&e.dials_[1],&e.dials_[2],&e.dials_[3],&e.dials_[4],&e.dials_[5],&e.dials_[6],&e.dials_[7],&e.preset_,&e.ab_,&e.key_,&e.scale_,&e.bypass_,&e.voice_[0],&e.voice_[1],&e.voice_[2],&e.mode_}};
         for(std::size_t i=0;i<controls.size();++i)if(controls[i]->getBounds()!=HarmonyV2Editor::rect(layout::hitTargets[i]))return false;
         return true;
     }
     static bool hitRouting(HarmonyV2Editor& e){
-        const std::array<juce::Component*,16> controls{{&e.dials_[0],&e.dials_[1],&e.dials_[2],&e.dials_[3],&e.dials_[4],&e.dials_[5],&e.dials_[6],&e.dials_[7],&e.preset_,&e.ab_,&e.key_,&e.scale_,&e.bypass_,&e.voice_[0],&e.voice_[1],&e.voice_[2]}};
+        const std::array<juce::Component*,17> controls{{&e.dials_[0],&e.dials_[1],&e.dials_[2],&e.dials_[3],&e.dials_[4],&e.dials_[5],&e.dials_[6],&e.dials_[7],&e.preset_,&e.ab_,&e.key_,&e.scale_,&e.bypass_,&e.voice_[0],&e.voice_[1],&e.voice_[2],&e.mode_}};
         // JUCE getComponentAt() rejects an invisible root, even for offscreen
         // snapshots. Exercise both lifecycle states without creating a desktop peer.
         e.setVisible(false);
@@ -85,15 +86,16 @@ static bool saveSnapshot(const juce::Image& image,const juce::String& name){
 }
 #define CHECK(x) do { if(!(x)){std::cerr<<"FAIL: "<<#x<<" at "<<__LINE__<<"\n";return 1;} }while(false)
 int main(){
+    CHECK(verifySemanticM1());
     juce::ScopedJuceInitialiser_GUI gui;
     auto p=std::make_unique<HarmonyV2Processor>();
     p->prepareToPlay(48000.,256);
     CHECK(p->isReady());CHECK(p->getLatencySamples()>0);
-    CHECK(p->getParameters().size()==11);CHECK(p->hasEditor());
+    CHECK(p->getParameters().size()==12);CHECK(p->hasEditor());
     CHECK(p->applyValues(factoryPresets[2].values));
     const auto expected=p->values();
     juce::MemoryBlock state;p->getStateInformation(state);
-    CHECK(state.getSize()==48);
+    CHECK(state.getSize()==52);
     auto q=std::make_unique<HarmonyV2Processor>();q->prepareToPlay(48000.,256);
     CHECK(q->restoreUnpublishedState(state.getData(),int(state.getSize())));
     for(std::size_t i=0;i<expected.size();++i)CHECK(std::abs(q->values()[i]-expected[i])<.001f);
@@ -102,6 +104,12 @@ int main(){
     CHECK(!q->restoreUnpublishedState(state.getData(),47));
     ParameterValues decoded{};CHECK(PortablePreset::decode(PortablePreset::encode(expected),decoded));
     CHECK(decoded==expected);
+    juce::MemoryBlock oldState;{juce::MemoryOutputStream w(oldState,false);w.writeInt(0x31563248);for(std::size_t i=0;i<legacyParameterCount;++i)w.writeFloat(expected[i]);}
+    CHECK(oldState.getSize()==48&&q->restoreUnpublishedState(oldState.getData(),48));
+    CHECK(q->values()[modeIndex]==0.f);
+    auto oldPreset=PortablePreset::encode(expected);oldPreset.getDynamicObject()->removeProperty("mode");
+    CHECK(PortablePreset::decode(oldPreset,decoded)&&decoded[modeIndex]==0.f);
+    CHECK(q->restoreUnpublishedState(state.getData(),int(state.getSize())));
     p->sealForRealtime();
     CHECK(!p->restoreUnpublishedState(state.getData(),int(state.getSize())));
     CHECK(p->applyValues(factoryPresets[1].values));CHECK(!p->stateSnapshotQuiescent());
@@ -146,6 +154,10 @@ int main(){
         CHECK(editor->getNumChildComponents()>=16);CHECK(HarmonyV2EditorVisualProbe::geometry(*h));
         CHECK(HarmonyV2EditorVisualProbe::hitRouting(*h));
         CHECK(HarmonyV2EditorVisualProbe::editRouting(*h));
+        auto* mode=dynamic_cast<juce::ComboBox*>(editor->findChildWithID("harmony-v2.mode"));
+        CHECK(mode!=nullptr);mode->setSelectedId(3,juce::sendNotificationSync);
+        CHECK(p->values()[modeIndex]==2.f&&!editor->findChildWithID("harmony-v2.key")->isEnabled());
+        mode->setSelectedId(2,juce::sendNotificationSync);CHECK(p->values()[modeIndex]==1.f);
         const auto snapshot=editor->createComponentSnapshot(editor->getLocalBounds());
         CHECK(snapshot.isValid()&&snapshot.getWidth()==1040&&snapshot.getHeight()==612);
         if(i==0){

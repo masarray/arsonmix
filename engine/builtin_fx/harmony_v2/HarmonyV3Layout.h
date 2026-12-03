@@ -16,10 +16,10 @@ inline constexpr std::array<Rect,6> lcds{{
     {62,507,86,31},{251,507,86,31},{709,507,86,31},{888,507,86,31}}};
 inline constexpr Rect wave{235,111,570,210},voices{235,340,570,57};
 inline constexpr int waveY=216;
-inline constexpr Rect preset{224,15,185,25},compare{424,15,66,25},key{716,15,55,25},scale{847,15,165,25},bypass{20,582,78,19};
+inline constexpr Rect preset{224,15,185,25},compare{424,15,66,25},mode{500,15,162,25},key{716,15,55,25},scale{847,15,165,25},bypass{20,582,78,19};
 inline constexpr std::array<Rect,3> voiceButtons{{{493,361,18,18},{635,361,18,18},{777,361,18,18}}};
 inline constexpr Rect filterReadouts{410,463,232,82},outputMeter{764,579,271,23};
-inline constexpr std::array<Rect,16> hitTargets{{dials[0],dials[1],dials[2],dials[3],dials[4],dials[5],dials[6],dials[7],preset,compare,key,scale,bypass,voiceButtons[0],voiceButtons[1],voiceButtons[2]}};
+inline constexpr std::array<Rect,17> hitTargets{{dials[0],dials[1],dials[2],dials[3],dials[4],dials[5],dials[6],dials[7],preset,compare,key,scale,bypass,voiceButtons[0],voiceButtons[1],voiceButtons[2],mode}};
 constexpr bool within(Rect r){return r.x>=0&&r.y>=0&&r.w>0&&r.h>0&&r.x+r.w<=width&&r.bottom()<=height;}
 constexpr bool intersects(Rect a,Rect b){return a.x<b.x+b.w&&b.x<a.x+a.w&&a.y<b.bottom()&&b.y<a.bottom();}
 constexpr bool validHits(){

@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "../../engine/builtin_fx/harmony_v2/HarmonyLiveRenderer.h"
+#include <vector>
+#include <cstdio>
+namespace arsonmix::harmony_v2 {
+inline bool verifySemanticM1(){
+    constexpr double pi=3.14159265358979323846;
+    constexpr double rate=48000.,source=146.8324;
+    const auto tone=[&]{std::vector<float> x(96000);for(std::size_t i=0;i<x.size();++i)x[i]=float(.23*std::sin(2*pi*source*i/rate)+.12*std::sin(4*pi*source*i/rate)+.05*std::sin(6*pi*source*i/rate));return x;};
+    const auto amp=[&](const auto& x,double hz){double a=0,b=0;for(std::size_t i=x.size()/2;i<x.size();++i){const auto p=2*pi*hz*i/rate;a+=x[i]*std::cos(p);b+=x[i]*std::sin(p);}return 4*std::hypot(a,b)/x.size();};
+    HarmonyLiveRenderer r;
+    HarmonyVoiceCore core;
+    if(!core.prepare(rate))return false;
+    for(float semitones:{-12.f,-7.f,0.f,7.f,12.f}){
+        Controls c; c.mode=Mode::harmony;c.pitchSemitones=semitones;c.voices=3;
+        PreparedControls p;if(!core.prepareControls(c,p))return false;
+        for(int key=0;key<12;++key)for(auto scale:{Scale::major,Scale::naturalMinor}){
+            c.key=key;c.scale=scale;if(!core.prepareControls(c,p))return false;
+            for(int note=36;note<=81;++note){
+                const float hz=440.f*std::exp2(float(note-69)/12.f);
+                auto v=prepareVoicing(hz,p,rate);
+                for(auto ratio:v.ratios)if(!(ratio>=.5f&&ratio<=2.f))return false;
+            }
+        }
+        c.mode=Mode::shift;c.mix=1.f;c.voices=0;c.lowCutHz=0;c.highCutHz=15000;c.widener=0;
+        if(!r.prepare(rate)||!r.setControls(c))return false;
+        auto left=tone(),right=left,split=left,splitR=right;
+        r.process(left.data(),right.data(),int(left.size()));
+        const double target=source*std::exp2(semitones/12.);
+        const double magnitude=amp(left,target);
+        std::printf("M1 shift %.1f st -> %.2f Hz magnitude %.5f\n",double(semitones),target,magnitude);
+        if(magnitude<.035||!std::all_of(left.begin(),left.end(),[](float v){return std::isfinite(v);}))return false;
+        if(!r.prepare(rate)||!r.setControls(c))return false;
+        for(int i=0;i<int(split.size());i+=127)r.process(split.data()+i,splitR.data()+i,std::min(127,int(split.size())-i));
+        if(split!=left||splitR!=right)return false;
+    }
+    Controls c;c.mode=Mode::harmony;c.voices=0;c.mix=1.f;
+    if(!r.prepare(rate)||!r.setControls(c))return false;
+    auto x=tone(),y=x,original=x;r.process(x.data(),y.data(),int(x.size()));
+    for(std::size_t i=1920;i<x.size();++i)if(x[i]!=original[i-1920]||y[i]!=original[i-1920])return false;
+    // Legacy zero-role fully wet remains silent: compatibility, not a new mode.
+    c.mode=Mode::legacy;
+    if(!r.prepare(rate)||!r.setControls(c))return false;
+    x=original;y=original;r.process(x.data(),y.data(),int(x.size()));
+    if(amp(x,source)>.00001)return false;
+    // Continuous mode changes, no non-finite output and no zero-energy tail.
+    c.mode=Mode::shift;c.pitchSemitones=12;c.lowCutHz=0;c.highCutHz=15000;
+    if(!r.setControls(c))return false;
+    x=original;y=original;r.process(x.data(),y.data(),int(x.size()));
+    if(amp(x,source*2)<.035||!std::all_of(x.begin(),x.end(),[](float v){return std::isfinite(v);}))return false;
+    std::puts("M1 semantic PCM and exhaustive register planning PASS");return true;
+}
+}
