@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(ArSonMixAntiValsHostProbe LANGUAGES C CXX)
+project(ArSonMixAntiValsHostProbe VERSION 0.1.0 LANGUAGES C CXX)
 if(NOT WIN32)
   message(FATAL_ERROR "Windows VST3 integration probe only")
 endif()
