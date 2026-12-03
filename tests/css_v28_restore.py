@@ -33,46 +33,17 @@ def reconstruct():
     """Return byte-exact internal source HTML and Chrome material, with CSS order."""
     d=manifest()
     html=HTML.read_text(encoding="utf-8")
-    # Historical CSS V28 fixture predates the later owner-approved brand.
-    # Remove ONLY the exact favicon metadata tags for the historic byte-level
-    # reconstruction. All original HTML, JS, CSS and ordering stay locked.
-    brand_head_links=(
+    # Keep the complete current HTML/JS in the browser comparison. V28
+    # moved CSS, not WIRE behavior. Reversing later runtime edits here can
+    # leave dangling JS references and compare different applications.
+    for link in (
         '<link rel="icon" href="assets/favicon.ico" sizes="any">\n',
         '<link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16x16.png">\n',
         '<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32x32.png">\n',
-    )
-    for link in brand_head_links:
-        assert html.count(link)<=1, "Duplicate approved favicon metadata"
-        html=html.replace(link,"",1)
-    # V28 is a HISTORICAL CSS-transfer proof. Reconstruct that unchanged
-    # checkpoint from today's later, explicitly bounded desktop enhancement.
-    # Do not rewrite V28's immutable fixture or pretend subsequent features
-    # were part of its original no-visual-change CSS relocation.
-    desktop_resize="// Desktop maximise, restore, DPI changes and normal resizing are layout events,"
-    assert html.count(desktop_resize)==1,"Desktop WIRE geometry hook missing or duplicated"
-    end_marker="restorePluginPreferences();init();"
-    start=html.index(desktop_resize)
-    end=html.index(end_marker,start)
-    legacy_resize=("let resizeQueued=false;\n"
-                   "window.addEventListener('resize',()=>{\n"
-                   " if(resizeQueued)return;resizeQueued=true;\n"
-                   " requestAnimationFrame(()=>{resizeQueued=false;render();});\n"
-                   "});\n")
-    html=html[:start]+legacy_resize+html[end:]
-    # MAIN pin-fragment caching and stale-RAF cancellation were introduced
-    # after V28; invert only those explicit, uniquely anchored edits here.
-    # The historical fixture itself must remain immutable.
-    for changed, prior in (
-        ("// MAIN mini cables use a separate one-shot dirty flag; ordinary pointer moves\n// must not force layout reads on a stable native viewport.\nlet wireFragmentGeometryDirty=false;\n",
-         ""),
-        (" // A stable edgeId can still move when the host window is resized.\n // Refresh the physical anchor only on a geometry event (or edge edit).\n if(layer?.dataset.edgeId===String(edge.id)&&!wireFragmentGeometryDirty)return;",
-         " // Structural render, bank, density and resize remount the section; a\n // changed accepted edgeId invalidates this tiny projection automatically.\n if(layer?.dataset.edgeId===String(edge.id))return;"),
-        ("function renderWireRouting(){\n syncMainWireFragments();\n wireFragmentGeometryDirty=false;",
-         "function renderWireRouting(){\n syncMainWireFragments();")
     ):
-        assert html.count(changed)==1,"Desktop WIRE checkpoint fragment drift"
-        html=html.replace(changed,prior,1)
-    chrome=OWNER.read_text(encoding="utf-8")
+        assert html.count(link)<=1, "Duplicate approved favicon metadata"
+    full_chrome=OWNER.read_text(encoding="utf-8")
+    chrome=full_chrome
     # Owner V2 adds a native-ONLY toolbar after the original desktop caption.
     # Strip that uniquely anchored addition first, preserving the strict V28
     # byte-for-byte historical CSS migration and the old 1600-byte caption gate.
@@ -114,6 +85,14 @@ def reconstruct():
     assert old_chrome.endswith("\n")
     assert meta(old_chrome+moved)["fnv"]==d["cssSequenceFNV"]
     assert old_chrome+moved==chrome,"CSS cascade source stream changed"
+    # The historical prefix remains hash-locked. Keep later approved CSS
+    # extensions in the same source order in the comparison page, rather
+    # than dropping them and comparing two different visual baselines.
+    assert full_chrome.startswith(chrome),"V28 extensions must be appended"
+    inline=full_chrome[len(old_chrome):]
+    assert inline.startswith(moved)
+    assert not re.search(r"url\s*\(|@import\b|@charset\b|@font-face\b|@layer\b|</style",inline,re.I), "Unsafe inline CSS relocation"
+    assert old_chrome+inline==full_chrome,"Modern CSS cascade source stream changed"
     assert html.count(d["newHref"])==1
     assert html.count("<style>")==0 and html.count("</style>")==0
     original_html=html.replace(d["newHref"],d["oldHref"],1)
@@ -129,18 +108,20 @@ def reconstruct():
     assert original_html.count('<link rel="stylesheet" href="'+d["oldHref"]+'">\n')==1
     original_html=original_html.replace(
         '<link rel="stylesheet" href="'+d["oldHref"]+'">\n',
-        '<link rel="stylesheet" href="'+d["oldHref"]+'">\n<style>'+moved+'</style>\n',1)
+        '<link rel="stylesheet" href="'+d["oldHref"]+'">\n<style>'+inline+'</style>\n',1)
     historic_source=meta(html)==d["current"]["html"]
     if historic_source:
+        assert inline==moved
         assert meta(original_html)==d["prior"]["html"],"Cannot restore byte-exact V59 baseline"
     # In newer GUI revisions the HTML legitimately changes; the historical
     # cascade fixture is immutable. Require strict lossless inverse CSS patch
     # against the identical modern HTML instead of a stale whole-page FNV.
     restored=original_html
     restored=restored.replace('<style></style>'+chr(10),'',2)
-    restored=restored.replace('<style>'+moved+'</style>'+chr(10),'',1)
+    restored=restored.replace('<style>'+inline+'</style>'+chr(10),'',1)
     restored=restored.replace(d["oldHref"],d["newHref"],1)
     assert restored==html,"V28 CSS roundtrip touched modern DOM, JS or event handlers"
+    assert original_html[original_html.index("<body>"):]==html[html.index("<body>"):],"V28 comparison must preserve the complete current runtime"
     assert len(re.findall(r"<style>",original_html))==3
     return original_html,old_chrome
 

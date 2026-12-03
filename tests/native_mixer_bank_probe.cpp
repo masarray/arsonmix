@@ -159,8 +159,11 @@ int runBankProbe(int argc,char** argv){
         juce::FileOutputStream stream(file);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"full bank render");
     };
     writeFrame("native-mixer-full-fx.png");
-    bank.setFold({true,true,true,ProcessingView::gain},false);writeFrame("native-mixer-full-gain.png");
+    bank.setFold({true,true,true,ProcessingView::gain},false);
+    bank.setViewportSize(1680, 860, 14);
+    writeFrame("native-mixer-full-gain.png");
     bank.setFold({true,true,false,ProcessingView::effects},false);
+    bank.setViewportSize(1680, 860, 14);
     std::array<double,120> durations{};
     auto meters=full.getProperty("telemetry",{}).getProperty("channelMeterRmsPeak",{}).getProperty("9007199254740993",{});
     for(std::size_t i=0;i<durations.size();++i){
@@ -177,7 +180,16 @@ int runBankProbe(int argc,char** argv){
     struct rusage usage{};
     if(getrusage(RUSAGE_SELF,&usage)==0)std::cout<<"DIAGNOSTIC: probe process peak RSS "<<usage.ru_maxrss<<" KiB; not incremental GUI memory or Windows/WebView comparison\n";
 #endif
+    const auto setShortViewport = [&] { bank.setViewportSize(1000, 680, 14); };
+    bank.setFold({true,true,true,ProcessingView::gain},false);
+    setShortViewport();
+    check(bank.getWidth() == 986 && bank.getHeight() > 680, "short viewport reserves and scrolls to footer");
+    for (auto* child : bank.getChildren())
+        if (auto* strip = dynamic_cast<NativeMixerStrip*>(child))
+            check(strip->getBottom() <= bank.getHeight() - 20, "footer clears qualification status");
     bank.setFold({false,false,true,ProcessingView::gain},false);
+    setShortViewport();
+    check(bank.getWidth() == 1000 && bank.getHeight() == 680, "collapsed viewport uses the available space");
     bank.acceptSnapshot({});check(bank.visibleStrips()==0,"invalid projection fails closed");
     auto& routeComponent = static_cast<juce::Component&>(*routeRail);
     const auto routeWasExpanded = bank.foldState().route;

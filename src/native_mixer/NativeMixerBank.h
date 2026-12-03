@@ -130,10 +130,7 @@ public:
                     g.setColour(juce::Colour(0xff8b979f));g.drawText("+ Add FX (approved console)",r.reduced(2),juce::Justification::centred,true);
                 }
             }else{
-                auto val=channel.inputGain?channel.inputGain:channel.wireGain;
-                auto dial=gainBounds();g.setOpacity(1);art.drawImage(g,art.gainKnob(),dial.toFloat());
-                g.setColour(juce::Colour(0xff0b1915));g.fillRoundedRectangle(gainLcd().toFloat(),3);
-                g.setColour(juce::Colour(0xff9ada9c));g.drawText(val?juce::String(drag==Drag::gain?draft:*val,1)+" dB":"-- dB",gainLcd(),juce::Justification::centred);
+                paintGainDial(g);
             }
         }
         auto wire=row(Row::wire);
@@ -201,6 +198,40 @@ private:
     juce::Rectangle<int> panBounds()const{return row(Row::pan).reduced(32,5);}
     juce::Rectangle<int> gainBounds()const{return row(Row::effects).withTrimmedTop(25).withSizeKeepingCentre(58,58);}
     juce::Rectangle<int> gainLcd()const{auto b=gainBounds();return {getWidth()/2-42,b.getBottom()+5,84,25};}
+    void paintGainDial(juce::Graphics& g) const {
+        const auto accepted = channel.inputGain ? channel.inputGain : channel.wireGain;
+        const auto dial = gainBounds().toFloat();
+        const auto centre = dial.getCentre();
+        const auto value = drag == Drag::gain ? double(draft) : accepted.value_or(0.0);
+        const bool input = channel.inputGain.has_value();
+        const auto min = input ? 24.0 : 60.0;
+        const auto max = input ? 24.0 : 6.0;
+        const auto rotation = float(std::clamp(value / (value < 0 ? min : max), -1.0, 1.0)) * 135.0f;
+        const auto radial = [centre](float degrees, float radius) {
+            const auto radians = juce::degreesToRadians(degrees);
+            return centre.translated(std::sin(radians) * radius, -std::cos(radians) * radius);
+        };
+        g.setColour(juce::Colour(0x66000000));
+        g.fillEllipse(dial.reduced(3.0f).translated(0.0f, 4.0f));
+        for (int tick = 0; tick < 30; ++tick) {
+            const float angle = -132.0f + float(tick) * 9.0f;
+            g.setColour(accepted && angle <= rotation ? juce::Colour(0xff81b8c6) : juce::Colour(0xff2b4148));
+            g.drawLine(juce::Line<float>(radial(angle, 24.0f), radial(angle, 28.0f)), 2.6f);
+        }
+        g.setOpacity(accepted ? 1.0f : 0.55f);
+        art.drawImage(g, art.gainKnob(), dial.reduced(6.0f));
+        if (accepted) {
+            g.setColour(juce::Colour(0xffe2f1f5));
+            g.drawLine(juce::Line<float>(radial(rotation, 14.0f), radial(rotation, 20.0f)), 2.5f);
+        }
+        const auto lcd = gainLcd().toFloat();
+        g.setColour(juce::Colour(0xff050d12));
+        g.fillRoundedRectangle(lcd, 4.0f);
+        g.setColour(juce::Colour(0x245e9fad));
+        g.drawRoundedRectangle(lcd.reduced(0.5f), 3.5f, 1.0f);
+        g.setColour(accepted ? juce::Colour(0xffa5dae4) : juce::Colour(0xff6d8791));
+        g.drawText(accepted ? juce::String(value, 1) + " dB" : "-- dB", gainLcd(), juce::Justification::centred);
+    }
     void paintIdentity(juce::Graphics& g,juce::Rectangle<int> r)const{
         const auto a=accent();
         juce::ColourGradient fill(a.interpolatedWith(juce::Colour(0xff14202a),.22f),0,float(r.getY()),
@@ -326,6 +357,17 @@ public:
     }
     std::size_t visibleStrips()const noexcept{return strips.size();}
     FoldState foldState() const noexcept { return fold; }
+
+    void setViewportSize(int width, int height, int scrollbarWidth) {
+        const auto previousViewportHeight = viewportHeight;
+        viewportHeight = height;
+        const int contentHeight = std::max(height, int(std::ceil(targetLayout().extent())) + chromeHeight);
+        const int contentWidth = std::max(0, width - (contentHeight > height ? scrollbarWidth : 0));
+        if (contentWidth != getWidth() || contentHeight != getHeight())
+            setSize(contentWidth, contentHeight);
+        else if (previousViewportHeight != viewportHeight)
+            resized();
+    }
     std::function<void(FoldState)> onFoldChanged;
     void setFold(FoldState s,bool animate=true){
         if (s == fold) return;
@@ -334,8 +376,7 @@ public:
         layoutDirty = true;
         fold = s;
         const auto time = now();
-        motion.retarget(solveLayout(std::max(0, getHeight() - 62), fold, getHeight() < 800),
-                        time, animate && isShowing());
+        motion.retarget(targetLayout(), time, animate && isShowing());
         applyLayout(motion.at(time));
         if (motion.active(time)) startTimerHz(60);
         else stopTimer();
@@ -345,7 +386,7 @@ public:
         cancelWireDraft();layoutDirty=true;
         auto bar=getLocalBounds().removeFromTop(commandHeight).reduced(5,7);
         for(auto* b:std::array<juce::TextButton*,7>{&prev,&next,&io,&fx,&gain,&wire,&sofButton})b->setBounds(bar.removeFromLeft(70).reduced(2));
-        motion.retarget(solveLayout(std::max(0,getHeight()-62),fold,getHeight()<800),now(),false);stopTimer();rebind();
+        motion.retarget(targetLayout(),now(),false);stopTimer();rebind();
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff171e22));
@@ -363,12 +404,19 @@ public:
         }
         g.setColour(juce::Colour(0xffc5d5df));g.setFont(juce::FontOptions(12.f));
         g.drawText(projection.admitted?"Native mixer qualification - "+gate.status:"No admitted ChannelId graph - read-only",getLocalBounds().removeFromTop(commandHeight).withTrimmedLeft(500),juce::Justification::centredLeft,true);
-        g.drawText("Qualification only - routing/FX editing and safety controls remain in approved console",getLocalBounds().removeFromBottom(20).reduced(4,1),juce::Justification::centredLeft,true);
+        g.drawText("Qualification only - routing/FX editing and safety controls remain in approved console",getLocalBounds().removeFromBottom(statusHeight).reduced(4,1),juce::Justification::centredLeft,true);
     }
     void visibilityChanged()override{if(!isShowing()){cancelWireDraft();stopTimer();gate.invalidate();queue.clear();freshReceipt=false;}}
 private:
     HardwareArtwork art;MixerProjection projection;MixerIntentGate gate;ScalarGestureQueue queue;
     static constexpr int commandHeight=42;
+    static constexpr int statusHeight=20;
+    static constexpr int chromeHeight=commandHeight+statusHeight;
+    std::optional<int> viewportHeight;
+    Layout targetLayout() const noexcept {
+        const auto height = viewportHeight.value_or(getHeight());
+        return solveLayout(std::max(0, height - chromeHeight), fold, height < 800);
+    }
     bool freshReceipt=false,layoutDirty=true;
     double lastDispatch=-1000,lastSnapshot=-1000;
     Layout paintedLayout;FoldState paintedFold;
@@ -502,12 +550,16 @@ private:
     void rebind(){
         const auto count=normalCount(),cap=capacity();
         page=std::min(page,count?(count-1)/cap:std::size_t(0));
-        std::vector<const ChannelView*> visible;
-        std::size_t i=0;
-        for(const auto& c:projection.channels)if(c.role!="MAIN"){if(i>=page*cap&&i<(page+1)*cap)visible.push_back(&c);++i;}
-        if(auto* main=projection.find(projection.main))visible.push_back(main);
-        while(strips.size()>visible.size())strips.pop_back();
-        while(strips.size()<visible.size()){
+        std::array<const ChannelView*, 25> visible{};
+        std::size_t size = 0, i = 0;
+        for (const auto& c : projection.channels)
+            if (c.role != "MAIN") {
+                if (i >= page * cap && i < (page + 1) * cap) visible[size++] = &c;
+                ++i;
+            }
+        if (auto* main = projection.find(projection.main)) visible[size++] = main;
+        while (strips.size() > size) strips.pop_back();
+        while(strips.size()<size){
             auto s=std::make_unique<NativeMixerStrip>(art,[this](auto id,const auto& op,auto v,auto edge,bool final){send(id,op,v,edge,final);},[this](auto id){select(id);});
             s->onWireMenu=[this](auto id){showConnectMenu(id);};
             s->onOutMenu=[this](auto id){showOutMenu(id);};

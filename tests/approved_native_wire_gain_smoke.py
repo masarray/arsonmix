@@ -128,6 +128,10 @@ def verify_socket_impact(page, out):
     ack(page, after, intent)
     assert page.locator(selector).count() == 0, "ACK alone drew a cable"
     emit(page, "arMixConsoleSnapshot", after)
+    # A native roster remount can deliver ResizeObserver even when sockets
+    # have not moved. Explicitly reproduce that same-geometry notification.
+    # Never change the ACK/readback, minimum distinct poses or endpoint gate.
+    page.evaluate("()=>window.dispatchEvent(new Event('resize'))")
     page.wait_for_function("()=>window.__wireImpact.length>=6", timeout=3500)
     cable = page.locator(selector)
     page.wait_for_function("selector=>document.querySelector(selector)?.getAttribute('d')?.includes(' C ')",arg=selector)

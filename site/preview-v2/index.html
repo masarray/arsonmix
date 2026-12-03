@@ -1132,12 +1132,27 @@ function wirePathData(x0,y0,x1,y1,sagLimit,spring=0){
    cable. A per-edge geometry cache and SVG path attribute update mean other
    cables and the full mixer DOM are not rebuilt on animation frames.
    A new connection invalidates the prior motion token. */
-let wireMotion={key:null,offset:0,token:0},wireMotionGeometry=new Map();
+let wireMotion={key:null,offset:0,token:0,geometry:null,path:null},wireMotionGeometry=new Map();
+function sameWireSpringGeometry(a,b){
+ return !!a&&!!b&&a.length===b.length&&a.every((v,i)=>v===b[i]);
+}
+// Observer notification is not proof that socket coordinates changed.
+// Keep an accepted impact across a same-geometry remount; retire it when
+// the cable disappears or its real endpoints/sag clearance change.
+function retireWireSpringIfGeometryChanged(){
+ if(wireMotion.key!==null&&!sameWireSpringGeometry(wireMotion.geometry,wireMotionGeometry.get(wireMotion.key))){
+  ++wireMotion.token;wireMotion.key=null;wireMotion.offset=0;
+  wireMotion.geometry=null;wireMotion.path=null;
+ }
+}
 function wireCableKey(edge){return edge.sourceId+'-'+edge.destId;}
 function wirePathFor(edge,x0,y0,x1,y1,limit){
  const key=wireCableKey(edge);
- wireMotionGeometry.set(key,[x0,y0,x1,y1,limit]);
- return wirePathData(x0,y0,x1,y1,limit,wireMotion.key===key?wireMotion.offset:0);
+ const geometry=[x0,y0,x1,y1,limit];
+ wireMotionGeometry.set(key,geometry);
+ if(wireMotion.key===key&&wireMotion.path&&sameWireSpringGeometry(wireMotion.geometry,geometry))
+  return wireMotion.path;
+ return wirePathData(x0,y0,x1,y1,limit,0);
 }
 /* V62 damped cable whip: receiving IN flicks upward first, then the sine
    travels toward OUT at a readable tempo with much stronger end damping.
@@ -1186,26 +1201,29 @@ function kickWireSpring(sourceId,destId){
  const key=sourceId+'-'+destId,geometry=wireMotionGeometry.get(key);
  if(!geometry||document.hidden||window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches)return;
  const token=++wireMotion.token;
- wireMotion.key=key;wireMotion.offset=0;
+ wireMotion.key=key;wireMotion.offset=0;wireMotion.geometry=geometry;wireMotion.path=null;
  let paths=[...document.querySelectorAll('#wireLayer path[data-cable-key="'+key+'"]')];
- if(!paths.length){wireMotion.key=null;return;}
+ if(!paths.length){wireMotion.key=null;wireMotion.geometry=null;return;}
  function paint(d){
-  if(paths.every(path=>!path.isConnected))
+  if(paths.some(path=>!path.isConnected))
    paths=[...document.querySelectorAll('#wireLayer path[data-cable-key="'+key+'"]')];
+  wireMotion.path=d;
   for(const path of paths)if(path.isConnected&&path.getAttribute('d')!==d)path.setAttribute('d',d);
  }
  let began=null;
  function step(now){
   if(token!==wireMotion.token)return;
+  retireWireSpringIfGeometryChanged();
+  if(token!==wireMotion.token)return;
   if(document.hidden||window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches){
-   paint(wirePathData(...geometry,0));wireMotion.key=null;return;
+   paint(wirePathData(...geometry,0));wireMotion.key=null;wireMotion.geometry=null;wireMotion.path=null;return;
   }
   if(began===null)began=now;
   const elapsed=Math.max(0,now-began);
   paint(elapsed<WIRE_IMPACT_DURATION_MS?
    wireImpactPathData(...geometry,elapsed):wirePathData(...geometry,0));
   if(elapsed<WIRE_IMPACT_DURATION_MS)requestAnimationFrame(step);
-  else{wireMotion.offset=0;wireMotion.key=null;}
+  else{wireMotion.offset=0;wireMotion.key=null;wireMotion.geometry=null;wireMotion.path=null;}
  }
  paint(wireImpactPathData(...geometry,0));
  requestAnimationFrame(step);
@@ -1765,6 +1783,8 @@ function syncMainWireFragments(){
  }
 }
 function renderWireRouting(){
+ // Rebuild the current visible geometry even on an early empty return.
+ wireMotionGeometry=new Map();
  syncMainWireFragments();
  wireFragmentGeometryDirty=false;
  if(wireWsOpen&&!wireGesture?.active)renderWireWorkspace();
@@ -1843,7 +1863,6 @@ function renderWireRouting(){
  const well=(visibleSource?fromEl:bankIn).closest?.('.send-section')?.getBoundingClientRect?.();
  const sagLimit=wireSagClearance(anchor,well);
  const paths=[];
- wireMotionGeometry=new Map();
  // Never render unrelated channels. Navigator and Matrix inspect all routes.
  // Physical incoming cables remain visible even when OUT is unarmed.
  // If patch source is pinned, also show inputs of the inspected channel.
@@ -3602,15 +3621,17 @@ function scheduleWireGeometryReflow(){
     const g=faderGesture;faderGesture=null;
     if(g.box?.hasPointerCapture?.(g.pointerId))g.box.releasePointerCapture?.(g.pointerId);
    }
-   // Kill any RAF that still closes over the pre-resize cable coordinates.
+   // Structural bank changes always retire the previous socket lease.
    ++wireMotion.token;wireMotion.key=null;wireMotion.offset=0;
+   wireMotion.geometry=null;wireMotion.path=null;
    render(); // structural bank change only
   }else{
    applyBankGeometry(root,geometry);
-   // Stop a still-running cable spring (its animation closes over old pixels).
-   ++wireMotion.token;wireMotion.key=null;wireMotion.offset=0;
+   // A ResizeObserver delivery can follow a same-size DOM replacement.
+   // Compare the actual post-layout endpoints before retiring the spring.
    wireFragmentGeometryDirty=true;
    renderWireRouting(); // geometry-only; no native graph/strip edits
+   retireWireSpringIfGeometryChanged();
   }
  });
 }

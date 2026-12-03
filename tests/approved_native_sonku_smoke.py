@@ -34,14 +34,14 @@ def last_action(page,name):
     assert actions, "Expected actual native action "+name
     return actions[-1]
 
-def accepted_snapshot(page,state,settings,applied=None,schema=2):
+def accepted_snapshot(page,state,settings,applied=None,schema=2,observed=None):
     read=last_action(page,"nativeSonKuSnapshot")
     payload={
         "requestId":read["requestId"],"status":"ACCEPTED","schemaVersion":schema,
         "channelId":SOURCE,"slot":0,"instanceId":INSTANCE,
         "deviceEpoch":state["device"]["epoch"],
         "graphRevision":state["graph"]["revision"],
-        "observedAzimuthDegrees":settings["startAzimuthDegrees"],
+        "observedAzimuthDegrees":settings["startAzimuthDegrees"] if observed is None else observed,
         "settings":copy.deepcopy(settings),
     }
     if schema in (11,12):
@@ -55,6 +55,7 @@ def accepted_snapshot(page,state,settings,applied=None,schema=2):
             p98SceneVoicing=True,p99MusicalVocalDepth=True)
     if applied:payload["appliedRequestId"]=applied
     emit(page,"arMixBuiltinSonKuSnapshot",payload)
+    return read["requestId"]
 
 def exercise(browser,out,width,height):
     page=browser.new_page(viewport={"width":width,"height":height})
@@ -207,7 +208,27 @@ def exercise(browser,out,width,height):
     editor.locator('[data-size-mode="large"]').click()
     assert abs(editor.bounding_box()["width"]-900)<2
     page.wait_for_timeout(300)
-    accepted_snapshot(page,state,SETTINGS)
+    # V12 above uses spread 127; the legacy test scene below uses 60.
+    # Capture the old geometry pair before the deliberate configuration
+    # change. A 721-keyframe predicate alone also matches that OLD pair
+    # until the next rAF installs the new geometry.
+    page.wait_for_function("""()=>[...document.querySelectorAll('#skMap .sk-src')]
+      .every(n=>n.getAnimations().some(a=>a.effect.getKeyframes().length===721))""")
+    page.evaluate("""()=>{
+      window.__sonkuOldOrbit=[...document.querySelectorAll('#skMap .sk-src')].map(n=>{
+        const a=n.getAnimations().find(a=>a.effect.getKeyframes().length===721);
+        return {n,a,first:a.effect.getKeyframes()[0].transform};
+      });
+    }""")
+    last_read=accepted_snapshot(page,state,SETTINGS)
+    page.wait_for_function("""()=>window.__sonkuOldOrbit.length===2 &&
+      window.__sonkuOldOrbit.every(({n,a,first})=>
+        !n.getAnimations().includes(a) && a.playState==='idle' &&
+        n.getAnimations().some(next=>next.playState==='running' &&
+          Number.isFinite(next.currentTime) &&
+          next.effect.getKeyframes().length===721 &&
+          next.effect.getKeyframes()[0].transform!==first))""")
+    page.evaluate("()=>delete window.__sonkuOldOrbit")
     # A true visual animation must advance BETWEEN native readbacks.
     # The old 250ms setInterval was ~4fps despite valid DSP PCM.
     # Actual browser animation effects: both transforms run on one timeline,
@@ -216,10 +237,44 @@ def exercise(browser,out,width,height):
     page.wait_for_function("""()=>[...document.querySelectorAll('#skMap .sk-src')].every(n=>
       n.getAnimations().some(a=>a.effect.getKeyframes().length===721 &&
         a.effect.getKeyframes().every(k=>typeof k.transform==='string')))""")
+    # Verify the actual production nodes, not a synthetic CSS animation.
+    # The compositor path must not keep writing inline transforms every frame.
+    page.evaluate("""()=>{
+      window.__sonkuOrbitProbe=[...document.querySelectorAll('#skMap .sk-src')].map(n=>{
+        const a=n.getAnimations().find(a=>a.effect.getKeyframes().length===721);
+        return {n,a,start:a.currentTime,transform:n.style.transform};
+      });
+    }""")
     vx0=editor.locator('.sk-src[data-index="0"]').get_attribute("data-visual-x")
     page.wait_for_timeout(150)
     vx1=editor.locator('.sk-src[data-index="0"]').get_attribute("data-visual-x")
+    orbit=page.evaluate("""()=>window.__sonkuOrbitProbe.map(({n,a,start,transform})=>({
+      sameAnimation:n.getAnimations().includes(a),
+      timeAdvanced:Number(a.currentTime)-Number(start),
+      inlineUnchanged:n.style.transform===transform
+    }))""")
+    assert len(orbit)==2 and all(v["sameAnimation"] and v["inlineUnchanged"] and
+        v["timeAdvanced"]>0 for v in orbit),orbit
+    assert abs(orbit[0]["timeAdvanced"]-orbit[1]["timeAdvanced"])<5,orbit
     assert abs(float(vx1)-float(vx0))>1.0,("Orbit is frozen between readbacks",vx0,vx1)
+    # Exercise an actual request-correlated steady-state native readback,
+    # not just a gap without telemetry. The same geometry must retain both
+    # animation objects, even with bounded correction of the running phase.
+    page.wait_for_function("""id=>window.__actions.filter(a=>
+      a.action==='nativeSonKuSnapshot').at(-1)?.requestId!==id""",arg=last_read)
+    phase=page.evaluate("""()=>((window.__sonkuOrbitProbe[0].a.currentTime/12000*360)%360+360)%360""")
+    accepted_snapshot(page,state,SETTINGS,observed=(phase+3)%360)
+    page.wait_for_timeout(150)
+    orbit=page.evaluate("""()=>window.__sonkuOrbitProbe.map(({n,a,start,transform})=>({
+      sameAnimation:n.getAnimations().includes(a),
+      timeAdvanced:Number(a.currentTime)-Number(start),
+      inlineUnchanged:n.style.transform===transform,
+      rate:a.playbackRate
+    }))""")
+    assert len(orbit)==2 and all(v["sameAnimation"] and v["inlineUnchanged"] and
+        v["timeAdvanced"]>0 and .8<=v["rate"]<=1.2 for v in orbit),orbit
+    assert abs(orbit[0]["timeAdvanced"]-orbit[1]["timeAdvanced"])<5,orbit
+    page.evaluate("()=>delete window.__sonkuOrbitProbe")
     # Regression: bypassed native PCM cannot advance azimuth. The visual
     # must FREEZE its last pose and ignore the stale 250ms readback PLL.
     # This is the user-reported erratic left/right icon flicker.

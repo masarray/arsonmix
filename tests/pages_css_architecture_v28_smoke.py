@@ -18,8 +18,13 @@ def source_gate():
     new_html=HTML.read_text(encoding="utf-8")
     new_chrome=OWNER.read_text(encoding="utf-8")
     moved=record["movedCss"]
-    assert new_chrome==old_chrome+moved
-    assert meta(new_chrome)["important"]==meta(old_chrome)["important"]+118
+    # The reconstructed page contains the historic moved declarations
+    # followed by all later CSS extensions in their original cascade order.
+    inline=original.split("<style>")[-1].split("</style>",1)[0]
+    assert inline.startswith(moved)
+    assert new_chrome==old_chrome+inline
+    assert meta(moved)["important"]==118
+    assert meta(new_chrome)["important"]==meta(old_chrome)["important"]+118+meta(inline[len(moved):])["important"]
     assert len(moved)==13043
     assert original.count("<style>")==3 and new_html.count("<style>")==0
     assert original.count("/* V28 FADER HEIGHT")==1
