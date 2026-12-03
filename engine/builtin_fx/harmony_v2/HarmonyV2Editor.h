@@ -40,6 +40,7 @@ public:
             d.onValueChange=[this,i,index]{
                 if(!available())return;
                 write(index,static_cast<float>(dials_[i].getValue()),!dragging_[i]);
+                if(i>=6)repaint(410,484,232,34);
             };
             d.onDragEnd=[this,i,index]{
                 if(dragging_[i]){fx_.parameter(index).endChangeGesture();dragging_[i]=false;}
@@ -79,7 +80,8 @@ public:
         };
         for(std::size_t i=0;i<voice_.size();++i){
             auto& b=voice_[i];b.setLookAndFeel(&skin_);b.setComponentID("harmony-v2.voice-"+juce::String(int(i+1)));
-            b.setButtonText("");b.setTooltip("Set number of enabled harmony voices through this role");
+            b.setButtonText("");b.setTitle(juce::String("Harmony voice ")+juce::String(int(i+1)));
+            b.setTooltip("Enable harmony voices through this role");
             b.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff0b141b));
             b.setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff226177));
             b.onClick=[this,i]{if(!available())return;const int n=int(fx_.values()[2]);
@@ -124,28 +126,41 @@ public:
         if(back_.isValid())g.drawImageAt(back_,0,0);
         if(g.clipRegionIntersects(waveRegion_))paintWave(g);
         if(front_.isValid())g.drawImageAt(front_,0,0);
-        text(g,"H A R M O N Y",24,10,190,29,22.f,0xffe4edf1,juce::Justification::centredLeft);
+        text(g,"HARMONY",24,10,190,29,22.f,0xffe4edf1,juce::Justification::centredLeft,juce::Font::bold);
+        g.setColour(juce::Colour(0xff52dcfa));g.fillRoundedRectangle(25.f,40.f,36.f,1.5f,.75f);
         text(g,"KEY",676,15,36,25,10.f);text(g,"SCALE",790,15,53,25,10.f);
-        text(g,"HARMONY VOICES",281,78,210,22,12.f,0xffd3dfe8,juce::Justification::centredLeft);
+        text(g,"HARMONY VOICES",281,78,210,22,13.f,0xffd3dfe8,juce::Justification::centredLeft,juce::Font::bold);
         text(g,juce::String(keys_[std::clamp(int(displayed_[0]),0,11)])+
             (displayed_[1]==0?" MAJOR":" MINOR"),688,78,96,22,10.f,0xff84b2c3);
-        text(g,"PITCH",40,296,150,22,11.f);text(g,"FORMANT",855,337,150,22,11.f);
+        text(g,"PITCH",40,296,150,22,12.f);text(g,"FORMANT",855,337,150,22,12.f);
         const char* names[]={"INPUT","THIRD","FIFTH","LOWER THIRD"};
         for(int i=0;i<4;++i){
             const int x=262+143*i;
             g.setColour(juce::Colour(colours_[i]));g.fillRect(x-10,372,2,17);
-            text(g,names[i],x,363,76,14,9.f,0xffaec1cd,juce::Justification::centredLeft);
-            juce::String value=i==0?(visual_.pitchHz>=65.f&&model_.lanes()[0].level>.012f?
-                juce::String(fixedDial(visual_.pitchHz,0).c_str())+" Hz":"Original"):(visual_.ratios[std::size_t(i-1)]>0.f&&
-                model_.lanes()[std::size_t(i)].level>.012f?
-                juce::String(fixedDial(12.f*std::log2(visual_.ratios[std::size_t(i-1)]),1).c_str())+" st":"--");
-            text(g,value,x,378,76,20,13.f,0xffe2eef2,juce::Justification::centredLeft);
+            const bool enabled=i==0||displayed_[2]>=float(i);
+            if(i<3){g.setColour(juce::Colour(0xff29414b));g.fillRect(x+108,366,1,29);}
+            text(g,names[i],x,363,108,14,10.f,enabled?0xffb8cdd6:0xff63747d,juce::Justification::centredLeft);
+            juce::String value="-- st";
+            if(i==0)value=visual_.pitchHz>=65.f&&model_.lanes()[0].level>.012f?
+                juce::String(fixedDial(visual_.pitchHz,0).c_str())+" Hz":"-- Hz";
+            else if(!enabled)value="OFF";
+            else if(visual_.ratios[std::size_t(i-1)]>0.f&&model_.lanes()[std::size_t(i)].level>.012f){
+                const auto st=12.f*std::log2(visual_.ratios[std::size_t(i-1)]);
+                value=juce::String(st>=0.f?"+":"")+juce::String(fixedDial(st,1).c_str())+" st";
+            }
+            text(g,value,x,378,103,20,14.f,enabled?0xffe2eef2:0xff74858d,juce::Justification::centredLeft);
         }
-        text(g,"Drive",59,539,92,17,11.f);text(g,"Widener",248,539,92,17,11.f);
-        text(g,"Mix",706,539,92,17,11.f);text(g,"Output Gain",885,539,92,17,11.f);
-        text(g,"FILTERS",476,460,120,21,10.f);
-        text(g,frequency(displayed_[7]),416,522,95,18,11.f,0xffbcecf7);
-        text(g,frequency(displayed_[8]),563,522,95,18,11.f,0xffbcecf7);
+        text(g,"Drive",59,539,92,17,12.f);text(g,"Widener",248,539,92,17,12.f);
+        text(g,"Mix",706,539,92,17,12.f);text(g,"Output Gain",885,539,92,17,12.f);
+        text(g,"FILTERS",476,460,120,21,11.f);
+        // One shared passband rail; native positions are authoritative.
+        const auto hp=dials_[6].getX()+dials_[6].getPositionOfValue(dials_[6].getValue());
+        const auto lp=dials_[7].getX()+dials_[7].getPositionOfValue(dials_[7].getValue());
+        g.setColour(juce::Colour(0xff080f14));g.fillRoundedRectangle(416.f,502.f,220.f,7.f,3.5f);
+        g.setColour(juce::Colour(0xff51626b));g.drawRoundedRectangle(416.f,502.f,220.f,7.f,3.5f,.8f);
+        g.setColour(juce::Colour(0xff48d3e9));g.drawLine(hp,505.f,lp,505.f,2.4f);
+        text(g,frequency(displayed_[7]),416,522,95,18,12.f,0xffbcecf7);
+        text(g,frequency(displayed_[8]),563,522,95,18,12.f,0xffbcecf7);
         text(g,"HP",416,539,95,14,9.f);text(g,"LP",563,539,95,14,9.f);
         text(g,"OUTPUT",764,579,65,20,9.f);
         const float maximum=std::max(output_[0],output_[1]);
@@ -168,43 +183,58 @@ private:
         if(image.isValid())g.drawImage(image,r,juce::RectanglePlacement::stretchToFit);
     }
     static void text(juce::Graphics& g,const juce::String& s,int x,int y,int w,int h,float size,
-                     std::uint32_t colour=0xffc4d0d8,juce::Justification align=juce::Justification::centred){
-        g.setColour(juce::Colour(colour));g.setFont(juce::Font(juce::FontOptions(size)));
+                     std::uint32_t colour=0xffc4d0d8,juce::Justification align=juce::Justification::centred,int style=juce::Font::plain){
+        g.setColour(juce::Colour(colour));g.setFont(juce::Font(juce::FontOptions(size,style)));
         g.drawFittedText(s,x,y,w,h,align,1);
     }
     static juce::String frequency(float hz){
         return hz>=1000.f?juce::String(hz/1000.f,1)+" kHz":juce::String(hz,0)+" Hz";
     }
-    // Compact recessed seven-segment readout. Digits are geometry, not a
-    // platform-dependent font or a floating-point text conversion.
+    // Fixed LCD apertures, larger digits and narrow decimal/minus glyphs.
     static void digital(juce::Graphics& g,const std::string& digits,const juce::String& unit,
                         juce::Rectangle<float> r,bool big) {
-        const float h=big?17.f:9.f,w=h*.55f,spacing=h*.17f;
-        const float total=float(digits.size())*(w+spacing)-spacing;
-        const float cy=r.getCentreY();
-        const auto panel=juce::Rectangle<float>(r.getCentreX()-total*.5f-5.f,cy-h*.5f-5.f,total+10.f,h+ (big?18.f:12.f));
-        g.setColour(juce::Colour(0xff08151a).withAlpha(.93f));g.fillRoundedRectangle(panel,3.f);
-        g.setColour(juce::Colour(0xff4b626c));g.drawRoundedRectangle(panel,3.f,.8f);
+        const float h=big?21.f:12.f,w=h*.52f,spacing=big?2.6f:1.4f;
+        const auto panel=r.withSizeKeepingCentre(big?78.f:43.f,big?42.f:27.f);
+        g.setColour(juce::Colour(0xff060e13));g.fillRoundedRectangle(panel,3.f);
+        g.setColour(juce::Colour(0xff6b8088));g.drawRoundedRectangle(panel,3.f,.9f);
+        g.setColour(juce::Colour(0xff20373f));g.drawRoundedRectangle(panel.reduced(2.f),2.f,.65f);
         constexpr unsigned masks[]={0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
-        float x=r.getCentreX()-total*.5f,y=cy-h*.5f-1.f;
-        const float thickness=big?1.65f:1.f;
+        const auto width=[&](char c){return c=='.'?w*.30f:c=='-'?w*.65f:w;};
+        float total=0.f;for(char c:digits)total+=width(c)+spacing;total-=spacing;
+        float x=panel.getCentreX()-total*.5f,y=panel.getY()+(big?5.f:4.f);
+        const float thickness=big?2.f:1.4f;
         for(char c:digits){
-            unsigned mask=c>='0'&&c<='9'?masks[c-'0']:c=='-'?0x40u:0u;
+            const float dw=width(c),inset=big?1.5f:1.f;
+            const unsigned mask=c>='0'&&c<='9'?masks[c-'0']:c=='-'?0x40u:0u;
             const std::array<juce::Line<float>,7> seg{{
-                {x+1,y,x+w-1,y},{x+w,y+1,x+w,y+h*.5f-1},
-                {x+w,y+h*.5f+1,x+w,y+h-1},{x+1,y+h,x+w-1,y+h},
-                {x,y+h*.5f+1,x,y+h-1},{x,y+1,x,y+h*.5f-1},{x+1,y+h*.5f,x+w-1,y+h*.5f}}};
-            g.setColour(juce::Colour(0xffa6f5ff));
-            if(c=='.')g.fillEllipse(x+w*.38f,y+h-1.f,thickness+1.f,thickness+1.f);
+                {x+inset,y,x+dw-inset,y},{x+dw,y+inset,x+dw,y+h*.5f-inset},
+                {x+dw,y+h*.5f+inset,x+dw,y+h-inset},{x+inset,y+h,x+dw-inset,y+h},
+                {x,y+h*.5f+inset,x,y+h-inset},{x,y+inset,x,y+h*.5f-inset},
+                {x+inset,y+h*.5f,x+dw-inset,y+h*.5f}}};
+            g.setColour(juce::Colour(0xffc1f8ff));
+            if(c=='.')g.fillEllipse(x+dw*.5f-1.f,y+h-1.4f,thickness+1.f,thickness+1.f);
             else for(std::size_t k=0;k<seg.size();++k)if(mask&(1u<<k))g.drawLine(seg[k],thickness);
-            x+=w+spacing;
+            x+=dw+spacing;
         }
-        text(g,unit,int(panel.getX()),int(cy+h*.5f+1.f),int(panel.getWidth()),big?11:8,big?9.f:7.f,0xff9ac8d4);
+        text(g,unit,int(panel.getX()),int(y+h+2.f),int(panel.getWidth()),big?11:8,big?10.f:8.f,0xff9ac8d4);
     }
     struct Skin final:juce::LookAndFeel_V4 {
         juce::Image largePitch,largeFormant,compactKnob,brushedCap;
         juce::Font getComboBoxFont(juce::ComboBox&) override{return juce::Font(juce::FontOptions(11.f));}
         juce::Font getTextButtonFont(juce::TextButton&,int) override{return juce::Font(juce::FontOptions(11.f));}
+        void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour& background,
+                                  bool over,bool down) override {
+            if(!b.getComponentID().startsWith("harmony-v2.voice-")){
+                juce::LookAndFeel_V4::drawButtonBackground(g,b,background,over,down);return;
+            }
+            const auto r=b.getLocalBounds().toFloat().reduced(.5f);
+            g.setColour(juce::Colour(down?0xff163d49:over?0xff18313c:0xff0b161d));g.fillRoundedRectangle(r,3.f);
+            g.setColour(juce::Colour(0xff526b78));g.drawRoundedRectangle(r,3.f,.8f);
+            const bool on=b.getToggleState()&&b.isEnabled();
+            const auto lamp=r.withSizeKeepingCentre(6.f,6.f);
+            if(on){g.setColour(juce::Colour(0xff46e1f6).withAlpha(.22f));g.fillEllipse(lamp.expanded(2.f));}
+            g.setColour(juce::Colour(on?0xff83edfb:0xff283e49));g.fillEllipse(lamp);
+        }
         void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float position,
                              float,float,juce::Slider& s) override {
             const auto r=juce::Rectangle<float>(float(x),float(y),float(w),float(h));
@@ -233,12 +263,15 @@ private:
         }
         void drawLinearSlider(juce::Graphics& g,int x,int y,int w,int h,float pos,float,float,
                              juce::Slider::SliderStyle,juce::Slider&) override{
+            (void)x;(void)w;
             const float cy=float(y)+float(h)*.5f;
-            g.setColour(juce::Colour(0xff0b141b));g.fillRoundedRectangle(float(x),cy-3.f,float(w),6.f,3.f);
-            g.setColour(juce::Colour(0xff435968));g.drawRoundedRectangle(float(x),cy-3.f,float(w),6.f,3.f,1.f);
-            g.setColour(juce::Colour(0xff39c9e8));g.drawLine(float(x),cy,pos,cy,2.f);
-            g.setColour(juce::Colour(0xff6d8590));g.fillRoundedRectangle(pos-4.f,cy-9.f,8.f,18.f,2.f);
-            g.setColour(juce::Colour(0xff73d5ea));g.drawLine(pos,cy-6.f,pos,cy+6.f,1.f);
+            const auto thumb=juce::Rectangle<float>(pos-4.f,cy-9.f,8.f,18.f);
+            g.setColour(juce::Colour(0xff0a1117));g.fillRoundedRectangle(thumb.expanded(1.f),2.f);
+            juce::ColourGradient steel(juce::Colour(0xff91a4ab),thumb.getX(),cy,
+                juce::Colour(0xff34444b),thumb.getRight(),cy,false);
+            steel.addColour(.43,juce::Colour(0xffb6c7cc));
+            g.setGradientFill(steel);g.fillRoundedRectangle(thumb,2.f);
+            g.setColour(juce::Colour(0xff8cd8e7));g.drawLine(pos,cy-6.f,pos,cy+6.f,1.f);
         }
     };
     void buildArtwork(){
@@ -254,41 +287,37 @@ private:
         juce::Graphics g(front_);
         const auto left=loadImage("hv2_cheek_left_png"),right=loadImage("hv2_cheek_right_png"),
             lower=loadImage("hv2_lower_panel_png"),rails=loadImage("hv2_header_footer_png");
-        drawImage(g,left,{6,50,272,394});drawImage(g,right,{799,50,235,394});
-        drawImage(g,lower,{7,444,1026,127});drawImage(g,rails,{0,0,1040,612});
-        artworkReady_=back_.isValid()&&left.isValid()&&right.isValid()&&lower.isValid()&&rails.isValid()&&
-            skin_.largePitch.isValid()&&skin_.largeFormant.isValid()&&skin_.compactKnob.isValid()&&skin_.brushedCap.isValid();
-        auto drawSvg=[&](const char* name,bool dynamicGeometry){
-            int size=0;const auto* data=BinaryData::getNamedResource(name,size);
-            auto d=data&&size>0?juce::Drawable::createFromImageData(data,static_cast<std::size_t>(size)):nullptr;
-            if(!d){artworkReady_=false;return;}
-            juce::Graphics::ScopedSaveState state(g);
-            if(dynamicGeometry) {
-                // Keep the original vector chrome. Exclude example-only
-                // arc, filter, voice and output values; live native controls
-                // own these exact regions.
-                for(const auto r:std::array<juce::Rectangle<int>,10>{{
-                    {27,120,177,177},{845,168,170,170},{63,459,84,84},{252,459,84,84},
-                    {710,459,84,84},{889,459,84,84},{415,490,224,30},{338,369,23,23},
-                    {480,369,310,23},{834,579,128,22}}})g.excludeClipRegion(r);
+        // Restore high-resolution SonKu graphite grain on the original alpha
+        // silhouettes, composited only once at editor creation.
+        const auto graphite=loadImage("hv2_brushed_graphite_jpg");
+        const auto metal=[&](const juce::Image& mask,juce::Rectangle<float> bounds){
+            drawImage(g,mask,bounds);
+            if(graphite.isValid()&&mask.isValid()){
+                juce::Graphics::ScopedSaveState state(g);
+                g.setTiledImageFill(graphite,0,0,.55f);
+                g.drawImage(mask,bounds,juce::RectanglePlacement::stretchToFit,true);
             }
-            d->draw(g,1.f);
         };
-        drawSvg("hv2_rail_svg",false);drawSvg("hv2_controls_1_svg",true);
-        drawSvg("hv2_controls_2_svg",true);drawSvg("hv2_controls_3_svg",true);
+        metal(left,{6,50,272,394});metal(right,{799,50,235,394});
+        metal(lower,{7,444,1026,127});drawImage(g,rails,{0,0,1040,612});
+        artworkReady_=back_.isValid()&&left.isValid()&&right.isValid()&&lower.isValid()&&rails.isValid()&&
+            skin_.largePitch.isValid()&&skin_.largeFormant.isValid()&&skin_.compactKnob.isValid()&&skin_.brushedCap.isValid()&&graphite.isValid();
+        // Avoid baked example controls and duplicate chrome.
+        g.setColour(juce::Colour(0xff627580).withAlpha(.24f));
+        for(const int x:{202,385,667,839})g.drawVerticalLine(x,468.f,550.f);
     }
     void paintWave(juce::Graphics& g){
         juce::Graphics::ScopedSaveState state(g);
         g.reduceClipRegion(waveRegion_);
         // Explicit idle baseline, not an example sinusoid or blank LCD.
-        g.setColour(juce::Colour(0xff285662));g.drawHorizontalLine(230,133.f,913.f);
+        if(!model_.active()){g.setColour(juce::Colour(0xff39636e));g.drawHorizontalLine(230,133.f,913.f);}
         for(int i=3;i>=0;--i){
             const auto lane=std::size_t(i);const auto& model=model_.lanes()[lane];
             if(model.level<.012f)continue;
             juce::Path path;
             for(std::size_t point=0;point<HarmonyWaveformModel::points;++point){
                 const float t=float(point)/float(HarmonyWaveformModel::points-1);
-                const float x=133.f+780.f*t,y=230.f+105.f*model_.y(lane,point);
+                const float x=133.f+780.f*t,y=230.f+105.f*std::clamp(model_.y(lane,point)*(lane==0?1.f:1.24f),-1.f,1.f);
                 if(point==0)path.startNewSubPath(x,y);else path.lineTo(x,y);
             }
             const float opacity=std::min(1.f,(model.level-.012f)*1.55f);
@@ -299,9 +328,14 @@ private:
             gradient.addColour(.43,c.withAlpha(opacity));
             gradient.addColour(.64,c.withAlpha(.97f*opacity));
             gradient.addColour(.89,c.withAlpha(.47f*opacity));
-            g.setGradientFill(gradient);g.strokePath(path,juce::PathStrokeType(3.5f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
-            g.setColour(core.withAlpha(.75f*opacity));
-            g.strokePath(path,juce::PathStrokeType(1.35f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+            juce::ColourGradient halo(c.withAlpha(0.f),133.f,230.f,c.withAlpha(0.f),913.f,230.f,false);
+            halo.addColour(.24,c.withAlpha(.12f*opacity));halo.addColour(.50,c.withAlpha(.24f*opacity));halo.addColour(.76,c.withAlpha(.12f*opacity));
+            g.setGradientFill(halo);g.strokePath(path,juce::PathStrokeType(7.f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+            g.setGradientFill(gradient);g.strokePath(path,juce::PathStrokeType(2.9f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+            juce::ColourGradient shine(core.withAlpha(0.f),133.f,230.f,core.withAlpha(0.f),913.f,230.f,false);
+            shine.addColour(.14,core.withAlpha(.30f*opacity));shine.addColour(.50,core.withAlpha(.86f*opacity));shine.addColour(.86,core.withAlpha(.30f*opacity));
+            g.setGradientFill(shine);
+            g.strokePath(path,juce::PathStrokeType(1.45f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
         }
     }
     bool available() const {return access_&&access_()&&artworkReady_;}

@@ -11,6 +11,7 @@ struct HarmonyV2EditorVisualProbe {
         e.visual_=s;e.advancePresentation(fresh,dt);
     }
     static const auto& model(const HarmonyV2Editor& e){return e.model_;}
+    static void refresh(HarmonyV2Editor& e){e.refresh();}
 };
 }
 static unsigned diffWave(const juce::Image& a,const juce::Image& b){
@@ -68,6 +69,7 @@ int main(){
         CHECK(editor!=nullptr);CHECK(editor->getWidth()==1040&&editor->getHeight()==612);
         auto* h=dynamic_cast<HarmonyV2Editor*>(editor.get());CHECK(h&&h->artworkReady());
         h->bindHostAccess([]{return true;});
+        h->bindHostPower([](bool){return true;},[]{return HarmonyV2Editor::HostPower{true,false,false,false};});
         CHECK(editor->getNumChildComponents()>=16);
         const auto snapshot=editor->createComponentSnapshot(editor->getLocalBounds());
         CHECK(snapshot.isValid()&&snapshot.getWidth()==1040&&snapshot.getHeight()==612);
@@ -105,6 +107,11 @@ int main(){
             const auto silent=editor->createComponentSnapshot(editor->getLocalBounds());
             CHECK(diffWave(snapshot,silent)==0);
             CHECK(saveSnapshot(silent,"04-return-to-idle"));
+            auto extreme=defaultValues();extreme[3]=-12.f;extreme[4]=-1.f;extreme[5]=1.f;extreme[6]=1.f;extreme[9]=1.f;extreme[10]=-24.f;extreme[7]=2000.f;extreme[8]=2100.f;
+            CHECK(p->applyValues(extreme));HarmonyV2EditorVisualProbe::refresh(*h);
+            const auto range=editor->createComponentSnapshot(editor->getLocalBounds());
+            CHECK(saveSnapshot(range,"05-control-extremes"));
+            CHECK(p->applyValues(defaultValues()));
         }
     }
     p->releaseResources();q->releaseResources();

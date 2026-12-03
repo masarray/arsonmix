@@ -136,7 +136,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir build -C Release --output-on-failure -R '^HarmonyV2NativeAdapterAndEditor$'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          foreach ($name in @('01-idle','02-voiced','03-voiced-next','04-return-to-idle')) {
+          foreach ($name in @('01-idle','02-voiced','03-voiced-next','04-return-to-idle','05-control-extremes')) {
             if (!(Test-Path (Join-Path $env:HARMONY_V2_VISUAL_ARTIFACT_DIR "$name.png"))) { throw "HARMONY_RASTER_MISSING:$name" }
           }
       - name: Upload actual Harmony V2 native rasters

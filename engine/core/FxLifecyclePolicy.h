@@ -1,9 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include <bit>
+#include <atomic>
 #include <cstdint>
 
 namespace armix::rt {
+// Device lifecycle is not permission to re-enter a quarantined vendor.
+// The caller owns a stopped device/retired audio callback, never an RT block.
+// A returned exception latches just this exact owner and the caller may
+// continue with other slots; a permanent vendor hang still requires IPC.
+template<class Prepare>
+bool prepareUnlessQuarantined(std::atomic<bool>& fault,Prepare&& prepare) noexcept {
+    if(fault.load(std::memory_order_acquire))return false;
+    try {prepare();return true;}
+    catch(...){fault.store(true,std::memory_order_release);return false;}
+}
+
 // Policy is prepared from explicit processor capability, never name, cost,
 // zero input, reported tail length, or vendor metadata alone.
 enum class FxIdleCapability : std::uint8_t { conservative, exactNative, qualifiedTail };

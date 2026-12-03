@@ -192,6 +192,27 @@ static void performanceObservation(){
     assert(a.snapshot(active).calls==n);P::stop(active);
     std::printf("PERFORMANCE_OBSERVATION_PASS idle_ns=%.2f enabled_ns=%.2f storage_bytes=%zu\n",idle,enabled,sizeof(P));
 }
-int main(){performanceObservation();workload();windows();history();lifecycle();
-    std::puts("PASS: 42000 latent blocks, 128 lifecycle combinations, silence/overload/reset, frame-weighted windows and advisory ranking");
+static void quarantineDeviceRestart(){
+    using armix::rt::prepareUnlessQuarantined;
+    std::array<std::atomic<bool>,4> faults{};
+    faults[0].store(true);
+    std::array<int,4> releases{},prepares{};
+    for(int pass=0;pass<3;++pass){
+        for(int i=0;i<4;++i){
+            const bool ok=prepareUnlessQuarantined(faults[i],[&]{
+                ++releases[i];
+                if(i==1)throw 1;
+                ++prepares[i];
+                if(i==2)throw 2;
+            });
+            assert(ok==(i==3));
+        }
+    }
+    assert(releases[0]==0&&prepares[0]==0);
+    assert(releases[1]==1&&prepares[1]==0&&faults[1].load());
+    assert(releases[2]==1&&prepares[2]==1&&faults[2].load());
+    assert(releases[3]==3&&prepares[3]==3&&!faults[3].load());
+}
+int main(){performanceObservation();workload();windows();history();lifecycle();quarantineDeviceRestart();
+    std::puts("PASS: 42000 latent blocks, 128 lifecycle combinations, silence/overload/reset, device reprepare quarantine, frame-weighted windows and advisory ranking");
 }

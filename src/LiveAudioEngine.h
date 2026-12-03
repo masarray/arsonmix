@@ -92,6 +92,7 @@ public:
         int uid = 0;
         bool bypass = false;
         int latency = 0;
+        bool faultDryEligible=false; // admitted non-instrument VST3
     };
 
     struct Graph
@@ -1410,6 +1411,7 @@ public:
         added.name=chosen->name;added.catalogId=catalogId;
         added.path=filename;added.uid=uid;
         added.latency=latency;
+        added.faultDryEligible=chosen->pluginFormatName=="VST3"&&!chosen->isInstrument;
         added.processFault=std::make_shared<std::atomic<bool>>(false);
         added.processor=std::move(prepared);
         next->slots[next->count++]=std::move(added);
@@ -1528,6 +1530,7 @@ public:
             slot.path = fx.path;
             slot.uid = fx.uid;
             slot.bypass = fx.bypass;
+            slot.faultDryEligible=match->pluginFormatName=="VST3"&&!match->isInstrument;
             slot.processFault=std::make_shared<std::atomic<bool>>(false);
             slot.processor = std::move (owned);
             stagedSlots[static_cast<size_t> (i)] = std::move (slot);
@@ -3181,7 +3184,8 @@ public:
             auto lease=std::make_shared<
                 armix::mixer::LiveChannelFxGraph::FxInstance>(
                 std::move(instance),catalogId,chosen->name,
-                LiveDryRoutingLab::Block::hardFrameLimit);
+                LiveDryRoutingLab::Block::hardFrameLimit,juce::String{},
+                chosen->pluginFormatName=="VST3"&&!chosen->isInstrument);
             return dryRoutingLab_.attachNativeInsert(ep,pcmRevision,
                 rosterRevision,id,catalogId,std::move(lease),true,allOutputsDisarmed());
         } catch(...) {
@@ -3246,9 +3250,10 @@ public:
                         return "Isolated rack restore requires prepared workers";
 #endif
                     std::unique_ptr<juce::AudioProcessor> processor;
+                    bool faultDryEligible=false;
                     const auto error=vendor&&external?(*external)(insert,state,processor):
                         armix::session::NativeMixerSessionFxRestore::prepareProcessor(
-                            insert,&state,formats_,rate,juce::jmax(32,frames),processor);
+                            insert,&state,formats_,rate,juce::jmax(32,frames),processor,&faultDryEligible);
                     if(error.isNotEmpty())return error;
                     if(!processor)return "FX preparation failed";
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
@@ -3259,7 +3264,8 @@ public:
                     }
 #endif
                     auto lease=std::make_shared<armix::mixer::LiveChannelFxGraph::FxInstance>(
-                        std::move(processor),fx.catalogId,fx.name,LiveDryRoutingLab::Block::hardFrameLimit);
+                        std::move(processor),fx.catalogId,fx.name,LiveDryRoutingLab::Block::hardFrameLimit,
+                        juce::String{},faultDryEligible);
                     lease->bypassRequested.store(fx.bypass,std::memory_order_release);
                     next.leases.push_back(std::move(lease)); // fresh identity, never import tokens
                 }
@@ -3757,7 +3763,7 @@ public:
         LiveDryRoutingLab::NativeBusResult fail;
         fail.error="Wait for verified headphone and stream routing";
         if(!secondaryOutput_.armed()||!secondaryResumeReady()||!attached_||
-           fxMovePhase_.load(std::memory_order_acquire)!=0||hasRuntimeFxFault())return fail;
+           fxMovePhase_.load(std::memory_order_acquire)!=0)return fail;
         return dryRoutingLab_.seedIndependentMonitor(ep,pcmRev,rosterRev);
     }
     LiveDryRoutingLab::NativeBusResult applyNativeWireTransaction(
@@ -5137,10 +5143,15 @@ private:
             auto& slot = graphOwned_->slots[i];
             if (slot.processor)
             {
-                slot.processor->releaseResources();
-                slot.processor->prepareToPlay (d->getCurrentSampleRate(),
-                    juce::jmax (32, d->getCurrentBufferSizeSamples()));
-                slot.latency = slot.processor->getLatencySamples();
+                // A returned failure in one vendor must not abort the
+                // device-start loop or call that quarantined owner again.
+                if(slot.processFault)
+                    armix::rt::prepareUnlessQuarantined(*slot.processFault,[&]{
+                        slot.processor->releaseResources();
+                        slot.processor->prepareToPlay(d->getCurrentSampleRate(),
+                            juce::jmax(32,d->getCurrentBufferSizeSamples()));
+                        slot.latency=slot.processor->getLatencySamples();
+                    });
                 const bool bypass=graphOwned_->bypassFlags[i].load (std::memory_order_relaxed);
                 graphOwned_->bypassEnvelope[i].prepare(bypass,sampleRateHz_,slot.latency);
                 graphOwned_->prepareWorkload(i,sampleRateHz_);
@@ -5200,7 +5211,12 @@ private:
             const int physical=Graph::physicalAt(order,logical);
             auto& slot=graph.slots[physical];
             if(!slot.processor)continue;
+            // The original CH1 compatibility renderer has no serial PDC
+            // history per insert. Only verified zero-latency effects may
+            // fall through; a latent/unknown owner remains fail-closed.
+            const bool faultDry=slot.faultDryEligible&&slot.latency==0;
             if(slot.processFaulted()) {
+                if(faultDry)continue;
                 juce::FloatVectorOperations::clear(left,frames);
                 juce::FloatVectorOperations::clear(right,frames);
                 return;
@@ -5211,7 +5227,7 @@ private:
                             graph.globalRackOverride->load(std::memory_order_acquire)) ||
                            graph.bypassFlags[physical].load(std::memory_order_acquire));
             const bool blend=bypass.transitioning();
-            if(blend)
+            if(blend||(faultDry&&bypass.shouldProcessWet()))
             {
                 juce::FloatVectorOperations::copy(graph.dryScratch.getWritePointer(0),left,frames);
                 juce::FloatVectorOperations::copy(graph.dryScratch.getWritePointer(1),right,frames);
@@ -5237,10 +5253,16 @@ private:
                 }
                 catch(...)
                 {
+                    if(slot.processFault)slot.processFault->store(true,std::memory_order_release);
+                    if(faultDry){
+                        juce::FloatVectorOperations::copy(left,graph.dryScratch.getReadPointer(0),frames);
+                        juce::FloatVectorOperations::copy(right,graph.dryScratch.getReadPointer(1),frames);
+                        midi.clear();
+                        continue; // remaining healthy serial FX still run
+                    }
                     juce::FloatVectorOperations::clear(left,frames);
                     juce::FloatVectorOperations::clear(right,frames);
-                    if(slot.processFault)slot.processFault->store(true,std::memory_order_release);
-                    return; // vendor exception must not unwind JUCE callback
+                    return; // unknown/latent legacy insert is not PDC-qualified
                 }
             }
             if(blend)

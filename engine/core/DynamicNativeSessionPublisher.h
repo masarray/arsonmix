@@ -44,9 +44,10 @@ public:
         int (*latency)(void*,ChannelId) noexcept=nullptr;
         // CONTROL only: derive sidechain topology from exact owned FX state.
         void (*sidechains)(void*,std::vector<DynamicSidechainDependency>&)=nullptr;
+        void (*renderForRole)(void*,ChannelId,float*,float*,int,ChannelRole) noexcept=nullptr;
         bool valid() const noexcept {
-            return (!owner&&!context&&!render&&!deviceEpoch&&!graphRevision&&!latency&&!sidechains) ||
-                   (owner&&context==owner.get()&&render&&
+            return (!owner&&!context&&!render&&!deviceEpoch&&!graphRevision&&!latency&&!sidechains&&!renderForRole) ||
+                   (owner&&context==owner.get()&&(bool(render)!=bool(renderForRole))&&
                     deviceEpoch>0&&graphRevision>0);
         }
     };
@@ -126,7 +127,7 @@ public:
                         std::uint64_t proposedDeviceEpoch,
                         std::uint64_t activeDeviceEpoch,
                         bool allOutputsDisarmed,
-                        FxPlan fx={nullptr,nullptr,nullptr,0,0,nullptr,nullptr},bool verifiedInternalWireOnly=false,
+                        FxPlan fx={nullptr,nullptr,nullptr,0,0,nullptr,nullptr,nullptr},bool verifiedInternalWireOnly=false,
                         bool verifiedInternalFxOnly=false,
                         const armix::device::MultiDeviceInputPlan* qualifiedInputMap=nullptr,
                         const InitialExternalPlan* initialExternal=nullptr,
@@ -615,14 +616,16 @@ public:
         // only control-thread retirement releases the shared owner.
         const bool observing=latencyObservation_.begin(deviceEpoch,snap->graphRevision,frames,
             physical,physicalCount,hardwareOutputs&&hardwareOutputCount>0);
-        const auto dispatch=[&](ChannelId id,float* l,float* r,int n) noexcept {
+        const auto dispatch=[&](ChannelId id,float* l,float* r,int n,ChannelRole role) noexcept {
             if(observing)latencyObservation_.reference(id,l,r);
             // Analysis source is the installed ChannelId MUSIC PCM, before
             // its VST rack; never microphone/echo/main unless explicitly
             // selected and role-checked on CONTROL. No analysis on AUDIO.
             musicTempo_.capture(id,l,r,n,snap->deviceEpoch,snap->graphRevision);
             const auto& acceptedFx=snap->prepared->fx;
-            if(acceptedFx.render)
+            if(acceptedFx.renderForRole)
+                acceptedFx.renderForRole(acceptedFx.context,id,l,r,n,role);
+            else if(acceptedFx.render)
                 acceptedFx.render(acceptedFx.context,id,l,r,n);
             else effect(id,l,r,n);
         };

@@ -41,6 +41,7 @@ public:
         RealtimeNativeFxControl* nativeControl=nullptr; // bound once OFF realtime
         bool continuousBypassProcessing=false; // prepared once; no dynamic cast in RT
         bool silenceBypass=false; // immutable for this prepared processor lease
+        const bool faultDryEligible; // verified external stereo effect, never inferred in AUDIO
         juce::MidiBuffer midi;
         const juce::String catalogId;
         const juce::String name;
@@ -126,8 +127,8 @@ public:
         }
 
         FxInstance(std::unique_ptr<Processor> p,juce::String id,juce::String label,
-                   int maxSamples,juce::String restoredInstance={})
-            : processor(std::move(p)),catalogId(std::move(id)),name(std::move(label)),
+                   int maxSamples,juce::String restoredInstance={},bool allowSerialFaultDry=false)
+            : processor(std::move(p)),faultDryEligible(allowSerialFaultDry),catalogId(std::move(id)),name(std::move(label)),
               // A restored .smix insert retains the SAME logical identity.
               // Newly-added FX still receive a fresh per-process token.
               instanceId(restoredInstance.isNotEmpty()?std::move(restoredInstance):
@@ -236,7 +237,8 @@ public:
             processing.clear(std::memory_order_release);
             return ok;
         }
-        void render(float* left,float* right,int samples,bool rackBypassed=false) noexcept {
+        void render(float* left,float* right,int samples,bool rackBypassed=false,
+                    bool serialFaultDry=false) noexcept {
             if(processing.test_and_set(std::memory_order_acquire)) {
                 contention.fetch_add(1,std::memory_order_relaxed);
                 juce::FloatVectorOperations::clear(left,samples);
@@ -254,12 +256,22 @@ public:
                 processing.clear(std::memory_order_release);
                 return;
             }
-            // A thrown processBlock may leave vendor state inconsistent.
-            // Keep this exact owner silent even across MOVE or BYPASS toggles.
-            // No dry fallback, retries, allocations, logging or teardown here.
+            // Never re-enter a failed vendor. Only an explicitly prepared
+            // stereo effect on a serial channel may pass latency-aligned dry.
+            // A return/generator/unknown or native wet-only effect stays silent.
+            const bool faultDry=serialFaultDry&&faultDryEligible&&!silenceBypass;
             if(processFaulted()) {
-                juce::FloatVectorOperations::clear(left,samples);
-                juce::FloatVectorOperations::clear(right,samples);
+                if(faultDry){
+                    if(latencySamples!=0)
+                        for(int i=0;i<samples;++i)dryDelay.process(left[i],right[i]);
+                }else{
+                    // Retain chronology if this exact owner later moves from
+                    // an FX Return to an ordinary serial channel.
+                    if(faultDryEligible&&!silenceBypass&&latencySamples!=0)
+                        dryDelay.advanceHistory(left,right,samples);
+                    juce::FloatVectorOperations::clear(left,samples);
+                    juce::FloatVectorOperations::clear(right,samples);
+                }
                 processing.clear(std::memory_order_release);
                 return;
             }
@@ -294,11 +306,10 @@ public:
                     for(int i=0;i<samples;++i)dryDelay.process(left[i],right[i]);
                 processing.clear(std::memory_order_release);return;
             }
-            // Latent inserts must advance their dry delay every block, even
-            // when fully wet. Zero-latency inserts need dry scratch ONLY
-            // while mixing a fade or continuously processing a dry bypass.
-            // Stable wet and ordinary zero-latency bypass need no copy.
-            if(!silenceBypass && latencySamples!=0 && !latencyFault && !fading && !fullyBypassed) {
+            // A fault-eligible serial insert needs the aligned input BEFORE
+            // entering untrusted code: a throwing vendor may overwrite PCM.
+            // Reuse existing preallocated scratch. Other FX retain fast paths.
+            if(!faultDry && !silenceBypass && latencySamples!=0 && !latencyFault && !fading && !fullyBypassed) {
                 // Every latent FX, internal or vendor: a steady wet block
                 // does not consume delayed dry PCM. Keep its exact history
                 // for a future bypass/fault without materializing scratch.
@@ -309,7 +320,7 @@ public:
                     dryLeft[static_cast<std::size_t>(i)]=l;
                     dryRight[static_cast<std::size_t>(i)]=r;
                 }
-            } else if(!silenceBypass && (fading || (fullyBypassed&&continuousBypassProcessing))) {
+            } else if(!silenceBypass && (faultDry || fading || (fullyBypassed&&continuousBypassProcessing))) {
                 juce::FloatVectorOperations::copy(dryLeft.data(),left,samples);
                 juce::FloatVectorOperations::copy(dryRight.data(),right,samples);
             }
@@ -358,8 +369,13 @@ public:
                 // Vendor exceptions must never unwind through the callback.
                 exceptions.fetch_add(1,std::memory_order_release);
                 dspOk=false;
-                juce::FloatVectorOperations::clear(left,samples);
-                juce::FloatVectorOperations::clear(right,samples);
+                if(faultDry){
+                    juce::FloatVectorOperations::copy(left,dryLeft.data(),samples);
+                    juce::FloatVectorOperations::copy(right,dryRight.data(),samples);
+                }else{
+                    juce::FloatVectorOperations::clear(left,samples);
+                    juce::FloatVectorOperations::clear(right,samples);
+                }
             }
             // Reuse the existing two clock reads for both counters; no
             // extra clock query and no change to ImmerSIB idle admission.
@@ -387,7 +403,7 @@ public:
             if(immerseIdleAdmitted)
                 immerseIdle.rendered(left,right,samples,dspOk && idleStable &&
                     nativeControl->stateSnapshotQuiescent());
-            // Preserve timing/fault telemetry, but never mix dry into a failed block.
+            // Fault block is already replaced by the admitted fallback. Never blend corrupt wet PCM.
             if(!dspOk){processing.clear(std::memory_order_release);return;}
             if(silenceBypass){
                 if(fullyBypassed){

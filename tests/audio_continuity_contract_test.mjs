@@ -846,14 +846,23 @@ test('interrupted automatic device open cannot replay hardware or VST3 restore o
 });
 
 
-test('a locally muted FX fault cannot block continuity-proven channel retirement or trigger a global mute fallback',()=>{
+test('returned FX faults never revoke verified topology; only actual callback/route failure denies gated transition',()=>{
  const wrapper=main.split('LiveDryRoutingLab::NativeBusResult withNativeTopologyContinuity(')[1].split('struct PendingPhysicalBusPatch')[0];
- const preflight=wrapper.split('if(!silentAddition&&engine_.hasRuntimeFxFault())')[0];
- assert.doesNotMatch(preflight,/hasRuntimeFxFault\(\)/);
- assert.ok(wrapper.indexOf('if(!silentAddition&&engine_.hasRuntimeFxFault())')<wrapper.indexOf('if(silentAddition){'));
- assert.match(wrapper,/if\(result.accepted\|\|!lateEdit\|\|!continuityRejected\|\|\s*engine_\.hasRuntimeFxFault\(\)/);
+ const preflight=wrapper.split('if(silentAddition){')[0];
+ assert.doesNotMatch(wrapper,/hasRuntimeFxFault\(\)/);
+ assert.match(preflight,/directCallbackStalled_\|\|ep!=engine_\.dryRoutingLabEpoch\(\)/);
+ assert.match(preflight,/!engine_\.nativeTopologyMatches\(ep,rev\)/);
+ // A local success is final. Only an explicit continuity-proof rejection
+ // may enter the existing gated transaction; a stalled callback never may.
+ assert.match(wrapper,/if\(result.accepted\|\|!lateEdit\|\|!continuityRejected\|\|\s*directCallbackStalled_\|\|engine_\.dryRoutingLabEpoch\(\)!=ep\|\|\s*engine_\.outputArmRevision\(\)!=beforeControlRevision\|\|\s*!engine_\.nativeTopologyMatches\(ep,rev\)\)return result;/);
+ assert.match(wrapper,/reason=="SILENT_REMOVE_CONTINUITY_NOT_VERIFIED"\|\|\s*reason=="DELETE_REQUIRES_MUTED_OUTPUTS_PDC_OR_ROUTING"\|\|\s*reason=="ACTIVE_REMOVE_CONTINUITY_NOT_VERIFIED"/);
  const gate=wrapper.split('const auto gate=[&]{')[1].split('result=lateEdit(gate)')[0];
- assert.ok(gate.indexOf('engine_.hasRuntimeFxFault()')<gate.indexOf('cancelSecondaryContinuity()'));
+ assert.match(gate,/if\(gated\|\|generation!=secondaryRetry_\.generation\(\)\|\|pendingSecondaryStop_\|\|\s*directCallbackStalled_/);
+ assert.ok(gate.indexOf('directCallbackStalled_')<gate.indexOf('cancelSecondaryContinuity()'));
+ assert.match(gate,/engine_\.outputArmRevision\(\)!=beforeControlRevision/);
+ assert.match(gate,/!engine_\.nativeTopologyMatches\(ep,rev\)/);
+ assert.match(gate,/current->endpointId!=stream->endpointId/);
+ assert.match(gate,/!engine_\.secondarySourceMatches\(\*stream\)/);
  const deferred=main.split('void serviceDeferredRetirementControl()')[1].split('void finishNativeDeleteControl(')[0];
  assert.match(deferred,/removeNativeInputChannelLive[\s\S]*?\},true\);/);
 });

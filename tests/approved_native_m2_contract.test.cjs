@@ -9600,3 +9600,23 @@ test("Faulted native FX cannot be re-entered by editor or Orbit",()=>{
  assert.match(app,/if\(owner->processFaulted\(\)\)\{\s*emitRoutingFxEditorReceipt\(args,false,false,/);
  assert.match(app,/auto\* plugin=lease&&lease->processor&&!lease->processFaulted\(\)\?/);
 });
+
+test("Returned FX faults do not disable verified topology/DMX; stalled callback still does",()=>{
+ const app=read("src/Main.cpp"),eng=read("src/LiveAudioEngine.h");
+ const topology=app.slice(app.indexOf("LiveDryRoutingLab::NativeBusResult withNativeTopologyContinuity("),app.indexOf("    struct PendingPhysicalBusPatch"));
+ assert.ok(topology.length>500);
+ assert.doesNotMatch(topology,/hasRuntimeFxFault\(/);
+ assert.ok((topology.match(/directCallbackStalled_/g)||[]).length>=3);
+ assert.match(topology,/nativeTopologyMatches\(ep,rev\)/);
+ assert.match(topology,/secondaryRetry_\.generation\(\)/);
+ const split=app.slice(app.indexOf('if(action=="secondaryOutputSplit"){'),app.indexOf('if(action=="secondaryOutputSplit"){')+4500);
+ assert.match(split,/retainedOfflineFxActive_\|\|directCallbackStalled_/);
+ assert.doesNotMatch(split,/hasRuntimeFxFault\(/);
+ const start=eng.slice(eng.indexOf("void audioDeviceAboutToStart ("),eng.indexOf("void audioDeviceStopped()"));
+ assert.match(start,/prepareUnlessQuarantined\(\*slot\.processFault/);
+ assert.match(start,/slot\.processor->releaseResources\(\)/);
+ const legacy=eng.slice(eng.indexOf("static void renderOriginalChannelOneGraph("),eng.indexOf("struct LegacyChannelOneLease"));
+ assert.match(legacy,/slot\.faultDryEligible&&slot\.latency==0/);
+ assert.match(legacy,/if\(faultDry\)continue;/);
+ assert.match(legacy,/remaining healthy serial FX still run/);
+});
