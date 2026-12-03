@@ -192,6 +192,42 @@ int runBankProbe(int argc,char** argv){
         button.mouseDown(event(juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
         button.mouseUp(event({}));
     };
+    {
+        // Actual component geometry: a compact strip must not hide the
+        // fifth through eighth insert from pointer/keyboard navigation.
+        auto rack=*p;auto& row=rack.channels.front();row.effects.clear();
+        for(int i=0;i<8;++i)row.effects.push_back({"FX "+juce::String(i+1),"instance-"+juce::String(i+1),false,"armix.eq"});
+        HardwareArtwork artwork;
+        NativeMixerStrip strip(artwork,[](auto,auto,auto,auto,auto){},[](auto){});
+        const auto layout=solveLayout(610,{true,true,true,ProcessingView::effects},true);
+        strip.setVisible(true);strip.setBounds(0,0,149,int(layout.extent()));
+        strip.setLayout(layout,{true,true,true,ProcessingView::effects});
+        strip.bind(rack,row,false,false,0);
+        std::uint64_t accessed=0;std::size_t clicked=99;
+        strip.onFxRack=[&](auto id){accessed=id;};
+        strip.onFxSlot=[&](auto id,auto slot,auto token,bool popup){
+            check(id==row.id&&!popup&&token==row.effects[slot].instance,"scroll hit exact FX identity");clicked=slot;
+        };
+        juce::Button* access=nullptr;
+        for(auto* child:strip.getChildren())if(child->getName()=="FX Rack access")access=dynamic_cast<juce::Button*>(child);
+        check(access&&access->isVisible()&&access->isEnabled()&&access->getWantsKeyboardFocus(),"full rack keyboard menu target");
+        click(*access);check(accessed==row.id,"count opens exact channel rack");
+        auto area=strip.row(Row::effects).reduced(6,5).withTrimmedTop(27);
+        const int capacity=(area.getHeight()+2)/32;
+        check(capacity>0&&capacity<8,"compact fixture overflows");
+        const auto source=juce::Desktop::getInstance().getMainMouseSource();
+        const auto time=juce::Time::getCurrentTime();
+        const auto event=[&](juce::Point<float> position,juce::ModifierKeys mods){
+            return juce::MouseEvent(source,position,mods,0,0,0,0,0,&strip,&strip,time,position,time,1,false);
+        };
+        juce::MouseWheelDetails wheel{};wheel.deltaY=-1.0f;
+        for(int i=0;i<12;++i)strip.mouseWheelMove(event(area.getCentre().toFloat(),{}),wheel);
+        const juce::Point<float> last{float(area.getX()+45),float(area.getY()+(capacity-1)*32+15)};
+        strip.mouseDown(event(last,juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        check(clicked==7,"eighth FX reachable by local scroll");
+        strip.setLayout(solveLayout(610,{true,false,true,ProcessingView::effects},true),{true,false,true,ProcessingView::effects});
+        check(!access->isVisible(),"folded FX access hidden");
+    }
     for (int i = 0; i < 12; ++i) {
         bank.setSize(i % 2 ? 750 : 626, i % 2 ? 760 : 866);
         const auto routeWasExpanded = bank.foldState().route;
