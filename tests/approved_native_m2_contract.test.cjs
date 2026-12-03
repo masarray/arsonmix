@@ -4177,7 +4177,11 @@ test("O2 independent per-track external ASIO transactions and clear rejected ACK
 test("O2 SOURCE ONLY confirmed ASIO EXTERNAL OUT auto-arms without a second Monitor click",()=>{
  const native=read("src/Main.cpp"),engine=read("src/LiveAudioEngine.h");
  const routing=read("src/LiveDryRoutingLab.h");
- const start=native.indexOf('if(action=="routingExternalOutput")');
+ // Anchor the actual mutating handler, not the earlier BUSY receipt router.
+ const start=native.indexOf('if(action=="routingExternalOutput") {');
+ assert.equal(native.indexOf('if(action=="routingExternalOutput") {',start+1),-1,"one mutating EXT handler");
+ const busyReceipt=native.indexOf('if(action=="routingExternalOutput")publishPhysicalPatchAck(receipt.event,receipt.payload);');
+ if(busyReceipt>=0)assert.ok(busyReceipt<start,"busy receipt remains separate from physical mutation");
  const end=native.indexOf('if(action=="routingChannelPatch")',start);
  assert.ok(start>=0&&end>start,"real native external-output action is present");
  const control=native.slice(start,end);

@@ -96,6 +96,14 @@ int runBankProbe(int argc,char** argv){
         const auto inputs=physicalChoices(*current,live,id,false),outputs=physicalChoices(*current,live,id,true);
         check(inputs.size()==5&&outputs.size()==2&&outputs[1].left==4&&outputs[1].right==5,"only enabled and unreserved physical endpoints");
         check(physicalChoices(*current,live,current->main,false).empty(),"MAIN cannot patch input");
+        const auto matrix=routingMatrixRows(*current,live,true);
+        check(matrix.size()==3&&matrix.front().id==id&&matrix.front().canInput&&matrix.front().canOutput&&matrix.front().canExternal&&matrix.front().output=="Master","matrix uses exact canonical identities");
+        check(matrix.back().external=="1/2"&&!matrix.back().canInput&&!matrix.back().canOutput&&!matrix.back().canExternal,"MAIN physical display only");
+        const auto busyMatrix=routingMatrixRows(*current,live,false);
+        check(!busyMatrix.front().canInput&&!busyMatrix.front().canOutput&&!busyMatrix.front().canExternal,"pending topology prevents matrix edits");
+        auto offlineMatrix=*current;offlineMatrix.admitted=false;offlineMatrix.logicalOnly=true;
+        const auto unavailable=routingMatrixRows(offlineMatrix,live,true);
+        check(unavailable.front().input=="Offline"&&unavailable.front().external=="Unavailable"&&!unavailable.front().canExternal,"offline cannot claim physical routing");
         PhysicalPatchIntent patch;
         auto req=patch.begin(*current,live,id,true,outputs[1],100);
         check(req.isObject()&&req.getProperty("confirmed",{})==juce::var(true)&&req.getProperty("channelId",{})==decimalText(id),"exact channel identity and explicit EXT intent");
@@ -107,6 +115,7 @@ int runBankProbe(int argc,char** argv){
         patch.observe(*current,live,300);check(patch.pending.has_value(),"pending callback must not settle");
         root->setProperty("externalOutputs",juce::JSON::parse(R"JSON([{"channelId":"9007199254740993","physicalLeft":4,"physicalRight":5,"status":"ASSIGNED_SILENT"}])JSON"));
         patch.observe(*current,live,400);check(!patch.pending&&physicalExtLabel(live,id)=="5/6 SILENT","silent physical assignment independently verified");
+        check(routingMatrixRows(*current,live,true).front().external=="5/6 SILENT","matrix reflects independent physical readback");
         req=patch.begin(*current,live,id,true,outputs[0],500);
         check(req.isObject()&&req.getProperty("left",{})==juce::var(-1)&&req.getProperty("right",{})==juce::var(-1),"EXT None exact removal");
         auto source=patch.begin(*current,live,id,false,inputs[1],501);

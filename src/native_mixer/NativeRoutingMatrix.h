@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "NativeMixerBank.h"
+
+namespace armix::native_mixer {
+// Modeless, virtualised route overview. Reuses the bank's exact same menu,
+// admission and ACK/readback paths. No independent device/graph dispatcher.
+class NativeRoutingMatrix final:public juce::Component,private juce::TableListBoxModel,private juce::Timer {
+public:
+    explicit NativeRoutingMatrix(NativeMixerBank& owner):bank(owner){
+        setOpaque(true);
+        addAndMakeVisible(close);
+        close.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));
+        close.setColour(juce::TextButton::textColourOffId,juce::Colour(0xffe0e9ed));
+        close.onClick=[this]{hide();};
+        addAndMakeVisible(table);
+        table.setModel(this);
+        table.setRowHeight(28);
+        table.setHeaderHeight(25);
+        table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff10171b));
+        table.getHeader().addColumn("CHANNEL / ROLE",1,180,120,400);
+        table.getHeader().addColumn("IN",2,170,80,500);
+        table.getHeader().addColumn("OUT",3,150,80,400);
+        table.getHeader().addColumn("EXT / PHYSICAL",4,160,100,400);
+    }
+    ~NativeRoutingMatrix()override{stopTimer();table.setModel(nullptr);}
+    void open(){setVisible(true);toFront(false);refresh();startTimerHz(4);}
+    void hide(){stopTimer();setVisible(false);}
+    void refresh(){
+        if(!isShowing())return;
+        auto next=bank.routingRows();
+        if(next==rows)return;
+        rows=std::move(next);table.updateContent();table.repaint();
+    }
+    void visibilityChanged()override{if(!isShowing())stopTimer();}
+    void resized()override{
+        auto area=getLocalBounds().reduced(7);
+        auto bar=area.removeFromTop(30);close.setBounds(bar.removeFromRight(58).reduced(2));
+        area.removeFromBottom(23);table.setBounds(area);
+    }
+    void paint(juce::Graphics& g)override{
+        bank.routingArtwork().drawFaderMetal(g,getLocalBounds());
+        g.setColour(juce::Colour(0xff66747b));g.drawRect(getLocalBounds());
+        g.setColour(juce::Colour(0xffdce7eb));g.setFont(juce::FontOptions(13.f,juce::Font::bold));
+        g.drawText("ROUTING MATRIX",getLocalBounds().reduced(12,7).removeFromTop(30),juce::Justification::centredLeft);
+        g.setColour(juce::Colour(0xffa9bdc5));g.setFont(juce::FontOptions(11.f));
+        g.drawText("Accepted routes only · MAIN / MONITOR read-only · select a cell to patch",
+            getLocalBounds().reduced(10,7).removeFromBottom(23),juce::Justification::centredLeft,true);
+    }
+private:
+    NativeMixerBank& bank;
+    std::vector<RoutingMatrixRow> rows;
+    juce::TextButton close{"CLOSE"};
+    juce::TableListBox table;
+    void timerCallback()override{refresh();}
+    int getNumRows()override{return int(rows.size());}
+    void paintRowBackground(juce::Graphics& g,int row,int width,int height,bool selected)override{
+        g.setColour(juce::Colour(selected?0xff273a43:row%2?0xff20292e:0xff192126));g.fillRect(0,0,width,height);
+        g.setColour(juce::Colour(0xff354149));g.drawHorizontalLine(height-1,0,float(width));
+    }
+    void paintCell(juce::Graphics& g,int row,int column,int width,int height,bool)override{
+        if(column!=1||row<0||std::size_t(row)>=rows.size())return;
+        const auto& v=rows[std::size_t(row)];
+        g.setColour(juce::Colour(0xffdce7eb));g.setFont(juce::FontOptions(11.f));
+        g.drawText(v.name+" / "+v.role,5,0,width-10,height,juce::Justification::centredLeft,true);
+    }
+    juce::Component* refreshComponentForCell(int row,int column,bool,juce::Component* existing)override{
+        if(column<2||column>4||row<0||std::size_t(row)>=rows.size()){delete existing;return nullptr;}
+        auto* button=static_cast<juce::TextButton*>(existing);
+        if(!button){
+            button=new juce::TextButton();
+            button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff11181b));
+            button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffcce3ea));
+            button->setWantsKeyboardFocus(true);
+        }
+        const auto& v=rows[std::size_t(row)];
+        button->setButtonText(column==2?v.input:column==3?v.output:v.external);
+        button->setEnabled(column==2?v.canInput:column==3?v.canOutput:v.canExternal);
+        button->setTitle(v.name+(column==2?" input":column==3?" internal output":" external output"));
+        button->onClick=[safe=juce::Component::SafePointer<NativeRoutingMatrix>(this),
+                         anchor=juce::Component::SafePointer<juce::Component>(button),id=v.id,column]{
+            if(safe&&safe->isShowing()&&anchor)safe->bank.openRoutingCell(id,column,*anchor);
+        };
+        return button;
+    }
+};
+}

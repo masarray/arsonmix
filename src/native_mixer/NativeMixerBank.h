@@ -520,6 +520,20 @@ public:
     std::size_t visibleStrips()const noexcept{return strips.size();}
     bool logicalOnly()const noexcept{return projection.logicalOnly;}
     FoldState foldState() const noexcept { return fold; }
+    const HardwareArtwork& routingArtwork()const noexcept{return art;}
+    bool routingReady()const{
+        return onIntent&&projection.admitted&&!physical.pending&&!gate.pending&&!freshReceipt&&
+            !rackGate.pending&&!rackFreshReceipt&&!fileGate.pending&&!editor.pending&&!queue.size()&&now()-lastSnapshot<=2500;
+    }
+    std::vector<RoutingMatrixRow> routingRows()const{
+        return routingMatrixRows(projection,physicalSnapshot,routingReady());
+    }
+    void openRoutingCell(std::uint64_t id,int column,juce::Component& anchor){
+        if(!routingReady()||!isShowing()||!anchor.isShowing()||!projection.find(id))return;
+        if(column==2)showPhysicalMenu(id,false,&anchor);
+        else if(column==3)showOutMenu(id,&anchor);
+        else if(column==4)showPhysicalMenu(id,true,&anchor);
+    }
 
     void setViewportSize(int width, int height, int scrollbarWidth) {
         const auto previousViewportHeight = viewportHeight;
@@ -803,7 +817,7 @@ private:
         auto menu=buildFxSlotMenu(*c,slot,actions);
         showFxActions(std::move(menu),std::move(actions),menuContext());
     }
-    void showPhysicalMenu(std::uint64_t id,bool ext){
+    void showPhysicalMenu(std::uint64_t id,bool ext,juce::Component* anchor=nullptr){
         if(!onIntent||physical.pending||gate.pending||freshReceipt||rackGate.pending||rackFreshReceipt||queue.size()||editor.pending||fileGate.pending||now()-lastSnapshot>2500)return;
         auto choices=physicalChoices(projection,physicalSnapshot,id,ext);
         if(choices.empty())return;
@@ -814,16 +828,17 @@ private:
             menu.addItem(int(i+1),label,true,physicalChoiceMatches(physicalSnapshot,id,ext,c));
         }
         const auto context=menuContext();
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
-            [safe=juce::Component::SafePointer<NativeMixerBank>(this),context,id,ext,choices=std::move(choices)](int n){
-                if(!safe||!safe->matches(context)||n<=0||std::size_t(n)>choices.size()||
+        auto target=juce::Component::SafePointer<juce::Component>(anchor?anchor:this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target.getComponent()),
+            [safe=juce::Component::SafePointer<NativeMixerBank>(this),target,context,id,ext,choices=std::move(choices)](int n){
+                if(!safe||!target||!target->isShowing()||!safe->matches(context)||n<=0||std::size_t(n)>choices.size()||
                    safe->rackGate.pending||safe->rackFreshReceipt||safe->freshReceipt||safe->queue.size()||
                    safe->fileGate.pending||safe->editor.pending||!safe->onIntent||now()-safe->lastSnapshot>2500)return;
                 auto request=safe->physical.begin(safe->projection,safe->physicalSnapshot,id,ext,choices[std::size_t(n-1)],now());
                 if(request.isObject()){safe->repaint(0,0,safe->getWidth(),commandHeight);auto callback=safe->onIntent;callback(request);}
             });
     }
-    void showOutMenu(std::uint64_t id){
+    void showOutMenu(std::uint64_t id,juce::Component* anchor=nullptr){
         auto* source=projection.find(id);
         if(!source||gate.pending||queue.size()||!projection.allows(*source,"APPLY_WIRE_TRANSACTION"))return;
         juce::PopupMenu menu;std::vector<std::uint64_t> targets;
@@ -834,8 +849,9 @@ private:
             targets.push_back(c.id);menu.addItem(int(targets.size()+1),c.name,true,c.id==source->out);
         }
         const auto context=menuContext();juce::Component::SafePointer<NativeMixerBank> safe(this);
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),[safe,context,id,primary,targets=std::move(targets)](int n){
-            if(!safe||!safe->matches(context))return;
+        auto target=juce::Component::SafePointer<juce::Component>(anchor?anchor:this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(target.getComponent()),[safe,target,context,id,primary,targets=std::move(targets)](int n){
+            if(!safe||!target||!target->isShowing()||!safe->matches(context))return;
             if(n==1&&primary)safe->send(id,"WIRE_CLEAR_PRIMARY",{},primary);
             else if(n>1&&std::size_t(n-2)<targets.size())safe->send(id,"WIRE_ROUTE_ONLY",decimalText(targets[std::size_t(n-2)]),0);
         });

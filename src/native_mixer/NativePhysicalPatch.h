@@ -98,6 +98,44 @@ inline juce::String physicalExtLabel(const juce::var& s,std::uint64_t id){
     if(state!="LIVE"&&state!="MUTED"&&state!="SILENT"&&state!="PENDING")state="REMAP";
     return juce::String(int(l)+1)+"/"+juce::String(int(r)+1)+" "+state;
 }
+// Matrix rows are a display projection of the same accepted snapshot, not
+// a new routing authority. Physical labels never imply PCM is armed.
+struct RoutingMatrixRow {
+    std::uint64_t id=0;
+    juce::String name,role,input,output,external;
+    bool canInput=false,canOutput=false,canExternal=false;
+    bool operator==(const RoutingMatrixRow&)const=default;
+};
+inline std::vector<RoutingMatrixRow> routingMatrixRows(const MixerProjection& p,const juce::var& s,bool ready){
+    std::vector<RoutingMatrixRow> rows;
+    rows.reserve(p.channels.size());
+    const bool admitted=physicalPatchAdmitted(p,s);
+    const auto device=s.getProperty("device",{});
+    const auto pinText=[&](const char* key){
+        const auto pins=s.getProperty(key,{});
+        if(!admitted||!pins.isArray())return juce::String("Unavailable");
+        juce::StringArray names;
+        for(const auto& pin:*pins.getArray()){
+            if(!pin.isInt()||int(pin)<0||int(pin)>=64)return juce::String("Unavailable");
+            names.add(juce::String(int(pin)+1));
+        }
+        return names.isEmpty()?juce::String("None"):names.joinIntoString("/");
+    };
+    for(const auto& c:p.channels){
+        const auto* out=p.find(c.out);
+        const bool routed=c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN";
+        RoutingMatrixRow row{c.id,c.name,c.role,
+            c.role=="INPUT"?(p.logicalOnly?juce::String("Offline"):c.source.isEmpty()?juce::String("None"):c.source):juce::String("—"),
+            out?out->name: routed?juce::String("None"):juce::String("—"),
+            c.role=="MAIN"?pinText("physicalMainOutputs"):c.role=="MONITOR"?pinText("physicalMonitorOutputs"):
+                admitted&&routed?physicalExtLabel(s,c.id):juce::String("Unavailable")};
+        row.canInput=ready&&admitted&&c.known&&c.role=="INPUT"&&device.getProperty("inputEndpoints",{}).isArray()&&device.getProperty("enabledInputs",{}).isArray();
+        row.canOutput=ready&&p.allows(c,"APPLY_WIRE_TRANSACTION");
+        row.canExternal=ready&&admitted&&c.known&&routed&&device.getProperty("backend",{})==juce::var("ASIO")&&device.getProperty("outputEndpoints",{}).isArray()&&device.getProperty("enabledOutputs",{}).isArray()&&s.getProperty("physicalMainOutputs",{}).isArray()&&s.getProperty("physicalMonitorOutputs",{}).isArray();
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
 class PhysicalPatchIntent {
 public:
     struct Pending {std::uint64_t epoch,workspace,channel;bool ext;PhysicalChoice choice;juce::String request,ticket;double started;bool ack=false;};
