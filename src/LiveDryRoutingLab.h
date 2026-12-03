@@ -3081,7 +3081,7 @@ public:
             if(!registry.unbind(edit.port))return reply;
             auto assignments=externalOutputAssignments_;
             auto verified=externalOutputVerified_;
-            std::vector<DynamicNativeSessionPublisher::InitialExternalTarget> targets;
+            std::vector<armix::mixer::DynamicNativeSessionPublisher::InitialExternalTarget> targets;
             for(const auto& ref:logicalOutputs_.references())
                 if(ref.port==edit.port){
                     const armix::mixer::ChannelId target{ref.channel};
@@ -3166,7 +3166,7 @@ public:
                 if(!affected.empty()){
                     auto amended=externalOutputAssignments_;
                     auto verified=externalOutputEpoch_==ep?externalOutputVerified_:std::vector<std::uint64_t>{};
-                    std::vector<DynamicNativeSessionPublisher::InitialExternalTarget> targets;
+                    std::vector<armix::mixer::DynamicNativeSessionPublisher::InitialExternalTarget> targets;
                     targets.reserve(affected.size());
                     for(const auto target:affected){
                         std::erase_if(amended,[&](const auto& p){return p.channel==target;});
@@ -3201,7 +3201,7 @@ public:
                 const auto& hw=nativeAccepted_.hardware;
                 const auto reserved=hw.sinkPlan().reserved();
                 const std::span<const int> callbackPins(pins.outputByCallback.data(),static_cast<std::size_t>(pins.outputCount));
-                std::vector<DynamicNativeSessionPublisher::InitialExternalTarget> targets;
+                std::vector<armix::mixer::DynamicNativeSessionPublisher::InitialExternalTarget> targets;
                 std::vector<std::uint64_t> verified;
                 targets.reserve(candidate.externalOutputs.size());verified.reserve(candidate.externalOutputs.size());
                 for(const auto& p:candidate.externalOutputs){
