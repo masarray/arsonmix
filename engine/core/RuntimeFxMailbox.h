@@ -79,12 +79,14 @@ struct RuntimeFxMailbox final {
     // the parent PCM buffers. No exception crosses this process boundary.
     template<class Process>
     bool tryProcess(Process&& process) noexcept {
-        for(std::size_t n=0;n<slots.size();++n) {
-            const auto index=(workerCursor+n)%slots.size();
+        // Producer uses sequence parity for every policy. Never skip the
+        // expected slot: the worker could be preempted between two probes.
+        {
+            const auto index=workerCursor;
             auto& slot=slots[index];
             auto expected=static_cast<std::uint32_t>(queued);
             if(!slot.state.compare_exchange_strong(expected,processing,
-                    std::memory_order_acquire,std::memory_order_relaxed))continue;
+                    std::memory_order_acquire,std::memory_order_relaxed))return false;
             bool ok=slot.frames>0 && slot.frames<=MaxFrames && slot.sequence!=0 &&
                 !revoked();
             if(ok)try {
@@ -100,7 +102,6 @@ struct RuntimeFxMailbox final {
             workerCursor=(index+1)%slots.size();
             return true;
         }
-        return false;
     }
 };
 
@@ -253,7 +254,7 @@ public:
             fault_.store(Fault::missedDeadline,std::memory_order_release);
         bool submitted=false;
         if(fault()==Fault::none)for(std::size_t n=0;n<mailbox_->slots.size();++n) {
-            if(preserve&&n!=(sequence_-1)%mailbox_->slots.size())continue;
+            if(n!=(sequence_-1)%mailbox_->slots.size())continue;
             auto& slot=mailbox_->slots[n];
             if(slot.state.load(std::memory_order_acquire)!=Mailbox::free)continue;
             slot.frames=frames;slot.sequence=sequence_;
