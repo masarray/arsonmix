@@ -62,14 +62,20 @@ private:
         }
     }
 };
-class NativeMixerStrip final:public juce::Component {
+class NativeMixerStrip final:public juce::Component,private juce::ScrollBar::Listener {
 public:
     using Submit=std::function<void(std::uint64_t,const juce::String&,juce::var,std::uint64_t,bool)>;
     static constexpr int fxRowHeight=30,fxRowGap=2,fxPitch=fxRowHeight+fxRowGap;
-    NativeMixerStrip(const HardwareArtwork& a,Submit fn,std::function<void(std::uint64_t)> select):
+    NativeMixerStrip(const HardwareArtwork& a,Submit fn,std::function<void(std::uint64_t)> select,NativePanelLook& scrollLook):
         art(a),submit(std::move(fn)),selectChannel(std::move(select)),fader(a),
         mute(a,KeyKind::mute,"Mute"),solo(a,KeyKind::solo,"Solo"),pfl(a,KeyKind::pfl,"PFL"){
         for(auto* c:std::array<juce::Component*,6>{&fader,&mute,&solo,&pfl,&rackPower,&rackAccess})addAndMakeVisible(*c);
+        rackScroll.setName("FX rack scrollbar");rackScroll.setTitle("FX rack scrollbar");
+        rackScroll.setDescription("Scroll FX inserts in this channel");
+        rackScroll.getProperties().set("armixRackScroll",true);
+        rackScroll.setLookAndFeel(&scrollLook);rackScroll.setAutoHide(false);
+        rackScroll.setSingleStepSize(1.0);rackScroll.setWantsKeyboardFocus(true);
+        rackScroll.addListener(this);addChildComponent(rackScroll);
         fader.onIntent=[this](FaderIntent i){submit(i.channel,i.edge?"SET_WIRE_GAIN":"SET_FADER",double(i.db),i.edge,i.final);};
         mute.onClick=[this]{submit(channel.id,"SET_MUTE",!channel.mute,0,true);};
         solo.onClick=[this]{submit(channel.id,"SET_SOLO",!channel.solo,0,true);};
@@ -87,6 +93,7 @@ public:
         };
         setOpaque(true);
     }
+    ~NativeMixerStrip()override{rackScroll.removeListener(this);rackScroll.setLookAndFeel(nullptr);}
     void bind(const MixerProjection& p,const ChannelView& c,bool busy,bool selected,std::uint64_t sof,const juce::String& extLabel="Unavailable"){
         const auto* out=p.find(c.out);
         juce::String nextOut=out?out->name:"None";
@@ -98,6 +105,7 @@ public:
             channel.pan!=c.pan||channel.inputGain!=c.inputGain||channel.wireGain!=c.wireGain||channel.role!=c.role||channel.color!=c.color||
             channel.stereo!=c.stereo||channel.rackBypassed!=c.rackBypassed||outName!=nextOut||extName!=extLabel||chosen!=selected;
         const bool mainChanged=channel.role!=c.role;
+        const bool rackChanged=channel.id!=c.id||channel.effects.size()!=c.effects.size();
         if(channel.id!=c.id)fxFirst=0;
         // Telemetry is consumed directly by the fader. Do not allocate a
         // second rack/string-array copy for an unchanged meter-only frame.
@@ -128,7 +136,7 @@ public:
         fxAddAvailable=nextAdd;fxRemoveAvailable=nextRemove;globalBypass=p.globalFxBypassed;rackAccess.setEnabled(access);
         if(changed||availabilityChanged){
             rackAccess.setTitle("FX Rack for "+c.name+" · "+juce::String(c.effects.size())+" of 8 slots");
-            fxFirst=std::min(fxFirst,rackScrollMax());
+            if(rackChanged)syncRackScroll();
         }
         fxPowerAvailable = !busy && p.allows(c, "FX_RACK_POWER");
         rackPower.setEnabled(fxPowerAvailable);
@@ -166,7 +174,7 @@ public:
         rackPower.setBounds(effects.reduced(7, 4).removeFromTop(24).removeFromRight(24));
         rackAccess.setVisible(fold.effects&&fold.view==ProcessingView::effects&&effects.getHeight()>=30);
         rackAccess.setBounds(effects.reduced(4,3).removeFromTop(27).withTrimmedRight(29).removeFromRight(30));
-        fxFirst=std::min(fxFirst,rackScrollMax());
+        syncRackScroll();
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff272a2d));g.setFont(juce::FontOptions(11.f));
@@ -230,14 +238,6 @@ public:
                     juce::PathStrokeType(1.f).createDashedStroke(dashed,outline,dash,2);
                     g.fillPath(dashed);
                     g.setColour(juce::Colour(fxAddAvailable?0xffa5b7bf:0xff8b979f));g.drawText(fxAddAvailable?"+ Add FX":"FX unavailable",r.reduced(2),juce::Justification::centred,true);
-                }
-                // Thin local scroll position; no extra row or strip height.
-                if(rackScrollMax()>0&&rackCapacity()>0){
-                    const auto track=fx.withWidth(2).withX(fx.getRight()-2).reduced(0,2);
-                    const int thumb=std::clamp(track.getHeight()*rackCapacity()/rackRowCount(),4,track.getHeight());
-                    const int y=track.getY()+(track.getHeight()-thumb)*fxFirst/rackScrollMax();
-                    g.setColour(juce::Colour(0xff334047));g.fillRect(track);
-                    g.setColour(juce::Colour(0xff8b9ba1));g.fillRect(track.withY(y).withHeight(thumb));
                 }
             }else{
                 paintGainDial(g);
@@ -309,9 +309,9 @@ public:
         start=draft;origin=e.position;latched=false;armed=false;
     }
     void mouseWheelMove(const juce::MouseEvent& e,const juce::MouseWheelDetails& wheel)override{
-        if(fold.effects&&fold.view==ProcessingView::effects&&row(Row::effects).contains(e.getPosition())&&rackScrollMax()>0&&wheel.deltaY!=0){
+        if(rackOverflow()&&row(Row::effects).contains(e.getPosition())&&wheel.deltaY!=0){
             const auto next=std::clamp(fxFirst+(wheel.deltaY<0?1:-1),0,rackScrollMax());
-            if(next!=fxFirst){fxFirst=next;repaint(row(Row::effects));}
+            if(next!=fxFirst){fxFirst=next;rackScroll.setCurrentRangeStart(double(next),juce::dontSendNotification);repaint(row(Row::effects));}
             return;
         }
         juce::Component::mouseWheelMove(e,wheel);
@@ -342,6 +342,7 @@ private:
     const HardwareArtwork& art;Submit submit;std::function<void(std::uint64_t)> selectChannel;
     NativeFaderPanel fader;HardwareKey mute,solo,pfl;
     RackPowerKey rackPower;RackAccessKey rackAccess;
+    juce::ScrollBar rackScroll{true};
     int fxFirst=0;
     bool fxPowerAvailable = false, fxAddAvailable = false, fxRemoveAvailable = false;
     std::optional<bool> globalBypass;
@@ -349,10 +350,32 @@ private:
     bool pflRequested=false;
     bool chosen=false,panEnabled=false,gainEnabled=false,wireGainEnabled=false,armed=false,latched=false;
     juce::Point<float> origin;float start=0,draft=0;
-    juce::Rectangle<int> fxSlotArea()const{return row(Row::effects).reduced(6,5).withTrimmedTop(27);}
+    static constexpr int rackScrollLane=12;
+    juce::Rectangle<int> fxContentArea()const{return row(Row::effects).reduced(6,5).withTrimmedTop(27);}
     int rackRowCount()const{return int(channel.effects.size())+(channel.effects.size()<8?1:0);}
-    int rackCapacity()const{return std::max(0,(fxSlotArea().getHeight()+fxRowGap)/fxPitch);}
+    int rackCapacity()const{return std::max(0,(fxContentArea().getHeight()+fxRowGap)/fxPitch);}
     int rackScrollMax()const{return std::max(0,rackRowCount()-std::max(1,rackCapacity()));}
+    bool rackOverflow()const{return fold.effects&&fold.view==ProcessingView::effects&&rackCapacity()>0&&rackScrollMax()>0;}
+    juce::Rectangle<int> fxSlotArea()const{
+        return fxContentArea().withTrimmedRight(rackOverflow()?rackScrollLane+2:0);
+    }
+    void syncRackScroll(){
+        const bool show=rackOverflow();
+        fxFirst=std::clamp(fxFirst,0,rackScrollMax());
+        if(!show){rackScroll.setVisible(false);return;}
+        auto lane=fxContentArea().removeFromRight(rackScrollLane);
+        rackScroll.setBounds(lane);
+        rackScroll.setRangeLimits(0.0,double(rackRowCount()),juce::dontSendNotification);
+        rackScroll.setCurrentRange(double(fxFirst),double(rackCapacity()),juce::dontSendNotification);
+        rackScroll.setVisible(true);
+    }
+    void scrollBarMoved(juce::ScrollBar* source,double position)override{
+        if(source!=&rackScroll||!rackOverflow())return;
+        // Keep the pointer's fractional drag position in JUCE; paint and hit
+        // testing share one snapped row index. No commands reach the engine.
+        const auto next=std::clamp(juce::roundToInt(position),0,rackScrollMax());
+        if(next!=fxFirst){fxFirst=next;repaint(row(Row::effects));}
+    }
     juce::Rectangle<int> panBounds()const{return row(Row::pan).reduced(32,5);}
     juce::Rectangle<int> gainBounds()const{return row(Row::effects).withTrimmedTop(25).withSizeKeepingCentre(58,58);}
     juce::Rectangle<int> gainLcd()const{auto b=gainBounds();return {getWidth()/2-42,b.getBottom()+5,84,25};}
@@ -956,7 +979,7 @@ private:
         if (auto* main = projection.find(projection.main)) visible[size++] = main;
         while (strips.size() > size) strips.pop_back();
         while(strips.size()<size){
-            auto s=std::make_unique<NativeMixerStrip>(art,[this](auto id,const auto& op,auto v,auto edge,bool final){send(id,op,v,edge,final);},[this](auto id){select(id);});
+            auto s=std::make_unique<NativeMixerStrip>(art,[this](auto id,const auto& op,auto v,auto edge,bool final){send(id,op,v,edge,final);},[this](auto id){select(id);},panelLook);
             s->onWireMenu=[this](auto id){showConnectMenu(id);};
             s->onOutMenu=[this](auto id){showOutMenu(id);};
             s->onInMenu=[this](auto id){showPhysicalMenu(id,false);};

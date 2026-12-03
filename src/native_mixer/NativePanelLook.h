@@ -91,6 +91,28 @@ public:
     void drawTextEditorOutline(juce::Graphics& g,int w,int h,juce::TextEditor& b)override{
         if(b.hasKeyboardFocus(true)){g.setColour(juce::Colour(0xff9ceaff));g.drawRoundedRectangle(juce::Rectangle<float>(0,0,float(w),float(h)).reduced(1.f),4.f,1.f);}
     }
+    // Only the FX rack uses this compact thumb; other lists keep their
+    // native scrollbar appearance and dimensions.
+    int getMinimumScrollbarThumbSize(juce::ScrollBar& bar)override{
+        return bool(bar.getProperties().getWithDefault("armixRackScroll",false))?18:juce::LookAndFeel_V4::getMinimumScrollbarThumbSize(bar);
+    }
+    void drawScrollbar(juce::Graphics& g,juce::ScrollBar& bar,int x,int y,int width,int height,
+                       bool vertical,int start,int size,bool over,bool down)override{
+        if(!vertical||!bool(bar.getProperties().getWithDefault("armixRackScroll",false))){
+            juce::LookAndFeel_V4::drawScrollbar(g,bar,x,y,width,height,vertical,start,size,over,down);return;
+        }
+        const bool active=over||down||bar.hasKeyboardFocus(false);
+        const auto track=juce::Rectangle<float>(float(x),float(y),float(width),float(height));
+        const auto rail=track.withSizeKeepingCentre(active?6.f:3.f,track.getHeight());
+        g.setColour(juce::Colour(active?0xff080e11:0xff202a2e));g.fillRoundedRectangle(rail,rail.getWidth()*.5f);
+        if(size<=0)return;
+        auto thumb=juce::Rectangle<float>(track.getCentreX()-(active?3.f:2.f),float(start),active?6.f:4.f,float(size)).getIntersection(track);
+        if(thumb.isEmpty())return;
+        juce::ColourGradient sheen(juce::Colour(down?0xffb4eef1:active?0xffc0d4da:0xff82979e),thumb.getX(),0,
+                                   juce::Colour(down?0xff539ea9:active?0xff718a92:0xff566a72),thumb.getRight(),0,false);
+        g.setGradientFill(sheen);g.fillRoundedRectangle(thumb,thumb.getWidth()*.5f);
+        if(active){g.setColour(juce::Colour(0x55ffffff));g.drawRoundedRectangle(thumb.reduced(.5f),thumb.getWidth()*.5f,1.f);}
+    }
     void drawTableHeaderBackground(juce::Graphics& g,juce::TableHeaderComponent& header)override{
         auto a=header.getLocalBounds();g.setGradientFill(juce::ColourGradient(juce::Colour(0xff53595d),0,0,juce::Colour(0xff373e42),0,float(a.getHeight()),false));g.fillRect(a);
         g.setColour(juce::Colour(0xff242a2e));g.drawHorizontalLine(a.getBottom()-1,0,float(a.getWidth()));

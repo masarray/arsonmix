@@ -486,7 +486,8 @@ int runBankProbe(int argc,char** argv){
         for(int i=0;i<8;++i)row.effects.push_back({"FX "+juce::String(i+1),"instance-"+juce::String(i+1),false,"armix.eq"});
         HardwareArtwork artwork;
         juce::String operation,identity;std::uint64_t actionSlot=99;
-        NativeMixerStrip strip(artwork,[&](auto id,auto op,auto v,auto slot,auto){check(id==row.id,"FX action channel");operation=op;identity=v.toString();actionSlot=slot;},[](auto){});
+        NativePanelLook scrollLook;
+        NativeMixerStrip strip(artwork,[&](auto id,auto op,auto v,auto slot,auto){check(id==row.id,"FX action channel");operation=op;identity=v.toString();actionSlot=slot;},[](auto){},scrollLook);
         const auto layout=solveLayout(610,{true,true,true,ProcessingView::effects},true);
         strip.setVisible(true);strip.setBounds(0,0,149,int(layout.extent()));
         strip.setLayout(layout,{true,true,true,ProcessingView::effects});
@@ -503,6 +504,12 @@ int runBankProbe(int argc,char** argv){
         auto area=strip.row(Row::effects).reduced(6,5).withTrimmedTop(27);
         const int capacity=(area.getHeight()+NativeMixerStrip::fxRowGap)/NativeMixerStrip::fxPitch;
         check(capacity>0&&capacity<8,"compact fixture overflows");
+        juce::ScrollBar* scroll=nullptr;
+        for(auto* child:strip.getChildren())if(child->getName()=="FX rack scrollbar")scroll=dynamic_cast<juce::ScrollBar*>(child);
+        check(scroll&&scroll->isVisible()&&scroll->getWantsKeyboardFocus(),"overflow has interactive focusable scrollbar");
+        check(scroll->getBounds().getWidth()==12&&area.contains(scroll->getBounds()),"compact reserved scrollbar lane");
+        check(scroll->getCurrentRangeSize()==capacity&&scroll->getMaximumRangeLimit()==8.0,"thumb reflects visible rows");
+        const auto lane=scroll->getBounds();
         const auto source=juce::Desktop::getInstance().getMainMouseSource();
         const auto time=juce::Time::getCurrentTime();
         const auto event=[&](juce::Point<float> position,juce::ModifierKeys mods){
@@ -510,13 +517,21 @@ int runBankProbe(int argc,char** argv){
         };
         juce::MouseWheelDetails wheel{};wheel.deltaY=-1.0f;
         for(int i=0;i<12;++i)strip.mouseWheelMove(event(area.getCentre().toFloat(),{}),wheel);
+        check(scroll->getCurrentRangeStart()==8-capacity,"wheel synchronizes thumb to bottom");
         const juce::Point<float> last{float(area.getX()+45),float(area.getY()+(capacity-1)*NativeMixerStrip::fxPitch+NativeMixerStrip::fxRowHeight/2)};
         strip.mouseDown(event(last,juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
         check(clicked==7,"eighth FX reachable by local scroll");
-        strip.mouseDown(event({float(area.getRight()-10),last.y},juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        strip.mouseDown(event({float(lane.getX()-12),last.y},juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
         check(operation=="REMOVE_INSERT"&&identity==row.effects[7].instance&&actionSlot==7,"remove hit exact eighth insert");
         strip.mouseDown(event({float(area.getX()+10),last.y},juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
         check(operation=="FX_SLOT_POWER"&&actionSlot==7,"power hit separate from editor and remove");
+        operation.clear();clicked=99;
+        strip.mouseDown(event(lane.getCentre().toFloat(),juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        check(operation.isEmpty()&&clicked==99,"scrollbar lane cannot invoke insert commands");
+        scroll->setCurrentRangeStart(0.0,juce::sendNotificationSync);
+        strip.mouseDown(event({last.x,float(area.getY()+NativeMixerStrip::fxRowHeight/2)},juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        check(clicked==0,"thumb navigation synchronizes insert hit testing");
+        for(int i=0;i<12;++i)strip.mouseWheelMove(event(area.getCentre().toFloat(),{}),wheel);
         if(argc>1){
             auto image=strip.createComponentSnapshot(strip.getLocalBounds(),true,1.f);
             auto output=juce::File(argv[1]).getSiblingFile("native-mixer-rack-detail.png");
@@ -524,7 +539,15 @@ int runBankProbe(int argc,char** argv){
             juce::FileOutputStream stream(output);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"rack detail capture");
         }
         strip.setLayout(solveLayout(610,{true,false,true,ProcessingView::effects},true),{true,false,true,ProcessingView::effects});
-        check(!access->isVisible(),"folded FX access hidden");
+        check(!access->isVisible()&&!scroll->isVisible(),"folded FX rack controls hidden");
+        row.effects.resize(1);
+        strip.setLayout(layout,{true,true,true,ProcessingView::effects});strip.bind(rack,row,false,false,0);
+        check(!scroll->isVisible(),"no scrollbar when all rows fit");
+        for(int i=1;i<capacity;++i)row.effects.push_back({"FX "+juce::String(i+1),"instance-"+juce::String(i+1),false,"armix.eq"});
+        strip.bind(rack,row,false,false,0);
+        check(scroll->isVisible()&&scroll->getMaximumRangeLimit()==capacity+1,"Add FX row counts toward overflow");
+        strip.setLayout(layout,{true,true,true,ProcessingView::gain});
+        check(!scroll->isVisible(),"gain view has no FX scrollbar");
     }
     for (int i = 0; i < 12; ++i) {
         bank.setSize(i % 2 ? 750 : 626, i % 2 ? 760 : 866);
