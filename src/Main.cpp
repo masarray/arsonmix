@@ -695,6 +695,14 @@ public:
           onUpdateCenter_ (std::move (onUpdateCenter)),
           browser_ (webViewOptions()
               .withNativeIntegrationEnabled()
+              // Host-owned renderer policy, injected before resource loading.
+              .withInitialisationData("arMixSonKuRenderer",juce::var(juce::String(
+#if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
+                  sonkuNativeGuiEnabled()?"JUCE_SVG_PNG":"WEBVIEW2_AB"
+#else
+                  "WEBVIEW2_AB"
+#endif
+              )))
               .withEventListener ("arMixGuiReady", [this] (juce::var ready)
               {
                   // A Pages-only demo cannot authenticate native session readiness.
@@ -1361,7 +1369,7 @@ private:
     static bool sonkuNativeGuiEnabled() {
         // Independent migration branch: native by default; explicit 0 for A/B.
         // The canonical WebView release does not carry this pilot.
-        return juce::SystemStats::getEnvironmentVariable("ARSONMIX_SONKU_NATIVE_GUI","1")=="1";
+        return juce::SystemStats::getEnvironmentVariable("ARSONMIX_SONKU_NATIVE_GUI","1")!="0";
     }
 #endif
     struct PendingNativeThrow {
@@ -6007,6 +6015,8 @@ private:
             ack->setProperty("ok",ok);
             ack->setProperty("reason",reason);
             ack->setProperty("renderer","JUCE_SVG_PNG");
+            diagnostics_.record(ok?"SONKU_NATIVE_EDITOR_PRESENTED":"SONKU_NATIVE_EDITOR_REJECTED",
+                juce::String("renderer=JUCE_SVG_PNG instance=")+instance+" request="+req.request+" reason="+juce::String(reason));
             if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSonKuNativeOpen",juce::var(ack.release()));
         };
         if(!sonkuNativeGuiEnabled())return receipt(false,"NATIVE_DISABLED");

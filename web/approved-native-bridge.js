@@ -3998,6 +3998,14 @@
     window.clearTimeout(toastTimer);
     toastTimer=window.setTimeout(()=>{element.hidden=true;},3400);
   }
+  // Desktop renderer choice is independent of snapshot admission. Missing
+  // or unknown native bootstrap data is never permission for a browser editor.
+  // Transport-only browser test fixtures lack JUCE initialisationData.
+  function sonkuNativeRequired(view=activeView()){
+    const data=window.__JUCE__?.initialisationData;
+    if(data)return data.arMixSonKuRenderer?.[0]!=="WEBVIEW2_AB";
+    return view?.raw?.sonkuNativeGuiPilot===true||hardware?.raw?.sonkuNativeGuiPilot===true;
+  }
   // Pilot dispatch uses the accepted rack lease, not an old DOM editor.
   let sonkuNativeOpenSerial=0,sonkuNativeOpenPending=null,sonkuNativeOpenTimer=0;
   function requestSonKuNativeEditor(view,lease){
@@ -7211,7 +7219,7 @@
               const safe=fxRackVM.editorNavigationLeaseMatches(view,editor,{
                 hardwareConfiguration:protocol.nativeHardwareConfiguration(view?.device)});
               if(surface.windowKey==="ArSonMixNativeSonKu"&&
-                 (view?.raw?.sonkuNativeGuiPilot===true||hardware?.raw?.sonkuNativeGuiPilot===true)){
+                 sonkuNativeRequired(view)){
                 if(!safe)nativeToast("SonKu JUCE · accepted FX identity changed");
                 else requestSonKuNativeEditor(view,editor);
                 return true;
@@ -7635,6 +7643,7 @@
     },
     applyIdentity:acceptIdentityPresentation,
     fxEditorState:activeView,
+    sonkuNativeRequired:()=>sonkuNativeRequired(),
     state:()=>controller?.state() || null
   });
   window.__ARMIX_NATIVE_M2__ = nativeHooks;

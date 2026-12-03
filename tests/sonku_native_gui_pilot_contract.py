@@ -23,7 +23,12 @@ assert "queueSettings(" not in h and "pollCompletion(" not in h and "WebBrowserC
 assert "ARSONMIX_SONKU_NATIVE_GUI" in main and "nativeSonKuEditorOpen" in main
 assert "safe->onAction(current.context)" in main
 bridge=(ROOT/"web/approved-native-bridge.js").read_text()
-assert 'getEnvironmentVariable("ARSONMIX_SONKU_NATIVE_GUI","1")=="1"' in main
+assert 'getEnvironmentVariable("ARSONMIX_SONKU_NATIVE_GUI","1")!="0"' in main
+assert 'withInitialisationData("arMixSonKuRenderer"' in main
+assert 'if(data)return data.arMixSonKuRenderer?.[0]!=="WEBVIEW2_AB"' in bridge
+assert 'sonkuNativeRequired(view))' in bridge
+assert 'data.arMixSonKuRenderer?.[0]!=="WEBVIEW2_AB"' in js
+assert 'SONKU_NATIVE_EDITOR_PRESENTED' in main
 assert 'action:"nativeSonKuEditorOpen"' in bridge and "requestSonKuNativeEditor(view,editor)" in bridge
 assert 'reply.renderer==="JUCE_SVG_PNG"' in bridge and 'ack->setProperty("renderer","JUCE_SVG_PNG")' in main
 assert "nativeSonKuEditorOpen" not in js and "nativePilotOpen" not in js
