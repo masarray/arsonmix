@@ -3703,6 +3703,9 @@ public:
         std::uint64_t observedEpoch=0,ownerEpoch=0,revision=0;
         std::size_t channel=0,slot=0;
         juce::int64 total=0;
+        // Opt-in only for the detached editable workspace, never live Apply
+        // or ordinary session Save. Stale recovery bytes require review.
+        bool allowRecoveryCheckpoint=false,usedRecoveryCheckpoint=false;
     };
     bool retainedCaptureCurrent(const RetainedMixerCapture& c) const noexcept {
         return c.owners && hasRetainedNativeSession() && epoch()==c.observedEpoch &&
@@ -3803,7 +3806,13 @@ public:
                 using Fresh=armix::vst::RuntimeVst3GraphProcessor::FreshState;
                 const auto state=isolated->captureDetachedState(bytes);
                 if(state==Fresh::pending)return {};
-                if(state!=Fresh::ready||bytes.isEmpty()||bytes.getSize()>8U*1024U*1024U)
+                if(state!=Fresh::ready){
+                    if(!c.allowRecoveryCheckpoint||
+                       !isolated->copyDetachedRecoveryCheckpoint(bytes))
+                        return "FX state not safely quiescent: "+(*owner)->catalogId;
+                    c.usedRecoveryCheckpoint=true;
+                }
+                if(bytes.isEmpty()||bytes.getSize()>8U*1024U*1024U)
                     return "FX state not safely quiescent: "+(*owner)->catalogId;
             }else
 #endif

@@ -1483,6 +1483,9 @@ private:
     // Isolated read/write FX workspace captured explicitly from a disconnected
     // retained graph. It edits persisted .smix data, NEVER the original lease.
     bool retainedOfflineFxActive_=false;
+    // A recovered checkpoint is not fresh DSP state. Keep automatic
+    // hardware rebind disabled until an explicit verified Audio I/O Apply.
+    bool retainedOfflineRecoveryReviewRequired_=false;
     std::uint64_t retainedOfflineEpoch_=0,retainedOfflineRevision_=0;
     std::uint64_t retainedOfflineOwnerEpoch_=0;
     struct PendingRetainedFxCapture final {
@@ -3675,7 +3678,8 @@ private:
             auto& doc=pending.capture.document;
             doc.id=mixerSessionId_.isNotEmpty()?mixerSessionId_:
                 logicalMixer_.workspace().document().id;
-            doc.resumeMain=pending.resumeMain && !operatorOutputMuted_;
+            doc.resumeMain=pending.resumeMain && !operatorOutputMuted_ &&
+                !pending.capture.usedRecoveryCheckpoint;
             doc.savedMs=juce::Time::currentTimeMillis();
             if(hotkeys_.activeSession()==doc.id)doc.hotkeys=hotkeys_.sessionEntries();
             doc.soundPadBank=soundPad_.captureBank();
@@ -3700,7 +3704,8 @@ private:
         const auto& pending=*pendingRetainedFxCapture_;
         const auto requestId=pending.requestId;
         const auto elapsed=monotonicMilliseconds()-pending.startedMs;
-        auto parked=error.isEmpty()?retainedSecondaryContinuity():std::optional<SecondaryContinuity>{};
+        auto parked=error.isEmpty()&&!pending.capture.usedRecoveryCheckpoint?
+            retainedSecondaryContinuity():std::optional<SecondaryContinuity>{};
         // A transient isolated worker receipt deadline must not permanently
         // consume the automatic capture attempt for this exact retained bank.
         // Never retry explicit operator failure, rejected state, stale identity
@@ -3711,6 +3716,17 @@ private:
             offlineCaptureNextRetryMs_=monotonicMilliseconds()+3000;
         if(error.isEmpty()) {
             retainedOfflineFxActive_=true;
+            retainedOfflineRecoveryReviewRequired_=pending.capture.usedRecoveryCheckpoint;
+            if(retainedOfflineRecoveryReviewRequired_) {
+                // No automatic MAIN/STREAM resume from a non-fresh vendor
+                // checkpoint. Keep the exact editable workspace and allow
+                // the operator to remove/replace the affected insert.
+                pendingVendorStream_.reset();
+                cancelSecondaryContinuity();
+                diagnostics_.record("OFFLINE_FX_RECOVERY_CHECKPOINT",
+                    "Verified last worker state, not fresh; explicit Audio I/O Apply required");
+                emitNotice("Offline mixer recovered using last verified FX state. Review failed FX, then Apply Audio I/O.",true);
+            }
             if(parked) {
                 parked->offlineWorkspace=logicalMixer_.workspace().workspaceToken();
                 pendingVendorStream_.reset();
@@ -3807,7 +3823,8 @@ private:
                                               const juce::var& requestId) {
         if(pendingRetainedFxCapture_ || retainedOfflineFxActive_ ||
            !engine_.hasRetainedNativeSession() || engine_.independentClockActive() ||
-           vendorSafeRecoveryActive() || engine_.hasRuntimeFxFault())
+           vendorSafeRecoveryActive() ||
+           (engine_.hasRuntimeFxFault()&&!engine_.retainedFxSafeForAutomaticCapture()))
             return "Retained mixer is not safely detached";
         auto lease=deviceApply_.tryBegin(
             armix::device::NativeDeviceApplyCoordinator::Purpose::offlineFxCapture);
@@ -3825,6 +3842,7 @@ private:
         pending.resumeMain=resumeMain;
         pending.startedMs=monotonicMilliseconds();
         auto error=engine_.beginRetainedMixerCapture(pending.capture);
+        if(error.isEmpty())pending.capture.allowRecoveryCheckpoint=true;
         if(error.isEmpty() && (pending.capture.observedEpoch!=epoch ||
             pending.capture.ownerEpoch!=pending.ownerEpoch || pending.capture.revision!=revision))
             error="Audio connection changed; retry offline FX";
@@ -3848,7 +3866,6 @@ private:
            deviceApply_.busy() || mixerSessionWorker_.busy() || nativeShowBusy_ ||
            studioBackupBusy_ || logicalVendorEditor_ || engine_.isGraphSwitchPending() ||
            engine_.independentClockActive() || vendorSafeRecoveryActive() ||
-           engine_.hasRuntimeFxFault() ||
            engine_.diagnosticRoute()!=armix::diagnostics::Route::normal)return;
         const auto epoch=engine_.dryRoutingLabEpoch(),owner=engine_.retainedNativeEpoch();
         const auto now=monotonicMilliseconds();
@@ -16250,6 +16267,7 @@ private:
             observeOfflineReturnProgress(monotonicMilliseconds(),engine_.dryRoutingLabEpoch(),
                                          engine_.directCallbackCount());
         if(!retainedOfflineFxActive_ || pendingRetainedFxCapture_ ||
+           retainedOfflineRecoveryReviewRequired_ ||
            !logicalMixer_.loaded() || logicalMixer_.readOnly() ||
            !engine_.hasRetainedNativeSession() ||
            engine_.retainedNativeEpoch()!=retainedOfflineOwnerEpoch_ ||

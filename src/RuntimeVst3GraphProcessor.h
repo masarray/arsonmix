@@ -314,6 +314,16 @@ public:
     // with both graph render and processor permits held. A latency fault
     // revokes PCM, not the authoritative worker's current binary state.
     // Never relax the ordinary live Save/Show receipt gate.
+    // Detached workspace recovery only, never a fresh Save/Show receipt.
+    // The accepted checkpoint belongs to this exact logical owner, and is
+    // updated only from verified worker receipts on CONTROL.
+    bool copyDetachedRecoveryCheckpoint(juce::MemoryBlock& out) const {
+        out.reset();
+        if(!runtimeUnavailableForControl()||checkpoint_.isEmpty()||
+           checkpoint_.getSize()>8U*1024U*1024U)return false;
+        out=checkpoint_;
+        return true;
+    }
     FreshState captureDetachedState(juce::MemoryBlock& out) {
         out.reset();
         if(reprepare_.load(std::memory_order_acquire))return FreshState::rejected;
@@ -337,7 +347,8 @@ public:
                 adoptOfferedAtExclusiveBoundary();
                 serviceRecovery();
             }
-            if(reprepare_.load(std::memory_order_acquire))return FreshState::rejected;
+            if(reprepare_.load(std::memory_order_acquire)||recoveryExhaustedForControl())
+                return FreshState::rejected;
             // A genuinely changed PDC cannot enter the old prepared owner.
             // A verified replacement may nevertheless supply a new binary
             // receipt for detached Apply at a newly negotiated format.

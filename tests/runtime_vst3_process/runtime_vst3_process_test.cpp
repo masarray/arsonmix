@@ -1497,6 +1497,11 @@ int main(int argc,char** argv){
             exact(l,.25f);exact(r,-.25f);
         }
         assert(newProxy->runtimeUnavailableForControl());
+        juce::MemoryBlock recoveryBytes;
+        assert(newProxy->captureDetachedState(recoveryBytes)==Fresh::rejected&&recoveryBytes.isEmpty());
+        assert(newProxy->copyDetachedRecoveryCheckpoint(recoveryBytes)&&!recoveryBytes.isEmpty());
+        assert(newProxy->requestFreshState()==Fresh::rejected&&!newProxy->stateSnapshotQuiescent());
+        std::cout<<"DETACHED_TERMINAL_RECOVERY_CHECKPOINT_NOT_FRESH_STATE_PASS\n";
         std::cout<<"REAL_WORKER_FIRST_WET_FAILURE_CIRCUIT_AND_HEALTHY_CHANNEL_PASS\n";
         // Changed-PDC candidate: the last verified binary was captured from
         // a real latency change, then the original worker dies. The old

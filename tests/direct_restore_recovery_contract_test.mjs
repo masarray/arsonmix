@@ -266,3 +266,18 @@ test('transient isolated quantum interruption replaces only the worker and never
   assert.match(proxy,/if\(active_->running\(\)\|\|quantumMismatch_.load\(std::memory_order_acquire\)\|\|/);
   assert.match(proxy,/quantumMismatch_.store\(false,std::memory_order_release\)/);
 });
+
+// Recovery bytes must never be confused with a live Apply/Save snapshot.
+test('terminal isolated FX fault permits a review-required detached workspace only',()=>{
+  const capture=main.slice(main.indexOf('void serviceRetainedFxCapture()'),main.indexOf('void openRetainedFxOffline('));
+  assert.match(capture,/!pending\.capture\.usedRecoveryCheckpoint/);
+  assert.match(capture,/retainedOfflineRecoveryReviewRequired_=pending\.capture\.usedRecoveryCheckpoint/);
+  assert.match(capture,/cancelSecondaryContinuity\(\)/);
+  const start=main.slice(main.indexOf('juce::String startRetainedWorkspaceCapture('),main.indexOf('void serviceDetachedMixerWorkspace()'));
+  assert.match(start,/pending\.capture\.allowRecoveryCheckpoint=true/);
+  const apply=main.slice(main.indexOf('juce::String beginLiveApplyCapture('),main.indexOf('bool finishAudioSetupAndRecoverMixer('));
+  assert.doesNotMatch(apply,/allowRecoveryCheckpoint/);
+  const service=main.slice(main.indexOf('void serviceRetainedOfflineRecovery()'),main.indexOf('void serviceAsioMixerRestart()'));
+  assert.match(service,/retainedOfflineRecoveryReviewRequired_/);
+  assert.match(lab,/!c\.allowRecoveryCheckpoint\|\|\s*!isolated->copyDetachedRecoveryCheckpoint\(bytes\)/);
+});
