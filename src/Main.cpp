@@ -897,6 +897,22 @@ static bool isAutoUpdateHealthProbe()
 #endif
 }
 
+// Distinct native FIELD visual check. It traverses ordinary application
+// launch and uses a scratch workspace; the no-audio switch occurs only at
+// the guarded device-start boundary. Never accepts a production session.
+static bool isNativeFieldVisualProbe()
+{
+#if defined(_WIN32) && defined(ARMIX_NATIVE_MIXER_PRIMARY)
+    const auto token=juce::SystemStats::getEnvironmentVariable("ARMIX_NATIVE_VISUAL_PROBE",{});
+    return juce::JUCEApplication::getCommandLineParameterArray().contains("--native-field-visual-check") &&
+        token.length()==36 && juce::Uuid(token).toDashedString()==token &&
+        juce::SystemStats::getEnvironmentVariable("ARMIX_NATIVE_STARTUP_EVIDENCE",{}).isNotEmpty();
+#else
+    return false;
+#endif
+}
+static bool isMixerNoAudioProbe(){return isAutoUpdateHealthProbe()||isNativeFieldVisualProbe();}
+
 class ConsoleWindow final : public juce::DocumentWindow, private juce::Timer, private juce::ChangeListener
 {
 public:
@@ -1494,6 +1510,7 @@ private:
     bool nativeMixerPilotOffered_=false;
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
     std::unique_ptr<armix::native_mixer::NativeMixerHostSurface> nativeMixerHost_;
+    bool nativeGuiReady_=false;
     void nativeMixerPresentationChanged(bool native){
         if(native){
             ribbonChromeActive_=false;lastRibbonWindowState_=-1;
@@ -1548,6 +1565,9 @@ private:
         result->setProperty("legacyShowing",browser_.isShowing());
         result->setProperty("browserCreated",browser_.created());
         result->setProperty("browserReady",browser_.loaded);
+        result->setProperty("normalFieldVisualProbe",isNativeFieldVisualProbe());
+        result->setProperty("autoUpdateHealthProbe",isAutoUpdateHealthProbe());
+        result->setProperty("executableName",juce::File::getSpecialLocation(juce::File::currentExecutableFile).getFileName());
         result->setProperty("visibleStrips",static_cast<int>(strips));
         result->setProperty("logicalOnly",nativeMixerHost_->nativeSurface().logicalOnly());
         result->setProperty("audioDeviceOpened",false);
@@ -1892,7 +1912,7 @@ private:
     juce::uint32 webViewStartupTick_ = 0;
     juce::uint32 guiReadyTick_ = 0;
     bool audioEngineStarted_ = false;
-    const bool updaterProbeMode_ = isAutoUpdateHealthProbe();
+    const bool updaterProbeMode_ = isMixerNoAudioProbe();
     unsigned int timerTicks_ = 0;
     // Opt-in and bounded: message-thread timing only, NEVER the audio callback.
     struct GuiPerfStats
@@ -4523,7 +4543,7 @@ private:
     }
     bool mixerPresentationReady() {
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
-        return nativeMixerTarget()!=nullptr || browser_.loaded;
+        return nativeGuiReady_ || browser_.loaded;
 #else
         return browser_.loaded;
 #endif
@@ -17411,6 +17431,7 @@ private:
                 if(onStartupStage_)onStartupStage_(3);
                 return;
             }
+            nativeGuiReady_=true;
             consoleSubscribed_=true;
             guiReadyTick_=juce::Time::getMillisecondCounter();
             if(onStartupStage_)onStartupStage_(1);
@@ -17703,7 +17724,7 @@ private:
         // A disconnected WebView still needs the 1 Hz safety/health trace.
         // Once the browser is ready, reuse the exact status read below:
         // no duplicate engine_.status() and NO second 1 Hz GUI snapshot.
-        if (timerTicks_ % 12 == 0 && !browser_.loaded)
+        if (timerTicks_ % 12 == 0 && !mixerPresentationReady())
         {
             auto health = engine_.status();
             const auto cpu=sampleFooterHostCpuPercent();
@@ -17892,9 +17913,9 @@ private:
             }
             if(browser_.loaded && timerTicks_%3==0)emitPlayerState();
         }
-        // Only UI/status publication depends on WebView availability.
-        // No native playback continuity, cleanup or next-song ACK does.
-        if(!browser_.loaded&&!performanceJob_)return;
+        // Only UI/status publication depends on a ready presentation.
+        // Native mixer and owned editors do not require WebView startup.
+        if(!mixerPresentationReady()&&!performanceJob_)return;
         const double statusStart = timing ? juce::Time::getMillisecondCounterHiRes() : 0.0;
         auto state = engine_.status();
         if(auto* streamState=state.getDynamicObject()) {
@@ -18229,9 +18250,9 @@ public:
         if (startupAttempted_)
         {
 #if defined(_WIN32)
-            if (isAutoUpdateHealthProbe())
+            if (isMixerNoAudioProbe())
             {
-                // Give the supervisor time to observe GUI_READY_NO_AUDIO,
+                // Give the verifier time to observe GUI_READY_NO_AUDIO,
                 // then quit by JUCE's ordinary message-thread teardown.
                 if (updateProbeCompleteTick_ != 0 &&
                     juce::Time::getMillisecondCounter() - updateProbeCompleteTick_ >= 3500u)
@@ -18322,9 +18343,9 @@ public:
 #endif
 
 
-                if (isAutoUpdateHealthProbe())
+                if (isMixerNoAudioProbe())
                 {
-                    if (window_) window_->setVisible (false);
+                    if (window_ && !isNativeFieldVisualProbe()) window_->setVisible (false);
                     updateProbeCompleteTick_ = juce::Time::getMillisecondCounter();
                 }
                 else if (stage == 2)
@@ -18362,7 +18383,7 @@ public:
         window_.reset();
         // Vendor processors, editors and driver owners have now been destroyed.
         // A GUI-only update health probe must not erase crash evidence.
-        if(hadMixerWindow&&!isAutoUpdateHealthProbe())
+        if(hadMixerWindow&&!isMixerNoAudioProbe())
             (void)armix::startup::RuntimeVendorCrashJournal::process().finishCleanExit();
         splash_.reset();
 #if defined(_WIN32)
@@ -18374,7 +18395,7 @@ public:
         // Avoid starting setup while Windows is signing out/shutting down:
         // Windows may terminate installer midway through file replacement.
         // A staged transaction remains available on the next normal exit.
-        if (hadMixerWindow && !recoveryOnly_ && !innoIsClosing && !isAutoUpdateHealthProbe() &&
+        if (hadMixerWindow && !recoveryOnly_ && !innoIsClosing && !isMixerNoAudioProbe() &&
             ::GetSystemMetrics (SM_SHUTTINGDOWN) == 0)
             launchSmartUpdater (true);
         if (installerShutdownEvent_ != nullptr)

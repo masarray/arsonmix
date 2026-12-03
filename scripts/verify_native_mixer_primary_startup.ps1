@@ -17,11 +17,13 @@ $evidence = New-Item -ItemType Directory -Path $EvidenceDir -Force
 $receipt = Join-Path $evidence.FullName 'native-startup.json'
 $png = Join-Path $evidence.FullName 'native-startup.png'
 Remove-Item $receipt,$png -ErrorAction SilentlyContinue
-# Existing updater's GUI-only probe skips opening the device, restore, and
-# updater launcher. No legacy ARMIX_NATIVE_MIXER_PILOT environment override.
-# Test the exact normal-build selection in the ordinary ConsoleWindow.
+# Exercise ordinary FIELD launch, NOT the updater health route which
+# bypasses portable launch. The separate visual-check flag disarms audio
+# and uses scratch data; exact compile-time FIELD policy prevents redirect.
 $env:ARMIX_NATIVE_MIXER_PILOT = $null
-$env:ARSONMIX_UPDATE_PROBE = [guid]::NewGuid().ToString()
+$env:ARSONMIX_UPDATE_PROBE = $null
+$env:ARSONMIX_PORTABLE_SUPERVISED = $null
+$env:ARMIX_NATIVE_VISUAL_PROBE = [guid]::NewGuid().ToString()
 $env:ARMIX_NATIVE_STARTUP_EVIDENCE = $evidence.FullName
 $process = $null
 # Run an isolated byte-identical copy; the distributable must never acquire
@@ -39,7 +41,11 @@ try {
     if ((Get-FileHash $probeExe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.exeSha256) { throw 'NATIVE_PRIMARY_PROBE_COPY_MISMATCH' }
     $env:LOCALAPPDATA = $probeLocal
     $env:APPDATA = $probeApp
-    $process = Start-Process -FilePath $probeExe -WorkingDirectory $copy -PassThru
+    # Simulate a managed-launcher marker in the extracted test copy.
+    # The dedicated FIELD EXE must remain the exact payload, never delegate
+    # to ArSonMixAutoUpdate.ps1 even if a copied folder contains this marker.
+    'ARSONMIX_PORTABLE_LAUNCHER_V2' | Set-Content -LiteralPath (Join-Path $copy 'portable_launcher_v2.txt') -Encoding utf8
+    $process = Start-Process -FilePath $probeExe -ArgumentList '--native-field-visual-check' -WorkingDirectory $copy -PassThru
     if (-not $process.WaitForExit(45000)) { throw 'NATIVE_PRIMARY_STARTUP_TIMEOUT' }
     if ($process.ExitCode -ne 0) { throw "NATIVE_PRIMARY_PROCESS_FAILED: $($process.ExitCode)" }
     if (!(Test-Path -LiteralPath $receipt) -or !(Test-Path -LiteralPath $png)) {
@@ -48,6 +54,8 @@ try {
     $r = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
     if ($r.sourceCommit -ne $ExpectedSha -or $r.renderer -ne 'NATIVE_JUCE_PRIMARY' -or
         $r.nativeShowing -ne $true -or $r.legacyShowing -ne $false -or
+        $r.normalFieldVisualProbe -ne $true -or $r.autoUpdateHealthProbe -ne $false -or
+        $r.executableName -ne 'ArSonMix-GUI10CH-P012-Windows-x64.exe' -or
         $r.browserCreated -ne $false -or $r.browserReady -ne $false -or
         $r.visibleStrips -lt 1 -or $r.logicalOnly -ne $true -or
         $r.audioDeviceOpened -ne $false -or $r.width -lt 600 -or $r.height -lt 400 -or
@@ -61,6 +69,7 @@ try {
 } finally {
     if ($process -and !$process.HasExited) { Stop-Process -Id $process.Id -Force }
     $env:ARSONMIX_UPDATE_PROBE = $null
+    $env:ARMIX_NATIVE_VISUAL_PROBE = $null
     $env:ARMIX_NATIVE_STARTUP_EVIDENCE = $null
     $env:LOCALAPPDATA = $oldLocal
     $env:APPDATA = $oldApp
