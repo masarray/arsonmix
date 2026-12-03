@@ -120,7 +120,7 @@ public:
     void paint(juce::Graphics& g) override {
         g.fillAll(juce::Colour(0xff071219));
         if(back_.isValid())g.drawImageAt(back_,0,0);
-        if(g.clipRegionIntersects({225,105,620,250}))paintWave(g);
+        if(g.clipRegionIntersects(waveRegion_))paintWave(g);
         if(front_.isValid())g.drawImageAt(front_,0,0);
         text(g,"H A R M O N Y",24,10,190,29,22.f,0xffe4edf1,juce::Justification::centredLeft);
         text(g,"KEY",676,15,36,25,10.f);text(g,"SCALE",790,15,53,25,10.f);
@@ -216,7 +216,14 @@ private:
         }
     };
     void buildArtwork(){
-        back_=loadImage("hv2_lcd_png");
+        const auto lcd=loadImage("hv2_lcd_png");
+        // Figma image fill is 314x185 but its approved canvas slot is 1040x612.
+        // Resample the static backplane ONCE, not at 60 Hz or at source pixel size.
+        if(lcd.isValid()){
+            back_=juce::Image(juce::Image::ARGB,1040,612,true);
+            juce::Graphics bg(back_);
+            drawImage(bg,lcd,{0,0,1040,612});
+        }
         front_=juce::Image(juce::Image::ARGB,1040,612,true);
         juce::Graphics g(front_);
         const auto left=loadImage("hv2_cheek_left_png"),right=loadImage("hv2_cheek_right_png"),
@@ -246,20 +253,20 @@ private:
     }
     void paintWave(juce::Graphics& g){
         juce::Graphics::ScopedSaveState state(g);
-        g.reduceClipRegion(225,105,620,250);
+        g.reduceClipRegion(waveRegion_);
         for(int i=3;i>=0;--i){
             const auto lane=std::size_t(i);const auto& model=model_.lanes()[lane];
             if(model.level<.012f)continue;
             juce::Path path;
             for(std::size_t point=0;point<HarmonyWaveformModel::points;++point){
                 const float t=float(point)/float(HarmonyWaveformModel::points-1);
-                const float x=234.f+603.f*t,y=230.f+105.f*model_.y(lane,point);
+                const float x=133.f+780.f*t,y=230.f+105.f*model_.y(lane,point);
                 if(point==0)path.startNewSubPath(x,y);else path.lineTo(x,y);
             }
             const float opacity=std::min(1.f,(model.level-.012f)*1.55f);
             const auto c=juce::Colour(colours_[lane]);
             const auto core=juce::Colour(cores_[lane]);
-            juce::ColourGradient gradient(c.withAlpha(0.f),234.f,230.f,c.withAlpha(0.f),837.f,230.f,false);
+            juce::ColourGradient gradient(c.withAlpha(0.f),133.f,230.f,c.withAlpha(0.f),913.f,230.f,false);
             gradient.addColour(.14,c.withAlpha(.47f*opacity));
             gradient.addColour(.43,c.withAlpha(opacity));
             gradient.addColour(.64,c.withAlpha(.97f*opacity));
@@ -364,11 +371,13 @@ private:
             const auto& a=oldLanes[i];const auto& b=model_.lanes()[i];
             waveChanged|=(a.level>=.012f||b.level>=.012f)&&(a.level!=b.level||a.cycles!=b.cycles);
         }
-        if(waveChanged)repaint(225,105,620,250);
+        if(waveChanged)repaint(waveRegion_);
         if(waveChanged)repaint(250,359,555,43);
         if(oldOutput!=output_)repaint(765,579,270,23);
         if(++refreshDivider_==3){refreshDivider_=0;refresh();}
     }
+    // Exact Figma waveform horizontal extent; cheek PNGs are painted above it.
+    inline static const juce::Rectangle<int> waveRegion_{133,105,781,250};
     static constexpr std::array<std::size_t,8> dialIndices_{{3,4,5,6,9,10,7,8}};
     static constexpr const char* keys_[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
     static constexpr std::array<std::uint32_t,4> colours_{{0xffacf4ff,0xff02dffb,0xff00aada,0xff07858c}};
