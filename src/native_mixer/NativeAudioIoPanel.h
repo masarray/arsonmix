@@ -74,7 +74,7 @@ public:
     std::function<void(juce::var)> onApply;
     bool busy()const{return pending.isNotEmpty();}
     void open(){setVisible(true);toFront(false);if(!busy()&&onInventory)onInventory();}
-    void rejectInventory(const juce::String& reason){if(!busy()){inventory={};message=reason;sync();repaint();}}
+    void rejectInventory(const juce::String& reason){if(!busy()){inventory=juce::var{};message=reason;sync();repaint();}}
     void acceptInventory(const juce::var& value){
         if(busy())return;
         inventory=value;const auto active=value.getProperty("active",{}),types=value.getProperty("types",{});
@@ -93,7 +93,7 @@ public:
         if(active.isObject())installed=active.getProperty("backend",{}).toString()+" / "+
             active.getProperty("playbackDevice",{}).toString()+" / "+active.getProperty("rate",{}).toString()+" Hz / "+
             active.getProperty("buffer",{}).toString()+" samples";
-        inventory={};sync();repaint();return true;
+        inventory=juce::var{};sync();repaint();return true;
     }
     void resized()override{
         auto a=getLocalBounds().reduced(14);a.removeFromTop(35);

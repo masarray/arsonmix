@@ -6486,6 +6486,12 @@ private:
             });
     }
 
+    void publishPhysicalPatchAck(const char* event,const juce::var& ack){
+#if defined(ARMIX_NATIVE_MIXER_PILOT)
+        (void)deliverMixerPilotAck(ack);
+#endif
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,ack);
+    }
     void publishAudioDeviceApplyAck(const juce::var& ack){
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if(nativeMixerHost_)nativeMixerHost_->deviceApplyAck(ack);
@@ -9284,6 +9290,8 @@ private:
         save.physicalOpen=audio!=nullptr && audio->isOpen();
         save.directAuthorized=engine_.directRouteAuthorized();
         save.mainInterrupted=engine_.mainInterruptedByDevice();
+        save.liveCapture=!shutdownCheckpoint&&!engine_.allOutputsDisarmed()&&
+            engine_.canCaptureLiveMixerSession();
         const auto decision=Recovery::planSave(save);
         if(decision.action==Recovery::SaveAction::reject)
             return juce::String(decision.error);
@@ -9300,6 +9308,8 @@ private:
         // Reject before temporary output mute; logical/offline export above
         // stays available and the last verified checkpoint is untouched.
         if(engine_.hasRuntimeFxFault())return "Faulted VST3: saved mixer checkpoint preserved";
+        if(automatic&&!shutdownCheckpoint&&!engine_.allOutputsDisarmed()&&!save.liveCapture)
+            return "Live mixer checkpoint deferred: FX state requires offline capture";
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         // The worker captures off the mixer render gate. No transient mute
         // while waiting for vendor state, and no stale recovery checkpoint.
@@ -9321,19 +9331,25 @@ private:
             auto lease=deviceApply_.tryBegin(
                 armix::device::NativeDeviceApplyCoordinator::Purpose::mixerSessionCapture);
             if(!lease)return "Audio configuration is finishing. Retry Save.";
-            const bool monitoring=engine_.isMonitorEnabled();
-            const auto epoch=engine_.dryRoutingLabEpoch();
-            const auto revision=engine_.outputArmRevision();
-            if(monitoring)engine_.setOutputMuted(true);
-            error=engine_.captureNativeMixerSession(doc,states);
-            const auto mayResume=[&]{
-                return engine_.mayResumeCapturedMain(monitoring,epoch,revision,operatorOutputMuted_) &&
-                       !vendorSafeRecoveryActive();
-            };
-            if(mayResume() && engine_.liveOutputArmFault(false).isEmpty() && mayResume())
-                engine_.setOutputMuted(false); // restore only the still-valid operator intent
-            else if(monitoring && !operatorOutputMuted_ && engine_.wantsMainContinuation())
-                diagnostics_.record("MAIN_RECOVERY_PENDING","Session capture ended; waiting for verified MAIN continuation");
+            if(save.liveCapture){
+                // Never downgrade a failed live snapshot into a muted retry.
+                // Pending native edits can settle naturally for the next Save.
+                error=engine_.captureNativeMixerSession(doc,states,false,true);
+            }else{
+                const bool monitoring=engine_.isMonitorEnabled();
+                const auto epoch=engine_.dryRoutingLabEpoch();
+                const auto revision=engine_.outputArmRevision();
+                if(monitoring)engine_.setOutputMuted(true);
+                error=engine_.captureNativeMixerSession(doc,states);
+                const auto mayResume=[&]{
+                    return engine_.mayResumeCapturedMain(monitoring,epoch,revision,operatorOutputMuted_) &&
+                           !vendorSafeRecoveryActive();
+                };
+                if(mayResume() && engine_.liveOutputArmFault(false).isEmpty() && mayResume())
+                    engine_.setOutputMuted(false); // restore only the still-valid operator intent
+                else if(monitoring && !operatorOutputMuted_ && engine_.wantsMainContinuation())
+                    diagnostics_.record("MAIN_RECOVERY_PENDING","Session capture ended; waiting for verified MAIN continuation");
+            }
         }
         if(error.isNotEmpty())return error;
         // The periodic autosave caller passes false because speakers must
@@ -9360,7 +9376,7 @@ private:
         auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
         if(!mixerSessionWorker_.save(settingsDirectory(),std::move(doc),
                   std::move(states),
-                  [safe,pendingId,fingerprint,automatic](juce::String failure){
+                  [safe,pendingId,fingerprint,automatic,liveCapture=save.liveCapture](juce::String failure){
             if(safe==nullptr)return;
             if(!automatic) {
                 safe->emitMixerSessionAck("SAVE",failure);
@@ -9370,7 +9386,7 @@ private:
                 safe->mixerSessionId_=pendingId;
                 safe->soundPad_.bindBankOwner(pendingId);
                 safe->lastMixerSessionFingerprint_=fingerprint;
-                safe->mixerSessionStatus_="SAVED_VERIFIED_MUTED";
+                safe->mixerSessionStatus_=liveCapture?"SAVED_VERIFIED_LIVE":"SAVED_VERIFIED_MUTED";
                 safe->mixerSessionError_.clear();
                 safe->diagnostics_.record("DYNAMIC_MIXER_SAVED",
                     "AUTO_CHECKPOINT");
@@ -11647,16 +11663,17 @@ private:
             else if(action=="routingPhysicalBusOutput")
                 emitPhysicalBusOutputAck(args,"BUS OUTPUT: audio transaction busy");
             else if(const auto receipt=deviceApply_.busyCommandReceipt(action,args);receipt.event){
-                if(browser_.loaded)
+                if(action=="routingExternalOutput")publishPhysicalPatchAck(receipt.event,receipt.payload);
+                else if(browser_.loaded)
                     browser_.emitEventIfBrowserIsVisible(receipt.event,receipt.payload);
             }
-            else if(action=="routingNativeSourcePatch"){
+            else if(action=="routingNativeSourcePatch"||action=="routingExternalOutput"){
                 auto ack=std::make_unique<juce::DynamicObject>();
                 ack->setProperty("requestId",args.getProperty("requestId",{}));
                 ack->setProperty("channelId",args.getProperty("channelId",{}));
                 ack->setProperty("ok",false);
                 ack->setProperty("error","Audio configuration is finishing");
-                if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixNativeSourceAck",juce::var(ack.release()));
+                publishPhysicalPatchAck(action=="routingNativeSourcePatch"?"arMixNativeSourceAck":"arMixExternalOutputAck",juce::var(ack.release()));
             } else if(action=="routingNativeTrackCreate"||action=="routingNativeBusCreate"||
                       action=="routingNativeTrackDelete"||action=="routingNativeBusDelete"){
                 const bool create=action=="routingNativeTrackCreate"||action=="routingNativeBusCreate";
@@ -13457,9 +13474,7 @@ private:
             ack->setProperty("error",error);
             ack->setProperty("deviceEpoch",ep);
             ack->setProperty("graphRevision",rv);
-            if(browser_.loaded)
-                browser_.emitEventIfBrowserIsVisible(
-                    "arMixExternalOutputAck",juce::var(ack.release()));
+            publishPhysicalPatchAck("arMixExternalOutputAck",juce::var(ack.release()));
             diagnostics_.record(error.isEmpty()?"EXTERNAL_OUTPUT_ACCEPTED":"EXTERNAL_OUTPUT_REJECTED",
                 error.isEmpty()?("channel="+channelText+" pair="+juce::String(left)+"/"+juce::String(right)):
                     ("channel="+channelText+" pair="+juce::String(left)+"/"+juce::String(right)+" · "+error));
@@ -14070,8 +14085,7 @@ private:
                 juce::String(std::to_string(result.pcmRevision)));
             if(result.accepted&&result.sourceTicket)
                 ack->setProperty("sourceSwitchTicket",juce::String(std::to_string(result.sourceTicket)));
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
-                "arMixNativeSourceAck",juce::var(ack.release()));
+            publishPhysicalPatchAck("arMixNativeSourceAck",juce::var(ack.release()));
             if(valid&&result.accepted)
                 diagnostics_.record("DAW_NATIVE_SOURCE",
                     "ChannelId "+rawId.toString()+" → "+mode);
@@ -17691,8 +17705,8 @@ private:
         serviceVendorStreamRecovery();
         serviceSecondaryContinuity();
         serviceStartupSecondaryPreparation();
-        // Full FX autosave only while ALL outputs are muted and no vendor
-        // has faulted. A live control-only checkpoint never reads a vendor:
+        // Full FX autosave while disarmed OR on explicitly live-safe native
+        // owners. A live control-only checkpoint never reads a vendor:
         // its IO worker attaches the last verified binary hashes by exact
         // instance/catalog/path/uid, or rejects without replacing HEAD.
         // A contained insert fault must not lose unrelated mixer edits.
@@ -17704,13 +17718,19 @@ private:
             !mixerSessionWorker_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!catalog_.busy()&&
             !logicalVendorEditor_&&!engine_.isGraphSwitchPending()&&!engine_.hasTemporaryDiagnosticDevice();
         const auto checkpointNow=monotonicMilliseconds();
-        if(sessionCheckpointCadence_.observe(checkpointNow,engine_.allOutputsDisarmed(),
+        const bool liveFullCheckpoint=checkpointReady&&!engine_.allOutputsDisarmed()&&
+            engine_.canCaptureLiveMixerSession();
+        bool fullCheckpointSubmitted=false;
+        if(sessionCheckpointCadence_.observe(checkpointNow,engine_.allOutputsDisarmed()||liveFullCheckpoint,
                  checkpointReady&&!engine_.hasRuntimeFxFault(),engine_.sessionCheckpointStamp())) {
             const auto error=saveMixerSession(false);
             if(error.isNotEmpty())sessionCheckpointCadence_.failed(checkpointNow);
+            else fullCheckpointSubmitted=true;
         }
+        // A pending native edit can reject full capture; retain the ordinary
+        // metadata path. Never start competing IO jobs on the same tick.
         if(liveCheckpointCadence_.observeLive(checkpointNow,!engine_.allOutputsDisarmed(),
-                 checkpointReady,engine_.sessionCheckpointStamp())) {
+                 checkpointReady&&!fullCheckpointSubmitted&&!mixerSessionWorker_.busy(),engine_.sessionCheckpointStamp())) {
             const auto error=saveLiveMixerControls();
             if(error.isNotEmpty()) {
                 liveCheckpointCadence_.failed(checkpointNow);

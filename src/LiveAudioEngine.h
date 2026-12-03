@@ -2168,9 +2168,24 @@ public:
         return {};
     }
 
+    // CONTROL-only capability. No processor lock, driver query or PCM gate.
+    bool canCaptureLiveMixerSession() const {
+        return !driverReadbackBlocked_&&!independent_.active()&&
+            directFence_.permitted()&&acceptedMixerBinding_&&
+            !dryRoutingLab_.hasRetainedNativeSession()&&
+            dryRoutingLab_.channelIdPhysicalPcmActive()&&
+            !routeReconfiguring_.load(std::memory_order_acquire)&&!handoff_.busy()&&
+            fxMovePhase_.load(std::memory_order_acquire)==0&&
+            diagnosticRoute_.load(std::memory_order_acquire)==armix::diagnostics::Route::normal&&
+            dryRoutingLab_.allAcceptedOwnedFx([](const auto& fx){
+                return fx.supportsLiveStateSnapshot()&&!fx.processFaulted();
+            });
+    }
     juce::String captureNativeMixerSession(
             armix::session::MixerSessionDocument& document,
-            std::vector<armix::shows::BinaryState>& states,bool retained=false) {
+            std::vector<armix::shows::BinaryState>& states,bool retained=false,bool live=false) {
+        if(live&&(retained||!canCaptureLiveMixerSession()))
+            return "Live mixer snapshot capability changed";
         auto* device=deviceManager_.getCurrentAudioDevice();
         const bool deviceOpen=device && device->isOpen();
         // A retained graph has NO active ChannelId callback. JUCE may keep
@@ -2180,7 +2195,7 @@ public:
         const bool detachedRetained=retained &&
             dryRoutingLab_.hasRetainedNativeSession() &&
             static_cast<bool>(acceptedMixerBinding_);
-        if(!allOutputsDisarmed()||independent_.active()||
+        if((!live&&!allOutputsDisarmed())||independent_.active()||
            (!directFence_.permitted()&&!detachedRetained)||
            routeReconfiguring_.load(std::memory_order_acquire)||
            handoff_.busy()||fxMovePhase_.load(std::memory_order_acquire)!=0)
@@ -2190,13 +2205,17 @@ public:
         if(retained && !acceptedMixerBinding_)
             return "Retained mixer device identity unavailable";
         const auto captureEpoch=dryRoutingLabEpoch();
-        auto error=dryRoutingLab_.captureNativeMixerSession(document,states,retained);
+        auto error=dryRoutingLab_.captureNativeMixerSession(document,states,retained,live);
         if(error.isNotEmpty())return error;
         // Vendor state capture may re-enter CONTROL or span a driver STOP.
         // Never dereference the pre-capture device pointer after that call.
-        if(captureEpoch!=dryRoutingLabEpoch())
+        if(captureEpoch!=dryRoutingLabEpoch()||(live&&!canCaptureLiveMixerSession()))
             return "Audio device changed during session capture";
-        if(retained){
+        if(live){
+            // The verified binding belongs to the accepted epoch; no new
+            // vendor channel inventory query during a live state snapshot.
+            document.binding=*acceptedMixerBinding_;
+        }else if(retained){
             if(!acceptedMixerBinding_ || !dryRoutingLab_.hasRetainedNativeSession())
                 return "Retained mixer changed during session capture";
             document.binding=*acceptedMixerBinding_;

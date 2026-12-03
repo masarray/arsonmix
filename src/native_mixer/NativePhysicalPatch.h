@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "CanonicalMixerProjection.h"
+#include <map>
+namespace armix::native_mixer {
+// Only the canonical snapshot determines installed physical endpoints.
+// No device calls, no routing graph mutation and no optimistic UI state.
+struct PhysicalChoice {
+    juce::String label,mode;
+    int left=-1,right=-1;
+    bool operator==(const PhysicalChoice&)const=default;
+};
+inline juce::var physicalRow(const juce::var& rows,std::uint64_t id,const char* key){
+    if(auto* list=rows.getArray())for(const auto& row:*list)
+        if(decimalId(row.getProperty(key,{}))==id)return row;
+    return {};
+}
+inline bool physicalPatchAdmitted(const MixerProjection& p,const juce::var& s){
+    const auto session=s.getProperty("mixerSession",{}),g=s.getProperty("graph",{}),d=s.getProperty("device",{});
+    return p.admitted&&!p.logicalOnly&&p.epoch&&p.revision&&p.roster&&
+        session.getProperty("authority",{})==juce::var("CHANNEL_ID")&&
+        session.getProperty("deviceEpoch",{})==decimalText(p.epoch)&&
+        g.getProperty("bindingState",{})!=juce::var("NEEDS_REMAP")&&
+        d.getProperty("epoch",{})==decimalText(p.epoch);
+}
+inline std::vector<PhysicalChoice> physicalChoices(const MixerProjection& p,const juce::var& s,
+                                                    std::uint64_t id,bool ext){
+    const auto* row=p.find(id);
+    if(!row||!row->known||!physicalPatchAdmitted(p,s)||
+       (ext?(row->role!="INPUT"&&row->role!="GROUP"&&row->role!="FX_RETURN"):row->role!="INPUT"))return {};
+    const auto d=s.getProperty("device",{});
+    if(ext&&d.getProperty("backend",{})!=juce::var("ASIO"))return {};
+    const auto endpoints=d.getProperty(ext?"outputEndpoints":"inputEndpoints",{});
+    const auto enabled=d.getProperty(ext?"enabledOutputs":"enabledInputs",{});
+    if(!endpoints.isArray()||!enabled.isArray())return {};
+    std::map<int,juce::String> pins;
+    for(const auto& x:*endpoints.getArray()){
+        const auto n=x.getProperty("port",{}),label=x.getProperty("label",{});
+        if(n.isInt()&&int(n)>=0&&int(n)<64&&x.getProperty("active",{})==juce::var(true)&&
+           enabled.getArray()->contains(n)&&label.isString()&&label.toString().isNotEmpty())pins.emplace(int(n),label.toString());
+    }
+    std::vector<PhysicalChoice> choices{{"None","NONE",-1,-1}};
+    if(ext){
+        std::unordered_set<int> reserved;
+        for(const auto* key:{"physicalMainOutputs","physicalMonitorOutputs"}){
+            const auto values=s.getProperty(key,{});
+            if(!values.isArray())return {};
+            for(const auto& n:*values.getArray())if(n.isInt())reserved.insert(int(n));
+        }
+        const auto ports=s.getProperty("logicalOutputRegistry",{}).getProperty("ports",{});
+        if(auto* list=ports.getArray())for(const auto& x:*list)
+            if(x.getProperty("bound",{})==juce::var(true)&&x.getProperty("playback",{})==d.getProperty("playbackDevice",{})&&
+               (x.getProperty("backend",{}).toString().isEmpty()||x.getProperty("backend",{})==d.getProperty("backend",{}))){
+                for(const auto* key:{"left","right"})if(x.getProperty(key,{}).isInt())reserved.insert(int(x.getProperty(key,{})));
+            }
+        for(const auto& [n,label]:pins)if(n%2==0&&pins.count(n+1)&&!reserved.count(n)&&!reserved.count(n+1))
+            choices.push_back({"OUT "+juce::String(n+1)+"/"+juce::String(n+2)+" - "+label+" / "+pins.at(n+1),"STEREO",n,n+1});
+    }else{
+        for(const auto& [n,label]:pins)choices.push_back({"Mono - IN "+juce::String(n+1)+" - "+label,"MONO",n,-1});
+        for(const auto& [n,label]:pins)if(pins.count(n+1))
+            choices.push_back({"Stereo - IN "+juce::String(n+1)+"/"+juce::String(n+2)+" - "+label+" / "+pins.at(n+1),"STEREO",n,n+1});
+    }
+    return choices;
+}
+inline bool physicalChoiceMatches(const juce::var& s,std::uint64_t id,bool ext,const PhysicalChoice& c,
+                                  const juce::String& ticket={}){
+    if(ext){
+        const auto rows=s.getProperty("externalOutputs",{});
+        if(!rows.isArray())return false;
+        const auto row=physicalRow(rows,id,"channelId");
+        if(c.mode=="NONE")return !row.isObject();
+        const auto state=row.getProperty("status",{}).toString();
+        return row.getProperty("physicalLeft",{})==juce::var(c.left)&&row.getProperty("physicalRight",{})==juce::var(c.right)&&
+            (state=="LIVE"||state=="ASSIGNED_SILENT");
+    }
+    const auto row=physicalRow(s.getProperty("graph",{}).getProperty("channels",{}),id,"id");
+    if(!row.isObject())return false;
+    const auto source=row.getProperty("source",{});
+    if(c.mode=="NONE")return !source.isObject()||source.getProperty("sourceFormat",{})==juce::var("NONE");
+    if(source.getProperty("bindingState",{})==juce::var("NEEDS_REMAP")||
+       source.getProperty("sourceFormat",{})!=c.mode||
+       source.getProperty("portId",{})!="in:"+juce::String(c.left))return false;
+    if(c.mode=="STEREO"&&source.getProperty("portIdRight",{})!="in:"+juce::String(c.right))return false;
+    const auto requested=source.getProperty("requestedSwitchTicket",{}).toString();
+    const auto applied=source.getProperty("appliedSwitchTicket",{}).toString();
+    return (requested.isEmpty()||requested==applied)&&(ticket.isEmpty()||ticket==applied);
+}
+inline juce::String physicalExtLabel(const juce::var& s,std::uint64_t id){
+    const auto rows=s.getProperty("externalOutputs",{});
+    if(!rows.isArray())return "Unavailable";
+    const auto row=physicalRow(rows,id,"channelId");
+    if(!row.isObject())return "None";
+    const auto l=row.getProperty("physicalLeft",{}),r=row.getProperty("physicalRight",{});
+    if(!l.isInt()||!r.isInt())return "Needs remap";
+    auto state=row.getProperty("status",{}).toString();
+    if(state=="LIVE"&&s.getProperty("device",{}).getProperty("outputArmed",{})!=juce::var(true))state="MUTED";
+    if(state=="ASSIGNED_SILENT")state="SILENT";
+    if(state!="LIVE"&&state!="MUTED"&&state!="SILENT"&&state!="PENDING")state="REMAP";
+    return juce::String(int(l)+1)+"/"+juce::String(int(r)+1)+" "+state;
+}
+class PhysicalPatchIntent {
+public:
+    struct Pending {std::uint64_t epoch,workspace,channel;bool ext;PhysicalChoice choice;juce::String request,ticket;double started;bool ack=false;};
+    std::optional<Pending> pending;
+    juce::String status;
+    juce::var begin(const MixerProjection& p,const juce::var& s,std::uint64_t id,bool ext,
+                    const PhysicalChoice& c,double now){
+        if(pending)return {};
+        const auto choices=physicalChoices(p,s,id,ext);
+        if(std::find(choices.begin(),choices.end(),c)==choices.end())return {};
+        const auto req=juce::String(ext?"out-o-":"source-native-")+juce::Uuid().toDashedString();
+        auto obj=std::make_unique<juce::DynamicObject>();
+        obj->setProperty("action",ext?"routingExternalOutput":"routingNativeSourcePatch");
+        obj->setProperty("requestId",req);obj->setProperty("channelId",decimalText(id));
+        obj->setProperty("deviceEpoch",decimalText(p.epoch));
+        obj->setProperty(ext?"revision":"graphRevision",decimalText(p.revision));
+        obj->setProperty("rosterRevision",decimalText(p.roster));
+        obj->setProperty("left",c.left);obj->setProperty("right",c.right);
+        if(ext)obj->setProperty("confirmed",true);else obj->setProperty("mode",c.mode);
+        pending=Pending{p.epoch,p.workspace,id,ext,c,req,{},now,false};status="Physical patch pending";
+        return juce::var(obj.release());
+    }
+    bool acceptAck(const juce::var& a){
+        if(!pending||a.getProperty("requestId",{}).toString()!=pending->request)return false;
+        if(pending->ack)return true;
+        if(a.getProperty("channelId",{})!=decimalText(pending->channel)||a.getProperty("ok",{})!=juce::var(true)){
+            status="Physical patch rejected: "+a.getProperty("error",{}).toString();pending.reset();return true;
+        }
+        pending->ticket=a.getProperty("sourceSwitchTicket",{}).toString();pending->ack=true;
+        status="Physical patch awaiting readback";return true;
+    }
+    void observe(const MixerProjection& p,const juce::var& s,double now){
+        if(!pending)return;
+        if(!physicalPatchAdmitted(p,s)||p.epoch!=pending->epoch||p.workspace!=pending->workspace||!p.find(pending->channel)){
+            status="Physical patch context changed";pending.reset();return;
+        }
+        if(pending->ack&&physicalChoiceMatches(s,pending->channel,pending->ext,pending->choice,pending->ticket)){
+            status="Physical patch verified";pending.reset();return;
+        }
+        if(now-pending->started>10000){status="Physical patch readback timeout";pending.reset();}
+    }
+    void invalidate(){pending.reset();status.clear();}
+};
+}

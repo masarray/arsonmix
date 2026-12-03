@@ -82,6 +82,41 @@ int runBankProbe(int argc,char** argv){
         auto stale=inventory.clone();stale.getDynamicObject()->setProperty("driverReadbackStale",true);
         check(!nativeDeviceRequest(stale,"ASIO","A","A",48000,256,"stale").isObject(),"stalled driver cannot admit Apply");
     }
+    {
+        auto live=snapshot.clone();
+        auto* root=live.getDynamicObject();
+        root->setProperty("mixerSession",juce::JSON::parse(R"JSON({"authority":"CHANNEL_ID","deviceEpoch":"91"})JSON"));
+        root->setProperty("device",juce::JSON::parse(R"JSON({"epoch":"91","backend":"ASIO","playbackDevice":"A","outputArmed":false,"enabledInputs":[0,1,3],"enabledOutputs":[0,1,2,3,4,5,6,7],"inputEndpoints":[{"port":0,"label":"L","active":true},{"port":1,"label":"R","active":true},{"port":3,"label":"Vocal","active":true},{"port":4,"label":"Unverified","active":true}],"outputEndpoints":[{"port":0,"label":"Main L","active":true},{"port":1,"label":"Main R","active":true},{"port":2,"label":"Monitor L","active":true},{"port":3,"label":"Monitor R","active":true},{"port":4,"label":"Ext L","active":true},{"port":5,"label":"Ext R","active":true},{"port":6,"label":"Reserved L","active":true},{"port":7,"label":"Reserved R","active":true}]})JSON"));
+        root->setProperty("physicalMainOutputs",juce::JSON::parse("[0,1]"));
+        root->setProperty("physicalMonitorOutputs",juce::JSON::parse("[2,3]"));
+        root->setProperty("logicalOutputRegistry",juce::JSON::parse(R"JSON({"ports":[{"bound":true,"playback":"A","backend":"ASIO","left":6,"right":7}]})JSON"));
+        root->setProperty("externalOutputs",juce::JSON::parse("[]"));
+        auto current=MixerProjection::read(live);check(current.has_value(),"physical projection fixture");
+        const auto id=9007199254740993ULL;
+        const auto inputs=physicalChoices(*current,live,id,false),outputs=physicalChoices(*current,live,id,true);
+        check(inputs.size()==5&&outputs.size()==2&&outputs[1].left==4&&outputs[1].right==5,"only enabled and unreserved physical endpoints");
+        check(physicalChoices(*current,live,current->main,false).empty(),"MAIN cannot patch input");
+        PhysicalPatchIntent patch;
+        auto req=patch.begin(*current,live,id,true,outputs[1],100);
+        check(req.isObject()&&req.getProperty("confirmed",{})==juce::var(true)&&req.getProperty("channelId",{})==decimalText(id),"exact channel identity and explicit EXT intent");
+        auto ack=juce::JSON::parse(R"JSON({"ok":true,"channelId":"9007199254740993"})JSON");
+        ack.getDynamicObject()->setProperty("requestId",req.getProperty("requestId",{}));
+        check(patch.acceptAck(ack),"correlated EXT acknowledgement");
+        patch.observe(*current,live,200);check(patch.pending.has_value(),"ACK cannot establish physical readback");
+        root->setProperty("externalOutputs",juce::JSON::parse(R"JSON([{"channelId":"9007199254740993","physicalLeft":4,"physicalRight":5,"status":"PENDING"}])JSON"));
+        patch.observe(*current,live,300);check(patch.pending.has_value(),"pending callback must not settle");
+        root->setProperty("externalOutputs",juce::JSON::parse(R"JSON([{"channelId":"9007199254740993","physicalLeft":4,"physicalRight":5,"status":"ASSIGNED_SILENT"}])JSON"));
+        patch.observe(*current,live,400);check(!patch.pending&&physicalExtLabel(live,id)=="5/6 SILENT","silent physical assignment independently verified");
+        req=patch.begin(*current,live,id,true,outputs[0],500);
+        check(req.isObject()&&req.getProperty("left",{})==juce::var(-1)&&req.getProperty("right",{})==juce::var(-1),"EXT None exact removal");
+        auto source=patch.begin(*current,live,id,false,inputs[1],501);
+        check(!source.isObject(),"no duplicate physical transaction");
+        patch.invalidate();
+        source=patch.begin(*current,live,id,false,inputs[1],600);
+        check(source.isObject()&&source.getProperty("rosterRevision",{})==juce::var("9")&&source.getProperty("mode",{})==juce::var("MONO"),"native IN context");
+        auto changed=*current;changed.workspace++;
+        patch.observe(changed,live,601);check(!patch.pending,"workspace change invalidates intent");
+    }
     check(p->globalFxBypassed==false&&p->allows(*p->find(p->main),"FX_RACK_POWER"),"canonical MAIN FX power admission");
     check(fxPowerFace(false,false,false)==FxPowerFace::on&&fxPowerFace(false,true,false)==FxPowerFace::rackOff&&fxPowerFace(true,false,false)==FxPowerFace::rackOff&&fxPowerFace(false,false,true)==FxPowerFace::off&&fxPowerFace({},false,false)==FxPowerFace::unknown,"effective power state distinct from local slot preference");
     check(p->main==UINT64_MAX&&p->channels[0].id==9007199254740993ULL,"uint64 identity");
