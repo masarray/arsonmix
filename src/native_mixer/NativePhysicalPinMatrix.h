@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativeMixerBank.h"
+#include "NativePanelLook.h"
 namespace armix::native_mixer {
 struct PinCell {juce::String face;bool enabled=false;bool operator==(const PinCell&)const=default;};
 struct PinRow {std::uint64_t id=0;juce::String name,bus;std::vector<PinCell> cells;bool operator==(const PinRow&)const=default;};
@@ -52,7 +53,7 @@ public:
         prev.onClick=[this]{if(page){--page;refresh();}};
         next.onClick=[this]{if((page+1)*pageSize<total){++page;refresh();}};
         side.onClick=[this]{output=!output;page=0;side.setButtonText(output?"OUTPUT PINS":"INPUT PINS");refresh();repaint();};
-        addAndMakeVisible(table);table.setModel(this);table.setRowHeight(26);table.setHeaderHeight(25);
+        addAndMakeVisible(table);table.setModel(this);table.setRowHeight(27);table.setHeaderHeight(26);
         table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff10171b));
     }
     ~NativePhysicalPinMatrix()override{table.setModel(nullptr);}
@@ -67,6 +68,7 @@ public:
             pins=std::move(ids);headers=names;sideChanged=output;
             table.getHeader().removeAllColumns();table.getHeader().addColumn("CHANNEL / BUS",1,145,100,260);
             for(int n=0;n<headers.size();++n)table.getHeader().addColumn(headers[n],n+2,84,58,240);
+            fitTableColumns(table,headers.size(),176,58);
         }
         const bool ready=bank.routingReady();
         const bool context=epoch!=p.epoch||workspace!=p.workspace||revision!=p.revision||roster!=p.roster;
@@ -76,7 +78,7 @@ public:
         prev.setEnabled(page>0);next.setEnabled((page+1)*pageSize<total);
         auto status=bank.physicalRoutingStatus();if(status!=lastStatus){lastStatus=status;repaint();}
     }
-    void resized()override{auto a=getLocalBounds();auto t=a.removeFromTop(28);prev.setBounds(t.removeFromLeft(38).reduced(2));next.setBounds(t.removeFromLeft(38).reduced(2));side.setBounds(t.removeFromRight(128).reduced(2));table.setBounds(a);}
+    void resized()override{auto a=getLocalBounds();auto t=a.removeFromTop(28);prev.setBounds(t.removeFromLeft(38).reduced(2));next.setBounds(t.removeFromLeft(38).reduced(2));side.setBounds(t.removeFromRight(128).reduced(2));table.setBounds(a);fitTableColumns(table,headers.size(),176,58);}
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff192126));g.setColour(juce::Colour(0xffadc0c8));g.setFont(juce::FontOptions(11.f));
         g.drawText(lastStatus.isEmpty()?"Verified pins · select a crosspoint":lastStatus,80,0,std::max(0,getWidth()-212),28,juce::Justification::centredLeft,true);

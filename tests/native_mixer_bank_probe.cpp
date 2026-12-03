@@ -69,6 +69,19 @@ int runBankProbe(int argc,char** argv){
         host.showNative(true);
         check(!compatibility.isVisible()&&host.nativeSurface().isVisible(),"return to native");
         check(stopped==1,"panic callback independent of renderer");
+        for(int w:{680,720,960,1049,1050,1440,1680}){
+            host.setSize(w,900);
+            const auto mixer=host.nativeSurface().getBounds();
+            check(mixer.getY()==(w<1050?68:34),"adaptive native header preserves status");
+            std::vector<juce::Rectangle<int>> controls;
+            for(auto* child:host.getChildren())if(auto* b=dynamic_cast<juce::Button*>(child))if(b->isVisible()){
+                const auto bounds=b->getBounds();
+                check(!bounds.isEmpty()&&host.getLocalBounds().contains(bounds)&&bounds.getBottom()<=mixer.getY(),"header controls remain inside native header");
+                for(const auto& prev:controls)check(!prev.intersects(bounds),"header controls never overlap");
+                controls.push_back(bounds);
+            }
+            check(controls.size()==6,"all native header commands visible");
+        }
     }
     {
         const auto inventory=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"deviceGeneration":42,"open":true,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","enabledInputs":[0,3],"enabledOutputs":[2,3]},"types":[{"name":"ASIO","separate":false,"inputs":["A","B"],"outputs":["A","B"]}]})JSON");
@@ -143,7 +156,7 @@ int runBankProbe(int argc,char** argv){
         {
             NativeMixerBank bank;bank.setSize(720,866);bank.setVisible(true);
             bank.onIntent=[](auto){};bank.acceptSnapshot(live);
-            NativeRoutingMatrix panel(bank);panel.setSize(720,440);panel.open();
+            NativeRoutingMatrix panel(bank);panel.setSize(960,460);panel.open();
             auto activate=[](juce::Component& parent,const juce::String& label){
                 for(auto* child:parent.getChildren())if(auto* b=dynamic_cast<juce::TextButton*>(child))
                     if(b->getButtonText()==label&&b->isVisible()){b->onClick();return true;}
@@ -151,7 +164,7 @@ int runBankProbe(int argc,char** argv){
             };
             auto render=[&](juce::Component& component,const char* filename){
                 auto raster=component.createComponentSnapshot(component.getLocalBounds(),true,1.f);
-                check(raster.isValid()&&raster.getWidth()==720&&raster.getHeight()==440,"native routing panel raster geometry");
+                check(raster.isValid()&&raster.getWidth()==960&&raster.getHeight()==460,"native routing panel raster geometry");
                 if(argc<=1)return;
                 auto file=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String::fromUTF8(argv[1])).getSiblingFile(filename);
                 check(!file.exists()||file.deleteFile(),"stale native routing evidence");
@@ -160,8 +173,9 @@ int runBankProbe(int argc,char** argv){
             render(panel,"native-mixer-routing-overview.png");
             check(activate(panel,"CROSSPOINTS"),"native crosspoint mode switch");render(panel,"native-mixer-crosspoints.png");
             check(activate(panel,"PIN MATRIX"),"native physical matrix mode switch");render(panel,"native-mixer-pin-matrix.png");
+            check(activate(panel,"OVERVIEW"),"stable overview tab");
             panel.hide();
-            NativeLogicalIoPanel logicalPanel(bank);logicalPanel.setSize(720,440);logicalPanel.open();
+            NativeLogicalIoPanel logicalPanel(bank);logicalPanel.setSize(960,460);logicalPanel.open();
             render(logicalPanel,"native-mixer-logical-inputs.png");
             check(activate(logicalPanel,"OUTPUTS"),"native logical output mode switch");render(logicalPanel,"native-mixer-logical-outputs.png");
             logicalPanel.hide();

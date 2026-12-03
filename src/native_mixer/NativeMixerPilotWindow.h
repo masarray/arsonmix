@@ -4,6 +4,7 @@
 #include "NativeAudioIoPanel.h"
 #include "NativeRoutingMatrix.h"
 #include "NativeLogicalIoPanel.h"
+#include "NativePanelLook.h"
 namespace armix::native_mixer {
 // Reusable native surface: the primary host and the historical opt-in
 // pilot use exactly the same bank, artwork, layout and canonical adapter.
@@ -33,7 +34,7 @@ public:
         };
     }
     ~NativeMixerSurface()override{viewport.setViewedComponent(nullptr);}
-    void resized()override{viewport.setBounds(getLocalBounds());layoutViewport();matrix.setBounds(getLocalBounds().withSizeKeepingCentre(juce::jmin(720,getWidth()),juce::jmin(440,getHeight())));logicalPanel.setBounds(matrix.getBounds());}
+    void resized()override{viewport.setBounds(getLocalBounds());layoutViewport();matrix.setBounds(getLocalBounds().withSizeKeepingCentre(juce::jmax(0,juce::jmin(960,getWidth()-16)),juce::jmax(0,juce::jmin(460,getHeight()-16))));logicalPanel.setBounds(matrix.getBounds());}
     void snapshot(const juce::var& s){if(isShowing()){bank.acceptSnapshot(s);}}
     void openRouting(){if(isShowing()){logicalPanel.hide();matrix.open();}}
     void openLogical(){if(isShowing()){matrix.hide();logicalPanel.open();}}
@@ -82,7 +83,7 @@ public:
         setOpaque(true);
         addChildComponent(legacy);legacy.setVisible(false);addChildComponent(native);
         for(auto* button:{&audioIo,&routing,&logical,&file,&mode,&stop}){
-            addChildComponent(*button);
+            addChildComponent(*button);button->setLookAndFeel(&panelLook);
             button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));
             button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffe0e9ed));
         }
@@ -111,6 +112,7 @@ public:
                 });
         };
     }
+    ~NativeMixerHostSurface()override{for(auto* b:{&audioIo,&routing,&logical,&file,&mode,&stop})b->setLookAndFeel(nullptr);}
     void showNative(bool next){
         if(initialized&&nativeSelected==next)return;
         initialized=true;nativeSelected=next;
@@ -131,31 +133,38 @@ public:
     std::function<void()> onPanic;
     void setOutputState(bool main,bool secondary){
         const auto next=main?(secondary?"MAIN + EXT ACTIVE":"MAIN ACTIVE"):(secondary?"EXT ACTIVE":"OUTPUT DISARMED");
-        if(outputState!=next){outputState=next;repaint(0,0,getWidth(),headerHeight);}
+        if(outputState!=next){outputState=next;repaint(0,0,getWidth(),headerHeight());}
     }
     void notice(const juce::String& message,bool error){
-        if(message!=noticeText||noticeError!=error){noticeText=message;noticeError=error;repaint(0,0,getWidth(),headerHeight);}
+        if(message!=noticeText||noticeError!=error){noticeText=message;noticeError=error;repaint(0,0,getWidth(),headerHeight());}
     }
     void resized()override{
         auto area=getLocalBounds();
         if(initialized){
-            auto bar=area.removeFromTop(headerHeight).reduced(5,4);
+            auto header=area.removeFromTop(headerHeight());
+            auto bar=header.removeFromBottom(34).reduced(5,4);
             stop.setBounds(bar.removeFromRight(116));bar.removeFromRight(5);
             mode.setBounds(bar.removeFromRight(184));bar.removeFromRight(5);
-            file.setBounds(bar.removeFromRight(60));bar.removeFromRight(5);
-            audioIo.setBounds(bar.removeFromRight(84));bar.removeFromRight(5);
-            routing.setBounds(bar.removeFromRight(80));bar.removeFromRight(5);logical.setBounds(bar.removeFromRight(82));
+            if(nativeSelected){
+                file.setBounds(bar.removeFromRight(60));bar.removeFromRight(5);
+                audioIo.setBounds(bar.removeFromRight(84));bar.removeFromRight(5);
+                logical.setBounds(bar.removeFromRight(82));bar.removeFromRight(5);
+                routing.setBounds(bar.removeFromRight(80));
+            }
         }
         legacy.setBounds(area);native.setBounds(area);
-        audioPanel.setBounds(area.withSizeKeepingCentre(juce::jmin(540,area.getWidth()),juce::jmin(360,area.getHeight())));
+        audioPanel.setBounds(area.withSizeKeepingCentre(juce::jmin(600,area.getWidth()),juce::jmin(380,area.getHeight())));
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff171e22));
         if(!initialized)return;
-        auto bar=getLocalBounds().removeFromTop(headerHeight);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff303a40),0,0,juce::Colour(0xff141c20),0,float(headerHeight),false));g.fillRect(bar);
-        g.setColour(juce::Colour(0xff535e64));g.drawHorizontalLine(headerHeight-1,0,float(getWidth()));
-        bar=bar.reduced(9,0);bar.removeFromRight(nativeSelected?642:316);
+        const int height=headerHeight();
+        auto bar=getLocalBounds().removeFromTop(height);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff303a40),0,0,juce::Colour(0xff141c20),0,float(height),false));g.fillRect(bar);
+        g.setColour(juce::Colour(0xff535e64));g.drawHorizontalLine(height-1,0,float(getWidth()));
+        bar=bar.removeFromTop(34).reduced(9,0);
+        if(height==34)bar.removeFromRight(nativeSelected?642:316);
+        else {g.setColour(juce::Colour(0xff405058));g.drawHorizontalLine(33,0,float(getWidth()));}
         g.setFont(juce::FontOptions(12.f,juce::Font::bold));
         g.setColour(juce::Colour(0xffe2e9eb));g.drawText(nativeSelected?"ARSONMIX / NATIVE JUCE":"ARSONMIX / COMPATIBILITY",bar.removeFromLeft(208),juce::Justification::centredLeft,true);
         g.setFont(juce::FontOptions(11.f));
@@ -165,7 +174,8 @@ public:
         g.drawText(noticeText,bar,juce::Justification::centredLeft,true);
     }
 private:
-    static constexpr int headerHeight=34;
+    int headerHeight()const noexcept{return getWidth()<(nativeSelected?1050:700)?68:34;}
+    NativePanelLook panelLook;
     juce::Component& legacy;
     NativeMixerSurface native;
     std::function<void(juce::var)> dispatchFile;

@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cmath>
 #include <functional>
+#include "NativePanelLook.h"
 
 namespace armix::native_mixer {
 inline juce::StringArray deviceNames(const juce::var& v){
@@ -46,7 +47,7 @@ inline juce::var nativeDeviceRequest(const juce::var& inventory,const juce::Stri
 class NativeAudioIoPanel final:public juce::Component{
 public:
     NativeAudioIoPanel(){
-        setOpaque(true);
+        setOpaque(true);setLookAndFeel(&look);
         for(auto* c:{&backend,&capture,&playback,&rate,&buffer}){
             addAndMakeVisible(*c);
             c->setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff182329));
@@ -70,6 +71,7 @@ public:
             pending=id;message="Applying device configuration...";sync();repaint();onApply(request);
         };
     }
+    ~NativeAudioIoPanel()override{setLookAndFeel(nullptr);}
     std::function<void()> onInventory;
     std::function<void(juce::var)> onApply;
     bool busy()const{return pending.isNotEmpty();}
@@ -105,7 +107,10 @@ public:
         refresh.setBounds(b.removeFromRight(100).reduced(2));
     }
     void paint(juce::Graphics& g)override{
-        g.fillAll(juce::Colour(0xff20292e));g.setColour(juce::Colour(0xff65747a));g.drawRect(getLocalBounds());
+        g.fillAll(juce::Colour(0xff20292e));
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff39454a),0,0,juce::Colour(0xff1c2529),0,float(getHeight()),false));g.fillRect(getLocalBounds());
+        g.setColour(juce::Colour(0xff11191d));g.fillRect(getLocalBounds().reduced(8,0).withTrimmedTop(44).withTrimmedBottom(48));
+        g.setColour(juce::Colour(0xff65747a));g.drawRect(getLocalBounds());
         auto a=getLocalBounds().reduced(14);
         g.setColour(juce::Colour(0xffe2e9eb));g.setFont(juce::FontOptions(15.f,juce::Font::bold));
         g.drawText("AUDIO I/O / DEVICE SETUP",a.removeFromTop(35),juce::Justification::centredLeft);
@@ -116,6 +121,7 @@ public:
         g.setColour(juce::Colour(0xffd7c39c));g.drawFittedText(message,a.removeFromTop(54),juce::Justification::centredLeft,3);
     }
 private:
+    NativePanelLook look;
     juce::ComboBox backend,capture,playback,rate,buffer;
     juce::TextButton refresh{"Refresh"},apply{"Apply"},close{"Close"};
     juce::var inventory;juce::String pending,message,installed;bool separate=false;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativeMixerBank.h"
+#include "NativePanelLook.h"
 namespace armix::native_mixer {
 enum class CrosspointFace { unavailable,empty,primary,sendOn,sendOff,blocked };
 struct CrosspointRow {
@@ -40,7 +41,7 @@ public:
         prev.onClick=[this]{if(page>0){--page;refresh();}};
         next.onClick=[this]{if((page+1)*pageSize<total){++page;refresh();}};
         mode.onClick=[this]{primary=!primary;mode.setButtonText(primary?"PRIMARY MODE":"SEND MODE");table.updateContent();table.repaint();};
-        addAndMakeVisible(table);table.setModel(this);table.setRowHeight(25);table.setHeaderHeight(25);
+        addAndMakeVisible(table);table.setModel(this);table.setRowHeight(27);table.setHeaderHeight(26);
         table.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xff10171b));
     }
     ~NativeCrosspointMatrix()override{table.setModel(nullptr);}
@@ -58,6 +59,7 @@ public:
             destinations=std::move(ids);headers=names;
             table.getHeader().removeAllColumns();table.getHeader().addColumn("SOURCE",1,130,100,250);
             for(int i=0;i<headers.size();++i)table.getHeader().addColumn(headers[i],i+2,80,55,200);
+            fitTableColumns(table,headers.size(),176,55);
         }
         const bool contextChanged=epoch!=p.epoch||workspace!=p.workspace||revision!=p.revision||roster!=p.roster||ready!=can;
         epoch=p.epoch;workspace=p.workspace;revision=p.revision;roster=p.roster;ready=can;
@@ -66,7 +68,7 @@ public:
         prev.setEnabled(page>0);next.setEnabled(last<total);
     }
     void resized()override{
-        auto area=getLocalBounds();auto toolbar=area.removeFromTop(28);prev.setBounds(toolbar.removeFromLeft(38).reduced(2));next.setBounds(toolbar.removeFromLeft(38).reduced(2));mode.setBounds(toolbar.removeFromRight(130).reduced(2));table.setBounds(area);
+        auto area=getLocalBounds();auto toolbar=area.removeFromTop(28);prev.setBounds(toolbar.removeFromLeft(38).reduced(2));next.setBounds(toolbar.removeFromLeft(38).reduced(2));mode.setBounds(toolbar.removeFromRight(130).reduced(2));table.setBounds(area);fitTableColumns(table,headers.size(),176,55);
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff192126));g.setColour(juce::Colour(0xffadc0c8));g.setFont(juce::FontOptions(11.f));
@@ -95,7 +97,7 @@ private:
         const auto* source=bank.routingProjection().find(v.id);
         const bool allowed=ready&&source&&target&&v.id!=to&&bank.routingProjection().allows(*source,"APPLY_WIRE_TRANSACTION")&&face!=CrosspointFace::blocked&&face!=CrosspointFace::unavailable&&
             (primary||(target->role!="MAIN"&&face!=CrosspointFace::primary));
-        b->setButtonText(face==CrosspointFace::primary?"PRIMARY":face==CrosspointFace::sendOn?"SEND":face==CrosspointFace::sendOff?"OFF":face==CrosspointFace::blocked?"!":face==CrosspointFace::empty?"+":"—");
+        b->setButtonText(face==CrosspointFace::primary?"PRIMARY":face==CrosspointFace::sendOn?"SEND":face==CrosspointFace::sendOff?"OFF":face==CrosspointFace::blocked?"!":face==CrosspointFace::empty&&allowed?"+":"—");
         b->setColour(juce::TextButton::buttonColourId,juce::Colour(face==CrosspointFace::primary?0xff255c49:face==CrosspointFace::sendOn?0xff245466:face==CrosspointFace::sendOff?0xff4c4332:0xff11181b));
         b->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffdce7eb));b->setEnabled(allowed);
         b->setTitle(v.name+" to "+headers[column-2]+(primary?" primary":" send"));
