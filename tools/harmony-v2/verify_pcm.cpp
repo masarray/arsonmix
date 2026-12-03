@@ -3,6 +3,7 @@
 #include <cassert>
 #include <cstdio>
 #include <vector>
+#include <utility>
 
 using namespace arsonmix::harmony_v2;
 constexpr double pi = 3.141592653589793;
@@ -71,6 +72,49 @@ int main()
                      std::min<std::size_t>(127,left.size()-offset),settings,full);
     assert(left == splitLeft && right == splitRight);
     std::puts("Three PCM roles and exact block partition parity passed.");
+    // Isolate wet controls from pitch detection with a neutral Shift path.
+    // The fixture measures actual frequency response, not just setControls().
+    const auto wetTone=[&](Controls c,double hz){
+        assert(core.prepare(48000.));PreparedControls p;
+        assert(core.prepareControls(c,p));
+        std::vector<float> l(48000),r(l.size());
+        for(std::size_t i=0;i<l.size();++i)l[i]=r[i]=float(.2*std::sin(2*pi*hz*i/48000.));
+        core.process(l.data(),r.data(),l.size(),p,{});
+        return amplitude(l,48000.,hz);
+    };
+    Controls shift;shift.mode=Mode::shift;shift.mix=1;shift.lowCutHz=0;shift.highCutHz=15000;
+    const auto low=wetTone(shift,150.);
+    auto edited=shift;edited.lowCutHz=2000;
+    assert(wetTone(edited,150.)<low*.15);
+    const auto high=wetTone(shift,7000.);
+    edited=shift;edited.highCutHz=2100;
+    assert(wetTone(edited,7000.)<high*.5);
+    edited=shift;edited.drive=.7f;
+    assert(wetTone(edited,150.)>low*1.5);
+    edited=shift;edited.outputDb=-6.f;
+    assert(std::abs(wetTone(edited,150.)/low-std::pow(10.,-6./20.))<.001);
+    edited=shift;edited.lowCutHz=2000;edited.mix=0;
+    assert(std::abs(wetTone(edited,150.)-.2)<.001);
+    edited.mix=.5f;
+    const auto mixed=wetTone(edited,150.);
+    assert(mixed>.07&&mixed<.14);
+    const auto stereoDifference=[&](float width,float formant){
+        Controls h;h.mode=Mode::harmony;h.voices=1;h.mix=1;h.widener=width;h.formant=formant;
+        assert(core.prepare(48000.));PreparedControls p;assert(core.prepareControls(h,p));
+        const auto v=prepareVoicing(source,p,48000.);
+        std::vector<float> l(48000),r(l.size());
+        for(std::size_t i=0;i<l.size();++i)l[i]=r[i]=float(.25*std::sin(2*pi*source*i/48000.)+.08*std::sin(6*pi*source*i/48000.));
+        core.process(l.data(),r.data(),l.size(),p,v);
+        return std::make_pair(std::move(l),std::move(r));
+    };
+    const auto mono=stereoDifference(0,0),wide=stereoDifference(1,0),colour=stereoDifference(0,1);
+    assert(mono.first==mono.second);
+    const auto target=source*std::exp2(3.f/12.f);
+    assert(amplitude(wide.first,48000.,target)>amplitude(wide.second,48000.,target)*2);
+    // Dilation is audible in PCM, not proof of independent vocal formants.
+    double delta=0;for(std::size_t i=24000;i<48000;++i)delta+=std::abs(mono.first[i]-colour.first[i]);
+    assert(delta/24000.>1e-5);
+    std::puts("Wet HP/LP, drive, output gain, mix, width and dilation PCM response PASS.");
     assert(core.prepare(192000.));
     assert(core.latencySamples()==7680);
 }

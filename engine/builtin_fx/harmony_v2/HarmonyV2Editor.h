@@ -79,7 +79,7 @@ public:
         key_.setComponentID("harmony-v2.key");scale_.setComponentID("harmony-v2.scale");
         preset_.setComponentID("harmony-v2.preset");
         mode_.setComponentID("harmony-v2.mode");mode_.addItem("Legacy Harmony",1);mode_.addItem("Harmony",2);mode_.addItem("Shift",3);
-        mode_.onChange=[this]{if(available()&&mode_.getSelectedId()>0){write(modeIndex,float(mode_.getSelectedId()-1),true);refresh();}};
+        mode_.onChange=[this]{if(available()&&mode_.getSelectedId()>0){finishGestures();write(modeIndex,float(mode_.getSelectedId()-1),true);}refresh();};
         for(int i=0;i<12;++i)key_.addItem(keys_[i],i+1);
         scale_.addItem("Major",1);scale_.addItem("Natural Minor",2);
         key_.onChange=[this]{if(canEdit(0)&&key_.getSelectedId()>0)write(0,float(key_.getSelectedId()-1),true);refresh();};
@@ -161,7 +161,7 @@ public:
             const auto bounds=rect(layout::lcds[i]);
             if(!g.clipRegionIntersects(bounds))continue;
             const bool pitch=i==0, gain=i==5;
-            digital(g,fixedDial(dials_[i].getValue()*(pitch||gain?1.:100.),pitch?2:gain?1:0),
+            digital(g,fixedDial(dials_[i].getValue()*(pitch||gain?1.:100.),pitch||gain?2:1),
                 pitch?"st":gain?"dB":"%",bounds.toFloat(),i<2);
         }
         const char* names[]={"INPUT",shift?"SHIFTED":"THIRD",shift?"--":"FIFTH",shift?"--":"LOWER THIRD"};
@@ -429,8 +429,10 @@ private:
     void write(std::size_t i,float value,bool complete){
         if(!canEdit(i)||!std::isfinite(value))return;
         auto& p=fx_.parameter(i);
+        const auto normalized=p.convertTo0to1(value);
+        if(normalized==p.getValue())return;
         if(complete)p.beginChangeGesture();
-        p.setValueNotifyingHost(p.convertTo0to1(value));
+        p.setValueNotifyingHost(normalized);
         if(complete)p.endChangeGesture();
     }
     void refreshPresets(){

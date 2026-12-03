@@ -113,6 +113,28 @@ struct HarmonyV2EditorVisualProbe {
         e.ab_.onClick();if(e.fx_.values()!=editedB)return false;
         e.ab_.onClick();if(e.fx_.values()!=a)return false;
         (void)b;
+        // Portable preset routing via the same host callbacks used by the rack.
+        auto stored=baseline;stored[3]=5.5f;stored[0]=9;stored[1]=0;
+        e.bindUserPresets([]{return std::vector<HarmonyV2Editor::UserPreset>{{"test-id","Test preset"},{"bad-id","Invalid preset"}};},
+            [](const juce::String&){return juce::String{};},
+            [stored](const juce::String& id)->std::optional<HarmonyV2Editor::Values>{
+                if(id=="test-id")return stored;return {};
+            });
+        e.preset_.setSelectedId(1000,juce::sendNotificationSync);
+        if(!near(e.fx_.values()[3],5.5f)||e.fx_.values()[0]!=9.f||e.preset_.getSelectedId()!=1000)return false;
+        const auto recalled=e.fx_.values();
+        e.preset_.setSelectedId(1001,juce::sendNotificationSync);
+        if(e.fx_.values()!=recalled||e.preset_.getSelectedId()!=1000)return false;
+        e.bindUserPresets({},{},{});
+        if(!e.fx_.applyValues(baseline))return false;
+        // Exact-entry -> actual processor PCM -> gain at delayed sample.
+        if(!e.commitText(4,"0")||!e.commitText(5,"-6"))return false;
+        juce::AudioBuffer<float> settle(2,8192);settle.clear();juce::MidiBuffer midi;
+        e.fx_.processBlock(settle,midi);
+        if(!e.fx_.stateSnapshotQuiescent())return false;
+        juce::AudioBuffer<float> impulse(2,e.fx_.getLatencySamples()+1);impulse.clear();
+        impulse.setSample(0,0,1.f);impulse.setSample(1,0,1.f);e.fx_.processBlock(impulse,midi);
+        if(!near(impulse.getSample(0,e.fx_.getLatencySamples()),std::pow(10.f,-6.f/20.f)))return false;
         if(!e.fx_.applyValues(baseline))return false;
         e.refresh();return true;
     }
@@ -225,6 +247,12 @@ int main(){
         CHECK(HarmonyV2EditorVisualProbe::editRouting(*h));
         CHECK(HarmonyV2EditorVisualProbe::powerRouting(*h));
         if(i==0)CHECK(HarmonyV2EditorVisualProbe::extendedRouting(*h));
+        else {
+            const auto a=p->values();CHECK(!p->comparisonBActive());
+            CHECK(p->toggleComparison()&&p->comparisonBActive()&&std::abs(p->values()[3]+3.5f)<.002f);
+            CHECK(p->toggleComparison()&&!p->comparisonBActive()&&p->values()==a);
+            HarmonyV2EditorVisualProbe::refresh(*h);
+        }
         auto* mode=dynamic_cast<juce::ComboBox*>(editor->findChildWithID("harmony-v2.mode"));
         CHECK(mode!=nullptr);mode->setSelectedId(3,juce::sendNotificationSync);
         CHECK(p->values()[modeIndex]==2.f&&!editor->findChildWithID("harmony-v2.key")->isEnabled());

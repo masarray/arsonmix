@@ -52,6 +52,7 @@ int main(){
     m.advance(frame,ratios,146.83f,true,.1);
     for(std::size_t lane=0;lane<4;++lane)for(std::size_t j=0;j<m.points;++j)
         for(int trail=0;trail<=4;++trail)assert(std::isfinite(m.y(lane,j,float(trail)*.09f))&&std::abs(m.y(lane,j,float(trail)*.09f))<=1.f);
+    assert(fixedDial(7.25,2)=="7.25"&&fixedDial(-6.01,2)=="-6.01"&&fixedDial(-.001,2)=="0.00");
     assert(parseControlValue(3,"+7.25 st")&&std::abs(*parseControlValue(3,"+7.25 st")-7.25f)<.001f);
     assert(parseControlValue(4,"-25 %")&&std::abs(*parseControlValue(4,"-25 %")+.25f)<.001f);
     assert(parseControlValue(8,"5.55 kHz")&&std::abs(*parseControlValue(8,"5.55 kHz")-5550.f)<.001f);
