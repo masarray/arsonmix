@@ -45,6 +45,7 @@ class GainFx final : public juce::AudioProcessor {
 public:
     static inline int living=0, prepared=0, released=0;
     bool throwOnProcess=false;
+    bool nonFiniteOnProcess=false;
     int renderCalls=0;
     explicit GainFx(float gain,int delay=0,float offset=0)
       : AudioProcessor(BusesProperties()
@@ -62,6 +63,11 @@ public:
     void processBlock(juce::AudioBuffer<float>& buffer,juce::MidiBuffer&)override{
         ++renderCalls;
         if(throwOnProcess) {buffer.clear();throw 7;}
+        if(nonFiniteOnProcess) {
+            buffer.setSample(0,buffer.getNumSamples()-1,std::numeric_limits<float>::quiet_NaN());
+            buffer.setSample(1,0,std::numeric_limits<float>::infinity());
+            return;
+        }
         for(int c=0;c<buffer.getNumChannels();++c)
             for(int f=0;f<buffer.getNumSamples();++f)
                 buffer.getWritePointer(c)[f]=buffer.getWritePointer(c)[f]*gain_+offset_;
@@ -3090,7 +3096,7 @@ int main(int argc,char** argv) {
     }
     // The production role-aware bank must bypass ONLY a verified serial
     // effect; a return remains silent even if the same owner is moved.
-    for(int latency:{0,7,47}){
+    for(bool invalid:{false,true})for(int latency:{0,7,47}){
         auto p=std::make_unique<GainFx>(2.f,latency);
         auto* raw=p.get();p->prepareToPlay(48000,32);
         auto failed=std::make_shared<LiveChannelFxGraph::FxInstance>(
@@ -3109,7 +3115,10 @@ int main(int argc,char** argv) {
                 l[i]=float(block*32+i+1)/1000.f;r[i]=-l[i];
                 dl[i]=l[i];dr[i]=r[i];reference.process(dl[i],dr[i]);
             }
-            if(block==3)raw->throwOnProcess=true;
+            if(block==3){
+                raw->throwOnProcess=!invalid;
+                raw->nonFiniteOnProcess=invalid;
+            }
             const auto allocations=heapCalls.load(std::memory_order_relaxed);
             Bank::renderForRole(&accepted,a.id,l.data(),r.data(),32,ChannelRole::input);
             assert(heapCalls.load(std::memory_order_relaxed)==allocations);
@@ -3117,6 +3126,8 @@ int main(int argc,char** argv) {
             for(int i=0;i<32;++i){assert(near(l[i],gain*dl[i]));assert(near(r[i],gain*dr[i]));}
         }
         assert(failed->processFaulted()&&raw->renderCalls==4&&healthyRaw->renderCalls==12);
+        assert(failed->invalidPcm.load()==invalid);
+        assert(failed->exceptions.load()==(invalid?0u:1u));
         assert(!failed->bypassRequested.load()&&accepted.latencySamples(a.id)==latency);
         l.fill(.25f);r.fill(.25f);
         Bank::renderForRole(&accepted,a.id,l.data(),r.data(),32,ChannelRole::fxReturn);

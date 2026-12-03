@@ -1348,6 +1348,27 @@ def verify_startup_audio_setup(page,out,manual=False):
       ['audioDeviceApply','monitor','routingNativeSourcePatch','routingExternalOutput'].includes(e.payload.action))""")
     emit(page,"arMixOpenAudioIO",True)
     assert dialog.is_visible() and dialog.count()==1
+    page.locator("[data-audio-close]").click()
+    # Runtime device-loss episode: no startup replay, no speculative Apply.
+    inventory_before=page.evaluate("()=>window.__events.filter(e=>e.name==='arMixAction'&&e.payload.action==='audioDeviceInventory').length")
+    page.evaluate("()=>{const d=document.createElement('dialog');d.id='recovery-block';document.body.append(d);d.showModal();}")
+    emit(page,"arMixStatus",{"audioRecoverySetupEpisode":"1"})
+    assert not dialog.is_visible()
+    page.evaluate("()=>document.querySelector('#recovery-block').remove()")
+    emit(page,"arMixStatus",{"audioRecoverySetupEpisode":"1"})
+    assert dialog.is_visible() and dialog.count()==1
+    assert page.locator("[data-audio-recovery-guide]").is_visible()
+    assert page.locator("[data-audio-startup-guide]").is_hidden()
+    emit(page,"arMixStatus",{"audioRecoverySetupEpisode":"1"})
+    assert page.evaluate("()=>window.__events.filter(e=>e.name==='arMixAction'&&e.payload.action==='audioDeviceInventory').length")==inventory_before+1
+    page.locator("[data-audio-close]").click()
+    emit(page,"arMixStatus",{"audioRecoverySetupEpisode":"0"})
+    emit(page,"arMixStatus",{"audioRecoverySetupEpisode":"1"})
+    assert not dialog.is_visible()
+    emit(page,"arMixStatus",{"audioRecoverySetupEpisode":"2"})
+    assert dialog.is_visible()
+    assert not page.evaluate("""()=>window.__events.some(e=>e.name==='arMixAction'&&
+      ['audioDeviceApply','monitor','audioSetup'].includes(e.payload.action))""")
 
 def verify_performance_monitor(page,out):
     """Real assembled renderer with explicit mock native receipts (not hardware)."""

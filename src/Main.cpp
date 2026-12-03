@@ -1780,6 +1780,8 @@ private:
     bool startupAudioSetupMissingProfile_=false;
     bool startupAudioSetupFailed_=false;
     bool startupAudioSetupPresented_=false;
+    armix::device::AudioRecoveryOffer audioRecoveryOffer_;
+    bool audioRecoveryPreviouslyBound_=false;
     std::uint64_t deviceSettingsRetryAt_=0;
     // P0: last verified DIRECT WASAPI profile survives missing hardware;
     // never replace it with JUCE's incidental default after hotplug.
@@ -17473,19 +17475,21 @@ private:
         serviceVendorStreamRecovery();
         serviceSecondaryContinuity();
         serviceStartupSecondaryPreparation();
-        // Autosave only while ALL outputs are muted. Detect actual accepted
-        // mixer-control changes without hashing or calling vendor code on
-        // every timer tick. Unknown vendor edits still get periodic capture.
+        // Full FX autosave only while ALL outputs are muted and no vendor
+        // has faulted. A live control-only checkpoint never reads a vendor:
+        // its IO worker attaches the last verified binary hashes by exact
+        // instance/catalog/path/uid, or rejects without replacing HEAD.
+        // A contained insert fault must not lose unrelated mixer edits.
         // Disk commits stay on the existing serialized IO worker.
         const bool checkpointReady=audioEngineStarted_&&mixerSessionStartupInspected_&&
             !mixerSessionRecoveryPending_&&!startupFxGuard_&&!vendorSafeRecoveryActive()&&
-            !engine_.hasRuntimeFxFault()&&!retainedOfflineFxActive_&&!pendingRetainedFxCapture_&&
+            !retainedOfflineFxActive_&&!pendingRetainedFxCapture_&&
             !directCallbackStalled_&&engine_.directRouteAuthorized()&&engine_.hasBoundMixerRoute()&&
             !mixerSessionWorker_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!catalog_.busy()&&
             !logicalVendorEditor_&&!engine_.isGraphSwitchPending()&&!engine_.hasTemporaryDiagnosticDevice();
         const auto checkpointNow=monotonicMilliseconds();
         if(sessionCheckpointCadence_.observe(checkpointNow,engine_.allOutputsDisarmed(),
-                 checkpointReady,engine_.sessionCheckpointStamp())) {
+                 checkpointReady&&!engine_.hasRuntimeFxFault(),engine_.sessionCheckpointStamp())) {
             const auto error=saveMixerSession(false);
             if(error.isNotEmpty())sessionCheckpointCadence_.failed(checkpointNow);
         }
@@ -17801,6 +17805,25 @@ private:
             (startupAudioSetupMissingProfile_||
              (startupAudioSetupFailed_&&startupError_.isNotEmpty()&&!engine_.directRouteAuthorized()));
         state.getDynamicObject()->setProperty("startupAudioSetupRequired",setupNeeded);
+        // Reuse the real Audio I/O window for persistent runtime loss as
+        // well as a saved WASAPI endpoint that never returns at startup.
+        // Do not enumerate hardware while a callback/driver owner is hung,
+        // during a transaction, diagnostic route or a temporary STOP/START.
+        if(!deviceApply_.busy()&&engine_.directRouteAuthorized()&&engine_.hasBoundMixerRoute()&&
+           !engine_.hasRetainedUnboundMixer())audioRecoveryPreviouslyBound_=true;
+        const bool recoveryEligible=!setupNeeded&&!updaterProbeMode_&&audioEngineStarted_&&
+            ((mixerSessionStartupInspected_&&audioRecoveryPreviouslyBound_)||
+             (pendingStartupWasapi_&&wasapiRecovery_.attempts()>=2))&&
+            !pendingStartupAsioSettings_&&!deviceApply_.busy()&&!mixerSessionWorker_.busy()&&
+            !nativeShowBusy_&&!studioBackupBusy_&&!catalog_.busy()&&!startupFxGuard_&&
+            !logicalVendorEditor_&&!mixerFileDialogOpen_&&!namedIoFileChooser_&&!fxRackFileChooser_&&
+            !pendingRetainedFxCapture_&&!engine_.isGraphSwitchPending()&&!automaticDriverLifecycleBlocked()&&
+            !engine_.independentClockActive()&&engine_.diagnosticRoute()==armix::diagnostics::Route::normal;
+        const bool recoveryNeeded=!engine_.directRouteAuthorized()||engine_.hasRetainedUnboundMixer();
+        const auto recoveryEpisode=audioRecoveryOffer_.observe(monotonicMilliseconds(),
+            recoveryNeeded,recoveryEligible);
+        state.getDynamicObject()->setProperty("audioRecoverySetupEpisode",
+            juce::String(std::to_string(recoveryEpisode)));
         browser_.emitEventIfBrowserIsVisible ("arMixStatus", state);
         // One authoritative 12 Hz console snapshot, NOT a second 1 Hz burst.
         // Keep continuous real meters, safe native ACK/readback, PATCH/ARM,

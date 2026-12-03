@@ -459,20 +459,10 @@ juce_add_binary_data(ARMixAssets SOURCES
     "${ARMIX_BRAND_DIR}/arsonmix-256.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/arsonmix-splash-background.jpg"
     ${ARMIX_IMERSIB_SCENE_PNG_SOURCES}
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_lcd.png"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_cheek_left.png"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_header_footer.png"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_cheek_right.png"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_lower_panel.png"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_rail.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv3_chassis.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_pitch.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_small.png"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_brushed_cap.png"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_brushed_graphite.jpg"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_formant.png"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_controls_1.svg"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_controls_2.svg"
-    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_controls_3.svg")
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_brushed_cap.png")
 target_include_directories(ARMixConsole PRIVATE "${ARMIX_APPROVED_GUI_DIR}")
 # Only the production GUI embeds the owner's complete grouped EQ31 SVG; isolated native
 # FX tests use the procedural fallback without depending on BinaryData.

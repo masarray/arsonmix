@@ -3824,7 +3824,7 @@ test("native Windows operator can explicitly patch first physical input, arm and
  const main=read("src/Main.cpp");
  const engine=read("src/LiveAudioEngine.h");
  assert.match(js,/AUDIO \/ SAFETY/);
- assert.match(js,/function openNativeAudioIO\(trigger=null,startup=false\)/);
+ assert.match(js,/function openNativeAudioIO\(trigger=null,startup=false,recovery=false\)/);
  assert.match(js,/action:"audioDeviceInventory"/);
  assert.match(read("web/approved-device-view-model.js"),/action:"audioDeviceApply"/);
  assert.match(js,/backend\.emitEvent\("arMixAction",begun\.request\)/);
@@ -9564,8 +9564,11 @@ test("SonKu preset stays stable through live speaker SET/ACK readback, but fails
  assert.equal(writes,0);assert.equal(picker.value,"music");assert.equal(picker.disabled,false);
  state.drag=null;state.renderPresetPicker({renderMode:9});
  assert.equal(picker.value,"CUSTOM");assert.equal(writes,1);
+ const beforeTransport=writes;
  state.pending={holdOrbitPhase:true};state.renderPresetPicker({renderMode:9});
- assert.equal(picker.disabled,true);
+ assert.equal(picker.disabled,false);assert.equal(writes,beforeTransport);
+ // Ordinary transport holds the command admission fence, not the visual
+ // availability. Only timeout recovery actually disables the selector.
  state.pending={timedOut:true};state.renderPresetPicker({renderMode:9});
  assert.equal(picker.disabled,true);
  state.pending=null;state.renderPresetPicker({renderMode:9});

@@ -12,14 +12,23 @@ struct HarmonyV2EditorVisualProbe {
     }
     static const auto& model(const HarmonyV2Editor& e){return e.model_;}
     static void refresh(HarmonyV2Editor& e){e.refresh();}
+    static bool geometry(const HarmonyV2Editor& e){
+        if(!layout::valid()||e.back_.getWidth()!=layout::width||e.back_.getHeight()!=layout::height)return false;
+        for(std::size_t i=0;i<layout::dials.size();++i){
+            if(e.dials_[i].getBounds()!=HarmonyV2Editor::rect(layout::dials[i]))return false;
+            if(i<layout::lcds.size()&&e.dials_[i].getBounds().intersects(HarmonyV2Editor::rect(layout::lcds[i])))return false;
+        }
+        return true;
+    }
 };
 }
-static unsigned diffWave(const juce::Image& a,const juce::Image& b){
+static unsigned diffRect(const juce::Image& a,const juce::Image& b,layout::Rect r){
     unsigned n=0;
-    for(int y=115;y<345;++y)for(int x=320;x<750;++x)
+    for(int y=r.y;y<r.y+r.h;++y)for(int x=r.x;x<r.x+r.w;++x)
         if(a.getPixelAt(x,y)!=b.getPixelAt(x,y))++n;
     return n;
 }
+static unsigned diffWave(const juce::Image& a,const juce::Image& b){return diffRect(a,b,layout::wave);}
 static bool saveSnapshot(const juce::Image& image,const juce::String& name){
     const auto path=juce::SystemStats::getEnvironmentVariable("HARMONY_V2_VISUAL_ARTIFACT_DIR",{});
     if(path.isEmpty())return true;
@@ -70,7 +79,7 @@ int main(){
         auto* h=dynamic_cast<HarmonyV2Editor*>(editor.get());CHECK(h&&h->artworkReady());
         h->bindHostAccess([]{return true;});
         h->bindHostPower([](bool){return true;},[]{return HarmonyV2Editor::HostPower{true,false,false,false};});
-        CHECK(editor->getNumChildComponents()>=16);
+        CHECK(editor->getNumChildComponents()>=16);CHECK(HarmonyV2EditorVisualProbe::geometry(*h));
         const auto snapshot=editor->createComponentSnapshot(editor->getLocalBounds());
         CHECK(snapshot.isValid()&&snapshot.getWidth()==1040&&snapshot.getHeight()==612);
         if(i==0){
@@ -111,6 +120,7 @@ int main(){
             CHECK(p->applyValues(extreme));HarmonyV2EditorVisualProbe::refresh(*h);
             const auto range=editor->createComponentSnapshot(editor->getLocalBounds());
             CHECK(saveSnapshot(range,"05-control-extremes"));
+            for(const auto& r:layout::lcds)CHECK(diffRect(silent,range,r)>12);
             CHECK(p->applyValues(defaultValues()));
         }
     }

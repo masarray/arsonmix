@@ -190,6 +190,21 @@ int main() {
         assert(!sink.valid(stale));
     }
 
+    AudioRecoveryOffer offer;
+    assert(offer.observe(100,true,true)==0);
+    assert(offer.observe(1599,true,true)==0);
+    const auto firstOffer=offer.observe(1600,true,true);
+    assert(firstOffer!=0 && offer.observe(1700,true,true)==firstOffer);
+    assert(offer.observe(1800,true,false)==0); // busy: do not issue another episode
+    assert(offer.observe(1900,true,true)==firstOffer);
+    assert(offer.observe(2000,false,true)==0); // verified endpoint returned
+    assert(offer.observe(2100,true,true)==0);
+    assert(offer.observe(3599,true,true)==0);
+    assert(offer.observe(3600,true,true)>firstOffer);
+    assert(offer.observe(3700,false,true)==0);
+    assert(offer.observe(3800,true,true)==0);
+    assert(offer.observe(3900,false,true)==0); // transient restart never offers setup
+
     AudioContinuityRetry retry;
     retry.fault(100);
     const auto generation=retry.generation();
