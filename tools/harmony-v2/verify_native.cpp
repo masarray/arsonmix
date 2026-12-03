@@ -69,6 +69,18 @@ int main(){
     // Exercise the actual native editor with telemetry from real PCM; no
     // screenshot mock, demo values or fake meter injected into the processor.
     CHECK(p->applyValues(defaultValues()));
+    // Unchanged revision must not skip control reapplication after reprepare.
+    auto dry=defaultValues();dry[9]=0.f;dry[10]=-6.f;
+    q->sealForRealtime();CHECK(q->applyValues(dry));
+    q->processBlock(b,midi);CHECK(q->stateSnapshotQuiescent());
+    for(double rate:{48000.,44100.}){
+        q->releaseResources();q->prepareToPlay(rate,256);
+        CHECK(q->isReady()&&q->stateSnapshotQuiescent());
+        juce::AudioBuffer<float> impulse(2,q->getLatencySamples()+1);impulse.clear();
+        impulse.setSample(0,0,1.f);impulse.setSample(1,0,1.f);
+        q->processBlock(impulse,midi);
+        CHECK(std::abs(impulse.getSample(0,q->getLatencySamples())-std::pow(10.f,-6.f/20.f))<.001f);
+    }
     p->onRealtimeBypass(false,false);
     b.clear();
     for(int i=0;i<200;++i)p->processBlock(b,midi);

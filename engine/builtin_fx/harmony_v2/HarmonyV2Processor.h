@@ -112,7 +112,7 @@ public:
         ready_ = renderer_.prepare(rate);
         if (ready_) {
             setRateAndBufferSizeDetails(rate,frames);
-            last_.fill(-1000.f);
+            controlsApplied_=false;
             updateControls();
         }
         setLatencySamples(ready_ ? renderer_.latencySamples() : 0);
@@ -183,15 +183,19 @@ private:
         const auto epoch=batch_.load(std::memory_order_acquire);
         if(epoch&1u)return false;
         const auto revision=requested_.load(std::memory_order_acquire);
+        // Most callbacks have no edit. Avoid eleven parameter loads and comparisons.
+        // prepareToPlay invalidates this cache even if the revision is unchanged.
+        if(controlsApplied_&&revision==applied_.load(std::memory_order_acquire))return false;
         const auto v=values();
         if(batch_.load(std::memory_order_acquire)!=epoch||
             requested_.load(std::memory_order_acquire)!=revision)return false;
-        if(v==last_){applied_.store(revision,std::memory_order_release);return false;}
+        if(controlsApplied_&&v==last_){applied_.store(revision,std::memory_order_release);return false;}
         const Controls desired{int(v[0]),v[1] == 0.f ? Scale::major : Scale::naturalMinor,
             unsigned(v[2]),v[3],v[4],v[5],v[6],v[7],v[8],v[9],v[10]};
         if (!renderer_.setControls(desired))
             return false;
         last_=v;
+        controlsApplied_=true;
         applied_.store(revision,std::memory_order_release);
         return true;
     }
@@ -203,7 +207,7 @@ private:
     static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
     std::atomic<std::uint64_t> visualRatios_{0};
     std::atomic<std::uint32_t> outputMeter_{0},visualSequence_{0},batch_{0},requested_{0},applied_{0};
-    bool ready_ = false,published_=false,bypassed_=false;
+    bool ready_ = false,published_=false,bypassed_=false,controlsApplied_=false;
 };
 }
 #if defined(ARMIX_HARMONY_V2_NATIVE_EDITOR)

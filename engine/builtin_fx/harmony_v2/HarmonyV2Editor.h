@@ -143,7 +143,7 @@ public:
             const int x=246+142*i;
             g.setColour(juce::Colour(colours_[i]));g.fillRect(x-7,360,2,23);
             const bool enabled=i==0||displayed_[2]>=float(i);
-            text(g,names[i],x,350,104,16,10.f,enabled?0xffb8cdd6:0xff63747d,juce::Justification::centredLeft);
+            text(g,names[i],x,350,104,16,12.f,enabled?0xffb8cdd6:0xff63747d,juce::Justification::centredLeft);
             juce::String value="-- st";
             if(i==0)value=visual_.pitchHz>=65.f&&model_.lanes()[0].level>.012f?
                 juce::String(fixedDial(visual_.pitchHz,0).c_str())+" Hz":"-- Hz";
@@ -152,7 +152,7 @@ public:
                 const auto st=12.f*std::log2(visual_.ratios[std::size_t(i-1)]);
                 value=juce::String(st>=0.f?"+":"")+juce::String(fixedDial(st,1).c_str())+" st";
             }
-            text(g,value,x,368,103,20,14.f,enabled?0xffe2eef2:0xff74858d,juce::Justification::centredLeft);
+            text(g,value,x,368,103,20,16.f,enabled?0xffe2eef2:0xff74858d,juce::Justification::centredLeft);
         }
         text(g,"Drive",40,543,130,19,12.f);text(g,"Widener",229,543,130,19,12.f);
         text(g,"Mix",687,543,130,19,12.f);text(g,"Output Gain",866,543,130,19,12.f);
@@ -166,11 +166,13 @@ public:
         text(g,"HP",416,527,105,18,11.f);text(g,"LP",531,527,105,18,11.f);
         text(g,"OUTPUT",764,579,65,20,9.f);
         const float maximum=std::max(output_[0],output_[1]);
-        for(int channel=0;channel<2;++channel)for(int segment=0;segment<20;++segment){
+        for(int channel=0;channel<2;++channel){
             const float db=20.f*std::log10(std::max(1.e-5f,output_[std::size_t(channel)]));
-            const bool on=segment<float(20)*std::clamp((db+48.f)/48.f,0.f,1.f);
-            g.setColour(juce::Colour(on?0xff42cce9:0xff263b49));
-            g.fillRect(838.f+6.2f*float(segment),585.f+8.f*float(channel),4.7f,4.f);
+            const float lit=20.f*std::clamp((db+48.f)/48.f,0.f,1.f);
+            for(int segment=0;segment<20;++segment){
+                g.setColour(juce::Colour(segment<lit?0xff42cce9:0xff263b49));
+                g.fillRect(838.f+6.2f*float(segment),585.f+8.f*float(channel),4.7f,4.f);
+            }
         }
         text(g,maximum>.0001f?juce::String(20.f*std::log10(maximum),1)+" dB":"-- dB",966,579,65,21,10.f,0xffb5e8f5);
         if(!artworkReady_)text(g,"Artwork unavailable",300,420,440,20,12.f,0xffe6a65b);
@@ -197,13 +199,13 @@ private:
     // centred as a single line; independent of the physical knob face.
     static void digital(juce::Graphics& g,const std::string& digits,const juce::String& unit,
                         juce::Rectangle<float> r,bool big) {
-        const float h=big?25.f:15.f,w=h*.52f,spacing=big?2.7f:1.7f;
+        const float h=big?29.f:18.f,w=h*.52f,spacing=big?2.7f:1.7f;
         constexpr unsigned masks[]={0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
         const auto width=[&](char c){return c=='.'?w*.30f:c=='-'?w*.65f:w;};
         float total=0.f;for(char c:digits)total+=width(c)+spacing;total-=spacing;
         const float unitW=big?24.f:19.f,unitGap=big?5.f:3.f;
         float x=r.getCentreX()-(total+unitGap+unitW)*.5f,y=r.getCentreY()-h*.5f;
-        const float thickness=big?2.3f:1.65f;
+        const float thickness=big?2.6f:1.85f;
         for(char c:digits){
             const float dw=width(c),inset=big?1.5f:1.f;
             const unsigned mask=c>='0'&&c<='9'?masks[c-'0']:c=='-'?0x40u:0u;
@@ -217,11 +219,11 @@ private:
             else for(std::size_t k=0;k<seg.size();++k)if(mask&(1u<<k))g.drawLine(seg[k],thickness);
             x+=dw+spacing;
         }
-        text(g,unit,int(x-spacing+unitGap),int(y),int(unitW),int(h),big?13.f:10.f,0xffa9d7e2);
+        text(g,unit,int(x-spacing+unitGap),int(y),int(unitW),int(h),big?15.f:12.f,0xffa9d7e2);
     }
     struct Skin final:juce::LookAndFeel_V4 {
         juce::Image largeKnob,compactKnob,brushedCap;
-        juce::Font getComboBoxFont(juce::ComboBox&) override{return juce::Font(juce::FontOptions(11.f));}
+        juce::Font getComboBoxFont(juce::ComboBox&) override{return juce::Font(juce::FontOptions(13.f));}
         juce::Font getTextButtonFont(juce::TextButton&,int) override{return juce::Font(juce::FontOptions(11.f));}
         void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour& background,
                                   bool over,bool down) override {
