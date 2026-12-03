@@ -10,6 +10,24 @@ using namespace armix::native_mixer;
 static void check(bool ok,const char* message){if(!ok){std::cerr<<message<<"\n";std::exit(1);}}
 int runBankProbe(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
+    {
+        auto active=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"open":true,"authorized":true,"deviceGeneration":42,"backend":"ASIO","captureDevice":"A","playbackDevice":"A"})JSON");
+        auto library=juce::JSON::parse(R"JSON({"revision":7,"readOnly":false,"entries":[]})JSON");
+        auto q=namedPresetRequest(active,library,true,"audioNamedProfileFile","OPEN",{});
+        check(q.isObject()&&q.getProperty("side",{})==juce::var("output")&&q.getProperty("revision",{})==juce::var(7)&&q.getProperty("deviceGeneration",{})==juce::var(42)&&q.getProperty("requestId",{}).toString().startsWith("io-file-"),"named profile exact native lease");
+        active.getDynamicObject()->setProperty("authorized",false);
+        check(!namedPresetRequest(active,library,false,"audioNamedPatchEdit","SAVE",{}).isObject(),"named preset unauthorized rejected");
+        active.getDynamicObject()->setProperty("authorized",true);
+        library.getDynamicObject()->setProperty("readOnly",true);
+        check(!namedPresetRequest(active,library,false,"audioNamedPatchEdit","SAVE",{}).isObject(),"named preset read-only preserved");
+        NativeNamedPresetPanel panel;panel.setSize(572,311);panel.setVisible(true);
+        juce::var request;panel.dispatch=[&](auto v){request=v;};panel.read();
+        check(panel.busy()&&request.getProperty("action",{})==juce::var("audioNamedPatchRead"),"native named read dispatch");
+        check(!panel.receive("arMixNamedPatchReadback",juce::JSON::parse(R"JSON({"requestId":"foreign"})JSON"))&&panel.busy(),"foreign receipt ignored");
+        auto receipt=juce::var(new juce::DynamicObject());receipt.getDynamicObject()->setProperty("requestId",request.getProperty("requestId",{}));
+        receipt.getDynamicObject()->setProperty("active",active);receipt.getDynamicObject()->setProperty("namedPatches",library);
+        check(panel.receive("arMixNamedPatchReadback",receipt)&&!panel.busy(),"correlated named library readback");
+    }
     const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","globalFxBypassed":false,"device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED","LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
     auto p=MixerProjection::read(snapshot);check(p.has_value(),"canonical fixture");
     {

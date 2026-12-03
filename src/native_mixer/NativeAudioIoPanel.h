@@ -4,6 +4,7 @@
 #include <cmath>
 #include <functional>
 #include "NativePanelLook.h"
+#include "NativeNamedPresetPanel.h"
 
 namespace armix::native_mixer {
 inline juce::StringArray deviceNames(const juce::var& v){
@@ -48,6 +49,9 @@ class NativeAudioIoPanel final:public juce::Component{
 public:
     NativeAudioIoPanel(){
         setOpaque(true);setLookAndFeel(&look);
+        addChildComponent(named);addAndMakeVisible(presetTab);presetTab.onClick=[this]{if(!busy())setPresetMode(!presetMode);};
+        named.dispatch=[this](juce::var q){if(onApply)onApply(std::move(q));};
+        named.onBusyChanged=[this]{presetTab.setEnabled(!busy());if(presetMode)close.setEnabled(!busy());};
         for(auto* c:{&backend,&capture,&playback,&rate,&buffer}){
             addAndMakeVisible(*c);
             c->setColour(juce::ComboBox::backgroundColourId,juce::Colour(0xff182329));
@@ -74,12 +78,13 @@ public:
     ~NativeAudioIoPanel()override{setLookAndFeel(nullptr);}
     std::function<void()> onInventory;
     std::function<void(juce::var)> onApply;
-    bool busy()const{return pending.isNotEmpty();}
-    void open(){setVisible(true);toFront(false);if(!busy()&&onInventory)onInventory();}
+    bool busy()const{return pending.isNotEmpty()||named.busy();}
+    bool namedReceipt(const char* event,const juce::var& v){return named.receive(event,v);}
+    void open(){setVisible(true);toFront(false);if(!busy()){if(presetMode)named.read();else if(onInventory)onInventory();}}
     void rejectInventory(const juce::String& reason){if(!busy()){inventory=juce::var{};message=reason;sync();repaint();}}
     void acceptInventory(const juce::var& value){
         if(busy())return;
-        inventory=value;const auto active=value.getProperty("active",{}),types=value.getProperty("types",{});
+        named.acceptInventory(value);inventory=value;const auto active=value.getProperty("active",{}),types=value.getProperty("types",{});
         juce::StringArray names;
         if(auto* rows=types.getArray())for(const auto& row:*rows)names.addIfNotAlreadyThere(row.getProperty("name",{}).toString());
         fill(backend,names,active.getProperty("backend",{}).toString());endpoints(true);
@@ -88,7 +93,7 @@ public:
         sync();repaint();
     }
     bool acceptAck(const juce::var& ack){
-        if(!busy()||ack.getProperty("requestId",{}).toString()!=pending)return false;
+        if(pending.isEmpty()||ack.getProperty("requestId",{}).toString()!=pending)return false;
         pending.clear();
         const auto active=ack.getProperty("active",{});const auto error=ack.getProperty("error",{}).toString();
         message=ack.getProperty("state",{}).toString()+(error.isNotEmpty()?" - "+error:juce::String{});
@@ -98,7 +103,8 @@ public:
         inventory=juce::var{};sync();repaint();return true;
     }
     void resized()override{
-        auto a=getLocalBounds().reduced(14);a.removeFromTop(35);
+        auto a=getLocalBounds().reduced(14);auto header=a.removeFromTop(35);presetTab.setBounds(header.removeFromRight(150).reduced(2,3));
+        if(presetMode){auto b=a.removeFromBottom(34);close.setBounds(b.removeFromRight(86).reduced(2));named.setBounds(a);return;}
         for(auto* c:{&backend,&capture,&playback,&rate,&buffer}){
             auto row=a.removeFromTop(34);row.removeFromLeft(110);c->setBounds(row.reduced(0,3));
         }
@@ -113,7 +119,8 @@ public:
         g.setColour(juce::Colour(0xff65747a));g.drawRect(getLocalBounds());
         auto a=getLocalBounds().reduced(14);
         g.setColour(juce::Colour(0xffe2e9eb));g.setFont(juce::FontOptions(15.f,juce::Font::bold));
-        g.drawText("AUDIO I/O / DEVICE SETUP",a.removeFromTop(35),juce::Justification::centredLeft);
+        g.drawText(presetMode?"AUDIO I/O / NAMED PRESETS":"AUDIO I/O / DEVICE SETUP",a.removeFromTop(35).withTrimmedRight(150),juce::Justification::centredLeft,true);
+        if(presetMode)return;
         g.setFont(juce::FontOptions(12.f));g.setColour(juce::Colour(0xffb5c2c9));
         for(const auto* label:{"Backend","Capture","Playback","Sample rate","Buffer"})
             g.drawText(label,a.removeFromTop(34).removeFromLeft(106),juce::Justification::centredLeft);
@@ -122,6 +129,13 @@ public:
     }
 private:
     NativePanelLook look;
+    NativeNamedPresetPanel named;juce::TextButton presetTab{"NAMED PRESETS"};bool presetMode=false;
+    void setPresetMode(bool next){
+        presetMode=next;presetTab.setButtonText(next?"DEVICE SETUP":"NAMED PRESETS");named.setVisible(next);
+        for(auto* c:{&backend,&capture,&playback,&rate,&buffer})c->setVisible(!next);
+        refresh.setVisible(!next);apply.setVisible(!next);resized();repaint();
+        if(next)named.read();else if(onInventory)onInventory();
+    }
     juce::ComboBox backend,capture,playback,rate,buffer;
     juce::TextButton refresh{"Refresh"},apply{"Apply"},close{"Close"};
     juce::var inventory;juce::String pending,message,installed;bool separate=false;

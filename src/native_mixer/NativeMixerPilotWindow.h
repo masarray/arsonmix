@@ -129,6 +129,7 @@ public:
     void deviceInventory(const juce::var& v){audioPanel.acceptInventory(v);}
     void deviceInventoryRejected(const juce::String& reason){audioPanel.rejectInventory(reason);}
     void deviceApplyAck(const juce::var& v){audioPanel.acceptAck(v);}
+    void namedPresetReceipt(const char* event,const juce::var& v){audioPanel.namedReceipt(event,v);}
     std::function<void(bool)> onModeChanged;
     std::function<void()> onPanic;
     void setOutputState(bool main,bool secondary){

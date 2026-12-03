@@ -10282,6 +10282,12 @@ private:
             });
     }
 
+    void publishNamedPresetReceipt(const char* event,const juce::var& data){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeMixerHost_)nativeMixerHost_->namedPresetReceipt(event,data);
+#endif
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(event,data);
+    }
     void chooseNamedIoProfile(const juce::var& args) {
         const auto request=args.getProperty("requestId",{}).toString();
         const auto op=args.getProperty("operation",{}).toString();
@@ -10291,7 +10297,7 @@ private:
             auto result=std::make_unique<juce::DynamicObject>();
             result->setProperty("requestId",request);result->setProperty("operation",op);
             result->setProperty("ok",false);result->setProperty("error",error);
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixNamedProfileFileResult",juce::var(result.release()));
+            publishNamedPresetReceipt("arMixNamedProfileFileResult",juce::var(result.release()));
         };
         if((!save&&op!="OPEN")||namedIoFileChooser_||mixerFileDialogOpen_||fxRackFileChooser_||
            nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy()||
@@ -10336,8 +10342,7 @@ private:
                     }
                 }
                 result->setProperty("ok",error.isEmpty());result->setProperty("error",error);
-                if(safe->browser_.loaded)safe->browser_.emitEventIfBrowserIsVisible(
-                    "arMixNamedProfileFileResult",juce::var(result.release()));
+                safe->publishNamedPresetReceipt("arMixNamedProfileFileResult",juce::var(result.release()));
                 // Do not destroy the native chooser from its own callback.
                 juce::MessageManager::callAsync([safe]{if(safe)safe->namedIoFileChooser_.reset();});
             });
@@ -15701,13 +15706,13 @@ private:
         else if (action == "audioNamedPatchRead")
         {
             const auto request=args.getProperty("requestId",{}).toString();
-            if(request.startsWith("io-preset-")&&request.length()<=64&&browser_.loaded){
+            if(request.startsWith("io-preset-")&&request.length()<=64){
                 const auto active=currentDeviceSnapshot();
                 auto data=std::make_unique<juce::DynamicObject>();
                 data->setProperty("requestId",request);
                 data->setProperty("active",active);
                 data->setProperty("namedPatches",namedPatches_.snapshot(active));
-                browser_.emitEventIfBrowserIsVisible("arMixNamedPatchReadback",juce::var(data.release()));
+                publishNamedPresetReceipt("arMixNamedPatchReadback",juce::var(data.release()));
             }
         }
         else if (action == "audioNamedPatchEdit")
@@ -15722,7 +15727,7 @@ private:
             ack->setProperty("requestId",request);
             ack->setProperty("ok",error.isEmpty());
             ack->setProperty("error",error);
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixNamedPatchAck",juce::var(ack.release()));
+            publishNamedPresetReceipt("arMixNamedPatchAck",juce::var(ack.release()));
         }
         else if (action == "audioDeviceInventory")
         {
