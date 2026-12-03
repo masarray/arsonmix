@@ -9057,6 +9057,8 @@ private:
         // Reject before temporary output mute; logical/offline export above
         // stays available and the last verified checkpoint is untouched.
         if(engine_.hasRuntimeFxFault())return "Faulted VST3: saved mixer checkpoint preserved";
+        if(automatic&&!shutdownCheckpoint&&!engine_.allOutputsDisarmed()&&!save.liveCapture)
+            return "Live mixer checkpoint deferred: FX state requires offline capture";
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         // The worker captures off the mixer render gate. No transient mute
         // while waiting for vendor state, and no stale recovery checkpoint.
@@ -17410,8 +17412,8 @@ private:
         serviceVendorStreamRecovery();
         serviceSecondaryContinuity();
         serviceStartupSecondaryPreparation();
-        // Full FX autosave only while ALL outputs are muted and no vendor
-        // has faulted. A live control-only checkpoint never reads a vendor:
+        // Full FX autosave while disarmed OR on explicitly live-safe native
+        // owners. A live control-only checkpoint never reads a vendor:
         // its IO worker attaches the last verified binary hashes by exact
         // instance/catalog/path/uid, or rejects without replacing HEAD.
         // A contained insert fault must not lose unrelated mixer edits.
@@ -17423,13 +17425,19 @@ private:
             !mixerSessionWorker_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!catalog_.busy()&&
             !logicalVendorEditor_&&!engine_.isGraphSwitchPending()&&!engine_.hasTemporaryDiagnosticDevice();
         const auto checkpointNow=monotonicMilliseconds();
-        if(sessionCheckpointCadence_.observe(checkpointNow,engine_.allOutputsDisarmed(),
+        const bool liveFullCheckpoint=checkpointReady&&!engine_.allOutputsDisarmed()&&
+            engine_.canCaptureLiveMixerSession();
+        bool fullCheckpointSubmitted=false;
+        if(sessionCheckpointCadence_.observe(checkpointNow,engine_.allOutputsDisarmed()||liveFullCheckpoint,
                  checkpointReady&&!engine_.hasRuntimeFxFault(),engine_.sessionCheckpointStamp())) {
             const auto error=saveMixerSession(false);
             if(error.isNotEmpty())sessionCheckpointCadence_.failed(checkpointNow);
+            else fullCheckpointSubmitted=true;
         }
+        // A pending native edit can reject full capture; retain the ordinary
+        // metadata path. Never start competing IO jobs on the same tick.
         if(liveCheckpointCadence_.observeLive(checkpointNow,!engine_.allOutputsDisarmed(),
-                 checkpointReady,engine_.sessionCheckpointStamp())) {
+                 checkpointReady&&!fullCheckpointSubmitted&&!mixerSessionWorker_.busy(),engine_.sessionCheckpointStamp())) {
             const auto error=saveLiveMixerControls();
             if(error.isNotEmpty()) {
                 liveCheckpointCadence_.failed(checkpointNow);

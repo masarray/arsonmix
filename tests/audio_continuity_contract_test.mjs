@@ -166,7 +166,7 @@ test('last saved MAIN mute and previous-generation recovery remain muted after r
  assert.match(main,/if\(mixerSessionRecoveryPending_\)return; \/\/ saved session has not been restored/);
 });
 
-test('smart idle checkpoint observes actual controls, debounces, and never captures armed audio',()=>{
+test('smart checkpoint debounces and captures armed audio only with live-safe capability',()=>{
  const h=read('src/SessionCheckpointCadence.h');
  const roster=read('engine/core/DynamicChannelRoster.h');
  assert.match(h,/if\(!disarmed\) \{wasDisarmed_=false;return false;\}/);
@@ -175,7 +175,7 @@ test('smart idle checkpoint observes actual controls, debounces, and never captu
  assert.match(h,/now-lastAttempt_<refreshMs/);
  assert.match(roster,/if\(row.faderLinear!=gain\|\|row.pan!=pan\)\+\+liveStateRevision_/);
  assert.match(engine,/dryRoutingLab_\.sessionLiveControlRevision\(\)/);
- assert.match(main,/sessionCheckpointCadence_\.observe\(checkpointNow,engine_\.allOutputsDisarmed\(\)/);
+ assert.match(main,/sessionCheckpointCadence_\.observe\(checkpointNow,engine_\.allOutputsDisarmed\(\)\|\|liveFullCheckpoint/);
  assert.match(main,/sessionCheckpointCadence_\.failed\(monotonicMilliseconds\(\)\)/);
  assert.doesNotMatch(main,/timerTicks_%720==0/);
 });
@@ -1332,8 +1332,8 @@ test('contained VST3 fault fences full binary capture but not verified live cont
  assert.match(common,/!directCallbackStalled_/);
  assert.match(common,/!vendorSafeRecoveryActive\(\)/);
  assert.match(common,/engine_\.directRouteAuthorized\(\)/);
- assert.match(gate,/sessionCheckpointCadence_\.observe\(checkpointNow,engine_\.allOutputsDisarmed\(\),\s*checkpointReady&&!engine_\.hasRuntimeFxFault\(\)/);
- assert.match(gate,/liveCheckpointCadence_\.observeLive\(checkpointNow,!engine_\.allOutputsDisarmed\(\),\s*checkpointReady,engine_\.sessionCheckpointStamp\(\)/);
+ assert.match(gate,/sessionCheckpointCadence_\.observe\(checkpointNow,engine_\.allOutputsDisarmed\(\)\|\|liveFullCheckpoint,\s*checkpointReady&&!engine_\.hasRuntimeFxFault\(\)/);
+ assert.match(gate,/liveCheckpointCadence_\.observeLive\(checkpointNow,!engine_\.allOutputsDisarmed\(\),\s*checkpointReady&&!fullCheckpointSubmitted&&!mixerSessionWorker_\.busy\(\),engine_\.sessionCheckpointStamp\(\)/);
  const live=main.split('juce::String saveLiveMixerControls()')[1].split('juce::String saveMixerSession(')[0];
  assert.match(live,/engine_\.captureLiveMixerControls\(doc\)/);
  assert.match(live,/ArchiveMode::none,false,true/);
@@ -1366,8 +1366,10 @@ test('live-safe complete session snapshot does not mute or take a render permit'
  const live=save.split('if(save.liveCapture){')[1].split('}else{')[0];
  assert.match(live,/captureNativeMixerSession\(doc,states,false,true\)/);
  assert.doesNotMatch(live,/setOutputMuted|setMonitorEnabled|disarmSecondaryOutput/);
- const cap=lab.split('juce::String captureNativeMixerSession(')[1].split('// O1 CONTROL:')[0];
+ const cap=read('src/LiveDryRoutingLab.h').split('juce::String captureNativeMixerSession(')[1].split('// O1 CONTROL:')[0];
  assert.match(cap,/if\(!live\)\{[\s\S]*?renderPermit\.emplace\(rendering_\)/);
  assert.match(cap,/live\?\(\*owner\)->captureLiveState\(bytes\):\(\*owner\)->tryCaptureState\(bytes\)/);
  assert.match(cap,/supportsLiveStateSnapshot\(\)&&!fx\.processFaulted\(\)/);
+ assert.match(save,/automatic&&!shutdownCheckpoint&&!engine_\.allOutputsDisarmed\(\)&&!save\.liveCapture/);
+ assert.match(main,/const bool liveFullCheckpoint=checkpointReady&&!engine_\.allOutputsDisarmed\(\)&&\s*engine_\.canCaptureLiveMixerSession\(\)/);
 });
