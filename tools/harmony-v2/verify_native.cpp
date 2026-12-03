@@ -47,6 +47,18 @@ struct HarmonyV2EditorVisualProbe {
         }
         return true;
     }
+    static bool powerRouting(HarmonyV2Editor& e){
+        HarmonyV2Editor::HostPower state{true,false,false,false};int writes=0;
+        e.bindHostPower([&](bool bypass){++writes;state.slot=bypass;return true;},[&]{return state;});
+        const bool initiallyOn=e.bypass_.isEnabled()&&!e.bypass_.getToggleState();
+        e.bypass_.onClick();const bool off=state.slot&&e.bypass_.getToggleState()&&writes==1;
+        e.bypass_.onClick();const bool on=!state.slot&&!e.bypass_.getToggleState()&&writes==2;
+        state.rack=true;e.refresh();const bool rackBlocked=!e.bypass_.isEnabled();e.bypass_.onClick();
+        state.rack=false;state.global=true;e.refresh();const bool globalBlocked=!e.bypass_.isEnabled();e.bypass_.onClick();
+        const bool unchanged=writes==2;
+        e.bindHostPower([](bool){return true;},[]{return HarmonyV2Editor::HostPower{true,false,false,false};});
+        return initiallyOn&&off&&on&&rackBlocked&&globalBlocked&&unchanged;
+    }
     static bool editRouting(HarmonyV2Editor& e){
         const auto baseline=e.fx_.values();
         for(std::size_t i=0;i<e.dials_.size();++i){
@@ -147,19 +159,20 @@ int main(){
     CHECK(p->readVisual(visual));CHECK(visual.stems==0&&visual.pitchHz==0.f);
     for(int i=0;i<2;++i){
         std::unique_ptr<juce::AudioProcessorEditor> editor(p->createEditor());
-        CHECK(editor!=nullptr);CHECK(editor->getWidth()==1040&&editor->getHeight()==612);
+        CHECK(editor!=nullptr);CHECK(editor->getWidth()==layout::width&&editor->getHeight()==layout::height);
         auto* h=dynamic_cast<HarmonyV2Editor*>(editor.get());CHECK(h&&h->artworkReady());
         h->bindHostAccess([]{return true;});
         h->bindHostPower([](bool){return true;},[]{return HarmonyV2Editor::HostPower{true,false,false,false};});
         CHECK(editor->getNumChildComponents()>=16);CHECK(HarmonyV2EditorVisualProbe::geometry(*h));
         CHECK(HarmonyV2EditorVisualProbe::hitRouting(*h));
         CHECK(HarmonyV2EditorVisualProbe::editRouting(*h));
+        CHECK(HarmonyV2EditorVisualProbe::powerRouting(*h));
         auto* mode=dynamic_cast<juce::ComboBox*>(editor->findChildWithID("harmony-v2.mode"));
         CHECK(mode!=nullptr);mode->setSelectedId(3,juce::sendNotificationSync);
         CHECK(p->values()[modeIndex]==2.f&&!editor->findChildWithID("harmony-v2.key")->isEnabled());
         mode->setSelectedId(2,juce::sendNotificationSync);CHECK(p->values()[modeIndex]==1.f);
         const auto snapshot=editor->createComponentSnapshot(editor->getLocalBounds());
-        CHECK(snapshot.isValid()&&snapshot.getWidth()==1040&&snapshot.getHeight()==612);
+        CHECK(snapshot.isValid()&&snapshot.getWidth()==layout::width&&snapshot.getHeight()==layout::height);
         if(i==0){
             CHECK(saveSnapshot(snapshot,"01-idle"));
             for(int block=0;block<240;++block){

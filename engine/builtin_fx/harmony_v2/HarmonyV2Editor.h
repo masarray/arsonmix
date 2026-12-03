@@ -11,7 +11,7 @@
 #include <vector>
 
 namespace arsonmix::harmony_v2 {
-// Precision Raster V6 static PNG hardware, dynamic native controls and PCM telemetry.
+// Precision Raster V7 frame-safe static PNG hardware, dynamic native controls and PCM telemetry.
 // No WebView, no audio thread UI calls, no static example meter values.
 class HarmonyV2Editor final : public juce::AudioProcessorEditor,private juce::Timer {
 public:
@@ -77,9 +77,9 @@ public:
             else other_=current;
             ab_.setToggleState(other_.has_value(),juce::dontSendNotification);
         };
-        bypass_.setButtonText("Bypass");bypass_.setComponentID("harmony-v2.bypass");
+        bypass_.setButtonText("");bypass_.setComponentID("harmony-v2.bypass");bypass_.setTitle("FX power");
         bypass_.onClick=[this]{if(!available()||!writePower_||!readPower_)return;
-            const auto s=readPower_();if(s.valid&&!s.rack&&!s.global)(void)writePower_(!s.slot);
+            const auto s=readPower_();if(s.valid&&!s.rack&&!s.global){(void)writePower_(!s.slot);refresh();}
         };
         for(std::size_t i=0;i<voice_.size();++i){
             auto& b=voice_[i];b.setLookAndFeel(&skin_);b.setComponentID("harmony-v2.voice-"+juce::String(int(i+1)));
@@ -125,14 +125,14 @@ public:
         g.fillAll(juce::Colour(0xff071219));
         if(back_.isValid())g.drawImageAt(back_,0,0);
         if(g.clipRegionIntersects(waveRegion_))paintWave(g);
-        text(g,"HARMONY",24,10,190,36,23.f,0xffe4edf1,juce::Justification::centredLeft,juce::Font::bold);
-        text(g,"KEY",676,15,36,25,10.f);text(g,"SCALE",790,15,53,25,10.f);
+        text(g,"HARMONY",120,17,123,24,19.f,0xffe4edf1,juce::Justification::centredLeft,juce::Font::bold);
+        text(g,"KEY",644,17,38,22,10.f);text(g,"SCALE",750,17,49,22,10.f);
         const bool shift=displayed_[modeIndex]==float(Mode::shift);
-        text(g,shift?"PITCH SHIFT":"HARMONY VOICES",241,77,260,24,13.f,0xffd3dfe8,juce::Justification::centredLeft,juce::Font::bold);
+        text(g,shift?"PITCH SHIFT":"HARMONY VOICES",264,78,236,22,13.f,0xffd3dfe8,juce::Justification::centredLeft,juce::Font::bold);
         text(g,shift?juce::String("MONO WET"):juce::String(keys_[std::clamp(int(displayed_[0]),0,11)])+
-            (displayed_[1]==0?" MAJOR":" MINOR"),681,77,119,24,11.f,0xff9cc6d2,juce::Justification::centredRight);
-        text(g,"PITCH",47,347,128,24,14.f,0xffdce5e9,juce::Justification::centred,juce::Font::bold);
-        text(g,"FORMANT",865,347,128,24,14.f,0xffdce5e9,juce::Justification::centred,juce::Font::bold);
+            (displayed_[1]==0?" MAJOR":" MINOR"),660,78,116,22,11.f,0xff9cc6d2,juce::Justification::centredRight);
+        text(g,"PITCH",47,272,128,17,13.f,0xffdce5e9,juce::Justification::centred,juce::Font::bold);
+        text(g,"FORMANT",865,272,128,17,13.f,0xffdce5e9,juce::Justification::centred,juce::Font::bold);
         // Values are independent live overlays below the hardware knobs.
         for(std::size_t i=0;i<layout::lcds.size();++i){
             const auto bounds=rect(layout::lcds[i]);
@@ -157,27 +157,15 @@ public:
             }
             text(g,value,x,368,103,20,16.f,enabled?0xffe2eef2:0xff74858d,juce::Justification::centredLeft);
         }
-        text(g,"Drive",40,543,130,19,12.f);text(g,"Widener",229,543,130,19,12.f);
-        text(g,"Mix",687,543,130,19,12.f);text(g,"Output Gain",866,543,130,19,12.f);
-        text(g,"FILTERS",416,440,220,22,12.f,0xffd8e5eb,juce::Justification::centred,juce::Font::bold);
+        constexpr const char* labels[]={"Drive","Widener","Mix","Output Gain"};
+        for(std::size_t i=2;i<layout::labels.size();++i){const auto r=layout::labels[i];text(g,labels[i-2],r.x,r.y,r.w,r.h,12.f);}
+        text(g,"FILTERS",416,480,220,17,12.f,0xffd8e5eb,juce::Justification::centred,juce::Font::bold);
         // One shared passband rail; native positions are authoritative.
         const auto hp=dials_[6].getX()+dials_[6].getPositionOfValue(dials_[6].getValue());
         const auto lp=dials_[7].getX()+dials_[7].getPositionOfValue(dials_[7].getValue());
-        g.setColour(juce::Colour(0xff48d3e9));g.drawLine(hp,482.f,lp,482.f,2.4f);
-        text(g,frequency(float(dials_[6].getValue())),416,501,105,22,15.f,0xffbcecf7);
-        text(g,frequency(float(dials_[7].getValue())),531,501,105,22,15.f,0xffbcecf7);
-        text(g,"HP",416,527,105,18,11.f);text(g,"LP",531,527,105,18,11.f);
-        text(g,"OUTPUT",764,579,65,20,9.f);
-        const float maximum=std::max(output_[0],output_[1]);
-        for(int channel=0;channel<2;++channel){
-            const float db=20.f*std::log10(std::max(1.e-5f,output_[std::size_t(channel)]));
-            const float lit=20.f*std::clamp((db+48.f)/48.f,0.f,1.f);
-            for(int segment=0;segment<20;++segment){
-                g.setColour(juce::Colour(segment<lit?0xff42cce9:0xff263b49));
-                g.fillRect(838.f+6.2f*float(segment),585.f+8.f*float(channel),4.7f,4.f);
-            }
-        }
-        text(g,maximum>.0001f?juce::String(20.f*std::log10(maximum),1)+" dB":"-- dB",966,579,65,21,10.f,0xffb5e8f5);
+        g.setColour(juce::Colour(0xff48d3e9));g.drawLine(hp,503.f,lp,503.f,2.4f);
+        text(g,"HP  "+frequency(float(dials_[6].getValue())),416,515,105,17,12.f,0xffbcecf7);
+        text(g,"LP  "+frequency(float(dials_[7].getValue())),531,515,105,17,12.f,0xffbcecf7);
         if(!artworkReady_)text(g,"Artwork unavailable",300,420,440,20,12.f,0xffe6a65b);
     }
 private:
@@ -195,7 +183,7 @@ private:
         g.setFont(juce::Font(juce::FontOptions(size,style)));
         // Engraved labels over polished metal need a dark optical separation.
         // Draw only static label shadows; meters and digital digits stay unchanged.
-        if(y==10||y==15||y==347||y==543||y==440||y==527){
+        if(y==17||y==272||y==484||y==480){
             g.setColour(juce::Colour(0xd9000000));
             g.drawFittedText(s,x,y+1,w,h,align,1);
         }
@@ -209,7 +197,7 @@ private:
     // centred as a single line; independent of the physical knob face.
     static void digital(juce::Graphics& g,const std::string& digits,const juce::String& unit,
                         juce::Rectangle<float> r,bool big) {
-        const float h=big?29.f:18.f,w=h*.52f,spacing=big?2.7f:1.7f;
+        const float h=big?29.f:16.f,w=h*.52f,spacing=big?2.7f:1.7f;
         constexpr unsigned masks[]={0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
         const auto width=[&](char c){return c=='.'?w*.30f:c=='-'?w*.65f:w;};
         float total=0.f;for(char c:digits)total+=width(c)+spacing;total-=spacing;
@@ -237,6 +225,18 @@ private:
         juce::Font getTextButtonFont(juce::TextButton&,int) override{return juce::Font(juce::FontOptions(11.f));}
         void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour& background,
                                   bool over,bool down) override {
+            if(b.getComponentID()=="harmony-v2.bypass"){
+                const auto r=b.getLocalBounds().toFloat().reduced(.5f);
+                const bool on=b.isEnabled()&&!b.getToggleState();
+                g.setColour(juce::Colour(down?0xff193b47:over?0xff18313c:0xff0b161d));g.fillRoundedRectangle(r,4.f);
+                g.setColour(juce::Colour(0xff526b78));g.drawRoundedRectangle(r,4.f,.8f);
+                g.setColour(juce::Colour(on?0xff72e5f3:0xff77848c).withMultipliedAlpha(b.isEnabled()?1.f:.55f));
+                const auto centre=r.getCentre();
+                juce::Path symbol;symbol.addCentredArc(centre.x,centre.y+.5f,5.f,5.f,0.f,.8f,5.4831853f,true);
+                symbol.startNewSubPath(centre.x,centre.y-7.f);symbol.lineTo(centre.x,centre.y-.8f);
+                g.strokePath(symbol,juce::PathStrokeType(1.5f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+                return;
+            }
             if(!b.getComponentID().startsWith("harmony-v2.voice-")){
                 juce::LookAndFeel_V4::drawButtonBackground(g,b,background,over,down);return;
             }
@@ -286,10 +286,10 @@ private:
         }
     };
     void buildArtwork(){
-        // One baked 1040x612 PNG: all titanium panels, optical display,
-        // graticule, bezel apertures and static filter/meter wells.
+        // One baked 1040x580 PNG: all titanium panels, optical display,
+        // graticule, bezel apertures and static filter well.
         // No runtime texture tiling, resampling, SVG or example PCM values.
-        back_=loadImage("hv6_precision_chassis_png");
+        back_=loadImage("hv7_frame_safe_chassis_png");
         artworkReady_=back_.isValid()&&back_.getWidth()==layout::width&&back_.getHeight()==layout::height
             &&skin_.largeKnob.isValid()&&skin_.compactKnob.isValid()&&skin_.brushedCap.isValid();
     }
@@ -399,12 +399,12 @@ private:
         }
         const auto power=readPower_?readPower_():HostPower{};
         bypass_.setEnabled(ok&&power.valid&&!power.rack&&!power.global&&bool(writePower_));
-        bypass_.setButtonText(power.global?"GLOBAL OFF":power.rack?"RACK OFF":power.valid?"Bypass":"Offline");
+        bypass_.setTooltip(power.global?"Global FX off":power.rack?"Rack FX off":!power.valid?"FX offline":power.slot?"Enable Harmony":"Bypass Harmony");
         bypass_.setToggleState(power.slot||power.rack||power.global,juce::dontSendNotification);
         if(changed)repaint();
     }
     void timerCallback() override {
-        if(!isShowing()){model_.reset();visual_={};output_={};lastFrameMs_=lastTickMs_=0;return;}
+        if(!isShowing()){model_.reset();visual_={};lastFrameMs_=lastTickMs_=0;return;}
         const auto now=juce::Time::getMillisecondCounterHiRes();
         const auto dt=lastTickMs_>0?(now-lastTickMs_)*.001:1./60.;lastTickMs_=now;
         HarmonyV2Processor::VisualSnapshot next;
@@ -416,13 +416,8 @@ private:
         if(++refreshDivider_==3){refreshDivider_=0;refresh();}
     }
     void advancePresentation(bool fresh,double dt){
-        const auto oldLanes=model_.lanes();const auto oldOutput=output_;
+        const auto oldLanes=model_.lanes();
         model_.advance(visual_.stems,visual_.ratios,visual_.pitchHz,fresh,dt);
-        for(std::size_t i=0;i<output_.size();++i){
-            const float target=fresh?visual_.output[i]:0.f;
-            output_[i]+=(target-output_[i])*static_cast<float>(-std::expm1(-std::clamp(dt,0.,.1)/(target>output_[i]?.034:.145)));
-            if(target==0.f&&output_[i]<.0001f)output_[i]=0.f;
-        }
         bool waveChanged=false;
         for(std::size_t i=0;i<oldLanes.size();++i){
             const auto& a=oldLanes[i];const auto& b=model_.lanes()[i];
@@ -430,7 +425,6 @@ private:
         }
         if(waveChanged)repaint(waveRegion_);
         if(waveChanged)repaint(rect(layout::voices));
-        if(oldOutput!=output_)repaint(rect(layout::outputMeter));
     }
     inline static const juce::Rectangle<int> waveRegion_{layout::wave.x,layout::wave.y,layout::wave.w,layout::wave.h};
     static constexpr std::array<std::size_t,8> dialIndices_{{3,4,5,6,9,10,7,8}};
@@ -450,7 +444,7 @@ private:
     std::vector<UserPreset> user_;juce::String userSelected_;Values userSound_{},displayed_=defaultValues();
     std::optional<Values> other_;
     HarmonyWaveformModel model_;HarmonyV2Processor::VisualSnapshot visual_{};
-    std::array<float,2> output_{};double lastFrameMs_=0,lastTickMs_=0;
+    double lastFrameMs_=0,lastTickMs_=0;
     int refreshDivider_=0;bool artworkReady_=false;
 };
 inline juce::AudioProcessorEditor* HarmonyV2Processor::createEditor(){
