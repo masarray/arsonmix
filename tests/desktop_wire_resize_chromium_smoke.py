@@ -32,37 +32,55 @@ def path_points(locator):
     return (numbers[0], numbers[1]), (numbers[-2], numbers[-1])
 
 
-def assert_pinned(page, width):
-    vp = page.locator("#viewport").bounding_box()
-    assert vp and vp["width"] > 0, (width, "viewport missing", vp)
-    src = page.locator('#tracks .strip[data-id="5"] .wire-node-out .wire-pin')
-    dst = page.locator('#tracks .strip[data-id="3"] .wire-node-in .wire-arrow')
-    cable = page.locator('#wireLayer path.wire-outgoing-line[data-from="5"][data-to="3"]')
-    assert cable.count() == 1, (width, "committed WIRE disappeared", cable.count())
-    source, dest = cable.evaluate("""p=>{
-      const m=p.getScreenCTM(), end=p.getTotalLength();
-      return [p.getPointAtLength(0),p.getPointAtLength(end)].map(v=>{
-        const t=new DOMPoint(v.x,v.y).matrixTransform(m);return [t.x,t.y];
-      });
-    }""")
-    actual = (center(src),center(dst))
-    for label, got, expect in zip(("OUT", "IN"), (source, dest), actual):
-        assert abs(got[0] - expect[0]) < .6 and abs(got[1] - expect[1]) < .6, (
-            width, label, "stale cable endpoint after resize", got, expect)
-    assert page.locator('#tracks .strip[data-id="3"] .wire-node-in').get_attribute(
-        "data-wire-arrival") == "true", (width, "accepted WIRE arrival lost")
+# A matching viewBox width does not prove that the coalesced rAF geometry
+# pass has run: the SVG can retain its width while bank cells and socket
+# positions change. Read path and sockets in one browser evaluation and
+# require pin accuracy on two consecutive animation-frame observations.
+# Keep the original subpixel tolerances and fail on persistent detachment.
+PIN_SAMPLE = """() => {
+  const src=document.querySelector('#tracks .strip[data-id="5"] .wire-node-out .wire-pin');
+  const dst=document.querySelector('#tracks .strip[data-id="3"] .wire-node-in .wire-arrow');
+  const paths=document.querySelectorAll('#wireLayer path.wire-outgoing-line[data-from="5"][data-to="3"]');
+  const vp=document.querySelector('#viewport'),svg=document.querySelector('#wireLayer');
+  const main=document.querySelector('#tracks .strip[data-id="5"] .wire-main-fragment path.wire-main-jacket');
+  const center=n=>{
+    const b=n?.getBoundingClientRect();
+    return b?.width&&b?.height?[b.x+b.width/2,b.y+b.height/2]:null;
+  };
+  const point=(p,d)=>{
+    const v=p.getPointAtLength(d),m=p.getScreenCTM();
+    if(!m)return null;
+    const t=new DOMPoint(v.x,v.y).matrixTransform(m);
+    return [t.x,t.y];
+  };
+  const near=(a,b,tol)=>!!a&&!!b&&a.every((v,i)=>Math.abs(v-b[i])<tol);
+  const actual=[center(src),center(dst)];
+  const p=paths[0],ends=paths.length===1?[point(p,0),point(p,p.getTotalLength())]:[];
+  const arrival=dst?.closest('.wire-node-in')?.dataset.wireArrival;
+  const mainEnds=main?[point(main,0),center(src)]:null;
+  const viewBoxOK=!!svg&&Math.abs(svg.viewBox.baseVal.width-svg.getBoundingClientRect().width)<.01;
+  const ok=!!vp?.getBoundingClientRect().width&&viewBoxOK&&paths.length===1&&
+    near(ends[0],actual[0],.6)&&near(ends[1],actual[1],.6)&&arrival==='true'&&
+    (!mainEnds||near(mainEnds[0],mainEnds[1],.65));
+  return {ok,viewBoxOK,count:paths.length,ends,actual,arrival,mainEnds};
+}"""
 
-    # A MAIN fragment is a local SVG drawn in its own send-section coordinate
-    # system. It must follow the real pin after height changes without
-    # depending on an edge-ID change.
-    main = page.locator('#tracks .strip[data-id="5"] .wire-main-fragment path.wire-main-jacket')
-    if main.count():
-        p0 = main.evaluate("""p=>{const q=p.getPointAtLength(0);
-          const t=new DOMPoint(q.x,q.y).matrixTransform(p.getScreenCTM());return [t.x,t.y]}""")
-        section = page.locator('#tracks .strip[data-id="5"] .send-section.wire-section')
-        pin = center(section.locator('.wire-node-out .wire-pin'))
-        assert abs(p0[0] - pin[0]) < .65 and abs(p0[1] - pin[1]) < .65, (
-                width, "MAIN mini cable detached from physical pin", p0, pin)
+
+def assert_pinned(page, width):
+    result=page.evaluate("""async ()=>{
+      const sample=("""+PIN_SAMPLE+""");
+      const started=performance.now();
+      let consecutive=0,last=sample();
+      while(performance.now()-started<500){
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+        last=sample();
+        consecutive=last.ok?consecutive+1:0;
+        if(consecutive===2)return {...last,elapsedMs:performance.now()-started};
+      }
+      return {...last,ok:false,elapsedMs:performance.now()-started};
+    }""")
+    assert result["ok"], (width,"WIRE endpoints did not settle within 500ms",result)
+    print("WIRE_GEOMETRY",width,round(result["elapsedMs"],2),"ms")
 
 
 def main():
@@ -100,11 +118,6 @@ def main():
             for width, height in ((1680, 900), (1366, 900), (1920, 1080),
                                   (1280, 760), (1680, 820)):
                 page.set_viewport_size({"width": width, "height": height})
-                page.wait_for_function("""()=> {
-                    const svg=document.querySelector('#wireLayer');
-                    const vp=document.querySelector('#viewport');
-                    return !!svg&&!!vp&&Math.abs(svg.viewBox.baseVal.width-svg.getBoundingClientRect().width)<.01;
-                }""")
                 assert_pinned(page, width)
                 page.screenshot(path=f"wire-geometry-{width}-{height}.png")
 
@@ -112,11 +125,9 @@ def main():
             # reproduce compositor/border/scroll offset independently of resize.
             page.locator("#wireLayer").evaluate("el=>el.style.transform='translate(7px, 3px)'")
             page.evaluate("()=>window.dispatchEvent(new Event('resize'))")
-            page.wait_for_timeout(100)
             assert_pinned(page, "overlay translated")
             page.locator("#wireLayer").evaluate("el=>el.style.transform=''")
             page.evaluate("()=>window.dispatchEvent(new Event('resize'))")
-            page.wait_for_timeout(100)
             assert_pinned(page, "overlay restored")
             page.locator('.section-rail [data-section="send"]').click()
             page.wait_for_function("()=>!document.querySelector('#wireLayer path.wire-outgoing-line')")
@@ -128,12 +139,10 @@ def main():
             # Exercise a real CSS zoom change without assuming a viewport origin.
             page.locator("html").evaluate("el=>el.style.zoom='1.10'")
             page.evaluate("()=>window.dispatchEvent(new Event('resize'))")
-            page.wait_for_function("()=>{const s=document.querySelector('#wireLayer');return Math.abs(s.viewBox.baseVal.width-s.getBoundingClientRect().width)<.01}")
             assert_pinned(page, "zoom 110%")
             page.screenshot(path="wire-geometry-zoom110.png")
             page.locator("html").evaluate("el=>el.style.zoom=''")
             page.evaluate("()=>window.dispatchEvent(new Event('resize'))")
-            page.wait_for_function("()=>{const s=document.querySelector('#wireLayer');return Math.abs(s.viewBox.baseVal.width-s.getBoundingClientRect().width)<.01}")
             assert_pinned(page, "zoom restored")
 
             # Start an OUT gesture, then force a bank remount via narrow resize.
