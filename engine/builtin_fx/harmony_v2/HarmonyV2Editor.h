@@ -430,7 +430,7 @@ private:
         if(!canEdit(i)||!std::isfinite(value))return;
         auto& p=fx_.parameter(i);
         const auto normalized=p.convertTo0to1(value);
-        if(normalized==p.getValue())return;
+        if(normalized==p.convertTo0to1(p.get()))return;
         if(complete)p.beginChangeGesture();
         p.setValueNotifyingHost(normalized);
         if(complete)p.endChangeGesture();
