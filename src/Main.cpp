@@ -1511,6 +1511,7 @@ private:
 #if defined(ARMIX_NATIVE_MIXER_PRIMARY)
     std::unique_ptr<armix::native_mixer::NativeMixerHostSurface> nativeMixerHost_;
     bool nativeGuiReady_=false, nativePrimaryStartupRecorded_=false, nativeSetupNoticeShown_=false;
+    std::uint64_t nativeRecoveryEpisodeShown_=0;
     void nativeMixerPresentationChanged(bool native){
         if(native){
             ribbonChromeActive_=false;lastRibbonWindowState_=-1;
@@ -1588,6 +1589,14 @@ private:
     void dispatchNativeMixerIntent(juce::var request){
         if(!nativeMixerTarget()||sessionLifecycleShuttingDown_||updaterProbeMode_)return;
         if(request.getProperty("action",{}).isString()){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+            if(request.getProperty("action",{}).toString()=="nativeAudioIoInventory"){
+                if(deviceApply_.busy()||nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy()){
+                    nativeMixerHost_->deviceInventoryRejected("Finish the active device or session operation first.");return;
+                }
+                emitDeviceInventory(false);return;
+            }
+#endif
             if(request.getProperty("action",{}).toString()!="routingFxEditor")cancelPhysicalLoopback();
             onAction(request);
         }else{
@@ -5207,9 +5216,12 @@ private:
         if(explicitRescan)
             diagnostics_.record("DEVICE_REFRESH",
                 scanState+" | "+juce::String(static_cast<juce::int64>(elapsed))+" ms");
+        const auto readback=juce::var(inventory.release());
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeMixerHost_&&nativeMixerHost_->nativeActive())nativeMixerHost_->deviceInventory(readback);
+#endif
         if(browser_.loaded)
-            browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceInventory",
-                juce::var(inventory.release()));
+            browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceInventory",readback);
     }
 
 
@@ -6474,6 +6486,12 @@ private:
             });
     }
 
+    void publishAudioDeviceApplyAck(const juce::var& ack){
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
+        if(nativeMixerHost_)nativeMixerHost_->deviceApplyAck(ack);
+#endif
+        if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",ack);
+    }
     void applyCustomAudioDevice(const juce::var& args)
     {
         // JUCE device lifecycle runs on the message thread, including ASIO's
@@ -6485,7 +6503,7 @@ private:
             ack->setProperty("ok",false);
             ack->setProperty("state","BUSY");
             ack->setProperty("error","Audio I/O is already applying a device change.");
-            browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",juce::var(ack.release()));
+            publishAudioDeviceApplyAck(juce::var(ack.release()));
             return;
         }
         // Do not turn a confirmed held render into a second GUI/driver
@@ -6497,8 +6515,7 @@ private:
             ack->setProperty("ok",false);
             ack->setProperty("state","RECOVERY_REQUIRED");
             ack->setProperty("error","Audio callback has not returned. Mixer retained; retry after it recovers or restart the application.");
-            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible(
-                "arMixAudioDeviceApplyAck",juce::var(ack.release()));
+            publishAudioDeviceApplyAck(juce::var(ack.release()));
             return;
         }
         auto applying=deviceApply_.tryBegin(
@@ -6517,8 +6534,7 @@ private:
             ack->setProperty("outputMuted",engine_.isOutputMuted());
             ack->setProperty("mixerBound",engine_.hasBoundMixerRoute());
             ack->setProperty("canReusePins",canReusePins);
-            if(browser_.loaded)
-                browser_.emitEventIfBrowserIsVisible("arMixAudioDeviceApplyAck",juce::var(ack.release()));
+            publishAudioDeviceApplyAck(juce::var(ack.release()));
         };
         if(id.isEmpty()||id.length()>64||!(args.getProperty("expectedDeviceGeneration",{}).isDouble()||
                 args.getProperty("expectedDeviceGeneration",{}).isInt()||
@@ -18056,8 +18072,17 @@ private:
         if(nativeMixerHost_){
             nativeMixerHost_->setOutputState(engine_.isMonitorEnabled(),engine_.secondaryArmed());
             if(setupNeeded&&!nativeSetupNoticeShown_)
-                nativeMixerHost_->notice("Audio I/O setup required - open COMPATIBILITY TOOLS",true);
+                nativeMixerHost_->notice("Audio I/O setup required - open AUDIO I/O",true);
             nativeSetupNoticeShown_=setupNeeded;
+            if(recoveryEpisode!=0&&recoveryEpisode!=nativeRecoveryEpisodeShown_&&nativeMixerHost_->nativeActive()){
+                nativeRecoveryEpisodeShown_=recoveryEpisode;
+                juce::MessageManager::callAsync([safe=juce::Component::SafePointer<ConsoleWindow>(this)]{
+                    if(safe&&!safe->sessionLifecycleShuttingDown_&&!safe->deviceApply_.busy()&&
+                       !safe->automaticDriverLifecycleBlocked()&&safe->nativeMixerHost_&&
+                       (!safe->engine_.directRouteAuthorized()||safe->engine_.hasRetainedUnboundMixer()))
+                        safe->nativeMixerHost_->openAudioIo();
+                });
+            }
         }
 #endif
         browser_.emitEventIfBrowserIsVisible ("arMixStatus", state);

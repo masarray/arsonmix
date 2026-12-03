@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "NativeMixerBank.h"
+#include "NativeAudioIoPanel.h"
 namespace armix::native_mixer {
 // Reusable native surface: the primary host and the historical opt-in
 // pilot use exactly the same bank, artwork, layout and canonical adapter.
@@ -72,14 +73,18 @@ public:
         legacy(compatibility),native(dispatch,std::move(preferences)),dispatchFile(std::move(dispatch)){
         setOpaque(true);
         addChildComponent(legacy);legacy.setVisible(false);addChildComponent(native);
-        for(auto* button:{&file,&mode,&stop}){
+        for(auto* button:{&audioIo,&file,&mode,&stop}){
             addChildComponent(*button);
             button->setColour(juce::TextButton::buttonColourId,juce::Colour(0xff334249));
             button->setColour(juce::TextButton::textColourOffId,juce::Colour(0xffe0e9ed));
         }
         stop.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff833438));
         stop.setTitle("PANIC - stop every output");mode.setTitle("Switch mixer and compatibility tools");
-        mode.onClick=[this]{showNative(!nativeSelected);if(onModeChanged)onModeChanged(nativeSelected);};
+        mode.onClick=[this]{if(audioPanel.busy())return;showNative(!nativeSelected);if(onModeChanged)onModeChanged(nativeSelected);};
+        addChildComponent(audioPanel);
+        audioIo.onClick=[this]{if(nativeActive())audioPanel.open();};
+        audioPanel.onInventory=[this]{dispatchAudioIo("nativeAudioIoInventory");};
+        audioPanel.onApply=[this](juce::var request){if(dispatchFile)dispatchFile(std::move(request));};
         stop.onClick=[this]{if(onPanic)onPanic();};
         file.setTitle("Open or save the canonical mixer session");
         file.onClick=[this]{
@@ -103,11 +108,15 @@ public:
         // KeepPageLoadedWhenBrowserIsHidden preserves the sole host session.
         legacy.setVisible(!next);native.setVisible(next);
         mode.setButtonText(next?"COMPATIBILITY TOOLS":"RETURN TO NATIVE MIXER");
-        mode.setVisible(true);stop.setVisible(true);file.setVisible(next);
+        mode.setVisible(true);stop.setVisible(true);file.setVisible(next);audioIo.setVisible(next);if(!next)audioPanel.setVisible(false);
         resized();repaint();
     }
     bool nativeActive()const{return initialized&&nativeSelected&&native.isShowing()&&native.bankShowing()&&!legacy.isShowing();}
     NativeMixerSurface& nativeSurface(){return native;}
+    void openAudioIo(){if(nativeActive())audioPanel.open();}
+    void deviceInventory(const juce::var& v){audioPanel.acceptInventory(v);}
+    void deviceInventoryRejected(const juce::String& reason){audioPanel.rejectInventory(reason);}
+    void deviceApplyAck(const juce::var& v){audioPanel.acceptAck(v);}
     std::function<void(bool)> onModeChanged;
     std::function<void()> onPanic;
     void setOutputState(bool main,bool secondary){
@@ -123,9 +132,11 @@ public:
             auto bar=area.removeFromTop(headerHeight).reduced(5,4);
             stop.setBounds(bar.removeFromRight(116));bar.removeFromRight(5);
             mode.setBounds(bar.removeFromRight(184));bar.removeFromRight(5);
-            file.setBounds(bar.removeFromRight(60));
+            file.setBounds(bar.removeFromRight(60));bar.removeFromRight(5);
+            audioIo.setBounds(bar.removeFromRight(84));
         }
         legacy.setBounds(area);native.setBounds(area);
+        audioPanel.setBounds(area.withSizeKeepingCentre(juce::jmin(540,area.getWidth()),juce::jmin(360,area.getHeight())));
     }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colour(0xff171e22));
@@ -133,7 +144,7 @@ public:
         auto bar=getLocalBounds().removeFromTop(headerHeight);
         g.setGradientFill(juce::ColourGradient(juce::Colour(0xff303a40),0,0,juce::Colour(0xff141c20),0,float(headerHeight),false));g.fillRect(bar);
         g.setColour(juce::Colour(0xff535e64));g.drawHorizontalLine(headerHeight-1,0,float(getWidth()));
-        bar=bar.reduced(9,0);bar.removeFromRight(nativeSelected?381:316);
+        bar=bar.reduced(9,0);bar.removeFromRight(nativeSelected?470:316);
         g.setFont(juce::FontOptions(12.f,juce::Font::bold));
         g.setColour(juce::Colour(0xffe2e9eb));g.drawText(nativeSelected?"ARSONMIX / NATIVE JUCE":"ARSONMIX / COMPATIBILITY",bar.removeFromLeft(208),juce::Justification::centredLeft,true);
         g.setFont(juce::FontOptions(11.f));
@@ -147,7 +158,13 @@ private:
     juce::Component& legacy;
     NativeMixerSurface native;
     std::function<void(juce::var)> dispatchFile;
-    juce::TextButton file{"FILE"},mode{"COMPATIBILITY TOOLS"},stop{"PANIC / STOP"};
+    void dispatchAudioIo(const char* name){
+        if(!dispatchFile||!nativeActive())return;
+        auto request=std::make_unique<juce::DynamicObject>();request->setProperty("action",name);
+        dispatchFile(juce::var(request.release()));
+    }
+    NativeAudioIoPanel audioPanel;
+    juce::TextButton audioIo{"AUDIO I/O"},file{"FILE"},mode{"COMPATIBILITY TOOLS"},stop{"PANIC / STOP"};
     bool initialized=false,nativeSelected=false,noticeError=false;
     juce::String outputState{"OUTPUT DISARMED"},noticeText{"Native FIELD - setup and unmigrated tools available"};
 };

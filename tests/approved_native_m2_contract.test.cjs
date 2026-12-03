@@ -3824,7 +3824,7 @@ test("native Windows operator can explicitly patch first physical input, arm and
  const main=read("src/Main.cpp");
  const engine=read("src/LiveAudioEngine.h");
  assert.match(js,/AUDIO \/ SAFETY/);
- assert.match(js,/function openNativeAudioIO\(trigger=null,startup=false\)/);
+ assert.match(js,/function openNativeAudioIO\(trigger=null,startup=false,recovery=false\)/);
  assert.match(js,/action:"audioDeviceInventory"/);
  assert.match(read("web/approved-device-view-model.js"),/action:"audioDeviceApply"/);
  assert.match(js,/backend\.emitEvent\("arMixAction",begun\.request\)/);
@@ -9565,7 +9565,7 @@ test("SonKu preset stays stable through live speaker SET/ACK readback, but fails
  state.drag=null;state.renderPresetPicker({renderMode:9});
  assert.equal(picker.value,"CUSTOM");assert.equal(writes,1);
  state.pending={holdOrbitPhase:true};state.renderPresetPicker({renderMode:9});
- assert.equal(picker.disabled,false,"transport hold must not flicker the preset control");
+ assert.equal(picker.disabled,false,"transport hold must not flicker the preset control");assert.equal(writes,1);
  const listeners={};state.root={addEventListener:(type,fn,opts)=>{assert.equal(opts.capture,true);listeners[type]=fn;}};
  const fenceStart=source.indexOf('for(const type of ["pointerdown","pointermove","pointerup","click","dblclick","keydown","keyup","wheel","input"])');
  const fenceEnd=source.indexOf('$("skPreset").addEventListener("change"',fenceStart);

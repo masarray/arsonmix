@@ -70,6 +70,18 @@ int runBankProbe(int argc,char** argv){
         check(!compatibility.isVisible()&&host.nativeSurface().isVisible(),"return to native");
         check(stopped==1,"panic callback independent of renderer");
     }
+    {
+        const auto inventory=juce::JSON::parse(R"JSON({"driverReadbackStale":false,"active":{"driverReadbackStale":false,"deviceGeneration":42,"open":true,"backend":"ASIO","captureDevice":"A","playbackDevice":"A","enabledInputs":[0,3],"enabledOutputs":[2,3]},"types":[{"name":"ASIO","separate":false,"inputs":["A","B"],"outputs":["A","B"]}]})JSON");
+        const auto same=nativeDeviceRequest(inventory,"ASIO","A","A",48000,256,"native-io-test");
+        check(same.isObject()&&same.getProperty("expectedDeviceGeneration",{})==juce::var(42),"native I/O exact generation");
+        const auto config=same.getProperty("config",{});
+        check(config.getProperty("enabledInputs",{}).getArray()->size()==2&&config.getProperty("enabledOutputs",{}).getArray()->getReference(0)==juce::var(2),"native I/O preserves inspected pins");
+        check(!nativeDeviceRequest(inventory,"ASIO","A","B",48000,256,"bad").isObject(),"duplex mismatch rejected");
+        const auto next=nativeDeviceRequest(inventory,"ASIO","B","B",48000,256,"new");
+        check(next.isObject()&&next.getProperty("config",{}).getProperty("sampleRate",{})==juce::var(0.)&&next.getProperty("config",{}).getProperty("enabledOutputs",{}).getArray()->isEmpty(),"new endpoint uses driver defaults");
+        auto stale=inventory.clone();stale.getDynamicObject()->setProperty("driverReadbackStale",true);
+        check(!nativeDeviceRequest(stale,"ASIO","A","A",48000,256,"stale").isObject(),"stalled driver cannot admit Apply");
+    }
     check(p->globalFxBypassed==false&&p->allows(*p->find(p->main),"FX_RACK_POWER"),"canonical MAIN FX power admission");
     check(fxPowerFace(false,false,false)==FxPowerFace::on&&fxPowerFace(false,true,false)==FxPowerFace::rackOff&&fxPowerFace(true,false,false)==FxPowerFace::rackOff&&fxPowerFace(false,false,true)==FxPowerFace::off&&fxPowerFace({},false,false)==FxPowerFace::unknown,"effective power state distinct from local slot preference");
     check(p->main==UINT64_MAX&&p->channels[0].id==9007199254740993ULL,"uint64 identity");
