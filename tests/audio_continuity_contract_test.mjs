@@ -1130,12 +1130,14 @@ test('logical external NONE uses one existing PCM target and never requires glob
  }
 });
 
-test('logical output UI exposes live external clear only and revalidates confirmation',()=>{
+test('logical output UI exposes live definitions and external clear; physical edits revalidate confirmation',()=>{
  const ui=read('web/approved-native-bridge.js').split('function renderLogicalOutputs(')[1].split('function settleIoDefaults(')[0];
  assert.match(ui,/operation==="CLEAR"&&[\s\S]*?r\.role==="EXTERNAL"/);
  assert.match(ui,/channel\.disabled=pending/);
  assert.match(ui,/buttons\.CLEAR\.disabled=pending\|\|\(!muted\(next\)&&!externalClear\(next,"CLEAR"\)\)/);
- assert.match(ui,/\(muted\(hardware\)\|\|externalClear\(hardware,operation\)\)/);
+ assert.match(ui,/\(definitionOnly\(operation\)\|\|muted\(hardware\)\|\|externalClear\(hardware,operation\)\)/);
+ assert.match(ui,/buttons\.RENAME\.disabled=pending\|\|!p/);
+ assert.match(ui,/buttons\.BIND\.disabled=locked/);
  assert.match(ui,/if\(before!==draft\(\)\|\|!current\(\)\)return/);
  assert.match(ui,/disconnect\?"Clear output":"Apply output"/);
 });
@@ -1398,4 +1400,17 @@ test('isolated worker restart circuit and UI fault evidence stay owner-local',()
  assert.match(lab,/runtimeFaulted\|\|isolated->runtimeUnavailableForControl\(\)/);
  assert.match(lab,/workerRecoveryExhausted/);
  assert.doesNotMatch(recovery,/setOutputMuted|setMonitorEnabled|Thread::sleep/);
+});
+
+// Definition edits must not enter hardware or render admission.
+test('logical output definitions precede mute and device inventory and preserve graph',()=>{
+ const engine=read('src/LiveAudioEngine.h');
+ const lab=read('src/LiveDryRoutingLab.h');
+ const host=engine.split('NativeBusResult editNativeLogicalOutput(')[1].split('NativeBusResult editNativeLogicalInput(')[0];
+ const definition=host.indexOf('editNativeLogicalOutputDefinition(');
+ assert.ok(definition>=0&&definition<host.indexOf('if(!allOutputsDisarmed()')&&definition<host.indexOf('JuceActivePortSnapshot'));
+ const path=lab.split('NativeBusResult editNativeLogicalOutputDefinition(')[1].split('NativeBusResult clearExternalLogicalOutput(')[0];
+ assert.match(path,/P\.editDefinition|P::editDefinition/);
+ assert.match(path,/\+\+logicalOutputRevision_/);
+ assert.doesNotMatch(path,/nativePublisher_\.commit|setExternalOutput\(|setOutputMuted\(|JuceActivePortSnapshot|RealtimeRenderPermit|sleep\(/);
 });

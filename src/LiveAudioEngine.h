@@ -3669,8 +3669,16 @@ public:
         if(independent_.active()||!attached_||
            !directFence_.permitted()||handoff_.busy()||savedDirectSetup_||savedLiveSetup_||
            routeReconfiguring_.load(std::memory_order_acquire)||fxMovePhase_.load(std::memory_order_acquire)!=0||
-           diagnosticRoute()!=armix::diagnostics::Route::normal||deviceManager_.getCurrentAudioDeviceType()!="ASIO"||
+           diagnosticRoute()!=armix::diagnostics::Route::normal||
            !nativeLogicalEditMatches(ep,rev,roster,logical,true))return fail;
+        using Projection=armix::session::LogicalOutputProjection;
+        // Definitions cannot energize a pin or change a PCM destination.
+        // Use accepted binding provenance; never read the vendor inventory.
+        if(Projection::definitionOnly(edit.operation)){
+            if(!acceptedMixerBinding_||acceptedMixerBinding_->backend!="ASIO")return fail;
+            return dryRoutingLab_.editNativeLogicalOutputDefinition(ep,rev,roster,logical,std::move(edit));
+        }
+        if(deviceManager_.getCurrentAudioDeviceType()!="ASIO")return fail;
         // A confirmed external disconnect cannot energize any pin. Use the
         // same target slot as physical NONE without touching the driver.
         using Op=armix::session::LogicalOutputProjection::Operation;

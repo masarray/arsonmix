@@ -2950,6 +2950,36 @@ public:
         using Role=armix::mixer::ChannelRole;
         return row&&(row->role==Role::input||row->role==Role::group||row->role==Role::fxReturn);
     }
+    // Pure definitions are accepted CONTROL metadata, never an output
+    // authorization. No physical inventory, render permit, graph swap or mute.
+    NativeBusResult editNativeLogicalOutputDefinition(std::uint64_t ep,std::uint64_t rev,
+            std::uint64_t roster,std::uint64_t logical,armix::session::LogicalOutputProjection::Edit edit){
+        using P=armix::session::LogicalOutputProjection;
+        NativeBusResult reply;reply.pcmRevision=nativeAccepted_.pcmRevision;
+        reply.rosterRevision=nativeAccepted_.graph.roster.revision();
+        reply.error="LOGICAL_OUTPUT_DEFINITION_REJECTED";
+        if(!P::definitionOnly(edit.operation)||!channelIdPhysicalPcmActive()||!ready()||
+           !nativeAccepted_.fxOwners||!nativeLogicalEditMatches(ep,rev,roster,logical,true)||
+           logicalOutputRevision_==std::numeric_limits<std::uint64_t>::max())return reply;
+        try{
+            auto registry=logicalOutputs_;
+            if(edit.operation==P::Operation::add){
+                if(edit.port)return reply;
+                for(int i=0;i<8&&!edit.port;++i){
+                    const auto id=static_cast<std::uint64_t>(juce::Random::getSystemRandom().nextInt64());
+                    if(id&&!registry.find(id))edit.port=id;
+                }
+                if(!edit.port)return reply;
+            }
+            if(!P::editDefinition(registry,edit)||!nativeLogicalEditMatches(ep,rev,roster,logical,true))
+                return reply;
+            logicalOutputs_=std::move(registry);
+            ++logicalOutputRevision_;
+            nativeControlDirty_=true;nativeStructureLive_=true;
+            reply.accepted=true;reply.error="";
+            return reply;
+        }catch(...){return reply;}
+    }
     // A logical external CLEAR is a de-authorization, not a new physical
     // binding. Keep the same PCM graph, delays and FX owners; the existing
     // target fade owns the callback transition. Never re-project other ports.
@@ -3003,15 +3033,9 @@ public:
            ep!=epoch()||pins.epoch!=ep||pins.typeName!="ASIO"||!matchesSessionDevice(pins)||
            !nativeAccepted_.matches(nativePublisher_,ep,rev)||rosterRev!=reply.rosterRevision||
            logicalRev!=logicalOutputRevision_||logicalOutputRevision_==std::numeric_limits<std::uint64_t>::max())return reply;
+        if(P::definitionOnly(edit.operation))
+            return editNativeLogicalOutputDefinition(ep,rev,rosterRev,logicalRev,std::move(edit));
         try{
-            if(edit.operation==P::Operation::add){
-                if(edit.port)return reply;
-                for(int i=0;i<8&&!edit.port;++i){
-                    const auto id=static_cast<std::uint64_t>(juce::Random::getSystemRandom().nextInt64());
-                    if(id&&!logicalOutputs_.find(id))edit.port=id;
-                }
-                if(!edit.port)return reply;
-            }
             std::vector<R::Pin> outputPins;
             outputPins.reserve(static_cast<std::size_t>(pins.outputCount));
             for(int i=0;i<pins.outputCount;++i){

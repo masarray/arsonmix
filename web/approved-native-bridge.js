@@ -3519,7 +3519,7 @@
     const summary=document.createElement("summary");summary.textContent="Session logical outputs";
     bindLogicalDisclosure(section,summary,logicalOutEditorOpen,open=>{logicalOutEditorOpen=open;});
     const hint=document.createElement("span");hint.className="armix-device-note";
-    hint.textContent="External assignments can be cleared live. Mute MAIN and STREAM for other changes; MAIN/MONITOR aliases must match their verified physical pair.";
+    hint.textContent="Add or rename ports, or remove unused ports, live. External assignments can be cleared live. Mute MAIN and STREAM for binding changes; MAIN/MONITOR aliases must match their verified physical pair.";
     const port=document.createElement("select");port.setAttribute("aria-label","Logical output port");
     port.append(new Option("New logical output",""));
     for(const p of data.ports){
@@ -3549,16 +3549,16 @@
     const selected=()=>data.ports.find(p=>p.id===port.value);
     const used=()=>data.references.some(r=>r.portId===port.value);
     const muted=snapshot=>snapshot.raw?.operatorOutputMuted===true&&snapshot.device?.outputArmed===false&&snapshot.raw?.physicalBusSecondaryArmed===false;
+    const definitionOnly=operation=>["ADD","RENAME","REMOVE"].includes(operation);
     const externalClear=(snapshot,operation)=>operation==="CLEAR"&&
       snapshot.raw?.logicalOutputRegistry?.references?.some(r=>r.channelId===channel.value&&r.role==="EXTERNAL");
     const update=()=>{
       const p=selected(),pending=busy||!!logicalIoPending,locked=pending||!muted(next);
-      for(const el of [port,name,pair])el.disabled=locked;
-      // A channel can be selected for a de-authorization even while armed.
-      channel.disabled=pending;
-      buttons.ADD.disabled=locked||!!p||!name.value.trim();
-      buttons.RENAME.disabled=locked||!p||!name.value.trim();
-      buttons.REMOVE.disabled=locked||!p||used();
+      for(const el of [port,name,channel])el.disabled=pending;
+      pair.disabled=locked;
+      buttons.ADD.disabled=pending||!!p||!name.value.trim();
+      buttons.RENAME.disabled=pending||!p||!name.value.trim();
+      buttons.REMOVE.disabled=pending||!p||used();
       buttons.BIND.disabled=locked||!p||!pairs.some(q=>String(q.l.port)===pair.value);
       buttons.UNBIND.disabled=locked||!p||!p.bound||data.references.some(r=>r.portId===p.id&&r.role!=="EXTERNAL");
       buttons.ASSIGN.disabled=locked||!p||!channel.value;
@@ -3578,7 +3578,7 @@
          hardware.device.epoch===next.device.epoch&&hardware.hardwareConfiguration===next.hardwareConfiguration&&
          hardware.graph?.revision===model.revision&&hardware.graph?.rosterRevision===model.roster&&
          hardware.raw?.logicalOutputRegistry?.revision===data.revision&&
-         (muted(hardware)||externalClear(hardware,operation));
+         (definitionOnly(operation)||muted(hardware)||externalClear(hardware,operation));
       if(buttons[operation].disabled||!current())return;
       const confirmed=["BIND","UNBIND","ASSIGN","CLEAR"].includes(operation);
       const draft=()=>JSON.stringify([port.value,channel.value,name.value,pair.value]);

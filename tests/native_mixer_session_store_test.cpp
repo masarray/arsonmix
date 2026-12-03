@@ -2439,8 +2439,33 @@ static void verifyLogicalOutputNativePcm(){
     auto state=mixer.nativeBusStatus();std::uint64_t revision=0,roster=0;
     assert(parseDecimal(state.getProperty("graphRevision",{}),revision));
     assert(parseDecimal(state.getProperty("rosterRevision",{}),roster));
+    // Live metadata transaction: same graph, same physical destinations,
+    // no device inventory or render gate is even passed to this entry point.
+    const auto beforeDefinition=mixer.logicalOutputRevision();
+    const float mainBefore=buffers[0].back(),ampBefore=buffers[2].back();
+    P::Edit rename;rename.operation=P::Operation::rename;rename.port=port;rename.name="Stage amp renamed";
+    auto meta=mixer.editNativeLogicalOutputDefinition(pins.epoch,revision,roster,beforeDefinition,rename);
+    assert(meta.accepted&&meta.pcmRevision==revision&&meta.rosterRevision==roster);
+    assert(mixer.logicalOutputRevision()==beforeDefinition+1);
+    assert(!mixer.editNativeLogicalOutputDefinition(pins.epoch,revision,roster,beforeDefinition,rename).accepted);
+    P::Edit remove;remove.operation=P::Operation::remove;remove.port=port;
+    assert(!mixer.editNativeLogicalOutputDefinition(pins.epoch,revision,roster,mixer.logicalOutputRevision(),remove).accepted);
+    P::Edit add;add.operation=P::Operation::add;add.name="Unused output";
+    assert(mixer.editNativeLogicalOutputDefinition(pins.epoch,revision,roster,mixer.logicalOutputRevision(),add).accepted);
+    render();
+    assert(std::abs(buffers[0].back()-mainBefore)<1.e-5f&&std::abs(buffers[2].back()-ampBefore)<1.e-5f);
+    MixerSessionDocument metadata;
+    assert(mixer.captureLiveMixerControls(metadata).isEmpty());
+    assert(metadata.logicalOutputs.find(port)->name=="Stage amp renamed");
+    assert(metadata.logicalOutputs.find(port)->binding->left==2&&metadata.logicalOutputs.assignedPort(16)==port);
+    const auto unused=std::find_if(metadata.logicalOutputs.ports().begin(),metadata.logicalOutputs.ports().end(),
+        [](const auto& p){return p.name=="Unused output";});
+    assert(unused!=metadata.logicalOutputs.ports().end()&&!unused->binding);
+    remove.port=unused->id;
+    assert(mixer.editNativeLogicalOutputDefinition(pins.epoch,revision,roster,mixer.logicalOutputRevision(),remove).accepted);
     const auto logical=mixer.logicalOutputRevision();
     P::Edit e;e.port=port;e.operation=P::Operation::bind;e.confirmed=true;
+    assert(!mixer.editNativeLogicalOutputDefinition(pins.epoch,revision,roster,logical,e).accepted);
     e.binding={{"ASIO","Verified ASIO"},4,5,"Spare L","Spare R"};
     assert(!mixer.editNativeLogicalOutput(pins.epoch,revision,roster,logical,e,pins,false).accepted);
     auto changed=mixer.editNativeLogicalOutput(pins.epoch,revision,roster,logical,e,pins,true);
