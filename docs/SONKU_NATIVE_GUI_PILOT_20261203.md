@@ -8,7 +8,7 @@ makes a provisional cyan foreground cutout once for depth occlusion.
 
 ## Activation
 
-The independent pilot branch builds with `ARMIX_SONKU_NATIVE_GUI_PILOT=ON` and defaults to native JUCE. Set `ARSONMIX_SONKU_NATIVE_GUI=0` before launch for the explicit same-EXE WebView comparison. The accepted live FX Rack identity dispatches directly to JUCE; native rejection has no automatic WebView fallback. Offline/retained and legacy DSP modes are not migrated. This branch is draft and independent of canonical WebView release #1034.
+The independent pilot branch builds with `ARMIX_SONKU_NATIVE_GUI_PILOT=ON` and defaults to native JUCE. Set `ARSONMIX_SONKU_NATIVE_GUI=0` before launch for the explicit same-EXE WebView comparison. The accepted live FX Rack identity dispatches directly to JUCE; native rejection has no automatic WebView fallback. Offline/retained editing remains unmigrated. Saved live legacy modes open without changing audio; unsupported controls are disabled, and current spatial sound is an explicit dropdown upgrade through the canonical SET/ACK path. Legacy runtime qualification remains required. This branch is draft and independent of canonical WebView release #1034.
 
 Small/Large use the existing 898×535 faceplate and approved header artwork, with Large 100% and Small 80% nominal logical scale, reduced further only to fit the current display work area. The size toggle does not touch DSP or edit ACK state. Windows DPI/interaction verification is still required.
 
@@ -22,5 +22,5 @@ Small/Large use the existing 898×535 faceplate and approved header artwork, wit
   live gestures, drag, bypass, rack mutation, graph revision, device rebind,
   reopen, minimize and stale target recovery. Compare actual screenshot.
 - Verify correct occlusion, gold-cap needle calibration, and source-asset quality
-  at 100/150/200% DPI. Small/Large controls are implemented but Windows DPI/resize unqualified; exact listener alpha and native offline/legacy parity remain open.
+  at 100/150/200% DPI. Small/Large controls are implemented but Windows DPI/resize unqualified; exact listener alpha and native offline parity remain open; live legacy compatibility is implemented but not runtime-qualified.
 - No merge/release or performance claims before test evidence.

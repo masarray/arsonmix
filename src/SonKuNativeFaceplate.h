@@ -295,6 +295,9 @@ public:
         const char* presets[]={"ORBIT STAGE - DEFAULT","SIGNATURE - IMMERSIVE","LARGE STUDIO - LIVE",
                                "WIDE - STATIC","DEEP - STATIC","ORBIT"};
         for(int i=0;i<6;++i)preset_.addItem(presets[i],i+2);
+        preset_.addSeparator();
+        preset_.addItem("USE CURRENT SPATIAL SOUND",8);
+        preset_.setItemEnabled(8,false);
         preset_.setSelectedId(1,juce::dontSendNotification);
         preset_.onChange=[this]{applyPreset(preset_.getSelectedId());};
         addAndMakeVisible(preset_);
@@ -323,9 +326,9 @@ public:
     }
     ~SonKuNativeFaceplate() override {stopTimer();setLookAndFeel(nullptr);}
     bool ready() const {return stage_.ready()&&chassis_.isValid();}
-    void setSmallMode(bool small){
-        small_.setToggleState(small,juce::dontSendNotification);
-        large_.setToggleState(!small,juce::dontSendNotification);
+    void setSmallMode(bool compactMode){
+        small_.setToggleState(compactMode,juce::dontSendNotification);
+        large_.setToggleState(!compactMode,juce::dontSendNotification);
     }
     void activate(){
         if(isTimerRunning())return;
@@ -469,6 +472,7 @@ private:
         }return 1;
     }
     void applyPreset(int id){
+        if(id==8){upgradeLegacy();return;}
         if(id<2||id>7||state_.busy||pending_.isNotEmpty()||!has(state_.settings,"sceneVoicing")||
            sonkuNumber(state_.settings,"renderMode")!=9)return;
         const auto q=factory_[id-2];
@@ -479,6 +483,30 @@ private:
         o->setProperty("sourceDistanceMeters",q.distance);o->setProperty("roomAmount",q.room);
         o->setProperty("ambience",q.ambience);o->setProperty("sceneVoicing",q.voicing);
         o->setProperty("musicCompatibleLowFrequency",false);fit(next);send(next,false);
+    }
+    // Restored audio is never upgraded on open. Explicit operator action
+    // follows the established WebView migration transaction and native ACK.
+    static bool canUpgradeLegacy(const juce::var& s){
+        return has(s,"renderMode")&&has(s,"sceneVoicing")&&
+               has(s,"musicCompatibleLowFrequency")&&sonkuNumber(s,"renderMode")!=9;
+    }
+    void upgradeLegacy(){
+        if(!state_.valid||state_.busy||pending_.isNotEmpty()||!canUpgradeLegacy(state_.settings))return;
+        const auto& s=state_.settings;
+        auto next=copySettings(s);auto* o=next.getDynamicObject();
+        const auto same=[&](const char* key,double v){return std::abs(sonkuNumber(s,key)-v)<.001;};
+        const bool factoryLegacy=sonkuNumber(s,"renderMode")==0&&sonkuNumber(s,"spacePreset")==0&&
+            same("startAzimuthDegrees",0)&&bool(s.getProperty("moving",false))&&
+            same("stereoSpreadDegrees",60)&&same("outputTrim",.75)&&same("roomAmount",.55)&&
+            same("ambience",.30)&&same("sourceDistanceMeters",1.6);
+        o->setProperty("renderMode",9);o->setProperty("musicCompatibleLowFrequency",false);
+        if(factoryLegacy){
+            o->setProperty("moving",false);o->setProperty("stereoSpreadDegrees",82.0);
+            o->setProperty("outputTrim",1.0);o->setProperty("spacePreset",3);
+            o->setProperty("sourceDistanceMeters",1.6);o->setProperty("roomAmount",.78);
+            o->setProperty("ambience",.33);
+        }
+        send(next,false);
     }
     void updateValue(std::size_t i,double v){
         juce::String t(v,i==0||i==3||i==4||i==5||i==6?1:0);
@@ -532,14 +560,21 @@ private:
         powerButton_.setButtonText(state_.rackOff?"--":state_.bypassed?"OFF":"ON");
         powerButton_.setEnabled(state_.valid&&!state_.rackOff&&!state_.busy);
         motion_.setEnabled(editable&&pending_.isEmpty());direction_.setEnabled(editable&&pending_.isEmpty());
-        preset_.setEnabled(editable&&pending_.isEmpty()&&has(s,"sceneVoicing")&&mode==9);
+        const bool factoryAvailable=has(s,"sceneVoicing")&&mode==9;
+        const bool upgradeAvailable=canUpgradeLegacy(s);
+        for(int id=2;id<=7;++id)preset_.setItemEnabled(id,factoryAvailable);
+        preset_.setItemEnabled(8,upgradeAvailable);
+        preset_.setEnabled(editable&&pending_.isEmpty()&&(factoryAvailable||upgradeAvailable));
+        labels_[1].setText(mode==0?"SPREAD":"SPEAKER ANGLE",juce::dontSendNotification);
         if(pending_.isEmpty())preset_.setSelectedId(matchPreset(s),juce::dontSendNotification);
         for(int i=0;i<4;++i){rooms_[i].setEnabled(editable&&pending_.isEmpty());rooms_[i].setToggleState(i==room,juce::dontSendNotification);}
         for(std::size_t i=0;i<sliders_.size();++i){
             auto& slider=sliders_[i];
-            const bool supported=has(s,keys_[i])&&(i!=2||mode!=0)&&(i!=4||room!=0);
+            const bool supported=has(s,keys_[i])&&(i!=2||mode!=0)&&
+                ((i!=4&&i!=7&&i!=8)||room!=0)&&(i!=6||mode>=7);
             slider.setEnabled(editable&&supported&&(pending_.isEmpty()||static_cast<int>(i)==drag_));
             if(!state_.valid||static_cast<int>(i)==drag_||!pending_.isEmpty())continue;
+            if(!has(s,keys_[i])){values_[i].setText("--",juce::dontSendNotification);continue;}
             auto v=sonkuNumber(s,keys_[i],defaults_[i]);
             if(i==3)v=juce::jmax(-24.,20.*std::log10(juce::jmax(.00001,v)));
             if(i>=7)v*=100;
@@ -606,7 +641,7 @@ public:
         : juce::DocumentWindow("8D-SonKu - JUCE SVG/PNG",sonkuColour(0x292d2a),0),mixer_(mixer) {
         setUsingNativeTitleBar(false);setTitleBarHeight(0);setResizable(false,false);
         auto content=std::make_unique<ScaledContent>(std::move(read),std::move(submit),std::move(power),
-            [this]{closeButtonPressed();},[this](bool small){setSizeMode(small);});
+            [this]{closeButtonPressed();},[this](bool compactMode){setSizeMode(compactMode);});
         editor_=&content->editor;
         setContentOwned(content.release(),true);
         centreWithSize(SonKuNativeFaceplate::designWidth,SonKuNativeFaceplate::designHeight);
@@ -656,8 +691,8 @@ private:
         }
         SonKuNativeFaceplate editor;
     };
-    void setSizeMode(bool small){
-        smallMode_=small;editor_->setSmallMode(small);fitSizeToDisplay();
+    void setSizeMode(bool compactMode){
+        smallMode_=compactMode;editor_->setSmallMode(compactMode);fitSizeToDisplay();
     }
     void fitSizeToDisplay(){
         const auto& displays=juce::Desktop::getInstance().getDisplays();

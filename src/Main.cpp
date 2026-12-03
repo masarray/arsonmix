@@ -5997,8 +5997,8 @@ private:
         auto first=readNativeSonKuPilot(channel,instance,epoch,req.slot);
         if(!first.valid||first.context.getProperty("graphRevision",{}).toString()!=req.rawRevision.toString())
             return receipt(false,"STALE_OR_UNAVAILABLE_TARGET");
-        if(armix::ui::sonkuNumber(first.settings,"renderMode")!=9)
-            return receipt(false,"LEGACY_DSP_MODE_NOT_SUPPORTED");
+        // Preserve the restored DSP mode. Legacy upgrade is an explicit
+        // editor command through the existing validated SET/ACK path.
         if(sonkuNativeWindow_&&sonkuNativeChannel_==channel&&sonkuNativeInstance_==instance&&
            sonkuNativeEpoch_==epoch&&sonkuNativeSlot_==req.slot) {
             const bool ok=sonkuNativeWindow_->present();

@@ -29,7 +29,10 @@ assert 'reply.renderer==="JUCE_SVG_PNG"' in bridge and 'ack->setProperty("render
 assert "nativeSonKuEditorOpen" not in js and "nativePilotOpen" not in js
 assert "const auto limit=std::abs(speed)*.2*dt" in h
 assert "juce::jlimit(-limit,limit,correction)" in h
-assert "LEGACY_DSP_MODE_NOT_SUPPORTED" in main
+assert "LEGACY_DSP_MODE_NOT_SUPPORTED" not in main
+assert "void upgradeLegacy()" in h and 'o->setProperty("renderMode",9)' in h
+assert 'preset_.setItemEnabled(8,upgradeAvailable)' in h
+assert '((i!=4&&i!=7&&i!=8)||room!=0)' in h
 assert bridge.index("requestSonKuNativeEditor(view,editor)") < bridge.index("const host=window[surface.windowKey]")
 # Native preset constants must not silently drift from the established web table.
 import re
@@ -74,7 +77,7 @@ assert "clipRegionIntersects" in h and "controlChanged" in h
 assert "stage_.cancelGesture()" in h and "pending_.clear()" in h
 
 # Win32 headers define legacy near/far macros. Never use them as C++ identifiers.
-assert not re.search(r"\b(?:near|far)\b",h)
+assert not re.search(r"\b(?:near|far|small)\b",h)
 assert "const int backIndex=" in h and "frontIndex=1-backIndex" in h
 
 # Small/Large use the approved header atlas, a single logical faceplate and
@@ -84,5 +87,5 @@ assert 'small_.setBounds(732,7,48,24)' in h and 'large_.setBounds(783,7,46,24)' 
 assert 'std::array<std::array<juce::Image,5>,4>' in h
 assert 'class ScaledContent final' in h and 'editor.setTransform(juce::AffineTransform::scale(scale))' in h
 assert 'setContentComponentSize(w,h)' in h and 'getEventRelativeTo(editor_)' in h
-assert 'small_.setToggleState(small,juce::dontSendNotification)' in h
+assert 'small_.setToggleState(compactMode,juce::dontSendNotification)' in h
 print('SonKu Small/Large native presentation source contract PASS (not Windows DPI qualification)')
