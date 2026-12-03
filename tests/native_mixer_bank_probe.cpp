@@ -10,7 +10,7 @@ using namespace armix::native_mixer;
 static void check(bool ok,const char* message){if(!ok){std::cerr<<message<<"\n";std::exit(1);}}
 int runBankProbe(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
-    const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"inserts":[{"name":"Parametric EQ"}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
+    const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"inserts":[{"name":"Parametric EQ"}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
     auto p=MixerProjection::read(snapshot);check(p.has_value(),"canonical fixture");
     check(p->main==UINT64_MAX&&p->channels[0].id==9007199254740993ULL,"uint64 identity");
     check(std::abs(p->channels[0].peakL+6.0206f)<.001f,"linear meter conversion");
@@ -23,6 +23,18 @@ int runBankProbe(int argc,char** argv){
     check(!gate.begin(*p,p->main,"SET_FADER",0.,4).isObject(),"MAIN unsupported fenced");
     check(gate.begin(*p,p->channels[0].id,"SET_WIRE_GAIN",-6.,4,p->edges[0].id).isObject(),"SOF edge intent");
     p->epoch++;gate.observe(*p,5);check(!gate.pending,"epoch fence");
+    auto edge=p->edges.front();auto remove=gate.begin(*p,edge.from,"WIRE_REMOVE",{},6,edge.id);
+    check(remove.isObject()&&remove.getProperty("operation","").toString()=="APPLY_WIRE_TRANSACTION","wire transaction translation");
+    check(remove.getProperty("payload",{}).getProperty("changes",{})[0].getProperty("edgeId","").toString()==decimalText(edge.id),"exact remove identity");
+    auto receipt=std::make_unique<juce::DynamicObject>();receipt->setProperty("requestId",remove.getProperty("requestId",{}));receipt->setProperty("status","ACCEPTED");receipt->setProperty("deviceEpoch",decimalText(p->epoch));receipt->setProperty("graphRevision","26");receipt->setProperty("rosterRevision","10");
+    check(gate.acceptAck(juce::var(receipt.release())),"topology ACK");
+    p->revision=26;p->roster=10;gate.observe(*p,7);check(gate.pending.has_value(),"wire still present");
+    p->edges.clear();gate.observe(*p,8);check(!gate.pending&&gate.status=="Accepted","accepted remove readback");
+    check(gate.begin(*p,edge.from,"WIRE_CONNECT",decimalText(edge.to),9).isObject(),"connect intent");
+    gate.invalidate();check(!gate.begin(*p,edge.from,"WIRE_CONNECT",decimalText(p->main),10).isObject(),"no decorative MAIN wire");
+    p->edges.push_back(edge);
+    check(gate.begin(*p,edge.from,"SET_SEND_ENABLED",false,11,edge.id).isObject(),"send OFF does not delete wire");
+    gate.invalidate();
     NativeMixerBank bank;bank.setBounds(0,0,626,866);bank.acceptSnapshot(snapshot);
     check(bank.visibleStrips()==3,"bank and MAIN");
     if(argc>1){

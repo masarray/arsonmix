@@ -45,6 +45,7 @@ public:
         mute.setIntentAvailable(!busy&&p.allows(c,"SET_MUTE"));solo.setIntentAvailable(!busy&&p.allows(c,"SET_SOLO"));
         if(changed)repaint();
     }
+    std::function<void(std::uint64_t)> onWireMenu;
     std::uint64_t identity()const noexcept{return channel.id;}
     juce::Colour accent()const {
         if(channel.color.isNotEmpty())return juce::Colour::fromString("ff"+channel.color.substring(1));
@@ -101,6 +102,9 @@ public:
     }
     juce::Point<float> jack(bool out)const {auto b=row(Row::wire);return {float(getWidth()/2+(out?9:-9)),float(b.getY()+15)};}
     void mouseDown(const juce::MouseEvent& e)override{
+        if(e.mods.isPopupMenu()&&fold.wire&&row(Row::wire).contains(e.getPosition())){
+            if(onWireMenu)onWireMenu(channel.id);return;
+        }
         if(!e.mods.isLeftButtonDown())return;
         selectChannel(channel.id);
         if(panEnabled&&row(Row::pan).contains(e.getPosition())){drag=Drag::pan;draft=channel.pan;}
@@ -158,6 +162,7 @@ public:
                 selection=e.from;selectedEdge=id;sof=0;rebind();return;
             }
         };
+        layer.onMenu=[this](auto edge){showEdgeMenu(edge);};
         addAndMakeVisible(layer);layer.setAlwaysOnTop(true);
         setOpaque(true);
     }
@@ -165,12 +170,19 @@ public:
     std::function<void(juce::var)> onIntent;
     void acceptSnapshot(const juce::var& s){
         auto p=MixerProjection::read(s);
-        if(!p){projection={};gate.invalidate();selection=0;rebind();return;}
-        if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||projection.roster!=p->roster){selection=0;page=0;sof=0;selectedEdge=0;}
+        if(!p){projection={};gate.invalidate();selection=sof=selectedEdge=0;rebind();return;}
+        const auto pending=gate.pending;
+        const auto removed=pending&&pending->op=="WIRE_REMOVE"?layer.visualFor(pending->edge):std::nullopt;
+        if(projection.epoch!=p->epoch||projection.workspace!=p->workspace||(selection&&!p->find(selection))){selection=0;page=0;sof=0;selectedEdge=0;}
         gate.observe(*p,now());
+        const bool completed=pending&&!gate.pending&&gate.status=="Accepted";
         projection=std::move(*p);
         if(selectedEdge&&!std::any_of(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.id==selectedEdge&&!e.primary;})){selectedEdge=0;sof=0;}
         rebind();
+        if(completed&&pending->op=="WIRE_CONNECT"){
+            auto to=decimalId(pending->value);
+            if(to)for(const auto& e:projection.edges)if(e.from==pending->channel&&e.to==*to&&!e.primary){layer.beginAcceptedImpact(e.id);break;}
+        }else if(completed&&removed)layer.beginAcceptedRetraction(*removed,removed->geometry.in);
     }
     bool acceptAck(const juce::var& a){return gate.acceptAck(a);}
     std::size_t visibleStrips()const noexcept{return strips.size();}
@@ -203,6 +215,39 @@ private:
         auto request=gate.begin(projection,id,op,std::move(value),now(),edge);
         if(request.isObject()){rebind();auto callback=onIntent;callback(request);}
     }
+    struct MenuContext {std::uint64_t epoch,revision,roster,workspace;};
+    MenuContext menuContext()const{return {projection.epoch,projection.revision,projection.roster,projection.workspace};}
+    bool matches(MenuContext c)const{return isShowing()&&projection.admitted&&!gate.pending&&c.epoch==projection.epoch&&c.revision==projection.revision&&c.roster==projection.roster&&c.workspace==projection.workspace;}
+    void showConnectMenu(std::uint64_t id){
+        auto* source=projection.find(id);if(!source||gate.pending||!projection.allows(*source,"APPLY_WIRE_TRANSACTION"))return;
+        select(id);juce::PopupMenu menu;std::vector<std::uint64_t> targets;
+        for(const auto& c:projection.channels){
+            if(c.id==id||(c.role!="INPUT"&&c.role!="GROUP"&&c.role!="FX_RETURN"))continue;
+            if(std::any_of(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.from==id&&e.to==c.id;}))continue;
+            targets.push_back(c.id);menu.addItem(int(targets.size()),"Connect to "+c.name);
+        }
+        if(targets.empty())return;
+        auto context=menuContext();juce::Component::SafePointer<NativeMixerBank> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),[safe,context,id,targets=std::move(targets)](int n){
+            if(safe&&safe->matches(context)&&n>0&&std::size_t(n)<=targets.size())safe->send(id,"WIRE_CONNECT",decimalText(targets[std::size_t(n-1)]),0);
+        });
+    }
+    void showEdgeMenu(std::uint64_t id){
+        auto it=std::find_if(projection.edges.begin(),projection.edges.end(),[&](const auto& e){return e.id==id&&!e.primary&&e.enabled;});
+        if(it==projection.edges.end()||gate.pending)return;
+        auto edge=*it;auto* owner=projection.find(edge.from);if(!owner)return;
+        selection=edge.from;selectedEdge=id;sof=0;rebind();
+        juce::PopupMenu menu;const bool topology=projection.allows(*owner,"APPLY_WIRE_TRANSACTION");
+        menu.addItem(1,"Remove WIRE",topology);menu.addItem(2,edge.tap=="PRE_FADER"?"Set POST":"Set PRE",topology);
+        menu.addItem(3,edge.sendEnabled?"Send OFF":"Send ON",projection.allows(*owner,"SET_SEND_ENABLED"));
+        auto context=menuContext();juce::Component::SafePointer<NativeMixerBank> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),[safe,context,edge](int n){
+            if(!safe||!safe->matches(context))return;
+            if(n==1)safe->send(edge.from,"WIRE_REMOVE",{},edge.id);
+            else if(n==2)safe->send(edge.from,"WIRE_TAP",edge.tap=="PRE_FADER"?"POST_FADER":"PRE_FADER",edge.id);
+            else if(n==3)safe->send(edge.from,"SET_SEND_ENABLED",!edge.sendEnabled,edge.id);
+        });
+    }
     void select(std::uint64_t id){if(selection!=id){selection=id;sof=0;selectedEdge=0;rebind();}}
     void rebind(){
         const auto count=normalCount(),cap=capacity();
@@ -214,6 +259,7 @@ private:
         while(strips.size()>visible.size())strips.pop_back();
         while(strips.size()<visible.size()){
             auto s=std::make_unique<NativeMixerStrip>(art,[this](auto id,const auto& op,auto v,auto edge){send(id,op,v,edge);},[this](auto id){select(id);});
+            s->onWireMenu=[this](auto id){showConnectMenu(id);};
             addAndMakeVisible(*s);strips.push_back(std::move(s));
         }
         for(i=0;i<strips.size();++i)strips[i]->bind(projection,*visible[i],gate.pending.has_value(),selection==visible[i]->id,sof);
@@ -239,7 +285,7 @@ private:
                 const auto p=a?a->jack(true):juce::Point<float>{12,float(l.top(Row::wire)+15)};
                 const auto q=b?b->jack(false):juce::Point<float>{float(getWidth()-12),float(l.top(Row::wire)+15)};
                 paths.push_back({e.id,e.from,e.to,false,{{double(p.x+(a?a->getX():0)),double(p.y+32-top)},
-                    {double(q.x+(b?b->getX():0)),double(q.y+32-top)},double(std::max(18,h-22))},a?a->accent():juce::Colour(0xff50a7bb)});
+                    {double(q.x+(b?b->getX():0)),double(q.y+32-top)},double(std::max(18,h-22))},(a?a->accent():juce::Colour(0xff50a7bb)).withMultipliedSaturation(e.sendEnabled?1.f:.25f)});
             }
         }
         layer.setProjection(paths,selection,fold.wire);

@@ -4,6 +4,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -78,7 +79,10 @@ public:
         }
         wires=std::move(next);repaint();return true;
     }
-    std::function<void(std::uint64_t)> onSelect;
+    std::function<void(std::uint64_t)> onSelect,onMenu;
+    std::optional<WireVisual> visualFor(std::uint64_t id)const{
+        auto it=find(id);return it!=wires.end()?std::optional<WireVisual>(it->visual):std::nullopt;
+    }
     std::uint64_t edgeAt(juce::Point<float> at)const noexcept {
         // Reserve the endpoint sockets. Only the middle 88% of the
         // accepted path participates in edge hit testing.
@@ -100,7 +104,10 @@ public:
     }
     bool hitTest(int x,int y)override{return bool(edgeAt({float(x),float(y)}));}
     void mouseDown(const juce::MouseEvent& e)override{
-        if(e.mods.isLeftButtonDown())if(auto edge=edgeAt(e.position);edge&&onSelect)onSelect(edge);
+        if(auto edge=edgeAt(e.position);edge){
+            if(e.mods.isPopupMenu()&&onMenu)onMenu(edge);
+            else if(e.mods.isLeftButtonDown()&&onSelect)onSelect(edge);
+        }
     }
     std::size_t visibleCount() const noexcept {return wires.size();}
     bool animationActive() const noexcept {return mode!=Mode::none;}

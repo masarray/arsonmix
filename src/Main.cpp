@@ -4378,10 +4378,10 @@ private:
         if (consoleSubscribed_ && browser_.loaded){
             const auto snapshot=approvedNativeSnapshot();
             if(midi_.active())midi_.observe(snapshot,engine_,midiActionOptions());
+            browser_.emitEventIfBrowserIsVisible("arMixConsoleSnapshot",snapshot);
 #if defined(ARMIX_NATIVE_MIXER_PILOT)
             if(nativeMixerPilot_)nativeMixerPilot_->snapshot(snapshot);
 #endif
-            browser_.emitEventIfBrowserIsVisible("arMixConsoleSnapshot",snapshot);
         }
     }
     void acceptPortableMidi(const juce::String& id,const juce::var& data){
@@ -17918,10 +17918,10 @@ private:
             const double snapshotStart = timing ? juce::Time::getMillisecondCounterHiRes() : 0.0;
             const auto snapshot=approvedNativeSnapshot(state);
             if(midi_.active())midi_.observe(snapshot,engine_,midiActionOptions());
+            browser_.emitEventIfBrowserIsVisible("arMixConsoleSnapshot",snapshot);
 #if defined(ARMIX_NATIVE_MIXER_PILOT)
             if(nativeMixerPilot_)nativeMixerPilot_->snapshot(snapshot);
 #endif
-            browser_.emitEventIfBrowserIsVisible("arMixConsoleSnapshot",snapshot);
             if (timing)
             {
                 const double elapsed = juce::Time::getMillisecondCounterHiRes() - snapshotStart;
