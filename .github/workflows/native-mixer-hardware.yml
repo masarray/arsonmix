@@ -86,6 +86,8 @@ jobs:
             build-native-hardware/native-mixer-bank.png
             build-native-hardware/native-mixer-full-fx.png
             build-native-hardware/native-mixer-full-gain.png
+            build-native-hardware/native-mixer-rack-detail.png
+            build-native-hardware/native-mixer-catalog-picker.png
             build-native-hardware/native-fader-debug.png
             build-native-hardware/native-fader-backtrace.txt
             build-native-hardware/Testing/Temporary/LastTest.log

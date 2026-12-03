@@ -9,6 +9,42 @@
 
 namespace armix::native_mixer {
 enum class WireGesturePhase {begin,move,end,cancel};
+// Measured assembled /preview/ capture (run 47045746779): 30px row,
+// 32px pitch. Separate vector glyphs from canonical accepted state.
+inline void drawRackPower(juce::Graphics& g,juce::Rectangle<int> hit,FxPowerFace face,bool enabled,bool hover=false,bool pressed=false){
+    const auto colour=face==FxPowerFace::on?juce::Colour(0xff3ce86a):
+        face==FxPowerFace::off?juce::Colour(0xffee6b69):face==FxPowerFace::rackOff?juce::Colour(0xffe7bd76):juce::Colour(0xff84939b);
+    const auto r=hit.toFloat().withSizeKeepingCentre(21.f,21.f);
+    const auto centre=r.getCentre();
+    g.setColour(juce::Colour(pressed?0xff11191a:hover?0xff3a4848:0xff20282a));g.fillEllipse(r);
+    g.setColour(juce::Colour(0xff566064));g.drawEllipse(r.reduced(.6f),1.f);
+    g.setColour(colour.withMultipliedAlpha(enabled?1.f:.55f));
+    juce::Path symbol;symbol.addCentredArc(centre.x,centre.y,6.2f,6.2f,0.f,.72f,juce::MathConstants<float>::twoPi-.72f,true);
+    symbol.startNewSubPath(centre.x,centre.y-8.f);symbol.lineTo(centre.x,centre.y);
+    g.strokePath(symbol,juce::PathStrokeType(1.5f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+    if(face==FxPowerFace::on)g.drawEllipse(r.reduced(2.f),.7f);
+}
+inline void drawRackRemove(juce::Graphics& g,juce::Rectangle<int> hit,bool enabled){
+    const auto r=hit.toFloat().withSizeKeepingCentre(21.f,21.f);
+    g.setColour(juce::Colour(0xff252b2d));g.fillEllipse(r);
+    g.setColour(juce::Colour(0xff51595d));g.drawEllipse(r.reduced(.5f),1.f);
+    g.setColour(juce::Colour(enabled?0xffc5d0d5:0xff66757b));
+    const auto c=r.getCentre();g.drawLine(c.x-3.3f,c.y-3.3f,c.x+3.3f,c.y+3.3f,1.5f);
+    g.drawLine(c.x+3.3f,c.y-3.3f,c.x-3.3f,c.y+3.3f,1.5f);
+}
+class RackPowerKey final:public juce::Button {
+public:
+    RackPowerKey():juce::Button("FX rack power"){setWantsKeyboardFocus(true);setToggleable(true);}
+    void setFace(FxPowerFace next){if(next!=face){face=next;repaint();}}
+private:
+    FxPowerFace face=FxPowerFace::unknown;
+    void paintButton(juce::Graphics& g,bool hover,bool pressed)override{
+        drawRackPower(g,getLocalBounds(),face,isEnabled(),hover,pressed);
+        if(hasKeyboardFocus(false)){
+            g.setColour(juce::Colour(0xfff6ebc9));g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(1),2,1);
+        }
+    }
+};
 // The existing count label becomes a real focusable menu target without
 // changing the approved row material or allocating a component per insert.
 class RackAccessKey final:public juce::Button {
@@ -26,7 +62,7 @@ private:
 class NativeMixerStrip final:public juce::Component {
 public:
     using Submit=std::function<void(std::uint64_t,const juce::String&,juce::var,std::uint64_t,bool)>;
-    static constexpr int fxRowHeight=24,fxRowGap=1,fxPitch=fxRowHeight+fxRowGap;
+    static constexpr int fxRowHeight=30,fxRowGap=2,fxPitch=fxRowHeight+fxRowGap;
     NativeMixerStrip(const HardwareArtwork& a,Submit fn,std::function<void(std::uint64_t)> select):
         art(a),submit(std::move(fn)),selectChannel(std::move(select)),fader(a),
         mute(a,KeyKind::mute,"Mute"),solo(a,KeyKind::solo,"Solo"),pfl(a,KeyKind::pfl,"PFL"){
@@ -38,7 +74,7 @@ public:
         pfl.setIntentAvailable(false);
         rackPower.setTitle("FX rack power");
         rackPower.setToggleable(true);
-        rackPower.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff2f6563));
+        // Accepted face is painted by RackPowerKey, not a generic text button.
         rackPower.onClick = [this] {
             if (channel.rackBypassed) submit(channel.id, "FX_RACK_POWER", !*channel.rackBypassed, 0, true);
         };
@@ -83,15 +119,17 @@ public:
         pfl.setAcceptedFace(p.pflAvailable&&p.pflApplied==c.id?KeyFace::on:KeyFace::off);
         pfl.setIntentAvailable(!busy&&p.allows(c,"SET_PFL"));
         const bool nextAdd=p.allows(c,"LOAD_INSERT")&&c.effects.size()<8;
+        const bool nextRemove=p.allows(c,"REMOVE_INSERT")&&!busy;
         const bool access=p.admitted&&c.known&&c.role!="MONITOR"&&(!c.effects.empty()||nextAdd);
-        const bool availabilityChanged=fxAddAvailable!=nextAdd||rackAccess.isEnabled()!=access;
-        fxAddAvailable=nextAdd;rackAccess.setEnabled(access);
+        const bool availabilityChanged=fxAddAvailable!=nextAdd||fxRemoveAvailable!=nextRemove||rackAccess.isEnabled()!=access||globalBypass!=p.globalFxBypassed;
+        fxAddAvailable=nextAdd;fxRemoveAvailable=nextRemove;globalBypass=p.globalFxBypassed;rackAccess.setEnabled(access);
         if(changed||availabilityChanged){
             rackAccess.setTitle("FX Rack for "+c.name+" · "+juce::String(c.effects.size())+" of 8 slots");
             fxFirst=std::min(fxFirst,rackScrollMax());
         }
         fxPowerAvailable = !busy && p.allows(c, "FX_RACK_POWER");
         rackPower.setEnabled(fxPowerAvailable);
+        rackPower.setFace(fxPowerFace(globalBypass,false,c.rackBypassed));
         rackPower.setToggleState(c.rackBypassed == false, juce::dontSendNotification);
         if(changed||availabilityChanged)repaint();
     }
@@ -122,7 +160,7 @@ public:
         fader.setBounds(row(Row::fader).withTrimmedRight(1));
         const auto effects = row(Row::effects);
         rackPower.setVisible(fold.effects && fold.view == ProcessingView::effects && effects.getHeight() >= 30);
-        rackPower.setBounds(effects.reduced(7, 7).removeFromTop(18).removeFromRight(24));
+        rackPower.setBounds(effects.reduced(7, 4).removeFromTop(24).removeFromRight(24));
         rackAccess.setVisible(fold.effects&&fold.view==ProcessingView::effects&&effects.getHeight()>=30);
         rackAccess.setBounds(effects.reduced(4,3).removeFromTop(27).withTrimmedRight(29).removeFromRight(30));
         fxFirst=std::min(fxFirst,rackScrollMax());
@@ -163,29 +201,32 @@ public:
             juce::Graphics::ScopedSaveState clipped(g);
             g.reduceClipRegion(fx);
             if(fold.view==ProcessingView::effects){
-                g.setColour(juce::Colour(0xff091b25));g.fillRect(fx);
-                g.setColour(juce::Colour(0xff2c4855));g.drawRect(fx,1);
+                g.setColour(juce::Colour(0xff111315));g.fillRect(fx);
+                g.setColour(juce::Colour(0xff495057));g.drawRect(fx,1);
                 auto slots=fxSlotArea();
                 for (std::size_t i=std::size_t(fxFirst);i<channel.effects.size();++i) {
                     if (slots.getHeight() < fxRowHeight) break;
                     const auto& insert=channel.effects[i];
                     auto r = slots.removeFromTop(fxRowHeight);
-                    g.setColour(juce::Colour(insert.bypassed==true?0xff142632:0xff112630));g.fillRect(r);
-                    g.setColour(juce::Colour(0x663f5966));g.drawHorizontalLine(r.getBottom()-1,float(r.getX()),float(r.getRight()));
-                    auto label = r.reduced(5, 0);
-                    const auto power = label.removeFromLeft(18);
-                    if (insert.bypassed) {
-                        g.setColour(*insert.bypassed ? juce::Colour(0xff5d6b71) : juce::Colour(0xff91d0cc));
-                        g.fillEllipse(power.toFloat().withSizeKeepingCentre(6, 6));
-                    }
-                    g.setColour(insert.bypassed == true ? juce::Colour(0xff8b9fa8) : juce::Colour(0xffc4dfd0));
-                    g.drawText(insert.name,label,juce::Justification::centredLeft,true);
+                    art.drawFaderMetal(g,r);g.setColour(juce::Colour(0xff555b60));g.drawRoundedRectangle(r.toFloat().reduced(.5f),2,1);
+                    auto label=r;
+                    const auto power=label.removeFromLeft(25);
+                    const auto remove=label.removeFromRight(25);
+                    const auto face=fxPowerFace(globalBypass,channel.rackBypassed,insert.bypassed);
+                    drawRackPower(g,power,face,fxPowerAvailable&&insert.bypassed.has_value());
+                    drawRackRemove(g,remove,fxRemoveAvailable);
+                    g.setColour(face==FxPowerFace::on?juce::Colour(0xffe1ebee):juce::Colour(0xffa4adb0));
+                    g.drawText(insert.name,label.reduced(2,0),juce::Justification::centredLeft,true);
                     slots.removeFromTop(fxRowGap);
                 }
                 if(channel.effects.size()<8&&slots.getHeight()>=fxRowHeight){
-                    auto r=slots.removeFromTop(fxRowHeight);g.setColour(juce::Colour(0xff10222d));g.fillRect(r);
-                    g.setColour(juce::Colour(0xff495057));g.drawRect(r,1);
-                    g.setColour(juce::Colour(fxAddAvailable?0xff80ccdf:0xff8b979f));g.drawText(fxAddAvailable?"+ Add FX":"FX unavailable",r.reduced(2),juce::Justification::centred,true);
+                    auto r=slots.removeFromTop(fxRowHeight);g.setColour(juce::Colour(0xff1b1e20));g.fillRect(r);
+                    g.setColour(juce::Colour(0xff62696d));
+                    const auto border=r.toFloat().reduced(.5f);const float dash[]={3.f,2.f};
+                    juce::Path outline;outline.addRoundedRectangle(border,2.f);juce::Path dashed;
+                    juce::PathStrokeType(1.f).createDashedStroke(dashed,outline,dash,2);
+                    g.fillPath(dashed);
+                    g.setColour(juce::Colour(fxAddAvailable?0xffa5b7bf:0xff8b979f));g.drawText(fxAddAvailable?"+ Add FX":"FX unavailable",r.reduced(2),juce::Justification::centred,true);
                 }
                 // Thin local scroll position; no extra row or strip height.
                 if(rackScrollMax()>0&&rackCapacity()>0){
@@ -225,14 +266,17 @@ public:
             for (std::size_t i = std::size_t(fxFirst); i < channel.effects.size() && slots.getHeight() >= fxRowHeight; ++i) {
                 auto rowHit = slots.removeFromTop(fxRowHeight);
                 const auto hit = rowHit.removeFromLeft(25);
+                const auto removeHit=rowHit.removeFromRight(25);
                 const auto& insert = channel.effects[i];
-                if ((hit.contains(point)||rowHit.contains(point)) && insert.instance.isNotEmpty()) {
+                if ((hit.contains(point)||rowHit.contains(point)||removeHit.contains(point)) && insert.instance.isNotEmpty()) {
                     const auto id=channel.id;
                     const auto instance=insert.instance;
                     const auto bypassed=insert.bypassed;
                     selectChannel(id);
                     if(!e.mods.isPopupMenu()&&hit.contains(point)){
                         if(fxPowerAvailable&&bypassed)submit(id,"FX_SLOT_POWER",!*bypassed,i,true);
+                    }else if(!e.mods.isPopupMenu()&&removeHit.contains(point)){
+                        if(fxRemoveAvailable)submit(id,"REMOVE_INSERT",instance,i,true);
                     }else if(onFxSlot)onFxSlot(id,i,instance,e.mods.isPopupMenu());
                     return;
                 }
@@ -290,9 +334,10 @@ private:
     enum class Drag{none,pan,gain,wire};Drag drag=Drag::none;
     const HardwareArtwork& art;Submit submit;std::function<void(std::uint64_t)> selectChannel;
     NativeFaderPanel fader;HardwareKey mute,solo,pfl;
-    juce::TextButton rackPower{"FX"};RackAccessKey rackAccess;
+    RackPowerKey rackPower;RackAccessKey rackAccess;
     int fxFirst=0;
-    bool fxPowerAvailable = false, fxAddAvailable = false;
+    bool fxPowerAvailable = false, fxAddAvailable = false, fxRemoveAvailable = false;
+    std::optional<bool> globalBypass;
     ChannelView channel;juce::String outName;Layout layout;FoldState fold;
     bool pflRequested=false;
     bool chosen=false,panEnabled=false,gainEnabled=false,wireGainEnabled=false,armed=false,latched=false;

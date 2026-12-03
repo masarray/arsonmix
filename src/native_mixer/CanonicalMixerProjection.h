@@ -29,6 +29,14 @@ inline float amplitudeDb(const juce::var& v){
     auto n=finiteNumber(v);
     return n&&*n>0?float(std::clamp(20*std::log10(*n),-60.,0.)):-60.f;
 }
+// Separate saved local bypass from the effective global/rack power gate.
+enum class FxPowerFace { unknown,on,off,rackOff };
+inline FxPowerFace fxPowerFace(std::optional<bool> global,std::optional<bool> rack,std::optional<bool> local){
+    if(!global||!rack||!local)return FxPowerFace::unknown;
+    if(*local)return FxPowerFace::off;
+    if(*global||*rack)return FxPowerFace::rackOff;
+    return FxPowerFace::on;
+}
 struct InsertView {
     juce::String name, instance;
     std::optional<bool> bypassed;
@@ -48,6 +56,7 @@ struct EdgeView {std::uint64_t id=0,from=0,to=0;double gain=0;bool primary=false
 struct MixerProjection {
     std::uint64_t epoch=0,revision=0,roster=0,workspace=0,main=0;
     bool admitted=false,mainAvailable=false,pflAvailable=false,pflSettled=false;
+    std::optional<bool> globalFxBypassed;
     std::uint64_t legacyRevision=0,pflRequested=0,pflApplied=0;
     std::unordered_set<std::uint64_t> pflEligible;
     juce::StringArray ops;
@@ -61,10 +70,10 @@ struct MixerProjection {
         if(!admitted||!c.known)return false;
         if(op=="LOAD_INSERT"||op=="MOVE_INSERT"||op=="REMOVE_INSERT")
             return (c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN"||c.role=="MAIN")&&ops.contains(op);
+        if (op == "FX_RACK_POWER" || op == "FX_SLOT_POWER")
+            return c.rackBypassed.has_value() && (c.role == "INPUT" || c.role == "GROUP" || c.role == "FX_RETURN" || c.role=="MAIN");
         if(c.id==main)return mainAvailable&&(op=="SET_FADER"||op=="SET_MUTE");
         if(op=="SET_PFL")return pflAvailable&&pflEligible.count(c.id)!=0;
-        if (op == "FX_RACK_POWER" || op == "FX_SLOT_POWER")
-            return c.rackBypassed.has_value() && (c.role == "INPUT" || c.role == "GROUP" || c.role == "FX_RETURN");
         return (c.role=="INPUT"||c.role=="GROUP"||c.role=="FX_RETURN")&&ops.contains(op);
     }
     static std::optional<MixerProjection> read(const juce::var& s){
@@ -80,6 +89,8 @@ struct MixerProjection {
         p.admitted=caps.getProperty("callbackOwnsChannelIds",{})==juce::var(true)&&
             s.getProperty("retainedOfflineFxPending",false)!=juce::var(true)&&
             s.getProperty("nativeShowBusy",false)!=juce::var(true);
+        const auto global=s.getProperty("globalFxBypassed",{});
+        if(global.isBool())p.globalFxBypassed=bool(global);
         for(const auto& op:*operations.getArray())if(op.isString())p.ops.addIfNotAlreadyThere(op.toString());
         auto telemetry=s.getProperty("telemetry",{});
         // Only matching graph-revision meters are meaningful.

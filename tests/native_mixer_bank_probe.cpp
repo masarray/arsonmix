@@ -10,8 +10,10 @@ using namespace armix::native_mixer;
 static void check(bool ok,const char* message){if(!ok){std::cerr<<message<<"\n";std::exit(1);}}
 int runBankProbe(int argc,char** argv){
     juce::ScopedJuceInitialiser_GUI gui;
-    const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
+    const auto snapshot=juce::JSON::parse(R"JSON({"schemaVersion":6,"workspaceGeneration":"4","globalFxBypassed":false,"device":{"epoch":"91"},"graph":{"revision":"25","rosterRevision":"9","mainChannelId":"18446744073709551615","capabilities":{"callbackOwnsChannelIds":true,"supportedOps":["SET_FADER","SET_MUTE","SET_SOLO","SET_PAN","SET_INPUT_GAIN","SET_WIRE_GAIN","APPLY_WIRE_TRANSACTION","SET_SEND_ENABLED","LOAD_INSERT","MOVE_INSERT","REMOVE_INSERT"]},"channels":[{"id":"9007199254740993","name":"Host","role":"INPUT","processingFormat":"MONO","primaryOutId":"18446744073709551615","source":{"label":"Input 1"},"controls":{"faderDb":0,"pan":0,"mute":false,"solo":false,"inputGainDb":0},"fxRackBypassed":false,"inserts":[{"name":"Parametric EQ","id":"exact-test-lease","catalogId":"armix.eq","bypassed":false}]},{"id":"12","name":"Music","role":"INPUT","processingFormat":"STEREO","primaryOutId":"18446744073709551615","controls":{"faderDb":-6,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]},{"id":"18446744073709551615","name":"Master","role":"MAIN","processingFormat":"STEREO","controls":{"faderDb":0,"pan":0,"mute":false,"solo":false},"fxRackBypassed":false,"inserts":[]}],"edges":[{"edgeId":"9223372036854775808","from":"9007199254740993","to":"12","gainLinear":1,"enabled":true,"sendEnabled":true,"tap":"POST_FADER","primaryOutput":false}]},"telemetry":{"channelMeterGraphRevision":"25","channelMeterRmsPeak":{"9007199254740993":{"peakL":0.5,"peakR":0.5}}}})JSON");
     auto p=MixerProjection::read(snapshot);check(p.has_value(),"canonical fixture");
+    check(p->globalFxBypassed==false&&p->allows(*p->find(p->main),"FX_RACK_POWER"),"canonical MAIN FX power admission");
+    check(fxPowerFace(false,false,false)==FxPowerFace::on&&fxPowerFace(false,true,false)==FxPowerFace::rackOff&&fxPowerFace(true,false,false)==FxPowerFace::rackOff&&fxPowerFace(false,false,true)==FxPowerFace::off&&fxPowerFace({},false,false)==FxPowerFace::unknown,"effective power state distinct from local slot preference");
     check(p->main==UINT64_MAX&&p->channels[0].id==9007199254740993ULL,"uint64 identity");
     check(std::abs(p->channels[0].peakL+6.0206f)<.001f,"linear meter conversion");
     {
@@ -115,6 +117,13 @@ int runBankProbe(int argc,char** argv){
         auto scanning=juce::JSON::parse(juce::JSON::toString(catalog));
         scanning.getDynamicObject()->setProperty("scanning",true);
         check(readFxChoices(scanning).size()==1,"busy scanner does not admit VST3 picker rows");
+        if(argc>1){
+            NativeFxCatalogPicker picker("Add FX · Host",choices,false,[](auto){});
+            auto image=picker.createComponentSnapshot(picker.getLocalBounds(),true,1.f);
+            auto output=juce::File(argv[1]).getSiblingFile("native-mixer-catalog-picker.png");
+            check(!output.exists()||output.deleteFile(),"stale picker capture");
+            juce::FileOutputStream stream(output);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"catalog picker capture");
+        }
         auto rack=*p;rack.ops.add("LOAD_INSERT");rack.ops.add("REMOVE_INSERT");
         FxRackFileIntent file;
         const auto id=rack.channels.front().id;
@@ -227,7 +236,8 @@ int runBankProbe(int argc,char** argv){
         auto rack=*p;auto& row=rack.channels.front();row.effects.clear();
         for(int i=0;i<8;++i)row.effects.push_back({"FX "+juce::String(i+1),"instance-"+juce::String(i+1),false,"armix.eq"});
         HardwareArtwork artwork;
-        NativeMixerStrip strip(artwork,[](auto,auto,auto,auto,auto){},[](auto){});
+        juce::String operation,identity;std::uint64_t actionSlot=99;
+        NativeMixerStrip strip(artwork,[&](auto id,auto op,auto v,auto slot,auto){check(id==row.id,"FX action channel");operation=op;identity=v.toString();actionSlot=slot;},[](auto){});
         const auto layout=solveLayout(610,{true,true,true,ProcessingView::effects},true);
         strip.setVisible(true);strip.setBounds(0,0,149,int(layout.extent()));
         strip.setLayout(layout,{true,true,true,ProcessingView::effects});
@@ -254,6 +264,16 @@ int runBankProbe(int argc,char** argv){
         const juce::Point<float> last{float(area.getX()+45),float(area.getY()+(capacity-1)*NativeMixerStrip::fxPitch+NativeMixerStrip::fxRowHeight/2)};
         strip.mouseDown(event(last,juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
         check(clicked==7,"eighth FX reachable by local scroll");
+        strip.mouseDown(event({float(area.getRight()-10),last.y},juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        check(operation=="REMOVE_INSERT"&&identity==row.effects[7].instance&&actionSlot==7,"remove hit exact eighth insert");
+        strip.mouseDown(event({float(area.getX()+10),last.y},juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier)));
+        check(operation=="FX_SLOT_POWER"&&actionSlot==7,"power hit separate from editor and remove");
+        if(argc>1){
+            auto image=strip.createComponentSnapshot(strip.getLocalBounds(),true,1.f);
+            auto output=juce::File(argv[1]).getSiblingFile("native-mixer-rack-detail.png");
+            check(!output.exists()||output.deleteFile(),"stale rack detail");
+            juce::FileOutputStream stream(output);check(stream.openedOk()&&juce::PNGImageFormat().writeImageToStream(image,stream),"rack detail capture");
+        }
         strip.setLayout(solveLayout(610,{true,false,true,ProcessingView::effects},true),{true,false,true,ProcessingView::effects});
         check(!access->isVisible(),"folded FX access hidden");
     }
