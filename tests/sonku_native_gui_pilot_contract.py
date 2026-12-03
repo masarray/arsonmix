@@ -185,3 +185,14 @@ assert '64.64*halfScale' in stage and 't*t*(3.-2.*t)' in stage
 assert 'sonku_v12_brushed_graphite_jpg' in h and 'sonku_v12_pan_slider_png' in h
 assert 'sonku_v12_fastener_svg' in h and 'geq31_brushed_metal_jpg' not in h
 print("Flagship V12 exact seven asset blobs and native source geometry guard PASS (not actual render)")
+
+# The original 40px thumb must not be cropped by the older 32px component.
+assert 'sliders_[i+4].setBounds(583,y+4,288,40)' in h
+assert 'pos-9,cy-20,18,40' in h
+assert 'screenState_.setBounds(451,46,103,22)' in h
+assert 'chassisArtworkReady_&&fastenerReady_' in h
+for i in range(5):
+    y=235+i*58
+    assert y+4+40<=518
+    if i<4: assert y+4+40<=y+58-14
+print("V12 full thumb containment and asset readiness source guard PASS")

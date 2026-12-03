@@ -465,12 +465,13 @@ public:
         label(channel_,"",juce::Justification::centredRight,10,false);
         label(status_,"READING DSP",juce::Justification::centredLeft,10,true);
         label(az_,"AZ --",juce::Justification::centredRight,10,true);
+        label(screenState_,"UNAVAILABLE",juce::Justification::centredLeft,9,false);
         label(space_,"SPACE",juce::Justification::centredLeft,12,false);
         label(roomSize_,"--",juce::Justification::centred,12,true);
         buildChassis();resized();
     }
     ~SonKuNativeFaceplate() override {stopTimer();setLookAndFeel(nullptr);}
-    bool ready() const {return look_.ready()&&stage_.ready()&&chassis_.isValid();}
+    bool ready() const {return look_.ready()&&stage_.ready()&&chassis_.isValid()&&chassisArtworkReady_&&fastenerReady_;}
     void setSmallMode(bool compactMode){
         small_.setToggleState(compactMode,juce::dontSendNotification);
         large_.setToggleState(!compactMode,juce::dontSendNotification);
@@ -490,7 +491,7 @@ public:
         channel_.setBounds(608,7,113,24);
         small_.setBounds(732,7,48,24);large_.setBounds(783,7,46,24);
         powerButton_.setBounds(839,7,24,24);closeButton_.setBounds(868,7,24,24);
-        az_.setBounds(407,46,144,22);
+        az_.setBounds(367,46,69,22);screenState_.setBounds(451,46,103,22);
         motion_.setBounds(572,76,151,35);direction_.setBounds(731,76,151,35);
         space_.setBounds(584,128,100,30);roomSize_.setBounds(772,130,99,27);
         for(int i=0;i<4;++i)rooms_[i].setBounds(587+71*i,170,69,29);
@@ -501,11 +502,15 @@ public:
         }
         for(int i=0;i<5;++i){
             const int y=235+i*58;
-            labels_[i+4].setBounds(583,y-14,175,21);values_[i+4].setBounds(814,y-13,57,23);
-            sliders_[i+4].setBounds(583,y+10,288,32);
+            labels_[i+4].setBounds(583,y-14,175,18);values_[i+4].setBounds(814,y-17,57,21);
+            sliders_[i+4].setBounds(583,y+4,288,40);
         }
     }
-    void paint(juce::Graphics& g) override {g.drawImageAt(chassis_,0,0);}
+    void paint(juce::Graphics& g) override {
+        g.drawImageAt(chassis_,0,0);
+        g.setColour(state_.valid&&state_.powered?sonkuColour(0x8ad9d3):sonkuColour(0x61686b));
+        g.fillEllipse(440.f,54.f,6.f,6.f);
+    }
 private:
     void label(juce::Label& l,const juce::String& text,juce::Justification align,float size,bool gold) {
         l.setText(text,juce::dontSendNotification);l.setJustificationType(align);l.setFont(juce::FontOptions(size));
@@ -516,6 +521,7 @@ private:
         chassis_=juce::Image(juce::Image::RGB,898,535,true);juce::Graphics g(chassis_);
         g.fillAll(sonkuColour(0x313431));
         auto metal=sonkuArtwork("sonku_v12_brushed_graphite_jpg");
+        chassisArtworkReady_=metal.isValid();
         if(metal.isValid())g.drawImage(metal,{2.f,38.f,894.f,495.f},juce::RectanglePlacement::stretchToFit);
         juce::ColourGradient face(juce::Colour(0x22d4cbb6),0,38,juce::Colour(0x48101315),0,533,false);
         face.addColour(.17,juce::Colour(0x3525272a));face.addColour(.66,juce::Colour(0x3541403d));
@@ -539,13 +545,15 @@ private:
             g.setColour(sonkuColour(0x545950));g.drawRoundedRectangle(static_cast<float>(x),static_cast<float>(y),static_cast<float>(w),static_cast<float>(h),4,1);};
         display(772,130,99,27);
         for(int i=0;i<4;++i)display(84+135*i-39,493,78,25);
-        for(int i=0;i<5;++i)display(814,222+i*58,57,23);
+        for(int i=0;i<5;++i)display(814,218+i*58,57,21);
         int size=0;
         const auto* bytes=BinaryData::getNamedResource("sonku_v12_fastener_svg",size);
         if(bytes&&size>0)if(auto xml=juce::XmlDocument::parse(juce::String::fromUTF8(bytes,size)))
-            if(auto screw=juce::Drawable::createFromSVG(*xml))
+            if(auto screw=juce::Drawable::createFromSVG(*xml)){
+                fastenerReady_=true;
                 for(auto x:{5,882})for(auto y:{42,519})
                     screw->drawWithin(g,{float(x),float(y),11.f,11.f},juce::RectanglePlacement::centred,1.f);
+            }
     }
     static juce::var copySettings(const juce::var& v){
         auto* obj=v.getDynamicObject();auto out=std::make_unique<juce::DynamicObject>();
@@ -729,6 +737,9 @@ private:
         motion_.setToggleState(state_.valid&&bool(s.getProperty("moving",false)),juce::dontSendNotification);
         direction_.setToggleState(state_.valid&&bool(s.getProperty("clockwise",true)),juce::dontSendNotification);
         powerButton_.setToggleState(state_.powered,juce::dontSendNotification);
+        const juce::String screenText=!state_.valid?"UNAVAILABLE":!state_.powered?"BYPASSED":
+            bool(state_.settings.getProperty("moving",false))?"ORBIT ACTIVE":"STATIC";
+        if(screenState_.getText()!=screenText){screenState_.setText(screenText,juce::dontSendNotification);repaint(438,52,10,10);}
         powerButton_.setEnabled(editable&&!state_.rackOff);
         motion_.setEnabled(editable);direction_.setEnabled(editable);
         const bool factoryAvailable=has(s,"sceneVoicing")&&mode==9;
@@ -839,8 +850,9 @@ private:
     std::array<juce::Slider,9> sliders_;std::array<juce::Label,9> labels_,values_;
     std::array<juce::TextButton,4> rooms_;
     juce::TextButton motion_,direction_,powerButton_,closeButton_,small_,large_;
-    juce::ComboBox preset_;juce::Label channel_,status_,az_,space_,roomSize_;
+    juce::ComboBox preset_;juce::Label channel_,status_,az_,space_,roomSize_,screenState_;
     juce::Image chassis_;
+    bool chassisArtworkReady_=false,fastenerReady_=false;
     Read read_;Submit submit_;Power power_;SonKuNativeViewState state_;
     std::deque<Edit> queued_;juce::String pending_;
     int drag_=-1;bool running_=false;double phase_=0,lastRead_=0,lastTick_=0,observedAt_=0;
