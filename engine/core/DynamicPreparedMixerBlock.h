@@ -481,20 +481,48 @@ public:
     // CONTROL only: the caller has already verified the ASIO device epoch,
     // sparse physical pins, exclusive MAIN/MONITOR ownership and graph revision.
     // Target is a callback ordinal, NEVER a physical port number.
+    struct ExternalTarget final {ChannelId channel{};int left=-1,right=-1;};
     bool setExternalOutput(ChannelId id,int left,int right,int outputCount) noexcept {
-        const auto it=controlIndex_.find(id.value);
-        if(it==controlIndex_.end() || outputCount<2 || outputCount>256 ||
-           (left<0 ? right!=-1 :
-             (right<0 || left>=outputCount || right>=outputCount ||
-              left==right)))return false;
-        // Dormant strips already own a preallocated target slot, but no PCM
-        // scratch. Saving a destination must not wake DSP or require a source.
-        const auto role=lanes_[it->second].role;
-        if(role!=ChannelRole::input && role!=ChannelRole::group &&
-           role!=ChannelRole::fxReturn)return false;
-        externalTargets_[it->second].store(
-            encodeExternal(left,right),std::memory_order_release);
+        const ExternalTarget target{id,left,right};
+        return setExternalOutputs({&target,1},outputCount);
+    }
+    // One CONTROL writer. Validate the entire batch before the first store.
+    // A callback overlapping publication keeps its last coherent block plan;
+    // it never waits for this writer or sees half of a shared-port remap.
+    bool setExternalOutputs(std::span<const ExternalTarget> targets,int outputCount) noexcept {
+        if(!externalSequence_||targets.empty()||targets.size()>512||
+           targets.size()>lanes_.size()||outputCount<2||outputCount>256)return false;
+        std::array<std::size_t,512> indices;
+        std::size_t count=0;
+        for(const auto& target:targets){
+            const auto it=controlIndex_.find(target.channel.value);
+            const int l=target.left,r=target.right;
+            if(it==controlIndex_.end()||
+               (l==-1?r!=-1:(l<0||r<0||l>=outputCount||r>=outputCount||l==r)))return false;
+            const auto role=lanes_[it->second].role;
+            if(role!=ChannelRole::input&&role!=ChannelRole::group&&role!=ChannelRole::fxReturn)return false;
+            if(std::find(indices.begin(),indices.begin()+count,it->second)!=indices.begin()+count)return false;
+            indices[count++]=it->second;
+        }
+        const auto sequence=externalSequence_->load(std::memory_order_relaxed);
+        if((sequence&1u)||sequence>std::numeric_limits<std::uint64_t>::max()-2)return false;
+        externalSequence_->store(sequence+1,std::memory_order_release);
+        for(std::size_t i=0;i<count;++i)
+            externalTargets_[indices[i]].store(encodeExternal(targets[i].left,targets[i].right),
+                std::memory_order_release);
+        externalSequence_->store(sequence+2,std::memory_order_release);
         return true;
+    }
+    // AUDIO only. Two preallocated snapshots; no allocation, retry loop or
+    // lock. The steady-state path is a single generation read per block.
+    void snapshotExternalTargets() noexcept {
+        const auto first=externalSequence_->load(std::memory_order_acquire);
+        if((first&1u)||first==externalBlockSequence_)return;
+        for(const auto i:renderOrder_)
+            externalStagedTargets_[i]=externalTargets_[i].load(std::memory_order_acquire);
+        if(first!=externalSequence_->load(std::memory_order_acquire))return;
+        externalBlockTargets_.swap(externalStagedTargets_);
+        externalBlockSequence_=first;
     }
     // Independent installed CONTROL readback. No UI draft can claim LIVE.
     std::pair<int,int> externalOutput(ChannelId id) const noexcept {
@@ -955,6 +983,9 @@ public:
             n.retireGain=o.retireGain;n.retireGoal=o.retireGoal;n.retireStep=o.retireStep;
             n.retireRemaining=o.retireRemaining;n.retireDuration=o.retireDuration;
             sourceFades_[i]=old.sourceFades_[j];externalFades_[i]=old.externalFades_[j];
+            // Retain the last coherent audio plan if the first callback of
+            // this replacement overlaps a new CONTROL batch.
+            externalBlockTargets_[i]=old.externalBlockTargets_[j];
             sourceAppliedTargets_[i].store(old.sourceAppliedTargets_[j].load(std::memory_order_acquire),
                                            std::memory_order_release);
             externalAppliedTargets_[i].store(old.externalAppliedTargets_[j].load(std::memory_order_acquire),
@@ -1300,6 +1331,8 @@ public:
         next.externalAppliedTargets_=std::make_unique<std::atomic<std::uint32_t>[]>(rows.size());
         next.externalFades_=std::make_unique<ExternalFade[]>(rows.size());
         next.externalBlockTargets_.assign(rows.size(),noExternal);
+        next.externalStagedTargets_.assign(rows.size(),noExternal);
+        next.externalSequence_=std::make_unique<std::atomic<std::uint64_t>>(0);
         for(std::size_t i=0;i<rows.size();++i) {
             next.externalTargets_[i].store(noExternal,std::memory_order_relaxed);
             next.externalAppliedTargets_[i].store(noExternal,std::memory_order_relaxed);
@@ -1648,6 +1681,7 @@ public:
         // External hardware taps consume the SAME post-FX/post-fader scratch.
         // All input reads and native plugin calls are already complete. The
         // host must not clear these dedicated output buffers a second time.
+        snapshotExternalTargets(); // also supplies coherent retirement evidence
         if(hardwareOutputs && hardwareOutputCount) {
             // A JUCE/ASIO callback ordinal must own a unique physical PCM
             // buffer. Two DIFFERENT EXTERNAL pairs can otherwise alias the
@@ -1673,8 +1707,7 @@ public:
             // Validate ALL targets before any sum. A misbehaving callback
             // exposing aliased hardware pointers fails closed as a whole.
             for(const auto i:renderOrder_) {
-                const auto pair=externalTargets_[i].load(std::memory_order_acquire);
-                externalBlockTargets_[i]=pair; // validate exactly this block's immutable choice
+                const auto pair=externalBlockTargets_[i]; // one coherent block plan
                 const auto& fading=externalFades_[i];
                 const std::uint32_t targets[3]={pair,fading.current,fading.next};
                 for(const auto target:targets) {
@@ -1774,7 +1807,7 @@ public:
             auto& t=channelTargets_[i];
             if(t.retireObserved&&t.retireGain==0.f&&
                t.retireRemaining==0&&t.retireDrain==0&&
-               (hardwareOutputs||externalTargets_[i].load(std::memory_order_acquire)==noExternal))
+               (hardwareOutputs||externalBlockTargets_[i]==noExternal))
                 t.retireReceipt.store(t.retireObserved,std::memory_order_release);
         }
         // A dormant descriptor has no scratch slot. Resolve only when
@@ -1940,7 +1973,9 @@ private:
     std::size_t latencyPreparedBytes_=0,latencyBudget_=0; // immutable CONTROL evidence
     std::unique_ptr<std::atomic<bool>> retimePending_; // allocated only on a retime transaction
     int retimeRemaining_=0; // AUDIO only
-    std::vector<std::uint32_t> externalBlockTargets_; // preallocated, AUDIO-only writes
+    std::vector<std::uint32_t> externalBlockTargets_,externalStagedTargets_; // AUDIO-only writes
+    std::unique_ptr<std::atomic<std::uint64_t>> externalSequence_; // CONTROL publication stamp
+    std::uint64_t externalBlockSequence_=std::numeric_limits<std::uint64_t>::max(); // AUDIO only
     int latencySamples_=0;
     LatencyPlanSummary latencyPlan_{};
     MonitorLatencyPolicy monitorLatencyPolicy_=MonitorLatencyPolicy::aligned;

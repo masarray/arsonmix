@@ -3519,7 +3519,7 @@
     const summary=document.createElement("summary");summary.textContent="Session logical outputs";
     bindLogicalDisclosure(section,summary,logicalOutEditorOpen,open=>{logicalOutEditorOpen=open;});
     const hint=document.createElement("span");hint.className="armix-device-note";
-    hint.textContent="Edit port definitions and individual external destinations live. Shared-port binding and MAIN/MONITOR aliases require muted outputs.";
+    hint.textContent="Edit port definitions and external destinations live, including shared ports. MAIN/MONITOR aliases must match verified physical outputs.";
     const port=document.createElement("select");port.setAttribute("aria-label","Logical output port");
     port.append(new Option("New logical output",""));
     for(const p of data.ports){
@@ -3558,7 +3558,7 @@
       const registry=snapshot.raw?.logicalOutputRegistry;
       if(!registry?.ports?.some(p=>p.id===port.value)||!Array.isArray(registry.references))return false;
       const refs=registry.references.filter(r=>r.portId===port.value);
-      return refs.length<=1&&refs.every(r=>r.role==="EXTERNAL");
+      return refs.every(r=>r.role==="EXTERNAL");
     };
     const update=()=>{
       const p=selected(),pending=busy||!!logicalIoPending;
@@ -3597,7 +3597,7 @@
       if(confirmed&&!await confirmIo("Logical output",disconnect?
         "Clear only the selected channel's external destination? MAIN and STREAM will continue.":
         localExternal(hardware,operation)?
-        "Confirm this external destination change? Verify the exact hardware pair. MAIN and STREAM remain unchanged.":
+        "Confirm the external output change for the selected channel or all channels assigned to this port? MAIN and STREAM remain unchanged.":
         "Confirm logical output change? Verify the exact hardware destination. MAIN and STREAM must remain muted.",
         disconnect?"Clear output":"Apply output"))return;
       if(before!==draft()||!current())return;

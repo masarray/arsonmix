@@ -54,7 +54,7 @@ public:
     // CONTROL-only complete external destination set for an unpublished
     // graph. Caller attests physical identity and exclusive MAIN/MONITOR
     // ownership. These values are callback ordinals, never saved pin IDs.
-    struct InitialExternalTarget final {ChannelId channel{};int left=-1,right=-1;};
+    using InitialExternalTarget=DynamicPreparedMixerBlock::ExternalTarget;
     struct InitialExternalPlan final {
         int outputCount=0;
         std::span<const int> reserved; // MAIN/MONITOR callback ordinals
@@ -697,6 +697,13 @@ public:
             [&](Prepared& active) noexcept {
                 return active.graph->setExternalOutput(id,left,right,outputCount);
             });
+    }
+    // One accepted graph, all target validations before publication.
+    bool setExternalOutputs(std::uint64_t epoch,std::uint64_t revision,
+                            std::span<const InitialExternalTarget> targets,int outputCount) noexcept {
+        return publisher_.updateActiveControl(epoch,revision,[&](Prepared& active) noexcept{
+            return active.graph->setExternalOutputs(targets,outputCount);
+        });
     }
     std::pair<int,int> externalOutput(std::uint64_t epoch,
                 std::uint64_t revision,ChannelId id) const noexcept {

@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <thread>
 using namespace armix::mixer;
 
 static bool near(float a,float b,float eps=0.0001f) {
@@ -127,6 +128,41 @@ static void verifyIndependentBusPcmAndOncePerFx() {
     assert(h.render());
     assert(h.callsA==2&&h.callsB==2);
     assert(near(h.output[2][63],.50f));
+}
+static void verifyAtomicExternalTargetBatch(){
+    Harness h;
+    using T=DynamicNativeSessionPublisher::InitialExternalTarget;
+    const std::array<T,2> a{{{h.busA,2,3},{h.busB,2,3}}};
+    const std::array<T,2> b{{{h.busA,4,5},{h.busB,4,5}}};
+    assert(h.publisher.setExternalOutputs(h.epoch,1,a,8));
+    assert(h.render()&&near(h.output[2].back(),.71f)&&near(h.output[4].back(),0.f));
+    auto invalid=b;invalid[1].channel=h.main;
+    assert(!h.publisher.setExternalOutputs(h.epoch,1,invalid,8));
+    invalid=b;invalid[1].channel=h.busA;
+    assert(!h.publisher.setExternalOutputs(h.epoch,1,invalid,8));
+    assert(!h.publisher.setExternalOutputs(h.epoch-1,1,b,8));
+    assert(!h.publisher.setExternalOutputs(h.epoch,2,b,8));
+    assert(h.publisher.externalOutput(h.epoch,1,h.busA)==std::make_pair(2,3));
+    assert(h.publisher.externalOutput(h.epoch,1,h.busB)==std::make_pair(2,3));
+    assert(h.publisher.setExternalOutputs(h.epoch,1,b,8));
+    assert(h.render()&&near(h.output[2].back(),0.f)&&near(h.output[4].back(),.71f));
+    // A real concurrent single CONTROL writer and AUDIO reader. At the end
+    // of each 64-frame block both fades have settled to one complete batch.
+    std::thread writer([&]{
+        for(int i=0;i<4000;++i)assert(h.publisher.setExternalOutputs(h.epoch,1,(i&1)?b:a,8));
+    });
+    for(int i=0;i<2000;++i){
+        assert(h.render());
+        const auto x=h.output[2].back(),y=h.output[4].back();
+        assert((near(x,.71f)&&near(y,0.f))||(near(x,0.f)&&near(y,.71f)));
+        assert(near(h.output[0].back(),.71f)&&near(h.output[1].back(),.32f));
+    }
+    writer.join();
+    assert(h.render()&&near(h.output[4].back(),.71f));
+    const std::array<T,2> none{{{h.busA,-1,-1},{h.busB,-1,-1}}};
+    assert(h.publisher.setExternalOutputs(h.epoch,1,none,8));
+    assert(h.render()&&near(h.output[4].back(),0.f)&&near(h.output[0].back(),.71f));
+    std::puts("COHERENT_EXTERNAL_TARGET_BATCH_PCM_PASS");
 }
 static void verifySourceOnlyAndSharedSums() {
     Harness h(true); // neither INPUT is connected to MAIN
@@ -618,6 +654,7 @@ int main() {
     verifyLogicalPairReservations();
     verifyAtomicInitialExternalPlan();
     verifyIndependentBusPcmAndOncePerFx();
+    verifyAtomicExternalTargetBatch();
     verifyDisconnectedZeroDelayTapThenWake();
     verifyEightPinIsolationAndAppliedReadback();
     verifyFourPinMainAndOneBus();

@@ -1415,18 +1415,18 @@ test('logical output definitions precede mute and device inventory and preserve 
  assert.doesNotMatch(path,/nativePublisher_\.commit|setExternalOutput\(|setOutputMuted\(|JuceActivePortSnapshot|RealtimeRenderPermit|sleep\(/);
 });
 
-test('single external logical target edits reuse existing PCM without reauthorizing unrelated routes',()=>{
+test('external logical target batches reuse existing PCM without reauthorizing unrelated routes',()=>{
  const lab=read('src/LiveDryRoutingLab.h');
  const method=lab.split('NativeBusResult editNativeLogicalOutput(')[1].split('NativeBusResult setNativePrimaryOutput(')[0];
  const local=method.split('if(local){')[1].split('}else if(graphChanged){')[0];
  assert.match(local,/auto amended=externalOutputAssignments_/);
  assert.match(local,/std::erase\(verified,target.value\)/);
  assert.match(local,/canRestoreExternalOutput/);
- assert.match(local,/nativePublisher_\.setExternalOutput\(ep,rev,target,left,right,pins.outputCount\)/);
+ assert.match(local,/nativePublisher_\.setExternalOutputs\(ep,rev,targets,pins.outputCount\)/);
  assert.doesNotMatch(local,/nativePublisher_\.commit|reuseRevision|setOutputMuted|sleep\(/);
  assert.match(method,/\(!outputsDisarmed&&!local\)/);
  const eligible=lab.split('bool localLogicalOutputEdit(')[1].split('NativeBusResult editNativeLogicalOutput(')[0];
- assert.match(eligible,/ref.role!=Role::external\|\|\+\+count>1/);
+ assert.match(eligible,/ref.port==edit.port&&ref.role!=Role::external/);
  const host=engine.split('NativeBusResult editNativeLogicalOutput(')[1].split('NativeBusResult editNativeLogicalInput(')[0];
  assert.match(host,/if\(driverReadbackBlocked_\|\|deviceManager_/);
  assert.match(host,/nativeBusPatchAwaitingCallback\(\)/);
@@ -1437,7 +1437,8 @@ test('input definitions and external local unbind never depend on driver or rend
  const definition=lab.split('NativeBusResult editNativeLogicalInputDefinition(')[1].split('NativeBusResult editNativeLogicalInput(')[0];
  const unbind=lab.split('NativeBusResult unbindLocalLogicalOutput(')[1].split('bool localLogicalOutputEdit(')[0];
  assert.match(definition,/P::editDefinition\(registry,edit\)/);
- assert.match(unbind,/nativePublisher_\.setExternalOutput\(ep,rev,target,-1,-1/);
+ assert.match(unbind,/targets.push_back\(\{target,-1,-1\}\)/);
+ assert.match(unbind,/nativePublisher_\.setExternalOutputs\(ep,rev,targets/);
  for(const body of [definition,unbind])assert.doesNotMatch(body,/JuceActivePortSnapshot|nativePublisher_\.commit|setOutputMuted|RealtimeRenderPermit|sleep\(/);
  const input=main.split('if(action=="routingLogicalInputEdit")').at(-1).split('if(action=="routingLogicalOutputEdit")')[0];
  assert.match(input,/if\(P::definitionOnly\(edit.operation\)\)[\s\S]*?editNativeLogicalInputDefinition[\s\S]*?else result=withNativeTopologyContinuity/);
@@ -1445,4 +1446,19 @@ test('input definitions and external local unbind never depend on driver or rend
  assert.ok(output.indexOf('unbindLocalLogicalOutput(')<output.indexOf('JuceActivePortSnapshot'));
  const direct=engine.split('juce::String setPhysicalExternalOutput(')[1].split('juce::String repatchDryRoutingLabChannel(')[0];
  assert.ok(direct.indexOf('confirmed,nullptr')<direct.indexOf('driverReadbackBlocked_'));
+});
+
+test('external batch writer validates all targets and audio adopts only a complete generation without waiting',()=>{
+ const block=read('engine/core/DynamicPreparedMixerBlock.h');
+ const writer=block.split('bool setExternalOutputs(')[1].split('void snapshotExternalTargets(')[0];
+ assert.ok(writer.indexOf('indices[count++]=it->second')<writer.indexOf('externalSequence_->store(sequence+1'));
+ assert.ok(writer.indexOf('externalSequence_->store(sequence+1')<writer.indexOf('externalTargets_[indices[i]].store'));
+ assert.ok(writer.indexOf('externalTargets_[indices[i]].store')<writer.indexOf('externalSequence_->store(sequence+2'));
+ const audio=block.split('void snapshotExternalTargets()')[1].split('std::pair<int,int> externalOutput(')[0];
+ assert.match(audio,/if\(\(first&1u\)\|\|first==externalBlockSequence_\)return/);
+ assert.match(audio,/if\(first!=externalSequence_->load\(std::memory_order_acquire\)\)return/);
+ assert.match(audio,/externalBlockTargets_\.swap\(externalStagedTargets_\)/);
+ assert.doesNotMatch(audio,/while\s*\(|sleep\(|lock_guard|new\s|resize\(/);
+ assert.match(block,/externalBlockTargets_\[i\]=old.externalBlockTargets_\[j\]/);
+ assert.match(block,/snapshotExternalTargets\(\); \/\/ also supplies coherent retirement evidence/);
 });

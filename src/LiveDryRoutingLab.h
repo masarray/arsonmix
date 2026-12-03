@@ -3041,8 +3041,8 @@ public:
             return reply;
         }catch(...){return reply;}
     }
-    // Local UNBIND is de-authorization, not a new physical pin claim.
-    // Keep the logical reference but remove its binding and PCM target.
+    // External-only UNBIND is de-authorization, not a new pin claim.
+    // Keep logical references, remove their binding and PCM targets atomically.
     NativeBusResult unbindLocalLogicalOutput(std::uint64_t ep,std::uint64_t rev,
             std::uint64_t roster,std::uint64_t logical,const armix::session::LogicalOutputProjection::Edit& edit){
         using Op=armix::session::LogicalOutputProjection::Operation;
@@ -3057,15 +3057,16 @@ public:
             if(!registry.unbind(edit.port))return reply;
             auto assignments=externalOutputAssignments_;
             auto verified=externalOutputVerified_;
-            armix::mixer::ChannelId target{};
+            std::vector<DynamicNativeSessionPublisher::InitialExternalTarget> targets;
             for(const auto& ref:logicalOutputs_.references())
-                if(ref.port==edit.port){target={ref.channel};break;}
-            if(target.value){
-                std::erase_if(assignments,[&](const auto& p){return p.channel==target;});
-                std::erase(verified,target.value);
-            }
+                if(ref.port==edit.port){
+                    const armix::mixer::ChannelId target{ref.channel};
+                    targets.push_back({target,-1,-1});
+                    std::erase_if(assignments,[&](const auto& p){return p.channel==target;});
+                    std::erase(verified,target.value);
+                }
             if(!nativeLogicalEditMatches(ep,rev,roster,logical,true))return reply;
-            if(target.value&&!nativePublisher_.setExternalOutput(ep,rev,target,-1,-1,nativeAccepted_.hardware.activeOutputChannels))
+            if(!targets.empty()&&!nativePublisher_.setExternalOutputs(ep,rev,targets,nativeAccepted_.hardware.activeOutputChannels))
                 return reply;
             logicalOutputs_=std::move(registry);
             externalOutputAssignments_=std::move(assignments);
@@ -3077,18 +3078,16 @@ public:
             return reply;
         }catch(...){return reply;}
     }
-    // Only a single target can change using the existing atomic target
-    // publication. Shared-port rebinding and MAIN/MONITOR stay on the
-    // verified disarmed transaction until a multi-target protocol exists.
+    // External-only changes can use the coherent target batch. Physical
+    // MAIN/MONITOR ownership still uses the verified disarmed transaction.
     bool localLogicalOutputEdit(const armix::session::LogicalOutputProjection::Edit& edit) const noexcept {
         using Op=armix::session::LogicalOutputProjection::Operation;
         using Role=armix::device::LogicalOutputRegistry::Role;
         if(edit.operation==Op::assign)return externalLogicalOutputChannel({edit.channel});
         if(edit.operation!=Op::bind&&edit.operation!=Op::unbind)return false;
         if(!logicalOutputs_.find(edit.port))return false;
-        unsigned count=0;
         for(const auto& ref:logicalOutputs_.references())
-            if(ref.port==edit.port&&(ref.role!=Role::external||++count>1))return false;
+            if(ref.port==edit.port&&ref.role!=Role::external)return false;
         return true;
     }
     // CONTROL only. The host verifies hardware identity; non-local changes
@@ -3133,39 +3132,43 @@ public:
             }
             if(!matchesSessionDevice(pins)||!nativeLogicalEditMatches(ep,rev,rosterRev,logicalRev,true))return reply;
             if(local){
-                // Projection may recompute other logical destinations. Never
-                // publish that entire result: only the confirmed target can
-                // acquire new authorization. Preserve all other leases and
-                // their previous verified/dormant state verbatim.
-                ChannelId target{};
-                if(edit.operation==P::Operation::assign)target={edit.channel};
+                // Projection may recompute unrelated destinations. Only the
+                // explicitly edited channel or port references can acquire
+                // authorization. Retain other leases and dormant state.
+                std::vector<ChannelId> affected;
+                if(edit.operation==P::Operation::assign)affected.push_back({edit.channel});
                 else for(const auto& ref:logicalOutputs_.references())
-                    if(ref.port==edit.port){target={ref.channel};break;}
-                if(target.value){
+                    if(ref.port==edit.port)affected.push_back({ref.channel});
+                if(!affected.empty()){
                     auto amended=externalOutputAssignments_;
                     auto verified=externalOutputEpoch_==ep?externalOutputVerified_:std::vector<std::uint64_t>{};
-                    std::erase_if(amended,[&](const auto& p){return p.channel==target;});
-                    std::erase(verified,target.value);
-                    int left=-1,right=-1;
-                    const auto found=std::find_if(candidate.externalOutputs.begin(),candidate.externalOutputs.end(),
-                        [&](const auto& p){return p.channel==target;});
-                    if(found!=candidate.externalOutputs.end()){
-                        const auto& hw=nativeAccepted_.hardware;
-                        const std::span<const int> callbackPins(pins.outputByCallback.data(),static_cast<std::size_t>(pins.outputCount));
-                        if(!armix::session::MixerDeviceBindingPolicy::canRestoreExternalOutput(
-                            *found,pins.deviceName,callbackPins,pins.outputNames,hw))return reply;
-                        for(int i=0;i<pins.outputCount;++i){
-                            if(pins.outputPhysicalPort(i)==found->left)left=i;
-                            if(pins.outputPhysicalPort(i)==found->right)right=i;
+                    std::vector<DynamicNativeSessionPublisher::InitialExternalTarget> targets;
+                    targets.reserve(affected.size());
+                    for(const auto target:affected){
+                        std::erase_if(amended,[&](const auto& p){return p.channel==target;});
+                        std::erase(verified,target.value);
+                        int left=-1,right=-1;
+                        const auto found=std::find_if(candidate.externalOutputs.begin(),candidate.externalOutputs.end(),
+                            [&](const auto& p){return p.channel==target;});
+                        if(found!=candidate.externalOutputs.end()){
+                            const auto& hw=nativeAccepted_.hardware;
+                            const std::span<const int> callbackPins(pins.outputByCallback.data(),static_cast<std::size_t>(pins.outputCount));
+                            if(!armix::session::MixerDeviceBindingPolicy::canRestoreExternalOutput(
+                                *found,pins.deviceName,callbackPins,pins.outputNames,hw))return reply;
+                            for(int i=0;i<pins.outputCount;++i){
+                                if(pins.outputPhysicalPort(i)==found->left)left=i;
+                                if(pins.outputPhysicalPort(i)==found->right)right=i;
+                            }
+                            if(left<0||right<0)return reply;
+                            amended.push_back(*found);verified.push_back(target.value);
                         }
-                        if(left<0||right<0)return reply;
-                        amended.push_back(*found);verified.push_back(target.value);
+                        targets.push_back({target,left,right});
                     }
-                    // Prepare all allocations first. Single release-store,
-                    // existing AUDIO-local 64-sample transition, no rebuild,
-                    // no global mute or new FX owner. Retain dormant targets.
+                    // All allocation/validation precedes batch publication.
+                    // The callback adopts all changed targets together, or
+                    // retains its last coherent plan. Existing local fades.
                     if(!matchesSessionDevice(pins)||!nativeLogicalEditMatches(ep,rev,rosterRev,logicalRev,true)||
-                       !nativePublisher_.setExternalOutput(ep,rev,target,left,right,pins.outputCount))return reply;
+                       !nativePublisher_.setExternalOutputs(ep,rev,targets,pins.outputCount))return reply;
                     externalOutputAssignments_=std::move(amended);
                     externalOutputVerified_=std::move(verified);
                     externalOutputEpoch_=externalOutputVerified_.empty()?0:ep;

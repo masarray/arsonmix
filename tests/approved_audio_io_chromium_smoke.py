@@ -636,8 +636,8 @@ def verify_logical_outputs(page,out):
     row=page.locator("[data-audio-output-grid] tbody tr").filter(has_text="CH03")
     assert row.get_by_label("CH03 assignment",exact=True).count()==0
     assert row.locator(".armix-patch-cell").nth(4).get_attribute("data-mark")=="L"
-    # Live disconnect and individual external edits remain available.
-    # MAIN/MONITOR and multi-target rebinding remain gated.
+    # Live disconnect and shared external edits remain available.
+    # Physical MAIN/MONITOR changes remain gated.
     state["device"]["outputArmed"]=True
     state["operatorOutputMuted"]=False
     state["physicalBusSecondaryArmed"]=True
@@ -662,13 +662,19 @@ def verify_logical_outputs(page,out):
     page.get_by_label("Logical output port",exact=True).select_option(portid)
     assert page.get_by_role("button",name="Assign to channel",exact=True).is_enabled()
     assert page.get_by_role("button",name="Apply output pair",exact=True).is_enabled()
-    # The exact same armed UI must reject a shared-port physical rebind.
+    # A shared external alias remains editable; MAIN assignment does not.
     other=next(c["id"] for c in state["graph"]["channels"] if c["id"]!=SOURCE and c["role"]=="INPUT")
     state["logicalOutputRegistry"]["references"].append({"channelId":other,"portId":portid,"role":"EXTERNAL","state":"RESOLVED"})
+    state["logicalOutputRegistry"]["revision"]="5"
     emit(page,"arMixConsoleSnapshot",state)
-    assert page.get_by_role("button",name="Apply output pair",exact=True).is_disabled()
-    assert page.get_by_role("button",name="Unbind port",exact=True).is_disabled()
+    assert page.get_by_role("button",name="Apply output pair",exact=True).is_enabled()
+    assert page.get_by_role("button",name="Unbind port",exact=True).is_enabled()
+    mainid=next(c["id"] for c in state["graph"]["channels"] if c["role"]=="MAIN")
+    channel.select_option(mainid)
+    assert page.get_by_role("button",name="Assign to channel",exact=True).is_disabled()
+    channel.select_option(SOURCE)
     state["logicalOutputRegistry"]["references"].pop()
+    state["logicalOutputRegistry"]["revision"]="6"
     emit(page,"arMixConsoleSnapshot",state)
     clear=page.get_by_role("button",name="Clear logical assignment",exact=True)
     assert clear.is_enabled()
@@ -676,16 +682,16 @@ def verify_logical_outputs(page,out):
     page.get_by_role("dialog",name="Logical output").get_by_role("button",name="Clear output",exact=True).click()
     removed=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingLogicalOutputEdit').at(-1)")
     assert removed["operation"]=="CLEAR" and removed["channelId"]==SOURCE and removed["confirmed"] is True
-    assert removed["graphRevision"]==new_rev and removed["logicalRevision"]=="4"
+    assert removed["graphRevision"]==new_rev and removed["logicalRevision"]=="6"
     assert removed["requestId"].startswith("logical-io-") and len(removed["requestId"])<=64
     assert removed["requestId"]!=req["requestId"],"new WebView must not replay the old first request"
     # A late ACK from the destroyed page cannot settle the new request.
     emit(page,"arMixLogicalOutputAck",{"requestId":req["requestId"],"ok":False,"error":"old page ACK"})
     assert clear.is_disabled() and "Stage Amp" in channel.locator("option[value='"+SOURCE+"']").inner_text()
     emit(page,"arMixLogicalOutputAck",{"requestId":removed["requestId"],"ok":True,
-        "logicalRevision":"5","graphRevision":new_rev})
+        "logicalRevision":"7","graphRevision":new_rev})
     assert "Stage Amp" in channel.locator("option[value='"+SOURCE+"']").inner_text()
-    state["logicalOutputRegistry"]={"revision":"5","ports":[port],"references":[]}
+    state["logicalOutputRegistry"]={"revision":"7","ports":[port],"references":[]}
     state["externalOutputs"]=[]
     emit(page,"arMixConsoleSnapshot",state)
     assert "Stage Amp" not in channel.locator("option[value='"+SOURCE+"']").inner_text()

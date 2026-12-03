@@ -2490,19 +2490,27 @@ static void verifyLogicalOutputNativePcm(){
     saved.id=d.id;saved.savedMs=d.savedMs;saved.binding=d.binding;
     assert(Codec::decode(Codec::encode(saved),decoded)&&decoded.externalOutputs.empty());
     assert(decoded.logicalOutputs.find(port)->binding->left==4);
-    // One-channel assignment to an already used external alias is local;
-    // rebinding that shared alias is not. Reject it without modifying PCM.
+    // Shared alias assignment, rebinding and unbinding retain MAIN and
+    // one PCM graph. A shared port moves all its destinations together.
     P::Edit assign;assign.operation=P::Operation::assign;assign.port=port;assign.channel=1;assign.confirmed=true;
     auto assigned=mixer.editNativeLogicalOutput(pins.epoch,revision,roster,mixer.logicalOutputRevision(),assign,pins,false);
     assert(assigned.accepted&&assigned.pcmRevision==revision);
     render();const auto sharedLevel=buffers[4].back();
     assert(sharedLevel>singleLevel&&std::abs(buffers[0].back()-mainBefore)<1.e-5f);
+    e.binding={{"ASIO","Verified ASIO"},2,3,"Amp L","Amp R"};
+    auto shared=mixer.editNativeLogicalOutput(pins.epoch,revision,roster,mixer.logicalOutputRevision(),e,pins,false);
+    assert(shared.accepted&&shared.pcmRevision==revision);
+    render();assert(std::abs(buffers[2].back()-sharedLevel)<1.e-5f&&std::abs(buffers[4].back())<1.e-6f);
     e.operation=P::Operation::unbind;
-    const auto sharedRevision=mixer.logicalOutputRevision();
-    assert(!mixer.editNativeLogicalOutput(pins.epoch,revision,roster,sharedRevision,e,pins,false).accepted);
-    render();assert(mixer.logicalOutputRevision()==sharedRevision&&std::abs(buffers[4].back()-sharedLevel)<1.e-5f);
-    assert(mixer.clearExternalLogicalOutput(pins.epoch,revision,roster,sharedRevision,1,true).accepted);
+    assert(mixer.unbindLocalLogicalOutput(pins.epoch,revision,roster,mixer.logicalOutputRevision(),e).accepted);
+    render();assert(std::abs(buffers[2].back())<1.e-6f&&std::abs(buffers[0].back()-mainBefore)<1.e-5f);
+    e.operation=P::Operation::bind;
+    e.binding={{"ASIO","Verified ASIO"},4,5,"Spare L","Spare R"};
+    assert(mixer.editNativeLogicalOutput(pins.epoch,revision,roster,mixer.logicalOutputRevision(),e,pins,false).accepted);
+    render();assert(std::abs(buffers[4].back()-sharedLevel)<1.e-5f);
+    assert(mixer.clearExternalLogicalOutput(pins.epoch,revision,roster,mixer.logicalOutputRevision(),1,true).accepted);
     render();assert(std::abs(buffers[4].back()-singleLevel)<1.e-5f);
+    e.operation=P::Operation::unbind;
     changed=mixer.unbindLocalLogicalOutput(pins.epoch,revision,roster,mixer.logicalOutputRevision(),e);
     assert(changed.accepted&&changed.pcmRevision==revision);render();
     assert(std::abs(buffers[0].back()-mainBefore)<1.e-5f);
