@@ -4,6 +4,7 @@
 #include "HarmonyWaveformModel.h"
 #include "HarmonyVisualFormat.h"
 #include "HarmonyV3Layout.h"
+#include "HarmonyScalePlan.h"
 #include <BinaryData.h>
 #include <functional>
 #include <memory>
@@ -11,7 +12,7 @@
 #include <vector>
 
 namespace arsonmix::harmony_v2 {
-// Precision Raster V7 frame-safe static PNG hardware, dynamic native controls and PCM telemetry.
+// V11 layered raster hardware, elastic presentation and live pitch-class context.
 // No WebView, no audio thread UI calls, no static example meter values.
 class HarmonyV2Editor final : public juce::AudioProcessorEditor,private juce::Timer {
 public:
@@ -125,14 +126,16 @@ public:
         g.fillAll(juce::Colour(0xff071219));
         if(back_.isValid())g.drawImageAt(back_,0,0);
         if(g.clipRegionIntersects(waveRegion_))paintWave(g);
-        text(g,"HARMONY",120,17,123,24,19.f,0xffe4edf1,juce::Justification::centredLeft,juce::Font::bold);
-        text(g,"KEY",644,17,38,22,10.f);text(g,"SCALE",750,17,49,22,10.f);
+        if(front_.isValid())g.drawImageAt(front_,0,0);
+        if(g.clipRegionIntersects(rect(layout::notes)))paintNotes(g);
+        text(g,"HARMONY",62,18,138,24,19.f,0xffe4edf1,juce::Justification::centredLeft,juce::Font::bold);
+        text(g,"KEY",622,18,38,24,10.f);text(g,"SCALE",742,18,48,24,10.f);
         const bool shift=displayed_[modeIndex]==float(Mode::shift);
-        text(g,shift?"PITCH SHIFT":"HARMONY VOICES",264,78,236,22,13.f,0xffd3dfe8,juce::Justification::centredLeft,juce::Font::bold);
+        text(g,shift?"PITCH SHIFT":"HARMONY VOICES",272,76,220,20,13.f,0xffd3dfe8,juce::Justification::centredLeft,juce::Font::bold);
         text(g,shift?juce::String("MONO WET"):juce::String(keys_[std::clamp(int(displayed_[0]),0,11)])+
-            (displayed_[1]==0?" MAJOR":" MINOR"),660,78,116,22,11.f,0xff9cc6d2,juce::Justification::centredRight);
-        text(g,"PITCH",47,272,128,17,13.f,0xffdce5e9,juce::Justification::centred,juce::Font::bold);
-        text(g,"FORMANT",865,272,128,17,13.f,0xffdce5e9,juce::Justification::centred,juce::Font::bold);
+            (displayed_[1]==0?" MAJOR":" MINOR"),548,76,220,20,11.f,0xff9cc6d2,juce::Justification::centredRight);
+        text(g,"PITCH",47,317,128,17,13.f,0xffdce5e9,juce::Justification::centred,juce::Font::bold);
+        text(g,"FORMANT",865,317,128,17,13.f,0xffdce5e9,juce::Justification::centred,juce::Font::bold);
         // Values are independent live overlays below the hardware knobs.
         for(std::size_t i=0;i<layout::lcds.size();++i){
             const auto bounds=rect(layout::lcds[i]);
@@ -143,29 +146,31 @@ public:
         }
         const char* names[]={"INPUT",shift?"SHIFTED":"THIRD",shift?"--":"FIFTH",shift?"--":"LOWER THIRD"};
         for(int i=0;i<4;++i){
-            const int x=246+142*i;
-            g.setColour(juce::Colour(colours_[i]));g.fillRect(x-7,360,2,23);
+            const int x=288+124*i;
+            g.setColour(juce::Colour(colours_[i]));g.fillRect(x-8,359,2,25);
             const bool enabled=i==0||(shift?i==1:displayed_[2]>=float(i));
-            text(g,names[i],x,350,104,16,12.f,enabled?0xffb8cdd6:0xff63747d,juce::Justification::centredLeft);
+            text(g,names[i],x,354,83,15,11.f,enabled?0xffb8cdd6:0xff63747d,juce::Justification::centredLeft);
             juce::String value="-- st";
-            if(i==0)value=visual_.pitchHz>=65.f&&model_.lanes()[0].level>.012f?
-                juce::String(fixedDial(visual_.pitchHz,0).c_str())+" Hz":"-- Hz";
+            const int input=liveMidi();
+            if(i==0)value=input>=0?
+                juce::String(noteName(input).c_str())+"  "+juce::String(fixedDial(visual_.pitchHz,0).c_str())+" Hz":"-- Hz";
             else if(!enabled)value="OFF";
-            else if(visual_.ratios[std::size_t(i-1)]>0.f&&model_.lanes()[std::size_t(i)].level>.012f){
+            else if(input>=0&&std::isfinite(visual_.ratios[std::size_t(i-1)])&&visual_.ratios[std::size_t(i-1)]>0.f&&model_.lanes()[std::size_t(i)].level>.012f){
                 const auto st=12.f*std::log2(visual_.ratios[std::size_t(i-1)]);
-                value=juce::String(st>=0.f?"+":"")+juce::String(fixedDial(st,1).c_str())+" st";
+                const auto target=displayMidi(visual_.pitchHz*visual_.ratios[std::size_t(i-1)]);
+                value=juce::String(noteName(target).c_str())+"  "+juce::String(st>=0.f?"+":"")+juce::String(fixedDial(st,1).c_str())+" st";
             }
-            text(g,value,x,368,103,20,16.f,enabled?0xffe2eef2:0xff74858d,juce::Justification::centredLeft);
+            text(g,value,x,369,86,20,13.f,enabled?0xffe2eef2:0xff74858d,juce::Justification::centredLeft);
         }
         constexpr const char* labels[]={"Drive","Widener","Mix","Output Gain"};
         for(std::size_t i=2;i<layout::labels.size();++i){const auto r=layout::labels[i];text(g,labels[i-2],r.x,r.y,r.w,r.h,12.f);}
-        text(g,"FILTERS",416,480,220,17,12.f,0xffd8e5eb,juce::Justification::centred,juce::Font::bold);
+        text(g,"FILTERS",411,466,218,17,12.f,0xffd8e5eb,juce::Justification::centred,juce::Font::bold);
         // One shared passband rail; native positions are authoritative.
         const auto hp=dials_[6].getX()+dials_[6].getPositionOfValue(dials_[6].getValue());
         const auto lp=dials_[7].getX()+dials_[7].getPositionOfValue(dials_[7].getValue());
-        g.setColour(juce::Colour(0xff48d3e9));g.drawLine(hp,503.f,lp,503.f,2.4f);
-        text(g,"HP  "+frequency(float(dials_[6].getValue())),416,515,105,17,12.f,0xffbcecf7);
-        text(g,"LP  "+frequency(float(dials_[7].getValue())),531,515,105,17,12.f,0xffbcecf7);
+        g.setColour(juce::Colour(0xff48d3e9));g.drawLine(hp,492.f,lp,492.f,2.4f);
+        text(g,"HP  "+frequency(float(dials_[6].getValue())),411,506,105,17,12.f,0xffbcecf7);
+        text(g,"LP  "+frequency(float(dials_[7].getValue())),524,506,105,17,12.f,0xffbcecf7);
         if(!artworkReady_)text(g,"Artwork unavailable",300,420,440,20,12.f,0xffe6a65b);
     }
 private:
@@ -183,7 +188,7 @@ private:
         g.setFont(juce::Font(juce::FontOptions(size,style)));
         // Engraved labels over polished metal need a dark optical separation.
         // Draw only static label shadows; meters and digital digits stay unchanged.
-        if(y==17||y==272||y==484||y==480){
+        if(y==18||y==317||y==472||y==466){
             g.setColour(juce::Colour(0xd9000000));
             g.drawFittedText(s,x,y+1,w,h,align,1);
         }
@@ -286,43 +291,59 @@ private:
         }
     };
     void buildArtwork(){
-        // One baked 1040x580 PNG: all titanium panels, optical display,
-        // graticule, bezel apertures and static filter well.
-        // No runtime texture tiling, resampling, SVG or example PCM values.
-        back_=loadImage("hv7_frame_safe_chassis_png");
+        // Two cached static 1040x550 PNGs; waveform lies behind the alpha foreground.
+        // No baked signal, note data or live controls.
+        back_=loadImage("hv11_optical_background_png");
+        front_=loadImage("hv11_side_foreground_png");
         artworkReady_=back_.isValid()&&back_.getWidth()==layout::width&&back_.getHeight()==layout::height
+            &&front_.isValid()&&front_.getWidth()==layout::width&&front_.getHeight()==layout::height
+            &&front_.getPixelAt(520,198).getAlpha()==0&&front_.getPixelAt(100,200).getAlpha()==255
             &&skin_.largeKnob.isValid()&&skin_.compactKnob.isValid()&&skin_.brushedCap.isValid();
     }
+    int liveMidi() const noexcept {
+        return presentationFresh_&&visual_.pitchHz>=65.f&&visual_.pitchHz<=900.f&&model_.lanes()[0].level>.012f
+            ?displayMidi(visual_.pitchHz):-1;
+    }
+    void paintNotes(juce::Graphics& g){
+        if(displayed_[modeIndex]==float(Mode::shift)){
+            text(g,"CHROMATIC SHIFT  /  KEY AND SCALE NOT APPLIED",272,298,496,36,11.f,0xff8b9ea9);
+            return;
+        }
+        const int key=std::clamp(int(displayed_[0]),0,11),midi=liveMidi();
+        const auto scale=displayed_[1]==0.f?Scale::major:Scale::naturalMinor;
+        for(int i=0;i<12;++i){
+            const bool root=i==key,inScale=scaleContains(i,key,scale),detected=midi>=0&&midi%12==i;
+            const int x=274+41*i;const juce::Rectangle<float> r(float(x),300.f,39.f,30.f);
+            g.setColour(juce::Colour(root?0xff205360:inScale?0xff1a3039:0xff111c25));g.fillRoundedRectangle(r,4.f);
+            g.setColour(juce::Colour(root?0xff68d8e8:inScale?0xff36535f:0xff283541));g.drawRoundedRectangle(r.reduced(.5f),4.f,1.f);
+            text(g,pitchClassNames[i],x,301,39,28,12.f,root||detected?0xffdefaff:inScale?0xffb8d5df:0xff6f808c);
+            if(detected){g.setColour(juce::Colour(0xff9bfbff));g.fillRoundedRectangle(float(x+14),325.f,11.f,2.f,1.f);}
+        }
+    }
     void paintWave(juce::Graphics& g){
-        juce::Graphics::ScopedSaveState state(g);
-        g.reduceClipRegion(waveRegion_);
-        // Explicit idle baseline, not an example sinusoid or blank LCD.
-        if(!model_.active()){g.setColour(juce::Colour(0xff39636e));g.drawHorizontalLine(layout::waveY,float(layout::wave.x),float(layout::wave.x+layout::wave.w));}
+        juce::Graphics::ScopedSaveState state(g);g.reduceClipRegion(waveRegion_);
+        const float left=float(layout::wave.x),right=left+float(layout::wave.w),cy=float(layout::waveY);
+        // Silent optical display has no synthetic moving line.
         for(int i=3;i>=0;--i){
             const auto lane=std::size_t(i);const auto& model=model_.lanes()[lane];
             if(model.level<.012f)continue;
-            juce::Path path;
-            for(std::size_t point=0;point<HarmonyWaveformModel::points;++point){
-                const float t=float(point)/float(HarmonyWaveformModel::points-1);
-                const float x=float(layout::wave.x)+float(layout::wave.w)*t,y=float(layout::waveY)+100.f*std::clamp(model_.y(lane,point)*(lane==0?1.f:1.24f),-1.f,1.f);
-                if(point==0)path.startNewSubPath(x,y);else path.lineTo(x,y);
-            }
             const float opacity=std::min(1.f,(model.level-.012f)*1.55f);
-            const auto c=juce::Colour(colours_[lane]);
-            const auto core=juce::Colour(cores_[lane]);
-            juce::ColourGradient gradient(c.withAlpha(0.f),235.f,216.f,c.withAlpha(0.f),805.f,216.f,false);
-            gradient.addColour(.14,c.withAlpha(.47f*opacity));
-            gradient.addColour(.43,c.withAlpha(opacity));
-            gradient.addColour(.64,c.withAlpha(.97f*opacity));
-            gradient.addColour(.89,c.withAlpha(.47f*opacity));
-            juce::ColourGradient halo(c.withAlpha(0.f),235.f,216.f,c.withAlpha(0.f),805.f,216.f,false);
-            halo.addColour(.24,c.withAlpha(.12f*opacity));halo.addColour(.50,c.withAlpha(.24f*opacity));halo.addColour(.76,c.withAlpha(.12f*opacity));
-            g.setGradientFill(halo);g.strokePath(path,juce::PathStrokeType(7.f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
-            g.setGradientFill(gradient);g.strokePath(path,juce::PathStrokeType(2.9f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
-            juce::ColourGradient shine(core.withAlpha(0.f),235.f,216.f,core.withAlpha(0.f),805.f,216.f,false);
-            shine.addColour(.14,core.withAlpha(.30f*opacity));shine.addColour(.50,core.withAlpha(.86f*opacity));shine.addColour(.86,core.withAlpha(.30f*opacity));
-            g.setGradientFill(shine);
-            g.strokePath(path,juce::PathStrokeType(1.45f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+            const auto color=juce::Colour(colours_[lane]);const auto core=juce::Colour(cores_[lane]);
+            const auto curve=[&](float offset){
+                juce::Path path;
+                for(std::size_t point=0;point<HarmonyWaveformModel::points;++point){
+                    const float t=float(point)/float(HarmonyWaveformModel::points-1);
+                    const float x=left+float(layout::wave.w)*t,y=cy+76.f*model_.y(lane,point,offset);
+                    if(point==0)path.startNewSubPath(x,y);else path.lineTo(x,y);
+                }return path;
+            };
+            const auto stroke=[&](const juce::Path& path,juce::Colour c,float alpha,float thickness){
+                juce::ColourGradient gradient(c.withAlpha(0.f),left,cy,c.withAlpha(0.f),right,cy,false);
+                gradient.addColour(.12,c.withAlpha(alpha*.8f));gradient.addColour(.5,c.withAlpha(alpha));gradient.addColour(.88,c.withAlpha(alpha*.8f));
+                g.setGradientFill(gradient);g.strokePath(path,juce::PathStrokeType(thickness,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+            };
+            for(int trail=4;trail>=1;--trail)stroke(curve(float(trail)*.09f),color,opacity*(.07f+.035f*float(4-trail)),1.f);
+            const auto main=curve(0.f);stroke(main,color,opacity*.10f,7.f);stroke(main,color,opacity*.8f,2.3f);stroke(main,core,opacity*.85f,1.25f);
         }
     }
     bool available() const {return access_&&access_()&&artworkReady_;}
@@ -404,7 +425,7 @@ private:
         if(changed)repaint();
     }
     void timerCallback() override {
-        if(!isShowing()){model_.reset();visual_={};lastFrameMs_=lastTickMs_=0;return;}
+        if(!isShowing()){model_.reset();visual_={};presentationFresh_=false;lastFrameMs_=lastTickMs_=0;return;}
         const auto now=juce::Time::getMillisecondCounterHiRes();
         const auto dt=lastTickMs_>0?(now-lastTickMs_)*.001:1./60.;lastTickMs_=now;
         HarmonyV2Processor::VisualSnapshot next;
@@ -416,7 +437,7 @@ private:
         if(++refreshDivider_==3){refreshDivider_=0;refresh();}
     }
     void advancePresentation(bool fresh,double dt){
-        const auto oldLanes=model_.lanes();
+        const auto oldLanes=model_.lanes();const bool oldFresh=presentationFresh_;presentationFresh_=fresh;
         model_.advance(visual_.stems,visual_.ratios,visual_.pitchHz,fresh,dt);
         bool waveChanged=false;
         for(std::size_t i=0;i<oldLanes.size();++i){
@@ -424,7 +445,7 @@ private:
             waveChanged|=(a.level>=.012f||b.level>=.012f)&&(a.level!=b.level||a.cycles!=b.cycles||a.phase!=b.phase);
         }
         if(waveChanged)repaint(waveRegion_);
-        if(waveChanged)repaint(rect(layout::voices));
+        if(waveChanged||oldFresh!=fresh){repaint(rect(layout::voices));repaint(rect(layout::notes));}
     }
     inline static const juce::Rectangle<int> waveRegion_{layout::wave.x,layout::wave.y,layout::wave.w,layout::wave.h};
     static constexpr std::array<std::size_t,8> dialIndices_{{3,4,5,6,9,10,7,8}};
@@ -433,7 +454,7 @@ private:
     static constexpr std::array<std::uint32_t,4> cores_{{0xfff7ffff,0xffbaffff,0xff6de8fc,0xff54dbdc}};
     HarmonyV2Processor& fx_;
     Skin skin_;
-    juce::Image back_;
+    juce::Image back_,front_;
     std::array<juce::Slider,8> dials_{};
     std::array<bool,8> dragging_{};
     std::array<juce::TextButton,3> voice_{};
@@ -445,7 +466,7 @@ private:
     std::optional<Values> other_;
     HarmonyWaveformModel model_;HarmonyV2Processor::VisualSnapshot visual_{};
     double lastFrameMs_=0,lastTickMs_=0;
-    int refreshDivider_=0;bool artworkReady_=false;
+    int refreshDivider_=0;bool artworkReady_=false,presentationFresh_=false;
 };
 inline juce::AudioProcessorEditor* HarmonyV2Processor::createEditor(){
     auto editor=std::make_unique<HarmonyV2Editor>(*this);

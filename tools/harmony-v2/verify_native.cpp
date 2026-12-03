@@ -12,6 +12,15 @@ struct HarmonyV2EditorVisualProbe {
         e.visual_=s;e.advancePresentation(fresh,dt);
     }
     static const auto& model(const HarmonyV2Editor& e){return e.model_;}
+    static bool occlusion(const HarmonyV2Editor& e,const juce::Image& idle,const juce::Image& active){
+        unsigned count=0;
+        for(int y=layout::wave.y;y<layout::wave.bottom();++y)
+            for(int x=layout::wave.x;x<layout::wave.x+layout::wave.w;++x)
+                if(e.front_.getPixelAt(x,y).getAlpha()==255){
+                    ++count;if(idle.getPixelAt(x,y)!=active.getPixelAt(x,y))return false;
+                }
+        return count>1000;
+    }
     static void refresh(HarmonyV2Editor& e){e.refresh();}
     static bool geometry(const HarmonyV2Editor& e){
         if(!layout::valid()||e.back_.getWidth()!=layout::width||e.back_.getHeight()!=layout::height)return false;
@@ -193,6 +202,8 @@ int main(){
                 CHECK(HarmonyV2EditorVisualProbe::model(*h).lanes()[lane].level>.012f);
             const auto active=editor->createComponentSnapshot(editor->getLocalBounds());
             CHECK(diffWave(snapshot,active)>300);
+            CHECK(HarmonyV2EditorVisualProbe::occlusion(*h,snapshot,active));
+            CHECK(diffRect(snapshot,active,layout::notes)>8);
             CHECK(saveSnapshot(active,"02-voiced"));
             HarmonyV2EditorVisualProbe::step(*h,visual,true,.05);
             const auto moved=editor->createComponentSnapshot(editor->getLocalBounds());

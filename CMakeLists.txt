@@ -461,6 +461,7 @@ juce_add_binary_data(ARMixAssets SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/arsonmix-splash-background.jpg"
     ${ARMIX_IMERSIB_SCENE_PNG_SOURCES}
     "${ARMIX_HARMONY_CHASSIS_RESOURCE}"
+    "${ARMIX_HARMONY_FOREGROUND_RESOURCE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_pitch.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_small.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv4_machined_cap.png")

@@ -7,6 +7,14 @@
 namespace arsonmix::harmony_v2 {
 enum class Scale { major, naturalMinor };
 
+inline constexpr std::array<int,7> majorIntervals{0,2,4,5,7,9,11};
+inline constexpr std::array<int,7> minorIntervals{0,2,3,5,7,8,10};
+constexpr bool scaleContains(int pitchClass,int key,Scale scale) noexcept {
+    if(pitchClass<0||pitchClass>11||key<0||key>11)return false;
+    const int interval=(pitchClass-key+12)%12;
+    for(int n:scale==Scale::major?majorIntervals:minorIntervals)if(n==interval)return true;
+    return false;
+}
 struct VoicePlan {
     int anchorMidi;
     std::array<std::optional<int>, 3> targetMidi;
@@ -18,9 +26,7 @@ inline std::optional<VoicePlan> planVoices(int detectedMidi, int key, Scale scal
     if (detectedMidi < 0 || detectedMidi > 127 || key < 0 || key > 11)
         return std::nullopt;
 
-    constexpr std::array<int, 7> major{0, 2, 4, 5, 7, 9, 11};
-    constexpr std::array<int, 7> minor{0, 2, 3, 5, 7, 8, 10};
-    const auto& intervals = scale == Scale::major ? major : minor;
+    const auto& intervals = scale == Scale::major ? majorIntervals : minorIntervals;
     const auto noteAtDegree = [&](int degree) {
         const int index = (degree % 7 + 7) % 7;
         const int octave = (degree - index) / 7;

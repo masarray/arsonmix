@@ -64,11 +64,15 @@ public:
         for(const auto& l:lanes_)if(l.level>=.012f)return true;
         return false;
     }
-    float y(std::size_t lane,std::size_t point) const noexcept {
+    float y(std::size_t lane,std::size_t point,float trail=0.f) const noexcept {
         if(lane>=4||point>=points)return 0.f;
         const float t=static_cast<float>(point)/static_cast<float>(points-1);
-        return -std::sin(t*lanes_[lane].cycles*tau+lanes_[lane].phase)*
-            taper_[point]*size[lane]*lanes_[lane].level;
+        const auto& l=lanes_[lane];
+        // Smooth spatial phase warp creates an elastic ribbon; trail is an
+        // illustrative phase offset, not invented historical PCM samples.
+        const float phase=t*l.cycles*tau+l.phase+trail+.34f*std::sin(t*tau-l.phase*.45f);
+        const float ribbon=(std::sin(phase)+.15f*std::sin(2.f*phase+.4f))/1.15f;
+        return -ribbon*taper_[point]*size[lane]*l.level;
     }
 private:
     std::array<Lane,4> lanes_{};

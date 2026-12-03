@@ -2,6 +2,7 @@
 #include "HarmonyWaveformModel.h"
 #include "HarmonyVisualFormat.h"
 #include "HarmonyV2Parameters.h"
+#include "HarmonyScalePlan.h"
 #include <cassert>
 #include <limits>
 using namespace arsonmix::harmony_v2;
@@ -40,6 +41,16 @@ int main(){
     assert(fixedDial(4.74975e-06,0)=="0");
     assert(fixedDial(-12.34,1)=="-12.3"&&fixedDial(55.,0)=="55");
     assert(fixedDial(std::numeric_limits<double>::quiet_NaN(),1)=="--");
+    for(int key=0;key<12;++key)for(auto scale:{Scale::major,Scale::naturalMinor}){
+        int count=0;for(int pc=0;pc<12;++pc)count+=scaleContains(pc,key,scale)?1:0;
+        assert(count==7&&scaleContains(key,key,scale));
+    }
+    assert(scaleContains(10,2,Scale::naturalMinor)&&!scaleContains(11,2,Scale::naturalMinor));
+    assert(displayMidi(146.83f)==50&&noteName(50)=="D3"&&noteName(46)=="Bb2");
+    assert(displayMidi(0.f)==-1&&displayMidi(std::numeric_limits<float>::quiet_NaN())==-1);
+    m.advance(frame,ratios,146.83f,true,.1);
+    for(std::size_t lane=0;lane<4;++lane)for(std::size_t j=0;j<m.points;++j)
+        for(int trail=0;trail<=4;++trail)assert(std::isfinite(m.y(lane,j,float(trail)*.09f))&&std::abs(m.y(lane,j,float(trail)*.09f))<=1.f);
     assert(validValues(defaultValues()));
     for(const auto& p:factoryPresets)assert(validValues(p.values));
     auto invalid=defaultValues();invalid[2]=1.5f;assert(!validValues(invalid));
