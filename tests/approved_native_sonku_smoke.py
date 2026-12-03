@@ -216,9 +216,26 @@ def exercise(browser,out,width,height):
     page.wait_for_function("""()=>[...document.querySelectorAll('#skMap .sk-src')].every(n=>
       n.getAnimations().some(a=>a.effect.getKeyframes().length===721 &&
         a.effect.getKeyframes().every(k=>typeof k.transform==='string')))""")
+    # Verify the actual production nodes, not a synthetic CSS animation.
+    # The compositor path must not keep writing inline transforms every frame.
+    page.evaluate("""()=>{
+      window.__sonkuOrbitProbe=[...document.querySelectorAll('#skMap .sk-src')].map(n=>{
+        const a=n.getAnimations().find(a=>a.effect.getKeyframes().length===721);
+        return {n,a,start:a.currentTime,transform:n.style.transform};
+      });
+    }""")
     vx0=editor.locator('.sk-src[data-index="0"]').get_attribute("data-visual-x")
     page.wait_for_timeout(150)
     vx1=editor.locator('.sk-src[data-index="0"]').get_attribute("data-visual-x")
+    orbit=page.evaluate("""()=>window.__sonkuOrbitProbe.map(({n,a,start,transform})=>({
+      sameAnimation:n.getAnimations().includes(a),
+      timeAdvanced:Number(a.currentTime)-Number(start),
+      inlineUnchanged:n.style.transform===transform
+    }))""")
+    assert len(orbit)==2 and all(v["sameAnimation"] and v["inlineUnchanged"] and
+        v["timeAdvanced"]>0 for v in orbit),orbit
+    assert abs(orbit[0]["timeAdvanced"]-orbit[1]["timeAdvanced"])<5,orbit
+    page.evaluate("()=>delete window.__sonkuOrbitProbe")
     assert abs(float(vx1)-float(vx0))>1.0,("Orbit is frozen between readbacks",vx0,vx1)
     # Regression: bypassed native PCM cannot advance azimuth. The visual
     # must FREEZE its last pose and ignore the stale 250ms readback PLL.
