@@ -282,6 +282,31 @@ int main(int argc,char** argv){
         std::cout<<"VARIABLE_CALLBACK_CONSTANT_PDC_AND_RECOVERY_PASS\n";
     }
     {
+        // Production serial policy starts from the same silence-policy
+        // proxy as a wet-only return, then prepares its dry path on CONTROL.
+        // An unsupported callback must not replay old dry vendor history.
+        Box box;
+        Host host(box,64,Host::Fallback::silence,96);
+        host.prepareAlignedDry();
+        for(int b=0;b<5;++b){
+            l.fill(.5f);r.fill(-.5f);
+            (void)host.render(l.data(),r.data(),64);
+        }
+        exact(l,.5f);exact(r,-.5f);
+        assert(host.interruptTimeline());
+        for(std::uint32_t b=0;b<4;++b){
+            l.fill(.25f);r.fill(-.25f);
+            const auto receipt=host.render(l.data(),r.data(),64);
+            assert(!receipt.submitted);
+            for(std::uint32_t i=0;i<64;++i){
+                const auto expected=b*64+i<160?0.f:.25f;
+                assert(l[i]==expected&&r[i]==-expected);
+            }
+        }
+        assert(host.fault()==Host::Fault::interruptedQuantum);
+        std::cout<<"SERIAL_ALIGNED_DRY_REFILLS_WITHOUT_STALE_PCM_PASS\n";
+    }
+    {
         Child child("gain");Host host(*child.box,64,Host::Fallback::alignedDry);
         assert(host.latencySamples()==64);l.fill(.125f);r.fill(-.125f);
         assert(host.render(l.data(),r.data(),64,41).result==Host::Result::priming);exact(l,0);exact(r,0);

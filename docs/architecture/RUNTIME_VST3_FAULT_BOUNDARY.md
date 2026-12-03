@@ -10,9 +10,10 @@ preset paths must supply a prepared worker before vendor publication. A failed
 admission preserves the current graph.
 
 A worker hang can affect its insert, but cannot wait on or seize the mixer
-callback. Unknown vendor inserts retain the existing per-insert silence fallback
-until the worker recovers or the operator enables bypass. The proxy reports the
-transport and vendor delay on the affected rack. Native FX remain in-process.
+callback. Serial inserts on input, group and MAIN continue on a time-aligned
+dry path. Wet-only returns emit local silence to avoid introducing a second dry
+path. The proxy reports the transport and vendor delay on the affected rack.
+Dry history is allocated before publication and sized to the negotiated period. Native FX remain in-process.
 This boundary does not handle an ASIO driver that hangs independently of a VST3.
 
 The following entries record earlier milestones and their status at the time.

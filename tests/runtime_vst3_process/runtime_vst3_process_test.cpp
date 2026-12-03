@@ -892,8 +892,9 @@ int main(int argc,char** argv){
         assert(process->start(workerExecutable,desc,48000.,64,captured));
         await([&]{return process->serviceStartup();},15s);
         auto proxy=RuntimeVst3GraphProcessor::create(workerExecutable,desc,48000.,64,
-                                                      captured,std::move(process),Host::Fallback::alignedDry,RuntimeVst3GraphProcessor::QuantumMode::fixed);
+                                                      captured,std::move(process),Host::Fallback::silence,RuntimeVst3GraphProcessor::QuantumMode::fixed);
         assert(proxy&&proxy->getLatencySamples()==64);
+        proxy->prepareSerialFaultFallback();
         auto* controlOwner=proxy.get();
         auto lease=std::make_shared<Bank::FxGraph::FxInstance>(
             std::move(proxy),"fixture.runtime","Runtime fixture",64);

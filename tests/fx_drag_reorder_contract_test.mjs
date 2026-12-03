@@ -146,6 +146,8 @@ test('Windows catalog and restore paths cannot publish an in-process VST3',()=>{
                         native.indexOf('else if (action == "fxRemove")'));
  assert.ok(add.indexOf('return beginLegacyRuntimeFxAdd(')>0);
  assert.ok(add.indexOf('return beginLegacyRuntimeFxAdd(')<add.indexOf('engine_.addVst3'));
+ assert.match(engine,/row->role!=armix::mixer::ChannelRole::fxReturn&&[\s\S]*?proxy->prepareSerialFaultFallback\(\)/);
+ assert.match(engine,/dryRoutingLab_\.isSerialInsertTarget\(job.target\)[\s\S]*?proxy->prepareSerialFaultFallback\(\)/);
  const legacy=native.slice(native.indexOf('void beginLegacyRuntimeFxAdd('),
                            native.indexOf('void serviceQualifiedRuntimeVst3('));
  assert.match(legacy,/engine_\.beginRuntimeLegacyInsert\(selection,error\)/);

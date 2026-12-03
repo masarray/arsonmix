@@ -55,6 +55,11 @@ public:
     void prepareToPlay(double rate,int frames) override {
         if(rate!=rate_||frames!=frames_)throw std::invalid_argument("Runtime VST3 requires new prepared owner");
     }
+    // CONTROL before attaching this fresh proxy to any render graph.
+    void prepareSerialFaultFallback() {
+        host_.prepareAlignedDry();
+        fallback_=Host::Fallback::alignedDry;
+    }
     void releaseResources() override {
         // FxInstance retires only after the final reader. Worker teardown is
         // the control-side owner destructor, never the audio callback.
@@ -234,7 +239,7 @@ public:
             // a later compatible period may admit a fresh isolated owner.
             if(!quantumMismatch_.exchange(true,std::memory_order_acq_rel)){
                 if(variable_)variable_->reset();
-                if(!host_.interruptSilenceTimeline())
+                if(!host_.interruptTimeline())
                     reprepare_.store(true,std::memory_order_release);
                 previousWet_=false;remaining_=0;lastL_=lastR_=0.f;
             }
@@ -950,7 +955,7 @@ private:
     const int frames_;
     juce::MemoryBlock checkpoint_; // last verified worker binary, never a fresh save
     std::unique_ptr<RuntimeVst3Process> active_,pending_;
-    const Host::Fallback fallback_;
+    Host::Fallback fallback_; // set only before the first publication
     const std::uint32_t vendorLatency_;
     Host host_;
     armix::rt::PerformanceObservation workerPerformance_;

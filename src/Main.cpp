@@ -13477,7 +13477,12 @@ private:
                                     armix::session::StoredInsert insert;
                                     insert.channel={static_cast<std::uint64_t>(lane+1)};insert.slot=static_cast<std::size_t>(slot);
                                     insert.catalogId=fx.id;insert.path=fx.path;insert.uid=fx.uid;insert.name=fx.name;
-                                    return batch->takeRoutingDefault(insert,out);
+                                    const auto error=batch->takeRoutingDefault(insert,out);
+                                    if(error.isNotEmpty())return error;
+                                    auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(out.get());
+                                    if(!proxy)return juce::String("Isolated routing owner unavailable");
+                                    if(lane<LiveDryRoutingLab::count)proxy->prepareSerialFaultFallback();
+                                    return juce::String{};
                                 };
                                 auto lease=safe->deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::mixerSessionCapture);
                                 if(!lease)failure="Audio configuration is finishing";

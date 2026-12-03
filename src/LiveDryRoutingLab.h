@@ -1692,6 +1692,11 @@ public:
         }catch(...){reply.error="AUTO_DUCKER_PREPARE_FAILED";}
         return reply;
     }
+    bool isSerialInsertTarget(armix::mixer::ChannelId target) const noexcept {
+        const auto* row=nativeAccepted_.graph.roster.find(target);
+        return row&&row->role!=armix::mixer::ChannelRole::fxReturn&&
+            row->role!=armix::mixer::ChannelRole::monitor;
+    }
     bool rackFileTargetCurrent(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
             armix::mixer::ChannelId target) const noexcept {
         if(!channelIdPhysicalPcmActive()||!ready()||ep!=epoch()||

@@ -116,15 +116,16 @@ public:
     // the transport itself adds exactly one fixed block. No RT allocation.
     RuntimeFxHost(Mailbox& mailbox,std::uint32_t frames,Fallback fallback,
                   std::uint32_t vendorLatency=0)
-        : mailbox_(&mailbox),frames_(frames),fallback_(fallback),
+        : mailbox_(&mailbox),frames_(frames),
           vendorLatency_(vendorLatency),totalLatency_(preparedLatency(frames,vendorLatency)),
           invalid_(totalLatency_==0),warmupRemaining_(warmupBlocks()) {
-        if(!invalid_&&fallback_==Fallback::alignedDry){
-            // Only aligned dry needs a private history. Silence-policy
-            // processors never allocate or copy these unused PCM buffers.
-            dry_=std::make_unique<DryHistory>();
-            if(vendorLatency_)vendorDryDelay_.prepare(static_cast<int>(vendorLatency_));
-        }
+        if(fallback==Fallback::alignedDry)prepareAlignedDry();
+    }
+    // CONTROL before publication. Reserve exactly two negotiated stereo blocks.
+    void prepareAlignedDry() {
+        if(invalid_||dry_)return;
+        if(vendorLatency_)vendorDryDelay_.prepare(static_cast<int>(vendorLatency_));
+        dry_=std::make_unique<float[]>(4u*frames_);
     }
     static constexpr std::uint32_t maxTotalLatency=
         static_cast<std::uint32_t>(armix::dsp::StereoLatencyDelay::maximumSamples);
@@ -155,12 +156,12 @@ public:
         fault_.store(Fault::none,std::memory_order_release);
         return true;
     }
-    // AUDIO only: an unexpected period interrupts the vendor timeline.
-    // Silence policy has no dry delay history to rebuild. Never accept
-    // any outstanding wet receipt from that generation after this break.
-    bool interruptSilenceTimeline() noexcept {
-        if(invalid_||fallback_!=Fallback::silence)return false;
+    // AUDIO only. Retire the old wet timeline and refill dry history with
+    // fresh input after an unsupported callback period. Never expose stale PCM.
+    bool interruptTimeline() noexcept {
+        if(invalid_)return false;
         historyValid_=false;
+        dryWarmupRemaining_=vendorLatency_;
         fault_.store(Fault::interruptedQuantum,std::memory_order_release);
         return true;
     }
@@ -170,11 +171,11 @@ public:
             std::fill_n(left,frames,0.f);std::fill_n(right,frames,0.f);
             return {Result::reprepareRequired,false};
         }
-        const auto current=historyIndex_;
-        const auto previous=current^1u;
-        if(dry_){
-            std::copy_n(left,frames,(*dry_)[current][0].data());
-            std::copy_n(right,frames,(*dry_)[current][1].data());
+        auto* currentL=dry_?dry_.get()+2u*historyIndex_*frames_:nullptr;
+        auto* previousL=dry_?dry_.get()+2u*(historyIndex_^1u)*frames_:nullptr;
+        if(currentL){
+            std::copy_n(left,frames,currentL);
+            std::copy_n(right,frames,currentL+frames_);
         }
         // Keep a valid previous receipt owned until current input has been
         // submitted. The other slot is free; the worker cannot touch READY.
@@ -237,9 +238,17 @@ public:
         // Submit undelayed input to the worker first. Maintain a separate
         // chronological dry timeline in the parent even while wet is healthy
         // or the worker is dead. Previous block + vendor delay == total PDC.
-        if(dry_&&vendorDryDelay_.active())
+        if(currentL&&vendorDryDelay_.active()){
+            auto* currentR=currentL+frames_;
             for(std::uint32_t i=0;i<frames;++i)
-                vendorDryDelay_.process((*dry_)[current][0][i],(*dry_)[current][1][i]);
+                vendorDryDelay_.process(currentL[i],currentR[i]);
+            const auto stale=std::min(dryWarmupRemaining_,frames);
+            if(stale){
+                std::fill_n(currentL,stale,0.f);
+                std::fill_n(currentR,stale,0.f);
+                dryWarmupRemaining_-=stale;
+            }
+        }
         const bool priming=!historyValid_;
         // A control-thread vendor notification may also arrive during the
         // bounded submission/dry-history work. Linearize wet admission at
@@ -252,9 +261,9 @@ public:
             std::copy_n(wetSlot->left.data(),frames,left);
             std::copy_n(wetSlot->right.data(),frames,right);
             wetSlot->state.store(Mailbox::free,std::memory_order_release);
-        }else if(historyValid_&&dry_) {
-            std::copy_n((*dry_)[previous][0].data(),frames,left);
-            std::copy_n((*dry_)[previous][1].data(),frames,right);
+        }else if(historyValid_&&previousL) {
+            std::copy_n(previousL,frames,left);
+            std::copy_n(previousL+frames_,frames,right);
         }else {std::fill_n(left,frames,0.f);std::fill_n(right,frames,0.f);}
         historyValid_=true;historyIndex_^=1u;
         if(fault()==Fault::none)++sequence_;
@@ -272,7 +281,6 @@ private:
     }
     Mailbox* mailbox_;
     const std::uint32_t frames_;
-    const Fallback fallback_;
     const std::uint32_t vendorLatency_,totalLatency_;
     bool invalid_;
     std::uint32_t warmupBlocks() const noexcept {
@@ -285,8 +293,8 @@ private:
     std::uint64_t sequence_=1;
     unsigned historyIndex_=0;
     bool historyValid_=false;
-    using DryHistory=std::array<std::array<std::array<float,MaxFrames>,2>,2>;
-    std::unique_ptr<DryHistory> dry_; // CONTROL allocation only when needed
+    std::uint32_t dryWarmupRemaining_=0;
+    std::unique_ptr<float[]> dry_; // CONTROL allocation only when needed
 };
 
 // AUDIO-only segmentation of a variable callback into a fixed vendor

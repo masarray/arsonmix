@@ -2384,6 +2384,10 @@ public:
                 if(!proxy||proxy->getSampleRate()!=inspected.live.rate||
                    !proxy->preparedQuantumMatches(inspected.live.frames))
                     return juce::String("Isolated VST3 owner format changed before publication");
+                const auto* row=document.roster.find(insert.channel);
+                if(row&&row->role!=armix::mixer::ChannelRole::fxReturn&&
+                   row->role!=armix::mixer::ChannelRole::monitor)
+                    proxy->prepareSerialFaultFallback();
                 return juce::String{};
             };
             checkedExternal=&verifiedFactory;
@@ -3069,6 +3073,9 @@ public:
             auto proxy=Proxy::create(job.executable,job.description,job.rate,job.frames,
                 receipt.state,std::move(job.worker),Proxy::Host::Fallback::silence);
             if(!proxy)return fail;
+            if(job.m4Lane>=0?job.m4Lane<LiveDryRoutingLab::count:
+                            dryRoutingLab_.isSerialInsertTarget(job.target))
+                proxy->prepareSerialFaultFallback();
             auto lease=std::make_shared<armix::mixer::LiveChannelFxGraph::FxInstance>(
                 std::move(proxy),job.catalogId,job.description.name,LiveDryRoutingLab::Block::hardFrameLimit);
             if(job.m4Lane>=0){
@@ -3297,6 +3304,8 @@ public:
                         auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(processor.get());
                         if(!proxy||proxy->getSampleRate()!=rate||!proxy->preparedQuantumMatches(frames))
                             return "Isolated rack owner format changed before publication";
+                        if(dryRoutingLab_.isSerialInsertTarget(target))
+                            proxy->prepareSerialFaultFallback();
                     }
 #endif
                     auto lease=std::make_shared<armix::mixer::LiveChannelFxGraph::FxInstance>(
