@@ -17724,7 +17724,11 @@ private:
         // A disconnected WebView still needs the 1 Hz safety/health trace.
         // Once the browser is ready, reuse the exact status read below:
         // no duplicate engine_.status() and NO second 1 Hz GUI snapshot.
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if (timerTicks_ % 12 == 0 && !mixerPresentationReady())
+#else
+        if (timerTicks_ % 12 == 0 && !browser_.loaded)
+#endif
         {
             auto health = engine_.status();
             const auto cpu=sampleFooterHostCpuPercent();
@@ -17915,7 +17919,11 @@ private:
         }
         // Only UI/status publication depends on a ready presentation.
         // Native mixer and owned editors do not require WebView startup.
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if(!mixerPresentationReady()&&!performanceJob_)return;
+#else
+        if(!browser_.loaded&&!performanceJob_)return;
+#endif
         const double statusStart = timing ? juce::Time::getMillisecondCounterHiRes() : 0.0;
         auto state = engine_.status();
         if(auto* streamState=state.getDynamicObject()) {
@@ -18343,9 +18351,15 @@ public:
 #endif
 
 
-                if (isMixerNoAudioProbe())
+                if (isAutoUpdateHealthProbe())
                 {
-                    if (window_ && !isNativeFieldVisualProbe()) window_->setVisible (false);
+                    if (window_) window_->setVisible (false);
+                    updateProbeCompleteTick_ = juce::Time::getMillisecondCounter();
+                }
+                else if (isNativeFieldVisualProbe())
+                {
+                    // Dedicated FIELD validation leaves the actual native
+                    // window visible until the verifier's normal exit.
                     updateProbeCompleteTick_ = juce::Time::getMillisecondCounter();
                 }
                 else if (stage == 2)
