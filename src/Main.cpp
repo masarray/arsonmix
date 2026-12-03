@@ -17968,7 +17968,11 @@ private:
             diagnostics_.record ("AUDIO_HEALTH", juce::JSON::toString (makeAudioHealthRecord (state,evidence.memory), true));
         }
         servicePerformance(state);
+#if defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if(!mixerPresentationReady())return; // native subscriber is independent of browser
+#else
+        if(!browser_.loaded)return; // owned Performance Monitor has its own WebView
+#endif
 #if defined(ARMIX_NATIVE_MIXER_PILOT) && !defined(ARMIX_NATIVE_MIXER_PRIMARY)
         if(!nativeMixerPilotOffered_&&consoleSubscribed_&&!updaterProbeMode_&&!sessionLifecycleShuttingDown_){
             nativeMixerPilotOffered_=true;

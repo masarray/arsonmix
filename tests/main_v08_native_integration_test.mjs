@@ -250,3 +250,18 @@ test('splash phase profiling reuses the existing diagnostic without polling or n
  assert.doesNotMatch(model,/juce::|#include|std::thread/);
  assert.match(read('CMakeLists.txt'),/add_test\(NAME StartupSplashCheckpointTiming COMMAND ARMixStartupSplashProgressTests\)/);
 });
+
+test("dedicated native FIELD starts without constructing or negotiating a WebView",()=>{
+ const source=readFileSync('src/Main.cpp','utf8');
+ const lazy=source.slice(source.indexOf('class LazyMixerBrowser'),source.indexOf('class PluginEditorWindow'));
+ assert.match(lazy,/explicit LazyMixerBrowser[\s\S]*?: factory\(std::move\(options\)\) \{\}/);
+ assert.match(lazy,/bool openCompatibility\(\)[\s\S]*?const auto options=factory\(\);[\s\S]*?std::make_unique<Browser>/);
+ assert.match(source,/#if !defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*browser_\.goToURL/);
+ assert.match(source,/nativeMixerHost_->showNative\(true\);\s*setContentNonOwned/);
+ assert.match(source,/#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*writeStartupDiagnostic\("NATIVE_JUCE_STARTUP"\);\s*#else\s*writeStartupDiagnostic\("WEBVIEW_PROFILE_PREFLIGHT"\)/);
+ assert.match(source,/return nativeGuiReady_ \|\| browser_\.loaded/);
+ assert.match(source,/if \(!mixerPresentationReady\(\) \|\| mixerSessionWorker_/);
+ assert.match(source,/bool launchSmartUpdater \(bool applyStaged,bool checkNow=false\)\s*\{\s*#if defined\(ARMIX_NATIVE_MIXER_PRIMARY\)\s*juce::ignoreUnused\(applyStaged,checkNow\);return false;/);
+ assert.match(source,/browser_\.isShowing\(\)\|\|browser_\.created\(\)/);
+ assert.match(source,/result->setProperty\("visibleStrips",static_cast<int>\(strips\)\)/);
+});
