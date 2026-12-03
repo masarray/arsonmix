@@ -3,6 +3,7 @@
 #include "HarmonyVisualFormat.h"
 #include "HarmonyV2Parameters.h"
 #include "HarmonyScalePlan.h"
+#include "HarmonyControlUX.h"
 #include <cassert>
 #include <limits>
 using namespace arsonmix::harmony_v2;
@@ -51,6 +52,16 @@ int main(){
     m.advance(frame,ratios,146.83f,true,.1);
     for(std::size_t lane=0;lane<4;++lane)for(std::size_t j=0;j<m.points;++j)
         for(int trail=0;trail<=4;++trail)assert(std::isfinite(m.y(lane,j,float(trail)*.09f))&&std::abs(m.y(lane,j,float(trail)*.09f))<=1.f);
+    assert(parseControlValue(3,"+7.25 st")&&std::abs(*parseControlValue(3,"+7.25 st")-7.25f)<.001f);
+    assert(parseControlValue(4,"-25 %")&&std::abs(*parseControlValue(4,"-25 %")+.25f)<.001f);
+    assert(parseControlValue(8,"5.55 kHz")&&std::abs(*parseControlValue(8,"5.55 kHz")-5550.f)<.001f);
+    assert(parseControlValue(7,"Off")==0.f);
+    for(auto invalid:{"","NaN","inf","1junk","13","-13","1 st junk"})assert(!parseControlValue(3,invalid));
+    assert(!parseControlValue(8,"Off")&&!parseControlValue(7,"3 kHz"));
+    for(std::size_t i=0;i<parameterSpecs.size();++i){
+        assert(editableParameter(i,Mode::harmony)&&editableParameter(i,Mode::legacy));
+        assert(editableParameter(i,Mode::shift)==(i!=0&&i!=1&&i!=2&&i!=6));
+    }
     assert(validValues(defaultValues()));
     for(const auto& p:factoryPresets)assert(validValues(p.values));
     auto invalid=defaultValues();invalid[2]=1.5f;assert(!validValues(invalid));

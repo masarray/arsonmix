@@ -69,6 +69,53 @@ struct HarmonyV2EditorVisualProbe {
         e.bindHostPower([](bool){return true;},[]{return HarmonyV2Editor::HostPower{true,false,false,false};});
         return initiallyOn&&off&&on&&rackBlocked&&globalBlocked&&unchanged;
     }
+    static bool extendedRouting(HarmonyV2Editor& e){
+        const auto baseline=e.fx_.values();
+        const auto near=[](float a,float b){return std::abs(a-b)<.002f;};
+        for(std::size_t i=0;i<e.entry_.size();++i){
+            if(e.getComponentAt(e.entry_[i].getBounds().getCentre())!=&e.entry_[i])return false;
+        }
+        if(!e.commitText(0,"+7.25 st")||!near(e.fx_.values()[3],7.25f))return false;
+        if(!e.commitText(1,"-25 %")||!near(e.fx_.values()[4],-.25f))return false;
+        if(!e.commitText(2,"18")||!near(e.fx_.values()[5],.18f))return false;
+        if(!e.commitText(3,"80 %")||!near(e.fx_.values()[6],.8f))return false;
+        if(!e.commitText(4,"65")||!near(e.fx_.values()[9],.65f))return false;
+        if(!e.commitText(5,"-6.25 dB")||!near(e.fx_.values()[10],-6.25f))return false;
+        if(!e.commitText(6,"Off")||e.fx_.values()[7]!=0.f)return false;
+        if(!e.commitText(7,"5.55 kHz")||!near(e.fx_.values()[8],5550.f))return false;
+        const auto edited=e.fx_.values();
+        for(auto bad:{"","nan","inf","7junk","99 st","-13"})if(e.commitText(0,bad)||e.fx_.values()!=edited)return false;
+        e.key_.setSelectedId(8,juce::sendNotificationSync);e.scale_.setSelectedId(1,juce::sendNotificationSync);
+        if(e.fx_.values()[0]!=7.f||e.fx_.values()[1]!=0.f)return false;
+        for(int i=0;i<7;++i){
+            e.preset_.setSelectedId(99,juce::dontSendNotification);
+            e.preset_.setSelectedId(i+1,juce::sendNotificationSync);
+            auto expected=factoryPresets[std::size_t(i)].values;expected[0]=7;expected[1]=0;
+            const auto actual=e.fx_.values();
+            for(std::size_t j=0;j<actual.size();++j)if(!near(actual[j],expected[j]))return false;
+            if(e.preset_.getSelectedId()!=i+1)return false;
+        }
+        const auto shift=e.fx_.values();
+        e.key_.setSelectedId(2,juce::sendNotificationSync);
+        e.scale_.setSelectedId(2,juce::sendNotificationSync);
+        e.voice_[0].onClick();e.dials_[3].setValue(.75,juce::sendNotificationSync);
+        if(e.commitText(3,"30")||e.fx_.values()!=shift||e.entry_[3].isEnabled())return false;
+        e.mode_.setSelectedId(2,juce::sendNotificationSync);
+        if(!e.entry_[3].isEnabled())return false;
+        for(int i=0;i<3;++i){e.voice_[i].onClick();if(e.fx_.values()[2]!=float(i+1))return false;}
+        e.voice_[1].onClick();if(e.fx_.values()[2]!=1.f)return false;
+        // A/B is processor-owned; compare both banks, including mode and key.
+        const auto a=e.fx_.values();const bool wasB=e.fx_.comparisonBActive();
+        e.ab_.onClick();if(e.fx_.comparisonBActive()==wasB)return false;
+        const auto b=e.fx_.values();if(!e.commitText(0,"-3.50"))return false;
+        const auto editedB=e.fx_.values();
+        e.ab_.onClick();if(e.fx_.values()!=a)return false;
+        e.ab_.onClick();if(e.fx_.values()!=editedB)return false;
+        e.ab_.onClick();if(e.fx_.values()!=a)return false;
+        (void)b;
+        if(!e.fx_.applyValues(baseline))return false;
+        e.refresh();return true;
+    }
     static bool editRouting(HarmonyV2Editor& e){
         const auto baseline=e.fx_.values();
         for(std::size_t i=0;i<e.dials_.size();++i){
@@ -177,6 +224,7 @@ int main(){
         CHECK(HarmonyV2EditorVisualProbe::hitRouting(*h));
         CHECK(HarmonyV2EditorVisualProbe::editRouting(*h));
         CHECK(HarmonyV2EditorVisualProbe::powerRouting(*h));
+        if(i==0)CHECK(HarmonyV2EditorVisualProbe::extendedRouting(*h));
         auto* mode=dynamic_cast<juce::ComboBox*>(editor->findChildWithID("harmony-v2.mode"));
         CHECK(mode!=nullptr);mode->setSelectedId(3,juce::sendNotificationSync);
         CHECK(p->values()[modeIndex]==2.f&&!editor->findChildWithID("harmony-v2.key")->isEnabled());

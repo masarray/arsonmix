@@ -5,6 +5,7 @@
 #include "../../core/RealtimeNativeFxControl.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <atomic>
+#include <optional>
 
 namespace arsonmix::harmony_v2 {
 class HarmonyV2Processor final : public juce::AudioProcessor,
@@ -101,6 +102,15 @@ public:
         batch_.fetch_add(1,std::memory_order_release);
         if(!published_&&ready_)updateControls();
         return true;
+    }
+    // Editor comparison state belongs to this processor instance, on the
+    // message/control thread only. It survives editor reopen, not session reload.
+    bool comparisonBActive() const noexcept {return comparisonB_;}
+    bool toggleComparison() {
+        const auto current=values();
+        if(!comparisonOther_){comparisonOther_=current;comparisonB_=true;return true;}
+        if(!applyValues(*comparisonOther_))return false;
+        comparisonOther_=current;comparisonB_=!comparisonB_;return true;
     }
     void consumeRealtimeEdits() noexcept override {(void)updateControls();}
     bool requiresContinuousBypassProcessing() const noexcept override {return true;}
@@ -215,6 +225,8 @@ private:
     static_assert(std::atomic<std::uint32_t>::is_always_lock_free);
     std::atomic<std::uint64_t> visualRatios_{0};
     std::atomic<std::uint32_t> outputMeter_{0},visualSequence_{0},batch_{0},requested_{0},applied_{0};
+    std::optional<ParameterValues> comparisonOther_;
+    bool comparisonB_=false;
     bool ready_ = false,published_=false,bypassed_=false,controlsApplied_=false;
 };
 }

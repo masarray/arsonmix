@@ -5,6 +5,7 @@
 #include "HarmonyVisualFormat.h"
 #include "HarmonyV3Layout.h"
 #include "HarmonyScalePlan.h"
+#include "HarmonyControlUX.h"
 #include <BinaryData.h>
 #include <functional>
 #include <memory>
@@ -35,19 +36,37 @@ public:
             d.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
             d.setLookAndFeel(&skin_);
             d.setDoubleClickReturnValue(true,spec.initial);
+            d.setMouseDragSensitivity(240);
+            d.setVelocityModeParameters(.25,1,0.,true);
+            if(index==7)d.setSkewFactorFromMidPoint(250.);
+            if(index==8)d.setSkewFactorFromMidPoint(6000.);
+            if(index!=4)d.setTooltip(juce::String(spec.label)+" | Ctrl-drag for precision; double-click to reset");
+            else d.setTooltip("Local waveform dilation, not independent spectral formant correction | Ctrl-drag for precision");
+
             d.onDragStart=[this,i,index]{
-                if(available()){fx_.parameter(index).beginChangeGesture();dragging_[i]=true;}
+                if(canEdit(index)&&!dragging_[i]){fx_.parameter(index).beginChangeGesture();dragging_[i]=true;}
             };
             d.onValueChange=[this,i,index]{
-                if(!available())return;
+                if(!canEdit(index)){refresh();return;}
                 write(index,static_cast<float>(dials_[i].getValue()),!dragging_[i]);
+                if(!dragging_[i])refresh();
                 if(i<layout::lcds.size())repaint(rect(layout::lcds[i]));
                 else repaint(rect(layout::filterReadouts));
             };
             d.onDragEnd=[this,i,index]{
                 if(dragging_[i]){fx_.parameter(index).endChangeGesture();dragging_[i]=false;}
+                refresh();
             };
             addAndMakeVisible(d);
+        }
+        // Existing LCDs and filter readouts become native keyboard-accessible
+        // entry targets. Transparent buttons preserve the approved raster.
+        for(std::size_t i=0;i<entry_.size();++i){
+            auto& b=entry_[i];const auto index=dialIndices_[i];
+            b.setComponentID(juce::String("harmony-v2.value.")+parameterSpecs[index].id);
+            b.setTitle(juce::String("Enter ")+parameterSpecs[index].label);
+            b.setTooltip("Click to enter an exact value");
+            b.setLookAndFeel(&skin_);b.onClick=[this,i]{promptValue(i);};addAndMakeVisible(b);
         }
         for(auto* box:{&preset_,&key_,&scale_,&mode_}){
             box->setLookAndFeel(&skin_);
@@ -63,8 +82,8 @@ public:
         mode_.onChange=[this]{if(available()&&mode_.getSelectedId()>0){write(modeIndex,float(mode_.getSelectedId()-1),true);refresh();}};
         for(int i=0;i<12;++i)key_.addItem(keys_[i],i+1);
         scale_.addItem("Major",1);scale_.addItem("Natural Minor",2);
-        key_.onChange=[this]{if(available()&&key_.getSelectedId()>0)write(0,float(key_.getSelectedId()-1),true);};
-        scale_.onChange=[this]{if(available()&&scale_.getSelectedId()>0)write(1,float(scale_.getSelectedId()-1),true);};
+        key_.onChange=[this]{if(canEdit(0)&&key_.getSelectedId()>0)write(0,float(key_.getSelectedId()-1),true);refresh();};
+        scale_.onChange=[this]{if(canEdit(1)&&scale_.getSelectedId()>0)write(1,float(scale_.getSelectedId()-1),true);refresh();};
         preset_.onChange=[this]{recall(preset_.getSelectedId());};
         for(auto* b:{&ab_,&bypass_}){
             b->setLookAndFeel(&skin_);addAndMakeVisible(*b);
@@ -72,12 +91,8 @@ public:
             b->setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff24576a));
         }
         ab_.setButtonText("A / B");ab_.setComponentID("harmony-v2.ab");
-        ab_.setTooltip("Store or swap comparison state");
-        ab_.onClick=[this]{if(!available())return;auto current=fx_.values();
-            if(other_) {const auto next=*other_;if(fx_.applyValues(next))other_=current;}
-            else other_=current;
-            ab_.setToggleState(other_.has_value(),juce::dontSendNotification);
-        };
+        ab_.setTooltip("Compare A/B settings");
+        ab_.onClick=[this]{if(!available())return;finishGestures();(void)fx_.toggleComparison();refresh();};
         bypass_.setButtonText("");bypass_.setComponentID("harmony-v2.bypass");bypass_.setTitle("FX power");
         bypass_.onClick=[this]{if(!available()||!writePower_||!readPower_)return;
             const auto s=readPower_();if(s.valid&&!s.rack&&!s.global){(void)writePower_(!s.slot);refresh();}
@@ -88,8 +103,8 @@ public:
             b.setTooltip("Enable harmony voices through this role");
             b.setColour(juce::TextButton::buttonColourId,juce::Colour(0xff0b141b));
             b.setColour(juce::TextButton::buttonOnColourId,juce::Colour(0xff226177));
-            b.onClick=[this,i]{if(!available())return;const int n=int(fx_.values()[2]);
-                write(2,float(n>=int(i+1)?i:i+1),true);};
+            b.onClick=[this,i]{if(!canEdit(2))return;const int n=int(fx_.values()[2]);
+                write(2,float(n>=int(i+1)?i:i+1),true);refresh();};
             addAndMakeVisible(b);
         }
         refreshPresets();setSize(layout::width,layout::height);refresh();startTimerHz(60);
@@ -103,6 +118,7 @@ public:
         for(auto* box:{&preset_,&key_,&scale_,&mode_})box->setLookAndFeel(nullptr);
         for(auto* b:{&ab_,&bypass_})b->setLookAndFeel(nullptr);
         for(auto& b:voice_)b.setLookAndFeel(nullptr);
+        for(auto& b:entry_)b.setLookAndFeel(nullptr);
     }
     bool artworkReady() const noexcept {return artworkReady_;}
     void bindHostAccess(std::function<bool()> access){access_=std::move(access);refresh();}
@@ -121,6 +137,8 @@ public:
         for(std::size_t i=0;i<dials_.size();++i)dials_[i].setBounds(rect(layout::dials[i]));
         for(std::size_t i=0;i<voice_.size();++i)voice_[i].setBounds(rect(layout::voiceButtons[i]));
         bypass_.setBounds(rect(layout::bypass));
+        for(std::size_t i=0;i<layout::lcds.size();++i)entry_[i].setBounds(rect(layout::lcds[i]));
+        entry_[6].setBounds(402,449,112,20);entry_[7].setBounds(526,449,112,20);
     }
     void paint(juce::Graphics& g) override {
         g.fillAll(juce::Colour(0xff071219));
@@ -143,7 +161,7 @@ public:
             const auto bounds=rect(layout::lcds[i]);
             if(!g.clipRegionIntersects(bounds))continue;
             const bool pitch=i==0, gain=i==5;
-            digital(g,fixedDial(dials_[i].getValue()*(pitch||gain?1.:100.),pitch||gain?1:0),
+            digital(g,fixedDial(dials_[i].getValue()*(pitch||gain?1.:100.),pitch?2:gain?1:0),
                 pitch?"st":gain?"dB":"%",bounds.toFloat(),i<2);
         }
         const char* names[]={"INPUT",shift?"SHIFTED":"THIRD",shift?"--":"FIFTH",shift?"--":"LOWER THIRD"};
@@ -172,7 +190,7 @@ public:
         const auto lp=dials_[7].getX()+dials_[7].getPositionOfValue(dials_[7].getValue());
         g.setColour(juce::Colour(0xff48d3e9).withAlpha(.16f));g.drawLine(hp,481.f,lp,481.f,5.f);
         g.setColour(juce::Colour(0xff48d3e9));g.drawLine(hp,481.f,lp,481.f,2.4f);
-        text(g,"HP  "+frequency(float(dials_[6].getValue())),402,449,112,20,12.f,0xffbcecf7);
+        text(g,"HP  "+(dials_[6].getValue()==0.?juce::String("Off"):frequency(float(dials_[6].getValue()))),402,449,112,20,12.f,0xffbcecf7);
         text(g,"LP  "+frequency(float(dials_[7].getValue())),526,449,112,20,12.f,0xffbcecf7);
         if(!artworkReady_)text(g,"Artwork unavailable",300,420,440,20,12.f,0xffe6a65b);
     }
@@ -252,6 +270,9 @@ private:
         juce::Font getTextButtonFont(juce::TextButton&,int) override{return juce::Font(juce::FontOptions(11.f));}
         void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour& background,
                                   bool over,bool down) override {
+            if(b.getComponentID().startsWith("harmony-v2.value.")){
+                if(b.isEnabled()&&(over||b.hasKeyboardFocus(true))){g.setColour(juce::Colour(0xff72e5f3).withAlpha(.55f));g.drawRoundedRectangle(b.getLocalBounds().toFloat().reduced(1.f),3.f,1.f);}return;
+            }
             if(b.getComponentID()=="harmony-v2.bypass"){
                 const auto r=b.getLocalBounds().toFloat().reduced(.5f);
                 const bool on=b.isEnabled()&&!b.getToggleState();
@@ -299,7 +320,7 @@ private:
                 g.setColour(juce::Colour(0xff56e8fb));
                 g.strokePath(arc,juce::PathStrokeType(stroke,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
             }
-            (void)s; // no value text on the brushed steel cap
+            if(!s.isEnabled()){g.setColour(juce::Colour(0xff091219).withAlpha(.56f));g.fillEllipse(r.reduced(d*.08f));} // preserve cap artwork; dim unavailable controls
         }
         void drawLinearSlider(juce::Graphics& g,int x,int y,int w,int h,float pos,float,float,
                              juce::Slider::SliderStyle,juce::Slider&) override{
@@ -371,8 +392,42 @@ private:
         }
     }
     bool available() const {return access_&&access_()&&artworkReady_;}
+    bool canEdit(std::size_t i) const {
+        return available()&&editableParameter(i,static_cast<Mode>(int(fx_.values()[modeIndex])));
+    }
+    void finishGestures(){
+        for(std::size_t i=0;i<dragging_.size();++i)if(dragging_[i]){
+            fx_.parameter(dialIndices_[i]).endChangeGesture();dragging_[i]=false;
+        }
+    }
+    bool commitText(std::size_t dial,const juce::String& input){
+        if(dial>=dialIndices_.size()||!canEdit(dialIndices_[dial]))return false;
+        const auto value=parseControlValue(dialIndices_[dial],input.toStdString());
+        if(!value)return false;
+        finishGestures();write(dialIndices_[dial],*value,true);refresh();return true;
+    }
+    void promptValue(std::size_t dial){
+        const auto index=dialIndices_[dial];if(!canEdit(index))return;
+        const auto& spec=parameterSpecs[index];
+        const bool percent=index==4||index==5||index==6||index==9;
+        const juce::String unit=percent?"%":index==3?"st":index==10?"dB":"Hz";
+        const float factor=percent?100.f:1.f;
+        auto* dialog=new juce::AlertWindow(juce::String(spec.label),
+            "Enter "+juce::String(spec.low*factor,2)+" to "+juce::String(spec.high*factor,2)+" "+unit,
+            juce::MessageBoxIconType::NoIcon,this);
+        dialog->addTextEditor("value",juce::String(fx_.values()[index]*factor,2),unit);
+        dialog->addButton("Apply",1,juce::KeyPress(juce::KeyPress::returnKey));
+        dialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
+        const juce::Component::SafePointer<HarmonyV2Editor> weak(this);
+        dialog->enterModalState(true,juce::ModalCallbackFunction::create([weak,dialog,dial](int result){
+            if(result==1&&weak!=nullptr&&!weak->commitText(dial,dialog->getTextEditorContents("value"))&&
+                weak->canEdit(dialIndices_[dial]))
+                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                    "Invalid value","Enter a number within the displayed range.");
+        }),true);
+    }
     void write(std::size_t i,float value,bool complete){
-        if(!available())return;
+        if(!canEdit(i)||!std::isfinite(value))return;
         auto& p=fx_.parameter(i);
         if(complete)p.beginChangeGesture();
         p.setValueNotifyingHost(p.convertTo0to1(value));
@@ -388,6 +443,7 @@ private:
     void recall(int id){
         if(!available())return;
         if(id==9000){promptSave();refresh();return;}
+        finishGestures();
         if(id>0&&id<=int(factoryPresets.size())){
             auto v=factoryPresets[std::size_t(id-1)].values;const auto old=fx_.values();
             v[0]=old[0];v[1]=old[1];(void)fx_.applyValues(v);
@@ -419,13 +475,17 @@ private:
         const auto v=fx_.values();
         const bool changed=v!=displayed_;displayed_=v;
         for(std::size_t i=0;i<dials_.size();++i){
-            dials_[i].setEnabled(ok);
+            const bool enabled=ok&&editableParameter(dialIndices_[i],static_cast<Mode>(int(v[modeIndex])));
+            if(!enabled&&dragging_[i]){fx_.parameter(dialIndices_[i]).endChangeGesture();dragging_[i]=false;}
+            dials_[i].setEnabled(enabled);entry_[i].setEnabled(enabled);
             if(!dragging_[i])dials_[i].setValue(v[dialIndices_[i]],juce::dontSendNotification);
         }
         const bool shift=v[modeIndex]==float(Mode::shift);
         key_.setEnabled(ok&&!shift);scale_.setEnabled(ok&&!shift);preset_.setEnabled(ok);ab_.setEnabled(ok);mode_.setEnabled(ok);
         mode_.setSelectedId(int(v[modeIndex])+1,juce::dontSendNotification);
-        dials_[3].setEnabled(ok&&!shift); // fixed-centre monophonic Shift wet; Widener is Harmony-only
+        ab_.setButtonText(fx_.comparisonBActive()?"B / A":"A / B");
+        ab_.setToggleState(fx_.comparisonBActive(),juce::dontSendNotification);
+        ab_.setTooltip(fx_.comparisonBActive()?"B active — switch to A":"A active — switch to B");
         if(changed||dials_[0].getTooltip()=="Pitch")dials_[0].setTooltip(shift?"Independent wet pitch in semitones":v[modeIndex]==float(Mode::harmony)?"Harmony register transpose; octave-folded within supported ratio":"Legacy backing transpose; out-of-range roles muted");
         key_.setSelectedId(int(v[0])+1,juce::dontSendNotification);
         scale_.setSelectedId(int(v[1])+1,juce::dontSendNotification);
@@ -482,12 +542,12 @@ private:
     std::array<juce::Slider,8> dials_{};
     std::array<bool,8> dragging_{};
     std::array<juce::TextButton,3> voice_{};
+    std::array<juce::TextButton,8> entry_{};
     juce::ComboBox preset_,key_,scale_,mode_;juce::TextButton ab_,bypass_;
     std::function<bool()> access_;std::function<bool(bool)> writePower_;std::function<HostPower()> readPower_;
     std::function<std::vector<UserPreset>()> listPresets_;std::function<juce::String(const juce::String&)> savePreset_;
     std::function<std::optional<Values>(const juce::String&)> recallPreset_;
     std::vector<UserPreset> user_;juce::String userSelected_;Values userSound_{},displayed_=defaultValues();
-    std::optional<Values> other_;
     HarmonyWaveformModel model_;HarmonyV2Processor::VisualSnapshot visual_{};
     double lastFrameMs_=0,lastTickMs_=0;
     int refreshDivider_=0;bool artworkReady_=false,presentationFresh_=false;
