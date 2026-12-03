@@ -163,16 +163,12 @@ private:
 class SonKuNativeLook final : public juce::LookAndFeel_V4 {
 public:
     SonKuNativeLook() {
-        const auto image=sonkuArtwork("sonku_knob_reference_png");
-        // Isolate the gold cap from the baked blue ring. Its original needle
-        // is at roughly -26 degrees; rotate the cached cap only.
-        if(image.isValid()&&image.getWidth()>=62&&image.getHeight()>=62)
-            cap_=image.getClippedImage({7,7,image.getWidth()-14,image.getHeight()-14});
+        cap_=sonkuArtwork("sonku_knob_gold_clean_png");
         thumb_=sonkuArtwork("sonku_thumb_png");
         // One immutable SVG atlas, rasterized once per editor at 3x.
         // Exact-size cells avoid stretching a bevel on the narrow keys.
         int bytes=0;
-        if(const auto* data=BinaryData::getNamedResource("sonku_button_skin_svg",bytes);data&&bytes>0)
+        if(const auto* data=BinaryData::getNamedResource("sonku_button_skin_clean_svg",bytes);data&&bytes>0)
             if(auto art=juce::Drawable::createFromImageData(data,static_cast<std::size_t>(bytes))){
                 juce::Image atlas(juce::Image::ARGB,775*3,128*3,true);
                 juce::Graphics g(atlas);
@@ -188,9 +184,27 @@ public:
         setColour(juce::ComboBox::outlineColourId,sonkuColour(0x626760));
         setColour(juce::PopupMenu::backgroundColourId,sonkuColour(0x222724));
         setColour(juce::PopupMenu::textColourId,sonkuColour(0xe3e8e4));
+        setColour(juce::PopupMenu::highlightedBackgroundColourId,sonkuColour(0x354349));
+        setColour(juce::PopupMenu::highlightedTextColourId,sonkuColour(0xe7d1ae));
     }
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,
                               bool hover,bool down) override {
+        if(b.getComponentID()=="sonku.power"||b.getComponentID()=="sonku.close"){
+            const bool power=b.getComponentID()=="sonku.power";
+            const auto bounds=b.getLocalBounds().toFloat().reduced(.5f);
+            const auto ink=sonkuColour(!b.isEnabled()?0x6b7981:power&&b.getToggleState()?0x73d9d0:0xa6b6bd);
+            g.setColour(sonkuColour(down?0x263941:hover?0x21323a:0x1c262d));
+            g.fillRoundedRectangle(bounds,5.f);
+            g.setColour(sonkuColour(hover?0x4c6870:0x34464e));g.drawRoundedRectangle(bounds,5.f,1.f);
+            const auto cx=bounds.getCentreX(),cy=bounds.getCentreY();
+            g.setColour(ink);
+            if(power){juce::Path ring;ring.addCentredArc(cx,cy+.5f,5.5f,5.5f,0.f,.63f,juce::MathConstants<float>::twoPi-.63f,true);
+                g.strokePath(ring,juce::PathStrokeType(1.8f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+                g.drawLine(cx,cy-7.5f,cx,cy-1.f,1.8f);
+            }else{g.drawLine(cx-4.5f,cy-4.5f,cx+4.5f,cy+4.5f,1.7f);
+                g.drawLine(cx+4.5f,cy-4.5f,cx-4.5f,cy+4.5f,1.7f);}
+            return;
+        }
         const int row=metalKeyRow(b);
         if(row>=0){
             const int state=!b.isEnabled()?4:down?2:b.getToggleState()?3:hover?1:0;
@@ -209,6 +223,7 @@ public:
     }
     void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool hover,bool down) override {
         const int row=metalKeyRow(b);
+        if(b.getComponentID()=="sonku.power"||b.getComponentID()=="sonku.close")return;
         if(row<0){juce::LookAndFeel_V4::drawButtonText(g,b,hover,down);return;}
         const bool selected=b.getToggleState();
         const auto font=juce::Font(juce::FontOptions(row==0?11.f:10.f,juce::Font::bold));
@@ -217,7 +232,7 @@ public:
         // State is accepted readback, never a speculative toggle on click.
         const auto ink=sonkuColour(!b.isEnabled()?(selected?0xb39d7e:0x929a9e):selected?0xe7c49a:0xe1e3e4);
         const int textShift=row==0?4:row==1?3:0;
-        auto bounds=b.getLocalBounds().translated(textShift,down?1:-1).reduced(5,1);
+        auto bounds=b.getLocalBounds().translated(textShift,-1).reduced(5,1);
         g.setColour(juce::Colours::black.withAlpha(.7f));g.drawFittedText(label,bounds.translated(0,1),juce::Justification::centred,1);
         g.setColour(ink);g.drawFittedText(label,bounds,juce::Justification::centred,1);
         // Header size keys use the approved caption-only treatment.
@@ -226,30 +241,48 @@ public:
         // Fixed positions for the four known captions avoid per-paint text measurement.
         const float cx=row==0?(label=="ORBIT"?54.f:label=="STATIC"?51.f:
             label=="CLOCKWISE"?42.f:36.f):8.f;
-        const float cy=static_cast<float>(b.getHeight())*.5f+(down?1.f:-1.f);
+        const float cy=static_cast<float>(b.getHeight())*.5f-1.f;
         g.setColour(sonkuColour(0x101417));g.fillEllipse(cx-2.5f,cy-2.5f,5,5);
         g.setColour(selected?ink:sonkuColour(0x31383b));g.fillEllipse(cx-1.6f,cy-1.6f,3.2f,3.2f);
     }
+    void drawComboBox(juce::Graphics& g,int w,int h,bool pressed,int,int,int,int,juce::ComboBox& box) override {
+        const auto bounds=juce::Rectangle<float>(.5f,.5f,float(w)-1.f,float(h)-1.f);
+        g.setColour(sonkuColour(0x111719));g.fillRoundedRectangle(bounds,4.f);
+        g.setGradientFill(juce::ColourGradient(sonkuColour(0x30383b),0,1,sonkuColour(0x1e2528),0,float(h),false));
+        g.fillRoundedRectangle(bounds.reduced(1.f),3.f);
+        g.setColour(sonkuColour(pressed?0x82918e:0x515a5c));g.drawRoundedRectangle(bounds,4.f,1.f);
+        const float cx=float(w)-13.f,cy=float(h)*.5f;
+        juce::Path arrow;arrow.startNewSubPath(cx-4,cy-2);arrow.lineTo(cx,cy+2);arrow.lineTo(cx+4,cy-2);
+        g.setColour(sonkuColour(box.isEnabled()?0xb9d3cc:0x687778));g.strokePath(arrow,juce::PathStrokeType(1.4f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+    }
+    juce::Font getComboBoxFont(juce::ComboBox&) override {return juce::Font(juce::FontOptions(11.f));}
+    void positionComboBoxText(juce::ComboBox& box,juce::Label& label) override {
+        label.setBounds(7,1,juce::jmax(1,box.getWidth()-26),box.getHeight()-2);
+        label.setFont(getComboBoxFont(box));label.setJustificationType(juce::Justification::centredLeft);
+    }
     void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float pos,
-                          float start,float end,juce::Slider&) override {
+                          float start,float end,juce::Slider& slider) override {
         const float d=static_cast<float>(juce::jmin(w,h))-4,cx=x+w*.5f,cy=y+h*.5f,r=d*.5f;
         const auto angle=start+pos*(end-start);
-        g.setColour(sonkuColour(0x10191a));g.fillEllipse(cx-r,cy-r,d,d);
-        for(int i=0;i<=24;++i){
-            const auto a=start+(end-start)*i/24.f;
-            g.setColour(sonkuColour(i/24.f<=pos?0x83c4d5:0x425152));
-            g.fillEllipse(cx+std::sin(a)*(r-2)-1.3f,cy-std::cos(a)*(r-2)-1.3f,2.6f,2.6f);
+        g.setColour(sonkuColour(0x101719));g.fillEllipse(cx-r,cy-r,d,d);
+        for(int i=0;i<=20;++i){
+            const auto a=start+(end-start)*i/20.f;
+            const auto si=std::sin(a),co=std::cos(a);
+            const float outer=r-2.f,inner=r-(i%5==0?9.f:7.f);
+            g.setColour(sonkuColour(0x090e10));g.drawLine(cx+si*outer,cy-co*outer,cx+si*inner,cy-co*inner,3.5f);
+            g.setColour(sonkuColour(slider.isEnabled()&&i/20.f<=pos?0x8bd1de:0x56656a));
+            g.drawLine(cx+si*outer,cy-co*outer,cx+si*inner,cy-co*inner,2.2f);
         }
-        if(cap_.isValid()){
-            const auto size=d*.79f;
-            auto tr=juce::AffineTransform::scale(size/cap_.getWidth(),size/cap_.getHeight())
-                .translated(cx-size*.5f,cy-size*.5f)
-                .rotated(angle-2*juce::MathConstants<float>::pi+.454f,cx,cy);
-            g.drawImageTransformed(cap_,tr);
-        }
+        const float radius=r*.70f;
+        if(cap_.isValid())g.drawImage(cap_,{cx-radius,cy-radius,2*radius,2*radius},juce::RectanglePlacement::stretchToFit);
+        const auto si=std::sin(angle),co=std::cos(angle);
+        g.setColour(sonkuColour(0x382616));g.drawLine(cx+si*radius*.49f,cy-co*radius*.49f,cx+si*radius*.83f,cy-co*radius*.83f,2.8f);
+        g.setColour(sonkuColour(0x170f09));g.drawLine(cx+si*radius*.49f,cy-co*radius*.49f,cx+si*radius*.83f,cy-co*radius*.83f,1.4f);
     }
     void drawLinearSlider(juce::Graphics& g,int x,int y,int w,int h,float pos,
-                          float,float,juce::Slider::SliderStyle,juce::Slider&) override {
+                          float,float,juce::Slider::SliderStyle,juce::Slider& slider) override {
+        if(slider.getProperties().contains("sonkuVisualPosition"))
+            pos=static_cast<float>(static_cast<double>(slider.getProperties()["sonkuVisualPosition"]));
         const auto cy=y+h*.5f;
         g.setColour(sonkuColour(0x0e1511));g.fillRoundedRectangle(static_cast<float>(x),cy-3,static_cast<float>(w),6,2);
         if(thumb_.isValid())g.drawImage(thumb_,{pos-9,cy-16,18,32},juce::RectanglePlacement::stretchToFit);
@@ -284,8 +317,10 @@ public:
         };
         button(motion_,"ORBIT",[this]{edit("moving",!bool(state_.settings.getProperty("moving",false)),false,true);});
         button(direction_,"CLOCKWISE",[this]{edit("clockwise",!bool(state_.settings.getProperty("clockwise",true)));});
-        button(powerButton_,"ON",[this]{if(state_.valid&&!state_.rackOff&&power_)power_(!state_.bypassed);});
-        button(closeButton_,"X",std::move(close));
+        button(powerButton_,"ON",[this]{if(state_.valid&&!state_.busy&&!state_.rackOff&&power_)power_(!state_.bypassed);});
+        button(closeButton_,"Close",std::move(close));
+        powerButton_.setComponentID("sonku.power");closeButton_.setComponentID("sonku.close");
+        powerButton_.setTitle("Effect power");closeButton_.setTitle("Close editor");
         button(small_,"SMALL",[sizeMode]{if(sizeMode)sizeMode(true);});
         button(large_,"LARGE",[sizeMode]{if(sizeMode)sizeMode(false);});
         setSmallMode(false);
@@ -299,7 +334,16 @@ public:
         preset_.addItem("USE CURRENT SPATIAL SOUND",8);
         preset_.setItemEnabled(8,false);
         preset_.setSelectedId(1,juce::dontSendNotification);
-        preset_.onChange=[this]{applyPreset(preset_.getSelectedId());};
+        preset_.onChange=[this]{
+            const int id=preset_.getSelectedId();
+            if(pending_.isNotEmpty()||state_.busy){
+                preset_.setSelectedId(presetPendingId_?presetPendingId_:matchPreset(state_.settings),juce::dontSendNotification);
+                return;
+            }
+            applyPreset(id);
+            if(pending_.isNotEmpty())presetPendingId_=id;
+            else preset_.setSelectedId(matchPreset(state_.settings),juce::dontSendNotification);
+        };
         addAndMakeVisible(preset_);
         for(std::size_t i=0;i<sliders_.size();++i){
             auto& s=sliders_[i];
@@ -310,8 +354,9 @@ public:
             if(i<4)s.setRotaryParameters(juce::MathConstants<float>::pi*1.25f,
                                        juce::MathConstants<float>::pi*2.75f,true);
             s.setDoubleClickReturnValue(true,defaults_[i]);
-            s.onDragStart=[this,i]{drag_=static_cast<int>(i);};
-            s.onDragEnd=[this]{drag_=-1;flush();};
+            s.onDragStart=[this,i]{drag_=static_cast<int>(i);sliders_[i].getProperties().remove("sonkuVisualPosition");
+                if(getTimerInterval()!=1000/60)startTimerHz(60);};
+            s.onDragEnd=[this]{drag_=-1;forceProjection_=true;flush();};
             s.onValueChange=[this,i]{sliderEdit(i);};
             addAndMakeVisible(s);
             label(labels_[i],names_[i],i<4?juce::Justification::centred:juce::Justification::centredLeft,10,false);
@@ -333,11 +378,11 @@ public:
     void activate(){
         if(isTimerRunning())return;
         lastRead_=0;lastTick_=0;observedAt_=0;running_=false;
-        state_={};startTimerHz(4);refresh();
+        state_={};resetPresentation();startTimerHz(4);refresh();updateStage(state_.valid&&!state_.busy,0.);
     }
     void deactivate(){
         stopTimer();queued_.reset();pending_.clear();drag_=-1;stage_.cancelGesture();
-        running_=false;lastTick_=0;lastRead_=0;observedAt_=0;state_={};
+        running_=false;lastTick_=0;lastRead_=0;observedAt_=0;state_={};resetPresentation();
     }
     void resized() override {
         stage_.setBounds(20,77,534,301);
@@ -418,7 +463,7 @@ private:
     static void fit(juce::var& s) {
         auto* o=s.getDynamicObject();if(!o)return;
         const auto room=static_cast<int>(sonkuNumber(s,"spacePreset"));
-        o->setProperty("sourceDistanceMeters",juce::jlimit(1.6,roomMax(room),sonkuNumber(s,"sourceDistanceMeters",1.6)));
+        if(room!=0)o->setProperty("sourceDistanceMeters",juce::jlimit(1.6,roomMax(room),sonkuNumber(s,"sourceDistanceMeters",1.6)));
         if(has(s,"directElevationDegrees")){
             const auto limits=elevationLimits(s);
             if(limits.first<=limits.second)o->setProperty("directElevationDegrees",
@@ -427,14 +472,18 @@ private:
     }
     struct Edit {juce::String key;juce::var value;bool stopMotion=false,hold=false;};
     void sliderEdit(std::size_t i) {
-        auto v=sliders_[i].getValue();updateValue(i,v);
+        if(projecting_)return;
+        auto v=sliders_[i].getValue();sliders_[i].getProperties().remove("sonkuVisualPosition");
+        visualActive_[i]=false;updateValue(i,v);
         if(i==3)v=std::pow(10.,v/20.);
         if(i>=7)v/=100.;
         edit(keys_[i],v);
     }
     void edit(const juce::String& key,juce::var value,bool stopMotion=false,bool hold=false){
         if(!state_.valid||!has(state_.settings,key.toRawUTF8())||
-           (state_.busy&&pending_.isEmpty()))return;
+           (state_.busy&&pending_.isEmpty())){
+            forceProjection_=true;lastRead_=0;return;
+        }
         queued_=Edit{key,std::move(value),stopMotion,hold};flush();
     }
     void flush(){
@@ -444,7 +493,8 @@ private:
         auto* o=next.getDynamicObject();
         o->setProperty(juce::Identifier(e.key),e.value);
         if(e.stopMotion)o->setProperty("moving",false);
-        fit(next);send(next,e.hold);
+        if(e.key=="spacePreset"||e.key=="sourceDistanceMeters"||e.key=="directElevationDegrees"||e.key=="hrtfElevationTrimDegrees")fit(next);
+        send(next,e.hold);
     }
     void send(const juce::var& next,bool hold){
         if(!state_.valid||state_.busy||pending_.isNotEmpty())return;
@@ -454,7 +504,8 @@ private:
         if(submit_&&submit_(req,next,state_.settings,hold)){
             pending_=req;state_.busy=true;status_.setText("AWAITING DSP",juce::dontSendNotification);
         }else{queued_.reset();status_.setText("REJECTED - READBACK",juce::dontSendNotification);}
-        lastRead_=0;
+        lastRead_=juce::Time::getMillisecondCounterHiRes();
+        if(getTimerInterval()!=1000/60)startTimerHz(60);
     }
     struct Preset {bool moving;double speed,spread,trim,distance,room,ambience;int voicing;};
     static constexpr Preset factory_[]={{true,12,127,1.8,2.7,1,.77,1},{true,6.5,82,1.9,3.1,1,.62,1},
@@ -524,30 +575,33 @@ private:
         }
         const bool had=state_.valid;
         const bool moved=had&&std::abs(sonkuDelta(next.azimuth,state_.azimuth))>.0001;
-        if(!had||!next.powered||!bool(next.settings.getProperty("moving",false))||!moved)phase_=next.azimuth;
-        running_=next.powered&&bool(next.settings.getProperty("moving",false))&&moved;
-        const bool controlChanged=!had||next.busy!=state_.busy||next.powered!=state_.powered||
+        const bool wantsMotion=next.powered&&bool(next.settings.getProperty("moving",false));
+        const bool wasMotion=had&&state_.powered&&bool(state_.settings.getProperty("moving",false));
+        if(moved)lastMotionAt_=now;
+        if(!had||!wantsMotion||!wasMotion)phase_=next.azimuth;
+        // Repeated observations during a parameter transaction are not a stop.
+        running_=wantsMotion&&(moved||(running_&&now-lastMotionAt_<1000.0));
+        const bool controlChanged=forceProjection_||!had||next.busy!=state_.busy||next.powered!=state_.powered||
             next.rackOff!=state_.rackOff||next.bypassed!=state_.bypassed||next.channel!=state_.channel||
             next.applied!=state_.applied||next.inFlight!=state_.inFlight||
             juce::JSON::toString(next.settings)!=juce::JSON::toString(state_.settings);
         observedAt_=now;state_=std::move(next);
         if(pending_.isNotEmpty()&&state_.inFlight!=pending_){
             const bool applied=state_.applied==pending_;
-            pending_.clear();
+            pending_.clear();presetPendingId_=0;
             if(!applied)queued_.reset();
             status_.setText(applied?"DSP APPLIED":"REJECTED - READBACK",juce::dontSendNotification);
         }else if(pending_.isEmpty())status_.setText(state_.busy?"DSP BUSY":state_.powered?"LIVE":"BYPASSED",juce::dontSendNotification);
         if(controlChanged||pending_.isNotEmpty()||drag_>=0)updateControls();
-        else stage_.pose(phase_,sonkuNumber(state_.settings,"stereoSpreadDegrees",60),
-            sonkuNumber(state_.settings,"sourceDistanceMeters",2.7),
-            sonkuNumber(state_.settings,"directElevationDegrees"),!state_.busy);
+        forceProjection_=false;
         flush();
         lastRead_=now;
-        const int hz=running_||pending_.isNotEmpty()||drag_>=0?60:4;
+        const int hz=running_||pending_.isNotEmpty()||drag_>=0||visualMoving_?60:4;
         if(getTimerInterval()!=1000/hz)startTimerHz(hz);
     }
     void updateControls(){
-        const auto s=state_.settings;const bool editable=state_.valid&&(!state_.busy||pending_.isNotEmpty());
+        const auto s=state_.settings;const bool editable=state_.valid;
+        const juce::ScopedValueSetter<bool> projecting(projecting_,true);
         const auto room=juce::jlimit(0,3,static_cast<int>(sonkuNumber(s,"spacePreset")));
         const auto mode=static_cast<int>(sonkuNumber(s,"renderMode"));
         const char* size[]={"DIRECT ONLY","7.2 x 7.2 m","14.4 x 14.4 m","28.8 x 28.8 m"};
@@ -557,36 +611,74 @@ private:
         direction_.setButtonText(bool(s.getProperty("clockwise",true))?"CLOCKWISE":"COUNTER-CW");
         motion_.setToggleState(state_.valid&&bool(s.getProperty("moving",false)),juce::dontSendNotification);
         direction_.setToggleState(state_.valid&&bool(s.getProperty("clockwise",true)),juce::dontSendNotification);
-        powerButton_.setButtonText(state_.rackOff?"--":state_.bypassed?"OFF":"ON");
-        powerButton_.setEnabled(state_.valid&&!state_.rackOff&&!state_.busy);
-        motion_.setEnabled(editable&&pending_.isEmpty());direction_.setEnabled(editable&&pending_.isEmpty());
+        powerButton_.setToggleState(state_.powered,juce::dontSendNotification);
+        powerButton_.setEnabled(editable&&!state_.rackOff);
+        motion_.setEnabled(editable);direction_.setEnabled(editable);
         const bool factoryAvailable=has(s,"sceneVoicing")&&mode==9;
         const bool upgradeAvailable=canUpgradeLegacy(s);
-        for(int id=2;id<=7;++id)preset_.setItemEnabled(id,factoryAvailable);
-        preset_.setItemEnabled(8,upgradeAvailable);
-        preset_.setEnabled(editable&&pending_.isEmpty()&&(factoryAvailable||upgradeAvailable));
+        const int capability=factoryAvailable?1:upgradeAvailable?2:0;
+        if(presetCapability_!=capability){
+            for(int id=2;id<=7;++id)preset_.setItemEnabled(id,factoryAvailable);
+            preset_.setItemEnabled(8,upgradeAvailable);presetCapability_=capability;
+        }
+        preset_.setEnabled(editable&&(factoryAvailable||upgradeAvailable));
         labels_[1].setText(mode==0?"SPREAD":"SPEAKER ANGLE",juce::dontSendNotification);
-        if(pending_.isEmpty())preset_.setSelectedId(matchPreset(s),juce::dontSendNotification);
-        for(int i=0;i<4;++i){rooms_[i].setEnabled(editable&&pending_.isEmpty());rooms_[i].setToggleState(i==room,juce::dontSendNotification);}
+        if(pending_.isEmpty()&&!preset_.isPopupActive()&&preset_.getSelectedId()!=matchPreset(s))preset_.setSelectedId(matchPreset(s),juce::dontSendNotification);
+        for(int i=0;i<4;++i){rooms_[i].setEnabled(editable);rooms_[i].setToggleState(i==room,juce::dontSendNotification);}
         for(std::size_t i=0;i<sliders_.size();++i){
             auto& slider=sliders_[i];
             const bool supported=has(s,keys_[i])&&(i!=2||mode!=0)&&
                 ((i!=4&&i!=7&&i!=8)||room!=0)&&(i!=6||mode>=7);
-            slider.setEnabled(editable&&supported&&(pending_.isEmpty()||static_cast<int>(i)==drag_));
-            if(!state_.valid||static_cast<int>(i)==drag_||!pending_.isEmpty())continue;
+            slider.setEnabled(editable&&supported);
+            if(!state_.valid||static_cast<int>(i)==drag_||!pending_.isEmpty()||(queued_&&queued_->key==keys_[i]))continue;
             if(!has(s,keys_[i])){values_[i].setText("--",juce::dontSendNotification);continue;}
             auto v=sonkuNumber(s,keys_[i],defaults_[i]);
             if(i==3)v=juce::jmax(-24.,20.*std::log10(juce::jmax(.00001,v)));
             if(i>=7)v*=100;
+            // Capture the painted pixel before changing a capability range.
+            const double oldPixel=i>=4?(slider.getProperties().contains("sonkuVisualPosition")?
+                static_cast<double>(slider.getProperties()["sonkuVisualPosition"]):slider.getPositionOfValue(slider.getValue())):0.;
             if(i==4&&slider.getMaximum()!=roomMax(room))slider.setRange(1.6,roomMax(room),.1);
             if(i==1&&(slider.getMinimum()!=(mode==2?20:0)||slider.getMaximum()!=(mode==2?120:180)))
                 slider.setRange(mode==2?20:0,mode==2?120:180,1);
-            if(i==5&&supported){const auto l=elevationLimits(s);if(l.first<=l.second)slider.setRange(l.first,l.second,.1);}
-            if(i==6&&supported){const auto elev=sonkuNumber(s,"directElevationDegrees");slider.setRange(juce::jmax(-30.,-40.-elev),juce::jmin(20.,60.-elev),.1);}
+            const auto rangeIfChanged=[&](double lo,double hi){
+                if(lo<hi&&(std::abs(slider.getMinimum()-lo)>1e-8||std::abs(slider.getMaximum()-hi)>1e-8))
+                    slider.setRange(lo,hi,.1);
+            };
+            if(i==5&&supported){const auto l=elevationLimits(s);rangeIfChanged(l.first,l.second);}
+            if(i==6&&supported){const auto elev=sonkuNumber(s,"directElevationDegrees");rangeIfChanged(juce::jmax(-30.,-40.-elev),juce::jmin(20.,60.-elev));}
             slider.setValue(v,juce::dontSendNotification);updateValue(i,v);
+            if(i>=4&&visualInitialized_&&std::abs(slider.getPositionOfValue(slider.getValue())-oldPixel)>.15){
+                slider.getProperties().set("sonkuVisualPosition",oldPixel);
+                visualActive_[i]=true;visualMoving_=true;
+            }
         }
-        stage_.pose(phase_,sonkuNumber(s,"stereoSpreadDegrees",60),sonkuNumber(s,"sourceDistanceMeters",2.7),
-                    sonkuNumber(s,"directElevationDegrees"),editable&&pending_.isEmpty());
+        visualInitialized_=state_.valid;
+    }
+    void animateReadback(double dt){
+        visualMoving_=false;
+        for(std::size_t i=4;i<sliders_.size();++i){
+            auto& slider=sliders_[i];
+            if(!visualActive_[i]||static_cast<int>(i)==drag_)continue;
+            const auto target=static_cast<double>(slider.getPositionOfValue(slider.getValue()));
+            const auto old=static_cast<double>(slider.getProperties()["sonkuVisualPosition"]);
+            const auto next=old+(target-old)*(1-std::exp(-dt/.045));
+            if(std::abs(target-next)<.25){
+                visualActive_[i]=false;slider.getProperties().remove("sonkuVisualPosition");
+            }else{slider.getProperties().set("sonkuVisualPosition",next);visualMoving_=true;}
+            slider.repaint();
+        }
+    }
+    void updateStage(bool enabled,double dt){
+        if(!state_.valid){stage_.cancelGesture();geometryInitialized_=false;return;}
+        const auto& s=state_.settings;
+        const std::array<double,3> target={sonkuNumber(s,"stereoSpreadDegrees",60),sonkuNumber(s,"sourceDistanceMeters",2.7),sonkuNumber(s,"directElevationDegrees")};
+        if(!geometryInitialized_){geometry_=target;geometryInitialized_=true;}
+        else for(std::size_t i=0;i<geometry_.size();++i){
+            auto& v=geometry_[i];if(std::abs(v-target[i])<.002)v=target[i];
+            else{v+=(target[i]-v)*(1-std::exp(-dt/.045));visualMoving_=true;}
+        }
+        stage_.pose(phase_,geometry_[0],geometry_[1],geometry_[2],enabled);
     }
     void timerCallback() override {
         if(auto* window=findParentComponentOfClass<juce::DocumentWindow>();
@@ -597,19 +689,20 @@ private:
         if(!isShowing()){deactivate();return;}
         const auto now=juce::Time::getMillisecondCounterHiRes();
         if(lastRead_==0||now-lastRead_>=(pending_.isNotEmpty()||drag_>=0?83.:250.))refresh();
+        const auto frameDt=lastTick_>0?juce::jlimit(0.,.1,(now-lastTick_)*.001):0.;
         if(running_&&state_.valid&&state_.powered){
             const auto speed=(bool(state_.settings.getProperty("clockwise",true))?1.:-1.)*360./
                 juce::jmax(.5,sonkuNumber(state_.settings,"revolutionSeconds",12));
-            const auto dt=lastTick_>0?juce::jlimit(0.,.1,(now-lastTick_)*.001):0.;
+            const auto dt=frameDt;
             phase_=sonkuAngle(phase_+speed*dt);
             const auto expected=sonkuAngle(state_.azimuth+speed*juce::jlimit(0.,.25,(now-observedAt_)*.001));
             const auto correction=sonkuDelta(expected,phase_)*(1-std::exp(-dt/.32));
             const auto limit=std::abs(speed)*.2*dt;
             phase_=sonkuAngle(phase_+juce::jlimit(-limit,limit,correction));
-            stage_.pose(phase_,sonkuNumber(state_.settings,"stereoSpreadDegrees",60),
-                        sonkuNumber(state_.settings,"sourceDistanceMeters",2.7),
-                        sonkuNumber(state_.settings,"directElevationDegrees"),!state_.busy);
         }
+        animateReadback(frameDt);
+        updateStage(state_.valid&&!state_.busy,frameDt);
+        if(visualMoving_&&getTimerInterval()!=1000/60)startTimerHz(60);
         const auto txt="AZ "+juce::String(static_cast<int>(sonkuAngle(phase_)))+juce::String::fromUTF8("\xc2\xb0");
         if(az_.getText()!=txt)az_.setText(txt,juce::dontSendNotification);
         lastTick_=now;
@@ -632,6 +725,16 @@ private:
     std::optional<Edit> queued_;juce::String pending_;
     int drag_=-1;bool running_=false;double phase_=0,lastRead_=0,lastTick_=0,observedAt_=0;
     juce::int64 lastSequence_=0;
+    bool projecting_=false,forceProjection_=false,visualInitialized_=false,geometryInitialized_=false,visualMoving_=false;
+    int presetCapability_=-1,presetPendingId_=0;
+    double lastMotionAt_=0;
+    std::array<bool,9> visualActive_{};
+    std::array<double,3> geometry_{};
+    void resetPresentation(){
+        visualInitialized_=geometryInitialized_=visualMoving_=forceProjection_=false;
+        presetPendingId_=0;lastMotionAt_=0;visualActive_.fill(false);
+        for(auto& slider:sliders_)slider.getProperties().remove("sonkuVisualPosition");
+    }
 };
 
 class SonKuNativeWindow final : public juce::DocumentWindow {

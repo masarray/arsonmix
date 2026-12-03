@@ -61,7 +61,7 @@ for row,(x,y) in enumerate(((572,76),(587,170),(732,7),(783,7))):
     source=cells["metal-"+str(row)+"-"+("selected" if row in (0,3) else "idle")]
     for a,b in zip(source,face):
         assert a.tag==b.tag and a.attrib==b.attrib
-assert 'sonku_button_skin_svg' in h and 'atlas.getClippedImage' in h
+assert 'sonku_button_skin_clean_svg' in h and 'atlas.getClippedImage' in h
 assert 'motion_.setToggleState(state_.valid' in h
 assert 'direction_.setToggleState(state_.valid' in h
 print("SonKu premium metal atlas, visual source parity and readback projection PASS")
@@ -89,3 +89,17 @@ assert 'class ScaledContent final' in h and 'editor.setTransform(juce::AffineTra
 assert 'setContentComponentSize(w,h)' in h and 'getEventRelativeTo(editor_)' in h
 assert 'small_.setToggleState(compactMode,juce::dontSendNotification)' in h
 print('SonKu Small/Large native presentation source contract PASS (not Windows DPI qualification)')
+
+# FIELD visual correction: preserve original V2 source; clean production assets are independent.
+import struct
+cap=(art/"sonku_knob_gold_clean.png").read_bytes()
+assert cap[:8]==b"\x89PNG\r\n\x1a\n" and struct.unpack(">IIBB",cap[16:26])==(192,192,8,6)
+clean=ET.parse(art/"sonku_button_skin_clean.svg").getroot()
+assert clean.attrib["viewBox"]=="0 0 775 128"
+assert len([n for n in clean.iter() if n.attrib.get("id","").startswith("clean-")])==20
+assert 'cap_=sonkuArtwork("sonku_knob_gold_clean_png")' in h and 'drawImageTransformed(cap_' not in h
+assert 'sonkuVisualPosition' in h and 'void animateReadback(double dt)' in h
+assert 'slider.setEnabled(editable&&supported);' in h and 'const bool editable=state_.valid;' in h
+assert 'running_=wantsMotion&&(moved||(running_&&now-lastMotionAt_<1000.0))' in h
+assert 'void updateStage(bool enabled,double dt)' in h and 'sonku.power' in h and 'sonku.close' in h
+print("SonKu clean assets and stable presentation source guard PASS (not runtime)")
