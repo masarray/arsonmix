@@ -9,3 +9,11 @@ Asset candidates are deliberately not wired into the existing approved GUI yet: 
 - `transport_pressed.png` — git blob 437db10a42aeee8577bf3ab54f7b44ecd4cab430
 - `transport_selected.png` — git blob bb5b83920ba323646a3885f05d19885bc2f7d742
 - `transport_disabled.png` — git blob cbf4aa537640275f16014708bd3ce2244e5ee4dd
+
+## Compact photographic key set
+Five distinct raster-generated RGBA PNG crops, 540x190, for compact room and size keys; not stretched from transport artwork. Figma visual proof https://www.figma.com/design/V7DloP9sRyEDM2rinWwdOz?node-id=14-3. Both sets are visual candidates, not runtime assets yet.
+- `compact_idle.png` — git blob d16b8f17bb2d200d0d5f2fd3ec2c726f118e7a77
+- `compact_hover.png` — git blob 1ad0a5eb1f262edc6a4f58ea11d852034466aea3
+- `compact_pressed.png` — git blob 5a1df3efa8cef7ac07fd40fc772a0b8dfe78695f
+- `compact_selected.png` — git blob dd1bd22222e59dbbc0a623249241229932375364
+- `compact_disabled.png` — git blob 0b553f6ff3d32a0dd2ae2a06b5721d74b12a7f17
