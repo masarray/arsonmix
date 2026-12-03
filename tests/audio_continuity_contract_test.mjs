@@ -454,7 +454,7 @@ test('same-format physical source retarget preserves output generation and requi
  const core=read('engine/core/DynamicPreparedMixerBlock.h');
  const lab=read('src/LiveDryRoutingLab.h');
  const vm=read('web/approved-channel-strip-view-model.js');
- assert.match(core,/const auto target=\(sequence<<32\)\|packPhysical/);
+ assert.match(core,/target=\(sequence<<32\)\|pair/);
  assert.match(core,/sourceAppliedTargets_\[i\]\.store\(target,std::memory_order_release\)/);
  assert.match(lab,/nativePublisher_\.setPhysicalSource\(ep,rev,id,[\s\S]*?&reply.sourceTicket/);
  assert.match(lab,/rememberLiveSourceChange\(\)/);
@@ -495,7 +495,8 @@ test('physical source validation precedes secondary continuity and requested rec
  assert.match(resolved,/if\(l<0\|\|\(stereo&&\(r<0\|\|l==r\)\)/);
  const core=read('engine/core/DynamicPreparedMixerBlock.h');
  const lab=read('src/LiveDryRoutingLab.h');
- assert.match(core,/if\(ticket\)\*ticket=previous>>32/);
+ assert.match(core,/if\(!\(target>>32\)\|\|static_cast<std::uint32_t>\(target\)!=pair\)/);
+ assert.match(core,/if\(ticket\)\*ticket=updates\[0\]\.second>>32/);
  assert.match(lab,/"requestedSwitchTicket"/);
 });
 
@@ -624,7 +625,8 @@ test('gated deletion fallback never waits for a second retirement and logical in
  const logical=main.split('if(action=="routingLogicalInputEdit")').at(-1).split('if(action=="routingLogicalOutputEdit")')[0];
  assert.match(logical,/withNativeTopologyContinuity\(ep,rev,false,[\s\S]*?std::move\(edit\),gate\)/);
  const lab=read('src/LiveDryRoutingLab.h').split('NativeBusResult editNativeLogicalInput(')[1].split('std::uint64_t logicalInputRevision()')[0];
- assert.match(lab,/if\(graphChanged\)\{[\s\S]*?beforePublish,sameEpochExternalCount\(ep\)/);
+ assert.match(lab,/nativePublisher_\.setPhysicalSources\(ep,rev,changedSources\)[\s\S]*?if\(graphChanged&&!liveRetarget\)\{[\s\S]*?beforePublish,sameEpochExternalCount\(ep\)/);
+ assert.match(lab,/else if\(liveRetarget\)\{[\s\S]*?nativeAccepted_\.graph\.request\.sources=std::move\(candidate\.request\.sources\)/);
 });
 
 test('verified MAIN authorization survives temporary publication mute but not STOP or new device epoch',()=>{

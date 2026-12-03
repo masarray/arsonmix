@@ -3424,7 +3424,8 @@
     for(const p of data.ports){
       const refs=data.references.filter(r=>r.portId===p.id);
       port.append(new Option(p.name+" · "+p.format+" · "+refs.length+" used"+
-        (refs.some(r=>r.state==="NEEDS_REMAP")?" · Needs remap":""),p.id));
+        (refs.some(r=>r.state==="NEEDS_REMAP")?" · Needs remap":
+         refs.some(r=>r.state==="PENDING")?" · Switching input":""),p.id));
     }
     port.value=data.ports.some(p=>p.id===logicalIoPort)?logicalIoPort:"";
     const name=document.createElement("input");name.maxLength=48;name.placeholder="Logical input name";

@@ -277,6 +277,15 @@ def verify_logical_inputs(page,out):
     emit(page,"arMixLogicalInputAck",{"requestId":assign["requestId"],"ok":False,"error":"fixture reject"})
     assert page.get_by_label("Logical input port",exact=True).is_enabled()
     assert page.get_by_label("Logical input channel",exact=True).locator("option[value='"+SOURCE+"']").inner_text().find("Live Vocal")==-1
+    # Simulate an accepted same-graph remap. Publication updates the
+    # logical binding immediately, while callback readback completes later.
+    ref={"channelId":SOURCE,"portId":portid,"state":"PENDING"}
+    state["logicalInputRegistry"]={"revision":"6","ports":[port],"references":[ref]}
+    emit(page,"arMixConsoleSnapshot",state)
+    assert "Switching input" in select.locator("option[value='"+portid+"']").inner_text()
+    ref["state"]="RESOLVED"
+    emit(page,"arMixConsoleSnapshot",state)
+    assert "Switching input" not in select.locator("option[value='"+portid+"']").inner_text()
     assert not errors,errors
 
 def verify_bus_remap(page,out):

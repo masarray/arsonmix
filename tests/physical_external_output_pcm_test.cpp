@@ -164,6 +164,59 @@ static void verifyAtomicExternalTargetBatch(){
     assert(h.render()&&near(h.output[4].back(),0.f)&&near(h.output[0].back(),.71f));
     std::puts("COHERENT_EXTERNAL_TARGET_BATCH_PCM_PASS");
 }
+static void verifyCoherentPhysicalSourceBatch() {
+    Harness h;
+    const std::array<DynamicSourcePatch,2> original{{{h.voice,0,1,true},{h.music,2,3,true}}};
+    const std::array<DynamicSourcePatch,2> shared{{{h.voice,2,3,true},{h.music,2,3,true}}};
+    assert(h.render());
+    auto invalid=shared;
+    invalid[1].inputR=4;
+    assert(!h.publisher.setPhysicalSources(h.epoch,1,invalid));
+    invalid=shared;
+    invalid[1].id=h.voice;
+    assert(!h.publisher.setPhysicalSources(h.epoch,1,invalid));
+    assert(!h.publisher.setPhysicalSources(h.epoch-1,1,shared));
+    assert(!h.publisher.setPhysicalSources(h.epoch,2,shared));
+    assert(h.publisher.requestedPhysicalSourceTicket(h.epoch,1,h.voice)==0);
+
+    auto swapped=shared;
+    swapped[1]=original[0];
+    swapped[1].id=h.music;
+    assert(h.publisher.setPhysicalSources(h.epoch,1,swapped));
+    const auto ticket=h.publisher.requestedPhysicalSourceTicket(h.epoch,1,h.voice);
+    assert(ticket!=0&&h.publisher.appliedPhysicalSourceTicket(h.epoch,1,h.voice)==0);
+    DynamicProgrammeTap stream;
+    stream.requested=h.busA;
+    assert(h.render(8,&stream));
+    assert(stream.state()==DynamicProgrammeTap::State::rendered);
+    for(int i=0;i<Harness::frames;++i){
+        const float amount=static_cast<float>(i+1)/Harness::frames;
+        assert(near(h.output[0][i],.71f+(.89f-.71f)*amount));
+        assert(near(h.output[1][i],.32f+(.38f-.32f)*amount));
+        assert(near(stream.left()[i],.50f+(.14f-.50f)*amount));
+    }
+    assert(h.publisher.appliedPhysicalSourceTicket(h.epoch,1,h.voice)==ticket);
+    assert(h.publisher.setPhysicalSources(h.epoch,1,swapped));
+    assert(h.publisher.requestedPhysicalSourceTicket(h.epoch,1,h.voice)==ticket);
+
+    // No half-published pair may reach MAIN or the independent programme tap
+    // even when CONTROL overtakes multiple render blocks.
+    std::thread writer([&]{
+        for(int i=0;i<8000;++i)
+            assert(h.publisher.setPhysicalSources(h.epoch,1,(i&1)?swapped:original));
+    });
+    for(int i=0;i<4000;++i){
+        assert(h.render(8,&stream));
+        const float main=h.output[0].back();
+        assert((near(main,.71f)&&near(stream.left().back(),.50f))||
+               (near(main,.89f)&&near(stream.left().back(),.14f)));
+    }
+    writer.join();
+    assert(h.callsA==4002&&h.callsB==4002);
+    assert(h.publisher.setPhysicalSources(h.epoch,1,shared));
+    assert(h.render(8,&stream)&&near(h.output[0].back(),.35f)&&near(stream.left().back(),.14f));
+    std::puts("COHERENT_PHYSICAL_SOURCE_BATCH_MAIN_STREAM_PCM_PASS");
+}
 static void verifySourceOnlyAndSharedSums() {
     Harness h(true); // neither INPUT is connected to MAIN
     assert(h.publisher.setExternalOutput(h.epoch,1,h.voice,2,3,4));
@@ -655,6 +708,7 @@ int main() {
     verifyAtomicInitialExternalPlan();
     verifyIndependentBusPcmAndOncePerFx();
     verifyAtomicExternalTargetBatch();
+    verifyCoherentPhysicalSourceBatch();
     verifyDisconnectedZeroDelayTapThenWake();
     verifyEightPinIsolationAndAppliedReadback();
     verifyFourPinMainAndOneBus();

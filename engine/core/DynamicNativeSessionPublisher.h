@@ -746,14 +746,17 @@ public:
     bool setPhysicalSource(std::uint64_t epoch,std::uint64_t revision,
                            ChannelId id,int inputL,int inputR,bool stereo,
                            std::uint64_t* ticket=nullptr) noexcept {
+        const DynamicSourcePatch patch{id,inputL,inputR,stereo};
+        return setPhysicalSources(epoch,revision,{&patch,1},ticket);
+    }
+    bool setPhysicalSources(std::uint64_t epoch,std::uint64_t revision,
+                            std::span<const DynamicSourcePatch> patches,
+                            std::uint64_t* ticket=nullptr) noexcept {
         return publisher_.updateActiveControl(epoch,revision,
             [&](Prepared& active) noexcept {
-                // An installed qualified virtual namespace must never accept
-                // an ordinal-only live switch. That would bypass DeviceKey
-                // and physical pin attestation. Recompile/publish the full
-                // detached map+graph on CONTROL instead.
-                if(active.inputMap)return false;
-                return active.graph->setPhysicalSource(id,inputL,inputR,stereo,ticket);
+                // A qualified virtual namespace needs DeviceKey attestation
+                // through the prepared map, never ordinal-only retargeting.
+                return !active.inputMap&&active.graph->setPhysicalSources(patches,ticket);
             });
     }
     bool setChannelMix(std::uint64_t epoch,std::uint64_t revision,

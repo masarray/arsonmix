@@ -387,20 +387,42 @@ public:
     // A -> B -> A cannot settle on a receipt from the original A.
     bool setPhysicalSource(ChannelId id,int inputL,int inputR,bool stereo,
                            std::uint64_t* ticket=nullptr) noexcept {
-        if(!canSwitchPhysicalSource(id,inputL,inputR,stereo))return false;
-        const auto i=controlIndex_.find(id.value)->second;
-        const auto previous=sourceTargets_[i].load(std::memory_order_relaxed);
-        // Retrying the exact same target after a lost ACK/timeout must
-        // retain its receipt, not restart or supersede an in-flight ramp.
-        if((previous>>32)!=0&&static_cast<std::uint32_t>(previous)==packPhysical(inputL,inputR)){
-            if(ticket)*ticket=previous>>32;
-            return true;
+        const DynamicSourcePatch patch{id,inputL,inputR,stereo};
+        return setPhysicalSources({&patch,1},ticket);
+    }
+    // CONTROL only. One binding can be shared by several channels. Validate
+    // every target and publish them as a single block-boundary update.
+    bool setPhysicalSources(std::span<const DynamicSourcePatch> patches,
+                            std::uint64_t* ticket=nullptr) noexcept {
+        constexpr std::size_t maxChannels=512;
+        if(patches.empty()||patches.size()>maxChannels||patches.size()>lanes_.size())return false;
+        // A shared remap with different sink timings can change the PDC
+        // feeder groups. Keep it on the prepared-graph path.
+        if(patches.size()>1&&hasSelectiveSinkTimelines())return false;
+        std::array<std::pair<std::size_t,std::uint64_t>,maxChannels> updates;
+        std::size_t count=0;
+        for(const auto& patch:patches){
+            if(patch.kind!=DynamicSourceKind::physical||patch.deckId||
+               !canSwitchPhysicalSource(patch.id,patch.inputL,patch.inputR,patch.stereo))return false;
+            const auto i=controlIndex_.find(patch.id.value)->second;
+            auto target=sourceTargets_[i].load(std::memory_order_relaxed);
+            const auto pair=packPhysical(patch.inputL,patch.inputR);
+            // Preserve a receipt for an exact retry.
+            if(!(target>>32)||static_cast<std::uint32_t>(target)!=pair){
+                const auto sequence=(target>>32)+1;
+                if(sequence>0xffffffffull)return false;
+                target=(sequence<<32)|pair;
+            }
+            for(std::size_t j=0;j<count;++j)if(updates[j].first==i)return false;
+            updates[count++]={i,target};
         }
-        const auto sequence=(previous>>32)+1;
-        if(sequence>0xffffffffull)return false;
-        const auto target=(sequence<<32)|packPhysical(inputL,inputR);
-        sourceTargets_[i].store(target,std::memory_order_release);
-        if(ticket)*ticket=sequence;
+        const auto sequence=sourceSequence_->load(std::memory_order_relaxed);
+        if(sequence>std::numeric_limits<std::uint64_t>::max()-2)return false;
+        sourceSequence_->store(sequence+1,std::memory_order_release);
+        for(std::size_t j=0;j<count;++j)
+            sourceTargets_[updates[j].first].store(updates[j].second,std::memory_order_release);
+        sourceSequence_->store(sequence+2,std::memory_order_release);
+        if(ticket)*ticket=updates[0].second>>32;
         return true;
     }
     std::uint64_t requestedPhysicalSourceTicket(ChannelId id) const noexcept {
@@ -983,6 +1005,7 @@ public:
             n.retireGain=o.retireGain;n.retireGoal=o.retireGoal;n.retireStep=o.retireStep;
             n.retireRemaining=o.retireRemaining;n.retireDuration=o.retireDuration;
             sourceFades_[i]=old.sourceFades_[j];externalFades_[i]=old.externalFades_[j];
+            sourceBlockTargets_[i]=old.sourceBlockTargets_[j];
             // Retain the last coherent audio plan if the first callback of
             // this replacement overlaps a new CONTROL batch.
             externalBlockTargets_[i]=old.externalBlockTargets_[j];
@@ -1300,11 +1323,14 @@ public:
         next.sourceAppliedTargets_=std::make_unique<std::atomic<std::uint64_t>[]>(rows.size());
         next.sourceFades_=std::make_unique<SourceFade[]>(rows.size());
         next.sourceBlockTargets_.resize(rows.size());
+        next.sourceStagedTargets_.resize(rows.size());
+        next.sourceSequence_=std::make_unique<std::atomic<std::uint64_t>>(0);
         for(std::size_t i=0;i<rows.size();++i){
             const auto& lane=next.lanes_[i];
             if(lane.inputL<0)continue;
             const auto initial=packPhysical(lane.inputL,lane.inputR);
             next.sourceTargets_[i].store(initial,std::memory_order_relaxed);
+            next.sourceBlockTargets_[i]=initial;
             next.sourceFades_[i].current=next.sourceFades_[i].next=initial;
             if(scheduled[i])next.duckerKeys_.push_back({lane.id.value,i,{}});
         }
@@ -1429,6 +1455,17 @@ public:
                 (!anySolo||soloAncestors_[i]||soloDescendants_[i]);
             channelTargets_[i].gate.retarget(audible?1.f:0.f);
         }
+        // Keep the previous complete plan when CONTROL is publishing. The
+        // raw sidechain key and program source consume the same snapshot.
+        const auto sourceSequence=sourceSequence_->load(std::memory_order_acquire);
+        if(!(sourceSequence&1u)&&sourceSequence!=sourceBlockSequence_){
+            for(const auto& entry:duckerKeys_)
+                sourceStagedTargets_[entry.laneIndex]=sourceTargets_[entry.laneIndex].load(std::memory_order_acquire);
+            if(sourceSequence==sourceSequence_->load(std::memory_order_acquire)){
+                sourceBlockTargets_.swap(sourceStagedTargets_);
+                sourceBlockSequence_=sourceSequence;
+            }
+        }
         // A raw, pre-trim capture key is independent of strip/render order.
         // Read each physical patch once at the block boundary; use the SAME
         // snapshot for the program source render. A re-patch temporarily
@@ -1436,9 +1473,7 @@ public:
         for(auto& entry:duckerKeys_){
             const auto i=entry.laneIndex;
             const auto& lane=lanes_[i];
-            const auto target=sourceTargets_[i].load(std::memory_order_acquire);
-            const auto pair=static_cast<std::uint32_t>(target);
-            sourceBlockTargets_[i]=target;
+            const auto pair=static_cast<std::uint32_t>(sourceBlockTargets_[i]);
             entry.key={};
             const auto& fade=sourceFades_[i];
             const bool audible=!blockTargets_[i].mute &&
@@ -1968,7 +2003,9 @@ private:
     std::vector<AutoDuckerKeyEntry> postKeys_;
     std::vector<std::vector<std::size_t>> postKeyPublish_;
     std::vector<AutoDuckerKeyEntry> duckerKeys_; // preallocated, callback-local views
-    std::vector<std::uint64_t> sourceBlockTargets_;
+    std::vector<std::uint64_t> sourceBlockTargets_,sourceStagedTargets_; // AUDIO only
+    std::unique_ptr<std::atomic<std::uint64_t>> sourceSequence_; // CONTROL publication stamp
+    std::uint64_t sourceBlockSequence_=std::numeric_limits<std::uint64_t>::max(); // AUDIO only
     std::vector<armix::dsp::StereoRetimeDelay> edgeDelays_,physicalDelays_,sinkDelays_,externalDelays_;
     std::size_t latencyPreparedBytes_=0,latencyBudget_=0; // immutable CONTROL evidence
     std::unique_ptr<std::atomic<bool>> retimePending_; // allocated only on a retime transaction

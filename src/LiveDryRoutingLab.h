@@ -2899,7 +2899,27 @@ public:
                 reply.error="LOGICAL_INPUT_EDIT_REJECTED";return reply;
             }
             if(!matchesSessionDevice(pins))return reply;
-            if(graphChanged){
+            const auto& currentSources=nativeAccepted_.graph.request.sources;
+            std::vector<DynamicSourcePatch> changedSources;
+            bool retainsTopology=graphChanged&&candidate.request.sources.size()==currentSources.size();
+            if(retainsTopology){
+                for(const auto& patch:candidate.request.sources){
+                    const auto current=std::find_if(currentSources.begin(),currentSources.end(),
+                        [&](const auto& p){return p.id==patch.id;});
+                    if(current==currentSources.end()||current->kind!=patch.kind||
+                       current->deckId!=patch.deckId||current->stereo!=patch.stereo){
+                        retainsTopology=false;
+                        break;
+                    }
+                    if(current->inputL!=patch.inputL||current->inputR!=patch.inputR)
+                        changedSources.push_back(patch);
+                }
+            }
+            // Reuse the current ChannelId graph, capture fades and FX/PDC
+            // state. Only a real topology change needs the late output gate.
+            const bool liveRetarget=retainsTopology&&
+                (changedSources.empty()||nativePublisher_.setPhysicalSources(ep,rev,changedSources));
+            if(graphChanged&&!liveRetarget){
                 DynamicChannelFxLeaseBank bank;
                 if(DynamicChannelFxLeaseBank::reuseRevision(ep,rev+1,*nativeAccepted_.fxOwners,bank)
                    !=DynamicChannelFxLeaseBank::Fault::none){
@@ -2926,6 +2946,10 @@ public:
                 nativeAccepted_.pcmRevision=published.revision;
                 nativeMeterEpoch_.store(0,std::memory_order_release);
                 reapplyExternalOutputsSameEpoch();
+            }else if(liveRetarget){
+                if(!changedSources.empty())nativeAccepted_.graph.roster.rememberLiveSourceChange();
+                nativeAccepted_.graph.request.sources=std::move(candidate.request.sources);
+                waitingAsioInputs_=std::move(candidate.waitingAsioInputs);
             }
             logicalInputs_=std::move(candidate.logicalInputs);
             ++logicalInputRevision_;
@@ -4736,6 +4760,16 @@ public:
                              "NATIVE_OPEN_INSERT_EDITOR"})
             allowed.add(juce::var(juce::String(op)));
         state->setProperty("supportedOps",juce::var(allowed));
+        const auto logicalInputState=[&](armix::mixer::ChannelId channel) {
+            if(retained||std::none_of(nativeAccepted_.graph.request.sources.begin(),
+                nativeAccepted_.graph.request.sources.end(),[&](const auto& source){
+                    return source.id==channel&&source.kind==armix::mixer::DynamicSourceKind::physical;
+                }))return "NEEDS_REMAP";
+            const auto requested=nativePublisher_.requestedPhysicalSourceTicket(
+                nativeAccepted_.deviceEpoch,nativeAccepted_.pcmRevision,channel);
+            return requested&&requested!=nativePublisher_.appliedPhysicalSourceTicket(
+                nativeAccepted_.deviceEpoch,nativeAccepted_.pcmRevision,channel)?"PENDING":"RESOLVED";
+        };
         if(!retained){
             auto logical=std::make_unique<juce::DynamicObject>();
             logical->setProperty("revision",juce::String(std::to_string(logicalInputRevision_)));
@@ -4760,9 +4794,7 @@ public:
                 auto row=std::make_unique<juce::DynamicObject>();
                 row->setProperty("channelId",juce::String(std::to_string(ref.channel)));
                 row->setProperty("portId",juce::String(std::to_string(ref.port)));
-                const bool installed=std::any_of(nativeAccepted_.graph.request.sources.begin(),
-                    nativeAccepted_.graph.request.sources.end(),[&](const auto& p){return p.id.value==ref.channel;});
-                row->setProperty("state",installed?"RESOLVED":"NEEDS_REMAP");
+                row->setProperty("state",logicalInputState({ref.channel}));
                 refs.add(juce::var(row.release()));
             }
             logical->setProperty("ports",juce::var(ports));logical->setProperty("references",juce::var(refs));
@@ -4962,9 +4994,7 @@ public:
                 row->setProperty("logicalInputPortId",juce::String(std::to_string(port)));
                 const auto* logical=logicalInputs_.find(port);
                 if(logical)row->setProperty("logicalInputName",juce::String(logical->name));
-                const bool installed=!retained&&std::any_of(nativeAccepted_.graph.request.sources.begin(),
-                    nativeAccepted_.graph.request.sources.end(),[&](const auto& p){return p.id==ch.id;});
-                row->setProperty("logicalInputState",installed?"RESOLVED":"NEEDS_REMAP");
+                row->setProperty("logicalInputState",logicalInputState(ch.id));
             }
             juce::Array<juce::var> sends;
             for(const auto& send:ch.parallelSends) {
