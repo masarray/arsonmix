@@ -1646,7 +1646,16 @@ test("native G0 preserves verified first-sound M4 route without claiming Channel
   // The existing JUCE 12Hz status publisher must also deliver late native
   // snapshots: WebView's first subscribe occurs before device initialise().
   const nativeMain=read("src/Main.cpp");
-  assert.match(nativeMain,/if \(consoleSubscribed_\)[\s\S]*?"arMixConsoleSnapshot", approvedNativeSnapshot\(state\)/);
+  // One authoritative status projection must be shared, not rebuilt for
+  // the passive native editor; publication cadence and admission are unchanged.
+  const start=nativeMain.indexOf("// One authoritative 12 Hz console snapshot");
+  assert.ok(start>=0);
+  const end=nativeMain.indexOf("if (timing)",start+1);
+  assert.ok(end>start);
+  const publisher=nativeMain.slice(start,end);
+  assert.match(publisher,/if \(consoleSubscribed_\)\s*\{[\s\S]*?const auto snapshot=approvedNativeSnapshot\(state\);[\s\S]*?"arMixConsoleSnapshot",snapshot\)/);
+  assert.equal((publisher.match(/approvedNativeSnapshot\(state\)/g)||[]).length,1);
+  assert.equal((publisher.match(/"arMixConsoleSnapshot"/g)||[]).length,1);
   const nativeBridge=read("web/approved-native-bridge.js");
   assert.match(nativeBridge,/const legacy=\(\)=>hardware\?\.raw\?\.legacyM4/);
   assert.match(read("src/ApprovedConsoleNativeTransportV6.h"),
