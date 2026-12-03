@@ -24,14 +24,14 @@ int main()
     PreparedControls settings;
     assert(!core.prepare(0.));
     assert(core.prepare(48000.));
-    assert(core.latencySamples() == 2400);
+    assert(core.latencySamples() == 1920);
     assert(!core.prepareControls(Controls{.key=12},settings));
     assert(core.prepareControls(Controls{.mix=0.f},settings));
     std::vector<float> left(96000), right(left.size());
     left[0] = .5f;
     right[0] = -.25f;
     core.process(left.data(),right.data(),left.size(),settings,{});
-    assert(left[2399] == 0.f && left[2400] == .5f && right[2400] == -.25f && left[2401] == 0.f);
+    assert(left[1919] == 0.f && left[1920] == .5f && right[1920] == -.25f && left[1921] == 0.f);
 
     constexpr float source = 146.8324f;
     for (const auto scale : {Scale::naturalMinor, Scale::major}) {
@@ -72,5 +72,5 @@ int main()
     assert(left == splitLeft && right == splitRight);
     std::puts("Three PCM roles and exact block partition parity passed.");
     assert(core.prepare(192000.));
-    assert(core.latencySamples()==9600);
+    assert(core.latencySamples()==7680);
 }

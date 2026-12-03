@@ -10,6 +10,7 @@
 #include "../engine/builtin_fx/AntiNoizProcessor.h"
 #include "../engine/builtin_fx/GraphicEq31Processor.h"
 #include "../engine/builtin_fx/ChannelHarmonyProcessor.h"
+#include "../engine/builtin_fx/harmony_v2/HarmonyV2Processor.h"
 #include "../engine/builtin_fx/VocalThrowProcessor.h"
 #include "../engine/builtin_fx/vocal_delay/JuceVocalDelayProcessor.h"
 #include "../engine/builtin_fx/VocalReverbProcessor.h"
@@ -162,6 +163,12 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_HARMONY_UNSUPPORTED_AUDIO_FORMAT","NATIVE_HARMONY_PREPARE_OR_PDC_REJECTED",
         "NATIVE_HARMONY_PREPARE_EXCEPTION","Saved native Harmony state rejected; graph unchanged",
         prepareNativeBuiltInFx<ChannelHarmonyProcessor>},
+    NativeBuiltInFx{arsonmix::harmony_v2::HarmonyV2Processor::catalogIdentity,
+        "Harmony V2","Utility",false,32000.,192000.,
+        "NATIVE_HARMONY_V2_HOST_UNAVAILABLE","NATIVE_HARMONY_V2_DEVICE_CHANGED",
+        "NATIVE_HARMONY_V2_UNSUPPORTED_AUDIO_FORMAT","NATIVE_HARMONY_V2_PREPARE_REJECTED",
+        "NATIVE_HARMONY_V2_PREPARE_EXCEPTION","Saved Harmony V2 state rejected; graph unchanged",
+        prepareNativeBuiltInFx<arsonmix::harmony_v2::HarmonyV2Processor>},
     NativeBuiltInFx{VocalThrowProcessor::catalogIdentity,"Vocal Delay","Utility",false,8000.,192000.,
         "NATIVE_THROW_HOST_UNAVAILABLE","NATIVE_THROW_DEVICE_CHANGED",
         "NATIVE_THROW_UNSUPPORTED_AUDIO_FORMAT","NATIVE_THROW_PREPARE_REJECTED",

@@ -2,6 +2,7 @@
 #pragma once
 #include "../HarmonyPitchSynchronous.h"
 #include "HarmonyScalePlan.h"
+#include "LivePitch.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -72,7 +73,7 @@ public:
     {
         rate_ = std::isfinite(sampleRate) && sampleRate >= 32000. && sampleRate <= 192000.
               ? sampleRate : 0.;
-        delay_ = static_cast<std::size_t>(std::lround(rate_ * .050));
+        delay_ = static_cast<std::size_t>(std::lround(rate_ * .040));
         smoothing_ = rate_ > 0. ? float(-std::expm1(-1. / (rate_ * .008))) : 0.f;
         time_ = 0;
         mono_.fill(0.f);
@@ -115,7 +116,8 @@ public:
     // Stereo in-place. voicing and controls are audio-thread-owned snapshots.
     // Caller must align parallel graph paths with latencySamples().
     void process(float* left, float* right, std::size_t count,
-                 const PreparedControls& controls, const Voicing& voicing) noexcept
+                 const PreparedControls& controls, const Voicing& voicing,
+                 LivePitch* detector = nullptr) noexcept
     {
         if (rate_ == 0. || !left || !right)
             return;
@@ -134,6 +136,7 @@ public:
             dryLeft_[write] = left[i];
             dryRight_[write] = right[i];
             mono_[write] = .5f * (left[i] + right[i]);
+            if (detector) detector->push(mono_[write]);
             const auto dry = (write + capacity - delay_) & (capacity - 1);
             approach(wet_, controls.values.mix);
             approach(drive_, controls.values.drive);
