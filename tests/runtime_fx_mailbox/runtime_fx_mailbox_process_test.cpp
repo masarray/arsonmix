@@ -108,6 +108,29 @@ int main(int argc,char** argv){
         assert(budget.exhausted());
         for(int i=0;i<1000;++i)assert(!budget.tryLaunch());
         budget.verifiedWet();assert(!budget.exhausted()&&budget.tryLaunch());
+        // Flapping worker: even a valid wet receipt per generation cannot
+        // erase the independent rolling launch limit. No wall-clock sleeps.
+        using Budget=armix::vst::RuntimeFxRecoveryBudget;
+        const Budget::Clock::time_point start{};
+        Budget flapping;
+        for(unsigned i=0;i<Budget::maxLaunchesPerWindow;++i){
+            assert(flapping.tryLaunch(start+std::chrono::seconds(2*i)));
+            flapping.verifiedWet();
+        }
+        auto migrated=flapping; // same logical insert after internal PDC migration
+        assert(!migrated.tryLaunch(start+std::chrono::seconds(24)));
+        assert(migrated.exhausted());
+        migrated.verifiedWet();
+        assert(!migrated.tryLaunch(start+std::chrono::hours(1)));
+        Budget spaced=flapping;
+        assert(spaced.tryLaunch(start+Budget::launchWindow));
+        spaced.verifiedWet();
+        assert(spaced.tryLaunch(start+Budget::launchWindow+std::chrono::seconds(2)));
+        spaced.verifiedWet();
+        assert(!spaced.tryLaunch(start+Budget::launchWindow+std::chrono::seconds(3)));
+        assert(spaced.exhausted());
+        Budget manualReplacement;
+        assert(manualReplacement.tryLaunch(start));
         float l[]{0.f,0.25f},r[]{-0.f,std::numeric_limits<float>::denorm_min()};
         assert(armix::rt::finiteStereo(l,r,2));
         l[1]=std::bit_cast<float>(0x7fc00000u);

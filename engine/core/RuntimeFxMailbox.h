@@ -2,6 +2,7 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -14,21 +15,35 @@
 #include "FxLifecyclePolicy.h"
 
 namespace armix::vst {
-// CONTROL-owned restart circuit. Three replacement launches per unresolved
-// fault episode; only a replacement with a verified wet receipt resets it.
-// No retry accounting in PCM, no global mixer gate. Manual remove/replace
-// creates a new owner with a fresh budget.
+// CONTROL-owned restart circuit. A valid wet receipt clears only the
+// unresolved-episode budget; it cannot erase the rolling launch history.
+// No clock, retry accounting or global mixer gate on PCM. Manual remove/
+// replace creates a new logical owner; internal PDC migration preserves it.
 class RuntimeFxRecoveryBudget final {
 public:
+    using Clock=std::chrono::steady_clock;
     static constexpr unsigned maxAttempts=3;
-    bool tryLaunch() noexcept {
+    static constexpr unsigned maxLaunchesPerWindow=12;
+    static constexpr auto launchWindow=std::chrono::seconds(60);
+    bool tryLaunch(Clock::time_point now=Clock::now()) noexcept {
         if(exhausted())return false;
+        // The ring retains the last N admitted launches. At the limit,
+        // refuse a new launch if the oldest still lies inside the window.
+        if(launchCount_==maxLaunchesPerWindow&&now-launches_[next_] < launchWindow){
+            rateLatched_=true;
+            return false;
+        }
+        launches_[next_]=now;
+        next_=(next_+1)%maxLaunchesPerWindow;
+        if(launchCount_<maxLaunchesPerWindow)++launchCount_;
         ++attempts_;return true;
     }
-    bool exhausted() const noexcept {return attempts_>=maxAttempts;}
+    bool exhausted() const noexcept {return rateLatched_||attempts_>=maxAttempts;}
     void verifiedWet() noexcept {attempts_=0;}
 private:
-    unsigned attempts_=0;
+    std::array<Clock::time_point,maxLaunchesPerWindow> launches_{};
+    unsigned attempts_=0,launchCount_=0,next_=0;
+    bool rateLatched_=false;
 };
 // Same-build x64 shared-memory ABI. Construct once in the parent before the
 // worker maps it; never reset or recycle a mapping while a worker owns it.

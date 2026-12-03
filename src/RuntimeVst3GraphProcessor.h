@@ -556,8 +556,17 @@ public:
         candidateState_.reset();
         latencyCandidateVerified_=false;
         nextAttempt_=Clock::now()+std::chrono::seconds(2);
-        return create(executable_,description_,rate_,frames_,checkpoint_,std::move(pending_),fallback_,
+        auto replacement=create(executable_,description_,rate_,frames_,checkpoint_,std::move(pending_),fallback_,
             variable_?QuantumMode::variable:QuantumMode::fixed);
+        if(replacement){
+            // PDC migration is internal to the logical insert, not a manual
+            // replacement. Preserve crash history and require new wet proof.
+            replacement->recoveryBudget_=recoveryBudget_;
+            replacement->wetProofGeneration_.store(0,std::memory_order_relaxed);
+            replacement->lastProvenGeneration_=0;
+            replacement->unprovenGeneration_=1;
+        }
+        return replacement;
     }
     // CONTROL, fresh unpublished replacement only. Continue feeding the
     // worker but hold its output locally while the canonical PDC migrates.
