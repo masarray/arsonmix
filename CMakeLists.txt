@@ -431,9 +431,7 @@ if(ARMIX_SONKU_NATIVE_GUI_PILOT)
       "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_button_skin.svg"
       "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_knob_gold_clean.png"
       "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_button_skin_clean.svg"
-      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_artist_knob.png"
-      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_artist_button_off.png"
-      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_artist_button_on.png")
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_v12_knob.png")
 endif()
 juce_add_binary_data(ARMixAssets SOURCES
     ${ARMIX_SONKU_NATIVE_ARTWORK}

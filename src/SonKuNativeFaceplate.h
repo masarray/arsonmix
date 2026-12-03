@@ -173,48 +173,98 @@ private:
 class SonKuNativeLook final : public juce::LookAndFeel_V4 {
 public:
     SonKuNativeLook() {
-        cap_=sonkuArtwork("sonku_artist_knob_png");
+        // The original SonKu WebView V12 artwork is the visual authority.
+        // No Guitar FX substitution, screenshot crop or generated gold cap.
+        cap_=sonkuArtwork("sonku_v12_knob_png").createCopy();
         thumb_=sonkuArtwork("sonku_thumb_png");
-        const auto off=sonkuArtwork("sonku_artist_button_off_png");
-        const auto on=sonkuArtwork("sonku_artist_button_on_png");
-        // Original artist hardware. Cache once; preserve the corner and bevel
-        // aspect ratio across the four logical widths via horizontal slicing.
-        constexpr int w[]={151,69,48,46}, height[]={35,29,24,24};
-        for(int row=0;row<4;++row)for(int state=0;state<5;++state){
-            const auto& source=state==3?on:off;
-            if(!source.isValid())continue;
-            const int dw=w[row]*2,dh=height[row]*2;
-            auto& key=keys_[row][state];key=juce::Image(juce::Image::ARGB,dw,dh,true);
-            juce::Graphics g(key);
-            const int sw=source.getWidth(),sh=source.getHeight();
-            const int edge=juce::jmin(sw/3,sh/3);
-            const int de=juce::jlimit(1,dw/3,juce::roundToInt(edge*double(dh)/sh));
-            g.setOpacity(state==4?.62f:1.f);
-            g.drawImage(source,0,0,de,dh,0,0,edge,sh);
-            g.drawImage(source,de,0,dw-2*de,dh,edge,0,sw-2*edge,sh);
-            g.drawImage(source,dw-de,0,de,dh,sw-edge,0,edge,sh);
-            if(state==1||state==2){
-                g.setColour(state==1?juce::Colours::white.withAlpha(.045f):juce::Colours::black.withAlpha(.16f));
-                g.fillRoundedRectangle(3.f,3.f,float(dw)-6.f,float(dh)-6.f,5.f);
+        if(cap_.isValid()){
+            // CSS filter: sepia(1) saturate(1.48) hue-rotate(350deg)
+            // brightness(1.16). Apply once to the ORIGINAL 96x96 PNG.
+            // Clamp each filter stage, preserve alpha.
+            const auto clip=[](double v){return juce::jlimit(0.,1.,v);};
+            const auto matrix=[&](std::array<double,3> p,const std::array<double,9>& a){
+                return std::array<double,3>{clip(a[0]*p[0]+a[1]*p[1]+a[2]*p[2]),
+                    clip(a[3]*p[0]+a[4]*p[1]+a[5]*p[2]),clip(a[6]*p[0]+a[7]*p[1]+a[8]*p[2])};};
+            constexpr double sat=1.48;
+            const double angle=350.*juce::MathConstants<double>::pi/180.,c=std::cos(angle),s=std::sin(angle);
+            const std::array<double,9> sepia={.393,.769,.189,.349,.686,.168,.272,.534,.131};
+            const std::array<double,9> saturation={.213+.787*sat,.715-.715*sat,.072-.072*sat,
+                .213-.213*sat,.715+.285*sat,.072-.072*sat,.213-.213*sat,.715-.715*sat,.072+.928*sat};
+            const std::array<double,9> hue={.213+.787*c-.213*s,.715-.715*c-.715*s,.072-.072*c+.928*s,
+                .213-.213*c+.143*s,.715+.285*c+.140*s,.072-.072*c-.283*s,
+                .213-.213*c-.787*s,.715-.715*c+.715*s,.072+.928*c+.072*s};
+            for(int y=0;y<cap_.getHeight();++y)for(int x=0;x<cap_.getWidth();++x){
+                const auto src=cap_.getPixelAt(x,y);
+                if(src.getAlpha()==0)continue;
+                auto p=matrix(matrix(matrix({src.getFloatRed(),src.getFloatGreen(),src.getFloatBlue()},sepia),saturation),hue);
+                cap_.setPixelAt(x,y,juce::Colour::fromFloatRGBA(float(clip(p[0]*1.16)),float(clip(p[1]*1.16)),float(clip(p[2]*1.16)),src.getFloatAlpha()));
             }
         }
-        // Cache the dial well and inactive ticks, rather than drawing them
-        // on every control repaint. The artist sprite supplies physical depth.
-        dialBase_=juce::Image(juce::Image::ARGB,136,140,true);
+        // Native raster translation of the existing .skv12-key rules.
+        // Source CSS: 148deg transport gradient, 180deg grouped keys,
+        // dark border, inset highlight and contact shadow. Cache once.
+        constexpr int w[]={151,69,48,46}, height[]={35,29,24,24};
+        for(int row=0;row<4;++row)for(int state=0;state<5;++state){
+            const int dw=w[row]*2,dh=height[row]*2;
+            auto& key=keys_[row][state];key=juce::Image(juce::Image::ARGB,dw,dh,true);
+            juce::Graphics g(key);g.addTransform(juce::AffineTransform::scale(2.f));
+            const float W=float(w[row]),H=float(height[row]);
+            const bool pressed=state==2||state==3;
+            const float offset=pressed?(row==0?.5f:1.f):0.f;
+            const float radius=row==0?5.f:4.f;
+            const auto bounds=juce::Rectangle<float>(.5f,.5f+offset,W-1.f,H-3.f);
+            juce::Path path;path.addRoundedRectangle(bounds,radius);
+            juce::DropShadow(juce::Colours::black.withAlpha(pressed?.35f:.57f),pressed?1:2,{0,pressed?1:2}).drawForPath(g,path);
+            g.setColour(sonkuColour(row==0?0x171b1d:0x101315));g.fillRoundedRectangle(bounds.translated(0,pressed?.5f:2.f),radius);
+            const float theta=148.f*juce::MathConstants<float>::pi/180.f;
+            const float dx=std::sin(theta),dy=-std::cos(theta);
+            const float extent=(std::abs(dx)*bounds.getWidth()+std::abs(dy)*bounds.getHeight())*.5f;
+            const auto centre=bounds.getCentre();
+            const auto from=row==0?centre-juce::Point<float>(dx,dy)*extent:bounds.getTopLeft();
+            const auto to=row==0?centre+juce::Point<float>(dx,dy)*extent:bounds.getBottomLeft();
+            juce::ColourGradient gradient(sonkuColour(row==0?0x797a75:0x72736d),from.x,from.y,
+                sonkuColour(row==0?0x282c2c:0x2a2e2c),to.x,to.y,false);
+            gradient.addColour(row==0?.07:.16,sonkuColour(row==0?0x555956:0x535650));
+            gradient.addColour(row==0?.52:.86,sonkuColour(row==0?0x363a38:0x383b38));
+            g.setGradientFill(gradient);g.fillPath(path);
+            g.setColour(sonkuColour(row==0?0x0b0e10:0x0d1113));g.strokePath(path,juce::PathStrokeType(1.f));
+            g.setColour(juce::Colours::white.withAlpha(row==0?.33f:.23f));
+            g.drawHorizontalLine(juce::roundToInt(bounds.getY()+1.f),bounds.getX()+radius,bounds.getRight()-radius);
+            g.setColour(juce::Colours::black.withAlpha(.45f));
+            g.drawHorizontalLine(juce::roundToInt(bounds.getBottom()-1.f),bounds.getX()+radius,bounds.getRight()-radius);
+            if(state==4){g.setColour(juce::Colours::black.withAlpha(.16f));g.fillPath(path);}
+        }
+        // Source CSS .skv12-well / .skv12-knob-body / .skv12-cap:
+        // 70px dial, inset 4% well, 9% body, asymmetric cap inset 4/4/7%.
+        // Fixed light and physical shadow are baked into one static raster.
+        dialBase_=juce::Image(juce::Image::ARGB,150,150,true);
         {
-            juce::Graphics g(dialBase_);
-            g.addTransform(juce::AffineTransform::scale(2.f));
-            g.setColour(juce::Colours::black.withAlpha(.38f));g.fillEllipse(6.f,8.f,56.f,56.f);
-            g.setGradientFill(juce::ColourGradient(sonkuColour(0x0c1011),34,8,sonkuColour(0x3c4140),34,67,false));
-            g.fillEllipse(3.f,4.f,62.f,62.f);
-            g.setColour(sonkuColour(0x111615));g.fillEllipse(8.f,9.f,52.f,52.f);
-            for(int i=0;i<=20;++i){
-                const auto a=juce::MathConstants<float>::pi*(1.25f+1.5f*i/20.f);
-                const auto si=std::sin(a),co=std::cos(a);
-                const float outer=30.f,inner=i%5==0?23.5f:25.f;
-                g.setColour(sonkuColour(0x0b1011));g.drawLine(34+si*outer,35-co*outer,34+si*inner,35-co*inner,3.3f);
-                g.setColour(sonkuColour(0x677679));g.drawLine(34+si*outer,35-co*outer,34+si*inner,35-co*inner,2.2f);
+            juce::Graphics g(dialBase_);g.addTransform(juce::AffineTransform::scale(2.f));
+            const auto base=juce::Rectangle<float>(2.5f,2.5f,70.f,70.f);
+            const auto well=base.reduced(2.8f),body=base.reduced(6.3f);
+            g.setColour(juce::Colours::white.withAlpha(.07f));g.fillEllipse(well.translated(0,1));
+            g.setColour(sonkuColour(0x141718));g.fillEllipse(well);
+            juce::Path bodyPath;bodyPath.addEllipse(body);
+            juce::DropShadow(juce::Colours::black.withAlpha(.67f),6,{1,4}).drawForPath(g,bodyPath);
+            const float theta=145.f*juce::MathConstants<float>::pi/180.f;
+            const float dx=std::sin(theta),dy=-std::cos(theta);
+            const auto centre=body.getCentre();const float extent=(std::abs(dx)+std::abs(dy))*body.getWidth()*.5f;
+            const auto a=centre-juce::Point<float>(dx,dy)*extent,b=centre+juce::Point<float>(dx,dy)*extent;
+            juce::ColourGradient material(sonkuColour(0x4b4c47),a.x,a.y,sonkuColour(0x101111),b.x,b.y,false);
+            material.addColour(.43,sonkuColour(0x191b1c));g.setGradientFill(material);g.fillPath(bodyPath);
+            const auto cap=juce::Rectangle<float>(body.getX()+body.getWidth()*.04f,body.getY()+body.getHeight()*.04f,
+                body.getWidth()*.92f,body.getHeight()*.89f);
+            juce::Path capPath;capPath.addEllipse(cap);
+            juce::DropShadow(juce::Colours::black.withAlpha(.6f),2,{0,1}).drawForPath(g,capPath);
+            g.setColour(sonkuColour(0x715221));g.fillPath(capPath);
+            if(cap_.isValid()){
+                const juce::Graphics::ScopedSaveState save(g);
+                g.reduceClipRegion(capPath);
+                const auto image=cap.withSizeKeepingCentre(cap.getWidth()*1.26f,cap.getHeight()*1.26f);
+                g.drawImage(cap_,image,juce::RectanglePlacement::centred);
             }
+            g.setColour(sonkuColour(0x30454e).withAlpha(.88f));
+            for(const auto& tick:tickGeometry_)g.drawLine(tick[0]*.75f,tick[1]*.75f,tick[2]*.75f,tick[3]*.75f,2.1f);
         }
         setColour(juce::TextButton::textColourOffId,sonkuColour(0xc6cdca));
         setColour(juce::TextButton::textColourOnId,sonkuColour(0xe7c49a));
@@ -271,19 +321,18 @@ public:
         const auto label=b.getButtonText();
         // State is accepted readback, never a speculative toggle on click.
         const auto ink=sonkuColour(!b.isEnabled()?(selected?0xb39d7e:0x929a9e):selected?0xe7c49a:0xe1e3e4);
-        const int textShift=row==0?4:row==1?3:0;
+        const int textShift=row==0?4:row==1?3:3;
         auto bounds=b.getLocalBounds().translated(textShift,-1).reduced(5,1);
         g.setColour(juce::Colours::black.withAlpha(.7f));g.drawFittedText(label,bounds.translated(0,1),juce::Justification::centred,1);
         g.setColour(ink);g.drawFittedText(label,bounds,juce::Justification::centred,1);
-        // Header size keys use the approved caption-only treatment.
-        if(row>=2)return;
+        // V12 grouped room and size keys both have left-aligned LEDs.
         // Keep the LED adjacent to the centered caption, like the source faceplate.
         // Fixed positions for the four known captions avoid per-paint text measurement.
         const float cx=row==0?(label=="ORBIT"?54.f:label=="STATIC"?51.f:
-            label=="CLOCKWISE"?42.f:36.f):8.f;
+            label=="CLOCKWISE"?42.f:36.f):row>=2?5.f:7.f;
         const float cy=static_cast<float>(b.getHeight())*.5f-1.f;
         g.setColour(sonkuColour(0x101417));g.fillEllipse(cx-2.5f,cy-2.5f,5,5);
-        g.setColour(selected?ink:sonkuColour(0x31383b));g.fillEllipse(cx-1.6f,cy-1.6f,3.2f,3.2f);
+        g.setColour(selected?sonkuColour(row==0?0xf8c48b:0xf1c58b):sonkuColour(0x171d1f));g.fillEllipse(cx-1.6f,cy-1.6f,3.2f,3.2f);
     }
     void drawComboBox(juce::Graphics& g,int w,int h,bool pressed,int,int,int,int,juce::ComboBox& box) override {
         const auto bounds=juce::Rectangle<float>(.5f,.5f,float(w)-1.f,float(h)-1.f);
@@ -303,23 +352,30 @@ public:
     void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float pos,
                           float start,float end,juce::Slider& slider) override {
         const float cx=x+w*.5f,cy=y+h*.5f;
-        const float scale=juce::jmin(w/68.f,h/70.f);
-        g.drawImage(dialBase_,{cx-34*scale,cy-35*scale,68*scale,70*scale},juce::RectanglePlacement::stretchToFit);
-        if(slider.isEnabled())for(int i=0;i<=20&&i/20.f<=pos;++i){
-            const auto a=start+(end-start)*i/20.f;
-            const auto si=std::sin(a),co=std::cos(a);
-            const float outer=30.f*scale,inner=(i%5==0?23.5f:25.f)*scale;
-            g.setColour(sonkuColour(0x99d8e1));
-            g.drawLine(cx+si*outer,cy-co*outer,cx+si*inner,cy-co*inner,2.2f*scale);
+        const float dial=juce::jmin(float(w),float(h));
+        const float size=dial*75.f/70.f,scale=size/100.f;
+        const float left=cx-size*.5f,top=cy-size*.5f;
+        g.setOpacity(slider.isEnabled()?1.f:.42f);
+        g.drawImage(dialBase_,{left,top,size,size},juce::RectanglePlacement::stretchToFit);
+        // Exact WebView SVG line coordinates and bipolar head-yaw semantics.
+        const int idx=juce::jlimit(0,20,juce::roundToInt(pos*20.f));
+        const bool bipolar=slider.getName()=="HEAD YAW";
+        const int low=bipolar?juce::jmin(10,idx):0,high=bipolar?juce::jmax(10,idx):idx;
+        if(bipolar||pos>0.f)for(int i=low;i<=high;++i){
+            const auto& t=tickGeometry_[i];
+            g.setColour(sonkuColour(0x459dc9).withAlpha(.30f));
+            g.drawLine(left+t[0]*scale,top+t[1]*scale,left+t[2]*scale,top+t[3]*scale,4.6f*scale);
+            g.setColour(sonkuColour(0x9ddcec));
+            g.drawLine(left+t[0]*scale,top+t[1]*scale,left+t[2]*scale,top+t[3]*scale,2.8f*scale);
         }
-        if(cap_.isValid()){
-            // Physical pointer and machined bevel already exist in the PNG.
-            const float size=54.f*scale;
-            const auto angle=start+pos*(end-start)-juce::MathConstants<float>::pi/6.f;
-            const auto transform=juce::AffineTransform::scale(size/cap_.getWidth(),size/cap_.getHeight())
-                .translated(-size*.5f,-size*.5f).rotated(angle).translated(cx,cy);
-            g.drawImageTransformed(cap_,transform);
-        }
+        // CSS pointer: 2px x 10% of dial, at 18%, rotating independently.
+        const auto angle=start+pos*(end-start);
+        const float si=std::sin(angle),co=std::cos(angle);
+        g.setColour(sonkuColour(0xf2d8a7));
+        g.drawLine(cx+si*dial*.22f,cy-co*dial*.22f+.6f,cx+si*dial*.32f,cy-co*dial*.32f+.6f,2.f*dial/70.f);
+        g.setColour(sonkuColour(0x30251a));
+        g.drawLine(cx+si*dial*.22f,cy-co*dial*.22f,cx+si*dial*.32f,cy-co*dial*.32f,2.f*dial/70.f);
+        g.setOpacity(1.f);
     }
     void drawLinearSlider(juce::Graphics& g,int x,int y,int w,int h,float pos,
                           float,float,juce::Slider::SliderStyle,juce::Slider& slider) override {
@@ -337,6 +393,30 @@ private:
         if(b.getWidth()==46&&b.getHeight()==24)return 3;
         return -1;
     }
+    // Copied from mixer-native-sonku.js V12 SVG, not an invented radial scale.
+    static constexpr float tickGeometry_[21][4]={
+            {21.291f,82.103f,17.897f,78.709f},
+            {14.59f,74.514f,12.082f,70.421f},
+            {9.846f,65.57f,8.363f,61.005f},
+            {7.321f,55.766f,6.944f,50.981f},
+            {7.154f,45.644f,7.905f,40.903f},
+            {9.355f,35.762f,11.192f,31.327f},
+            {13.802f,26.667f,16.623f,22.784f},
+            {20.249f,18.861f,23.899f,15.744f},
+            {28.34f,12.776f,32.617f,10.597f},
+            {37.628f,8.748f,42.296f,7.628f},
+            {47.6f,7.0f,52.4f,7.0f},
+            {57.704f,7.628f,62.372f,8.748f},
+            {67.383f,10.597f,71.66f,12.776f},
+            {76.101f,15.744f,79.751f,18.861f},
+            {83.377f,22.784f,86.198f,26.667f},
+            {88.808f,31.327f,90.645f,35.762f},
+            {92.095f,40.903f,92.846f,45.644f},
+            {93.056f,50.981f,92.679f,55.766f},
+            {91.637f,61.005f,90.154f,65.57f},
+            {87.918f,70.421f,85.41f,74.514f},
+            {82.103f,78.709f,78.709f,82.103f}
+    };
     std::array<std::array<juce::Image,5>,4> keys_;
     juce::Image cap_,thumb_,dialBase_;
 };

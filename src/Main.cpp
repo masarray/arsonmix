@@ -1984,7 +1984,7 @@ private:
         closeImmerSIBEditor();
 #if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
         sonkuNativeWindow_.reset(); // native SonKu UI before PCM engine cleanup
-        sonkuPassiveSnapshot_={};sonkuPassiveSnapshotAt_=0;
+        sonkuPassiveSnapshot_=juce::var{};sonkuPassiveSnapshotAt_=0;
 #endif
         floatingBuiltinFx_.clear(); // owned WebViews before PCM engine cleanup
         // DO NOT disable browser_.onNativeEvent here: this is a session-reset
@@ -6022,7 +6022,7 @@ private:
             if(!ok)sonkuNativeWindow_.reset();
             return receipt(ok,ok?"":"WINDOW_PRESENTATION_FAILED");
         }
-        sonkuNativeWindow_.reset();sonkuPassiveSnapshot_={};sonkuPassiveSnapshotAt_=0;
+        sonkuNativeWindow_.reset();sonkuPassiveSnapshot_=juce::var{};sonkuPassiveSnapshotAt_=0;
         const auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
         const auto read=[safe,channel,instance,epoch,slot=req.slot]{
             return safe?safe->readNativeSonKuPilot(channel,instance,epoch,slot,false):armix::ui::SonKuNativeViewState{};
@@ -13768,7 +13768,7 @@ private:
             if(sonkuNativeWindow_&&sonkuNativeWindow_->isShowing()){
                 sonkuPassiveSnapshot_=snapshot;
                 sonkuPassiveSnapshotAt_=juce::Time::getMillisecondCounterHiRes();
-            }else{sonkuPassiveSnapshot_={};sonkuPassiveSnapshotAt_=0;}
+            }else{sonkuPassiveSnapshot_=juce::var{};sonkuPassiveSnapshotAt_=0;}
 #endif
             browser_.emitEventIfBrowserIsVisible ("arMixConsoleSnapshot",snapshot);
             if (timing)

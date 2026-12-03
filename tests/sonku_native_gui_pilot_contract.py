@@ -61,7 +61,7 @@ for row,(x,y) in enumerate(((572,76),(587,170),(732,7),(783,7))):
     source=cells["metal-"+str(row)+"-"+("selected" if row in (0,3) else "idle")]
     for a,b in zip(source,face):
         assert a.tag==b.tag and a.attrib==b.attrib
-assert 'sonku_artist_button_off_png' in h and 'sonku_artist_button_on_png' in h and 'sw-2*edge' in h
+assert 'sonku_v12_knob_png' in h and '0x797a75' in h and '0x72736d' in h
 assert 'motion_.setToggleState(state_.valid' in h
 assert 'direction_.setToggleState(state_.valid' in h
 print("SonKu premium metal atlas, visual source parity and readback projection PASS")
@@ -97,7 +97,7 @@ assert cap[:8]==b"\x89PNG\r\n\x1a\n" and struct.unpack(">IIBB",cap[16:26])==(192
 clean=ET.parse(art/"sonku_button_skin_clean.svg").getroot()
 assert clean.attrib["viewBox"]=="0 0 775 128"
 assert len([n for n in clean.iter() if n.attrib.get("id","").startswith("clean-")])==20
-assert 'cap_=sonkuArtwork("sonku_artist_knob_png")' in h and 'drawImageTransformed(cap_' in h
+assert 'cap_=sonkuArtwork("sonku_v12_knob_png").createCopy()' in h and 'drawImageTransformed(cap_' not in h
 assert 'sonkuVisualPosition' in h and 'void animateReadback(double dt)' in h
 assert 'slider.setEnabled(editable&&supported);' in h and 'const bool editable=state_.valid;' in h
 assert 'running_=wantsMotion&&(moved||(running_&&now-lastMotionAt_<1000.0))' in h
@@ -128,9 +128,14 @@ assert 'visualActive_[i]=false;sliders_[i].getProperties().remove("sonkuVisualPo
 assert 'if(controlChanged||finished||' in h
 print("SonKu presentation interpolation arithmetic and clean RGBA payload PASS")
 
-# Reuse original artist-source bytes; no screenshot crop.
-for suffix in ("knob","button_off","button_on"):
-    assert (art/("sonku_artist_"+suffix+".png")).read_bytes()==(ROOT/"design-references/guitar-fx/artist-source"/("gfx-"+suffix.replace("_","-")+".png")).read_bytes()
+# Authoritative WebView V12 asset pinned from read-only PR #1034.
+import hashlib
+original=(art/"sonku_v12_knob.png").read_bytes()
+assert hashlib.sha1(b"blob "+str(len(original)).encode()+b"\0"+original).hexdigest()=="7bae3ba396c9c952d7e549e7236bf4ece257d147"
+assert struct.unpack(">II",original[16:24])==(96,96)
+assert "sonku_artist_" not in h
+assert "tickGeometry_[21][4]" in h and "const bool bipolar=slider.getName()" in h
+assert "sonkuPassiveSnapshot_={};" not in main
 assert "dialBase_=juce::Image" in h and "rearOverlap&&g.clipRegionIntersects(listener)" in h
 assert "sonkuSettingsEqual(next.settings,state_.settings)" in h
 assert "const auto snap=reuse?sonkuPassiveSnapshot_:approvedNativeSnapshot();" in main
@@ -138,4 +143,4 @@ assert "now-sonkuPassiveSnapshotAt_<=200." in main
 assert "if(reuse)return readNativeSonKuPilot(channel,instance,epoch,slot,true);" in main
 assert "const auto submit=[safe,readFresh]" in main and "const auto power=[safe,readFresh]" in main
 assert "sonkuPassiveSnapshot_=snapshot;" in main
-print("SonKu artist assets and passive snapshot reuse source guard PASS (not measured runtime)")
+print("SonKu original V12 artwork and passive snapshot reuse source guard PASS (not measured runtime)")
