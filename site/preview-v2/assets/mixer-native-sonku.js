@@ -225,6 +225,14 @@ const context=()=>{
  // Keep this key at control cadence, never inside rAF. Include capability
  // and transaction state because identical settings alone are insufficient.
 let lastControlKey=null;
+// Logical snapshots instantiate an isolated processor on CONTROL. Keep a
+// bounded fallback refresh for external edits, with immediate reads after
+// identity changes or ACK. Never use that offline readback as a PCM clock.
+let logicalReadKey="",logicalReadAt=-Infinity;
+function logicalSnapshotKey(c){
+ return c.workspaceToken===undefined?"":JSON.stringify([
+  c.channelId,c.slot,c.instanceId,c.workspaceToken,c.graphRevision]);
+}
 function controlKey(){
  return JSON.stringify([draft,Boolean(pending),Boolean(pending?.timedOut),
   Boolean(pending?.holdOrbitPhase),Boolean(current),native(),Boolean(context()),
@@ -467,18 +475,31 @@ function animate(time){
  frame=null;
  if(!canAnimate()){visualAt=0;return;}
  if(visualAt){
+  const probe=window.ArSonMixPerf;
+  const profile=probe?.active===true;
+  const start=profile?performance.now():0;
   const dt=Math.max(0,(time-visualAt)*.001);
+  if(profile)probe.sample("sonku.frameInterval",dt*1000);
   const speed=(draft.clockwise?1:-1)*360/draft.revolutionSeconds;
   visualPhase=angle(visualPhase+speed*dt);
   if(observedAt&&!pending&&time-observedAt<=1500){
    const expected=angle(observed+(time-observedAt)*.001*speed);
    const error=((expected-visualPhase+540)%360)-180;
+   if(profile)probe.sample("sonku.phaseErrorDegrees",Math.abs(error));
    // Bound slew in degrees/second, independent of refresh rate. A delayed
    // frame advances elapsed orbit time but cannot apply a large PLL jump.
-   const correction=error*(1-Math.exp(-dt/.32)),limit=90*Math.min(dt,.08);
+   // An absolute 90 deg/s limit could reverse a 30 deg/s orbit. Bound
+   // correction to 20% of the requested speed, so direction cannot reverse
+   // or stall, even if a readback is delayed or crosses 0/360.
+   const correction=error*(1-Math.exp(-dt/.32)),limit=Math.abs(speed)*.2*Math.min(dt,.08);
    visualPhase=angle(visualPhase+Math.max(-limit,Math.min(limit,correction)));
   }
+  const drawStart=profile?performance.now():0;
   drawSpeakers(time);
+  if(profile){
+   probe.sample("sonku.drawMs",performance.now()-drawStart);
+   probe.sample("sonku.frameWorkMs",performance.now()-start);
+  }
   }
   visualAt=time;
  frame=requestAnimationFrame(animate);
@@ -493,7 +514,10 @@ function hint(s){
 }
 function requestSnapshot(force=false){
  const c=context();if(!c)return;
- const now=performance.now();
+ const now=performance.now(),key=logicalSnapshotKey(c);
+ // Only idle logical refreshes are coalesced. ACK/recovery and identity
+ // changes still request exact readback immediately. Never skip live PCM.
+ if(!force&&!pending&&key&&key===logicalReadKey&&now-logicalReadAt<2000)return;
  // Avoid replacing an unanswered request at each 250ms render tick.
  if(!force && readId && now-readSentAt<1500)return;
  readId="sk-read-"+String(Date.now())+"-"+(++seq);
@@ -700,13 +724,25 @@ backend()?.addEventListener?.("arMixBuiltinSonKuSnapshot",r=>{
  musicSafeStereo=measured && r.musicSafeStereo===true;
  p8TransparentBass=musicSafeStereo && r.p8TransparentBass===true;
  p82MultibandRoom=p8TransparentBass && r.p82MultibandRoom===true;
+ const receiptAt=performance.now(),logicalKey=logicalSnapshotKey(c);
+ if(window.ArSonMixPerf?.active)window.ArSonMixPerf.sample("sonku.snapshotRttMs",Math.max(0,receiptAt-readSentAt));
  readId="";readSentAt=0;
  if(!acceptSettingsReadback(incoming,r.appliedRequestId,c))return;
+ const firstLogicalRead=Boolean(logicalKey)&&!logicalReadKey;
+ if(logicalKey){logicalReadKey=logicalKey;logicalReadAt=receiptAt;}
+ else {logicalReadKey="";logicalReadAt=-Infinity;}
  if(Number.isFinite(r.observedAzimuthDegrees) && root.dataset.fxState==="on"){
   // Disabled PCM has no running phase: never oscillate around stale native
   // readbacks or repeatedly restart a non-existent bypassed audio orbit.
-  if(!observedAt)visualPhase=angle(r.observedAzimuthDegrees);
-  observed=r.observedAzimuthDegrees;observedAt=performance.now();
+  if(logicalKey){
+   // Offline readback is a saved scene, not a running callback clock.
+   // Preserve the visual preview, without dragging it back every refresh.
+   if(firstLogicalRead)visualPhase=angle(r.observedAzimuthDegrees);
+   observedAt=0;
+  }else{
+   if(!observedAt)visualPhase=angle(r.observedAzimuthDegrees);
+   observed=r.observedAzimuthDegrees;observedAt=receiptAt;
+  }
  }
  syncPower();
  if(controlKey()!==lastControlKey)render();
@@ -790,7 +826,7 @@ $("skPreset").addEventListener("change",()=>{
  if(!p98Capable)delete scene.sceneVoicing;
  if(!send(scene))render();
 });
-$("skClose").addEventListener("click",()=>{root.hidden=true;current=null;xyzCapable=false;p85Capable=false;p86Capable=false;p87Capable=false;p88Capable=false;p89Capable=false;p90Capable=false;p91p92Capable=false;p94Capable=false;p95Capable=false;p96Capable=false;p97Capable=false;p98Capable=false;p99Capable=false;musicSafeStereo=false;p8TransparentBass=false;p82MultibandRoom=false;
+$("skClose").addEventListener("click",()=>{nativePilotOpen=null;root.hidden=true;current=null;xyzCapable=false;p85Capable=false;p86Capable=false;p87Capable=false;p88Capable=false;p89Capable=false;p90Capable=false;p91p92Capable=false;p94Capable=false;p95Capable=false;p96Capable=false;p97Capable=false;p98Capable=false;p99Capable=false;musicSafeStereo=false;p8TransparentBass=false;p82MultibandRoom=false;
  cancelLiveTimer();pending=null;latest=null;readId="";readSentAt=0;dialDrag=null;
  drag=null;windowGesture=null;rangeEdits.clear();gestureStart.clear();lastLiveAt=0;
  if(clock!==null){clearInterval(clock);clock=null;}
@@ -957,13 +993,16 @@ map.addEventListener("keydown",e=>{
  const delta=(e.key==="ArrowRight"||e.key==="ArrowUp"?1:-1)*(e.shiftKey?10:1);
  send({...draft,startAzimuthDegrees:signed(angle(phase+delta)),moving:false});
 });
+let nativePilotOpen=null;
 const api={
  id:ID,
  insert(target){return Boolean(window.__ARMIX_NATIVE_M2__?.insertPlugin?.(ID,target));},
- open(track,slot){
+ open(track,slot,skipNativePilot=false){
+  nativePilotOpen=null;
   cancelLiveTimer();pending=null;latest=null;readId="";readSentAt=0;dialDrag=null;
   observedAt=0;visualAt=0;visualPhase=0;lastLiveAt=0;
   lastSpeakerPhase=lastSpeakerSpread=lastSpeakerYaw=null;lastAzAt=lastMetadataAt=-Infinity;previousAz="";lastControlKey=null;
+  logicalReadKey="";logicalReadAt=-Infinity;
   drag=null;rangeEdits.clear();gestureStart.clear();
   accepted=defaults();draft=defaults();xyzCapable=false;
   p83Capable=p84Capable=p85Capable=p86Capable=p87Capable=p88Capable=
@@ -973,6 +1012,18 @@ const api={
   const s=snapshot(),id=window.__ARMIX_NATIVE_M2__?.nativeIdFor?.(track);
   const fx=s?.graph?.channels?.find(x=>x.id===id)?.inserts?.[slot];
   if(native()&&(s?.admitted||s?.logical)&&fx?.catalogId===ID)current.instanceId=fx.id;
+  // Opt-in live-only native pilot; logical/offline and ordinary builds
+  // retain the existing editor. A rejected native open explicitly falls back.
+  const nativeContext=context();
+  if(!skipNativePilot&&native()&&s?.admitted&&!s?.logical&&s?.raw?.sonkuNativeGuiPilot===true&&nativeContext){
+   root.hidden=true;
+   if(clock!==null){clearInterval(clock);clock=null;}
+   if(frame!==null){cancelAnimationFrame(frame);frame=null;}
+   const requestId="sk-open-"+String(Date.now())+"-"+(++seq);
+   nativePilotOpen={requestId,track,slot,instanceId:nativeContext.instanceId};
+   backend().emitEvent("arMixAction",{action:"nativeSonKuEditorOpen",requestId,...nativeContext});
+   return;
+  }
   $("skChannel").textContent=String(track.name)+" · FX "+(slot+1);
   root.dataset.fxTrackId=String(track.id);root.dataset.fxSlot=String(slot);
   root.hidden=false;
@@ -987,5 +1038,12 @@ const api={
  },
  close(){$("skClose").click();}
 };
+backend()?.addEventListener?.("arMixSonKuNativeOpen",reply=>{
+ const p=nativePilotOpen;
+ if(!p||reply?.requestId!==p.requestId||reply?.instanceId!==p.instanceId)return;
+ nativePilotOpen=null;
+ if(reply.ok!==true)api.open(p.track,p.slot,true);
+ else current=null; // no hidden WebView polling / second editor owner
+});
 window.ArSonMixNativeSonKu=Object.freeze(api);
 })();
