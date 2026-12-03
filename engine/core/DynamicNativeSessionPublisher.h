@@ -578,6 +578,7 @@ public:
                 // The installed external destinations cannot retain an
                 // APPLIED readback from a previous, now invalid input map.
                 snap->prepared->graph->invalidateAppliedExternalOutputs();
+                snap->prepared->graph->invalidateAppliedPhysicalSources();
                 clearOutputs();return false;
             }
             physical=virtualFrame.pointers.data();
@@ -592,8 +593,10 @@ public:
             // A real, current-epoch callback with a changed input count or
             // unsafe quantum must not retain last block's EXTERNAL LIVE
             // readback after every hardware buffer was silenced.
-            if(snap && snap->prepared)
+            if(snap && snap->prepared){
                 snap->prepared->graph->invalidateAppliedExternalOutputs();
+                snap->prepared->graph->invalidateAppliedPhysicalSources();
+            }
             clearOutputs();return false;
         }
         if(!snap->prepared->adopted.load(std::memory_order_acquire)){
@@ -648,6 +651,7 @@ public:
             // The approved GUI will report PENDING until a later successful
             // PCM callback re-publishes APPLIED on the same ChannelId graph.
             snap->prepared->graph->invalidateAppliedExternalOutputs();
+            snap->prepared->graph->invalidateAppliedPhysicalSources();
             clearOutputs();
         }
         if(ok&&renderedRevision)*renderedRevision=snap->graphRevision;

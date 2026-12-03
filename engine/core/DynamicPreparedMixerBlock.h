@@ -267,6 +267,7 @@ class DynamicPreparedMixerBlock final {
     struct SourceFade final {
         std::uint32_t current=0,next=0;
         int remaining=0; // AUDIO only; pending CONTROL target is one atomic
+        int returnRemaining=0; // AUDIO only; fade in after missing capture pair
     };
     struct SendTarget final {
         static_assert(std::atomic<float>::is_always_lock_free,
@@ -573,6 +574,10 @@ public:
     void invalidateAppliedExternalOutputs() noexcept {
         for(const auto i:renderOrder_)
             externalAppliedTargets_[i].store(noExternal,std::memory_order_release);
+    }
+    void invalidateAppliedPhysicalSources() noexcept {
+        for(const auto i:renderOrder_)
+            if(lanes_[i].inputL>=0)sourceAppliedTargets_[i].store(0,std::memory_order_release);
     }
 
     // Immutable, CONTROL-only evidence from the exact accepted PDC plan.
@@ -1029,6 +1034,7 @@ public:
             n.retireGain=o.retireGain;n.retireGoal=o.retireGoal;n.retireStep=o.retireStep;
             n.retireRemaining=o.retireRemaining;n.retireDuration=o.retireDuration;
             sourceFades_[i]=old.sourceFades_[j];externalFades_[i]=old.externalFades_[j];
+            if(i==monitor_&&j==old.monitor_)monitorReturnRemaining_=old.monitorReturnRemaining_;
             sourceBlockTargets_[i]=old.sourceBlockTargets_[j];
             // Retain the last coherent audio plan if the first callback of
             // this replacement overlaps a new CONTROL batch.
@@ -1531,7 +1537,7 @@ public:
             auto& sum=channelTargets_[i];
             sum.wireSumApplied.retarget(sum.wireSumGain.load(std::memory_order_acquire));
             sum.wireSumApplied.applyStereo(l,r,frames);
-            if(lane.inputL>=0 && (physical||retiming)) {
+            if(lane.inputL>=0) {
                 auto& fade=sourceFades_[i];
                 const auto desired=static_cast<std::uint32_t>(sourceBlockTargets_[i]);
                 if(fade.remaining==0 && desired!=fade.current) {
@@ -1553,6 +1559,9 @@ public:
                 const float* oldR=resolve(fade.current,1);
                 const float* newL=fade.remaining?resolve(fade.next,0):oldL;
                 const float* newR=fade.remaining?resolve(fade.next,1):oldR;
+                if(!oldL&&!newL)fade.returnRemaining=armix::dsp::RealtimeSlew64::samples;
+                // A remap from a missing pair already has its own fade from zero.
+                else if(!oldL&&newL&&fade.remaining)fade.returnRemaining=0;
                 auto* const physicalDelay=!physicalDelays_.empty() && physicalDelays_[i].active()?
                     &physicalDelays_[i]:nullptr;
                 for(int f=0;f<frames;++f) {
@@ -1564,6 +1573,12 @@ public:
                         vr+=((newR?armix::rt::finitePcmOrZero(newR[f]):0.f)-vr)*alpha;
                         if(--fade.remaining==0){fade.current=fade.next;oldL=newL;oldR=newR;}
                     }
+                    if(fade.returnRemaining>0&&(oldL||newL)) {
+                        const float gain=1.f-static_cast<float>(--fade.returnRemaining)/
+                            armix::dsp::RealtimeSlew64::samples;
+                        vl*=gain;vr*=gain;
+                    }
+                    if(!oldL&&!fade.remaining)fade.returnRemaining=armix::dsp::RealtimeSlew64::samples;
                     if(physicalDelay)physicalDelay->process(vl,vr);
                     l[f]+=vl;r[f]+=vr;
                 }
@@ -1893,7 +1908,7 @@ public:
                 const int a=physicalLeft(pair),b=physicalRight(pair);
                 if(physical&&a>=0&&a<physicalCount&&physical[a]&&
                    (!lane.inputStereo||(b>=0&&b<physicalCount&&physical[b]))&&
-                   !fade.remaining&&fade.current==pair)
+                   !fade.remaining&&!fade.returnRemaining&&fade.current==pair)
                     sourceAppliedTargets_[i].store(target,std::memory_order_release);
                 else
                     sourceAppliedTargets_[i].store(0,std::memory_order_release);

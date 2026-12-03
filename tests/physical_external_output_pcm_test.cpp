@@ -814,11 +814,26 @@ static void verifyMissingMonitorAndReadbackRecovery() {
     assert(h.publisher.appliedPhysicalSourceTicket(h.epoch,1,h.voice)==0);
     assert(near(tap.left().back(),0.f)&&near(h.output[0].back(),.75f));
     h.inputPointers[3]=h.input[3].data();
-    assert(h.render(0,nullptr,64,true));
+    assert(h.render(0,&tap,32,true));
+    assert(h.publisher.appliedPhysicalSourceTicket(h.epoch,1,h.voice)==0);
+    for(int i=0;i<32;++i){
+        assert(near(tap.left()[i],.14f*(i+1)/64));
+        assert(near(h.output[0][i],.75f+.14f*(i+1)/64));
+    }
+    assert(h.render(0,&tap,32,true));
+    for(int i=0;i<32;++i)assert(near(tap.left()[i],.14f*(i+33)/64));
     assert(h.publisher.appliedPhysicalSourceTicket(h.epoch,1,h.voice)==ticket);
     assert(h.publisher.appliedExternalOutput(h.epoch,1,h.busA).first==-1);
     assert(h.render());
     assert(near(h.output[2].front(),.14f/64)&&near(h.output[2].back(),.14f));
+    // Rejected PCM must revoke a source receipt without deleting its request.
+    h.outputPointers[5]=h.outputPointers[4];
+    assert(!h.render());
+    assert(h.publisher.requestedPhysicalSourceTicket(h.epoch,1,h.voice)==ticket);
+    assert(h.publisher.appliedPhysicalSourceTicket(h.epoch,1,h.voice)==0);
+    h.outputPointers[5]=h.output[5].data();
+    assert(h.render());
+    assert(h.publisher.appliedPhysicalSourceTicket(h.epoch,1,h.voice)==ticket);
     std::puts("MONITOR_AND_PHYSICAL_READBACK_RECOVERY_PASS");
 }
 
