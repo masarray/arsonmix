@@ -220,7 +220,7 @@ for kind,width in (("transport",752),("compact",354)):
         assert data[:8]==b"\x89PNG\r\n\x1a\n"
         assert struct.unpack(">IIBB",data[16:26])==(width,156,8,6)
         assert "photo-v6/"+filename in cm and filename.replace(".","_") in skin
-assert 'ARSONMIX_SONKU_FLAGSHIP_V2","0")=="1"' in skin
+assert 'ARSONMIX_SONKU_FLAGSHIP_V2","1")=="1"' in skin
 assert "width=900,height=537" in skin
 assert "stage_.setBounds(20,76,540,304)" in h
 assert "shadowPadding(h)" in h and "sourceEnd=64" in skin
@@ -288,3 +288,10 @@ assert 'PowerVisualState' in skin and 'state_.rackOff?PowerState::rackOff' in h
 assert '0xef3e50,0xc52d40,0xee8b93,0xffffff' in skin and '0x633840,0x48292f,0xb27078,0xffffff' in skin
 assert '0x335c51,0x204539,0x428969,0x76f0b9' in skin
 print("V2.6 restrained LED, shared rounded panel and semantic header source guard PASS")
+
+# Native qualification: approved V2 is the FIELD default on this independent branch.
+assert 'return running_||drag_>=0||visualMoving_?60:pending_.isNotEmpty()?12:4;' in h
+assert 'if(azimuthDegrees!=lastDisplayedAzimuth_)' in h
+assert 'g.clipRegionIntersects(listenerBounds.getSmallestIntegerContainer().expanded(2))' in h
+assert 'if(!verifyOwnedFloatingPresentation(*this,mixer_)){closeButtonPressed();return false;}' in h
+print("SonKu native FX qualification cadence/lifecycle source contracts PASS")

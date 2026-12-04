@@ -6,6 +6,10 @@
 #include <stdexcept>
 #include <vector>
 #include <cmath>
+#include <chrono>
+#include <fstream>
+#include <Windows.h>
+#include <psapi.h>
 
 using namespace armix::ui;
 static void require(bool ok,const char* msg){if(!ok)throw std::runtime_error(msg);}
@@ -34,7 +38,7 @@ static juce::var settings(){
 struct Endpoint {
     SonKuNativeViewState state;
     juce::var proposed;
-    int submits=0;
+    int submits=0,reads=0;
     Endpoint(){state.settings=settings();state.valid=true;state.powered=true;state.busy=false;state.channel="CH 01";}
     bool submit(const juce::String& id,const juce::var& next,const juce::var& before,bool){
         require(!state.busy,"overlapping request");require(sonkuSettingsEqual(before,state.settings),"stale baseline");
@@ -46,6 +50,25 @@ struct Endpoint {
         state.busy=false;state.inFlight.clear();pump();
     }
 };
+struct ProcessSample {double cpuMs=0;std::uint64_t privateBytes=0,workingSetBytes=0;DWORD handles=0,gdi=0,user=0;};
+static ProcessSample processSample(){
+    auto h=GetCurrentProcess();FILETIME creation{},exit{},kernel{},user{};
+    require(GetProcessTimes(h,&creation,&exit,&kernel,&user)!=0,"GetProcessTimes");
+    const auto ticks=[](FILETIME t){return (std::uint64_t(t.dwHighDateTime)<<32)|t.dwLowDateTime;};
+    PROCESS_MEMORY_COUNTERS_EX mem{};mem.cb=sizeof(mem);
+    require(K32GetProcessMemoryInfo(h,reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&mem),sizeof(mem))!=0,"process memory sample");
+    DWORD handles=0;require(GetProcessHandleCount(h,&handles)!=0,"handle count");
+    return {double(ticks(kernel)+ticks(user))/10000.,mem.PrivateUsage,mem.WorkingSetSize,handles,GetGuiResources(h,0),GetGuiResources(h,1)};
+}
+static void measureCadence(std::ofstream& out,Endpoint& ep,const char* name,int ms,int maxReads){
+    const auto before=processSample();const auto start=std::chrono::steady_clock::now();const int reads=ep.reads;
+    pump(ms);const auto after=processSample();
+    const auto wall=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+    const int delta=ep.reads-reads;
+    out<<name<<","<<wall<<","<<(after.cpuMs-before.cpuMs)*100./wall<<","<<delta<<","<<after.privateBytes<<","<<after.workingSetBytes<<","<<after.handles<<","<<after.gdi<<","<<after.user<<"\n";out.flush();
+    std::cout<<"cadence "<<name<<" reads="<<delta<<" cpu% one core="<<(after.cpuMs-before.cpuMs)*100./wall<<"\n";
+    require(delta<=maxReads,"readback cadence exceeded");
+}
 static void snapshot(juce::Component& c,const juce::File& dir,const juce::String& name,float scale=1.f){
     auto img=c.createComponentSnapshot(c.getLocalBounds(),true,scale);
     require(img.isValid(),"snapshot invalid");
@@ -66,7 +89,7 @@ int main(int argc,char** argv){
         juce::DocumentWindow owner("SonKu fixture owner",juce::Colours::black,0);
         owner.centreWithSize(760,480);owner.setVisible(true);
         Endpoint ep;
-        SonKuNativeWindow window(owner,[&]{return ep.state;},
+        SonKuNativeWindow window(owner,[&]{++ep.reads;return ep.state;},
             [&](const juce::String& id,const juce::var& next,const juce::var& before,bool hold){return ep.submit(id,next,before,hold);},
             [&](bool bypass){ep.state.bypassed=bypass;ep.state.powered=!bypass;});
         require(window.ready(),"runtime asset decode");require(window.present(),"actual owned window presentation");pump();
@@ -121,17 +144,34 @@ int main(int argc,char** argv){
             using Skin=SonKuFlagshipV2Skin;using PS=Skin::PowerVisualState;
             require(static_cast<int>(powerKey.getProperties()["sonkuPowerVisualState"])==static_cast<int>(PS::on),"power ON accepted palette");
             const auto sample=[&](juce::Button& key,bool hover,bool down){
-                juce::Image img(juce::Image::ARGB,26,26,true);juce::Graphics g(img);
-                Skin::drawHeaderButton(g,key,hover,down);return img.getPixelAt(4,13);
+                // Force a synchronous software target for pixel readback.
+                // Native/Direct2D images may defer commands until Graphics dies.
+                juce::Image img(juce::Image::ARGB,26,26,true,juce::SoftwareImageType{});
+                {juce::Graphics g(img);Skin::drawHeaderButton(g,key,hover,down);}
+                return img;
             };
             for(auto* key:{&powerKey,&closeKey}){
                 const auto idle=sample(*key,false,false),hover=sample(*key,true,false),down=sample(*key,true,true);
-                require(idle!=hover&&hover!=down&&idle!=down,"distinct rendered idle hover and pressed colors");
+                const auto difference=[](const juce::Image& a,const juce::Image& b){
+                    int n=0;for(int y=2;y<24;++y)for(int x=2;x<24;++x)
+                        if(a.getPixelAt(x,y)!=b.getPixelAt(x,y))++n;
+                    return n;
+                };
+                const auto ih=difference(idle,hover),hd=difference(hover,down),id=difference(idle,down);
+                std::cout<<key->getComponentID()<<" changed pixels idle/hover/press "<<ih<<"/"<<hd<<"/"<<id<<"\n";
+                require(ih>100&&hd>100&&id>100,"distinct rendered idle hover and pressed colors");
             }
             require(Skin::iconPalette(false,PS::rackOff,false,true,true).ink==sonkuColour(0xf0c483),"rack bypass amber");
             require(Skin::iconPalette(false,PS::unknown,false,true,true).ink==sonkuColour(0x8498a4),"unavailable grey");
         }
         snapshot(*face,dir,"large");
+        std::ofstream metrics(dir.getChildFile("focused-process.csv").getFullPathName().toStdString());
+        require(bool(metrics),"focused process metrics");
+        metrics<<"state,wallMs,cpuPctOneCore,readCount,privateBytes,workingSetBytes,handles,gdi,user\n";
+        measureCadence(metrics,ep,"static",1200,6);
+        window.closeButtonPressed();
+        measureCadence(metrics,ep,"closed",750,0);
+        require(window.present(),"reopen after cadence test");pump();
         // All nine real JUCE controls use accepted readback and their actual callback.
         const char* names[]={"REVOLUTION","SPEAKER ANGLE","HEAD YAW","OUTPUT GAIN","DISTANCE","ELEVATION","EAR ALIGN","REFLECTIONS","REVERB"};
         const char* keys[]={"revolutionSeconds","stereoSpreadDegrees","headYawDegrees","outputTrim","sourceDistanceMeters","directElevationDegrees","hrtfElevationTrimDegrees","roomAmount","ambience"};
@@ -190,6 +230,7 @@ int main(int argc,char** argv){
         }
         require(ep.submits==cyclesBefore,"lifecycle mutated settings");
         snapshot(*face,dir,"after-100-reopens");window.closeButtonPressed();
+        measureCadence(metrics,ep,"closed-after-100-reopens",750,0);
         std::cout<<"PASS: actual JUCE peer and raster, nine slider callbacks, six presets, room, ACK/reject/coalescing, keyboard stage, power, sizes, legacy, stale target, 100 reopens; synthetic endpoint, no PCM or desktop DPI claim\n";
         return 0;
     }catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<"\n";return 1;}

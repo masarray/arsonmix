@@ -3,7 +3,7 @@
 // Presentation only. Geometry follows flagship-v2/layout.json; no DSP state.
 namespace armix::ui {
 inline bool sonkuFlagshipV2Enabled() {
-    static const bool enabled=juce::SystemStats::getEnvironmentVariable("ARSONMIX_SONKU_FLAGSHIP_V2","0")=="1";
+    static const bool enabled=juce::SystemStats::getEnvironmentVariable("ARSONMIX_SONKU_FLAGSHIP_V2","1")=="1";
     return enabled;
 }
 struct SonKuFlagshipV2Geometry {

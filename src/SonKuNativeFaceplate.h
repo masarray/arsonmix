@@ -70,8 +70,9 @@ public:
         if(p[backIndex].depth>=0)draw(backIndex);
         if(p[frontIndex].depth>=0)draw(frontIndex);
         const auto s=scale();
-        g.drawImage(listener_,{area.getX()+202.f*s,area.getY()+115.f*s,156.f*s,170.f*s},
-            juce::RectanglePlacement::stretchToFit);
+        const juce::Rectangle<float> listenerBounds(area.getX()+202.f*s,area.getY()+115.f*s,156.f*s,170.f*s);
+        if(g.clipRegionIntersects(listenerBounds.getSmallestIntegerContainer().expanded(2)))
+            g.drawImage(listener_,listenerBounds,juce::RectanglePlacement::stretchToFit);
         if(p[backIndex].depth<0)draw(backIndex);
         if(p[frontIndex].depth<0)draw(frontIndex);
     }
@@ -746,7 +747,7 @@ private:
             pending_=req;state_.busy=true;status_.setText("AWAITING DSP",juce::dontSendNotification);
         }else{queued_.clear();forceProjection_=true;status_.setText("REJECTED - READBACK",juce::dontSendNotification);}
         lastRead_=juce::Time::getMillisecondCounterHiRes();
-        if(getTimerInterval()!=1000/60)startTimerHz(60);
+        updateTimerCadence();
     }
     struct Preset {bool moving;double speed,spread,trim,distance,room,ambience;int voicing;};
     static constexpr Preset factory_[]={{true,12,127,1.8,2.7,1,.77,1},{true,6.5,82,1.9,3.1,1,.62,1},
@@ -810,8 +811,12 @@ private:
         auto next=read_?read_():SonKuNativeViewState{};
         const auto now=juce::Time::getMillisecondCounterHiRes();
         if(!next.valid){
-            state_=std::move(next);queued_.clear();pending_.clear();running_=false;drag_=-1;resetPresentation();
-            status_.setText("TARGET UNAVAILABLE",juce::dontSendNotification);updateControls();
+            const bool changed=state_.valid||forceProjection_||status_.getText()!="TARGET UNAVAILABLE";
+            state_=std::move(next);queued_.clear();pending_.clear();running_=false;drag_=-1;
+            if(changed){
+                resetPresentation();stage_.cancelGesture();
+                status_.setText("TARGET UNAVAILABLE",juce::dontSendNotification);updateControls();
+            }
             lastRead_=now;if(getTimerInterval()!=250)startTimerHz(4);return;
         }
         const bool had=state_.valid;
@@ -839,8 +844,16 @@ private:
         presetWasOpen_=preset_.isPopupActive();
         flush();
         lastRead_=now;
-        const int hz=running_||pending_.isNotEmpty()||drag_>=0||visualMoving_?60:4;
-        if(getTimerInterval()!=1000/hz)startTimerHz(hz);
+        updateTimerCadence();
+    }
+    int desiredTimerHz() const noexcept {
+        // Rendering is independent of transaction polling: ACK alone does not
+        // require 60Hz frames. Drag/orbit/interpolation still run at full rate.
+        return running_||drag_>=0||visualMoving_?60:pending_.isNotEmpty()?12:4;
+    }
+    void updateTimerCadence(){
+        const int desiredHz=desiredTimerHz();
+        if(getTimerInterval()!=1000/desiredHz)startTimerHz(desiredHz);
     }
     void updateControls(){
         const auto s=state_.settings;const bool editable=state_.valid;
@@ -944,7 +957,11 @@ private:
         }
         if(!isShowing()){deactivate();return;}
         const auto now=juce::Time::getMillisecondCounterHiRes();
-        if(lastRead_==0||now-lastRead_>=(pending_.isNotEmpty()||drag_>=0?83.:250.))refresh();
+        const bool awaiting=pending_.isNotEmpty()||drag_>=0;
+        // At the slower dedicated poll cadence, do not miss an entire tick
+        // because the platform timer fired just below the nominal interval.
+        if(lastRead_==0||(awaiting&&getTimerInterval()>=83)||
+           (!awaiting&&getTimerInterval()>=250)||now-lastRead_>=(awaiting?83.:250.))refresh();
         const auto frameDt=lastTick_>0?juce::jlimit(0.,.1,(now-lastTick_)*.001):0.;
         if(running_&&state_.valid&&state_.powered){
             const auto speed=(bool(state_.settings.getProperty("clockwise",true))?1.:-1.)*360./
@@ -960,10 +977,12 @@ private:
         updateStage(state_.valid&&(!state_.busy||pending_.isNotEmpty()),frameDt);
         // Settle immediately to the idle cadence once the final interpolation
         // frame is painted; never keep the high-rate timer for a static GUI.
-        const int desiredHz=running_||pending_.isNotEmpty()||drag_>=0||visualMoving_?60:4;
-        if(getTimerInterval()!=1000/desiredHz)startTimerHz(desiredHz);
-        const auto txt="AZ "+juce::String(juce::roundToInt(sonkuAngle(phase_-geometry_[1]))%360).paddedLeft('0',3)+juce::String::fromUTF8("\xc2\xb0");
-        if(az_.getText()!=txt)az_.setText(txt,juce::dontSendNotification);
+        updateTimerCadence();
+        const int azimuthDegrees=juce::roundToInt(sonkuAngle(phase_-geometry_[1]))%360;
+        if(azimuthDegrees!=lastDisplayedAzimuth_){
+            lastDisplayedAzimuth_=azimuthDegrees;
+            az_.setText("AZ "+juce::String(azimuthDegrees).paddedLeft('0',3)+juce::String::fromUTF8("\xc2\xb0"),juce::dontSendNotification);
+        }
         lastTick_=now;
     }
     static constexpr std::array<const char*,9> keys_={"revolutionSeconds","stereoSpreadDegrees","headYawDegrees","outputTrim",
@@ -983,7 +1002,7 @@ private:
     bool chassisArtworkReady_=false,fastenerReady_=false;
     Read read_;Submit submit_;Power power_;SonKuNativeViewState state_;
     std::deque<Edit> queued_;juce::String pending_;
-    int drag_=-1;bool running_=false;double phase_=0,lastRead_=0,lastTick_=0,observedAt_=0;
+    int drag_=-1,lastDisplayedAzimuth_=-1;bool running_=false;double phase_=0,lastRead_=0,lastTick_=0,observedAt_=0;
     juce::int64 lastSequence_=0;
     bool projecting_=false,forceProjection_=false,visualInitialized_=false,geometryInitialized_=false,visualMoving_=false;
     int presetCapability_=-1,presetPendingId_=0;
@@ -993,7 +1012,7 @@ private:
     std::array<double,2> geometry_{};
     void resetPresentation(){
         visualInitialized_=geometryInitialized_=visualMoving_=forceProjection_=false;
-        presetPendingId_=0;presetWasOpen_=false;lastMotionAt_=0;visualActive_.fill(false);
+        presetPendingId_=0;presetWasOpen_=false;lastMotionAt_=0;lastDisplayedAzimuth_=-1;visualActive_.fill(false);
         for(auto& slider:sliders_)slider.getProperties().remove("sonkuVisualPosition");
     }
 };
@@ -1018,7 +1037,7 @@ public:
         placeFloatingEditor(*this,mixer_,!everPresented_);everPresented_=true;
         setVisible(true);(void)attachOwnedFloatingWindow(*this,mixer_);
         toFront(true);
-        if(!verifyOwnedFloatingPresentation(*this,mixer_))return false;
+        if(!verifyOwnedFloatingPresentation(*this,mixer_)){closeButtonPressed();return false;}
         editor_->activate();return true;
     }
     void closeButtonPressed() override {if(editor_)editor_->deactivate();setVisible(false);}
