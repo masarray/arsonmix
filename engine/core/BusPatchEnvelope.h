@@ -17,7 +17,9 @@ public:
         if(phaseOf(expected)!=idle)return false;
         return state_.compare_exchange_strong(expected,nextGeneration(expected)|fadeOut,std::memory_order_acq_rel);
     }
-    bool ready() const noexcept {return phaseOf(state_.load(std::memory_order_acquire))==silent;}
+    std::uint64_t capture() const noexcept {return state_.load(std::memory_order_acquire);}
+    static bool active(std::uint64_t token) noexcept {return phaseOf(token)!=idle;}
+    bool ready() const noexcept {return phaseOf(capture())==silent;}
     void finish(bool resume) noexcept {
         // No new output permission: fade-in only follows existing native gates.
         auto current=state_.load(std::memory_order_acquire);
@@ -32,7 +34,22 @@ public:
     Block process(float* const* outputs,int channels,float* extraL,float* extraR,
                   int frames,double rate,bool rendered,bool audible,
                   float* programmeL=nullptr,float* programmeR=nullptr) noexcept {
-        const auto token=state_.load(std::memory_order_acquire);
+        return processCaptured(capture(),outputs,channels,extraL,extraR,frames,rate,
+                               rendered,audible,programmeL,programmeR);
+    }
+    Block processCapturedPair(std::uint64_t token,const std::array<float*,2>& pair,
+                              int frames,double rate,bool rendered,bool audible) noexcept {
+        const bool writable=audible&&pair[0]&&pair[1];
+        auto receipt=processCaptured(token,pair.data(),2,nullptr,nullptr,frames,rate,
+                                     rendered,writable,nullptr,nullptr);
+        // No physical destination to fade in after a STOP or a missing pin.
+        if(receipt.phase==fadeIn&&!writable)receipt.complete=true;
+        return receipt;
+    }
+private:
+    Block processCaptured(std::uint64_t token,float* const* outputs,int channels,
+                  float* extraL,float* extraR,int frames,double rate,bool rendered,bool audible,
+                  float* programmeL,float* programmeR) noexcept {
         const int phase=phaseOf(token);
         const auto generation=token&~phaseMask;
         // A reset followed by begin may happen without an intervening idle block.
@@ -52,16 +69,10 @@ public:
         }
         return {phase,(phase==fadeOut&&gain_<=0.f)||(phase==fadeIn&&audible&&gain_>=1.f),token};
     }
-    // Sink-only transition: no MAIN, programme, or EXTERNAL pointer can
-    // enter this call. Missing/blocked pins still let fade-out settle.
+public:
     Block processPair(const std::array<float*,2>& pair,int frames,double rate,
                       bool rendered,bool audible) noexcept {
-        const bool writable=audible&&pair[0]&&pair[1];
-        auto receipt=process(pair.data(),2,nullptr,nullptr,frames,rate,rendered,writable);
-        // No sink to fade back in. Do not leave the next same-device patch
-        // blocked while only STREAM is armed (or after the operator stops).
-        if(receipt.phase==fadeIn&&!writable)receipt.complete=true;
-        return receipt;
+        return processCapturedPair(capture(),pair,frames,rate,rendered,audible);
     }
     void acknowledge(Block b) noexcept {
         if(!b.complete||phaseOf(b.token)!=b.phase)return;

@@ -287,6 +287,69 @@
   // Project one installed row for the existing DOM. ACK-only and logical
   // assignments never promote output status to LIVE; that still requires
   // matching verified pins AND accepted native graph AND armed output.
+  // Use accepted device/route evidence, never the labels of individual
+  // IN/OUT selectors. An offline project is not a set of broken FX.
+  function outputFieldAttention(snapshot,secondary=null,hasSavedSecondary=false) {
+    const d=snapshot?.device;
+    // Unknown evidence is quiet but does not prove an incident ended.
+    if(!d)return {primary:undefined,secondary:undefined};
+    const usable=Boolean(d.backend&&d.sampleRate>0&&d.enabledOutputs?.length>=2);
+    const primary=snapshot.retained===true?
+      {level:"review",summary:"MAIN OUT disconnected",action:"Open Audio I/O. Reconnect or choose playback, then Apply."}:
+      snapshot.admitted!==true||!usable?undefined:
+      secondary?.split&&secondary?.name&&secondary?.state==="NEEDS_REMAP"?
+        {level:"review",summary:"MAIN playback endpoint unavailable",action:"Choose the MAIN playback endpoint in Audio I/O."}:null;
+    // An unresolved primary route must not cascade to downstream fields;
+    // automatic reconnect is not an operator instruction.
+    const endpoint=primary!==null||!secondary||secondary.recovering===true?undefined:
+      secondary.fault===true?(secondary.name||hasSavedSecondary?
+      {level:"fault",summary:"Secondary output failed",action:"Choose the saved endpoint to retry, or Disconnect this output."}:undefined):
+      secondary.ready===true||(!secondary.name&&!hasSavedSecondary)?null:undefined;
+    return {primary,secondary:endpoint};
+  }
+  // Presentation only: one four-second pulse for each confirmed incident.
+  // null proves recovery/removal; undefined hides inconclusive evidence without
+  // rearming, so a noisy or missing snapshot cannot restart an ongoing pulse.
+  function fieldAttentionController({now=()=>performance.now(),schedule=setTimeout,cancel=clearTimeout}={}) {
+    const episodes=new Map();
+    const set=(el,level)=>{
+      if(!el?.dataset)return;
+      if(level){
+        if(el.dataset.armixAttention!==level)el.dataset.armixAttention=level;
+      }else if(el.dataset.armixAttention!==undefined)delete el.dataset.armixAttention;
+    };
+    const clear=episode=>{
+      for(const el of episode.nodes)set(el);
+      episode.nodes.clear();
+      if(episode.timer!==undefined)cancel(episode.timer);
+      episode.timer=undefined;
+      episode.ended=true;
+    };
+    const paint=(field,note,...elements)=>{
+      let episode=episodes.get(field);
+      if(!note){
+        if(episode)clear(episode);
+        if(note===null)episodes.delete(field);
+        for(const el of elements)set(el);
+        return;
+      }
+      if(!episode){
+        episode={until:now()+4000,nodes:new Set(),ended:false,timer:undefined};
+        episodes.set(field,episode);
+        episode.timer=schedule(()=>clear(episode),4000);
+      }
+      if(!episode.ended&&now()>=episode.until)clear(episode);
+      for(const el of elements)set(el,episode.ended?undefined:note.level);
+      if(episode.ended)return;
+      for(const el of episode.nodes)if(el.isConnected===false)episode.nodes.delete(el);
+      for(const el of elements)if(el?.dataset)episode.nodes.add(el);
+    };
+    function retain(prefix,keys){
+      for(const [field,episode] of episodes)
+        if(field.startsWith(prefix)&&!keys.has(field)){clear(episode);episodes.delete(field);}
+    }
+    return Object.freeze({paint,retain});
+  }
   function externalPresentation(snapshot,row,choices=outputChoices(snapshot,true)) {
     const match=row&&choices.find(p=>p.left===row.physicalLeft &&
       p.right===row.physicalRight);
@@ -841,7 +904,7 @@
     }
     return result.filter(p=>ids.get(p.id)===1&&labels.get(p.label)===1);
   }
-  return Object.freeze({activeInputPins,inputChoices,inputLabel,inputLabelResolver,outputChoices,patchMatrix,matrixCrosspointChoice,physicalInputChoice,namedPatchChoices,busOutputChoices,
+  return Object.freeze({activeInputPins,inputChoices,inputLabel,inputLabelResolver,fieldAttentionController,outputFieldAttention,outputChoices,patchMatrix,matrixCrosspointChoice,physicalInputChoice,namedPatchChoices,busOutputChoices,
     externalPresentation,startupAudioSetupDecision,setupDraft,setupPresentation,setupLatencyReadback,setupEditDraft,setupRoutingReady,setupPinsApplied,setupMatrixDeviceMatches,
     pinInventory,setupSelectAllPins,setupBufferPeriod,setupHealthReadback,captureRecoveryDraft,signalPathHint,
     setupInitial,setupBegin,setupProgress,setupAck,setupReadback,

@@ -7114,14 +7114,20 @@ private:
         ack->setProperty("requestId",args.getProperty("requestId",{}));
         ack->setProperty("ok",error.isEmpty());ack->setProperty("error",error);
         if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixPhysicalBusOutputAck",juce::var(ack.release()));
-        if(error.isNotEmpty())emitNotice(error,true);
-        emitApprovedNativeSnapshot();
+        // The correlated NACK is sufficient: never query the vendor or
+        // broadcast a second notice from a rejected/reentrant request.
+        if(error.isEmpty()&&!deviceApply_.busy()&&!directCallbackStalled_)
+            emitApprovedNativeSnapshot();
+    }
+    static LiveAudioEngine::OutputFadeScope physicalBusFadeScope(const juce::var& args) {
+        return args.getProperty("bus",{})=="MONITOR"?LiveAudioEngine::OutputFadeScope::monitorPins:
+                                                    LiveAudioEngine::OutputFadeScope::mainPins;
     }
     void cancelPendingPhysicalBusPatch(const juce::String& reason) {
         if(!pendingPhysicalBusPatch_)return;
         auto args=pendingPhysicalBusPatch_->args;
         pendingPhysicalBusPatch_.reset();
-        engine_.finishPhysicalBusPatchFade(true,args.getProperty("bus",{})=="MONITOR"); // never arm
+        engine_.finishPhysicalBusPatchFade(engine_.isMonitorEnabled(),physicalBusFadeScope(args));
         emitPhysicalBusOutputAck(args,reason);
     }
     void servicePendingPhysicalBusPatch() {
@@ -7129,110 +7135,74 @@ private:
         const auto& p=*pendingPhysicalBusPatch_;
         if(engine_.dryRoutingLabEpoch()!=p.epoch||engine_.outputArmRevision()!=p.revision||
            static_cast<std::uint64_t>(monotonicMilliseconds())>=p.deadline||
-           !engine_.secondaryResumeReady()) {
+           !engine_.secondaryResumeReady()||!engine_.isMonitorEnabled()) {
             cancelPendingPhysicalBusPatch("BUS OUTPUT: callback fade or route verification expired");return;
         }
-        if(!engine_.physicalBusPatchFadeReady(p.args.getProperty("bus",{})=="MONITOR"))return;
+        if(!engine_.physicalBusPatchFadeReady(physicalBusFadeScope(p.args)))return;
         auto args=p.args;
         pendingPhysicalBusPatch_.reset(); // release CONTROL lease before same-thread patch
         handlePhysicalBusOutput(args,true);
     }
     void handlePhysicalBusOutput(const juce::var& args,bool afterFade=false) {
-            const auto id=args.getProperty("requestId",{}).toString();
-            const auto bus=args.getProperty("bus",{}).toString();
-            const auto ep=args.getProperty("deviceEpoch",{}),rv=args.getProperty("revision",{});
-            const auto left=args.getProperty("left",{}),right=args.getProperty("right",{});
-            const auto oldL=args.getProperty("previousLeft",{}),oldR=args.getProperty("previousRight",{});
-            const auto leftName=args.getProperty("leftName",{}),rightName=args.getProperty("rightName",{});
-            const auto confirmed=args.getProperty("confirmed",{});
-            const auto status=engine_.status().getProperty("dryRoutingLab",{});
-            const auto native=status.getProperty("nativeBus",{});
-            juce::String error="BUS OUTPUT: invalid/stale request or audio transaction busy";
-            bool attempted=false;
-            if(id.startsWith("bus-out-")&&id.length()<=64&&(bus=="MAIN"||bus=="MONITOR")&&
-               !deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_.busy()&&
-               !pendingVendorStream_&&!secondaryRetry_.pending()&&!pendingSecondaryStop_&&
-               !pendingRetainedFxCapture_&&!retainedOfflineFxActive_&&
-               // Hardware-only patch never calls vendor DSP.
-               // A latched insert fault cannot revoke verified I/O.
-               !directCallbackStalled_&&engine_.devices().getCurrentAudioDeviceType()=="ASIO"&&
-               engine_.secondaryResumeReady()&&engine_.hasBoundMixerRoute()&&
-               confirmed.isBool()&&static_cast<bool>(confirmed)&&
-               left.isInt()&&right.isInt()&&oldL.isInt()&&oldR.isInt()&&
-               leftName.isString()&&rightName.isString()&&
-               armix::console::nativeSessionTokenMatches(ep,status.getProperty("epoch",{}))&&
-               armix::console::nativeSessionTokenMatches(rv,native.getProperty("graphRevision",{}))) {
-                const bool active=engine_.isMonitorEnabled()||engine_.secondaryArmed();
-                const bool monitor=bus=="MONITOR";
-                if(monitor){
-                    const auto patch=[&](bool validateOnly){
-                        return engine_.patchPhysicalBusOutput(
-                            armix::console::nativeSessionTokenValue(ep),armix::console::nativeSessionTokenValue(rv),
-                            true,{static_cast<int>(oldL),static_cast<int>(oldR)},
-                            {static_cast<int>(left),static_cast<int>(right)},leftName.toString(),rightName.toString(),
-                            validateOnly);
-                    };
-                    if(!afterFade&&active){
-                        error=patch(true);
-                        if(error.isNotEmpty())
-                            return emitPhysicalBusOutputAck(args,error);
-                        auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::busOutputPatch);
-                        if(!lease||!engine_.beginPhysicalBusPatchFade(true))
-                            return emitPhysicalBusOutputAck(args,"BUS OUTPUT: output transition busy");
-                        pendingPhysicalBusPatch_.emplace(PendingPhysicalBusPatch{args,
-                            engine_.dryRoutingLabEpoch(),engine_.outputArmRevision(),
-                            static_cast<std::uint64_t>(monotonicMilliseconds())+2000,std::move(lease)});
-                        return;
-                    }
-                    error=patch(false);
-                    if(afterFade)engine_.finishPhysicalBusPatchFade(engine_.isMonitorEnabled(),true);
-                    return emitPhysicalBusOutputAck(args,error);
-                }
-                if(active&&!afterFade) {
-                    auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::busOutputPatch);
-                    if(lease&&engine_.beginPhysicalBusPatchFade()) {
-                        pendingPhysicalBusPatch_.emplace(PendingPhysicalBusPatch{args,
-                            engine_.dryRoutingLabEpoch(),engine_.outputArmRevision(),
-                            static_cast<std::uint64_t>(monotonicMilliseconds())+2000,std::move(lease)});
-                        return; // correlated ACK only after AUDIO fade-out and patch
-                    }
-                    return emitPhysicalBusOutputAck(args,"BUS OUTPUT: output transition busy");
-                }
-                attempted=true;
-                const bool resumeMain=engine_.wantsMainContinuation()&&!operatorOutputMuted_;
-                const auto previousRevision=engine_.outputArmRevision();
-                const auto previousEpoch=engine_.dryRoutingLabEpoch();
-                const auto stream=engine_.captureSecondaryResumeIntent();
-                // Temporary control transaction, not an operator emergency stop.
-                // Existing physical output lease fences a callback using the old pair.
-                autoMainEpoch_=0;
-                cancelSecondaryContinuity();
-                engine_.setOutputMuted(true);
-                engine_.disarmSecondaryOutput();
-                error=engine_.patchPhysicalBusOutput(
-                    armix::console::nativeSessionTokenValue(ep),armix::console::nativeSessionTokenValue(rv),
-                    false,{static_cast<int>(oldL),static_cast<int>(oldR)},
-                    {static_cast<int>(left),static_cast<int>(right)},leftName.toString(),rightName.toString());
-                // Rejection before publication leaves the old verified route.
-                // Never turn that transaction failure into an operator STOP.
-                const bool routeAccepted=engine_.dryRoutingLabEpoch()==previousEpoch &&
-                    (error.isEmpty()||engine_.outputArmRevision()==previousRevision);
-                if(afterFade)engine_.finishPhysicalBusPatchFade(routeAccepted&&(resumeMain||stream.has_value()));
-                if(routeAccepted) {
-                    if(resumeMain&&!operatorOutputMuted_&&engine_.wantsMainContinuation())
-                        requestAutomaticMain(false);
-                    if(stream)pendingVendorStream_=PendingVendorStream{*stream,
-                        engine_.dryRoutingLabEpoch(),engine_.outputArmRevision(),
-                        static_cast<std::uint64_t>(monotonicMilliseconds())+5000,resumeMain};
-                } else if(resumeMain||stream) {
-                    // Unknown post-publication authority: invalidate the old
-                    // epoch lease, retain RUNNING intent for verified rebind.
-                    mainAuthorizedEpoch_=0;
-                    diagnostics_.record("MAIN_RECOVERY_PENDING","Bus remap authority changed; awaiting verified binding");
-                }
-            }
-            if(afterFade&&!attempted)engine_.finishPhysicalBusPatchFade(true,bus=="MONITOR");
+        const auto id=args.getProperty("requestId",{}).toString();
+        const auto bus=args.getProperty("bus",{}).toString();
+        const auto ep=args.getProperty("deviceEpoch",{}),rv=args.getProperty("revision",{});
+        const auto left=args.getProperty("left",{}),right=args.getProperty("right",{});
+        const auto oldL=args.getProperty("previousLeft",{}),oldR=args.getProperty("previousRight",{});
+        const auto leftName=args.getProperty("leftName",{}),rightName=args.getProperty("rightName",{});
+        const auto confirmed=args.getProperty("confirmed",{});
+        const auto scope=physicalBusFadeScope(args);
+        std::optional<armix::device::NativeDeviceApplyCoordinator::Lease> lease;
+        lease.emplace(deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::busOutputPatch));
+        const auto finish=[&](const juce::String& error){
+            if(afterFade)engine_.finishPhysicalBusPatchFade(engine_.isMonitorEnabled(),scope);
+            lease.reset();
             emitPhysicalBusOutputAck(args,error);
+        };
+        const auto invalid="BUS OUTPUT: invalid/stale request or audio transaction busy";
+        if(!*lease||!id.startsWith("bus-out-")||id.length()>64||(bus!="MAIN"&&bus!="MONITOR")||
+           nativeShowBusy_||studioBackupBusy_||mixerSessionWorker_.busy()||
+           pendingVendorStream_||secondaryRetry_.pending()||pendingSecondaryStop_||
+           pendingRetainedFxCapture_||retainedOfflineFxActive_||directCallbackStalled_||
+           engine_.devices().getCurrentAudioDeviceType()!="ASIO"||
+           !engine_.secondaryResumeReady()||!engine_.hasBoundMixerRoute()||
+           !confirmed.isBool()||!static_cast<bool>(confirmed)||
+           !left.isInt()||!right.isInt()||!oldL.isInt()||!oldR.isInt()||
+           !leftName.isString()||!rightName.isString())return finish(invalid);
+        const bool hardware=engine_.isMonitorEnabled();
+        const auto generation=secondaryRetry_.generation();
+        const auto previousRevision=engine_.outputArmRevision();
+        const auto status=engine_.status().getProperty("dryRoutingLab",{});
+        const auto native=status.getProperty("nativeBus",{});
+        if(!armix::console::nativeSessionTokenMatches(ep,status.getProperty("epoch",{}))||
+           !armix::console::nativeSessionTokenMatches(rv,native.getProperty("graphRevision",{})))
+            return finish(invalid);
+        const auto patch=[&](bool validateOnly){
+            return engine_.patchPhysicalBusOutput(
+                armix::console::nativeSessionTokenValue(ep),armix::console::nativeSessionTokenValue(rv),
+                bus=="MONITOR",{static_cast<int>(oldL),static_cast<int>(oldR)},
+                {static_cast<int>(left),static_cast<int>(right)},leftName.toString(),rightName.toString(),
+                validateOnly,[&]{
+                    return generation==secondaryRetry_.generation()&&
+                        previousRevision==engine_.outputArmRevision()&&
+                        hardware==engine_.isMonitorEnabled()&&!directCallbackStalled_&&
+                        engine_.secondaryResumeReady();
+                });
+        };
+        if(hardware&&!afterFade) {
+            const auto error=patch(true); // no fade on an invalid candidate
+            if(error.isNotEmpty())return finish(error);
+            if(!engine_.beginPhysicalBusPatchFade(scope))
+                return finish("BUS OUTPUT: output transition busy");
+            pendingPhysicalBusPatch_.emplace(PendingPhysicalBusPatch{args,
+                engine_.dryRoutingLabEpoch(),engine_.outputArmRevision(),
+                static_cast<std::uint64_t>(monotonicMilliseconds())+2000,std::move(*lease)});
+            return;
+        }
+        // A stopped physical output can update its map without granting any
+        // arm permission. A live STREAM ticket is never disarmed or renewed.
+        if(afterFade&&!hardware)return finish("BUS OUTPUT: superseded by operator action");
+        return finish(patch(false));
     }
     // No new recovery owner: park the existing endpoint intent until the
     // retained ASIO document is positively reattached. Ordinary committed
@@ -13327,7 +13297,7 @@ private:
                !deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_.busy()&&
                !fxRackFileChooser_&&!mixerFileDialogOpen_&&!namedIoFileChooser_&&
                confirmed.isBool()&&bool(confirmed)&&pair(main)&&pair(monitor)&&
-               (policy=="GLOBAL_ALIGNED"||policy=="INDEPENDENT_MONITOR")&&
+               (policy=="GLOBAL_ALIGNED"||policy=="INDEPENDENT_MONITOR"||policy=="MONITOR_ONLY_ALIGNED")&&
                armix::console::nativeSessionTokenMatches(ep,status.getProperty("epoch",{}))&&
                armix::console::nativeSessionTokenMatches(rv,native.getProperty("graphRevision",{}))&&
                armix::console::nativeSessionTokenMatches(rr,native.getProperty("rosterRevision",{})))
@@ -13335,6 +13305,7 @@ private:
                     armix::console::nativeSessionTokenValue(ep),armix::console::nativeSessionTokenValue(rv),
                     armix::console::nativeSessionTokenValue(rr),
                     policy=="GLOBAL_ALIGNED"?armix::mixer::MonitorLatencyPolicy::aligned:
+                    policy=="MONITOR_ONLY_ALIGNED"?armix::mixer::MonitorLatencyPolicy::monitorOnly:
                         armix::mixer::MonitorLatencyPolicy::independent,
                     {static_cast<int>(main[0]),static_cast<int>(main[1])},
                     {static_cast<int>(monitor[0]),static_cast<int>(monitor[1])});
@@ -13997,12 +13968,13 @@ private:
                 const armix::mixer::ChannelId target{id};
                 const bool liveSwitch=(mode=="MONO"||mode=="STEREO")&&
                     engine_.canSwitchNativePhysicalSource(ep,rev,roster,target,left,right,mode=="STEREO");
+                const bool liveEdit=!engine_.allOutputsDisarmed()||liveSwitch;
                 result=withNativeTopologyContinuity(ep,rev,mode!="NONE",[&]{
                     if(liveSwitch)return engine_.switchNativePhysicalSource(
                         ep,rev,roster,target,left,right,mode=="STEREO");
                     return engine_.patchNativeInputSource(ep,rev,roster,target,left,right,
                         mode=="STEREO"||player,player?(deck=="2"?2u:1u):0u);
-                },liveSwitch,[&](const auto& gate){
+                },liveEdit,[&](const auto& gate){
                     return engine_.patchNativeInputSource(ep,rev,roster,target,left,right,
                         mode=="STEREO"||player,player?(deck=="2"?2u:1u):0u,gate);
                 });

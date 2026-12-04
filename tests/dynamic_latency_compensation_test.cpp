@@ -290,10 +290,10 @@ static void verifyWireAdditionWithPdc(){
     const std::array removals{unplug};
     assert(removed.wireTransaction(next.revision(),removals).ok());
     plan.graphRevision=3;
-    // No callback: timeout must preserve accepted routing, not persist MUTE.
+    // Legacy synchronous entry rejects immediately, leaving the SEND intact.
     const auto timedOut=pub.commit(removed,req,2,ep,ep,false,plan,true,false,nullptr,nullptr,
         false,{},0,{},false,false,true);
-    assert(timedOut.fault==DynamicNativeSessionPublisher::Fault::retirementTimeout&&pub.acceptedRevision()==2);
+    assert(timedOut.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable&&pub.acceptedRevision()==2);
     render(64);
     assert(close(out[2][63],.02f+sample(time-1-7)*.5f));
     // Primary OUT removal is not a parallel SEND retirement.
@@ -307,6 +307,11 @@ static void verifyWireAdditionWithPdc(){
     const auto begin=[&]{return pub.commit(removed,req,2,ep,ep,false,plan,true,false,nullptr,nullptr,
         false,{},0,[&]{return valid;},false,false,true,RetirementCommitMode::begin);};
     assert(begin().fault==Fault::retirementPending&&pub.acceptedRevision()==2);
+    assert(pub.pollDeferredRetirement().fault==Fault::retirementPending);
+    // A caller with no deferred continuation cannot cancel someone else's
+    // valid fade or make CONTROL wait for audio.
+    assert(pub.commit(removed,req,2,ep,ep,false,plan,true,false,nullptr,nullptr,
+        false,{},0,{},false,false,true).fault==Fault::continuityUnavailable);
     assert(pub.pollDeferredRetirement().fault==Fault::retirementPending);
     // Pending removal owns only the retiring EdgeId, not the control plane.
     const auto survivingEdge=next.find(latent)->sends.back().edgeId;
@@ -391,7 +396,7 @@ static void verifyWireAdditionWithPdc(){
 static void verifyLiveRuntimeLatencyRetime(){
     // Every partition uses the same transition timeline, with no RT heap
     // work. Cover expansion, contraction, and zero-delay endpoints.
-    for(const auto lengths: {std::pair{7,23},std::pair{23,7},std::pair{0,23},std::pair{23,0}}){
+    for(const auto& lengths: {std::pair{7,23},std::pair{23,7},std::pair{0,23},std::pair{23,0}}){
         const auto [from,to]=lengths;
         armix::dsp::StereoRetimeDelay old,next;
         assert(old.prepare(from)&&next.prepare(to));
@@ -493,6 +498,113 @@ static void verifyLiveRuntimeLatencyRetime(){
         assert(std::abs(out[2][i]-(i==0?.125f:0.f))<1.e-6f);
     }
     std::puts("LIVE_ABOVE_FLOOR_PDC_RETIME_HEALTHY_MAIN_MON_EXT_NO_ALLOC_PASS");
+    // The existing explicit alignment contract must NOT silently shrink
+    // a shared PDC floor. A live path-local mode below has no such floor.
+    auto alignedShorter=makeFx(7);
+    assert(!pub.commit(roster,req,2,ep,ep,false,planFor(alignedShorter,3),
+        false,true,nullptr,nullptr,true,{},0,{},false,false,false,
+        RetirementCommitMode::synchronous,{},4,
+        [&](int frames){alignedShorter->hold=frames;}).ok());
+    assert(pub.acceptedRevision()==2&&pub.latencySamples(ep,2)==23);
+
+    DynamicNativeSessionPublisher independent(MainLatencyPolicy::independentChannels);
+    assert(independent.commit(roster,req,0,ep,ep,true,planFor(makeFx(23),1)).ok());
+    assert(independent.latencyPlanSummary(ep,1).pathLocal);
+    assert(independent.setExternalOutput(ep,1,dry,2,3,4));
+    DynamicProgrammeTap stream;stream.requested=dry;
+    const auto renderLocal=[&](int n) {
+        const auto before=allocations;
+        assert(independent.render(ep,pins,4,out[0].data(),out[1].data(),n,false,
+            [](ChannelId,float*,float*,int) noexcept{},out[2].data(),out[3].data(),{},{},{},hw,4,
+            {},0,nullptr,nullptr,false,nullptr,0,&stream));
+        assert(allocations==before);
+    };
+    const auto verifyDry=[&](int n) {
+        assert(stream.captured()==dry);
+        for(int i=0;i<n;++i){
+            for(int c:{0,2,4})assert(out[c][i]==in[0][i]);
+            for(int c:{1,3,5})assert(out[c][i]==in[1][i]);
+            assert(stream.left()[i]==in[0][i]&&stream.right()[i]==in[1][i]);
+        }
+    };
+    for(auto& channel:in)channel.fill(0.f);
+    renderLocal(64);renderLocal(64);
+    std::uint64_t revision=1;
+    for(const int wanted:{7,47,0}) {
+        auto replacement=makeFx(wanted);
+        int hold=-1;
+        assert(independent.commit(roster,req,revision,ep,ep,false,planFor(replacement,revision+1),
+            false,true,nullptr,nullptr,true,{},0,{},false,false,false,
+            RetirementCommitMode::synchronous,{},4,[&](int frames){hold=frames;}).ok());
+        ++revision;
+        assert(hold==0); // no graph-wide retime or hold
+        assert(independent.latencySamples(ep,revision)==wanted);
+        for(int n:{3,17,32,12,64}){
+            for(int i=0;i<n;++i){
+                in[0][i]=.125f+static_cast<float>(i)*.00390625f;
+                in[1][i]=-.0625f-static_cast<float>(i)*.001953125f;
+            }
+            renderLocal(n);verifyDry(n);
+        }
+        for(auto& channel:in)channel.fill(0.f);
+        in[0][0]=.25f;in[1][0]=-.125f;in[2][0]=.125f;in[3][0]=-.0625f;
+        renderLocal(64);
+        for(int i=0;i<64;++i){
+            // Unrelated channel arrives at sample ZERO even through MAIN,
+            // alongside the explicitly later/earlier recovered wet lane.
+            assert(out[0][i]==(i==0?.25f:0.f)+(i==wanted?.125f:0.f));
+            assert(out[1][i]==(i==0?-.125f:0.f)+(i==wanted?-.0625f:0.f));
+            assert(out[2][i]==in[0][i]&&out[3][i]==in[1][i]);
+            assert(out[4][i]==in[0][i]&&out[5][i]==in[1][i]);
+            assert(stream.left()[i]==in[0][i]&&stream.right()[i]==in[1][i]);
+        }
+        for(auto& channel:in)channel.fill(0.f);
+        renderLocal(64);
+    }
+    std::puts("R2_LIVE_LATENCY_SHRINK_AND_GROW_ZERO_SAMPLES_OTHER_CHANNEL_PCM_PASS");
+
+    // An explicitly aligned MONITOR must not take over the MAIN or
+    // direct/STREAM timing domain, even with the same two source channels.
+    auto monitorOnlyRoster=roster;
+    assert(monitorOnlyRoster.edit(roster.revision(),std::array{route(latent,mon,false)}).ok());
+    req.monitorLatencyPolicy=MonitorLatencyPolicy::monitorOnly;
+    DynamicNativeSessionPublisher monitorOnly(MainLatencyPolicy::independentChannels);
+    assert(monitorOnly.commit(monitorOnlyRoster,req,0,ep,ep,true,planFor(makeFx(23),1)).ok());
+    assert(monitorOnly.setExternalOutput(ep,1,dry,2,3,4));
+    const auto summary=monitorOnly.latencyPlanSummary(ep,1);
+    assert(summary.monitorPolicy==MonitorLatencyPolicy::monitorOnly&&summary.mainIndependent&&
+           !summary.monitorIndependent&&!summary.pathLocal&&summary.mainEarliestSamples==0&&
+           summary.monitorEarliestSamples==23);
+    const auto renderMonitorOnly=[&]{
+        const auto before=allocations;
+        assert(monitorOnly.render(ep,pins,4,out[0].data(),out[1].data(),64,false,
+            [](ChannelId,float*,float*,int) noexcept{},out[2].data(),out[3].data(),{},{},{},hw,4,
+            {},0,nullptr,nullptr,false,nullptr,0,&stream));
+        assert(allocations==before);
+    };
+    for(auto& channel:in)channel.fill(0.f);
+    renderMonitorOnly();renderMonitorOnly();
+    in[0][0]=.25f;in[1][0]=-.125f;in[2][0]=.125f;in[3][0]=-.0625f;
+    renderMonitorOnly();
+    for(int i=0;i<64;++i){
+        assert(out[0][i]==(i==0?.25f:i==23?.125f:0.f));
+        assert(out[1][i]==(i==0?-.125f:i==23?-.0625f:0.f));
+        assert(out[2][i]==(i==23?.375f:0.f)&&out[3][i]==(i==23?-.1875f:0.f));
+        assert(out[4][i]==in[0][i]&&out[5][i]==in[1][i]);
+        assert(stream.left()[i]==in[0][i]&&stream.right()[i]==in[1][i]);
+    }
+    // A pre-mixed BUS has two arrivals on ONE edge; padding that edge
+    // cannot make those samples coincide. Reject such an invalid plan.
+    auto mixed=roster;
+    const auto madeBus=mixed.edit(mixed.revision(),std::array{add(4,ChannelRole::group,"mixed")});
+    assert(madeBus.ok());
+    const auto bus=madeBus.createdIds.front();
+    const std::array preMix{route(dry,bus,false),route(latent,bus,false),route(bus,mon,false)};
+    assert(mixed.edit(mixed.revision(),preMix).ok());
+    const auto rejected=monitorOnly.commit(mixed,req,1,ep,ep,true,planFor(makeFx(23),2));
+    assert(!rejected.ok()&&rejected.graphError.fault==DynamicGraphFault::invalidMonitorLatencyPolicy&&
+           monitorOnly.acceptedRevision()==1);
+    std::puts("R2_MONITOR_ONLY_ALIGNMENT_LEAVES_MAIN_EXTERNAL_AND_PROGRAMME_AT_ZERO_SAMPLES_PASS");
 }
 
 // Actual KeyControl core, not a synthetic latency-only substitute.
