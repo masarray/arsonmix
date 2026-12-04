@@ -3221,13 +3221,16 @@ static void verifyLiveInsertWithSecondaryMainTap(){
             LiveDryRoutingLab::Block::hardFrameLimit);
         fresh->bypassRequested.store(fx.bypass,std::memory_order_release);
         assert(fresh->instanceId!=previousToken);
-        assert(!mixer.replaceRackFile(pins.epoch,current[0],current[1],{16},{fresh},false,
-            decoded.rackBypassed,-1,{},false).accepted); // no quiet authorization
-        assert(!mixer.replaceRackFile(pins.epoch,current[0]-1,current[1],{16},{fresh},false,
-            decoded.rackBypassed,-1,{},true).accepted); // stale revision
+        // R1 allows a topology/PDC-preserving replacement while audio is armed.
+        // Stale requests must still reject in both operating modes.
+        for(const bool disarmed:{false,true})
+            assert(!mixer.replaceRackFile(pins.epoch,current[0]-1,current[1],{16},{fresh},false,
+                decoded.rackBypassed,-1,{},disarmed).accepted);
         assert(revisions()==current&&std::abs(render()-priorPcm)<1.e-5f);
+        // Cover live publication twice and retain the stopped-output path once.
+        const bool outputsDisarmed=repeat==1;
         const auto replaced=mixer.replaceRackFile(pins.epoch,current[0],current[1],{16},{fresh},false,
-            decoded.rackBypassed,-1,{},true);
+            decoded.rackBypassed,-1,{},outputsDisarmed);
         assert(replaced.accepted&&replaced.pcmRevision==current[0]+1);
         assert(mixer.renderedNativeRevision()!=replaced.pcmRevision); // accepted is not yet PCM evidence
         render();render();
