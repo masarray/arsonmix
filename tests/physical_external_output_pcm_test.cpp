@@ -4,6 +4,7 @@
 #endif
 // O1: deterministic buffer-level proof. This does not certify physical FAT.
 #include "../engine/core/BusPatchEnvelope.h"
+#include "../engine/core/FxMoveRamp.h"
 #include "../engine/core/DynamicNativeSessionPublisher.h"
 #include "../engine/core/LiveOutputRouteGate.h"
 #include "../engine/core/NativeOutputTransition.h"
@@ -40,6 +41,7 @@ struct Harness {
     std::array<const float*,4> inputPointers{};
     std::array<float*,8> outputPointers{};
     int callsA=0,callsB=0;
+    armix::dsp::FxMoveChannelRamp* voiceMove=nullptr;
     std::uint64_t epoch=9157,revision=1;
 
     Harness(bool sourceOnly=false,bool withSources=true,bool withMonitor=false) {
@@ -85,6 +87,7 @@ struct Harness {
     bool render(int activePorts=8,DynamicProgrammeTap* programme=nullptr,int quantum=frames,bool missingMonitor=false) {
         auto fx=[this](ChannelId id,float* l,float* r,int n) noexcept {
             // Native insert once per BLOCK, even with MAIN+EXTERNAL fan-out.
+            if(id==voice&&voiceMove)voiceMove->apply(l,r,n);
             if(id==busA) {
                 ++callsA;
                 for(int f=0;f<n;++f){l[f]*=2.f;r[f]*=2.f;}
@@ -454,7 +457,7 @@ static void verifyCurrentEpochRejectedQuantumRevokesPhysicalReadback() {
 }
 // Main MUTE is not a device/global STOP. The native callback stays active,
 // while 64-sample MAIN attenuation leaves distinct ASIO BUS taps unchanged.
-static void verifyMainOnlyMuteAndAllOutputFxTransitions() {
+static void verifyMainOnlyMuteAndFullGraphTransitions() {
     using Gate=armix::mixer::LiveOutputRouteGate;
     const auto live=Gate::evaluate(true,true,true,true,false,true,false,true);
     assert(live.renderMain && live.hardware);
@@ -483,7 +486,7 @@ static void verifyMainOnlyMuteAndAllOutputFxTransitions() {
     assert(h.render(8));
     float mainPeakL=0.f,mainPeakR=0.f;
     armix::mixer::NativeOutputTransition::apply(h.outputPointers.data(),8,
-        Harness::frames,1,false,false,h.output[0].data(),
+        Harness::frames,true,false,h.output[0].data(),
         h.output[1].data(),mainPeakL,mainPeakR);
     assert(mainPeakL>0.f&&mainPeakR>0.f);
     for(const auto& pair:h.output)
@@ -491,19 +494,59 @@ static void verifyMainOnlyMuteAndAllOutputFxTransitions() {
     assert(h.callsA==2&&h.callsB==2); // effects executed ONCE per render
     assert(h.render(8));
     armix::mixer::NativeOutputTransition::apply(h.outputPointers.data(),8,
-        Harness::frames,2,false,false,h.output[0].data(),
+        Harness::frames,false,true,h.output[0].data(),
         h.output[1].data(),mainPeakL,mainPeakR);
     assert(near(h.output[2][0],0.f)&&near(h.output[2][63],.50f));
     assert(near(h.output[4][63],.21f)&&near(h.output[6][63],.25f));
     assert(h.callsA==3&&h.callsB==3);
-    // Global graph handoff declick also reaches every independent physical pin.
-    assert(h.render(8));
-    armix::mixer::NativeOutputTransition::apply(h.outputPointers.data(),8,
-        Harness::frames,0,true,false,h.output[0].data(),
-        h.output[1].data(),mainPeakL,mainPeakR);
-    for(const auto& pair:h.output)assert(near(pair[63],0.f));
-    assert(h.callsA==4&&h.callsB==4);
 }
+static void verifyLegacyMoveKeepsOtherSinksLive() {
+    Harness h(false,true,true);
+    assert(h.publisher.setExternalOutput(h.epoch,1,h.busA,2,3,8));
+    assert(h.publisher.setExternalOutput(h.epoch,1,h.busB,4,5,8));
+    DynamicProgrammeTap stream;
+    stream.requested=h.busB;
+    assert(h.render(8,&stream));
+    assert(h.render(8,&stream)); // settle initial EXTERNAL admission fade
+    const auto baseline=h.output;
+    std::array<float,Harness::frames> streamL{},streamR{};
+    assert(stream.left().size()==streamL.size()&&stream.right().size()==streamR.size());
+    std::copy(stream.left().begin(),stream.left().end(),streamL.begin());
+    std::copy(stream.right().begin(),stream.right().end(),streamR.begin());
+    armix::dsp::FxMoveChannelRamp move;
+    h.voiceMove=&move;
+    for(int stage:{1,2}){
+        move.begin(stage,Harness::frames);
+        assert(h.render(8,&stream));
+        for(int i=0;i<Harness::frames;++i){
+            const float gain=armix::dsp::FxMoveRamp::gain(stage,i,Harness::frames);
+            assert(near(h.output[2][i],baseline[2][i]*gain));
+            assert(near(h.output[3][i],baseline[3][i]*gain));
+            assert(near(h.output[0][i],baseline[4][i]+h.output[2][i]));
+            assert(near(h.output[1][i],baseline[5][i]+h.output[3][i]));
+            for(int c=4;c<8;++c)assert(h.output[c][i]==baseline[c][i]);
+            assert(stream.left()[i]==streamL[i]&&stream.right()[i]==streamR[i]);
+        }
+    }
+    assert(h.callsA==4&&h.callsB==4);
+    for(int stage:{1,2}){
+        std::array<float,64> left{},right{};
+        left.fill(1.f);right.fill(.5f);
+        move.begin(stage,64);
+        move.apply(left.data(),right.data(),17);
+        move.apply(left.data()+17,right.data()+17,32);
+        move.apply(left.data()+49,right.data()+49,15);
+        for(int i=0;i<64;++i){
+            const auto gain=armix::dsp::FxMoveRamp::gain(stage,i,64);
+            assert(left[i]==gain&&right[i]==.5f*gain);
+        }
+    }
+    float l=1.f,r=1.f;
+    move.begin(1,1);move.apply(&l,&r,1);assert(l==0.f&&r==0.f);
+    l=r=1.f;move.begin(2,1);move.apply(&l,&r,1);assert(l==1.f&&r==1.f);
+    std::puts("FX_MOVE_LOCAL_CHANNEL_PCM_INDEPENDENT_MONITOR_EXTERNAL_STREAM_PASS");
+}
+
 static void verifyLiveFaderMuteAnd2PortBounds() {
     Harness h;
     // A 2-output device has no third/fourth callback ordinal. A driver-level
@@ -857,7 +900,8 @@ int main() {
     verifyMissingExternalPinStaysLocal();
     verifyNonFiniteCaptureStaysLocal();
     verifyCurrentEpochRejectedQuantumRevokesPhysicalReadback();
-    verifyMainOnlyMuteAndAllOutputFxTransitions();
+    verifyMainOnlyMuteAndFullGraphTransitions();
+    verifyLegacyMoveKeepsOtherSinksLive();
     verifySourceOnlyAndSharedSums();
     verifyLiveFaderMuteAnd2PortBounds();
     std::puts("O1 physical external OUT: independent PCM, SRC ONLY, gain/mute, shared sum and stale target PASS");

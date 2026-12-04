@@ -103,6 +103,7 @@ public:
         // the audio callback only dereferences the leased Graph*.
         Graph() { dryScratch.setSize(2,maxFrames,false,true,false); }
         juce::AudioBuffer<float> dryScratch;
+        armix::dsp::FxMoveChannelRamp routedMoveRamp; // primary AUDIO lease only
         // Eight 4-bit physical slot indices in one x64 lock-free word.
         // Moving an insert publishes one complete order for the NEXT audio
         // block; the processor objects and their binary states never move.
@@ -1642,7 +1643,7 @@ public:
         const auto previous = graphOwned_->orderPacked.load (std::memory_order_acquire);
         const auto next = armix::dsp::FxOrderPlan::moved (previous, count, from, to);
         // Plugin objects are not moved. Acknowledge UI intent immediately,
-        // then run output ramp 1->0, publish at 0, ramp 0->1 in callback.
+        // then ramp CH1 1->0, publish at 0, ramp 0->1 in callback.
         if (!attached_ && !independent_.active())
         {
             graphOwned_->orderPacked.store (next, std::memory_order_release);
@@ -5364,6 +5365,15 @@ private:
         }
     }
 
+    static void renderRoutedOriginalChannelOneGraph(Graph& graph,float* left,
+                                                    float* right,int frames) noexcept
+    {
+        renderOriginalChannelOneGraph(graph,left,right,frames);
+        // This is the rack output before sends, faders and summing, including
+        // when a failed insert returned local dry/silence for this slice.
+        graph.routedMoveRamp.apply(left,right,frames);
+    }
+
     // The M4 callback borrows the already-active graph from the same native
     // handoff cycle. No vendor object is copied or re-instantiated.
     struct LegacyChannelOneLease final {Graph* graph;};
@@ -5372,7 +5382,7 @@ private:
     {
         if(lane!=0||!token)return;
         auto* graph=static_cast<LegacyChannelOneLease*>(token)->graph;
-        if(graph)renderOriginalChannelOneGraph(*graph,left,right,frames);
+        if(graph)renderRoutedOriginalChannelOneGraph(*graph,left,right,frames);
     }
 
     // Native external FX is a raw callback on the EXACT shared Graph owner
@@ -5381,7 +5391,7 @@ private:
     static void processOwnedChannelOne(void* token,float* left,
                                        float* right,int frames) noexcept
     {
-        if(token)renderOriginalChannelOneGraph(
+        if(token)renderRoutedOriginalChannelOneGraph(
             *static_cast<Graph*>(token),left,right,frames);
     }
     armix::mixer::DynamicChannelFxLeaseBank::ExternalLease
@@ -5603,6 +5613,10 @@ private:
             armix::dsp::NativeInsertAnalysisScope limiterAnalysisScope(
                 independent_.active()?nullptr:masterLoudness_.insertAnalysisRaw());
 #endif
+            // Bind the envelope to the exact original rack owner for this
+            // whole callback, not to every physical/stream output.
+            const int routedFxMove=fxMovePhase_.load(std::memory_order_acquire);
+            if(cycle.graph)cycle.graph->routedMoveRamp.begin(routedFxMove,samples);
             const bool routed=dryRoutingLab_.process(inputs,inputChannels,outputs,
                      outputChannels,samples,
                      masterGain_.load(std::memory_order_relaxed),
@@ -5615,8 +5629,19 @@ private:
                      std::span<const armix::mixer::DynamicPlayerPcmBlock>(
                          deckBlocks.data(),deckCount),mainOnlyMuted,&outputLease,
                      outputGate.hardware&&!mainOnlyMuted&&!cycle.fadeOut&&!cycle.fadeIn&&
-                     fxMovePhase_.load(std::memory_order_acquire)==0&&privateDeEzzerCueAllowed(),
+                     routedFxMove==0&&privateDeEzzerCueAllowed(),
                      &secondaryMainTap,captureProgramme?&secondaryProgrammePcm_:nullptr);
+            if(cycle.graph){
+                cycle.graph->routedMoveRamp.begin(0,0);
+                // All slices of the old rack are complete before publication.
+                if(routedFxMove==1){
+                    cycle.graph->orderPacked.store(
+                        fxMovePendingOrder_.load(std::memory_order_acquire),
+                        std::memory_order_release);
+                    fxMovePhase_.store(2,std::memory_order_release);
+                }else if(routedFxMove==2)
+                    fxMovePhase_.store(0,std::memory_order_release);
+            }
             // Never use MAIN as a fallback when a custom source is missing.
             auto programmePcm=captureProgramme&&
                 programmeWorkspace==dryRoutingLab_.programmeWorkspace()&&
@@ -5637,40 +5662,20 @@ private:
                     if(outputs && outputs[c])
                         juce::FloatVectorOperations::clear(outputs[c],samples);
             }
-            // R0B: when routed CH1 borrows the original vendor rack, apply
-            // the SAME two-buffer FX MOVE de-click as the original callback.
-            // The physical instance pointers do not change. Publish the new
-            // logical order only after the old render has faded to zero.
-            // No heap, plugin lifecycle, callback detach, locks or UI on RT.
-            const int routedFxMove=fxMovePhase_.load(std::memory_order_acquire);
             float movedPeakL=0.f,movedPeakR=0.f;
-            // Graph handoff and physical-order MOVE are mutually exclusive.
-            // Apply a single output de-click gain per sample, AFTER graph DSP,
-            // without touching third-party plugin lifecycle on the callback.
-            if(routedFxMove!=0 || cycle.fadeOut || cycle.fadeIn) {
-                // ONE post-FX envelope for MAIN, MONITOR and ALL physical
-                // ASIO taps. No second render, user ARM or blocking gate.
+            // Only a real graph handoff owns a whole-output de-click.
+            if(cycle.fadeOut || cycle.fadeIn) {
                 armix::mixer::NativeOutputTransition::apply(
-                    outputs,outputChannels,samples,routedFxMove,
-                    cycle.fadeOut,cycle.fadeIn,
+                    outputs,outputChannels,samples,cycle.fadeOut,cycle.fadeIn,
                     nativeMain[0],nativeMain[1],movedPeakL,movedPeakR);
-                // The internal MAIN buffer is not in the driver output list.
-                // Apply the same post-render envelope exactly once to it.
                 if(internalMain)armix::mixer::NativeOutputTransition::apply(
-                    secondaryMainTap.data(),2,samples,routedFxMove,cycle.fadeOut,cycle.fadeIn,
+                    secondaryMainTap.data(),2,samples,cycle.fadeOut,cycle.fadeIn,
                     nativeMain[0],nativeMain[1],movedPeakL,movedPeakR);
                 if(programmePcm[0]&&programmePcm[1]){
                     float ignoredL=0.f,ignoredR=0.f;
                     armix::mixer::NativeOutputTransition::apply(programmePcm.data(),2,samples,
-                        routedFxMove,cycle.fadeOut,cycle.fadeIn,nullptr,nullptr,ignoredL,ignoredR);
+                        cycle.fadeOut,cycle.fadeIn,nullptr,nullptr,ignoredL,ignoredR);
                 }
-                if(routedFxMove==1 && cycle.graph) {
-                    cycle.graph->orderPacked.store(
-                        fxMovePendingOrder_.load(std::memory_order_acquire),
-                        std::memory_order_release);
-                    fxMovePhase_.store(2,std::memory_order_release);
-                } else if(routedFxMove==2)
-                    fxMovePhase_.store(0,std::memory_order_release);
             }
             const auto patchFade=busPatchEnvelope_.process(outputs,outputChannels,
                 internalMain?secondaryMainTap[0]:nullptr,internalMain?secondaryMainTap[1]:nullptr,
@@ -5732,7 +5737,7 @@ private:
             // Only actually routed audio can produce a live output meter.
             const float left=routed?dryRoutingLab_.peakLeft():0.f;
             const float right=routed?dryRoutingLab_.peakRight():0.f;
-            const bool transitioning=routedFxMove!=0||cycle.fadeOut||cycle.fadeIn||
+            const bool transitioning=cycle.fadeOut||cycle.fadeIn||
                 patchFade.phase!=armix::mixer::BusPatchEnvelope::idle;
             const float audibleLeft=transitioning?movedPeakL:left;
             const float audibleRight=transitioning?movedPeakR:right;
