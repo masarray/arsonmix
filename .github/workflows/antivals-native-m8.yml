@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: masarray/antivals
-          ref: e43f33bae6139fc1b80cf86c9b702dc4b08e6e59
+          ref: b7aacb173cc86cdea12c67db41c26e16a89bf2d5
           path: av-source
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -62,7 +62,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: masarray/antivals
-          ref: e43f33bae6139fc1b80cf86c9b702dc4b08e6e59
+          ref: b7aacb173cc86cdea12c67db41c26e16a89bf2d5
           path: av-source
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -97,7 +97,7 @@ jobs:
           $exe = @(Get-ChildItem build -Recurse -File -Filter ARMixConsole.exe)
           if ($exe.Count -ne 1) { throw 'Expected one built ArSonMix exe' }
           $sha = (Get-FileHash $exe[0].FullName -Algorithm SHA256).Hash
-          "M8_CONSOLE_BUILT source=$env:GITHUB_SHA antivals=e43f33bae6139fc1b80cf86c9b702dc4b08e6e59 sha256=$sha bytes=$($exe[0].Length)" | Tee-Object -FilePath console-evidence.txt
+          "M8_CONSOLE_BUILT source=$env:GITHUB_SHA antivals=b7aacb173cc86cdea12c67db41c26e16a89bf2d5 sha256=$sha bytes=$($exe[0].Length)" | Tee-Object -FilePath console-evidence.txt
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: M8-ArSonMix-Console-Compile-Evidence

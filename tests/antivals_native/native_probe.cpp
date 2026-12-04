@@ -4,6 +4,7 @@
 #include "../../engine/core/DynamicChannelFxLeaseBank.h"
 #include <cmath>
 #include <numbers>
+#include <tests/music_fixture.hpp>
 #include <iostream>
 #include <cstdlib>
 using armix::builtin_fx::AntiValsProcessor;
@@ -82,7 +83,7 @@ int main(){
         // feed the reference with tonal content and verify route telemetry
         // then remove the source tap, requiring automatic manual fallback.
         auto guide=std::make_unique<AntiValsProcessor>();guide->prepareToPlay(rate,frames);
-        guide->setMusicSourceChannel(42);guide->performEdit(unsigned(ParameterId::Source),2./3);
+        guide->setMusicSourceChannel(42);setHard(*guide);guide->performEdit(unsigned(ParameterId::Source),2./3);
         auto* guideRaw=guide.get();
         auto guideLease=std::make_shared<Fx>(std::move(guide),AntiValsProcessor::catalogIdentity,"AntiVals",frames);
         using Bank=armix::mixer::DynamicChannelFxLeaseBank;
@@ -91,13 +92,23 @@ int main(){
         require(Bank::prepare(1,1,assignments,bank)==Bank::Fault::none,"native guide bank");
         require(bank.latencySamples({41})==delay&&bank.latencySamples({42})==0,"source latency isolation");
         std::array<float,frames> ml{},mr{};
-        for(int b=0;b<int(rate*.2/frames);++b){
-            ml.fill(.01f);mr.fill(.01f);bank({42},ml.data(),mr.data(),frames);
-            l.fill(0);r.fill(0);bank({41},l.data(),r.data(),frames);
+        for(int b=0;b<int(rate*6/frames)+1;++b){
+            for(int i=0;i<frames;++i){const int k=b*frames+i;
+                ml[i]=antivals::test::backingSample(int(rate),0,k);mr[i]=-ml[i];
+                l[i]=r[i]=float(.25*std::sin(2*std::numbers::pi*233*k/rate));}
+            const auto sourceL=ml,sourceR=mr;
+            bank({42},ml.data(),mr.data(),frames);
+            require(ml==sourceL&&mr==sourceR,"reference is read-only");
+            bank({41},l.data(),r.data(),frames);
         }
-        require(antivals::ui::unpackMusic(guideRaw->telemetry().music).routed,"actual ChannelId tap");
-        for(int b=0;b<int(rate*.2/frames);++b){l.fill(0);r.fill(0);bank({41},l.data(),r.data(),frames);}
-        require(!antivals::ui::unpackMusic(guideRaw->telemetry().music).routed,"removed guide fallback");
+        const auto music=antivals::ui::unpackMusic(guideRaw->telemetry().music);
+        require(music.routed&&music.following&&music.mask==antivals::diatonicMask(0),"actual ChannelId key authority");
+        for(int b=0;b<int(rate*.2/frames);++b){
+            for(int i=0;i<frames;++i)l[i]=r[i]=float(.25*std::sin(2*std::numbers::pi*233*(b*frames+i)/rate));
+            bank({41},l.data(),r.data(),frames);
+        }
+        const auto lost=antivals::ui::unpackMusic(guideRaw->telemetry().music);
+        require(!lost.routed&&!lost.following&&lost.mask==0,"removed guide fallback");
         std::cout<<"M8_NATIVE PASS rate="<<rate<<" delay="<<delay<<" corrected="<<f<<" editor_cycles=3 parity=exact state="<<captured.getSize()<<" impulse="<<first<<'\n';
     }
 }
