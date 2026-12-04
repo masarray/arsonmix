@@ -7,6 +7,29 @@
 #include <thread>
 #include <vector>
 #include <numeric>
+#include <new>
+
+// Instrument ordinary C++ heap allocation on the audio-owner thread.
+// The DSP source also contains no direct malloc or over-aligned allocation.
+static thread_local bool trackAudioAllocations=false;
+static thread_local unsigned audioAllocations=0;
+#if defined(__GNUC__) || defined(__clang__)
+#define RAPPSON_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define RAPPSON_NOINLINE __declspec(noinline)
+#else
+#define RAPPSON_NOINLINE
+#endif
+RAPPSON_NOINLINE void* operator new(std::size_t n){
+    if(trackAudioAllocations)++audioAllocations;
+    if(auto* p=std::malloc(n?n:1))return p;
+    throw std::bad_alloc();
+}
+RAPPSON_NOINLINE void* operator new[](std::size_t n){return ::operator new(n);}
+RAPPSON_NOINLINE void operator delete(void* p)noexcept{std::free(p);}
+RAPPSON_NOINLINE void operator delete[](void* p)noexcept{std::free(p);}
+RAPPSON_NOINLINE void operator delete(void* p,std::size_t)noexcept{std::free(p);}
+RAPPSON_NOINLINE void operator delete[](void* p,std::size_t)noexcept{std::free(p);}
 
 using namespace rappson;
 using namespace rappson::dsp;
@@ -162,16 +185,39 @@ static void mailboxAndStress(){
         }
         for(int i=0;i<n;++i){const auto t=samples+static_cast<unsigned>(i);l[static_cast<std::size_t>(i)]=.21f*std::sin(.028f*static_cast<float>(t));r[static_cast<std::size_t>(i)]=l[static_cast<std::size_t>(i)]*.83f;}
         if(block%51==0)l[0]=std::numeric_limits<float>::quiet_NaN();
-        const auto begin=std::chrono::steady_clock::now();e->process(l.data(),r.data(),n,port.mailbox());
+        const auto begin=std::chrono::steady_clock::now();
+        trackAudioAllocations=true;e->process(l.data(),r.data(),n,port.mailbox());trackAudioAllocations=false;
         const auto seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-begin).count();
         total+=seconds;worst=std::max(worst,seconds);samples+=static_cast<unsigned>(n);
         for(int i=0;i<n;++i)require(std::isfinite(l[static_cast<std::size_t>(i)])&&std::isfinite(r[static_cast<std::size_t>(i)]),"automation finite");
     }
-    std::cout<<"RAPPSON_PROFILE audio_seconds="<<samples/48000.<<" compute_seconds="<<total<<" realtime_fraction="<<total*48000./samples<<" max_callback_ms="<<worst*1000.<<" engine_bytes="<<sizeof(Engine)<<std::endl;
+    std::cout<<"RAPPSON_PROFILE audio_seconds="<<samples/48000.<<" compute_seconds="<<total<<" realtime_fraction="<<total*48000./samples<<" max_callback_ms="<<worst*1000.<<" engine_bytes="<<sizeof(Engine)<<" prepared_storage_bytes="<<e->preparedStorageBytes()<<" audio_cpp_allocations="<<audioAllocations<<std::endl;
+    require(audioAllocations==0,"ordinary C++ allocations on process thread");
     // Wall-clock performance is evidence, not a hard real-time scheduler proof.
-    require(total*48000./samples<2.,"gross realtime throughput");
+    require(total*48000./samples<.5,"gross realtime throughput");
+}
+static void dynamicVoice(){
+    constexpr double rate=48000;
+    auto input=signal(rate,180.,1.2);
+    std::uint32_t random=17;
+    for(std::size_t i=0;i<input.size();++i){
+        const double t=i/rate;
+        random=random*1664525u+1013904223u;
+        const float noise=static_cast<float>(static_cast<int>(random>>16)-32768)/32768.f;
+        if(t<.12||(t>.49&&t<.62)||(t>.98))input[i]=0;
+        else if((t>.12&&t<.20)||(t>.62&&t<.70))input[i]=.08f*noise;
+        else if(t>.70)input[i]=.18f*std::sin(static_cast<float>(2.*pi*293.66*t));
+    }
+    auto s=clean();put(s,Param::tune,1);put(s,Param::input,2);
+    const auto a=render(input,rate,s,64),b=render(input,rate,s,257);
+    require(a.pcm==b.pcm,"phrase and pitch-jump block identity");
+    const auto dry=render(input,rate,clean(),64);
+    // After release, no stale synthesized pitch or gain on isolated noise.
+    const auto start=static_cast<std::size_t>(rate*.15)+a.latency,end=static_cast<std::size_t>(rate*.18)+a.latency;
+    for(auto i=start;i<end;++i)require(a.pcm[i]==dry.pcm[i],"unvoiced fricative dry");
+    require(!a.telemetry.voiced&&a.telemetry.targetNote==-1,"silence releases pitch target");
 }
 int main(){
-    latencyAndPitch();fxAndMotion();mailboxAndStress();
+    latencyAndPitch();fxAndMotion();mailboxAndStress();dynamicVoice();
     std::cout<<"RAPPSON_DSP_PASS checks="<<checks<<std::endl;
 }

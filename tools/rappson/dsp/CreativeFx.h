@@ -23,6 +23,7 @@ public:
         a_=coefficient(rate,8);release_=coefficient(rate,100);
         breathA_=coefficient(rate,.12);reset();
     }
+    std::size_t heapBytes()const noexcept{return delay_.capacity()*sizeof(Stereo);}
     void reset() noexcept {
         std::fill(delay_.begin(),delay_.end(),Stereo{});cursor_=0;phase_=0;
         low_={};tubeLow_={};previousDrive_={};envelope_=0;

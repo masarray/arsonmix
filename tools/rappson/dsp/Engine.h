@@ -21,6 +21,7 @@ public:
         latency_=static_cast<unsigned>(std::lround(rate*ms*.001));
         tracker_.prepare(rate);motion_.prepare(rate);fx_.prepare(rate);
         for(auto& seam:seams_)seam.prepare(rate);
+        for(auto& energy:energy_)energy.prepare(rate);
         controlPeriod_=std::max(1u,static_cast<unsigned>(std::lround(rate*.001)));
         alpha_=coefficient(rate,5);topologyStep_=1.f/static_cast<float>(rate*.004);
         reset();return true;
@@ -29,11 +30,13 @@ public:
     void reset() noexcept {
         mid_={};leftHistory_={};rightHistory_={};shifter_.reset();tracker_.reset();motion_.reset();fx_.reset();
         for(auto& s:seams_)s.reset();
+        for(auto& energy:energy_)energy.reset();
         time_=0;revision_=0;controlCount_=0;period_=0;correction_=0;noteAge_=0;targetNote_=-1;wasVoiced_=false;
         telemetry_={};histogram_={};learning_=false;pendingMidi_=false;plans_={};heldMotion_=0;
         params_=PreviewPort().capture();configure(params_,true);prepared_=latency_>0;
     }
     unsigned latencySamples() const noexcept {return latency_;}
+    std::size_t preparedStorageBytes() const noexcept {return sizeof(Engine)+fx_.heapBytes();}
     const Telemetry& telemetry() const noexcept {return telemetry_;} // audio owner/offline only
     void triggerMidi() noexcept {pendingMidi_=true;}
     void process(float* left,float* right,int frames,const ParameterMailbox& mailbox,double bpm=120.) noexcept {
@@ -117,7 +120,41 @@ private:
             telemetry_.learnedPitchClass=static_cast<int>(std::max_element(histogram_.begin(),histogram_.end())-histogram_.begin());
         }
     }
-    struct VoicePlan {float ratio=1,resonance=1,delay=0;bool valid=false,limited=false;};
+    // Bounded, voiced-only power matching for large creative shifts.
+    // No gain adaptation on silence, weak grains, near-unity tuning or duet.
+    // Energy statistics use the latency-aligned dry source. The correction
+    // operates before the coverage-aware residual seam.
+    struct VoiceEnergy {
+        float source=0,wet=0,gain=1,target=1,a=0,smooth=0;
+        unsigned count=0,hold=0,step=1,tick=0;
+        void prepare(double rate) noexcept {
+            a=coefficient(rate,20);smooth=coefficient(rate,22);
+            hold=static_cast<unsigned>(rate*.025);step=std::max(1u,static_cast<unsigned>(rate*.001));reset();
+        }
+        void reset() noexcept {source=wet=0;gain=target=1;count=tick=0;}
+        float process(float dry,float rendered,bool trusted,float strength) noexcept {
+            if(trusted&&strength>.001f){
+                source=flush(source+a*(dry*dry-source));
+                wet=flush(wet+a*(rendered*rendered-wet));
+                if(count<hold)++count;
+                if(tick==0){
+                    target=1;
+                    if(count>=hold&&source>1.e-7f&&wet>1.e-8f){
+                        const float ratio=std::sqrt(source/wet);
+                        target=blend(1.f,std::clamp(ratio,.80f,1.65f),strength);
+                    }
+                    tick=step;
+                }
+                --tick;
+            }else {
+                count=0;tick=0;source=wet=0;target=1;
+            }
+            gain+=smooth*(target-gain);
+            // Gain is bounded above; never hard-limit ordinary tune output.
+            return rendered*gain;
+        }
+    };
+    struct VoicePlan {float ratio=1,resonance=1,delay=0,energyStrength=0;bool valid=false,limited=false;};
     VoicePlan plan(float semitones,float resonance,int voice)const noexcept {
         VoicePlan p{};p.resonance=resonance;
         p.delay=static_cast<float>(latency_)+(voice==2?static_cast<float>(rate_*.006):0.f);
@@ -131,6 +168,7 @@ private:
             p.limited=true;
         }
         p.valid=Shifter::completeEpochWindow(period_,p.ratio,p.delay);
+        p.energyStrength=voice==2?0.f:std::clamp((std::abs(semitones)-1.f)*.25f,0.f,1.f);
         return p;
     }
     float renderVoice(int voice,float dry,float mix) noexcept {
@@ -143,6 +181,7 @@ private:
             ready=result.ready;tuned=result.sample;coverage=result.coverage;
         }
         if(mix>.0001f&&p.limited)telemetry_.limited=true;
+        tuned=energy_[static_cast<std::size_t>(voice)].process(dry,tuned,ready&&coverage>.70f&&telemetry_.confidence>.88f,p.energyStrength);
         float a=dry,b=dry;seam.process(a,b,tuned,tuned,ready,mix*coverage);
         return a;
     }
@@ -226,6 +265,7 @@ private:
     std::array<Smooth,7> fxMix_{};std::array<Smooth,4> slotMix_{};
     std::array<Smooth,14> axes_{};
     std::array<VoicePlan,3> plans_{};
+    std::array<VoiceEnergy,3> energy_{};
     float heldMotion_=0;
     Smooth wet_,gain_,motionAmount_;
 };
