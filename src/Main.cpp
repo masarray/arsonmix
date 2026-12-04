@@ -7067,8 +7067,10 @@ private:
         ack->setProperty("requestId",args.getProperty("requestId",{}));
         ack->setProperty("ok",error.isEmpty());ack->setProperty("error",error);
         if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixPhysicalBusOutputAck",juce::var(ack.release()));
-        if(error.isNotEmpty())emitNotice(error,true);
-        emitApprovedNativeSnapshot();
+        // The correlated NACK is sufficient: never query the vendor or
+        // broadcast a second notice from a rejected/reentrant request.
+        if(error.isEmpty()&&!deviceApply_.busy()&&!directCallbackStalled_)
+            emitApprovedNativeSnapshot();
     }
     static LiveAudioEngine::OutputFadeScope physicalBusFadeScope(const juce::var& args) {
         return args.getProperty("bus",{})=="MONITOR"?LiveAudioEngine::OutputFadeScope::monitorPins:

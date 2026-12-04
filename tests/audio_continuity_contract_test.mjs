@@ -256,6 +256,9 @@ test('Same-device MAIN and MONITOR remaps use only their exact physical pair',()
  assert.match(bus,/finishPhysicalBusPatchFade\(engine_\.isMonitorEnabled\(\),scope\)/);
  assert.match(bus,/previousRevision==engine_\.outputArmRevision\(\)/);
  assert.doesNotMatch(bus,/setOutputMuted|disarmSecondaryOutput|cancelSecondaryContinuity|requestAutomaticMain/);
+ const ack=main.split('void emitPhysicalBusOutputAck(')[1].split('static LiveAudioEngine::OutputFadeScope')[0];
+ assert.match(ack,/if\(error.isEmpty\(\)&&!deviceApply_\.busy\(\)&&!directCallbackStalled_\)\s*emitApprovedNativeSnapshot\(\)/);
+ assert.doesNotMatch(ack,/emitNotice/);
  const audio=engine.split('const auto mainPatch=mainPatchEnvelope_.capture();')[1];
  assert.match(audio,/monitorPatchEnvelope_\.capture\(\)[\s\S]*?captureNativeOutputLease\(\)/);
  assert.match(audio,/mainPatchEnvelope_\.processCapturedPair\(mainPatch,physicalMain/);
