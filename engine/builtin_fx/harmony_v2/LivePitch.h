@@ -24,13 +24,13 @@ public:
         average_ = hz_ = pending_ = 0.f;
         missed_ = cooldown_ = 0;
         confidence_=0.f;sequence_=0;ambiguous_=0;
-        fastLag_=0;fastPending_=0.f;fastMax_=0;fastWait_=0;
+        fastLag_=0;fastPending_=0.f;fastMax_=0;fastWait_=0;fastAttempts_=0;
     }
 
     float hz() const noexcept { return hz_; }
     float confidence() const noexcept {return confidence_;}
     unsigned sequence() const noexcept {return sequence_;}
-    void setExpressive(bool enabled) noexcept {if(expressive_!=enabled){expressive_=enabled;pending_=0;ambiguous_=0;fastLag_=0;fastPending_=0;fastWait_=0;}}
+    void setExpressive(bool enabled) noexcept {if(expressive_!=enabled){expressive_=enabled;pending_=0;ambiguous_=0;fastLag_=0;fastPending_=0;fastWait_=0;fastAttempts_=0;}}
 
     void push(float mono) noexcept
     {
@@ -44,7 +44,7 @@ public:
         // A short acquisition sweep owns the same decimated ring and
         // frame storage. Two independent high-confidence snapshots must
         // agree before publishing; normal tracking resumes after lock.
-        if(expressive_&&hz_==0.f&&seen_>=112&&(lag_>maxLag_||fastLag_>0)){
+        if(expressive_&&hz_==0.f&&seen_>=112&&(lag_>maxLag_||fastLag_>0)&&cooldown_==0){
             if(fastAcquire())return;
         }
         if(seen_<256)return;
@@ -94,7 +94,9 @@ private:
             float mean=0.f;
             for(int i=256-n;i<256;++i){frame_[i]=ring_[(position_+unsigned(i))&255u];mean+=frame_[i];}
             mean/=float(n);
-            for(int i=256-n;i<256;++i)frame_[i]-=mean;
+            float energy=0.f;
+            for(int i=256-n;i<256;++i){frame_[i]-=mean;energy+=frame_[i]*frame_[i];}
+            if(energy<.00025f){fastPending_=0;fastAttempts_=0;fastWait_=std::max(3,int(rate_*.004f));return true;}
             fastLag_=minLag_;
         }
         // At most three 56-product correlations per decimated sample;
@@ -115,15 +117,15 @@ private:
             const float hz=rate_/(i+.5f*(a-c)/(a-2.f*b+c));
             if(std::isfinite(hz)&&hz>=65.f&&hz<=900.f){candidate=hz;score=b;break;}
         }
-        fastLag_=0;
+        fastLag_=0;++fastAttempts_;
         if(candidate>0.f&&fastPending_>0.f&&std::abs(candidate-fastPending_)<.025f*candidate){
             hz_=candidate;confidence_=score;pending_=fastPending_=0;missed_=cooldown_=0;
-            ambiguous_=0;lag_=maxLag_+1;++sequence_;return true;
+            ambiguous_=0;fastAttempts_=0;lag_=maxLag_+1;++sequence_;return true;
         }
         fastPending_=candidate;
         // Full-history fallback when short windows cannot establish pitch.
         // On failure permit the normal sweep, instead of indefinite retry.
-        if(seen_>=256&&candidate==0.f){fastWait_=0;return false;}
+        if(seen_>=256&&(candidate==0.f||fastAttempts_>=3)){fastWait_=0;fastAttempts_=0;fastPending_=0;return false;}
         fastWait_=std::max(3,int(rate_*.003f));return true;
     }
     void updatePitch() noexcept
@@ -173,7 +175,7 @@ private:
     int counter_ = 0, decimation_ = 1, minLag_ = 0, maxLag_ = 0, lag_ = 0, missed_ = 0, cooldown_ = 0;
     float average_ = 0.f, rate_ = 0.f, hz_ = 0.f, pending_ = 0.f,confidence_=0.f;
     unsigned sequence_=0,ambiguous_=0;
-    int fastLag_=0,fastMax_=0,fastWait_=0;
+    int fastLag_=0,fastMax_=0,fastWait_=0,fastAttempts_=0;
     float fastPending_=0.f;
     bool expressive_=false;
 };
