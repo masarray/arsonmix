@@ -12,7 +12,7 @@ namespace arsonmix::harmony_v2 {
 template<std::size_t Roles>
 class HarmonicEnvelopeBank final {
     static_assert(Roles>=1&&Roles<=3);
-    static constexpr int N=256,ringSize=2048,bands=5,gridSize=241;
+    static constexpr int N=256,packed=N/2,ringSize=2048,bands=5,gridSize=241;
     static constexpr double pi=3.14159265358979323846;
     static constexpr float limit=.3684136149f;
     static constexpr std::array<float,bands> hz{550,1000,1700,2800,4300};
@@ -34,7 +34,7 @@ class HarmonicEnvelopeBank final {
     enum class Work{idle,sample,fft,peak,fit,solve};
     struct Channel{
         std::array<float,ringSize> history{};
-        std::array<Complex,N> fft{};
+        std::array<Complex,packed> fft{};
         std::array<Lowpass,2> lp{};
         Spectrum spectrum{};
         Work work=Work::idle;
@@ -80,10 +80,13 @@ public:
             r.eq[b].a2=float((1-a)/(1+a));
         }}
         for(int i=0;i<N;++i){
-            unsigned x=unsigned(i),r=0;for(int j=0;j<8;++j){r=(r<<1)|(x&1u);x>>=1;}
-            reverse_[i]=int(r);window_[i]=float(.5-.5*std::cos(pi*i/N));
+            window_[i]=float(.5-.5*std::cos(pi*i/N));
             window_[i+N]=float(.5-.5*std::cos(pi*(i+N)/N));
-            if(i<N/2)twiddle_[i]={float(std::cos(2*pi*i/N)),float(-std::sin(2*pi*i/N))};
+            if(i<packed){
+                unsigned x=unsigned(i),r=0;for(int j=0;j<7;++j){r=(r<<1)|(x&1u);x>>=1;}
+                reverse_[i]=int(r);
+                twiddle_[i]={float(std::cos(2*pi*i/N)),float(-std::sin(2*pi*i/N))};
+            }
         }
         for(int i=0;i<gridSize;++i){
             const double f=20.*i,warped=std::tan(pi*f/rate),x=warped/g,u=pi*f/ar_;
@@ -212,33 +215,51 @@ private:
         for(int b=0;b<bands;++b)r.basis[b]=grid_[i].basis[b]+u*(grid_[i+1].basis[b]-grid_[i].basis[b]);
         r.compensation=grid_[i].compensation+u*(grid_[i+1].compensation-grid_[i].compensation);return r;
     }
+    // Pack the even and odd REAL samples of the folded 256-point window
+    // into one 128-point complex FFT. Recover exactly the requested real
+    // DFT bins; no interpolation or truncation of the spectral window.
+    Complex realBin(const Channel& c,int k) const noexcept{
+        const auto a=c.fft[k],other=c.fft[packed-k],w=twiddle_[k];
+        const float er=.5f*(a.r+other.r),ei=.5f*(a.i-other.i);
+        const float orr=.5f*(a.i+other.i),oi=.5f*(other.r-a.r);
+        return {er+w.r*orr-w.i*oi,ei+w.r*oi+w.i*orr};
+    }
+    float compensation(float f)const noexcept{
+        const float p=std::clamp(f*.05f,0.f,float(gridSize-1));
+        const int i=std::min(int(p),gridSize-2);const float u=p-i;
+        return grid_[i].compensation+u*(grid_[i+1].compensation-grid_[i].compensation);
+    }
     bool advanceSpectrum(Channel& c,bool source) noexcept{
         switch(c.work){
         case Work::sample:
-            for(int n=0;n<16&&c.sample<N;++n,++c.sample){
-                const int j=c.sample;const float frac=1.f-float(j)/(2*N),period=c.period;
-                const float a=window_[j]*history(c,c.snapshot,frac*2.f*period);
-                const float b=window_[j+N]*history(c,c.snapshot,(frac-.5f)*2.f*period);
-                c.fft[reverse_[j]]={a+b,0};
+            for(int n=0;n<8&&c.sample<packed;++n,++c.sample){
+                const auto folded=[&](int j){
+                    const float frac=1.f-float(j)/(2*N),period=c.period;
+                    const float a=window_[j]*history(c,c.snapshot,frac*2.f*period);
+                    const float b=window_[j+N]*history(c,c.snapshot,(frac-.5f)*2.f*period);
+                    return a+b;
+                };
+                const int j=2*c.sample;
+                c.fft[reverse_[c.sample]]={folded(j),folded(j+1)};
             }
-            if(c.sample==N){c.stage=2;c.butterfly=0;c.work=Work::fft;}break;
+            if(c.sample==packed){c.stage=2;c.butterfly=0;c.work=Work::fft;}break;
         case Work::fft:
-            for(int n=0;n<32&&c.stage<=N;++n){
+            for(int n=0;n<32&&c.stage<=packed;++n){
                 const int half=c.stage/2,j=c.butterfly%half,base=(c.butterfly/half)*c.stage;
                 butterfly(c,base+j,base+j+half,twiddle_[j*N/c.stage]);
                 ++stats_.butterflies;++tickButterflies_;
-                if(++c.butterfly==N/2){c.butterfly=0;c.stage*=2;}
+                if(++c.butterfly==packed/2){c.butterfly=0;c.stage*=2;}
             }
             stats_.maxButterfliesPerTick=std::max(stats_.maxButterfliesPerTick,tickButterflies_);
-            if(c.stage>N){
+            if(c.stage>packed){
                 if(source)++stats_.sourceFfts;else ++stats_.wetFfts;
                 c.spectrum={};c.spectrum.f0=c.f0;c.spectrum.tick=c.snapshot;c.harmonic=1;c.work=Work::peak;
             }break;
         case Work::peak:
             for(int n=0;n<8&&c.harmonic<N/2&&c.harmonic*c.f0<=4800;++n,++c.harmonic){
-                const int k=c.harmonic;const auto z=c.fft[k];const float p=z.r*z.r+z.i*z.i;
+                const int k=c.harmonic;const auto z=realBin(c,k);const float p=z.r*z.r+z.i*z.i;
                 c.spectrum.power[k]=p;c.spectrum.peak=std::max(c.spectrum.peak,p);
-                c.spectrum.logAmp[k]=.5f*std::log(std::max(p,1.e-20f))+response(k*c.f0).compensation;
+                c.spectrum.logAmp[k]=.5f*std::log(std::max(p,1.e-20f))+compensation(k*c.f0);
             }
             if(c.harmonic>=N/2||c.harmonic*c.f0>4800)return true;
             break;
@@ -288,7 +309,7 @@ private:
     Spectrum published_{};
     std::array<Role,Roles> roles_{};
     std::array<Grid,gridSize> grid_{};
-    std::array<int,N> reverse_{};
+    std::array<int,packed> reverse_{};
     std::array<float,2*N> window_{};
     std::array<Complex,N/2> twiddle_{};
     WorkStats stats_{};
