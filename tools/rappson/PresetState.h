@@ -44,6 +44,18 @@ inline Snapshot soundSnapshot(Snapshot s) noexcept {
     for(auto p:{Param::fxSelected,Param::learn,Param::play,Param::solo})s[index(p)]=range(p).initial;
     return s;
 }
+inline constexpr std::array<std::string_view,5> motionPatternNames{"Trap Octave","Minor Bounce","Double Pulse","Rising Flow","Octave Drop"};
+inline constexpr std::array<std::array<int,8>,5> motionPatterns{{
+    {{0,0,3,7,0,3,10,7}},{{0,3,0,7,0,3,0,10}},{{0,0,12,12,0,0,-12,-12}},
+    {{0,2,4,5,7,9,11,12}},{{12,7,3,0,0,-5,-7,-12}}
+}};
+inline int motionPatternIndex(const Snapshot& s) noexcept {
+    for(unsigned n=0;n<motionPatterns.size();++n){
+        bool equal=true;for(unsigned i=0;i<8;++i)equal=equal&&s[index(offset(Param::step0,i))]==static_cast<float>(motionPatterns[n][i]);
+        if(equal)return static_cast<int>(n);
+    }
+    return -1;
+}
 inline constexpr std::array<std::string_view,5> factoryNames{"Trap Lead","Drill Dark","Cloud Rap","Robotic Flow","Double Stack"};
 inline Snapshot factoryPreset(unsigned i){
     PreviewPort p;

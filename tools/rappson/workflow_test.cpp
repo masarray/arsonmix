@@ -12,6 +12,18 @@ int main(){
         }
     }
     check(encodeOrder({0,0,1,2})==24);
+    for(unsigned t=0;t<fxTopologyCount;++t){
+        check(withFxOrder(t,decodeOrder(t))==t);
+        for(unsigned a=0;a<4;++a){
+            const auto removed=removeFx(t,a);
+            check(!fxPresent(removed,a)&&decodeOrder(removed)==decodeOrder(t));
+            for(unsigned slot=0;slot<4;++slot){
+                const auto changed=replaceFx(t,slot,a);
+                check(changed<fxTopologyCount&&decodeOrder(changed)[slot]==a&&fxPresent(changed,a));
+                check(absentFx(withFxOrder(t,moveFx(decodeOrder(t),slot,a)))==absentFx(t));
+            }
+        }
+    }
     PreviewPort p;p.write(Param::fxX3,71);p.write(Param::mix0,17);
     p.write(Param::fxOrder,static_cast<float>(encodeOrder(moveFx(decodeOrder(0),0,3))));
     check(p.read(Param::fxX3)==71&&p.read(Param::mix0)==17);

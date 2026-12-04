@@ -35,7 +35,7 @@ using FxOrder=std::array<unsigned,4>;
 // partially updated by a sequence of slot writes. Automation identity stays fixed.
 constexpr FxOrder decodeOrder(unsigned rank) noexcept {
     FxOrder order{0,1,2,3};
-    rank=rank<24?rank:0;
+    rank=rank<384?rank%24:0;
     while(rank--){std::next_permutation(order.begin(),order.end());}
     return order;
 }
@@ -50,11 +50,38 @@ constexpr FxOrder moveFx(FxOrder order,unsigned from,unsigned to) noexcept {
     else for(unsigned i=from;i>to;--i)order[i]=order[i-1];
     order[to]=value;return order;
 }
+// Topology is one atomic, host-visible integer. Low permutation rank is
+// backward compatible with the original 0..23 format; upper bits encode
+// absent algorithms. Removing a module does not destroy its parameter bank.
+inline constexpr unsigned fxTopologyCount=24*16;
+constexpr unsigned absentFx(unsigned topology) noexcept {return topology<fxTopologyCount?topology/24:0;}
+constexpr bool fxPresent(unsigned topology,unsigned algorithm) noexcept {
+    return algorithm<4&&!(absentFx(topology)&(1u<<algorithm));
+}
+constexpr unsigned withFxOrder(unsigned topology,FxOrder order) noexcept {
+    const auto rank=encodeOrder(order);return rank<24?24*absentFx(topology)+rank:topology;
+}
+constexpr unsigned removeFx(unsigned topology,unsigned algorithm) noexcept {
+    return algorithm<4?24*(absentFx(topology)|(1u<<algorithm))+topology%24:topology;
+}
+// One instance of each supported algorithm. Installing an existing algorithm
+// swaps positions; installing a removed algorithm reactivates its own bank.
+// A displaced algorithm becomes absent only when the requested one was absent.
+constexpr unsigned replaceFx(unsigned topology,unsigned slot,unsigned algorithm) noexcept {
+    if(slot>=4||algorithm>=4)return topology;
+    auto order=decodeOrder(topology);
+    auto other=std::find(order.begin(),order.end(),algorithm);
+    const auto displaced=order[slot];
+    std::iter_swap(order.begin()+slot,other);
+    auto mask=absentFx(topology);
+    if(mask&(1u<<algorithm)){mask&=~(1u<<algorithm);if(displaced!=algorithm)mask|=1u<<displaced;}
+    return 24*mask+encodeOrder(order);
+}
 inline constexpr Range range(Param p) {
     if(index(p)>=index(Param::fxX0)&&index(p)<=index(Param::fxX6))return fxSpecs[index(p)-index(Param::fxX0)].x;
     if(index(p)>=index(Param::fxY0)&&index(p)<=index(Param::fxY6))return fxSpecs[index(p)-index(Param::fxY0)].y;
     switch (p) {
-        case Param::fxOrder: return {0,23,0,1};
+        case Param::fxOrder: return {0,383,0,1};
         case Param::fxSelected: return {0,6,0,1};
         case Param::motionLoop: return {0,1,1,1};
         case Param::retune: return {0,100,3,1};
