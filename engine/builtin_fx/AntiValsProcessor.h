@@ -5,15 +5,9 @@
 #include <core/engine_core.hpp>
 #include <core/reference_tone.hpp>
 #include <core/music_reference.hpp>
-// Win32's legacy near/far macros must not escape into the surrounding
-// mixer DSP headers (e.g. HarmonyStageSpatial's far-ear variable).
-#pragma push_macro("near")
-#pragma push_macro("far")
 #include <plugin/instance_link.hpp>
 #include <model/editor_vm.hpp>
 #include <plugin/native_window.hpp>
-#pragma pop_macro("far")
-#pragma pop_macro("near")
 #include "../core/RealtimeNativeFxControl.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_extra/juce_gui_extra.h>
