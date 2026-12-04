@@ -208,7 +208,7 @@ for asset in v2["assets"]:
     data=(art/"flagship-v2"/filename).read_bytes()
     assert hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()==asset["gitBlob"],filename
     assert struct.unpack(">II",data[16:24])==(asset["width"],asset["height"]),filename
-    if filename.startswith("preview-"):
+    if filename.startswith("preview-") or filename=="slider.png":
         assert "flagship-v2/"+filename not in cm
     else:
         assert "flagship-v2/"+filename in cm
@@ -229,3 +229,15 @@ assert 'flagship_->drawKey' in h and 'flagship_->drawRotary' in h and 'flagship_
 assert "preview-large" not in h+skin and "preview-small" not in h+skin
 assert "queueSettings(" not in skin and "WebBrowserComponent" not in skin
 print("Flagship V2 artwork, geometry and skin selection source contract PASS (not runtime qualification)")
+
+# V2.1 visual refinement: same owner-supplied PAN bytes, full thumb containment,
+# native Doto font and cached recesses. No animated blur or new timer.
+assert 'sonku_v12_pan_slider_png' in skin and '18.f,40.f' in skin
+assert 'sliders_[i].setBounds(590,y+20,280,40)' in h
+assert 'sonku.lcd' in h and 'Doto_ttf' in skin
+assert 'source.rescaled(132,132,juce::Graphics::highResamplingQuality)' in skin
+assert 'makeWell(82,24)' in skin and 'makeWell(70,20)' in skin
+assert 'stroke(8.f)' in skin and 'stroke(3.2f)' in skin
+assert "flagship-v2/Doto.ttf" in cm
+assert (art/"flagship-v2/Doto.ttf").read_bytes()[:4] == b"\x00\x01\x00\x00"
+print("V2.1 native PAN, rotary and LCD source guard PASS (not render proof)")

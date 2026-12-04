@@ -24,7 +24,7 @@ juce_add_binary_data(SonKuQualificationAssets SOURCES
     "${ART}/flagship-v2/graphite.png"
     "${ART}/flagship-v2/room.png"
     "${ART}/flagship-v2/rotary.png"
-    "${ART}/flagship-v2/slider.png"
+    "${ART}/flagship-v2/Doto.ttf"
     "${ART}/photo-v6/transport_idle.png"
     "${ART}/photo-v6/transport_hover.png"
     "${ART}/photo-v6/transport_pressed.png"

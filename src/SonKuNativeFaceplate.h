@@ -320,6 +320,10 @@ public:
         g.setColour(sonkuColour(0x101417));g.fillEllipse(cx-2.5f,cy-2.5f,5,5);
         g.setColour(selected?sonkuColour(row==0?0xf8c48b:0xf1c58b):sonkuColour(0x171d1f));g.fillEllipse(cx-1.6f,cy-1.6f,3.2f,3.2f);
     }
+    void drawLabel(juce::Graphics& g,juce::Label& label) override {
+        if(flagship_&&label.getComponentID()=="sonku.lcd"){flagship_->drawDisplay(g,label);return;}
+        juce::LookAndFeel_V4::drawLabel(g,label);
+    }
     void drawComboBox(juce::Graphics& g,int w,int h,bool pressed,int,int,int,int,juce::ComboBox& box) override {
         const auto bounds=juce::Rectangle<float>(.5f,.5f,float(w)-1.f,float(h)-1.f);
         g.setColour(sonkuColour(0x111719));g.fillRoundedRectangle(bounds,4.f);
@@ -374,7 +378,7 @@ public:
         if(thumb_.isValid())g.drawImage(thumb_,{pos-9,cy-20,18,40},juce::RectanglePlacement::stretchToFit);
     }
     int getSliderThumbRadius(juce::Slider& slider) override {
-        return flagship_&&slider.getSliderStyle()==juce::Slider::LinearHorizontal?7:juce::LookAndFeel_V4::getSliderThumbRadius(slider);
+        return flagship_&&slider.getSliderStyle()==juce::Slider::LinearHorizontal?9:juce::LookAndFeel_V4::getSliderThumbRadius(slider);
     }
 private:
     std::unique_ptr<SonKuFlagshipV2Skin> flagship_;
@@ -487,8 +491,8 @@ public:
         label(space_,"SPACE",juce::Justification::centredLeft,12,false);
         label(roomSize_,"--",juce::Justification::centred,12,true);
         if(sonkuFlagshipV2Enabled()){
-            for(auto& value:values_){value.setColour(juce::Label::backgroundColourId,sonkuColour(0x101719));value.setColour(juce::Label::textColourId,sonkuColour(0xeac58f));}
-            roomSize_.setColour(juce::Label::backgroundColourId,sonkuColour(0x101719));
+            for(auto& value:values_)value.setComponentID("sonku.lcd");
+            roomSize_.setComponentID("sonku.lcd");
         }
         buildChassis();resized();
     }
@@ -560,7 +564,7 @@ private:
             if(!visible){if(drag_==i)drag_=-1;visualActive_[i]=false;sliders_[i].getProperties().remove("sonkuVisualPosition");continue;}
             const int y=SonKuFlagshipV2Geometry::faderY(row++);
             labels_[i].setBounds(590,y,208,20);values_[i].setBounds(800,y,70,20);
-            sliders_[i].setBounds(590,y+20,280,30);
+            sliders_[i].setBounds(590,y+20,280,40);
         }
     }
     void buildFlagshipChassis(){

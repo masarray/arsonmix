@@ -78,6 +78,16 @@ int main(int argc,char** argv){
         auto& direction=button(*face,"CLOCKWISE");
         auto* stage=find<SonKuNativeStage>(*face);require(stage!=nullptr,"stage");
         auto* preset=find<juce::ComboBox>(*face);require(preset!=nullptr,"preset");
+        if(v2){
+            int lcdCount=0;
+            for(int i=0;i<face->getNumChildComponents();++i){
+                const auto* child=face->getChildComponent(i);
+                if(child->getComponentID()=="sonku.lcd")++lcdCount;
+                if(const auto* slider=dynamic_cast<const juce::Slider*>(child);slider&&slider->getSliderStyle()==juce::Slider::LinearHorizontal)
+                    require(slider->getHeight()==40,"PAN thumb containment");
+            }
+            require(lcdCount==10,"V2 native LCD routing");
+        }
         snapshot(*face,dir,"large");
         // All nine real JUCE controls use accepted readback and their actual callback.
         const char* names[]={"REVOLUTION","SPEAKER ANGLE","HEAD YAW","OUTPUT GAIN","DISTANCE","ELEVATION","EAR ALIGN","REFLECTIONS","REVERB"};

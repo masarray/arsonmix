@@ -439,7 +439,7 @@ if(ARMIX_SONKU_NATIVE_GUI_PILOT)
       "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/graphite.png"
       "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/room.png"
       "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/rotary.png"
-      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/slider.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/Doto.ttf"
       "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/transport_idle.png"
       "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/transport_hover.png"
       "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/transport_pressed.png"
