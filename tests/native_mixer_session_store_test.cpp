@@ -2145,18 +2145,19 @@ static void verifyLogicalInputNativePcm(){
     edit.operation=P::Operation::bind;edit.binding={identity,1,-1,"Capture R",""};
     assert(!mixer.editNativeLogicalInput(pins.epoch,revision,roster,logical,edit,d.binding,pins,publish).accepted);
     assert(publications==0);
-    // Reject a prepared physical remap without publishing new PCM or metadata.
+    // Same-topology remap is a live source transaction, NOT a new PCM
+    // graph. A topology publication gate must not be entered or mute the
+    // mixer. Both ChannelId references move together at the render boundary.
     int vetoes=0;
     const auto veto=[&]() -> bool {++vetoes;return false;};
-    const auto rejected=mixer.editNativeLogicalInput(pins.epoch,revision,roster,logical+1,edit,d.binding,pins,veto);
-    assert(!rejected.accepted && vetoes==1 && publications==0);
-    assert(rejected.pcmRevision==revision && mixer.logicalInputRevision()==logical+1);
-    render();
-    assert(outL.back()>.01f&&outR.back()>.01f);
-    changed=mixer.editNativeLogicalInput(pins.epoch,revision,roster,logical+1,edit,d.binding,pins,publish);
-    assert(changed.accepted&&changed.pcmRevision==revision+1&&publications==1);
+    changed=mixer.editNativeLogicalInput(pins.epoch,revision,roster,logical+1,edit,d.binding,pins,veto);
+    assert(changed.accepted&&changed.pcmRevision==revision&&vetoes==0&&publications==0);
+    assert(mixer.logicalInputRevision()==logical+2&&mixer.hasVerifiedNativeSources());
     render();
     assert(outL.back()<-.01f&&outR.back()<-.01f);
+    // The old logical revision cannot replay the accepted live remap.
+    assert(!mixer.editNativeLogicalInput(pins.epoch,revision,roster,logical+1,edit,d.binding,pins,publish).accepted);
+    assert(publications==0&&mixer.logicalInputRevision()==logical+2);
     state=mixer.nativeBusStatus();
     const auto data=state.getProperty("logicalInputRegistry",{});
     const auto refs=data.getProperty("references",{});
@@ -2177,10 +2178,22 @@ static void verifyLogicalInputNativePcm(){
            decoded.logicalInputs.assignedPort(2)==port);
     const auto* saved=decoded.logicalInputs.find(port);
     assert(saved&&saved->name=="Studio Vocal"&&saved->binding&&saved->binding->left==1);
+    // Unbind removes both physical source patches: this IS a topology
+    // publication. Prove that a rejected late gate leaves the exact graph,
+    // metadata and audible PCM unchanged; then prove the accepted commit.
     edit.operation=P::Operation::unbind;
-    changed=mixer.editNativeLogicalInput(pins.epoch,changed.pcmRevision,roster,
-        mixer.logicalInputRevision(),edit,d.binding,pins,publish);
-    assert(changed.accepted&&publications==2&&!mixer.hasVerifiedNativeSources());
+    const auto beforeUnbind=mixer.logicalInputRevision();
+    const auto rejected=mixer.editNativeLogicalInput(pins.epoch,revision,roster,
+        beforeUnbind,edit,d.binding,pins,veto);
+    assert(!rejected.accepted&&vetoes==1&&publications==0);
+    assert(rejected.pcmRevision==revision&&mixer.logicalInputRevision()==beforeUnbind);
+    assert(mixer.hasVerifiedNativeSources());
+    render();
+    assert(std::abs(outL.back()-beforeSnapshot)<1.e-5f&&outR.back()<-.01f);
+    changed=mixer.editNativeLogicalInput(pins.epoch,revision,roster,
+        beforeUnbind,edit,d.binding,pins,publish);
+    assert(changed.accepted&&changed.pcmRevision==revision+1&&publications==1&&vetoes==1);
+    assert(mixer.logicalInputRevision()==beforeUnbind+1&&!mixer.hasVerifiedNativeSources());
     render();
     assert(std::abs(outL.back())<1.e-6f&&std::abs(outR.back())<1.e-6f);
     state=mixer.nativeBusStatus();
