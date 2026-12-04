@@ -832,7 +832,8 @@ public:
         int retimeWarmup=0,retimeFrames=0;
         std::size_t retainedDelayBytes=0;
         bool changedDelay=false;
-        ChannelId rackJoin{}; // exact changed rack; assigned after continuity proof
+        ChannelId rackJoin{}; // exact lane to de-click after continuity proof
+        ChannelId sourceJoin{}; // retain the prepared source of this lane
     };
     // CONTROL: ordinary live edits still require identical surviving PDC.
     // The explicit runtime latency-recovery transaction may retime only the
@@ -840,8 +841,19 @@ public:
     // topology edit may inherit a half-adopted transition.
     bool prepareContinuity(const DynamicPreparedMixerBlock& old,ChannelId removed,
                            ContinuityPlan& plan,bool dormantRosterEdit=false,bool wireAddition=false,bool wireRemoval=false,
-                           bool runtimeLatencyRetime=false) {
+                           bool runtimeLatencyRetime=false,ChannelId sourceEdit={}) {
         const bool wireEdit=wireAddition||wireRemoval;
+        if(sourceEdit.value){
+            if(removed.value||dormantRosterEdit||wireEdit||runtimeLatencyRetime||
+               !controlIndex_.contains(sourceEdit.value)||!old.controlIndex_.contains(sourceEdit.value)||
+               renderOrder_.size()!=old.renderOrder_.size())return false;
+            for(std::size_t k=0;k<renderOrder_.size();++k)
+                if(lanes_[renderOrder_[k]].id!=old.lanes_[old.renderOrder_[k]].id)return false;
+            // A re-patch that changes source grouping/delay isn't a local
+            // edit. Keep the old graph until that retime can be proven.
+            if(sourceTimelines_!=old.sourceTimelines_)return false;
+            plan.sourceJoin=sourceEdit;
+        }
         if(old.retimePending()||(runtimeLatencyRetime&&(removed.value||dormantRosterEdit||wireEdit||
            latencySamples_<old.latencySamples_||
            latencyPlan_.mainEarliestSamples<old.latencyPlan_.mainEarliestSamples||
@@ -908,15 +920,19 @@ public:
             }
             const auto j=found->second;const auto& o=old.lanes_[j];
             const bool wasScheduled=old.channelScheduled(n.id),nowScheduled=channelScheduled(n.id);
-            if(n.role!=o.role||n.format!=o.format||n.monoPan!=o.monoPan||
-               n.inputStereo!=o.inputStereo||n.playerDeckId!=o.playerDeckId||
-               (n.inputL>=0)!=(o.inputL>=0)||((wireEdit||runtimeLatencyRetime)&&n.enabled!=o.enabled))return false;
+            const bool changingSource=sourceEdit.value&&sourceEdit==n.id;
+            if(changingSource&&(n.role!=ChannelRole::input||n.playerDeckId||o.playerDeckId||
+               wasScheduled!=nowScheduled))return false;
+            if(n.role!=o.role||n.format!=o.format||
+               (!changingSource&&(n.monoPan!=o.monoPan||n.inputStereo!=o.inputStereo||n.playerDeckId!=o.playerDeckId||
+                   (n.inputL>=0)!=(o.inputL>=0)))||
+               ((wireEdit||runtimeLatencyRetime||sourceEdit.value)&&n.enabled!=o.enabled))return false;
             // A fresh zero-latency Compressor may activate an unpatched
             // dormant lane. It has no physical/player input or prior history.
             // A downstream lane which becomes dormant has no physical/player
             // source or FX by compiler construction. Its removed contribution
             // has drained before publication; no live processor tail is lost.
-            if(dormantRosterEdit||activeRemoval||wireEdit||runtimeLatencyRetime){
+            if(dormantRosterEdit||activeRemoval||wireEdit||runtimeLatencyRetime||sourceEdit.value){
                 if(wasScheduled!=nowScheduled||n.keyLast-n.keyFirst!=o.keyLast-o.keyFirst)return false;
                 for(std::size_t k=0;k<n.keyLast-n.keyFirst;++k)
                     if(postKeys_[n.keyFirst+k].id!=old.postKeys_[o.keyFirst+k].id)return false;
@@ -927,7 +943,10 @@ public:
                !delayEqual(physicalDelays_,i,old.physicalDelays_,j)||
                !delayEqual(sinkDelays_,i,old.sinkDelays_,j)||
                !delayEqual(externalDelays_,i,old.externalDelays_,j))return false;
-            if(n.inputL>=0) {
+            if(changingSource&&o.inputL>=0&&
+               old.sourceAppliedTargets_[j].load(std::memory_order_acquire)!=old.sourceTargets_[j].load())
+                return false; // do not supersede an in-flight source change
+            if(n.inputL>=0&&!changingSource) {
                 const auto previous=old.sourceTargets_[j].load();
                 if(static_cast<std::uint32_t>(sourceTargets_[i].load())!=
                    static_cast<std::uint32_t>(previous))return false;
@@ -936,7 +955,13 @@ public:
                    old.sourceAppliedTargets_[j].load(std::memory_order_acquire)!=previous)return false;
                 sourceTargets_[i].store(previous);
             }
-            if(channelTargets_[i].state.load()!=old.channelTargets_[j].state.load()||
+            const auto nextWord=channelTargets_[i].state.load();
+            const auto oldWord=old.channelTargets_[j].state.load();
+            const auto nextMix=Word::decode(nextWord),oldMix=Word::decode(oldWord);
+            // Mono source pan coefficients may legitimately change only on
+            // the selected lane. Preserve its previous applied gain slew.
+            if((nextWord!=oldWord&&(!changingSource||n.monoPan==o.monoPan||
+                nextMix.mute!=oldMix.mute||nextMix.solo!=oldMix.solo))||
                channelTargets_[i].inputGain.load()!=old.channelTargets_[j].inputGain.load()||
                channelTargets_[i].wireSumGain.load()!=old.channelTargets_[j].wireSumGain.load())return false;
             std::size_t survivingEdges=0;
@@ -1039,18 +1064,22 @@ public:
             n.retireRemaining=o.retireRemaining;n.retireDuration=o.retireDuration;
             n.postFxL=o.postFxL;n.postFxR=o.postFxR;
             n.joinL=o.joinL;n.joinR=o.joinR;n.joinRemaining=o.joinRemaining;
-            if(plan.rackJoin.value&&lanes_[i].id==plan.rackJoin){
+            const bool changingSource=plan.sourceJoin.value&&lanes_[i].id==plan.sourceJoin;
+            if(changingSource||(plan.rackJoin.value&&lanes_[i].id==plan.rackJoin)){
                 n.joinL=o.postFxL;n.joinR=o.postFxR;
                 n.joinRemaining=armix::dsp::RealtimeSlew64::samples;
             }
-            sourceFades_[i]=old.sourceFades_[j];externalFades_[i]=old.externalFades_[j];
+            if(!changingSource){
+                sourceFades_[i]=old.sourceFades_[j];
+                sourceBlockTargets_[i]=old.sourceBlockTargets_[j];
+                sourceAppliedTargets_[i].store(old.sourceAppliedTargets_[j].load(std::memory_order_acquire),
+                                               std::memory_order_release);
+            }
+            externalFades_[i]=old.externalFades_[j];
             if(i==monitor_&&j==old.monitor_)monitorReturnRemaining_=old.monitorReturnRemaining_;
-            sourceBlockTargets_[i]=old.sourceBlockTargets_[j];
             // Retain the last coherent audio plan if the first callback of
             // this replacement overlaps a new CONTROL batch.
             externalBlockTargets_[i]=old.externalBlockTargets_[j];
-            sourceAppliedTargets_[i].store(old.sourceAppliedTargets_[j].load(std::memory_order_acquire),
-                                           std::memory_order_release);
             externalAppliedTargets_[i].store(old.externalAppliedTargets_[j].load(std::memory_order_acquire),
                                              std::memory_order_release);
             physicalDelays_[i].adoptHistory(old.physicalDelays_[j],plan.retimeWarmup);

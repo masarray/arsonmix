@@ -290,10 +290,10 @@ static void verifyWireAdditionWithPdc(){
     const std::array removals{unplug};
     assert(removed.wireTransaction(next.revision(),removals).ok());
     plan.graphRevision=3;
-    // No callback: timeout must preserve accepted routing, not persist MUTE.
+    // Legacy synchronous entry rejects immediately, leaving the SEND intact.
     const auto timedOut=pub.commit(removed,req,2,ep,ep,false,plan,true,false,nullptr,nullptr,
         false,{},0,{},false,false,true);
-    assert(timedOut.fault==DynamicNativeSessionPublisher::Fault::retirementTimeout&&pub.acceptedRevision()==2);
+    assert(timedOut.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable&&pub.acceptedRevision()==2);
     render(64);
     assert(close(out[2][63],.02f+sample(time-1-7)*.5f));
     // Primary OUT removal is not a parallel SEND retirement.
@@ -307,6 +307,11 @@ static void verifyWireAdditionWithPdc(){
     const auto begin=[&]{return pub.commit(removed,req,2,ep,ep,false,plan,true,false,nullptr,nullptr,
         false,{},0,[&]{return valid;},false,false,true,RetirementCommitMode::begin);};
     assert(begin().fault==Fault::retirementPending&&pub.acceptedRevision()==2);
+    assert(pub.pollDeferredRetirement().fault==Fault::retirementPending);
+    // A caller with no deferred continuation cannot cancel someone else's
+    // valid fade or make CONTROL wait for audio.
+    assert(pub.commit(removed,req,2,ep,ep,false,plan,true,false,nullptr,nullptr,
+        false,{},0,{},false,false,true).fault==Fault::continuityUnavailable);
     assert(pub.pollDeferredRetirement().fault==Fault::retirementPending);
     // Pending removal owns only the retiring EdgeId, not the control plane.
     const auto survivingEdge=next.find(latent)->sends.back().edgeId;

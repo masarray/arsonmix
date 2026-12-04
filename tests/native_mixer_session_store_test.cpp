@@ -12,6 +12,7 @@
 #include "../src/NativeMixerSessionFxRestore.h"
 #include "../src/NativeLogicalMixerControl.h"
 #include "../engine/core/NativeOutputPairTap.h"
+#include "../engine/core/BusPatchEnvelope.h"
 
 using namespace armix::mixer;
 using namespace armix::session;
@@ -2533,14 +2534,16 @@ static void verifyDmxSplitNativePcm(){
 static void verifyNativeMainSinkOutageIsLocal(){
     using R=armix::device::LogicalOutputRegistry;
     FixtureDevice device(true);
+    device.outputMask.setRange(6,2,true);
+    device.outputNames.add("New MAIN L");device.outputNames.add("New MAIN R");
     LiveDryRoutingLab mixer;mixer.prepareDevice(&device);
     armix::device::JuceActivePortSnapshot pins;
     armix::device::JuceActivePortSnapshot::Fault fault{};
     assert(armix::device::JuceActivePortSnapshot::capture(&device,mixer.epoch(),pins,fault));
     auto d=makeSession();
-    d.binding={"ASIO","Verified ASIO","Verified ASIO","3","3f",48000.,480,
+    d.binding={"ASIO","Verified ASIO","Verified ASIO","3","ff",48000.,480,
         device.getInputChannelNames(),device.getOutputChannelNames()};
-    d.outputs={6,0,1,4,5,true};d.request.maxFrames=480;d.rackBypassed.clear();
+    d.outputs={8,0,1,4,5,true};d.request.maxFrames=480;d.rackBypassed.clear();
     auto rows=d.roster.channels();
     ChannelStripDefinition monitorStrip;
     monitorStrip.id={17};monitorStrip.role=ChannelRole::monitor;
@@ -2560,9 +2563,9 @@ static void verifyNativeMainSinkOutageIsLocal(){
     assert(mixer.restoreNativeMixerSession(decoded,std::move(bank),pins,true).isEmpty());
     std::array<float,480> inputL{},inputR{};inputL.fill(.15f);
     const float* in[]={inputL.data(),inputR.data()};
-    std::array<std::array<float,480>,6> buffers{};std::array<float*,6> out{};
+    std::array<std::array<float,480>,8> buffers{};std::array<float*,8> out{};
     for(std::size_t i=0;i<out.size();++i)out[i]=buffers[i].data();
-    auto render=[&](){for(int i=0;i<2;++i)assert(mixer.process(in,2,out.data(),6,480,1.f,false,
+    auto render=[&](){for(int i=0;i<2;++i)assert(mixer.process(in,2,out.data(),8,480,1.f,false,
         nullptr,nullptr,false,nullptr,nullptr,true));};
     render();assert(buffers[2].back()>.01f&&buffers[3].back()>.01f);
     {
@@ -2572,7 +2575,7 @@ static void verifyNativeMainSinkOutageIsLocal(){
         std::array<float*,2> tap{};
         auto step=[&]{
             for(auto& channel:buffers)channel.fill(.9f);
-            assert(mixer.process(in,2,out.data(),6,480,1.f,false,nullptr,nullptr,
+            assert(mixer.process(in,2,out.data(),8,480,1.f,false,nullptr,nullptr,
                 false,&main,&mon,true,{},false,nullptr,false,&tap));
             assert(buffers[2]==base[2]&&buffers[3]==base[3]);
             assert(buffers[4]==base[4]&&buffers[5]==base[5]);
@@ -2594,6 +2597,51 @@ static void verifyNativeMainSinkOutageIsLocal(){
         step();
         assert(!tap[0]&&!tap[1]&&buffers==base);
     }
+    {
+        const auto base=buffers;
+        std::uint64_t rev=0;
+        assert(parseDecimal(mixer.nativeBusStatus().getProperty("graphRevision",{}),rev));
+        BusPatchEnvelope mainFade;
+        const auto cycle=[&](bool active){
+            const auto fade=mainFade.capture();
+            const auto lease=mixer.captureNativeOutputLease();
+            std::array<float*,2> tap{};
+            std::array<int,2> physicalMain{},monitor{};
+            assert(mixer.process(in,2,out.data(),8,480,1.f,false,nullptr,nullptr,
+                false,&physicalMain,&monitor,true,{},false,&lease,false,&tap,nullptr,
+                BusPatchEnvelope::active(fade)));
+            const auto mainPair=NativeOutputPairTap::select(out.data(),8,physicalMain);
+            if(mainFade.active(fade))assert(tap[0]&&tap[1]);
+            const auto left=tap[0]?tap[0]:mainPair[0],right=tap[1]?tap[1]:mainPair[1];
+            assert(left&&right&&std::equal(base[0].begin(),base[0].end(),left)&&
+                std::equal(base[1].begin(),base[1].end(),right));
+            mainFade.acknowledge(mainFade.processCapturedPair(fade,mainPair,480,48000.,true,active));
+            assert(buffers[2]==base[2]&&buffers[3]==base[3]&&buffers[4]==base[4]&&buffers[5]==base[5]);
+            return physicalMain;
+        };
+        // Reserved amplifier and stale names reject before a fade.
+        assert(mixer.patchNativeBusOutput(pins.epoch,rev,false,{0,1},{2,3},"Amp L","Amp R",pins,true).isNotEmpty());
+        assert(mixer.patchNativeBusOutput(pins.epoch,rev,false,{0,1},{6,7},"Wrong","New MAIN R",pins,true).isNotEmpty());
+        // STOP cancels the pending operation rather than rearming an output.
+        assert(mainFade.begin());
+        mainFade.finish(false);
+        assert(!mainFade.ready()&&(cycle(false)==std::array<int,2>{0,1}));
+        // Cancellation after a fade restores the OLD authorized mapping.
+        assert(mainFade.begin());cycle(true);assert(mainFade.ready()&&buffers[0].back()==0.f);
+        mainFade.finish(true);cycle(true);
+        assert(buffers[0].back()==base[0].back()&&buffers[6].back()==0.f);
+        assert(mixer.patchNativeBusOutput(pins.epoch,rev,false,{0,1},{6,7},"New MAIN L","New MAIN R",pins,true).isEmpty());
+        assert(mainFade.begin());cycle(true);assert(mainFade.ready());
+        assert(mixer.patchNativeBusOutput(pins.epoch,rev,false,{0,1},{6,7},"New MAIN L","New MAIN R",pins).isEmpty());
+        assert(mixer.nativeBusPatchAwaitingCallback()&&mixer.renderedNativeRevision()==rev);
+        mainFade.finish(true);
+        assert((cycle(true)==std::array<int,2>{6,7}));
+        assert(!mixer.nativeBusPatchAwaitingCallback());
+        assert(buffers[0].back()==0.f&&buffers[1].back()==0.f);
+        assert(buffers[6].front()<base[0].front()&&buffers[6].back()==base[0].back());
+        assert(buffers[7].front()<base[1].front()&&buffers[7].back()==base[1].back());
+    }
+    std::cout<<"MAIN_REMAP_KEEPS_LOGICAL_MAIN_MONITOR_AND_EXTERNAL_PCM_PASS\n";
     std::cout<<"MAIN_PIN_OUTAGE_MONITOR_EXTERNAL_AND_STREAM_PCM_PASS\n";
 }
 static void verifyLogicalOutputNativePcm(){

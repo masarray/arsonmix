@@ -249,23 +249,17 @@ test('nested device transaction permits explicit STOP but rejects ARM with nativ
  assert.match(monitor,/arMixAudioArmAck/);
 });
 
-test('MONITOR remap never enters the legacy MAIN stop/rearm transaction',()=>{
- const bus=main.split('void handlePhysicalBusOutput(')[1].split('void serviceSecondaryContinuity()')[0];
- const local=bus.slice(bus.indexOf('if(monitor){'),bus.indexOf('if(active&&!afterFade) {'));
- const p=bus.slice(bus.indexOf('if(active&&!afterFade) {'));
- assert.match(local,/error=patch\(true\);/);
- assert.match(local,/beginPhysicalBusPatchFade\(true\)/);
- assert.match(local,/finishPhysicalBusPatchFade\(engine_\.isMonitorEnabled\(\),true\)/);
- assert.doesNotMatch(local,/setOutputMuted|disarmSecondaryOutput|cancelSecondaryContinuity|requestAutomaticMain/);
- assert.match(p,/const bool resumeMain=engine_\.wantsMainContinuation\(\)&&!operatorOutputMuted_/);
- assert.match(p,/engine_\.captureSecondaryResumeIntent\(\)/);
- assert.ok(p.indexOf('engine_.setOutputMuted(true)')<p.indexOf('engine_.patchPhysicalBusOutput('));
- assert.doesNotMatch(p,/setMonitorEnabled\(false\)|setOutputHoldReason\("BUS_REMAP_FAILED"\)/);
- assert.ok(p.indexOf('engine_.disarmSecondaryOutput()')<p.indexOf('engine_.patchPhysicalBusOutput('));
- assert.match(p,/if\(resumeMain&&!operatorOutputMuted_&&engine_\.wantsMainContinuation\(\)\)\s*requestAutomaticMain\(false\)/);
- assert.match(p,/error.isEmpty\(\)\|\|engine_\.outputArmRevision\(\)==previousRevision/);
- assert.match(p,/if\(stream\)pendingVendorStream_=PendingVendorStream/);
- assert.match(p,/mainAuthorizedEpoch_=0;\s*diagnostics_\.record\("MAIN_RECOVERY_PENDING"/);
+test('Same-device MAIN and MONITOR remaps use only their exact physical pair',()=>{
+ const bus=main.split('void handlePhysicalBusOutput(')[1].split('std::optional<SecondaryContinuity> retainedSecondaryContinuity')[0];
+ assert.match(bus,/error=patch\(true\);/);
+ assert.match(bus,/beginPhysicalBusPatchFade\(scope\)/);
+ assert.match(bus,/finishPhysicalBusPatchFade\(engine_\.isMonitorEnabled\(\),scope\)/);
+ assert.match(bus,/previousRevision==engine_\.outputArmRevision\(\)/);
+ assert.doesNotMatch(bus,/setOutputMuted|disarmSecondaryOutput|cancelSecondaryContinuity|requestAutomaticMain/);
+ const audio=engine.split('const auto mainPatch=mainPatchEnvelope_.capture();')[1];
+ assert.match(audio,/monitorPatchEnvelope_\.capture\(\)[\s\S]*?captureNativeOutputLease\(\)/);
+ assert.match(audio,/mainPatchEnvelope_\.processCapturedPair\(mainPatch,physicalMain/);
+ assert.match(audio,/const auto nativeMain=internalMain\?secondaryMainTap:physicalMain/);
  const panic=main.split('if(mapping.operation=="PANIC_MUTE")')[1].split('// Existing control-thread guards')[0];
  assert.match(panic,/pendingVendorStream_\.reset\(\)/);
  assert.match(panic,/cancelStartupSecondaryPreparation\(\)/);
@@ -277,12 +271,12 @@ test('MONITOR remap never enters the legacy MAIN stop/rearm transaction',()=>{
 test('physical bus remap waits for AUDIO fade receipt with bounded CONTROL lease',()=>{
  const p=main.split('void servicePendingPhysicalBusPatch()')[1].split('void serviceSecondaryContinuity()')[0];
  assert.match(p,/monotonicMilliseconds\(\)\)>=p.deadline/);
- assert.match(p,/if\(!engine_\.physicalBusPatchFadeReady\(p\.args\.getProperty\("bus",\{\}\)=="MONITOR"\)\)return/);
+ assert.match(p,/if\(!engine_\.physicalBusPatchFadeReady\(physicalBusFadeScope\(p.args\)\)\)return/);
  assert.match(p,/handlePhysicalBusOutput\(args,true\)/);
- assert.match(p,/engine_\.beginPhysicalBusPatchFade\(\)/);
+ assert.match(p,/engine_\.beginPhysicalBusPatchFade\(scope\)/);
  assert.match(p,/Purpose::busOutputPatch/);
  assert.match(engine,/busPatchEnvelope_\.process\(outputs,outputChannels/);
- assert.match(engine,/monitorPatchEnvelope_\.processPair\(\s*nativeMonitor,samples,sampleRateHz_,routed&&nativePcm,outputGate.hardware\)/);
+ assert.match(engine,/monitorPatchEnvelope_\.processCapturedPair\(monitorPatch,\s*nativeMonitor,samples,sampleRateHz_,routed&&nativePcm,outputGate.hardware\)/);
  assert.ok(engine.indexOf('busPatchEnvelope_.process(outputs,outputChannels')<engine.indexOf('secondaryOutput_.publish(secondaryTicket,nativeMain[0],nativeMain[1],samples)'));
  assert.ok(engine.indexOf('secondaryOutput_.publish(secondaryTicket,nativeMain[0],nativeMain[1],samples)')<engine.indexOf('busPatchEnvelope_.acknowledge(patchFade)'));
  // Service both transitions before the busy-lease return.
@@ -296,7 +290,7 @@ test('integrated FIELD serializes physical bus remap with FX rack file operation
  assert.match(rack,/safe->engine_\.rackFileTargetAvailable\(ep,rev,roster,channel\)/);
  const bus=main.split('void handlePhysicalBusOutput(')[1].split('void serviceSecondaryContinuity()')[0];
  assert.match(bus,/Purpose::busOutputPatch/);
- assert.match(bus,/!deviceApply_\.busy\(\)/);
+ assert.match(bus,/if\(!\*lease\|\|!id.startsWith/);
  const actions=main.split('void onAction (const juce::var& args)')[1];
  assert.match(actions,/if\(action=="fxRackFileReadback"\)return readFxRackFileResult\(args\)/);
  assert.match(actions,/cancelPendingPhysicalBusPatch\("BUS OUTPUT: superseded by operator action"\)/);
@@ -479,12 +473,24 @@ test('same-format physical source retarget preserves output generation and requi
  assert.match(core,/sourceAppliedTargets_\[i\]\.store\(target,std::memory_order_release\)/);
  assert.match(lab,/nativePublisher_\.setPhysicalSource\(ep,rev,id,[\s\S]*?&reply.sourceTicket/);
  assert.match(lab,/rememberLiveSourceChange\(\)/);
- assert.match(main,/if\(liveSwitch\)return engine_\.switchNativePhysicalSource\([\s\S]*?\},liveSwitch,\[&\]\(const auto& gate\)\{[\s\S]*?engine_\.patchNativeInputSource\([\s\S]*?player\?\(deck=="2"\?2u:1u\):0u,gate\);/);
+ assert.match(main,/if\(liveSwitch\)return engine_\.switchNativePhysicalSource\([\s\S]*?\},liveEdit,\[&\]\(const auto& gate\)\{[\s\S]*?engine_\.patchNativeInputSource\([\s\S]*?player\?\(deck=="2"\?2u:1u\):0u,gate\);/);
  assert.match(main,/\(player\?\(deck=="1"\|\|deck=="2"\):deck\.isEmpty\(\)\)/);
  assert.match(main,/"sourceSwitchTicket"/);
  assert.match(vm,/channel.source\?\.appliedSwitchTicket===pending.sourceSwitchTicket/);
 });
 
+
+test('R1 admits physical input changes only when the live candidate preserves the graph timeline',()=>{
+ const entry=engine.split('LiveDryRoutingLab::NativeBusResult patchNativeInputSource(')[1].split('bool nativeLogicalEditMatches(')[0];
+ const live=entry.slice(entry.indexOf('if(!lateSecondaryGate&&!allOutputsDisarmed())'),entry.indexOf('const auto oldSfx='));
+ assert.match(live,/captureProducerTicket/);
+ assert.match(live,/channel,left,right,stereo,false,\{\},virtualDeckId,valid/);
+ assert.doesNotMatch(live,/setOutputMuted|disarmSecondaryOutput|editNativeInputTopology/);
+ const graph=read('engine/core/DynamicPreparedMixerBlock.h');
+ assert.match(graph,/sourceTimelines_!=old.sourceTimelines_/);
+ assert.match(graph,/changingSource&&\(n.role!=ChannelRole::input\|\|n.playerDeckId\|\|o.playerDeckId/);
+ assert.match(main,/const bool liveEdit=!engine_\.allOutputsDisarmed\(\)\|\|liveSwitch/);
+});
 
 test('custom secondary programme preserves generation, whole callback, and independent MAIN',()=>{
  const start=engine.indexOf('const auto secondaryTicket=secondaryOutput_.captureProducerTicket()');
@@ -568,7 +574,8 @@ test('parallel WIRE retirement waits for exact edge receipt without changing per
  assert.match(lab,/NATIVE_WIRE_FADE_NOT_CONFIRMED/);
  assert.match(core,/retireReceipt.store\(ticket,std::memory_order_release\)/);
  assert.match(core,/if\(prior.primary\)return false/);
- assert.match(publisher,/wireFading->wireRetirementComplete\(retired,ticket\)/);
+ assert.match(publisher,/p.graph->wireRetirementComplete\(p.edges,p.ticket\)/);
+ assert.doesNotMatch(publisher,/sleep_for/);
  assert.match(publisher,/wireFading->cancelWireRetirement\(retired\)/);
 });
 
@@ -580,7 +587,7 @@ test('stopped native WIRE edits do not wait for a fade; active edits retain the 
  assert.match(entry,/changes,stopped,valid,retirementMode/);
  const lab=read('src/LiveDryRoutingLab.h');
  assert.match(lab,/auto published=outputsDisarmed\?nativePublisher_\.commit\([\s\S]*?ep,epoch\(\),true,fx,true/);
- assert.match(lab,/!outputsDisarmed&&\(addition\|\|removal\)/);
+ assert.match(lab,/NATIVE_WIRE_LIVE_CONTINUITY_UNAVAILABLE/);
 });
 
 
@@ -600,7 +607,7 @@ test('approved live WIRE removal defers only pre-publication receipt and sends o
  assert.match(deferred,/beginWireRetirement\(retired\)[\s\S]*?Fault::retirementPending;return report/);
  assert.match(host,/serviceDeferredRetirementControl\(\); \/\/ existing 12 Hz CONTROL tick/);
  assert.match(lab,/auto roster=nativeAccepted_\.graph\.roster;[\s\S]*?roster\.wireTransaction\(expectedRosterRev,changes\)/);
- assert.match(lab,/retirementMode!=RetirementCommitMode::resume&&!outputsDisarmed/);
+ assert.doesNotMatch(lab,/retirementMode!=RetirementCommitMode::resume&&!outputsDisarmed/);
  assert.match(core,/void unpublish\(\) noexcept \{\s*cancelDeferredRetirement\(\)/);
 });
 

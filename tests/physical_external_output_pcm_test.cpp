@@ -1000,7 +1000,95 @@ static void verifyRackArchiveLocalContinuity() {
     std::puts("RACK_ARCHIVE_LOCAL_MAIN_MONITOR_EXTERNAL_AND_STREAM_EXACT_PCM_PASS");
 }
 
+static void verifyMainRemapKeepsTheProgramTap() {
+    Harness h(false,true,true);
+    assert(h.publisher.setExternalOutput(h.epoch,1,h.busB,2,3,8));
+    BusPatchEnvelope mainFade;
+    int pin=0;
+    std::array<std::array<float,Harness::frames>,2> logicalMain{},baselineMain{};
+    const auto block=[&](std::uint64_t ticket,int mappedPin,bool authorized) {
+        const auto passthrough=[](ChannelId,float*,float*,int) noexcept {};
+        auto* l=logicalMain[0].data();auto* r=logicalMain[1].data();
+        assert(h.publisher.render(h.epoch,h.inputPointers.data(),4,l,r,h.frames,false,passthrough,
+            h.outputPointers[6],h.outputPointers[7],{},{},{},h.outputPointers.data(),8));
+        if(authorized){
+            h.output[mappedPin]=logicalMain[0];h.output[mappedPin+1]=logicalMain[1];
+        }
+        const std::array<float*,2> pair=authorized?
+            std::array<float*,2>{h.outputPointers[mappedPin],h.outputPointers[mappedPin+1]}:std::array<float*,2>{};
+        const auto receipt=mainFade.processCapturedPair(ticket,pair,h.frames,48000.,true,authorized);
+        mainFade.acknowledge(receipt);
+    };
+    block(mainFade.capture(),pin,true);block(mainFade.capture(),pin,true);
+    baselineMain=logicalMain;
+    const auto baseline=h.output;
+    const auto independent=[&]{
+        assert(logicalMain==baselineMain);
+        for(int c:{2,3,6,7})assert(h.output[c]==baseline[c]);
+    };
+    assert(mainFade.begin());
+    for(int i=0;i<4;++i){block(mainFade.capture(),pin,true);independent();}
+    assert(mainFade.ready()&&h.output[0].back()==0.f&&h.output[1].back()==0.f);
+    // A callback pinned before the map changes cannot fade in the old pair.
+    const auto oldTicket=mainFade.capture();
+    const std::array pins{0,1,2,3,4,5,6,7};
+    const std::array reserved{2,3};
+    using Patch=armix::io::OutputBusPatch;
+    assert(!Patch::plan(pins,{0,1},{6,7},false,{0,1},{2,3},reserved));
+    const auto remap=Patch::plan(pins,{0,1},{6,7},false,{0,1},{4,5},reserved);
+    assert(remap);
+    pin=remap->main[0];mainFade.finish(true);
+    block(oldTicket,0,true);independent();assert(h.output[0].back()==0.f);
+    for(int i=0;i<5;++i){block(mainFade.capture(),pin,true);independent();}
+    assert(h.output[4]==baselineMain[0]&&h.output[5]==baselineMain[1]);
+    assert(h.output[0].back()==0.f&&h.output[1].back()==0.f);
+    // STOP cancels rather than arming either old or new pins.
+    assert(mainFade.begin());const auto cancelled=mainFade.capture();
+    mainFade.finish(false);
+    block(cancelled,pin,false);independent();
+    assert(!mainFade.ready()&&h.output[4].back()==0.f&&h.output[5].back()==0.f);
+    std::puts("MAIN_REMAP_PINS_ONLY_UNCHANGED_LOGICAL_STREAM_AND_OTHER_OUTPUTS_PASS");
+}
+
+static void verifySafePhysicalInputEditPreservesTheOtherPath() {
+    Harness h(false,true,true);
+    assert(h.publisher.setExternalOutput(h.epoch,1,h.busB,2,3,8));
+    assert(h.render()&&h.render());
+    const auto baseline=h.output;
+    DynamicNativeSessionPublisher::FxPlan plan;
+    plan.deviceEpoch=h.epoch;plan.graphRevision=2;
+    plan.sourceJoin=h.voice;
+    auto requested=h.request;
+    requested.sources[0].stereo=false;requested.sources[0].inputR=-1;
+    auto guard=[](){return true;};
+    // Preserve the existing BUS effects using the actual accepted plan's
+    // portable callback before and after. No PDC or schedule changes.
+    struct BusOwnership {ChannelId a,b;};
+    auto buses=std::make_shared<BusOwnership>(BusOwnership{h.busA,h.busB});
+    plan.owner=buses;plan.context=buses.get();
+    plan.render=+[](void* ptr,ChannelId id,float* l,float* r,int n) noexcept {
+        const auto& b=*static_cast<BusOwnership*>(ptr);
+        if(id!=b.a&&id!=b.b)return;
+        const auto g=id==b.a?2.f:3.f;
+        for(int i=0;i<n;++i){l[i]*=g;r[i]*=g;}
+    };
+    auto invalid=requested;invalid.sources[1].inputL=0;
+    assert(!h.publisher.commit(h.roster,invalid,1,h.epoch,h.epoch,false,
+        plan,false,true,nullptr,nullptr,true,{},0,guard,false,false,false,
+        RetirementCommitMode::synchronous,{},8).ok());
+    assert(h.render()&&h.output==baseline);
+    assert(h.publisher.commit(h.roster,requested,1,h.epoch,h.epoch,false,
+        plan,false,true,nullptr,nullptr,true,{},0,guard,false,false,false,
+        RetirementCommitMode::synchronous,{},8).ok());
+    assert(h.render());
+    for(int c:{2,3,6,7})assert(h.output[c]==baseline[c]);
+    assert(std::abs(h.output[1][0]-baseline[1][0])<.003f&&h.output[1].back()>baseline[1].back());
+    std::puts("LIVE_INPUT_WIDTH_REPATCH_STABLE_OTHER_PCM_PASS");
+}
+
 int main() {
+    verifyMainRemapKeepsTheProgramTap();
+    verifySafePhysicalInputEditPreservesTheOtherPath();
     verifyMonitorRemapNeverFadesIndependentSinks();
     verifyRackArchiveLocalContinuity();
     verifyMissingMonitorAndReadbackRecovery();

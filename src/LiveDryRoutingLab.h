@@ -2099,12 +2099,12 @@ public:
     // MONITOR pair. The native publisher validates them again on AUDIO.
     std::uint64_t deEzzerCueRoute(std::uint64_t ep,std::uint64_t rev,armix::mixer::ChannelId channel) const noexcept {
         if(!ready()||!channelIdPhysicalPcmActive()||
-           !nativeAccepted_.matches(nativePublisher_,ep,rev)||!nativeBusOutputObserved()||
+           !nativeAccepted_.matches(nativePublisher_,ep,rev)||!privateMonitorObserved()||
            !nativeAccepted_.fxOwners||globalFxBypassed()||nativeAccepted_.fxOwners->rackBypassed(channel))return 0;
         const auto p=nativeHardware_.load(std::memory_order_acquire);
         const int ml=nativePin(p,2),mr=nativePin(p,3),l=nativePin(p,0),r=nativePin(p,1);
         return ml>=0&&mr>=0&&l>=0&&r>=0&&ml!=mr&&ml!=l&&ml!=r&&mr!=l&&mr!=r&&
-            nativeFrames(p)<=armix::mixer::NativeFxCueBus::capacity?p:0;
+            nativeFrames(p)<=armix::mixer::NativeFxCueBus::capacity?privateMonitorKey(p):0;
     }
     armix::mixer::NativeFxCueBus& deEzzerCueControl() noexcept {return nativePublisher_.cueControl();}
     // PFL owns neither a WIRE nor a second render. Both a four-pin physical
@@ -2112,14 +2112,14 @@ public:
     // a distinct physical MONITOR sink. Require callback-observed mapping.
     std::uint64_t nativePflRoute(std::uint64_t ep,std::uint64_t rev) const noexcept {
         if(!ready()||!channelIdPhysicalPcmActive()||
-           !nativeAccepted_.matches(nativePublisher_,ep,rev)||!nativeBusOutputObserved()||
+           !nativeAccepted_.matches(nativePublisher_,ep,rev)||!privateMonitorObserved()||
            !nativePublisher_.pflAvailable(ep,rev))return 0;
         const auto p=nativeHardware_.load(std::memory_order_acquire);
         const int ml=nativePin(p,2),mr=nativePin(p,3),l=nativePin(p,0),r=nativePin(p,1);
         const bool split=nativeAccepted_.hardware.secondaryMain()&&l<0&&r<0;
         const bool separate=l>=0&&r>=0&&l!=r&&ml!=l&&ml!=r&&mr!=l&&mr!=r;
         return ml>=0&&mr>=0&&ml!=mr&&(split||separate)&&nativeFrames(p)>0&&
-            nativeFrames(p)<=armix::mixer::DynamicPflCapture::capacity?p:0;
+            nativeFrames(p)<=armix::mixer::DynamicPflCapture::capacity?privateMonitorKey(p):0;
     }
     void revokePfl() noexcept {nativePublisher_.revokePfl();}
     bool selectPfl(std::uint64_t ep,std::uint64_t rev,armix::mixer::ChannelId id,bool enable) noexcept {
@@ -2756,13 +2756,16 @@ public:
             armix::mixer::ChannelId channel,int physicalLeft,
             int physicalRight,bool stereo,bool outputsDisarmed=false,
             const std::function<bool()>& beforePublish={},
-            std::uint64_t virtualDeckId=0) {
+            std::uint64_t virtualDeckId=0,const std::function<bool()>& stillValid={}) {
         using namespace armix::mixer;
         const bool musicPlayer=virtualDeckId!=0;
         NativeBusResult reply{};
         reply.pcmRevision=nativeAccepted_.pcmRevision;
         reply.rosterRevision=nativeAccepted_.graph.roster.revision();
-        if(!outputsDisarmed){reply.error="OUTPUT_MUST_BE_DISARMED";return reply;}
+        if(!outputsDisarmed&&!stillValid){reply.error="OUTPUT_MUST_BE_DISARMED";return reply;}
+        if(!outputsDisarmed&&musicPlayer){
+            reply.error="Live source edit would change the source timeline. Previous input retained.";return reply;
+        }
         if(!channelIdPhysicalPcmActive()||!ready()||
            expectedEpoch!=epoch()||nativeAccepted_.deviceEpoch!=expectedEpoch||
            !nativeAccepted_.fxOwners||
@@ -2824,12 +2827,16 @@ public:
                 static_cast<DynamicChannelFxLeaseBank*>(p)->collectPostFaderSidechains(routes);
             };
             fx.deviceEpoch=expectedEpoch;fx.graphRevision=expectedPcmRevision+1;
+            const bool live=!outputsDisarmed;
+            if(live)fx.sourceJoin=channel;
             const auto published=nativePublisher_.commit(
                 nativeAccepted_.graph.roster,request,expectedPcmRevision,
-                expectedEpoch,epoch(),true,std::move(fx),false,false,nullptr,nullptr,
-                false,{},0,{},false,false,false,RetirementCommitMode::synchronous,beforePublish,sameEpochExternalCount(expectedEpoch));
+                expectedEpoch,epoch(),outputsDisarmed,std::move(fx),false,live,nullptr,nullptr,
+                live,{},0,stillValid,false,false,false,RetirementCommitMode::synchronous,beforePublish,sameEpochExternalCount(expectedEpoch));
             if(!published.ok()) {
-                reply.error="NATIVE_INPUT_PCM_COMMIT_REJECTED";return reply;
+                reply.error=live?"Live source edit cannot preserve routing or latency. Previous input retained."
+                                :"NATIVE_INPUT_PCM_COMMIT_REJECTED";
+                return reply;
             }
             nativeAccepted_.graph.request=std::move(request);
             nativeAccepted_.fxOwners=std::move(owner);
@@ -3454,18 +3461,13 @@ public:
                 nativePublisher_.commit(roster,nativeAccepted_.graph.request,expectedPcmRev,
                 ep,epoch(),false,fx,true,false,nullptr,nullptr,false,{},0,valid,false,false,false,
                 RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
-            // Preserve legacy aligned routing support when the new schedule
-            // or PDC cannot adopt history. Never bypass independent policy.
-            if(retirementMode!=RetirementCommitMode::resume&&!outputsDisarmed&&(addition||removal)&&published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable&&valid())
-                published=nativePublisher_.commit(roster,nativeAccepted_.graph.request,expectedPcmRev,
-                    ep,epoch(),false,std::move(fx),true,false,nullptr,nullptr,false,{},0,valid,false,false,false,
-                    RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
             if(!published.ok()){
                 r.error=published.graphError.fault==DynamicGraphFault::cycle
                     ?"NATIVE_WIRE_FEEDBACK_CYCLE":published.fault==DynamicNativeSessionPublisher::Fault::retirementPending?
                     "NATIVE_WIRE_RETIREMENT_PENDING":published.fault==DynamicNativeSessionPublisher::Fault::retirementCancelled?
                     "NATIVE_WIRE_RETIREMENT_CANCELLED":published.fault==DynamicNativeSessionPublisher::Fault::retirementTimeout?
-                    "NATIVE_WIRE_FADE_NOT_CONFIRMED":"NATIVE_WIRE_PCM_GRAPH_REJECTED";
+                    "NATIVE_WIRE_FADE_NOT_CONFIRMED":published.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable?
+                    "NATIVE_WIRE_LIVE_CONTINUITY_UNAVAILABLE":"NATIVE_WIRE_PCM_GRAPH_REJECTED";
                 return r;
             }
             nativeAccepted_.graph.roster=std::move(roster);
@@ -4400,8 +4402,10 @@ public:
            !channelIdPhysicalPcmActive()||pins.epoch!=ep||pins.typeName!="ASIO"||
            !matchesSessionDevice(pins)||!nativeBusOutputObserved())
             return "BUS OUTPUT: stale or unobserved native mapping";
-        if(nativeAccepted_.graph.request.monitorLatencyPolicy!=armix::mixer::MonitorLatencyPolicy::aligned)
-            return "BUS OUTPUT: restore Aligned MONITOR timing before changing physical pairs";
+        // A MAIN-only remap leaves the exact MONITOR routing and PDC intact.
+        // Keep the existing admission requirement for replacing MONITOR itself.
+        if(monitor&&nativeAccepted_.graph.request.monitorLatencyPolicy!=armix::mixer::MonitorLatencyPolicy::aligned)
+            return "BUS OUTPUT: restore Aligned MONITOR timing before changing its physical pair";
         if(wanted[0]<0||wanted[1]<0||wanted[0]>=pins.outputNames.size()||
            wanted[1]>=pins.outputNames.size()||leftName.isEmpty()||rightName.isEmpty()||
            armix::device::uniqueNamedPin(pins.outputNames,leftName)!=wanted[0]||
@@ -4437,7 +4441,7 @@ public:
         nativeAccepted_.hardware=next;
         nativeControlDirty_=true;
         busPatchEpoch_=ep;
-        installNativeHardware(ep,next,nativeAccepted_.graph.request.maxFrames);
+        installNativeHardware(ep,next,nativeAccepted_.graph.request.maxFrames,!monitor);
         return {};
     }
     bool nativeBusOutputObserved() const noexcept {
@@ -5349,7 +5353,8 @@ public:
                  bool mainOnlyMuted=false,
                  const NativeOutputLease* outputLease=nullptr,bool privateCueAllowed=false,
                  std::array<float*,2>* secondaryMainTap=nullptr,
-                 armix::mixer::DynamicProgrammeBlock* programme=nullptr) noexcept {
+                 armix::mixer::DynamicProgrammeBlock* programme=nullptr,
+                 bool separateMainCopy=false) noexcept {
         if(programme)programme->reset();
         if(secondaryMainTap)*secondaryMainTap={{nullptr,nullptr}};
         if(actualOutputPair)*actualOutputPair={{-1,-1}};
@@ -5456,7 +5461,8 @@ public:
         else if(splitMain||frames>Block::hardFrameLimit||audioEpoch_!=generation)
             physicalMainReturnRemaining_=0;
         const bool returningMain=!splitMain&&!missingMain&&physicalMainReturnRemaining_>0;
-        const bool internalMain=splitMain||missingMain||returningMain;
+        const bool remappingMain=channelIdRender&&separateMainCopy&&!splitMain;
+        const bool internalMain=splitMain||missingMain||returningMain||remappingMain;
         if(internalMain&&frames>Block::hardFrameLimit){
             // Oversized call cannot expose a complete scratch tap.
             silence();return true;
@@ -5611,11 +5617,11 @@ public:
                         slice.data(),playerPcm.size()),
                      meterOnly?nullptr:outputSlices.data(),
                      meterOnly?0:outputCount,{},
-                     privateCueAllowed&&!internalMain&&!masterMuted&&monitorL&&monitorR?native:0,
+                     privateCueAllowed&&(!internalMain||remappingMain)&&!masterMuted&&monitorL&&monitorR?privateMonitorKey(native):0,
                      &sliceRevision,&sliceMeterCount,
                      missingMonitor||(!splitMain&&!monitorL&&nativePin(native,2)<0&&
                          nativePin(native,3)<0&&(native&nativeDormantMonitorBit)!=0),
-                     nullptr,privateCueAllowed&&(!internalMain||splitMain)&&!masterMuted&&monitorL&&monitorR?native:0,
+                     nullptr,privateCueAllowed&&(!internalMain||splitMain||remappingMain)&&!masterMuted&&monitorL&&monitorR?privateMonitorKey(native):0,
                      captureProgramme?programme->slice():nullptr,&*nativeCallback);
                 if(processed) {
                     if(captureProgramme)
@@ -5719,7 +5725,7 @@ public:
             // Do not leave a half-stereo frame from the driver or prev block.
             if(physicalMainL)juce::FloatVectorOperations::clear(physicalMainL,frames);
             if(physicalMainR)juce::FloatVectorOperations::clear(physicalMainR,frames);
-        }else if(returningMain&&!masterMuted){
+        }else if((returningMain||remappingMain)&&!masterMuted){
             // Ramp only the hardware copy. STREAM gets the same unbroken
             // logical MAIN PCM from the callback-local scratch below.
             for(int i=0;i<frames;++i){
@@ -5986,10 +5992,22 @@ private:
     static int nativePin(std::uint64_t hardware,int index) noexcept {
         return static_cast<int>((hardware>>(index*9))&511U)-1;
     }
+    static constexpr std::uint64_t privateMonitorKey(std::uint64_t packed) noexcept {
+        return packed&~((std::uint64_t{1}<<18)-1); // exclude only MAIN pin identities
+    }
+    bool privateMonitorObserved() const noexcept {
+        return nativeMeterEpoch_.load(std::memory_order_acquire)==epoch()&&
+            nativeMeterRevision_.load(std::memory_order_acquire)==nativeAccepted_.pcmRevision&&
+            privateMonitorKey(nativeHardwareObserved_.load(std::memory_order_acquire))==
+            privateMonitorKey(nativeHardware_.load(std::memory_order_acquire));
+    }
     void installNativeHardware(std::uint64_t generation,
-            const armix::mixer::VerifiedNativeOutputs& hw,int frames) noexcept {
-        nativePublisher_.cueControl().cancel(false); // never retain audition across output rebinding
-        nativePublisher_.revokePfl();
+            const armix::mixer::VerifiedNativeOutputs& hw,int frames,
+            bool keepMonitor=false) noexcept {
+        if(!keepMonitor){
+            nativePublisher_.cueControl().cancel(false);
+            nativePublisher_.revokePfl();
+        }
         const auto dormant=nativeAccepted_.graph.ids.monitor.value&&!hw.monitorEnabled&&
             !hw.secondaryMain()?nativeDormantMonitorBit:std::uint64_t{0};
         nativeHardware_.store(dormant | (static_cast<std::uint64_t>(frames)<<36) |
@@ -5998,7 +6016,7 @@ private:
             (static_cast<std::uint64_t>(hw.mainR+1)<<9) |
              static_cast<std::uint64_t>(hw.mainL+1),std::memory_order_release);
         enabled_.store(true,std::memory_order_release);
-        nativeMeterEpoch_.store(0,std::memory_order_release);
+        if(!keepMonitor)nativeMeterEpoch_.store(0,std::memory_order_release);
         channelIdPcmEpoch_.store(generation,std::memory_order_release);
         userPatched_.store(true,std::memory_order_release);
     }

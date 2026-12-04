@@ -1602,7 +1602,7 @@ static void verifyActiveTrackRetirementAcrossSinks() {
     // Without AUDIO receipt, bounded timeout leaves the original graph.
     auto timeout=p.commit(candidate,next,1,epoch,epoch,false,{},false,false,nullptr,nullptr,
         false,gone,128);
-    assert(timeout.fault==DynamicNativeSessionPublisher::Fault::retirementTimeout);
+    assert(timeout.fault==DynamicNativeSessionPublisher::Fault::continuityUnavailable);
     assert(p.acceptedRevision()==1);
     render();assert(near(out[0][63],.27f));
     using Fault=DynamicNativeSessionPublisher::Fault;
