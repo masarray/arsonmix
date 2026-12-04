@@ -101,7 +101,7 @@ public:
         lowState_.fill(0.f);
         highState_.fill(0.f);
         hp_={};lp_={};envelopeRunning_.fill(false);pitchHistory_.fill(0.f);
-        hpG_=lpG_=hpBlend_=0.f;
+        hpG_=lpG_=hpBlend_=0.f;hpNorm_=lpNorm_=1.f;
         if(rate_>0.){envelope_.prepare(rate_);stereo_.prepare(rate_);}
         wet_ = drive_ = width_ = lower_ = 0.f;
         upper_ = gain_ = 1.f;
@@ -160,6 +160,7 @@ public:
             lower_ = controls.lowCutAlpha;
             upper_ = controls.highCutAlpha;
             hpG_=controls.hpG;lpG_=controls.lpG;hpBlend_=controls.hpBlend;
+            hpNorm_=AcousticFilter::normalization(hpG_);lpNorm_=AcousticFilter::normalization(lpG_);
             activeControls_ = controls; activeVoicing_ = voicing;
             harmonyBlend_ = controls.values.mode==Mode::harmony&&controls.values.voices==0?0.f:1.f;
             primed_ = true;
@@ -203,7 +204,12 @@ public:
             approach(lower_, cfg.lowCutAlpha);
             approach(upper_, cfg.highCutAlpha);
             approach(gain_, cfg.outputGain);
+            // Shared normalization per stereo pair. Recompute only when
+            // the smoothed coefficient actually changes, including automation.
+            const float oldHp=hpG_,oldLp=lpG_;
             approach(hpG_,cfg.hpG);approach(lpG_,cfg.lpG);approach(hpBlend_,cfg.hpBlend);
+            if(hpG_!=oldHp)hpNorm_=AcousticFilter::normalization(hpG_);
+            if(lpG_!=oldLp)lpNorm_=AcousticFilter::normalization(lpG_);
             std::array<float,2> sum{};
             float shiftCoverage = 0.f;
             const float sourceF0=current.sourcePeriod>0.f?float(rate_)/current.sourcePeriod:0.f;
@@ -235,13 +241,14 @@ public:
                 const float coverage = shift ? std::clamp(v.coverage,0.f,1.f) : 1.f;
                 float sample=v.sample;
                 if(cfg.values.mode!=Mode::legacy){
-                    const float f0=rolePeriod_[role]>0.f?float(rate_)/rolePeriod_[role]:0.f;
+                    // Active roles just accepted the common source period.
+                    // A draining role needs no new F0 or analysis admission.
+                    const float f0=active?sourceF0:0.f;
                     // The shared source uses the same delayed F0 for all roles.
                     // The detector is live while the source comparator is
                     // delayed. Release the correction on disagreement rather
                     // than fitting an envelope across unrelated note epochs.
-                    const bool trusted=active&&v.ready&&v.coverage>.5f&&delayedF0>=65.f&&
-                        std::abs(delayedF0-f0)<=.15f*f0;
+                    const bool trusted=active&&v.ready&&v.coverage>.5f&&sourceTrusted;
                     if(trusted||envelopeRunning_[role]){
                         envelopeRunning_[role]=true;
                         sample=envelope_.processRole(role,sample,trusted,
@@ -291,10 +298,13 @@ private:
         lowState_[side] += lower_ * (value - lowState_[side]);
         const float oldHP=value-lowState_[side];
         highState_[side] += upper_ * (oldHP - highState_[side]);
-        const float highpass=hp_[side].process(value,hpG_,true);
+        const float highpass=hp_[side].processPrepared(value,hpG_,hpNorm_,true);
         const float high= value+hpBlend_*(highpass-value);
-        const float filtered=lp_[side].process(high,lpG_,false);
-        const float driven = (legacy?highState_[side]:filtered) * (1.f + 3.f * drive_);
+        const float filtered=lp_[side].processPrepared(high,lpG_,lpNorm_,false);
+        const float wet=legacy?highState_[side]:filtered;
+        // Exactly the previous formula at zero drive, without division.
+        if(drive_==0.f)return wet;
+        const float driven = wet * (1.f + 3.f * drive_);
         return driven / (1.f + drive_ * std::abs(driven));
     }
 
@@ -305,7 +315,7 @@ private:
     std::array<float,capacity/32> pitchHistory_{};
     std::array<AcousticFilter,2> hp_{},lp_{};
     ShiftStereo stereo_{};
-    float hpG_=0.f,lpG_=0.f,hpBlend_=0.f;
+    float hpG_=0.f,lpG_=0.f,hpBlend_=0.f,hpNorm_=1.f,lpNorm_=1.f;
     std::array<float,capacity> mono_{}, dryLeft_{}, dryRight_{};
     std::array<float,3> roleGain_{}, roleRatio_{}, rolePeriod_{};
     std::array<float,2> lowState_{},highState_{};

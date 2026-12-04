@@ -39,7 +39,7 @@ class HarmonicEnvelopeBank final {
         Spectrum spectrum{};
         Work work=Work::idle;
         int sample=0,stage=2,butterfly=0,harmonic=1,warm=0;
-        float f0=0;
+        float f0=0,period=0;
         std::uint64_t snapshot=0;
         void reset() noexcept{
             work=Work::idle;warm=0;
@@ -109,22 +109,28 @@ public:
         ticked_=false;
         if(ar_<=0)return;
         trusted=trusted&&std::isfinite(f0)&&f0>=65&&f0<=1200;
-        if(!trusted||(sourceTrusted_&&std::abs(f0-currentF0_)>.08f*currentF0_)){
-            if(sourceTrusted_||published_.generation){source_.reset();published_.generation=0;}
+        // F0 is a control snapshot, not audio-rate modulation. Only
+        // re-evaluate epoch agreement when the snapshot or trust changes.
+        if(trusted!=sourceTrusted_||(trusted&&f0!=currentF0_)){
+            if(!trusted||(sourceTrusted_&&std::abs(f0-currentF0_)>.08f*currentF0_)){
+                if(sourceTrusted_||published_.generation){source_.reset();published_.generation=0;}
+            }
+            if(trusted&&source_.work!=Work::idle&&std::abs(f0-source_.f0)>.08f*source_.f0)
+                source_.work=Work::idle;
+            if(trusted&&published_.generation&&std::abs(f0-published_.f0)>.08f*published_.f0)
+                published_.generation=0;
+            sourceTrusted_=trusted;currentF0_=trusted?f0:0.f;
         }
-        if(trusted&&source_.work!=Work::idle&&std::abs(f0-source_.f0)>.08f*source_.f0)
-            source_.work=Work::idle;
-        if(trusted&&published_.generation&&std::abs(f0-published_.f0)>.08f*published_.f0)
-            published_.generation=0;
-        sourceTrusted_=trusted;currentF0_=trusted?f0:0.f;
         const float filtered=trusted?source_.lp[1].process(source_.lp[0].process(input)):0.f;
         if(++decCounter_<decimation_)return;
         decCounter_=0;ticked_=true;++tick_;tickButterflies_=0;
         if(!trusted)return;
         source_.history[index(tick_)]=filtered;
         source_.warm=std::min(ringSize,source_.warm+1);
-        if(tick_%std::uint64_t(hop_)==0&&source_.warm>=warm_&&source_.work==Work::idle)
-            begin(source_,f0,tick_);
+        if(++hopCounter_>=hop_){
+            hopCounter_=0;
+            if(source_.warm>=warm_&&source_.work==Work::idle)begin(source_,f0,tick_);
+        }
         if(source_.work!=Work::idle&&advanceSpectrum(source_,true)){
             published_=source_.spectrum;
             published_.generation=++generation_;++stats_.sourceFrames;
@@ -140,7 +146,7 @@ public:
         warp=std::clamp(warp,.70710678f,1.41421356f);
         if(!trusted){
             if(r.trusted){c.warm=0;c.work=Work::idle;r.generation=0;neutral(r);}
-        }else if(r.generation&&(!published_.generation||
+        }else if(ticked_&&r.generation&&(!published_.generation||
             std::abs(currentF0_-r.sourceF0)>.08f*r.sourceF0||
             std::abs(targetF0-c.f0)>.08f*c.f0||std::abs(warp-r.warp)>.04f)){
             c.work=Work::idle;r.generation=0;neutral(r);
@@ -186,8 +192,8 @@ public:
 private:
     static int index(std::uint64_t t) noexcept{return int(t&(ringSize-1));}
     static void neutral(Role& r) noexcept{for(auto& e:r.eq)e.target=0;}
-    static void begin(Channel& c,float f0,std::uint64_t tick) noexcept{
-        c.f0=f0;c.snapshot=tick;c.sample=0;c.work=Work::sample;
+    void begin(Channel& c,float f0,std::uint64_t tick) noexcept{
+        c.f0=f0;c.period=ar_/f0;c.snapshot=tick;c.sample=0;c.work=Work::sample;
     }
     static float history(const Channel& c,std::uint64_t at,float age) noexcept{
         const int n=int(age);const float f=age-n;
@@ -210,7 +216,7 @@ private:
         switch(c.work){
         case Work::sample:
             for(int n=0;n<16&&c.sample<N;++n,++c.sample){
-                const int j=c.sample;const float frac=1.f-float(j)/(2*N),period=ar_/c.f0;
+                const int j=c.sample;const float frac=1.f-float(j)/(2*N),period=c.period;
                 const float a=window_[j]*history(c,c.snapshot,frac*2.f*period);
                 const float b=window_[j+N]*history(c,c.snapshot,(frac-.5f)*2.f*period);
                 c.fft[reverse_[j]]={a+b,0};
@@ -288,7 +294,7 @@ private:
     WorkStats stats_{};
     float ar_=0,smooth_=0,currentF0_=0;
     std::uint64_t tick_=0,generation_=0;
-    int decimation_=1,decCounter_=0,warm_=0,hop_=0;
+    int decimation_=1,decCounter_=0,warm_=0,hop_=0,hopCounter_=0;
     unsigned tickButterflies_=0;
     bool sourceTrusted_=false,ticked_=false;
 };

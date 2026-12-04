@@ -192,7 +192,8 @@ int main(int argc,char** argv){
         if(argc!=3)return 2;
         const double rate=std::stod(argv[2]);
         std::ifstream f(argv[1],std::ios::binary|std::ios::ate);
-        if(!f)return 2;const auto size=f.tellg();
+        if(!f)return 2;
+        const auto size=f.tellg();
         if(size<=0||size%std::streamoff(sizeof(float))!=0||size>std::streamoff(16*1024*1024))return 2;
         std::vector<float> input(std::size_t(size)/sizeof(float));f.seekg(0);f.read(reinterpret_cast<char*>(input.data()),size);if(!f)return 2;
         double inRms=0;for(float x:input){if(!std::isfinite(x))return 2;inRms+=double(x)*x;}inRms=std::sqrt(inRms/input.size());
