@@ -4,6 +4,7 @@
 #endif
 #include <cassert>
 #include <iostream>
+#include <string_view>
 #include "../src/NativeMixerSessionStore.h"
 #include "../src/NativeSoundPadStreamReader.h"
 #include "../src/NativeMixerSessionRecovery.h"
@@ -737,9 +738,9 @@ static void nativeDeviceRecovery() {
     using WirePublishFault=DynamicNativeSessionPublisher::Fault;
     auto wire=mixer.applyNativeWireTransaction(mixer.epoch(),patch.pcmRevision,
         patch.rosterRevision,sourceOnly,false,{},RetirementCommitMode::begin);
-    if(wire.error!="NATIVE_WIRE_RETIREMENT_PENDING")
-        std::cerr<<"WIRE retirement begin: "<<wire.error.toStdString()<<'\n';
-    assert(!wire.accepted && wire.error=="NATIVE_WIRE_RETIREMENT_PENDING");
+    if(std::string_view(wire.error)!="NATIVE_WIRE_RETIREMENT_PENDING")
+        std::cerr<<"WIRE retirement begin: "<<wire.error<<'\n';
+    assert(!wire.accepted && std::string_view(wire.error)=="NATIVE_WIRE_RETIREMENT_PENDING");
     assert(mixer.controlRevision()==patch.pcmRevision);
     auto receipt=mixer.pollDeferredRetirement();
     assert(receipt.fault==WirePublishFault::retirementPending);
@@ -750,7 +751,7 @@ static void nativeDeviceRecovery() {
     assert(receipt.ok());
     wire=mixer.applyNativeWireTransaction(mixer.epoch(),patch.pcmRevision,
         patch.rosterRevision,sourceOnly,false,{},RetirementCommitMode::resume);
-    if(!wire.accepted)std::cerr<<"WIRE retirement resume: "<<wire.error.toStdString()<<'\n';
+    if(!wire.accepted)std::cerr<<"WIRE retirement resume: "<<wire.error<<'\n';
     assert(wire.accepted);
     process(false);
     assert(outL.back()==0.f && outR.back()==0.f);
