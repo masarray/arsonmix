@@ -171,6 +171,28 @@ class PagesPublicOriginTest(unittest.TestCase):
             self.assertEqual(re.findall(r"NativeBuiltInFx\{([\w:]+),", guarded.group(1)), [harmony_v2])
             self.assertNotIn(harmony_v2, NATIVE_FX_GUIDES)
             identities.remove(harmony_v2)
+        # AntiVals is an explicit owner-qualification candidate. Keep exact
+        # public guide parity once admitted; a guarded, default-OFF entry is
+        # excluded only while tagged builds still reject the candidate.
+        antival = "AntiValsProcessor::catalogIdentity"
+        antival_private = re.search(
+            r'^option\(ARMIX_NATIVE_ANTIVALS_CANDIDATE\s+"[^"]+"\s+OFF\)\s*$',
+            cmake, re.M)
+        if antival in identities and antival_private:
+            guarded = re.findall(
+                r"#if defined\(ARMIX_NATIVE_ANTIVALS_CANDIDATE\)\s*\n(.*?)\n#endif",
+                registry, re.S)
+            entries = [identity for block in guarded for identity in
+                       re.findall(r"NativeBuiltInFx\{([\w:]+),", block)]
+            self.assertEqual(entries, [antival])
+            self.assertEqual(len(re.findall(r"NativeBuiltInFx\{AntiValsProcessor::catalogIdentity,", registry)), 1)
+            self.assertRegex(
+                cmake,
+                r'if\(ARMIX_RELEASE_TAG\)\s*\n(?:\s*#[^\n]*\n)*'
+                r'\s*if\(ARMIX_NATIVE_ANTIVALS_CANDIDATE(?:\s+OR\s+[^)\n]+)?\)\s*\n'
+                r'\s*message\(FATAL_ERROR\s+"[^"]+"\)')
+            self.assertNotIn(antival, NATIVE_FX_GUIDES)
+            identities.remove(antival)
         self.assertEqual(identities, set(NATIVE_FX_GUIDES))
         self.assertEqual(len(FX_GUIDE_SLUGS), 14)
         for slug in FX_GUIDE_SLUGS:
