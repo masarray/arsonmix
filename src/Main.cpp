@@ -17,6 +17,7 @@
 #include "ArSonMixStartupSplash.h"
 #include "ArSonWindowChrome.h"
 #include "ArSonWindowResizeGeometry.h"
+#include "ArSonWindowPlacement.h"
 #include "NativeOwnedFloatingWindow.h"
 #include "VstOrbitController.h"
 #include "VstOrbitState.h"
@@ -1070,19 +1071,13 @@ public:
         setResizable (true, false);
         // Outer logical width leaves room for three bank strips + pinned MAIN
         // after the native grip. The approved GUI owns all compact layout.
-        constexpr int minimumOperatorWidth = 584;
-        setResizeLimits (minimumOperatorWidth, 650, 3840, 2160);
+        setResizeLimits (armix::windowchrome::minimumMixerWidth, armix::windowchrome::minimumMixerHeight,
+                         armix::windowchrome::maximumMixerWidth, armix::windowchrome::maximumMixerHeight);
         setWantsKeyboardFocus(true);
         setContentNonOwned (&browser_, false);
-        // A fixed 1650x930 initial HWND exceeds the *logical* Windows work
-        // area on high-DPI laptops. Clamp BEFORE WebView2 first navigation,
-        // instead of letting Windows resize the outer peer without matching
-        // the child compositor during its hidden first-frame startup.
-        const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
-        const auto available = display != nullptr
-            ? display->userArea : juce::Rectangle<int> (0, 0, 1650, 930);
-        centreWithSize (juce::jlimit (minimumOperatorWidth, 1650, available.getWidth() - 24),
-                        juce::jlimit (650, 930, available.getHeight() - 24));
+        // Restore logical desktop bounds before the first WebView2 navigation.
+        // The startup splash uses this same already-clamped window rectangle.
+        restoreMixerWindowPlacement();
         // Keep native main window hidden during its expensive initial WebView2
         // construction. The opaque always-on-top splash owns first paint.
         // After one control tick, reveal the PEER behind splash if WebView2
@@ -1100,6 +1095,59 @@ public:
         // Startup must not spend seconds enumerating third-party VST3 modules.
     }
 
+    void markMixerWindowPresented() noexcept { mixerWindowPresented_ = true; }
+
+private:
+    static juce::File mixerPlacementFile()
+    {
+        // Display geometry belongs to this user/machine, not Studio or .smix.
+        return machineSettingsDirectory().getChildFile("mixer-window-v1.txt");
+    }
+
+    void restoreMixerWindowPlacement()
+    {
+        using namespace armix::windowchrome;
+        std::optional<WindowBounds> saved;
+        juce::String raw;
+        if (!updaterProbeMode_ && armix::storage::BoundedDataInput::text(mixerPlacementFile(), 80, raw))
+            saved = parseWindowPlacement(raw.toStdString());
+        const auto& displays = juce::Desktop::getInstance().getDisplays();
+        const auto* primary = displays.getPrimaryDisplay();
+        const auto primaryArea = primary ? primary->userArea : juce::Rectangle<int>(0, 0, 1650, 930);
+        auto area = primaryArea;
+        bool centered = true;
+        if (saved) {
+            const juce::Rectangle<int> proposed(saved->x, saved->y, saved->width, saved->height);
+            if (const auto* display = displays.getDisplayForRect(proposed);
+                display && display->userArea.intersects(proposed)) {
+                area = display->userArea;
+                centered = false;
+            }
+        }
+        const auto wanted = saved.value_or(WindowBounds{0, 0,
+            std::min(1650, area.getWidth() - 24), std::min(930, area.getHeight() - 24)});
+        openedMixerPlacement_ = fitWindowPlacement(wanted,
+            {area.getX(), area.getY(), area.getWidth(), area.getHeight()}, centered);
+        const auto& bounds = openedMixerPlacement_;
+        setBounds(bounds.x, bounds.y, bounds.width, bounds.height);
+    }
+
+    void saveMixerWindowPlacement()
+    {
+        if (updaterProbeMode_ || !mixerWindowPresented_) return;
+        // JUCE remembers the last normal rectangle even while minimized,
+        // maximized or in F11. Do not reopen in those temporary modes.
+        auto state = getWindowStateAsString().upToFirstOccurrenceOf(" frame ", false, false);
+        if (state.startsWith("fs ")) state = state.substring(3);
+        const auto serialized = juce::String("v1 ") + state;
+        const auto bounds = armix::windowchrome::parseWindowPlacement(serialized.toStdString());
+        if (!bounds || *bounds == openedMixerPlacement_) return; // no I/O if unchanged
+        const auto file = mixerPlacementFile();
+        if (file.getParentDirectory().createDirectory().wasOk())
+            (void)file.replaceWithText(serialized);
+    }
+
+public:
     bool keyPressed(const juce::KeyPress& key) override {
 #if JUCE_WINDOWS
         if(key.getKeyCode()==juce::KeyPress::F11Key && !key.getModifiers().isAnyModifierKeyDown()) {
@@ -1286,6 +1334,7 @@ public:
 
     ~ConsoleWindow() override
     {
+        saveMixerWindowPlacement(); // once at normal shutdown; never during a drag or audio callback
 #if defined(_WIN32)
         if(operatorFullscreen_&&juce::Desktop::getInstance().getKioskModeComponent()==this)
             juce::Desktop::getInstance().setKioskModeComponent(nullptr,false);
@@ -1379,6 +1428,8 @@ private:
     armix::ui::MixerCaptionLookAndFeel mixerCaption_;
     bool ribbonChromeRequested_=false;
     bool ribbonChromeActive_=false;
+    armix::windowchrome::WindowBounds openedMixerPlacement_;
+    bool mixerWindowPresented_ = false;
     int lastRibbonWindowState_=-1;
     bool operatorFullscreen_=false;
     bool maximisedBeforeOperatorFullscreen_=false;
@@ -18716,6 +18767,7 @@ private:
         if (startupMixerPresented_ || !window_ || isAutoUpdateHealthProbe())
             return;
         startupMixerPresented_ = true;
+        window_->markMixerWindowPresented();
         window_->setVisible (true);
         window_->setMinimised (false);
         window_->toFront (true);
