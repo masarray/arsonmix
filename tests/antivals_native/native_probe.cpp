@@ -57,6 +57,7 @@ int main(){
             EnumChildWindows(static_cast<HWND>(editor->getPeer()->getNativeHandle()),child,reinterpret_cast<LPARAM>(&found));
             require(found,"canonical native editor HWND");
             editor->setVisible(false);editor->removeFromDesktop();
+            restored->editorBeingDeleted(editor.get());
         }
         using Fx=armix::mixer::LiveChannelFxGraph::FxInstance;
         auto fx=std::make_shared<Fx>(std::move(restored),AntiValsProcessor::catalogIdentity,"AntiVals",frames);
