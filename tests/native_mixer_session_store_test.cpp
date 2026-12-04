@@ -2284,6 +2284,78 @@ static void checkLogicalOutputSession(){
     assert(Codec::encode(loaded)==encoded&&states.empty());
     assert(dir.deleteRecursively());
 }
+// Exercise the actual compatibility callback, including its FX wrapper.
+static void verifyLegacyMonitorSinkOutageIsLocal(){
+    FixtureDevice device(true);
+    auto storage=std::make_unique<LiveDryRoutingLab>();
+    auto& mixer=*storage;
+    mixer.prepareDevice(&device);
+    auto command=std::make_unique<juce::DynamicObject>();
+    command->setProperty("deviceEpoch",static_cast<juce::int64>(mixer.epoch()));
+    command->setProperty("revision",static_cast<juce::int64>(mixer.revision()));
+    command->setProperty("monitorOutputs",juce::var(juce::Array<juce::var>{2,3}));
+    juce::Array<juce::var> channels,sends;
+    for(int i=0;i<LiveDryRoutingLab::count;++i){
+        auto row=std::make_unique<juce::DynamicObject>();
+        row->setProperty("mode",i==0?"STEREO":"NONE");
+        row->setProperty("left",i==0?0:-1);
+        row->setProperty("right",i==0?1:-1);
+        channels.add(juce::var(row.release()));
+    }
+    for(int i=0;i<LiveDryRoutingLab::fxSlots;++i)sends.add(i==0?1.0:0.0);
+    command->setProperty("channels",juce::var(channels));
+    command->setProperty("monitorSends",juce::var(sends));
+    juce::AudioPluginFormatManager formats;
+    const LiveDryRoutingLab::FxSelections noFx{};
+    assert(mixer.apply(juce::var(command.release()),true,false,0,noFx,
+        formats,device.rate,device.frames).isEmpty());
+    assert(!mixer.channelIdPhysicalPcmActive());
+    const auto epoch=mixer.epoch(),revision=mixer.revision();
+
+    std::array<float,480> inputL{},inputR{};
+    inputL.fill(.2f);inputR.fill(.1f);
+    const float* in[]{inputL.data(),inputR.data()};
+    std::array<std::array<float,480>,6> pcm{};
+    float* out[]{pcm[0].data(),pcm[1].data(),pcm[2].data(),
+                 pcm[3].data(),pcm[4].data(),pcm[5].data()};
+    std::array<int,2> main{},monitor{};
+    int fxCalls=0;
+    const auto fx=[](void* context,int slot,float* l,float* r,int frames) noexcept {
+        assert(slot==0);++*static_cast<int*>(context);
+        for(int i=0;i<frames;++i){l[i]*=.5f;r[i]*=.5f;}
+    };
+    const auto render=[&]{
+        for(auto& channel:pcm)channel.fill(.9f);
+        assert(mixer.process(in,2,out,6,480,1.f,false,&fxCalls,fx,false,&main,&monitor));
+    };
+    render();render();
+    const auto normalL=pcm[0],normalR=pcm[1];
+    const float normalMonitor=pcm[3].back();
+    assert(normalL.back()>0.f&&normalR.back()>0.f&&normalMonitor>0.f);
+    const auto priorCalls=fxCalls;
+    out[2]=nullptr;
+    render();
+    assert((main==std::array<int,2>{0,1}&&monitor==std::array<int,2>{-1,-1}));
+    assert(pcm[0]==normalL&&pcm[1]==normalR&&pcm[3].front()==0.f&&pcm[3].back()==0.f);
+    assert(!bool(mixer.status(&device).getProperty("topologyFault",true)));
+    assert(bool(mixer.status(&device).getProperty("monitorOutputUnavailable",false)));
+    out[3]=nullptr;
+    render();
+    assert(pcm[0]==normalL&&pcm[1]==normalR&&fxCalls==priorCalls+2);
+    out[2]=pcm[2].data();out[3]=pcm[3].data();
+    render();
+    assert((monitor==std::array<int,2>{2,3}));
+    assert(pcm[0]==normalL&&pcm[1]==normalR&&pcm[3][0]>0.f&&
+        pcm[3][0]<normalMonitor&&pcm[3][63]==normalMonitor&&pcm[3].back()==normalMonitor);
+    assert(!bool(mixer.status(&device).getProperty("monitorOutputUnavailable",true)));
+    assert(mixer.epoch()==epoch&&mixer.revision()==revision&&mixer.hasExplicitRoute());
+
+    // A conflicting writable buffer is not a recoverable missing sink.
+    out[2]=nullptr;out[3]=out[0];
+    render();
+    assert(bool(mixer.status(&device).getProperty("topologyFault",false)));
+    assert(pcm[0].back()==0.f&&pcm[1].back()==0.f);
+}
 // Exercise actual JUCE ChannelId render with two active ASIO output pins.
 static void verifyDmxSplitNativePcm(){
     FixtureDevice device(true);device.outputMask.clear();device.outputMask.setRange(0,2,true);
@@ -2333,6 +2405,15 @@ static void verifyDmxSplitNativePcm(){
     render(false);render(false);
     assert(outL.back()>.01f&&outL.back()<tap[0][479]);
     const float separateHeadphone=outL.back(),separateMain=tap[0][479];
+    out[0]=nullptr;
+    render(false);
+    assert((physicalMonitor==std::array<int,2>{-1,-1}));
+    assert(tap[0]&&tap[0][479]==separateMain&&outR.back()==0.f);
+    assert(!bool(mixer.status(&device).getProperty("topologyFault",true)));
+    out[0]=outL.data();
+    render(false);
+    assert((physicalMonitor==std::array<int,2>{0,1}));
+    assert(tap[0]&&tap[0][479]==separateMain&&outL.back()==separateHeadphone);
     rev=revisions();
     // Switching destinations is now reversible, but still requires explicit disarm.
     assert(mixer.patchDmxSplitOutput(pins.epoch,rev[0],rev[1],false,pins,false).isNotEmpty());
@@ -3284,6 +3365,7 @@ int main(){
         if(armix::mixer::isWetReturnCatalog(fx.id))verifyDmxWetReturnSession(fx);
     verifyIoDefaults();
     checkLogicalOutputSession();
+    verifyLegacyMonitorSinkOutageIsLocal();
     verifyDmxSplitNativePcm();
     verifyLogicalOutputNativePcm();
     checkLogicalInputSession();

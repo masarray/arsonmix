@@ -24,6 +24,23 @@ struct DmxOutputSinkPlan final {
         return pairValid(monitor)&&monitor[0]!=main[0]&&monitor[0]!=main[1]&&
                monitor[1]!=main[0]&&monitor[1]!=main[1];
     }
+    enum class MonitorBufferState { ready, missing, conflicting };
+    // A missing backing buffer is a local sink outage. Invalid ordinals
+    // and overlapping storage are not an outage: their ownership is unsafe.
+    static constexpr MonitorBufferState monitorBuffers(
+        float* const* outputs,int count,Pair main,Pair monitor,
+        const float* mainL,const float* mainR) noexcept {
+        const auto [l,r]=monitor;
+        if(!outputs||l<0||r<0||l>=count||r>=count||l==r||
+           l==main[0]||l==main[1]||r==main[0]||r==main[1])
+            return MonitorBufferState::conflicting;
+        const auto* left=outputs[l];
+        const auto* right=outputs[r];
+        if((left&&(left==mainL||left==mainR||left==right))||
+           (right&&(right==mainL||right==mainR)))
+            return MonitorBufferState::conflicting;
+        return left&&right?MonitorBufferState::ready:MonitorBufferState::missing;
+    }
     constexpr std::array<int,4> reserved() const noexcept {
         return secondaryMain()?std::array<int,4>{monitor[0],monitor[1],-1,-1}:
             std::array<int,4>{main[0],main[1],monitor[0],monitor[1]};

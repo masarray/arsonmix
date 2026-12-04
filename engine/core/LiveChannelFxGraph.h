@@ -631,7 +631,8 @@ public:
                  RenderLevels* levels=nullptr,
                  void* externalContext=nullptr,
                  ExternalStripFx externalFx=nullptr,
-                 float* monitorL=nullptr,float* monitorR=nullptr) noexcept {
+                 float* monitorL=nullptr,float* monitorR=nullptr,
+                 bool allowUnmappedMonitor=false) noexcept {
         auto channelFx=[this,externalContext,externalFx]
           (int strip,float* l,float* r,int samples) noexcept {
             if(strip<0||strip>=fxSlots)return;
@@ -649,7 +650,10 @@ public:
                 // bypass. Never skip it abruptly or strip out its FX tail.
                 externalFx(externalContext,strip,l,r,samples);
         };
-        if(monitorEnabled_ && (!monitorL||!monitorR))return false;
+        // Suppress only the explicitly missing sink, not the graph.
+        // A half-pair is never writable, even in the degraded path.
+        if(monitorEnabled_&&(!monitorL||!monitorR)&&
+           !(allowUnmappedMonitor&&!monitorL&&!monitorR))return false;
         return block_->process(physical,inputs,left,right,frames,channelFx,levels,
                                &controls_,monitorEnabled_?&monitorGains_:nullptr,
                                monitorL,monitorR,

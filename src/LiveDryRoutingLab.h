@@ -5,6 +5,8 @@
 #include "RuntimeVendorCrashJournal.h"
 #include "RuntimeVst3GraphProcessor.h"
 #include "../engine/core/PreparedMixerBlock.h"
+#include "../engine/core/DmxOutputSinkPlan.h"
+#include "../engine/core/RealtimeSlew64.h"
 #include "../engine/core/MasterOutputMonoPolicy.h"
 #include "../engine/core/LiveChannelFxGraph.h"
 #include "../engine/core/DynamicChannelFxLeaseBank.h"
@@ -111,6 +113,7 @@ public:
         userPatched_.store(false,std::memory_order_release);
         registryValid_.store(false,std::memory_order_release);
         topologyFault_.store(false,std::memory_order_release);
+        monitorOutputUnavailable_.store(false,std::memory_order_relaxed);
         portCount_.store(0,std::memory_order_release);
         callbackInputCount_.store(-1,std::memory_order_release);
         callbackOutputCount_.store(-1,std::memory_order_release);
@@ -145,6 +148,7 @@ public:
         callbackInputCount_.store(-1,std::memory_order_release);
         callbackOutputCount_.store(-1,std::memory_order_release);
         topologyFault_.store(false,std::memory_order_release);
+        monitorOutputUnavailable_.store(false,std::memory_order_relaxed);
         sendCount_.store(0,std::memory_order_relaxed);
         fxCount_.store(0,std::memory_order_relaxed);
         auxCountActive_.store(0,std::memory_order_relaxed);
@@ -5446,28 +5450,29 @@ public:
         float* monitorR=nullptr;
         const int monitorLeft=channelIdRender?nativePin(native,2):
             snapshot->prepared->monitorOutputLeft();
-        bool missingNativeMonitor=false;
+        bool missingMonitor=false;
         if(channelIdRender?monitorLeft>=0:snapshot->prepared->monitorEnabled()) {
+            using Sink=armix::mixer::DmxOutputSinkPlan;
             const int l=monitorLeft;
             const int r=channelIdRender?nativePin(native,3):snapshot->prepared->monitorOutputRight();
-            if(l<0||r<0||l>=outputCount||r>=outputCount||
-               l==r||l==outLeft||l==outRight||r==outLeft||r==outRight||
-               (outputs[l]&&(outputs[l]==mainL||outputs[l]==mainR||outputs[l]==outputs[r]))||
-               (outputs[r]&&(outputs[r]==mainL||outputs[r]==mainR))){
+            const auto state=Sink::monitorBuffers(outputs,outputCount,
+                {outLeft,outRight},{l,r},mainL,mainR);
+            if(state==Sink::MonitorBufferState::conflicting){
                 topologyFault_.store(true,std::memory_order_release);
                 silence();return true;
             }
-            if(!outputs[l]||!outputs[r]){
-                if(!channelIdRender){
-                    topologyFault_.store(true,std::memory_order_release);
-                    silence();return true;
-                }
-                missingNativeMonitor=true;
-            }else{
+            missingMonitor=state==Sink::MonitorBufferState::missing;
+            if(!missingMonitor){
                 monitorL=outputs[l];monitorR=outputs[r];
                 if(actualMonitorPair)*actualMonitorPair={{l,r}};
             }
         }
+        monitorOutputUnavailable_.store(missingMonitor,std::memory_order_relaxed);
+        // Native ChannelId owns its own sink-return fade and delay history.
+        // M4 needs only a local amplitude ramp; MAIN must not re-prime.
+        if(channelIdRender)legacyMonitorReturnRemaining_=0;
+        else if(missingMonitor)legacyMonitorReturnRemaining_=armix::dsp::RealtimeSlew64::samples;
+        else if(!monitorL)legacyMonitorReturnRemaining_=0;
         // Return the callback indices from THIS leased prepared graph.
         // The post-render FX transition and meters must not re-read a
         // potentially newer route or assume hardware channels 0/1.
@@ -5578,7 +5583,7 @@ public:
                      meterOnly?0:outputCount,{},
                      privateCueAllowed&&!splitMain&&!masterMuted&&monitorL&&monitorR?native:0,
                      &sliceRevision,&sliceMeterCount,
-                     missingNativeMonitor||(!splitMain&&!monitorL&&nativePin(native,2)<0&&
+                     missingMonitor||(!splitMain&&!monitorL&&nativePin(native,2)<0&&
                          nativePin(native,3)<0&&(native&nativeDormantMonitorBit)!=0),
                      nullptr,privateCueAllowed&&!masterMuted&&monitorL&&monitorR?native:0,
                      captureProgramme?programme->slice():nullptr,&*nativeCallback);
@@ -5607,7 +5612,7 @@ public:
                     shifted.data(),inputCount,mainL+offset,mainR+offset,n,
                     &level,externalContext,externalFx,
                     monitorL?monitorL+offset:nullptr,
-                    monitorR?monitorR+offset:nullptr);
+                    monitorR?monitorR+offset:nullptr,missingMonitor);
             }
             if(!processed) {
                 // A failed DSP pass must never leak partially rendered
@@ -5657,8 +5662,11 @@ public:
                 peakL=std::max(peakL,std::abs(l));
                 peakR=std::max(peakR,std::abs(r));
                 if(monitorL) {
-                    const float ml=monitorL[offset+i]*busRamp;
-                    const float mr=monitorR[offset+i]*busRamp;
+                    const float monitorRamp=legacyMonitorReturnRemaining_>0?
+                        1.f-static_cast<float>(--legacyMonitorReturnRemaining_)/
+                            armix::dsp::RealtimeSlew64::samples:1.f;
+                    const float ml=monitorL[offset+i]*busRamp*monitorRamp;
+                    const float mr=monitorR[offset+i]*busRamp*monitorRamp;
                     monitorL[offset+i]=ml;
                     monitorR[offset+i]=mr;
                     monitorPeakL=std::max(monitorPeakL,std::abs(ml));
@@ -5714,6 +5722,7 @@ public:
         auto out=std::make_unique<juce::DynamicObject>();
         out->setProperty("active",active());
         out->setProperty("topologyFault",topologyFault_.load(std::memory_order_acquire));
+        out->setProperty("monitorOutputUnavailable",monitorOutputUnavailable_.load(std::memory_order_relaxed));
         out->setProperty("ready",ready());
         out->setProperty("hasAcceptedRoute",hasExplicitRoute());
         const bool nativePcm=channelIdPhysicalPcmActive();
@@ -5998,6 +6007,8 @@ private:
     // previously output sample, preventing a topology switch discontinuity.
     static constexpr int rampFrames=256;
     int fadeRemaining_=0;
+    int legacyMonitorReturnRemaining_=0;
+    std::atomic<bool> monitorOutputUnavailable_{false};
     std::uint64_t audioRevision_=0,audioEpoch_=0;
     float fadeFromL_=0.f,fadeFromR_=0.f;
     float lastOutputL_=0.f,lastOutputR_=0.f;
