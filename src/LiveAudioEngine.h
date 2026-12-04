@@ -2342,7 +2342,8 @@ public:
             bool replaceActive=false,bool* sameLiveOutputs=nullptr,
             armix::session::MixerDeviceBindingPolicy::Mode mode=
                 armix::session::MixerDeviceBindingPolicy::Mode::exact,
-            const armix::session::NativeMixerSessionFxRestore::ExternalFactory* external=nullptr) {
+            const armix::session::NativeMixerSessionFxRestore::ExternalFactory* external=nullptr,
+            bool keepVerifiedMain=false) {
         if((replaceActive?secondaryOutput_.armed():!allOutputsDisarmed())||
            independent_.active()||!attached_||
            !directFence_.permitted()||handoff_.busy()||
@@ -2368,8 +2369,11 @@ public:
             mode=armix::session::MixerDeviceBindingPolicy::Mode::exact;
         }
         using BindingPolicy=armix::session::MixerDeviceBindingPolicy;
-        if(sameLiveOutputs)
-            *sameLiveOutputs=dryRoutingLab_.matchesNativeMixerOutputs(inspected.outputs);
+        const bool sameOutputs=dryRoutingLab_.matchesNativeMixerOutputs(inspected.outputs);
+        if(sameLiveOutputs)*sameLiveOutputs=sameOutputs;
+        if(keepVerifiedMain&&(!sameOutputs||!replaceActive||!states.empty()||
+           !document.inserts.empty()||!document.request.sources.empty()))
+            return "New Project needs the same verified MAIN mapping; previous mixer retained";
         bindingError=BindingPolicy::apply(document,inspected.live,inspected.outputs,
                                          inspected.callbackInputs,mode);
         if(bindingError.isNotEmpty())return bindingError;
@@ -2421,20 +2425,28 @@ public:
         const bool monitoring=isMonitorEnabled();
         // Graph publication is a temporary PHYSICAL silence, not a user MUTE.
         // Retain MAIN intent across the accepted ChannelId/FX rebind.
-        if(monitoring)setOutputMuted(true);
+        if(monitoring&&!keepVerifiedMain)setOutputMuted(true);
         const auto applied=dryRoutingLab_.restoreNativeMixerSession(
             std::move(document),std::move(bank),inspected.pins,
-            allOutputsDisarmed(),replaceActive);
+            allOutputsDisarmed(),replaceActive,keepVerifiedMain);
         if(applied.isNotEmpty()) {
-            if(monitoring&&ep==dryRoutingLab_.epoch()&&liveOutputArmFault(false).isEmpty())
+            if(monitoring&&!keepVerifiedMain&&ep==dryRoutingLab_.epoch()&&liveOutputArmFault(false).isEmpty())
                 setOutputMuted(false); // same user intent; safe original graph
             return applied;
         }
         acceptedWasapiBinding_=std::move(profile);
         acceptedMixerBinding_=std::move(inspected.live);
-        setMasterGainLinear(gain);
-        setMasterMuted(mute);setMasterMono(mono);
+        if(!keepVerifiedMain){
+            setMasterGainLinear(gain);
+            setMasterMuted(mute);setMasterMono(mono);
+        }
         return {};
+    }
+
+    juce::String startBlankWorkspaceWithVerifiedMain(armix::session::MixerSessionDocument document) {
+        if(!document.logicalOnly)return "New Project must be empty";
+        return restoreNativeMixerSession(std::move(document),{},true,nullptr,
+            armix::session::MixerDeviceBindingPolicy::Mode::exact,nullptr,true);
     }
 
     // Cold-start restore ONLY: the installed native SOURCE NONE starter has
@@ -2734,6 +2746,9 @@ public:
     }
     bool nativeTopologyMatches(std::uint64_t ep,std::uint64_t rev) const noexcept {
         return dryRoutingLab_.nativeTopologyMatches(ep,rev);
+    }
+    bool nativeTopologyMatches(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster) const noexcept {
+        return dryRoutingLab_.nativeTopologyMatches(ep,rev,roster);
     }
     // One native ChannelId bus transaction on the installed DIRECT device.
     // The GUI only obtains accepted state after successful native publisher

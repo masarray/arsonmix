@@ -1434,7 +1434,7 @@ test('portable Save waits for an occupied IO worker but never commits to another
  assert.match(main,/if\(portableMixerSaveTarget_\)\{portableQuitAfterSave_=true;return;\}/);
  assert.match(finish,/portableMixerSaveTarget_\.reset\(\)/);
  assert.match(finish,/if\(requestedClose&&error\.isEmpty\(\)&&!sessionLifecycleShuttingDown_\)/);
- assert.match(main,/checkpointReady=!manualSavePreparing&&/);
+ assert.match(main,/checkpointReady=!liveNewSessionPreparing_&&!manualSavePreparing&&/);
  const store=read('src/NativeMixerSessionStore.h');
  assert.match(store,/replaceWithData\(payload\.toRawUTF8\(\),bytes\)[\s\S]*?juce::SHA256\(staging\.getFile\(\)\)!=expected[\s\S]*?overwriteTargetFileWithTemporary/);
 });
