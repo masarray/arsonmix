@@ -204,7 +204,7 @@ int main(int argc,char** argv){
         click(button(*face,"OFF"));ep.finish(true);require(!find<juce::Slider>(*face,"DISTANCE")->isEnabled(),"direct-only distance");
         auto& power=button(*face,"ON");click(power);pump();require(!ep.state.powered&&!power.getToggleState(),"power bypass readback");
         if(v2)require(static_cast<int>(power.getProperties()["sonkuPowerVisualState"])==static_cast<int>(SonKuFlagshipV2Skin::PowerVisualState::off),"power OFF accepted palette");
-        click(power);pump();require(ep.state.powered,"power restore");
+        click(power);pump();require(ep.state.powered&&!ep.state.bypassed&&power.getToggleState(),"power restore");
         if(v2)require(static_cast<int>(power.getProperties()["sonkuPowerVisualState"])==static_cast<int>(SonKuFlagshipV2Skin::PowerVisualState::on),"power ON restored palette");
         click(button(*face,"SMALL"));pump(50);snapshot(*window.getContentComponent(),dir,"compact");
         require(window.getContentComponent()->getWidth()<=int(face->getWidth()*.8f),"compact bounds");
