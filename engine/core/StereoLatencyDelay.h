@@ -58,4 +58,49 @@ private:
     std::vector<float> data_;
     std::size_t cursor_=0;
 };
+
+// Graph PDC only: prepare a new ring on CONTROL, transfer the exact old
+// history at the existing single-render handoff, fill the new ring while
+// the old timeline keeps playing, then use a bounded convex crossfade.
+// The displaced ring stays owned until CONTROL retires this graph.
+// No RT allocation, history copy, destruction or second FX render.
+class StereoRetimeDelay final {
+public:
+    static constexpr int fadeFrames=64;
+    bool prepare(int samples){return current_.prepare(samples);}
+    [[nodiscard]] std::size_t samples() const noexcept{return current_.samples();}
+    [[nodiscard]] bool transitioning() const noexcept{return warmup_>0||fade_>0;}
+    [[nodiscard]] bool active() const noexcept{return current_.active()||transitioning();}
+    void adoptHistory(StereoRetimeDelay& previous,int commonWarmup) noexcept {
+        // Only a settled predecessor and an unpublished fresh destination
+        // reach this boundary. Equal lengths keep bit-exact history.
+        if(samples()==previous.samples()){
+            current_.swapHistory(previous.current_);return;
+        }
+        predecessor_.swapHistory(previous.current_);
+        warmup_=commonWarmup;fade_=fadeFrames;
+    }
+    void process(float& left,float& right) noexcept {
+        if(!transitioning()){current_.process(left,right);return;}
+        float oldL=left,oldR=right;
+        predecessor_.process(oldL,oldR);
+        current_.process(left,right);
+        if(warmup_>0){--warmup_;left=oldL;right=oldR;return;}
+        const float alpha=static_cast<float>(fadeFrames-fade_+1)/static_cast<float>(fadeFrames);
+        left=oldL*(1.f-alpha)+left*alpha;
+        right=oldR*(1.f-alpha)+right*alpha;
+        --fade_;
+    }
+    void advanceHistory(const float* left,const float* right,int frames) noexcept {
+        int i=0;
+        for(;i<frames&&transitioning();++i){float l=left[i],r=right[i];process(l,r);}
+        if(i<frames)current_.advanceHistory(left+i,right+i,frames-i);
+    }
+    void advanceSilence(int frames) noexcept {
+        for(int i=0;i<frames&&active();++i){float l=0.f,r=0.f;process(l,r);}
+    }
+private:
+    StereoLatencyDelay current_,predecessor_;
+    int warmup_=0,fade_=0;
+};
 }

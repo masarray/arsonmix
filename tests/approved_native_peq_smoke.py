@@ -186,10 +186,28 @@ def main():
             assert page.locator(".mx-peq .mx-fxp-manage").is_disabled()
             page.wait_for_function("""()=>document.querySelector('.mx-peq-global')
                 ?.dataset.fxState==='on'&&getComputedStyle(
-                document.querySelector('.mx-peq-global')).color==='rgb(118, 240, 185)'""")
+                document.querySelector('.mx-peq-global')).color==='rgb(56, 245, 104)'""")
             assert page.locator(".mx-peq-global").get_attribute("aria-pressed")=="true"
             power=page.locator(".mx-peq-global")
-            assert power.evaluate("(el)=>getComputedStyle(el).color")=="rgb(118, 240, 185)"
+            # Caption power and Close now share the owner-approved
+            # rectangular geometry; the vector power icon lives in ::after.
+            geometry=power.evaluate("""e=>{
+                const close=e.closest('.mx-peq').querySelector('.mx-peq-close');
+                const rect=el=>{const r=el.getBoundingClientRect();const s=getComputedStyle(el);
+                    return [r.width,r.height,s.borderRadius,s.borderTopWidth];};
+                const before=getComputedStyle(e,'::before'),after=getComputedStyle(e,'::after');
+                return {power:rect(e),close:rect(close),before:before.display,
+                  gap:close.getBoundingClientRect().left-e.getBoundingClientRect().right,
+                  mask:after.maskImage,maskSize:after.maskSize,transform:after.transform,
+                  font:getComputedStyle(e).fontSize,
+                  closeIcon:getComputedStyle(close,'::after').backgroundImage};}""")
+            assert geometry['power']==geometry['close']==[24,24,'4px','1px'],geometry
+            assert abs(geometry['gap']-4)<.5,geometry
+            assert geometry['before']=='none' and geometry['transform']=='none',geometry
+            assert 'data:image/svg+xml' in geometry['mask'] and 'M8.5' in geometry['mask'],geometry
+            assert geometry['maskSize']=='22px 22px' and geometry['font']=='0px',geometry
+            assert 'data:image/svg+xml' in geometry['closeIcon'],geometry
+            assert power.evaluate("(el)=>getComputedStyle(el).color")=="rgb(56, 245, 104)"
             # The native EQ Power must reflect accepted insertion bypass and
             # parent rack bypass; do not derive state from optimistic clicks.
             state["graph"]["channels"][0]["inserts"][0]["bypassed"]=True
@@ -197,7 +215,7 @@ def main():
             emit(page,"arMixConsoleSnapshot",state)
             page.wait_for_function("""()=>document.querySelector('.mx-peq-global')
                 ?.dataset.fxState==='off'&&getComputedStyle(
-                document.querySelector('.mx-peq-global')).color==='rgb(233, 155, 159)'""")
+                document.querySelector('.mx-peq-global')).color==='rgb(155, 168, 174)'""")
             assert power.get_attribute("aria-pressed")=="false"
             state["graph"]["channels"][0]["inserts"][0]["bypassed"]=False
             state["graph"]["channels"][0]["fxRackBypassed"]=True
@@ -212,7 +230,7 @@ def main():
             emit(page,"arMixConsoleSnapshot",state)
             page.wait_for_function("""()=>document.querySelector('.mx-peq-global')
                 ?.dataset.fxState==='on'&&getComputedStyle(
-                document.querySelector('.mx-peq-global')).color==='rgb(118, 240, 185)'""")
+                document.querySelector('.mx-peq-global')).color==='rgb(56, 245, 104)'""")
             assert not power.is_disabled()
             # The shared overlay requires explicit native global A/B readback.
             # Prove fail-closed on missing evidence and recovery on restoration;

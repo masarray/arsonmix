@@ -1,19 +1,22 @@
 /* Owner-approved Clean Ribbon V6: only header presentation, never strip hardware. */
 /* One geometry for menu cap and overlapping tabs; cyan rail is separate. */
-html .app:has(>.armix-ribbon-nav){--armix-tab-height:32px;--armix-tab-rail:2px}
-html .app .window-title.armix-ribbon-nav,html.armix-native-desktop .app > .window-title.armix-ribbon-nav{display:flex!important;height:40px!important;min-height:40px!important;flex:0 0 40px!important;gap:0!important;padding:5px 8px 0 137px!important;background:linear-gradient(#374d5e,#233541)!important;border:1px solid #59717e!important;border-bottom:var(--armix-tab-rail) solid #2fa9c8!important;border-radius:5px 5px 0 0!important;box-shadow:none!important;overflow:hidden!important}
+html .app:has(>.armix-ribbon-nav){--armix-tab-height:32px;--armix-tab-rail:2px;--armix-nav-height:calc(var(--armix-tab-height) + var(--armix-tab-rail))}
+html .app .window-title.armix-ribbon-nav,html.armix-native-desktop .app > .window-title.armix-ribbon-nav{display:flex!important;height:var(--armix-nav-height)!important;min-height:var(--armix-nav-height)!important;flex:0 0 var(--armix-nav-height)!important;gap:0!important;margin:0!important;padding:0 0 0 129px!important;background:#101519!important;border:0!important;border-bottom:var(--armix-tab-rail) solid transparent!important;background-image:linear-gradient(to top,transparent 0 1px,#2fa9c8 1px 2px,transparent 2px)!important;background-origin:border-box!important;background-clip:border-box!important;border-radius:0!important;box-shadow:inset 0 1px #a7b2ba24!important;overflow:hidden!important}
 html .app .window-title.armix-ribbon-nav>.logo,html .app .window-title.armix-ribbon-nav>.file-name,html .app .window-title.armix-ribbon-nav>#trackCount{display:none!important}
-.armix-ribbon-tabs{display:flex;align-items:stretch;flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;padding-left:0;background:#1b2b35;border-radius:4px 4px 0 0}
+.armix-ribbon-tabs{display:flex;align-items:stretch;flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;padding-left:0;background:transparent;border-radius:0}
 .armix-ribbon-tabs::-webkit-scrollbar{display:none}
-.armix-ribbon-tab{isolation:isolate;position:relative;border:0;background:none;color:#e0edf3;font:400 12px/1 "Segoe UI",Arial,sans-serif;flex:0 0 126px;height:var(--armix-tab-height);min-height:var(--armix-tab-height);max-height:var(--armix-tab-height);box-sizing:border-box;margin-left:-22px;padding:0 20px 0 6px;cursor:pointer;--tab-top:#516471;--tab-mid:#344651;--tab-bottom:#25343f;display:flex;align-items:center;justify-content:center;box-shadow:none;text-shadow:none}
+.armix-ribbon-tab{isolation:isolate;position:relative;border:0;background:none;color:#e0edf3;font:400 12px/1 "Segoe UI",Arial,sans-serif;flex:0 0 126px;height:var(--armix-tab-height);min-height:var(--armix-tab-height);max-height:var(--armix-tab-height);box-sizing:border-box;margin-left:-22px;padding:0 20px 0 6px;cursor:pointer;--tab-top:#303438;--tab-mid:#1e2225;--tab-bottom:#121517;display:flex;align-items:center;justify-content:center;box-shadow:none;text-shadow:none}
 .armix-ribbon-tab:first-of-type{margin-left:0}
 .armix-ribbon-tab svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:-1;overflow:visible;filter:drop-shadow(-1px 1px 1px #0005)}
-.armix-ribbon-tab path{stroke:#657580;stroke-width:.5;vector-effect:non-scaling-stroke}
-.armix-ribbon-tab:hover:not([aria-selected=true]){--tab-top:#627988;--tab-mid:#425867;--tab-bottom:#314550}
-.armix-ribbon-tab[aria-selected=true]{--tab-top:#36b8da;--tab-mid:#20a1c3;--tab-bottom:#087f9f;color:#071b24!important;text-shadow:none!important}
+.armix-ribbon-tab path{stroke:#53595d;stroke-width:.5;vector-effect:non-scaling-stroke}
+.armix-ribbon-tab:hover:not([aria-selected=true]){--tab-top:#3b4044;--tab-mid:#292e31;--tab-bottom:#191d20}
+.armix-ribbon-tab[aria-selected=true]{--tab-top:#36b8da;--tab-mid:#20a1c3;--tab-bottom:#2fa9c8;color:#071b24!important;text-shadow:none!important}
 .armix-ribbon-tab:focus-visible{outline:1px solid #a8e9ff;outline-offset:-4px}
-html .app #armix-ribbon-commands.command-bar.armix-ribbon{height:42px!important;min-height:42px!important;max-height:42px!important;flex:0 0 42px!important;gap:8px!important;padding:0 8px 2px!important;background:linear-gradient(#233541,#14232e)!important;border:1px solid #59717e!important;border-top:0!important;border-radius:0 0 5px 5px!important;box-shadow:none!important;overflow:visible!important}
-html .app #armix-ribbon-commands.armix-ribbon>#moreTools{position:absolute!important;left:8px!important;top:calc(-1 * (var(--armix-tab-height) + var(--armix-tab-rail)))!important;width:151px!important;height:var(--armix-tab-height)!important;min-height:var(--armix-tab-height)!important;max-height:var(--armix-tab-height)!important;box-sizing:border-box;min-width:0!important;margin:0!important;z-index:8!important}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon{height:42px!important;min-height:42px!important;max-height:42px!important;flex:0 0 42px!important;gap:8px!important;padding:0 8px 2px!important;background:var(--armix-glass-ribbon-reflection),var(--armix-glass-panel)!important;background-size:100% 100%!important;border:1px solid #41474b!important;border-top:0!important;border-bottom:var(--armix-tab-rail) solid #090b0d!important;border-radius:0!important;box-shadow:inset 0 -1px #656a6e,inset 0 -2px #22272a,inset 1px 0 #a7b2ba24,inset -1px 0 #0009!important;overflow:visible!important}
+/* Reflection belongs to the ribbon chassis BEHIND the controls.
+   No front coat may wash out text, glyphs or semantic state colors. */
+html .app #armix-ribbon-commands.command-bar.armix-ribbon::after{content:none!important;display:none!important}
+html .app #armix-ribbon-commands.armix-ribbon>#moreTools{position:absolute!important;left:-1px!important;top:calc(-1 * (var(--armix-tab-height) + var(--armix-tab-rail)))!important;width:151px!important;height:var(--armix-tab-height)!important;min-height:var(--armix-tab-height)!important;max-height:var(--armix-tab-height)!important;box-sizing:border-box;min-width:0!important;margin:0!important;z-index:8!important}
 html .app #armix-ribbon-commands.armix-ribbon>#moreTools>summary.tool{height:var(--armix-tab-height)!important;min-height:var(--armix-tab-height)!important;max-height:var(--armix-tab-height)!important;box-sizing:border-box!important;margin:0!important;transform:none!important;text-shadow:none!important;min-width:151px!important;width:151px!important;max-width:151px!important;border:0!important;border-radius:0!important;box-shadow:none!important;background:transparent!important;position:relative;isolation:isolate;--tab-top:#59483b;--tab-mid:#423329;--tab-bottom:#30251f;color:#fff7ef!important;font:400 12px "Segoe UI",Arial,sans-serif!important;justify-content:flex-start!important;gap:9px!important;padding:0 12px!important;list-style:none}
 html .app #armix-ribbon-commands.armix-ribbon>#moreTools>summary.tool::before,html .app #armix-ribbon-commands.armix-ribbon>#moreTools>summary.tool::after{content:none!important}
 /* Application menu is a disclosure, not a selected workflow. Burnished copper
@@ -29,7 +32,7 @@ html .app #armix-ribbon-commands.armix-ribbon>#moreTools[open]>summary.tool .arm
 html .app #armix-ribbon-commands.armix-ribbon>#moreTools>summary.tool .armix-ribbon-menu-shape path{stroke:#88705c}
 html .app #armix-ribbon-commands.armix-ribbon>#moreTools[open]>summary.tool .armix-ribbon-menu-shape path{stroke:#b28a6b}
 .armix-ribbon-menu-icon{width:15px;height:15px;flex:none;stroke:currentColor;fill:none;stroke-width:1.5}
-html .app #armix-ribbon-commands.armix-ribbon .more-tools-panel{position:absolute!important;left:5px!important;right:auto!important;top:34px!important;max-height:calc(100dvh - 48px)!important;overflow:auto!important;border:1px solid #526977!important;border-radius:5px!important;background:#192b36!important;box-shadow:0 5px 12px #0006!important}
+html .app #armix-ribbon-commands.armix-ribbon .more-tools-panel{position:absolute!important;left:5px!important;right:auto!important;top:var(--armix-nav-height)!important;max-height:calc(100dvh - var(--armix-nav-height) - 8px)!important;overflow:auto!important;border:1px solid #526977!important;border-radius:5px!important;background:var(--armix-chassis)!important;background-size:100% 100%,256px 128px,100% 100%!important;box-shadow:0 5px 12px #0006!important}
 html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool,html .app #armix-ribbon-commands.armix-ribbon .strip-view-switch>button.tool,html .app #armix-ribbon-commands.armix-ribbon .more-tools-panel button.tool{height:27px!important;min-height:27px!important;max-height:27px!important;padding:0 10px!important;min-width:0!important;border:1px solid transparent!important;border-radius:15px!important;background:transparent!important;box-shadow:none!important;color:#c8dce5!important;text-shadow:none!important;font:400 11px "Segoe UI",Arial,sans-serif!important;letter-spacing:0!important}
 html .app #armix-ribbon-commands.armix-ribbon .tool::before,html .app #armix-ribbon-commands.armix-ribbon .tool::after{content:none!important}
 html .app #armix-ribbon-commands.armix-ribbon .tool:hover:not(:disabled){background:#9abccb19!important;border-color:#93b5c22b!important;color:#f1f8fb!important}
@@ -41,13 +44,13 @@ html .app #armix-ribbon-commands.armix-ribbon>button.tool:not(.bank-arrow):not(#
 /* Ribbon caption inherits the current V6 owner rather than legacy Inter ink. */
 html .app #armix-ribbon-commands.armix-ribbon #globalFxToggle .global-fx-label{font:inherit!important;color:inherit!important}
 html .app #armix-ribbon-commands.armix-ribbon #globalFxToggle .global-fx-power-icon{color:inherit!important}
-html .app #armix-ribbon-commands.armix-ribbon .toolbar-select{border:1px solid #83a6b42e!important;border-radius:14px!important;background-color:#0d202a!important;color:#d2e2e9!important;box-shadow:none!important;height:25px!important;min-height:25px!important;max-height:25px!important}
-html .app #armix-ribbon-commands.armix-ribbon .strip-view-switch{display:inline-flex!important;align-items:center;flex:none;gap:2px!important;padding:2px!important;height:30px!important;min-height:30px!important;max-height:30px!important;border:1px solid #688b9b!important;border-radius:999px!important;background:#0d202a!important;box-sizing:border-box!important}
+html .app #armix-ribbon-commands.armix-ribbon .toolbar-select{border:1px solid #83a6b42e!important;border-radius:14px!important;background-color:#0d1418!important;color:#d2e2e9!important;box-shadow:none!important;height:25px!important;min-height:25px!important;max-height:25px!important}
+html .app #armix-ribbon-commands.armix-ribbon .strip-view-switch{display:inline-flex!important;align-items:center;flex:none;gap:2px!important;padding:2px!important;height:30px!important;min-height:30px!important;max-height:30px!important;border:1px solid #688b9b!important;border-radius:999px!important;background:#0d1418!important;box-sizing:border-box!important}
 html .app #armix-ribbon-commands.armix-ribbon .strip-view-switch>button.tool{height:24px!important;min-height:24px!important;max-height:24px!important;padding:0 10px!important;border-radius:999px!important;justify-content:center!important;align-items:center!important}
 html .app #armix-ribbon-commands.armix-ribbon .strip-view-switch>button.tool[aria-pressed=true]{background:#416776!important;color:#f2fcff!important;border-color:#78a7b5!important;box-shadow:inset 0 1px #c3e5ed20!important}
 /* Bank navigation: dark V6 toolbar, not the historical silver button.
    Keep both directions discoverable even when only one bank exists.
-   Single static face and centered vector; no additional state or render work. */
+   Fixed hitbox; rear face and centered vector share one travel token. */
 html .app #armix-ribbon-commands.armix-ribbon>button.bank-arrow:is(#bankPrev,#bankNext):not([data-ribbon-hidden=true]){
  display:grid!important;place-items:center!important;position:relative!important;box-sizing:border-box!important;flex:0 0 28px!important;
  width:28px!important;min-width:28px!important;max-width:28px!important;height:28px!important;min-height:28px!important;max-height:28px!important;
@@ -125,7 +128,7 @@ html .app #armix-ribbon-commands.armix-ribbon #playerMini{background:transparent
 html .app #armix-ribbon-commands.armix-ribbon #playerMini #playerMiniExpand{min-width:0;overflow:hidden}
 html .app #armix-ribbon-commands.armix-ribbon #playerMini #playerMiniExpand:focus-visible{outline:1px solid #73d6e6;outline-offset:1px}
 /* Clear the slightly taller command strip in the desktop Player's default position. */
-@media(min-width:641px){html .app #arsonPlayer{top:86px}}
+@media(min-width:641px){html .app #arsonPlayer{top:calc(var(--armix-nav-height) + 46px)}}
 @media(max-width:1200px){.armix-ribbon-tab{flex-basis:112px}.armix-ribbon-player{gap:5px}.armix-ribbon-player #ribbonVolume{width:65px}html .app #armix-ribbon-commands.command-bar.armix-ribbon{gap:5px!important}}
 @media(max-width:760px){.armix-ribbon-tab{flex-basis:102px}.armix-ribbon-player{overflow-x:auto;scrollbar-width:thin}.armix-ribbon-player #ribbonSeek{flex:0 0 65px}.armix-ribbon-player .armix-ribbon-track{flex:0 0 115px}.armix-ribbon-player #ribbonVolume{width:55px}}
 
@@ -155,7 +158,7 @@ html .app #armix-ribbon-commands>#mixContext{border:0!important;background:trans
 html .app #armix-ribbon-commands #moreTools>.more-tools-panel{
  display:grid;grid-template-columns:minmax(0,1fr)!important;width:min(224px,calc((100vw - 32px)/2))!important;
  padding:4px!important;gap:1px!important;max-height:none!important;
- overflow:visible!important;background:#192b36!important;
+ overflow:visible!important;background:var(--armix-chassis)!important;background-size:100% 100%,256px 128px,100% 100%!important;
  border:1px solid #526977!important;border-radius:5px!important;
  box-shadow:0 5px 12px #0006!important;color:#dce9ef;
 }
@@ -169,7 +172,7 @@ html .app #armix-ribbon-commands #moreTools .armix-menu-flyout{
  width:min(244px,calc((100vw - 32px)/2));max-height:calc(100dvh - 56px);
  display:grid;grid-template-columns:minmax(0,1fr);gap:1px;padding:4px;
  overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
- border:1px solid #526977;border-radius:5px;background:#192b36;
+ border:1px solid #53575a;border-radius:5px;background:var(--armix-chassis);background-size:100% 100%,256px 128px,100% 100%;
  box-shadow:0 5px 12px #0006;color:#dce9ef;
 }
 html .app #armix-ribbon-commands #moreTools .armix-menu-flyout[hidden],
@@ -208,9 +211,12 @@ html .app #armix-ribbon-commands.command-bar>button.tool:not(.bank-arrow),html .
 html .app #armix-ribbon-commands.command-bar>:is(#addTrack,#ribbonMainMix){
  background:#78c8d514!important;border-color:#83c7d344!important;color:#b6edf6!important;border-radius:15px!important
 }
-html .app #armix-ribbon-commands.command-bar .toolbar-select{
- appearance:none!important;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m3 4 3 3 3-3' stroke='%239db5c2' fill='none' stroke-linecap='round'/%3E%3C/svg%3E")!important;
- background-position:right 8px center!important;background-repeat:no-repeat!important;padding:0 24px 0 10px!important;
+/* Center the painted stroke, not only the SVG viewport. The chevron's
+   symmetric y extents 4.5..7.5 center on y=6, including round caps. */
+html .app #armix-ribbon-commands.command-bar .toolbar-select,
+html .app #armix-ribbon-commands [data-ribbon-audio-summary] select[data-audio-value=buffer]{
+ appearance:none!important;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5' stroke='%239db5c2' stroke-width='1.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")!important;
+ background-position:right 8px center!important;background-size:12px 12px!important;background-origin:padding-box!important;background-repeat:no-repeat!important;padding:0 24px 0 10px!important;
  font:400 11px "Segoe UI",Arial,sans-serif!important;text-transform:none!important;
 }
 html .app #armix-ribbon-commands .strip-view-switch>button.tool{font-size:11px!important;text-transform:none!important}
@@ -220,7 +226,7 @@ html .app #armix-ribbon-commands .armix-ribbon-player button:focus-visible{outli
 @media(prefers-reduced-motion:reduce){html .app #armix-ribbon-commands .armix-ribbon-player button{transition:none}}
 
 /* Native command order and V6 outline glyphs; no label/handler replacement. */
-html .app #armix-ribbon-commands.armix-ribbon :is(#pluginsButton):not(:has(svg,img))::before{content:""!important;display:inline-block!important;position:static!important;width:14px!important;height:14px!important;flex:0 0 14px!important;background:currentColor!important;mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.5%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M8%203v5m8-5v5M6%208h12v4a6%206%200%200%201-6%206v4m0-4a6%206%200%200%201-6-6z%22%2F%3E%3C%2Fsvg%3E") center/contain no-repeat!important;opacity:.9;box-shadow:none!important;border:0!important;transform:none!important}
+html .app #armix-ribbon-commands.armix-ribbon :is(#pluginsButton):not(:has(svg,img))::before{content:""!important;display:inline-block!important;position:static!important;width:16px!important;height:16px!important;flex:0 0 16px!important;background:currentColor!important;mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22%23000%22%3E%3Cpath%20d%3D%22M5%2C19H18V14.4l1.13-0.55q0.4-0.2%200.64-0.55T20%2C12.5q0-0.43-0.24-0.79t-0.64-0.56L18%2C10.63V6H13.2L12.95%2C4.3q-0.08-0.55-0.49-0.92T11.5%2C3q-0.57%2C0-0.99%2C0.38T10.03%2C4.3L9.78%2C6H5V8.15q1.4%2C0.53%202.2%2C1.7Q8%2C11.02%208%2C12.5Q8%2C14%207.2%2C15.18T5%2C16.88V19Zm0%2C2q-0.85%2C0-1.42-0.57T3%2C19V15.2q1.2%2C0%202.1-0.76T6%2C12.5q0-1.15-0.9-1.9T3%2C9.8V6Q3%2C5.18%203.59%2C4.59T5%2C4H8.05Q8.23%2C2.72%209.2%2C1.86T11.5%2C1q1.3%2C0%202.28%2C0.86T14.95%2C4H18q0.82%2C0%201.41%2C0.59Q20%2C5.18%2020%2C6V9.35q0.9%2C0.45%201.45%2C1.3T22%2C12.5q0%2C1.02-0.55%2C1.88T20%2C15.65V19q0%2C0.85-0.59%2C1.43T18%2C21H5Zm7.5-8.5Z%22%2F%3E%3C%2Fsvg%3E") center/contain no-repeat!important;opacity:1;box-shadow:none!important;border:0!important;transform:none!important}
 html .app #armix-ribbon-commands.armix-ribbon :is(#sofToggle):not(:has(svg,img))::before{content:""!important;display:inline-block!important;position:static!important;width:14px!important;height:14px!important;flex:0 0 14px!important;background:currentColor!important;mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.5%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M5%203v18M12%203v18M19%203v18M3%209h4m3%207h4m3-9h4%22%2F%3E%3C%2Fsvg%3E") center/contain no-repeat!important;opacity:.9;box-shadow:none!important;border:0!important;transform:none!important}
 html .app #armix-ribbon-commands.armix-ribbon :is(#wireNavigatorToggle):not(:has(svg,img))::before{content:""!important;display:inline-block!important;position:static!important;width:14px!important;height:14px!important;flex:0 0 14px!important;background:currentColor!important;mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.5%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Ccircle%20cx%3D%225%22%20cy%3D%225%22%20r%3D%222%22%2F%3E%3Ccircle%20cx%3D%2219%22%20cy%3D%225%22%20r%3D%222%22%2F%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2219%22%20r%3D%222%22%2F%3E%3Cpath%20d%3D%22M5%207v4l7%204v2m7-10v4l-7%204%22%2F%3E%3C%2Fsvg%3E") center/contain no-repeat!important;opacity:.9;box-shadow:none!important;border:0!important;transform:none!important}
 html .app #armix-ribbon-commands.armix-ribbon :is(#wireMatrixToggle):not(:has(svg,img))::before{content:""!important;display:inline-block!important;position:static!important;width:14px!important;height:14px!important;flex:0 0 14px!important;background:currentColor!important;mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.5%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Crect%20x%3D%223%22%20y%3D%223%22%20width%3D%2218%22%20height%3D%2218%22%20rx%3D%222%22%2F%3E%3Cpath%20d%3D%22M3%209h18M3%2015h18M9%203v18M15%203v18%22%2F%3E%3C%2Fsvg%3E") center/contain no-repeat!important;opacity:.9;box-shadow:none!important;border:0!important;transform:none!important}
@@ -231,16 +237,19 @@ html .app #armix-ribbon-commands.armix-ribbon :is(#clearCue):not(:has(svg,img)):
 html .app #armix-ribbon-commands.armix-ribbon :is(#ribbonMainMix):not(:has(svg,img))::before{content:""!important;display:inline-block!important;position:static!important;width:14px!important;height:14px!important;flex:0 0 14px!important;background:currentColor!important;mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.5%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpath%20d%3D%22M5%203v18M12%203v18M19%203v18M3%209h4m3%207h4m3-9h4%22%2F%3E%3C%2Fsvg%3E") center/contain no-repeat!important;opacity:.9;box-shadow:none!important;border:0!important;transform:none!important}
 html .app #armix-ribbon-commands.armix-ribbon :is([data-native-emergency-output]):not(:has(svg,img))::before{content:""!important;display:inline-block!important;position:static!important;width:14px!important;height:14px!important;flex:0 0 14px!important;background:currentColor!important;mask:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22black%22%20stroke-width%3D%221.5%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Ccircle%20cx%3D%2212%22%20cy%3D%2212%22%20r%3D%229%22%2F%3E%3Cpath%20d%3D%22M12%207v6m0%204h.01%22%2F%3E%3C%2Fsvg%3E") center/contain no-repeat!important;opacity:.9;box-shadow:none!important;border:0!important;transform:none!important}
 html .app #armix-ribbon-commands.armix-ribbon>.tool:not(.bank-arrow){justify-content:center!important}
-html .app #armix-ribbon-commands.armix-ribbon :is(.strip-view-switch,#sofToggle,#addTrack){position:relative}
-html .app #armix-ribbon-commands.armix-ribbon[data-ribbon-tab=mixer] :is(.strip-view-switch,#sofToggle,#addTrack)::after{content:""!important;display:block!important;position:absolute!important;left:-5px!important;top:4px!important;bottom:4px!important;width:1px!important;height:auto!important;background:#7f9ba74d!important;border:0!important;box-shadow:none!important;pointer-events:none}
+html .app #armix-ribbon-commands.armix-ribbon .strip-view-switch{position:relative}
+html .app #armix-ribbon-commands.armix-ribbon[data-ribbon-tab=mixer] .strip-view-switch::after{content:""!important;display:block!important;position:absolute!important;left:-5px!important;top:4px!important;bottom:4px!important;width:1px!important;height:auto!important;background:#7f9ba74d!important;border:0!important;box-shadow:none!important;pointer-events:none}
 html .app #armix-ribbon-commands.armix-ribbon #addTrack{margin-left:0!important}
 html .app #armix-ribbon-commands.armix-ribbon #mixContext{margin-left:auto!important;flex:none}
-@media(max-width:1200px){html .app #armix-ribbon-commands.armix-ribbon[data-ribbon-tab=mixer] :is(.strip-view-switch,#sofToggle,#addTrack)::after{display:none!important}html .app #armix-ribbon-commands.command-bar>button.tool:not(.bank-arrow){padding-inline:7px!important}}
+@media(max-width:1200px){html .app #armix-ribbon-commands.armix-ribbon[data-ribbon-tab=mixer] .strip-view-switch::after{display:none!important}html .app #armix-ribbon-commands.command-bar>button.tool:not(.bank-arrow){padding-inline:7px!important}}
 
+/* Two static separators replace the former key ::after dividers. The two
+   negative margins offset the extra flex gap; no added ribbon width. */
+html .app #armix-ribbon-commands.command-bar.armix-ribbon>.armix-crystal-divider{display:none!important;flex:0 0 1px;width:1px;height:19px;margin-inline:-4.5px;align-self:center;background:#7f9ba74d;pointer-events:none}
+@media(min-width:1201px){html .app #armix-ribbon-commands.command-bar.armix-ribbon[data-ribbon-tab=mixer]>.armix-crystal-divider:has(+ button:not([hidden]):not([data-ribbon-hidden=true])){display:block!important}}
 /* Golden local V6 spacing, shared quick navigation and stop-only safety shortcut. */
-html .app .window-title.armix-ribbon-nav{background:linear-gradient(#374d5e,#233541 94%)!important}
 .armix-ribbon-tab{letter-spacing:0!important;text-transform:none!important}
-.armix-ribbon-nav-tools{display:flex;align-items:center;justify-content:flex-end;flex:none;gap:8px;padding:0 6px 0 10px;background:#1b2b35;font:400 10px "Segoe UI",Arial,sans-serif;color:#9bb6c2;letter-spacing:0}
+.armix-ribbon-nav-tools{display:flex;align-items:center;justify-content:flex-end;flex:none;gap:8px;padding:0 0 0 10px;background:transparent;font:400 10px "Segoe UI",Arial,sans-serif;color:#9bb6c2;letter-spacing:0}
 .armix-ribbon-nav-status{display:flex;align-items:center;gap:6px;white-space:nowrap}
 .armix-ribbon-nav-status::before{content:"";width:6px;height:6px;border-radius:50%;background:#7594a2}
 .armix-ribbon-nav-status.is-playing::before{background:#6fba9d}
@@ -260,19 +269,28 @@ html .app #armix-ribbon-commands.armix-ribbon>[data-ribbon-audio-summary]{displa
 .armix-ribbon-audio-label{color:#9bb1be;font-size:10px;white-space:nowrap}
 .armix-ribbon-audio-value{background:#0d202a66;border:1px solid #83a6b42e;border-radius:14px;padding:5px 10px;color:#d2e2e9;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:13px}
 .armix-ribbon-audio-value[data-audio-value=output]{min-width:80px;max-width:200px}
+html .app [data-armix-attention="review"]:not(:focus-visible){outline:1px solid #e4b664!important;outline-offset:-2px}
+html .app [data-armix-attention="fault"]:not(:focus-visible){outline:1px solid #ff6262!important;outline-offset:-2px}
+.armix-playback-attention{font-size:10px;color:#f0c87e;line-height:1.25}
+.armix-playback-attention[hidden]{display:none}
 html .app #armix-ribbon-commands.armix-ribbon>[data-ribbon-audio-summary][data-ribbon-hidden=true]{display:none!important}
 html .app #armix-ribbon-commands .armix-ribbon-scene button{letter-spacing:0!important;text-transform:none!important}
-@media(max-width:1100px){.armix-ribbon-nav-status{display:none}.armix-ribbon-nav-tools{padding-inline:4px}.armix-ribbon-audio-value[data-audio-value=output]{max-width:130px}}
+@media(max-width:1100px){.armix-ribbon-nav-status{display:none}.armix-ribbon-nav-tools{padding-inline:4px 0}.armix-ribbon-audio-value[data-audio-value=output]{max-width:130px}}
 @media(max-width:650px){html .app #armix-ribbon-commands.armix-ribbon>[data-ribbon-audio-summary]{overflow-x:auto;scrollbar-width:thin}.armix-ribbon-audio-label,.armix-ribbon-audio-value{flex:none}}
 
-/* V6 approved local right-hand cluster: 34 x 32px, 13px thin glyphs.
+/* Edge-to-edge right-hand cluster: 34 x 32px, 16px glyphs.
+   Mac-inspired semantic feedback, Windows placement and native ACK unchanged.
    No separate web titlebar and no simulated desktop actions. */
-.armix-ribbon-window-controls{display:flex;align-items:stretch;flex:none;position:relative;z-index:10;padding-left:4px;border-left:1px solid #405561;background:#1b2b35;box-sizing:border-box}
-.armix-ribbon-window-controls button{display:grid;place-items:center;width:34px;height:var(--armix-tab-height);min-width:0;padding:0;border:0;border-radius:0;background:transparent;color:#c3d5df;transition:background .1s ease;cursor:pointer}
-.armix-ribbon-window-controls button svg{width:13px;height:13px;stroke-width:1.5;pointer-events:none}
-.armix-ribbon-window-controls button:hover:enabled{background:#405866;color:#fff}
-.armix-ribbon-window-controls button:active:enabled{background:#263d49}
-.armix-ribbon-window-controls #ribbonWinClose:hover:enabled{background:#b44248;color:#fff}
+.armix-ribbon-window-controls{display:flex;align-items:stretch;flex:none;position:relative;z-index:10;margin-left:8px;padding-left:0;border-left:1px solid #405561;background:transparent;box-sizing:border-box}
+.armix-ribbon-window-controls button{display:grid;place-items:center;width:34px;height:var(--armix-tab-height);min-width:0;padding:0;border:0;border-radius:0;background:transparent;color:#c3d5df;transition:none!important;cursor:pointer}
+.armix-ribbon-window-controls button svg{width:16px;height:16px;stroke-width:1.5;pointer-events:none}
+/* Quiet at rest; semantic hover and a stronger tactile pressed state.
+   No transform/reflow, no generic hover rule overriding the role. */
+.armix-ribbon-window-controls #ribbonWinMin{--caption-hover:#705425;--caption-hover-ink:#fff2c9;--caption-press:#efbf52;--caption-press-ink:#362509;--caption-edge:#c99b42}
+.armix-ribbon-window-controls #ribbonWinMax{--caption-hover:#285d43;--caption-hover-ink:#d8ffe7;--caption-press:#36c66e;--caption-press-ink:#10341f;--caption-edge:#68cc91}
+.armix-ribbon-window-controls #ribbonWinClose{--caption-hover:#b44248;--caption-hover-ink:#fff;--caption-press:#ef3e50;--caption-press-ink:#31090e;--caption-edge:#ff8994}
+.armix-ribbon-window-controls button:hover:enabled{background-color:var(--caption-hover);color:var(--caption-hover-ink);box-shadow:inset 0 1px var(--caption-edge)}
+.armix-ribbon-window-controls button:active:enabled{background-color:var(--caption-press);color:var(--caption-press-ink);box-shadow:inset 0 1px #0008,inset 0 -1px var(--caption-edge)}
 .armix-ribbon-window-controls button:focus-visible{outline:1px solid #73d6e6;outline-offset:-3px}
 .armix-ribbon-window-controls button:disabled{cursor:default;opacity:.65}
 .armix-ribbon-nav-tools{height:var(--armix-tab-height);align-self:flex-start}
@@ -293,10 +311,10 @@ html .app #armix-ribbon-commands.armix-ribbon>#mixContext::before{content:"";dis
  }
  html:not(.armix-native-desktop) .app #armix-ribbon-commands.command-bar.armix-ribbon::-webkit-scrollbar{display:none}
  html:not(.armix-native-desktop) .app #armix-ribbon-commands.armix-ribbon>#moreTools{
-   position:fixed!important;top:5px!important;left:8px!important;
+   position:fixed!important;top:0!important;left:0!important;
  }
  html:not(.armix-native-desktop) .app #armix-ribbon-commands.armix-ribbon>#moreTools>.more-tools-panel{
-   position:fixed!important;top:40px!important;left:8px!important;right:auto!important;
+   position:fixed!important;top:var(--armix-nav-height)!important;left:8px!important;right:auto!important;
  }
  /* The public browser cannot operate native window captions; reclaim their
     narrow-screen space for the real workflow tab scroller. */
@@ -304,3 +322,116 @@ html .app #armix-ribbon-commands.armix-ribbon>#mixContext::before{content:"";dis
 }
 
 html .app #armix-ribbon-commands [data-ribbon-audio-summary] select[data-audio-value=buffer]{background:#172d38;color:#e0edf3;border:1px solid #577686;border-radius:3px;font:inherit;padding:2px 5px;max-width:115px;min-width:76px}
+
+/* Rounded Flat Crystal: capsule silhouette, planar face and polished rim.
+   Two nested edge treatments (directional outer rim, hard inner seal) and
+   a 2px glass sidewall plus 1px contact edge. No front film, blur or motion.
+   Press travels 2px with its ink while the native interactive box stays put. */
+html .app #armix-ribbon-commands.command-bar.armix-ribbon{
+ /* Semantic ink is shared across all crystal command states. */
+ --ribbon-active-ink:#64e8ff;--ribbon-fx-ink:#73f5ad;
+ --ribbon-press-travel:2px;
+ --ribbon-glass-coat:linear-gradient(180deg,#c3e8fa0b,#040c140d);
+ --ribbon-glass-hover-coat:linear-gradient(180deg,#d2f0ff16,#a4d6ec06);
+ --ribbon-glass-press-coat:linear-gradient(180deg,#040d1838,#79b8d10d);
+ --ribbon-glass-rim:linear-gradient(155deg,#f0fbff 0%,#b2cbd8 17%,#658695 32%,#3d5867 54%,#6b8c9d 77%,#c6e4ef 100%);
+ --ribbon-glass-shadow:inset 0 1px #e2f4ff30,0 1px #668492,0 2px #344c5b,0 3px #05090d;
+ --ribbon-glass-press-shadow:inset 0 1px #07141ccc,0 1px #344c5b;
+}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency),
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button{
+ --glass-fill:#172a34;--glass-ink:#f4faff;--glass-rim:var(--ribbon-glass-rim);
+ --glass-plane:var(--glass-fill);--glass-side:#7899a9;--glass-side-dark:#344c5b;
+ --glass-travel:0px;--glass-pad:2px;
+ --glass-seal:#9ab9cb25;--glass-edge-light:#e8f8ff60;
+ --glass-face:linear-gradient(var(--glass-plane),var(--glass-plane));
+ --glass-shadow:inset 0 1px var(--glass-edge-light),inset 0 0 0 1px var(--glass-seal),0 1px var(--glass-side),0 2px var(--glass-side-dark),0 3px #05090d;
+ /* Fixed semantic button. Equal total vertical padding moves raw text,
+    SVG and inline mask glyphs together; the rear pseudo is the moving face. */
+ position:relative!important;isolation:isolate;box-sizing:border-box!important;
+ overflow:visible!important;background:transparent!important;box-shadow:none!important;
+ border:1px solid transparent!important;border-radius:15px!important;
+ padding-top:calc(var(--glass-pad) + var(--glass-travel))!important;
+ padding-bottom:calc(var(--glass-pad) - var(--glass-travel))!important;
+ color:var(--glass-ink)!important;text-shadow:none!important;
+ filter:none!important;backdrop-filter:none!important;animation:none!important;transition:none!important;
+ cursor:pointer;
+}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button{--glass-pad:5px}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency)::after,
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button::after{
+ content:""!important;display:block!important;position:absolute!important;
+ inset:calc(-1px + var(--glass-travel)) -1px calc(-1px - var(--glass-travel)) -1px!important;
+ width:auto!important;height:auto!important;pointer-events:none!important;z-index:-1;
+ border:1px solid transparent!important;border-radius:inherit!important;box-sizing:border-box;
+ background:var(--glass-face) padding-box,var(--glass-rim) border-box!important;
+ box-shadow:var(--glass-shadow)!important;filter:none!important;transition:none!important;animation:none!important;
+}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):is(.active,[aria-pressed=true],[aria-expanded=true]),
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:is(.active,[aria-pressed=true],[aria-expanded=true]){--glass-fill:#153c49;--glass-rim:linear-gradient(150deg,#c2f6ff,#63bbcf 45%,#307487 72%,#86d8e5);--glass-ink:var(--ribbon-active-ink);--glass-side:#65adbf;--glass-side-dark:#275664;--glass-seal:#96d9e52b;--glass-edge-light:#d5f9ff70;}
+
+html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):is(#addTrack,#ribbonMainMix,#playerToggle){--glass-fill:#1d3340;--glass-rim:linear-gradient(155deg,#bedfe9,#628fa2 48%,#345c6e 72%,#80b3c3)}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency)#globalFxToggle[aria-pressed=true]{--glass-fill:#193c2f;--glass-rim:linear-gradient(155deg,#c0ecd3,#69a98b 45%,#335e4b 72%,#83bba0);--glass-ink:var(--ribbon-fx-ink);--glass-side:#6eaa90;--glass-side-dark:#2d5544;--glass-seal:#b8eed12b;--glass-edge-light:#daf8e870}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):hover:not(:disabled),
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:hover:not(:disabled){--glass-plane:color-mix(in srgb,var(--glass-fill),#b8e2f6 7%);--glass-edge-light:#f4fcffb0;--glass-shadow:inset 0 1px var(--glass-edge-light),inset 0 0 0 1px var(--glass-seal),0 1px color-mix(in srgb,var(--glass-side),#e0f6ff 25%),0 2px var(--glass-side-dark),0 3px #05090d;}
+
+html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):active:not(:disabled),
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:active:not(:disabled){--glass-travel:var(--ribbon-press-travel);--glass-plane:color-mix(in srgb,var(--glass-fill),#040d18 24%);--glass-shadow:inset 0 1px #07141ccc,inset 0 0 0 1px var(--glass-seal),0 1px var(--glass-side-dark);}
+
+html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):focus-visible,
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:focus-visible{outline:2px solid #9de6f3!important;outline-offset:-3px!important;}
+
+html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):disabled,
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:disabled{opacity:.48!important;cursor:default;--glass-shadow:inset 0 1px #d3e8f414,0 1px var(--glass-side-dark);}
+
+/* Bank chevrons use the same travel as command keys. Only the face and
+   SVG move; the semantic 28px button, focus ring and hitbox remain fixed. */
+html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.bank-arrow:is(#bankPrev,#bankNext):not([data-ribbon-hidden=true]){
+ --glass-travel:0px;--bank-face:#233e4c;--bank-rim:#557585;
+ --bank-coat:var(--ribbon-glass-coat);--bank-shadow:var(--ribbon-glass-shadow);
+ isolation:isolate;overflow:visible!important;background:transparent!important;
+ border-color:transparent!important;box-shadow:none!important;
+}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.bank-arrow:is(#bankPrev,#bankNext):not([data-ribbon-hidden=true])::after{
+ content:""!important;display:block!important;position:absolute!important;
+ inset:calc(-1px + var(--glass-travel)) -1px calc(-1px - var(--glass-travel)) -1px!important;
+ width:auto!important;height:auto!important;box-sizing:border-box;border-radius:inherit!important;
+ background:var(--bank-coat),var(--bank-face)!important;border:1px solid var(--bank-rim)!important;
+ box-shadow:var(--bank-shadow)!important;pointer-events:none!important;z-index:-1;
+ filter:none!important;animation:none!important;transition:none!important;
+}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.bank-arrow:is(#bankPrev,#bankNext):not([data-ribbon-hidden=true])>svg{
+ inset:var(--glass-travel) 0 calc(-1 * var(--glass-travel)) 0!important;
+ transition:none!important;animation:none!important;
+}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.bank-arrow:is(#bankPrev,#bankNext):not([data-ribbon-hidden=true]):hover:not(:disabled){--bank-face:#315363;--bank-rim:#80b6c7;--bank-coat:var(--ribbon-glass-hover-coat)}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.bank-arrow:is(#bankPrev,#bankNext):not([data-ribbon-hidden=true]):active:not(:disabled){--glass-travel:var(--ribbon-press-travel);--bank-face:#416776;--bank-rim:#9ad8e4;--bank-coat:var(--ribbon-glass-press-coat);--bank-shadow:var(--ribbon-glass-press-shadow)}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.bank-arrow:is(#bankPrev,#bankNext):not([data-ribbon-hidden=true]):disabled{--bank-face:#1b2e39;--bank-rim:#405a67;--bank-shadow:inset 0 1px #c0d9e218}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .strip-view-switch>button.tool[aria-pressed=true]{background-color:#284957!important;color:var(--ribbon-active-ink)!important;background-image:var(--ribbon-glass-coat)!important;box-shadow:inset 0 1px #e2f4ff30,0 1px #344c5b!important}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .strip-view-switch>button.tool:hover:not(:disabled){background-image:var(--ribbon-glass-hover-coat)!important}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .strip-view-switch>button.tool:active:not(:disabled){background-image:var(--ribbon-glass-press-coat)!important;box-shadow:var(--ribbon-glass-press-shadow)!important}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .strip-view-switch{background-image:linear-gradient(180deg,#1a2933,#101c24)!important;box-shadow:inset 0 1px #d4e7f229,0 1px #0008!important}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .toolbar-select{background-color:#192a34!important;border-color:#597787!important;box-shadow:inset 0 1px #d6efff29,0 1px #668492,0 2px #344c5b,0 3px #05090d!important}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .toolbar-select:hover:not(:disabled){border-color:#9cc9da!important}
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .toolbar-select:focus-visible{outline:2px solid #9de6f3!important;outline-offset:-2px!important}
+/* Keep active Player option glyphs colored through hover/press too. */
+html .app #armix-ribbon-commands.armix-ribbon .armix-ribbon-options button[aria-pressed=true]{color:var(--ribbon-active-ink)!important;background:linear-gradient(165deg,#235362,#153b49)!important}
+ /* These compact controls share the same no-effect interaction budget. */
+html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.bank-arrow:is(#bankPrev,#bankNext):not([data-ribbon-hidden=true]),
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .strip-view-switch>button.tool,
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .toolbar-select{
+ filter:none!important;backdrop-filter:none!important;transition:none!important;animation:none!important;
+}
+@media(prefers-reduced-motion:reduce){
+ html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency),html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button{transition:none!important}
+}
+@media(forced-colors:active){
+ html .app #armix-ribbon-commands.command-bar .toolbar-select,
+ html .app #armix-ribbon-commands [data-ribbon-audio-summary] select[data-audio-value=buffer]{appearance:auto!important;background-image:none!important;padding-inline-end:4px!important}
+ html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.bank-arrow:is(#bankPrev,#bankNext):not([data-ribbon-hidden=true])::after{display:none!important}
+ html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.bank-arrow:is(#bankPrev,#bankNext):not([data-ribbon-hidden=true]):active:not(:disabled){--glass-travel:0px}
+ html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency)::after,
+html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button::after{display:none!important}
+ html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency),html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button,html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.bank-arrow:is(#bankPrev,#bankNext):not([data-ribbon-hidden=true]),html .app #armix-ribbon-commands.command-bar.armix-ribbon .strip-view-switch>button.tool,html .app #armix-ribbon-commands.command-bar.armix-ribbon .toolbar-select{background:ButtonFace!important;color:ButtonText!important;border:1px solid ButtonText!important;box-shadow:none!important}
+ html .app #armix-ribbon-commands.command-bar.armix-ribbon>button.tool:not(.bank-arrow):not(#mixContext):not(#ribbonEmergency):is(.active,[aria-pressed=true],[aria-expanded=true]),html .app #armix-ribbon-commands.command-bar.armix-ribbon .strip-view-switch>button.tool[aria-pressed=true],html .app #armix-ribbon-commands.command-bar.armix-ribbon .armix-ribbon-scene>button:is(.active,[aria-pressed=true],[aria-expanded=true]),html .app #armix-ribbon-commands.armix-ribbon .armix-ribbon-options button[aria-pressed=true]{background:Highlight!important;color:HighlightText!important}
+}

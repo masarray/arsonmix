@@ -52,6 +52,40 @@ static void verifyTransactionOutcomes() {
     assert(result.state==Outcome::recoveryRequired && result.error==binding.error &&
            bindCalls==3 && rollbackCalls==2);
 
+    // Reproduce switching from a playing mixer to an opened, verified
+    // multi-output interface whose MAIN pair has not yet been selected.
+    using Mode=Coordinator::BindingMode;
+    const juce::String missingMain="NEEDS_REMAP: saved MAIN pair unavailable on the active playback pins";
+    assert(Coordinator::retainDeviceForRemap(Mode::verifiedDeviceApply,true,true,true,missingMain));
+    assert(Coordinator::retainDeviceForRemap(Mode::verifiedMainPinApply,true,true,true,
+        "NEEDS_REMAP: MAIN does not match the verified playback pair"));
+    assert(Coordinator::retainDeviceForRemap(Mode::verifiedDeviceApply,true,true,true,
+        "NEEDS_REMAP: logical MAIN/MONITOR or conflicting output references"));
+    assert(Coordinator::retainDeviceForRemap(Mode::verifiedMainPinApply,true,true,true,
+        "NEEDS_REMAP: explicit logical MAIN pair is reserved"));
+    assert(!Coordinator::retainDeviceForRemap(Mode::exact,true,true,true,missingMain));
+    assert(!Coordinator::retainDeviceForRemap(Mode::verifiedDeviceApply,false,true,true,missingMain));
+    assert(!Coordinator::retainDeviceForRemap(Mode::verifiedDeviceApply,true,false,true,missingMain));
+    assert(!Coordinator::retainDeviceForRemap(Mode::verifiedDeviceApply,true,true,true,"FX_PREPARE_FAILED: vendor"));
+    assert(!Coordinator::retainDeviceForRemap(Mode::verifiedDeviceApply,true,true,true,
+        "NEEDS_REMAP: driver changed during named pin inspection"));
+    binding={missingMain,Coordinator::retainDeviceForRemap(
+        Mode::verifiedDeviceApply,true,true,true,missingMain),false};
+    const auto beforeRollback=rollbackCalls;
+    result=Coordinator::complete({},false,bind,rollback);
+    assert(result.state==Outcome::needsRemap && rollbackCalls==beforeRollback &&
+           !result.canReusePins && result.error==missingMain);
+
+    // A verified driver with deferred mixer preparation is not accepted,
+    // and must not run synchronous rollback while its worker owns staging.
+    binding={{},false,false,true};
+    const auto beforeDeferredRollback=rollbackCalls;
+    result=Coordinator::complete({},false,bind,rollback);
+    assert(result.state==Outcome::deferred && rollbackCalls==beforeDeferredRollback);
+    binding={"Worker staging rejected",false,false,true};
+    result=Coordinator::complete({},false,bind,rollback);
+    assert(result.state==Outcome::recoveryRequired && rollbackCalls==beforeDeferredRollback+1);
+
     juce::BigInteger selected;
     selected.setBit(0);
     selected.setBit(1);
@@ -327,6 +361,42 @@ int main() {
     rollback.open=false;
     assert(!Coordinator::matchesRollback(candidate,"ASIO",
         rollback.inputNames,rollback.outputNames,rollback));
+
+    // Selecting an already-open pair must not trigger ASIO close/open.
+    Coordinator::ApplyPlan mapping;
+    mapping.requested=request;
+    mapping.before=candidate;
+    mapping.candidate=candidate;
+    mapping.previousBackend="ASIO";
+    mapping.recovery=armix::device::AudioSetupRecoveryPolicy::select(true,true,true,true);
+    assert(mapping.recovery.recreateDevice);
+    assert(Coordinator::isMappingOnly(mapping));
+    mapping.requested.rate=0.;mapping.requested.block=0.;
+    assert(Coordinator::isMappingOnly(mapping));
+    mapping.requested.rate=44100.;
+    assert(!Coordinator::isMappingOnly(mapping));
+    mapping.requested.rate=48000.;
+    mapping.candidate.outputChannels.clearBit(1);
+    mapping.candidate.outputChannels.setBit(3);
+    assert(!Coordinator::isMappingOnly(mapping));
+    mapping.candidate=candidate;
+    mapping.requested.assignMain=false;
+    assert(!Coordinator::isMappingOnly(mapping));
+    mapping.requested.block=256.;
+    assert(Coordinator::isUnchangedLiveSelection(mapping));
+    mapping.requested.block=0.;
+    assert(!Coordinator::isUnchangedLiveSelection(mapping)); // AUTO is not a no-op
+    mapping.requested.block=256.;
+    mapping.requested.confirmRetainedPinMapping=true;
+    assert(!Coordinator::isUnchangedLiveSelection(mapping));
+    mapping.requested.confirmRetainedPinMapping=false;
+    mapping.candidate.outputChannels.setBit(3);
+    assert(!Coordinator::isUnchangedLiveSelection(mapping));
+    mapping.candidate=candidate;
+    assert(Coordinator::isUnchangedLiveSelection(mapping));
+    mapping.requested.assignMain=true;
+    mapping.recovery=armix::device::AudioSetupRecoveryPolicy::select(true,false,true,true);
+    assert(!Coordinator::isMappingOnly(mapping));
 
     // M2c accepted session/rebind policy must be independent of a device
     // dialog, DSP and any filesystem writes. Rejections never clear .smix.

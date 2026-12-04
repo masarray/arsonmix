@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include <atomic>
 #include "AntiNoizCore.h"
 #include "../FxSpsc.h"
 #include <cstdint>
@@ -9,7 +10,7 @@ namespace armix::builtin_fx::anti_noiz {
 class Control final {
 public:
     enum class Kind { settings, learn, clearProfile, audition };
-    struct Command { std::uint64_t id=0; Kind kind=Kind::settings; Core::Settings settings{}; };
+    struct Command { std::uint64_t id=0; Kind kind=Kind::settings; Core::Settings settings{}; const std::atomic<uint64_t>* fence=nullptr;uint64_t generation=0; };
     struct Snapshot {
         Core::Settings settings{};
         bool profile=false, learning=false;
@@ -31,7 +32,7 @@ public:
     }
     bool submit(Command c) noexcept {
         if(c.id==0||!commands_.canPush())return false;
-        Packet packet{c.id,c.kind,{}};
+        Packet packet{c.id,c.kind,{},c.fence,c.generation};
         if(c.kind==Kind::settings)packet.prepared=Core::prepareSettings(c.settings);
         // Invalid settings still get an AUDIO-owned negative ACK, as before.
         return commands_.push(packet);
@@ -42,7 +43,7 @@ public:
         Packet c;
         if(!core_.ready()||!done_.canPush()||!commands_.pop(c))return;
         bool ok=false;
-        if(c.kind==Kind::settings)ok=core_.applySettings(c.prepared);
+        if(c.kind==Kind::settings&&(!c.fence||c.fence->load(std::memory_order_acquire)==c.generation))ok=core_.applySettings(c.prepared);
         if(c.kind==Kind::learn&&core_.settings().enabled&&core_.effectiveMode()!=Core::Mode::Music)
             ok=core_.beginLearn();
         if(c.kind==Kind::clearProfile)ok=core_.clearProfile();
@@ -79,7 +80,7 @@ public:
         if(!core_.ready()||!done_.canPush()||!commands_.pop(c))return;
         // Same ordered ACK and prepared settings as consume(); only Learn
         // authority differs. No mutation of the user's durable Power.
-        const bool ok=c.kind==Kind::settings&&core_.applySettings(c.prepared);
+        const bool ok=c.kind==Kind::settings&&(!c.fence||c.fence->load(std::memory_order_acquire)==c.generation)&&core_.applySettings(c.prepared);
         (void)done_.push({c.id,ok,snapshot()});
     }
     void processNativeAudio(float* l,float* r,int n,bool dry) noexcept {
@@ -89,6 +90,7 @@ private:
     struct Packet {
         std::uint64_t id=0;Kind kind=Kind::settings;
         Core::PreparedSettings prepared{};
+        const std::atomic<uint64_t>* fence=nullptr;uint64_t generation=0;
     };
     static_assert(std::atomic<std::uint32_t>::is_always_lock_free,
                   "Anti Noiz audio queues require lock-free indices");

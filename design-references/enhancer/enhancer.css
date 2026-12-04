@@ -73,14 +73,14 @@ button:focus-visible,select:focus-visible{outline:1px solid #85d6ff}
 
 @media(max-width:420px){.face{grid-template-columns:105px minmax(0,1fr) 96px;gap:8px;padding:17px 10px}.tube-module{padding-right:4px}.tube-pair{height:110px}.tone .dial{--diameter:59px}.foot{gap:5px;padding:0 10px}.switch,.bypass{padding:6px 7px}.signature-wordmark{height:36px}.head{padding:0 10px}}
 
-.header-actions{display:flex;justify-self:end;flex:0 0 auto;width:60px;justify-content:flex-end;align-items:center;gap:10px;min-width:0}.header-actions .armix-builtin-fx-close{margin-inline-start:0!important}.header-actions .mark{margin-right:3px;white-space:nowrap;letter-spacing:.06em;font-weight:650}
+.header-actions{justify-self:end}.header-actions .mark{margin-right:3px;white-space:nowrap;letter-spacing:.06em;font-weight:650}
 .foot-caption{font-size:8px;letter-spacing:.05em;white-space:nowrap;color:#a6a49a;font-weight:650}
 .unit[hidden],#closed-preview[hidden]{display:none!important}
 #closed-preview{display:flex;gap:15px;align-items:center;justify-content:center;padding:14px;color:#c5c9c9;font-size:12px}
 #reopen{background:#1f353f;border:1px solid #557d8e;border-radius:4px;padding:6px 10px}
 .unit[data-enabled=false] .tube-state i{background:#48433a;box-shadow:none}
 @media(max-width:890px){.header-actions .mark{display:none}}
-@media(max-width:420px){.foot-caption{font-size:7px;letter-spacing:0}.foot{grid-template-columns:1fr 1fr 1fr}.preset{grid-template-columns:18px minmax(0,1fr) 18px}.preset select{font-size:10px}.preset button{font-size:18px}.header-actions{gap:10px}}
+@media(max-width:420px){.foot-caption{font-size:7px;letter-spacing:0}.foot{grid-template-columns:1fr 1fr 1fr}.preset{grid-template-columns:18px minmax(0,1fr) 18px}.preset select{font-size:10px}.preset button{font-size:18px}}
 
 /* One physical centerline for the instrument row. Tube and rotary centers
    share a fixed 132px row; display and engraving are independent rows. */

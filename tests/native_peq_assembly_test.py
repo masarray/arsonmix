@@ -70,42 +70,34 @@ class NativeParametricEqIntegration(unittest.TestCase):
         css=(ROOT/"site/preview-v2/assets/mixer-fx-rack.css").read_text("utf-8")
         self.assertIn(".mx-peq[hidden]{display:none}",css)
         self.assertIn(".mx-sonku[hidden]{display:none!important}",css)
-        self.assertIn(".mx-sonku .sk-listener-art",css)
-        png=(ROOT/"site/preview-v2/assets/sonku-listener-top.png").read_bytes()
-        self.assertEqual(png[:8],bytes([137,80,78,71,13,10,26,10]))
-        self.assertLess(len(png),256*1024)
+        self.assertIn("#mxNativeSonKu .sk-listener-art",css)
         self.assertNotIn("mixer-native-sonku.css",self.assembled)
         sonku=(ROOT/"site/preview-v2/assets/mixer-native-sonku.js").read_text("utf-8")
-        # SonKu now paints the actual rear/top-view PNG with the listener
-        # facing FRONT at the top of the room, not the prior top-view face.
-        self.assertIn('id="skListenerArt"',sonku)
-        self.assertIn('href="assets/sonku-listener-top.png"',sonku)
-        self.assertIn('data-orientation="front-up-rear"',sonku)
-        self.assertIn('id="skFarSources"',sonku)
-        self.assertIn('id="skNearSources"',sonku)
-        self.assertIn('id="skOrbitRail"',sonku)
-        self.assertIn('mask="url(#skRailOcclusion)"',sonku)
-        self.assertNotIn('href="#skOrbitRail"',sonku)
-        self.assertIn('mixer-gain-knob-brushed-steel.png',css)
-        self.assertNotIn('id="skFarArc"',sonku)
-        self.assertNotIn('id="skNearArc"',sonku)
-        self.assertIn('x="103" y="90" width="194" height="202"',sonku)
-        self.assertNotIn('id="skRearSources"',sonku)
-        self.assertNotIn('id="skFrontSources"',sonku)
-        self.assertIn('const speakerNodes=',sonku)
-        self.assertIn('const depthLayers=',sonku)
-        self.assertNotIn('id="skCrown"',sonku)
-        self.assertNotIn('id="skBackSuit"',sonku)
-        # Pin the owner-approved independently rendered rear-view raster, not a palette conversion
-        # back to the low-color asset or a substitute vector silhouette.
         import hashlib
-        header=f"blob {len(png)}\0".encode("ascii")
-        self.assertEqual(hashlib.sha1(header+png).hexdigest(),
-            "31de77d1126d318d81ff43297d97adb2187bccfa")
-        self.assertEqual(png[16:24],bytes([0,0,2,0,0,0,2,0]))
-        self.assertEqual(png[24:26],bytes([8,6])) # 8-bit true-color RGBA
-        self.assertEqual(png[12:16],b"IHDR")
-        self.assertIn("FRONT</text>",sonku)
+        pins={
+            "brushed-graphite.jpg":"a5400c767444b44ee2ce9e5683be59dfc46d14b7",
+            "fastener.svg":"97685d0770e94e7db2187d66e5425b4bb4d60b2c",
+            "PAN-SLIDER.png":"f9f9699de7fb312b282553d138701017546775bf",
+            "room-3d.png":"9407b19ace271883e87b8746ce2a3aa6d8a3cd76",
+            "listener-preview.png":"039becc58b034553bbfac22a942cc928f309523a",
+            "speaker-approved.png":"9311055a21e2fc48cb4dcc734e569337842661e6",
+            "knob.png":"7bae3ba396c9c952d7e549e7236bf4ece257d147",
+        }
+        for name,expected in pins.items():
+            data=(ROOT/"site/preview-v2/assets"/("sonku-v12-"+name)).read_bytes()
+            self.assertEqual(hashlib.sha1(f"blob {len(data)}\0".encode("ascii")+data).hexdigest(),expected,name)
+        self.assertIn('src="assets/sonku-v12-listener-preview.png"',sonku)
+        self.assertIn('data-orientation="front-up-rear"',sonku)
+        self.assertIn('src="assets/sonku-v12-room-3d.png"',sonku)
+        self.assertEqual(sonku.count('src="assets/sonku-v12-speaker-approved.png"'),2)
+        self.assertNotIn('id="skOrbitRail"',sonku)
+        self.assertIn('const speakerNodes=',sonku)
+        self.assertIn('function projectPair(',sonku)
+        bridge=(ROOT/"web/approved-native-bridge.js").read_text("utf-8")
+        # Native inline clip owns positioning, never the V12 face dimensions.
+        self.assertNotIn("#mxNativeSonKu{width:790px",bridge)
+        self.assertNotIn("#mxNativeSonKu .sk-dial{width:",bridge)
+        self.assertNotIn("#mxNativeSonKu .sk-content{grid-template-columns:",bridge)
         self.assertIn('arMixBuiltinSonKuAck',sonku)
         self.assertIn('nativeSonKuSet',sonku)
         self.assertNotIn("new AudioContext",sonku)
@@ -172,7 +164,7 @@ class NativeParametricEqIntegration(unittest.TestCase):
         self.assertIn('acceptSettingsReadback(incoming,r.appliedRequestId,c)',js)
         self.assertIn('id="skElevationRow" for="skElevation" hidden',js)
         self.assertIn('skElevationRow',js)
-        self.assertIn('.sk-space-slider[hidden]{display:none!important}',css)
+        self.assertIn(':is(.sk-space-slider,.sk-upgrade)[hidden]{display:none!important}',css)
         self.assertNotIn("new AudioContext",js)
         self.assertIn('sonku_bridge::decodeSettings(',main)
 

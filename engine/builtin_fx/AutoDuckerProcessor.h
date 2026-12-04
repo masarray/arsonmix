@@ -2,6 +2,7 @@
 #pragma once
 #include "AutoDuckerCore.h"
 #include "FxSpsc.h"
+#include "NativeMidiScalarOwner.h"
 #include "../core/AutoDuckerKeyContext.h"
 #include "../core/RealtimeNativeFxControl.h"
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -24,7 +25,7 @@ private:
 };
 // Native insert; immutable sidechain selection and acknowledged DSP edits.
 class AutoDuckerProcessor final : public juce::AudioProcessor,
-                                  public armix::mixer::RealtimeNativeFxControl {
+                                  public armix::mixer::RealtimeNativeFxControl, public NativeMidiScalarOwner {
 public:
     static constexpr const char* catalogIdentity="armix.builtin.auto-ducker.v1";
     struct Settings {
@@ -118,12 +119,17 @@ public:
         if(!ready_||!completion_.canPush()||!queue_.pop(e))return;
         // Recalculate on the CONTROL producer, never on audio. A pending
         // packet from an older device rate is rejected by a fresh request.
-        if(e.rate!=rate_){(void)completion_.push({e.request,applied_,false});return;}
+        if(e.rate!=rate_||(e.fence&&e.fence->load(std::memory_order_acquire)!=e.generation)){(void)completion_.push({e.request,applied_,false});return;}
         core_.applyPrepared(e.prepared);applied_=e.settings;
         (void)completion_.push({e.request,applied_,true});
     }
     bool queueSettings(const Settings& s,std::uint64_t request) noexcept {
-        Edit e{};e.settings=s;e.request=request;e.rate=rate_;
+        if(midiPending())return false;
+        return submitSettings(s,request,nullptr,0);
+    }
+private:
+    bool submitSettings(const Settings& s,std::uint64_t request,const std::atomic<uint64_t>* fence,uint64_t generation) noexcept {
+        Edit e{};e.settings=s;e.request=request;e.rate=rate_;e.fence=fence;e.generation=generation;
         // Structural source edits require a graph transaction, not a scalar mailbox.
         if(!ready_||!request||!s.validSources()||s.sources!=accepted_.sources||
            s.count!=accepted_.count||!AutoDuckerCore::prepareSettings(rate_,s.dynamics,e.prepared))return false;
@@ -133,13 +139,63 @@ public:
         if(queue_.push(e))return true;
         editInFlight_.store(false,std::memory_order_release);return false;
     }
+public:
     bool pollCompletion(Completion& out) noexcept {
         if(!completion_.pop(out))return false;
         if(out.applied)accepted_.dynamics=out.settings.dynamics;
         out.settings=accepted_;
         editInFlight_.store(false,std::memory_order_release);
+        if(settleMidiScalar(out.requestId,out.applied))return false;
         return true;
     }
+    size_t midiCount()const noexcept override{return 8;}
+    bool midiNativeReady()const noexcept override{return isReady();}
+    bool midiNativeQuiescent()const noexcept override{return stateSnapshotQuiescent();}
+    std::optional<MidiScalarSpec> midiSpec(size_t i)const noexcept override{
+        static constexpr std::array<MidiScalarSpec,8> specs{{
+            {"threshold","Threshold",-72,0,false},
+            {"depth","Depth",0,36,false},
+            {"attack","Attack",2,250,true},
+            {"hold","Hold",0,2000,false},
+            {"release","Release",20,3000,true},
+            {"hysteresis","Hysteresis",1,18,false},
+            {"highpass","Key high-pass",30,400,true},
+            {"lowpass","Key low-pass",1000,12000,true},
+        }};
+        if(i>=specs.size())return {};
+        return specs[i];
+    }
+    double midiRaw(size_t i)const noexcept override{
+        switch(i){
+            case 0:return accepted_.dynamics.thresholdDb;
+            case 1:return accepted_.dynamics.depthDb;
+            case 2:return accepted_.dynamics.attackMs;
+            case 3:return accepted_.dynamics.holdMs;
+            case 4:return accepted_.dynamics.releaseMs;
+            case 5:return accepted_.dynamics.hysteresisDb;
+            case 6:return accepted_.dynamics.highPassHz;
+            case 7:return accepted_.dynamics.lowPassHz;
+            default:return 0;
+        }
+    }
+    void serviceMidiScalar()noexcept override{if(midiPending()){Completion ignored{};(void)pollCompletion(ignored);}}
+protected:
+    bool midiSubmit(size_t i,double raw,uint64_t request,const std::atomic<uint64_t>* fence,uint64_t generation)noexcept override{
+        Settings next=accepted_;
+        switch(i){
+            case 0:next.dynamics.thresholdDb=static_cast<float>(raw);break;
+            case 1:next.dynamics.depthDb=static_cast<float>(raw);break;
+            case 2:next.dynamics.attackMs=static_cast<float>(raw);break;
+            case 3:next.dynamics.holdMs=static_cast<float>(raw);break;
+            case 4:next.dynamics.releaseMs=static_cast<float>(raw);break;
+            case 5:next.dynamics.hysteresisDb=static_cast<float>(raw);break;
+            case 6:next.dynamics.highPassHz=static_cast<float>(raw);break;
+            case 7:next.dynamics.lowPassHz=static_cast<float>(raw);break;
+            default:return false;
+        }
+        return submitSettings(next,request,fence,generation);
+    }
+public:
     Settings acceptedSettings() const noexcept {return accepted_;}
     // CONTROL after successful publication of a staged immutable selection.
     // Audio reads that bank's scope, never these control-owned source IDs.
@@ -208,7 +264,7 @@ public:
     }
     void setStateInformation(const void* data,int bytes) override {(void)restoreUnpublishedState(data,bytes);}
 private:
-    struct Edit {Settings settings{};AutoDuckerCore::Prepared prepared{};std::uint64_t request=0;double rate=0.;};
+    struct Edit {Settings settings{};AutoDuckerCore::Prepared prepared{};std::uint64_t request=0;double rate=0.;const std::atomic<uint64_t>* fence=nullptr;uint64_t generation=0;};
     AutoDuckerCore core_{};
     FxSpsc<Edit,32> queue_{};
     FxSpsc<Completion,32> completion_{};

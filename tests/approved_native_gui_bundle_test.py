@@ -17,6 +17,22 @@ class ApprovedNativeGuiBundleTests(unittest.TestCase):
             source = bundle.build_public_pages(published)
             manifest = bundle.stage(out)
             self.assertEqual(manifest["authoritativePagesRoute"], "/preview/")
+            # KeyControl must use exactly the reviewed source, not a second skin.
+            master = ROOT / "tools/key-control/web/ArSonMix_KeyControl_V6.html"
+            resource = "assets/keycontrol-v61.html"
+            self.assertEqual((out / resource).read_bytes(), master.read_bytes())
+            self.assertEqual(bundle.sha256(master.read_bytes()), "1355ac38a4f50fe1767c05e7acecb7f7ab77af6dee44be195a7ed42a9a9aea0d")
+            self.assertIn({"path": resource, "sha256": "1355ac38a4f50fe1767c05e7acecb7f7ab77af6dee44be195a7ed42a9a9aea0d"}, manifest["files"])
+            self.assertIn('"/assets/keycontrol-v61.html"', (out / "ApprovedGuiResources.h").read_text("utf-8"))
+            self.assertFalse((source / resource).exists())
+            native_key = (out / "assets/keycontrol-native.html").read_bytes()
+            self.assertEqual(native_key.replace(b'<script src="keycontrol-native-frame.js"></script>', b'', 1), master.read_bytes())
+            for name in ("frame", "host"):
+                path = "assets/keycontrol-native-" + name + ".js"
+                self.assertEqual((out / path).read_bytes(), (master.parent / ("native-" + name + ".js")).read_bytes())
+                self.assertFalse((source / path).exists())
+                self.assertIn(path, {f["path"] for f in manifest["files"]})
+            self.assertFalse((source / "assets/keycontrol-native.html").exists())
             child = (out / "player-window.html").read_text("utf-8")
             self.assertIn('data-armix-player-window="true"', child)
             self.assertIn("assets/mixer-contextual-buttons.js", child)
@@ -118,8 +134,14 @@ class ApprovedNativeGuiBundleTests(unittest.TestCase):
             self.assertIn("approved-native-context-menu.js", native)
             context_menu = (out / "assets/approved-native-context-menu.js").read_text("utf-8")
             self.assertIn('document.addEventListener("contextmenu"', context_menu)
-            self.assertIn("requestDeleteTrack", context_menu)
+            self.assertIn("function deleteStrip(track)", context_menu)
+            self.assertIn("hooks.requestDeleteStrip?.(track)", context_menu)
+            self.assertIn("hooks.canDeleteStrip", context_menu)
             self.assertIn("orbitAction", context_menu)
+            self.assertNotIn("clearTitles", context_menu)
+            self.assertNotIn('attributeFilter:["title"]', context_menu)
+            self.assertNotIn("wireHoverId", approved)
+            self.assertNotIn("wireHoverId", native)
             # H1 uses the SAME native-only /preview/ context handler. Never
             # intercept vendor HWNDs or implement a JS-only global shortcut.
             self.assertIn("arMixHotkeyIntent", context_menu)
@@ -127,7 +149,7 @@ class ApprovedNativeGuiBundleTests(unittest.TestCase):
             self.assertIn("Please press Hotkey", context_menu)
             self.assertIn("hotkey-add", context_menu)
             # Native-only right-click for channel/rack/slot Power is real
-            # RegisterHotKey input, not fake demo power or a WebView click.
+            # Non-exclusive native input, not fake demo power or a WebView click.
             self.assertIn("nativeFxHotkeyTarget", context_menu)
             self.assertIn("SET_FX_RACK_BYPASS", context_menu)
             self.assertIn("SET_FX_SLOT_BYPASS", context_menu)
@@ -142,7 +164,9 @@ class ApprovedNativeGuiBundleTests(unittest.TestCase):
             self.assertIn("NativeHotkeyCommandPlan::planRegistration", native_host)
             self.assertIn("registrationError(supplied,accepted)", hotkey_policy)
             self.assertIn("NativeHotkeyCommandPlan::dispatch", native_host)
-            self.assertIn("exactFxSlot", hotkey_policy)
+            self.assertIn("findFxSlot(row,mapping.insertId)", hotkey_policy)
+            self.assertIn("findFxSlot(row,token.toString())", hotkey_policy)
+            self.assertIn("if(found>=0)return -1", hotkey_policy)
             self.assertIn("Browse Parameters…", context_menu)
             self.assertIn("Last Touched Hotkey…", context_menu)
             self.assertIn("arMixFxParameterHotkeyInspect", context_menu)
@@ -159,13 +183,21 @@ class ApprovedNativeGuiBundleTests(unittest.TestCase):
             self.assertIn('routingNativeFxInsertBypass', native_host)
             self.assertIn('routingNativeFxRackBypass', native_host)
             self.assertIn("hotkey-register", context_menu)
-            self.assertIn("requestDeleteTrack", context_menu)
+            self.assertIn("dismissMenu();deleteStrip(track);return;", context_menu)
+            self.assertIn('if(e.key==="Delete")', context_menu)
             self.assertIn("Orbit…", context_menu)
             self.assertIn('withEventListener ("arMixHotkeyIntent"', native_host)
             self.assertIn("fireNativeHotkey", native_host)
             self.assertIn("handleApprovedNativeControl(plan.request)", native_host)
             self.assertIn("onAction(plan.request)", native_host)
-            self.assertIn("WM_HOTKEY", (ROOT / "src/NativeHotkeyRegistry.h").read_text("utf-8"))
+            hotkey_registry = (ROOT / "src/NativeHotkeyRegistry.h").read_text("utf-8")
+            self.assertIn("::GetAsyncKeyState(vk)&0x8000", hotkey_registry)
+            self.assertNotIn("::RegisterHotKey(", hotkey_registry)
+            self.assertNotIn("::SetWindowsHookEx", hotkey_registry)
+            self.assertIn("registry.poll()", native_host)
+            self.assertIn("startTimer(10)", native_host)
+            self.assertIn("modifiers==m.modifiers", hotkey_registry)
+            self.assertIn("PressEdge", hotkey_registry)
             self.assertNotIn("approved-native-context-menu.js", approved)
             self.assertIn("arMixGuiReady", (out / "assets/approved-native-bridge.js").read_text("utf-8"))
             self.assertIn("nativeBridgeAttached:true",
@@ -212,6 +244,23 @@ class ApprovedNativeGuiBundleTests(unittest.TestCase):
             (a / "index.html").write_text("WRONG GUI", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "STALE OR WRONG APPROVED GUI BUNDLE"):
                 bundle.verify(a)
+
+    def test_keycontrol_rejects_unapproved_visual_and_resource_collision(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            source = folder / "source.html"
+            source.write_bytes(b"unapproved design")
+            with self.assertRaisesRegex(ValueError, "KeyControl V6.1 visual master SHA256 mismatch"):
+                bundle.stage_keycontrol(source, folder)
+            self.assertFalse((folder / "keycontrol-v61.html").exists())
+            master = ROOT / "tools/key-control/web/ArSonMix_KeyControl_V6.html"
+            source.write_bytes(master.read_bytes())
+            for name in ("frame", "host"):
+                (folder / ("native-" + name + ".js")).write_bytes((master.parent / ("native-" + name + ".js")).read_bytes())
+            target = bundle.stage_keycontrol(source, folder)
+            self.assertEqual(target.read_bytes(), source.read_bytes())
+            with self.assertRaisesRegex(ValueError, "resource collision"):
+                bundle.stage_keycontrol(source, folder)
 
     def test_native_binary_never_routes_to_another_renderer(self):
         cmake = (ROOT / "CMakeLists.txt").read_text("utf-8")

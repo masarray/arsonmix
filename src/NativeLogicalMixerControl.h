@@ -15,6 +15,12 @@ public:
     using PrepareFx=std::function<juce::String(const Workspace&,mixer::ChannelId,
         std::size_t,StoredInsert&,std::unique_ptr<juce::AudioProcessor>&)>;
     using EmitAck=std::function<void(juce::var)>;
+    struct StagedFx {
+        StoredInsert insert;
+        juce::MemoryBlock bytes;
+        std::function<juce::String(juce::MemoryBlock&)> capture;
+    };
+    using StageFx=std::function<juce::String(const Workspace&,mixer::ChannelId,std::size_t,StagedFx&)>;
     struct Availability {
         bool hostBusy=false;
         bool logicalAuthority=false;
@@ -60,7 +66,7 @@ public:
     }
 
     bool open(MixerSessionDocument doc,std::vector<shows::BinaryState> states,
-              Completion completion,bool archiveCurrent=false) {
+              Completion completion,bool archiveCurrent=false,const juce::var& archiveBank={}) {
         if(worker_.busy())return false;
         if(archiveCurrent && readOnly_){completion("Recover the damaged checkpoint first");return true;}
         if(archiveCurrent)doc.resumeMain.reset();
@@ -70,14 +76,14 @@ public:
             return true;
         }
         return commit(std::move(candidate),std::move(completion),archiveCurrent?
-            NativeMixerSessionStore::ArchiveMode::reopenArchive:NativeMixerSessionStore::ArchiveMode::none);
+            NativeMixerSessionStore::ArchiveMode::reopenArchive:NativeMixerSessionStore::ArchiveMode::none,archiveBank);
     }
 
     // A new offline session uses a fresh roster, workspace token and ID.
     // Only the names/formats of default ports are copied; the logical codec
     // forbids physical bindings before an explicitly verified device Apply.
     bool newSession(const juce::String& token,std::uint64_t revision,
-                    const IoPortLayout* defaults,Completion completion) {
+                    const IoPortLayout* defaults,Completion completion,const juce::var& archiveBank={}) {
         if(worker_.busy())return false;
         if(readOnly_ || token!=workspace_.workspaceToken() || revision!=workspace_.revision()){
             completion("Saved mixer changed or requires recovery");return true;
@@ -86,6 +92,7 @@ public:
         auto doc=candidate->document();
         doc.masterMute=true;
         doc.resumeMain=false;
+        if(!archiveBank.isVoid())doc.soundPadBank=archiveBank;
         if(defaults){
             if(!defaults->definitionsOnly() || defaults->empty()){
                 completion("No valid saved I/O defaults");return true;
@@ -102,7 +109,7 @@ public:
         if(!candidate->load(std::move(doc))){
             completion("Cannot prepare new mixer workspace");return true;
         }
-        return commit(std::move(candidate),std::move(completion),NativeMixerSessionStore::ArchiveMode::newSession);
+        return commit(std::move(candidate),std::move(completion),NativeMixerSessionStore::ArchiveMode::newSession,archiveBank);
     }
 
     bool canResetIo() const {
@@ -112,13 +119,14 @@ public:
             NativeMixerSessionStore(studio_).exists();
     }
     bool resetIo(const juce::String& token,std::uint64_t revision,
-                 const IoPortLayout& defaults,Completion completion) {
+                 const IoPortLayout& defaults,Completion completion,const juce::var& archiveBank={}) {
         if(worker_.busy())return false;
         if(!canResetIo() || token!=workspace_.workspaceToken() || revision!=workspace_.revision() ||
            !defaults.definitionsOnly() || defaults.empty()){
             completion("Reset requires saved, unassigned offline I/O and current session identity");return true;
         }
         auto doc=workspace_.document();
+        if(!archiveBank.isVoid())doc.soundPadBank=archiveBank;
         doc.logicalInputs={};doc.logicalOutputs={};
         for(const auto& p:defaults.inputs.ports())
             if(!doc.logicalInputs.add(p.id,p.name,p.format)){
@@ -132,11 +140,13 @@ public:
         if(!candidate->load(std::move(doc),workspace_.states())){
             completion("Cannot prepare default I/O definitions");return true;
         }
-        return commit(std::move(candidate),std::move(completion),NativeMixerSessionStore::ArchiveMode::resetIo);
+        return commit(std::move(candidate),std::move(completion),NativeMixerSessionStore::ArchiveMode::resetIo,archiveBank);
     }
 
-    bool exportTo(const juce::File& file,Completion completion) {
-        return !readOnly_ && worker_.save(studio_,workspace_.document(),
+    bool exportTo(const juce::File& file,Completion completion,const juce::var& soundPadBank={}) {
+        auto doc=workspace_.document();
+        if(!soundPadBank.isVoid())doc.soundPadBank=soundPadBank;
+        return !readOnly_ && worker_.save(studio_,std::move(doc),
             workspace_.states(),std::move(completion),file);
     }
 
@@ -151,7 +161,8 @@ public:
     // A logical document can never itself grant physical output admission.
     void handleIntent(const juce::var& request,Availability availability,
             const std::function<bool(const juce::String&)>& canInsertFx,
-            const PrepareFx& prepareFx,const EmitAck& emit) {
+            const PrepareFx& prepareFx,const EmitAck& emit,
+            const StageFx& stageFx={},std::function<bool()> stillLogical={}) {
         const auto requestId=request.getProperty("requestId",{}).toString();
         auto reply=[this,requestId,emit](const juce::String& error,
                                         const juce::String& createdId={}) {
@@ -190,6 +201,33 @@ public:
                 return reply("INVALID_LOGICAL_CHANNEL");
             const auto* row=workspace_.document().roster.find({channel});
             if(!row)return reply("INVALID_LOGICAL_CHANNEL");
+            // External default state can be prepared asynchronously in the
+            // existing IO lane. Keep the accepted workspace untouched until
+            // both the worker receipt and durable commit are verified.
+            if(stageFx){
+                auto staged=std::make_shared<StagedFx>();
+                const auto error=stageFx(*candidate,{channel},row->insertCatalogIds.size(),*staged);
+                if(error.isNotEmpty())return reply(error);
+                if(staged->capture){
+                    const auto token=workspace_.workspaceToken();
+                    const auto revision=workspace_.revision();
+                    if(!worker_.rackArchive([staged]{return staged->capture(staged->bytes);},
+                        [this,lifetime=std::weak_ptr<int>(lifetime_),candidate,staged,token,revision,
+                         stillLogical,reply,createdId=result.createdId](juce::String failure){
+                            if(lifetime.expired())return;
+                            if(failure.isNotEmpty())return reply(failure);
+                            if(!stillLogical||!stillLogical()||readOnly_||token!=workspace_.workspaceToken()||
+                               revision!=workspace_.revision())return reply("LOGICAL_WORKSPACE_CHANGED");
+                            if(!candidate->saveFx(std::move(staged->insert),std::move(staged->bytes)))
+                                return reply("INVALID_FX_STATE");
+                            if(!commit(candidate,[reply,createdId](juce::String err){reply(err,createdId);}))
+                                return reply("LOGICAL_EDITOR_BUSY");
+                        }))return reply("LOGICAL_EDITOR_BUSY");
+                    requests_.add(requestId);
+                    if(requests_.size()>512)requests_.remove(0);
+                    return;
+                }
+            }
             StoredInsert insert;
             std::unique_ptr<juce::AudioProcessor> processor;
             try {
@@ -239,7 +277,7 @@ public:
     }
 
 private:
-    bool commit(std::shared_ptr<Workspace> candidate,Completion completion,NativeMixerSessionStore::ArchiveMode archiveMode=NativeMixerSessionStore::ArchiveMode::none) {
+    bool commit(std::shared_ptr<Workspace> candidate,Completion completion,NativeMixerSessionStore::ArchiveMode archiveMode=NativeMixerSessionStore::ArchiveMode::none,const juce::var& archiveBank={}) {
         return worker_.save(studio_,candidate->document(),candidate->states(),
             [this,lifetime=std::weak_ptr<int>(lifetime_),candidate,
              completion=std::move(completion)](juce::String error) {
@@ -251,7 +289,7 @@ private:
                     checkpointSaved_(workspace_.document().id);
                 }
                 completion(std::move(error));
-            },{},archiveMode);
+            },{},archiveMode,false,false,archiveBank);
     }
 
     const juce::File studio_;

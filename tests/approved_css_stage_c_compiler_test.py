@@ -153,6 +153,23 @@ class StageCCssCompiler(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"@import"):
             css.compile_runtime_bundle([("a.css",'@import url("other.css");.x{opacity:1}')])
 
+    def test_stage_d_appends_feature_owner_without_extra_runtime_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            assets=Path(tmp)
+            names=[f"owner-{i}.css" for i in range(18)]
+            for name in names:
+                (assets/name).write_text(".x{color:red}",encoding="utf-8")
+            tail=".sp-pad{display:grid}"
+            (assets/"soundpad.css").write_text(tail,encoding="utf-8")
+            markup="".join(f'<link rel="stylesheet" href="assets/{name}">' for name in names)
+            rendered,stats=css.optimize_assets(markup,assets,runtime_bundle=True)
+            bundled=(assets/css.RUNTIME_CSS).read_text(encoding="utf-8")
+            self.assertEqual(rendered.count('rel="stylesheet"'),1)
+            self.assertEqual(stats["removedStylesheetRequests"],18)
+            self.assertEqual(stats["runtimeTailOwners"],{"soundpad.css":hashlib.sha256(tail.encode()).hexdigest()[:16]})
+            self.assertLess(bundled.index("END approved owner owner-17.css"),bundled.index("BEGIN approved owner soundpad.css"))
+            self.assertIn(tail,bundled)
+
     def test_stage_d_consumes_complete_link_tags_no_stray_gt_in_mobile_body(self):
         # Regression: previous LINK matched closing quote but not '>'. After
         # removing 18 tags the browser displayed '> > > ...' before ArSonMix.

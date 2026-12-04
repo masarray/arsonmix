@@ -76,6 +76,7 @@ public:
         if(lane<0||lane>=FxGraph::fxSlots||!nativeId.value)return false;
         Assignment staged;
         staged.id=nativeId;staged.format=format;
+        staged.rackBypassed=std::make_shared<std::atomic<bool>>(prior.rackBypassed(lane));
         for(int slot=0;slot<prior.insertsOn(lane);++slot){
             const auto& token=prior.insertInstanceId(lane,slot);
             if(token.isEmpty())return false;
@@ -466,6 +467,25 @@ public:
         return prepare(epoch,revision,list,destination,prior.external_);
     }
 
+    // Replace one exact prepared owner without changing roster, catalog IDs,
+    // rack gate or any other processor identity. CONTROL only.
+    static Fault replacePreparedOwner(std::uint64_t epoch,std::uint64_t revision,
+            const DynamicChannelFxLeaseBank& prior,ChannelId target,std::size_t slot,
+            const Lease& expected,Lease replacement,DynamicChannelFxLeaseBank& destination) {
+        if(!epoch||epoch!=prior.epoch_||revision<=prior.revision_)return Fault::invalidEpoch;
+        const auto* old=prior.ownerForControl(target,slot);
+        if(!old||!*old||*old!=expected||!replacement||replacement==expected||
+           replacement->instanceId!=expected->instanceId||replacement->catalogId!=expected->catalogId)
+            return Fault::staleInstance;
+        std::vector<Assignment> list;list.reserve(prior.rows_.size());
+        for(const auto& row:prior.rows_){
+            Assignment a;a.id=row.id;a.format=row.format;a.rackBypassed=row.rackBypassed;
+            for(std::size_t i=0;i<row.count;++i)a.inserts.push_back(row.id==target&&i==slot?replacement:row.owners[i]);
+            list.push_back(std::move(a));
+        }
+        return prepare(epoch,revision,list,destination,prior.external_);
+    }
+
     // Replace just one rack. All unrelated leases and gates retain identity;
     // target gate is new so a failed publication cannot mutate old bypass.
     static Fault replaceOwnedRack(std::uint64_t epoch,std::uint64_t revision,
@@ -535,7 +555,13 @@ public:
     // Process each M4 VST exactly once at its target ChannelId. CPU work is
     // proportional to that node's FX rack, not every Channel in the session.
     // Call only on the native audio thread after epoch/revision graph admission.
-    void operator()(ChannelId id,float* left,float* right,int frames) const noexcept {
+    static void renderForRole(void* context,ChannelId id,float* left,float* right,
+                              int frames,ChannelRole role) noexcept {
+        (*static_cast<DynamicChannelFxLeaseBank*>(context))(id,left,right,frames,
+            role==ChannelRole::input||role==ChannelRole::group||role==ChannelRole::main);
+    }
+    void operator()(ChannelId id,float* left,float* right,int frames,
+                    bool serialFaultDry=false) const noexcept {
         if(!left||!right||left==right||frames<=0)return;
         const Row* row=find(id);
         if(external_.id.value && external_.id==id && external_.render) {
@@ -550,8 +576,8 @@ public:
                 if(route<row->duckerRoutes.size()&&row->duckerRoutes[route].slot==i){
                     const auto& s=row->duckerRoutes[route++].settings;
                     const armix::builtin_fx::AutoDuckerSelectionScope selection({s.sources.data(),s.count});
-                    row->raw[i]->render(left,right,frames,rackOff);
-                }else row->raw[i]->render(left,right,frames,rackOff);
+                    row->raw[i]->render(left,right,frames,rackOff,serialFaultDry);
+                }else row->raw[i]->render(left,right,frames,rackOff,serialFaultDry);
             }
         }
         // Post-FX / pre-fader PCM tap of the selected OTHER ChannelId.

@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {context,requiredLanes,expectedWindowsTitle,workflowPath,findRuns,evaluate,
   extractPrNumbers,refreshOne,fallbackSourceForWorkflowRun,
-  associatedCurrentPrNumbers} from "../scripts/required_pr_merge_gate.mjs";
+  associatedCurrentPrNumbers,resolveEventPrNumbers,reconcileOpenPullRequests,manualPrNumber} from "../scripts/required_pr_merge_gate.mjs";
 
 const sha="478cf65d18f05d3bdb62285ab32e56e427304930";
 const repo="masarray/arsonmix",number=753;
@@ -316,4 +316,81 @@ test("truncated, duplicate, over-cap or changed inventory never publishes green"
     await assert.rejects(refreshOne(repo,number,api),/INVALID_PR_FILE_COUNT|INCOMPLETE_PR_FILE_INVENTORY|PR_CI_STALE_INVENTORY/);
     assert.equal(writes,0);
   }
+});
+
+test("manual full UI completion resolves exact current PR even when commit association is empty",async()=>{
+  const event={workflow_run:{event:"workflow_dispatch",status:"completed",
+    path:".github/workflows/ui-smoke.yml",head_sha:sha,pull_requests:[]}};
+  const good={number,state:"open",head:{sha},base:{ref:"main",repo:{full_name:repo}}};
+  const wrong={...good,number:754,head:{sha:"a".repeat(40)}};
+  const calls=[];
+  const api=async(path)=>{
+    calls.push(path);
+    if(path.startsWith("/commits/"+sha+"/pulls?"))return [];
+    if(path.startsWith("/pulls?state=open&base=main&"))return [wrong,good];
+    throw Error("Unexpected API "+path);
+  };
+  assert.deepEqual(await resolveEventPrNumbers(event,repo,api),[number]);
+  assert.equal(calls.length,2);
+  assert.deepEqual(await resolveEventPrNumbers({workflow_run:{...event.workflow_run,
+    path:".github/workflows/unknown.yml"}},repo,api),[]);
+  assert.equal(calls.length,2);
+});
+
+test("reconciliation repairs missed completion without new CI, duplicate status or draft work",async()=>{
+  const ready={number,state:"open",draft:false,changed_files:1,
+    base:{ref:"main",sha:"b".repeat(40),repo:{full_name:repo}},head:{sha}};
+  const draft={...ready,number:754,draft:true};
+  const closed={...ready,number:755,state:"closed"};
+  const foreign={...ready,number:756,base:{...ready.base,repo:{full_name:"other/repo"}}};
+  const fast=automatic(20,"ui-smoke.yml"),full=dispatched(30,"ui-smoke.yml");
+  const target_url="https://github.com/"+repo+"/pull/"+number+"/checks";
+  let previous={context,state:"pending",description:"uiFull: not dispatched",target_url};
+  const writes=[];
+  const api=async(path,method,payload)=>{
+    if(path.startsWith("/pulls?state=open&base=main&"))return [ready,draft,closed,foreign];
+    if(path==="/pulls/"+number)return ready;
+    if(path.startsWith("/pulls/"+number+"/files?"))return [file("web/styles.css")];
+    if(path.startsWith("/actions/runs?"))return {workflow_runs:[fast,full]};
+    if(path.startsWith("/actions/runs/20/jobs?"))return {jobs:[job(names.ui)]};
+    if(path.startsWith("/actions/runs/30/jobs?"))return {jobs:[job(names.browser)]};
+    if(path==="/commits/"+sha+"/status?per_page=100")return {statuses:[previous]};
+    if(path==="/statuses/"+sha&&method==="POST"){writes.push(payload);previous=payload;return {};}
+    throw Error("Unexpected API "+path);
+  };
+  const first=await reconcileOpenPullRequests(repo,api);
+  assert.equal(first.length,1);
+  assert.equal(first[0].kind,"published");
+  assert.equal(first[0].state,"success");
+  assert.equal(writes.length,1);
+  const again=await reconcileOpenPullRequests(repo,api);
+  assert.equal(again[0].kind,"unchanged");
+  assert.equal(writes.length,1);
+  // Do not preserve stale green when latest qualifying run is cancelled.
+  full.conclusion="cancelled";
+  const retry=await reconcileOpenPullRequests(repo,api);
+  assert.equal(retry[0].state,"failure");
+  assert.equal(writes.length,2);
+});
+
+test("reconciliation isolates one API error and ignores moved heads",async()=>{
+  const ready={number,state:"open",draft:false,changed_files:1,
+    base:{ref:"main",sha:"b".repeat(40),repo:{full_name:repo}},head:{sha}};
+  const moved={...ready,number:754};
+  const failed={...ready,number:755};
+  const api=async(path)=>{
+    if(path.startsWith("/pulls?state=open&base=main&"))return [failed,moved];
+    if(path==="/pulls/755")throw Error("transient");
+    if(path==="/pulls/754")return {...moved,head:{sha:"c".repeat(40)}};
+    throw Error("Unexpected API "+path);
+  };
+  const result=await reconcileOpenPullRequests(repo,api);
+  assert.deepEqual(result.map(r=>r.kind),["error","ignored"]);
+  assert.equal(result[0].error,"transient");
+});
+
+test("manual reconciliation requires a safe positive integer PR number",()=>{
+  assert.equal(manualPrNumber({inputs:{pr_number:"1016"}}),1016);
+  for(const value of ["",0,-1,"1/2","1e3","01","9007199254740992",null])
+    assert.throws(()=>manualPrNumber({inputs:{pr_number:value}}),/INVALID_MANUAL_PR_NUMBER/);
 });

@@ -18,6 +18,10 @@ import subprocess
 import sys
 import tempfile
 from importlib.util import module_from_spec, spec_from_file_location
+# Both CLI execution and importlib-based native source contracts load this file.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from compose_idle_mixer import without_mixer_tooltips
+from stage_keycontrol_native import stage_keycontrol
 
 ROOT = Path(__file__).resolve().parents[1]
 CANONICAL = ROOT / "site" / "preview-v2"
@@ -27,10 +31,15 @@ ADAPTER_MARKER = ('<script defer src="assets/approved-native-contract.js"></scri
                   '<script defer src="assets/approved-channel-strip-view-model.js"></script>\n'
                   '<script defer src="assets/approved-fx-rack-view-model.js"></script>\n'
                   '<script defer src="assets/approved-wire-view-model.js"></script>\n'
+                  '<script defer src="assets/performance-monitor.js"></script>\n'
                   '<script defer src="assets/approved-native-bridge.js"></script>\n'
                   '<script defer src="assets/anti-noiz-native.js"></script>\n'
-                  '<script defer src="assets/mixer-native-limiter.js"></script>\n'
                   '<script defer src="assets/enhancer-native.js"></script>\n'
+                  '<script defer src="assets/keycontrol-native-host.js"></script>\n'
+                  '<script defer src="assets/mixer-native-limiter.js"></script>\n'
+                  '<script defer src="assets/midi-view-model.js"></script>\n'
+                  '<script defer src="assets/midi-manager.js"></script>\n'
+                  '<script defer src="assets/approved-native-midi-learn.js"></script>\n'
                   '<script defer src="assets/approved-native-context-menu.js"></script>\n'
                   '<script defer src="assets/approved-native-legal.js"></script>\n')
 SCHEMA = "arsonmix.approved-native-pages-bundle.v2"
@@ -269,7 +278,7 @@ NATIVE_EVENT_HOOKS = (
      "   consoleBody.querySelectorAll('.is-replug-origin,.is-drag-origin').forEach(el=>el.classList.remove('is-replug-origin','is-drag-origin'));\n"
      "   const owner=consoleBody.querySelector('.strip[data-id=\"'+(w.originDestId??w.sourceId)+'\"] '+(w.originDestId!=null?'.wire-node-in':'.wire-node-out'));\n"
      "   if(owner?.hasPointerCapture?.(w.pointerId))owner.releasePointerCapture?.(w.pointerId);}\n"
-     "  ++wireMotion.token;wireMotion.key=null;wireMotion.offset=0;\n"
+     "  ++wireMotion.token;wireMotion.key=null;wireMotion.offset=0;stopWireRetraction();\n"
      "  // A project replacement must display MAIN gains, not the previous project send mix.\n"
      "  sofEnabled=false;sofTargetId=null;sofTarget='';\n"
      "  const sof=document.getElementById('sofToggle');sof?.classList.remove('active');sof?.setAttribute('aria-pressed','false');\n"
@@ -287,6 +296,19 @@ NATIVE_EVENT_HOOKS = (
      " closeNativePicker(){setFastPicker(false);},\n"
      " colors:COLORS,channelIcons:CHANNEL_ICONS,wireGraph:ArSonWireGraph,\n"
      " allocateWireId(){return nextWireId++;},kickWireSpring,\n"
+     " playAcceptedWireSpring(sourceId,destId){\n"
+     "  const source=wireSourceTrack(sourceId);\n"
+     "  if(!source||wireGesture?.active||!wireFor(sourceId,destId))return;\n"
+     "  if(String(sourceId)===wireRetractOverlay?.dataset.wireRetract)stopWireRetraction();\n"
+     "  // Select the source only after verified native admission, so the\n"
+     "  // original source-focused SVG has the accepted cable geometry.\n"
+     "  const key=sourceId+'-'+destId;\n"
+     "  if(document.querySelector('.strip[data-id=\\\"'+sourceId+'\\\"]')&&\n"
+     "     (!wireMotionGeometry.has(key)||!document.querySelector('#wireLayer path[data-cable-key=\\\"'+key+'\\\"]'))){\n"
+     "   if(!source.selected)selectTrack(source);else renderWireRouting();\n"
+     "  }\n"
+     "  kickWireSpring(sourceId,destId);\n"
+     " },\n"
      " animateAcceptedWireRetract:startWireRetraction,\n"
      " installGraph(channels,main,edges){\n"
      "  tracks=channels;master=main;wireEdges=edges;\n"
@@ -324,7 +346,8 @@ def native_html(approved: str | None = None) -> str:
     html = original.replace("\r\n", "\n")
     if html.count("</body>") != 1 or ADAPTER_MARKER in html:
         raise ValueError("Approved Pages must have exactly one body and no prior native injection")
-    for before, after in NATIVE_EVENT_HOOKS:
+    for raw_before, raw_after in NATIVE_EVENT_HOOKS:
+        before, after = map(without_mixer_tooltips, (raw_before, raw_after))
         if html.count(before) != 1 or after in html:
             raise ValueError("Native-only M2 control hook anchor drift: " + before[:55])
         html = html.replace(before, after, 1)
@@ -339,7 +362,8 @@ def public_from_native(native: str) -> str:
     if html.count(ADAPTER_MARKER + "\n") != 1:
         raise ValueError("Native adapter marker missing or duplicated")
     html = html.replace(ADAPTER_MARKER + "\n", "", 1)
-    for before, after in reversed(NATIVE_EVENT_HOOKS):
+    for raw_before, raw_after in reversed(NATIVE_EVENT_HOOKS):
+        before, after = map(without_mixer_tooltips, (raw_before, raw_after))
         if html.count(after) != 1:
             raise ValueError("Native-only M2 control hook missing or duplicated")
         html = html.replace(after, before, 1)
@@ -374,9 +398,9 @@ body :is(#mxNativePeq,#mxNativeComp,#mxNativeDucker,#mxNativeGeq31,#mxNativeHarm
 <script defer src="assets/mixer-builtin-fx-gesture.js"></script>
 <script defer src="assets/mixer-builtin-fx-preset-bar.js"></script>
 <script defer src="assets/approved-floating-fx-bridge.js"></script>
-</head><body><output id="fxWindowStatus" role="status">Loading owned FX editor…</output>
+</head><body id="fxWindowBody"><output id="fxWindowStatus" role="status">Loading owned FX editor…</output>
 <button id="fxWindowAbort" type="button" aria-label="Close unavailable FX editor"
- title="Close FX editor">×</button></body></html>
+ aria-description="Close FX editor">×</button></body></html>
 """
 
 
@@ -456,7 +480,19 @@ def stage(out: Path) -> dict:
             shutil.rmtree(out)
         out.mkdir(parents=True)
         shutil.copytree(pages / "assets", out / "assets")
+        # Immutable owner-approved KeyControl V6.1. Included in the manifest,
+        # JUCE BinaryData and EXE byte verifier; no operator registration yet.
+        stage_keycontrol(ROOT / "tools/key-control/web/ArSonMix_KeyControl_V6.html",
+                         out / "assets")
         shutil.copy2(NATIVE_ADAPTER, out / "assets" / "approved-native-bridge.js")
+        # Native monitor shares its renderer with the assembled browser fallback.
+        for name in ("performance-monitor.js", "performance-monitor.css", "performance-window.html"):
+            shutil.copy2(ROOT / "web" / name, out / "assets" / name)
+        # Native-only MIDI presentation; never install or simulate a host in public Pages.
+        for name in ("midi-view-model.js", "midi-manager.js", "midi-manager.css", "midi-window.js", "midi-window.html"):
+            shutil.copy2(CANONICAL / "assets" / name, out / "assets" / name)
+        shutil.copy2(ROOT / "web" / "approved-native-midi-learn.js",
+                     out / "assets" / "approved-native-midi-learn.js")
         shutil.copy2(ROOT / "web" / "approved-native-context-menu.js",
                      out / "assets" / "approved-native-context-menu.js")
         shutil.copy2(ROOT / "web" / "approved-native-legal.js",
@@ -521,6 +557,24 @@ def stage(out: Path) -> dict:
         (out / "index.html").write_bytes(native)
         (out / "fx-window.html").write_text(floating_fx_html(),encoding="utf-8")
         (out / "player-window.html").write_text(floating_player_html(),encoding="utf-8")
+        # Detached Pads uses the same canonical strip renderer, not a second
+        # markup or skin. Extract the named canonical source blocks verbatim.
+        source = approved.decode("utf-8")
+        def pads_block(first, last):
+            if source.count(first) != 1 or source.count(last) != 1:
+                raise ValueError("Canonical Pads strip source anchor changed")
+            start = source.index(first)
+            return source[start:source.index(last, start)]
+        pads_shell = (
+            "(()=>{const sofEnabled=false;const iconFor=()=> '♬';"
+            "const escapeHtml=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\\x22/g,'&quot;');\n"
+            + pads_block("function formatDb(n)", "function panLabel(n)")
+            + pads_block("const METER_DBFS_MIN=", "/* Safe read-only calibration probe")
+            + pads_block("function sectionFader(t)", "const DENSITY_WIDTH=Object.freeze")
+            + pads_block("function syncFaderVisual(t,element,previewDb)", "function faderVisualNeedsSync(t)")
+            + "\n})();")
+        (out / "assets" / "soundpad-channel-shell.js").write_text(pads_shell, encoding="utf-8")
+        (out / "assets" / "soundpad-window.html").write_text('''<!doctype html><html lang="en" data-soundpad-window="true"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SoundPad</title><link rel="stylesheet" href="arsonmix-approved-runtime.css"><script defer src="soundpad-channel-shell.js"></script><script defer src="soundpad-view-model.js"></script><script defer src="soundpad.js"></script></head><body></body></html>''',encoding="utf-8")
     files = [out / "index.html", out / "fx-window.html", out / "player-window.html",
              *sorted(p for p in (out / "assets").rglob("*") if p.is_file())]
     if any(p.is_symlink() or p.relative_to(out).parts[0] not in ("index.html", "fx-window.html", "player-window.html", "assets") for p in files):

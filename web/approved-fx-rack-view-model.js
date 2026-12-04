@@ -22,14 +22,23 @@
       const insert=channel.inserts[index];
       if(!insert || typeof insert.id!=="string" || !insert.id ||
          typeof insert.bypassed!=="boolean")return null;
-      const effective=enabled&&globalEnabled&&!insert.bypassed;
+      // Runtime health is independent of the user's saved BYPASS preference.
+      if(insert.runtimeFaulted!==undefined&&typeof insert.runtimeFaulted!=="boolean")return null;
+      if(insert.editorFaulted!==undefined&&typeof insert.editorFaulted!=="boolean")return null;
+      if(insert.runtimeRecovering!==undefined&&typeof insert.runtimeRecovering!=="boolean")return null;
+      const dspFaulted=insert.runtimeFaulted===true;
+      const editorFaulted=insert.editorFaulted===true;
+      const faulted=dspFaulted||editorFaulted;
+      const effective=enabled&&globalEnabled&&!insert.bypassed&&!dspFaulted;
       const action=insert.bypassed?"Enable":"Bypass";
       const latencyTitle=insert.latencyChanged===true?
         "Plugin delay changed · aligned dry signal retained; reload the plugin before using its new delay":
         Number.isInteger(insert.latencySamples)?
           "Plugin delay: "+insert.latencySamples+" samples · compensated":null;
       slots.push({
-        index,insertId:insert.id,bypassed:insert.bypassed,effective,
+        index,insertId:insert.id,bypassed:insert.bypassed,effective,faulted,
+        faultTitle:dspFaulted?"FX ERROR · isolated processor unavailable; remove or replace this insert":
+          editorFaulted?"FX EDITOR ERROR · audio processing remains independent":null,
         latencyTitle,
         pressed:String(effective),
         title:action+" only insert "+(index+1)+
@@ -265,6 +274,25 @@
     const s=snapshot?.raw?.mixerSession,m=snapshot?.raw?.legacyM4,
       revision=safeM4Token(m?.routingRevision),
       previous=safeM4Token(pending.revision);
+    // An isolated M4 insert atomically promotes the accepted PCM owner to
+    // ChannelId. Only its correlated ACK plus the independent exact owner
+    // readback may open an editor; never reinterpret the old strip ordinal.
+    if(snapshot?.admitted===true&&s?.authority==="CHANNEL_ID"){
+      if(snapshot?.device?.epoch!==pending.epoch||
+         !physicalFxHardwareMatches(pending,hardwareConfiguration))return {kind:"STALE"};
+      if(!pending.acked)return {kind:"WAIT"};
+      if(!pending.promotion)return {kind:"STALE"};
+      const p=pending.promotion,g=snapshot.graph;
+      if(p.deviceEpoch!==pending.epoch||p.graphRevision!==g?.revision||
+         p.workspaceGeneration!==snapshot.raw.workspaceGeneration||
+         typeof p.channelId!=="string"||typeof p.instanceId!=="string"||
+         !p.channelId||!p.instanceId)return {kind:"STALE"};
+      const row=g.channels?.find(x=>x.id===p.channelId);
+      const fx=row?.inserts?.[pending.slot];
+      if(!fx||fx.id!==p.instanceId||fx.catalogId!==pending.id)return {kind:"STALE"};
+      return {kind:"CONFIRMED_NATIVE",channelId:p.channelId,slot:pending.slot,
+        catalogId:pending.id,instanceId:p.instanceId,name:fx.name};
+    }
     if(snapshot?.admitted!==false||snapshot?.retained===true||
        s?.authority!=="M4"||m?.active!==true||m.routeAccepted!==true||
        m.nativeBusStructural===true||
@@ -380,13 +408,13 @@
     "armix.builtin.vocal-throw.v1":"ArSonMixNativeVocalThrow",
     "armix.builtin.8d-sonku.v1":"ArSonMixNativeSonKu",
     "armix.builtin.de-ezzer.v1":"ArSonMixNativeDeEzzer",
-    "armix.builtin.enhancer.v1":"ArSonMixNativeEnhancer"
+    "armix.builtin.enhancer.v1":"ArSonMixNativeEnhancer",
+    "armix.builtin.key-control.v1":"ArSonMixNativeKeyControl"
   });
   function editorSurfacePlan(snapshot,lease,{hardwareConfiguration}={}){
     if(!editorNavigationLeaseMatches(snapshot,lease,{hardwareConfiguration}))
       return {kind:"UNAVAILABLE"};
     const key=lease.catalogId;
-    if((key==="armix.builtin.de-ezzer.v1"||key==="armix.builtin.enhancer.v1")&&lease.authority!=="CHANNEL_ID")return {kind:"UNAVAILABLE"};
     if(Object.prototype.hasOwnProperty.call(BROWSER_EDITOR_HANDLES,key))
       return {kind:"BROWSER",windowKey:BROWSER_EDITOR_HANDLES[key]};
     if(lease.authority==="LOGICAL")return {kind:"LOGICAL_VENDOR"};

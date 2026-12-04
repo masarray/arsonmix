@@ -55,9 +55,10 @@ with tempfile.TemporaryDirectory() as tmp:
    def chrome(state,color):
     power=host.locator("#power")
     assert power.get_attribute("data-fx-state")==state
-    assert power.evaluate("(e)=>{const s=getComputedStyle(e);return [s.width,s.height,s.color,s.opacity]}")==["26px","24px",color,"1"]
+    assert power.evaluate("(e)=>{const s=getComputedStyle(e);return [s.width,s.height,s.color,s.opacity]}")==["24px","24px",color,"1"]
     assert power.evaluate("(e)=>getComputedStyle(e).backgroundImage.startsWith('linear-gradient')")
-   chrome("on","rgb(118, 240, 185)")
+   chrome("on","rgb(56, 245, 104)")
+   assert host.locator(".armix-fx-caption-pair").evaluate("(g)=>{const a=g.querySelector('#power').getBoundingClientRect(),b=g.querySelector('#close').getBoundingClientRect();return Math.abs(b.left-a.right-4)<.6&&Math.abs(g.getBoundingClientRect().width-52)<.6&&a.width===24&&b.width===24}")
    assert host.locator("#close").evaluate("(e)=>{const s=getComputedStyle(e),p=getComputedStyle(e,'::after');return s.width==='24px'&&s.height==='24px'&&s.fontSize==='0px'&&p.backgroundImage.includes('data:image/svg+xml')}")
    assert host.locator(".signature-wordmark").evaluate("(e)=>{const b=e.getBoundingClientRect(),p=e.closest('.head').querySelector('.preset').getBoundingClientRect(),h=e.closest('.head').getBoundingClientRect(),v=e.viewBox.baseVal,g=e.querySelector('g').getBBox();return e.getAttribute('aria-label')==='Enhancer'&&e.querySelectorAll('path').length===8&&b.width>75&&b.height<=45&&b.right<=p.left&&b.top>=h.top&&b.bottom<=h.bottom&&g.x>=v.x&&g.y>=v.y&&g.x+g.width<=v.x+v.width&&g.y+g.height<=v.y+v.height&&getComputedStyle(e.querySelector('path')).fill.includes('enhancer-signature-gold')}")
    host.locator(".unit").screenshot(path=str(root/"native-signature.png"))
@@ -68,7 +69,7 @@ with tempfile.TemporaryDirectory() as tmp:
    # No optimistic blackout before canonical graph readback.
    page.wait_for_function("fixture.fx.bypassed===true")
    page.wait_for_function("document.getElementById('mxNativeEnhancerHost').shadowRoot.querySelector('.unit').dataset.enabled==='false'")
-   chrome("off","rgb(233, 155, 159)")
+   chrome("off","rgb(155, 168, 174)")
    assert host.locator(".read").first.evaluate("(e)=>getComputedStyle(e).visibility==='hidden'")
    assert host.locator("#meter-l").evaluate("(e)=>getComputedStyle(e).visibility==='hidden'")
    assert host.locator(".tube-light").first.evaluate("(e)=>getComputedStyle(e).opacity==='0'")
@@ -93,6 +94,15 @@ with tempfile.TemporaryDirectory() as tmp:
    page.wait_for_function("document.getElementById('mxNativeEnhancerHost').shadowRoot.querySelector('#amount output')?.textContent==='100%'")
    page.evaluate("fixture.fx.id='g5c-43'")
    page.wait_for_function("document.getElementById('mxNativeEnhancerHost').hidden")
+   # A saved logical workspace has no physical owner or PCM meter.
+   page.evaluate("""()=>{const f=fixture;f.view.admitted=false;f.view.logical=true;f.view.workspaceToken="saved-workspace";f.view.device.epoch="0";f.fx.id="logical:workspace:10:42:0";let amount=f.params().amount,rev=0;const hash=()=>String(rev+1).repeat(64);window.__JUCE__.backend.emitEvent=(event,r)=>{f.events.push(r);if(r.deviceEpoch!=="0"||r.workspaceToken!=="saved-workspace")throw Error("wrong logical authority");const snapshot={instance:"42",epoch:"10",revision:String(rev),params:{...f.params(),amount},stateHash:hash(),...(r.includePresets?{presets:PRESETS}: {})};if(r.action==="nativeEnhancerSet"){if(r.command.stateHash!==hash()||r.command.instance!=="42"||r.command.epoch!=="10"||r.command.baseRevision!==String(rev))throw Error("stale logical state");amount=r.command.params.amount;rev++;snapshot.params.amount=amount;snapshot.revision=String(rev);snapshot.stateHash=hash();}queueMicrotask(()=>f.listeners[r.action==="nativeEnhancerSet"?"arMixBuiltinEnhancerAck":"arMixBuiltinEnhancerSnapshot"]({...r,ok:true,snapshot}));};}""".replace("PRESETS",json.dumps(manifest["presets"])))
+   assert page.evaluate("ArSonMixNativeEnhancer.open(fixture.track,0)")
+   page.wait_for_function("document.getElementById('mxNativeEnhancerHost').shadowRoot.querySelector('#amount output')?.textContent==='100%'")
+   host.locator("#amount button").press("Home")
+   page.wait_for_function("document.getElementById('mxNativeEnhancerHost').shadowRoot.querySelector('#amount output')?.textContent==='0%'")
+   page.wait_for_function("fixture.events.some(e=>e.action==='nativeEnhancerSet'&&e.workspaceToken==='saved-workspace')")
+   before=page.evaluate("fixture.events.length");page.wait_for_timeout(180);assert page.evaluate("fixture.events.length")==before
+   host.locator("#close").click();assert host.is_hidden()
    assert not errors,errors
    browser.close()
  finally:server.shutdown()

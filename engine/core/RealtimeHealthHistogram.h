@@ -23,6 +23,36 @@ public:
         double p95Ceiling = 0.0, p99Ceiling = 0.0;
         std::array<std::uint64_t,4> phaseObserved{},phaseOverBudget{};
     };
+    // CONTROL only: compare two cumulative readbacks from the same externally
+    // validated render scope. Bucket counts are approximate at snapshot edges.
+    static bool interval(const Snapshot& first,const Snapshot& last,Snapshot& result) noexcept
+    {
+        Snapshot delta;
+        for(unsigned i=0;i<delta.counts.size();++i){
+            if(last.counts[i]<first.counts[i])return false;
+            delta.counts[i]=last.counts[i]-first.counts[i];
+            delta.total+=delta.counts[i];
+        }
+        if(!delta.total)return false;
+        for(unsigned p=0;p<4;++p){
+            if(last.phaseObserved[p]<first.phaseObserved[p]||
+               last.phaseOverBudget[p]<first.phaseOverBudget[p])return false;
+            delta.phaseObserved[p]=last.phaseObserved[p]-first.phaseObserved[p];
+            delta.phaseOverBudget[p]=last.phaseOverBudget[p]-first.phaseOverBudget[p];
+            if(delta.phaseOverBudget[p]>delta.phaseObserved[p])return false;
+        }
+        const auto percentile=[&](unsigned pct){
+            const auto rank=delta.total/100*pct+(delta.total%100*pct+99)/100;
+            std::uint64_t cumulative=0;
+            for(unsigned i=0;i<delta.counts.size();++i){
+                cumulative+=delta.counts[i];
+                if(cumulative>=rank)return i<bounds.size()?bounds[i]:-1.;
+            }
+            return -1.;
+        };
+        delta.p95Ceiling=percentile(95);delta.p99Ceiling=percentile(99);
+        result=delta;return true;
+    }
     void observe (std::uint64_t elapsedMicroseconds, double periodMicroseconds) noexcept
     {
         if (!(periodMicroseconds > 0.0) || !std::isfinite (periodMicroseconds)) return;

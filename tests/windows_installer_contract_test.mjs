@@ -15,7 +15,7 @@ test('per-user Inno Setup upgrades the same app and retains private Studio data'
     'AppId=ArSonMix.LiveStudio', 'PrivilegesRequired=lowest',
     'AppVersion={#SourceAppVersion}', 'AppVerName=ArSonMix {#SourceAppVersion}',
     'DefaultDirName={localappdata}', 'UsePreviousAppDir=yes',
-    'ArchitecturesAllowed=x64compatible', 'MinVersion=10.0.17763',
+    'ArchitecturesAllowed=x64compatible',
     'DisableWelcomePage=yes', 'DisableDirPage=yes',
     'DisableReadyPage=yes', 'DisableFinishedPage=yes',
     'SetupMutex=ArSonMix.PerUserInstaller.SingleInstance',
@@ -23,6 +23,10 @@ test('per-user Inno Setup upgrades the same app and retains private Studio data'
     'THIRD_PARTY_8D_SONKU_HRTF.md'
   ]) assert.ok(iss.includes(item), item);
 
+  // x64 payload compatibility is real; product-specific OS build gating is not.
+  assert.doesNotMatch(iss, /^\s*MinVersion\s*=/im);
+  assert.doesNotMatch(read('installer/ArSonMixWebView2Prerequisite.ps1'), /CurrentBuildNumber|Is64BitOperatingSystem/);
+  assert.match(read('installer/ArSonMixStartupDiagnostics.ps1'), /if \(\$SafeWebViewProfile -and \$exe\)/);
   assert.doesNotMatch(iss, /^\[UninstallDelete\]/m);
   assert.doesNotMatch(iss, /^Source:.*portable_mode\.txt/m);
   assert.doesNotMatch(iss, /taskkill|Stop-Process|TerminateProcess|CloseApplications=force/i);
@@ -31,6 +35,34 @@ test('per-user Inno Setup upgrades the same app and retains private Studio data'
   assert.match(ps, /verify_embedded_legal\.py --binary \$installedExe/);
   assert.match(ps, /Installer left a redundant top-level legal document/);
   assert.match(iss, /Source: "\.\.\\docs\\THIRD_PARTY_8D_SONKU_HRTF\.md"; Flags: dontcopy/);
+});
+
+
+test('installer retires only allowlisted legacy paths and keeps recovery out of the normal launcher', () => {
+  const section = name => iss.replace(/\r\n/g,'\n').split('['+name+']\n')[1].split(/^\[/m)[0];
+  const legacy = [
+    'Start ArSonMix with Recovery Profile', 'Archive ArSonMix Mixer Session',
+    'Repair ArSonMix', 'Diagnose ArSonMix Startup',
+    'Install optional VB-CABLE (Administrator approval required)'
+  ];
+  const docs = ['LICENSE','LICENSE-NOTICE.txt','LICENSE-SIGNALSMITH-STRETCH.txt',
+    'LICENSE-SIGNALSMITH-LINEAR.txt','OFL-LICENSE-Inter.txt',
+    'THIRD_PARTY_8D_SONKU_HRTF.md','README.md'];
+  const expected = [
+    ...docs.map(n => 'Type: files; Name: "{app}\\'+n+'"'),
+    ...legacy.map(n => 'Type: files; Name: "{autoprograms}\\'+n+'.lnk"')
+  ];
+  assert.deepEqual(section('InstallDelete').split(/\r?\n/).filter(l=>l.startsWith('Type:')),expected);
+  const icons = section('Icons').split(/\r?\n/).filter(l=>l.startsWith('Name:'));
+  assert.deepEqual(icons.map(l=>l.split(';')[0]),[
+    'Name: "{autoprograms}\\ArSonMix"',
+    ...legacy.slice(2).map(n=>'Name: "{autoprograms}\\ArSonMix Support\\'+n+'"')
+  ]);
+  assert.doesNotMatch(icons.join('\n'),/--archive-mixer-session|--safe-webview-profile/);
+  const main = read('src/Main.cpp'), helper = read('installer/ArSonMixStartupDiagnostics.ps1');
+  assert.doesNotMatch(main+helper,/Start ArSonMix with Recovery Profile/);
+  assert.match(helper,/Start-Process -FilePath \$exe -ArgumentList '--safe-webview-profile'/);
+  assert.match(isolatedSmoke,/INNO_START_MENU_MIGRATION_PASS/);
 });
 
 test('interactive Setup cannot be held by optional signed VB-CABLE, which remains an opt-in action', () => {
@@ -353,7 +385,7 @@ test('Windows Inno fixture proves unattended in-place repair after binary corrup
 
 test('one-click recovery can restore main EXE without a live app', () => {
   const updater = read('installer/ArSonMixAutoUpdate.ps1');
-  assert.match(iss, /Name: "\{autoprograms\}\\Repair ArSonMix"/);
+  assert.match(iss, /Name: "\{autoprograms\}\\ArSonMix Support\\Repair ArSonMix"/);
   assert.match(iss, /-RecoveryMode/);
   assert.match(iss, /function IsArSonMixRecovery: Boolean;/);
   assert.match(iss, /if not FileExists\(Target\) and not IsArSonMixRecovery then/);
@@ -614,7 +646,8 @@ test("cold-start mixer archive requires confirmation and bypasses normal startup
   assert.match(method,/root_\.getSiblingFile\("MixerSession-Recovery-"\+id\)/);
   assert.match(method,/!root_\.moveFileTo\(target\)/);
   assert.doesNotMatch(method,/deleteRecursively|deleteFile|commit\(/);
-  assert.match(iss,/Parameters: "--archive-mixer-session"/);
+  assert.doesNotMatch(iss,/Parameters: "--(?:archive-mixer-session|safe-webview-profile)"/);
+  assert.match(main,/getCommandLineParameterArray\(\)\.contains\("--safe-webview-profile"\)/);
 });
 
 test('Autonomous updater bundles a pinned verifier and never uses user GitHub credentials', () => {

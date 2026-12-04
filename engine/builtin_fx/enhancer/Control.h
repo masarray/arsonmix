@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include <atomic>
 #include "Core.h"
 #include "../FxSpsc.h"
 #include <cstdint>
@@ -8,7 +9,7 @@ namespace armix::builtin_fx::enhancer {
 // blocking, no retry on audio, no snapshot of mutable filter history.
 class Control final {
 public:
-    struct Command {std::uint64_t epoch,revision; Parameters params;};
+    struct Command {std::uint64_t epoch,revision; Parameters params;const std::atomic<uint64_t>* fence=nullptr;uint64_t generation=0;};
     struct Ack {std::uint64_t epoch,revision; bool applied;};
     Control()=default;
     Control(const Control&)=delete;
@@ -31,7 +32,7 @@ public:
         PreparedEdit edit{};
         if(edits_.pop(edit)){
             const auto& c=edit.command;
-            const bool ok=c.epoch==epoch_&&core_.applyPrepared(edit.targets);
+            const bool ok=c.epoch==epoch_&&(!c.fence||c.fence->load(std::memory_order_acquire)==c.generation)&&core_.applyPrepared(edit.targets);
             (void)acks_.push({c.epoch,c.revision,ok});
         }
     }

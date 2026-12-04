@@ -14,6 +14,7 @@ def stage_enhancer(assets):
     # Keep all shared declarations, colors, geometry and icon unchanged.
     shared=shared.replace(":is(.app,body) :is(",":is(.app,body,.enhancer-shell) :is(")
     shared=shared.replace("body :is(.mx-peq-global,",":is(body,.enhancer-shell) :is(.mx-peq-global,")
+    shared=shared.replace("body .armix-fx-caption-pair",":is(body,.enhancer-shell) .armix-fx-caption-pair")
     own=text(source/"enhancer.css")
     fonts="\n".join(re.findall(r'@font-face\{[^}]*\}',own))
     own=re.sub(r'@font-face\{[^}]*\}','',own)

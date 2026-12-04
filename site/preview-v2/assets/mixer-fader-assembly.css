@@ -130,7 +130,10 @@
 .console-body .strip:not(.master) .fader::-moz-range-thumb{
   background:linear-gradient(#f2f6f7,#bacad0 25%,color-mix(in srgb,var(--track-color) 40%,#718c9c) 45%,#415560 50%,#cddbe0 60%,#6c8491);
 }
-.console-body .fader:focus-visible{outline:2px solid #9ce1ee;outline-offset:-2px}
+/* Hardware fader well stays visually invariant across pointer and keyboard
+   focus. Retain keyboard focus and a discreet non-border readout cue. */
+.console-body .fader:focus-visible{outline:none}
+.console-body .fader-section:has(.fader:focus-visible) .fader-readout{text-decoration:underline;text-underline-offset:2px}
 .console-body .fader-section{padding:5px 4px!important;gap:5px!important;box-shadow:none!important}
 .console-body .fader-head{height:31px!important;min-height:31px!important;}
 .console-body .fader-readout{font-size:15px!important;color:#79d3e3!important;text-shadow:none!important}
@@ -202,7 +205,6 @@
  box-shadow:inset 1px 0 #010406,inset -1px 0 #010406;
 }
 /* Match the source GUI gain ruler: +10/0/−60, while VU remains 0…−60 dBFS. */
-.console-body .fader-box:focus-within::before{box-shadow:inset 0 0 0 1px #82cddd,inset 0 4px 4px -3px #070e13,inset 0 -4px 4px -3px #070e13!important}
 .console-body .fader-section{background:#0e1a23!important;min-height:0!important}
 .console-body .fader-box::after{height:auto!important;opacity:1!important;}
 .console-body .fader-travel{pointer-events:none!important}
@@ -210,7 +212,7 @@
 
 .console-body .fader-box .fader{opacity:0!important;pointer-events:none!important}
 .console-body .fader-box{touch-action:none!important;cursor:ns-resize!important}
-.console-body .fader-box:focus-within{outline:1px solid #80b9c8!important;outline-offset:-1px}
+
 /* User screenshot: lighten chassis, keep recess visibly DARKER and deeply machined. */
 .console-body .strip .fader-section{
  padding:6px 6px 6px!important;

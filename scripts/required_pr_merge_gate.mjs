@@ -258,13 +258,15 @@ export function associatedCurrentPrNumbers(event,related,repo) {
   ).map(pr=>pr.number))];
 }
 
-export async function refreshOne(repo,number,api) {
+export async function refreshOne(repo,number,api,{dedupe=false,expectedSha,skipDraft=false}={}) {
   const pr=await api("/pulls/"+number);
   if(pr?.state!=="open"||pr?.base?.ref!=="main"||
      pr?.base?.repo?.full_name!==repo)
     return {kind:"ignored",number};
   const sha=pr.head.sha;
   if(!/^[a-f0-9]{40}$/.test(sha))throw Error("INVALID_PR_SHA");
+  if((expectedSha && sha!==expectedSha)||(skipDraft && pr.draft))
+    return {kind:"ignored",number,reason:"head or readiness changed"};
   // GitHub exposes at most 3000 changed PR files. Read the complete
   // inventory (including the 31st empty page at exactly 3000), never
   // silently classify only the first 700 files of a large integration.
@@ -288,17 +290,69 @@ export async function refreshOne(repo,number,api) {
   for(const run of new Set(Object.values(matched).filter(Boolean)))
     jobs[run.id]=(await allPages(api,"/actions/runs/"+run.id+"/jobs","jobs",2));
   const result=evaluate(lanes,matched,jobs);
+  const target_url="https://github.com/"+repo+"/pull/"+number+"/checks";
+  // Scheduled recovery must not consume the per-SHA status limit by
+  // appending identical statuses every time it sees an unchanged PR.
+  const previous=dedupe?(await api("/commits/"+sha+"/status?per_page=100"))?.statuses:null;
+  if(dedupe&&!Array.isArray(previous))throw Error("INVALID_COMMIT_STATUS_READBACK");
   // A concurrent head/base change invalidates the paginated inventory.
   const current=await api("/pulls/"+number);
   if(current?.state!=="open"||current.head?.sha!==sha||
      current.base?.sha!==pr.base?.sha||current.base?.ref!=="main"||
-     current.base?.repo?.full_name!==repo||current.changed_files!==count)
+     current.base?.repo?.full_name!==repo||current.changed_files!==count||
+     (skipDraft&&current.draft))
     throw Error("PR_CI_STALE_INVENTORY");
+  if(previous?.some(st=>st.context===context&&st.state===result.state&&
+      st.description===result.description&&st.target_url===target_url))
+    return {kind:"unchanged",number,sha,lanes,...result};
   await api("/statuses/"+sha,"POST",{
-    state:result.state,context,description:result.description,
-    target_url:"https://github.com/"+repo+"/pull/"+number+"/checks"
+    state:result.state,context,description:result.description,target_url
   });
   return {kind:"published",number,sha,lanes,...result};
+}
+
+// Independent, trusted recovery: do not depend on a particular completion
+// webhook or on commit->PR association becoming visible immediately.
+// Scan current ready PRs, including previously green ones (a later rerun can
+// invalidate them). Never dispatch CI or infer qualification from a status.
+async function openMainPrs(api) {
+  return allPages(api,"/pulls?state=open&base=main",null,7);
+}
+export async function reconcileOpenPullRequests(repo,api) {
+  const open=await openMainPrs(api);
+  const candidates=open.filter(pr=>pr?.state==="open"&&!pr.draft&&
+    pr.base?.ref==="main"&&pr.base?.repo?.full_name===repo&&
+    Number.isSafeInteger(pr.number)&&pr.number>0&&/^[a-f0-9]{40}$/.test(pr.head?.sha||""));
+  const results=[];
+  for(const pr of candidates) {
+    try {
+      results.push(await refreshOne(repo,pr.number,api,
+        {dedupe:true,expectedSha:pr.head.sha,skipDraft:true}));
+    } catch(e) {
+      // A moving or temporarily unavailable PR must not starve the others.
+      // Do not publish a synthetic result. Report failure to the workflow.
+      results.push({kind:"error",number:pr.number,error:String(e?.message||e)});
+    }
+  }
+  return results;
+}
+export async function resolveEventPrNumbers(event,repo,api) {
+  const direct=extractPrNumbers(event);
+  if(direct.length)return direct;
+  const sha=fallbackSourceForWorkflowRun(event);
+  if(!sha)return [];
+  const related=await allPages(api,"/commits/"+sha+"/pulls",null,7);
+  const associated=associatedCurrentPrNumbers(event,related,repo);
+  if(associated.length)return associated;
+  // GitHub's commit association may be empty for a dispatched branch.
+  // Only a current, exact head on this repository's main target qualifies.
+  return associatedCurrentPrNumbers(event,await openMainPrs(api),repo);
+}
+export function manualPrNumber(event) {
+  const value=String(event?.inputs?.pr_number??"");
+  if(!/^[1-9][0-9]*$/.test(value)||!Number.isSafeInteger(Number(value)))
+    throw Error("INVALID_MANUAL_PR_NUMBER");
+  return Number(value);
 }
 
 async function main(){
@@ -309,17 +363,24 @@ async function main(){
   const event=JSON.parse(await (await import("node:fs/promises"))
     .readFile(process.env.GITHUB_EVENT_PATH,"utf8"));
   const api=(path,method="GET",payload)=>request(repo,path,token,method,payload);
-  const prs=extractPrNumbers(event);
-  for(const n of prs)console.log(JSON.stringify(await refreshOne(repo,n,api)));
-  // Completion events can omit pull_requests. Approved manual UI is the
-  // only workflow_dispatch fallback; manual Windows already has a verified
-  // PR+SHA title, and unrelated dispatches must not mutate PR statuses.
-  const fallbackSha=prs.length ? null : fallbackSourceForWorkflowRun(event);
-  if(fallbackSha) {
-    const related=await api("/commits/"+fallbackSha+"/pulls?per_page=100");
-    for(const n of associatedCurrentPrNumbers(event,related,repo))
-      console.log(JSON.stringify(await refreshOne(repo,n,api)));
+  const eventName=process.env.GITHUB_EVENT_NAME;
+  if(eventName==="schedule"){
+    const results=await reconcileOpenPullRequests(repo,api);
+    for(const result of results)console.log(JSON.stringify(result));
+    console.log(JSON.stringify({kind:"reconciliation-summary",count:results.length,
+      errors:results.filter(r=>r.kind==="error").length}));
+    if(results.some(r=>r.kind==="error"))throw Error("PR_CI_RECONCILIATION_INCOMPLETE");
+    return;
   }
+  if(eventName==="workflow_dispatch"){
+    console.log(JSON.stringify(await refreshOne(repo,manualPrNumber(event),api,{dedupe:true})));
+    return;
+  }
+  const prs=await resolveEventPrNumbers(event,repo,api);
+  console.log(JSON.stringify({kind:"event-association",event:eventName,
+    runId:event.workflow_run?.id,head:event.workflow_run?.head_sha,
+    path:event.workflow_run?.path,prs}));
+  for(const n of prs)console.log(JSON.stringify(await refreshOne(repo,n,api)));
 }
 if(process.argv[1]?.endsWith("required_pr_merge_gate.mjs"))
   main().catch(e=>{console.error(e.stack||e.message);process.exitCode=1;});

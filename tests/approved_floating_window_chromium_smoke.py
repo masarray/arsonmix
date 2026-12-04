@@ -23,11 +23,28 @@ def move_panel(page,panel,header,dx=-110,dy=70):
     after=bounds(page,panel)
     assert page.locator(panel).evaluate("e=>e.classList.contains('armix-floating-moved')"),panel
     assert after["x"]!=before["x"] or after["y"]!=before["y"],(panel,before,after)
-    assert after["x"]>=7 and after["y"]>=7,(panel,"negative / offscreen",after)
     viewport=page.viewport_size
-    assert after["x"]+after["width"]<=viewport["width"]+1,(panel,"right edge",after)
-    assert after["y"]+after["height"]<=viewport["height"]+1,(panel,"bottom edge",after)
+    assert after["x"]<viewport["width"] and after["x"]+after["width"]>0,(panel,after)
+    assert after["y"]<viewport["height"] and after["y"]+after["height"]>0,(panel,after)
     return after
+
+def check_clip_and_recover(page,panel,header):
+    v=page.viewport_size
+    initial=bounds(page,panel)
+    h=bounds(page,header)
+    x=max(5,h["x"]+15);y=max(5,h["y"]+min(12,h["height"]/2))
+    page.mouse.move(x,y);page.mouse.down()
+    page.mouse.move(v["width"]-3,v["height"]-3,steps=8);page.mouse.up()
+    moved=bounds(page,panel)
+    assert moved["x"]+moved["width"]>v["width"]+10,(panel,"right clip",moved)
+    assert moved["y"]+moved["height"]>v["height"]+10,(panel,"bottom clip",moved)
+    assert abs(moved["width"]-initial["width"])<1,(panel,"width changed",initial,moved)
+    h=bounds(page,header)
+    x=max(2,h["x"]+12);y=max(2,h["y"]+min(10,h["height"]/2))
+    page.mouse.dblclick(x,y)
+    recovered=bounds(page,panel)
+    assert recovered["x"]>=0 and recovered["y"]>=0,(panel,"recovery",recovered)
+    assert page.evaluate("()=>scrollX===0&&scrollY===0"),panel
 
 def open_wire(page,kind):
     open_wire_tool(page, kind)
@@ -70,10 +87,12 @@ def run(page,width,height):
     page.locator("#playerClose").click()
     open_wire(page,"routes")
     move_panel(page,"#wireWorkspace","#wireWorkspace .wire-ws-head")
+    check_clip_and_recover(page,"#wireWorkspace","#wireWorkspace .wire-ws-head")
     # Changing from Routes to wider Matrix must not strand the window.
     open_wire(page,"matrix")
     box=bounds(page,"#wireWorkspace")
-    assert box["x"]>=7 and box["x"]+box["width"]<=width+1,("matrix viewport",box)
+    assert box["x"]<width and box["x"]+box["width"]>0,("matrix reachable",box)
+    check_clip_and_recover(page,"#wireWorkspace","#wireWorkspace .wire-ws-head")
     matrix_close=page.locator("#wireWsClose")
     icon=matrix_close.evaluate("e=>getComputedStyle(e,'::after').backgroundImage")
     assert "M6.4,19L5,17.6" in icon,icon
@@ -91,6 +110,7 @@ def run(page,width,height):
     open_wire(page,"config")
     assert page.locator("#wireWorkspace").is_hidden()
     move_panel(page,"#wireConfigWindow","#wireConfigWindow .wire-config-head")
+    check_clip_and_recover(page,"#wireConfigWindow","#wireConfigWindow .wire-config-head")
     close=page.locator("#wireConfigClose")
     geometry=close.evaluate("""e=>({
       width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height,
@@ -105,6 +125,7 @@ def run(page,width,height):
     slot.click()
     assert page.locator("#fastPicker").is_visible(),"Quick FX popup failed to open"
     move_panel(page,"#fastPicker","#fastPicker .fast-head",dx=-50,dy=45)
+    check_clip_and_recover(page,"#fastPicker","#fastPicker .fast-head")
     action=page.locator("#fastManage")
     styling=action.evaluate("""e=>({
       height:e.getBoundingClientRect().height,
@@ -117,6 +138,7 @@ def run(page,width,height):
     # Route Choice has a shared close/drag surface without changing real routing.
     page.evaluate("document.getElementById('routeChoice').hidden=false")
     move_panel(page,"#routeChoice","#routeChoice .route-choice-head",dx=-50,dy=35)
+    check_clip_and_recover(page,"#routeChoice","#routeChoice .route-choice-head")
     page.locator("#routeChoiceClose").click()
     assert page.locator("#routeChoice").is_hidden()
     assert not errors,(width,height,errors)

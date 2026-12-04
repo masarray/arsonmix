@@ -34,7 +34,8 @@ public:
         const auto gen=request.getProperty("deviceGeneration",{});
         const auto actual=active.getProperty("deviceGeneration",{});
         const auto side=request.getProperty("side",{});
-        return error_.isEmpty()&&rev.isInt()&&static_cast<int>(rev)==revision_&&
+        return !bool(active.getProperty("driverReadbackStale",false))&&
+            error_.isEmpty()&&rev.isInt()&&static_cast<int>(rev)==revision_&&
             (gen.isInt()||gen.isInt64())&&(actual.isInt()||actual.isInt64())&&
             static_cast<juce::int64>(gen)==static_cast<juce::int64>(actual)&&
             active.getProperty("open",{})==juce::var(true)&&
@@ -99,7 +100,8 @@ public:
         const auto rev=request.getProperty("revision",{});
         const auto gen=request.getProperty("deviceGeneration",{});
         const auto actual=active.getProperty("deviceGeneration",{});
-        if(!rev.isInt()||static_cast<int>(rev)!=revision_||
+        if(bool(active.getProperty("driverReadbackStale",false))||
+           !rev.isInt()||static_cast<int>(rev)!=revision_||
            !(gen.isInt()||gen.isInt64())||!(actual.isInt()||actual.isInt64())||
            static_cast<juce::int64>(gen)!=static_cast<juce::int64>(actual)||
            active.getProperty("open",{})!=juce::var(true)||

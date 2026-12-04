@@ -77,6 +77,7 @@ public:
         bankDrafts_[1]=processor_.acceptedBankProgram(1);
         draft_=bankDrafts_[selectedBank_];
         accepted_=draft_;
+        lastMidiRevision_=processor_.midiProgramRevision();
         loadArt();
         knobsLook_.image=knob_;
         buttonLook_.off=buttonOff_;buttonLook_.on=buttonOn_;
@@ -270,6 +271,16 @@ public:
         g.setColour(juce::Colour::fromRGB(51,57,65));
         g.fillRect(205,getHeight()-37,getWidth()-205,37);
         g.setColour(muted);
+        const auto midiRevision=processor_.midiProgramRevision();
+        if(midiRevision!=lastMidiRevision_&&!dirty_&&!waitingId_&&requestedBank_<0&&!processor_.midiPending()){
+            lastMidiRevision_=midiRevision;
+            selectedBank_=processor_.activeBank();
+            bankDrafts_[0]=processor_.acceptedBankProgram(0);bankDrafts_[1]=processor_.acceptedBankProgram(1);
+            accepted_=draft_=bankDrafts_[selectedBank_];
+            selectedPreset_=armix::guitarfx::identifyFactoryTone(draft_);
+            preset_.setSelectedId(selectedPreset_?selectedPreset_:5,juce::dontSendNotification);
+            refreshWidgets();
+        }
         const auto serial=processor_.observedBlockSerial();
         const bool live=serial>0 && nowMs_-lastBlockMs_<900;
         g.drawText(live?"PCM CALLBACK OBSERVED":"PCM OFFLINE  ·  NO FAKE METER",
@@ -519,7 +530,7 @@ private:
     std::uint8_t selectedBank_=0;
     int requestedBank_=-1;
     std::size_t focus_=2;
-    std::uint64_t waitingId_=0,lastSerial_=0;
+    std::uint64_t waitingId_=0,lastSerial_=0,lastMidiRevision_=0;
     juce::uint32 nowMs_=0,lastBlockMs_=0;
     int selectedPreset_=1;
     bool refreshing_=false,dirty_=false;
