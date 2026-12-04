@@ -30,6 +30,8 @@ public:
     int latencySamples() const noexcept { return core_.latencySamples(); }
     float trackedHz() const noexcept { return detector_.hz(); }
     int backingLookbackSamples() const noexcept {return core_.backingLookbackSamples();}
+    // Audio-owned; for offline inspection after process, not cross-thread polling.
+    int activeBackingLookbackSamples() const noexcept {return core_.activeBackingLookbackSamples();}
     int musicalAnchor() const noexcept {return gesture_.anchor();}
     auto acousticWorkStats() const noexcept {return core_.acousticWorkStats();}
     HarmonyMeter::Frame meterFrame() const noexcept { return core_.meterFrame(); }

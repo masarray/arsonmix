@@ -17,6 +17,9 @@ public:
         reset();
     }
     void reset() noexcept {counter_=0;target_=gain_=0.f;trusted_=admit_=false;}
+    // A new source timeline requires fresh local evidence. Preserve the
+    // smooth output gain rather than forcing an audible hard gate.
+    void invalidate() noexcept {counter_=0;target_=0.f;trusted_=admit_=false;}
     bool trusted() const noexcept{return trusted_;}
     bool admit() const noexcept{return admit_;}
     template<std::size_t N>

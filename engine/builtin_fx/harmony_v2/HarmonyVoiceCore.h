@@ -8,6 +8,7 @@
 #include "LivePitch.h"
 #include "HarmonyMeter.h"
 #include "HarmonyWetSource.h"
+#include "HarmonyWetLookback.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -108,7 +109,7 @@ public:
         wet_ = drive_ = width_ = lower_ = 0.f;
         upper_ = gain_ = 1.f;
         voice_.reset();
-        wetSource_.prepare(rate_);
+        wetSource_.prepare(rate_);wetLookback_.prepare(rate_);
         meter_.prepare(rate_);
         primed_ = false;
         transition_ = harmonyBlend_ = 1.f;
@@ -118,7 +119,9 @@ public:
     }
 
     int latencySamples() const noexcept {return separateSum_?0:static_cast<int>(delay_);}
+    // Historic maximum, used by aligned compatibility and capacity tests.
     int backingLookbackSamples() const noexcept {return static_cast<int>(delay_);}
+    int activeBackingLookbackSamples() const noexcept {return static_cast<int>(separateSum_&&activeControls_.values.mode==Mode::harmony?wetLookback_.samples():delay_);}
 
     HarmonyMeter::Frame meterFrame() const noexcept { return meter_.frame(); }
     auto acousticWorkStats() const noexcept {return envelope_.workStats();}
@@ -193,7 +196,7 @@ public:
                 transition_ = std::max(0.f, transition_ - transitionStep_);
                 if (transition_ == 0.f) {
                     voice_.reset(); roleGain_.fill(0.f); roleRatio_.fill(0.f); rolePeriod_.fill(0.f);
-                    envelope_.clearDormant();envelopeRunning_.fill(false);wetSource_.reset();
+                    envelope_.clearDormant();envelopeRunning_.fill(false);wetSource_.reset();wetLookback_.reset();
                     if(separateSum_&&activeControls_.values.mode==Mode::harmony){
                         lowState_={};highState_={};stereo_.z1=stereo_.z2=stereo_.low=0.f;
                     }
@@ -224,19 +227,33 @@ public:
             const float delayedF0=detector?(time_>=delay_?pitchHistory_[dry/32]:0.f):sourceF0;
             const bool natural=separateSum_&&harmony;
             const bool hasRole=current.ratios[0]>0.f||current.ratios[1]>0.f||current.ratios[2]>0.f;
+            bool retier=false;
+            // Fixed absolute clock, not callback partition. Shrink only
+            // after all roles have drained. Grow on a required support
+            // change; old admitted grains drain their frozen epochs.
+            if(natural&&hasRole&&(time_&31u)==0u){
+                const bool drained=roleGain_[0]<.0001f&&roleGain_[1]<.0001f&&roleGain_[2]<.0001f;
+                retier=wetLookback_.update(current.sourcePeriod,current.ratios,drained);
+                if(retier)wetSource_.invalidate();
+            }
+            const auto wetDelay=natural?wetLookback_.samples():delay_;
+            const auto wetSourceIndex=(write+capacity-wetDelay)&(capacity-1);
             // Detector snapshots already describe an older analysis window.
             // Do not delay their F0 a second time for live backing: verify
             // the actual grain-source timeline locally instead.
-            const float quality=natural?wetSource_.tick(mono_,time_,dry,delay_,hasRole?current.sourcePeriod:0.f):1.f;
+            const float quality=natural?wetSource_.tick(mono_,time_,wetSourceIndex,wetDelay,hasRole?current.sourcePeriod:0.f):1.f;
             const bool sourceTrusted=natural?(hasRole&&wetSource_.trusted()):
                 cfg.values.mode!=Mode::legacy&&!neutralShift&&hasRole&&
                 delayedF0>=65.f&&std::abs(delayedF0-sourceF0)<=.15f*sourceF0;
-            envelope_.pushSource(mono_[dry],sourceTrusted,natural?sourceF0:delayedF0);
+            // Invalidate the old spectral epoch on a source-timeline jump.
+            // Keep accepted EQ gains releasing smoothly, never reset dry.
+            envelope_.pushSource(mono_[wetSourceIndex],sourceTrusted&&!retier,natural?sourceF0:delayedF0);
             for (std::size_t role = 0; role < pan.size(); ++role) {
                 const float ratio = current.ratios[role];
                 const bool active = !neutralShift && (!shift || role == 0) && ratio >= .5f && ratio <= 2.f &&
                                     current.sourcePeriod >= 8.f && current.sourcePeriod <= 3200.f;
-                const bool admit=active&&(!natural||wetSource_.admit());
+                const bool admit=active&&(!natural||(wetSource_.admit()&&
+                    HarmonyWetLookback::required(current.sourcePeriod,ratio)<=float(wetDelay)));
                 if (admit) {
                     roleRatio_[role] = ratio;
                     rolePeriod_[role] = current.sourcePeriod;
@@ -249,7 +266,7 @@ public:
                 }
                 const auto v = voice_.process(static_cast<int>(role), time_, write, mono_,
                     rolePeriod_[role], roleRatio_[role],
-                    static_cast<float>(delay_), cfg.values.mode==Mode::legacy?cfg.resonance:1.f,
+                    static_cast<float>(wetDelay), cfg.values.mode==Mode::legacy?cfg.resonance:1.f,
                     true, true, true, admit, natural&&wetSource_.trusted()&&quality>.85f, true,
                     natural&&roleRatio_[role]>=1.5f, nullptr, false, false, true,
                     cfg.values.mode!=Mode::legacy);
@@ -334,6 +351,7 @@ private:
     armix::harmony::PitchSynchronousVoice<capacity,3> voice_;
     HarmonyMeter meter_;
     HarmonyWetSource wetSource_;
+    HarmonyWetLookback wetLookback_;
     HarmonicEnvelopeBank<3> envelope_{};
     std::array<bool,3> envelopeRunning_{};
     std::array<float,capacity/32> pitchHistory_{};

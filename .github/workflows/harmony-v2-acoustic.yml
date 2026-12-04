@@ -11,6 +11,7 @@ on:
       - 'scripts/harmony_v2_m22_benchmark.py'
       - 'scripts/harmony_v2_m3_benchmark.py'
       - 'scripts/harmony_v2_m33_quality.py'
+      - 'scripts/harmony_v2_m34_quality.py'
       - 'scripts/harmony_vocalset_qualification.py'
       - '.github/workflows/harmony-v2-acoustic.yml'
 permissions:
@@ -73,6 +74,21 @@ jobs:
         run: |
           g++ -std=c++20 -O2 -Wall -Wextra -Im32-baseline/engine/builtin_fx/harmony_v2 tools/harmony-v2/benchmark_realtime_m22.cpp -o /tmp/m32-rt
           python3 scripts/harmony_v2_m3_benchmark.py /tmp/m32-rt /tmp/m22-rt "$RUNNER_TEMP/harmony-m2/evidence/m33-vs-m32" m32 m33
+      - name: Check out pinned M3.3 baseline for wet latency
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 724724343558f4e7c39ff1ae702b4e4cd515c430
+          path: m33-baseline
+          persist-credentials: false
+      - name: M3.4 actual warm backing response and causal tier policy
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -DM34_BASELINE -Im33-baseline/engine/builtin_fx/harmony_v2 tools/harmony-v2/verify_wet_latency_m34.cpp -o /tmp/m33-latency
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -Iengine/builtin_fx/harmony_v2 tools/harmony-v2/verify_wet_latency_m34.cpp -o /tmp/m34-latency
+          python3 scripts/harmony_v2_m34_quality.py /tmp/m33-latency /tmp/m34-latency "$RUNNER_TEMP/harmony-m2/evidence"
+      - name: Direct M3.3 vs M3.4 renderer timing
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Im33-baseline/engine/builtin_fx/harmony_v2 tools/harmony-v2/benchmark_realtime_m22.cpp -o /tmp/m33-rt
+          python3 scripts/harmony_v2_m3_benchmark.py /tmp/m33-rt /tmp/m22-rt "$RUNNER_TEMP/harmony-m2/evidence/m34-vs-m33" m33 m34
       - name: Publish acoustic evidence including failed oracle results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
