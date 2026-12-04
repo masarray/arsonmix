@@ -2,6 +2,8 @@
 #pragma once
 #include "EditorViewModel.h"
 #include "ParameterIds.h"
+#include "CreativeControls.h"
+#include "PresetFiles.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
 #include <memory>
@@ -69,12 +71,26 @@ public:
 class Chassis final : public Component {
 public:
     Chassis(){setInterceptsMouseClicks(false,false);setBufferedToImage(true);}
+    void setMotion(bool value){if(motion!=value){motion=value;repaint();}}
     void paint(Graphics& g) override {
         const auto sx=getWidth()/860.f,sy=getHeight()/510.f;g.addTransform(AffineTransform::scale(sx,sy));
         auto plate=[&](Rectangle<float> r,uint32_t top,uint32_t bottom,float rad){g.setGradientFill(ColourGradient(colour(top),0,r.getY(),colour(bottom),0,r.getBottom(),false));g.fillRoundedRectangle(r,rad);};
         plate({0,0,860,510},0x525D67,0x101820,12);plate({3,3,854,504},0x414750,0x1A222B,9);
         plate({4,4,852,35},0x505965,0x28313B,7);plate({8,85,844,204},0x353E47,0x202832,9);
         plate({198,90,464,188},0x0B151D,0x35434B,11);plate({202,94,456,180},0x142B35,0x091820,8);
+        plate({16,324,828,50},0x303a43,0x202b34,6);
+        if(motion){
+            plate({16,380,174,61},0x18232d,0x101a23,6);
+            plate({198,326,462,115},0x142631,0x101b25,7);
+            plate({666,326,178,115},0x1d2b35,0x16222c,6);
+        }else plate({16,380,828,61},0x18232d,0x101b24,7);
+        plate({186,448,488,51},0x0c161e,0x26343d,5);
+        // No simulated signal levels in an offline editor.
+        plate({675,54,157,5},0x111a22,0x111a22,2);
+        plate({675,72,157,5},0x111a22,0x111a22,2);
+        g.setColour(sub);g.setFont(Font(FontOptions(9.f)));
+        g.drawText("IN",650,50,22,12,Justification::centredRight);
+        g.drawText("OUT",646,68,26,12,Justification::centredRight);
         g.setColour(sub);g.setFont(Font(FontOptions(16.f)));g.drawText("RappSon",18,9,100,23,Justification::centredLeft);
         g.setFont(Font(FontOptions(10.f)));g.drawText("TARGET NOTE",216,103,100,15,Justification::centredLeft);
         g.setColour(cyan);g.setFont(Font(FontOptions(36.f)));g.drawText("—",216,136,125,56,Justification::centredLeft);
@@ -82,12 +98,14 @@ public:
         g.setFont(Font(FontOptions(9.f)));g.drawText("UI PREVIEW  ·  DSP NOT CONNECTED",16,470,166,20,Justification::centredLeft);
         g.drawText("SCALE  ·  CLICK NOTES",680,470,164,20,Justification::centredRight);
     }
+private: bool motion=false;
 };
 class Editor final : public Component,private Timer {
 public:
-    explicit Editor(ParameterPort& p):vm(p) {
-        owned.reserve(80);placements.reserve(80);bindings.reserve(60);efx.reserve(16);motion.reserve(16);
-        setLookAndFeel(&look);addAndMakeVisible(chassis);
+    explicit Editor(ParameterPort& p,PresetFiles* files=nullptr):vm(p),storage(files),otherBank(p.capture()) {
+        owned.reserve(112);placements.reserve(112);bindings.reserve(72);efx.reserve(48);motion.reserve(24);
+        setLookAndFeel(&look);setOpaque(true);addAndMakeVisible(canvas);canvas.addAndMakeVisible(chassis);
+        buildPresetHeader();
         label("INPUT TYPE",16,43,120);label("KEY",144,43,56);label("SCALE",208,43,87);
         combo(Param::input,{"Soprano","Alto–Tenor","Low Male","Instrument","Bass Instrument"},{16,55,120,22});
         combo(Param::key,{"C","C♯","D","E♭","E","F","F♯","G","A♭","A","B♭","B"},{144,55,56,22});
@@ -102,18 +120,14 @@ public:
         label("MIX",694,277,35);slider(Param::mix,"Mix",{729,274,103,17},false);
         textButton(efxTab,"EFX",{343,296,86,23});textButton(motionTab,"MOTION",{430,296,86,23});
         efxTab.onClick=[this]{showMotion(false);};motionTab.onClick=[this]{showMotion(true);};
-        const StringArray fxNames{"Pitch & Throat","Breath","Duet","Tube","Compress","Echo","Mutate"};
-        for(unsigned i=0;i<7;++i){auto& b=button(offset(Param::fx0,i),fxNames[static_cast<int>(i)],{16+119*static_cast<int>(i),324,110,25});efx.push_back(&b);}
-        for(unsigned i=0;i<4;++i)efx.push_back(&slider(offset(Param::mix0,i),"FX Mix",{373+119*static_cast<int>(i),351,110,20},false));
-        efx.push_back(&button(Param::fxOn,"FX ON",{762,394,62,24}));
-        efx.push_back(&button(Param::solo,"SOLO",{28,394,55,24}));
-        auto& efxInfo=label("FX controls preview · DSP and XY editing not connected",105,389,640,true);efx.push_back(&efxInfo);
+        buildFxWorkspace();
         for(unsigned i=0;i<8;++i)motion.push_back(&slider(offset(Param::step0,i),"Motion Step "+String(i+1),{207+56*static_cast<int>(i),331,45,95},false,true));
         motion.push_back(&combo(Param::rate,{"1/2","1/4","1/8","1/16","1/32"},{674,347,72,24}));
         motion.push_back(&slider(Param::gate,"Gate",{752,347,73,24},false));
         motion.push_back(&slider(Param::motionMix,"Motion Mix",{674,392,72,24},false));
         motion.push_back(&button(Param::sync,"SYNC",{752,392,73,24}));motion.push_back(&button(Param::scaleLock,"SCALE LOCK",{674,420,151,20}));
-        motion.push_back(&button(Param::play,"PLAY",{24,363,140,24}));motion.push_back(&label("STEP PITCH",24,332,140,true));
+        motion.push_back(&button(Param::play,"PLAY",{24,363,140,24}));motion.push_back(&button(Param::motionLoop,"LOOP",{24,391,140,24}));motion.push_back(&label("STEP PITCH",24,332,140,true));
+        motion.push_back(&label("RATE",674,332,72,true));motion.push_back(&label("GATE",752,332,73,true));motion.push_back(&label("MIX",674,377,72,true));
         const StringArray notes{"C","C♯","D","E♭","E","F","F♯","G","A♭","A","B♭","B"};
         constexpr int whiteNotes[]{0,2,4,5,7,9,11};
         for(unsigned i=0;i<7;++i){auto& b=button(offset(Param::note0,static_cast<unsigned>(whiteNotes[i])),notes[whiteNotes[i]],{189+69*static_cast<int>(i),451,68,43});b.setColour(TextButton::buttonColourId,colour(0x697783));b.setColour(TextButton::buttonOnColourId,colour(0xC3D5D7));b.setColour(TextButton::textColourOnId,colour(0x24343D));}
@@ -123,6 +137,7 @@ public:
     }
     ~Editor() override {
         stopTimer();
+        if(pad){pad->changed=nullptr;pad->endDrag();}
         efxTab.onClick=nullptr;motionTab.onClick=nullptr;
         for(auto& c:owned){
             if(auto* s=dynamic_cast<Slider*>(c.get())){s->onValueChange=nullptr;s->onDragStart=nullptr;s->onDragEnd=nullptr;}
@@ -134,19 +149,28 @@ public:
         for(auto& c:owned)c->setLookAndFeel(nullptr);
         owned.clear();setLookAndFeel(nullptr);
     }
-    void resized() override { chassis.setBounds(getLocalBounds()); for(const auto& a:placements)a.first->setBounds(a.second); }
+    void paint(Graphics& g) override {g.fillAll(colour(0x101820));}
+    void resized() override {
+        const float scale=std::min(getWidth()/860.f,getHeight()/510.f);
+        if(scale<=0)return;
+        canvas.setBounds(0,0,860,510);
+        canvas.setTransform(AffineTransform::scale(scale).translated((getWidth()-860*scale)*.5f,(getHeight()-510*scale)*.5f));
+        chassis.setBounds(0,0,860,510);
+        for(const auto& a:placements)a.first->setBounds(a.second);
+    }
+    Component* control(const String& id) const {return canvas.findChildWithID(id);}
     // Message-thread host sync entry; also used by native regression tests.
     void synchronizeFromModel(){refresh();}
 private:
     struct Binding { Param id;std::function<void(float)> update; };
     template<class T> T& own(Rectangle<int> r) {
-        auto item=std::make_unique<T>();auto& c=*item;addAndMakeVisible(c);placements.push_back({&c,r});owned.push_back(std::move(item));return c;
+        auto item=std::make_unique<T>();auto& c=*item;canvas.addAndMakeVisible(c);placements.push_back({&c,r});owned.push_back(std::move(item));return c;
     }
     Label& label(String s,int x,int y,int w,bool centre=false) {
         auto& l=own<Label>({x,y,w,13});l.setText(s,dontSendNotification);l.setFont(Font(FontOptions(10.f)));l.setColour(Label::textColourId,sub);
         l.setJustificationType(centre?Justification::centred:Justification::centredLeft);l.setInterceptsMouseClicks(false,false);return l;
     }
-    void textButton(TextButton& b,String s,Rectangle<int> r){addAndMakeVisible(b);b.setButtonText(s);placements.push_back({&b,r});}
+    void textButton(TextButton& b,String s,Rectangle<int> r){canvas.addAndMakeVisible(b);b.setButtonText(s);placements.push_back({&b,r});}
     TextButton& button(Param id,String text,Rectangle<int> r) {
         auto& b=own<TextButton>(r);b.setButtonText(text);b.setComponentID(String::fromUTF8(parameterId(id).data(),static_cast<int>(parameterId(id).size())));b.setClickingTogglesState(true);b.setToggleState(vm.value(id)>0,dontSendNotification);
         b.onClick=[this,id,&b]{vm.edit(id,b.getToggleState()?1.f:0.f);refresh();};
@@ -170,10 +194,165 @@ private:
         bindings.push_back({id,[&s](float v){if(std::abs(s.getValue()-v)>0.0001)s.setValue(v,dontSendNotification);}});
         return s;
     }
-    void refresh(){vm.refresh();const auto changed=vm.takeChanges();if(changed.none())return;for(auto& b:bindings)if(changed.test(index(b.id)))b.update(vm.value(b.id));}
+    void place(Component* c,Rectangle<int> r){
+        if(!c)return;
+        for(auto& a:placements)if(a.first==c){a.second=r;c->setBounds(r);return;}
+    }
+    TextButton& action(String text,Rectangle<int> r,std::function<void()> callback){
+        auto& b=own<TextButton>(r);b.setButtonText(text);b.onClick=std::move(callback);return b;
+    }
+    void buildPresetHeader(){
+        for(unsigned i=0;i<factoryBank.size();++i)factoryBank[i]=factoryPreset(i);
+        auto& c=own<ComboBox>({279,9,302,24});preset=&c;c.setComponentID("preset.browser");
+        c.setTextWhenNothingSelected("Custom");
+        for(unsigned i=0;i<factoryBank.size();++i)c.addItem(uiText(factoryNames[i]),static_cast<int>(i+1));
+        for(unsigned i=0;i<userBank.size();++i){
+            userValid[i]=storage&&storage->loadUser(i,userBank[i]);
+            c.addItem("User "+String(i+1),static_cast<int>(i+6));c.setItemEnabled(static_cast<int>(i+6),userValid[i]);
+        }
+        c.setEnabled(vm.canRestore());c.onChange=[this]{selectPreset(preset->getSelectedId());};
+        auto& prev=action("‹",{244,9,31,24},[this]{relativePreset(-1);});prev.setEnabled(vm.canRestore());
+        auto& next=action("›",{585,9,31,24},[this]{relativePreset(1);});next.setEnabled(vm.canRestore());
+        compareButton=&action("A/B",{620,9,37,24},[this]{swapBank();});compareButton->setEnabled(vm.canRestore());
+        compareButton->setComponentID("preset.compare");
+        auto& save=action("SAVE",{661,9,37,24},[this]{saveMenu();});save.setEnabled(vm.canRestore()&&storage);save.setComponentID("preset.save");
+        undoButton=&action("UNDO",{702,9,40,24},[this]{if(pad)pad->endDrag();vm.undo();refresh();});undoButton->setComponentID("preset.undo");
+        syncPreset();
+    }
+    void selectPreset(int id){
+        if(pad)pad->endDrag();
+        if(id>=1&&id<=5)vm.replace(factoryBank[static_cast<unsigned>(id-1)]);
+        else if(id>=6&&id<=9&&userValid[static_cast<unsigned>(id-6)])vm.replace(userBank[static_cast<unsigned>(id-6)]);
+        refresh();syncPreset();
+    }
+    void relativePreset(int dir){
+        int id=preset->getSelectedId();
+        for(int i=0;i<9;++i){id=(id-1+dir+9)%9+1;if(id<=5||userValid[static_cast<unsigned>(id-6)]){selectPreset(id);return;}}
+    }
+    void syncPreset(){
+        if(!preset)return;
+        auto s=vm.capture();int selected=0;
+        for(unsigned i=0;i<userBank.size();++i)if(userValid[i]&&userBank[i]==s){selected=static_cast<int>(i+6);break;}
+        if(!selected)for(unsigned i=0;i<factoryBank.size();++i)if(factoryBank[i]==s){selected=static_cast<int>(i+1);break;}
+        preset->setSelectedId(selected,dontSendNotification);
+    }
+    void swapBank(){
+        if(pad)pad->endDrag();
+        vm.finishAll();const auto current=vm.capture();
+        if(vm.replace(otherBank)){otherBank=current;bankB=!bankB;compareButton->setButtonText(bankB?"B":"A");refresh();}
+    }
+    void saveMenu(){
+        if(!storage)return;
+        PopupMenu menu;
+        for(unsigned i=0;i<userBank.size();++i)menu.addItem(static_cast<int>(i+1),"Save to User "+String(i+1)+(userValid[i]?" (replace)":""));
+        auto safe=Component::SafePointer<Editor>(this);
+        menu.showMenuAsync(PopupMenu::Options().withTargetComponent(control("preset.save")),[safe](int id){if(safe&&id>=1&&id<=4)safe->saveUser(static_cast<unsigned>(id-1));});
+    }
+    void saveUser(unsigned i){
+        if(!storage||i>=userBank.size())return;
+        if(pad)pad->endDrag();
+        vm.finishAll();auto s=vm.capture();
+        if(storage->saveUser(i,s)){
+            userBank[i]=s;userValid[i]=true;preset->setItemEnabled(static_cast<int>(i+6),true);syncPreset();
+        }else AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon,"RappSon","Could not save preset. Previous file is unchanged.");
+    }
+    void buildFxWorkspace(){
+        for(unsigned i=0;i<fxWidgets.size();++i){
+            auto& w=fxWidgets[i];
+            w.select=&action(uiText(fxSpecs[i].name),{},[this,i]{if(pad)pad->endDrag();vm.edit(Param::fxSelected,static_cast<float>(i));refresh();});
+            w.select->setComponentID("fx.select."+String(i));efx.push_back(w.select);
+            w.power=&button(offset(Param::fx0,i),"•",{});w.power->setTooltip("Enable "+uiText(fxSpecs[i].name));efx.push_back(w.power);
+            if(i>=3){
+                w.mix=&slider(offset(Param::mix0,i-3),"FX Mix",{},false);efx.push_back(w.mix);
+                w.handle=&own<FxDragHandle>({});w.handle->setComponentID("fx.drag."+String(i-3));efx.push_back(w.handle);
+                w.handle->move=[this,i](int to){moveCreative(i-3,to);};
+                w.handle->relativeMove=[this,i](int delta){
+                    auto order=decodeOrder(static_cast<unsigned>(vm.value(Param::fxOrder)));
+                    const int from=static_cast<int>(std::find(order.begin(),order.end(),i-3)-order.begin());
+                    moveCreative(i-3,std::clamp(from+delta,0,3));
+                };
+                w.handle->preview=[this](int to){showInsertion(to);};
+            }
+        }
+        // Label overlay is a narrow optical insertion marker, non-interactive.
+        auto& line=own<Label>({});line.setColour(Label::backgroundColourId,cyan);line.setInterceptsMouseClicks(false,false);line.setVisible(false);
+        insertion=&line;
+        auto p=std::make_unique<FxPad>(vm);pad=p.get();canvas.addAndMakeVisible(*pad);
+        placements.push_back({pad,{280,386,264,48}});owned.push_back(std::move(p));efx.push_back(pad);
+        pad->changed=[this]{refresh();};
+        fxTitle=&label("PITCH & THROAT",28,385,150);efx.push_back(fxTitle);
+        fxXName=&label("PITCH",194,386,76);efx.push_back(fxXName);
+        fxXValue=&label("0 st",194,406,76);efx.push_back(fxXValue);
+        fxYName=&label("THROAT",557,386,110);efx.push_back(fxYName);
+        fxYValue=&label("100%",557,406,110);efx.push_back(fxYValue);
+        fxXValue->setColour(Label::textColourId,cyan);fxYValue->setColour(Label::textColourId,cyan);
+        efx.push_back(&button(Param::solo,"SOLO",{28,407,55,23}));
+        efx.push_back(&button(Param::fxOn,"FX ON",{762,397,62,24}));
+        layoutFx();pad->sync();updateFxReadout();
+    }
+    void moveCreative(unsigned algorithm,int to){
+        if(to<0||to>=4)return;
+        if(pad)pad->endDrag();
+        auto order=decodeOrder(static_cast<unsigned>(vm.value(Param::fxOrder)));
+        const auto it=std::find(order.begin(),order.end(),algorithm);
+        if(it==order.end())return;
+        const auto from=static_cast<unsigned>(it-order.begin());
+        vm.edit(Param::fxOrder,static_cast<float>(encodeOrder(moveFx(order,from,static_cast<unsigned>(to)))));refresh();
+    }
+    void showInsertion(int to){
+        if(!insertion)return;
+        insertion->setVisible(to>=0&&to<4);
+        if(to>=0&&to<4){place(insertion,{372+119*to,322,3,51});insertion->toFront(false);}
+    }
+    void layoutFx(){
+        const auto order=decodeOrder(static_cast<unsigned>(vm.value(Param::fxOrder)));
+        for(unsigned slot=0;slot<7;++slot){
+            const unsigned i=slot<3?slot:order[slot-3]+3;auto& w=fxWidgets[i];
+            const int x=16+119*static_cast<int>(slot);
+            place(w.select,{x+(slot>=3?14:0),326,slot>=3?75:89,23});
+            place(w.power,{x+91,326,18,23});
+            if(w.mix)place(w.mix,{x,352,110,20});
+            if(w.handle)place(w.handle,{x,326,14,23});
+        }
+    }
+    void updateFxReadout(){
+        if(!fxTitle)return;
+        const auto i=static_cast<unsigned>(vm.value(Param::fxSelected));
+        for(unsigned n=0;n<fxWidgets.size();++n)fxWidgets[n].select->setToggleState(n==i,dontSendNotification);
+        const auto& spec=fxSpecs[i];
+        fxTitle->setText(uiText(spec.name).toUpperCase(),dontSendNotification);
+        fxXName->setText(uiText(spec.xName).toUpperCase(),dontSendNotification);
+        fxYName->setText(uiText(spec.yName).toUpperCase(),dontSendNotification);
+        fxXValue->setText(String(roundToInt(vm.value(offset(Param::fxX0,i))))+" "+uiText(spec.xUnit),dontSendNotification);
+        fxYValue->setText(String(roundToInt(vm.value(offset(Param::fxY0,i))))+" "+uiText(spec.yUnit),dontSendNotification);
+    }
+    void refresh(){
+        vm.refresh();const auto changed=vm.takeChanges();
+        if(changed.any()){
+            for(auto& b:bindings)if(changed.test(index(b.id)))b.update(vm.value(b.id));
+            if(changed.test(index(Param::fxOrder)))layoutFx();
+            if(pad){pad->sync();updateFxReadout();}
+            syncPreset();
+        }
+        if(undoButton)undoButton->setEnabled(vm.canUndo());
+    }
     void timerCallback() override { refresh(); }
-    void showMotion(bool m){vm.finishAll();for(auto* c:efx)c->setVisible(!m);for(auto* c:motion)c->setVisible(m);efxTab.setToggleState(!m,dontSendNotification);motionTab.setToggleState(m,dontSendNotification);refresh();}
-    EditorViewModel vm;OpticalLook look;Chassis chassis;TextButton efxTab,motionTab;TooltipWindow tooltip{this,600};
+    void showMotion(bool m){if(pad)pad->endDrag();showInsertion(-1);vm.finishAll();chassis.setMotion(m);for(auto* c:efx)c->setVisible(!m);for(auto* c:motion)c->setVisible(m);efxTab.setToggleState(!m,dontSendNotification);motionTab.setToggleState(m,dontSendNotification);refresh();}
+    EditorViewModel vm;OpticalLook look;Component canvas;Chassis chassis;TextButton efxTab,motionTab;TooltipWindow tooltip{this,600};
+    PresetFiles* storage=nullptr;
+    Snapshot otherBank{};
+    std::array<Snapshot,5> factoryBank{};
+    std::array<Snapshot,4> userBank{};
+    std::array<bool,4> userValid{};
+    bool bankB=false;
+    ComboBox* preset=nullptr;
+    TextButton* undoButton=nullptr;
+    TextButton* compareButton=nullptr;
+    FxPad* pad=nullptr;
+    Label *fxTitle=nullptr,*fxXName=nullptr,*fxYName=nullptr,*fxXValue=nullptr,*fxYValue=nullptr;
+    Component* insertion=nullptr;
+    struct FxWidgets {TextButton* select=nullptr;TextButton* power=nullptr;Slider* mix=nullptr;FxDragHandle* handle=nullptr;};
+    std::array<FxWidgets,7> fxWidgets{};
     std::vector<std::unique_ptr<Component>> owned;std::vector<std::pair<Component*,Rectangle<int>>> placements;
     std::vector<Binding> bindings;std::vector<Component*> efx,motion;
 };
