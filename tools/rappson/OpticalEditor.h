@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
-#include "ParameterPort.h"
+#include "EditorViewModel.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
 #include <memory>
@@ -84,7 +84,8 @@ public:
 };
 class Editor final : public Component,private Timer {
 public:
-    explicit Editor(ParameterPort& p):port(p) {
+    explicit Editor(ParameterPort& p):vm(p) {
+        owned.reserve(80);placements.reserve(80);bindings.reserve(60);efx.reserve(16);motion.reserve(16);
         setLookAndFeel(&look);addAndMakeVisible(chassis);
         label("INPUT TYPE",16,43,120);label("KEY",144,43,56);label("SCALE",208,43,87);
         combo(Param::input,{"Soprano","Alto–Tenor","Low Male","Instrument","Bass Instrument"},{16,55,120,22});
@@ -95,9 +96,9 @@ public:
         combo(Param::trigger,{"AUTO","MIDI","MANUAL"},{516,55,74,23});button(Param::play,"PLAY",{596,55,48,23});
         button(Param::bypass,"BYPASS",{745,9,66,23});
         label("RETUNE SPEED",16,90,168,true);label("HUMANIZE",676,90,168,true);
-        slider(Param::retune,"Retune Speed",{16,108,168,150},true);slider(Param::humanize,"Humanize",{676,108,168,150},true);
-        label("OUTPUT",34,261,48);slider(Param::output,"Output",{80,258,88,26},false);
-        label("MIX",694,261,35);slider(Param::mix,"Mix",{729,258,103,26},false);
+        slider(Param::retune,"Retune Speed",{16,108,168,168},true);slider(Param::humanize,"Humanize",{676,108,168,168},true);
+        label("OUTPUT",34,277,48);slider(Param::output,"Output",{80,274,88,17},false);
+        label("MIX",694,277,35);slider(Param::mix,"Mix",{729,274,103,17},false);
         textButton(efxTab,"EFX",{343,296,86,23});textButton(motionTab,"MOTION",{430,296,86,23});
         efxTab.onClick=[this]{showMotion(false);};motionTab.onClick=[this]{showMotion(true);};
         const StringArray fxNames{"Pitch & Throat","Breath","Duet","Tube","Compress","Echo","Mutate"};
@@ -117,9 +118,21 @@ public:
         for(unsigned i=0;i<7;++i){auto& b=button(offset(Param::note0,static_cast<unsigned>(whiteNotes[i])),notes[whiteNotes[i]],{189+69*static_cast<int>(i),451,68,43});b.setColour(TextButton::buttonColourId,colour(0x697783));b.setColour(TextButton::buttonOnColourId,colour(0xC3D5D7));b.setColour(TextButton::textColourOnId,colour(0x24343D));}
         constexpr int blackNotes[]{1,3,6,8,10}, slots[]{1,2,4,5,6};
         for(unsigned i=0;i<5;++i)button(offset(Param::note0,static_cast<unsigned>(blackNotes[i])),notes[blackNotes[i]],{189+69*slots[i]-24,451,48,27});
-        showMotion(false);setSize(860,510);startTimerHz(20);
+        showMotion(false);setSize(860,510);refresh();startTimerHz(30);
     }
-    ~Editor() override { stopTimer();for(auto& c:owned)c->setLookAndFeel(nullptr);setLookAndFeel(nullptr); }
+    ~Editor() override {
+        stopTimer();
+        efxTab.onClick=nullptr;motionTab.onClick=nullptr;
+        for(auto& c:owned){
+            if(auto* s=dynamic_cast<Slider*>(c.get())){s->onValueChange=nullptr;s->onDragStart=nullptr;s->onDragEnd=nullptr;}
+            if(auto* b=dynamic_cast<Button*>(c.get()))b->onClick=nullptr;
+            if(auto* box=dynamic_cast<ComboBox*>(c.get()))box->onChange=nullptr;
+        }
+        vm.finishAll();
+        bindings.clear();placements.clear();efx.clear();motion.clear();
+        for(auto& c:owned)c->setLookAndFeel(nullptr);
+        owned.clear();setLookAndFeel(nullptr);
+    }
     void resized() override { chassis.setBounds(getLocalBounds()); for(const auto& a:placements)a.first->setBounds(a.second); }
 private:
     struct Binding { Param id;std::function<void(float)> update; };
@@ -132,33 +145,32 @@ private:
     }
     void textButton(TextButton& b,String s,Rectangle<int> r){addAndMakeVisible(b);b.setButtonText(s);placements.push_back({&b,r});}
     TextButton& button(Param id,String text,Rectangle<int> r) {
-        auto& b=own<TextButton>(r);b.setButtonText(text);b.setClickingTogglesState(true);b.setToggleState(port.read(id)>0,dontSendNotification);
-        b.onClick=[this,id,&b]{port.begin(id);port.write(id,b.getToggleState()?1.f:0.f);port.end(id);refresh();};
+        auto& b=own<TextButton>(r);b.setButtonText(text);b.setComponentID(String(static_cast<int>(index(id))));b.setClickingTogglesState(true);b.setToggleState(vm.value(id)>0,dontSendNotification);
+        b.onClick=[this,id,&b]{vm.edit(id,b.getToggleState()?1.f:0.f);refresh();};
         bindings.push_back({id,[&b](float v){b.setToggleState(v>0,dontSendNotification);}});return b;
     }
     ComboBox& combo(Param id,StringArray items,Rectangle<int> r) {
-        auto& c=own<ComboBox>(r);c.addItemList(items,1);c.setSelectedId(1+roundToInt(port.read(id)),dontSendNotification);
-        c.onChange=[this,id,&c]{if(c.getSelectedId()>0){port.begin(id);port.write(id,static_cast<float>(c.getSelectedId()-1));port.end(id);refresh();}};
+        auto& c=own<ComboBox>(r);c.setComponentID(String(static_cast<int>(index(id))));c.addItemList(items,1);c.setSelectedId(1+roundToInt(vm.value(id)),dontSendNotification);
+        c.onChange=[this,id,&c]{if(c.getSelectedId()>0){vm.edit(id,static_cast<float>(c.getSelectedId()-1));refresh();}};
         bindings.push_back({id,[&c](float v){c.setSelectedId(1+roundToInt(v),dontSendNotification);}});return c;
     }
     Slider& slider(Param id,String name,Rectangle<int> r,bool rotary,bool vertical=false) {
-        auto& s=own<Slider>(r);s.setName(name);auto limits=range(id);s.setRange(limits.lo,limits.hi,limits.step);
+        auto& s=own<Slider>(r);s.setName(name);s.setComponentID(String(static_cast<int>(index(id))));auto limits=range(id);s.setRange(limits.lo,limits.hi,limits.step);
         s.setSliderStyle(rotary?Slider::RotaryVerticalDrag:vertical?Slider::LinearVertical:Slider::LinearHorizontal);
         if(rotary){s.setRotaryParameters(MathConstants<float>::pi*1.25f,MathConstants<float>::pi*2.75f,true);s.setTextBoxStyle(Slider::NoTextBox,false,0,0);}
         else s.setTextBoxStyle(vertical?Slider::TextBoxBelow:Slider::TextBoxRight,false,vertical?40:42,17);
-        s.setDoubleClickReturnValue(true,limits.initial);s.setValue(port.read(id),dontSendNotification);
+        s.setDoubleClickReturnValue(true,limits.initial);s.setValue(vm.value(id),dontSendNotification);
         s.setScrollWheelEnabled(false);s.setTooltip(name);s.setWantsKeyboardFocus(true);
-        auto dragging=std::make_shared<bool>(false);
-        s.onDragStart=[this,id,dragging]{*dragging=true;port.begin(id);};
-        s.onDragEnd=[this,id,dragging]{if(*dragging){*dragging=false;port.end(id);}};
-        s.onValueChange=[this,id,&s,dragging]{if(!*dragging)port.begin(id);port.write(id,static_cast<float>(s.getValue()));if(!*dragging)port.end(id);};
-        bindings.push_back({id,[&s,dragging](float v){if(!*dragging&&std::abs(s.getValue()-v)>0.0001)s.setValue(v,dontSendNotification);}});
+        s.onDragStart=[this,id]{vm.begin(id);};
+        s.onDragEnd=[this,id]{vm.end(id);refresh();};
+        s.onValueChange=[this,id,&s]{vm.edit(id,static_cast<float>(s.getValue()));refresh();};
+        bindings.push_back({id,[&s](float v){if(std::abs(s.getValue()-v)>0.0001)s.setValue(v,dontSendNotification);}});
         return s;
     }
-    void refresh(){for(auto& b:bindings)b.update(port.read(b.id));}
+    void refresh(){vm.refresh();const auto changed=vm.takeChanges();if(changed.none())return;for(auto& b:bindings)if(changed.test(index(b.id)))b.update(vm.value(b.id));}
     void timerCallback() override { refresh(); }
     void showMotion(bool m){for(auto* c:efx)c->setVisible(!m);for(auto* c:motion)c->setVisible(m);efxTab.setToggleState(!m,dontSendNotification);motionTab.setToggleState(m,dontSendNotification);}
-    ParameterPort& port;OpticalLook look;Chassis chassis;TextButton efxTab,motionTab;TooltipWindow tooltip{this,600};
+    EditorViewModel vm;OpticalLook look;Chassis chassis;TextButton efxTab,motionTab;TooltipWindow tooltip{this,600};
     std::vector<std::unique_ptr<Component>> owned;std::vector<std::pair<Component*,Rectangle<int>>> placements;
     std::vector<Binding> bindings;std::vector<Component*> efx,motion;
 };

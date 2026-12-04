@@ -1,4 +1,4 @@
-# RappSon native optical UI — M1
+# RappSon native optical UI — M2a
 
 Isolated native JUCE GUI preview for RappSon, based on the approved Figma 860 × 510 chassis. This is not a VST3, does not process audio, and does not register with the ArSonMix mixer. SonRapTune is separate and untouched.
 
@@ -19,7 +19,10 @@ ParameterPort is a message-thread contract, not an audio-thread state container.
 
 OpticalEditor.h is reusable independently of the preview window/application. ApvtsParameterPort.h provides an optional JUCE adapter with an explicit canonical ID map, range checks, atomic reads and host-notified writes/gestures. The adapter has not been built against a real processor; validate engine parameter semantics before adoption.
 
-Native sliders, toggle buttons, ComboBox menus and tab navigation are wired to the same preview state. Knob text is fitted into a safe inscribed rectangle and clipped to glass; arc and dot derive from the slider's normalized value. Chassis is cached; no full-window repaint timer, blur shader, WebView, or per-frame SVG parsing. Polling reads at 20 Hz only update control values when changed. This is a fixed-size first implementation, not yet a HiDPI/host-qualified pixel match.
+Native sliders, toggle buttons, ComboBox menus and tab navigation are wired to the same preview state. Knob text is fitted into a safe inscribed rectangle and clipped to glass; arc and dot derive from the slider's normalized value. Chassis is cached; no full-window repaint timer, blur shader, WebView, or per-frame SVG parsing. EditorViewModel owns the message-thread projection and gesture lifetime. Polling at 30 Hz coalesces dirty controls, not host automation; unchanged polls invoke no control updates. See ARCHITECTURE.md. This is a fixed-size first implementation, not yet a HiDPI/host-qualified pixel match.
+
+## Qualification
+Model and ViewModel tests run without JUCE. The scoped workflow compiles the preview plus native component smoke on Windows with the same pinned JUCE commit used by ArSonMix. This is not a production mixer build.
 
 ## Explicitly not implemented yet
 Actual audio DSP, real-processor integration and testing of the APVTS adapter, real signal telemetry, full preset A/B/save/undo, XY editing, FX algorithm selection/reorder/remove, motion pattern browser, true tempo-synced playhead, complete visual parity and host lifecycle qualification. Do not label this as a release build. Future milestones must verify native build, screenshot parity, all controls, parameter persistence/automation and audio-host integration before admission to shipping builds.
