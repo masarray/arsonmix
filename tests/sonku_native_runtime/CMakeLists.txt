@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(SonKuNativeRuntimeQualification LANGUAGES C CXX)
+project(SonKuNativeRuntimeQualification VERSION 1.0.0 LANGUAGES C CXX)
 if(NOT WIN32)
   message(FATAL_ERROR "This qualification requires actual Windows JUCE window peers")
 endif()
