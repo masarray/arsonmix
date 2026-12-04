@@ -198,9 +198,9 @@ public:
     // proves the worker is no longer touching these slots. Failed/nonfinite
     // vendor output is NOT reclassified as a harmless transport gap.
     bool resumeParkedTimeline() noexcept {
+        if(invalid_||fault()!=Fault::missedDeadline)return false;
         const auto ticket=mailbox_->resync.load(std::memory_order_acquire);
-        if(invalid_||fault()!=Fault::missedDeadline||mailbox_->revoked()||
-           Mailbox::phaseOf(ticket)!=Mailbox::parked)return false;
+        if(Mailbox::phaseOf(ticket)!=Mailbox::parked||mailbox_->revoked())return false;
         for(auto& slot:mailbox_->slots){
             const auto state=slot.state.load(std::memory_order_acquire);
             Fault failure=Fault::none;

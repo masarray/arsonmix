@@ -1125,6 +1125,14 @@ test("GUI-2 pure FX power readback preserves independent rack/slot/global states
  assert.equal(degraded.slots[0].effective,false);
  assert.equal(degraded.slots[0].bypassed,false,"fault cannot overwrite saved bypass");
  assert.match(degraded.slots[0].faultTitle,/FX ERROR/);
+ const editorOnly=fxRackVM.powerReadback({...channel,inserts:[{...channel.inserts[0],editorFaulted:true},channel.inserts[1]]},false,"Vocal");
+ assert.equal(editorOnly.slots[0].effective,true,"GUI failure must not change DSP power");
+ assert.equal(editorOnly.slots[0].faulted,true);
+ assert.match(editorOnly.slots[0].faultTitle,/FX EDITOR ERROR/);
+ const recovering=fxRackVM.powerReadback({...channel,inserts:[{...channel.inserts[0],runtimeRecovering:true},channel.inserts[1]]},false,"Vocal");
+ assert.equal(recovering.slots[0].faulted,false,"transport recovery alone is not a red fault");
+ assert.equal(recovering.slots[0].effective,true);
+ assert.equal(protocol.operatorMessage("FX editor · VST3_EDITOR_RECOVERING"),"FX editor · Recovering this insert");
  assert.equal(degraded.slots[1].effective,true,"healthy insert remains active");
  assert.equal(degraded.slots[1].faulted,false);
  assert.equal(fxRackVM.powerReadback({...failed,inserts:[{...failed.inserts[0],runtimeFaulted:"true"}]},false,"Vocal"),null);

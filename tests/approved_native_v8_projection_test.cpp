@@ -80,6 +80,8 @@ static void nativeInsertCatalogInstanceProjectionRegression() {
     auto item=std::make_unique<juce::DynamicObject>();
     item->setProperty("instanceId","vst3-instance-unique-7");
     item->setProperty("runtimeFaulted",true);
+    item->setProperty("editorFaulted",true);
+    item->setProperty("runtimeRecovering",false);
     item->setProperty("id","vendor.eq.catalog");
     item->setProperty("name","Vendor EQ");
     item->setProperty("bypassed",false);
@@ -106,9 +108,19 @@ static void nativeInsertCatalogInstanceProjectionRegression() {
     assert(live.getProperty("catalogId","").toString()=="vendor.eq.catalog");
     assert(live.getProperty("runtimeFaulted",{}).isBool());
     assert(static_cast<bool>(live.getProperty("runtimeFaulted",false)));
+    assert(live.getProperty("editorFaulted",{}).isBool()&&static_cast<bool>(live.getProperty("editorFaulted",false)));
+    assert(live.getProperty("runtimeRecovering",{}).isBool()&&!static_cast<bool>(live.getProperty("runtimeRecovering",true)));
     assert(!static_cast<bool>(live.getProperty("bypassed",true)));
     assert(static_cast<bool>(snapshot.getProperty("graph",{})
         .getProperty("channels",{})[0].getProperty("fxRackBypassed",false)));
+    // Malformed editor health cannot enter the accepted renderer.
+    auto badHealth=juce::JSON::parse(juce::JSON::toString(source,false));
+    badHealth.getProperty("channels",{})[0].getProperty("inserts",{})[0]
+        .getDynamicObject()->setProperty("editorFaulted","true");
+    auto healthUnchanged=canonicalSnapshot();
+    const auto healthBefore=juce::JSON::toString(healthUnchanged,false);
+    assert(!projectApprovedNativeV8(healthUnchanged,badHealth,true));
+    assert(juce::JSON::toString(healthUnchanged,false)==healthBefore);
     // A missing catalog token must not be projected as a verified processor.
     auto invalid=juce::JSON::parse(juce::JSON::toString(source,false));
     invalid.getProperty("channels",{})[0].getProperty("inserts",{})[0]

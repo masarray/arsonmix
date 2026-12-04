@@ -988,11 +988,25 @@ int main(int argc,char** argv){
             // fixture assertions. No production cadence guarantee is inferred.
             for(int i=0;i<8;++i){
                 controlOwner->serviceRecovery();
-                await([&]{const auto& box=sameWorker->pcm;return box.resyncPhase()==Box::parked||slotState(box,Box::ready);});
+                await([&]{const auto& box=sameWorker->pcm;
+                    return controlOwner->fault()==Host::Fault::missedDeadline?box.resyncPhase()==Box::parked:slotState(box,Box::ready);});
                 tick(.125f);
             }
             ready();
         }
+        // A detached caller holds both render permits and receives actual
+        // fresh state from the SAME worker without any synthetic callback.
+        tick(.8125f);
+        await([&]{return slotState(sameWorker->pcm,Box::processing);});
+        tick(.125f);tick(.125f);
+        assert(controlOwner->fault()==Host::Fault::missedDeadline);
+        juce::MemoryBlock detachedResync;
+        using DetachedFresh=RuntimeVst3GraphProcessor::FreshState;
+        await([&]{const auto result=controlOwner->captureDetachedState(detachedResync);
+            assert(result!=DetachedFresh::rejected);return result==DetachedFresh::ready;},10s);
+        assert(!detachedResync.isEmpty()&&controlOwner->fault()==Host::Fault::none&&controlOwner->activeSharedForControl()==sameWorker);
+        for(int i=0;i<8;++i){tick(.125f);ready();}
+        std::cout<<"DETACHED_SAME_INSTANCE_RESYNC_FRESH_STATE_PASS\n";
         tick(.9375f); // actual vendor hard-hang input
         exact(l,.25f);exact(r,-.25f);
         await([&]{return slotState(controlOwner->activeSharedForControl()->pcm,Box::processing);});

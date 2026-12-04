@@ -360,6 +360,9 @@ public:
         if(ordinaryRecovery||latencyFromCheckpoint_||!active_->ready()){
             if(quantumMismatch_.load(std::memory_order_acquire))return FreshState::rejected;
             serviceRecovery();
+            // The caller holds BOTH render permits. A same-instance parked
+            // timeline can be settled without any device callback or new DLL.
+            (void)host_.resumeParkedTimeline();
             if(offeredToAudio_&&(!latencyReprepare_.load(std::memory_order_acquire)||
                                 latencyFromCheckpoint_||!active_->ready())){
                 adoptOfferedAtExclusiveBoundary();
@@ -619,7 +622,6 @@ private:
     // AUDIO or the detached CONTROL transaction holding both render
     // permits. No synthetic PCM, sequence advance, or history reset.
     void adoptOfferedAtExclusiveBoundary() noexcept {
-        (void)host_.resumeParkedTimeline();
         if(auto* next=offered_.exchange(nullptr,std::memory_order_acq_rel)){
             const bool replaced=host_.replaceFaultedMailbox(next->pcm,vendorLatency_);
             if(replaced){

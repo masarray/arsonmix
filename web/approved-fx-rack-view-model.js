@@ -24,6 +24,8 @@
          typeof insert.bypassed!=="boolean")return null;
       // Runtime health is independent of the user's saved BYPASS preference.
       if(insert.runtimeFaulted!==undefined&&typeof insert.runtimeFaulted!=="boolean")return null;
+      if(insert.editorFaulted!==undefined&&typeof insert.editorFaulted!=="boolean")return null;
+      if(insert.runtimeRecovering!==undefined&&typeof insert.runtimeRecovering!=="boolean")return null;
       const dspFaulted=insert.runtimeFaulted===true;
       const editorFaulted=insert.editorFaulted===true;
       const faulted=dspFaulted||editorFaulted;
