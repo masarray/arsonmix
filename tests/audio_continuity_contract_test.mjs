@@ -1237,11 +1237,20 @@ test('native console projection does not query a held driver',()=>{
 });
 
 
-test('detached isolated Apply can adopt only a fresh generation under both render permits',()=>{
+test('detached isolated Apply settles a proven same-instance park or fresh generation under both render permits',()=>{
  const proxy=read('src/RuntimeVst3GraphProcessor.h');
  const detached=proxy.split('FreshState captureDetachedState(')[1].split('bool needsReprepare()')[0];
  assert.match(detached,/if\(ordinaryRecovery\|\|latencyFromCheckpoint_\|\|!active_->ready\(\)\)/);
- assert.match(detached,/serviceRecovery\(\);\s*if\(offeredToAudio_&&\(!latencyReprepare_\.load\(std::memory_order_acquire\)\|\|\s*latencyFromCheckpoint_\|\|!active_->ready\(\)\)\)\{\s*adoptOfferedAtExclusiveBoundary\(\);\s*serviceRecovery\(\);/);
+ assert.match(detached,/serviceRecovery\(\);[\s\S]*?\(void\)host_\.resumeParkedTimeline\(\);\s*if\(offeredToAudio_&&\(!latencyReprepare_\.load\(std::memory_order_acquire\)\|\|\s*latencyFromCheckpoint_\|\|!active_->ready\(\)\)\)\{\s*adoptOfferedAtExclusiveBoundary\(\);\s*serviceRecovery\(\);/);
+ const mailbox=read('engine/core/RuntimeFxMailbox.h');
+ const resume=mailbox.split('bool resumeParkedTimeline()')[1].split('bool interruptTimeline()')[0];
+ assert.match(resume,/fault\(\)!=Fault::missedDeadline/);
+ assert.match(resume,/Mailbox::phaseOf\(ticket\)!=Mailbox::parked\|\|mailbox_->revoked\(\)/);
+ assert.match(resume,/state==Mailbox::failed\|\|state==Mailbox::processing/);
+ assert.match(resume,/finiteStereo/);
+ assert.match(resume,/sequence_=1;warmupRemaining_=warmupBlocks\(\)/);
+ assert.doesNotMatch(resume,/historyValid_=false|vendorDryDelay_\.prepare|workerCursor=/);
+ assert.match(resume,/Mailbox::withPhase\(ticket,Mailbox::synchronized\)/);
  assert.match(detached,/if\(latencyFromCheckpoint_\|\|!active_->ready\(\)\)\s*return captureDetachedCandidate\(out\)/);
  const candidate=proxy.split('FreshState captureDetachedCandidate(')[1].split('void discardLatencyCandidate()')[0];
  assert.match(candidate,/latencyReplacementRequired\(\)/);
