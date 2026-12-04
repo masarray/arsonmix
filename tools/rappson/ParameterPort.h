@@ -33,14 +33,15 @@ inline constexpr std::array<FxSpec,7> fxSpecs{{
 using FxOrder=std::array<unsigned,4>;
 // One canonical integer (lexicographic permutation rank), so topology is never
 // partially updated by a sequence of slot writes. Automation identity stays fixed.
-constexpr FxOrder decodeOrder(unsigned rank) noexcept {
+inline constexpr auto fxPermutations=[]{
+    std::array<FxOrder,24> result{};
     FxOrder order{0,1,2,3};
-    rank=rank<384?rank%24:0;
-    while(rank--){std::next_permutation(order.begin(),order.end());}
-    return order;
-}
+    for(auto& row:result){row=order;std::next_permutation(order.begin(),order.end());}
+    return result;
+}();
+constexpr FxOrder decodeOrder(unsigned rank) noexcept {return fxPermutations[rank<384?rank%24:0];}
 constexpr unsigned encodeOrder(FxOrder order) noexcept {
-    for(unsigned r=0;r<24;++r)if(decodeOrder(r)==order)return r;
+    for(unsigned r=0;r<fxPermutations.size();++r)if(fxPermutations[r]==order)return r;
     return 24; // invalid permutation
 }
 constexpr FxOrder moveFx(FxOrder order,unsigned from,unsigned to) noexcept {
@@ -70,9 +71,10 @@ constexpr unsigned removeFx(unsigned topology,unsigned algorithm) noexcept {
 constexpr unsigned replaceFx(unsigned topology,unsigned slot,unsigned algorithm) noexcept {
     if(slot>=4||algorithm>=4)return topology;
     auto order=decodeOrder(topology);
-    auto other=std::find(order.begin(),order.end(),algorithm);
+    const auto other=std::find(order.begin(),order.end(),algorithm);
+    if(other==order.end())return topology;
     const auto displaced=order[slot];
-    std::iter_swap(order.begin()+slot,other);
+    *other=displaced;order[slot]=algorithm;
     auto mask=absentFx(topology);
     if(mask&(1u<<algorithm)){mask&=~(1u<<algorithm);if(displaced!=algorithm)mask|=1u<<displaced;}
     return 24*mask+encodeOrder(order);

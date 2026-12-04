@@ -495,9 +495,9 @@ private:
             if(changed.test(index(Param::fxOrder)))layoutFx();
             if(pad){
                 const auto i=pad->selectedForDisplay();
-                if(changed.test(index(Param::fxOrder))||changed.test(index(Param::fxSelected))||
+                if(i!=lastFxDisplay||changed.test(index(Param::fxOrder))||changed.test(index(Param::fxSelected))||
                    changed.test(index(offset(Param::fxX0,i)))||changed.test(index(offset(Param::fxY0,i)))){
-                    pad->sync();updateFxReadout();
+                    pad->sync();updateFxReadout();lastFxDisplay=i;
                 }
             }
             syncPreset();syncPattern();
@@ -528,6 +528,7 @@ private:
     TextButton* compareButton=nullptr;
     TextButton *applyButton=nullptr,*cancelButton=nullptr,*saveButton=nullptr;
     FxPad* pad=nullptr;
+    unsigned lastFxDisplay=7;
     Label *fxTitle=nullptr,*fxXName=nullptr,*fxYName=nullptr,*fxXValue=nullptr,*fxYValue=nullptr;
     Component* insertion=nullptr;
     struct FxWidgets {TextButton* select=nullptr;TextButton* power=nullptr;Slider* mix=nullptr;FxDragHandle* handle=nullptr;TextButton* menu=nullptr;};
