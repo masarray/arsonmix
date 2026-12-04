@@ -9,12 +9,14 @@ inline bool sonkuFlagshipV2Enabled() {
 struct SonKuFlagshipV2Geometry {
     static constexpr int width=900,height=537;
     static constexpr int shadowPadding(int faceHeight) noexcept {return (faceHeight*24+131)/132;}
-    // DISTANCE master 24:118 / 28:3: row width 280, rail [2,35,276,5],
-    // active [3,36,274,2], PAN [center-9,23,18,40] (V2.3 optical centering).
+    // DISTANCE master 24:118 / 28:3: row width 280, rail [2,33,276,9],
+    // active [3,36.5,274,2], PAN [center-9,23,18,40] (V2.3 optical centering).
     static constexpr int faderRowX=590,faderRowWidth=280;
     static constexpr int thumbWidth=18,thumbHeight=40,thumbRadius=thumbWidth/2;
-    static constexpr int thumbTop=23,railLeft=2,railTop=35,railWidth=276,railHeight=5;
-    static constexpr int activeLeft=3,activeTop=36,activeWidth=274,activeHeight=2;
+    static constexpr int thumbTop=23,railLeft=2,railTop=33,railWidth=276,railHeight=9;
+    static constexpr int activeLeft=3,activeWidth=274,activeHeight=2;
+    static constexpr float activeTop=36.5f,baselineTop=37.f,baselineHeight=1.f;
+    static constexpr int transportFaceHeight=40,roomFaceHeight=35;
     static constexpr int faderY(int row) noexcept {return 212+60*row;}
     static juce::Rectangle<int> faderBounds(int rowY) noexcept {
         // JUCE's horizontal layout insets by thumbRadius on both sides.
@@ -54,7 +56,7 @@ public:
         if(id=="sonku.room")return 1;
         return -1;
     }
-    static int faceHeight(const juce::Button& b) {return keyRow(b)==0?35:31;}
+    static int faceHeight(const juce::Button& b) {return keyRow(b)==0?SonKuFlagshipV2Geometry::transportFaceHeight:SonKuFlagshipV2Geometry::roomFaceHeight;}
     void drawKey(juce::Graphics& g,juce::Button& b,bool hover,bool down) const {
         const int row=keyRow(b);
         const int state=!b.isEnabled()?4:down?2:b.getToggleState()?3:hover?1:0;
@@ -175,10 +177,20 @@ public:
         const float railY=y+float(G::railTop-G::thumbTop);
         const float activeY=y+float(G::activeTop-G::thumbTop);
         const auto track=juce::Rectangle<float>(float(x-1),railY,float(w+2),float(G::railHeight));
-        g.setColour(sonkuColour(0x152b34));g.fillRoundedRectangle(track,2.5f);
-        // Every rail remains visibly ice-blue, including bipolar zero and minimum.
-        g.setColour(sonkuColour(0x78bfce).withAlpha(slider.isEnabled()?.60f:.22f));
-        g.fillRoundedRectangle(float(x),activeY,float(w),float(G::activeHeight),1.f);
+        // Machined slot: shadowed upper wall, black cavity, lit lower metal lip.
+        // The luminous guide stays INSIDE the opening, never replacing it.
+        juce::ColourGradient bevel(sonkuColour(0x151a1b),0.f,track.getY(),
+            sonkuColour(0xa2aaa7),0.f,track.getBottom(),false);
+        bevel.addColour(.5,sonkuColour(0x363f40));
+        g.setGradientFill(bevel);g.fillRoundedRectangle(track,3.f);
+        const auto cavity=track.reduced(1.f);
+        juce::ColourGradient hole(sonkuColour(0x030506),0.f,cavity.getY(),
+            sonkuColour(0x151a1b),0.f,cavity.getBottom(),false);
+        hole.addColour(.55,sonkuColour(0x090c0e));
+        g.setGradientFill(hole);g.fillRoundedRectangle(cavity,2.f);
+        // All rails have the same slim guide even at zero/minimum.
+        g.setColour(sonkuColour(0x78bfce).withAlpha(slider.isEnabled()?.46f:.16f));
+        g.fillRoundedRectangle(float(x),y+G::baselineTop-G::thumbTop,float(w),G::baselineHeight,.5f);
         const float p=juce::jlimit(float(x),float(x+w),pos);
         // Preserve native bipolar zero reference rather than changing DSP semantics
         // to the static mockup's left-to-value sample.

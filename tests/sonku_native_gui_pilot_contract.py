@@ -234,8 +234,8 @@ print("Flagship V2 artwork, geometry and skin selection source contract PASS (no
 # native Doto font and cached recesses. No animated blur or new timer.
 assert 'sonku_v12_pan_slider_png' in skin and 'thumbWidth=18,thumbHeight=40' in skin
 assert 'sliders_[i].setBounds(SonKuFlagshipV2Geometry::faderBounds(y))' in h
-assert 'thumbTop=23,railLeft=2,railTop=35,railWidth=276,railHeight=5' in skin
-assert 'activeLeft=3,activeTop=36,activeWidth=274,activeHeight=2' in skin
+assert 'thumbTop=23,railLeft=2,railTop=33,railWidth=276,railHeight=9' in skin
+assert 'activeLeft=3,activeWidth=274,activeHeight=2' in skin
 assert 'activeWidth+thumbWidth,thumbHeight' in skin
 assert 'railTop-G::thumbTop' in skin and 'activeTop-G::thumbTop' in skin
 assert 'sonku.lcd' in h and 'Doto_ttf' in skin
@@ -257,5 +257,16 @@ assert 'cy=h*.5f;' in skin and 'left)+10,0,textW,h' in skin
 assert 'drawHeaderSurface' in skin and 'drawHeaderCombo' in skin
 assert 'ARMixReverbInter::InterRegular_ttf' in skin
 assert 'geq31_brushed_metal_jpg' in h and 'fillRoundedRectangle(578.f,123.f' not in h
-assert '0x153d49' in h
+assert '0xb3e5ed' in h
 print("V2.3 flat photo panel, ice blue rails, optical alignment and modern Inter header source guard PASS")
+
+# V2.4 machined slot and true photographic face heights, shadow padding separate.
+assert 'transportFaceHeight=40,roomFaceHeight=35' in skin
+assert 'key(motion_,577,74,151,SonKuFlagshipV2Geometry::transportFaceHeight)' in h
+assert 'key(rooms_[i],587+72*i,159,70,SonKuFlagshipV2Geometry::roomFaceHeight)' in h
+assert 'track.reduced(1.f)' in skin and '0x030506' in skin and '0xa2aaa7' in skin
+assert 'activeTop=36.5f,baselineTop=37.f,baselineHeight=1.f' in skin
+assert 74+40+math.ceil(40*24/132)<=123
+assert 159+35+math.ceil(35*24/132)<212
+assert 23<=33 and 33+9<=23+40
+print("V2.4 machined slot and photographic face geometry source guard PASS")

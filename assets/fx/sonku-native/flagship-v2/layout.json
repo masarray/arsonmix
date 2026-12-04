@@ -1,6 +1,6 @@
 {
-  "version": "SonKu Flagship V2.3",
-  "status": "owner visual refinement; runtime qualification pending",
+  "version": "SonKu Flagship V2.4",
+  "status": "machined slots, larger photographic key faces, bright binaural caption; runtime qualification pending",
   "authority": {
     "approvedWebviewMerge": "1d9ab9422a38e0c15b2853dde554426f99a7026c",
     "inspectedCanonical": "128dc54a5f6be7f8aa4ed67b113309c853163ca2",
@@ -95,7 +95,7 @@
     "value": "#eac58f",
     "active": "#93d4d7",
     "well": "#101719",
-    "binaural": "#153d49"
+    "binaural": "#b3e5ed"
   },
   "typography": {
     "canonical": "Segoe UI",
@@ -239,15 +239,15 @@
     "rotaryImageSize": 66,
     "motion": [
       577,
-      75,
+      74,
       151,
-      35
+      40
     ],
     "direction": [
       731,
-      75,
+      74,
       151,
-      35
+      40
     ],
     "spacePanel": [
       578,
@@ -261,9 +261,9 @@
         "value": 0,
         "bounds": [
           587,
-          162,
+          159,
           70,
-          31
+          35
         ]
       },
       {
@@ -271,9 +271,9 @@
         "value": 1,
         "bounds": [
           659,
-          162,
+          159,
           70,
-          31
+          35
         ]
       },
       {
@@ -281,9 +281,9 @@
         "value": 2,
         "bounds": [
           731,
-          162,
+          159,
           70,
-          31
+          35
         ]
       },
       {
@@ -291,9 +291,9 @@
         "value": 3,
         "bounds": [
           803,
-          162,
+          159,
           70,
-          31
+          35
         ]
       }
     ],
@@ -316,9 +316,9 @@
         ],
         "track": [
           592,
-          247,
+          245,
           276,
-          5
+          9
         ],
         "thumb": [
           18,
@@ -333,7 +333,7 @@
         ],
         "activeTrack": [
           593,
-          248,
+          248.5,
           274,
           2
         ]
@@ -356,9 +356,9 @@
         ],
         "track": [
           592,
-          307,
+          305,
           276,
-          5
+          9
         ],
         "thumb": [
           18,
@@ -373,7 +373,7 @@
         ],
         "activeTrack": [
           593,
-          308,
+          308.5,
           274,
           2
         ]
@@ -396,9 +396,9 @@
         ],
         "track": [
           592,
-          367,
+          365,
           276,
-          5
+          9
         ],
         "thumb": [
           18,
@@ -413,7 +413,7 @@
         ],
         "activeTrack": [
           593,
-          368,
+          368.5,
           274,
           2
         ]
@@ -436,9 +436,9 @@
         ],
         "track": [
           592,
-          427,
+          425,
           276,
-          5
+          9
         ],
         "thumb": [
           18,
@@ -453,7 +453,7 @@
         ],
         "activeTrack": [
           593,
-          428,
+          428.5,
           274,
           2
         ]
@@ -476,9 +476,9 @@
         ],
         "track": [
           592,
-          487,
+          485,
           276,
-          5
+          9
         ],
         "thumb": [
           18,
@@ -493,7 +493,7 @@
         ],
         "activeTrack": [
           593,
-          488,
+          488.5,
           274,
           2
         ]
@@ -505,13 +505,13 @@
       "rowPitch": 60,
       "rail": [
         2,
-        35,
+        33,
         276,
-        5
+        9
       ],
       "active": [
         3,
-        36,
+        36.5,
         274,
         2
       ],
@@ -530,8 +530,21 @@
       "nativeBipolarOrigin": "zero",
       "baseline": {
         "color": "#78bfce",
-        "opacity": 0.6
+        "opacity": 0.46,
+        "top": 37,
+        "height": 1
+      },
+      "slot": {
+        "cavityTop": "#030506",
+        "cavityBottom": "#151a1b",
+        "lipTop": "#151a1b",
+        "lipBottom": "#a2aaa7",
+        "inset": 1
       }
+    },
+    "keyShadow": {
+      "transport": 8,
+      "room": 7
     }
   },
   "sample": {

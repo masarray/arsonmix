@@ -99,6 +99,19 @@ int main(int argc,char** argv){
                 }
             }
             require(lcdCount==10,"V2 native LCD routing");
+            int transportCount=0,roomCount=0;
+            for(int i=0;i<face->getNumChildComponents();++i){
+                const auto* child=face->getChildComponent(i);
+                const auto id=child->getComponentID();
+                if(id=="sonku.motion"||id=="sonku.direction"){
+                    ++transportCount;
+                    require(child->getHeight()==48&&child->getY()==74&&child->getBottom()<=123,"transport face + shadow containment");
+                }else if(id=="sonku.room"){
+                    ++roomCount;
+                    require(child->getHeight()==42&&child->getY()==159&&child->getBottom()<212,"room face + shadow containment");
+                }
+            }
+            require(transportCount==2&&roomCount==4,"all six photographic keys sized");
             require(SonKuFlagshipV2Skin::headerFont(11.f).getTypefaceName().startsWithIgnoreCase("Inter"),"embedded Inter header font");
             require(button(*face,"SMALL").getHeight()==30&&button(*face,"LARGE").getHeight()==30,"header face geometry");
         }

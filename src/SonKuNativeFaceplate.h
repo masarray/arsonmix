@@ -585,9 +585,9 @@ private:
         small_.setBounds(704,6,54,30);large_.setBounds(760,6,54,30);
         powerButton_.setBounds(823,8,26,26);closeButton_.setBounds(856,8,27,26);
         az_.setBounds(367,48,69,22);screenState_.setBounds(455,48,105,22);
-        key(motion_,577,75,151,35);key(direction_,731,75,151,35);
+        key(motion_,577,74,151,SonKuFlagshipV2Geometry::transportFaceHeight);key(direction_,731,74,151,SonKuFlagshipV2Geometry::transportFaceHeight);
         space_.setBounds(590,128,120,26);roomSize_.setBounds(766,130,104,24);
-        for(int i=0;i<4;++i)key(rooms_[i],587+72*i,162,70,31);
+        for(int i=0;i<4;++i)key(rooms_[i],587+72*i,159,70,SonKuFlagshipV2Geometry::roomFaceHeight);
         for(int i=0;i<4;++i){const int cx=SonKuFlagshipV2Geometry::rotaryX(i);
             labels_[i].setBounds(cx-65,389,130,18);sliders_[i].setBounds(cx-42,407,84,84);values_[i].setBounds(cx-41,493,82,24);}
         int row=0;
@@ -615,7 +615,7 @@ private:
         g.drawText("8D-SonKu",105,5,106,29,juce::Justification::centredLeft);
         g.setColour(sonkuColour(0x8de3ec));g.setFont(SonKuFlagshipV2Skin::headerFont(10.f));
         g.drawText("V2",211,11,25,20,juce::Justification::centredLeft);
-        g.setFont(SonKuFlagshipV2Skin::headerFont(11.f));g.setColour(sonkuColour(0x153d49));
+        g.setFont(SonKuFlagshipV2Skin::headerFont(11.f));g.setColour(sonkuColour(0xb3e5ed));
         g.drawText("BINAURAL SPATIAL FIELD",20,48,280,22,juce::Justification::centredLeft);
         g.setColour(sonkuColour(0xc8d2d5));g.drawText("MOTION CONTROL",577,48,200,22,juce::Justification::centredLeft);
         g.setColour(sonkuColour(0x101719));g.fillRoundedRectangle(17.f,73.f,546.f,310.f,5.f);
