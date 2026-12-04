@@ -255,7 +255,7 @@ assert 'getSliderLayout(juce::Slider& slider)' in h and 's.setLookAndFeel(&look_
 assert '0x78bfce' in skin and '0xa5e8f4' in skin
 assert 'cy=h*.5f;' in skin and 'left)+10,0,textW,h' in skin
 assert 'drawHeaderSurface' in skin and 'drawHeaderCombo' in skin
-assert 'ARMixReverbInter::getNamedResource("Inter_Regular_ttf",bytes)' in skin
+assert 'ARMixReverbInter::InterRegular_ttf' in skin
 assert 'geq31_brushed_metal_jpg' in h and 'fillRoundedRectangle(578.f,123.f' not in h
 assert '0x153d49' in h
 print("V2.3 flat photo panel, ice blue rails, optical alignment and modern Inter header source guard PASS")

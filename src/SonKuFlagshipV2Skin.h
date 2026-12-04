@@ -208,8 +208,8 @@ public:
 private:
     static juce::Typeface::Ptr headerTypeface(){
         static const auto typeface=[]{
-            int bytes=0;const auto* data=ARMixReverbInter::getNamedResource("Inter_Regular_ttf",bytes);
-            return data&&bytes>0?juce::Typeface::createSystemTypefaceFor(data,static_cast<size_t>(bytes)):juce::Typeface::Ptr{};
+            return juce::Typeface::createSystemTypefaceFor(ARMixReverbInter::InterRegular_ttf,
+                static_cast<std::size_t>(ARMixReverbInter::InterRegular_ttfSize));
         }();
         return typeface;
     }
