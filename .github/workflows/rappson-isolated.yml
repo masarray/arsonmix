@@ -40,10 +40,20 @@ jobs:
           ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
           path: third_party/JUCE
           persist-credentials: false
+      - name: Obtain pinned Digital Numbers font and OFL notice
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:GITHUB_WORKSPACE 'rappson-assets'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $base = 'https://raw.githubusercontent.com/google/fonts/e860dd8502bff9c68f345ed29e82fe929038f4d6/ofl/digitalnumbers'
+          Invoke-WebRequest "$base/DigitalNumbers-Regular.ttf" -OutFile (Join-Path $root 'DigitalNumbers-Regular.ttf')
+          Invoke-WebRequest "$base/OFL.txt" -OutFile (Join-Path $root 'OFL.txt')
+          if ((git hash-object (Join-Path $root 'DigitalNumbers-Regular.ttf')).Trim() -ne 'd6017caef77c8df2a3e05473c7e4f1bade486f06') { throw 'FONT_HASH_MISMATCH' }
+          if ((git hash-object (Join-Path $root 'OFL.txt')).Trim() -ne '52cd964d95dd073917bf6f5f48be770310550fb0') { throw 'FONT_LICENSE_HASH_MISMATCH' }
       - name: Isolated native compile and component smoke
         shell: pwsh
         run: |
-          cmake -S tools/rappson -B build-rappson -G "Visual Studio 17 2022" -A x64 -DRAPPSON_BUILD_PREVIEW=ON "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE"
+          cmake -S tools/rappson -B build-rappson -G "Visual Studio 17 2022" -A x64 -DRAPPSON_BUILD_PREVIEW=ON "-DJUCE_ROOT=$env:GITHUB_WORKSPACE/third_party/JUCE" "-DRAPPSON_DIGITAL_FONT=$env:GITHUB_WORKSPACE/rappson-assets/DigitalNumbers-Regular.ttf"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build-rappson --config Release --parallel 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -55,4 +65,5 @@ jobs:
           path: |
             build-rappson/RappSonPreview_artefacts/Release/RappSon UI Preview.exe
             build-rappson/rappson-visual/*.png
+            rappson-assets/OFL.txt
           if-no-files-found: error
