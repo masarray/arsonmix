@@ -90,6 +90,7 @@ int main(int argc,char** argv){
                     auto& interactive=*const_cast<juce::Slider*>(slider);
                     const float minX=interactive.getPositionOfValue(interactive.getMinimum());
                     const float maxX=interactive.getPositionOfValue(interactive.getMaximum());
+                    std::cout<<slider->getName()<<" travel "<<minX<<".."<<maxX<<" width "<<slider->getWidth()<<"\n";
                     require(std::abs(minX-9.f)<.01f&&std::abs(maxX-283.f)<.01f,"PAN exact 274px travel");
                     require(std::abs(slider->getX()+minX-593.f)<.01f&&std::abs(slider->getX()+maxX-867.f)<.01f,"PAN absolute endpoint registration");
                     require(minX-G::thumbRadius>=0&&maxX+G::thumbRadius<=slider->getWidth(),"PAN full thumb at both endpoints");
@@ -98,6 +99,8 @@ int main(int argc,char** argv){
                 }
             }
             require(lcdCount==10,"V2 native LCD routing");
+            require(SonKuFlagshipV2Skin::headerFont(11.f).getTypefaceName().startsWithIgnoreCase("Inter"),"embedded Inter header font");
+            require(button(*face,"SMALL").getHeight()==30&&button(*face,"LARGE").getHeight()==30,"header face geometry");
         }
         snapshot(*face,dir,"large");
         // All nine real JUCE controls use accepted readback and their actual callback.

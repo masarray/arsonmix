@@ -4,6 +4,7 @@
 // WebView in this file. The host supplies an identity-verified read/submit API.
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <BinaryData.h>
+#include <ARMixReverbInterBinary.h>
 #include <array>
 #include <algorithm>
 #include <cmath>
@@ -263,6 +264,7 @@ public:
     bool ready()const noexcept{if(flagship_)return flagship_->ready();return cap_.isValid()&&thumb_.isValid()&&dialBase_.isValid()&&keys_[0][0].isValid()&&keys_[3][3].isValid();}
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,
                               bool hover,bool down) override {
+        if(flagship_&&SonKuFlagshipV2Skin::headerButton(b)){flagship_->drawHeaderButton(g,b,hover,down);return;}
         if(b.getComponentID()=="sonku.power"||b.getComponentID()=="sonku.close"){
             const bool power=b.getComponentID()=="sonku.power";
             const auto bounds=b.getLocalBounds().toFloat().reduced(.5f);
@@ -297,6 +299,7 @@ public:
         g.fillRoundedRectangle(r,4);g.setColour(sonkuColour(0x141916));g.drawRoundedRectangle(r,4,1);
     }
     void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool hover,bool down) override {
+        if(flagship_&&SonKuFlagshipV2Skin::headerButton(b)){flagship_->drawHeaderButtonText(g,b);return;}
         if(flagship_&&SonKuFlagshipV2Skin::keyRow(b)>=0){flagship_->drawKeyText(g,b);return;}
         const int row=metalKeyRow(b);
         if(b.getComponentID()=="sonku.power"||b.getComponentID()=="sonku.close")return;
@@ -325,6 +328,7 @@ public:
         juce::LookAndFeel_V4::drawLabel(g,label);
     }
     void drawComboBox(juce::Graphics& g,int w,int h,bool pressed,int,int,int,int,juce::ComboBox& box) override {
+        if(flagship_){flagship_->drawHeaderCombo(g,w,h,pressed,box);return;}
         const auto bounds=juce::Rectangle<float>(.5f,.5f,float(w)-1.f,float(h)-1.f);
         g.setColour(sonkuColour(0x111719));g.fillRoundedRectangle(bounds,4.f);
         g.setGradientFill(juce::ColourGradient(sonkuColour(0x30383b),0,1,sonkuColour(0x1e2528),0,float(h),false));
@@ -334,7 +338,8 @@ public:
         juce::Path arrow;arrow.startNewSubPath(cx-4,cy-2);arrow.lineTo(cx,cy+2);arrow.lineTo(cx+4,cy-2);
         g.setColour(sonkuColour(box.isEnabled()?0xb9d3cc:0x687778));g.strokePath(arrow,juce::PathStrokeType(1.4f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
     }
-    juce::Font getComboBoxFont(juce::ComboBox&) override {return juce::Font(juce::FontOptions(11.f));}
+    juce::Font getComboBoxFont(juce::ComboBox&) override {return flagship_?SonKuFlagshipV2Skin::headerFont(11.5f):juce::Font(juce::FontOptions(11.f));}
+    juce::Font getPopupMenuFont() override {return flagship_?SonKuFlagshipV2Skin::headerFont(13.f):juce::LookAndFeel_V4::getPopupMenuFont();}
     void positionComboBoxText(juce::ComboBox& box,juce::Label& label) override {
         label.setBounds(7,1,juce::jmax(1,box.getWidth()-26),box.getHeight()-2);
         label.setFont(getComboBoxFont(box));label.setJustificationType(juce::Justification::centredLeft);
@@ -376,6 +381,14 @@ public:
         const auto cy=y+h*.5f;
         g.setColour(sonkuColour(0x0e1511));g.fillRoundedRectangle(static_cast<float>(x),cy-3,static_cast<float>(w),6,2);
         if(thumb_.isValid())g.drawImage(thumb_,{pos-9,cy-20,18,40},juce::RectanglePlacement::stretchToFit);
+    }
+    juce::Slider::SliderLayout getSliderLayout(juce::Slider& slider) override {
+        if(flagship_&&slider.getSliderStyle()==juce::Slider::LinearHorizontal){
+            juce::Slider::SliderLayout layout;
+            layout.sliderBounds=slider.getLocalBounds().reduced(SonKuFlagshipV2Geometry::thumbRadius,0);
+            return layout;
+        }
+        return juce::LookAndFeel_V4::getSliderLayout(slider);
     }
     int getSliderThumbRadius(juce::Slider& slider) override {
         return flagship_&&slider.getSliderStyle()==juce::Slider::LinearHorizontal?SonKuFlagshipV2Geometry::thumbRadius:juce::LookAndFeel_V4::getSliderThumbRadius(slider);
@@ -470,6 +483,7 @@ public:
         for(std::size_t i=0;i<sliders_.size();++i){
             auto& s=sliders_[i];
             s.setName(names_[i]);s.setTitle(names_[i]);
+            if(sonkuFlagshipV2Enabled())s.setLookAndFeel(&look_);
             s.setSliderStyle(i<4?juce::Slider::RotaryVerticalDrag:juce::Slider::LinearHorizontal);
             s.setTextBoxStyle(juce::Slider::NoTextBox,false,0,0);
             s.setRange(min_[i],max_[i],step_[i]);
@@ -493,10 +507,12 @@ public:
         if(sonkuFlagshipV2Enabled()){
             for(auto& value:values_)value.setComponentID("sonku.lcd");
             roomSize_.setComponentID("sonku.lcd");
+            channel_.setFont(SonKuFlagshipV2Skin::headerFont(10.f));status_.setFont(SonKuFlagshipV2Skin::headerFont(10.f));
+            channel_.setColour(juce::Label::textColourId,sonkuColour(0xa6b8c2));
         }
         buildChassis();resized();
     }
-    ~SonKuNativeFaceplate() override {stopTimer();setLookAndFeel(nullptr);}
+    ~SonKuNativeFaceplate() override {stopTimer();for(auto& slider:sliders_)slider.setLookAndFeel(nullptr);setLookAndFeel(nullptr);}
     bool ready() const {return look_.ready()&&stage_.ready()&&chassis_.isValid()&&(sonkuFlagshipV2Enabled()?chassisArtworkReady_:chassisArtworkReady_&&fastenerReady_);}
     void setSmallMode(bool compactMode){
         small_.setToggleState(compactMode,juce::dontSendNotification);
@@ -549,7 +565,7 @@ private:
         const auto key=[](juce::Button& b,int x,int y,int w,int h){b.setBounds(x,y,w,h+SonKuFlagshipV2Geometry::shadowPadding(h));};
         stage_.setBounds(20,76,540,304);
         preset_.setBounds(242,8,228,26);status_.setBounds(474,8,132,26);channel_.setBounds(608,8,94,26);
-        key(small_,704,6,56,30);key(large_,760,6,56,30);
+        small_.setBounds(704,6,54,30);large_.setBounds(760,6,54,30);
         powerButton_.setBounds(823,8,26,26);closeButton_.setBounds(856,8,27,26);
         az_.setBounds(367,48,69,22);screenState_.setBounds(455,48,105,22);
         key(motion_,577,75,151,35);key(direction_,731,75,151,35);
@@ -572,18 +588,31 @@ private:
         g.fillAll(sonkuColour(0x25292a));
         const auto metal=sonkuArtwork("graphite_png");chassisArtworkReady_=metal.isValid();
         if(metal.isValid())g.drawImage(metal,{0.f,0.f,900.f,537.f},juce::RectanglePlacement::stretchToFit);
-        g.setColour(sonkuColour(0x171b1d).withAlpha(.80f));g.fillRect(0,0,900,43);
+        g.setGradientFill(juce::ColourGradient(sonkuColour(0x20282e),0,0,sonkuColour(0x141a20),0,43,false));g.fillRect(0,0,900,43);
+        g.setColour(sonkuColour(0x42555c));g.fillRect(0,42,900,1);
         g.setColour(sonkuColour(0x535b5c));g.drawRect(0,0,900,537,1);
-        g.setColour(sonkuColour(0xe6e3dd));g.setFont(juce::FontOptions(17.f,juce::Font::bold));
-        g.drawText("ArSonMix   8D-SonKu",17,6,220,30,juce::Justification::centredLeft);
-        g.setFont(juce::FontOptions(10.f));g.setColour(sonkuColour(0xa9adb0));
+        g.setColour(sonkuColour(0xcbd8df));g.setFont(SonKuFlagshipV2Skin::headerFont(13.f));
+        g.drawText("ArSonMix",14,7,76,27,juce::Justification::centredLeft);
+        g.setColour(sonkuColour(0x50616b));g.fillRect(93,12,1,18);
+        g.setColour(sonkuColour(0xe7eef0));g.setFont(SonKuFlagshipV2Skin::headerFont(17.f));
+        g.drawText("8D-SonKu",105,5,106,29,juce::Justification::centredLeft);
+        g.setColour(sonkuColour(0x8de3ec));g.setFont(SonKuFlagshipV2Skin::headerFont(10.f));
+        g.drawText("V2",211,11,25,20,juce::Justification::centredLeft);
+        g.setFont(SonKuFlagshipV2Skin::headerFont(11.f));g.setColour(sonkuColour(0x153d49));
         g.drawText("BINAURAL SPATIAL FIELD",20,48,280,22,juce::Justification::centredLeft);
-        g.drawText("MOTION CONTROL",577,48,200,22,juce::Justification::centredLeft);
+        g.setColour(sonkuColour(0xc8d2d5));g.drawText("MOTION CONTROL",577,48,200,22,juce::Justification::centredLeft);
         g.setColour(sonkuColour(0x101719));g.fillRoundedRectangle(17.f,73.f,546.f,310.f,5.f);
         g.setColour(sonkuColour(0x535b5c));g.drawRoundedRectangle(17.f,73.f,546.f,310.f,5.f,1.f);
-        g.setColour(sonkuColour(0x101719).withAlpha(.62f));g.fillRoundedRectangle(578.f,123.f,304.f,400.f,5.f);
-        g.setColour(sonkuColour(0x535b5c));g.drawRoundedRectangle(578.f,123.f,304.f,400.f,5.f,1.f);
-        // The V2 artwork has no V12 decorative fasteners; no synthetic metal surfaces.
+        // Flat brushed alloy insert: existing GEQ31 photo, clipped and composited once.
+        // No recessed frame, inset shadow or per-frame texture work.
+        const auto brushed=sonkuArtwork("geq31_brushed_metal_jpg");
+        chassisArtworkReady_=chassisArtworkReady_&&brushed.isValid();
+        if(brushed.isValid()){
+            const juce::Graphics::ScopedSaveState restore(g);
+            g.reduceClipRegion(578,123,304,400);
+            g.drawImage(brushed,{578.f,123.f,304.f,400.f},juce::RectanglePlacement::fillDestination);
+            g.setColour(sonkuColour(0x182024).withAlpha(.60f));g.fillRect(578,123,304,400);
+        }
     }
     void buildChassis(){
         if(sonkuFlagshipV2Enabled()){buildFlagshipChassis();return;}

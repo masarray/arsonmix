@@ -25,6 +25,7 @@ juce_add_binary_data(SonKuQualificationAssets SOURCES
     "${ART}/flagship-v2/room.png"
     "${ART}/flagship-v2/rotary.png"
     "${ART}/flagship-v2/Doto.ttf"
+    "${ART}/../graphic-eq31/geq31_brushed_metal.jpg"
     "${ART}/photo-v6/transport_idle.png"
     "${ART}/photo-v6/transport_hover.png"
     "${ART}/photo-v6/transport_pressed.png"
@@ -36,11 +37,12 @@ juce_add_binary_data(SonKuQualificationAssets SOURCES
     "${ART}/photo-v6/compact_selected.png"
     "${ART}/photo-v6/compact_disabled.png"
 )
+juce_add_binary_data(SonKuQualificationInter NAMESPACE ARMixReverbInter HEADER_NAME ARMixReverbInterBinary.h SOURCES "${ART}/../reverb/Inter-Regular.ttf")
 juce_add_console_app(SonKuRuntimeQualification PRODUCT_NAME "SonKu Runtime Qualification")
 target_sources(SonKuRuntimeQualification PRIVATE ../sonku_native_runtime_test.cpp ../../src/NativeFxWin32Owner.cpp)
 target_compile_features(SonKuRuntimeQualification PRIVATE cxx_std_20)
 target_compile_definitions(SonKuRuntimeQualification PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
-target_link_libraries(SonKuRuntimeQualification PRIVATE SonKuQualificationAssets juce::juce_gui_basics juce::juce_audio_processors user32 dwmapi)
+target_link_libraries(SonKuRuntimeQualification PRIVATE SonKuQualificationAssets SonKuQualificationInter juce::juce_gui_basics juce::juce_audio_processors user32 dwmapi)
 enable_testing()
 foreach(skin V12 V2)
   add_test(NAME SonKuNativeRuntime${skin} COMMAND SonKuRuntimeQualification "${CMAKE_BINARY_DIR}/evidence/${skin}" ${skin})

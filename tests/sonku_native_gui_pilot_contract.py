@@ -183,7 +183,7 @@ assert 'getPixelAt' not in stage and 'setPixelAt' not in stage
 assert 'azimuth_-yaw_' in stage and '1./(1.+.22*d)' in stage
 assert '64.64*halfScale' in stage and 't*t*(3.-2.*t)' in stage
 assert 'sonku_v12_brushed_graphite_jpg' in h and 'sonku_v12_pan_slider_png' in h
-assert 'sonku_v12_fastener_svg' in h and 'geq31_brushed_metal_jpg' not in h
+assert 'sonku_v12_fastener_svg' in h and 'geq31_brushed_metal_jpg' not in h.split('void buildChassis(){',1)[1]
 print("Flagship V12 exact seven asset blobs and native source geometry guard PASS (not actual render)")
 
 # The original 40px thumb must not be cropped by the older 32px component.
@@ -234,7 +234,7 @@ print("Flagship V2 artwork, geometry and skin selection source contract PASS (no
 # native Doto font and cached recesses. No animated blur or new timer.
 assert 'sonku_v12_pan_slider_png' in skin and 'thumbWidth=18,thumbHeight=40' in skin
 assert 'sliders_[i].setBounds(SonKuFlagshipV2Geometry::faderBounds(y))' in h
-assert 'thumbTop=21,railLeft=2,railTop=35,railWidth=276,railHeight=5' in skin
+assert 'thumbTop=23,railLeft=2,railTop=35,railWidth=276,railHeight=5' in skin
 assert 'activeLeft=3,activeTop=36,activeWidth=274,activeHeight=2' in skin
 assert 'activeWidth+thumbWidth,thumbHeight' in skin
 assert 'railTop-G::thumbTop' in skin and 'activeTop-G::thumbTop' in skin
@@ -249,3 +249,13 @@ print("V2.1 native PAN, rotary and LCD source guard PASS (not render proof)")
 font=(art/"flagship-v2/Doto.ttf").read_bytes()
 assert hashlib.sha1(b"blob "+str(len(font)).encode()+b"\0"+font).hexdigest()=="cecf379275ab521274d5fb5e63076ca5518370bf"
 assert 'doto_->getName()!="Doto Black"' in skin
+
+# V2.3 owner visual refinements; keep the approved Doto and knob paint unchanged.
+assert 'getSliderLayout(juce::Slider& slider)' in h and 's.setLookAndFeel(&look_)' in h
+assert '0x78bfce' in skin and '0xa5e8f4' in skin
+assert 'cy=h*.5f;' in skin and 'left)+10,0,textW,h' in skin
+assert 'drawHeaderSurface' in skin and 'drawHeaderCombo' in skin
+assert 'ARMixReverbInter::getNamedResource("Inter_Regular_ttf",bytes)' in skin
+assert 'geq31_brushed_metal_jpg' in h and 'fillRoundedRectangle(578.f,123.f' not in h
+assert '0x153d49' in h
+print("V2.3 flat photo panel, ice blue rails, optical alignment and modern Inter header source guard PASS")

@@ -10,10 +10,10 @@ struct SonKuFlagshipV2Geometry {
     static constexpr int width=900,height=537;
     static constexpr int shadowPadding(int faceHeight) noexcept {return (faceHeight*24+131)/132;}
     // DISTANCE master 24:118 / 28:3: row width 280, rail [2,35,276,5],
-    // active [3,36,274,2], PAN [center-9,21,18,40].
+    // active [3,36,274,2], PAN [center-9,23,18,40] (V2.3 optical centering).
     static constexpr int faderRowX=590,faderRowWidth=280;
     static constexpr int thumbWidth=18,thumbHeight=40,thumbRadius=thumbWidth/2;
-    static constexpr int thumbTop=21,railLeft=2,railTop=35,railWidth=276,railHeight=5;
+    static constexpr int thumbTop=23,railLeft=2,railTop=35,railWidth=276,railHeight=5;
     static constexpr int activeLeft=3,activeTop=36,activeWidth=274,activeHeight=2;
     static constexpr int faderY(int row) noexcept {return 212+60*row;}
     static juce::Rectangle<int> faderBounds(int rowY) noexcept {
@@ -32,7 +32,7 @@ public:
             // Prefilter once at 2x logical resolution; never rotate/resample the large source per gesture.
             rotary_=source.rescaled(132,132,juce::Graphics::highResamplingQuality);
         }
-        doto_=displayTypeface();
+        doto_=displayTypeface();inter_=headerTypeface();
         wells_[0]=makeWell(82,24);wells_[1]=makeWell(70,20);wells_[2]=makeWell(104,24);
         constexpr const char* names[2][5]={
             {"transport_idle_png","transport_hover_png","transport_pressed_png","transport_selected_png","transport_disabled_png"},
@@ -42,6 +42,7 @@ public:
     }
     bool ready() const noexcept {
         if(!rotary_.isValid()||!thumb_.isValid()||thumb_.getWidth()!=18||thumb_.getHeight()!=40||!doto_||(doto_->getName()!="Doto"&&doto_->getName()!="Doto Black"))return false;
+        if(!inter_||!inter_->getName().startsWithIgnoreCase("Inter"))return false;
         for(const auto& well:wells_)if(!well.isValid())return false;
         for(int row=0;row<2;++row)for(const auto& image:keys_[row])
             if(!image.isValid()||image.getWidth()!=(row==0?752:354)||image.getHeight()!=156)return false;
@@ -50,10 +51,10 @@ public:
     static int keyRow(const juce::Button& button) {
         const auto id=button.getComponentID();
         if(id=="sonku.motion"||id=="sonku.direction")return 0;
-        if(id=="sonku.room"||id=="sonku.size")return 1;
+        if(id=="sonku.room")return 1;
         return -1;
     }
-    static int faceHeight(const juce::Button& b) {return b.getComponentID()=="sonku.size"?30:keyRow(b)==0?35:31;}
+    static int faceHeight(const juce::Button& b) {return keyRow(b)==0?35:31;}
     void drawKey(juce::Graphics& g,juce::Button& b,bool hover,bool down) const {
         const int row=keyRow(b);
         const int state=!b.isEnabled()?4:down?2:b.getToggleState()?3:hover?1:0;
@@ -83,14 +84,59 @@ public:
         // Center the LED and caption as ONE group, never pin the LED to the left edge.
         const int textW=juce::jlimit(1,juce::jmax(1,b.getWidth()-20),juce::roundToInt(juce::GlyphArrangement::getStringWidth(font,caption))+2);
         const int groupW=textW+10;
-        const float left=(b.getWidth()-groupW)*.5f,cy=h*.5f-1.f;
-        auto bounds=juce::Rectangle<int>(juce::roundToInt(left)+10,-1,textW,h);
+        const float left=(b.getWidth()-groupW)*.5f,cy=h*.5f;
+        auto bounds=juce::Rectangle<int>(juce::roundToInt(left)+10,0,textW,h);
         const bool lit=selected&&b.isEnabled();
         g.setColour(sonkuColour(!b.isEnabled()?0x85898b:selected?0xf4d6a0:0xe6e3dd));
         g.drawFittedText(caption,bounds,juce::Justification::centred,1);
         g.setColour(sonkuColour(0x141918));g.fillEllipse(left,cy-2.5f,5.f,5.f);
         if(lit){g.setColour(sonkuColour(0xffbd60).withAlpha(.22f));g.fillEllipse(left-.8f,cy-3.3f,6.6f,6.6f);}
         g.setColour(sonkuColour(lit?0xffdaa0:0x414541));g.fillEllipse(left+.9f,cy-1.6f,3.2f,3.2f);
+    }
+    static juce::Font headerFont(float height) {
+        const auto f=headerTypeface();
+        return f?juce::Font(juce::FontOptions(f).withHeight(height)):juce::Font(juce::FontOptions(height));
+    }
+    static bool headerButton(const juce::Button& b) {
+        const auto id=b.getComponentID();return id=="sonku.size"||id=="sonku.power"||id=="sonku.close";
+    }
+    static void drawHeaderSurface(juce::Graphics& g,juce::Rectangle<float> r,bool enabled,bool selected,bool hover,bool down,bool focus,bool danger=false) {
+        r=r.reduced(1.5f);
+        const bool lit=enabled&&(selected||hover||down||focus);
+        const auto accent=sonkuColour(danger?0xf28f8c:0x76ddea);
+        if(lit){g.setColour(accent.withAlpha(.13f));g.drawRoundedRectangle(r.expanded(.6f),5.5f,2.f);}
+        const auto top=sonkuColour(!enabled?0x252c30:down?0x14252d:lit?(danger?0x482f35:0x23434b):0x293640);
+        const auto bottom=sonkuColour(!enabled?0x1d2428:down?0x102028:lit?(danger?0x30232a:0x162f38):0x19232b);
+        g.setGradientFill(juce::ColourGradient(top,0,r.getY(),bottom,0,r.getBottom(),false));g.fillRoundedRectangle(r,5.f);
+        g.setColour(lit?accent:sonkuColour(enabled?0x50616b:0x39454a));g.drawRoundedRectangle(r,5.f,1.f);
+        if(focus){g.setColour(accent.withAlpha(.75f));g.drawRoundedRectangle(r.reduced(2.f),3.f,.7f);}
+    }
+    static void drawHeaderButton(juce::Graphics& g,juce::Button& b,bool hover,bool down) {
+        const auto id=b.getComponentID();const bool power=id=="sonku.power",close=id=="sonku.close";
+        const bool selected=b.getToggleState(),enabled=b.isEnabled();
+        const auto r=b.getLocalBounds().toFloat();
+        drawHeaderSurface(g,r,enabled,selected,hover,down,b.hasKeyboardFocus(false),close);
+        if(!power&&!close)return;
+        const auto cx=r.getCentreX(),cy=r.getCentreY();
+        const auto ink=sonkuColour(!enabled?0x697981:close&&(hover||down)?0xffb0aa:power&&selected?0x9af5ed:0xbdcbd2);
+        g.setColour(ink);
+        if(power){juce::Path ring;ring.addCentredArc(cx,cy+.5f,5.5f,5.5f,0.f,.63f,juce::MathConstants<float>::twoPi-.63f,true);
+            g.strokePath(ring,juce::PathStrokeType(1.7f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
+            g.drawLine(cx,cy-7.5f,cx,cy-1.f,1.7f);
+        }else{g.drawLine(cx-4.5f,cy-4.5f,cx+4.5f,cy+4.5f,1.6f);g.drawLine(cx+4.5f,cy-4.5f,cx-4.5f,cy+4.5f,1.6f);}
+    }
+    static void drawHeaderButtonText(juce::Graphics& g,juce::TextButton& b) {
+        if(b.getComponentID()!="sonku.size")return;
+        g.setFont(headerFont(11.f));
+        g.setColour(sonkuColour(!b.isEnabled()?0x71828a:b.getToggleState()?0xb9f6ff:0xc5d2d9));
+        g.drawFittedText(b.getButtonText(),b.getLocalBounds().reduced(2),juce::Justification::centred,1);
+    }
+    static void drawHeaderCombo(juce::Graphics& g,int w,int h,bool pressed,juce::ComboBox& b) {
+        const bool open=b.isPopupActive(),hover=b.isMouseOver(true);
+        drawHeaderSurface(g,{0.f,0.f,float(w),float(h)},b.isEnabled(),open,hover,pressed,b.hasKeyboardFocus(true));
+        const float cx=float(w)-13.f,cy=float(h)*.5f;
+        juce::Path arrow;arrow.startNewSubPath(cx-4,cy+(open?2.f:-2.f));arrow.lineTo(cx,cy+(open?-2.f:2.f));arrow.lineTo(cx+4,cy+(open?2.f:-2.f));
+        g.setColour(sonkuColour(b.isEnabled()?0x9cdee8:0x687778));g.strokePath(arrow,juce::PathStrokeType(1.4f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
     }
     void drawRotary(juce::Graphics& g,int x,int y,int w,int h,float pos,float start,float end,juce::Slider& s) const {
         const float cx=x+w*.5f,cy=y+h*.5f;
@@ -129,12 +175,15 @@ public:
         const float railY=y+float(G::railTop-G::thumbTop);
         const float activeY=y+float(G::activeTop-G::thumbTop);
         const auto track=juce::Rectangle<float>(float(x-1),railY,float(w+2),float(G::railHeight));
-        g.setColour(sonkuColour(0x0a1012));g.fillRoundedRectangle(track,2.5f);
+        g.setColour(sonkuColour(0x152b34));g.fillRoundedRectangle(track,2.5f);
+        // Every rail remains visibly ice-blue, including bipolar zero and minimum.
+        g.setColour(sonkuColour(0x78bfce).withAlpha(slider.isEnabled()?.60f:.22f));
+        g.fillRoundedRectangle(float(x),activeY,float(w),float(G::activeHeight),1.f);
         const float p=juce::jlimit(float(x),float(x+w),pos);
         // Preserve native bipolar zero reference rather than changing DSP semantics
         // to the static mockup's left-to-value sample.
         const float origin=slider.getMinimum()<0&&slider.getMaximum()>0?slider.getPositionOfValue(0):float(x);
-        g.setColour(sonkuColour(0x709b9d).withAlpha(slider.isEnabled()?.35f:.16f));
+        g.setColour(sonkuColour(0xa5e8f4).withAlpha(slider.isEnabled()?1.f:.25f));
         g.fillRoundedRectangle(juce::Rectangle<float>(juce::jmin(p,origin),activeY,std::abs(p-origin),float(G::activeHeight)),1.f);
         const juce::Graphics::ScopedSaveState restore(g);
         g.setOpacity(slider.isEnabled()?1.f:.45f);
@@ -157,6 +206,13 @@ public:
         g.drawFittedText(text,bounds,juce::Justification::centred,1);
     }
 private:
+    static juce::Typeface::Ptr headerTypeface(){
+        static const auto typeface=[]{
+            int bytes=0;const auto* data=ARMixReverbInter::getNamedResource("Inter_Regular_ttf",bytes);
+            return data&&bytes>0?juce::Typeface::createSystemTypefaceFor(data,static_cast<size_t>(bytes)):juce::Typeface::Ptr{};
+        }();
+        return typeface;
+    }
     static juce::Typeface::Ptr displayTypeface(){
         static const auto typeface=[]{
             int bytes=0;const auto* data=BinaryData::getNamedResource("Doto_ttf",bytes);
@@ -180,6 +236,6 @@ private:
     std::array<std::array<juce::Image,5>,2> keys_;
     std::array<juce::Image,3> wells_;
     juce::Image rotary_,thumb_;
-    juce::Typeface::Ptr doto_;
+    juce::Typeface::Ptr doto_,inter_;
 };
 } // namespace armix::ui

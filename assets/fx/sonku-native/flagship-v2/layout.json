@@ -1,6 +1,6 @@
 {
-  "version": "SonKu Flagship V2.2",
-  "status": "owner DISTANCE master synchronized for all five faders; runtime qualification required",
+  "version": "SonKu Flagship V2.3",
+  "status": "owner visual refinement; runtime qualification pending",
   "authority": {
     "approvedWebviewMerge": "1d9ab9422a38e0c15b2853dde554426f99a7026c",
     "inspectedCanonical": "128dc54a5f6be7f8aa4ed67b113309c853163ca2",
@@ -80,6 +80,13 @@
       "height": 40,
       "figmaImageHash": "b210ffc209e374c62ace5ff16194ddd0a004af37",
       "figmaMaster": "28:3"
+    },
+    "brushedPanel": {
+      "file": "../../graphic-eq31/geq31_brushed_metal.jpg",
+      "gitBlob": "642ce462ded77fbdd12c0d8dfa423f9a0b2ee215",
+      "figmaImageHash": "83d84ba37574dcec25e49c409cbbc80a6709c27a",
+      "tint": "#182024",
+      "opacity": 0.6
     }
   },
   "palette": {
@@ -87,7 +94,8 @@
     "secondary": "#a9adb0",
     "value": "#eac58f",
     "active": "#93d4d7",
-    "well": "#101719"
+    "well": "#101719",
+    "binaural": "#153d49"
   },
   "typography": {
     "canonical": "Segoe UI",
@@ -99,7 +107,8 @@
       12,
       13,
       18
-    ]
+    ],
+    "header": "Inter Regular (shared embedded native font)"
   },
   "geometry": {
     "header": [
@@ -117,13 +126,13 @@
     "sizeSmall": [
       704,
       6,
-      56,
+      54,
       30
     ],
     "sizeLarge": [
       760,
       6,
-      56,
+      54,
       30
     ],
     "power": [
@@ -315,10 +324,10 @@
           18,
           40
         ],
-        "thumbTop": 233,
+        "thumbTop": 235,
         "nativeComponentBounds": [
           584,
-          233,
+          235,
           292,
           40
         ],
@@ -355,10 +364,10 @@
           18,
           40
         ],
-        "thumbTop": 293,
+        "thumbTop": 295,
         "nativeComponentBounds": [
           584,
-          293,
+          295,
           292,
           40
         ],
@@ -395,10 +404,10 @@
           18,
           40
         ],
-        "thumbTop": 353,
+        "thumbTop": 355,
         "nativeComponentBounds": [
           584,
-          353,
+          355,
           292,
           40
         ],
@@ -435,10 +444,10 @@
           18,
           40
         ],
-        "thumbTop": 413,
+        "thumbTop": 415,
         "nativeComponentBounds": [
           584,
-          413,
+          415,
           292,
           40
         ],
@@ -475,10 +484,10 @@
           18,
           40
         ],
-        "thumbTop": 473,
+        "thumbTop": 475,
         "nativeComponentBounds": [
           584,
-          473,
+          475,
           292,
           40
         ],
@@ -506,19 +515,23 @@
         274,
         2
       ],
-      "activeColor": "#709b9d",
-      "activeOpacity": 0.35,
+      "activeColor": "#a5e8f4",
+      "activeOpacity": 1,
       "thumb": [
         18,
         40
       ],
-      "thumbTop": 21,
+      "thumbTop": 23,
       "travel": [
         3,
         277
       ],
       "smallScale": 0.8,
-      "nativeBipolarOrigin": "zero"
+      "nativeBipolarOrigin": "zero",
+      "baseline": {
+        "color": "#78bfce",
+        "opacity": 0.6
+      }
     }
   },
   "sample": {
