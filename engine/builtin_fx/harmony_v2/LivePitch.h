@@ -14,6 +14,8 @@ public:
     {
         decimation_ = std::max(1, static_cast<int>(sampleRate / 6000.));
         rate_ = float(sampleRate / decimation_);
+        conditioningAlpha_=float(-std::expm1(-6.283185307179586*1200./rate_));
+        conditioning1_=conditioning2_=0.f;
         minLag_ = std::max(2, static_cast<int>(rate_ / 900.f)-1);
         maxLag_ = std::min(112, static_cast<int>(std::ceil(rate_ / 65.f))+1);
         ring_.fill(0.f);
@@ -30,14 +32,20 @@ public:
     float hz() const noexcept { return hz_; }
     float confidence() const noexcept {return confidence_;}
     unsigned sequence() const noexcept {return sequence_;}
-    void setExpressive(bool enabled) noexcept {if(expressive_!=enabled){expressive_=enabled;pending_=0;ambiguous_=0;fastLag_=0;fastPending_=0;fastWait_=0;fastAttempts_=0;}}
+    void setExpressive(bool enabled) noexcept {if(expressive_!=enabled){expressive_=enabled;pending_=0;ambiguous_=0;fastLag_=0;fastPending_=0;fastWait_=0;fastAttempts_=0;conditioning1_=conditioning2_=0.f;}}
 
     void push(float mono) noexcept
     {
         average_ += mono;
         if (++counter_ != decimation_)
             return;
-        ring_[position_++ & 255u] = average_ / decimation_;
+        float x=average_/decimation_;
+        // Boxcar decimation alone overweights integer lag alignment of
+        // upper harmonics. In live Harmony only, condition the detector
+        // bandwidth with two rate-normalized poles at the decimated rate.
+        // This is NOT an audio output filter or extra lead PCM delay.
+        if(expressive_){conditioning1_+=conditioningAlpha_*(x-conditioning1_);conditioning2_+=conditioningAlpha_*(conditioning1_-conditioning2_);x=conditioning2_;}
+        ring_[position_++ & 255u] = x;
         counter_ = 0;
         average_ = 0.f;
         if(seen_<256)++seen_;
@@ -143,15 +151,17 @@ private:
         float candidate=0.f,candidateScore=0.f,continuous=0.f,continuousScore=0.f;
         for (int i = minLag_+1; i < maxLag_; ++i) {
             const float a = scores_[i-1], b = scores_[i], c = scores_[i+1];
-            if (b < .69f || b < best*.88f || b < a || b <= c)
-                continue;
-            const float hz=rate_ / (i + .5f * (a-c)/(a-2.f*b+c));
+            if (b < .69f || b < a || b <= c)continue;
+            const float offset=.5f*(a-c)/(a-2.f*b+c);
+            const float score=expressive_?std::min(1.f,b-.25f*(a-c)*offset):b;
+            if(score<best*.88f)continue;
+            const float hz=rate_/(i+offset);
             if(!expressive_){candidate=hz;candidateScore=b;break;}
             if(!std::isfinite(hz)||hz<65.f||hz>900.f)continue;
-            if(candidate==0.f){candidate=hz;candidateScore=b;}
+            if(candidate==0.f){candidate=hz;candidateScore=score;}
             // No additional correlation sweeps; use competing peaks from
             // the existing bounded search and prefer short-term continuity.
-            if(hz_>0.f&&std::abs(hz-hz_)<.12f*hz_&&b>continuousScore){continuous=hz;continuousScore=b;}
+            if(hz_>0.f&&std::abs(hz-hz_)<.12f*hz_&&score>continuousScore){continuous=hz;continuousScore=score;}
         }
         if (candidate < 65.f || candidate > 900.f) {
             confidence_=0.f;ambiguous_=0;
@@ -185,6 +195,7 @@ private:
     unsigned sequence_=0,ambiguous_=0;
     int fastLag_=0,fastMax_=0,fastWait_=0,fastAttempts_=0;
     float fastPending_=0.f;
+    float conditioningAlpha_=1.f,conditioning1_=0.f,conditioning2_=0.f;
     bool expressive_=false;
 };
 }
