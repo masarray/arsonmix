@@ -1,0 +1,453 @@
+{
+  "version": "SonKu Flagship V2",
+  "status": "design candidate; not production renderer",
+  "authority": {
+    "approvedWebviewMerge": "1d9ab9422a38e0c15b2853dde554426f99a7026c",
+    "inspectedCanonical": "128dc54a5f6be7f8aa4ed67b113309c853163ca2",
+    "screenshotArtifact": 15605180922,
+    "baseNative": "12aa9dc661b755039ed598b1405683ea4b651e26",
+    "figma": {
+      "large": "https://www.figma.com/design/V7DloP9sRyEDM2rinWwdOz?node-id=24-16",
+      "small": "https://www.figma.com/design/V7DloP9sRyEDM2rinWwdOz?node-id=25-10",
+      "assets": "https://www.figma.com/design/V7DloP9sRyEDM2rinWwdOz?node-id=23-2",
+      "components": "https://www.figma.com/design/V7DloP9sRyEDM2rinWwdOz?node-id=24-2"
+    }
+  },
+  "canvas": {
+    "width": 900,
+    "height": 537,
+    "smallScale": 0.8,
+    "smallRoundedHeight": 430
+  },
+  "assets": [
+    {
+      "file": "room.png",
+      "gitBlob": "aca819fed2480c09b66c3280255c89b050b0de68",
+      "width": 1536,
+      "height": 864,
+      "role": "independent raster asset"
+    },
+    {
+      "file": "graphite.png",
+      "gitBlob": "527147d38e9a77ce409febf1184de1efbf7d2c04",
+      "width": 1400,
+      "height": 386,
+      "role": "independent raster asset"
+    },
+    {
+      "file": "rotary.png",
+      "gitBlob": "2fd395993283caa8f58908f220a32d46d4575776",
+      "width": 480,
+      "height": 480,
+      "role": "independent raster asset"
+    },
+    {
+      "file": "slider.png",
+      "gitBlob": "4ccc4211e22c57732a3892dc3edc2923c623ada1",
+      "width": 180,
+      "height": 414,
+      "role": "independent raster asset"
+    },
+    {
+      "file": "preview-large.png",
+      "gitBlob": "75313f49e19db8c252b33404c3eda4da2551b24c",
+      "width": 900,
+      "height": 537,
+      "role": "reference only; never runtime faceplate"
+    },
+    {
+      "file": "preview-small.png",
+      "gitBlob": "31594ca7a2d36ffe55792af76d6f60304300e063",
+      "width": 720,
+      "height": 430,
+      "role": "reference only; never runtime faceplate"
+    }
+  ],
+  "reuse": {
+    "keys": "../photo-v6/",
+    "listener": {
+      "file": "../sonku_v12_listener_preview.png",
+      "gitBlob": "039becc58b034553bbfac22a942cc928f309523a"
+    },
+    "speaker": {
+      "file": "../sonku_v12_speaker_approved.png",
+      "gitBlob": "9311055a21e2fc48cb4dcc734e569337842661e6"
+    }
+  },
+  "palette": {
+    "text": "#e6e3dd",
+    "secondary": "#a9adb0",
+    "value": "#eac58f",
+    "active": "#93d4d7",
+    "well": "#101719"
+  },
+  "typography": {
+    "canonical": "Segoe UI",
+    "figmaSubstitute": "Inter (Segoe UI unavailable in Figma session)",
+    "designSizes": [
+      9,
+      10,
+      11,
+      12,
+      13,
+      18
+    ]
+  },
+  "geometry": {
+    "header": [
+      0,
+      0,
+      900,
+      43
+    ],
+    "preset": [
+      242,
+      8,
+      228,
+      26
+    ],
+    "sizeSmall": [
+      704,
+      6,
+      56,
+      30
+    ],
+    "sizeLarge": [
+      760,
+      6,
+      56,
+      30
+    ],
+    "power": [
+      823,
+      8,
+      26,
+      26
+    ],
+    "close": [
+      856,
+      8,
+      27,
+      26
+    ],
+    "stage": [
+      20,
+      76,
+      540,
+      303.75
+    ],
+    "stageBezel": [
+      17,
+      73,
+      546,
+      310
+    ],
+    "roomProjection": {
+      "w": 560,
+      "h": 315,
+      "cx": 280,
+      "cy": 171,
+      "rx": 188,
+      "ry": 64,
+      "perspective": 0.22,
+      "sw": 42,
+      "sh": 64.64,
+      "listener": [
+        202,
+        115,
+        156,
+        170
+      ]
+    },
+    "rotaries": [
+      {
+        "key": "revolutionSeconds",
+        "label": "REVOLUTION",
+        "center": [
+          85,
+          449
+        ],
+        "valueBounds": [
+          44,
+          493,
+          82,
+          24
+        ]
+      },
+      {
+        "key": "stereoSpreadDegrees",
+        "label": "SPEAKER ANGLE",
+        "center": [
+          220,
+          449
+        ],
+        "valueBounds": [
+          179,
+          493,
+          82,
+          24
+        ]
+      },
+      {
+        "key": "headYawDegrees",
+        "label": "HEAD YAW",
+        "center": [
+          355,
+          449
+        ],
+        "valueBounds": [
+          314,
+          493,
+          82,
+          24
+        ],
+        "bipolar": true
+      },
+      {
+        "key": "outputTrim",
+        "label": "OUTPUT GAIN",
+        "center": [
+          490,
+          449
+        ],
+        "valueBounds": [
+          449,
+          493,
+          82,
+          24
+        ],
+        "unit": "dB; native linear multiplier"
+      }
+    ],
+    "rotaryImageSize": 66,
+    "motion": [
+      577,
+      75,
+      151,
+      35
+    ],
+    "direction": [
+      731,
+      75,
+      151,
+      35
+    ],
+    "spacePanel": [
+      578,
+      123,
+      304,
+      400
+    ],
+    "roomButtons": [
+      {
+        "key": "spacePreset",
+        "value": 0,
+        "bounds": [
+          587,
+          162,
+          70,
+          31
+        ]
+      },
+      {
+        "key": "spacePreset",
+        "value": 1,
+        "bounds": [
+          659,
+          162,
+          70,
+          31
+        ]
+      },
+      {
+        "key": "spacePreset",
+        "value": 2,
+        "bounds": [
+          731,
+          162,
+          70,
+          31
+        ]
+      },
+      {
+        "key": "spacePreset",
+        "value": 3,
+        "bounds": [
+          803,
+          162,
+          70,
+          31
+        ]
+      }
+    ],
+    "faders": [
+      {
+        "key": "sourceDistanceMeters",
+        "label": "DISTANCE",
+        "row": [
+          590,
+          212,
+          280,
+          57
+        ],
+        "conditional": false,
+        "valueBounds": [
+          800,
+          212,
+          70,
+          20
+        ],
+        "track": [
+          592,
+          247,
+          276,
+          5
+        ],
+        "thumb": [
+          13,
+          30
+        ]
+      },
+      {
+        "key": "directElevationDegrees",
+        "label": "ELEVATION",
+        "row": [
+          590,
+          272,
+          280,
+          57
+        ],
+        "conditional": true,
+        "valueBounds": [
+          800,
+          272,
+          70,
+          20
+        ],
+        "track": [
+          592,
+          307,
+          276,
+          5
+        ],
+        "thumb": [
+          13,
+          30
+        ]
+      },
+      {
+        "key": "hrtfElevationTrimDegrees",
+        "label": "EAR ALIGN",
+        "row": [
+          590,
+          332,
+          280,
+          57
+        ],
+        "conditional": true,
+        "valueBounds": [
+          800,
+          332,
+          70,
+          20
+        ],
+        "track": [
+          592,
+          367,
+          276,
+          5
+        ],
+        "thumb": [
+          13,
+          30
+        ]
+      },
+      {
+        "key": "roomAmount",
+        "label": "REFLECTIONS",
+        "row": [
+          590,
+          392,
+          280,
+          57
+        ],
+        "conditional": false,
+        "valueBounds": [
+          800,
+          392,
+          70,
+          20
+        ],
+        "track": [
+          592,
+          427,
+          276,
+          5
+        ],
+        "thumb": [
+          13,
+          30
+        ]
+      },
+      {
+        "key": "ambience",
+        "label": "REVERB",
+        "row": [
+          590,
+          452,
+          280,
+          57
+        ],
+        "conditional": false,
+        "valueBounds": [
+          800,
+          452,
+          70,
+          20
+        ],
+        "track": [
+          592,
+          487,
+          276,
+          5
+        ],
+        "thumb": [
+          13,
+          30
+        ]
+      }
+    ]
+  },
+  "sample": {
+    "preset": "orbitStage",
+    "moving": true,
+    "clockwise": true,
+    "spacePreset": 3,
+    "startAzimuthDegrees": 0,
+    "revolutionSeconds": 12,
+    "stereoSpreadDegrees": 127,
+    "headYawDegrees": 0,
+    "outputTrim": 1.8,
+    "sourceDistanceMeters": 2.7,
+    "directElevationDegrees": 0,
+    "hrtfElevationTrimDegrees": 0,
+    "roomAmount": 1,
+    "ambience": 0.77,
+    "renderMode": 9,
+    "sceneVoicing": 1,
+    "elevationRange": [
+      -20.5,
+      59.9
+    ]
+  },
+  "runtimeRules": [
+    "No new DSP parameters or schema changes.",
+    "Accepted native state, capability ranges and identity lease remain authority; never treat Figma sample as DSP telemetry.",
+    "Do not paint flattened preview images in runtime; cache independent textures and sprites only.",
+    "V6 shadow padding stays outside face bounds; keep face geometry stable across states.",
+    "Keep existing power/rack bypass, legacy upgrade, preset/ACK/coalescing and audio isolation.",
+    "Keep native visualizer depth ordering, yaw-relative perspective and tangent spacing, freeze last pose when bypassed.",
+    "Elevation and Ear Align only when supported; reflow when hidden.",
+    "Existing V12 remains fallback/production; V2 requires owner review, actual render/interaction/DPI/benchmark qualification before integration."
+  ]
+}
