@@ -851,6 +851,7 @@ public:
         bool changedDelay=false;
         ChannelId rackJoin{}; // exact lane to de-click after continuity proof
         ChannelId sourceJoin{}; // retain the prepared source of this lane
+        bool wakingSource=false; // the newly connected lane has no audio history
     };
     // CONTROL: ordinary live edits still require identical surviving PDC.
     // The explicit runtime latency-recovery transaction may retime only the
@@ -864,13 +865,21 @@ public:
         const bool wireEdit=wireAddition||wireRemoval;
         if(sourceEdit.value){
             if(removed.value||dormantRosterEdit||wireEdit||runtimeLatencyRetime||
-               !controlIndex_.contains(sourceEdit.value)||!old.controlIndex_.contains(sourceEdit.value)||
-               renderOrder_.size()!=old.renderOrder_.size())return false;
-            for(std::size_t k=0;k<renderOrder_.size();++k)
-                if(lanes_[renderOrder_[k]].id!=old.lanes_[old.renderOrder_[k]].id)return false;
-            // A re-patch that changes source grouping/delay isn't a local
-            // edit. Keep the old graph until that retime can be proven.
-            if(sourceTimelines_!=old.sourceTimelines_)return false;
+               !controlIndex_.contains(sourceEdit.value)||!old.controlIndex_.contains(sourceEdit.value))
+                return false;
+            plan.wakingSource=!old.channelScheduled(sourceEdit)&&channelScheduled(sourceEdit);
+            if(renderOrder_.size()!=old.renderOrder_.size()+(plan.wakingSource?1u:0u))return false;
+            // A dormant Input may join one established schedule, but the
+            // pre-existing render order (including FP sums) must stay exact.
+            std::size_t k=0;
+            for(const auto i:renderOrder_){
+                const auto id=lanes_[i].id;
+                if(plan.wakingSource&&id==sourceEdit)continue;
+                if(k>=old.renderOrder_.size()||id!=old.lanes_[old.renderOrder_[k++]].id)return false;
+            }
+            if(k!=old.renderOrder_.size())return false;
+            if(sourceTimelines_!=old.sourceTimelines_&&
+               (!plan.wakingSource||hasSelectiveSinkTimelines()||old.hasSelectiveSinkTimelines()))return false;
             plan.sourceJoin=sourceEdit;
         }
         const bool localRetime=runtimeLatencyRetime&&latencyPlan_.pathLocal&&old.latencyPlan_.pathLocal;
@@ -947,12 +956,28 @@ public:
                 plan.rackJoin=n.id;
             }
             const bool changingSource=sourceEdit.value&&sourceEdit==n.id;
+            const bool waking=changingSource&&plan.wakingSource;
             if(changingSource&&(n.role!=ChannelRole::input||n.playerDeckId||o.playerDeckId||
-               wasScheduled!=nowScheduled))return false;
+               (!waking&&wasScheduled!=nowScheduled)))return false;
             if(n.role!=o.role||n.format!=o.format||
                (!changingSource&&(n.monoPan!=o.monoPan||n.inputStereo!=o.inputStereo||n.playerDeckId!=o.playerDeckId||
                    (n.inputL>=0)!=(o.inputL>=0)))||
                ((wireEdit||runtimeLatencyRetime||sourceEdit.value)&&n.enabled!=o.enabled))return false;
+            if(waking){
+                // Only the requested physical input is allowed to wake.
+                // No newly activated sidechain or pre-existing contribution.
+                const auto newMix=Word::decode(channelTargets_[i].state.load());
+                const auto oldMix=Word::decode(old.channelTargets_[j].state.load());
+                if(o.inputL>=0||n.inputL<0||!n.enabled||o.first!=o.last||
+                   n.keyFirst!=n.keyLast||o.keyFirst!=o.keyLast||
+                   !postKeyPublish_[i].empty()||!old.postKeyPublish_[j].empty()||
+                   newMix.mute!=oldMix.mute||newMix.solo!=oldMix.solo||
+                   channelTargets_[i].inputGain.load()!=old.channelTargets_[j].inputGain.load()||
+                   channelTargets_[i].wireSumGain.load()!=old.channelTargets_[j].wireSumGain.load())return false;
+                plan.lanes.emplace_back(i,j);
+                externalTargets_[i].store(old.externalTargets_[j].load(std::memory_order_acquire));
+                continue; // fresh delay and edges belong to the newly audible lane only
+            }
             // A fresh zero-latency Compressor may activate an unpatched
             // dormant lane. It has no physical/player input or prior history.
             // A downstream lane which becomes dormant has no physical/player
@@ -1108,9 +1133,11 @@ public:
             externalBlockTargets_[i]=old.externalBlockTargets_[j];
             externalAppliedTargets_[i].store(old.externalAppliedTargets_[j].load(std::memory_order_acquire),
                                              std::memory_order_release);
-            physicalDelays_[i].adoptHistory(old.physicalDelays_[j],plan.retimeWarmup);
-            sinkDelays_[i].adoptHistory(old.sinkDelays_[j],plan.retimeWarmup);
-            externalDelays_[i].adoptHistory(old.externalDelays_[j],plan.retimeWarmup);
+            if(!(changingSource&&plan.wakingSource)){
+                physicalDelays_[i].adoptHistory(old.physicalDelays_[j],plan.retimeWarmup);
+                sinkDelays_[i].adoptHistory(old.sinkDelays_[j],plan.retimeWarmup);
+                externalDelays_[i].adoptHistory(old.externalDelays_[j],plan.retimeWarmup);
+            }
         }
         for(const auto& [i,j]:plan.edges){
             sendTargets_[i].applied=old.sendTargets_[j].applied;

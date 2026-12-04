@@ -4653,9 +4653,14 @@ public:
             armix::session::MixerSessionDocument document,
             std::shared_ptr<armix::mixer::DynamicChannelFxLeaseBank> bank,
             const armix::device::JuceActivePortSnapshot& pins,
-            bool outputsDisarmed,bool replaceActive=false) {
+            bool outputsDisarmed,bool replaceActive=false,bool keepVerifiedMain=false) {
         using namespace armix::mixer;
-        if(!outputsDisarmed || (!replaceActive && channelIdPhysicalPcmActive()) || !bank)
+        if(keepVerifiedMain&&(!replaceActive||!matchesNativeMixerOutputs(document.outputs)||
+           document.outputs.monitorEnabled||document.outputs.secondaryMain()||
+           !externalOutputVerified_.empty()||!document.externalOutputs.empty()||
+           !document.logicalInputs.empty()||!document.logicalOutputs.empty()))
+            return "New Project cannot keep the current output mapping; previous mixer retained";
+        if((!outputsDisarmed&&!keepVerifiedMain) || (!replaceActive && channelIdPhysicalPcmActive()) || !bank)
             return "Restore requires a muted device";
         const auto generation=pins.epoch;
         if(!matchesSessionDevice(pins) || bank->epoch()!=generation ||
@@ -4750,9 +4755,15 @@ public:
             }
             const DynamicNativeSessionPublisher::InitialExternalPlan externalPlan{
                 pins.outputCount,{reserved.data(),document.outputs.sinkPlan().reservedCount()},externalTargets};
-            const auto published=nativePublisher_.commit(
-                document.roster,document.request,previous,generation,epoch(),
-                true,std::move(fx),false,false,nullptr,&externalPlan);
+            const auto stillVerified=[&]{
+                return generation==epoch()&&matchesSessionDevice(pins)&&
+                       matchesNativeMixerOutputs(document.outputs);
+            };
+            const auto published=keepVerifiedMain&&!outputsDisarmed?
+                nativePublisher_.commitSilentWorkspace(document.roster,document.request,previous,
+                    generation,std::move(fx),externalPlan,stillVerified):
+                nativePublisher_.commit(document.roster,document.request,previous,generation,epoch(),
+                    true,std::move(fx),false,false,nullptr,&externalPlan);
             if(!published.ok())
                 return "Native ChannelId PCM rejected persisted topology: "+
                     juce::String(static_cast<int>(published.fault));
@@ -4779,9 +4790,9 @@ public:
             publishedEpoch_.store(0,std::memory_order_release);
             publisher_.unpublish();
             nativeMeterEpoch_.store(0,std::memory_order_release);
-            // Only the logical source patch is restored. Physical OUT remains
-            // disarmed until the user independently enables monitoring.
-            installNativeHardware(generation,nativeAccepted_.hardware,
+            // New Workspace never changes the already published MAIN pins
+            // or their callback gate. Other restores keep the explicit arm policy.
+            if(!keepVerifiedMain)installNativeHardware(generation,nativeAccepted_.hardware,
                                   nativeAccepted_.graph.request.maxFrames);
             return channelIdPhysicalPcmActive()?juce::String{}:
                 juce::String("NEEDS_REMAP: device changed during native publication");
@@ -5132,6 +5143,9 @@ public:
     bool nativeTopologyMatches(std::uint64_t ep,std::uint64_t rev) const noexcept {
         return ready()&&channelIdPhysicalPcmActive()&&
             nativeAccepted_.matches(nativePublisher_,ep,rev);
+    }
+    bool nativeTopologyMatches(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster) const noexcept {
+        return nativeTopologyMatches(ep,rev)&&nativeAccepted_.graph.roster.revision()==roster;
     }
     // CONTROL only: source binding follows a stable ChannelId within one
     // workspace, not the current graph revision or a strip ordinal.

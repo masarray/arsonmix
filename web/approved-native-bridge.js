@@ -5796,7 +5796,7 @@
     });
     const footer=document.querySelector("footer.status-bar");
     if(footer){
-      resumeOutputBtn=item("button","native-resume-output","Audio stopped · Resume");
+      resumeOutputBtn=item("button","native-resume-output","Resume output");
       resumeOutputBtn.type="button";resumeOutputBtn.hidden=true;
       resumeOutputBtn.addEventListener("click",()=>muteBtn.click());
       resumeOutputBtn.style.cssText="flex:none;margin:0 6px;padding:0 6px;border:1px solid #765b40;"+
@@ -6042,7 +6042,7 @@
         status(error);nativeToast(error);
         return;
       }
-      const message=save?(file?"Saved "+file:"Mixer saved as .smix"):ack.operation==="NEW_LIVE"?"New mixer active · previous project archived · output muted":ack.operation==="NEW"?"New offline mixer saved · output remains muted":ack.operation==="RESET_IO"?"I/O defaults restored · mixer and FX retained":ack.operation==="ARCHIVE"?"Archived mixer opened · output remains muted":"Mixer opened";
+      const message=save?(file?"Saved "+file:"Mixer saved as .smix"):ack.operation==="NEW_LIVE"?"New mixer ready · previous project archived":ack.operation==="NEW"?"New offline mixer saved · output remains muted":ack.operation==="RESET_IO"?"I/O defaults restored · mixer and FX retained":ack.operation==="ARCHIVE"?"Archived mixer opened · output remains muted":"Mixer opened";
       status(message);nativeToast(message);
       if(!save)controller?.subscribe();
     });
@@ -6056,7 +6056,7 @@
           if(current.raw?.liveNewSessionAvailable!==true){
             nativeToast("Finish current operations before New Project");return;
           }
-          if(!await confirmArson("New Project","Start a new mixer? The current project is archived first. Output will remain muted.","New Project"))return;
+          if(!await confirmArson("New Project","Start a new mixer? Your current project stays active while it is archived. The verified audio device stays ready.","New Project"))return;
           const fresh=controller?.state()?.current;
           if(logicalView||fresh?.identity!==current.identity||fresh?.raw?.workspaceGeneration!==current.raw?.workspaceGeneration||fresh?.raw?.liveNewSessionAvailable!==true){nativeToast("Mixer changed · review New Project again");return;}
           retirePendingRackEditor();

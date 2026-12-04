@@ -7800,7 +7800,7 @@ test("RTR closes affected inline FX editors before rack mutation",()=>{
 });
 
 
-test("RTR live New Project requires verified archive before native replacement",()=>{
+test("RTR live New Project keeps audio active and requires verified archive before replacement",()=>{
  const m=read("src/Main.cpp"),w=read("src/NativeMixerSessionSaveWorker.h"),b=read("web/approved-native-bridge.js");
  const reset=m.slice(m.indexOf("void createLiveSession("),m.indexOf("void createOfflineSession("));
  const preflight=m.slice(m.indexOf("void awaitLiveNewSessionFx("),m.indexOf("void createLiveSession("));
@@ -7808,19 +7808,24 @@ test("RTR live New Project requires verified archive before native replacement",
  assert.match(preflight,/workspaceGeneration_!=workspace/);
  assert.match(preflight,/monotonicMilliseconds\(\)>=deadline/);
  assert.doesNotMatch(preflight,/setMonitorEnabled|setOutputHoldReason|disconnectSecondaryOutput|playerStop/);
- assert.match(reset,/awaitLiveNewSessionFx\(args,workspace,[^;]*false,[\s\S]*?archiveLiveNewSession/);
- assert.match(reset,/save\([\s\S]*?awaitLiveNewSessionFx\(args,workspace,[^;]*true,[\s\S]*?captureNativeMixerSession\(current,currentStates\)/);
- assert.ok(reset.indexOf("restoreNativeMixerSession(")<reset.indexOf("closeAllPluginEditors()"));
+ assert.match(reset,/awaitLiveNewSessionFx\(args,workspace,[^;]*[\s\S]*?archiveLiveNewSession/);
+ assert.match(reset,/save\([\s\S]*?awaitLiveNewSessionFx\(args,workspace,[\s\S]*?captureNativeMixerSession\(current,currentStates,false,true,true\)/);
+ const swap=reset.indexOf("startBlankWorkspaceWithVerifiedMain(");
+ assert.ok(swap>0&&swap<reset.indexOf("closeAllPluginEditors()")&&swap<reset.indexOf("engine_.playerStop("));
+ const lease=m.slice(m.indexOf("bool liveNewSessionLeaseMatches("),m.indexOf("void rejectLiveNewSession("));
+ assert.match(lease,/engine_\.nativeTopologyMatches\(epoch,graph,roster\)/);
+ assert.doesNotMatch(lease,/approvedNativeSnapshot|getCurrentAudioDevice|Thread::sleep/);
  assert.match(reset,/liveNewSessionLeaseMatches\(args\)/);
- assert.ok(reset.indexOf("mixerSessionWorker_.save(")<reset.indexOf("restoreNativeMixerSession("));
+ assert.ok(reset.indexOf("mixerSessionWorker_.save(")<swap);
  assert.match(reset,/Codec::encode\(current\)!=expected/);
- assert.match(reset,/setMonitorEnabled\(false\)/);
- assert.doesNotMatch(reset,/setMonitorEnabled\(true\)/);
+ assert.doesNotMatch(reset,/setMonitorEnabled|setOutputHoldReason|disconnectSecondaryOutput/);
+ assert.match(read("src/LiveAudioEngine.h"),/monitoring&&!keepVerifiedMain\)setOutputMuted\(true\)/);
+ assert.match(read("src/LiveDryRoutingLab.h"),/matchesNativeMixerOutputs\(document.outputs\)[\s\S]*?commitSilentWorkspace/);
  assert.match(w,/verifyExportArchive_/);
  assert.match(w,/Session archive readback mismatch/);
  assert.match(b,/action:"nativeMixerNewLive",confirmed:true/);
+ assert.match(b,/New mixer ready · previous project archived/);
 });
-
 
 test("M3 MONITOR timing requires admitted physical pairs, disarm and observed revision",()=>{
   const raw=gmv20AcceptedGraph();

@@ -56,6 +56,9 @@ public:
     bool requiresContinuousBypassProcessing() const noexcept override {return true;}
     void onRealtimeBypass(bool requested,bool fully) noexcept override {session_.onBypass(requested,fully);}
     void sealForRealtime() noexcept override {sealed_=true;session_.seal();}
+    // getStateInformation serializes only the accepted CONTROL settings;
+    // the live spectral/history data isn't part of the durable plug-in state.
+    bool supportsLiveStateSnapshot() const noexcept override {return true;}
     bool stateSnapshotQuiescent() const noexcept override {return session_.quiescent();}
     bool isReady() const noexcept {return session_.ready();}
     Core::Settings acceptedSettings() const noexcept {return session_.acceptedSettings();}
