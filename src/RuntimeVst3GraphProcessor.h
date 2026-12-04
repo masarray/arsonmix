@@ -262,14 +262,16 @@ public:
     bool editorSupported() const noexcept {
         return active_&&active_->shared()&&active_->shared()->editorAvailable.load(std::memory_order_acquire);
     }
-    bool editorFaultedForControl() const noexcept {return editorFaulted_||(active_&&active_->controllerStalled());}
+    bool editorFaultedForControl() const noexcept {
+        return editorFaulted_||(active_&&active_->controllerStalled()&&active_->shared()&&
+            active_->shared()->editorOpen.load(std::memory_order_acquire));
+    }
     bool beginEditorOpen() {
         if(editorResult_==EditorResult::pending)return true; // coalesce exact-owner focus intent
         if(!editorControlReady()||!editorSupported())return false;
         // A user click can grant foreground permission to the worker. Denial
         // must not make otherwise visible native windows fail admission.
         (void)AllowSetForegroundWindow(active_->workerPid());
-        editorFaulted_=false;
         // A checkpoint/parameter receipt is not an editor failure. Accept
         // the exact owner's navigation intent and serialize it on CONTROL.
         invalidateFreshState();

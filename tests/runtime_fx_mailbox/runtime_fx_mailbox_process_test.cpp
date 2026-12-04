@@ -310,11 +310,19 @@ int main(int argc,char** argv){
         // The exact worker returns, parks before any further vendor entry,
         // and the same mailbox resumes. Dry history continues throughout.
         assert(!box.tryProcess(process));
-        assert(box.resync.load()==Box::parked);
+        const auto oldTicket=box.resync.load();
+        assert(box.resyncPhase()==Box::parked);
         auto resync=render(.75f);assert(resync.submitted&&host.fault()==Host::Fault::none);
-        exact(l,.625f);assert(box.resync.load()==Box::synchronized);
+        exact(l,.625f);assert(box.resyncPhase()==Box::synchronized);
         assert(box.tryProcess([](float* a,float* b,std::uint32_t n){for(std::uint32_t i=0;i<n;++i){a[i]*=2;b[i]*=2;}}));
         assert(render(.125f).result==Host::Result::wet);exact(l,1.5f);
+        assert(render(.25f).submitted);assert(!render(.375f).submitted);
+        assert(box.resyncPhase()==Box::parkRequested);
+        const auto nextTicket=box.resync.load();
+        assert(!box.failParkRequest(Box::withPhase(oldTicket,Box::parkRequested)));
+        assert(box.resync.load()==nextTicket); // ABA watchdog cannot revoke a new gap
+        assert(!box.tryProcess(process));assert(box.resyncPhase()==Box::parked);
+        assert(render(.5f).submitted&&host.fault()==Host::Fault::none);exact(l,.375f);
         std::cout<<"TRANSIENT_LATE_RECEIPT_ORDERED_RECOVERY_AND_LOCAL_BACKLOG_PASS\n";
     }
     {

@@ -4841,11 +4841,11 @@ private:
         }
         for(auto i=pendingRuntimeEditors_.begin();i!=pendingRuntimeEditors_.end();){
             auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(i->owner->processor.get());
+            // Publication may be transiently unavailable while a transaction
+            // owns it. Defer BEFORE evaluating the retained owner fence.
+            if(busy){++i;continue;}
             const bool current=isolated&&engine_.retainsRoutedFxEditor(i->epoch,i->owner);
             using Result=armix::vst::RuntimeVst3GraphProcessor::EditorResult;
-            // Backup/state operations defer presentation, not cancel it.
-            // Only true owner retirement invalidates this exact request.
-            if(current&&busy){++i;continue;}
             const auto result=current?isolated->pollEditorOpen():Result::rejected;
             if(result==Result::pending){++i;continue;}
             if(!current&&isolated)isolated->requestEditorClose();

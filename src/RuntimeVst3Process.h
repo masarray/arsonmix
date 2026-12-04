@@ -35,7 +35,7 @@ struct RuntimeOrbitRequest final {
     }
 };
 struct RuntimeVst3Shared final {
-    static constexpr std::uint32_t protocol=0x4152583cu;
+    static constexpr std::uint32_t protocol=0x4152583du;
     static constexpr std::size_t maxFrames=8192;
     enum Status : std::uint32_t { starting, ready, failed, stopped };
     std::uint32_t version=protocol,frames=0,minimumLatency=0;
@@ -124,7 +124,8 @@ public:
             stop();return false;
         }
         started_=lastHeartbeatAt_=std::chrono::steady_clock::now();
-        lastHeartbeat_=0;heartbeatObserved_=false;
+        lastHeartbeat_=0;heartbeatObserved_=false;messageStalled_=false;controlStalled_=false;
+        observedResyncTicket_=0;
         return true;
     }
     static juce::String captureInitialStateOnIo(const juce::File& executable,
@@ -195,7 +196,9 @@ public:
         if(!heartbeatObserved_||beat!=lastHeartbeat_){
             heartbeatObserved_=true;lastHeartbeat_=beat;lastHeartbeatAt_=now;messageStalled_=false;return true;
         }
-        if(now-lastHeartbeatAt_>=std::chrono::seconds(5)){
+        const auto budget=controlPending_&&controlKind_==RuntimeVst3Shared::openEditor?
+            std::chrono::seconds(15):std::chrono::seconds(5);
+        if(now-lastHeartbeatAt_>=budget){
             messageStalled_=true;
             if(preserveLiveDsp)return true;
             requestTermination();return false;
@@ -208,17 +211,16 @@ public:
     bool serviceTimelineRecovery() noexcept {
         using Box=RuntimeFxMailbox<RuntimeVst3Shared::maxFrames>;
         auto& box=shared()->pcm;
-        const auto phase=box.resync.load(std::memory_order_acquire);
+        const auto ticket=box.resync.load(std::memory_order_acquire);
+        const auto phase=Box::phaseOf(ticket);
         if(phase==Box::resyncFailed)return false;
         if(phase!=Box::parkRequested)return true;
-        const auto epoch=box.resyncEpoch.load(std::memory_order_acquire);
         const auto now=std::chrono::steady_clock::now();
-        if(epoch!=observedResyncEpoch_){observedResyncEpoch_=epoch;resyncObservedAt_=now;return true;}
+        if(ticket!=observedResyncTicket_){observedResyncTicket_=ticket;resyncObservedAt_=now;return true;}
         if(now-resyncObservedAt_<std::chrono::seconds(1))return true;
-        auto expected=static_cast<std::uint32_t>(Box::parkRequested);
-        // A worker that parked concurrently wins; never kill a proven return.
-        return !box.resync.compare_exchange_strong(expected,Box::resyncFailed,
-            std::memory_order_acq_rel,std::memory_order_acquire);
+        // A worker that parked or a new gap wins; no stale watchdog can
+        // terminate an already recovered timeline.
+        return !box.failParkRequest(ticket);
     }
     enum class ControlResult { idle,pending,accepted,rejected,expired };
     struct ControlReceipt {
@@ -405,7 +407,7 @@ private:
     std::chrono::steady_clock::time_point started_{},controlStarted_{},lastHeartbeatAt_{};
     std::uint32_t lastHeartbeat_=0;
     bool heartbeatObserved_=false,messageStalled_=false,controlStalled_=false;
-    std::uint32_t observedResyncEpoch_=0;
+    std::uint64_t observedResyncTicket_=0;
     std::chrono::steady_clock::time_point resyncObservedAt_{};
     RuntimeVst3Shared::Control controlKind_=RuntimeVst3Shared::readParameter;
     std::uint64_t controlSequence_=0;

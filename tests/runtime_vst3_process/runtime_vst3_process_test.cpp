@@ -941,7 +941,7 @@ int main(int argc,char** argv){
         await([&]{return slotState(sameWorker->pcm,Box::processing);});
         tick(.125f);tick(.125f);
         assert(controlOwner->fault()==Host::Fault::missedDeadline);
-        await([&]{controlOwner->serviceRecovery();return sameWorker->pcm.resync.load()==Box::parked;});
+        await([&]{controlOwner->serviceRecovery();return sameWorker->pcm.resyncPhase()==Box::parked;});
         tick(.125f);ready();
         for(int i=0;i<8;++i){controlOwner->serviceRecovery();tick(.125f);ready();}
         assert(controlOwner->fault()==Host::Fault::none&&controlOwner->activeSharedForControl()==sameWorker);
@@ -950,6 +950,49 @@ int main(int argc,char** argv){
         controlOwner->requestEditorClose();
         await([&]{controlOwner->serviceRecovery();return !sameWorker->editorOpen.load();});
         std::cout<<"SAME_INSTANCE_TRANSPORT_RESYNC_PRESERVES_EDITOR_AND_HEALTHY_CHANNEL_PASS\n";
+        // Independently paced PCM: no READY wait in this callback loop.
+        // Windows CI scheduler is not an ASIO device; report the actual
+        // coverage and require that GUI and healthy channel survive jitter.
+        {
+            std::atomic<unsigned> callbacks{0},wetCallbacks{0};
+            std::jthread audio([&](std::stop_token stop){
+                using Clock=std::chrono::steady_clock;
+                const auto period=std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(64./48000.));
+                auto next=Clock::now();
+                std::array<float,64> al{},ar{},hl{},hr{};
+                while(!stop.stop_requested()){
+                    al.fill(.125f);ar.fill(-.125f);hl.fill(.25f);hr.fill(-.5f);
+                    bank(affected.id,al.data(),ar.data(),64);
+                    bank(healthy.id,hl.data(),hr.data(),64);
+                    exact(hl,.25f);exact(hr,-.5f);
+                    for(std::size_t i=0;i<al.size();++i)assert(std::isfinite(al[i])&&std::isfinite(ar[i]));
+                    if(al.back()==.25f&&ar.back()==-.25f)wetCallbacks.fetch_add(1,std::memory_order_relaxed);
+                    callbacks.fetch_add(1,std::memory_order_release);
+                    next+=period;
+                    // Never manufacture a burst of callbacks to catch up a
+                    // scheduler delay. Actual elapsed cadence is independent.
+                    const auto now=Clock::now();if(next<now)next=now+period;
+                    std::this_thread::sleep_until(next);
+                }
+            });
+            assert(controlOwner->beginEditorOpen());
+            await([&]{controlOwner->serviceRecovery();return controlOwner->pollEditorOpen()==EditorResult::accepted;});
+            assert(sameWorker->editorOpen.load());
+            await([&]{controlOwner->serviceRecovery();return callbacks.load(std::memory_order_acquire)>=256;},10s);
+            controlOwner->requestEditorClose();
+            await([&]{controlOwner->serviceRecovery();return !sameWorker->editorOpen.load();});
+            audio.request_stop();audio.join();
+            assert(controlOwner->activeSharedForControl()==sameWorker&&wetCallbacks.load()>0);
+            std::cout<<"INDEPENDENT_PACED_VST3_EDITOR_PASS callbacks="<<callbacks.load()<<" wet="<<wetCallbacks.load()<<"\n";
+            // Settle the last real mailbox input before subsequent exact
+            // fixture assertions. No production cadence guarantee is inferred.
+            for(int i=0;i<8;++i){
+                controlOwner->serviceRecovery();
+                await([&]{const auto& box=sameWorker->pcm;return box.resyncPhase()==Box::parked||slotState(box,Box::ready);});
+                tick(.125f);
+            }
+            ready();
+        }
         tick(.9375f); // actual vendor hard-hang input
         exact(l,.25f);exact(r,-.25f);
         await([&]{return slotState(controlOwner->activeSharedForControl()->pcm,Box::processing);});

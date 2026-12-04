@@ -69,7 +69,19 @@ struct RuntimeFxMailbox final {
     // at a block boundary; only then may AUDIO reclaim slots. No vendor
     // reset, lifecycle call, second instance or shared mutable cursor.
     enum Resync : std::uint32_t { synchronized, parkRequested, parked, resyncFailed };
-    std::atomic<std::uint32_t> resync{synchronized},resyncEpoch{0};
+    // Phase and generation share one lock-free word: a delayed watchdog
+    // can never revoke a different park request after an ABA round trip.
+    using ResyncTicket=std::uint64_t;
+    static_assert(std::atomic<ResyncTicket>::is_always_lock_free);
+    std::atomic<ResyncTicket> resync{synchronized};
+    static constexpr Resync phaseOf(ResyncTicket t) noexcept {return static_cast<Resync>(t&3u);}
+    static constexpr ResyncTicket withPhase(ResyncTicket t,Resync p) noexcept {return (t&~ResyncTicket{3})|p;}
+    Resync resyncPhase() const noexcept {return phaseOf(resync.load(std::memory_order_acquire));}
+    bool failParkRequest(ResyncTicket ticket) noexcept {
+        if(phaseOf(ticket)!=parkRequested)return false;
+        return resync.compare_exchange_strong(ticket,withPhase(ticket,resyncFailed),
+            std::memory_order_acq_rel,std::memory_order_acquire);
+    }
     // Sticky worker-owned revocation: changed vendor PDC cannot publish wet PCM.
     std::atomic<std::uint32_t> latencyChanged{0};
     // CONTROL supervisor or exiting worker revokes this exact generation
@@ -84,12 +96,12 @@ struct RuntimeFxMailbox final {
     // the parent PCM buffers. No exception crosses this process boundary.
     template<class Process>
     bool tryProcess(Process&& process) noexcept {
-        const auto phase=resync.load(std::memory_order_acquire);
+        auto ticket=resync.load(std::memory_order_acquire);
+        const auto phase=phaseOf(ticket);
         if(phase!=synchronized){
             if(phase==parkRequested){
                 workerCursor=0;
-                auto expected=static_cast<std::uint32_t>(parkRequested);
-                (void)resync.compare_exchange_strong(expected,parked,std::memory_order_release,std::memory_order_relaxed);
+                (void)resync.compare_exchange_strong(ticket,withPhase(ticket,parked),std::memory_order_release,std::memory_order_relaxed);
             }
             return false; // no slot access until AUDIO releases the fence
         }
@@ -186,8 +198,9 @@ public:
     // proves the worker is no longer touching these slots. Failed/nonfinite
     // vendor output is NOT reclassified as a harmless transport gap.
     bool resumeParkedTimeline() noexcept {
+        const auto ticket=mailbox_->resync.load(std::memory_order_acquire);
         if(invalid_||fault()!=Fault::missedDeadline||mailbox_->revoked()||
-           mailbox_->resync.load(std::memory_order_acquire)!=Mailbox::parked)return false;
+           Mailbox::phaseOf(ticket)!=Mailbox::parked)return false;
         for(auto& slot:mailbox_->slots){
             const auto state=slot.state.load(std::memory_order_acquire);
             Fault failure=Fault::none;
@@ -197,7 +210,7 @@ public:
                 failure=Fault::invalidPcm;
             if(failure!=Fault::none){
                 fault_.store(failure,std::memory_order_release);
-                mailbox_->resync.store(Mailbox::resyncFailed,std::memory_order_release);
+                mailbox_->resync.store(Mailbox::withPhase(ticket,Mailbox::resyncFailed),std::memory_order_release);
                 return false;
             }
         }
@@ -206,7 +219,7 @@ public:
         // Keep the private dry PDC timeline and plugin state. Missing input
         // cannot be reconstructed; discard old wet and refill declared delay.
         fault_.store(Fault::none,std::memory_order_release);
-        mailbox_->resync.store(Mailbox::synchronized,std::memory_order_release);
+        mailbox_->resync.store(Mailbox::withPhase(ticket,Mailbox::synchronized),std::memory_order_release);
         return true;
     }
     // AUDIO only. Retire the old wet timeline and refill dry history with
@@ -310,8 +323,8 @@ public:
         }
         if(preserve&&fault()==Fault::none&&!submitted){
             fault_.store(Fault::missedDeadline,std::memory_order_release);
-            mailbox_->resyncEpoch.fetch_add(1,std::memory_order_relaxed);
-            mailbox_->resync.store(Mailbox::parkRequested,std::memory_order_release);
+            const auto ticket=mailbox_->resync.load(std::memory_order_relaxed);
+            mailbox_->resync.store(Mailbox::withPhase(ticket+4,Mailbox::parkRequested),std::memory_order_release);
             if(wake_&&wakeContext_)wake_(wakeContext_);
         }
         // Submit undelayed input to the worker first. Maintain a separate
