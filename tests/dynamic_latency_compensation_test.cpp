@@ -503,11 +503,14 @@ static void verifyKeyControlMonitorPdc(){
     constexpr int rate=48000, block=64;
     constexpr double musicFrequency=.031;
     const double shiftedFrequency=musicFrequency*std::exp2(3./12.);
-    struct Case {bool monitor,independent,liveFirst;int micFxLatency=0;};
-    for(const auto [monitor,independent,liveFirst,micFxLatency] :
+    struct Case {bool monitor,independent,liveFirst;int micFxLatency=0;
+                 bool independentChannels=false,alignLiveMonitor=false;};
+    for(const auto [monitor,independent,liveFirst,micFxLatency,independentChannels,alignLiveMonitor] :
         {Case{true,false,false},Case{true,true,false},Case{true,false,true},
          Case{true,true,true},Case{false,false,false},Case{false,false,true},
-         Case{false,false,false,1408},Case{false,false,true,1408}}){
+         Case{false,false,false,1408},Case{false,false,true,1408},
+         Case{true,false,false,0,true},Case{true,false,false,0,true,true},
+         Case{true,false,false,1408,true}}){
         DynamicChannelRoster roster;
         std::array<ChannelEdit,4> edits{};
         for(int i=0;i<4;++i){
@@ -536,7 +539,8 @@ static void verifyKeyControlMonitorPdc(){
         DynamicGraphRequest req;req.physicalInputs=4;req.maxFrames=block;
         req.sources={{music,0,1,true},{mic,2,3,true}};
         req.monitorLatencyPolicy=independent?MonitorLatencyPolicy::independent:MonitorLatencyPolicy::aligned;
-        DynamicNativeSessionPublisher pub{
+        req.alignLiveMonitor=alignLiveMonitor;
+        DynamicNativeSessionPublisher pub{independentChannels?MainLatencyPolicy::independentChannels:
             liveFirst?MainLatencyPolicy::liveFirst:MainLatencyPolicy::aligned};
         DynamicNativeSessionPublisher::FxPlan plan;
         plan.owner=fx;plan.context=fx.get();plan.deviceEpoch=71;plan.graphRevision=1;
@@ -552,11 +556,14 @@ static void verifyKeyControlMonitorPdc(){
         };
         assert(pub.commit(roster,req,0,71,71,true,plan).ok());
         const auto summary=pub.latencyPlanSummary(71,1);
-        const int mainMicLatency=liveFirst&&(!monitor||independent)?micFxLatency:delay;
-        const int monitorLatency=!monitor?0:independent?micFxLatency:delay;
+        const bool local=independentChannels&&!alignLiveMonitor;
+        const int mainMicLatency=(local||(liveFirst&&(!monitor||independent)))?micFxLatency:delay;
+        const int monitorLatency=!monitor?0:(independent||local)?micFxLatency:delay;
         assert(summary.valid&&summary.mainBeforeAlignment==delay);
-        assert(summary.mainIndependent==(liveFirst&&(!monitor||independent)));
-        assert(summary.monitorIndependent==(liveFirst&&monitor&&independent));
+        assert(summary.mainIndependent==(local||(liveFirst&&(!monitor||independent))));
+        assert(summary.monitorIndependent==(monitor&&(local||(liveFirst&&independent))));
+        assert(summary.monitorPolicy==((independent||local)?MonitorLatencyPolicy::independent:
+            MonitorLatencyPolicy::aligned));
         assert(summary.mainEarliestSamples==mainMicLatency);
         assert(summary.monitorOutputSamples==monitorLatency);
         const auto micPaths=pub.latencyPaths(71,1,mic);
@@ -621,7 +628,8 @@ static void verifyKeyControlMonitorPdc(){
             }
         }
         std::printf("KEYCONTROL_REAL_PCM_PDC_PASS policy=%s monitor=%s micFX=%d MAIN_mic=%d MAIN_music=%d\n",
-            liveFirst?"live-first":"aligned",!monitor?"absent":independent?"independent":"aligned",
+            independentChannels?"independent-channels":liveFirst?"live-first":"aligned",
+            !monitor?"absent":(independent||local)?"independent":"aligned",
             micFxLatency,mainMicLatency,delay);
     }
 }
@@ -715,8 +723,10 @@ static void verifyIndependentDirectOutputPdc() {
         ChannelId delayed{};
         armix::dsp::StereoLatencyDelay delay;
     };
-    for(const auto [armed,latencyOnMain] :
-        {std::pair{false,false},std::pair{true,false},std::pair{true,true}}) {
+    struct Patch {bool armed,latencyOnMain,armDelayedChannel;};
+    for(const bool independentTaps : {false,true})
+    for(const auto [armed,latencyOnMain,armDelayedChannel] :
+        {Patch{false,false,false},Patch{true,false,false},Patch{true,false,true},Patch{true,true,true}}) {
         auto fx=std::make_shared<Fx>();
         DynamicChannelRoster roster;
         ChannelEdit source;source.kind=ChannelEdit::Kind::add;
@@ -733,7 +743,8 @@ static void verifyIndependentDirectOutputPdc() {
         assert(fx->delay.prepare(processorDelay));
         DynamicGraphRequest request;request.physicalInputs=4;request.maxFrames=frames;
         request.sources={{dry,0,1,true},{directOnly,2,3,true}};
-        DynamicNativeSessionPublisher publisher;
+        DynamicNativeSessionPublisher publisher{independentTaps?
+            MainLatencyPolicy::independentChannels:MainLatencyPolicy::aligned};
         DynamicNativeSessionPublisher::FxPlan plan;
         plan.owner=fx;plan.context=fx.get();plan.deviceEpoch=42;plan.graphRevision=1;
         plan.render=+[](void* context,ChannelId id,float* l,float* r,int n) noexcept {
@@ -746,14 +757,14 @@ static void verifyIndependentDirectOutputPdc() {
         assert(publisher.commit(roster,request,0,42,42,true,plan).ok());
         if(armed) {
             assert(publisher.setExternalOutput(42,1,dry,2,3,4));
-            assert(publisher.setExternalOutput(42,1,directOnly,2,3,4));
+            if(armDelayedChannel)assert(publisher.setExternalOutput(42,1,directOnly,2,3,4));
         }
         std::array<float,frames> input{},left{},right{},directLeft{},directRight{};
         const float* physical[]{input.data(),input.data(),input.data(),input.data()};
         float* outputs[]{left.data(),right.data(),directLeft.data(),directRight.data()};
         constexpr double deadlineUs=frames*1.e6/sampleRate;
         double totalUs=0.,worstUs=0.;
-        int overBudget=0,mainImpulse=-1,directImpulse=-1;
+        int overBudget=0,mainImpulse=-1,directImpulse=-1,delayedImpulse=-1;
         for(int block=0;block<blocks;++block) {
             input[0]=block*frames==impulseFrame?.25f:0.f;
             const auto allocationsBefore=allocations;
@@ -772,17 +783,31 @@ static void verifyIndependentDirectOutputPdc() {
                     mainImpulse=block*frames+i-impulseFrame;
                 }
                 if(directLeft[i]!=0.f) {
-                    assert(directLeft[i]==.5f&&directImpulse<0);
-                    directImpulse=block*frames+i-impulseFrame;
+                    const int position=block*frames+i-impulseFrame;
+                    if(independentTaps&&!latencyOnMain){
+                        assert(directLeft[i]==.25f);
+                        if(position==0){assert(directImpulse<0);directImpulse=position;}
+                        else{assert(position==processorDelay&&delayedImpulse<0);delayedImpulse=position;}
+                    }else{
+                        assert(directLeft[i]==(armDelayedChannel?.5f:.25f)&&directImpulse<0);
+                        directImpulse=position;
+                    }
                 }
             }
         }
-        std::printf("PCM_48K_128 FX=%s patch=%s MAIN=%d direct=%d mean_us=%.2f max_us=%.2f over_budget=%d/%d\n",
-            latencyOnMain?"MAIN":"direct",armed?"armed":"unarmed",
-            mainImpulse,directImpulse,totalUs/blocks,worstUs,overBudget,blocks);
+        std::printf("PCM_48K_128 taps=%s FX=%s patch=%s MAIN=%d direct=%d delayed=%d mean_us=%.2f max_us=%.2f over_budget=%d/%d\n",
+            independentTaps?"independent":"aligned",latencyOnMain?"MAIN":"direct",
+            armed?(armDelayedChannel?"shared":"dry-only"):"unarmed",
+            mainImpulse,directImpulse,delayedImpulse,totalUs/blocks,worstUs,overBudget,blocks);
         std::fflush(stdout);
         assert(mainImpulse==(latencyOnMain?processorDelay:0)&&publisher.latencySamples(42,1)==mainImpulse);
-        assert(directImpulse==(armed?(latencyOnMain?0:processorDelay):-1));
+        assert(directImpulse==(armed?(latencyOnMain||independentTaps?0:processorDelay):-1));
+        assert(delayedImpulse==(armed&&armDelayedChannel&&independentTaps&&!latencyOnMain?processorDelay:-1));
+        if(armed&&independentTaps){
+            const auto paths=publisher.latencyPaths(42,1,dry,true);
+            const auto tap=std::find_if(paths.begin(),paths.end(),[](const auto& path){return path.direct;});
+            assert(tap!=paths.end()&&tap->earliest.total()==0&&tap->latest.pdc==0);
+        }
     }
 }
 
@@ -796,7 +821,7 @@ static void verifyMultiSourceLiveFirstDownstream() {
         std::array<armix::dsp::StereoLatencyDelay,4> delays;
     };
     for(const int frames : {32,64,128,256,512})
-    for(const bool alignedBus : {false,true})
+    for(const auto policy : {MainLatencyPolicy::aligned,MainLatencyPolicy::liveFirst,MainLatencyPolicy::independentChannels})
     for(const bool downstreamFx : {false,true}) {
         DynamicChannelRoster roster;
         std::array<ChannelEdit,5> edits{};
@@ -807,13 +832,15 @@ static void verifyMultiSourceLiveFirstDownstream() {
         }
         const auto made=roster.edit(0,edits);assert(made.ok());
         const auto& id=made.createdIds;
+        const bool alignedBus=policy==MainLatencyPolicy::aligned;
+        const bool sharedBus=policy!=MainLatencyPolicy::liveFirst;
         const auto send=[](ChannelId from,ChannelId to){
             ChannelEdit e;e.kind=ChannelEdit::Kind::addSendReference;
             e.id=from;e.target=to;e.value=1.f;return e;
         };
         const std::array links{send(id[0],id[3]),
-            send(id[1],alignedBus?id[3]:id[4]),
-            send(id[2],alignedBus?id[3]:id[4]),send(id[3],id[4])};
+            send(id[1],sharedBus?id[3]:id[4]),
+            send(id[2],sharedBus?id[3]:id[4]),send(id[3],id[4])};
         assert(roster.edit(1,links).ok());
         auto fx=std::make_shared<Fx>();
         fx->ids={id[1],id[2],id[3],id[4]};
@@ -822,8 +849,7 @@ static void verifyMultiSourceLiveFirstDownstream() {
             fx->delays[3].prepare(downstreamFx?mainFx:0));
         DynamicGraphRequest req;req.physicalInputs=6;req.maxFrames=frames;
         req.sources={{id[0],0,1,true},{id[1],2,3,true},{id[2],4,5,true}};
-        DynamicNativeSessionPublisher pub{
-            alignedBus?MainLatencyPolicy::aligned:MainLatencyPolicy::liveFirst};
+        DynamicNativeSessionPublisher pub{policy};
         DynamicNativeSessionPublisher::FxPlan plan;
         plan.owner=fx;plan.context=fx.get();plan.deviceEpoch=81;plan.graphRevision=1;
         plan.latency=+[](void* context,ChannelId lane) noexcept {
@@ -841,8 +867,8 @@ static void verifyMultiSourceLiveFirstDownstream() {
         assert(pub.commit(roster,req,0,81,81,true,plan).ok());
         const int bus=downstreamFx?busFx:0,main=downstreamFx?mainFx:0;
         const int micAt=(alignedBus?musicB:0)+bus+main;
-        const int aAt=alignedBus?micAt:musicA+main;
-        const int bAt=alignedBus?micAt:musicB+main;
+        const int aAt=alignedBus?micAt:musicA+main+(sharedBus?bus:0);
+        const int bAt=alignedBus?micAt:musicB+main+(sharedBus?bus:0);
         const auto summary=pub.latencyPlanSummary(81,1);
         assert(summary.valid&&summary.mainEarliestSamples==micAt&&
             summary.alignedSamples==bAt);
@@ -860,7 +886,7 @@ static void verifyMultiSourceLiveFirstDownstream() {
                     if(step.kind==Kind::wire)assert(step.edge!=0);
                 }
                 assert(fxSum==witness->fx&&pdcSum==witness->pdc&&mainRack==main);
-                assert(busRack==((source==id[0]||alignedBus)?bus:-1));
+                assert(busRack==((source==id[0]||sharedBus)?bus:-1));
                 assert(witness->total()==(source==id[0]?micAt:source==id[1]?aAt:bAt));
             }
         }
@@ -881,7 +907,7 @@ static void verifyMultiSourceLiveFirstDownstream() {
             }
         }
         std::printf("MULTI_SOURCE_PCM frames=%d policy=%s downstream=%d MIC=%d A=%d B=%d\n",
-            frames,alignedBus?"aligned-bus":"live-first",downstreamFx?1:0,micAt,aAt,bAt);
+            frames,alignedBus?"aligned-bus":sharedBus?"independent-channels":"live-first",downstreamFx?1:0,micAt,aAt,bAt);
     }
 }
 

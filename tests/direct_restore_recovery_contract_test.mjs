@@ -196,7 +196,7 @@ test('a held primary render defers even device and FX diagnostic readback',()=>{
 
  test('isolated offline recovery stages workers before publication and retains newest workspace authority',()=>{
   const service=main.slice(main.indexOf('void serviceRetainedOfflineRecovery()'),main.indexOf('void serviceAsioMixerRestart()'));
-  assert.match(service,/vendor&&\(!LiveAudioEngine::qualifiedRuntimeVst3Enabled\(\)\|\|vendorSafeRecoveryActive\(\)\)/);
+  assert.match(service,/vendor&&\(!LiveAudioEngine::runtimeVst3IsolationRequired\(\)\|\|vendorSafeRecoveryActive\(\)\)/);
   assert.ok(service.indexOf('Binding::apply(preflight')<service.indexOf('mixerSessionWorker_.rackArchive('));
   assert.match(service,/job->batch.stage\(job->doc,job->states/);
   assert.match(service,/currentWorkspace.workspaceToken\(\)!=token\|\|currentWorkspace.revision\(\)!=revision/);
@@ -256,13 +256,29 @@ test('isolated restore uses exact physical period, never rounded graph capacity'
 test('transient isolated quantum interruption replaces only the worker and never replays wet data',()=>{
   const proxy=read('src/RuntimeVst3GraphProcessor.h');
   const host=read('engine/core/RuntimeFxMailbox.h');
-  assert.match(host,/bool interruptSilenceTimeline\(\) noexcept[\s\S]*?historyValid_=false;[\s\S]*?fault_.store\(Fault::interruptedQuantum/);
+  assert.match(host,/bool interruptTimeline\(\) noexcept[\s\S]*?historyValid_=false;[\s\S]*?fault_.store\(Fault::interruptedQuantum/);
   // In-range partitions remain on the same worker. Oversized periods
   // revoke both the accumulated input and any queued old wet output.
-  assert.match(proxy,/if\(count>frames_\|\|\(!variable_&&count!=frames_\)\)\{[\s\S]*?quantumMismatch_.exchange\(true[\s\S]*?variable_->reset\(\)[\s\S]*?host_.interruptSilenceTimeline\(\)/);
+  assert.match(proxy,/if\(count>frames_\|\|\(!variable_&&count!=frames_\)\)\{[\s\S]*?quantumMismatch_.exchange\(true[\s\S]*?variable_->reset\(\)[\s\S]*?host_.interruptTimeline\(\)/);
   assert.match(proxy,/variable_->render\(left,right,static_cast<std::uint32_t>\(count\)/);
   assert.match(proxy,/QuantumAdapter::preparedLatency\(static_cast<std::uint32_t>\(frames_\),vendorLatency_\)/);
   assert.match(host,/vendor<=Host::maxTotalLatency-2\*quantum\?2\*quantum\+vendor:0/);
   assert.match(proxy,/if\(active_->running\(\)\|\|quantumMismatch_.load\(std::memory_order_acquire\)\|\|/);
   assert.match(proxy,/quantumMismatch_.store\(false,std::memory_order_release\)/);
+});
+
+// Recovery bytes must never be confused with a live Apply/Save snapshot.
+test('terminal isolated FX fault permits a review-required detached workspace only',()=>{
+  const lab=read('src/LiveDryRoutingLab.h');
+  const capture=main.slice(main.indexOf('void serviceRetainedFxCapture()'),main.indexOf('void openRetainedFxOffline('));
+  assert.match(capture,/!pending\.capture\.usedRecoveryCheckpoint/);
+  assert.match(capture,/retainedOfflineRecoveryReviewRequired_=pending\.capture\.usedRecoveryCheckpoint/);
+  assert.match(capture,/cancelSecondaryContinuity\(\)/);
+  const start=main.slice(main.indexOf('juce::String startRetainedWorkspaceCapture('),main.indexOf('void serviceDetachedMixerWorkspace()'));
+  assert.match(start,/pending\.capture\.allowRecoveryCheckpoint=true/);
+  const apply=main.slice(main.indexOf('juce::String beginLiveApplyCapture('),main.indexOf('bool finishAudioSetupAndRecoverMixer('));
+  assert.doesNotMatch(apply,/allowRecoveryCheckpoint/);
+  const service=main.slice(main.indexOf('void serviceRetainedOfflineRecovery()'),main.indexOf('void serviceAsioMixerRestart()'));
+  assert.match(service,/retainedOfflineRecoveryReviewRequired_/);
+  assert.match(lab,/!c\.allowRecoveryCheckpoint\|\|\s*!isolated->copyDetachedRecoveryCheckpoint\(bytes\)/);
 });

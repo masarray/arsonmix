@@ -2134,24 +2134,30 @@ static void verifyLogicalInputNativePcm(){
     const auto publish=[&]() -> bool {++publications;return true;};
     P::Edit edit;edit.port=port;edit.operation=P::Operation::rename;edit.name="Studio Vocal";
     const auto logical=mixer.logicalInputRevision();
-    auto changed=mixer.editNativeLogicalInput(pins.epoch,revision,roster,logical,edit,d.binding,pins,publish);
+    const float inputBefore=outL.back();
+    auto changed=mixer.editNativeLogicalInputDefinition(pins.epoch,revision,roster,logical,edit);
     assert(changed.accepted&&changed.pcmRevision==revision&&publications==0);
+    render();assert(std::abs(outL.back()-inputBefore)<1.e-5f);
+    assert(!mixer.editNativeLogicalInputDefinition(pins.epoch,revision,roster,logical,edit).accepted);
+    P::Edit remove;remove.operation=P::Operation::remove;remove.port=port;
+    assert(!mixer.editNativeLogicalInputDefinition(pins.epoch,revision,roster,logical+1,remove).accepted);
     assert(mixer.logicalInputRevision()==logical+1);
     edit.operation=P::Operation::bind;edit.binding={identity,1,-1,"Capture R",""};
     assert(!mixer.editNativeLogicalInput(pins.epoch,revision,roster,logical,edit,d.binding,pins,publish).accepted);
     assert(publications==0);
-    // Reject a prepared physical remap without publishing new PCM or metadata.
+    // Same-topology remap is a live source transaction, NOT a new PCM
+    // graph. A topology publication gate must not be entered or mute the
+    // mixer. Both ChannelId references move together at the render boundary.
     int vetoes=0;
     const auto veto=[&]() -> bool {++vetoes;return false;};
-    const auto rejected=mixer.editNativeLogicalInput(pins.epoch,revision,roster,logical+1,edit,d.binding,pins,veto);
-    assert(!rejected.accepted && vetoes==1 && publications==0);
-    assert(rejected.pcmRevision==revision && mixer.logicalInputRevision()==logical+1);
-    render();
-    assert(outL.back()>.01f&&outR.back()>.01f);
-    changed=mixer.editNativeLogicalInput(pins.epoch,revision,roster,logical+1,edit,d.binding,pins,publish);
-    assert(changed.accepted&&changed.pcmRevision==revision+1&&publications==1);
+    changed=mixer.editNativeLogicalInput(pins.epoch,revision,roster,logical+1,edit,d.binding,pins,veto);
+    assert(changed.accepted&&changed.pcmRevision==revision&&vetoes==0&&publications==0);
+    assert(mixer.logicalInputRevision()==logical+2&&mixer.hasVerifiedNativeSources());
     render();
     assert(outL.back()<-.01f&&outR.back()<-.01f);
+    // The old logical revision cannot replay the accepted live remap.
+    assert(!mixer.editNativeLogicalInput(pins.epoch,revision,roster,logical+1,edit,d.binding,pins,publish).accepted);
+    assert(publications==0&&mixer.logicalInputRevision()==logical+2);
     state=mixer.nativeBusStatus();
     const auto data=state.getProperty("logicalInputRegistry",{});
     const auto refs=data.getProperty("references",{});
@@ -2172,10 +2178,22 @@ static void verifyLogicalInputNativePcm(){
            decoded.logicalInputs.assignedPort(2)==port);
     const auto* saved=decoded.logicalInputs.find(port);
     assert(saved&&saved->name=="Studio Vocal"&&saved->binding&&saved->binding->left==1);
+    // Unbind removes both physical source patches: this IS a topology
+    // publication. Prove that a rejected late gate leaves the exact graph,
+    // metadata and audible PCM unchanged; then prove the accepted commit.
     edit.operation=P::Operation::unbind;
-    changed=mixer.editNativeLogicalInput(pins.epoch,changed.pcmRevision,roster,
-        mixer.logicalInputRevision(),edit,d.binding,pins,publish);
-    assert(changed.accepted&&publications==2&&!mixer.hasVerifiedNativeSources());
+    const auto beforeUnbind=mixer.logicalInputRevision();
+    const auto rejected=mixer.editNativeLogicalInput(pins.epoch,revision,roster,
+        beforeUnbind,edit,d.binding,pins,veto);
+    assert(!rejected.accepted&&vetoes==1&&publications==0);
+    assert(rejected.pcmRevision==revision&&mixer.logicalInputRevision()==beforeUnbind);
+    assert(mixer.hasVerifiedNativeSources());
+    render();
+    assert(std::abs(outL.back()-beforeSnapshot)<1.e-5f&&outR.back()<-.01f);
+    changed=mixer.editNativeLogicalInput(pins.epoch,revision,roster,
+        beforeUnbind,edit,d.binding,pins,publish);
+    assert(changed.accepted&&changed.pcmRevision==revision+1&&publications==1&&vetoes==1);
+    assert(mixer.logicalInputRevision()==beforeUnbind+1&&!mixer.hasVerifiedNativeSources());
     render();
     assert(std::abs(outL.back())<1.e-6f&&std::abs(outR.back())<1.e-6f);
     state=mixer.nativeBusStatus();
@@ -2266,6 +2284,78 @@ static void checkLogicalOutputSession(){
     assert(Codec::encode(loaded)==encoded&&states.empty());
     assert(dir.deleteRecursively());
 }
+// Exercise the actual compatibility callback, including its FX wrapper.
+static void verifyLegacyMonitorSinkOutageIsLocal(){
+    FixtureDevice device(true);
+    auto storage=std::make_unique<LiveDryRoutingLab>();
+    auto& mixer=*storage;
+    mixer.prepareDevice(&device);
+    auto command=std::make_unique<juce::DynamicObject>();
+    command->setProperty("deviceEpoch",static_cast<juce::int64>(mixer.epoch()));
+    command->setProperty("revision",static_cast<juce::int64>(mixer.revision()));
+    command->setProperty("monitorOutputs",juce::var(juce::Array<juce::var>{2,3}));
+    juce::Array<juce::var> channels,sends;
+    for(int i=0;i<LiveDryRoutingLab::count;++i){
+        auto row=std::make_unique<juce::DynamicObject>();
+        row->setProperty("mode",i==0?"STEREO":"NONE");
+        row->setProperty("left",i==0?0:-1);
+        row->setProperty("right",i==0?1:-1);
+        channels.add(juce::var(row.release()));
+    }
+    for(int i=0;i<LiveDryRoutingLab::fxSlots;++i)sends.add(i==0?1.0:0.0);
+    command->setProperty("channels",juce::var(channels));
+    command->setProperty("monitorSends",juce::var(sends));
+    juce::AudioPluginFormatManager formats;
+    const LiveDryRoutingLab::FxSelections noFx{};
+    assert(mixer.apply(juce::var(command.release()),true,false,0,noFx,
+        formats,device.rate,device.frames).isEmpty());
+    assert(!mixer.channelIdPhysicalPcmActive());
+    const auto epoch=mixer.epoch(),revision=mixer.revision();
+
+    std::array<float,480> inputL{},inputR{};
+    inputL.fill(.2f);inputR.fill(.1f);
+    const float* in[]{inputL.data(),inputR.data()};
+    std::array<std::array<float,480>,6> pcm{};
+    float* out[]{pcm[0].data(),pcm[1].data(),pcm[2].data(),
+                 pcm[3].data(),pcm[4].data(),pcm[5].data()};
+    std::array<int,2> main{},monitor{};
+    int fxCalls=0;
+    const auto fx=[](void* context,int slot,float* l,float* r,int frames) noexcept {
+        assert(slot==0);++*static_cast<int*>(context);
+        for(int i=0;i<frames;++i){l[i]*=.5f;r[i]*=.5f;}
+    };
+    const auto render=[&]{
+        for(auto& channel:pcm)channel.fill(.9f);
+        assert(mixer.process(in,2,out,6,480,1.f,false,&fxCalls,fx,false,&main,&monitor));
+    };
+    render();render();
+    const auto normalL=pcm[0],normalR=pcm[1];
+    const float normalMonitor=pcm[3].back();
+    assert(normalL.back()>0.f&&normalR.back()>0.f&&normalMonitor>0.f);
+    const auto priorCalls=fxCalls;
+    out[2]=nullptr;
+    render();
+    assert((main==std::array<int,2>{0,1}&&monitor==std::array<int,2>{-1,-1}));
+    assert(pcm[0]==normalL&&pcm[1]==normalR&&pcm[3].front()==0.f&&pcm[3].back()==0.f);
+    assert(!bool(mixer.status(&device).getProperty("topologyFault",true)));
+    assert(bool(mixer.status(&device).getProperty("monitorOutputUnavailable",false)));
+    out[3]=nullptr;
+    render();
+    assert(pcm[0]==normalL&&pcm[1]==normalR&&fxCalls==priorCalls+2);
+    out[2]=pcm[2].data();out[3]=pcm[3].data();
+    render();
+    assert((monitor==std::array<int,2>{2,3}));
+    assert(pcm[0]==normalL&&pcm[1]==normalR&&pcm[3][0]>0.f&&
+        pcm[3][0]<normalMonitor&&pcm[3][63]==normalMonitor&&pcm[3].back()==normalMonitor);
+    assert(!bool(mixer.status(&device).getProperty("monitorOutputUnavailable",true)));
+    assert(mixer.epoch()==epoch&&mixer.revision()==revision&&mixer.hasExplicitRoute());
+
+    // A conflicting writable buffer is not a recoverable missing sink.
+    out[2]=nullptr;out[3]=out[0];
+    render();
+    assert(bool(mixer.status(&device).getProperty("topologyFault",false)));
+    assert(pcm[0].back()==0.f&&pcm[1].back()==0.f);
+}
 // Exercise actual JUCE ChannelId render with two active ASIO output pins.
 static void verifyDmxSplitNativePcm(){
     FixtureDevice device(true);device.outputMask.clear();device.outputMask.setRange(0,2,true);
@@ -2315,6 +2405,15 @@ static void verifyDmxSplitNativePcm(){
     render(false);render(false);
     assert(outL.back()>.01f&&outL.back()<tap[0][479]);
     const float separateHeadphone=outL.back(),separateMain=tap[0][479];
+    out[0]=nullptr;
+    render(false);
+    assert((physicalMonitor==std::array<int,2>{-1,-1}));
+    assert(tap[0]&&tap[0][479]==separateMain&&outR.back()==0.f);
+    assert(!bool(mixer.status(&device).getProperty("topologyFault",true)));
+    out[0]=outL.data();
+    render(false);
+    assert((physicalMonitor==std::array<int,2>{0,1}));
+    assert(tap[0]&&tap[0][479]==separateMain&&outL.back()==separateHeadphone);
     rev=revisions();
     // Switching destinations is now reversible, but still requires explicit disarm.
     assert(mixer.patchDmxSplitOutput(pins.epoch,rev[0],rev[1],false,pins,false).isNotEmpty());
@@ -2439,25 +2538,76 @@ static void verifyLogicalOutputNativePcm(){
     auto state=mixer.nativeBusStatus();std::uint64_t revision=0,roster=0;
     assert(parseDecimal(state.getProperty("graphRevision",{}),revision));
     assert(parseDecimal(state.getProperty("rosterRevision",{}),roster));
+    // Live metadata transaction: same graph, same physical destinations,
+    // no device inventory or render gate is even passed to this entry point.
+    const auto beforeDefinition=mixer.logicalOutputRevision();
+    const float mainBefore=buffers[0].back(),ampBefore=buffers[2].back();
+    P::Edit rename;rename.operation=P::Operation::rename;rename.port=port;rename.name="Stage amp renamed";
+    auto meta=mixer.editNativeLogicalOutputDefinition(pins.epoch,revision,roster,beforeDefinition,rename);
+    assert(meta.accepted&&meta.pcmRevision==revision&&meta.rosterRevision==roster);
+    assert(mixer.logicalOutputRevision()==beforeDefinition+1);
+    assert(!mixer.editNativeLogicalOutputDefinition(pins.epoch,revision,roster,beforeDefinition,rename).accepted);
+    P::Edit remove;remove.operation=P::Operation::remove;remove.port=port;
+    assert(!mixer.editNativeLogicalOutputDefinition(pins.epoch,revision,roster,mixer.logicalOutputRevision(),remove).accepted);
+    P::Edit add;add.operation=P::Operation::add;add.name="Unused output";
+    assert(mixer.editNativeLogicalOutputDefinition(pins.epoch,revision,roster,mixer.logicalOutputRevision(),add).accepted);
+    render();
+    assert(std::abs(buffers[0].back()-mainBefore)<1.e-5f&&std::abs(buffers[2].back()-ampBefore)<1.e-5f);
+    MixerSessionDocument metadata;
+    assert(mixer.captureLiveMixerControls(metadata).isEmpty());
+    assert(metadata.logicalOutputs.find(port)->name=="Stage amp renamed");
+    assert(metadata.logicalOutputs.find(port)->binding->left==2&&metadata.logicalOutputs.assignedPort(16)==port);
+    const auto unused=std::find_if(metadata.logicalOutputs.ports().begin(),metadata.logicalOutputs.ports().end(),
+        [](const auto& p){return p.name=="Unused output";});
+    assert(unused!=metadata.logicalOutputs.ports().end()&&!unused->binding);
+    remove.port=unused->id;
+    assert(mixer.editNativeLogicalOutputDefinition(pins.epoch,revision,roster,mixer.logicalOutputRevision(),remove).accepted);
     const auto logical=mixer.logicalOutputRevision();
     P::Edit e;e.port=port;e.operation=P::Operation::bind;e.confirmed=true;
+    assert(!mixer.editNativeLogicalOutputDefinition(pins.epoch,revision,roster,logical,e).accepted);
     e.binding={{"ASIO","Verified ASIO"},4,5,"Spare L","Spare R"};
-    assert(!mixer.editNativeLogicalOutput(pins.epoch,revision,roster,logical,e,pins,false).accepted);
-    auto changed=mixer.editNativeLogicalOutput(pins.epoch,revision,roster,logical,e,pins,true);
-    assert(changed.accepted&&changed.pcmRevision==revision+1);
+    // Invalid new MAIN pin pair must not alter either the registry or PCM.
+    auto collision=e;collision.binding={{"ASIO","Verified ASIO"},0,1,"Main L","Main R"};
+    assert(!mixer.editNativeLogicalOutput(pins.epoch,revision,roster,logical,collision,pins,false).accepted);
+    assert(mixer.logicalOutputRevision()==logical);
+    // Live single-target rebind preserves graph, PDC history and MAIN.
+    auto changed=mixer.editNativeLogicalOutput(pins.epoch,revision,roster,logical,e,pins,false);
+    assert(changed.accepted&&changed.pcmRevision==revision&&changed.rosterRevision==roster);
     render();
+    assert(std::abs(buffers[0].back()-mainBefore)<1.e-5f);
     assert(std::abs(buffers[2].back())<1.e-6f&&std::abs(buffers[3].back())<1.e-6f);
     assert(buffers[4].back()>.01f&&buffers[5].back()>.01f);
+    const auto singleLevel=buffers[4].back();
     assert(!mixer.editNativeLogicalOutput(pins.epoch,changed.pcmRevision,roster,logical,e,pins,true).accepted);
     MixerSessionDocument saved;std::vector<BinaryState> blobs;
     assert(mixer.captureNativeMixerSession(saved,blobs).isEmpty());
     saved.id=d.id;saved.savedMs=d.savedMs;saved.binding=d.binding;
     assert(Codec::decode(Codec::encode(saved),decoded)&&decoded.externalOutputs.empty());
     assert(decoded.logicalOutputs.find(port)->binding->left==4);
+    // Shared alias assignment, rebinding and unbinding retain MAIN and
+    // one PCM graph. A shared port moves all its destinations together.
+    P::Edit assign;assign.operation=P::Operation::assign;assign.port=port;assign.channel=1;assign.confirmed=true;
+    auto assigned=mixer.editNativeLogicalOutput(pins.epoch,revision,roster,mixer.logicalOutputRevision(),assign,pins,false);
+    assert(assigned.accepted&&assigned.pcmRevision==revision);
+    render();const auto sharedLevel=buffers[4].back();
+    assert(sharedLevel>singleLevel&&std::abs(buffers[0].back()-mainBefore)<1.e-5f);
+    e.binding={{"ASIO","Verified ASIO"},2,3,"Amp L","Amp R"};
+    auto shared=mixer.editNativeLogicalOutput(pins.epoch,revision,roster,mixer.logicalOutputRevision(),e,pins,false);
+    assert(shared.accepted&&shared.pcmRevision==revision);
+    render();assert(std::abs(buffers[2].back()-sharedLevel)<1.e-5f&&std::abs(buffers[4].back())<1.e-6f);
     e.operation=P::Operation::unbind;
-    changed=mixer.editNativeLogicalOutput(pins.epoch,changed.pcmRevision,roster,
-        mixer.logicalOutputRevision(),e,pins,true);
-    assert(changed.accepted);render();
+    assert(mixer.unbindLocalLogicalOutput(pins.epoch,revision,roster,mixer.logicalOutputRevision(),e).accepted);
+    render();assert(std::abs(buffers[2].back())<1.e-6f&&std::abs(buffers[0].back()-mainBefore)<1.e-5f);
+    e.operation=P::Operation::bind;
+    e.binding={{"ASIO","Verified ASIO"},4,5,"Spare L","Spare R"};
+    assert(mixer.editNativeLogicalOutput(pins.epoch,revision,roster,mixer.logicalOutputRevision(),e,pins,false).accepted);
+    render();assert(std::abs(buffers[4].back()-sharedLevel)<1.e-5f);
+    assert(mixer.clearExternalLogicalOutput(pins.epoch,revision,roster,mixer.logicalOutputRevision(),1,true).accepted);
+    render();assert(std::abs(buffers[4].back()-singleLevel)<1.e-5f);
+    e.operation=P::Operation::unbind;
+    changed=mixer.unbindLocalLogicalOutput(pins.epoch,revision,roster,mixer.logicalOutputRevision(),e);
+    assert(changed.accepted&&changed.pcmRevision==revision);render();
+    assert(std::abs(buffers[0].back()-mainBefore)<1.e-5f);
     assert(std::abs(buffers[4].back())<1.e-6f&&std::abs(buffers[5].back())<1.e-6f);
     state=mixer.nativeBusStatus();
     const auto refs=state.getProperty("logicalOutputRegistry",{}).getProperty("references",{});
@@ -3215,6 +3365,7 @@ int main(){
         if(armix::mixer::isWetReturnCatalog(fx.id))verifyDmxWetReturnSession(fx);
     verifyIoDefaults();
     checkLogicalOutputSession();
+    verifyLegacyMonitorSinkOutageIsLocal();
     verifyDmxSplitNativePcm();
     verifyLogicalOutputNativePcm();
     checkLogicalInputSession();

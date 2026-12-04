@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "../core/FxLifecyclePolicy.h"
 #include <algorithm>
 #include <array>
 #include <span>
@@ -119,7 +120,7 @@ public:
                 const auto& key=keys[k].key;
                 auto& d=detectors_[k];
                 const float rawL=key.left[i],rawR=key.right?key.right[i]:rawL;
-                const bool finiteL=std::isfinite(rawL),finiteR=std::isfinite(rawR);
+                const bool finiteL=armix::rt::finitePcmSample(rawL),finiteR=armix::rt::finitePcmSample(rawR);
                 if(!finiteL&&!finiteR){
                     d.a={};d.b={};d.power=0;continue;
                 }

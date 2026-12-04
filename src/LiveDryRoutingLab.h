@@ -5,6 +5,8 @@
 #include "RuntimeVendorCrashJournal.h"
 #include "RuntimeVst3GraphProcessor.h"
 #include "../engine/core/PreparedMixerBlock.h"
+#include "../engine/core/DmxOutputSinkPlan.h"
+#include "../engine/core/RealtimeSlew64.h"
 #include "../engine/core/MasterOutputMonoPolicy.h"
 #include "../engine/core/LiveChannelFxGraph.h"
 #include "../engine/core/DynamicChannelFxLeaseBank.h"
@@ -111,6 +113,7 @@ public:
         userPatched_.store(false,std::memory_order_release);
         registryValid_.store(false,std::memory_order_release);
         topologyFault_.store(false,std::memory_order_release);
+        monitorOutputUnavailable_.store(false,std::memory_order_relaxed);
         portCount_.store(0,std::memory_order_release);
         callbackInputCount_.store(-1,std::memory_order_release);
         callbackOutputCount_.store(-1,std::memory_order_release);
@@ -145,6 +148,7 @@ public:
         callbackInputCount_.store(-1,std::memory_order_release);
         callbackOutputCount_.store(-1,std::memory_order_release);
         topologyFault_.store(false,std::memory_order_release);
+        monitorOutputUnavailable_.store(false,std::memory_order_relaxed);
         sendCount_.store(0,std::memory_order_relaxed);
         fxCount_.store(0,std::memory_order_relaxed);
         auxCountActive_.store(0,std::memory_order_relaxed);
@@ -461,6 +465,9 @@ public:
                         return label+": invalid isolated routing owner";
                     ++insertCount;continue;
                 }
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+                return label+": VST3 requires a prepared isolated worker";
+#else
                 if(!(sampleRate>0.0) || deviceFrames<=0)
                     return "Audio device sample rate or buffer size is invalid";
                 auto* fmt=formats.getFormat(0);
@@ -505,6 +512,7 @@ public:
                        next->prepared->insertInstanceId(lane,slot),true))
                     return label+": cannot restore plugin bypass";
                 ++insertCount;
+#endif
             }
         }
         const auto epochAtPublish=deviceEpoch_.load(std::memory_order_acquire);
@@ -1389,6 +1397,10 @@ public:
         const char* error="NATIVE_GRAPH_NOT_READY";
         std::uint64_t sourceTicket=0;
     };
+    int m4AppendSlot(int lane,std::uint64_t ep,std::uint64_t rev) const {
+        const auto* graph=publisher_.controlPrepared(ep,rev);
+        return graph?graph->insertsOn(lane):-1;
+    }
     bool qualifiedM4InsertCurrent(int lane,int slot,std::uint64_t ep,std::uint64_t rev,
             const FxSelection& selected) const {
         if(channelIdPhysicalPcmActive()||nativeControlDirty_||
@@ -1683,6 +1695,11 @@ public:
             reply.rosterRevision=nativeAccepted_.graph.roster.revision();
         }catch(...){reply.error="AUTO_DUCKER_PREPARE_FAILED";}
         return reply;
+    }
+    bool isSerialInsertTarget(armix::mixer::ChannelId target) const noexcept {
+        const auto* row=nativeAccepted_.graph.roster.find(target);
+        return row&&row->role!=armix::mixer::ChannelRole::fxReturn&&
+            row->role!=armix::mixer::ChannelRole::monitor;
     }
     bool rackFileTargetCurrent(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
             armix::mixer::ChannelId target) const noexcept {
@@ -2826,6 +2843,35 @@ public:
             reply.error="NATIVE_SOURCE_PREPARE_FAILED";return reply;
         }
     }
+    // Definitions are CONTROL metadata, not a physical source transaction.
+    NativeBusResult editNativeLogicalInputDefinition(std::uint64_t ep,std::uint64_t rev,
+            std::uint64_t roster,std::uint64_t logical,armix::session::LogicalInputProjection::Edit edit){
+        using P=armix::session::LogicalInputProjection;
+        NativeBusResult reply;reply.pcmRevision=nativeAccepted_.pcmRevision;
+        reply.rosterRevision=nativeAccepted_.graph.roster.revision();
+        reply.error="LOGICAL_INPUT_DEFINITION_REJECTED";
+        if(!P::definitionOnly(edit.operation)||!channelIdPhysicalPcmActive()||!ready()||
+           !nativeAccepted_.fxOwners||!nativeLogicalEditMatches(ep,rev,roster,logical,false)||
+           logicalInputRevision_==std::numeric_limits<std::uint64_t>::max())return reply;
+        try{
+            auto registry=logicalInputs_;
+            if(edit.operation==P::Operation::add){
+                if(edit.port)return reply;
+                for(int i=0;i<8&&!edit.port;++i){
+                    const auto id=static_cast<std::uint64_t>(juce::Random::getSystemRandom().nextInt64());
+                    if(id&&!registry.find(id))edit.port=id;
+                }
+                if(!edit.port)return reply;
+            }
+            if(!P::editDefinition(registry,edit)||!nativeLogicalEditMatches(ep,rev,roster,logical,false))
+                return reply;
+            logicalInputs_=std::move(registry);
+            ++logicalInputRevision_;
+            nativeControlDirty_=true;nativeStructureLive_=true;
+            reply.accepted=true;reply.error="";
+            return reply;
+        }catch(...){return reply;}
+    }
     // Metadata-only edits do not rebuild PCM. A used port remap prepares
     // all ChannelId references and publishes through the existing owner once.
     NativeBusResult editNativeLogicalInput(std::uint64_t ep,std::uint64_t rev,
@@ -2846,15 +2892,9 @@ public:
            !nativeAccepted_.matches(nativePublisher_,ep,rev)||
            rosterRev!=reply.rosterRevision||logicalRev!=logicalInputRevision_||
            logicalInputRevision_==std::numeric_limits<std::uint64_t>::max())return reply;
+        if(P::definitionOnly(edit.operation))
+            return editNativeLogicalInputDefinition(ep,rev,rosterRev,logicalRev,std::move(edit));
         try{
-            if(edit.operation==P::Operation::add){
-                if(edit.port)return reply;
-                for(int i=0;i<8&&!edit.port;++i){
-                    const auto id=static_cast<std::uint64_t>(juce::Random::getSystemRandom().nextInt64());
-                    if(id&&!logicalInputs_.find(id))edit.port=id;
-                }
-                if(!edit.port)return reply;
-            }
             std::vector<R::Pin> inputPins;
             inputPins.reserve(static_cast<std::size_t>(pins.inputs.enabledCount));
             for(int i=0;i<pins.inputs.enabledCount;++i){
@@ -2876,7 +2916,27 @@ public:
                 reply.error="LOGICAL_INPUT_EDIT_REJECTED";return reply;
             }
             if(!matchesSessionDevice(pins))return reply;
-            if(graphChanged){
+            const auto& currentSources=nativeAccepted_.graph.request.sources;
+            std::vector<DynamicSourcePatch> changedSources;
+            bool retainsTopology=graphChanged&&candidate.request.sources.size()==currentSources.size();
+            if(retainsTopology){
+                for(const auto& patch:candidate.request.sources){
+                    const auto current=std::find_if(currentSources.begin(),currentSources.end(),
+                        [&](const auto& p){return p.id==patch.id;});
+                    if(current==currentSources.end()||current->kind!=patch.kind||
+                       current->deckId!=patch.deckId||current->stereo!=patch.stereo){
+                        retainsTopology=false;
+                        break;
+                    }
+                    if(current->inputL!=patch.inputL||current->inputR!=patch.inputR)
+                        changedSources.push_back(patch);
+                }
+            }
+            // Reuse the current ChannelId graph, capture fades and FX/PDC
+            // state. Only a real topology change needs the late output gate.
+            const bool liveRetarget=retainsTopology&&
+                (changedSources.empty()||nativePublisher_.setPhysicalSources(ep,rev,changedSources));
+            if(graphChanged&&!liveRetarget){
                 DynamicChannelFxLeaseBank bank;
                 if(DynamicChannelFxLeaseBank::reuseRevision(ep,rev+1,*nativeAccepted_.fxOwners,bank)
                    !=DynamicChannelFxLeaseBank::Fault::none){
@@ -2903,6 +2963,10 @@ public:
                 nativeAccepted_.pcmRevision=published.revision;
                 nativeMeterEpoch_.store(0,std::memory_order_release);
                 reapplyExternalOutputsSameEpoch();
+            }else if(liveRetarget){
+                if(!changedSources.empty())nativeAccepted_.graph.roster.rememberLiveSourceChange();
+                nativeAccepted_.graph.request.sources=std::move(candidate.request.sources);
+                waitingAsioInputs_=std::move(candidate.waitingAsioInputs);
             }
             logicalInputs_=std::move(candidate.logicalInputs);
             ++logicalInputRevision_;
@@ -2950,6 +3014,36 @@ public:
         using Role=armix::mixer::ChannelRole;
         return row&&(row->role==Role::input||row->role==Role::group||row->role==Role::fxReturn);
     }
+    // Pure definitions are accepted CONTROL metadata, never an output
+    // authorization. No physical inventory, render permit, graph swap or mute.
+    NativeBusResult editNativeLogicalOutputDefinition(std::uint64_t ep,std::uint64_t rev,
+            std::uint64_t roster,std::uint64_t logical,armix::session::LogicalOutputProjection::Edit edit){
+        using P=armix::session::LogicalOutputProjection;
+        NativeBusResult reply;reply.pcmRevision=nativeAccepted_.pcmRevision;
+        reply.rosterRevision=nativeAccepted_.graph.roster.revision();
+        reply.error="LOGICAL_OUTPUT_DEFINITION_REJECTED";
+        if(!P::definitionOnly(edit.operation)||!channelIdPhysicalPcmActive()||!ready()||
+           !nativeAccepted_.fxOwners||!nativeLogicalEditMatches(ep,rev,roster,logical,true)||
+           logicalOutputRevision_==std::numeric_limits<std::uint64_t>::max())return reply;
+        try{
+            auto registry=logicalOutputs_;
+            if(edit.operation==P::Operation::add){
+                if(edit.port)return reply;
+                for(int i=0;i<8&&!edit.port;++i){
+                    const auto id=static_cast<std::uint64_t>(juce::Random::getSystemRandom().nextInt64());
+                    if(id&&!registry.find(id))edit.port=id;
+                }
+                if(!edit.port)return reply;
+            }
+            if(!P::editDefinition(registry,edit)||!nativeLogicalEditMatches(ep,rev,roster,logical,true))
+                return reply;
+            logicalOutputs_=std::move(registry);
+            ++logicalOutputRevision_;
+            nativeControlDirty_=true;nativeStructureLive_=true;
+            reply.accepted=true;reply.error="";
+            return reply;
+        }catch(...){return reply;}
+    }
     // A logical external CLEAR is a de-authorization, not a new physical
     // binding. Keep the same PCM graph, delays and FX owners; the existing
     // target fade owns the callback transition. Never re-project other ports.
@@ -2988,7 +3082,57 @@ public:
             return reply;
         }catch(...){return reply;}
     }
-    // CONTROL only. The host proves all hardware output gates disarmed.
+    // External-only UNBIND is de-authorization, not a new pin claim.
+    // Keep logical references, remove their binding and PCM targets atomically.
+    NativeBusResult unbindLocalLogicalOutput(std::uint64_t ep,std::uint64_t rev,
+            std::uint64_t roster,std::uint64_t logical,const armix::session::LogicalOutputProjection::Edit& edit){
+        using Op=armix::session::LogicalOutputProjection::Operation;
+        NativeBusResult reply;reply.pcmRevision=nativeAccepted_.pcmRevision;
+        reply.rosterRevision=nativeAccepted_.graph.roster.revision();
+        reply.error="LOGICAL_OUTPUT_UNBIND_REJECTED";
+        if(edit.operation!=Op::unbind||!edit.confirmed||!localLogicalOutputEdit(edit)||
+           !nativeLogicalEditMatches(ep,rev,roster,logical,true)||
+           logicalOutputRevision_==std::numeric_limits<std::uint64_t>::max())return reply;
+        try{
+            auto registry=logicalOutputs_;
+            if(!registry.unbind(edit.port))return reply;
+            auto assignments=externalOutputAssignments_;
+            auto verified=externalOutputVerified_;
+            std::vector<armix::mixer::DynamicNativeSessionPublisher::InitialExternalTarget> targets;
+            for(const auto& ref:logicalOutputs_.references())
+                if(ref.port==edit.port){
+                    const armix::mixer::ChannelId target{ref.channel};
+                    targets.push_back({target,-1,-1});
+                    std::erase_if(assignments,[&](const auto& p){return p.channel==target;});
+                    std::erase(verified,target.value);
+                }
+            if(!nativeLogicalEditMatches(ep,rev,roster,logical,true))return reply;
+            if(!targets.empty()&&!nativePublisher_.setExternalOutputs(ep,rev,targets,nativeAccepted_.hardware.activeOutputChannels))
+                return reply;
+            logicalOutputs_=std::move(registry);
+            externalOutputAssignments_=std::move(assignments);
+            externalOutputVerified_=std::move(verified);
+            if(externalOutputVerified_.empty())externalOutputEpoch_=0;
+            ++logicalOutputRevision_;
+            nativeControlDirty_=true;nativeStructureLive_=true;
+            reply.accepted=true;reply.error="";
+            return reply;
+        }catch(...){return reply;}
+    }
+    // External-only changes can use the coherent target batch. Physical
+    // MAIN/MONITOR ownership still uses the verified disarmed transaction.
+    bool localLogicalOutputEdit(const armix::session::LogicalOutputProjection::Edit& edit) const noexcept {
+        using Op=armix::session::LogicalOutputProjection::Operation;
+        using Role=armix::device::LogicalOutputRegistry::Role;
+        if(edit.operation==Op::assign)return externalLogicalOutputChannel({edit.channel});
+        if(edit.operation!=Op::bind&&edit.operation!=Op::unbind)return false;
+        if(!logicalOutputs_.find(edit.port))return false;
+        for(const auto& ref:logicalOutputs_.references())
+            if(ref.port==edit.port&&ref.role!=Role::external)return false;
+        return true;
+    }
+    // CONTROL only. The host verifies hardware identity; non-local changes
+    // still require disarmed outputs. Local edits reuse the existing fade.
     NativeBusResult editNativeLogicalOutput(std::uint64_t ep,std::uint64_t rev,
             std::uint64_t rosterRev,std::uint64_t logicalRev,
             armix::session::LogicalOutputProjection::Edit edit,
@@ -2999,19 +3143,16 @@ public:
         NativeBusResult reply;reply.pcmRevision=nativeAccepted_.pcmRevision;
         reply.rosterRevision=nativeAccepted_.graph.roster.revision();
         reply.error="LOGICAL_OUTPUT_STALE_OR_UNAVAILABLE";
-        if(!outputsDisarmed||!channelIdPhysicalPcmActive()||!ready()||!nativeAccepted_.fxOwners||
+        const bool local=localLogicalOutputEdit(edit);
+        if((!outputsDisarmed&&!local)||!channelIdPhysicalPcmActive()||!ready()||!nativeAccepted_.fxOwners||
            ep!=epoch()||pins.epoch!=ep||pins.typeName!="ASIO"||!matchesSessionDevice(pins)||
            !nativeAccepted_.matches(nativePublisher_,ep,rev)||rosterRev!=reply.rosterRevision||
            logicalRev!=logicalOutputRevision_||logicalOutputRevision_==std::numeric_limits<std::uint64_t>::max())return reply;
+        if(P::definitionOnly(edit.operation))
+            return editNativeLogicalOutputDefinition(ep,rev,rosterRev,logicalRev,std::move(edit));
+        if(local&&edit.operation==P::Operation::unbind)
+            return unbindLocalLogicalOutput(ep,rev,rosterRev,logicalRev,edit);
         try{
-            if(edit.operation==P::Operation::add){
-                if(edit.port)return reply;
-                for(int i=0;i<8&&!edit.port;++i){
-                    const auto id=static_cast<std::uint64_t>(juce::Random::getSystemRandom().nextInt64());
-                    if(id&&!logicalOutputs_.find(id))edit.port=id;
-                }
-                if(!edit.port)return reply;
-            }
             std::vector<R::Pin> outputPins;
             outputPins.reserve(static_cast<std::size_t>(pins.outputCount));
             for(int i=0;i<pins.outputCount;++i){
@@ -3030,12 +3171,54 @@ public:
             if(!P::edit(candidate,edit,live,graphChanged)){
                 reply.error="LOGICAL_OUTPUT_EDIT_REJECTED";return reply;
             }
-            if(!matchesSessionDevice(pins))return reply;
-            if(graphChanged){
+            if(!matchesSessionDevice(pins)||!nativeLogicalEditMatches(ep,rev,rosterRev,logicalRev,true))return reply;
+            if(local){
+                // Projection may recompute unrelated destinations. Only the
+                // explicitly edited channel or port references can acquire
+                // authorization. Retain other leases and dormant state.
+                std::vector<ChannelId> affected;
+                if(edit.operation==P::Operation::assign)affected.push_back({edit.channel});
+                else for(const auto& ref:logicalOutputs_.references())
+                    if(ref.port==edit.port)affected.push_back({ref.channel});
+                if(!affected.empty()){
+                    auto amended=externalOutputAssignments_;
+                    auto verified=externalOutputEpoch_==ep?externalOutputVerified_:std::vector<std::uint64_t>{};
+                    std::vector<armix::mixer::DynamicNativeSessionPublisher::InitialExternalTarget> targets;
+                    targets.reserve(affected.size());
+                    for(const auto target:affected){
+                        std::erase_if(amended,[&](const auto& p){return p.channel==target;});
+                        std::erase(verified,target.value);
+                        int left=-1,right=-1;
+                        const auto found=std::find_if(candidate.externalOutputs.begin(),candidate.externalOutputs.end(),
+                            [&](const auto& p){return p.channel==target;});
+                        if(found!=candidate.externalOutputs.end()){
+                            const auto& hw=nativeAccepted_.hardware;
+                            const std::span<const int> callbackPins(pins.outputByCallback.data(),static_cast<std::size_t>(pins.outputCount));
+                            if(!armix::session::MixerDeviceBindingPolicy::canRestoreExternalOutput(
+                                *found,pins.deviceName,callbackPins,pins.outputNames,hw))return reply;
+                            for(int i=0;i<pins.outputCount;++i){
+                                if(pins.outputPhysicalPort(i)==found->left)left=i;
+                                if(pins.outputPhysicalPort(i)==found->right)right=i;
+                            }
+                            if(left<0||right<0)return reply;
+                            amended.push_back(*found);verified.push_back(target.value);
+                        }
+                        targets.push_back({target,left,right});
+                    }
+                    // All allocation/validation precedes batch publication.
+                    // The callback adopts all changed targets together, or
+                    // retains its last coherent plan. Existing local fades.
+                    if(!matchesSessionDevice(pins)||!nativeLogicalEditMatches(ep,rev,rosterRev,logicalRev,true)||
+                       !nativePublisher_.setExternalOutputs(ep,rev,targets,pins.outputCount))return reply;
+                    externalOutputAssignments_=std::move(amended);
+                    externalOutputVerified_=std::move(verified);
+                    externalOutputEpoch_=externalOutputVerified_.empty()?0:ep;
+                }
+            }else if(graphChanged){
                 const auto& hw=nativeAccepted_.hardware;
                 const auto reserved=hw.sinkPlan().reserved();
                 const std::span<const int> callbackPins(pins.outputByCallback.data(),static_cast<std::size_t>(pins.outputCount));
-                std::vector<DynamicNativeSessionPublisher::InitialExternalTarget> targets;
+                std::vector<armix::mixer::DynamicNativeSessionPublisher::InitialExternalTarget> targets;
                 std::vector<std::uint64_t> verified;
                 targets.reserve(candidate.externalOutputs.size());verified.reserve(candidate.externalOutputs.size());
                 for(const auto& p:candidate.externalOutputs){
@@ -3568,6 +3751,8 @@ public:
                     row->setProperty("isolated",true);
                     row->setProperty("workerStats",performanceStats(isolated->workerPerformance(token)));
                     row->setProperty("workerFault",static_cast<int>(isolated->fault()));
+                    row->setProperty("workerRecoveryExhausted",isolated->recoveryExhaustedForControl());
+                    if(isolated->runtimeUnavailableForControl())row->setProperty("state","FAULT");
                     identity<<"worker/"<<juce::String(std::to_string(isolated->workerPerformanceGeneration()))<<"/"<<static_cast<int>(isolated->fault())<<"/";
                 }
 #endif
@@ -3701,6 +3886,9 @@ public:
         std::uint64_t observedEpoch=0,ownerEpoch=0,revision=0;
         std::size_t channel=0,slot=0;
         juce::int64 total=0;
+        // Opt-in only for the detached editable workspace, never live Apply
+        // or ordinary session Save. Stale recovery bytes require review.
+        bool allowRecoveryCheckpoint=false,usedRecoveryCheckpoint=false;
     };
     bool retainedCaptureCurrent(const RetainedMixerCapture& c) const noexcept {
         return c.owners && hasRetainedNativeSession() && epoch()==c.observedEpoch &&
@@ -3801,7 +3989,13 @@ public:
                 using Fresh=armix::vst::RuntimeVst3GraphProcessor::FreshState;
                 const auto state=isolated->captureDetachedState(bytes);
                 if(state==Fresh::pending)return {};
-                if(state!=Fresh::ready||bytes.isEmpty()||bytes.getSize()>8U*1024U*1024U)
+                if(state!=Fresh::ready){
+                    if(!c.allowRecoveryCheckpoint||
+                       !isolated->copyDetachedRecoveryCheckpoint(bytes))
+                        return "FX state not safely quiescent: "+(*owner)->catalogId;
+                    c.usedRecoveryCheckpoint=true;
+                }
+                if(bytes.isEmpty()||bytes.getSize()>8U*1024U*1024U)
                     return "FX state not safely quiescent: "+(*owner)->catalogId;
             }else
 #endif
@@ -4166,7 +4360,10 @@ public:
             auto request=nativeAccepted_.graph.request;
             // A dormant MONITOR must not keep independent physical timing.
             // Preserve its authored sends and FX, not the temporary timing policy.
-            if(!enable)request.monitorLatencyPolicy=MonitorLatencyPolicy::aligned;
+            if(!enable){
+                request.monitorLatencyPolicy=MonitorLatencyPolicy::aligned;
+                request.alignLiveMonitor=false;
+            }
             const auto committed=nativePublisher_.commit(roster,request,
                 rev,ep,epoch(),true,std::move(fx));
             if(!committed.ok())return "DMX: PCM graph rejected";
@@ -4261,7 +4458,7 @@ public:
         const auto& old=nativeAccepted_.graph.request;
         if(!hw.valid()||hw.activeOutputChannels!=pins.outputCount||
            !MonitorTimingEdit::allowed(disarmed,nativeBusOutputObserved(),hw.monitorEnabled,
-              old.monitorLatencyPolicy,wanted,
+              nativePcmLatencyPlan().monitorPolicy,wanted,
               {pins.outputByCallback.data(),static_cast<std::size_t>(pins.outputCount)},
               {hw.mainL,hw.mainR},{hw.monitorL,hw.monitorR},expectedMain,expectedMonitor))
             return "MONITOR timing: distinct callback-observed MAIN/MONITOR pairs required";
@@ -4271,7 +4468,8 @@ public:
                 return "MONITOR timing: unique physical pin labels required";
         }
         try{
-            auto request=old;request.monitorLatencyPolicy=wanted;
+            auto request=old;
+            request.alignLiveMonitor=wanted==MonitorLatencyPolicy::aligned;
             auto owner=std::make_shared<DynamicChannelFxLeaseBank>();
             if(DynamicChannelFxLeaseBank::reuseRevision(ep,rev+1,*nativeAccepted_.fxOwners,*owner)
                 !=DynamicChannelFxLeaseBank::Fault::none)return "MONITOR timing: FX lease rejected";
@@ -4424,9 +4622,10 @@ public:
         if(document.request.maxFrames<32 || document.request.maxFrames>Block::hardFrameLimit)
             return "Invalid native mixer quantum";
         try {
-            // Independent timing is a session-only operator decision.
-            // Show recall / retained ASIO remap cannot silently inherit it.
+            // Explicit alignment is scoped to the verified hardware session.
+            // Restore and remap start with independent live channels.
             document.request.monitorLatencyPolicy=MonitorLatencyPolicy::aligned;
+            document.request.alignLiveMonitor=false;
             // The outer device binding policy and native snapshot attest
             // the exact current layout. Resolve logical inputs before the
             // single existing native graph publication, never on AUDIO.
@@ -4583,6 +4782,16 @@ public:
                              "NATIVE_OPEN_INSERT_EDITOR"})
             allowed.add(juce::var(juce::String(op)));
         state->setProperty("supportedOps",juce::var(allowed));
+        const auto logicalInputState=[&](armix::mixer::ChannelId channel) {
+            if(retained||std::none_of(nativeAccepted_.graph.request.sources.begin(),
+                nativeAccepted_.graph.request.sources.end(),[&](const auto& source){
+                    return source.id==channel&&source.kind==armix::mixer::DynamicSourceKind::physical;
+                }))return "NEEDS_REMAP";
+            const auto requested=nativePublisher_.requestedPhysicalSourceTicket(
+                nativeAccepted_.deviceEpoch,nativeAccepted_.pcmRevision,channel);
+            return requested&&requested!=nativePublisher_.appliedPhysicalSourceTicket(
+                nativeAccepted_.deviceEpoch,nativeAccepted_.pcmRevision,channel)?"PENDING":"RESOLVED";
+        };
         if(!retained){
             auto logical=std::make_unique<juce::DynamicObject>();
             logical->setProperty("revision",juce::String(std::to_string(logicalInputRevision_)));
@@ -4607,9 +4816,7 @@ public:
                 auto row=std::make_unique<juce::DynamicObject>();
                 row->setProperty("channelId",juce::String(std::to_string(ref.channel)));
                 row->setProperty("portId",juce::String(std::to_string(ref.port)));
-                const bool installed=std::any_of(nativeAccepted_.graph.request.sources.begin(),
-                    nativeAccepted_.graph.request.sources.end(),[&](const auto& p){return p.id.value==ref.channel;});
-                row->setProperty("state",installed?"RESOLVED":"NEEDS_REMAP");
+                row->setProperty("state",logicalInputState({ref.channel}));
                 refs.add(juce::var(row.release()));
             }
             logical->setProperty("ports",juce::var(ports));logical->setProperty("references",juce::var(refs));
@@ -4706,8 +4913,17 @@ public:
                 // of the operator's remembered bypass preference.
                 bool runtimeFaulted=(*lease)->processFaulted();
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-                if(const auto* isolated=dynamic_cast<const armix::vst::RuntimeVst3GraphProcessor*>((*lease)->processor.get()))
-                    runtimeFaulted=runtimeFaulted||static_cast<int>(isolated->fault())!=0;
+                if(const auto* isolated=dynamic_cast<const armix::vst::RuntimeVst3GraphProcessor*>((*lease)->processor.get())){
+                    using Fault=armix::vst::RuntimeVst3GraphProcessor::Host::Fault;
+                    const auto fault=isolated->fault();
+                    const bool exhausted=isolated->recoveryExhaustedForControl();
+                    // Timing / PDC transition is not a confirmed vendor error.
+                    runtimeFaulted=runtimeFaulted||fault==Fault::workerFailure||fault==Fault::invalidPcm||exhausted;
+                    item->setProperty("workerFault",static_cast<int>(fault));
+                    item->setProperty("workerRecoveryExhausted",exhausted);
+                    item->setProperty("runtimeRecovering",isolated->runtimeUnavailableForControl()&&!runtimeFaulted);
+                    item->setProperty("editorFaulted",isolated->editorFaultedForControl());
+                }
 #endif
                 item->setProperty("runtimeFaulted",runtimeFaulted);
                 const auto timing=(*lease)->processTiming.snapshot();
@@ -4730,6 +4946,7 @@ public:
                 item->setProperty("workloadWindowOverBudget",static_cast<int>(workload.lastWindow.overBudget));
                 item->setProperty("processContentionCount",static_cast<juce::int64>((*lease)->contention.load(std::memory_order_relaxed)));
                 item->setProperty("processExceptionCount",static_cast<juce::int64>((*lease)->exceptions.load(std::memory_order_relaxed)));
+                item->setProperty("invalidPcm",(*lease)->invalidPcm.load(std::memory_order_acquire));
                 // CONTROL readback of the exact admitted ChannelId/instance.
                 // Retained unbound rows must not claim a live processing state.
                 item->setProperty("dspTelemetryLive",!retained);
@@ -4806,9 +5023,7 @@ public:
                 row->setProperty("logicalInputPortId",juce::String(std::to_string(port)));
                 const auto* logical=logicalInputs_.find(port);
                 if(logical)row->setProperty("logicalInputName",juce::String(logical->name));
-                const bool installed=!retained&&std::any_of(nativeAccepted_.graph.request.sources.begin(),
-                    nativeAccepted_.graph.request.sources.end(),[&](const auto& p){return p.id==ch.id;});
-                row->setProperty("logicalInputState",installed?"RESOLVED":"NEEDS_REMAP");
+                row->setProperty("logicalInputState",logicalInputState(ch.id));
             }
             juce::Array<juce::var> sends;
             for(const auto& send:ch.parallelSends) {
@@ -5235,18 +5450,29 @@ public:
         float* monitorR=nullptr;
         const int monitorLeft=channelIdRender?nativePin(native,2):
             snapshot->prepared->monitorOutputLeft();
+        bool missingMonitor=false;
         if(channelIdRender?monitorLeft>=0:snapshot->prepared->monitorEnabled()) {
+            using Sink=armix::mixer::DmxOutputSinkPlan;
             const int l=monitorLeft;
             const int r=channelIdRender?nativePin(native,3):snapshot->prepared->monitorOutputRight();
-            if(l<0||r<0||l>=outputCount||r>=outputCount||
-               l==r||l==outLeft||l==outRight||r==outLeft||r==outRight||
-               !outputs[l]||!outputs[r]) {
+            const auto state=Sink::monitorBuffers(outputs,outputCount,
+                {outLeft,outRight},{l,r},mainL,mainR);
+            if(state==Sink::MonitorBufferState::conflicting){
                 topologyFault_.store(true,std::memory_order_release);
                 silence();return true;
             }
-            monitorL=outputs[l];monitorR=outputs[r];
-            if(actualMonitorPair)*actualMonitorPair={{l,r}};
+            missingMonitor=state==Sink::MonitorBufferState::missing;
+            if(!missingMonitor){
+                monitorL=outputs[l];monitorR=outputs[r];
+                if(actualMonitorPair)*actualMonitorPair={{l,r}};
+            }
         }
+        monitorOutputUnavailable_.store(missingMonitor,std::memory_order_relaxed);
+        // Native ChannelId owns its own sink-return fade and delay history.
+        // M4 needs only a local amplitude ramp; MAIN must not re-prime.
+        if(channelIdRender)legacyMonitorReturnRemaining_=0;
+        else if(missingMonitor)legacyMonitorReturnRemaining_=armix::dsp::RealtimeSlew64::samples;
+        else if(!monitorL)legacyMonitorReturnRemaining_=0;
         // Return the callback indices from THIS leased prepared graph.
         // The post-render FX transition and meters must not re-read a
         // potentially newer route or assume hardware channels 0/1.
@@ -5357,8 +5583,8 @@ public:
                      meterOnly?0:outputCount,{},
                      privateCueAllowed&&!splitMain&&!masterMuted&&monitorL&&monitorR?native:0,
                      &sliceRevision,&sliceMeterCount,
-                     !splitMain&&!monitorL&&nativePin(native,2)<0&&nativePin(native,3)<0&&
-                         (native&nativeDormantMonitorBit)!=0,
+                     missingMonitor||(!splitMain&&!monitorL&&nativePin(native,2)<0&&
+                         nativePin(native,3)<0&&(native&nativeDormantMonitorBit)!=0),
                      nullptr,privateCueAllowed&&!masterMuted&&monitorL&&monitorR?native:0,
                      captureProgramme?programme->slice():nullptr,&*nativeCallback);
                 if(processed) {
@@ -5386,7 +5612,7 @@ public:
                     shifted.data(),inputCount,mainL+offset,mainR+offset,n,
                     &level,externalContext,externalFx,
                     monitorL?monitorL+offset:nullptr,
-                    monitorR?monitorR+offset:nullptr);
+                    monitorR?monitorR+offset:nullptr,missingMonitor);
             }
             if(!processed) {
                 // A failed DSP pass must never leak partially rendered
@@ -5436,8 +5662,11 @@ public:
                 peakL=std::max(peakL,std::abs(l));
                 peakR=std::max(peakR,std::abs(r));
                 if(monitorL) {
-                    const float ml=monitorL[offset+i]*busRamp;
-                    const float mr=monitorR[offset+i]*busRamp;
+                    const float monitorRamp=legacyMonitorReturnRemaining_>0?
+                        1.f-static_cast<float>(--legacyMonitorReturnRemaining_)/
+                            armix::dsp::RealtimeSlew64::samples:1.f;
+                    const float ml=monitorL[offset+i]*busRamp*monitorRamp;
+                    const float mr=monitorR[offset+i]*busRamp*monitorRamp;
                     monitorL[offset+i]=ml;
                     monitorR[offset+i]=mr;
                     monitorPeakL=std::max(monitorPeakL,std::abs(ml));
@@ -5493,6 +5722,7 @@ public:
         auto out=std::make_unique<juce::DynamicObject>();
         out->setProperty("active",active());
         out->setProperty("topologyFault",topologyFault_.load(std::memory_order_acquire));
+        out->setProperty("monitorOutputUnavailable",monitorOutputUnavailable_.load(std::memory_order_relaxed));
         out->setProperty("ready",ready());
         out->setProperty("hasAcceptedRoute",hasExplicitRoute());
         const bool nativePcm=channelIdPhysicalPcmActive();
@@ -5733,7 +5963,7 @@ private:
     std::atomic_flag rendering_=ATOMIC_FLAG_INIT; // one AUDIO producer
     armix::rt::ProductionRenderAudit renderAudit_; // per-process, RT-only writers
     Publisher publisher_;
-    armix::mixer::DynamicNativeSessionPublisher nativePublisher_{armix::mixer::MainLatencyPolicy::liveFirst};
+    armix::mixer::DynamicNativeSessionPublisher nativePublisher_{armix::mixer::MainLatencyPolicy::independentChannels};
     armix::mixer::UnifiedLegacyAccepted nativeAccepted_;
     std::atomic<std::uint64_t> channelIdPcmEpoch_{0};
     bool nativeStructureLive_=false; // CONTROL only; never read by callback
@@ -5777,6 +6007,8 @@ private:
     // previously output sample, preventing a topology switch discontinuity.
     static constexpr int rampFrames=256;
     int fadeRemaining_=0;
+    int legacyMonitorReturnRemaining_=0;
+    std::atomic<bool> monitorOutputUnavailable_{false};
     std::uint64_t audioRevision_=0,audioEpoch_=0;
     float fadeFromL_=0.f,fadeFromR_=0.f;
     float lastOutputL_=0.f,lastOutputR_=0.f;

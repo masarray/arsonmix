@@ -378,14 +378,9 @@ public:
             // BEFORE the next serial insert, bus sum, meters or output.
             // Built-in native contracts and isolated worker receipts already
             // own their validation; scan only non-native returned blocks.
-            if(dspOk&&!nativeControl) {
-                for(int i=0;i<samples;++i) {
-                    if(!std::isfinite(left[i])||!std::isfinite(right[i])) {
-                        invalidPcm.store(true,std::memory_order_release);
-                        dspOk=false;
-                        break;
-                    }
-                }
+            if(dspOk&&!nativeControl&&!armix::rt::finiteStereo(left,right,samples)) {
+                invalidPcm.store(true,std::memory_order_release);
+                dspOk=false;
             }
             if(!dspOk){
                 if(faultDry){
@@ -636,7 +631,8 @@ public:
                  RenderLevels* levels=nullptr,
                  void* externalContext=nullptr,
                  ExternalStripFx externalFx=nullptr,
-                 float* monitorL=nullptr,float* monitorR=nullptr) noexcept {
+                 float* monitorL=nullptr,float* monitorR=nullptr,
+                 bool allowUnmappedMonitor=false) noexcept {
         auto channelFx=[this,externalContext,externalFx]
           (int strip,float* l,float* r,int samples) noexcept {
             if(strip<0||strip>=fxSlots)return;
@@ -654,7 +650,10 @@ public:
                 // bypass. Never skip it abruptly or strip out its FX tail.
                 externalFx(externalContext,strip,l,r,samples);
         };
-        if(monitorEnabled_ && (!monitorL||!monitorR))return false;
+        // Suppress only the explicitly missing sink, not the graph.
+        // A half-pair is never writable, even in the degraded path.
+        if(monitorEnabled_&&(!monitorL||!monitorR)&&
+           !(allowUnmappedMonitor&&!monitorL&&!monitorR))return false;
         return block_->process(physical,inputs,left,right,frames,channelFx,levels,
                                &controls_,monitorEnabled_?&monitorGains_:nullptr,
                                monitorL,monitorR,

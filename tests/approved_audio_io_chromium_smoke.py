@@ -277,6 +277,15 @@ def verify_logical_inputs(page,out):
     emit(page,"arMixLogicalInputAck",{"requestId":assign["requestId"],"ok":False,"error":"fixture reject"})
     assert page.get_by_label("Logical input port",exact=True).is_enabled()
     assert page.get_by_label("Logical input channel",exact=True).locator("option[value='"+SOURCE+"']").inner_text().find("Live Vocal")==-1
+    # Simulate an accepted same-graph remap. Publication updates the
+    # logical binding immediately, while callback readback completes later.
+    ref={"channelId":SOURCE,"portId":portid,"state":"PENDING"}
+    state["logicalInputRegistry"]={"revision":"6","ports":[port],"references":[ref]}
+    emit(page,"arMixConsoleSnapshot",state)
+    assert "Switching input" in select.locator("option[value='"+portid+"']").inner_text()
+    ref["state"]="RESOLVED"
+    emit(page,"arMixConsoleSnapshot",state)
+    assert "Switching input" not in select.locator("option[value='"+portid+"']").inner_text()
     assert not errors,errors
 
 def verify_bus_remap(page,out):
@@ -574,13 +583,12 @@ def verify_logical_outputs(page,out):
     title="Session logical outputs"
     page.get_by_text(title,exact=True).click()
     name=page.get_by_label("Logical output name",exact=True)
-    assert name.is_visible() and name.is_disabled()
-    # Close with a real mouse click, then reopen in the same task as the
-    # native mute readback that previously made the editor disappear.
+    assert name.is_visible() and name.is_enabled()
+    # Reopen on a fresh armed snapshot; metadata and individual external
+    # destinations do not require an operator STOP.
     page.get_by_text(title,exact=True).click()
     assert not name.is_visible()
-    state["device"]["outputArmed"]=False
-    state["operatorOutputMuted"]=True
+    state["physicalBusSecondaryArmed"]=True
     toggle_then_snapshot(page,title,state)
     assert name.is_visible() and name.is_enabled()
     name.fill("Stage Amp")
@@ -621,7 +629,7 @@ def verify_logical_outputs(page,out):
     page.get_by_role("button",name="Assign to channel",exact=True).click()
     page.get_by_role("dialog",name="Logical output").get_by_role("button",name="Apply output",exact=True).click()
     assign=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingLogicalOutputEdit').at(-1)")
-    new_rev=str(int(rev)+1)
+    new_rev=rev # same PCM graph, local external target only
     emit(page,"arMixLogicalOutputAck",{"requestId":assign["requestId"],"ok":True,
         "logicalRevision":"4","graphRevision":new_rev})
     assert "Stage Amp" not in channel.locator("option[value='"+SOURCE+"']").inner_text()
@@ -637,8 +645,8 @@ def verify_logical_outputs(page,out):
     row=page.locator("[data-audio-output-grid] tbody tr").filter(has_text="CH03")
     assert row.get_by_label("CH03 assignment",exact=True).count()==0
     assert row.locator(".armix-patch-cell").nth(4).get_attribute("data-mark")=="L"
-    # A live logical disconnect must not require operator STOP. All operations
-    # that could energize a new destination remain locked while armed.
+    # Live disconnect and shared external edits remain available.
+    # Physical MAIN/MONITOR changes remain gated.
     state["device"]["outputArmed"]=True
     state["operatorOutputMuted"]=False
     state["physicalBusSecondaryArmed"]=True
@@ -660,24 +668,39 @@ def verify_logical_outputs(page,out):
         disclosure.click()
     assert channel.is_enabled()
     channel.select_option(SOURCE)
+    page.get_by_label("Logical output port",exact=True).select_option(portid)
+    assert page.get_by_role("button",name="Assign to channel",exact=True).is_enabled()
+    assert page.get_by_role("button",name="Apply output pair",exact=True).is_enabled()
+    # A shared external alias remains editable; MAIN assignment does not.
+    other=next(c["id"] for c in state["graph"]["channels"] if c["id"]!=SOURCE and c["role"]=="INPUT")
+    state["logicalOutputRegistry"]["references"].append({"channelId":other,"portId":portid,"role":"EXTERNAL","state":"RESOLVED"})
+    state["logicalOutputRegistry"]["revision"]="5"
+    emit(page,"arMixConsoleSnapshot",state)
+    assert page.get_by_role("button",name="Apply output pair",exact=True).is_enabled()
+    assert page.get_by_role("button",name="Unbind port",exact=True).is_enabled()
+    mainid=next(c["id"] for c in state["graph"]["channels"] if c["role"]=="MAIN")
+    channel.select_option(mainid)
     assert page.get_by_role("button",name="Assign to channel",exact=True).is_disabled()
-    assert page.get_by_role("button",name="Apply output pair",exact=True).is_disabled()
+    channel.select_option(SOURCE)
+    state["logicalOutputRegistry"]["references"].pop()
+    state["logicalOutputRegistry"]["revision"]="6"
+    emit(page,"arMixConsoleSnapshot",state)
     clear=page.get_by_role("button",name="Clear logical assignment",exact=True)
     assert clear.is_enabled()
     clear.click()
     page.get_by_role("dialog",name="Logical output").get_by_role("button",name="Clear output",exact=True).click()
     removed=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingLogicalOutputEdit').at(-1)")
     assert removed["operation"]=="CLEAR" and removed["channelId"]==SOURCE and removed["confirmed"] is True
-    assert removed["graphRevision"]==new_rev and removed["logicalRevision"]=="4"
+    assert removed["graphRevision"]==new_rev and removed["logicalRevision"]=="6"
     assert removed["requestId"].startswith("logical-io-") and len(removed["requestId"])<=64
     assert removed["requestId"]!=req["requestId"],"new WebView must not replay the old first request"
     # A late ACK from the destroyed page cannot settle the new request.
     emit(page,"arMixLogicalOutputAck",{"requestId":req["requestId"],"ok":False,"error":"old page ACK"})
     assert clear.is_disabled() and "Stage Amp" in channel.locator("option[value='"+SOURCE+"']").inner_text()
     emit(page,"arMixLogicalOutputAck",{"requestId":removed["requestId"],"ok":True,
-        "logicalRevision":"5","graphRevision":new_rev})
+        "logicalRevision":"7","graphRevision":new_rev})
     assert "Stage Amp" in channel.locator("option[value='"+SOURCE+"']").inner_text()
-    state["logicalOutputRegistry"]={"revision":"5","ports":[port],"references":[]}
+    state["logicalOutputRegistry"]={"revision":"7","ports":[port],"references":[]}
     state["externalOutputs"]=[]
     emit(page,"arMixConsoleSnapshot",state)
     assert "Stage Amp" not in channel.locator("option[value='"+SOURCE+"']").inner_text()

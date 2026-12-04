@@ -454,7 +454,7 @@ test('same-format physical source retarget preserves output generation and requi
  const core=read('engine/core/DynamicPreparedMixerBlock.h');
  const lab=read('src/LiveDryRoutingLab.h');
  const vm=read('web/approved-channel-strip-view-model.js');
- assert.match(core,/const auto target=\(sequence<<32\)\|packPhysical/);
+ assert.match(core,/target=\(sequence<<32\)\|pair/);
  assert.match(core,/sourceAppliedTargets_\[i\]\.store\(target,std::memory_order_release\)/);
  assert.match(lab,/nativePublisher_\.setPhysicalSource\(ep,rev,id,[\s\S]*?&reply.sourceTicket/);
  assert.match(lab,/rememberLiveSourceChange\(\)/);
@@ -495,7 +495,8 @@ test('physical source validation precedes secondary continuity and requested rec
  assert.match(resolved,/if\(l<0\|\|\(stereo&&\(r<0\|\|l==r\)\)/);
  const core=read('engine/core/DynamicPreparedMixerBlock.h');
  const lab=read('src/LiveDryRoutingLab.h');
- assert.match(core,/if\(ticket\)\*ticket=previous>>32/);
+ assert.match(core,/if\(!\(target>>32\)\|\|static_cast<std::uint32_t>\(target\)!=pair\)/);
+ assert.match(core,/if\(ticket\)\*ticket=updates\[0\]\.second>>32/);
  assert.match(lab,/"requestedSwitchTicket"/);
 });
 
@@ -624,7 +625,8 @@ test('gated deletion fallback never waits for a second retirement and logical in
  const logical=main.split('if(action=="routingLogicalInputEdit")').at(-1).split('if(action=="routingLogicalOutputEdit")')[0];
  assert.match(logical,/withNativeTopologyContinuity\(ep,rev,false,[\s\S]*?std::move\(edit\),gate\)/);
  const lab=read('src/LiveDryRoutingLab.h').split('NativeBusResult editNativeLogicalInput(')[1].split('std::uint64_t logicalInputRevision()')[0];
- assert.match(lab,/if\(graphChanged\)\{[\s\S]*?beforePublish,sameEpochExternalCount\(ep\)/);
+ assert.match(lab,/nativePublisher_\.setPhysicalSources\(ep,rev,changedSources\)[\s\S]*?if\(graphChanged&&!liveRetarget\)\{[\s\S]*?beforePublish,sameEpochExternalCount\(ep\)/);
+ assert.match(lab,/else if\(liveRetarget\)\{[\s\S]*?nativeAccepted_\.graph\.request\.sources=std::move\(candidate\.request\.sources\)/);
 });
 
 test('verified MAIN authorization survives temporary publication mute but not STOP or new device epoch',()=>{
@@ -1111,7 +1113,7 @@ test('deep Windows Show roots retain full SHA verification with bounded compact 
 
 test('logical external NONE uses one existing PCM target and never requires global STOP or inventory',()=>{
  const lab=read('src/LiveDryRoutingLab.h');
- const clear=lab.split('NativeBusResult clearExternalLogicalOutput(')[1].split('NativeBusResult editNativeLogicalOutput(')[0];
+ const clear=lab.split('NativeBusResult clearExternalLogicalOutput(')[1].split('NativeBusResult unbindLocalLogicalOutput(')[0];
  assert.match(clear,/!confirmed\|\|!nativeLogicalEditMatches\(ep,rev,roster,logical,true\)/);
  assert.match(clear,/ref\.channel==channel&&ref\.role==Role::external/);
  assert.ok(clear.indexOf('registry.clear(channel)')<clear.indexOf('nativePublisher_.setExternalOutput'));
@@ -1119,7 +1121,7 @@ test('logical external NONE uses one existing PCM target and never requires glob
  assert.ok(clear.indexOf('nativePublisher_.setExternalOutput')<clear.indexOf('++logicalOutputRevision_'));
  assert.doesNotMatch(clear,/nativePublisher_\.commit|JuceActivePortSnapshot|setOutputMuted|disarmSecondary|allOutputsDisarmed\(/);
  const host=engine.split('NativeBusResult editNativeLogicalOutput(')[1].split('NativeBusResult editNativeLogicalInput(')[0];
- assert.ok(host.indexOf('clearExternalLogicalOutput(')<host.indexOf('if(!allOutputsDisarmed()'));
+ assert.ok(host.indexOf('clearExternalLogicalOutput(')<host.indexOf('if(!disarmed&&!local)'));
  assert.match(host,/edit\.operation==Op::clear&&dryRoutingLab_\.externalLogicalOutputChannel/);
  assert.ok(host.indexOf('clearExternalLogicalOutput(')<host.indexOf('JuceActivePortSnapshot'));
  for(const [action,next,output] of [['routingLogicalInputEdit','routingLogicalOutputEdit',false],['routingLogicalOutputEdit','routingNativeSourcePatch',true]]){
@@ -1130,12 +1132,14 @@ test('logical external NONE uses one existing PCM target and never requires glob
  }
 });
 
-test('logical output UI exposes live external clear only and revalidates confirmation',()=>{
+test('logical output UI exposes live definitions and external clear; physical edits revalidate confirmation',()=>{
  const ui=read('web/approved-native-bridge.js').split('function renderLogicalOutputs(')[1].split('function settleIoDefaults(')[0];
  assert.match(ui,/operation==="CLEAR"&&[\s\S]*?r\.role==="EXTERNAL"/);
  assert.match(ui,/channel\.disabled=pending/);
  assert.match(ui,/buttons\.CLEAR\.disabled=pending\|\|\(!muted\(next\)&&!externalClear\(next,"CLEAR"\)\)/);
- assert.match(ui,/\(muted\(hardware\)\|\|externalClear\(hardware,operation\)\)/);
+ assert.match(ui,/\(definitionOnly\(operation\)\|\|muted\(hardware\)\|\|externalClear\(hardware,operation\)\|\|localExternal\(hardware,operation\)\)/);
+ assert.match(ui,/buttons\.RENAME\.disabled=pending\|\|!p/);
+ assert.match(ui,/buttons\.BIND\.disabled=locked\("BIND"\)/);
  assert.match(ui,/if\(before!==draft\(\)\|\|!current\(\)\)return/);
  assert.match(ui,/disconnect\?"Clear output":"Apply output"/);
 });
@@ -1233,11 +1237,20 @@ test('native console projection does not query a held driver',()=>{
 });
 
 
-test('detached isolated Apply can adopt only a fresh generation under both render permits',()=>{
+test('detached isolated Apply settles a proven same-instance park or fresh generation under both render permits',()=>{
  const proxy=read('src/RuntimeVst3GraphProcessor.h');
  const detached=proxy.split('FreshState captureDetachedState(')[1].split('bool needsReprepare()')[0];
  assert.match(detached,/if\(ordinaryRecovery\|\|latencyFromCheckpoint_\|\|!active_->ready\(\)\)/);
- assert.match(detached,/serviceRecovery\(\);\s*if\(offeredToAudio_&&\(!latencyReprepare_\.load\(std::memory_order_acquire\)\|\|\s*latencyFromCheckpoint_\|\|!active_->ready\(\)\)\)\{\s*adoptOfferedAtExclusiveBoundary\(\);\s*serviceRecovery\(\);/);
+ assert.match(detached,/serviceRecovery\(\);[\s\S]*?\(void\)host_\.resumeParkedTimeline\(\);\s*if\(offeredToAudio_&&\(!latencyReprepare_\.load\(std::memory_order_acquire\)\|\|\s*latencyFromCheckpoint_\|\|!active_->ready\(\)\)\)\{\s*adoptOfferedAtExclusiveBoundary\(\);\s*serviceRecovery\(\);/);
+ const mailbox=read('engine/core/RuntimeFxMailbox.h');
+ const resume=mailbox.split('bool resumeParkedTimeline()')[1].split('bool interruptTimeline()')[0];
+ assert.match(resume,/fault\(\)!=Fault::missedDeadline/);
+ assert.match(resume,/Mailbox::phaseOf\(ticket\)!=Mailbox::parked\|\|mailbox_->revoked\(\)/);
+ assert.match(resume,/state==Mailbox::failed\|\|state==Mailbox::processing/);
+ assert.match(resume,/finiteStereo/);
+ assert.match(resume,/sequence_=1;warmupRemaining_=warmupBlocks\(\)/);
+ assert.doesNotMatch(resume,/historyValid_=false|vendorDryDelay_\.prepare|workerCursor=/);
+ assert.match(resume,/Mailbox::withPhase\(ticket,Mailbox::synchronized\)/);
  assert.match(detached,/if\(latencyFromCheckpoint_\|\|!active_->ready\(\)\)\s*return captureDetachedCandidate\(out\)/);
  const candidate=proxy.split('FreshState captureDetachedCandidate(')[1].split('void discardLatencyCandidate()')[0];
  assert.match(candidate,/latencyReplacementRequired\(\)/);
@@ -1318,7 +1331,7 @@ test('same verified device format change stages retained FX through existing own
  assert.match(wasapi,/pendingLiveApplyLease_\.emplace\(std::move\(applying\)\)/);
  assert.doesNotMatch(wasapi,/openSelectedAudioDevice|closeAudioDevice|createPluginInstance/);
  const panel=main.split('void showAsioControlPanel(')[1].split('void chooseStudioBackup()')[0];
- assert.match(panel,/if\(sameDriver&&LiveAudioEngine::qualifiedRuntimeVst3Enabled\(\)\)/);
+ assert.match(panel,/if\(sameDriver&&LiveAudioEngine::runtimeVst3IsolationRequired\(\)\)/);
  assert.match(panel,/finishPanel\(failure.isEmpty\(\)&&ownsBinding,ownsBinding\)/);
  assert.match(panel,/pendingLiveApplyLease_\.emplace\(std::move\(lease\)\)/);
  assert.match(panel,/retokenOfflineSecondaryIntent\(intent,streamEpoch,epoch\)/);
@@ -1372,4 +1385,94 @@ test('live-safe complete session snapshot does not mute or take a render permit'
  assert.match(cap,/supportsLiveStateSnapshot\(\)&&!fx\.processFaulted\(\)/);
  assert.match(save,/automatic&&!shutdownCheckpoint&&!engine_\.allOutputsDisarmed\(\)&&!save\.liveCapture/);
  assert.match(main,/const bool liveFullCheckpoint=checkpointReady&&!engine_\.allOutputsDisarmed\(\)&&\s*engine_\.canCaptureLiveMixerSession\(\)/);
+});
+
+
+test('legacy CH1 and native external FX reject nonfinite PCM locally',()=>{
+ const legacy=engine.split('static void renderOriginalChannelOneGraph')[1].split('struct LegacyChannelOneLease')[0];
+ assert.match(legacy,/dspOk=armix::rt::finiteStereo\(left,right,frames\)/);
+ assert.match(legacy,/if\(!dspOk\)[\s\S]*?slot\.processFault->store\(true/);
+ assert.match(legacy,/if\(faultDry\)[\s\S]*?continue; \/\/ remaining healthy serial FX still run/);
+ const native=read('engine/core/LiveChannelFxGraph.h');
+ assert.match(native,/!armix::rt::finiteStereo\(left,right,samples\)/);
+ assert.doesNotMatch(legacy,/setOutputMuted|setMonitorEnabled|Thread::sleep/);
+});
+
+test('isolated worker restart circuit and UI fault evidence stay owner-local',()=>{
+ const proxy=read('src/RuntimeVst3GraphProcessor.h');
+ const recovery=proxy.split('void serviceRecovery()')[1].split('bool latencyReplacementRequired()')[0];
+ assert.match(recovery,/proven==workerGeneration_\.load\(std::memory_order_acquire\)/);
+ assert.match(recovery,/recoveryBudget_\.verifiedWet\(\)/);
+ assert.match(proxy,/unprovenGeneration_&&rendered\.result==Host::Result::wet/);
+ assert.doesNotMatch(recovery,/recoveryBudget_\.adopted/);
+ assert.match(recovery,/!recoveryBudget_\.tryLaunch\(\)/);
+ assert.match(proxy,/latencyFromCheckpoint_&&!recoveryBudget_\.tryLaunch\(\)/);
+ const lab=read('src/LiveDryRoutingLab.h');
+ assert.doesNotMatch(lab,/runtimeFaulted\|\|isolated->runtimeUnavailableForControl\(\)/);
+ assert.match(lab,/runtimeFaulted\|\|fault==Fault::workerFailure\|\|fault==Fault::invalidPcm\|\|exhausted/);
+ assert.match(lab,/"runtimeRecovering",isolated->runtimeUnavailableForControl\(\)&&!runtimeFaulted/);
+ assert.match(lab,/"editorFaulted",isolated->editorFaultedForControl\(\)/);
+ assert.match(lab,/workerRecoveryExhausted/);
+ assert.doesNotMatch(recovery,/setOutputMuted|setMonitorEnabled|Thread::sleep/);
+});
+
+// Definition edits must not enter hardware or render admission.
+test('logical output definitions precede mute and device inventory and preserve graph',()=>{
+ const engine=read('src/LiveAudioEngine.h');
+ const lab=read('src/LiveDryRoutingLab.h');
+ const host=engine.split('NativeBusResult editNativeLogicalOutput(')[1].split('NativeBusResult editNativeLogicalInput(')[0];
+ const definition=host.indexOf('editNativeLogicalOutputDefinition(');
+ assert.ok(definition>=0&&definition<host.indexOf('if(!disarmed&&!local)')&&definition<host.indexOf('JuceActivePortSnapshot'));
+ const path=lab.split('NativeBusResult editNativeLogicalOutputDefinition(')[1].split('NativeBusResult clearExternalLogicalOutput(')[0];
+ assert.match(path,/P\.editDefinition|P::editDefinition/);
+ assert.match(path,/\+\+logicalOutputRevision_/);
+ assert.doesNotMatch(path,/nativePublisher_\.commit|setExternalOutput\(|setOutputMuted\(|JuceActivePortSnapshot|RealtimeRenderPermit|sleep\(/);
+});
+
+test('external logical target batches reuse existing PCM without reauthorizing unrelated routes',()=>{
+ const lab=read('src/LiveDryRoutingLab.h');
+ const method=lab.split('NativeBusResult editNativeLogicalOutput(')[1].split('NativeBusResult setNativePrimaryOutput(')[0];
+ const local=method.split('if(local){')[1].split('}else if(graphChanged){')[0];
+ assert.match(local,/auto amended=externalOutputAssignments_/);
+ assert.match(local,/std::erase\(verified,target.value\)/);
+ assert.match(local,/canRestoreExternalOutput/);
+ assert.match(local,/nativePublisher_\.setExternalOutputs\(ep,rev,targets,pins.outputCount\)/);
+ assert.doesNotMatch(local,/nativePublisher_\.commit|reuseRevision|setOutputMuted|sleep\(/);
+ assert.match(method,/\(!outputsDisarmed&&!local\)/);
+ const eligible=lab.split('bool localLogicalOutputEdit(')[1].split('NativeBusResult editNativeLogicalOutput(')[0];
+ assert.match(eligible,/ref.port==edit.port&&ref.role!=Role::external/);
+ const host=engine.split('NativeBusResult editNativeLogicalOutput(')[1].split('NativeBusResult editNativeLogicalInput(')[0];
+ assert.match(host,/if\(driverReadbackBlocked_\|\|deviceManager_/);
+ assert.match(host,/nativeBusPatchAwaitingCallback\(\)/);
+});
+
+test('input definitions and external local unbind never depend on driver or render admission',()=>{
+ const lab=read('src/LiveDryRoutingLab.h');
+ const definition=lab.split('NativeBusResult editNativeLogicalInputDefinition(')[1].split('NativeBusResult editNativeLogicalInput(')[0];
+ const unbind=lab.split('NativeBusResult unbindLocalLogicalOutput(')[1].split('bool localLogicalOutputEdit(')[0];
+ assert.match(definition,/P::editDefinition\(registry,edit\)/);
+ assert.match(unbind,/targets.push_back\(\{target,-1,-1\}\)/);
+ assert.match(unbind,/nativePublisher_\.setExternalOutputs\(ep,rev,targets/);
+ for(const body of [definition,unbind])assert.doesNotMatch(body,/JuceActivePortSnapshot|nativePublisher_\.commit|setOutputMuted|RealtimeRenderPermit|sleep\(/);
+ const input=main.split('if(action=="routingLogicalInputEdit")').at(-1).split('if(action=="routingLogicalOutputEdit")')[0];
+ assert.match(input,/if\(P::definitionOnly\(edit.operation\)\)[\s\S]*?editNativeLogicalInputDefinition[\s\S]*?else result=withNativeTopologyContinuity/);
+ const output=engine.split('NativeBusResult editNativeLogicalOutput(')[1].split('NativeBusResult editNativeLogicalInputDefinition(')[0];
+ assert.ok(output.indexOf('unbindLocalLogicalOutput(')<output.indexOf('JuceActivePortSnapshot'));
+ const direct=engine.split('juce::String setPhysicalExternalOutput(')[1].split('juce::String repatchDryRoutingLabChannel(')[0];
+ assert.ok(direct.indexOf('confirmed,nullptr')<direct.indexOf('driverReadbackBlocked_'));
+});
+
+test('external batch writer validates all targets and audio adopts only a complete generation without waiting',()=>{
+ const block=read('engine/core/DynamicPreparedMixerBlock.h');
+ const writer=block.split('bool setExternalOutputs(')[1].split('void snapshotExternalTargets(')[0];
+ assert.ok(writer.indexOf('indices[count++]=it->second')<writer.indexOf('externalSequence_->store(sequence+1'));
+ assert.ok(writer.indexOf('externalSequence_->store(sequence+1')<writer.indexOf('externalTargets_[indices[i]].store'));
+ assert.ok(writer.indexOf('externalTargets_[indices[i]].store')<writer.indexOf('externalSequence_->store(sequence+2'));
+ const audio=block.split('void snapshotExternalTargets()')[1].split('std::pair<int,int> externalOutput(')[0];
+ assert.match(audio,/if\(\(first&1u\)\|\|first==externalBlockSequence_\)return/);
+ assert.match(audio,/if\(first!=externalSequence_->load\(std::memory_order_acquire\)\)return/);
+ assert.match(audio,/externalBlockTargets_\.swap\(externalStagedTargets_\)/);
+ assert.doesNotMatch(audio,/while\s*\(|sleep\(|lock_guard|new\s|resize\(/);
+ assert.match(block,/externalBlockTargets_\[i\]=old.externalBlockTargets_\[j\]/);
+ assert.match(block,/snapshotExternalTargets\(\); \/\/ also supplies coherent retirement evidence/);
 });

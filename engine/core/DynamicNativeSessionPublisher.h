@@ -54,7 +54,7 @@ public:
     // CONTROL-only complete external destination set for an unpublished
     // graph. Caller attests physical identity and exclusive MAIN/MONITOR
     // ownership. These values are callback ordinals, never saved pin IDs.
-    struct InitialExternalTarget final {ChannelId channel{};int left=-1,right=-1;};
+    using InitialExternalTarget=DynamicPreparedMixerBlock::ExternalTarget;
     struct InitialExternalPlan final {
         int outputCount=0;
         std::span<const int> reserved; // MAIN/MONITOR callback ordinals
@@ -578,6 +578,7 @@ public:
                 // The installed external destinations cannot retain an
                 // APPLIED readback from a previous, now invalid input map.
                 snap->prepared->graph->invalidateAppliedExternalOutputs();
+                snap->prepared->graph->invalidateAppliedPhysicalSources();
                 clearOutputs();return false;
             }
             physical=virtualFrame.pointers.data();
@@ -592,8 +593,10 @@ public:
             // A real, current-epoch callback with a changed input count or
             // unsafe quantum must not retain last block's EXTERNAL LIVE
             // readback after every hardware buffer was silenced.
-            if(snap && snap->prepared)
+            if(snap && snap->prepared){
                 snap->prepared->graph->invalidateAppliedExternalOutputs();
+                snap->prepared->graph->invalidateAppliedPhysicalSources();
+            }
             clearOutputs();return false;
         }
         if(!snap->prepared->adopted.load(std::memory_order_acquire)){
@@ -648,6 +651,7 @@ public:
             // The approved GUI will report PENDING until a later successful
             // PCM callback re-publishes APPLIED on the same ChannelId graph.
             snap->prepared->graph->invalidateAppliedExternalOutputs();
+            snap->prepared->graph->invalidateAppliedPhysicalSources();
             clearOutputs();
         }
         if(ok&&renderedRevision)*renderedRevision=snap->graphRevision;
@@ -698,6 +702,13 @@ public:
                 return active.graph->setExternalOutput(id,left,right,outputCount);
             });
     }
+    // One accepted graph, all target validations before publication.
+    bool setExternalOutputs(std::uint64_t epoch,std::uint64_t revision,
+                            std::span<const InitialExternalTarget> targets,int outputCount) noexcept {
+        return publisher_.updateActiveControl(epoch,revision,[&](Prepared& active) noexcept{
+            return active.graph->setExternalOutputs(targets,outputCount);
+        });
+    }
     std::pair<int,int> externalOutput(std::uint64_t epoch,
                 std::uint64_t revision,ChannelId id) const noexcept {
         const auto* p=publisher_.controlPrepared(epoch,revision);
@@ -739,14 +750,17 @@ public:
     bool setPhysicalSource(std::uint64_t epoch,std::uint64_t revision,
                            ChannelId id,int inputL,int inputR,bool stereo,
                            std::uint64_t* ticket=nullptr) noexcept {
+        const DynamicSourcePatch patch{id,inputL,inputR,stereo};
+        return setPhysicalSources(epoch,revision,{&patch,1},ticket);
+    }
+    bool setPhysicalSources(std::uint64_t epoch,std::uint64_t revision,
+                            std::span<const DynamicSourcePatch> patches,
+                            std::uint64_t* ticket=nullptr) noexcept {
         return publisher_.updateActiveControl(epoch,revision,
             [&](Prepared& active) noexcept {
-                // An installed qualified virtual namespace must never accept
-                // an ordinal-only live switch. That would bypass DeviceKey
-                // and physical pin attestation. Recompile/publish the full
-                // detached map+graph on CONTROL instead.
-                if(active.inputMap)return false;
-                return active.graph->setPhysicalSource(id,inputL,inputR,stereo,ticket);
+                // A qualified virtual namespace needs DeviceKey attestation
+                // through the prepared map, never ordinal-only retargeting.
+                return !active.inputMap&&active.graph->setPhysicalSources(patches,ticket);
             });
     }
     bool setChannelMix(std::uint64_t epoch,std::uint64_t revision,

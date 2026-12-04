@@ -3,6 +3,8 @@
 #undef NDEBUG
 #endif
 #include "RuntimeFxMailbox.h"
+#include "DynamicNativeSessionPublisher.h"
+#include "FxLifecyclePolicy.h"
 #include <cassert>
 #include <chrono>
 #include <iostream>
@@ -20,8 +22,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
-using Box=armix::vst::RuntimeFxMailbox<64>;
-using Host=armix::vst::RuntimeFxHost<64>;
+using Box=armix::vst::RuntimeFxMailbox<512>;
+using Host=armix::vst::RuntimeFxHost<512>;
 using namespace std::chrono_literals;
 
 struct Shared final { Box box;std::atomic<std::uint32_t> release{0}; };
@@ -99,8 +101,181 @@ static void workerReceiptEpoch(){
     assert(fallback.result==Host::Result::fallback&&fallback.workerToken==0);
     std::cout<<"WORKER_RECEIPT_EPOCH_PASS\n";
 }
+
+// Integrated graph + real child process. Deliberately control worker receipts
+// outside the measured callback; this is a fault/PCM oracle, NOT device FAT.
+static void integratedLiveMixer() {
+    using namespace armix::mixer;
+    using Clock=std::chrono::steady_clock;
+    constexpr int blocks=1040,restartBlock=1024;
+    constexpr std::uint64_t epoch=1978;
+    for(const int q:{32,64,128,256,512}){
+        Child hung("hang");
+        std::unique_ptr<Child> replacement; // outlives graph/host
+        struct Fx {
+            Host host;
+            ChannelId id;
+            int calls=0;
+            Host::Receipt receipt{Host::Result::priming,false};
+            Fx(Box& box,int frames,ChannelId channel)
+                :host(box,static_cast<std::uint32_t>(frames),Host::Fallback::alignedDry),id(channel){}
+        };
+        DynamicChannelRoster roster;
+        std::array<ChannelEdit,4> create{};
+        for(int i=0;i<4;++i){
+            auto& e=create[i];e.kind=ChannelEdit::Kind::add;e.position=i;
+            e.role=i<2?ChannelRole::input:i==2?ChannelRole::main:ChannelRole::monitor;
+            e.format=ProcessingFormat::stereo;e.text=i==0?"Dry":i==1?"Worker":"Sink";
+            e.connectMainOnCreate=false;
+        }
+        const auto made=roster.edit(0,create);assert(made.ok());
+        const auto dry=made.createdIds[0],vendor=made.createdIds[1],main=made.createdIds[2],monitor=made.createdIds[3];
+        const auto send=[](ChannelId from,ChannelId to){
+            ChannelEdit e;e.kind=ChannelEdit::Kind::addSendReference;e.id=from;e.target=to;e.value=1.f;return e;
+        };
+        assert(roster.edit(1,std::array{send(dry,main),send(vendor,main),send(dry,monitor)}).ok());
+        auto fx=std::make_shared<Fx>(*hung.box,q,vendor);
+        DynamicNativeSessionPublisher pub{MainLatencyPolicy::independentChannels};
+        DynamicGraphRequest req;req.physicalInputs=4;req.maxFrames=q;
+        req.monitorLatencyPolicy=MonitorLatencyPolicy::independent;
+        req.sources={{dry,0,1,true},{vendor,2,3,true}};
+        DynamicNativeSessionPublisher::FxPlan plan;
+        plan.owner=fx;plan.context=fx.get();plan.deviceEpoch=epoch;plan.graphRevision=1;
+        plan.latency=+[](void* p,ChannelId id) noexcept {
+            auto& f=*static_cast<Fx*>(p);return id==f.id?static_cast<int>(f.host.latencySamples()):0;
+        };
+        plan.render=+[](void* p,ChannelId id,float* l,float* r,int n) noexcept {
+            auto& f=*static_cast<Fx*>(p);
+            if(id==f.id){++f.calls;f.receipt=f.host.render(l,r,static_cast<std::uint32_t>(n));}
+        };
+        assert(pub.commit(roster,req,0,epoch,epoch,true,plan).ok());
+        const auto summary=pub.latencyPlanSummary(epoch,1);
+        assert(summary.valid&&summary.mainEarliestSamples==0&&summary.alignedSamples==q);
+        assert(pub.setExternalOutput(epoch,1,vendor,2,3,8));
+        assert(pub.setExternalOutput(epoch,1,dry,4,5,8));
+        std::array<std::array<float,512>,4> in{};
+        std::array<std::array<float,512>,8> out{};
+        std::array<float,512> previousL{},previousR{};
+        std::array<double,blocks> timings{};
+        std::array<const float*,4> pins{};
+        std::array<float*,8> outputs{};
+        DynamicProgrammeBlock stream;stream.requested=dry;
+        unsigned misses=0,wet=0,fallback=0,priming=0,restarts=0;
+        int captureFade=0,monitorFade=0,externalFade=64,dryExternalFade=64;
+        // No worker start, wait, kill, clock or graph preparation inside FX dispatch.
+        const auto equal=[](float a,float b){assert(std::abs(a-b)<1.e-6f);};
+        for(int block=0;block<blocks;++block){
+            if(block==restartBlock){
+                replacement=std::make_unique<Child>("gain");
+                assert(fx->host.replaceFaultedMailbox(*replacement->box));
+                hung.killWorker();++restarts;
+            }
+            const bool missing=block==2;
+            for(int i=0;i<4;++i)pins[i]=in[i].data();
+            for(int i=0;i<8;++i){outputs[i]=out[i].data();out[i].fill(-99.f);}
+            if(missing){pins[3]=nullptr;outputs[3]=nullptr;outputs[7]=nullptr;
+                captureFade=64;monitorFade=64;externalFade=64;}
+            // Independent dry impulse at sample zero of EVERY callback:
+            // it must never be delayed by the worker or by another sink.
+            for(int i=0;i<q;++i){
+                in[0][i]=i==0?.125f:.0625f;in[1][i]=i==0?-.125f:-.0625f;
+                in[2][i]=.25f+static_cast<float>(block%4)/32.f;
+                in[3][i]=-.125f;
+            }
+            if(block==5)in[2][q/2]=std::bit_cast<float>(0x7fc00000u);
+            assert(stream.begin(epoch,q));
+            std::uint64_t revision=0;
+            const auto start=Clock::now();
+            const bool ok=pub.render(epoch,pins.data(),4,outputs[0],outputs[1],q,false,
+                [](ChannelId,float*,float*,int) noexcept{},
+                missing?nullptr:outputs[6],missing?nullptr:outputs[7],{},{},{},
+                outputs.data(),8,{},0,&revision,nullptr,missing,nullptr,0,stream.slice());
+            const auto elapsed=std::chrono::duration<double,std::micro>(Clock::now()-start).count();
+            timings[block]=elapsed;if(elapsed>q*1000000./48000.)++misses;
+            assert(ok&&revision==1&&fx->calls==block+1);
+            assert(stream.append(0,q,epoch,revision)&&stream.finish(epoch));
+            const auto wanted=block==0?Host::Result::priming:
+                block>restartBlock?Host::Result::wet:Host::Result::fallback;
+            assert(fx->receipt.result==wanted);
+            if(wanted==Host::Result::wet)++wet;
+            else if(wanted==Host::Result::fallback)++fallback;
+            else ++priming;
+            for(int i=0;i<q;++i){
+                const float dl=in[0][i],dr=in[1][i];
+                const float vl=previousL[i]*(wanted==Host::Result::wet?2.f:1.f);
+                const float vr=previousR[i]*(wanted==Host::Result::wet?3.f:1.f);
+                equal(out[0][i],dl+vl);equal(out[1][i],dr+vr);
+                equal(stream.pcm()[0][i],dl);equal(stream.pcm()[1][i],dr);
+                const float dryGain=dryExternalFade?static_cast<float>(65-dryExternalFade--)/64:1.f;
+                equal(out[4][i],dl*dryGain);equal(out[5][i],dr*dryGain);
+                if(missing){equal(out[2][i],0.f);equal(out[6][i],0.f);}
+                else{
+                    const float eg=externalFade?static_cast<float>(65-externalFade--)/64:1.f;
+                    const float mg=monitorFade?static_cast<float>(65-monitorFade--)/64:1.f;
+                    equal(out[2][i],vl*eg);equal(out[3][i],vr*eg);
+                    equal(out[6][i],dl*mg);equal(out[7][i],dr*mg);
+                }
+                const float cg=missing?0.f:captureFade?static_cast<float>(65-captureFade--)/64:1.f;
+                previousL[i]=(missing||(block==5&&i==q/2)?0.f:in[2][i])*cg;
+                previousR[i]=missing?0.f:in[3][i]*cg;
+            }
+            if(missing)assert(pub.appliedExternalOutput(epoch,1,vendor).first==-1);
+            if(!dryExternalFade)assert(pub.appliedExternalOutput(epoch,1,dry).first==4);
+            if(block==0)await(*hung.box,Box::processing);
+            if(block==1)assert(fx->host.fault()==Host::Fault::missedDeadline);
+            if(block>=restartBlock)await(*replacement->box,Box::ready);
+        }
+        assert(priming==1&&restarts==1&&wet==blocks-restartBlock-1&&
+               fallback==restartBlock&&fx->host.fault()==Host::Fault::none);
+        std::sort(timings.begin(),timings.end());
+        std::cout<<"INTEGRATED_LIVE_MIXER_PASS q="<<q<<" callbacks="<<blocks
+                 <<" dry_samples=0 worker_samples="<<q<<" pcm_mismatches=0"
+                 <<" priming="<<priming<<" fallback="<<fallback<<" wet="<<wet
+                 <<" worker_replacements="<<restarts<<" p99_us="<<timings[(blocks*99+99)/100-1]
+                 <<" max_us="<<timings.back()<<" synthetic_budget_overruns="<<misses<<"\n";
+    }
+}
+
 int main(int argc,char** argv){
     workerReceiptEpoch();
+    {
+        armix::vst::RuntimeFxRecoveryBudget budget;
+        for(unsigned i=0;i<budget.maxAttempts;++i)assert(budget.tryLaunch());
+        assert(budget.exhausted());
+        for(int i=0;i<1000;++i)assert(!budget.tryLaunch());
+        budget.verifiedWet();assert(!budget.exhausted()&&budget.tryLaunch());
+        // Flapping worker: even a valid wet receipt per generation cannot
+        // erase the independent rolling launch limit. No wall-clock sleeps.
+        using Budget=armix::vst::RuntimeFxRecoveryBudget;
+        const Budget::Clock::time_point start{};
+        Budget flapping;
+        for(unsigned i=0;i<Budget::maxLaunchesPerWindow;++i){
+            assert(flapping.tryLaunch(start+std::chrono::seconds(2*i)));
+            flapping.verifiedWet();
+        }
+        auto migrated=flapping; // same logical insert after internal PDC migration
+        assert(!migrated.tryLaunch(start+std::chrono::seconds(24)));
+        assert(migrated.exhausted());
+        migrated.verifiedWet();
+        assert(!migrated.tryLaunch(start+std::chrono::hours(1)));
+        Budget spaced=flapping;
+        assert(spaced.tryLaunch(start+Budget::launchWindow));
+        spaced.verifiedWet();
+        assert(spaced.tryLaunch(start+Budget::launchWindow+std::chrono::seconds(2)));
+        spaced.verifiedWet();
+        assert(!spaced.tryLaunch(start+Budget::launchWindow+std::chrono::seconds(3)));
+        assert(spaced.exhausted());
+        Budget manualReplacement;
+        assert(manualReplacement.tryLaunch(start));
+        float l[]{0.f,0.25f},r[]{-0.f,std::numeric_limits<float>::denorm_min()};
+        assert(armix::rt::finiteStereo(l,r,2));
+        l[1]=std::bit_cast<float>(0x7fc00000u);
+        assert(!armix::rt::finiteStereo(l,r,2));
+        l[1]=0.f;r[0]=std::bit_cast<float>(0x7f800000u);
+        assert(!armix::rt::finiteStereo(l,r,2));
+        r[0]=std::bit_cast<float>(0xff800000u);
+        assert(!armix::rt::finiteStereo(l,r,2));
+    }
 #if defined(_WIN32)
     if(argc==4&&std::string(argv[1])=="--worker") {
         auto mapping=OpenFileMappingA(FILE_MAP_ALL_ACCESS,FALSE,argv[2]);assert(mapping);
@@ -110,7 +285,46 @@ int main(int argc,char** argv){
 #else
     (void)argc;(void)argv;
 #endif
+    integratedLiveMixer();
     std::array<float,64> l{},r{};
+    {
+        // Two queued blocks are processed in source order. One missed
+        // output deadline does not revoke a healthy stateful worker.
+        Box box;Host host(box,64,Host::Fallback::alignedDry,0,Host::LatePolicy::preserveTimeline);
+        const auto render=[&](float v){l.fill(v);r.fill(-v);return host.render(l.data(),r.data(),64);};
+        assert(render(.125f).submitted);
+        auto missed=render(.25f);assert(missed.result==Host::Result::fallback&&missed.submitted);
+        exact(l,.125f);assert(host.fault()==Host::Fault::none);
+        int order=0;
+        const auto process=[&](float* a,float* b,std::uint32_t n){
+            assert(a[0]==(order++==0?.125f:.25f));
+            for(std::uint32_t i=0;i<n;++i){a[i]*=2;b[i]*=2;}
+        };
+        assert(box.tryProcess(process)&&box.tryProcess(process)&&order==2);
+        assert(render(.375f).result==Host::Result::wet);exact(l,.5f);exact(r,-.5f);
+        // A full backlog cannot preserve every future input. Revoke only
+        // this timeline, never steal worker slots or return stale PCM.
+        assert(render(.5f).submitted);exact(l,.375f);
+        assert(!render(.625f).submitted);exact(l,.5f);
+        assert(host.fault()==Host::Fault::missedDeadline);
+        // The exact worker returns, parks before any further vendor entry,
+        // and the same mailbox resumes. Dry history continues throughout.
+        assert(!box.tryProcess(process));
+        const auto oldTicket=box.resync.load();
+        assert(box.resyncPhase()==Box::parked);
+        auto resync=render(.75f);assert(resync.submitted&&host.fault()==Host::Fault::none);
+        exact(l,.625f);assert(box.resyncPhase()==Box::synchronized);
+        assert(box.tryProcess([](float* a,float* b,std::uint32_t n){for(std::uint32_t i=0;i<n;++i){a[i]*=2;b[i]*=2;}}));
+        assert(render(.125f).result==Host::Result::wet);exact(l,1.5f);
+        assert(render(.25f).submitted);assert(!render(.375f).submitted);
+        assert(box.resyncPhase()==Box::parkRequested);
+        const auto nextTicket=box.resync.load();
+        assert(!box.failParkRequest(Box::withPhase(oldTicket,Box::parkRequested)));
+        assert(box.resync.load()==nextTicket); // ABA watchdog cannot revoke a new gap
+        assert(!box.tryProcess(process));assert(box.resyncPhase()==Box::parked);
+        assert(render(.5f).submitted&&host.fault()==Host::Fault::none);exact(l,.375f);
+        std::cout<<"TRANSIENT_LATE_RECEIPT_ORDERED_RECOVERY_AND_LOCAL_BACKLOG_PASS\n";
+    }
     {
         // A vendor notification in the DSP call must never publish READY.
         // The following queued callback must not enter vendor code either.
@@ -241,6 +455,31 @@ int main(int argc,char** argv){
         Adapter smaller(16);
         assert(!smaller.render(l.data(),r.data(),17,[](float*,float*) noexcept {assert(false);}));
         std::cout<<"VARIABLE_CALLBACK_CONSTANT_PDC_AND_RECOVERY_PASS\n";
+    }
+    {
+        // Production serial policy starts from the same silence-policy
+        // proxy as a wet-only return, then prepares its dry path on CONTROL.
+        // An unsupported callback must not replay old dry vendor history.
+        Box box;
+        Host host(box,64,Host::Fallback::silence,96);
+        host.prepareAlignedDry();
+        for(int b=0;b<5;++b){
+            l.fill(.5f);r.fill(-.5f);
+            (void)host.render(l.data(),r.data(),64);
+        }
+        exact(l,.5f);exact(r,-.5f);
+        assert(host.interruptTimeline());
+        for(std::uint32_t b=0;b<4;++b){
+            l.fill(.25f);r.fill(-.25f);
+            const auto receipt=host.render(l.data(),r.data(),64);
+            assert(!receipt.submitted);
+            for(std::uint32_t i=0;i<64;++i){
+                const auto expected=b*64+i<160?0.f:.25f;
+                assert(l[i]==expected&&r[i]==-expected);
+            }
+        }
+        assert(host.fault()==Host::Fault::interruptedQuantum);
+        std::cout<<"SERIAL_ALIGNED_DRY_REFILLS_WITHOUT_STALE_PCM_PASS\n";
     }
     {
         Child child("gain");Host host(*child.box,64,Host::Fallback::alignedDry);

@@ -131,6 +131,17 @@ struct LogicalInputProjection final {
         Registry::Format format=Registry::Format::mono;
         Registry::Binding binding;
     };
+    static constexpr bool definitionOnly(Operation op) noexcept {
+        return op==Operation::add||op==Operation::rename||op==Operation::remove;
+    }
+    static bool editDefinition(Registry& registry,const Edit& e){
+        switch(e.operation){
+            case Operation::add:return registry.add(e.port,e.name,e.format);
+            case Operation::rename:return registry.rename(e.port,e.name);
+            case Operation::remove:return registry.erase(e.port);
+            default:return false;
+        }
+    }
     // Prepare a complete candidate without changing the accepted document.
     static bool edit(MixerSessionDocument& doc,const Edit& e,
                      const Registry::Inventory& live,bool& graphChanged) {
@@ -141,9 +152,9 @@ struct LogicalInputProjection final {
             [&](const auto& r){return r.port==e.port;});
         bool rebuild=false;
         switch(e.operation){
-            case Operation::add: if(!registry.add(e.port,e.name,e.format))return false;break;
-            case Operation::rename: if(!registry.rename(e.port,e.name))return false;break;
-            case Operation::remove: if(!registry.erase(e.port))return false;break;
+            case Operation::add:
+            case Operation::rename:
+            case Operation::remove:if(!editDefinition(registry,e))return false;break;
             case Operation::bind:
                 if(!registry.bind(e.port,e.binding,live,live.epoch))return false;
                 rebuild=used;break;
@@ -244,6 +255,18 @@ struct LogicalOutputProjection final {
         std::string name;R::Binding binding;
         bool confirmed=false;
     };
+    // Pure definition changes never project physical destinations or touch PCM.
+    static constexpr bool definitionOnly(Operation op) noexcept {
+        return op==Operation::add||op==Operation::rename||op==Operation::remove;
+    }
+    static bool editDefinition(R& reg,const Edit& e){
+        switch(e.operation){
+            case Operation::add:return reg.add(e.port,e.name);
+            case Operation::rename:return reg.rename(e.port,e.name);
+            case Operation::remove:return reg.erase(e.port);
+            default:return false;
+        }
+    }
     // Stage a complete candidate. MAIN/MONITOR aliases describe only the
     // verified physical pair; changing that pair is a separate muted operation.
     static bool edit(MixerSessionDocument& doc,const Edit& e,const R::Inventory& live,bool& graphChanged){
@@ -253,9 +276,9 @@ struct LogicalOutputProjection final {
             [&](const auto& ref){return ref.port==e.port;});
         bool rebuild=false,check=false;
         switch(e.operation){
-            case Operation::add:if(!reg.add(e.port,e.name))return false;break;
-            case Operation::rename:if(!reg.rename(e.port,e.name))return false;break;
-            case Operation::remove:if(!reg.erase(e.port))return false;break;
+            case Operation::add:
+            case Operation::rename:
+            case Operation::remove:if(!editDefinition(reg,e))return false;break;
             case Operation::bind:{
                 if(!e.confirmed)return false;
                 std::vector<int> reserved(live.reserved.begin(),live.reserved.end());

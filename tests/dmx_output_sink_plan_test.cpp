@@ -28,5 +28,27 @@ int main(){
             assert(pins[0]==ml&&pins[1]==mr);}
     }
     assert(split==2);
+    using State=DmxOutputSinkPlan::MonitorBufferState;
+    float mainL{},mainR{},monitorL{},monitorR{};
+    float* outputs[]={&mainL,&mainR,&monitorL,&monitorR};
+    auto state=[&](P mon){return DmxOutputSinkPlan::monitorBuffers(
+        outputs,4,{0,1},mon,&mainL,&mainR);};
+    assert(state({2,3})==State::ready);
+    outputs[2]=nullptr;
+    assert(state({2,3})==State::missing);
+    outputs[3]=nullptr;
+    assert(state({2,3})==State::missing);
+    assert(state({0,3})==State::conflicting); // pin ownership even without PCM
+    assert(state({3,3})==State::conflicting);
+    assert(state({2,4})==State::conflicting);
+    outputs[3]=&mainR;
+    assert(state({2,3})==State::conflicting); // surviving pin aliases MAIN
+    outputs[2]=outputs[3]=&monitorL;
+    assert(state({2,3})==State::conflicting);
+    outputs[3]=&monitorR;
+    assert(state({2,3})==State::ready);
+    assert(DmxOutputSinkPlan::monitorBuffers(outputs+2,2,{-1,-1},{0,1},
+        &mainL,&mainR)==State::ready); // split MAIN uses separate scratch
+
     std::printf("DMX_SINK_PLAN_PASS %zu cases, %zu valid, %zu exclusive split maps\n",total,valid,split);
 }

@@ -2138,16 +2138,17 @@
     if(!requestNativeReceivingStrip(false,"GROUP",ids))nativeToast("Group creation unavailable · wait for accepted mixer");
   }
   let pendingFxInsert=null,fxRequestSerial=0,nativeCatalog=new Map();
-  let pendingFxEditorAck=null,fxEditorSerial=0; // HWND feedback, never PCM owner
+  const pendingFxEditors=new Map(); // requestId -> exact HWND navigation owner, never PCM
+  let fxEditorSerial=0;
   // Intentional rack edits retire affected slot-relative HWND requests.
   // Late ACKs/timeouts for the deliberately closed editor are obsolete, not
   // a new editor failure. Other racks retain their exact ACK/retry contract.
   function retirePendingRackEditor(channelIds=null){
-    const pending=pendingFxEditorAck;
-    if(!pending)return;
-    if(channelIds===null||(pending.authority==="CHANNEL_ID"&&
-       channelIds.some(id=>String(id)===String(pending.lease?.channelId))))
-      pendingFxEditorAck=null;
+    for(const [key,pending] of pendingFxEditors){
+      if(channelIds===null||(pending.authority==="CHANNEL_ID"&&
+         channelIds.some(id=>String(id)===String(pending.lease?.channelId))))
+        pendingFxEditors.delete(key);
+    }
   }
   // One pending M4 insert is owned by the bridge until ACK AND independent
   // accepted Console-v6 snapshot. A stale/superseded ACK can never open HWND.
@@ -2181,15 +2182,17 @@
   // The publisher's accepted lease is checked again BEFORE calling this.
   function dispatchPhysicalFxEditor(plan,lease,authority,retried=false){
     const requestId="fx-editor-"+(++fxEditorSerial);
-    pendingFxEditorAck={requestId,authority,lease,retried,
-      recenter:plan.payload.recenter===true};
+    for(const [key,p] of pendingFxEditors)
+      if(p.authority===authority&&p.lease.instanceId===lease.instanceId)pendingFxEditors.delete(key);
+    const pending={requestId,authority,lease,retried,recenter:plan.payload.recenter===true};
+    pendingFxEditors.set(requestId,pending);
     backend.emitEvent("arMixAction",{action:plan.action,requestId,...plan.payload});
     window.setTimeout(()=>{
-      if(pendingFxEditorAck?.requestId!==requestId||pendingFxEditorAck.retryScheduled)return;
-      if(retryPhysicalFxEditor(pendingFxEditorAck))return;
-      pendingFxEditorAck=null;
-      nativeToast("FX editor unavailable · request timed out");
-    },8000);
+      if(pendingFxEditors.get(requestId)!==pending||pending.retryScheduled)return;
+      if(retryPhysicalFxEditor(pending))return;
+      pendingFxEditors.delete(requestId);
+      status("FX editor request pending or timed out · "+lease.instanceId);
+    },20000);
   }
   function retryPhysicalFxEditor(pending){
     if(!pending||pending.authority!=="CHANNEL_ID"||pending.retried||pending.retryScheduled)
@@ -2201,7 +2204,7 @@
     pending.retryScheduled=true;
     controller?.subscribe(); // only independent accepted readback may refresh this click
     window.setTimeout(()=>{
-      if(pendingFxEditorAck!==pending)return; // newer click wins
+      if(pendingFxEditors.get(pending.requestId)!==pending)return; // same-owner newer click wins
       const current=controller?.state()?.current;
       const fresh=!logicalView&&fxRackVM.refreshEditorNavigationLease(current,pending.lease,{
         hardwareConfiguration:protocol.nativeHardwareConfiguration(current?.device)});
@@ -2211,8 +2214,8 @@
         dispatchPhysicalFxEditor({...plan,payload:{...plan.payload,recenter:pending.recenter}},
           fresh,"CHANNEL_ID",true);
       }else{
-        pendingFxEditorAck=null;
-        nativeToast("FX editor unavailable · accepted instance changed");
+        pendingFxEditors.delete(pending.requestId);
+        status("FX editor request retired · accepted instance changed");
       }
     },160);
     return true;
@@ -3424,7 +3427,8 @@
     for(const p of data.ports){
       const refs=data.references.filter(r=>r.portId===p.id);
       port.append(new Option(p.name+" · "+p.format+" · "+refs.length+" used"+
-        (refs.some(r=>r.state==="NEEDS_REMAP")?" · Needs remap":""),p.id));
+        (refs.some(r=>r.state==="NEEDS_REMAP")?" · Needs remap":
+         refs.some(r=>r.state==="PENDING")?" · Switching input":""),p.id));
     }
     port.value=data.ports.some(p=>p.id===logicalIoPort)?logicalIoPort:"";
     const name=document.createElement("input");name.maxLength=48;name.placeholder="Logical input name";
@@ -3519,7 +3523,7 @@
     const summary=document.createElement("summary");summary.textContent="Session logical outputs";
     bindLogicalDisclosure(section,summary,logicalOutEditorOpen,open=>{logicalOutEditorOpen=open;});
     const hint=document.createElement("span");hint.className="armix-device-note";
-    hint.textContent="External assignments can be cleared live. Mute MAIN and STREAM for other changes; MAIN/MONITOR aliases must match their verified physical pair.";
+    hint.textContent="Edit port definitions and external destinations live, including shared ports. MAIN/MONITOR aliases must match verified physical outputs.";
     const port=document.createElement("select");port.setAttribute("aria-label","Logical output port");
     port.append(new Option("New logical output",""));
     for(const p of data.ports){
@@ -3549,19 +3553,29 @@
     const selected=()=>data.ports.find(p=>p.id===port.value);
     const used=()=>data.references.some(r=>r.portId===port.value);
     const muted=snapshot=>snapshot.raw?.operatorOutputMuted===true&&snapshot.device?.outputArmed===false&&snapshot.raw?.physicalBusSecondaryArmed===false;
+    const definitionOnly=operation=>["ADD","RENAME","REMOVE"].includes(operation);
     const externalClear=(snapshot,operation)=>operation==="CLEAR"&&
       snapshot.raw?.logicalOutputRegistry?.references?.some(r=>r.channelId===channel.value&&r.role==="EXTERNAL");
+    const localExternal=(snapshot,operation)=>{
+      if(operation==="ASSIGN")return (snapshot.graph?.channels||[]).some(c=>c.id===channel.value&&["INPUT","GROUP","FX_RETURN"].includes(c.role));
+      if(!["BIND","UNBIND"].includes(operation))return false;
+      const registry=snapshot.raw?.logicalOutputRegistry;
+      if(!registry?.ports?.some(p=>p.id===port.value)||!Array.isArray(registry.references))return false;
+      const refs=registry.references.filter(r=>r.portId===port.value);
+      return refs.every(r=>r.role==="EXTERNAL");
+    };
     const update=()=>{
-      const p=selected(),pending=busy||!!logicalIoPending,locked=pending||!muted(next);
-      for(const el of [port,name,pair])el.disabled=locked;
-      // A channel can be selected for a de-authorization even while armed.
+      const p=selected(),pending=busy||!!logicalIoPending;
+      const locked=op=>pending||(!muted(next)&&!localExternal(next,op));
+      for(const el of [port,name])el.disabled=pending;
       channel.disabled=pending;
-      buttons.ADD.disabled=locked||!!p||!name.value.trim();
-      buttons.RENAME.disabled=locked||!p||!name.value.trim();
-      buttons.REMOVE.disabled=locked||!p||used();
-      buttons.BIND.disabled=locked||!p||!pairs.some(q=>String(q.l.port)===pair.value);
-      buttons.UNBIND.disabled=locked||!p||!p.bound||data.references.some(r=>r.portId===p.id&&r.role!=="EXTERNAL");
-      buttons.ASSIGN.disabled=locked||!p||!channel.value;
+      pair.disabled=locked("BIND");
+      buttons.ADD.disabled=pending||!!p||!name.value.trim();
+      buttons.RENAME.disabled=pending||!p||!name.value.trim();
+      buttons.REMOVE.disabled=pending||!p||used();
+      buttons.BIND.disabled=locked("BIND")||!p||!pairs.some(q=>String(q.l.port)===pair.value);
+      buttons.UNBIND.disabled=locked("UNBIND")||!p||!p.bound||data.references.some(r=>r.portId===p.id&&r.role!=="EXTERNAL");
+      buttons.ASSIGN.disabled=locked("ASSIGN")||!p||!channel.value;
       buttons.CLEAR.disabled=pending||(!muted(next)&&!externalClear(next,"CLEAR"))||
         !data.references.some(r=>r.channelId===channel.value);
     };
@@ -3578,7 +3592,7 @@
          hardware.device.epoch===next.device.epoch&&hardware.hardwareConfiguration===next.hardwareConfiguration&&
          hardware.graph?.revision===model.revision&&hardware.graph?.rosterRevision===model.roster&&
          hardware.raw?.logicalOutputRegistry?.revision===data.revision&&
-         (muted(hardware)||externalClear(hardware,operation));
+         (definitionOnly(operation)||muted(hardware)||externalClear(hardware,operation)||localExternal(hardware,operation));
       if(buttons[operation].disabled||!current())return;
       const confirmed=["BIND","UNBIND","ASSIGN","CLEAR"].includes(operation);
       const draft=()=>JSON.stringify([port.value,channel.value,name.value,pair.value]);
@@ -3586,6 +3600,8 @@
       const disconnect=externalClear(hardware,operation);
       if(confirmed&&!await confirmIo("Logical output",disconnect?
         "Clear only the selected channel's external destination? MAIN and STREAM will continue.":
+        localExternal(hardware,operation)?
+        "Confirm the external output change for the selected channel or all channels assigned to this port? MAIN and STREAM remain unchanged.":
         "Confirm logical output change? Verify the exact hardware destination. MAIN and STREAM must remain muted.",
         disconnect?"Clear output":"Apply output"))return;
       if(before!==draft()||!current())return;
@@ -6174,7 +6190,7 @@
     activeNativeSource=null;nativeUiSourcePending=null;pendingSourceId=0;
     pendingOutputPatch=null;pendingNativeFxPowers.clear();pendingGlobalFx=null;
     pendingBusCreate=null;pendingTrackDelete=null;pendingFxInsert=null;
-    pendingFxEditorAck=null; // expire old native HWND on device owner change
+    pendingFxEditors.clear(); // expire old native HWND on device owner change
     startupWire=null;activeWireAttempt=null;pendingNativeGainIntent=false;nativeScalarRefreshPending=false;
     desiredNativeToggles.clear();
     latestInputGainDrafts.clear();latestLogicalInputGains.clear();latestLogicalSendGains.clear();
@@ -6623,18 +6639,15 @@
         if(confirmed?.operation==="SET_WIRE_GAIN"||independentConfirmed?.operation==="SET_WIRE_GAIN")
           paintSofGainReadback(next);
         const accepted=controller?.state()?.current;
-        if(fxRackVM.nativeEditorAckResult(pendingFxEditorAck,null,accepted,{
-          verifiedM4:m4Verified(accepted),offline:!!logicalView,
-          hardwareConfiguration:protocol.nativeHardwareConfiguration(accepted?.device)})==="STALE"){
-          const p=pendingFxEditorAck;
-          const fresh=p?.authority==="CHANNEL_ID"&&!logicalView&&
+        for(const [key,p] of pendingFxEditors){
+          if(fxRackVM.nativeEditorAckResult(p,null,accepted,{
+            verifiedM4:m4Verified(accepted),offline:!!logicalView,
+            hardwareConfiguration:protocol.nativeHardwareConfiguration(accepted?.device)})!=="STALE")continue;
+          const fresh=p.authority==="CHANNEL_ID"&&!logicalView&&
             fxRackVM.refreshEditorNavigationLease(accepted,p.lease,{
               hardwareConfiguration:protocol.nativeHardwareConfiguration(accepted?.device)});
           if(fresh)p.lease=fresh; // same owner only; HWND feedback is not PCM proof
-          else{
-            pendingFxEditorAck=null;
-            nativeToast("FX editor unavailable · accepted instance changed");
-          }
+          else pendingFxEditors.delete(key); // retired request is not a plugin fault
         }
         syncGlobalFxReadback();
         inlineFxClip?.syncBypass(activeView());
@@ -7032,19 +7045,22 @@
     });
     backend.addEventListener("arMixRoutingFxEditorAck",ack=>{
       const accepted=controller?.state()?.current;
-      const verdict=fxRackVM.nativeEditorAckResult(pendingFxEditorAck,ack,accepted,{
+      const pending=pendingFxEditors.get(ack?.requestId);
+      const verdict=fxRackVM.nativeEditorAckResult(pending,ack,accepted,{
         verifiedM4:m4Verified(accepted),offline:!!logicalView,
         hardwareConfiguration:protocol.nativeHardwareConfiguration(accepted?.device)});
       if(verdict==="IGNORE")return; // obsolete, duplicate or unrelated ACK
-      const pending=pendingFxEditorAck;
       if(!pending||ack?.requestId!==pending.requestId||pending.retryScheduled)return;
       if(verdict==="REJECTED"&&ack?.instanceId===pending.lease.instanceId&&
          ack?.retryable===true&&retryPhysicalFxEditor(pending))return;
-      pendingFxEditorAck=null; // first ACK wins; no accepted PCM mutation
+      pendingFxEditors.delete(pending.requestId); // first ACK wins; no PCM mutation
       if(verdict!=="ACKED"){
-        const message="FX editor unavailable · "+String(ack?.error||"accepted instance changed");
-        nativeToast("FX editor unavailable · Reopen from FX Rack");
-        status(message);
+        const reason=String(ack?.error||"accepted instance changed");
+        // Isolated worker publishes exact slot health; don't show a global
+        // error popup for navigation, recovery or missing custom editor.
+        if(!reason.startsWith("VST3_")&&verdict!=="STALE"&&ack?.retryable!==true)
+          nativeToast("FX editor unavailable · Reopen from FX Rack");
+        status("FX editor · "+reason);
       }
       // Success is HWND presentation, never a parameter edit.
     });

@@ -91,10 +91,11 @@ test('premium fold and per-slot popover avoid rectangle border and global backdr
  assert.match(b,/native-node\.has-orbit/);
 });
 
-test('isolated VST3 qualification uses the existing production transaction, not an alternate renderer',()=>{
+test('required VST3 isolation uses the existing production transaction, not an alternate renderer',()=>{
  const engine=readFileSync('src/LiveAudioEngine.h','utf8');
  const proxy=readFileSync('src/RuntimeVst3GraphProcessor.h','utf8');
- assert.match(engine,/getEnvironmentVariable\(\s*"ARSONMIX_QUALIFY_RUNTIME_VST3",\{\}\)=="1"/);
+ assert.match(engine,/static constexpr bool runtimeVst3IsolationRequired\(\) noexcept \{return true;\}/);
+ assert.doesNotMatch(engine,/ARSONMIX_QUALIFY_RUNTIME_VST3/);
  const start=engine.indexOf('beginQualifiedRuntimeInsert(');
  const stop=engine.indexOf('void serviceQualifiedRuntimeProcessors(',start);
  assert.ok(start>=0&&stop>start);
@@ -111,14 +112,14 @@ test('isolated VST3 qualification uses the existing production transaction, not 
  assert.match(receiptFence,/receipt\.stateRevision==shared\(\)->parameterRevision\.load/);
  assert.match(receiptFence,/!controlPending_&&!receipt\.state\.isEmpty\(\)&&ready\(\)/);
  assert.match(admission,/dryRoutingLab_\.attachNativeInsert\(job\.epoch,job\.revision,job\.roster/);
- assert.match(native,/if\(externalCatalog&&LiveAudioEngine::qualifiedRuntimeVst3Enabled\(\)\)/);
+ assert.match(native,/if\(externalCatalog&&LiveAudioEngine::runtimeVst3IsolationRequired\(\)\)/);
  assert.match(native,/return; \/\/ never fall back to in-process vendor loading/);
  const cold=native.slice(native.indexOf('if(nativeError=="RUNTIME_VST3_SCAN_CACHE_REQUIRED"'),native.indexOf('return; // never fall back to in-process vendor loading'));
  assert.match(cold,/mixerSessionWorker_\.rackArchive\(\[path,name,uid\]/);
  assert.match(cold,/safe->engine_\.outputArmRevision\(\)!=outputRevision/);
  assert.match(cold,/safe->workspaceGeneration_!=workspace/);
  assert.match(cold,/next->deadline=deadline/);
- assert.match(native,/if\(LiveAudioEngine::qualifiedRuntimeVst3Enabled\(\)\)serviceQualifiedRuntimeVst3\(\)/);
+ assert.match(native,/if\(LiveAudioEngine::runtimeVst3IsolationRequired\(\)\)serviceQualifiedRuntimeVst3\(\)/);
  assert.match(proxy,/if\(!stateSnapshotQuiescent\(\)\)throw/);
  assert.match(proxy,/out=checkpoint_;[\s\S]*?if\(!stateSnapshotQuiescent\(\)\)\{\s*invalidateFreshState\(\);out\.reset\(\);/);
  assert.match(proxy,/parameterRevision\.load\(std::memory_order_acquire\)==freshStateRevision_/);
@@ -138,6 +139,29 @@ test('isolated VST3 qualification uses the existing production transaction, not 
  assert.match(proxy,/editorCommand_=4;/);
  assert.match(engine,/prepareQualifiedRuntimeStateCapture\(\)/);
  assert.match(native,/const auto preparation=engine_\.prepareQualifiedRuntimeStateCapture\(\);/);
+});
+
+test('Windows catalog and restore paths cannot publish an in-process VST3',()=>{
+ const engine=readFileSync('src/LiveAudioEngine.h','utf8');
+ const routing=readFileSync('src/LiveDryRoutingLab.h','utf8');
+ const add=native.slice(native.indexOf('else if (action == "addCatalog")'),
+                        native.indexOf('else if (action == "fxRemove")'));
+ assert.ok(add.indexOf('return beginLegacyRuntimeFxAdd(')>0);
+ assert.ok(add.indexOf('return beginLegacyRuntimeFxAdd(')<add.indexOf('engine_.addVst3'));
+ assert.match(engine,/row->role!=armix::mixer::ChannelRole::fxReturn&&[\s\S]*?proxy->prepareSerialFaultFallback\(\)/);
+ assert.match(engine,/dryRoutingLab_\.isSerialInsertTarget\(job.target\)[\s\S]*?proxy->prepareSerialFaultFallback\(\)/);
+ const legacy=native.slice(native.indexOf('void beginLegacyRuntimeFxAdd('),
+                           native.indexOf('void serviceQualifiedRuntimeVst3('));
+ assert.match(legacy,/engine_\.beginRuntimeLegacyInsert\(selection,error\)/);
+ assert.match(legacy,/safe->engine_\.sessionCheckpointStamp\(\)\.graph!=graph/);
+ assert.match(native,/if\(legacy\)finishLegacyRuntimeFxAdd\(\*legacy,receipt->accepted/);
+ const legacyTarget=engine.slice(engine.indexOf('beginRuntimeLegacyInsert('),
+                                 engine.indexOf('startQualifiedRuntimeInsert(',engine.indexOf('beginRuntimeLegacyInsert(')));
+ assert.match(legacyTarget,/beginQualifiedRuntimeInsert\(target->epoch,target->revision,target->roster/);
+ assert.match(legacyTarget,/beginQualifiedM4RuntimeInsert\(0,slot,epoch,revision/);
+ assert.match(engine,/if\(runtimeVst3IsolationRequired\(\)\)return "VST3 requires an isolated rack transaction"/);
+ assert.match(engine,/if\(runtimeVst3IsolationRequired\(\)\)\{\s*fail.error="RUNTIME_VST3_WORKER_REQUIRED"/);
+ assert.match(routing,/#if defined\(_WIN32\) && JUCE_PLUGINHOST_VST3\s*return label\+": VST3 requires a prepared isolated worker";\s*#else/);
 });
 
 test('isolated physical mixer Open stages workers before the canonical graph transaction',()=>{
@@ -162,7 +186,7 @@ test('isolated physical mixer Open stages workers before the canonical graph tra
  assert.match(native,/mixerSessionWorker_\.rackArchive\(\s*\[job,executable,rate,frames\]/);
  assert.match(native,/stamp!=live\.sessionCheckpointStamp\(\)/);
  assert.match(native,/job->batch\.take\(insert,state,out\)/);
- assert.match(engine,/qualifiedRuntimeVst3Enabled\(\)&&!external&&/);
+ assert.match(engine,/runtimeVst3IsolationRequired\(\)&&!external&&/);
  assert.match(engine,/document,states,formats_,inspected\.live\.rate,document\.request\.maxFrames,ep,next,bank,checkedExternal/);
  assert.match(engine,/const auto failure=\(\*external\)\(insert,state,out\)/);
  assert.match(engine,/!proxy->preparedQuantumMatches\(inspected.live.frames\)/);
@@ -173,7 +197,7 @@ test('isolated cold startup restores only after worker preparation and never aut
  const start=native.indexOf('juce::String restoreSavedMixerSession(');
  const end=native.indexOf('juce::String saveLiveMixerControls()',start);
  const restore=native.slice(start,end);
- assert.match(restore,/allowDeferredStartup&&startupFxGuard_&&LiveAudioEngine::qualifiedRuntimeVst3Enabled\(\)/);
+ assert.match(restore,/allowDeferredStartup&&startupFxGuard_&&LiveAudioEngine::runtimeVst3IsolationRequired\(\)/);
  assert.match(restore,/checkpoint\.source!=Recovery::Source::retained/);
  assert.match(restore,/job->batch\.stage\(job->doc,job->states,executable,rate,frames/);
  assert.match(restore,/auto currentStamp=live\.sessionCheckpointStamp\(\);/);
@@ -210,7 +234,7 @@ test('isolated logical FX preparation and editor reuse accepted durable workspac
  assert.match(logical,/worker_\.rackArchive\(\[staged\]\{return staged->capture\(staged->bytes\);\}/);
  assert.match(logical,/token!=workspace_\.workspaceToken\(\)\|\|\s*revision!=workspace_\.revision\(\)/);
  assert.match(logical,/candidate->saveFx\(std::move\(staged->insert\),std::move\(staged->bytes\)\)/);
- assert.match(native,/if\(!builtin&&LiveAudioEngine::qualifiedRuntimeVst3Enabled\(\)\)\s*return "Isolated offline VST3 requires a prepared worker"/);
+ assert.match(native,/if\(!builtin&&LiveAudioEngine::runtimeVst3IsolationRequired\(\)\)\s*return "Isolated offline VST3 requires a prepared worker"/);
  assert.match(native,/if\(openIsolatedLogicalEditor\(request,channel,slot,prepared\)\)return;/);
  const staged=native.slice(native.indexOf('staged.capture=[executable,insert=staged.insert,rate]'));
  assert.match(staged,/staged.capture=\[executable,insert=staged.insert,rate\]/);
@@ -273,8 +297,8 @@ test('legacy preset save and recall share isolated ChannelId rack and atomic can
  assert.match(legacy,/batch->takeRack\(insert,state,out\)/);
  assert.match(legacy,/runRackFileOperation\(t\.epoch,t\.revision,true,true/);
  assert.match(legacy,/engine_\.applyRackFile/);
- assert.match(native,/qualifiedRuntimeVst3Enabled\(\)\)return legacyIsolatedPreset\(name,false\)/);
- assert.match(native,/qualifiedRuntimeVst3Enabled\(\)\)return legacyIsolatedPreset\(name,true\)/);
+ assert.match(native,/runtimeVst3IsolationRequired\(\)\)return legacyIsolatedPreset\(name,false\)/);
+ assert.match(native,/runtimeVst3IsolationRequired\(\)\)return legacyIsolatedPreset\(name,true\)/);
  assert.match(lab,/target!=nativeAccepted_\.graph\.ids\.inputs\[0\]/);
  assert.match(core,/roster\.rememberLiveMix\(target,presetMix->gain,presetMix->pan\)/);
  assert.match(core,/roster\.rememberLiveMuteSolo\(target,presetMix->mute,row->solo\)/);

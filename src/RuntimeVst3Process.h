@@ -35,7 +35,7 @@ struct RuntimeOrbitRequest final {
     }
 };
 struct RuntimeVst3Shared final {
-    static constexpr std::uint32_t protocol=0x4152583au;
+    static constexpr std::uint32_t protocol=0x4152583du;
     static constexpr std::size_t maxFrames=8192;
     enum Status : std::uint32_t { starting, ready, failed, stopped };
     std::uint32_t version=protocol,frames=0,minimumLatency=0;
@@ -115,7 +115,7 @@ public:
         if(xml.getNumBytesAsUTF8()>ScanIsolation::maxBytes||xml.contains("<!")||
             !directory_.getChildFile("plugin.xml").replaceWithText(xml)||
             (state.getSize()&&!directory_.getChildFile("state.bin").replaceWithData(state.getData(),state.getSize()))||
-            !transport_.create(runtimeMappingName(nonce_))) {stop();return false;}
+            !transport_.create(runtimeMappingName(nonce_),runtimeMappingName(nonce_)+L"-pcm")) {stop();return false;}
         auto* shared=transport_.shared();
         shared->rate=rate;shared->frames=static_cast<std::uint32_t>(frames);
         shared->minimumLatency=minimumLatency;
@@ -124,7 +124,8 @@ public:
             stop();return false;
         }
         started_=lastHeartbeatAt_=std::chrono::steady_clock::now();
-        lastHeartbeat_=0;heartbeatObserved_=false;
+        lastHeartbeat_=0;heartbeatObserved_=false;messageStalled_=false;controlStalled_=false;
+        observedResyncTicket_=0;
         return true;
     }
     static juce::String captureInitialStateOnIo(const juce::File& executable,
@@ -153,6 +154,8 @@ public:
         }
     }
     RuntimeVst3Shared* shared() const noexcept {return transport_.shared();}
+    HANDLE wakeHandle() const noexcept {return transport_.wakeHandle();}
+    static void signalPcm(void* handle) noexcept {if(handle)(void)SetEvent(handle);}
     bool running() const noexcept {return transport_.running();}
     std::uint32_t workerPid() const noexcept {return transport_.pid();}
     bool ready() const noexcept {
@@ -184,17 +187,40 @@ public:
     }
     // CONTROL poll only. A stuck editor/controller may leave DSP alive.
     // A heartbeat timeout is independent of PCM receipt/deadline failures.
-    bool serviceMessageHealth() noexcept {
+    // Active PCM and controller liveness are independent. A hung GUI must
+    // not kill otherwise valid audio. Startup/retiming still use strict mode.
+    bool serviceMessageHealth(bool preserveLiveDsp=false) noexcept {
         if(!ready())return false;
         const auto now=std::chrono::steady_clock::now();
         const auto beat=shared()->messageHeartbeat.load(std::memory_order_acquire);
         if(!heartbeatObserved_||beat!=lastHeartbeat_){
-            heartbeatObserved_=true;lastHeartbeat_=beat;lastHeartbeatAt_=now;return true;
+            heartbeatObserved_=true;lastHeartbeat_=beat;lastHeartbeatAt_=now;messageStalled_=false;return true;
         }
-        if(now-lastHeartbeatAt_>=std::chrono::seconds(5)){
+        const auto budget=controlPending_&&controlKind_==RuntimeVst3Shared::openEditor?
+            std::chrono::seconds(15):std::chrono::seconds(5);
+        if(now-lastHeartbeatAt_>=budget){
+            messageStalled_=true;
+            if(preserveLiveDsp)return true;
             requestTermination();return false;
         }
         return true;
+    }
+    bool controllerStalled() const noexcept {return messageStalled_||controlStalled_;}
+    // CONTROL only: wait for a real DSP boundary, not a single missed receipt.
+    // Timeout is measured from observed park request, never from GUI polling.
+    bool serviceTimelineRecovery() noexcept {
+        using Box=RuntimeFxMailbox<RuntimeVst3Shared::maxFrames>;
+        auto& box=shared()->pcm;
+        const auto ticket=box.resync.load(std::memory_order_acquire);
+        const auto phase=Box::phaseOf(ticket);
+        if(phase==Box::resyncFailed)return false;
+        if(phase!=Box::parkRequested)return true;
+        const auto now=std::chrono::steady_clock::now();
+        if(ticket!=observedResyncTicket_){observedResyncTicket_=ticket;resyncObservedAt_=now;return true;}
+        if(now-resyncObservedAt_<std::chrono::seconds(1))return true;
+        // A worker that parked or a new gap wins; no stale watchdog can
+        // terminate an already recovered timeline.
+        return !box.failParkRequest(ticket);
     }
     enum class ControlResult { idle,pending,accepted,rejected,expired };
     struct ControlReceipt {
@@ -256,7 +282,7 @@ public:
     }
     bool beginControl(RuntimeVst3Shared::Control kind,std::uint32_t index=0,float value=0.f,
                       const RuntimeOrbitRequest* orbit=nullptr,bool holdOrbit=false) {
-        if(!ready()||controlPending_||controlSequence_==std::numeric_limits<std::uint64_t>::max())return false;
+        if(!ready()||messageStalled_||controlPending_||controlSequence_==std::numeric_limits<std::uint64_t>::max())return false;
         auto* s=shared();
         if(s->controlStatus.load(std::memory_order_acquire)!=RuntimeVst3Shared::controlIdle)return false;
         const bool parameter=kind==RuntimeVst3Shared::readParameter||
@@ -282,25 +308,36 @@ public:
         }
         s->controlKind=kind;s->controlIndex=index;s->controlValue=value;
         s->controlSequence=++controlSequence_;
-        controlKind_=kind;controlPending_=true;
+        controlKind_=kind;controlPending_=true;controlStalled_=false;
         controlStarted_=std::chrono::steady_clock::now();
         s->controlStatus.store(RuntimeVst3Shared::controlQueued,std::memory_order_release);
         return true;
     }
-    ControlReceipt pollControl() {
+    ControlReceipt pollControl(bool preserveLiveDsp=false) {
         ControlReceipt out;
         if(!controlPending_)return out;
         out.sequence=controlSequence_;
         auto* s=shared();
-        if(!s||!running()||std::chrono::steady_clock::now()-controlStarted_>=std::chrono::seconds(5)){
+        if(!s||!running()){
             releaseOrbitCaptureHold();
             controlPending_=false;controlExpired_=true;out.result=ControlResult::expired;
             return out; // never reuse a slot that vendor code may still own
         }
         const auto status=s->controlStatus.load(std::memory_order_acquire);
         if(status!=RuntimeVst3Shared::controlDone&&status!=RuntimeVst3Shared::controlRejected){
+            const auto budget=controlKind_==RuntimeVst3Shared::openEditor?std::chrono::seconds(15):std::chrono::seconds(5);
+            if(std::chrono::steady_clock::now()-controlStarted_>=budget){
+                controlStalled_=true;
+                if(!preserveLiveDsp){
+                    releaseOrbitCaptureHold();controlPending_=false;controlExpired_=true;
+                    out.result=ControlResult::expired;return out;
+                }
+                // Keep the exact command reserved. Audio can continue; no
+                // overwrite or vendor re-entry while its message thread is busy.
+            }
             out.result=ControlResult::pending;return out;
         }
+        controlStalled_=false; // consume completed receipt even after delayed host poll
         if(s->controlReceipt!=controlSequence_){
             releaseOrbitCaptureHold();
             controlPending_=false;controlExpired_=true;out.result=ControlResult::expired;
@@ -347,6 +384,7 @@ public:
             s->pcm.workerRevoked.store(1,std::memory_order_release);
             s->stopRequested.store(1,std::memory_order_release);
         }
+        signalPcm(wakeHandle());
         (void)transport_.waitForExit(200); // graceful vendor release or bounded job kill
         return transport_.stop();
     }
@@ -368,7 +406,9 @@ private:
     bool ownsDirectory_=false;
     std::chrono::steady_clock::time_point started_{},controlStarted_{},lastHeartbeatAt_{};
     std::uint32_t lastHeartbeat_=0;
-    bool heartbeatObserved_=false;
+    bool heartbeatObserved_=false,messageStalled_=false,controlStalled_=false;
+    std::uint64_t observedResyncTicket_=0;
+    std::chrono::steady_clock::time_point resyncObservedAt_{};
     RuntimeVst3Shared::Control controlKind_=RuntimeVst3Shared::readParameter;
     std::uint64_t controlSequence_=0;
     bool controlPending_=false,controlExpired_=false,terminationRequested_=false;
@@ -464,6 +504,16 @@ private:
             editor_=std::move(editor);
         }
         editorWindow_->setVisible(true);editorWindow_->toFront(true);
+        const auto hwnd=static_cast<HWND>(editorWindow_->getWindowHandle());
+        DWORD pid=0;
+        if(hwnd) (void)GetWindowThreadProcessId(hwnd,&pid);
+        if(!hwnd||!IsWindow(hwnd)||pid!=GetCurrentProcessId()){
+            closeOwnedEditor();return false;
+        }
+        if(IsIconic(hwnd))ShowWindow(hwnd,SW_RESTORE);
+        if(!IsWindowVisible(hwnd)){closeOwnedEditor();return false;}
+        // Focus is best-effort under Windows policy, not an editor failure.
+        (void)SetForegroundWindow(hwnd);
         shared_->editorOpen.store(1,std::memory_order_release);
         return true;
     }
@@ -473,7 +523,7 @@ private:
         if(shared_)shared_->editorOpen.store(0,std::memory_order_release);
     }
     explicit RuntimeVst3Worker(const juce::String& nonce)
-        : view_(runtimeMappingName(nonce)),shared_(view_.get()),directory_(runtimeRequestDirectory(nonce)) {}
+        : view_(runtimeMappingName(nonce),runtimeMappingName(nonce)+L"-pcm"),shared_(view_.get()),directory_(runtimeRequestDirectory(nonce)) {}
     bool prepare(const juce::String& nonce) {
         if(!shared_||shared_->version!=RuntimeVst3Shared::protocol||
             shared_->frames<1||shared_->frames>RuntimeVst3Shared::maxFrames||
@@ -538,6 +588,22 @@ private:
         return shared_->pcm.latencyChanged.load(std::memory_order_acquire)!=0;
     }
     void process() noexcept {
+        // Optional OS multimedia scheduling; a missing/denied MMCSS service
+        // must never prevent a valid plugin from running. Load only system DLL.
+        struct Mmcss {
+            using Enter=HANDLE(WINAPI*)(LPCWSTR,LPDWORD);
+            using Leave=BOOL(WINAPI*)(HANDLE);
+            HMODULE library=LoadLibraryExW(L"avrt.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+            HANDLE task=nullptr;Leave leave=nullptr;
+            Mmcss() noexcept {
+                if(!library)return;
+                const auto enter=reinterpret_cast<Enter>(GetProcAddress(library,"AvSetMmThreadCharacteristicsW"));
+                leave=reinterpret_cast<Leave>(GetProcAddress(library,"AvRevertMmThreadCharacteristics"));
+                DWORD index=0;if(enter&&leave)task=enter(L"Pro Audio",&index);
+            }
+            ~Mmcss(){if(task&&leave)(void)leave(task);if(library)FreeLibrary(library);}
+        } mmcss;
+        const auto wake=view_.wakeHandle();
         while(!shared_->stopRequested.load(std::memory_order_acquire)){
             if(!shared_->pcm.tryProcess([this](float* left,float* right,std::uint32_t frames,std::uint64_t token)->std::uint64_t{
                 if(frames!=shared_->frames||latencyRevoked())throw 1;
@@ -553,7 +619,13 @@ private:
                     recoveryPad_.process(left[i],right[i]);
                 if(latencyRevoked())throw 1;
                 return ns;
-            }))std::this_thread::sleep_for(std::chrono::microseconds(100));
+            })){
+                // Wait only in the child DSP thread. Auto-reset notification
+                // follows release publication; timeout covers missed signals
+                // and standalone raw-mailbox tools without a notifier.
+                if(wake) (void)WaitForSingleObject(wake,1);
+                else std::this_thread::sleep_for(std::chrono::microseconds(100));
+            }
         }
         shared_->pcm.workerRevoked.store(1,std::memory_order_release);
         finished_.store(true,std::memory_order_release);

@@ -863,7 +863,8 @@ public:
         armix::session::MixerSessionDocument document;
         if(!dryRoutingLab_.describeRetainedAsioSession(document))return false;
         document.binding=*acceptedMixerBinding_;
-        const bool resetIndependent=document.request.monitorLatencyPolicy==armix::mixer::MonitorLatencyPolicy::independent;
+        const bool resetTiming=document.request.alignLiveMonitor||
+            document.request.monitorLatencyPolicy==armix::mixer::MonitorLatencyPolicy::independent;
         MixerBindingInspection inspected;
         if(inspectNativeMixerSessionBinding(document,inspected,mode).isNotEmpty() ||
            inspected.live.rate!=document.binding.rate ||
@@ -879,7 +880,7 @@ public:
             secondaryProgrammeWorkspace_.store(dryRoutingLab_.programmeWorkspace(),std::memory_order_release);
             secondaryProgrammeAppliedTicket_.store(0,std::memory_order_release);
         }
-        if(resetIndependent)setMonitorEnabled(false); // explicit re-arm after changed timing domain
+        if(resetTiming)setMonitorEnabled(false); // explicit re-arm after changed timing domain
         return true;
     }
     // A SOURCE NONE starter is not an authored Show: it has no FX/WIRE to
@@ -1366,6 +1367,9 @@ public:
                         const juce::String& catalogId,
                         const juce::String& expectedName={})
     {
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(runtimeVst3IsolationRequired())return "VST3 requires an isolated rack transaction";
+#endif
         if(independent_.active())return "Return to DIRECT mode before editing VST3";
         if(handoff_.busy() || fxMovePhase_.load(std::memory_order_acquire)!=0)
             return "Finish current FX transition before adding another insert";
@@ -1478,7 +1482,7 @@ public:
     {
         if (dryRoutingLab_.hasExplicitRoute()) return "CLEAR PATCH before recalling CH1 native preset";
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-        if(qualifiedRuntimeVst3Enabled())return "Isolated preset requires the canonical CH1 rack";
+        if(runtimeVst3IsolationRequired())return "Isolated preset requires the canonical CH1 rack";
 #endif
         if (handoff_.busy())
             return "A live FX graph transition is already in progress";
@@ -1718,7 +1722,7 @@ public:
                 return "CH1 rack contains a latent VST3: zero-latency settings are required for native multi-channel sends";
         const auto frames=juce::jmax(32,device->getCurrentBufferSizeSamples());
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-        if(qualifiedRuntimeVst3Enabled()&&!preparedFx&&
+        if(runtimeVst3IsolationRequired()&&!preparedFx&&
            std::any_of(fx.begin(),fx.end(),[](const auto& lane){
                return std::any_of(lane.begin(),lane.end(),[](const auto& slot){return slot.id.isNotEmpty();});
            }))return "Isolated routing requires prepared workers";
@@ -1941,11 +1945,13 @@ public:
            diagnosticRoute_.load(std::memory_order_acquire)!=
                armix::diagnostics::Route::normal)
             return "EXTERNAL OUT: DIRECT ASIO output is not available";
-        if(deviceManager_.getCurrentAudioDeviceType()!="ASIO")
+        if(!acceptedMixerBinding_||acceptedMixerBinding_->backend!="ASIO")
             return "EXTERNAL OUT: active audio backend must be ASIO";
         if(physicalLeft==-1&&physicalRight==-1)
             return dryRoutingLab_.setExternalOutput(channel,expectedEpoch,
                 expectedRevision,physicalLeft,physicalRight,confirmed,nullptr);
+        if(driverReadbackBlocked_||deviceManager_.getCurrentAudioDeviceType()!="ASIO")
+            return "EXTERNAL OUT: verified device readback unavailable";
         auto* device=deviceManager_.getCurrentAudioDevice();
         armix::device::JuceActivePortSnapshot pins;
         armix::device::JuceActivePortSnapshot::Fault fault{};
@@ -2127,7 +2133,7 @@ public:
         return dryRoutingLab_.allAcceptedOwnedFx([](const auto& fx){
             if(armix::builtin_fx::findNativeBuiltInFx(fx.catalogId))return true;
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-            return qualifiedRuntimeVst3Enabled()&&
+            return runtimeVst3IsolationRequired()&&
                 dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(fx.processor.get())!=nullptr;
 #else
             return false;
@@ -2303,6 +2309,10 @@ public:
     juce::String prepareUnboundMixerFx(const armix::session::StoredInsert& insert,
             const armix::shows::BinaryState* state,double rate,
             std::unique_ptr<juce::AudioProcessor>& processor) {
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(runtimeVst3IsolationRequired()&&!armix::builtin_fx::findNativeBuiltInFx(insert.catalogId))
+            return "Isolated offline VST3 requires a prepared worker";
+#endif
         // Control-side processor ownership only. No device, render publisher or callback.
         return armix::session::NativeMixerSessionFxRestore::prepareProcessor(
             insert,state,formats_,rate,256,processor);
@@ -2354,10 +2364,8 @@ public:
         document.request.maxFrames=juce::jmax(32,inspected.live.frames);
         std::shared_ptr<armix::mixer::DynamicChannelFxLeaseBank> bank;
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-        // Never silently instantiate a vendor in the parent when isolated
-        // qualification is selected. Remaining synchronous restore callers
-        // must preserve their checkpoint until asynchronous preparation exists.
-        if(qualifiedRuntimeVst3Enabled()&&!external&&
+        // Physical restore may only consume prepared vendor workers.
+        if(runtimeVst3IsolationRequired()&&!external&&
            std::any_of(document.inserts.begin(),document.inserts.end(),[](const auto& i){
                return !armix::builtin_fx::findNativeBuiltInFx(i.catalogId);}))
             return "Isolated VST3 restore requires prepared workers: open the saved .smix explicitly";
@@ -2376,6 +2384,10 @@ public:
                 if(!proxy||proxy->getSampleRate()!=inspected.live.rate||
                    !proxy->preparedQuantumMatches(inspected.live.frames))
                     return juce::String("Isolated VST3 owner format changed before publication");
+                const auto* row=document.roster.find(insert.channel);
+                if(row&&row->role!=armix::mixer::ChannelRole::fxReturn&&
+                   row->role!=armix::mixer::ChannelRole::monitor)
+                    proxy->prepareSerialFaultFallback();
                 return juce::String{};
             };
             checkedExternal=&verifiedFactory;
@@ -2946,13 +2958,8 @@ public:
     }
 
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-    // Qualification-only: never silently substitute a partially integrated
-    // isolated processor into an ordinary user's saved mixer.
-    static bool qualifiedRuntimeVst3Enabled() {
-        static const bool enabled=juce::SystemStats::getEnvironmentVariable(
-            "ARSONMIX_QUALIFY_RUNTIME_VST3",{})=="1";
-        return enabled;
-    }
+    // Windows vendor DSP must stay out of the primary audio callback.
+    static constexpr bool runtimeVst3IsolationRequired() noexcept {return true;}
     struct PendingQualifiedRuntimeInsert final {
         std::uint64_t epoch=0,revision=0,roster=0,outputRevision=0;
         armix::mixer::ChannelId target{};
@@ -2973,12 +2980,12 @@ public:
             const juce::String& path,int uid,const juce::String& catalogId,
             const juce::String& expectedName,juce::String& error) {
         error="RUNTIME_VST3_STALE_TARGET";
-        if(!qualifiedRuntimeVst3Enabled()||!rackFileTargetAvailable(ep,rev,roster,target))return {};
+        if(!runtimeVst3IsolationRequired()||!rackFileTargetAvailable(ep,rev,roster,target))return {};
         return startQualifiedRuntimeInsert(ep,rev,roster,target,path,uid,catalogId,expectedName,error);
     }
     bool qualifiedM4InsertAvailable(int lane,int slot,std::uint64_t ep,std::uint64_t rev,
             const LiveDryRoutingLab::FxSelection& selected) {
-        return qualifiedRuntimeVst3Enabled()&&!driverReadbackBlocked_&&!independent_.active()&&
+        return runtimeVst3IsolationRequired()&&!driverReadbackBlocked_&&!independent_.active()&&
             attached_&&directFence_.permitted()&&!handoff_.busy()&&
             !secondaryOutput_.armed()&&!savedDirectSetup_&&!savedLiveSetup_&&
             fxMovePhase_.load(std::memory_order_acquire)==0&&
@@ -2995,6 +3002,15 @@ public:
             selected.id,selected.name,error);
         if(job){job->m4Lane=lane;job->m4Slot=slot;job->m4Selection=selected;}
         return job;
+    }
+    std::unique_ptr<PendingQualifiedRuntimeInsert> beginRuntimeLegacyInsert(
+            const LiveDryRoutingLab::FxSelection& selected,juce::String& error) {
+        if(const auto target=legacyPresetTarget())
+            return beginQualifiedRuntimeInsert(target->epoch,target->revision,target->roster,
+                target->channel,selected.path,selected.uid,selected.id,selected.name,error);
+        const auto epoch=dryRoutingLab_.epoch(),revision=dryRoutingLab_.revision();
+        const auto slot=dryRoutingLab_.m4AppendSlot(0,epoch,revision);
+        return beginQualifiedM4RuntimeInsert(0,slot,epoch,revision,selected,error);
     }
     std::unique_ptr<PendingQualifiedRuntimeInsert> startQualifiedRuntimeInsert(
             std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,armix::mixer::ChannelId target,
@@ -3057,6 +3073,9 @@ public:
             auto proxy=Proxy::create(job.executable,job.description,job.rate,job.frames,
                 receipt.state,std::move(job.worker),Proxy::Host::Fallback::silence);
             if(!proxy)return fail;
+            if(job.m4Lane>=0?job.m4Lane<LiveDryRoutingLab::count:
+                            dryRoutingLab_.isSerialInsertTarget(job.target))
+                proxy->prepareSerialFaultFallback();
             auto lease=std::make_shared<armix::mixer::LiveChannelFxGraph::FxInstance>(
                 std::move(proxy),job.catalogId,job.description.name,LiveDryRoutingLab::Block::hardFrameLimit);
             if(job.m4Lane>=0){
@@ -3105,7 +3124,7 @@ public:
     // Poll all accepted isolated owners before taking any output/render
     // capture gate. A partially ready rack never starts a muted transaction.
     juce::String prepareQualifiedRuntimeStateCapture() {
-        if(!qualifiedRuntimeVst3Enabled())return {};
+        if(!runtimeVst3IsolationRequired())return {};
         using Proxy=armix::vst::RuntimeVst3GraphProcessor;
         bool pending=false,rejected=false;
         forEachNativeProcessor([&](armix::mixer::ChannelId,juce::AudioProcessor* processor){
@@ -3120,7 +3139,7 @@ public:
     }
     juce::String prepareQualifiedRuntimeRackStateCapture(std::uint64_t ep,std::uint64_t rev,
             std::uint64_t roster,armix::mixer::ChannelId target,int slot,const juce::String& token) {
-        if(!qualifiedRuntimeVst3Enabled())return {};
+        if(!runtimeVst3IsolationRequired())return {};
         if(!rackFileTargetAvailable(ep,rev,roster,target))return "FX rack changed before state capture";
         using Proxy=armix::vst::RuntimeVst3GraphProcessor;
         bool pending=false,rejected=false;
@@ -3145,7 +3164,7 @@ public:
             });
     }
     void closeQualifiedRuntimeEditors() noexcept {
-        if(!qualifiedRuntimeVst3Enabled())return;
+        if(!runtimeVst3IsolationRequired())return;
         forEachNativeProcessor([](armix::mixer::ChannelId,juce::AudioProcessor* processor){
             if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(processor))
                 isolated->requestEditorClose();
@@ -3162,6 +3181,11 @@ public:
             const juce::String& expectedName={}) {
         LiveDryRoutingLab::NativeBusResult fail{};
         fail.error="NATIVE_VST3_HOST_UNAVAILABLE";
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(runtimeVst3IsolationRequired()){
+            fail.error="RUNTIME_VST3_WORKER_REQUIRED";return fail;
+        }
+#endif
         auto* device=deviceManager_.getCurrentAudioDevice();
         // STREAM only consumes the accepted post-FX MAIN PCM. It does not
         // own a graph or a hardware patch; do not block same-device inserts.
@@ -3265,7 +3289,7 @@ public:
                     insert.sha256=state.sha256;
                     const bool vendor=!armix::builtin_fx::findNativeBuiltInFx(insert.catalogId);
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-                    if(vendor&&qualifiedRuntimeVst3Enabled()&&!external)
+                    if(vendor&&runtimeVst3IsolationRequired()&&!external)
                         return "Isolated rack restore requires prepared workers";
 #endif
                     std::unique_ptr<juce::AudioProcessor> processor;
@@ -3280,6 +3304,8 @@ public:
                         auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(processor.get());
                         if(!proxy||proxy->getSampleRate()!=rate||!proxy->preparedQuantumMatches(frames))
                             return "Isolated rack owner format changed before publication";
+                        if(dryRoutingLab_.isSerialInsertTarget(target))
+                            proxy->prepareSerialFaultFallback();
                     }
 #endif
                     auto lease=std::make_shared<armix::mixer::LiveChannelFxGraph::FxInstance>(
@@ -3669,15 +3695,32 @@ public:
         if(independent_.active()||!attached_||
            !directFence_.permitted()||handoff_.busy()||savedDirectSetup_||savedLiveSetup_||
            routeReconfiguring_.load(std::memory_order_acquire)||fxMovePhase_.load(std::memory_order_acquire)!=0||
-           diagnosticRoute()!=armix::diagnostics::Route::normal||deviceManager_.getCurrentAudioDeviceType()!="ASIO"||
+           diagnosticRoute()!=armix::diagnostics::Route::normal||
            !nativeLogicalEditMatches(ep,rev,roster,logical,true))return fail;
+        using Projection=armix::session::LogicalOutputProjection;
+        // Definitions cannot energize a pin or change a PCM destination.
+        // Use accepted binding provenance; never read the vendor inventory.
+        if(Projection::definitionOnly(edit.operation)){
+            if(!acceptedMixerBinding_||acceptedMixerBinding_->backend!="ASIO")return fail;
+            return dryRoutingLab_.editNativeLogicalOutputDefinition(ep,rev,roster,logical,std::move(edit));
+        }
+        if(!acceptedMixerBinding_||acceptedMixerBinding_->backend!="ASIO")return fail;
         // A confirmed external disconnect cannot energize any pin. Use the
         // same target slot as physical NONE without touching the driver.
         using Op=armix::session::LogicalOutputProjection::Operation;
         if(edit.operation==Op::clear&&dryRoutingLab_.externalLogicalOutputChannel({edit.channel}))
             return dryRoutingLab_.clearExternalLogicalOutput(ep,rev,roster,logical,edit.channel,edit.confirmed);
+        const bool local=dryRoutingLab_.localLogicalOutputEdit(edit);
+        if(local&&edit.operation==Op::unbind)
+            return dryRoutingLab_.unbindLocalLogicalOutput(ep,rev,roster,logical,edit);
+        const bool disarmed=allOutputsDisarmed()&&!wantsMainContinuation();
         fail.error="LOGICAL_OUTPUT_MUTE_MAIN_AND_STREAM";
-        if(!allOutputsDisarmed()||wantsMainContinuation())return fail;
+        if(!disarmed&&!local)return fail;
+        // A hung driver is not an inventory source. NONE above still needs
+        // no readback. New output pins require the same bus proof as direct OUT.
+        fail.error="LOGICAL_OUTPUT_DEVICE_READBACK_UNAVAILABLE";
+        if(driverReadbackBlocked_||deviceManager_.getCurrentAudioDeviceType()!="ASIO"||
+           (local&&edit.operation!=Op::unbind&&dryRoutingLab_.nativeBusPatchAwaitingCallback()))return fail;
         try{
             auto* device=deviceManager_.getCurrentAudioDevice();
             armix::device::JuceActivePortSnapshot pins;
@@ -3687,14 +3730,30 @@ public:
             const auto live=readMixerBinding(*device);
             if(!armix::session::MixerDeviceBindingPolicy::sameBinding(*acceptedMixerBinding_,live)||
                acceptedMixerBinding_->outputNames!=live.outputNames||deviceManager_.getCurrentAudioDevice()!=device||
-               !dryRoutingLab_.matchesSessionDevice(pins)||!allOutputsDisarmed())return fail;
-            return dryRoutingLab_.editNativeLogicalOutput(ep,rev,roster,logical,std::move(edit),pins,true);
+               !dryRoutingLab_.matchesSessionDevice(pins)||
+               (!local&&(!allOutputsDisarmed()||wantsMainContinuation()))||
+               driverReadbackBlocked_)return fail;
+            return dryRoutingLab_.editNativeLogicalOutput(ep,rev,roster,logical,std::move(edit),pins,disarmed);
         }catch(...){fail.error="LOGICAL_OUTPUT_PUBLICATION_EXCEPTION";return fail;}
+    }
+    LiveDryRoutingLab::NativeBusResult editNativeLogicalInputDefinition(std::uint64_t ep,std::uint64_t rev,
+            std::uint64_t roster,std::uint64_t logical,armix::session::LogicalInputProjection::Edit edit){
+        LiveDryRoutingLab::NativeBusResult fail;fail.error="LOGICAL_INPUT_STALE_OR_UNAVAILABLE";
+        if(independent_.active()||!attached_||!directFence_.permitted()||handoff_.busy()||
+           savedDirectSetup_||savedLiveSetup_||routeReconfiguring_.load(std::memory_order_acquire)||
+           fxMovePhase_.load(std::memory_order_acquire)!=0||diagnosticRoute()!=armix::diagnostics::Route::normal||
+           !acceptedMixerBinding_||!nativeLogicalEditMatches(ep,rev,roster,logical,false))return fail;
+        return dryRoutingLab_.editNativeLogicalInputDefinition(ep,rev,roster,logical,std::move(edit));
     }
     LiveDryRoutingLab::NativeBusResult editNativeLogicalInput(std::uint64_t ep,std::uint64_t rev,
             std::uint64_t roster,std::uint64_t logical,
             armix::session::LogicalInputProjection::Edit edit,
             const std::function<bool()>& lateSecondaryGate={}) {
+        if(armix::session::LogicalInputProjection::definitionOnly(edit.operation))
+            return editNativeLogicalInputDefinition(ep,rev,roster,logical,std::move(edit));
+        if(driverReadbackBlocked_){
+            LiveDryRoutingLab::NativeBusResult fail;fail.error="LOGICAL_INPUT_DEVICE_READBACK_UNAVAILABLE";return fail;
+        }
         return editNativeInputTopology(ep,"LOGICAL_INPUT_DEVICE_UNAVAILABLE",
             "LOGICAL_INPUT_PUBLICATION_EXCEPTION",[&](const auto& beforePublish){
                 LiveDryRoutingLab::NativeBusResult fail;fail.error="LOGICAL_INPUT_DEVICE_CHANGED";
@@ -5259,9 +5318,11 @@ private:
                 const bool silentInput=sampled&&armix::rt::exactSilentStereo(left,right,frames);
                 const auto start=sampled?std::chrono::steady_clock::now():
                     std::chrono::steady_clock::time_point{};
+                bool dspOk=true;
                 try {
                     slot.processor->processBlock(buffer,midi);
-                    if(sampled){
+                    dspOk=armix::rt::finiteStereo(left,right,frames);
+                    if(sampled&&dspOk){
                         const auto elapsed=std::chrono::duration_cast<std::chrono::nanoseconds>(
                             std::chrono::steady_clock::now()-start).count();
                         graph.workload[physical].observe(static_cast<std::uint64_t>(
@@ -5270,7 +5331,11 @@ private:
                             armix::rt::exactSilentStereo(left,right,frames));
                     }
                 }
-                catch(...)
+                catch(...) {dspOk=false;}
+                // The borrowed legacy rack shares the same untrusted PCM
+                // boundary as the native ChannelId rack. Do not propagate
+                // corrupt samples or re-enter this exact vendor owner.
+                if(!dspOk)
                 {
                     if(slot.processFault)slot.processFault->store(true,std::memory_order_release);
                     if(faultDry){
