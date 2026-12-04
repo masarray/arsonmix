@@ -5,6 +5,9 @@
 #include "../builtin_fx/AutoDuckerProcessor.h"
 #include "LiveChannelFxGraph.h"
 #include "../builtin_fx/ChannelHarmonyProcessor.h"
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+#include "../builtin_fx/AntiValsProcessor.h"
+#endif
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -152,6 +155,10 @@ public:
                 if(auto* harmony=dynamic_cast<armix::builtin_fx::ChannelHarmonyProcessor*>(
                         owner->processor.get()))
                     candidate.musicGuides_.push_back({b.id,harmony});
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+                if(auto* av=dynamic_cast<armix::builtin_fx::AntiValsProcessor*>(owner->processor.get()))
+                    candidate.antiValsGuides_.push_back({b.id,av});
+#endif
             }
             candidate.rows_.push_back(std::move(row));
         }
@@ -544,6 +551,9 @@ public:
         DynamicChannelFxLeaseBank candidate;
         candidate.epoch_=prior.epoch_;candidate.revision_=nextRevision;
         candidate.rows_=prior.rows_;candidate.musicGuides_=prior.musicGuides_;
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+        candidate.antiValsGuides_=prior.antiValsGuides_;
+#endif
         candidate.external_=prior.external_;candidate.globalRackOverride_=prior.globalRackOverride_;
         for(auto& row:candidate.rows_)if(row.id==target)
             for(auto& route:row.duckerRoutes)if(route.slot==slot){
@@ -587,6 +597,11 @@ public:
             if(guide.target!=id && guide.processor &&
                guide.processor->musicSourceChannel()==id.value)
                 guide.processor->observeMusicTrack(left,right,frames);
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+        for(const auto& guide:antiValsGuides_)
+            if(guide.target!=id&&guide.processor&&guide.processor->musicSourceChannel()==id.value)
+                guide.processor->observeMusicTrack(id.value,left,right,frames);
+#endif
     }
 
 private:
@@ -597,6 +612,10 @@ private:
         ChannelId target{};
         armix::builtin_fx::ChannelHarmonyProcessor* processor=nullptr;
     };
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+    struct AntiValsGuideTarget final {ChannelId target{};armix::builtin_fx::AntiValsProcessor* processor=nullptr;};
+    std::vector<AntiValsGuideTarget> antiValsGuides_{};
+#endif
     struct DuckerRoute final {std::size_t slot=0;armix::builtin_fx::AutoDuckerProcessor::Settings settings{};};
     struct Row final {
         ChannelId id{};

@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 project(ARMixConsole VERSION 0.5.0 LANGUAGES C CXX)
+option(ARMIX_NATIVE_ANTIVALS_CANDIDATE "Opt-in AntiVals M8 native owner audition; not public distribution" OFF)
 # FIELD_PREVIEW is exported by the trusted Windows portable build lane.
 # Include the owner-accepted Limiter for attended field testing; ordinary
 # and public builds retain their separate admission/guide requirement.
@@ -465,6 +466,10 @@ juce_add_binary_data(ARMixAssets SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_pitch.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_small.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv4_machined_cap.png")
+if(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+  include(cmake/AntiValsNative.cmake)
+  armix_enable_native_antivals(ARMixConsole)
+endif()
 target_include_directories(ARMixConsole PRIVATE "${ARMIX_APPROVED_GUI_DIR}")
 # Only the production GUI embeds the owner's complete grouped EQ31 SVG; isolated native
 # FX tests use the procedural fallback without depending on BinaryData.
