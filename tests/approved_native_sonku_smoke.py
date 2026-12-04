@@ -302,6 +302,24 @@ def exercise(browser,out,width,height):
     assert editor.is_hidden()
     row=strip.locator('.fxslot-row[data-insert-id="'+INSTANCE+'"]')
     row.wait_for(state="visible")
+    # Real native bootstrap policy must override missing/false snapshot flags.
+    # Browser harness proves dispatch and no DOM fallback, not a JUCE HWND.
+    page.evaluate("""()=>{window.__JUCE__.initialisationData={
+        arMixSonKuRenderer:["JUCE_SVG_PNG"]};}""")
+    row.locator('[data-action="openPlugin"]').click()
+    command=last_action(page,"nativeSonKuEditorOpen")
+    assert command["instanceId"]==INSTANCE and command["channelId"]==SOURCE,command
+    assert editor.is_hidden()
+    emit(page,"arMixSonKuNativeOpen",{"requestId":command["requestId"],
+        "instanceId":INSTANCE,"ok":False,"renderer":"JUCE_SVG_PNG",
+        "reason":"TEST_REJECTION"})
+    assert editor.is_hidden()
+    assert page.evaluate("""()=>window.ArSonMixNativeSonKu.open(
+        {id:1,name:"TEST"},0)===false""")
+    assert editor.is_hidden()
+    # Explicit A/B mode preserves the existing WebView acceptance suite.
+    page.evaluate("""()=>{window.__JUCE__.initialisationData={
+        arMixSonKuRenderer:["WEBVIEW2_AB"]};}""")
     row.locator('[data-action="openPlugin"]').click()
     editor.wait_for(state="visible")
     accepted_snapshot(page,state,SETTINGS)

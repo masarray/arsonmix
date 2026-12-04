@@ -449,7 +449,41 @@ foreach(ARMIX_LEGAL_RESOURCE IN LISTS ARMIX_LEGAL_RESOURCE_FILES)
   endif()
 endforeach()
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/HarmonyArtwork.cmake")
+# Native SonKu visual pilot: always compile on this development branch, but
+# expose its live editor only with the explicit runtime environment opt-in.
+option(ARMIX_SONKU_NATIVE_GUI_PILOT "Compile native SonKu SVG/PNG editor pilot" ON)
+if(ARMIX_SONKU_NATIVE_GUI_PILOT)
+  target_compile_definitions(ARMixConsole PRIVATE ARMIX_SONKU_NATIVE_GUI_PILOT=1)
+  set(ARMIX_SONKU_NATIVE_ARTWORK
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_v12_pan_slider.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_v12_brushed_graphite.jpg"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_v12_fastener.svg"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_v12_listener_preview.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_v12_room_3d.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_v12_speaker_approved.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_thumb.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_knob_reference.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_button_skin.svg"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_knob_gold_clean.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_button_skin_clean.svg"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_v12_knob.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/graphite.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/room.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/rotary.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/Doto.ttf"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/transport_idle.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/transport_hover.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/transport_pressed.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/transport_selected.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/transport_disabled.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/compact_idle.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/compact_hover.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/compact_pressed.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/compact_selected.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/compact_disabled.png")
+endif()
 juce_add_binary_data(ARMixAssets SOURCES
+    ${ARMIX_SONKU_NATIVE_ARTWORK}
     "${ARMIX_APPROVED_GUI_DIR}/index.html"
     "${ARMIX_APPROVED_GUI_DIR}/fx-window.html"
     "${ARMIX_APPROVED_GUI_DIR}/player-window.html" ${ARMIX_APPROVED_GUI_BINARIES}
@@ -652,6 +686,8 @@ target_link_libraries(ARMixConsole PRIVATE
 
 include(CTest)
 if(BUILD_TESTING)
+  add_test(NAME SonKuNativeGuiPilotSourceAndAssetContract
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/sonku_native_gui_pilot_contract.py")
   if(WIN32)
     include("${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime_vst3_process/targets.cmake")
   endif()

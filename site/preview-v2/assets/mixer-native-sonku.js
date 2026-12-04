@@ -1124,6 +1124,10 @@ const api={
  id:ID,
  insert(target){return Boolean(window.__ARMIX_NATIVE_M2__?.insertPlugin?.(ID,target));},
  open(track,slot){
+  // Native FIELD must never open the legacy DOM via a direct API call.
+  const data=window.__JUCE__?.initialisationData;
+  if(native()&&(data?data.arMixSonKuRenderer?.[0]!=="WEBVIEW2_AB":
+     window.__ARMIX_NATIVE_M2__?.sonkuNativeRequired?.()===true))return false;
   stopOrbitCompositor();
   cancelLiveTimer();pending=null;latest=null;readId="";readSentAt=0;dialDrag=null;
   observedAt=0;visualAt=0;visualPhase=0;lastLiveAt=0;
