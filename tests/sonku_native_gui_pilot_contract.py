@@ -15,14 +15,14 @@ for name,node in {"sonku_room.png":"room-and-listener-cached",
     assert base64.b64decode(data.split(",",1)[1])==(art/name).read_bytes(),name
 metal=by_id["brushed-metal-texture"].attrib["{http://www.w3.org/1999/xlink}href"]
 assert base64.b64decode(metal.split(",",1)[1])==(ROOT/"assets/fx/graphic-eq31/geq31_brushed_metal.jpg").read_bytes()
-h=(ROOT/"src/SonKuNativeFaceplate.h").read_text()
-main=(ROOT/"src/Main.cpp").read_text()
-js=(ROOT/"site/preview-v2/assets/mixer-native-sonku.js").read_text()
+h=(ROOT/"src/SonKuNativeFaceplate.h").read_text(encoding="utf-8")
+main=(ROOT/"src/Main.cpp").read_text(encoding="utf-8")
+js=(ROOT/"site/preview-v2/assets/mixer-native-sonku.js").read_text(encoding="utf-8")
 assert "class SonKuNativeStage" in h and "drawImage(speaker_" in h
 assert "queueSettings(" not in h and "pollCompletion(" not in h and "WebBrowserComponent" not in h
 assert "ARSONMIX_SONKU_NATIVE_GUI" in main and "nativeSonKuEditorOpen" in main
 assert "safe->onAction(current.context)" in main
-bridge=(ROOT/"web/approved-native-bridge.js").read_text()
+bridge=(ROOT/"web/approved-native-bridge.js").read_text(encoding="utf-8")
 assert 'getEnvironmentVariable("ARSONMIX_SONKU_NATIVE_GUI","1")!="0"' in main
 assert 'withInitialisationData("arMixSonKuRenderer"' in main
 assert 'if(data)return data.arMixSonKuRenderer?.[0]!=="WEBVIEW2_AB"' in bridge
@@ -175,7 +175,7 @@ APPROVED_V12={
 for name,expected in APPROVED_V12.items():
     data=(art/name).read_bytes()
     assert hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()==expected,name
-    assert name in (ROOT/"CMakeLists.txt").read_text(),name
+    assert name in (ROOT/"CMakeLists.txt").read_text(encoding="utf-8"),name
 assert 'stage_.setBounds(20,77,534,301)' in h
 assert 'const int cx=84+135*i' in h and 'sliders_[i].setBounds(cx-34,416,68,70)' in h
 stage=h.split("class SonKuNativeStage final",1)[1].split("class SonKuNativeLook final",1)[0]
@@ -200,9 +200,9 @@ print("V12 full thumb containment and asset readiness source guard PASS")
 
 # Flagship V2 opt-in: independently embedded raster assets; design preview is never a runtime texture.
 import json
-v2=json.loads((art/"flagship-v2/layout.json").read_text())
-skin=(ROOT/"src/SonKuFlagshipV2Skin.h").read_text()
-cm=(ROOT/"CMakeLists.txt").read_text()
+v2=json.loads((art/"flagship-v2/layout.json").read_text(encoding="utf-8"))
+skin=(ROOT/"src/SonKuFlagshipV2Skin.h").read_text(encoding="utf-8")
+cm=(ROOT/"CMakeLists.txt").read_text(encoding="utf-8")
 for asset in v2["assets"]:
     filename=asset["file"]
     data=(art/"flagship-v2"/filename).read_bytes()

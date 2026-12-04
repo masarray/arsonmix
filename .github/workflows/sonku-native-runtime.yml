@@ -36,7 +36,7 @@ jobs:
         run: |
           $actual = (git rev-parse HEAD).Trim()
           if ($actual -ne $env:EXPECTED) { throw 'SOURCE_SHA_MISMATCH' }
-          python tests/sonku_native_gui_pilot_contract.py
+          python -X utf8 tests/sonku_native_gui_pilot_contract.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
