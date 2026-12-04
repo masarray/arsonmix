@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#pragma once
+#include "../../engine/builtin_fx/harmony_v2/HarmonyLiveRenderer.h"
+#include <vector>
+#include <cstdio>
+#include <memory>
+namespace arsonmix::harmony_v2 {
+inline bool verifyMusicalM3(){
+    constexpr double pi=3.14159265358979323846;
+    const auto hz=[](float note){return 440.f*std::exp2((note-69.f)/12.f);};
+    HarmonyMusicalGesture g;g.observe(hz(60.f),.95f);
+    for(int i=0;i<80;++i){g.observe(hz(60.f+.62f*std::sin(float(i)*.5f)),.95f);if(g.anchor()!=60)return false;}
+    g.observe(hz(61.f),.98f);g.observe(hz(61.f),.98f);if(g.anchor()!=61)return false;
+    g.observe(hz(62.8f),.95f);if(g.anchor()!=63)return false;
+    g.observe(0,0);if(g.anchor()!=-1)return false;
+    auto core=std::make_unique<HarmonyVoiceCore>();if(!core->prepare(48000.))return false;
+    PreparedControls p;Controls c;c.mode=Mode::harmony;c.key=0;c.scale=Scale::major;c.mix=1.f;c.widener=0;
+    if(!core->prepareControls(c,p))return false;
+    g.observe(hz(60.f),.99f);auto neutral=g.plan(hz(60.f),p,48000.);
+    g.observe(hz(60.4f),.99f);auto vibrato=g.plan(hz(60.4f),p,48000.);
+    for(std::size_t role=0;role<3;++role){
+        const float cents=1200.f*std::log2(hz(60.4f)*vibrato.ratios[role]/(hz(60.f)*neutral.ratios[role]));
+        if(cents<20.f||cents>40.f)return false;
+    }
+    core.reset();
+    for(double rate:{32000.,44100.,48000.,96000.,192000.}){
+        LivePitch detector;detector.prepare(rate);detector.setExpressive(true);
+        double phase=0.;
+        for(int i=0;i<int(rate*.5);++i){phase+=2*pi*130./rate;detector.push(float(.2*std::sin(phase)+.08*std::sin(2*phase)));}
+        if(std::abs(detector.hz()-130.f)>2.f)return false;
+        for(int i=0;i<int(rate*.5);++i){phase+=2*pi*260./rate;detector.push(float(.2*std::sin(phase)+.08*std::sin(2*phase)));}
+        if(std::abs(detector.hz()-260.f)>3.f)return false;
+        for(int i=0;i<int(rate*.2);++i)detector.push(0.f);
+        if(detector.hz()!=0.f||detector.confidence()!=0.f)return false;
+        auto a=std::make_unique<HarmonyLiveRenderer>(),b=std::make_unique<HarmonyLiveRenderer>();
+        if(!a->prepare(rate)||!b->prepare(rate)||a->latencySamples()!=0||a->backingLookbackSamples()!=std::lround(rate*.04))return false;
+        if(!a->setControls(c)||!b->setControls(c))return false;
+        // At full send a pure side transient must remain at sample zero.
+        std::vector<float> l(257),r(257);l[0]=.75f;r[0]=-.75f;auto dl=l,dr=r;
+        a->process(l.data(),r.data(),int(l.size()));if(l!=dl||r!=dr)return false;
+        if(!a->prepare(rate)||!a->setControls(c))return false;
+        const int count=int(rate*1.25);l.resize(count);r.resize(count);phase=0;
+        for(int i=0;i<count;++i){
+            const double t=i/rate,n=t<.45?60.+.48*std::sin(2*pi*5*t):t<.8?62.:64.;
+            phase+=2*pi*hz(float(n))/rate;
+            l[i]=r[i]=float(.17*std::sin(phase)+.075*std::sin(phase*2)+.035*std::sin(phase*3));
+        }
+        auto dry=l,split=l,sr=r;
+        a->process(l.data(),r.data(),count);
+        for(int i=0;i<count;i+=73)b->process(split.data()+i,sr.data()+i,std::min(73,count-i));
+        if(l!=split||r!=sr)return false;
+        double backing=0;for(int i=count/2;i<count;++i){if(!std::isfinite(l[i])||std::abs(l[i])>2.f)return false;backing+=std::abs(l[i]-dry[i]);}
+        if(backing/count<.003)return false;
+        // Actual active backing must not move/attenuate the stereo lead.
+        if(!a->prepare(rate)||!a->setControls(c))return false;
+        auto sl=dry,rr=dry;
+        for(int i=0;i<count;i+=997){sl[i]+=.125f;rr[i]-=.125f;}
+        const auto expectedL=sl,expectedR=rr;
+        a->process(sl.data(),rr.data(),count);
+        for(int i=0;i<count;++i)if(std::abs((sl[i]-rr[i])-(expectedL[i]-expectedR[i]))>2.e-6f)return false;
+        for(bool zeroRoles:{false,true}){
+            auto off=c;off.mix=zeroRoles?1.f:0.f;off.voices=zeroRoles?0u:3u;
+            if(!a->prepare(rate)||!a->setControls(off))return false;
+            sl=expectedL;rr=expectedR;a->process(sl.data(),rr.data(),count);
+            if(sl!=expectedL||rr!=expectedR)return false;
+        }
+        std::printf("M3 %.0f Hz: octave recovery, zero lead/PDC, active backing, stereo side and partition PASS\n",rate);
+    }
+    return true;
+}
+}

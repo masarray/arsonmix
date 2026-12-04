@@ -35,7 +35,7 @@ int main()
 {
     HarmonyLiveRenderer renderer;
     for (const double rate : {32000.,44100.,48000.,96000.,192000.}) {
-        assert(renderer.prepare(rate));
+        assert(renderer.prepare(rate,false));
         assert(renderer.latencySamples()==std::lround(.04*rate));
         assert(renderer.setControls(Controls{.voices=3,.mix=1.f}));
         std::vector<float> left(static_cast<std::size_t>(rate)),right;
@@ -52,7 +52,7 @@ int main()
         for (const double target : {174.614,220.,116.541})
             assert(amplitude(left,rate,target)>.006);
         std::printf("%.0f Hz: tracking %.2f Hz, three rendered roles, %.2f ms per 1 s PCM\n",rate,renderer.trackedHz(),elapsed);
-        assert(renderer.prepare(rate));
+        assert(renderer.prepare(rate,false));
         assert(renderer.setControls(Controls{.voices=3,.mix=1.f}));
         for (int p=0;p<static_cast<int>(left.size());p+=73)
             renderer.process(splitLeft.data()+p,splitRight.data()+p,std::min(73,static_cast<int>(left.size())-p));
@@ -81,9 +81,9 @@ int main()
     dirty[2000]=std::numeric_limits<float>::quiet_NaN();
     dirty[15000]=std::numeric_limits<float>::infinity();
     auto cleanR=clean,dirtyR=dirty;
-    assert(renderer.prepare(48000.));
+    assert(renderer.prepare(48000.,false));
     renderer.process(clean.data(),cleanR.data(),48000);
-    assert(renderer.prepare(48000.));
+    assert(renderer.prepare(48000.,false));
     renderer.process(dirty.data(),dirtyR.data(),48000);
     assert(clean==dirty && cleanR==dirtyR);
     LivePitch detector;

@@ -9,7 +9,8 @@ public:
     void reset() noexcept {*this={};}
     void observe(float hz,float confidence) noexcept {
         if(!std::isfinite(hz)||hz<65.f||hz>900.f||confidence<.69f){
-            if(++misses_>=2||hz<=0.f)reset();return;
+            if(++misses_>=2||hz<=0.f)reset();
+            return;
         }
         misses_=0;
         const float n=69.f+12.f*std::log2(hz/440.f);

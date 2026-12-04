@@ -59,6 +59,7 @@ public:
                layout.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
     }
     bool isReady() const noexcept { return ready_; }
+    bool hasLiveLead() const noexcept {return separateSum_;}
     // UI may read the latest complete frame only, never the renderer state.
     HarmonyMeter::Frame meterFrame() const noexcept { return meterFrame_.load(std::memory_order_relaxed); }
     struct VisualSnapshot {

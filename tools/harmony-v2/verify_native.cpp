@@ -182,7 +182,7 @@ int main(){
     juce::ScopedJuceInitialiser_GUI gui;
     auto p=std::make_unique<HarmonyV2Processor>();
     p->prepareToPlay(48000.,256);
-    CHECK(p->isReady());CHECK(p->getLatencySamples()>0);
+    CHECK(p->isReady());CHECK(p->getLatencySamples()==0&&p->hasLiveLead());
     CHECK(p->getParameters().size()==12);CHECK(p->hasEditor());
     CHECK(p->applyValues(factoryPresets[2].values));
     const auto expected=p->values();
@@ -198,10 +198,18 @@ int main(){
     CHECK(decoded==expected);
     juce::MemoryBlock oldState;{juce::MemoryOutputStream w(oldState,false);w.writeInt(0x31563248);for(std::size_t i=0;i<legacyParameterCount;++i)w.writeFloat(expected[i]);}
     CHECK(oldState.getSize()==48&&q->restoreUnpublishedState(oldState.getData(),48));
-    CHECK(q->values()[modeIndex]==0.f);
+    CHECK(q->values()[modeIndex]==0.f&&q->getLatencySamples()==1920&&!q->hasLiveLead());
     auto oldPreset=PortablePreset::encode(expected);oldPreset.getDynamicObject()->removeProperty("mode");
     CHECK(PortablePreset::decode(oldPreset,decoded)&&decoded[modeIndex]==0.f);
     CHECK(q->restoreUnpublishedState(state.getData(),int(state.getSize())));
+    CHECK(q->getLatencySamples()==0);
+    for(auto mode:{Mode::harmony,Mode::shift}){
+        auto v=expected;v[modeIndex]=float(mode);
+        juce::MemoryBlock old;{juce::MemoryOutputStream w(old,false);w.writeInt(0x32563248);for(float a:v)w.writeFloat(a);}
+        CHECK(q->restoreUnpublishedState(old.getData(),int(old.getSize())));
+        CHECK(q->getLatencySamples()==(mode==Mode::harmony?0:1920));
+    }
+    CHECK(q->restoreUnpublishedState(state.getData(),int(state.getSize()))&&q->getLatencySamples()==0);
     p->sealForRealtime();
     CHECK(!p->restoreUnpublishedState(state.getData(),int(state.getSize())));
     CHECK(p->applyValues(factoryPresets[1].values));CHECK(!p->stateSnapshotQuiescent());

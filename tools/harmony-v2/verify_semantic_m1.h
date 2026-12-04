@@ -3,6 +3,7 @@
 #include "../../engine/builtin_fx/harmony_v2/HarmonyLiveRenderer.h"
 #include <vector>
 #include <cstdio>
+#include "verify_musical_m3.h"
 namespace arsonmix::harmony_v2 {
 inline bool verifySemanticM1(){
     constexpr double pi=3.14159265358979323846;
@@ -24,7 +25,7 @@ inline bool verifySemanticM1(){
             }
         }
         c.mode=Mode::shift;c.mix=1.f;c.voices=0;c.lowCutHz=0;c.highCutHz=15000;c.widener=0;
-        if(!r.prepare(rate)||!r.setControls(c))return false;
+        if(!r.prepare(rate,false)||!r.setControls(c))return false;
         // Pure input excludes the octave-up false positive from an existing
         // source harmonic. Downshift must create real subharmonic energy.
         auto left=tone(true),right=left,split=left,splitR=right;
@@ -35,12 +36,12 @@ inline bool verifySemanticM1(){
         const double residual=amp(left,source);
         std::printf("M1 source residual %.5f\n",residual);
         if(magnitude<.035||(semitones!=0.f&&magnitude<2.*residual)||!std::all_of(left.begin(),left.end(),[](float v){return std::isfinite(v);}))return false;
-        if(!r.prepare(rate)||!r.setControls(c))return false;
+        if(!r.prepare(rate,false)||!r.setControls(c))return false;
         for(int i=0;i<int(split.size());i+=127)r.process(split.data()+i,splitR.data()+i,std::min(127,int(split.size())-i));
         if(split!=left||splitR!=right)return false;
     }
     Controls c;c.mode=Mode::harmony;c.voices=0;c.mix=1.f;
-    if(!r.prepare(rate)||!r.setControls(c))return false;
+    if(!r.prepare(rate,false)||!r.setControls(c))return false;
     auto x=tone(),y=x,original=x;r.process(x.data(),y.data(),int(x.size()));
     for(std::size_t i=1920;i<x.size();++i)if(x[i]!=original[i-1920]||y[i]!=original[i-1920])return false;
     // Live voice-count edit must converge to the same delayed dry path.
@@ -51,7 +52,7 @@ inline bool verifySemanticM1(){
     for(std::size_t i=x.size()/2;i<x.size();++i)if(x[i]!=original[i-1920]||y[i]!=original[i-1920])return false;
     // Legacy zero-role fully wet remains silent: compatibility, not a new mode.
     c.mode=Mode::legacy;
-    if(!r.prepare(rate)||!r.setControls(c))return false;
+    if(!r.prepare(rate,false)||!r.setControls(c))return false;
     x=original;y=original;r.process(x.data(),y.data(),int(x.size()));
     if(amp(x,source)>.00001)return false;
     // Continuous mode changes, no non-finite output and no zero-energy tail.
@@ -60,11 +61,11 @@ inline bool verifySemanticM1(){
     x=tone(true);y=x;r.process(x.data(),y.data(),int(x.size()));
     if(amp(x,source*2)<.035||amp(x,source*2)<2.*amp(x,source)||!std::all_of(x.begin(),x.end(),[](float v){return std::isfinite(v);}))return false;
     // Shift with unvoiced audio must not become a wet-only mute.
-    if(!r.prepare(rate)||!r.setControls(c))return false;
+    if(!r.prepare(rate,false)||!r.setControls(c))return false;
     std::uint32_t random=123u;for(auto& sample:x){random=random*1664525u+1013904223u;sample=(float(random>>8)/16777216.f-.5f)*.2f;}
     y=x;const auto input=x;r.process(x.data(),y.data(),int(x.size()));
     double power=0.,inputPower=0.;for(std::size_t i=x.size()/2;i<x.size();++i){power+=double(x[i])*x[i];inputPower+=double(input[i-1920])*input[i-1920];}
     if(power<inputPower*.25||r.trackedHz()!=0.f)return false;
-    std::puts("M1 semantic PCM and exhaustive register planning PASS");return true;
+    std::puts("M1 semantic PCM and exhaustive register planning PASS");return verifyMusicalM3();
 }
 }
