@@ -10,6 +10,7 @@ on:
       - 'scripts/harmony_v2_m2_qualification.py'
       - 'scripts/harmony_v2_m22_benchmark.py'
       - 'scripts/harmony_v2_m3_benchmark.py'
+      - 'scripts/harmony_v2_m33_quality.py'
       - 'scripts/harmony_vocalset_qualification.py'
       - '.github/workflows/harmony-v2-acoustic.yml'
 permissions:
@@ -57,6 +58,21 @@ jobs:
         run: |
           g++ -std=c++20 -O2 -Wall -Wextra -Im22-baseline/engine/builtin_fx/harmony_v2 tools/harmony-v2/benchmark_realtime_m22.cpp -o /tmp/m22-pinned-rt
           python3 scripts/harmony_v2_m3_benchmark.py /tmp/m22-pinned-rt /tmp/m22-rt "$RUNNER_TEMP/harmony-m2/evidence"
+      - name: Check out pinned M3.2 baseline for natural rendering
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 622143f19282369d93d2ef465819c1d652f37731
+          path: m32-baseline
+          persist-credentials: false
+      - name: M3.3 paired natural PCM and spectral integrity
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -DM33_BASELINE -Im32-baseline/engine/builtin_fx/harmony_v2 tools/harmony-v2/verify_natural_m33.cpp -o /tmp/m32-natural
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -Iengine/builtin_fx/harmony_v2 tools/harmony-v2/verify_natural_m33.cpp -o /tmp/m33-natural
+          python3 scripts/harmony_v2_m33_quality.py /tmp/m32-natural /tmp/m33-natural "$RUNNER_TEMP/harmony-m2/evidence"
+      - name: Direct M3.2 vs M3.3 renderer timing
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Im32-baseline/engine/builtin_fx/harmony_v2 tools/harmony-v2/benchmark_realtime_m22.cpp -o /tmp/m32-rt
+          python3 scripts/harmony_v2_m3_benchmark.py /tmp/m32-rt /tmp/m22-rt "$RUNNER_TEMP/harmony-m2/evidence/m33-vs-m32" m32 m33
       - name: Publish acoustic evidence including failed oracle results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
