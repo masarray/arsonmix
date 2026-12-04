@@ -557,7 +557,7 @@ private:
         for(int i=4;i<9;++i){
             const bool visible=!state_.valid||(i!=5&&i!=6)||(has(state_.settings,keys_[i])&&(i!=6||sonkuNumber(state_.settings,"renderMode")>=7));
             labels_[i].setVisible(visible);values_[i].setVisible(visible);sliders_[i].setVisible(visible);
-            if(!visible)continue;
+            if(!visible){if(drag_==i)drag_=-1;visualActive_[i]=false;sliders_[i].getProperties().remove("sonkuVisualPosition");continue;}
             const int y=SonKuFlagshipV2Geometry::faderY(row++);
             labels_[i].setBounds(590,y,208,20);values_[i].setBounds(800,y,70,20);
             sliders_[i].setBounds(590,y+20,280,30);
@@ -781,9 +781,9 @@ private:
             if(!applied)queued_.clear();
             status_.setText(applied?"DSP APPLIED":"REJECTED - READBACK",juce::dontSendNotification);
         }else if(pending_.isEmpty())status_.setText(state_.busy?"DSP BUSY":state_.powered?"LIVE":"BYPASSED",juce::dontSendNotification);
+        forceProjection_=false;
         if(controlChanged||finished||(!preset_.isPopupActive()&&presetWasOpen_))updateControls();
         presetWasOpen_=preset_.isPopupActive();
-        forceProjection_=false;
         flush();
         lastRead_=now;
         const int hz=running_||pending_.isNotEmpty()||drag_>=0||visualMoving_?60:4;
@@ -818,6 +818,7 @@ private:
         labels_[1].setText(mode==0?"SPREAD":"SPEAKER ANGLE",juce::dontSendNotification);
         if(pending_.isEmpty()&&!preset_.isPopupActive()&&preset_.getSelectedId()!=matchPreset(s))preset_.setSelectedId(matchPreset(s),juce::dontSendNotification);
         for(int i=0;i<4;++i){rooms_[i].setEnabled(editable);rooms_[i].setToggleState(i==room,juce::dontSendNotification);}
+        if(sonkuFlagshipV2Enabled())layoutFlagship();
         for(std::size_t i=0;i<sliders_.size();++i){
             auto& slider=sliders_[i];
             const bool supported=has(s,keys_[i])&&(i!=2||mode!=0)&&
@@ -846,7 +847,6 @@ private:
                 visualActive_[i]=true;visualMoving_=true;
             }
         }
-        if(sonkuFlagshipV2Enabled())layoutFlagship();
         visualInitialized_=state_.valid;
     }
     void animateReadback(double dt){

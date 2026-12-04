@@ -5,7 +5,7 @@
 param(
     [Parameter(Mandatory)][ValidateRange(1,2147483647)][int]$HostPid,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{64}$')][string]$ExpectedSha256,
-    [Parameter(Mandatory)][ValidateSet('Native','WebView')][string]$Arm,
+    [Parameter(Mandatory)][ValidateSet('Native','NativeV12','NativeV2','WebView')][string]$Arm,
     [Parameter(Mandatory)][ValidateSet('Closed','Static','Orbit','Lifecycle')][string]$State,
     [ValidateRange(5,600)][int]$Seconds=30,
     [ValidateRange(0,100)][int]$CycleCount=0,
@@ -15,7 +15,9 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'WINDOWS_DESKTOP_REQUIRED' }
-if ($CycleCount -gt 0 -and ($Arm -ne 'Native' -or $State -ne 'Lifecycle' -or
+$isNative=$Arm -ne 'WebView'
+$expectedTitle=switch ($Arm) { 'NativeV2' {'8D-SonKu - Flagship V2 JUCE'} 'NativeV12' {'8D-SonKu - JUCE SVG/PNG'} 'Native' {'8D-SonKu - JUCE SVG/PNG'} default {''} }
+if ($CycleCount -gt 0 -and (-not $isNative -or $State -ne 'Lifecycle' -or
     -not $PSBoundParameters.ContainsKey('RackX') -or -not $PSBoundParameters.ContainsKey('RackY'))) {
     throw 'Cycle automation requires Native/Lifecycle and explicit screen coordinates of an existing SonKu rack slot.'
 }
@@ -75,7 +77,7 @@ $exe=$process.MainModule.FileName
 $sha=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($sha -ne $ExpectedSha256.ToLowerInvariant()) { throw 'RUNNING_EXE_SHA_MISMATCH' }
 $clock=[Diagnostics.Stopwatch]::StartNew()
-$identity=[ordered]@{schema='arsonmix.sonku.runtime-evidence.v1';sha256=$sha;hostPid=$HostPid;hostStartedUtc=$hostStart.ToString('o');arm=$Arm;state=$State;logicalProcessors=[Environment]::ProcessorCount;os=[Environment]::OSVersion.VersionString;cycleCount=$CycleCount;limits='Desktop HWND and screen capture only; renderer receipt, native ACK, displayed FPS, DSP/PCM and audio callback evidence must be correlated separately. WebView absence of native HWND is not affirmative WebView activation.'}
+$identity=[ordered]@{schema='arsonmix.sonku.runtime-evidence.v2';expectedNativeTitle=$expectedTitle;sha256=$sha;hostPid=$HostPid;hostStartedUtc=$hostStart.ToString('o');arm=$Arm;state=$State;logicalProcessors=[Environment]::ProcessorCount;os=[Environment]::OSVersion.VersionString;cycleCount=$CycleCount;limits='Desktop HWND and screen capture only; renderer receipt, native ACK, displayed FPS, DSP/PCM and audio callback evidence must be correlated separately. WebView absence of native HWND is not affirmative WebView activation.'}
 $identity | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $OutputDirectory 'identity.json') -Encoding UTF8
 function Assert-Host {
     $p=Get-Process -Id $HostPid
@@ -83,10 +85,11 @@ function Assert-Host {
     return $p
 }
 function Get-NativeWindow {
-    $hits=@([SonKuEvidenceWin]::Top([uint32]$HostPid) | Where-Object { [SonKuEvidenceWin]::Title($_) -ceq '8D-SonKu - JUCE SVG/PNG' })
+    $hits=@([SonKuEvidenceWin]::Top([uint32]$HostPid) | Where-Object { [SonKuEvidenceWin]::Title($_) -cin @('8D-SonKu - JUCE SVG/PNG','8D-SonKu - Flagship V2 JUCE') })
     if ($hits.Count -gt 1) { throw 'MULTIPLE_VISIBLE_SONKU_WINDOWS' }
     if ($hits.Count -eq 0) { return [IntPtr]::Zero }
     $h=[IntPtr]$hits[0];$owner=[SonKuEvidenceWin]::GetWindow($h,4)
+    if ($isNative -and [SonKuEvidenceWin]::Title($h) -cne $expectedTitle) {throw 'NATIVE_SKIN_MISMATCH'}
     if ($owner -eq [IntPtr]::Zero -or [SonKuEvidenceWin]::Pid($owner) -ne $HostPid) { throw 'NATIVE_OWNER_MISMATCH' }
     return $h
 }
@@ -171,7 +174,7 @@ function Measure-Tree([string]$label) {
 $complete=$false;$observedCycles=0;$problem=$null
 try {
     $h=Get-NativeWindow
-    if ($Arm -eq 'Native' -and $State -ne 'Closed') {
+    if ($isNative -and $State -ne 'Closed') {
         if ($h -eq [IntPtr]::Zero) {throw 'EXPECTED_NATIVE_HWND_NOT_FOUND'}
         $record=Get-WindowRecord $h
         if ($record.browserLikeChildren.Count -gt 0) {throw 'BROWSER_LIKE_CHILD_IN_NATIVE_EDITOR'}
@@ -187,8 +190,11 @@ try {
             [void][SonKuEvidenceWin]::SetForegroundWindow($h)
             Start-Sleep -Milliseconds 80
             $b=$r.bounds
-            # Approved faceplate close button centre (880,19) in 898x535 logical design.
-            $x=[int]($b[0]+($b[2]-$b[0])*880.0/898.0);$y=[int]($b[1]+($b[3]-$b[1])*19.0/535.0)
+            # Skin-specific centre; never click V12 geometry in V2.
+            $designW=898.0;$designH=535.0;$closeX=880.0;$closeY=19.0
+            if ($Arm -eq 'NativeV2') {$designW=900.0;$designH=537.0;$closeX=869.5;$closeY=21.0}
+            $scale=[math]::Min(($b[2]-$b[0])/$designW,($b[3]-$b[1])/$designH)
+            $x=[int]($b[0]+$closeX*$scale);$y=[int]($b[1]+$closeY*$scale)
             if (-not [SonKuEvidenceWin]::Click($h,$x,$y)) {throw 'CLOSE_HIT_TEST_REJECTED'}
             [void](Wait-NativeWindow $false)
             [void][SonKuEvidenceWin]::SetForegroundWindow($owner)
@@ -206,11 +212,11 @@ try {
         $sampleClock=[Diagnostics.Stopwatch]::StartNew()
         do {
             $h=Get-NativeWindow
-            if (($h -ne [IntPtr]::Zero) -ne ($Arm -eq 'Native' -and $State -ne 'Closed')) {throw 'WINDOW_STATE_CHANGED_DURING_SAMPLE'}
+            if (($h -ne [IntPtr]::Zero) -ne ($isNative -and $State -ne 'Closed')) {throw 'WINDOW_STATE_CHANGED_DURING_SAMPLE'}
             Measure-Tree $State
             Start-Sleep -Milliseconds 1000
         } while ($sampleClock.Elapsed.TotalSeconds -lt $Seconds)
-        if ($Arm -eq 'Native' -and $State -ne 'Closed') {Capture-Window $h 'final-native'}
+        if ($isNative -and $State -ne 'Closed') {Capture-Window $h 'final-native'}
     }
     $complete=$true
 } catch {$problem=$_.Exception.Message;throw}

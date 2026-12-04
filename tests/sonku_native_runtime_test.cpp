@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Real JUCE peer, production presentation and control callbacks. Fake accepted
+// control endpoint ONLY: not a physical mixer, DSP, audio or WebView benchmark.
+#include "../src/SonKuNativeFaceplate.h"
+#include <iostream>
+#include <stdexcept>
+#include <vector>
+#include <cmath>
+
+using namespace armix::ui;
+static void require(bool ok,const char* msg){if(!ok)throw std::runtime_error(msg);}
+static void pump(int ms=300){juce::MessageManager::getInstance()->runDispatchLoopUntil(ms);}
+template<class T> static T* find(juce::Component& root,const juce::String& name={}){
+    if(auto* c=dynamic_cast<T*>(&root);c&&(name.isEmpty()||root.getName()==name))return c;
+    for(int i=0;i<root.getNumChildComponents();++i)if(auto* c=find<T>(*root.getChildComponent(i),name))return c;
+    return nullptr;
+}
+static juce::TextButton& button(juce::Component& root,const juce::String& text){
+    for(int i=0;i<root.getNumChildComponents();++i)
+        if(auto* b=dynamic_cast<juce::TextButton*>(root.getChildComponent(i));b&&b->getButtonText()==text)return *b;
+    throw std::runtime_error("Missing button "+text.toStdString());
+}
+static void click(juce::TextButton& b){require(b.isEnabled(),"disabled click");require(bool(b.onClick),"missing click callback");b.onClick();}
+static juce::var settings(){
+    auto s=std::make_unique<juce::DynamicObject>();
+    s->setProperty("moving",false);s->setProperty("clockwise",true);s->setProperty("startAzimuthDegrees",0.);
+    s->setProperty("revolutionSeconds",12.);s->setProperty("stereoSpreadDegrees",127.);s->setProperty("headYawDegrees",0.);
+    s->setProperty("outputTrim",1.8);s->setProperty("sourceDistanceMeters",2.7);s->setProperty("spacePreset",3);
+    s->setProperty("directElevationDegrees",0.);s->setProperty("hrtfElevationTrimDegrees",0.);
+    s->setProperty("roomAmount",1.);s->setProperty("ambience",.77);s->setProperty("renderMode",9);
+    s->setProperty("sceneVoicing",1);s->setProperty("spatialMix",1.);s->setProperty("musicCompatibleLowFrequency",false);
+    return juce::var(s.release());
+}
+struct Endpoint {
+    SonKuNativeViewState state;
+    juce::var proposed;
+    int submits=0;
+    Endpoint(){state.settings=settings();state.valid=true;state.powered=true;state.busy=false;state.channel="CH 01";}
+    bool submit(const juce::String& id,const juce::var& next,const juce::var& before,bool){
+        require(!state.busy,"overlapping request");require(sonkuSettingsEqual(before,state.settings),"stale baseline");
+        ++submits;proposed=next;state.inFlight=id;state.busy=true;return true;
+    }
+    void finish(bool accepted){
+        require(state.busy&&state.inFlight.isNotEmpty(),"no outstanding request");
+        if(accepted){state.settings=proposed;state.applied=state.inFlight;}
+        state.busy=false;state.inFlight.clear();pump();
+    }
+};
+static void snapshot(juce::Component& c,const juce::File& dir,const juce::String& name,float scale=1.f){
+    auto img=c.createComponentSnapshot(c.getLocalBounds(),true,scale);
+    require(img.isValid(),"snapshot invalid");
+    require(std::abs(img.getWidth()-c.getWidth()*scale)<=1&&std::abs(img.getHeight()-c.getHeight()*scale)<=1,"snapshot dimensions");
+    const auto path=dir.getChildFile(name+".png");
+    path.deleteFile();juce::FileOutputStream out(path);
+    require(out.openedOk(),"snapshot output");juce::PNGImageFormat fmt;
+    require(fmt.writeImageToStream(img,out),"snapshot write");out.flush();
+}
+int main(int argc,char** argv){
+    try{
+        require(argc==3,"usage: executable evidence-dir V12|V2");
+        juce::ScopedJuceInitialiser_GUI init;
+        const bool v2=juce::String(argv[2])=="V2";
+        require(v2==sonkuFlagshipV2Enabled(),"skin selection mismatch");
+        auto dir=juce::File::getCurrentWorkingDirectory().getChildFile(juce::String(argv[1]));
+        require(dir.createDirectory().wasOk(),"evidence dir");
+        juce::DocumentWindow owner("SonKu fixture owner",juce::Colours::black,0);
+        owner.centreWithSize(760,480);owner.setVisible(true);
+        Endpoint ep;
+        SonKuNativeWindow window(owner,[&]{return ep.state;},
+            [&](const juce::String& id,const juce::var& next,const juce::var& before,bool hold){return ep.submit(id,next,before,hold);},
+            [&](bool bypass){ep.state.bypassed=bypass;ep.state.powered=!bypass;});
+        require(window.ready(),"runtime asset decode");require(window.present(),"actual owned window presentation");pump();
+        require(verifyOwnedFloatingPresentation(window,owner),"owned native peer");
+        auto* face=find<SonKuNativeFaceplate>(window);require(face!=nullptr,"production faceplate");
+        require(face->getWidth()==(v2?900:898)&&face->getHeight()==(v2?537:535),"logical geometry");
+        require(ep.submits==0,"open mutated DSP settings");
+        auto& motion=button(*face,"STATIC");
+        auto& direction=button(*face,"CLOCKWISE");
+        auto* stage=find<SonKuNativeStage>(*face);require(stage!=nullptr,"stage");
+        auto* preset=find<juce::ComboBox>(*face);require(preset!=nullptr,"preset");
+        snapshot(*face,dir,"large");
+        // All nine real JUCE controls use accepted readback and their actual callback.
+        const char* names[]={"REVOLUTION","SPEAKER ANGLE","HEAD YAW","OUTPUT GAIN","DISTANCE","ELEVATION","EAR ALIGN","REFLECTIONS","REVERB"};
+        const char* keys[]={"revolutionSeconds","stereoSpreadDegrees","headYawDegrees","outputTrim","sourceDistanceMeters","directElevationDegrees","hrtfElevationTrimDegrees","roomAmount","ambience"};
+        const double values[]={9.,95.,15.,0.,3.,5.,2.,60.,35.};
+        for(int i=0;i<9;++i){
+            auto* s=find<juce::Slider>(*face,names[i]);require(s&&s->isEnabled(),"missing enabled slider");
+            const auto count=ep.submits;s->setValue(values[i],juce::sendNotificationSync);
+            require(ep.submits==count+1,"slider did not submit");
+            ep.finish(true);
+            const auto expected=i==3?1.:i>=7?values[i]/100.:values[i];
+            require(std::abs(sonkuNumber(ep.state.settings,keys[i])-expected)<.011,"slider mapping");
+        }
+        click(motion);require(!motion.getToggleState(),"optimistic motion toggle");
+        ep.finish(true);require(motion.getToggleState(),"accepted motion toggle");
+        click(direction);ep.finish(false);require(direction.getToggleState(),"rejected direction rollback");
+        auto* speed=find<juce::Slider>(*face,"REVOLUTION");auto* spread=find<juce::Slider>(*face,"SPEAKER ANGLE");
+        speed->setValue(8.,juce::sendNotificationSync);spread->setValue(100.,juce::sendNotificationSync);
+        spread->setValue(105.,juce::sendNotificationSync);
+        ep.finish(true);require(ep.state.busy,"queued different control lost");ep.finish(true);
+        require(sonkuNumber(ep.state.settings,"stereoSpreadDegrees")==105.,"latest queued intent lost");
+        require(stage->keyPressed(juce::KeyPress(juce::KeyPress::rightKey)),"stage keyboard gesture");
+        ep.finish(true);require(!bool(ep.state.settings.getProperty("moving",true)),"stage did not stop orbit");
+        // Six presets exercise real ComboBox callbacks; each is one request.
+        for(int id=2;id<=7;++id){
+            preset->setSelectedId(id,juce::sendNotificationSync);require(ep.state.busy,"preset missing transaction");
+            ep.finish(true);require(preset->getSelectedId()==id,"accepted preset mismatch");
+        }
+        click(button(*face,"SQUARE"));ep.finish(true);require(sonkuNumber(ep.state.settings,"spacePreset")==1.,"room selection");
+        require(sonkuNumber(ep.state.settings,"sourceDistanceMeters")<=3.1,"room constraint");
+        click(button(*face,"OFF"));ep.finish(true);require(!find<juce::Slider>(*face,"DISTANCE")->isEnabled(),"direct-only distance");
+        auto& power=button(*face,"ON");click(power);pump();require(!ep.state.powered&&!power.getToggleState(),"power bypass readback");
+        click(power);pump();require(ep.state.powered,"power restore");
+        click(button(*face,"SMALL"));pump(50);snapshot(*window.getContentComponent(),dir,"compact");
+        require(window.getContentComponent()->getWidth()<=int(face->getWidth()*.8f),"compact bounds");
+        click(button(*face,"LARGE"));pump(50);
+        // Raster samples at different logical scales; not physical monitor DPI evidence.
+        snapshot(*face,dir,"raster-150",1.5f);snapshot(*face,dir,"raster-200",2.f);
+        auto* obj=ep.state.settings.getDynamicObject();obj->setProperty("renderMode",0);
+        obj->removeProperty("directElevationDegrees");obj->removeProperty("hrtfElevationTrimDegrees");
+        // Reopen forces a fresh projection without relying on aliased external var.
+        window.closeButtonPressed();const auto before=ep.submits;require(window.present(),"legacy reopen");pump();
+        require(ep.submits==before&&sonkuNumber(ep.state.settings,"renderMode")==0,"implicit legacy upgrade");
+        require(!find<juce::Slider>(*face,"HEAD YAW")->isEnabled(),"legacy capability");
+        if(v2)require(!find<juce::Slider>(*face,"ELEVATION")->isVisible()&&!find<juce::Slider>(*face,"EAR ALIGN")->isVisible(),"legacy reflow");
+        snapshot(*face,dir,"legacy");
+        preset->setSelectedId(8,juce::sendNotificationSync);ep.finish(true);
+        require(sonkuNumber(ep.state.settings,"renderMode")==9,"explicit upgrade");
+        ep.state.valid=false;pump();require(!motion.isEnabled()&&!power.isEnabled(),"stale identity not disabled");
+        ep.state.valid=true;pump();
+        const auto cyclesBefore=ep.submits;
+        for(int i=0;i<100;++i){
+            window.closeButtonPressed();require(!window.isVisible(),"close failed");
+            require(window.present(),"reopen failed");require(verifyOwnedFloatingPresentation(window,owner),"reopen owner");pump(5);
+        }
+        require(ep.submits==cyclesBefore,"lifecycle mutated settings");
+        snapshot(*face,dir,"after-100-reopens");window.closeButtonPressed();
+        std::cout<<"PASS: actual JUCE peer and raster, nine slider callbacks, six presets, room, ACK/reject/coalescing, keyboard stage, power, sizes, legacy, stale target, 100 reopens; synthetic endpoint, no PCM or desktop DPI claim\n";
+        return 0;
+    }catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<"\n";return 1;}
+}
