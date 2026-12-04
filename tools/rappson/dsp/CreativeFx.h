@@ -70,17 +70,19 @@ public:
         feedback_+=a_*(feedback-feedback_);
         const float delay=std::clamp(delaySamples_,1.f,static_cast<float>(delay_.size()-2));
         const auto whole=static_cast<std::size_t>(delay);
-        const auto i=(cursor_+delay_.size()-whole)%delay_.size();
+        const auto i=cursor_>=whole?cursor_-whole:cursor_+delay_.size()-whole;
         const auto j=i?i-1:delay_.size()-1;
         const auto wet=blend(delay_[i],delay_[j],delay-static_cast<float>(whole));
         // A disabled send drains naturally without feeding new material.
-        delay_[cursor_]={flush(x.l*mix+wet.l*feedback_),flush(x.r*mix+wet.r*feedback_)};
+        const float send=std::min(1.f,mix*20.f);
+        delay_[cursor_]={flush(x.l*send+wet.l*feedback_),flush(x.r*send+wet.r*feedback_)};
         if(++cursor_==delay_.size())cursor_=0;
         return {x.l+mix*wet.l,x.r+mix*wet.r};
     }
     Stereo mutate(Stereo x,float hz,float depth,float mix) noexcept {
         // Bounded oscillator, no table allocation; bipolar ring modulation.
         phase_+=hz/static_cast<float>(rate_);if(phase_>=1.f)phase_-=1.f;
+        if(mix<1.e-6f||depth<1.e-6f)return x;
         const float v=std::sin(2.f*pi*phase_);
         const float g=blend(1.f,v,depth*mix);
         return {x.l*g,x.r*g};

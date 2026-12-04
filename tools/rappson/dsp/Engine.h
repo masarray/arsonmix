@@ -27,10 +27,10 @@ public:
     }
     // Non-RT prepare/reset only. Audio-owner process and MIDI trigger are single-thread.
     void reset() noexcept {
-        mid_={};side_={};shifter_.reset();tracker_.reset();motion_.reset();fx_.reset();
+        mid_={};leftHistory_={};rightHistory_={};shifter_.reset();tracker_.reset();motion_.reset();fx_.reset();
         for(auto& s:seams_)s.reset();
         time_=0;revision_=0;controlCount_=0;period_=0;correction_=0;noteAge_=0;targetNote_=-1;wasVoiced_=false;
-        telemetry_={};histogram_={};learning_=false;pendingMidi_=false;
+        telemetry_={};histogram_={};learning_=false;pendingMidi_=false;plans_={};heldMotion_=0;
         params_=PreviewPort().capture();configure(params_,true);prepared_=latency_>0;
     }
     unsigned latencySamples() const noexcept {return latency_;}
@@ -39,12 +39,12 @@ public:
     void process(float* left,float* right,int frames,const ParameterMailbox& mailbox,double bpm=120.) noexcept {
         if(!prepared_||!left||frames<=0)return;
         Snapshot next{};
-        if(mailbox.read(next,revision_))configure(next,false);
+        if(mailbox.read(next,revision_))configure(next,time_==0);
         processPrepared(left,right,frames,bpm);
     }
     // For offline or future host adapter; caller provides a coherent validated
     // snapshot. Configure does not allocate and topology changes fade through dry.
-    void setParameters(const Snapshot& s) noexcept {if(validSnapshot(s))configure(s,false);}
+    void setParameters(const Snapshot& s) noexcept {if(validSnapshot(s))configure(s,time_==0);}
     void processPrepared(float* left,float* right,int frames,double bpm=120.) noexcept {
         if(!prepared_||!left||frames<=0)return;
         bpm=std::isfinite(bpm)?std::clamp(bpm,30.,300.):120.;
@@ -52,7 +52,7 @@ public:
         for(int i=0;i<frames;++i){
             const float l=finiteSample(left[i]),r=stereo?finiteSample(right[i]):l;
             const auto result=sample(l,r,bpm);
-            left[i]=result.l;if(stereo)right[i]=result.r;
+            left[i]=stereo?result.l:.5f*(result.l+result.r);if(stereo)right[i]=result.r;
         }
     }
 private:
@@ -60,8 +60,8 @@ private:
     using Shifter=armix::harmony::PitchSynchronousVoice<capacity,3>;
     float get(Param p)const noexcept{return params_[index(p)];}
     bool enabled(Param p)const noexcept{return get(p)>.5f;}
-    float x(unsigned i)const noexcept{return get(offset(Param::fxX0,i));}
-    float y(unsigned i)const noexcept{return get(offset(Param::fxY0,i));}
+    float x(unsigned i)const noexcept{return axes_[i].value;}
+    float y(unsigned i)const noexcept{return axes_[i+7].value;}
     void configure(const Snapshot& s,bool initial) noexcept {
         params_=s;noteMask_=0;
         for(unsigned i=0;i<12;++i)if(enabled(offset(Param::note0,i)))noteMask_|=1u<<i;
@@ -81,6 +81,11 @@ private:
         const float gain=enabled(Param::bypass)?1.f:std::pow(10.f,get(Param::output)*.05f);
         if(initial){wet_.init(mix,alpha_);gain_.init(gain,alpha_);motionAmount_.init(0.f,alpha_);}
         else {wet_.target=mix;gain_.target=gain;}
+        for(unsigned i=0;i<7;++i){
+            const auto vx=get(offset(Param::fxX0,i)),vy=get(offset(Param::fxY0,i));
+            if(initial){axes_[i].init(vx,alpha_);axes_[i+7].init(vy,alpha_);}
+            else{axes_[i].target=vx;axes_[i+7].target=vy;}
+        }
         fx_.configure(y(1),y(3),y(4));
         if(enabled(Param::learn)&&!learning_)histogram_={};
         learning_=enabled(Param::learn);
@@ -112,35 +117,42 @@ private:
             telemetry_.learnedPitchClass=static_cast<int>(std::max_element(histogram_.begin(),histogram_.end())-histogram_.begin());
         }
     }
-    float renderVoice(int voice,float dry,float semitones,float resonance,float mix) noexcept {
-        auto& seam=seams_[static_cast<std::size_t>(voice)];
-        bool ready=false;float tuned=dry,coverage=0;
-        if(telemetry_.voiced&&period_>=8.f&&mix>.0001f&&(std::abs(semitones)>.002f||std::abs(resonance-1.f)>.002f||voice==2)){
-            float ratio=std::exp2(std::clamp(semitones,-12.f,12.f)/12.f);
-            if(std::abs(semitones)>12.f)telemetry_.limited=true;
-            // Never admit a grain whose full lookback does not fit the
-            // selected fixed latency. Lower notes may need the creative mode.
-            const float delay=static_cast<float>(latency_)+(voice==2?static_cast<float>(rate_*.006):0.f);
-            if(!Shifter::completeEpochWindow(period_,ratio,delay)){
-                const float available=delay-.46f*period_-3.f;
-                if(available>=period_){ratio=std::max(ratio,period_/available);telemetry_.limited=true;}
-            }
-            if(Shifter::completeEpochWindow(period_,ratio,delay)){
-                const auto result=shifter_.process(voice,time_,static_cast<std::size_t>(time_)&mask,mid_,period_,ratio,delay,
-                    resonance,true,true,true,true,true,true,true,nullptr,false,true,true);
-                ready=result.ready;tuned=result.sample;coverage=result.coverage;
-            }else telemetry_.limited=true;
+    struct VoicePlan {float ratio=1,resonance=1,delay=0;bool valid=false,limited=false;};
+    VoicePlan plan(float semitones,float resonance,int voice)const noexcept {
+        VoicePlan p{};p.resonance=resonance;
+        p.delay=static_cast<float>(latency_)+(voice==2?static_cast<float>(rate_*.006):0.f);
+        if(!telemetry_.voiced||period_<8.f||period_>3200.f)return p;
+        if(voice!=2&&std::abs(semitones)<.002f&&std::abs(resonance-1.f)<.002f)return p;
+        p.ratio=std::exp2(std::clamp(semitones,-12.f,12.f)/12.f);
+        p.limited=std::abs(semitones)>12.f;
+        if(!Shifter::completeEpochWindow(period_,p.ratio,p.delay)){
+            const float available=p.delay-.46f*period_-3.f;
+            if(available>=period_)p.ratio=std::max(p.ratio,period_/available);
+            p.limited=true;
         }
-        // Preserve advancing dry PCM; never hold or repeat an old voiced sample.
+        p.valid=Shifter::completeEpochWindow(period_,p.ratio,p.delay);
+        return p;
+    }
+    float renderVoice(int voice,float dry,float mix) noexcept {
+        auto& seam=seams_[static_cast<std::size_t>(voice)];
+        const auto& p=plans_[static_cast<std::size_t>(voice)];
+        bool ready=false;float tuned=dry,coverage=0;
+        if(p.valid&&mix>.0001f){
+            const auto result=shifter_.process(voice,time_,static_cast<std::size_t>(time_)&mask,mid_,period_,p.ratio,p.delay,
+                p.resonance,true,true,true,true,true,true,true,nullptr,false,true,true);
+            ready=result.ready;tuned=result.sample;coverage=result.coverage;
+        }
+        if(mix>.0001f&&p.limited)telemetry_.limited=true;
         float a=dry,b=dry;seam.process(a,b,tuned,tuned,ready,mix*coverage);
         return a;
     }
     Stereo sample(float l,float r,double bpm) noexcept {
         const auto wi=static_cast<std::size_t>(time_)&mask;
         const float input=.5f*(l+r);
-        mid_[wi]=input;side_[wi]=.5f*(l-r);
+        mid_[wi]=input;leftHistory_[wi]=l;rightHistory_[wi]=r;
         tracker_.push(input,time_,static_cast<unsigned>(get(Param::input)));
-        if(controlCount_==0){observe();controlCount_=controlPeriod_;}
+        const bool controlTick=controlCount_==0;
+        if(controlTick){observe();controlCount_=controlPeriod_;}
         --controlCount_;
         const bool voiced=telemetry_.voiced;
         motion_.update(enabled(Param::play),static_cast<unsigned>(get(Param::trigger)),voiced,pendingMidi_);
@@ -148,31 +160,33 @@ private:
         const auto pos=motion_.tick(enabled(Param::sync)?bpm:120.,static_cast<unsigned>(get(Param::rate)),get(Param::gate)*.01f,enabled(Param::motionLoop));
         telemetry_.motionStep=pos.step;telemetry_.limited=false;
         const auto di=(wi+capacity-latency_)&mask;
-        const float dryMid=time_>=latency_?mid_[di]:0.f,drySide=time_>=latency_?side_[di]:0.f;
-        const Stereo dry{dryMid+drySide,dryMid-drySide};
+        const Stereo dry=time_>=latency_?Stereo{leftHistory_[di],rightHistory_[di]}:Stereo{};
+        const float dryMid=.5f*(dry.l+dry.r),drySide=.5f*(dry.l-dry.r);
         std::array<float,7> f{};for(unsigned n=0;n<7;++n)f[n]=fxMix_[n].tick();
-        const float creativePitch=x(0)*f[0];
-        const float base=correction_+creativePitch;
-        // PSOLA's unity within-grain read preserves local spectral structure.
-        // Explicit throat is a bounded resonance coloration, not a full tract model.
-        const float resonance=std::clamp(1.f+f[0]*(y(0)-100.f)*.0016f+
-            (enabled(Param::formant)?0.f:base*.0066667f),.92f,1.08f);
-        const float lead=renderVoice(0,dryMid,base,resonance,1.f);
-        float motionPitch=0;
-        if(pos.active&&voiced){
-            motionPitch=get(offset(Param::step0,pos.step));
-            if(enabled(Param::scaleLock)&&targetNote_>=0)
-                motionPitch=static_cast<float>(nearestNote(static_cast<float>(targetNote_)+motionPitch,noteMask_)-targetNote_);
+        for(auto& axis:axes_)axis.tick();
+        if(controlTick){
+            const float base=correction_+x(0)*f[0];
+            const float resonance=std::clamp(1.f+f[0]*(y(0)-100.f)*.0016f+
+                (enabled(Param::formant)?0.f:base*.0066667f),.92f,1.08f);
+            if(pos.active&&voiced){
+                heldMotion_=get(offset(Param::step0,pos.step));
+                if(enabled(Param::scaleLock)&&targetNote_>=0)
+                    heldMotion_=static_cast<float>(nearestNote(static_cast<float>(targetNote_)+heldMotion_,noteMask_)-targetNote_);
+            }
+            plans_[0]=plan(base,resonance,0);
+            plans_[1]=plan(base+heldMotion_,resonance,1);
+            plans_[2]=plan(base+x(2)*.01f,resonance,2);
+            fx_.configure(y(1),y(3),y(4));
         }
+        const float lead=renderVoice(0,dryMid,1.f);
         motionAmount_.target=pos.active&&voiced?get(Param::motionMix)*.01f:0.f;
         const float m=motionAmount_.tick();
-        const float moving=renderVoice(1,dryMid,base+motionPitch,resonance,m>0.f?1.f:0.f);
+        const float moving=renderVoice(1,dryMid,m>.0001f?1.f:0.f);
         const float main=blend(lead,moving,m);
-        // Doubled voice shares source timeline, with separate epoch state and
-        // arrival delay. Width pans only the backing; lead remains centered.
-        const float duet=renderVoice(2,dryMid,base+x(2)*.01f,resonance,f[2]>.0001f?1.f:0.f);
-        const float backing=f[2]*.24f;
-        const float width=y(2)*.01f;
+        const unsigned duetDelay=latency_+static_cast<unsigned>(rate_*.006);
+        const float duetDry=time_>=duetDelay?mid_[(wi+capacity-duetDelay)&mask]:0.f;
+        const float duet=renderVoice(2,duetDry,f[2]>.0001f?1.f:0.f);
+        const float backing=f[2]*.24f,width=y(2)*.01f;
         Stereo wet{main+drySide+backing*duet*(1.f+.35f*width),main-drySide+backing*duet*(1.f-.35f*width)};
         wet=fx_.breath(wet,f[1]*x(1)*.01f);
         if(topology_!=pendingTopology_){
@@ -206,10 +220,13 @@ private:
     int targetNote_=-1;float alpha_=0,topologyStep_=0,topologyFade_=1,period_=0,correction_=0;
     Snapshot params_{};Telemetry telemetry_{};
     std::array<float,12> histogram_{};
-    std::array<float,capacity> mid_{},side_{};
+    std::array<float,capacity> mid_{},leftHistory_{},rightHistory_{};
     PitchTracker tracker_;Shifter shifter_;MotionClock motion_;CreativeFx fx_;
     std::array<armix::harmony::LeadRenderSeam,3> seams_{};
     std::array<Smooth,7> fxMix_{};std::array<Smooth,4> slotMix_{};
+    std::array<Smooth,14> axes_{};
+    std::array<VoicePlan,3> plans_{};
+    float heldMotion_=0;
     Smooth wet_,gain_,motionAmount_;
 };
 }

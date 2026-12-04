@@ -21,7 +21,7 @@ public:
     void update(bool play,unsigned mode,bool voiced,bool midiTrigger) noexcept {
         if(mode_!=mode){running_=false;previousPlay_=false;previousVoiced_=false;mode_=mode;}
         if(!play){running_=false;phase_=0;step_=0;}
-        else if((mode==0&&voiced&&!previousVoiced_)||(mode==1&&midiTrigger)||(mode==2&&!previousPlay_)){
+        else if((mode==0&&voiced&&(!previousVoiced_||!previousPlay_))||(mode==1&&midiTrigger)||(mode==2&&!previousPlay_)){
             phase_=0;step_=0;running_=true;
         }
         if(mode==0&&!voiced){running_=false;phase_=0;step_=0;}
