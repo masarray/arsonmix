@@ -47,7 +47,22 @@ inline bool verifyMusicalM3(){
         }
         auto dry=l,split=l,sr=r;
         a->process(l.data(),r.data(),count);
-        for(int i=0;i<count;i+=73)b->process(split.data()+i,sr.data()+i,std::min(73,count-i));
+        int unstable=0,observed=0;
+        for(int i=0;i<count;i+=73){
+            b->process(split.data()+i,sr.data()+i,std::min(73,count-i));
+            if(i>int(rate*.20)&&i<int(rate*.40)){++observed;if(b->musicalAnchor()!=60)++unstable;}
+        }
+        if(observed==0||unstable>observed/20||b->musicalAnchor()!=64)return false;
+        const auto actual=b->voiceRatios();
+        const std::array<int,3> notes{67,71,60};
+        for(std::size_t role=0;role<3;++role){
+            const double f=b->trackedHz()*actual[role],expected=hz(float(notes[role]));
+            if(f<=0||std::abs(1200.*std::log2(f/expected))>35.)return false;
+            // Measure actual new backing PCM, subtracting the direct dry.
+            double re=0.,im=0.;const int begin=int(rate*1.0);
+            for(int i=begin;i<count;++i){const double v=l[i]-dry[i],angle=2*pi*expected*i/rate;re+=v*std::cos(angle);im+=v*std::sin(angle);}
+            if(2.*std::hypot(re,im)/(count-begin)<.003)return false;
+        }
         if(l!=split||r!=sr)return false;
         double backing=0;for(int i=count/2;i<count;++i){if(!std::isfinite(l[i])||std::abs(l[i])>2.f)return false;backing+=std::abs(l[i]-dry[i]);}
         if(backing/count<.003)return false;
@@ -58,13 +73,26 @@ inline bool verifyMusicalM3(){
         const auto expectedL=sl,expectedR=rr;
         a->process(sl.data(),rr.data(),count);
         for(int i=0;i<count;++i)if(std::abs((sl[i]-rr[i])-(expectedL[i]-expectedR[i]))>2.e-6f)return false;
+        // Real-time edits must never alter lead timing, even when the wet
+        // send, key, register or role count changes during a held phrase.
+        if(!a->prepare(rate)||!a->setControls(c))return false;
+        sl=expectedL;rr=expectedR;
+        for(int i=0;i<count;){
+            const int boundary=std::min(count,i+int(rate*.125));
+            auto edit=c;edit.mix=(i/int(rate*.125))%2?0.f:1.f;
+            edit.voices=unsigned((i/int(rate*.125))%4);edit.key=(i/int(rate*.125))%12;
+            edit.pitchSemitones=float((i/int(rate*.125))%5-2);
+            if(!a->setControls(edit))return false;
+            a->process(sl.data()+i,rr.data()+i,boundary-i);i=boundary;
+        }
+        for(int i=0;i<count;++i)if(std::abs((sl[i]-rr[i])-(expectedL[i]-expectedR[i]))>2.e-6f)return false;
         for(bool zeroRoles:{false,true}){
             auto off=c;off.mix=zeroRoles?1.f:0.f;off.voices=zeroRoles?0u:3u;
             if(!a->prepare(rate)||!a->setControls(off))return false;
             sl=expectedL;rr=expectedR;a->process(sl.data(),rr.data(),count);
             if(sl!=expectedL||rr!=expectedR)return false;
         }
-        std::printf("M3 %.0f Hz: octave recovery, zero lead/PDC, active backing, stereo side and partition PASS\n",rate);
+        std::printf("M3 %.0f Hz: octave recovery, stable anchor, three backing frequencies, zero lead/PDC, live edits, stereo side and partition PASS\n",rate);
     }
     return true;
 }

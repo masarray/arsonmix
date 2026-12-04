@@ -491,7 +491,8 @@ private:
         if(changed||dials_[0].getTooltip()=="Pitch")dials_[0].setTooltip(shift?"Independent wet pitch in semitones":v[modeIndex]==float(Mode::harmony)?"Harmony register transpose; octave-folded within supported ratio":"Legacy backing transpose; out-of-range roles muted");
         if(changed){
             const auto tip=fx_.hasLiveLead()&&v[modeIndex]==float(Mode::harmony)?
-                "Backing send: original vocal stays at unity, zero added lead latency. Allow sum headroom.":"Wet/dry mix";
+                "Backing send: original vocal stays at unity, zero added lead latency. Allow sum headroom.":
+                !fx_.hasLiveLead()?"Historical aligned session (40 ms PDC). Reinsert Harmony V2 for live zero-PDC topology.":"Wet/dry mix; shifted wet signal has intrinsic lookback";
             for(std::size_t i=0;i<dials_.size();++i)if(dialIndices_[i]==9){dials_[i].setTooltip(tip);entry_[i].setTooltip(tip);}
         }
         key_.setSelectedId(int(v[0])+1,juce::dontSendNotification);
