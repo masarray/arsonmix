@@ -5624,9 +5624,10 @@ private:
                 secondaryProgrammePcm_.pcm():std::array<float*,2>{nullptr,nullptr};
             // Constant-time, callback-local physical PCM tap. Nothing is
             // reconfigured or acquired from another graph generation.
-            const bool splitMain=secondaryMainTap[0]&&secondaryMainTap[1];
-            const auto nativeMain=splitMain?secondaryMainTap:
-                armix::mixer::NativeOutputPairTap::select(outputs,outputChannels,nativeMainPair);
+            const bool internalMain=secondaryMainTap[0]&&secondaryMainTap[1];
+            const auto physicalMain=armix::mixer::NativeOutputPairTap::select(
+                outputs,outputChannels,nativeMainPair);
+            const auto nativeMain=internalMain?secondaryMainTap:physicalMain;
             const auto nativeMonitor=armix::mixer::NativeOutputPairTap::select(
                 outputs,outputChannels,nativeMonitorPair);
             // STOP can race after the outer active() check. Never leave a
@@ -5655,7 +5656,7 @@ private:
                     nativeMain[0],nativeMain[1],movedPeakL,movedPeakR);
                 // The internal MAIN buffer is not in the driver output list.
                 // Apply the same post-render envelope exactly once to it.
-                if(splitMain)armix::mixer::NativeOutputTransition::apply(
+                if(internalMain)armix::mixer::NativeOutputTransition::apply(
                     secondaryMainTap.data(),2,samples,routedFxMove,cycle.fadeOut,cycle.fadeIn,
                     nativeMain[0],nativeMain[1],movedPeakL,movedPeakR);
                 if(programmePcm[0]&&programmePcm[1]){
@@ -5672,7 +5673,7 @@ private:
                     fxMovePhase_.store(0,std::memory_order_release);
             }
             const auto patchFade=busPatchEnvelope_.process(outputs,outputChannels,
-                splitMain?secondaryMainTap[0]:nullptr,splitMain?secondaryMainTap[1]:nullptr,
+                internalMain?secondaryMainTap[0]:nullptr,internalMain?secondaryMainTap[1]:nullptr,
                 samples,sampleRateHz_,routed&&nativePcm,outputGate.hardware||outputGate.secondary,
                 programmePcm[0],programmePcm[1]);
             if(patchFade.phase!=armix::mixer::BusPatchEnvelope::idle){
@@ -5749,14 +5750,15 @@ private:
                     if(outputs && outputs[channel])
                         juce::FloatVectorOperations::clear(outputs[channel],samples);
             // Reuse the exact post-DSP/fade peaks rather than re-scanning PCM.
-            const bool wroteMain=outputGate.hardware&&routed&&!splitMain&&nativeMain[0]&&nativeMain[1];
-            const bool wroteMonitor=splitMain&&outputGate.hardware&&routed&&nativeMonitor[0]&&nativeMonitor[1];
-            if(wroteMonitor){
-                // Physical telemetry describes the actual singer output,
-                // not the isolated stream MAIN scratch.
+            const bool wroteMain=outputGate.hardware&&routed&&physicalMain[0]&&physicalMain[1];
+            const bool wroteMonitor=internalMain&&outputGate.hardware&&routed&&nativeMonitor[0]&&nativeMonitor[1];
+            if(internalMain&&(wroteMain||wroteMonitor)){
+                // Do not report the stream scratch as driver PCM. Prefer
+                // restored MAIN; otherwise report the surviving MONITOR.
+                const auto& pair=wroteMain?physicalMain:nativeMonitor;
                 float l=0.f,r=0.f;
-                for(int i=0;i<samples;++i){l=std::max(l,std::abs(nativeMonitor[0][i]));
-                    r=std::max(r,std::abs(nativeMonitor[1][i]));}
+                for(int i=0;i<samples;++i){l=std::max(l,std::abs(pair[0][i]));
+                    r=std::max(r,std::abs(pair[1][i]));}
                 publishDriverBufferPeaks(l,r);
             }else publishDriverBufferPeaks(wroteMain?audibleLeft:0.f,wroteMain?audibleRight:0.f);
             const auto pressureRevision=nativePcm&&(wroteMain||wroteMonitor)&&!cycle.fadeIn&&!cycle.fadeOut&&

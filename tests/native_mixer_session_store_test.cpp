@@ -2350,6 +2350,29 @@ static void verifyLegacyMonitorSinkOutageIsLocal(){
     assert(!bool(mixer.status(&device).getProperty("monitorOutputUnavailable",true)));
     assert(mixer.epoch()==epoch&&mixer.revision()==revision&&mixer.hasExplicitRoute());
 
+    // MAIN now degrades independently on the same compatibility graph.
+    std::array<float*,2> stream{};
+    const auto renderMain=[&]{
+        for(auto& channel:pcm)channel.fill(.9f);
+        assert(mixer.process(in,2,out,6,480,1.f,false,&fxCalls,fx,false,
+            &main,&monitor,false,{},false,nullptr,false,&stream));
+    };
+    out[0]=nullptr;
+    renderMain();
+    assert((main==std::array<int,2>{-1,-1}&&monitor==std::array<int,2>{2,3}));
+    assert(stream[0]&&stream[1]&&std::equal(normalL.begin(),normalL.end(),stream[0])&&
+        std::equal(normalR.begin(),normalR.end(),stream[1]));
+    assert(pcm[1].back()==0.f&&pcm[3].back()==normalMonitor);
+    assert(bool(mixer.status(&device).getProperty("mainOutputUnavailable",false)));
+    assert(!bool(mixer.status(&device).getProperty("topologyFault",true)));
+    out[0]=pcm[0].data();
+    renderMain();
+    assert((main==std::array<int,2>{0,1}));
+    assert(stream[0]&&stream[0][0]==normalL[0]&&pcm[0][0]<normalL[0]&&
+        pcm[0][63]==normalL[63]&&pcm[3].back()==normalMonitor);
+    renderMain();
+    assert(!stream[0]&&!stream[1]&&pcm[0]==normalL&&mixer.revision()==revision);
+
     // A conflicting writable buffer is not a recoverable missing sink.
     out[2]=nullptr;out[3]=out[0];
     render();
@@ -2506,6 +2529,72 @@ static void verifyDmxSplitNativePcm(){
     render(true);assert(!tap[0]&&!tap[1]&&outL.back()==0.f&&outR.back()==0.f);
     std::cout<<"DMX_SPLIT_NATIVE_PCM_AND_BINDING_PASS\n";
     std::cout<<"DMX_REVERSIBLE_MONITOR_DORMANT_PCM_ROUNDTRIP_PASS\n";
+}
+static void verifyNativeMainSinkOutageIsLocal(){
+    using R=armix::device::LogicalOutputRegistry;
+    FixtureDevice device(true);
+    LiveDryRoutingLab mixer;mixer.prepareDevice(&device);
+    armix::device::JuceActivePortSnapshot pins;
+    armix::device::JuceActivePortSnapshot::Fault fault{};
+    assert(armix::device::JuceActivePortSnapshot::capture(&device,mixer.epoch(),pins,fault));
+    auto d=makeSession();
+    d.binding={"ASIO","Verified ASIO","Verified ASIO","3","3f",48000.,480,
+        device.getInputChannelNames(),device.getOutputChannelNames()};
+    d.outputs={6,0,1,4,5,true};d.request.maxFrames=480;d.rackBypassed.clear();
+    auto rows=d.roster.channels();
+    ChannelStripDefinition monitorStrip;
+    monitorStrip.id={17};monitorStrip.role=ChannelRole::monitor;
+    monitorStrip.name="MONITOR";monitorStrip.format=ProcessingFormat::stereo;
+    rows.front().sends.push_back({{17},.5f,false,0.f,false,301});
+    rows.push_back(std::move(monitorStrip));
+    d.legacyIds.monitor={17};
+    assert(d.roster.restoreExact(d.acceptedRevision,rows));
+    const std::uint64_t port=9007199254740993ULL;
+    assert(d.logicalOutputs.add(port,"Stage amp"));
+    assert(d.logicalOutputs.restoreIntent(port,{{"ASIO","Verified ASIO"},2,3,"Amp L","Amp R"}));
+    assert(d.logicalOutputs.assign(16,port,R::Role::external));
+    MixerSessionDocument decoded;assert(Codec::decode(Codec::encode(d),decoded));
+    juce::AudioPluginFormatManager formats;std::shared_ptr<DynamicChannelFxLeaseBank> bank;
+    assert(NativeMixerSessionFxRestore::prepare(decoded,{},formats,48000.,480,pins.epoch,
+        mixer.nativeGraphRevisionForRestore(),bank).isEmpty());
+    assert(mixer.restoreNativeMixerSession(decoded,std::move(bank),pins,true).isEmpty());
+    std::array<float,480> inputL{},inputR{};inputL.fill(.15f);
+    const float* in[]={inputL.data(),inputR.data()};
+    std::array<std::array<float,480>,6> buffers{};std::array<float*,6> out{};
+    for(std::size_t i=0;i<out.size();++i)out[i]=buffers[i].data();
+    auto render=[&](){for(int i=0;i<2;++i)assert(mixer.process(in,2,out.data(),6,480,1.f,false,
+        nullptr,nullptr,false,nullptr,nullptr,true));};
+    render();assert(buffers[2].back()>.01f&&buffers[3].back()>.01f);
+    {
+        const auto base=buffers;
+        assert(base[4].back()>.01f&&base[5].back()>.01f);
+        std::array<int,2> main{},mon{};
+        std::array<float*,2> tap{};
+        auto step=[&]{
+            for(auto& channel:buffers)channel.fill(.9f);
+            assert(mixer.process(in,2,out.data(),6,480,1.f,false,nullptr,nullptr,
+                false,&main,&mon,true,{},false,nullptr,false,&tap));
+            assert(buffers[2]==base[2]&&buffers[3]==base[3]);
+            assert(buffers[4]==base[4]&&buffers[5]==base[5]);
+            assert((mon==std::array<int,2>{4,5}));
+        };
+        out[1]=nullptr;
+        step();
+        assert((main==std::array<int,2>{-1,-1}));
+        assert(tap[0]&&tap[1]&&std::equal(base[0].begin(),base[0].end(),tap[0])&&
+            std::equal(base[1].begin(),base[1].end(),tap[1])&&buffers[0].back()==0.f);
+        assert(!bool(mixer.status(&device).getProperty("topologyFault",true)));
+        out[0]=nullptr;step();
+        assert(tap[0]&&tap[0][479]==base[0].back());
+        out[0]=buffers[0].data();out[1]=buffers[1].data();
+        step();
+        assert((main==std::array<int,2>{0,1}));
+        assert(tap[0]&&tap[0][0]==base[0][0]&&buffers[0][0]<base[0][0]&&
+            buffers[0][63]==base[0][63]);
+        step();
+        assert(!tap[0]&&!tap[1]&&buffers==base);
+    }
+    std::cout<<"MAIN_PIN_OUTAGE_MONITOR_EXTERNAL_AND_STREAM_PCM_PASS\n";
 }
 static void verifyLogicalOutputNativePcm(){
     using R=armix::device::LogicalOutputRegistry;
@@ -3367,6 +3456,7 @@ int main(){
     checkLogicalOutputSession();
     verifyLegacyMonitorSinkOutageIsLocal();
     verifyDmxSplitNativePcm();
+    verifyNativeMainSinkOutageIsLocal();
     verifyLogicalOutputNativePcm();
     checkLogicalInputSession();
     verifyLogicalInputNativePcm();

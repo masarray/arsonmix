@@ -114,6 +114,7 @@ public:
         registryValid_.store(false,std::memory_order_release);
         topologyFault_.store(false,std::memory_order_release);
         monitorOutputUnavailable_.store(false,std::memory_order_relaxed);
+        mainOutputUnavailable_.store(false,std::memory_order_relaxed);
         portCount_.store(0,std::memory_order_release);
         callbackInputCount_.store(-1,std::memory_order_release);
         callbackOutputCount_.store(-1,std::memory_order_release);
@@ -149,6 +150,7 @@ public:
         callbackOutputCount_.store(-1,std::memory_order_release);
         topologyFault_.store(false,std::memory_order_release);
         monitorOutputUnavailable_.store(false,std::memory_order_relaxed);
+        mainOutputUnavailable_.store(false,std::memory_order_relaxed);
         sendCount_.store(0,std::memory_order_relaxed);
         fxCount_.store(0,std::memory_order_relaxed);
         auxCountActive_.store(0,std::memory_order_relaxed);
@@ -5435,17 +5437,36 @@ public:
         }
         const bool splitMain=channelIdRender&&armix::mixer::DmxOutputSinkPlan{
             outputCount,{outLeft,outRight},{nativePin(native,2),nativePin(native,3)},true}.secondaryMain();
-        if((splitMain&&frames>Block::hardFrameLimit)||
-           (!splitMain&&(outLeft<0||outRight<0||outLeft==outRight||
-           outLeft>=outputCount||outRight>=outputCount||
-           !outputs[outLeft]||!outputs[outRight]))){
+        if(!splitMain&&(outLeft<0||outRight<0||outLeft==outRight||
+           outLeft>=outputCount||outRight>=outputCount)){
             topologyFault_.store(true,std::memory_order_release);
             silence();return true;
         }
-        // Distinct preallocated logical MAIN PCM. Physical ASIO never sees
-        // this buffer in split mode; only the existing secondary consumer.
-        float* const mainL=splitMain?secondaryMainPcm_[0].data():outputs[outLeft];
-        float* const mainR=splitMain?secondaryMainPcm_[1].data():outputs[outRight];
+        float* const physicalMainL=splitMain?nullptr:outputs[outLeft];
+        float* const physicalMainR=splitMain?nullptr:outputs[outRight];
+        const bool missingMain=!splitMain&&(!physicalMainL||!physicalMainR);
+        if(missingMain)physicalMainReturnRemaining_=armix::dsp::RealtimeSlew64::samples;
+        else if(splitMain||frames>Block::hardFrameLimit||audioEpoch_!=generation)
+            physicalMainReturnRemaining_=0;
+        const bool returningMain=!splitMain&&!missingMain&&physicalMainReturnRemaining_>0;
+        const bool internalMain=splitMain||missingMain||returningMain;
+        if(internalMain&&frames>Block::hardFrameLimit){
+            // Oversized call cannot expose a complete scratch tap.
+            silence();return true;
+        }
+        // When MAIN uses scratch, its physical pins remain reserved. Check
+        // their actual storage before masking them from native EXTERNAL taps.
+        if(internalMain&&!splitMain)for(int c=0;c<outputCount;++c){
+            if(!outputs[c])continue;
+            if((c!=outLeft&&outputs[c]==physicalMainL)||
+               (c!=outRight&&outputs[c]==physicalMainR)){
+                topologyFault_.store(true,std::memory_order_release);
+                silence();return true;
+            }
+        }
+        mainOutputUnavailable_.store(missingMain,std::memory_order_relaxed);
+        float* const mainL=internalMain?secondaryMainPcm_[0].data():physicalMainL;
+        float* const mainR=internalMain?secondaryMainPcm_[1].data():physicalMainR;
         float* monitorL=nullptr;
         float* monitorR=nullptr;
         const int monitorLeft=channelIdRender?nativePin(native,2):
@@ -5456,7 +5477,7 @@ public:
             const int l=monitorLeft;
             const int r=channelIdRender?nativePin(native,3):snapshot->prepared->monitorOutputRight();
             const auto state=Sink::monitorBuffers(outputs,outputCount,
-                {outLeft,outRight},{l,r},mainL,mainR);
+                {outLeft,outRight},{l,r},physicalMainL,physicalMainR);
             if(state==Sink::MonitorBufferState::conflicting){
                 topologyFault_.store(true,std::memory_order_release);
                 silence();return true;
@@ -5476,7 +5497,7 @@ public:
         // Return the callback indices from THIS leased prepared graph.
         // The post-render FX transition and meters must not re-read a
         // potentially newer route or assume hardware channels 0/1.
-        if(actualOutputPair && !masterMuted && !splitMain)*actualOutputPair={{outLeft,outRight}};
+        if(actualOutputPair && !masterMuted && !splitMain && !missingMain)*actualOutputPair={{outLeft,outRight}};
         if(masterMuted && actualMonitorPair)*actualMonitorPair={{-1,-1}};
         const auto renderRevision=channelIdRender?0:snapshot->graphRevision;
         if(renderRevision!=audioRevision_ || generation!=audioEpoch_) {
@@ -5542,8 +5563,10 @@ public:
             for(int c=0;c<inputCount;++c)
                 shifted[c]=inputs&&inputs[c]?inputs[c]+offset:nullptr;
             if(channelIdRender && !meterOnly)
-                for(int c=0;c<outputCount;++c)
-                    outputSlices[c]=outputs[c]?outputs[c]+offset:nullptr;
+                for(int c=0;c<outputCount;++c){
+                    const bool heldMain=internalMain&&!splitMain&&(c==outLeft||c==outRight);
+                    outputSlices[c]=outputs[c]&&!heldMain?outputs[c]+offset:nullptr;
+                }
             armix::mixer::RenderLevels level;
             bool processed=false;
             if(channelIdRender) {
@@ -5581,11 +5604,11 @@ public:
                         slice.data(),playerPcm.size()),
                      meterOnly?nullptr:outputSlices.data(),
                      meterOnly?0:outputCount,{},
-                     privateCueAllowed&&!splitMain&&!masterMuted&&monitorL&&monitorR?native:0,
+                     privateCueAllowed&&!internalMain&&!masterMuted&&monitorL&&monitorR?native:0,
                      &sliceRevision,&sliceMeterCount,
                      missingMonitor||(!splitMain&&!monitorL&&nativePin(native,2)<0&&
                          nativePin(native,3)<0&&(native&nativeDormantMonitorBit)!=0),
-                     nullptr,privateCueAllowed&&!masterMuted&&monitorL&&monitorR?native:0,
+                     nullptr,privateCueAllowed&&(!internalMain||splitMain)&&!masterMuted&&monitorL&&monitorR?native:0,
                      captureProgramme?programme->slice():nullptr,&*nativeCallback);
                 if(processed) {
                     if(captureProgramme)
@@ -5685,6 +5708,21 @@ public:
                 if(outputs[c] && (meterOnly || (outputs[c]!=mainL && outputs[c]!=mainR &&
                    outputs[c]!=monitorL && outputs[c]!=monitorR)))
                     juce::FloatVectorOperations::clear(outputs[c],frames);
+        if(missingMain){
+            // Do not leave a half-stereo frame from the driver or prev block.
+            if(physicalMainL)juce::FloatVectorOperations::clear(physicalMainL,frames);
+            if(physicalMainR)juce::FloatVectorOperations::clear(physicalMainR,frames);
+        }else if(returningMain&&!masterMuted){
+            // Ramp only the hardware copy. STREAM gets the same unbroken
+            // logical MAIN PCM from the callback-local scratch below.
+            for(int i=0;i<frames;++i){
+                const float gain=physicalMainReturnRemaining_>0?
+                    1.f-static_cast<float>(--physicalMainReturnRemaining_)/
+                        armix::dsp::RealtimeSlew64::samples:1.f;
+                physicalMainL[i]=mainL[i]*gain;
+                physicalMainR[i]=mainR[i]*gain;
+            }
+        }
         monitorPeakL_.store(monitorPeakL,std::memory_order_relaxed);
         monitorPeakR_.store(monitorPeakR,std::memory_order_relaxed);
         peakL_.store(peakL,std::memory_order_relaxed);
@@ -5709,7 +5747,7 @@ public:
         } else nativeMeterEpoch_.store(0,std::memory_order_release);
         // Only completed PCM may escape. The tap is callback-local and
         // never survives a rejected render, epoch, or muted meter pass.
-        if(splitMain&&!masterMuted&&secondaryMainTap)*secondaryMainTap={{mainL,mainR}};
+        if(internalMain&&!masterMuted&&secondaryMainTap)*secondaryMainTap={{mainL,mainR}};
         if(captureProgramme){
             if(mixedNativeRevisions||!channelIdPhysicalPcmActive())programme->reset();
             else programme->finish(epoch());
@@ -5723,6 +5761,7 @@ public:
         out->setProperty("active",active());
         out->setProperty("topologyFault",topologyFault_.load(std::memory_order_acquire));
         out->setProperty("monitorOutputUnavailable",monitorOutputUnavailable_.load(std::memory_order_relaxed));
+        out->setProperty("mainOutputUnavailable",mainOutputUnavailable_.load(std::memory_order_relaxed));
         out->setProperty("ready",ready());
         out->setProperty("hasAcceptedRoute",hasExplicitRoute());
         const bool nativePcm=channelIdPhysicalPcmActive();
@@ -6008,6 +6047,8 @@ private:
     static constexpr int rampFrames=256;
     int fadeRemaining_=0;
     int legacyMonitorReturnRemaining_=0;
+    int physicalMainReturnRemaining_=0;
+    std::atomic<bool> mainOutputUnavailable_{false};
     std::atomic<bool> monitorOutputUnavailable_{false};
     std::uint64_t audioRevision_=0,audioEpoch_=0;
     float fadeFromL_=0.f,fadeFromR_=0.f;
