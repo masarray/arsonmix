@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "dsp/Engine.h"
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <memory>
+#include <thread>
+#include <vector>
+#include <numeric>
+
+using namespace rappson;
+using namespace rappson::dsp;
+static unsigned checks=0;
+static void require(bool ok,const char* reason){
+    ++checks;if(!ok){std::cerr<<"RAPPSON_DSP_FAIL "<<reason<<std::endl;std::exit(1);}
+}
+static Snapshot clean(){
+    PreviewPort p;p.write(Param::scale,2);p.write(Param::tune,0);p.write(Param::fxOn,0);
+    p.write(Param::humanize,0);p.write(Param::retune,0);p.write(Param::play,0);
+    return p.capture();
+}
+static void put(Snapshot& s,Param p,float v){s[index(p)]=sanitize(p,v);}
+static std::vector<float> signal(double rate,double hz,double seconds=.55){
+    std::vector<float> x(static_cast<std::size_t>(rate*seconds));
+    for(std::size_t i=0;i<x.size();++i){
+        const double phase=2.*3.141592653589793*hz*static_cast<double>(i)/rate;
+        x[i]=static_cast<float>(.18*std::sin(phase)+.035*std::sin(2*phase+.2)+.019*std::sin(3*phase+.7));
+    }
+    return x;
+}
+struct Render {std::vector<float> pcm;Engine::Telemetry telemetry;unsigned latency=0;};
+static Render render(const std::vector<float>& x,double rate,const Snapshot& s,int block,
+                     Engine::LatencyMode mode=Engine::LatencyMode::balanced32){
+    auto e=std::make_unique<Engine>();require(e->prepare(rate,mode),"prepare");
+    e->setParameters(s);auto out=x;
+    for(std::size_t i=0;i<out.size();i+=static_cast<unsigned>(block)){
+        const int n=static_cast<int>(std::min<std::size_t>(static_cast<unsigned>(block),out.size()-i));
+        e->processPrepared(out.data()+i,nullptr,n);
+    }
+    for(float v:out)require(std::isfinite(v)&&std::abs(v)<=8.f,"finite bounded PCM");
+    return {std::move(out),e->telemetry(),e->latencySamples()};
+}
+static double frequency(const std::vector<float>& v,double rate,double expected){
+    const int begin=static_cast<int>(rate*.24),end=static_cast<int>(rate*.49);
+    const int lo=static_cast<int>(rate/(expected*1.22)),hi=static_cast<int>(rate/(expected*.78));
+    double best=-2.;int selected=0;
+    auto corr=[&](int d){
+        double xy=0,xx=0,yy=0;
+        for(int i=begin;i<end;i+=2){const auto a=v[static_cast<std::size_t>(i)],b=v[static_cast<std::size_t>(i-d)];xy+=a*b;xx+=a*a;yy+=b*b;}
+        return xy/std::sqrt(xx*yy+1.e-30);
+    };
+    for(int d=lo;d<=hi;++d){const double c=corr(d);if(c>best){best=c;selected=d;}}
+    require(best>.65&&selected>0,"periodic output");
+    const auto a=corr(selected-1),b=corr(selected),c=corr(selected+1);
+    const auto den=a-2*b+c;
+    return rate/(selected+(std::abs(den)>1.e-12?std::clamp(.5*(a-c)/den,-.5,.5):0.));
+}
+static double rmsDiff(const std::vector<float>& a,const std::vector<float>& b,std::size_t start){
+    double sum=0;for(auto i=start;i<a.size();++i){const double d=a[i]-b[i];sum+=d*d;}
+    return std::sqrt(sum/std::max<std::size_t>(1,a.size()-start));
+}
+static void latencyAndPitch(){
+    for(double rate:{32000.,44100.,48000.,96000.,192000.}){
+        auto s=clean();put(s,Param::bypass,1);
+        auto e=std::make_unique<Engine>();require(e->prepare(rate),"rate prepare");
+        e->setParameters(s);
+        std::vector<float> l(static_cast<std::size_t>(rate*.14)),r=l;
+        for(std::size_t i=0;i<l.size();++i){l[i]=static_cast<float>((static_cast<int>(i%31)-15)*.007);r[i]=static_cast<float>((static_cast<int>(i%17)-8)*.013);}
+        const auto a=l,b=r;e->processPrepared(l.data(),r.data(),static_cast<int>(l.size()));
+        const auto d=e->latencySamples();
+        require(d==static_cast<unsigned>(std::lround(rate*.032)),"published delay");
+        for(std::size_t i=0;i<l.size();++i)require(l[i]==(i<d?0.f:a[i-d])&&r[i]==(i<d?0.f:b[i-d]),"exact stereo latency bypass");
+        if(rate>96000)continue;
+        auto input=signal(rate,220.*std::exp2(.36/12.));
+        s=clean();put(s,Param::tune,1);
+        const auto tuned=render(input,rate,s,64);
+        const auto detected=tuned.telemetry.inputHz;
+        const auto hz=frequency(tuned.pcm,rate,220.);
+        std::cout<<"RAPPSON_TUNE rate="<<rate<<" detected="<<detected<<" output_hz="<<hz<<" latency="<<tuned.latency<<std::endl;
+        require(std::abs(detected-224.623)<3.0,"pitch detector accuracy");
+        require(std::abs(hz-220.)<3.0,"hard tune output accuracy");
+        require(tuned.pcm==render(input,rate,s,257).pcm,"block partition identity");
+        put(s,Param::humanize,100);const auto natural=render(input,rate,s,127);
+        require(std::abs(natural.telemetry.correctionCents)<std::abs(tuned.telemetry.correctionCents)*.7f,"humanize sustained policy");
+    }
+    auto s=clean();put(s,Param::fxOn,1);
+    for(unsigned i=0;i<7;++i)put(s,offset(Param::fx0,i),i==0?1.f:0.f);
+    put(s,Param::fxX0,7);
+    const auto shifted=render(signal(48000,220.),48000,s,64);
+    const double wanted=220.*std::exp2(7./12.),hz=frequency(shifted.pcm,48000,wanted);
+    std::cout<<"RAPPSON_CREATIVE_SHIFT wanted="<<wanted<<" output_hz="<<hz<<std::endl;
+    require(std::abs(hz-wanted)<wanted*.025,"creative shift accuracy");
+    put(s,Param::fxX0,-12);put(s,Param::input,2);
+    auto low=render(signal(48000,82.),48000,s,127,Engine::LatencyMode::creative48);
+    const auto lowHz=frequency(low.pcm,48000,41.);
+    std::cout<<"RAPPSON_LOW_OCTAVE output_hz="<<lowHz<<" latency="<<low.latency<<std::endl;
+    require(std::abs(lowHz-41.)<2.0,"low octave creative mode");
+}
+static void fxAndMotion(){
+    constexpr double rate=48000;auto x=signal(rate,220.,.7);
+    for(std::size_t i=0;i<x.size();++i)if(i>12000&&i<18000)x[i]=0;
+    const auto dry=render(x,rate,clean(),64);
+    for(unsigned i=0;i<7;++i){
+        auto s=clean();put(s,Param::fxOn,1);
+        for(unsigned j=0;j<7;++j)put(s,offset(Param::fx0,j),i==j?1.f:0.f);
+        put(s,offset(Param::fxX0,i),i==0?7.f:i==2?30.f:i==5?80.f:i==6?11.f:85.f);
+        if(i>=3)put(s,offset(Param::mix0,i-3),100);
+        const auto wet=render(x,rate,s,64);
+        const double difference=rmsDiff(dry.pcm,wet.pcm,6000);
+        std::cout<<"RAPPSON_FX "<<fxSpecs[i].name<<" residual_rms="<<difference<<std::endl;
+        require(difference>.001,"FX has audible-domain numerical effect");
+        require(wet.pcm==render(x,rate,s,257).pcm,"FX chunk identity");
+        if(i>=3){
+            put(s,Param::fxOrder,static_cast<float>(removeFx(0,i-3)));
+            const auto absent=render(x,rate,s,64);
+            require(absent.pcm==dry.pcm,"removed FX is dry");
+        }
+    }
+    auto s=clean();put(s,Param::play,1);put(s,Param::trigger,2);put(s,Param::rate,0);
+    put(s,Param::gate,100);put(s,Param::scaleLock,0);put(s,Param::step0,7);
+    const auto shifted=render(signal(rate,220.),rate,s,64);
+    require(std::abs(frequency(shifted.pcm,rate,329.63)-329.63)<9.,"manual Motion shifts audio");
+    MotionClock clock;clock.prepare(rate);
+    clock.update(true,2,true,false);
+    unsigned active=0;
+    for(int i=0;i<12000;++i){const auto pos=clock.tick(120,2,.5f,true);if(pos.active)++active;}
+    require(active>=5999&&active<=6001,"gate sample count");
+    require(clock.tick(120,2,1,true).step==1,"sample-clock step");
+    clock.reset();clock.update(true,1,true,false);require(!clock.tick(120,2,1,true).active,"MIDI armed idle");
+    clock.update(true,1,true,true);require(clock.tick(120,2,1,true).active,"MIDI trigger");
+    clock.reset();clock.update(false,0,true,false);clock.update(true,0,true,false);
+    require(clock.tick(120,2,1,true).active,"auto arm on voiced");
+}
+static void mailboxAndStress(){
+    EnginePort port;auto initial=port.capture(),next=initial;
+    put(next,Param::humanize,91);put(next,Param::fxOrder,383);
+    std::atomic<bool> done{false};
+    std::thread writer([&]{
+        for(int i=0;i<20000;++i)port.restore((i&1)?next:initial);
+        done.store(true);
+    });
+    Snapshot value=initial;std::uint64_t revision=0;
+    unsigned accepted=0;do{
+        if(port.mailbox().read(value,revision)){++accepted;require(value==initial||value==next,"compound snapshot coherence");}
+    }while(!done.load());
+    writer.join();require(accepted>0,"mailbox read");
+    auto e=std::make_unique<Engine>();require(e->prepare(48000),"stress prepare");
+    auto s=clean();put(s,Param::tune,1);port.restore(s);
+    std::array<float,257> l{},r{};
+    double worst=0,total=0;unsigned samples=0;
+    for(unsigned block=0;block<1800;++block){
+        const int n=1+static_cast<int>((block*71)%257);
+        if(block%13==0){
+            put(s,Param::fxOn,1);put(s,Param::fxOrder,static_cast<float>(block%384));
+            put(s,Param::humanize,static_cast<float>(block%101));put(s,Param::bypass,(block%91)==0?1.f:0.f);
+            put(s,Param::fxX5,20.f+static_cast<float>(block%981));port.restore(s);
+        }
+        for(int i=0;i<n;++i){const auto t=samples+static_cast<unsigned>(i);l[static_cast<std::size_t>(i)]=.21f*std::sin(.028f*static_cast<float>(t));r[static_cast<std::size_t>(i)]=l[static_cast<std::size_t>(i)]*.83f;}
+        if(block%51==0)l[0]=std::numeric_limits<float>::quiet_NaN();
+        const auto begin=std::chrono::steady_clock::now();e->process(l.data(),r.data(),n,port.mailbox());
+        const auto seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-begin).count();
+        total+=seconds;worst=std::max(worst,seconds);samples+=static_cast<unsigned>(n);
+        for(int i=0;i<n;++i)require(std::isfinite(l[static_cast<std::size_t>(i)])&&std::isfinite(r[static_cast<std::size_t>(i)]),"automation finite");
+    }
+    std::cout<<"RAPPSON_PROFILE audio_seconds="<<samples/48000.<<" compute_seconds="<<total<<" realtime_fraction="<<total*48000./samples<<" max_callback_ms="<<worst*1000.<<" engine_bytes="<<sizeof(Engine)<<std::endl;
+    // Wall-clock performance is evidence, not a hard real-time scheduler proof.
+    require(total*48000./samples<2.,"gross realtime throughput");
+}
+int main(){
+    latencyAndPitch();fxAndMotion();mailboxAndStress();
+    std::cout<<"RAPPSON_DSP_PASS checks="<<checks<<std::endl;
+}

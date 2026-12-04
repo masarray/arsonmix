@@ -12,7 +12,7 @@ concurrency:
 jobs:
   model:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -22,8 +22,8 @@ jobs:
           cmake -S tools/rappson -B build-rappson -DCMAKE_BUILD_TYPE=Release
           cmake --build build-rappson --parallel 2
           ctest --test-dir build-rappson --output-on-failure --no-tests=error
-          for src in model_test view_model_test workflow_test; do
-            clang++ -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/$src.cpp -o /tmp/$src
+          for src in model_test view_model_test workflow_test dsp_test; do
+            clang++ -pthread -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer tools/rappson/$src.cpp -o /tmp/$src
             /tmp/$src
           done
   native:
