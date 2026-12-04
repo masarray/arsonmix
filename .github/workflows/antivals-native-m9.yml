@@ -1,0 +1,123 @@
+name: M9 AntiVals full product qualification
+on:
+  push:
+    branches: ['dev/m9-antivals-release']
+permissions:
+  contents: read
+jobs:
+  native-probe:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: masarray/antivals
+          ref: b7aacb173cc86cdea12c67db41c26e16a89bf2d5
+          path: av-source
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: juce-source
+          persist-credentials: false
+      - name: Generate original AntiVals native UI atlas
+        shell: pwsh
+        run: |
+          npm install --prefix av-assets --no-save --ignore-scripts @resvg/resvg-js@2.6.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python av-source/tools/build_ui_assets.py av-source/assets/ui/AntiVals-ui.svg av-ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node av-source/tools/rasterize_ui.cjs av-ui av-assets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure isolated native JUCE probe, no VST3 SDK
+        run: cmake -S tests/antivals_native -B build-av-native -A x64 "-DJUCE_ROOT=$PWD/juce-source" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+      - run: cmake --build build-av-native --config Release --target ARMixAntiValsNativeProbe --parallel 2
+      - name: Actual core parity, canonical editor, state, native lease PDC
+        shell: pwsh
+        run: |
+          $exe = @(Get-ChildItem build-av-native -Recurse -Filter ARMixAntiValsNativeProbe.exe)
+          if ($exe.Count -ne 1) { throw 'native probe missing' }
+          & $exe[0].FullName | Tee-Object -FilePath native-evidence.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (@(Select-String -Path native-evidence.txt -Pattern 'M8_NATIVE PASS').Count -ne 3) { throw 'qualification incomplete' }
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: M8-AntiVals-Native-Evidence
+          path: native-evidence.txt
+          if-no-files-found: error
+          retention-days: 14
+  integrated-console:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      FIELD_PREVIEW: 'false'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: masarray/antivals
+          ref: b7aacb173cc86cdea12c67db41c26e16a89bf2d5
+          path: av-source
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Generate canonical atlas and prepare production WebView2 dependency
+        shell: pwsh
+        run: |
+          npm install --prefix av-assets --no-save --ignore-scripts @resvg/resvg-js@2.6.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python av-source/tools/build_ui_assets.py av-source/assets/ui/AntiVals-ui.svg av-ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node av-source/tools/rasterize_ui.cjs av-ui av-assets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory .deps -NonInteractive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure actual FIELD application with native AntiVals
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" -DBUILD_TESTING=ON -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_SONKU_APPROVED_P99_MAIN=ON -DARMIX_NATIVE_ANTIVALS_CANDIDATE=ON "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build full product and regression targets
+        run: cmake --build build --config Release --parallel 2
+      - name: Full product CTest
+        shell: pwsh
+        run: |
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error | Tee-Object -FilePath full-ctest.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify release contracts
+        shell: pwsh
+        run: |
+          node scripts/check_console_puzzle.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s scripts/tests -p test_factoryfx_release_bundle.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s tests -p approved_native_gui_bundle_test.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify native executable and source provenance (no public release)
+        shell: pwsh
+        run: |
+          ./scripts/package_antivals_m8_owner.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $manifest = Get-Content dist/BUILD_PROVENANCE.json -Raw | ConvertFrom-Json
+          "M8_CONSOLE_BUILT source=$env:GITHUB_SHA antivals=$($manifest.antiValsCoreCommit) sha256=$($manifest.exeSha256) bytes=$($manifest.guiExeBytes)" | Tee-Object -FilePath console-evidence.txt
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: M8-ArSonMix-Console-Compile-Evidence
+          path: |
+            full-ctest.txt
+            console-evidence.txt
+            dist/BUILD_PROVENANCE.json
+          if-no-files-found: error
+          retention-days: 14
