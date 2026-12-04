@@ -7,6 +7,7 @@
 #include "HarmonyMode.h"
 #include "LivePitch.h"
 #include "HarmonyMeter.h"
+#include "HarmonyWetSource.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -107,6 +108,7 @@ public:
         wet_ = drive_ = width_ = lower_ = 0.f;
         upper_ = gain_ = 1.f;
         voice_.reset();
+        wetSource_.prepare(rate_);
         meter_.prepare(rate_);
         primed_ = false;
         transition_ = harmonyBlend_ = 1.f;
@@ -191,7 +193,7 @@ public:
                 transition_ = std::max(0.f, transition_ - transitionStep_);
                 if (transition_ == 0.f) {
                     voice_.reset(); roleGain_.fill(0.f); roleRatio_.fill(0.f); rolePeriod_.fill(0.f);
-                    envelope_.clearDormant();envelopeRunning_.fill(false);
+                    envelope_.clearDormant();envelopeRunning_.fill(false);wetSource_.prepare(rate_);
                     activeControls_ = controls; activeVoicing_ = voicing;
                     harmonyBlend_ = controls.values.mode==Mode::harmony&&controls.values.voices==0?0.f:1.f;
                 }
@@ -217,15 +219,22 @@ public:
             float shiftCoverage = 0.f;
             const float sourceF0=current.sourcePeriod>0.f?float(rate_)/current.sourcePeriod:0.f;
             const float delayedF0=detector?(time_>=delay_?pitchHistory_[dry/32]:0.f):sourceF0;
-            const bool sourceTrusted=cfg.values.mode!=Mode::legacy&&!neutralShift&&
-                (current.ratios[0]>0.f||current.ratios[1]>0.f||current.ratios[2]>0.f)&&
+            const bool natural=separateSum_&&harmony;
+            const bool hasRole=current.ratios[0]>0.f||current.ratios[1]>0.f||current.ratios[2]>0.f;
+            // Detector snapshots already describe an older analysis window.
+            // Do not delay their F0 a second time for live backing: verify
+            // the actual grain-source timeline locally instead.
+            const float quality=natural?wetSource_.tick(mono_,time_,dry,delay_,hasRole?current.sourcePeriod:0.f):1.f;
+            const bool sourceTrusted=natural?(hasRole&&wetSource_.trusted()):
+                cfg.values.mode!=Mode::legacy&&!neutralShift&&hasRole&&
                 delayedF0>=65.f&&std::abs(delayedF0-sourceF0)<=.15f*sourceF0;
-            envelope_.pushSource(mono_[dry],sourceTrusted,delayedF0);
+            envelope_.pushSource(mono_[dry],sourceTrusted,natural?sourceF0:delayedF0);
             for (std::size_t role = 0; role < pan.size(); ++role) {
                 const float ratio = current.ratios[role];
                 const bool active = !neutralShift && (!shift || role == 0) && ratio >= .5f && ratio <= 2.f &&
                                     current.sourcePeriod >= 8.f && current.sourcePeriod <= 3200.f;
-                if (active) {
+                const bool admit=active&&(!natural||wetSource_.admit());
+                if (admit) {
                     roleRatio_[role] = ratio;
                     rolePeriod_[role] = current.sourcePeriod;
                 } else if (roleGain_[role] < .0001f) {
@@ -238,10 +247,12 @@ public:
                 const auto v = voice_.process(static_cast<int>(role), time_, write, mono_,
                     rolePeriod_[role], roleRatio_[role],
                     static_cast<float>(delay_), cfg.values.mode==Mode::legacy?cfg.resonance:1.f,
-                    true, true, true, active, false, true, false, nullptr, false, false, true,
+                    true, true, true, admit, natural&&wetSource_.trusted(), true, natural, nullptr, false, false, true,
                     cfg.values.mode!=Mode::legacy);
-                approach(roleGain_[role], active && v.ready ? 1.f : 0.f);
-                const float coverage = shift ? std::clamp(v.coverage,0.f,1.f) : 1.f;
+                approach(roleGain_[role], admit && v.ready ? 1.f : 0.f);
+                // Do not amplify nearly empty overlap into an audible
+                // fragment. Existing coverage is continuous at its floor.
+                const float coverage = (shift||natural)?std::clamp(v.coverage,0.f,1.f):1.f;
                 float sample=v.sample;
                 if(cfg.values.mode!=Mode::legacy){
                     // Active roles just accepted the common source period.
@@ -251,14 +262,14 @@ public:
                     // The detector is live while the source comparator is
                     // delayed. Release the correction on disagreement rather
                     // than fitting an envelope across unrelated note epochs.
-                    const bool trusted=active&&v.ready&&v.coverage>.5f&&sourceTrusted;
+                    const bool trusted=admit&&v.ready&&v.coverage>.5f&&sourceTrusted;
                     if(trusted||envelopeRunning_[role]){
                         envelopeRunning_[role]=true;
                         sample=envelope_.processRole(role,sample,trusted,
-                            f0*roleRatio_[role],v.coverage,cfg.formantRatio);
+                            f0*roleRatio_[role],natural?std::min(v.coverage,quality):v.coverage,cfg.formantRatio);
                     }
                 }
-                const float voice = sample * roleGain_[role] * (shift ? coverage : .38f);
+                const float voice = sample * roleGain_[role] * (shift ? coverage : natural?.38f*coverage*quality:.38f);
                 if (!shift) meter_.observe(role+1,voice);
                 if (shift) {
                     shiftCoverage = roleGain_[role] * coverage;
@@ -316,6 +327,7 @@ private:
 
     armix::harmony::PitchSynchronousVoice<capacity,3> voice_;
     HarmonyMeter meter_;
+    HarmonyWetSource wetSource_;
     HarmonicEnvelopeBank<3> envelope_{};
     std::array<bool,3> envelopeRunning_{};
     std::array<float,capacity/32> pitchHistory_{};
