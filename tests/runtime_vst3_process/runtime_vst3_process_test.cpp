@@ -1253,12 +1253,16 @@ int main(int argc,char** argv){
                 slotState(latencyShared->pcm,Box::ready)||slotState(latencyShared->pcm,Box::failed);});
             return latencyShared->pcm.latencyChanged.load(std::memory_order_acquire)!=0;
         });
-        // Device detaches immediately after the real worker notification,
-        // before AUDIO has observed the latency revocation. No new callback
-        // or speculative old-format worker is needed for fresh capture.
-        assert(controlOwner->fault()==Host::Fault::none);
+        // The real notification can race the final acquire within the
+        // submitting AUDIO callback. Both legal linearizations must permit
+        // fresh detached capture without further callbacks or a replacement.
+        const auto observedLatencyFault=controlOwner->fault();
+        std::cout<<"DETACHED_LATENCY_NOTIFICATION_OBSERVED fault="<<static_cast<int>(observedLatencyFault)<<"\n";
+        assert(observedLatencyFault==Host::Fault::none||observedLatencyFault==Host::Fault::latencyChanged);
+        assert(latencyShared->pcm.latencyChanged.load(std::memory_order_acquire));
         juce::MemoryBlock detachedLatency;
         await([&]{return controlOwner->captureDetachedState(detachedLatency)==Fresh::ready;},20s);
+        assert(controlOwner->activeSharedForControl()==latencyShared&&!controlOwner->pendingSharedForControl());
         assert(!detachedLatency.isEmpty()&&!controlOwner->stateSnapshotQuiescent());
         assert(controlOwner->requestFreshState()==Fresh::rejected);
         juce::MemoryBlock liveRejected;
