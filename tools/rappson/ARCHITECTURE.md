@@ -51,3 +51,6 @@ sanitizers. M3: implement DSP independently with recorded vocal corpus, latency
 alignment, parameter smoothing and host automation stress. M4: VST3 validation
 and ArSonMix/reference host qualification before admission.
 Do not claim release-ready from a model-only pass.
+
+## M3 implementation contract
+See [M3_DSP.md](M3_DSP.md). Source implementation now exists under dsp/; acceptance evidence is reported by CI, not inferred from source.

@@ -103,7 +103,7 @@ static void fxAndMotion(){
     for(unsigned i=0;i<7;++i){
         auto s=clean();put(s,Param::fxOn,1);
         for(unsigned j=0;j<7;++j)put(s,offset(Param::fx0,j),i==j?1.f:0.f);
-        put(s,offset(Param::fxX0,i),i==0?7.f:i==2?30.f:i==5?80.f:i==6?11.f:85.f);
+        put(s,offset(Param::fxX0,i),i==0?7.f:i==2?30.f:i==5?80.f:i==6?11.f:i==4?100.f:85.f);
         if(i>=3)put(s,offset(Param::mix0,i-3),100);
         const auto wet=render(x,rate,s,64);
         const double difference=rmsDiff(dry.pcm,wet.pcm,6000);
@@ -116,6 +116,11 @@ static void fxAndMotion(){
             require(absent.pcm==dry.pcm,"removed FX is dry");
         }
     }
+    // Below threshold the compressor is correctly transparent.
+    {auto s=clean();put(s,Param::fxOn,1);
+     for(unsigned j=0;j<7;++j)put(s,offset(Param::fx0,j),j==4?1.f:0.f);
+     put(s,Param::fxX4,15);put(s,Param::mix1,100);
+     require(render(x,rate,s,64).pcm==dry.pcm,"compressor below threshold transparent");}
     auto s=clean();put(s,Param::play,1);put(s,Param::trigger,2);put(s,Param::rate,0);
     put(s,Param::gate,100);put(s,Param::scaleLock,0);put(s,Param::step0,7);
     const auto shifted=render(signal(rate,220.),rate,s,64);

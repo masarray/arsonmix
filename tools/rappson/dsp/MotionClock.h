@@ -33,7 +33,7 @@ public:
         if(running_){
             constexpr double beats[]{2.,1.,.5,.25,.125};
             phase_+=std::clamp(bpm,30.,300.)/(60.*rate_*beats[std::min(rate,4u)]);
-            if(phase_>=1.){phase_-=1.;if(step_==7){if(loop)step_=0;else running_=false;}else ++step_;}
+            if(phase_>=1.-1.e-10){phase_=std::max(0.,phase_-1.);if(step_==7){if(loop)step_=0;else running_=false;}else ++step_;}
         }
         return result;
     }

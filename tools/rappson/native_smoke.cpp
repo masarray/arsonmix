@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "OpticalEditor.h"
 #include "ApvtsParameterPort.h"
+#include "dsp/Engine.h"
 #include <iostream>
 
 namespace {
@@ -151,6 +152,28 @@ int main() {
                 REQUIRE_OR_FAIL(!(!stream.openedOk()||!juce::PNGImageFormat().writeImageToStream(image,stream)),24);
             }
         }
+    }
+    // Actual native GUI -> canonical port -> audio-owner mailbox -> PCM.
+    {
+        rappson::dsp::EnginePort p;auto state=p.capture();
+        state[rappson::index(rappson::Param::fxOn)]=0;
+        state[rappson::index(rappson::Param::tune)]=0;
+        REQUIRE_OR_FAIL(p.restore(state),36);
+        rappson::Editor editor(p);
+        auto engine=std::make_unique<rappson::dsp::Engine>();
+        REQUIRE_OR_FAIL(engine->prepare(48000),37);
+        auto* mix=dynamic_cast<juce::Slider*>(editor.control("global.mix"));
+        auto* output=dynamic_cast<juce::Slider*>(editor.control("global.output"));
+        REQUIRE_OR_FAIL(mix&&output,38);
+        mix->setValue(0,juce::sendNotificationSync);
+        output->setValue(-6,juce::sendNotificationSync);
+        std::vector<float> pcm(12000,.2f);
+        engine->process(pcm.data(),nullptr,static_cast<int>(pcm.size()),p.mailbox());
+        REQUIRE_OR_FAIL(std::abs(pcm.back()-.2f*std::pow(10.f,-.3f))<.0001f,39);
+        output->setValue(0,juce::sendNotificationSync);
+        std::fill(pcm.begin(),pcm.end(),.2f);
+        engine->process(pcm.data(),nullptr,static_cast<int>(pcm.size()),p.mailbox());
+        REQUIRE_OR_FAIL(std::abs(pcm.back()-.2f)<.0001f,40);
     }
     Fixture fixture;
     rappson::ApvtsParameterPort port(fixture.state);
