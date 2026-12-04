@@ -113,9 +113,17 @@ private:
         float candidate=0.f,score=0.f;
         for(int i=minLag_+1;i<fastMax_;++i){
             const float a=scores_[i-1],b=scores_[i],c=scores_[i+1];
-            if(b<.90f||b<best*.95f||b<a||b<=c)continue;
-            const float hz=rate_/(i+.5f*(a-c)/(a-2.f*b+c));
-            if(std::isfinite(hz)&&hz>=65.f&&hz<=900.f){candidate=hz;score=b;break;}
+            if(b<.75f||b<a||b<=c)continue;
+            const float curvature=a-2.f*b+c;
+            const float offset=.5f*(a-c)/curvature;
+            // Integer lag can underestimate a short high-harmonic period
+            // while its double lands exactly on a sample. Compare the
+            // interpolated peak, not integer score, before shortest-period
+            // selection. Two separate frames still must agree.
+            const float peak=std::min(1.f,b-.25f*(a-c)*offset);
+            if(peak<.90f||peak<best*.88f)continue;
+            const float hz=rate_/(i+offset);
+            if(std::isfinite(hz)&&hz>=65.f&&hz<=900.f){candidate=hz;score=peak;break;}
         }
         fastLag_=0;++fastAttempts_;
         if(candidate>0.f&&fastPending_>0.f&&std::abs(candidate-fastPending_)<.025f*candidate){
