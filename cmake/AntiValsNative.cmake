@@ -1,11 +1,11 @@
 # M8 owner-attended native integration only; no source copy or new licence.
-set(ARMIX_ANTIVALS_PIN "57d9301662b1b6a92826b2443d97381df7ea7dcb")
+set(ARMIX_ANTIVALS_PIN "e43f33bae6139fc1b80cf86c9b702dc4b08e6e59")
 function(armix_enable_native_antivals target)
   if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "AntiVals native audition currently Windows x64 only")
   endif()
   find_package(Git REQUIRED)
-  if(NOT IS_DIRECTORY "${ANTIVALS_ROOT}/.git")
+  if(NOT EXISTS "${ANTIVALS_ROOT}/.git")
     message(FATAL_ERROR "Provide an exact AntiVals git checkout via ANTIVALS_ROOT")
   endif()
   execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${ANTIVALS_ROOT}" rev-parse HEAD

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../../engine/builtin_fx/AntiValsProcessor.h"
 #include "../../engine/core/LiveChannelFxGraph.h"
+#include "../../engine/core/DynamicChannelFxLeaseBank.h"
 #include <cmath>
 #include <numbers>
 #include <iostream>
@@ -41,7 +42,7 @@ int main(){
         }
         const double f=rate*crossings/samples;require(f>215&&f<225,"audible hard correction");
         require(p->telemetry().live!=0,"actual telemetry");
-        juce::MemoryBlock state;p->getStateInformation(state);require(state.getSize()==168,"state size");
+        juce::MemoryBlock state;p->getStateInformation(state);require(state.getSize()==176,"state size");
         auto restored=std::make_unique<AntiValsProcessor>();
         restored->prepareToPlay(rate,frames);
         require(restored->restoreUnpublishedState(state.getData(),int(state.getSize())),"state restore");
@@ -69,6 +70,34 @@ int main(){
         }
         require(first==delay&&nonzero==1&&!fx->processFaulted(),"actual lease dry PDC");
         juce::MemoryBlock captured;require(fx->captureLiveState(captured)&&captured==state,"live snapshot");
+        // Linking is control-only and explicitly scoped by GUID. An
+        // unrelated instance must not receive the linked correction edit.
+        auto linkA=std::make_unique<AntiValsProcessor>();auto linkB=std::make_unique<AntiValsProcessor>();
+        const auto code=linkA->linkCode(true);require(!code.empty()&&linkB->joinLink(code),"explicit link");
+        const auto before=linkA->config();linkA->performEdit(unsigned(ParameterId::Amount),.3);linkA->publishLink(before);
+        juce::MessageManager::getInstance()->runDispatchLoopUntil(240);
+        require(std::abs(linkB->config().get(ParameterId::Amount)-30)<.01,"closed-editor link");
+        linkA->leaveLink();linkB->leaveLink();
+        // Real native lease bank, source and target have independent IDs;
+        // feed the reference with tonal content and verify route telemetry
+        // then remove the source tap, requiring automatic manual fallback.
+        auto guide=std::make_unique<AntiValsProcessor>();guide->prepareToPlay(rate,frames);
+        guide->setMusicSourceChannel(42);guide->performEdit(unsigned(ParameterId::Source),2./3);
+        auto* guideRaw=guide.get();
+        auto guideLease=std::make_shared<Fx>(std::move(guide),AntiValsProcessor::catalogIdentity,"AntiVals",frames);
+        using Bank=armix::mixer::DynamicChannelFxLeaseBank;
+        Bank bank;Bank::Assignment assignment;assignment.id={41};assignment.format=armix::mixer::ProcessingFormat::mono;assignment.inserts={guideLease};
+        const std::array<Bank::Assignment,1> assignments{assignment};
+        require(Bank::prepare(1,1,assignments,bank)==Bank::Fault::none,"native guide bank");
+        require(bank.latencySamples({41})==delay&&bank.latencySamples({42})==0,"source latency isolation");
+        std::array<float,frames> ml{},mr{};
+        for(int b=0;b<int(rate*.2/frames);++b){
+            ml.fill(.01f);mr.fill(.01f);bank({42},ml.data(),mr.data(),frames);
+            l.fill(0);r.fill(0);bank({41},l.data(),r.data(),frames);
+        }
+        require(antivals::ui::unpackMusic(guideRaw->telemetry().music).routed,"actual ChannelId tap");
+        for(int b=0;b<int(rate*.2/frames);++b){l.fill(0);r.fill(0);bank({41},l.data(),r.data(),frames);}
+        require(!antivals::ui::unpackMusic(guideRaw->telemetry().music).routed,"removed guide fallback");
         std::cout<<"M8_NATIVE PASS rate="<<rate<<" delay="<<delay<<" corrected="<<f<<" editor_cycles=3 parity=exact state="<<captured.getSize()<<" impulse="<<first<<'\n';
     }
 }

@@ -4,6 +4,8 @@
 // exact opt-in source checkout; no VST3 SDK, vendor DLL or second DSP.
 #include <core/engine_core.hpp>
 #include <core/reference_tone.hpp>
+#include <core/music_reference.hpp>
+#include <plugin/instance_link.hpp>
 #include <model/editor_vm.hpp>
 #include <plugin/native_window.hpp>
 #include "../core/RealtimeNativeFxControl.h"
@@ -12,12 +14,15 @@
 #include <atomic>
 #include <array>
 #include <cmath>
+#include <functional>
+#include <vector>
 
 namespace armix::builtin_fx {
 class AntiValsNativeEditor;
 class AntiValsProcessor final : public juce::AudioProcessor,
                                 public armix::mixer::RealtimeNativeFxControl,
-                                public antivals::ui::NativeEditorBackend {
+                                public antivals::ui::NativeEditorBackend,
+                                private juce::Timer {
     using Id=antivals::ParameterId;
     using Config=antivals::Config;
     static constexpr std::size_t count=antivals::parameterSchema.size();
@@ -44,6 +49,7 @@ public:
             auto* p=new Parameter(s,revision_);params_[i++]=p;addParameter(p);
         }
     }
+    ~AntiValsProcessor()override{stopTimer();}
     const juce::String getName()const override{return "AntiVals";}
     bool acceptsMidi()const override{return false;} // native mixer MIDI routing not admitted
     bool producesMidi()const override{return false;}
@@ -64,11 +70,12 @@ public:
         // Only advertised, previously qualified device rates. Off audio.
         ready_=false;
         if((rate!=44100.&&rate!=48000.&&rate!=96000.)||frames<16||frames>8192)return;
-        if(!core_.prepare(rate))return;
+        if(!core_.prepare(rate)||!music_.prepare(rate))return;
         rate_=rate;maxFrames_=frames;orb_.reset(rate);tone_.prepare(rate);
         telemetryFrames_=serial_=0;live_.store(0);orbPacket_.store(0);musicPacket_.store(0);audition_.store(0);
         hostBypassed_=false;fullyBypassed_=false;
-        applySnapshot();
+        seenGuide_=0;guideSeen_=guideRunning_=false;lastGuideSample_=0;initialized_=false;
+        applySnapshot();syncMusicSource();
         setRateAndBufferSizeDetails(rate,frames);setLatencySamples(int(core_.latency()));ready_=true;
     }
     void releaseResources()override{ready_=false;audition_.store(0);}
@@ -89,6 +96,12 @@ public:
         const auto n=pcm.getNumSamples(),ch=pcm.getNumChannels();
         if(!ready_||n<=0||n>maxFrames_||(ch!=1&&ch!=2))return;
         if(!fullyBypassed_)applySnapshot();
+        syncMusicSource();
+        if(guideSeen_&&core_.latest().sample-lastGuideSample_>std::uint64_t(maxFrames_)*2u){
+            // A disappeared/stopped source loses authority; preserve audio
+            // and manual scale. Same callback owner, no graph mutation.
+            resetMusic();guideSeen_=false;
+        }
         const auto request=audition_.exchange(0,std::memory_order_acq_rel);
         const bool dry=hostBypassed_||core_.config().get(Id::Bypass)!=0;
         if(dry)tone_.cancel();else if(request)tone_.start(request-1,core_.config().get(Id::Reference));
@@ -109,7 +122,7 @@ public:
             }
             ++serial_;
             orbPacket_.store(orb_.packet(serial_),std::memory_order_release);
-            musicPacket_.store(antivals::ui::packMusic({0,serial_,false,false,false}),std::memory_order_release);
+            musicPacket_.store(antivals::ui::packMusic({music_.latest().mask,serial_,guideSeen_,o.source==antivals::EffectiveSource::Music,true}),std::memory_order_release);
             live_.store(antivals::ui::packLive({{note,int(std::lround(o.commandCents)),serial_},
                 int(std::lround(1200*std::log2(std::max(.01,o.renderRatio)))),
                 int(std::lround(100*o.wetMix)),serial_,o.voiced?int(std::lround(o.effectiveSpeedMs)):-1}),std::memory_order_release);
@@ -123,23 +136,28 @@ public:
         const auto revision=revision_.load(std::memory_order_seq_cst);
         const auto saved=workflow_.save(config());
         if(revision!=revision_.load(std::memory_order_seq_cst)||!stateSnapshotQuiescent())return;
-        juce::MemoryOutputStream s(out,false);s.writeInt(0x41564e31);s.writeInt(int(saved.active));
+        juce::MemoryOutputStream s(out,false);s.writeInt(0x41564e32);s.writeInt(int(saved.active));s.writeInt64(static_cast<juce::int64>(guideRequested_.load(std::memory_order_acquire)));
         for(const auto& slot:saved.slots)for(const auto& p:antivals::parameterSchema)s.writeDouble(slot.get(p.id));
     }
     bool restoreUnpublishedState(const void* data,int size){
-        if(sealed_||!data||size!=int(8+2*count*sizeof(double)))return false;
+        if(sealed_||!data||(size!=int(8+2*count*sizeof(double))&&size!=int(16+2*count*sizeof(double))))return false;
         juce::MemoryInputStream s(data,std::size_t(size),false);
-        if(s.readInt()!=0x41564e31)return false;
+        const int version=s.readInt();
+        if((version!=0x41564e31||size!=int(8+2*count*sizeof(double)))&&
+           (version!=0x41564e32||size!=int(16+2*count*sizeof(double))))return false;
         antivals::ui::Workflow::Saved saved;const int active=s.readInt();
         if(active<0||active>1)return false;saved.active=unsigned(active);
+        const auto guide=version==0x41564e32?s.readInt64():0;
+        if(guide<0)return false;
         for(auto& slot:saved.slots)for(const auto& p:antivals::parameterSchema)
             if(!slot.set(p.id,s.readDouble()))return false;
         if(!workflow_.restore(saved))return false;
-        beginGroup();
+        leaveLink();beginGroup();
+        guideRequested_.store(std::uint64_t(guide),std::memory_order_release);
         for(const auto& p:antivals::parameterSchema)
             performEdit(unsigned(p.id),antivals::ui::normalize(p.id,saved.slots[saved.active].get(p.id)));
         finishGroup();
-        if(ready_)applySnapshot(); // still unpublished, no audio owner
+        if(ready_){applySnapshot();syncMusicSource();} // still unpublished, no audio owner
         return true;
     }
     void setStateInformation(const void* data,int size)override{(void)restoreUnpublishedState(data,size);}
@@ -174,16 +192,63 @@ public:
     bool audition(unsigned note)override{
         if(note>127)return false;audition_.store(note+1,std::memory_order_release);return true;
     }
-    bool supportsLink()const noexcept override{return false;}
+    // Same explicit GUID session link model as VST3, only on CONTROL.
+    // Timer remains active with editor closed; no link registry on audio.
+    bool linked()override{return link_.linked();}
+    std::wstring linkCode(bool create)override{
+        if(create&&!link_.linked()){if(!link_.create(config()))return {};startTimer(100);}
+        return link_.code();
+    }
+    bool joinLink(const std::wstring& code)override{
+        if(!link_.join(code))return false;startTimer(100);timerCallback();return true;
+    }
+    void leaveLink()override{stopTimer();link_.leave();}
+    void publishLink(const Config& before)override{link_.publish(before,config());}
+    void linkDrag(bool active)override{linkDragging_=active;}
     bool supportsMidi()const noexcept override{return false;}
-    bool supportsMusic()const noexcept override{return false;}
-    bool linked()override{return false;}
-    std::wstring linkCode(bool)override{return {};}
-    bool joinLink(const std::wstring&)override{return false;}
-    void leaveLink()override{}
-    void publishLink(const Config&)override{}
-    void linkDrag(bool)override{}
+    bool supportsMusic()const noexcept override{return bool(pickMusic_);}
+    bool hasMusicSourcePicker()const noexcept override{return bool(pickMusic_);}
+    void chooseMusicSource()override{if(pickMusic_)pickMusic_();}
+    void bindMusicPicker(std::function<void()> picker){pickMusic_=std::move(picker);}
+    // CONTROL: called by host only after exact ChannelId + current graph
+    // validation. Requested id persists, but no reference authority until
+    // PCM is observed on that source by the current graph.
+    void setMusicSourceChannel(std::uint64_t id)noexcept{
+        guideRequested_.store(id,std::memory_order_release);
+        revision_.fetch_add(1,std::memory_order_seq_cst);
+    }
+    std::uint64_t musicSourceChannel()const noexcept{return guideRequested_.load(std::memory_order_acquire);}
+    // Native callback post-FX/pre-fader read-only tap. Same audio owner as
+    // processBlock. Source before/after vocal both stamp the last processed
+    // vocal sample, never invent a future timestamp or copy/mix PCM.
+    void observeMusicTrack(std::uint64_t source,const float* l,const float* r,int n)noexcept{
+        if(!ready_||!l||!r||n<=0||n>maxFrames_)return;
+        syncMusicSource();
+        if(!seenGuide_||source!=seenGuide_)return;
+        guideSeen_=true;lastGuideSample_=core_.latest().sample;
+        if(!guideRunning_)return;
+        const auto ref=core_.config().get(Id::Reference);
+        for(int i=0;i<n;++i)if(music_.push(l[i],r[i],true,lastGuideSample_,ref))
+            core_.setMusic(music_.latest(),music_.epoch());
+    }
 private:
+    void timerCallback()override{
+        if(linkDragging_)return;
+        auto c=config();if(!link_.receive(c))return;
+        beginGroup();for(const auto& p:antivals::parameterSchema)
+            if(c.get(p.id)!=config().get(p.id))performEdit(unsigned(p.id),antivals::ui::normalize(p.id,c.get(p.id)));
+        finishGroup();
+    }
+    void resetMusic()noexcept{music_.reset();core_.setMusic({},0);}
+    void syncMusicSource()noexcept{
+        const auto source=guideRequested_.load(std::memory_order_acquire);
+        const auto mode=static_cast<antivals::SourceMode>(static_cast<int>(core_.config().get(Id::Source)));
+        const bool run=source&&(mode==antivals::SourceMode::Listen||mode==antivals::SourceMode::FollowMusic);
+        if(source!=seenGuide_||run!=guideRunning_){
+            resetMusic();if(source!=seenGuide_)guideSeen_=false;
+            seenGuide_=source;guideRunning_=run;
+        }
+    }
     void applySnapshot()noexcept{
         const auto before=revision_.load(std::memory_order_seq_cst);
         if(before==applied_.load(std::memory_order_relaxed)&&initialized_)return;
@@ -198,6 +263,12 @@ private:
     std::array<Parameter*,count> params_{};
     antivals::EngineCore core_{};
     antivals::ReferenceTone tone_{};
+    antivals::MusicReference music_{};
+    antivals::host::InstanceLink link_{};
+    std::function<void()> pickMusic_;
+    std::atomic<std::uint64_t> guideRequested_{0};
+    std::uint64_t seenGuide_{},lastGuideSample_{};
+    bool guideSeen_{},guideRunning_{},linkDragging_{};
     antivals::ui::OrbCapture orb_{};
     antivals::ui::Workflow workflow_{};
     std::atomic<std::uint64_t> live_{0},orbPacket_{0},musicPacket_{0};
@@ -207,18 +278,39 @@ private:
 };
 class AntiValsNativeEditor final:public juce::AudioProcessorEditor {
 public:
-    explicit AntiValsNativeEditor(AntiValsProcessor& p):AudioProcessorEditor(p),window_(antivals::ui::makeNativeWindow(p)){
+    explicit AntiValsNativeEditor(AntiValsProcessor& p):AudioProcessorEditor(p),processor_(p),window_(antivals::ui::makeNativeWindow(p)){
         addAndMakeVisible(holder_);setSize(antivals::ui::width,antivals::ui::height);
     }
-    ~AntiValsNativeEditor()override{closeWindow();}
+    ~AntiValsNativeEditor()override{processor_.bindMusicPicker({});closeWindow();}
     void resized()override{holder_.setBounds(getLocalBounds());}
     void parentHierarchyChanged()override{syncWindow();}
     void visibilityChanged()override{syncWindow();}
+    struct MusicSource {std::uint64_t id{},epoch{},revision{};juce::String name;};
+    using ListSources=std::function<std::vector<MusicSource>()>;
+    using ChooseSource=std::function<bool(const MusicSource&)>;
+    void bindMusicSources(ListSources list,ChooseSource choose){
+        listSources_=std::move(list);chooseSource_=std::move(choose);
+        processor_.bindMusicPicker([this]{showMusicSources();});
+    }
     void paint(juce::Graphics& g)override{
         g.fillAll(juce::Colours::black);
         if(!window_->handle()){g.setColour(juce::Colours::white);g.drawFittedText("AntiVals native editor unavailable",getLocalBounds(),juce::Justification::centred,1);}
     }
 private:
+    void showMusicSources(){
+        if(!listSources_||!chooseSource_)return;
+        auto sources=listSources_();
+        if(sources.empty())return;
+        juce::PopupMenu menu;
+        for(std::size_t i=0;i<sources.size();++i)
+            menu.addItem(int(i+1),sources[i].name,true,sources[i].id==processor_.musicSourceChannel());
+        juce::Component::SafePointer<AntiValsNativeEditor> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
+            [safe,sources=std::move(sources)](int result){
+                if(safe&&result>0&&std::size_t(result)<=sources.size()&&safe->chooseSource_)
+                    (void)safe->chooseSource_(sources[std::size_t(result-1)]);
+            });
+    }
     void closeWindow(){
         // JUCE owns/destroys the attached HWND; WM_NCDESTROY clears handle.
         holder_.setHWND(nullptr);window_->detach();
@@ -231,6 +323,8 @@ private:
         }
         repaint();
     }
+    AntiValsProcessor& processor_;
+    ListSources listSources_;ChooseSource chooseSource_;
     std::unique_ptr<antivals::ui::NativeWindow> window_;
     juce::HWNDComponent holder_;
 };

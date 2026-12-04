@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: masarray/antivals
-          ref: 57d9301662b1b6a92826b2443d97381df7ea7dcb
+          ref: e43f33bae6139fc1b80cf86c9b702dc4b08e6e59
           path: av-source
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -48,5 +48,59 @@ jobs:
         with:
           name: M8-AntiVals-Native-Evidence
           path: native-evidence.txt
+          if-no-files-found: error
+          retention-days: 14
+  integrated-console:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      FIELD_PREVIEW: 'true'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: masarray/antivals
+          ref: e43f33bae6139fc1b80cf86c9b702dc4b08e6e59
+          path: av-source
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Generate canonical atlas and prepare production WebView2 dependency
+        shell: pwsh
+        run: |
+          npm install --prefix av-assets --no-save --ignore-scripts @resvg/resvg-js@2.6.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python av-source/tools/build_ui_assets.py av-source/assets/ui/AntiVals-ui.svg av-ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node av-source/tools/rasterize_ui.cjs av-ui av-assets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory .deps -NonInteractive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure actual FIELD application with native AntiVals
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" -DBUILD_TESTING=OFF -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_SONKU_APPROVED_P99_MAIN=ON -DARMIX_NATIVE_ANTIVALS_CANDIDATE=ON "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build actual ArSonMix executable
+        run: cmake --build build --config Release --parallel 2 --target ARMixConsole
+      - name: Verify native executable and source provenance (no public release)
+        shell: pwsh
+        run: |
+          $exe = @(Get-ChildItem build -Recurse -File -Filter ARMixConsole.exe)
+          if ($exe.Count -ne 1) { throw 'Expected one built ArSonMix exe' }
+          $sha = (Get-FileHash $exe[0].FullName -Algorithm SHA256).Hash
+          "M8_CONSOLE_BUILT source=$env:GITHUB_SHA antivals=e43f33bae6139fc1b80cf86c9b702dc4b08e6e59 sha256=$sha bytes=$($exe[0].Length)" | Tee-Object -FilePath console-evidence.txt
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: M8-ArSonMix-Console-Compile-Evidence
+          path: console-evidence.txt
           if-no-files-found: error
           retention-days: 14
