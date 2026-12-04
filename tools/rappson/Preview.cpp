@@ -5,7 +5,7 @@ class Window final : public DocumentWindow {
 public:
     Window():DocumentWindow("RappSon UI Preview",colour(0x202832),DocumentWindow::closeButton),
         storage(File::getSpecialLocation(File::userApplicationDataDirectory).getChildFile("RappSon").getChildFile("Preview")) {
-        Snapshot restored{};if(storage.loadSession(restored))port.restore(restored);
+        Snapshot restored{};if(storage.loadSession(restored)){restored[index(Param::play)]=0;restored[index(Param::learn)]=0;restored[index(Param::solo)]=0;port.restore(restored);}
         setUsingNativeTitleBar(true);setContentOwned(new Editor(port,&storage),true);setResizable(true,true);setResizeLimits(688,408,1720,1100);centreWithSize(860,510);setVisible(true);
     }
     ~Window() override {clearContentComponent();if(!storage.saveSession(port.capture()))Logger::writeToLog("RappSon: session save failed");}

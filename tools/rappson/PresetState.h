@@ -39,6 +39,11 @@ inline bool decodeSnapshot(std::string_view text,Snapshot& destination){
     if(std::find(seen.begin(),seen.end(),false)!=seen.end()||!validSnapshot(candidate))return false;
     destination=candidate;return true;
 }
+// Audition/transport and editor focus do not define a sound preset.
+inline Snapshot soundSnapshot(Snapshot s) noexcept {
+    for(auto p:{Param::fxSelected,Param::learn,Param::play,Param::solo})s[index(p)]=range(p).initial;
+    return s;
+}
 inline constexpr std::array<std::string_view,5> factoryNames{"Trap Lead","Drill Dark","Cloud Rap","Robotic Flow","Double Stack"};
 inline Snapshot factoryPreset(unsigned i){
     PreviewPort p;

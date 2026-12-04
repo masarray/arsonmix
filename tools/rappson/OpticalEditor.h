@@ -118,7 +118,7 @@ public:
         slider(Param::retune,"Retune Speed",{16,108,168,168},true);slider(Param::humanize,"Humanize",{676,108,168,168},true);
         label("OUTPUT",34,277,48);slider(Param::output,"Output",{80,274,88,17},false);
         label("MIX",694,277,35);slider(Param::mix,"Mix",{729,274,103,17},false);
-        textButton(efxTab,"EFX",{343,296,86,23});textButton(motionTab,"MOTION",{430,296,86,23});
+        textButton(efxTab,"EFX",{343,296,86,23});textButton(motionTab,"MOTION",{430,296,86,23});efxTab.setComponentID("workspace.efx");motionTab.setComponentID("workspace.motion");
         efxTab.onClick=[this]{showMotion(false);};motionTab.onClick=[this]{showMotion(true);};
         buildFxWorkspace();
         for(unsigned i=0;i<8;++i)motion.push_back(&slider(offset(Param::step0,i),"Motion Step "+String(i+1),{207+56*static_cast<int>(i),331,45,95},false,true));
@@ -231,9 +231,9 @@ private:
     }
     void syncPreset(){
         if(!preset)return;
-        auto s=vm.capture();int selected=0;
-        for(unsigned i=0;i<userBank.size();++i)if(userValid[i]&&userBank[i]==s){selected=static_cast<int>(i+6);break;}
-        if(!selected)for(unsigned i=0;i<factoryBank.size();++i)if(factoryBank[i]==s){selected=static_cast<int>(i+1);break;}
+        auto s=soundSnapshot(vm.capture());int selected=0;
+        for(unsigned i=0;i<userBank.size();++i)if(userValid[i]&&soundSnapshot(userBank[i])==s){selected=static_cast<int>(i+6);break;}
+        if(!selected)for(unsigned i=0;i<factoryBank.size();++i)if(soundSnapshot(factoryBank[i])==s){selected=static_cast<int>(i+1);break;}
         preset->setSelectedId(selected,dontSendNotification);
     }
     void swapBank(){
@@ -251,7 +251,7 @@ private:
     void saveUser(unsigned i){
         if(!storage||i>=userBank.size())return;
         if(pad)pad->endDrag();
-        vm.finishAll();auto s=vm.capture();
+        vm.finishAll();auto s=soundSnapshot(vm.capture());
         if(storage->saveUser(i,s)){
             userBank[i]=s;userValid[i]=true;preset->setItemEnabled(static_cast<int>(i+6),true);syncPreset();
         }else AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon,"RappSon","Could not save preset. Previous file is unchanged.");
@@ -317,7 +317,7 @@ private:
     }
     void updateFxReadout(){
         if(!fxTitle)return;
-        const auto i=static_cast<unsigned>(vm.value(Param::fxSelected));
+        const auto i=pad?pad->selectedForDisplay():static_cast<unsigned>(vm.value(Param::fxSelected));
         for(unsigned n=0;n<fxWidgets.size();++n)fxWidgets[n].select->setToggleState(n==i,dontSendNotification);
         const auto& spec=fxSpecs[i];
         fxTitle->setText(uiText(spec.name).toUpperCase(),dontSendNotification);

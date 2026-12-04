@@ -19,6 +19,7 @@ public:
         const auto a=vm.value(offset(Param::fxX0,selected)),b=vm.value(offset(Param::fxY0,selected));
         if(selected!=shown||a!=x||b!=y){shown=selected;x=a;y=b;repaint();}
     }
+    unsigned selectedForDisplay() const noexcept {return dragging?target:static_cast<unsigned>(vm.value(Param::fxSelected));}
     void beginDrag(){
         if(dragging)return;
         target=static_cast<unsigned>(vm.value(Param::fxSelected));dragging=true;

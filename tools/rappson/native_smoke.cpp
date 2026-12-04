@@ -44,7 +44,7 @@ int main() {
     rappson::PreviewPort model;
     for(int i=0;i<100;++i){
         rappson::Editor editor(model);
-        auto* knob=dynamic_cast<juce::Slider*>(editor.findChildWithID("tune.humanize"));
+        auto* knob=dynamic_cast<juce::Slider*>(editor.control("tune.humanize"));
         if(!knob)return 1;
         knob->onDragStart();
         knob->setValue(100,juce::sendNotificationSync);
@@ -58,11 +58,61 @@ int main() {
         auto image=editor.createComponentSnapshot(editor.getLocalBounds());
         if(!image.isValid()||image.getWidth()!=860||image.getHeight()!=510)return 5;
     }
+    // Actual native component bindings, independent algorithm values, reorder and snapshot persistence.
+    {
+        const auto dir=juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("RappSon-smoke","",false);
+        struct Cleanup {juce::File f;~Cleanup(){f.deleteRecursively();}} cleanup{dir};
+        rappson::PresetFiles files(dir);
+        rappson::PreviewPort p;
+        rappson::Editor editor(p,&files);
+        auto* select=dynamic_cast<juce::TextButton*>(editor.control("fx.select.3"));
+        auto* power=dynamic_cast<juce::TextButton*>(editor.control("fx.slot1.enabled"));
+        auto* xy=dynamic_cast<rappson::FxPad*>(editor.control("fx.xy"));
+        auto* handle=dynamic_cast<rappson::FxDragHandle*>(editor.control("fx.drag.0"));
+        auto* presets=dynamic_cast<juce::ComboBox*>(editor.control("preset.browser"));
+        auto* motion=dynamic_cast<juce::TextButton*>(editor.control("workspace.motion"));
+        auto* efx=dynamic_cast<juce::TextButton*>(editor.control("workspace.efx"));
+        auto* undo=dynamic_cast<juce::TextButton*>(editor.control("preset.undo"));
+        auto* compare=dynamic_cast<juce::TextButton*>(editor.control("preset.compare"));
+        if(!select||!power||!xy||!handle||!presets||!motion||!efx||!undo||!compare)return 10;
+        select->onClick();
+        if(p.read(rappson::Param::fxSelected)!=3||!power->getToggleState())return 11;
+        xy->beginDrag();xy->dragTo(.72f,.33f);xy->endDrag();
+        if(p.read(rappson::Param::fxX3)!=72||p.read(rappson::Param::fxY3)!=33)return 12;
+        const auto before=p.capture();handle->move(3);
+        if(rappson::decodeOrder(static_cast<unsigned>(p.read(rappson::Param::fxOrder)))[3]!=0||
+           p.read(rappson::Param::fxX3)!=72||p.read(rappson::Param::mix0)!=75)return 13;
+        undo->onClick();if(p.capture()!=before)return 14;
+        motion->onClick();if(xy->isVisible()||!motion->getToggleState())return 15;
+        efx->onClick();if(!xy->isVisible()||p.capture()!=before)return 16;
+        presets->setSelectedId(2,juce::sendNotificationSync);
+        if(p.read(rappson::Param::retune)!=0||p.read(rappson::Param::humanize)!=0)return 17;
+        compare->onClick();const auto bank=p.capture();
+        compare->onClick();if(p.read(rappson::Param::retune)!=0||p.capture()==bank)return 18;
+        if(!files.saveUser(0,p.capture())||!files.saveSession(p.capture()))return 19;
+        rappson::Snapshot loaded{};if(!files.loadUser(0,loaded)||loaded!=p.capture())return 20;
+        rappson::PreviewPort reopened;if(!files.loadSession(loaded)||!reopened.restore(loaded)||reopened.capture()!=p.capture())return 21;
+        // Render the same logical faceplate at 100, 125, 150 and 200 percent.
+        auto output=juce::File::getCurrentWorkingDirectory().getChildFile("rappson-visual");
+        if(output.createDirectory().failed())return 22;
+        for(int scale:{100,125,150,200}){
+            editor.setSize(860*scale/100,510*scale/100);
+            p.write(rappson::Param::humanize,100);p.write(rappson::Param::retune,100);editor.synchronizeFromModel();
+            for(int view=0;view<2;++view){
+                (view==0?efx:motion)->onClick();
+                auto image=editor.createComponentSnapshot(editor.getLocalBounds());
+                if(!image.isValid()||image.getWidth()!=editor.getWidth()||image.getHeight()!=editor.getHeight())return 23;
+                auto path=output.getChildFile(juce::String(view==0?"efx-":"motion-")+juce::String(scale)+".png");
+                path.deleteFile();juce::FileOutputStream stream(path);
+                if(!stream.openedOk()||!juce::PNGImageFormat().writeImageToStream(image,stream))return 24;
+            }
+        }
+    }
     Fixture fixture;
     rappson::ApvtsParameterPort port(fixture.state);
     {
         rappson::Editor editor(port);
-        auto* knob=dynamic_cast<juce::Slider*>(editor.findChildWithID("tune.humanize"));
+        auto* knob=dynamic_cast<juce::Slider*>(editor.control("tune.humanize"));
         if(!knob)return 6;
         knob->setValue(100,juce::sendNotificationSync);
         if(port.read(rappson::Param::humanize)!=100)return 7;
