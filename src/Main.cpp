@@ -4287,7 +4287,7 @@ private:
                         // Retire it only now: the verified blank graph is active.
                         self.engine_.playerStop();
                         self.playerCurrent_=-1;self.playerPendingIndex_=-1;self.playerOutputPendingIndex_=-1;
-                        self.playerPendingQueueFile_={};self.playerQueuePending_=false;self.playerAutoAdvanceGate_.rearm();
+                        self.playerPendingQueueFile_={};self.playerAutoAdvanceGate_.rearm();
                         self.emitPlayerState();
                         ++self.workspaceGeneration_; // graph committed even if checkpoint fails
                         self.mixerSessionId_=newId;
