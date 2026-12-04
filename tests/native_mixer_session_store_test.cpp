@@ -731,8 +731,26 @@ static void nativeDeviceRecovery() {
         {WireChange::Kind::remove,{1},{11},101},
         {WireChange::Kind::remove,{1},{2},110}
     }};
+    // Live removal is a CONTROL -> CALLBACK -> CONTROL transaction.
+    // Simulate the callback ticks explicitly; a one-shot edit must not
+    // pretend the audible edges have finished their retirement ramp.
+    using WirePublishFault=DynamicNativeSessionPublisher::Fault;
     auto wire=mixer.applyNativeWireTransaction(mixer.epoch(),patch.pcmRevision,
-                                               patch.rosterRevision,sourceOnly);
+        patch.rosterRevision,sourceOnly,false,{},RetirementCommitMode::begin);
+    if(wire.error!="NATIVE_WIRE_RETIREMENT_PENDING")
+        std::cerr<<"WIRE retirement begin: "<<wire.error.toStdString()<<'\n';
+    assert(!wire.accepted && wire.error=="NATIVE_WIRE_RETIREMENT_PENDING");
+    assert(mixer.controlRevision()==patch.pcmRevision);
+    auto receipt=mixer.pollDeferredRetirement();
+    assert(receipt.fault==WirePublishFault::retirementPending);
+    for(int block=0;block<8 && receipt.fault==WirePublishFault::retirementPending;++block) {
+        process(false);
+        receipt=mixer.pollDeferredRetirement();
+    }
+    assert(receipt.ok());
+    wire=mixer.applyNativeWireTransaction(mixer.epoch(),patch.pcmRevision,
+        patch.rosterRevision,sourceOnly,false,{},RetirementCommitMode::resume);
+    if(!wire.accepted)std::cerr<<"WIRE retirement resume: "<<wire.error.toStdString()<<'\n';
     assert(wire.accepted);
     process(false);
     assert(outL.back()==0.f && outR.back()==0.f);
