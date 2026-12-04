@@ -19,6 +19,13 @@ on:
       - 'tools/harmony-v2/**'
       - 'assets/fx/harmony-v2/**'
       - '.github/workflows/builtin-fx-preset-native.yml'
+      - 'src/Main.cpp'
+      - 'src/NativeBuiltInFx.h'
+      - 'src/LiveAudioEngine.h'
+      - 'engine/core/RealtimeNativeFxControl.h'
+      - 'engine/builtin_fx/HarmonyPitchSynchronous.h'
+      - 'engine/builtin_fx/HarmonyCausalEnvelope.h'
+      - 'cmake/HarmonyArtwork.cmake'
       - 'CMakeLists.txt'
 
 permissions:
@@ -30,7 +37,7 @@ concurrency:
 
 jobs:
   scope:
-    name: Verify tip commit actually changed native preset sources
+    name: Check native preset and host integration change scope
     runs-on: ubuntu-latest
     outputs:
       build: ${{ steps.diff.outputs.build }}
@@ -39,16 +46,22 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 2
-      - name: Check current tip delta, not entire historical PR
+      - name: Check complete synchronization delta when available
         id: diff
         shell: bash
         env:
           PR_ACTION: ${{ github.event.action }}
+          PR_BEFORE: ${{ github.event.before }}
         run: |
-          if [[ "$PR_ACTION" != "synchronize" ]] || ! git rev-parse --verify HEAD^ >/dev/null 2>&1; then
+          # Synchronize can contain more than one commit (or a merge). Only
+          # skip when the complete event delta is locally available. A missing
+          # or shallow before object is not evidence that native inputs are unchanged.
+          if [[ "$PR_ACTION" != "synchronize" ]] || [[ ! "$PR_BEFORE" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "${PR_BEFORE}^{commit}" 2>/dev/null; then
             echo 'build=true' >> "$GITHUB_OUTPUT"
-          elif git diff --name-only HEAD^ HEAD -- \
-             CMakeLists.txt src/BuiltInFxUserPresetStore.h src/AntiNoizPortableSettings.h src/AntiNoizNativeBinding.h site/preview-v2/assets/mixer-builtin-fx-preset-bar.js \
+          elif git diff --name-only "$PR_BEFORE" HEAD -- \
+             CMakeLists.txt cmake/HarmonyArtwork.cmake src/Main.cpp src/NativeBuiltInFx.h src/LiveAudioEngine.h \
+             engine/core/RealtimeNativeFxControl.h engine/builtin_fx/HarmonyPitchSynchronous.h engine/builtin_fx/HarmonyCausalEnvelope.h \
+             src/BuiltInFxUserPresetStore.h src/AntiNoizPortableSettings.h src/AntiNoizNativeBinding.h site/preview-v2/assets/mixer-builtin-fx-preset-bar.js \
              src/BuiltInFxAcceptedSnapshot.h \
              tests/builtin_fx_user_preset_store_test.cpp \
              tests/builtin_fx_accepted_snapshot_test.cpp \
@@ -62,7 +75,7 @@ jobs:
             echo 'build=true' >> "$GITHUB_OUTPUT"
           else
             echo 'build=false' >> "$GITHUB_OUTPUT"
-            echo 'No native preset target changes at HEAD; Windows CTest already qualified earlier'
+            echo 'No scoped native preset or host inputs changed in this synchronization; no new native qualification claimed'
           fi
 
   harmony-v2-semantic:
