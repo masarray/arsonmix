@@ -41,6 +41,9 @@ public:
     void mouseDown(const MouseEvent& e) override {if(!isEnabled())return;grabKeyboardFocus();beginDrag();update(e.position);}
     void mouseDrag(const MouseEvent& e) override {update(e.position);}
     void mouseUp(const MouseEvent&) override {endDrag();}
+    void visibilityChanged() override {if(!isVisible())endDrag();}
+    void enablementChanged() override {if(!isEnabled())endDrag();repaint();}
+    void focusLost(FocusChangeType) override {endDrag();}
     bool keyPressed(const KeyPress& key) override {
         if(!isEnabled())return false;
         float dx=0,dy=0;
@@ -83,6 +86,8 @@ public:
         for(int row=0;row<3;++row)for(int col=0;col<2;++col)g.fillEllipse(3.f+col*4.f,7.f+row*4.f,2.f,2.f);
     }
     void mouseDown(const MouseEvent&) override {grabKeyboardFocus();dragging=false;}
+    void visibilityChanged() override {if(!isVisible()){dragging=false;if(preview)preview(-1);}}
+    void focusLost(FocusChangeType) override {dragging=false;if(preview)preview(-1);}
     void mouseDrag(const MouseEvent& e) override {
         if(e.getDistanceFromDragStart()<5&&!dragging)return;
         dragging=true;if(preview)preview(destination(e));

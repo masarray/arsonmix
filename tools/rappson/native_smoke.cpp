@@ -39,6 +39,10 @@ private:
     }
 };
 }
+static juce::MouseEvent pointerEvent(juce::Component& c,juce::Point<float> pos,juce::Point<float> down,bool dragged,bool up=false){
+    auto now=juce::Time::getCurrentTime();
+    return {juce::Desktop::getInstance().getMainMouseSource(),pos,juce::ModifierKeys(up?0:juce::ModifierKeys::leftButtonModifier),1.f,0.f,0.f,0.f,0.f,&c,&c,now,down,now,1,dragged};
+}
 int main() {
     juce::ScopedJuceInitialiser_GUI gui;
     rappson::PreviewPort model;
@@ -79,13 +83,33 @@ int main() {
         if(!select||!power||!xy||!handle||!presets||!motion||!efx||!undo||!compare||!keep||!cancel)return 10;
         select->onClick();
         if(p.read(rappson::Param::fxSelected)!=3||!power->getToggleState())return 11;
-        xy->beginDrag();xy->dragTo(.72f,.33f);xy->endDrag();
+        // Real Component mouse handlers, not only controller helpers.
+        const auto xyStart=juce::Point<float>(11,40),xyEnd=juce::Point<float>(11+.72f*(264-22),40-.33f*(48-16));
+        xy->mouseDown(pointerEvent(*xy,xyStart,xyStart,false));
+        xy->mouseDrag(pointerEvent(*xy,xyEnd,xyStart,true));
+        xy->mouseUp(pointerEvent(*xy,xyEnd,xyStart,true,true));
         if(p.read(rappson::Param::fxX3)!=72||p.read(rappson::Param::fxY3)!=33)return 12;
-        const auto before=p.capture();handle->move(3);
+        const auto before=p.capture();
+        auto dragStart=juce::Point<float>(5,8);
+        auto dragEnd=juce::Point<float>(5+119*3,8);
+        handle->mouseDown(pointerEvent(*handle,dragStart,dragStart,false));
+        handle->mouseDrag(pointerEvent(*handle,dragEnd,dragStart,true));
+        handle->mouseUp(pointerEvent(*handle,dragEnd,dragStart,true,true));
         if(rappson::decodeOrder(static_cast<unsigned>(p.read(rappson::Param::fxOrder)))[3]!=0||
            p.read(rappson::Param::fxX3)!=72||p.read(rappson::Param::mix0)!=75)return 13;
         undo->onClick();if(p.capture()!=before)return 14;
+        editor.removeCreative(0);if(rappson::fxPresent(static_cast<unsigned>(p.read(rappson::Param::fxOrder)),0)||xy->isEnabled()||power->isVisible())return 27;
+        editor.installCreative(2,0);if(!rappson::fxPresent(static_cast<unsigned>(p.read(rappson::Param::fxOrder)),0)||p.read(rappson::Param::fxX3)!=72)return 28;
+        undo->onClick();undo->onClick();if(p.capture()!=before)return 29;
+        auto* key=dynamic_cast<juce::TextButton*>(editor.control("scale.cs"));
+        auto* keyCombo=dynamic_cast<juce::ComboBox*>(editor.control("tune.key"));
+        if(!key||key->getButtonText()!=juce::String("C")+juce::String::charToString(0x266f)||
+           !keyCombo||keyCombo->getItemText(3)!=juce::String("E")+juce::String::charToString(0x266d))return 30;
         motion->onClick();if(xy->isVisible()||!motion->getToggleState())return 15;
+        auto* pattern=dynamic_cast<juce::TextButton*>(editor.control("motion.pattern.next"));
+        if(!pattern)return 31;
+        pattern->onClick();if(rappson::motionPatternIndex(p.capture())!=1)return 32;
+        undo->onClick();if(p.capture()!=before)return 33;
         efx->onClick();if(!xy->isVisible()||p.capture()!=before)return 16;
         presets->setSelectedId(2,juce::sendNotificationSync);
         if(p.read(rappson::Param::retune)!=0||p.read(rappson::Param::humanize)!=0||!keep->isVisible())return 17;
@@ -102,6 +126,13 @@ int main() {
         if(output.createDirectory().failed())return 22;
         for(int scale:{100,125,150,200}){
             editor.setSize(860*scale/100,510*scale/100);
+            // Transform-aware hit testing at actual scaled pointer coordinates.
+            efx->onClick();
+            auto* key=editor.control("scale.cs");
+            if(!key)return 34;
+            const auto target=editor.getLocalPoint(key,key->getLocalBounds().getCentre());
+            auto* hit=editor.getComponentAt(target);
+            if(hit!=key)return 35;
             p.write(rappson::Param::humanize,100);p.write(rappson::Param::retune,100);editor.synchronizeFromModel();
             for(int view=0;view<2;++view){
                 (view==0?efx:motion)->onClick();

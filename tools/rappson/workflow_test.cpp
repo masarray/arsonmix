@@ -47,6 +47,10 @@ int main(){
         check(vm.undo()&&p.capture()==before);
     }
     {const auto before=p.capture();{EditorViewModel vm(p);vm.audition(factoryPreset(1));}check(p.capture()==before);}
+    for(unsigned n=0;n<motionPatterns.size();++n){
+        auto s=p.capture();for(unsigned i=0;i<8;++i)s[index(offset(Param::step0,i))]=static_cast<float>(motionPatterns[n][i]);
+        check(motionPatternIndex(s)==static_cast<int>(n));
+    }
     auto s=p.capture();for(unsigned i=0;i<12;++i)s[index(offset(Param::note0,i))]=0;
     check(!p.restore(s));
     std::cout<<"RappSon workflow checks: "<<checks<<", failures: "<<failures<<'\n';return failures?1:0;

@@ -103,6 +103,24 @@ public:
         g.setGradientFill(ColourGradient(colour(0xc2b4e8),0,bar.getY(),colour(0x8676b7),0,bar.getBottom(),false));g.fillRoundedRectangle(bar,2);
         if(s.hasKeyboardFocus(true)){g.setColour(violet);g.drawRoundedRectangle(b,4,1);}
     }
+    Slider::SliderLayout getSliderLayout(Slider& s) override {
+        if(s.getSliderStyle()==Slider::RotaryVerticalDrag)
+            return {s.getLocalBounds(),Rectangle<float>(Readout::x,Readout::y,Readout::w,Readout::h).toNearestInt()};
+        return LookAndFeel_V4::getSliderLayout(s);
+    }
+    Label* createSliderTextBox(Slider& s) override {
+        auto* l=LookAndFeel_V4::createSliderTextBox(s);
+        if(s.getSliderStyle()==Slider::RotaryVerticalDrag){
+            l->setFont(digitalFont());l->setBorderSize(BorderSize<int>(0));
+            l->setColour(Label::backgroundColourId,Colours::transparentBlack);
+            l->setColour(Label::outlineColourId,Colours::transparentBlack);
+            l->setColour(Label::textColourId,cyan);
+            l->setColour(TextEditor::backgroundColourId,colour(0x102630));
+            l->setColour(TextEditor::textColourId,cyan);
+            l->setTooltip("Click to enter value; drag ring to adjust");
+        }
+        return l;
+    }
     void drawRotarySlider(Graphics& g,int x,int y,int w,int h,float pos,float start,float end,Slider& slider) override {
         Graphics::ScopedSaveState saved(g);
         const auto scale=std::min(w,h)/168.0f;
@@ -121,9 +139,7 @@ public:
         const Point<float> dot(84+70*std::sin(angle),84-70*std::cos(angle));
         for(float r:{7.0f,5.0f,3.7f}){g.setColour(cyan.withAlpha(r>6?.07f:r>4?.22f:1.0f));g.fillEllipse(dot.x-r,dot.y-r,2*r,2*r);}
         { Graphics::ScopedSaveState clip(g); Path glass;glass.addEllipse(ellipse(51));g.reduceClipRegion(glass);
-          g.setColour(cyan);g.setFont(digitalFont());
-          const auto value=String(roundToInt(slider.getValue())).paddedLeft('0',2);
-          g.drawFittedText(value,Rectangle<float>(Readout::x,Readout::y,Readout::w,Readout::h).toNearestInt(),Justification::centred,1,.60f);
+          g.setColour(cyan);
           g.setFont(Font(FontOptions(10.0f)));g.drawText(slider.getName()=="Retune Speed"?"ms":"%",45,105,78,14,Justification::centred); }
         if(slider.hasKeyboardFocus(true)){g.setColour(cyan.withAlpha(.45f));g.drawEllipse(ellipse(83),1);}
     }
@@ -202,7 +218,7 @@ public:
         motion.push_back(&label("PATTERN",26,332,140));
         patternLabel=&label("Trap Octave",26,348,146);patternLabel->setColour(Label::textColourId,colour(0xe2eaf0));patternLabel->setFont(Font(FontOptions(13.f)));motion.push_back(patternLabel);
         motion.push_back(&action("<",{26,373,29,24},[this]{changePattern(-1);}));
-        motion.push_back(&action(">",{59,373,29,24},[this]{changePattern(1);}));
+        auto& patternNext=action(">",{59,373,29,24},[this]{changePattern(1);});patternNext.setComponentID("motion.pattern.next");motion.push_back(&patternNext);
         motion.push_back(&button(Param::play,"PLAY",{95,373,83,24}));motion.push_back(&button(Param::motionLoop,"LOOP",{26,410,55,20}));
         motion.push_back(&label("RATE",674,332,72,true));motion.push_back(&label("GATE",752,332,73,true));motion.push_back(&label("MIX",674,377,72,true));
         const auto notes=noteNames();
@@ -222,7 +238,7 @@ public:
             if(auto* box=dynamic_cast<ComboBox*>(c.get()))box->onChange=nullptr;
         }
         vm.finishAll();if(vm.auditioning())vm.cancelAudition();
-        bindings.clear();placements.clear();efx.clear();motion.clear();
+        bindings.clear();placements.clear();efx.clear();motion.clear();dialControls.clear();
         for(auto& c:owned)c->setLookAndFeel(nullptr);
         owned.clear();setLookAndFeel(nullptr);
     }
@@ -238,6 +254,8 @@ public:
     Component* control(const String& id) const {return canvas.findChildWithID(id);}
     // Message-thread host sync entry; also used by native regression tests.
     void synchronizeFromModel(){refresh();}
+    void removeCreative(unsigned algorithm){applyTopology(removeFx(static_cast<unsigned>(vm.value(Param::fxOrder)),algorithm));}
+    void installCreative(unsigned slot,unsigned algorithm){applyTopology(replaceFx(static_cast<unsigned>(vm.value(Param::fxOrder)),slot,algorithm));}
 private:
     struct Binding { Param id;std::function<void(float)> update; };
     template<class T> T& own(Rectangle<int> r) {
@@ -261,15 +279,30 @@ private:
     Slider& slider(Param id,String name,Rectangle<int> r,bool rotary,bool vertical=false) {
         auto& s=own<Slider>(r);s.setName(name);s.setComponentID(String::fromUTF8(parameterId(id).data(),static_cast<int>(parameterId(id).size())));auto limits=range(id);s.setRange(limits.lo,limits.hi,limits.step);
         s.setSliderStyle(rotary?Slider::RotaryVerticalDrag:vertical?Slider::LinearVertical:Slider::LinearHorizontal);
-        if(rotary){s.setRotaryParameters(MathConstants<float>::pi*1.25f,MathConstants<float>::pi*2.75f,true);s.setTextBoxStyle(Slider::NoTextBox,false,0,0);}
+        if(rotary){
+            s.setRotaryParameters(MathConstants<float>::pi*1.25f,MathConstants<float>::pi*2.75f,true);
+            s.textFromValueFunction=[](double v){return String(roundToInt(v)).paddedLeft('0',2);};
+            s.valueFromTextFunction=[&s](const String& input){
+                const auto t=input.trim();if(t.isEmpty()||t.length()>3||!t.containsOnly("0123456789"))return s.getValue();
+                return static_cast<double>(t.getIntValue());
+            };
+            s.setTextBoxStyle(Slider::TextBoxAbove,false,78,32);
+            s.setVelocityModeParameters(.35,1,0.0,true,ModifierKeys::shiftModifier);
+        }
         else s.setTextBoxStyle(vertical?Slider::TextBoxBelow:Slider::TextBoxRight,false,vertical?40:42,17);
         s.setDoubleClickReturnValue(true,limits.initial);s.setValue(vm.value(id),dontSendNotification);
         s.setScrollWheelEnabled(false);s.setTooltip(name);s.setWantsKeyboardFocus(true);
         s.onDragStart=[this,id]{vm.begin(id);};
         s.onDragEnd=[this,id]{vm.end(id);refresh();};
         s.onValueChange=[this,id,&s]{vm.edit(id,static_cast<float>(s.getValue()));refresh();};
-        bindings.push_back({id,[&s](float v){if(std::abs(s.getValue()-v)>0.0001)s.setValue(v,dontSendNotification);}});
+        bindings.push_back({id,[&s](float v){if(!s.hasKeyboardFocus(true)||!hasTextEditor(s)){if(std::abs(s.getValue()-v)>0.0001)s.setValue(v,dontSendNotification);}}});
+        if(rotary)dialControls.push_back({id,&s});
         return s;
+    }
+    static bool hasTextEditor(Component& c){
+        if(auto* l=dynamic_cast<Label*>(&c))return l->isBeingEdited();
+        for(int i=0;i<c.getNumChildComponents();++i)if(hasTextEditor(*c.getChildComponent(i)))return true;
+        return false;
     }
     void place(Component* c,Rectangle<int> r){
         if(!c)return;
@@ -397,7 +430,7 @@ private:
         menu.showMenuAsync(PopupMenu::Options().withTargetComponent(fxWidgets[algorithm+3].menu),[safe,algorithm,slot,t](int id){
             if(!safe||id==0)return;
             // Ignore stale menu if topology changed externally while open.
-            if(static_cast<unsigned>(safe->vm.value(Param::fxOrder))!=t)return;
+            safe->vm.refresh();if(static_cast<unsigned>(safe->vm.value(Param::fxOrder))!=t){safe->refresh();return;}
             if(id==1)safe->applyTopology(removeFx(t,algorithm));
             else if(id>=2&&id<=5)safe->applyTopology(replaceFx(t,slot,static_cast<unsigned>(id-2)));
         });
@@ -447,7 +480,7 @@ private:
         const auto i=pad?pad->selectedForDisplay():static_cast<unsigned>(vm.value(Param::fxSelected));
         for(unsigned n=0;n<fxWidgets.size();++n)fxWidgets[n].select->setToggleState(n==i,dontSendNotification);
         const bool available=i<3||fxPresent(static_cast<unsigned>(vm.value(Param::fxOrder)),i-3);
-        if(pad)pad->setEnabled(available);
+        if(pad){pad->setEnabled(available);}
         const auto& spec=fxSpecs[i];
         fxTitle->setText(available?uiText(spec.name).toUpperCase():"FX REMOVED",dontSendNotification);
         fxXName->setText(uiText(spec.xName).toUpperCase(),dontSendNotification);
@@ -460,7 +493,13 @@ private:
         if(changed.any()){
             for(auto& b:bindings)if(changed.test(index(b.id)))b.update(vm.value(b.id));
             if(changed.test(index(Param::fxOrder)))layoutFx();
-            if(pad){pad->sync();updateFxReadout();}
+            if(pad){
+                const auto i=pad->selectedForDisplay();
+                if(changed.test(index(Param::fxOrder))||changed.test(index(Param::fxSelected))||
+                   changed.test(index(offset(Param::fxX0,i)))||changed.test(index(offset(Param::fxY0,i)))){
+                    pad->sync();updateFxReadout();
+                }
+            }
             syncPreset();syncPattern();
         }
         if(undoButton)undoButton->setEnabled(vm.canUndo());
@@ -470,7 +509,11 @@ private:
         if(saveButton)saveButton->setEnabled(vm.canRestore()&&storage&&!audition);
         if(compareButton)compareButton->setEnabled(vm.canRestore()&&!audition);
     }
-    void timerCallback() override { refresh(); }
+    void timerCallback() override {
+        refresh();
+        for(auto [id,s]:dialControls)
+            if(!vm.editing(id)&&!hasTextEditor(*s)&&std::abs(s->getValue()-vm.value(id))>.0001)s->setValue(vm.value(id),dontSendNotification);
+    }
     void showMotion(bool m){if(pad)pad->endDrag();showInsertion(-1);vm.finishAll();motionShown=m;chassis.setMotion(m);for(auto* c:efx)c->setVisible(!m);for(auto* c:motion)c->setVisible(m);efxTab.setToggleState(!m,dontSendNotification);motionTab.setToggleState(m,dontSendNotification);layoutFx();refresh();}
     EditorViewModel vm;OpticalLook look;Component canvas;Chassis chassis;TextButton efxTab,motionTab;TooltipWindow tooltip{this,600};
     PresetFiles* storage=nullptr;
@@ -490,7 +533,8 @@ private:
     struct FxWidgets {TextButton* select=nullptr;TextButton* power=nullptr;Slider* mix=nullptr;FxDragHandle* handle=nullptr;TextButton* menu=nullptr;};
     std::array<FxWidgets,7> fxWidgets{};
     std::vector<std::unique_ptr<Component>> owned;std::vector<std::pair<Component*,Rectangle<int>>> placements;
-    std::vector<Binding> bindings;std::vector<Component*> efx,motion;
+    std::vector<Binding> bindings;
+    std::vector<std::pair<Param,Slider*>> dialControls;std::vector<Component*> efx,motion;
 };
 
 } // namespace rappson
