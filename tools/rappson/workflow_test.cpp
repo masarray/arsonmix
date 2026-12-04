@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "PresetState.h"
+#include <iostream>
+using namespace rappson;
+int main(){
+    unsigned failures=0,checks=0;auto check=[&](bool ok){++checks;if(!ok){++failures;std::cerr<<"failed "<<checks<<'\n';}};
+    for(unsigned i=0;i<24;++i){
+        auto o=decodeOrder(i);check(encodeOrder(o)==i);
+        for(unsigned from=0;from<4;++from)for(unsigned to=0;to<4;++to){
+            auto n=moveFx(o,from,to);check(n[to]==o[from]&&encodeOrder(n)<24);
+        }
+    }
+    check(encodeOrder({0,0,1,2})==24);
+    PreviewPort p;p.write(Param::fxX3,71);p.write(Param::mix0,17);
+    p.write(Param::fxOrder,static_cast<float>(encodeOrder(moveFx(decodeOrder(0),0,3))));
+    check(p.read(Param::fxX3)==71&&p.read(Param::mix0)==17);
+    p.write(Param::fxSelected,6);check(p.read(Param::fxSelected)==6);
+    for(unsigned i=0;i<factoryNames.size();++i){
+        auto s=factoryPreset(i);auto encoded=encodeSnapshot(s);Snapshot decoded{};
+        check(!encoded.empty()&&decodeSnapshot(encoded,decoded)&&decoded==s);
+        check(p.restore(decoded)&&p.capture()==s);
+        auto unchanged=decoded;
+        check(!decodeSnapshot(encoded+"global.mix=9\n",decoded)&&decoded==unchanged);
+        check(!decodeSnapshot(encoded.substr(0,encoded.size()-1),decoded)&&decoded==unchanged);
+        check(!decodeSnapshot("RAPPSON_STATE_2\n",decoded)&&decoded==unchanged);
+        s[index(Param::humanize)]=101;check(!p.restore(s)&&p.capture()==unchanged);
+    }
+    auto s=p.capture();for(unsigned i=0;i<12;++i)s[index(offset(Param::note0,i))]=0;
+    check(!p.restore(s));
+    std::cout<<"RappSon workflow checks: "<<checks<<", failures: "<<failures<<'\n';return failures?1:0;
+}

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <string_view>
 
 namespace rappson {
 enum class Param : unsigned {
@@ -11,13 +12,51 @@ enum class Param : unsigned {
     trigger, fxOn, solo, fx0, fx1, fx2, fx3, fx4, fx5, fx6,
     mix0, mix1, mix2, mix3, rate, gate, motionMix, sync, play, scaleLock,
     step0, step1, step2, step3, step4, step5, step6, step7,
-    note0, note1, note2, note3, note4, note5, note6, note7, note8, note9, note10, note11, count
+    note0, note1, note2, note3, note4, note5, note6, note7, note8, note9, note10, note11,
+    fxOrder, fxSelected, fxX0, fxX1, fxX2, fxX3, fxX4, fxX5, fxX6,
+    fxY0, fxY1, fxY2, fxY3, fxY4, fxY5, fxY6, motionLoop, count
 };
 constexpr auto index(Param p) { return static_cast<std::size_t>(p); }
 constexpr Param offset(Param p, unsigned n) { return static_cast<Param>(index(p)+n); }
 struct Range { float lo, hi, initial, step; };
+struct FxSpec { std::string_view name,xName,yName,xUnit,yUnit; Range x,y; };
+// Provisional physical units for native UX; DSP must explicitly adopt or migrate them.
+inline constexpr std::array<FxSpec,7> fxSpecs{{
+    {"Pitch & Throat","Pitch","Throat","st","%",{-12,12,0,1},{50,150,100,1}},
+    {"Breath","Amount","Tone","%","%",{0,100,35,1},{0,100,50,1}},
+    {"Duet","Detune","Width","ct","%",{0,50,12,1},{0,100,70,1}},
+    {"Tube","Drive","Tone","%","%",{0,100,35,1},{0,100,50,1}},
+    {"Compress","Amount","Attack","%","ms",{0,100,50,1},{1,100,20,1}},
+    {"Echo","Time","Feedback","ms","%",{20,1000,250,1},{0,95,35,1}},
+    {"Mutate","Rate","Depth","Hz","%",{1,20,4,1},{0,100,40,1}}
+}};
+using FxOrder=std::array<unsigned,4>;
+// One canonical integer (lexicographic permutation rank), so topology is never
+// partially updated by a sequence of slot writes. Automation identity stays fixed.
+constexpr FxOrder decodeOrder(unsigned rank) noexcept {
+    FxOrder order{0,1,2,3};
+    rank=rank<24?rank:0;
+    while(rank--){std::next_permutation(order.begin(),order.end());}
+    return order;
+}
+constexpr unsigned encodeOrder(FxOrder order) noexcept {
+    for(unsigned r=0;r<24;++r)if(decodeOrder(r)==order)return r;
+    return 24; // invalid permutation
+}
+constexpr FxOrder moveFx(FxOrder order,unsigned from,unsigned to) noexcept {
+    if(from>=4||to>=4)return order;
+    auto value=order[from];
+    if(from<to)for(unsigned i=from;i<to;++i)order[i]=order[i+1];
+    else for(unsigned i=from;i>to;--i)order[i]=order[i-1];
+    order[to]=value;return order;
+}
 inline constexpr Range range(Param p) {
+    if(index(p)>=index(Param::fxX0)&&index(p)<=index(Param::fxX6))return fxSpecs[index(p)-index(Param::fxX0)].x;
+    if(index(p)>=index(Param::fxY0)&&index(p)<=index(Param::fxY6))return fxSpecs[index(p)-index(Param::fxY0)].y;
     switch (p) {
+        case Param::fxOrder: return {0,23,0,1};
+        case Param::fxSelected: return {0,6,0,1};
+        case Param::motionLoop: return {0,1,1,1};
         case Param::retune: return {0,100,3,1};
         case Param::humanize: return {0,100,24,1};
         case Param::output: return {-24,12,0,.1f};
@@ -64,6 +103,15 @@ inline bool readoutSafe() noexcept {
     const float dy=std::max(std::abs(Readout::y-Readout::cy),std::abs(Readout::y+Readout::h-Readout::cy));
     return dx*dx+dy*dy<Readout::r*Readout::r;
 }
+using Snapshot=std::array<float,index(Param::count)>;
+inline bool validSnapshot(const Snapshot& s) noexcept {
+    unsigned notes=0;
+    for(std::size_t i=0;i<s.size();++i){
+        if(!std::isfinite(s[i])||std::abs(sanitize(static_cast<Param>(i),s[i])-s[i])>.0001f)return false;
+        if(i>=index(Param::note0)&&i<=index(Param::note11)&&s[i]>0)++notes;
+    }
+    return notes>0;
+}
 // Message-thread UI contract. Engine adapters must expose non-blocking reads,
 // route writes through the canonical parameter/host automation API, and
 // implement gesture lifetime. Never call the UI from the audio callback.
@@ -74,15 +122,21 @@ public:
     virtual void write(Param,float)=0;
     virtual void begin(Param) {}
     virtual void end(Param) {}
+    Snapshot capture() const noexcept {Snapshot s{};for(std::size_t i=0;i<s.size();++i)s[i]=read(static_cast<Param>(i));return s;}
+    // Compound restore is optional until a real processor supplies a transaction.
+    virtual bool canRestore() const noexcept {return false;}
+    virtual bool restore(const Snapshot&) {return false;}
 };
 // Preview-only state. Not a DSP store or an audio-thread shared object.
 class PreviewPort final : public ParameterPort {
 public:
     PreviewPort() { for(unsigned i=0;i<index(Param::count);++i) values[i]=range(static_cast<Param>(i)).initial; rebuild(); }
     float read(Param p) const noexcept override { return values[index(p)]; }
+    bool canRestore() const noexcept override {return true;}
+    bool restore(const Snapshot& s) override {if(!validSnapshot(s))return false;values=s;return true;}
     void write(Param p,float v) override {
         v=sanitize(p,v);
-        if (index(p)>=index(Param::note0) && v==0 && read(p)>0) {
+        if (index(p)>=index(Param::note0) && index(p)<=index(Param::note11) && v==0 && read(p)>0) {
             unsigned enabled=0; for(unsigned i=0;i<12;++i) enabled+=read(offset(Param::note0,i))>0;
             if(enabled<=1) return;
         }
