@@ -94,13 +94,15 @@ jobs:
       - name: Verify native executable and source provenance (no public release)
         shell: pwsh
         run: |
-          $exe = @(Get-ChildItem build -Recurse -File -Filter ARMixConsole.exe)
-          if ($exe.Count -ne 1) { throw 'Expected one built ArSonMix exe' }
-          $sha = (Get-FileHash $exe[0].FullName -Algorithm SHA256).Hash
-          "M8_CONSOLE_BUILT source=$env:GITHUB_SHA antivals=b7aacb173cc86cdea12c67db41c26e16a89bf2d5 sha256=$sha bytes=$($exe[0].Length)" | Tee-Object -FilePath console-evidence.txt
+          ./scripts/package_antivals_m8_owner.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $manifest = Get-Content dist/BUILD_PROVENANCE.json -Raw | ConvertFrom-Json
+          "M8_CONSOLE_BUILT source=$env:GITHUB_SHA antivals=$($manifest.antiValsCoreCommit) sha256=$($manifest.exeSha256) bytes=$($manifest.guiExeBytes)" | Tee-Object -FilePath console-evidence.txt
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: M8-ArSonMix-Console-Compile-Evidence
-          path: console-evidence.txt
+          path: |
+            console-evidence.txt
+            dist/BUILD_PROVENANCE.json
           if-no-files-found: error
           retention-days: 14
