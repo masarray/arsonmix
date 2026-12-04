@@ -41,6 +41,20 @@ int runBankProbe(int argc,char** argv){
         check(!soundPadTriggerRequest(state,0).isObject()&&!soundPadTriggerRequest(state,20).isObject(),"unready or invalid pad cannot trigger");
         juce::Array<juce::var> pads;for(int i=0;i<20;++i){auto v=juce::var(new juce::DynamicObject());auto* o=v.getDynamicObject();o->setProperty("id",i);o->setProperty("generation","2");o->setProperty("label","Pad "+juce::String(i+1));o->setProperty("loaded",i<4);o->setProperty("ready",i<4);pads.add(v);}
         state.getDynamicObject()->setProperty("pads",juce::var(pads));pad.receive(state);
+        {
+            SoundPadGlyphAtlas atlas;for(const auto& glyph:soundPadGlyphSources)check(atlas.find(glyph.id)!=nullptr,"original SoundPad SVG glyph parses");
+            check(atlas.find("unknown")==nullptr,"unknown SoundPad glyph rejected");
+            for(const int h:{420,450,480,620}){
+                pad.setSize(460,h);int count=0;
+                for(auto* child:pad.getChildren()){
+                    check(!child->getBounds().isEmpty()&&pad.getLocalBounds().contains(child->getBounds()),"SoundPad compact control geometry");
+                    check(!child->getBounds().intersects(pad.statusBounds()),"SoundPad status isolated from controls");
+                    if(auto* button=dynamic_cast<NativeSoundPadButton*>(child)){++count;check(button->hasGlyph(),"SoundPad icon available");}
+                }
+                check(count==20,"SoundPad 20 native icon pads");
+            }
+            pad.setSize(460,450);
+        }
         perf.start(false);receipt.getDynamicObject()->setProperty("requestId",perf.requestId());receipt.getDynamicObject()->setProperty("state","COMPLETE");check(perf.receive(receipt),"performance raster receipt");
         const auto capture=[&](juce::Component& c,const char* name){
             for(auto* child:c.getChildren())check(!child->getBounds().isEmpty()&&c.getLocalBounds().contains(child->getBounds()),"auxiliary control bounds");

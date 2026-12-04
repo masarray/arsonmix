@@ -2,6 +2,8 @@
 #pragma once
 #include "NativePanelLook.h"
 #include "MixerHardwareArtwork.h"
+#include "NativeSoundPadGlyphAtlas.h"
+#include <cstdint>
 #include <array>
 #include <vector>
 #include <algorithm>
@@ -147,15 +149,14 @@ public:
         addAndMakeVisible(chooser);addAndMakeVisible(name);addAndMakeVisible(colorText);addAndMakeVisible(icon);addAndMakeVisible(gain);addAndMakeVisible(fader);
         name.setInputRestrictions(64);colorText.setInputRestrictions(7);
         for(auto* e:{&name,&colorText}){e->setColour(juce::TextEditor::backgroundColourId,juce::Colour(0xff11191d));e->setColour(juce::TextEditor::textColourId,juce::Colour(0xffdce7eb));}
-        static constexpr const char* icons[]={"wave","laugh","clap","horn","bell","star","heart","drum","music","music-2","mic","headphones","speaker","volume-2","radio","guitar","piano","disc-3","party-popper","sparkles","zap","flame","bomb","siren","trophy","smile","ghost","dog","cloud-lightning","timer","circle-alert","car"};
-        for(int i=0;i<32;++i)icon.addItem(icons[i],i+1);
+        for(int i=0;i<32;++i)icon.addItem(soundPadGlyphSources[std::size_t(i)].id,i+1);
         for(auto* s:{&gain,&fader}){s->setSliderStyle(juce::Slider::LinearHorizontal);s->setTextBoxStyle(juce::Slider::TextBoxRight,false,55,20);}
         gain.setRange(0.,1.,.01);fader.setRange(-60.,10.,.1);fader.setTextValueSuffix(" dB");
         chooser.onChange=[this]{selected=chooser.getSelectedId()-1;loadDraft();sync();};
         chooser.setSelectedId(1,juce::dontSendNotification);
         stopAll.onClick=[this]{emit(auxiliaryCommand("soundPadStopAll"));};
         load.onClick=[this]{edit("soundPadLoad");};stop.onClick=[this]{edit("soundPadStop");};
-        clear.onClick=[this]{const auto id=selected;const auto expected=row(id);juce::PopupMenu menu;menu.addItem(1,"Confirm clear "+expected.getProperty("label","").toString());menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&clear),[safe=juce::Component::SafePointer<NativeSoundPadPanel>(this),id,expected](int n){if(safe&&safe->isShowing()&&n==1&&safe->selected==id&&safe->sameRow(id,expected))safe->edit("soundPadClear");});};
+        clear.onClick=[this]{const auto id=selected;const auto expected=row(id);const auto epoch=state.getProperty("epoch",{});const auto presentation=presentationGeneration;juce::PopupMenu menu;menu.addItem(1,"Confirm clear "+expected.getProperty("label","").toString());menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&clear),[safe=juce::Component::SafePointer<NativeSoundPadPanel>(this),id,expected,epoch,presentation](int n){if(safe&&safe->isShowing()&&n==1&&safe->presentationGeneration==presentation&&safe->state.getProperty("epoch",{})==epoch&&safe->selected==id&&safe->sameRow(id,expected))safe->edit("soundPadClear");});};
         loop.onClick=[this]{edit("soundPadLoop",!bool(row(selected).getProperty("loop",false)));};
         rename.onClick=[this]{if(name.getText().trim().isNotEmpty())edit("soundPadRename",name.getText().trim());};
         colour.onClick=[this]{edit("soundPadColor",colorText.getText().trim());};
@@ -180,13 +181,15 @@ public:
         if(oldEpoch!=state.getProperty("epoch",{})||!sameRow(selected,before))loadDraft();
         sync();repaint();
     }
-    void reset(){state=juce::var{};faderLease=juce::var{};triggerId.clear();triggerNotice.clear();loadDraft();sync();}
+    void reset(){++presentationGeneration;state=juce::var{};faderLease=juce::var{};triggerId.clear();triggerNotice.clear();loadDraft();sync();repaint();}
+    juce::Rectangle<int> statusBounds()const{return getLocalBounds().reduced(10).removeFromBottom(48);}
     void ack(const juce::var& v){if(triggerId.isEmpty()||v.getProperty("requestId",{})!=juce::var(triggerId))return;triggerId.clear();triggerNotice=bool(v.getProperty("ok",false))?"Trigger admitted":"Trigger rejected · check pad and route";repaint();}
     void resized()override{
-        auto a=getLocalBounds().reduced(10);a.removeFromTop(32);auto top=a.removeFromTop(30);stopAll.setBounds(top.removeFromRight(110).reduced(2));chooser.setBounds(top.removeFromLeft(125).reduced(2));
+        auto a=getLocalBounds().reduced(10);a.removeFromBottom(48);a.removeFromTop(32);auto top=a.removeFromTop(30);stopAll.setBounds(top.removeFromRight(110).reduced(2));chooser.setBounds(top.removeFromLeft(125).reduced(2));
         a.removeFromTop(4);
-        auto grid=a.removeFromTop(5*38);
-        for(int i=0;i<5;++i){auto line=grid.removeFromTop(38);for(int j=0;j<4;++j)pads[std::size_t(i*4+j)].setBounds(line.removeFromLeft(line.getWidth()/(4-j)).reduced(2));}
+        const int gridHeight=juce::jlimit(0,5*38,a.getHeight()-5-4*29-31);
+        auto grid=a.removeFromTop(gridHeight);
+        for(int i=0;i<5;++i){auto line=grid.removeFromTop(grid.getHeight()/(5-i));for(int j=0;j<4;++j)pads[std::size_t(i*4+j)].setBounds(line.removeFromLeft(line.getWidth()/(4-j)).reduced(2));}
         a.removeFromTop(5);auto controls=a.removeFromTop(29);
         for(auto* b:{&load,&stop,&clear,&loop})b->setBounds(controls.removeFromLeft(controls.getWidth()/ (b==&load?4:b==&stop?3:b==&clear?2:1)).reduced(2));
         auto row=a.removeFromTop(29);rename.setBounds(row.removeFromRight(78).reduced(2));name.setBounds(row.reduced(2));
@@ -200,17 +203,17 @@ public:
         g.setFont(juce::FontOptions(11.f));g.setColour(juce::Colour(0xffbdd1d7));
         g.drawText(state.getProperty("routed",{})==juce::var(true)?"Route verified":"Route not verified",a.removeFromTop(30).withTrimmedLeft(130).withTrimmedRight(115),juce::Justification::centredLeft,true);
         const auto f=state.getProperty("fader",{});
-        auto status=getLocalBounds().reduced(12).removeFromBottom(48);
+        auto status=statusBounds().reduced(2,0);
         if(f.getProperty("meterValid",{})==juce::var(true)){
             for(const auto* k:{"peakL","peakR"}){auto meter=status.removeFromTop(4);g.setColour(juce::Colour(0xff12191c));g.fillRect(meter);const auto value=double(f.getProperty(k,-60.));if(std::isfinite(value)){g.setColour(juce::Colour(0xff5bd28d));g.fillRect(meter.withWidth(int(meter.getWidth()*juce::jlimit(0.,1.,(value+60.)/60.))));}}
         }
         g.setColour(juce::Colour(0xffd6c09a));g.drawFittedText(state.getProperty("error","").toString().isNotEmpty()?state.getProperty("error","").toString():triggerNotice,status,juce::Justification::centredLeft,2);
     }
 private:
-    const HardwareArtwork& art;NativePanelLook look;std::array<juce::TextButton,count> pads;
+    const HardwareArtwork& art;NativePanelLook look;SoundPadGlyphAtlas glyphAtlas;std::array<NativeSoundPadButton,count> pads;
     juce::TextButton stopAll{"STOP ALL"},load{"LOAD / REPLACE"},stop{"STOP PAD"},clear{"CLEAR"},loop{"LOOP"},rename{"RENAME"},colour{"COLOR"},iconApply{"ICON"},gainApply{"PAD LEVEL"},mute{"MUTE"},solo{"SOLO"},pfl{"PFL"};
     juce::ComboBox chooser,icon;juce::TextEditor name,colorText;juce::Slider gain,fader;
-    juce::var state,faderLease;int selected=0;juce::uint32 lastFaderDispatch=0;juce::String triggerId,triggerNotice;
+    juce::var state,faderLease;std::uint64_t presentationGeneration=0;int selected=0;juce::uint32 lastFaderDispatch=0;juce::String triggerId,triggerNotice;
     void sendFader(const juce::var& lease){
         const auto current=state.getProperty("fader",{});
         if(!lease.isObject()||lease.getProperty("channel","0").toString()=="0")return;
@@ -238,6 +241,8 @@ private:
     void sync(){
         for(int i=0;i<count;++i){const auto p=row(i);auto& b=pads[std::size_t(i)];const bool active=p.getProperty("active",{})==juce::var(true),loading=p.getProperty("loading",{})==juce::var(true);
             b.setButtonText(p.getProperty("label","Pad "+juce::String(i+1)).toString()+(loading?" · Loading":active?" · Playing":""));
+            const auto* glyph=glyphAtlas.find(p.getProperty("icon","wave").toString());
+            b.setGlyphs(glyph?glyph:glyphAtlas.find("wave"),bool(p.getProperty("loop",false))?glyphAtlas.find("__loop"):nullptr);
             const auto tint=p.getProperty("color","").toString();auto bg=juce::Colour(active?0xff254750:0xff30393d);
             if(tint.length()==7&&tint.startsWithChar('#'))bg=juce::Colour::fromString("ff"+tint.substring(1)).withMultipliedSaturation(.65f).darker(.45f);
             if(active)bg=bg.brighter(.22f);b.setColour(juce::TextButton::buttonColourId,bg);b.setEnabled(p.isObject()&&!loading);
