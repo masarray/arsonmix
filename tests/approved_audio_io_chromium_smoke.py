@@ -362,6 +362,36 @@ def verify_bus_remap(page,out):
     assert any(x.startswith("OUT 1/2") for x in choices),choices
     assert not any(x.startswith(("OUT 5/6","OUT 7/8")) for x in choices),choices
     assert not page.evaluate("()=>window.__actions.some(x=>x.action==='audioDeviceApply')")
+
+    # Separate explicit PDC choice with exactly the same hardware pairs.
+    state["monitorTiming"]={"policy":"INDEPENDENT_MONITOR","mainSamples":48,
+        "monitorSamples":0,"potentialSaving":48}
+    emit(page,"arMixConsoleSnapshot",state)
+    local=page.get_by_role("button",name="Align MONITOR only",exact=True)
+    assert local.is_disabled(), "timing policy cannot implicitly stop armed outputs"
+    state["device"]["outputArmed"]=False
+    state["operatorOutputMuted"]=True
+    emit(page,"arMixConsoleSnapshot",state)
+    local.click()
+    timing=page.get_by_role("dialog",name="Monitor timing",exact=True)
+    assert timing.is_visible() and "MAIN and independent outputs" in timing.inner_text()
+    timing.get_by_role("button",name="Apply timing",exact=True).click()
+    req=page.evaluate("()=>window.__actions.filter(x=>x.action==='routingMonitorTiming').at(-1)")
+    assert req["policy"]=="MONITOR_ONLY_ALIGNED" and req["main"]==[4,5] and req["monitor"]==[2,3]
+    emit(page,"arMixMonitorTimingAck",{"requestId":req["requestId"],"ok":True,"revision":"3"})
+    assert "Singer low latency" in page.locator("[data-monitor-timing-value]").inner_text()
+    state["graph"]["revision"]="3"
+    state["mixerSession"]["routeRevision"]="3"
+    state["physicalBusOutputObserved"]=False
+    state["monitorTiming"]={"policy":"MONITOR_ONLY_ALIGNED","mainSamples":48,
+        "monitorSamples":23,"potentialSaving":25}
+    emit(page,"arMixConsoleSnapshot",state)
+    assert local.is_disabled() and "awaiting callback" in page.locator("[data-monitor-timing-value]").inner_text()
+    state["physicalBusOutputObserved"]=True
+    emit(page,"arMixConsoleSnapshot",state)
+    assert "MONITOR aligned only" in page.locator("[data-monitor-timing-value]").inner_text()
+    assert "awaiting callback" not in page.locator("[data-monitor-timing-value]").inner_text()
+    assert not page.evaluate("()=>window.__actions.some(x=>['audioDeviceApply','monitor'].includes(x.action))")
     assert not errors,errors
 
 def verify_input_matrix_direct_patch(page,out):

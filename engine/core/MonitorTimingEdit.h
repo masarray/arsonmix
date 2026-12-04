@@ -14,8 +14,7 @@ struct MonitorTimingEdit final {
             std::span<const int> physical,Pair main,Pair monitor,
             Pair expectedMain,Pair expectedMonitor) noexcept {
         if(!disarmed||!observed||!hasMonitor||current==wanted||
-           (current!=MonitorLatencyPolicy::aligned&&current!=MonitorLatencyPolicy::independent)||
-           (wanted!=MonitorLatencyPolicy::aligned&&wanted!=MonitorLatencyPolicy::independent)||
+           !validMonitorLatencyPolicy(current)||!validMonitorLatencyPolicy(wanted)||
            physical.size()<4||physical.size()>256)return false;
         std::bitset<256> seen;
         for(int pin:physical){

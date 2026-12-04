@@ -865,7 +865,7 @@ public:
         if(!dryRoutingLab_.describeRetainedAsioSession(document))return false;
         document.binding=*acceptedMixerBinding_;
         const bool resetTiming=document.request.alignLiveMonitor||
-            document.request.monitorLatencyPolicy==armix::mixer::MonitorLatencyPolicy::independent;
+            document.request.monitorLatencyPolicy!=armix::mixer::MonitorLatencyPolicy::aligned;
         MixerBindingInspection inspected;
         if(inspectNativeMixerSessionBinding(document,inspected,mode).isNotEmpty() ||
            inspected.live.rate!=document.binding.rate ||
@@ -4753,7 +4753,8 @@ public:
             o->setProperty("nativeLatencyPlanMonitorIndependent",latencyPlan.monitorIndependent);
             o->setProperty("nativeLatencyPlanMonitorPolicy",
                 latencyPlan.monitorPolicy==armix::mixer::MonitorLatencyPolicy::independent?
-                    "INDEPENDENT_MONITOR":"GLOBAL_ALIGNED");
+                    "INDEPENDENT_MONITOR":latencyPlan.monitorPolicy==armix::mixer::MonitorLatencyPolicy::monitorOnly?
+                        "MONITOR_ONLY_ALIGNED":"GLOBAL_ALIGNED");
             if(latencyPlan.hasMonitor) {
                 o->setProperty("nativeLatencyPlanMonitorBeforeAlignment",latencyPlan.monitorBeforeAlignment);
                 o->setProperty("nativeLatencyPlanMonitorAlignmentPad",latencyPlan.monitorAlignmentPad());

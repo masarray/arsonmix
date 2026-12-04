@@ -3787,7 +3787,8 @@ public:
         result->setProperty("channel",juce::String(row->name));
         const auto timing=nativePcmLatencyPlan();
         result->setProperty("policy",timing.hasMonitor&&timing.monitorPolicy==MonitorLatencyPolicy::aligned?
-            "MAIN/MONITOR aligned":timing.hasMonitor?"LIVE-FIRST · independent MONITOR":"LIVE-FIRST MAIN");
+            "MAIN/MONITOR aligned":timing.hasMonitor&&timing.monitorPolicy==MonitorLatencyPolicy::monitorOnly?
+            "LIVE MAIN · MONITOR aligned locally":timing.hasMonitor?"LIVE-FIRST · independent MONITOR":"LIVE-FIRST MAIN");
         juce::Array<juce::var> paths,sourceFx;
         const auto bank=nativeAccepted_.fxOwners;
         juce::String fingerprint;
@@ -4482,6 +4483,7 @@ public:
         }
         try{
             auto request=old;
+            request.monitorLatencyPolicy=wanted==MonitorLatencyPolicy::monitorOnly?wanted:MonitorLatencyPolicy::aligned;
             request.alignLiveMonitor=wanted==MonitorLatencyPolicy::aligned;
             auto owner=std::make_shared<DynamicChannelFxLeaseBank>();
             if(DynamicChannelFxLeaseBank::reuseRevision(ep,rev+1,*nativeAccepted_.fxOwners,*owner)
@@ -4501,7 +4503,11 @@ public:
             const auto committed=nativePublisher_.commit(nativeAccepted_.graph.roster,request,
                 rev,ep,epoch(),true,std::move(fx),false,false,nullptr,nullptr,false,{},0,{},false,false,false,
                 RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
-            if(!committed.ok())return "MONITOR timing: PCM publication rejected";
+            if(!committed.ok()){
+                if(committed.graphError.fault==DynamicGraphFault::invalidMonitorLatencyPolicy)
+                    return "MONITOR only: align or separate the mixed feeder before applying this mode";
+                return "MONITOR timing: PCM publication rejected";
+            }
             nativeAccepted_.graph.request=std::move(request);
             nativeAccepted_.fxOwners=std::move(owner);
             nativeAccepted_.pcmRevision=committed.revision;

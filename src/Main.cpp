@@ -13250,7 +13250,7 @@ private:
                !deviceApply_.busy()&&!nativeShowBusy_&&!studioBackupBusy_&&!mixerSessionWorker_.busy()&&
                !fxRackFileChooser_&&!mixerFileDialogOpen_&&!namedIoFileChooser_&&
                confirmed.isBool()&&bool(confirmed)&&pair(main)&&pair(monitor)&&
-               (policy=="GLOBAL_ALIGNED"||policy=="INDEPENDENT_MONITOR")&&
+               (policy=="GLOBAL_ALIGNED"||policy=="INDEPENDENT_MONITOR"||policy=="MONITOR_ONLY_ALIGNED")&&
                armix::console::nativeSessionTokenMatches(ep,status.getProperty("epoch",{}))&&
                armix::console::nativeSessionTokenMatches(rv,native.getProperty("graphRevision",{}))&&
                armix::console::nativeSessionTokenMatches(rr,native.getProperty("rosterRevision",{})))
@@ -13258,6 +13258,7 @@ private:
                     armix::console::nativeSessionTokenValue(ep),armix::console::nativeSessionTokenValue(rv),
                     armix::console::nativeSessionTokenValue(rr),
                     policy=="GLOBAL_ALIGNED"?armix::mixer::MonitorLatencyPolicy::aligned:
+                    policy=="MONITOR_ONLY_ALIGNED"?armix::mixer::MonitorLatencyPolicy::monitorOnly:
                         armix::mixer::MonitorLatencyPolicy::independent,
                     {static_cast<int>(main[0]),static_cast<int>(main[1])},
                     {static_cast<int>(monitor[0]),static_cast<int>(monitor[1])});

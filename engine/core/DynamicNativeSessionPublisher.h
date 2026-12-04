@@ -373,7 +373,8 @@ public:
                    wireAddition,wireRemoval,runtimeRetime,prepared->fx.sourceJoin)){
                 report.fault=Fault::continuityUnavailable;return report;
             }
-            prepared->continuity.rackJoin=prepared->fx.rackJoin;
+            if(prepared->fx.rackJoin.value)
+                prepared->continuity.rackJoin=prepared->fx.rackJoin;
             if(runtimeRetime)prepareRuntimeRetime(prepared->continuity.retimeFrames);
             prepared->predecessor=previous->graph;
             prepared->adopted.store(false,std::memory_order_relaxed);

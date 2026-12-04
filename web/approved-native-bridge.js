@@ -3027,19 +3027,25 @@
     if(!p)return;
     const value=row.querySelector("[data-monitor-timing-value]");
     const toggle=row.querySelector("[data-monitor-timing-toggle]");
+    const local=row.querySelector("[data-monitor-timing-local]");
     const ms=n=>(n*1000/next.device.sampleRate).toFixed(2)+" ms";
-    const summary=(p.policy==="INDEPENDENT_MONITOR"?"Singer low latency":"Aligned")+" · MAIN "+
+    const summary=(p.policy==="INDEPENDENT_MONITOR"?"Singer low latency":
+      p.policy==="MONITOR_ONLY_ALIGNED"?"MONITOR aligned only":"Aligned")+" · MAIN "+
       ms(p.mainSamples)+" · MONITOR "+ms(p.monitorSamples)+(p.observed?"":" · awaiting callback");
     if(value.textContent!==summary)value.textContent=summary;
     toggle.textContent=busy?"Applying…":p.policy==="INDEPENDENT_MONITOR"?"Use aligned":"Use singer low latency";
     toggle.disabled=busy||!p.editable||matrixBusy()||!matrixReady(next);
-    toggle.onclick=async()=>{
+    if(local)local.disabled=toggle.disabled||p.policy==="MONITOR_ONLY_ALIGNED";
+    const chooseTiming=async monitorOnly=>{
       const live=protocol.monitorTimingView(hardware);
       if(!live?.editable||live.revision!==p.revision||live.epoch!==p.epoch||matrixBusy()||!matrixReady(hardware))return;
-      const policy=live.policy==="GLOBAL_ALIGNED"?"INDEPENDENT_MONITOR":"GLOBAL_ALIGNED";
+      const policy=monitorOnly?"MONITOR_ONLY_ALIGNED":
+        live.policy==="INDEPENDENT_MONITOR"?"GLOBAL_ALIGNED":"INDEPENDENT_MONITOR";
       const warning=policy==="INDEPENDENT_MONITOR"?
         "Use a separate singer monitor only. MAIN and MONITOR may have different timing; do not sum them acoustically or electrically. Removes up to "+ms(live.potentialSaving)+" of graph alignment, not hardware or insert latency.":
-        "Restore global MAIN/MONITOR alignment?";
+        policy==="MONITOR_ONLY_ALIGNED"?
+          "Align only MONITOR inputs. MAIN and independent outputs keep their live timing. Do not sum MAIN and MONITOR together.":
+          "Restore global MAIN/MONITOR alignment?";
       if(!await confirmIo("Monitor timing",warning+" Outputs remain disarmed. Session only.","Apply timing"))return;
       if(!matrixReady(hardware)||JSON.stringify(protocol.monitorTimingView(hardware))!==JSON.stringify(live))return;
       const requestId="monitor-timing-"+(++monitorTimingSerial);
@@ -3055,6 +3061,8 @@
         paintMonitorTiming(hardware);
       },5000);
     };
+    toggle.onclick=()=>chooseTiming(false);
+    if(local)local.onclick=()=>chooseTiming(true);
   }
   function settleMonitorTiming(next){
     const q=monitorTimingPending;
@@ -5011,6 +5019,7 @@
           <div data-monitor-timing hidden class="armix-device-note">
             <strong>MONITOR timing</strong> · <span data-monitor-timing-value></span>
             <button type="button" data-monitor-timing-toggle disabled>Use singer low latency</button>
+            <button type="button" data-monitor-timing-local disabled>Align MONITOR only</button>
             <div>Graph latency only · separate singer monitor, do not combine with MAIN · session only</div>
           </div>
           <div class="armix-device-note">Status from the audio engine · listening in the receiving app is not verified</div>

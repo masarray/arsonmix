@@ -172,7 +172,11 @@ private:
 // Default keeps all physical buses time-aligned. Independent monitoring
 // removes only the terminal MONITOR pad, never its own DSP or fan-in PDC.
 // This is an explicit prepared-graph policy, not a realtime control.
-enum class MonitorLatencyPolicy : std::uint8_t { aligned, independent };
+enum class MonitorLatencyPolicy : std::uint8_t { aligned, independent, monitorOnly };
+constexpr bool validMonitorLatencyPolicy(MonitorLatencyPolicy mode) noexcept {
+    return mode==MonitorLatencyPolicy::aligned||mode==MonitorLatencyPolicy::independent||
+           mode==MonitorLatencyPolicy::monitorOnly;
+}
 enum class MainLatencyPolicy : std::uint8_t { aligned, liveFirst, independentChannels };
 // Post-fader dynamics have two explicit timing contracts. Strict is useful
 // for callers requiring sample coincidence; live ducking consumes the actual
@@ -587,6 +591,7 @@ public:
     // A potential direct tap is not proof that a hardware patch is armed.
     struct LatencyPlanSummary final {
         bool valid=false,hasMonitor=false,retiming=false,mainIndependent=false,monitorIndependent=false;
+        bool pathLocal=false; // no shared fan-in/terminal/direct compensation
         MonitorLatencyPolicy monitorPolicy=MonitorLatencyPolicy::aligned;
         int alignedSamples=0,mainBeforeAlignment=0,monitorBeforeAlignment=0;
         int mainEarliestSamples=0,monitorEarliestSamples=0;
@@ -622,6 +627,10 @@ public:
         const bool independentTaps=mainTiming==MainLatencyPolicy::independentChannels;
         const bool independentChannels=independentTaps&&
             (monitor_==notScheduled||!alignLiveMonitor_);
+        const bool alignMonitorOnly=monitorLatencyPolicy_==MonitorLatencyPolicy::monitorOnly;
+        if(alignMonitorOnly&&(!independentChannels||monitor_==notScheduled)){
+            error.fault=DynamicGraphFault::invalidMonitorLatencyPolicy;return false;
+        }
         const auto unreached=std::numeric_limits<int>::max();
         std::vector<int> arrival(lanes_.size(),0),output(lanes_.size(),0);
         std::vector<int> earliest(independentChannels?lanes_.size():0,unreached);
@@ -677,8 +686,9 @@ public:
             }
         }
         LatencyPlanSummary summary;
+        summary.pathLocal=independentChannels&&!alignMonitorOnly;
         summary.hasMonitor=monitor_!=notScheduled;
-        summary.monitorPolicy=summary.hasMonitor&&independentChannels?
+        summary.monitorPolicy=summary.hasMonitor&&independentChannels&&!alignMonitorOnly?
             MonitorLatencyPolicy::independent:monitorLatencyPolicy_;
         summary.mainBeforeAlignment=output[main_];
         if(summary.hasMonitor)summary.monitorBeforeAlignment=output[monitor_];
@@ -692,7 +702,7 @@ public:
             monitorLatencyPolicy_==MonitorLatencyPolicy::independent &&
             lanes_[monitor_].keyFirst==lanes_[monitor_].keyLast;
         summary.mainIndependent=independentMain||independentChannels;
-        summary.monitorIndependent=independentMonitor||(summary.hasMonitor&&independentChannels);
+        summary.monitorIndependent=independentMonitor||(summary.hasMonitor&&independentChannels&&!alignMonitorOnly);
         std::vector<int> liveTargets;
         for(auto& timeline:sourceTimelines_)timeline.clear();
         summary.mainEarliestSamples=independentChannels?earliest[main_]:mainTerminal;
@@ -717,9 +727,9 @@ public:
         // Keep the MAIN/MONITOR timing policy and a separate common timeline
         // for direct taps, which can share pins and be repatched live.
         summary.monitorOutputSamples=!summary.hasMonitor?0:
-            summary.monitorPolicy==MonitorLatencyPolicy::independent?
+            summary.monitorPolicy!=MonitorLatencyPolicy::aligned?
                 summary.monitorBeforeAlignment:mainTerminal;
-        summary.monitorEarliestSamples=summary.hasMonitor&&independentChannels?
+        summary.monitorEarliestSamples=summary.hasMonitor&&independentChannels&&!alignMonitorOnly?
             earliest[monitor_]:summary.monitorOutputSamples;
         if(independentMonitor&&arrival[monitor_]>0){
             const int earliest=prepareSinkTimelines(monitor_,arrival[monitor_],output,liveTargets,sourceTimelines_[1]);
@@ -734,7 +744,14 @@ public:
             for(std::size_t e=lane.first;e<lane.last;++e){
                 const auto destination=edges_[e].destination;
                 const int target=!liveTargets.empty()&&liveTargets[e]>=0?liveTargets[e]:arrival[destination];
-                if(!independentChannels&&!allocate(edgeDelays_[e],target-output[i])) {
+                // MONITOR-only alignment affects its immediate feeder edges.
+                // A feeder already containing a spread cannot be corrected by
+                // padding it as a unit; reject instead of falsely claiming alignment.
+                if(alignMonitorOnly&&destination==monitor_&&earliest[i]!=output[i]){
+                    error={DynamicGraphFault::invalidMonitorLatencyPolicy,lane.id};return false;
+                }
+                if((!independentChannels||(alignMonitorOnly&&destination==monitor_))&&
+                   !allocate(edgeDelays_[e],target-output[i])) {
                     error={DynamicGraphFault::scratchBudget,lane.id};return false;
                 }
             }
@@ -837,8 +854,10 @@ public:
     };
     // CONTROL: ordinary live edits still require identical surviving PDC.
     // The explicit runtime latency-recovery transaction may retime only the
-    // same scheduled topology and monotonic global latency floor. No
-    // topology edit may inherit a half-adopted transition.
+    // same scheduled topology. Aligned modes retain their monotonic
+    // floor. A truly independent plan may shorten a single insert
+    // timeline only when every graph delay ring is unchanged.
+    // Never inherit a half-adopted transition.
     bool prepareContinuity(const DynamicPreparedMixerBlock& old,ChannelId removed,
                            ContinuityPlan& plan,bool dormantRosterEdit=false,bool wireAddition=false,bool wireRemoval=false,
                            bool runtimeLatencyRetime=false,ChannelId sourceEdit={}) {
@@ -854,13 +873,14 @@ public:
             if(sourceTimelines_!=old.sourceTimelines_)return false;
             plan.sourceJoin=sourceEdit;
         }
+        const bool localRetime=runtimeLatencyRetime&&latencyPlan_.pathLocal&&old.latencyPlan_.pathLocal;
+        const bool decreasesFloor=latencySamples_<old.latencySamples_||
+            latencyPlan_.mainEarliestSamples<old.latencyPlan_.mainEarliestSamples||
+            latencyPlan_.monitorOutputSamples<old.latencyPlan_.monitorOutputSamples||
+            latencyPlan_.monitorEarliestSamples<old.latencyPlan_.monitorEarliestSamples||
+            latencyPlan_.potentialDirectMaxSamples<old.latencyPlan_.potentialDirectMaxSamples;
         if(old.retimePending()||(runtimeLatencyRetime&&(removed.value||dormantRosterEdit||wireEdit||
-           latencySamples_<old.latencySamples_||
-           latencyPlan_.mainEarliestSamples<old.latencyPlan_.mainEarliestSamples||
-           latencyPlan_.monitorOutputSamples<old.latencyPlan_.monitorOutputSamples||
-           latencyPlan_.monitorEarliestSamples<old.latencyPlan_.monitorEarliestSamples||
-           latencyPlan_.potentialDirectMaxSamples<old.latencyPlan_.potentialDirectMaxSamples||
-           renderOrder_.size()!=old.renderOrder_.size())))return false;
+           (!localRetime&&decreasesFloor)||renderOrder_.size()!=old.renderOrder_.size())))return false;
         if(wireEdit&&(removed.value||dormantRosterEdit||(wireAddition&&wireRemoval)||renderOrder_.size()!=old.renderOrder_.size()))return false;
         if(wireEdit)for(std::size_t i=0;i<old.lanes_.size();++i)
             if(Word::decode(old.channelTargets_[i].state.load(std::memory_order_acquire)).solo)return false;
@@ -898,7 +918,7 @@ public:
         const auto delayEqual=[&](const auto& a,std::size_t i,const auto& b,std::size_t j){
             if(i>=a.size()||j>=b.size())return false;
             if(a[i].samples()==b[j].samples())return true;
-            if(!runtimeLatencyRetime)return false;
+            if(!runtimeLatencyRetime||localRetime)return false;
             // Account for the retained old ring in the same graph budget.
             const auto need=b[j].samples()*2*sizeof(float);
             if(latencyPreparedBytes_>latencyBudget_||
@@ -920,6 +940,12 @@ public:
             }
             const auto j=found->second;const auto& o=old.lanes_[j];
             const bool wasScheduled=old.channelScheduled(n.id),nowScheduled=channelScheduled(n.id);
+            if(localRetime&&wasScheduled&&nowScheduled&&insertLatencies_[i]!=old.insertLatencies_[j]){
+                // A vendor replacement retires exactly one rack owner.
+                // De-click only its contribution, before any PRE/POST tap.
+                if(plan.rackJoin.value)return false;
+                plan.rackJoin=n.id;
+            }
             const bool changingSource=sourceEdit.value&&sourceEdit==n.id;
             if(changingSource&&(n.role!=ChannelRole::input||n.playerDeckId||o.playerDeckId||
                wasScheduled!=nowScheduled))return false;
@@ -1145,8 +1171,7 @@ public:
         if(req.physicalInputs<0 || req.physicalInputs>256) {
             error.fault=DynamicGraphFault::invalidPhysicalCount;return false;
         }
-        if(req.monitorLatencyPolicy!=MonitorLatencyPolicy::aligned &&
-           req.monitorLatencyPolicy!=MonitorLatencyPolicy::independent){
+        if(!validMonitorLatencyPolicy(req.monitorLatencyPolicy)){
             error.fault=DynamicGraphFault::invalidMonitorLatencyPolicy;return false;
         }
         DynamicPreparedMixerBlock next;
@@ -1198,7 +1223,7 @@ public:
         if(main==notScheduled){error.fault=DynamicGraphFault::noMaster;return false;}
         next.main_=main;
         next.monitor_=monitor;
-        if(monitor==notScheduled && req.monitorLatencyPolicy==MonitorLatencyPolicy::independent){
+        if(monitor==notScheduled && req.monitorLatencyPolicy!=MonitorLatencyPolicy::aligned){
             error.fault=DynamicGraphFault::invalidMonitorLatencyPolicy;return false;
         }
         next.mainMonoAfterFx_=req.mainMonoAfterFx;

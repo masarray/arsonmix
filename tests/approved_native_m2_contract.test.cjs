@@ -7825,6 +7825,9 @@ test("M3 MONITOR timing requires admitted physical pairs, disarm and observed re
   raw.monitorTiming.policy="INDEPENDENT_MONITOR";raw.monitorTiming.monitorSamples=304;
   assert.equal(read()?.monitorSamples,304);
   raw.monitorTiming.monitorSamples=305;assert.equal(read(),null);
+  raw.monitorTiming={policy:"MONITOR_ONLY_ALIGNED",mainSamples:700,monitorSamples:304,potentialSaving:0};
+  assert.equal(read()?.policy,"MONITOR_ONLY_ALIGNED");
+  raw.monitorTiming={policy:"INDEPENDENT_MONITOR",mainSamples:1456,monitorSamples:305,potentialSaving:1152};
   raw.monitorTiming.monitorSamples=304;raw.physicalMonitorOutputs=[1,5];assert.equal(read(),null);
 });
 

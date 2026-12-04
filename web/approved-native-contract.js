@@ -294,7 +294,7 @@
   function monitorTimingView(snapshot) {
     const raw=snapshot?.raw,p=raw?.monitorTiming,d=snapshot?.device;
     if(!snapshot?.admitted||snapshot.retained||!p||d?.backend!=="ASIO"||
-       !["GLOBAL_ALIGNED","INDEPENDENT_MONITOR"].includes(p.policy)||
+       !["GLOBAL_ALIGNED","INDEPENDENT_MONITOR","MONITOR_ONLY_ALIGNED"].includes(p.policy)||
        ![p.mainSamples,p.monitorSamples,p.potentialSaving].every(n=>Number.isInteger(n)&&n>=0)||
        p.potentialSaving>p.mainSamples||
        (p.policy==="GLOBAL_ALIGNED"&&p.monitorSamples!==p.mainSamples)||
