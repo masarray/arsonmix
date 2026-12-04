@@ -128,10 +128,67 @@ static void lifecycle(){
         std::cout<<"m21_lifecycle,"<<rate<<","<<fits<<","<<change/count<<","<<peak<<"\n";
     }
 }
+static void sharedBank(){
+    constexpr double pi=3.141592653589793;
+    for(double rate:{32000.,44100.,48000.,96000.,192000.}){
+        HarmonicEnvelopeBank<3> bank;bank.prepare(rate);
+        const auto signal=[&](double f0,double time){
+            double sum=0;for(int k=1;k*f0<4400.;++k){
+                const double f=k*f0,z=(f-1000.)/350.;
+                sum+=(.004+.018/(1.+z*z))*std::sin(2*pi*f*time);
+            }return float(sum);
+        };
+        constexpr std::array<float,3> pitch{90,180,240};
+        std::array<double,3> delta{};
+        const int n=int(rate*.65);
+        for(int i=0;i<n;++i){
+            const double time=i/rate;
+            bank.pushSource(signal(120,time),true,120);
+            for(std::size_t r=0;r<3;++r){
+                const float wet=signal(pitch[r],time);
+                const float out=bank.processRole(r,wet,true,pitch[r],1.f,.8f);
+                if(!std::isfinite(out))throw std::runtime_error("shared bank finite");
+                if(i>n/2)delta[r]+=std::abs(out-wet);
+            }
+        }
+        const auto stats=bank.workStats();
+        for(std::size_t r=0;r<3;++r)
+            if(bank.accepted(r)<20||delta[r]/n<1.e-6||bank.maxDb(r)>3.201f)
+                throw std::runtime_error("shared bank role starvation or ineffective fit");
+        if(stats.sourceFfts<30||stats.wetFfts<2*stats.sourceFfts||
+           stats.wetFfts>3*stats.sourceFfts||stats.maxButterfliesPerTick>64)
+            throw std::runtime_error("shared FFT / work ceiling");
+        // Count only FFT butterflies (not total callback work).
+        // A previous 512 point FFT uses 2304 butterflies, two per role.
+        const auto oldEquivalent=stats.wetFfts*2*2304;
+        if(stats.butterflies*2>=oldEquivalent)
+            throw std::runtime_error("shared FFT workload reduction");
+        const auto a0=bank.accepted(0),a1=bank.accepted(1),a2=bank.accepted(2);
+        bank.clearRole(1);
+        for(int i=0;i<int(rate*.3);++i){
+            bank.pushSource(signal(120,i/rate),true,120);
+            for(std::size_t r:{0u,2u}) (void)bank.processRole(r,signal(pitch[r],i/rate),true,pitch[r],1.f,.8f);
+        }
+        if(bank.accepted(1)!=a1||bank.accepted(0)<=a0||bank.accepted(2)<=a2)
+            throw std::runtime_error("dormant role interfered with others");
+        const auto b0=bank.accepted(0),b2=bank.accepted(2);
+        for(int i=0;i<int(rate*.4);++i){
+            bank.pushSource(0,false,0);
+            for(std::size_t r:{0u,2u}){
+                const float wet=signal(pitch[r],i/rate);
+                const float out=bank.processRole(r,wet,false,0,0.f,1.f);
+                if(i>int(rate*.35)&&std::abs(out-wet)>1.e-5f)
+                    throw std::runtime_error("shared bank release");
+            }
+        }
+        if(bank.accepted(0)!=b0||bank.accepted(2)!=b2)throw std::runtime_error("stale shared frame");
+        std::cout<<"m22_bank,"<<rate<<","<<stats.sourceFfts<<","<<stats.wetFfts<<","<<stats.butterflies<<","<<oldEquivalent<<","<<stats.maxButterfliesPerTick<<","<<a0<<","<<a1<<","<<a2<<"\n";
+    }
+}
 int main(int argc,char** argv){
     try{
         std::cout<<std::setprecision(9);
-        if(argc==1){oracle();lifecycle();return 0;}
+        if(argc==1){oracle();lifecycle();sharedBank();return 0;}
         if(argc!=3)return 2;
         const double rate=std::stod(argv[2]);
         std::ifstream f(argv[1],std::ios::binary|std::ios::ate);

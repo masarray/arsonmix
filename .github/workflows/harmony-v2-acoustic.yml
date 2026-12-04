@@ -8,6 +8,7 @@ on:
       - 'engine/builtin_fx/HarmonyPitchSynchronous.h'
       - 'tools/harmony-v2/**'
       - 'scripts/harmony_v2_m2_qualification.py'
+      - 'scripts/harmony_v2_m22_benchmark.py'
       - 'scripts/harmony_vocalset_qualification.py'
       - '.github/workflows/harmony-v2-acoustic.yml'
 permissions:
@@ -34,6 +35,17 @@ jobs:
         run: |
           g++ -std=c++20 -O2 -Wall -Wextra tools/harmony-v2/verify_acoustic_m2.cpp -o /tmp/harmony-m2
           python3 scripts/harmony_v2_m2_qualification.py /tmp/harmony-m2 "$RUNNER_TEMP/harmony-m2" "$(git rev-parse HEAD)"
+      - name: Check out pinned M2.1 baseline for paired timing
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 82e5883cbff9be32298fd965bbfa183d2600b52b
+          path: m21-baseline
+          persist-credentials: false
+      - name: Paired 1-16 instance real-time benchmark
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Im21-baseline/engine/builtin_fx/harmony_v2 tools/harmony-v2/benchmark_realtime_m22.cpp -o /tmp/m21-rt
+          g++ -std=c++20 -O2 -Wall -Wextra -Iengine/builtin_fx/harmony_v2 tools/harmony-v2/benchmark_realtime_m22.cpp -o /tmp/m22-rt
+          python3 scripts/harmony_v2_m22_benchmark.py /tmp/m21-rt /tmp/m22-rt "$RUNNER_TEMP/harmony-m2/evidence"
       - name: Publish acoustic evidence including failed oracle results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
