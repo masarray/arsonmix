@@ -13,7 +13,7 @@ Current M2 slice implements parameter synchronization, not these remaining FX fe
 
 ## Boundaries
 One isolated build root tools/rappson, one eventual plugin binary, separate C++ layers:
-- Domain: range/validation/scale/parameter identities; no JUCE GUI.
+- Domain: range/validation/scale/explicit stable parameter IDs; no JUCE GUI.
 - Model: processor-owned canonical parameters (APVTS integration pending).
 - ViewModel: message-thread projection, gesture state, dirty bitset, no DSP authority.
 - View: JUCE components; notifications disabled for model-to-view updates.
@@ -44,7 +44,7 @@ https://docs.juce.com/master/classjuce_1_1AudioProcessorValueTreeState.html
 
 ## Acceptance gates
 M2a: pure C++ model and sanitizer tests, isolated native compile and component
-smoke. M2b: actual Figma parity at 100/125/150/200%, editable readout, independent
+smoke including an APVTS test-only processor, host automation and state restore. M2b: actual Figma parity at 100/125/150/200%, editable readout, independent
 FX slot state and XY, preset save/restore/A-B, keyboard navigation, focus/drag,
 no-op idle repaint, UI resource measurements, repeated open/close under native
 sanitizers. M3: implement DSP independently with recorded vocal corpus, latency

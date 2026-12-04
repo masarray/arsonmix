@@ -4,15 +4,10 @@ on:
     paths:
       - 'tools/rappson/**'
       - '.github/workflows/rappson-isolated.yml'
-  push:
-    branches: ['rappson/**']
-    paths:
-      - 'tools/rappson/**'
-      - '.github/workflows/rappson-isolated.yml'
 permissions:
   contents: read
 concurrency:
-  group: rappson-${{ github.event.pull_request.head.sha || github.sha }}
+  group: rappson-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 jobs:
   model:

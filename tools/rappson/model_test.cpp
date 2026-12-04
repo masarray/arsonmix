@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#include "ParameterPort.h"
+#include "ParameterIds.h"
 #include <iostream>
 #include <limits>
 using namespace rappson;
@@ -8,6 +8,8 @@ int main() {
     auto check=[&](bool x){if(!x)++failures;};
     PreviewPort p;
     check(readoutSafe());
+    check(uniqueParameterIds());
+    check(parameterId(Param::humanize)=="tune.humanize" && parameterId(Param::note11)=="scale.b");
     check(p.read(Param::retune)==3 && p.read(Param::humanize)==24);
     for(unsigned i=0;i<index(Param::count);++i) {
         auto id=static_cast<Param>(i);auto r=range(id);

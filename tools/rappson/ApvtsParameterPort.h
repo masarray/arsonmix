@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
-#include "ParameterPort.h"
+#include "ParameterIds.h"
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <atomic>
 #include <stdexcept>
@@ -13,6 +13,15 @@ namespace rappson {
 class ApvtsParameterPort final : public ParameterPort {
 public:
     using IdMap = std::array<juce::String,index(Param::count)>;
+    static IdMap canonicalIds(){
+        IdMap result{};
+        for(std::size_t i=0;i<result.size();++i){
+            const auto id=parameterIds[i];
+            result[i]=juce::String::fromUTF8(id.data(),static_cast<int>(id.size()));
+        }
+        return result;
+    }
+    explicit ApvtsParameterPort(juce::AudioProcessorValueTreeState& state):ApvtsParameterPort(state,canonicalIds()){}
     ApvtsParameterPort(juce::AudioProcessorValueTreeState& state,const IdMap& ids) {
         for(std::size_t i=0;i<ids.size();++i) {
             auto* p=state.getParameter(ids[i]);auto* raw=state.getRawParameterValue(ids[i]);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "EditorViewModel.h"
+#include "ParameterIds.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
 #include <memory>
@@ -134,6 +135,8 @@ public:
         owned.clear();setLookAndFeel(nullptr);
     }
     void resized() override { chassis.setBounds(getLocalBounds()); for(const auto& a:placements)a.first->setBounds(a.second); }
+    // Message-thread host sync entry; also used by native regression tests.
+    void synchronizeFromModel(){refresh();}
 private:
     struct Binding { Param id;std::function<void(float)> update; };
     template<class T> T& own(Rectangle<int> r) {
@@ -145,17 +148,17 @@ private:
     }
     void textButton(TextButton& b,String s,Rectangle<int> r){addAndMakeVisible(b);b.setButtonText(s);placements.push_back({&b,r});}
     TextButton& button(Param id,String text,Rectangle<int> r) {
-        auto& b=own<TextButton>(r);b.setButtonText(text);b.setComponentID(String(static_cast<int>(index(id))));b.setClickingTogglesState(true);b.setToggleState(vm.value(id)>0,dontSendNotification);
+        auto& b=own<TextButton>(r);b.setButtonText(text);b.setComponentID(String::fromUTF8(parameterId(id).data(),static_cast<int>(parameterId(id).size())));b.setClickingTogglesState(true);b.setToggleState(vm.value(id)>0,dontSendNotification);
         b.onClick=[this,id,&b]{vm.edit(id,b.getToggleState()?1.f:0.f);refresh();};
         bindings.push_back({id,[&b](float v){b.setToggleState(v>0,dontSendNotification);}});return b;
     }
     ComboBox& combo(Param id,StringArray items,Rectangle<int> r) {
-        auto& c=own<ComboBox>(r);c.setComponentID(String(static_cast<int>(index(id))));c.addItemList(items,1);c.setSelectedId(1+roundToInt(vm.value(id)),dontSendNotification);
+        auto& c=own<ComboBox>(r);c.setComponentID(String::fromUTF8(parameterId(id).data(),static_cast<int>(parameterId(id).size())));c.addItemList(items,1);c.setSelectedId(1+roundToInt(vm.value(id)),dontSendNotification);
         c.onChange=[this,id,&c]{if(c.getSelectedId()>0){vm.edit(id,static_cast<float>(c.getSelectedId()-1));refresh();}};
         bindings.push_back({id,[&c](float v){c.setSelectedId(1+roundToInt(v),dontSendNotification);}});return c;
     }
     Slider& slider(Param id,String name,Rectangle<int> r,bool rotary,bool vertical=false) {
-        auto& s=own<Slider>(r);s.setName(name);s.setComponentID(String(static_cast<int>(index(id))));auto limits=range(id);s.setRange(limits.lo,limits.hi,limits.step);
+        auto& s=own<Slider>(r);s.setName(name);s.setComponentID(String::fromUTF8(parameterId(id).data(),static_cast<int>(parameterId(id).size())));auto limits=range(id);s.setRange(limits.lo,limits.hi,limits.step);
         s.setSliderStyle(rotary?Slider::RotaryVerticalDrag:vertical?Slider::LinearVertical:Slider::LinearHorizontal);
         if(rotary){s.setRotaryParameters(MathConstants<float>::pi*1.25f,MathConstants<float>::pi*2.75f,true);s.setTextBoxStyle(Slider::NoTextBox,false,0,0);}
         else s.setTextBoxStyle(vertical?Slider::TextBoxBelow:Slider::TextBoxRight,false,vertical?40:42,17);
@@ -169,7 +172,7 @@ private:
     }
     void refresh(){vm.refresh();const auto changed=vm.takeChanges();if(changed.none())return;for(auto& b:bindings)if(changed.test(index(b.id)))b.update(vm.value(b.id));}
     void timerCallback() override { refresh(); }
-    void showMotion(bool m){for(auto* c:efx)c->setVisible(!m);for(auto* c:motion)c->setVisible(m);efxTab.setToggleState(!m,dontSendNotification);motionTab.setToggleState(m,dontSendNotification);}
+    void showMotion(bool m){vm.finishAll();for(auto* c:efx)c->setVisible(!m);for(auto* c:motion)c->setVisible(m);efxTab.setToggleState(!m,dontSendNotification);motionTab.setToggleState(m,dontSendNotification);refresh();}
     EditorViewModel vm;OpticalLook look;Chassis chassis;TextButton efxTab,motionTab;TooltipWindow tooltip{this,600};
     std::vector<std::unique_ptr<Component>> owned;std::vector<std::pair<Component*,Rectangle<int>>> placements;
     std::vector<Binding> bindings;std::vector<Component*> efx,motion;
