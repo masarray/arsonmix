@@ -1795,8 +1795,8 @@ public:
             result=std::move(staged);return {};
         }catch(...){return "FX rack capture failed";}
     }
-    // Verified quiet topology edit. Removed instances are retired by
-    // the existing publisher; no releaseResources or state file IO in RT.
+    // One native graph publication; live edits must preserve topology/PDC.
+    // Removed instances retire after the old callback lease is gone.
     NativeBusResult replaceRackFile(std::uint64_t ep,std::uint64_t rev,std::uint64_t rosterRev,
             armix::mixer::ChannelId target,std::vector<FxGraph::InstanceLease> fresh,
             bool append,bool rackBypassed,int removeSlot,const juce::String& token,
@@ -1804,7 +1804,7 @@ public:
         using namespace armix::mixer;
         NativeBusResult reply;reply.error="FX_RACK_STALE_OR_OUTPUT_ARMED";
         if(presetMix&&(append||removeSlot>=0||target!=nativeAccepted_.graph.ids.inputs[0]))return reply;
-        if(!outputsDisarmed||!rackFileTargetCurrent(ep,rev,rosterRev,target))return reply;
+        if((presetMix&&!outputsDisarmed)||!rackFileTargetCurrent(ep,rev,rosterRev,target))return reply;
         try{
             const auto& prior=*nativeAccepted_.fxOwners;
             if(append||removeSlot>=0){
@@ -1840,10 +1840,16 @@ public:
             fx.sidechains=+[](void* p,std::vector<DynamicSidechainDependency>& routes){
                 static_cast<DynamicChannelFxLeaseBank*>(p)->collectPostFaderSidechains(routes);
             };
+            const bool live=!outputsDisarmed;
+            if(live)fx.rackJoin=target;
             const auto committed=nativePublisher_.commit(roster,nativeAccepted_.graph.request,
-                rev,ep,epoch(),outputsDisarmed,std::move(fx),false,false,nullptr,nullptr,false,{},0,{},false,false,false,
+                rev,ep,epoch(),outputsDisarmed,std::move(fx),false,live,nullptr,nullptr,live,{},0,{},false,false,false,
                 RetirementCommitMode::synchronous,{},sameEpochExternalCount(ep));
-            if(!committed.ok()){reply.error="FX_RACK_PCM_COMMIT_REJECTED";return reply;}
+            if(!committed.ok()){
+                reply.error=live?"FX rack cannot preserve live routing or latency; current rack retained. Retry with outputs stopped."
+                                :"FX_RACK_PCM_COMMIT_REJECTED";
+                return reply;
+            }
             nativeAccepted_.graph.roster=std::move(roster);nativeAccepted_.fxOwners=std::move(owner);
             nativeAccepted_.pcmRevision=committed.revision;
             reapplyExternalOutputsSameEpoch();nativeStructureLive_=true;
@@ -4382,13 +4388,13 @@ public:
         }catch(...){return "DMX: output transaction failed";}
     }
 
-    // CONTROL only, explicit operator MUTE checked by LiveAudioEngine.
+    // CONTROL only, exact device and transition authorized by LiveAudioEngine.
     // Only the hardware destination changes. Logical MAIN/MONITOR and FX
     // owners, pin masks, callback quantum and graph revision are unchanged.
     juce::String patchNativeBusOutput(std::uint64_t ep,std::uint64_t rev,
             bool monitor,std::array<int,2> expected,std::array<int,2> wanted,
             const juce::String& leftName,const juce::String& rightName,
-            const armix::device::JuceActivePortSnapshot& pins) {
+            const armix::device::JuceActivePortSnapshot& pins,bool validateOnly=false) {
         using armix::io::OutputBusPatch;
         if(!ready()||!nativeAccepted_.matches(nativePublisher_,ep,rev)||
            !channelIdPhysicalPcmActive()||pins.epoch!=ep||pins.typeName!="ASIO"||
@@ -4427,6 +4433,7 @@ public:
         next.monitorL=plan->monitor[0];next.monitorR=plan->monitor[1];
         if(!next.valid()||!matchesSessionDevice(pins))
             return "BUS OUTPUT: device changed during validation";
+        if(validateOnly)return {};
         nativeAccepted_.hardware=next;
         nativeControlDirty_=true;
         busPatchEpoch_=ep;

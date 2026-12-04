@@ -8027,7 +8027,7 @@ test("DMX sole ASIO pair belongs to MONITOR; MAIN readback names only the second
 test("DMX split topology creates native ChannelId and preserves authored MONITOR on return",()=>{
   const source=read("src/LiveDryRoutingLab.h");
   const start=source.indexOf("juce::String patchDmxSplitOutput(");
-  const end=source.indexOf("// CONTROL only, explicit operator MUTE",start);
+  const end=source.indexOf("juce::String patchNativeBusOutput(",start);
   assert.ok(start>=0&&end>start);
   const body=source.slice(start,end);
   assert.match(body,/armix::mixer::ChannelEdit edit;edit.kind=armix::mixer::ChannelEdit::Kind::add;/);

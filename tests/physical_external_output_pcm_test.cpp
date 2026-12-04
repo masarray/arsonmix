@@ -9,6 +9,7 @@
 #include "../engine/core/LiveOutputRouteGate.h"
 #include "../engine/core/NativeOutputTransition.h"
 #include "../engine/device/LogicalOutputRegistry.h"
+#include "../src/NativeOutputBusPatch.h"
 #include <array>
 #include <bit>
 #include <cassert>
@@ -621,7 +622,7 @@ static void verifyLogicalPairReservations() {
     assert(!registry.reservesPair(device,4,5));
     assert(registry.restoreIntent(2,binding));
 }
-static void verifyRackTransitionKeepsExternalAndSecondaryPcm() {
+static void verifyExplicitGlobalTransactionReleasesExternalAndSecondaryPcm() {
     Harness h;
     BusPatchEnvelope envelope;
     using P=DynamicNativeSessionPublisher;
@@ -880,12 +881,133 @@ static void verifyMissingMonitorAndReadbackRecovery() {
     std::puts("MONITOR_AND_PHYSICAL_READBACK_RECOVERY_PASS");
 }
 
+static void verifyMonitorRemapNeverFadesIndependentSinks() {
+    Harness h(false,true,true);
+    assert(h.publisher.setExternalOutput(h.epoch,1,h.busB,2,3,8));
+    DynamicProgrammeTap programme;programme.requested=h.busA;
+    BusPatchEnvelope monitorOnly;
+    int pin=6;
+    const auto cycle=[&](bool authorized){
+        const auto passthrough=[](ChannelId,float*,float*,int) noexcept {};
+        assert(h.publisher.render(h.epoch,h.inputPointers.data(),4,
+            h.outputPointers[0],h.outputPointers[1],h.frames,false,passthrough,
+            h.outputPointers[pin],h.outputPointers[pin+1],{},{},{},h.outputPointers.data(),8,
+            {},0,nullptr,nullptr,false,nullptr,0,&programme));
+        auto b=monitorOnly.processPair({h.outputPointers[pin],h.outputPointers[pin+1]},
+            h.frames,48000.,true,authorized);
+        monitorOnly.acknowledge(b);
+    };
+    cycle(true);cycle(true); // settle existing external return slew
+    const auto baseline=h.output;
+    assert(baseline[0].back()!=0.f&&baseline[1].back()!=0.f&&
+           baseline[2].back()!=0.f&&baseline[3].back()!=0.f&&baseline[6].back()!=0.f);
+    const auto verifyIndependent=[&] {
+        for(int c=0;c<4;++c)assert(h.output[c]==baseline[c]);
+        for(int i=0;i<h.frames;++i){
+            assert(programme.left()[i]==.25f&&programme.right()[i]==.10f);
+        }
+    };
+    // Rejected publication: finish on the OLD pair, no unrelated tails.
+    assert(monitorOnly.begin());
+    for(int i=0;i<4;++i){cycle(true);verifyIndependent();}
+    assert(monitorOnly.ready()&&h.output[6].back()==0.f&&h.output[7].back()==0.f);
+    monitorOnly.finish(true);
+    for(int i=0;i<4;++i){cycle(true);verifyIndependent();}
+    assert(near(h.output[6].back(),baseline[6].back()));
+    // Accepted publication: the next callback samples only the new pair.
+    assert(monitorOnly.begin());
+    for(int i=0;i<4;++i){cycle(true);verifyIndependent();}
+    const std::array physical{0,1,2,3,4,5,6,7};
+    const std::array reserved{2,3};
+    using Patch=armix::io::OutputBusPatch;
+    assert(!Patch::plan(physical,{0,1},{6,7},true,{6,7},{2,3},reserved));
+    const auto changed=Patch::plan(physical,{0,1},{6,7},true,{6,7},{4,5},reserved);
+    assert(changed&&changed->main==Patch::Pair({0,1})&&changed->monitor==Patch::Pair({4,5}));
+    pin=changed->monitor[0];monitorOnly.finish(true);
+    for(int i=0;i<4;++i){cycle(true);verifyIndependent();}
+    assert(near(h.output[4].back(),baseline[6].back())&&near(h.output[5].back(),baseline[7].back()));
+    for(int i=0;i<h.frames;++i)assert(h.output[6][i]==0.f&&h.output[7][i]==0.f);
+    // No physical MONITOR (STREAM still runs): never wedge the transition.
+    assert(monitorOnly.begin());
+    for(int i=0;i<4;++i){
+        const auto muted=monitorOnly.processPair({},h.frames,48000.,true,false);
+        monitorOnly.acknowledge(muted);
+    }
+    assert(monitorOnly.ready());
+    monitorOnly.finish(true);
+    monitorOnly.acknowledge(monitorOnly.processPair({},h.frames,48000.,true,false));
+    assert(monitorOnly.begin());
+    std::puts("MONITOR_REMAP_LOCAL_MAIN_EXTERNAL_AND_STREAM_EXACT_PCM_PASS");
+}
+
+static void verifyRackArchiveLocalContinuity() {
+    Harness h(false,true,true);
+    // BUS A stays independently audible on its external pair only.
+    assert(h.roster.edit(h.roster.revision(),std::array{out(h.busA,{})}).ok());
+    assert(h.publisher.commit(h.roster,h.request,1,h.epoch,h.epoch,true).ok());
+    auto rev=std::uint64_t{2};
+    assert(h.publisher.setExternalOutput(h.epoch,rev,h.busA,2,3,8));
+    assert(h.publisher.setExternalOutput(h.epoch,rev,h.busB,4,5,8));
+    // Warm existing graph and capture an unrelated programme output.
+    DynamicProgrammeTap programme;programme.requested=h.busB;
+    assert(h.render(8,&programme)&&h.render(8,&programme));
+    const auto baseline=h.output;
+    assert(baseline[0].back()!=0.f&&baseline[1].back()!=0.f&&
+           baseline[2].back()!=0.f&&baseline[3].back()!=0.f&&baseline[6].back()!=0.f);
+    const auto makePlan=[&](int latency){
+        struct Params {ChannelId rack,busA,busB;int latency,calls;};
+        auto owner=std::make_shared<Params>(Params{h.voice,h.busA,h.busB,latency,0});
+        DynamicNativeSessionPublisher::FxPlan plan;
+        plan.owner=owner;plan.context=owner.get();plan.deviceEpoch=h.epoch;
+        plan.graphRevision=rev+1;plan.rackJoin=h.voice;
+        plan.latency=+[](void* context,ChannelId id) noexcept {
+            auto& p=*static_cast<Params*>(context);return id==p.rack?p.latency:0;
+        };
+        plan.render=+[](void* context,ChannelId id,float* l,float* r,int n) noexcept {
+            auto& p=*static_cast<Params*>(context);
+            if(id==p.rack){
+                ++p.calls;for(int i=0;i<n;++i){l[i]*=.4f;r[i]*=.7f;}
+            }else if(id==p.busA||id==p.busB){
+                const float gain=id==p.busA?2.f:3.f;
+                for(int i=0;i<n;++i){l[i]*=gain;r[i]*=gain;}
+            }
+        };
+        return std::pair{plan,owner};
+    };
+    // An incompatible PDC candidate never stages a fade or replaces the lease.
+    auto rejected=makePlan(19);
+    assert(!h.publisher.commit(h.roster,h.request,rev,h.epoch,h.epoch,false,
+        rejected.first,false,true,nullptr,nullptr,true,{},0,{},false,false,false,
+        RetirementCommitMode::synchronous,{},8).ok());
+    assert(h.render(8,&programme)&&h.output==baseline&&rejected.second->calls==0);
+    auto next=makePlan(0);
+    assert(h.publisher.commit(h.roster,h.request,rev,h.epoch,h.epoch,false,
+        next.first,false,true,nullptr,nullptr,true,{},0,{},false,false,false,
+        RetirementCommitMode::synchronous,{},8).ok());
+    int offset=0;
+    for(int n:{17,31,16}){
+        assert(h.render(8,&programme,n));
+        for(int i=0;i<n;++i){
+            for(int port:{0,1,4,5,6,7})assert(h.output[port][i]==baseline[port][i]);
+            assert(programme.left()[i]==baseline[4][i]&&programme.right()[i]==baseline[5][i]);
+            const float wet=static_cast<float>(offset+i)/63.f;
+            assert(near(h.output[2][i],std::lerp(baseline[2][i],baseline[2][i]*.4f,wet)));
+            assert(near(h.output[3][i],std::lerp(baseline[3][i],baseline[3][i]*.7f,wet)));
+        }
+        offset+=n;
+    }
+    assert(next.second->calls==3);
+    std::puts("RACK_ARCHIVE_LOCAL_MAIN_MONITOR_EXTERNAL_AND_STREAM_EXACT_PCM_PASS");
+}
+
 int main() {
+    verifyMonitorRemapNeverFadesIndependentSinks();
+    verifyRackArchiveLocalContinuity();
     verifyMissingMonitorAndReadbackRecovery();
     verifyWholeCallbackProgramme();
     verifyIndependentProgrammeTap();
     verifyAssignBeforeSourceAndRestore();
-    verifyRackTransitionKeepsExternalAndSecondaryPcm();
+    verifyExplicitGlobalTransactionReleasesExternalAndSecondaryPcm();
     verifyLogicalPairReservations();
     verifyAtomicInitialExternalPlan();
     verifyIndependentBusPcmAndOncePerFx();

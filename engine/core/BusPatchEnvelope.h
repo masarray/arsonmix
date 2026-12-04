@@ -2,6 +2,7 @@
 #pragma once
 #include <algorithm>
 #include <atomic>
+#include <array>
 #include <cstdint>
 namespace armix::mixer {
 // One transient envelope on the already-rendered hardware/MAIN tap.
@@ -50,6 +51,17 @@ public:
             if(programmeR)programmeR[i]*=gain_;
         }
         return {phase,(phase==fadeOut&&gain_<=0.f)||(phase==fadeIn&&audible&&gain_>=1.f),token};
+    }
+    // Sink-only transition: no MAIN, programme, or EXTERNAL pointer can
+    // enter this call. Missing/blocked pins still let fade-out settle.
+    Block processPair(const std::array<float*,2>& pair,int frames,double rate,
+                      bool rendered,bool audible) noexcept {
+        const bool writable=audible&&pair[0]&&pair[1];
+        auto receipt=process(pair.data(),2,nullptr,nullptr,frames,rate,rendered,writable);
+        // No sink to fade back in. Do not leave the next same-device patch
+        // blocked while only STREAM is armed (or after the operator stops).
+        if(receipt.phase==fadeIn&&!writable)receipt.complete=true;
+        return receipt;
     }
     void acknowledge(Block b) noexcept {
         if(!b.complete||phaseOf(b.token)!=b.phase)return;

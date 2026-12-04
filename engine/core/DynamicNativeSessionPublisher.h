@@ -45,8 +45,9 @@ public:
         // CONTROL only: derive sidechain topology from exact owned FX state.
         void (*sidechains)(void*,std::vector<DynamicSidechainDependency>&)=nullptr;
         void (*renderForRole)(void*,ChannelId,float*,float*,int,ChannelRole) noexcept=nullptr;
+        ChannelId rackJoin{}; // archive replacement only, verified before publication
         bool valid() const noexcept {
-            return (!owner&&!context&&!render&&!deviceEpoch&&!graphRevision&&!latency&&!sidechains&&!renderForRole) ||
+            return (!owner&&!rackJoin.value&&!context&&!render&&!deviceEpoch&&!graphRevision&&!latency&&!sidechains&&!renderForRole) ||
                    (owner&&context==owner.get()&&(bool(render)!=bool(renderForRole))&&
                     deviceEpoch>0&&graphRevision>0);
         }
@@ -127,7 +128,7 @@ public:
                         std::uint64_t proposedDeviceEpoch,
                         std::uint64_t activeDeviceEpoch,
                         bool allOutputsDisarmed,
-                        FxPlan fx={nullptr,nullptr,nullptr,0,0,nullptr,nullptr,nullptr},bool verifiedInternalWireOnly=false,
+                        FxPlan fx={nullptr,nullptr,nullptr,0,0,nullptr,nullptr,nullptr,{}},bool verifiedInternalWireOnly=false,
                         bool verifiedInternalFxOnly=false,
                         const armix::device::MultiDeviceInputPlan* qualifiedInputMap=nullptr,
                         const InitialExternalPlan* initialExternal=nullptr,
@@ -139,6 +140,12 @@ public:
                         const std::function<void(int)>& prepareRuntimeRetime={}) {
         CommitResult report;report.revision=publisher_.lastRevision();
         const bool runtimeRetime=static_cast<bool>(prepareRuntimeRetime);
+        if(fx.rackJoin.value&&(allOutputsDisarmed||!fx.owner||!continuousFx||
+            !verifiedInternalFxOnly||verifiedInternalWireOnly||initialExternal||qualifiedInputMap||
+            retiring.value||fadeFrames||dormantRosterEdit||wireAddition||wireRemoval||
+            runtimeRetime||!roster.find(fx.rackJoin))){
+            report.fault=Fault::invalidCandidate;return report;
+        }
         if(runtimeRetime&&(allOutputsDisarmed||!continuousFx||!verifiedInternalFxOnly||
             verifiedInternalWireOnly||retiring.value||fadeFrames||dormantRosterEdit||wireAddition||wireRemoval||
             qualifiedInputMap||initialExternal||beforePublish||retirementMode!=RetirementCommitMode::synchronous||
@@ -213,7 +220,7 @@ public:
         const bool verifiedRetirement=retiring.value!=0&&fadeFrames>0&&
             !continuousFx&&!verifiedInternalWireOnly&&!verifiedInternalFxOnly;
         if(!allOutputsDisarmed && !dormantRosterEdit &&
-           ((!runtimeRetime&&!verifiedRetirement&&!wireAddition&&!wireRemoval&&(independentMonitorPublished_ ||
+           ((!runtimeRetime&&!fx.rackJoin.value&&!verifiedRetirement&&!wireAddition&&!wireRemoval&&(independentMonitorPublished_ ||
              request.monitorLatencyPolicy!=MonitorLatencyPolicy::aligned)) ||
             (!verifiedInternalWireOnly && !verifiedInternalFxOnly && !verifiedRetirement))) {
             report.fault=Fault::outputArmed;return report;
@@ -363,6 +370,7 @@ public:
                !prepared->graph->prepareContinuity(*previous->graph,retiring,prepared->continuity,dormantRosterEdit,wireAddition,wireRemoval,runtimeRetime)){
                 report.fault=Fault::continuityUnavailable;return report;
             }
+            prepared->continuity.rackJoin=prepared->fx.rackJoin;
             if(runtimeRetime)prepareRuntimeRetime(prepared->continuity.retimeFrames);
             prepared->predecessor=previous->graph;
             prepared->adopted.store(false,std::memory_order_relaxed);

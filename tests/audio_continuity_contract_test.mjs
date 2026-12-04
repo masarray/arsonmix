@@ -249,8 +249,14 @@ test('nested device transaction permits explicit STOP but rejects ARM with nativ
  assert.match(monitor,/arMixAudioArmAck/);
 });
 
-test('smart bus remap uses native temporary stop and verified continuation, not an operator latch on success',()=>{
- const p=main.split('void handlePhysicalBusOutput(')[1].split('void serviceSecondaryContinuity()')[0];
+test('MONITOR remap never enters the legacy MAIN stop/rearm transaction',()=>{
+ const bus=main.split('void handlePhysicalBusOutput(')[1].split('void serviceSecondaryContinuity()')[0];
+ const local=bus.slice(bus.indexOf('if(monitor){'),bus.indexOf('if(active&&!afterFade) {'));
+ const p=bus.slice(bus.indexOf('if(active&&!afterFade) {'));
+ assert.match(local,/error=patch\(true\);/);
+ assert.match(local,/beginPhysicalBusPatchFade\(true\)/);
+ assert.match(local,/finishPhysicalBusPatchFade\(engine_\.isMonitorEnabled\(\),true\)/);
+ assert.doesNotMatch(local,/setOutputMuted|disarmSecondaryOutput|cancelSecondaryContinuity|requestAutomaticMain/);
  assert.match(p,/const bool resumeMain=engine_\.wantsMainContinuation\(\)&&!operatorOutputMuted_/);
  assert.match(p,/engine_\.captureSecondaryResumeIntent\(\)/);
  assert.ok(p.indexOf('engine_.setOutputMuted(true)')<p.indexOf('engine_.patchPhysicalBusOutput('));
@@ -271,11 +277,12 @@ test('smart bus remap uses native temporary stop and verified continuation, not 
 test('physical bus remap waits for AUDIO fade receipt with bounded CONTROL lease',()=>{
  const p=main.split('void servicePendingPhysicalBusPatch()')[1].split('void serviceSecondaryContinuity()')[0];
  assert.match(p,/monotonicMilliseconds\(\)\)>=p.deadline/);
- assert.match(p,/if\(!engine_\.physicalBusPatchFadeReady\(\)\)return/);
+ assert.match(p,/if\(!engine_\.physicalBusPatchFadeReady\(p\.args\.getProperty\("bus",\{\}\)=="MONITOR"\)\)return/);
  assert.match(p,/handlePhysicalBusOutput\(args,true\)/);
  assert.match(p,/engine_\.beginPhysicalBusPatchFade\(\)/);
  assert.match(p,/Purpose::busOutputPatch/);
  assert.match(engine,/busPatchEnvelope_\.process\(outputs,outputChannels/);
+ assert.match(engine,/monitorPatchEnvelope_\.processPair\(\s*nativeMonitor,samples,sampleRateHz_,routed&&nativePcm,outputGate.hardware\)/);
  assert.ok(engine.indexOf('busPatchEnvelope_.process(outputs,outputChannels')<engine.indexOf('secondaryOutput_.publish(secondaryTicket,nativeMain[0],nativeMain[1],samples)'));
  assert.ok(engine.indexOf('secondaryOutput_.publish(secondaryTicket,nativeMain[0],nativeMain[1],samples)')<engine.indexOf('busPatchEnvelope_.acknowledge(patchFade)'));
  // Service both transitions before the busy-lease return.
@@ -310,6 +317,20 @@ test('FX file transition preserves the operator gates and the callback verifies 
  assert.match(choose,/rackArchive\(\[file,rack\]\{return Archive::save/);
 });
 
+
+test('live rack archive verifies callback revision without muting or rearming any sink',()=>{
+ const local=main.split('if(job.local){')[1].split('if(!engine_.nativeTopologyMatches(job.epoch,job.revision)||')[0];
+ assert.match(local,/rackOutputRevisionObserved/);
+ assert.doesNotMatch(local,/setOutputMuted|disarmSecondaryOutput|finishPhysicalBusPatchFade|requestAutomaticMain/);
+ const run=main.split('if(local&&!engine_.allOutputsDisarmed()){')[1].split('if(!quietRequired')[0];
+ assert.match(run,/Purpose::fxRackFile/);
+ assert.match(run,/if\(error.isNotEmpty\(\)\)return complete\(error\)/);
+ assert.doesNotMatch(run,/beginPhysicalBusPatchFade|disarmSecondaryOutput/);
+ const rack=read('src/LiveDryRoutingLab.h').split('NativeBusResult replaceRackFile(')[1].split('bool serviceRuntimeLatencyReplacement(')[0];
+ assert.match(rack,/if\(live\)fx.rackJoin=target/);
+ assert.match(rack,/outputsDisarmed,std::move\(fx\),false,live,nullptr,nullptr,live/);
+ assert.match(rack,/current rack retained/);
+});
 
 test('session capture cannot reopen MAIN after a newer operator STOP or device/graph change',()=>{
  const s=main.split('juce::String saveMixerSession(bool resumeMain')[1].split('const auto pendingId=doc.id;')[0];

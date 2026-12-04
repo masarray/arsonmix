@@ -250,6 +250,9 @@ class DynamicPreparedMixerBlock final {
         std::uint64_t retireObserved=0; // AUDIO-only request for this block
         float retireGain=1.f,retireGoal=1.f,retireStep=0.f;
         int retireRemaining=0,retireDuration=64,retireDrain=0; // AUDIO only
+        // One post-insert sample per side, not a second FX render or FIFO.
+        float postFxL=0.f,postFxR=0.f,joinL=0.f,joinR=0.f;
+        int joinRemaining=0; // AUDIO only
     };
     // CONTROL only packs already verified callback-ordinal physical pin pairs.
     // 0xFFFF means missing right input for mono, never an active physical pin.
@@ -829,6 +832,7 @@ public:
         int retimeWarmup=0,retimeFrames=0;
         std::size_t retainedDelayBytes=0;
         bool changedDelay=false;
+        ChannelId rackJoin{}; // exact changed rack; assigned after continuity proof
     };
     // CONTROL: ordinary live edits still require identical surviving PDC.
     // The explicit runtime latency-recovery transaction may retime only the
@@ -1033,6 +1037,12 @@ public:
             n.inputApplied=o.inputApplied;n.wireSumApplied=o.wireSumApplied;
             n.retireGain=o.retireGain;n.retireGoal=o.retireGoal;n.retireStep=o.retireStep;
             n.retireRemaining=o.retireRemaining;n.retireDuration=o.retireDuration;
+            n.postFxL=o.postFxL;n.postFxR=o.postFxR;
+            n.joinL=o.joinL;n.joinR=o.joinR;n.joinRemaining=o.joinRemaining;
+            if(plan.rackJoin.value&&lanes_[i].id==plan.rackJoin){
+                n.joinL=o.postFxL;n.joinR=o.postFxR;
+                n.joinRemaining=armix::dsp::RealtimeSlew64::samples;
+            }
             sourceFades_[i]=old.sourceFades_[j];externalFades_[i]=old.externalFades_[j];
             if(i==monitor_&&j==old.monitor_)monitorReturnRemaining_=old.monitorReturnRemaining_;
             sourceBlockTargets_[i]=old.sourceBlockTargets_[j];
@@ -1624,6 +1634,18 @@ public:
                 else
                     processFx(lane.id,l,r,frames); // existing portable adapters
             }
+            // Same-PDC rack archive swap: join the last old stereo sample to
+            // the new rack before any tap. The unaffected lanes do not blend.
+            auto& join=channelTargets_[i];
+            for(int f=0;f<frames&&join.joinRemaining>0;++f){
+                constexpr int span=armix::dsp::RealtimeSlew64::samples;
+                const float wet=static_cast<float>(span-join.joinRemaining)/
+                                static_cast<float>(span-1);
+                l[f]=std::lerp(join.joinL,l[f],wet);r[f]=std::lerp(join.joinR,r[f],wet);
+                --join.joinRemaining;
+            }
+            join.postFxL=armix::rt::finitePcmOrZero(l[frames-1]);
+            join.postFxR=armix::rt::finitePcmOrZero(r[frames-1]);
             // PFL listens to the selected strip, including when its own
             // fader or programme gate is closed. For a bus, incoming PCM
             // remains exactly the authored mix; do not bypass upstream gates.

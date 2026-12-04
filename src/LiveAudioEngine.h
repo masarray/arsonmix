@@ -1875,18 +1875,25 @@ public:
         return dryRoutingLab_.patchDmxSplitOutput(ep,rev,rosterRev,enable,pins,allOutputsDisarmed(),seedStarter);
     }
 
-    bool beginPhysicalBusPatchFade() noexcept {
+    bool beginPhysicalBusPatchFade(bool monitor=false) noexcept {
         return secondaryResumeReady()&&attached_&&dryRoutingLab_.channelIdPhysicalPcmActive()&&
-            fxMovePhase_.load(std::memory_order_acquire)==0&&busPatchEnvelope_.begin();
+            fxMovePhase_.load(std::memory_order_acquire)==0&&
+            (monitor?monitorPatchEnvelope_:busPatchEnvelope_).begin();
     }
-    bool physicalBusPatchFadeReady() const noexcept {return busPatchEnvelope_.ready();}
-    void finishPhysicalBusPatchFade(bool resume) noexcept {busPatchEnvelope_.finish(resume);}
+    bool physicalBusPatchFadeReady(bool monitor=false) const noexcept {
+        return (monitor?monitorPatchEnvelope_:busPatchEnvelope_).ready();
+    }
+    void finishPhysicalBusPatchFade(bool resume,bool monitor=false) noexcept {
+        (monitor?monitorPatchEnvelope_:busPatchEnvelope_).finish(resume);
+    }
     juce::String patchPhysicalBusOutput(std::uint64_t ep,std::uint64_t rev,
             bool monitor,std::array<int,2> previous,std::array<int,2> wanted,
-            const juce::String& leftName,const juce::String& rightName) {
-        // This CONTROL-only transaction already owns the physical gate.
-        // Desired RUNNING must not be cleared to authorize a silent patch.
-        if(!allOutputsDisarmed()||independent_.active()||
+            const juce::String& leftName,const juce::String& rightName,
+            bool validateOnly=false) {
+        // Same-device MONITOR can commit underneath its own faded sink.
+        // MAIN mutations keep the existing physical gate and rearm policy.
+        if((!allOutputsDisarmed()&&(!monitor||(!validateOnly&&!monitorPatchEnvelope_.ready())))||
+           driverReadbackBlocked_||independent_.active()||
            !attached_||!directFence_.permitted()||handoff_.busy()||
            savedDirectSetup_||savedLiveSetup_||
            routeReconfiguring_.load(std::memory_order_acquire)||
@@ -1905,7 +1912,7 @@ public:
            acceptedMixerBinding_->outputNames!=live.outputNames||
            deviceManager_.getCurrentAudioDevice()!=device)
             return "BUS OUTPUT: verified playback identity changed";
-        return dryRoutingLab_.patchNativeBusOutput(ep,rev,monitor,previous,wanted,leftName,rightName,pins);
+        return dryRoutingLab_.patchNativeBusOutput(ep,rev,monitor,previous,wanted,leftName,rightName,pins,validateOnly);
     }
 
     juce::String setMonitorTimingPolicy(std::uint64_t ep,std::uint64_t rev,std::uint64_t roster,
@@ -3326,9 +3333,11 @@ public:
             bool rackBypassed,int removeSlot,const juce::String& token,
             const armix::storage::Snapshot* preset=nullptr) {
         auto* device=deviceManager_.getCurrentAudioDevice();
-        if(!device||device!=prepared.device||device->getCurrentSampleRate()!=prepared.rate||
-           device->getCurrentBufferSizeSamples()!=prepared.frames||
-           !rackFileAllowed(ep,rev,roster,target))return "Device or rack changed before restore";
+        if(driverReadbackBlocked_||!rackFileTargetAvailable(ep,rev,roster,target)||
+           (preset&&!rackFileAllowed(ep,rev,roster,target))||
+           !device||device!=prepared.device||device->getCurrentSampleRate()!=prepared.rate||
+           device->getCurrentBufferSizeSamples()!=prepared.frames)
+            return "Device or rack changed before restore";
         armix::mixer::LegacyPresetMix mix;
         if(preset){
             if(!std::isfinite(preset->channelDb)||preset->channelDb< -60.f||preset->channelDb>10.f||
@@ -3337,7 +3346,7 @@ public:
             mix={juce::Decibels::decibelsToGain(preset->channelDb),preset->pan,preset->channelMute};
         }
         const auto result=dryRoutingLab_.replaceRackFile(ep,rev,roster,target,std::move(prepared.leases),
-            append,rackBypassed,removeSlot,token,true,preset?&mix:nullptr);
+            append,rackBypassed,removeSlot,token,preset||allOutputsDisarmed(),preset?&mix:nullptr);
         if(result.accepted&&preset){
             setMasterGainDb(preset->masterDb);setMasterMuted(preset->masterMute);
         }
@@ -5076,7 +5085,7 @@ private:
     Loopback loopback_;
     std::atomic_flag loopbackRendering_=ATOMIC_FLAG_INIT;
     std::atomic<bool> topologyPublicationMute_ { false };
-    armix::mixer::BusPatchEnvelope busPatchEnvelope_;
+    armix::mixer::BusPatchEnvelope busPatchEnvelope_,monitorPatchEnvelope_;
     // Persistent in-process operator intent; independent of audio device epoch.
     armix::device::OutputContinuityIntent mainOutputIntent_;
     std::atomic<bool> resumeMainAfterAsioReset_{false};
@@ -5247,6 +5256,7 @@ private:
     void audioDeviceStopped() override
     {
         busPatchEnvelope_.reset();
+        monitorPatchEnvelope_.reset();
         // Never turn a device STOP into a persistent MUTE. Display idle is not
         // a device event, and even a genuine device STOP preserves desired MAIN.
         if(mainOutputIntent_.desired()) {
@@ -5677,6 +5687,8 @@ private:
                         cycle.fadeOut,cycle.fadeIn,nullptr,nullptr,ignoredL,ignoredR);
                 }
             }
+            const auto monitorPatchFade=monitorPatchEnvelope_.processPair(
+                nativeMonitor,samples,sampleRateHz_,routed&&nativePcm,outputGate.hardware);
             const auto patchFade=busPatchEnvelope_.process(outputs,outputChannels,
                 internalMain?secondaryMainTap[0]:nullptr,internalMain?secondaryMainTap[1]:nullptr,
                 samples,sampleRateHz_,routed&&nativePcm,outputGate.hardware||outputGate.secondary,
@@ -5698,6 +5710,7 @@ private:
                     !outputGate.secondary && !secondaryOutput_.armed() &&
                     !cycle.fadeOut && !cycle.fadeIn && routedFxMove==0 &&
                     patchFade.phase==armix::mixer::BusPatchEnvelope::idle &&
+                    monitorPatchFade.phase==armix::mixer::BusPatchEnvelope::idle &&
                     monitor_.load(std::memory_order_acquire) && directFence_.permitted() &&
                     !masterMute_.load(std::memory_order_acquire) &&
                     !routeReconfiguring_.load(std::memory_order_acquire) &&
@@ -5771,6 +5784,7 @@ private:
                 dryRoutingLab_.renderedNativeRevision():0;
             // Fade-out receipt is visible only after hardware/tap PCM is processed.
             busPatchEnvelope_.acknowledge(patchFade);
+            monitorPatchEnvelope_.acknowledge(monitorPatchFade);
             recordRenderTiming(beginUs,periodUs,outputLease.epoch,pressureRevision,nativePcm&&routed&&!probePermit);
             if(nativePcm&&routed&&!probePermit)performanceScope.complete();
             return;

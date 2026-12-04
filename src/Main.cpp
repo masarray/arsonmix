@@ -7074,7 +7074,7 @@ private:
         if(!pendingPhysicalBusPatch_)return;
         auto args=pendingPhysicalBusPatch_->args;
         pendingPhysicalBusPatch_.reset();
-        engine_.finishPhysicalBusPatchFade(true); // return to OLD route only, never arm
+        engine_.finishPhysicalBusPatchFade(true,args.getProperty("bus",{})=="MONITOR"); // never arm
         emitPhysicalBusOutputAck(args,reason);
     }
     void servicePendingPhysicalBusPatch() {
@@ -7085,7 +7085,7 @@ private:
            !engine_.secondaryResumeReady()) {
             cancelPendingPhysicalBusPatch("BUS OUTPUT: callback fade or route verification expired");return;
         }
-        if(!engine_.physicalBusPatchFadeReady())return;
+        if(!engine_.physicalBusPatchFadeReady(p.args.getProperty("bus",{})=="MONITOR"))return;
         auto args=p.args;
         pendingPhysicalBusPatch_.reset(); // release CONTROL lease before same-thread patch
         handlePhysicalBusOutput(args,true);
@@ -7116,6 +7116,31 @@ private:
                armix::console::nativeSessionTokenMatches(ep,status.getProperty("epoch",{}))&&
                armix::console::nativeSessionTokenMatches(rv,native.getProperty("graphRevision",{}))) {
                 const bool active=engine_.isMonitorEnabled()||engine_.secondaryArmed();
+                const bool monitor=bus=="MONITOR";
+                if(monitor){
+                    const auto patch=[&](bool validateOnly){
+                        return engine_.patchPhysicalBusOutput(
+                            armix::console::nativeSessionTokenValue(ep),armix::console::nativeSessionTokenValue(rv),
+                            true,{static_cast<int>(oldL),static_cast<int>(oldR)},
+                            {static_cast<int>(left),static_cast<int>(right)},leftName.toString(),rightName.toString(),
+                            validateOnly);
+                    };
+                    if(!afterFade&&active){
+                        error=patch(true);
+                        if(error.isNotEmpty())
+                            return emitPhysicalBusOutputAck(args,error);
+                        auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::busOutputPatch);
+                        if(!lease||!engine_.beginPhysicalBusPatchFade(true))
+                            return emitPhysicalBusOutputAck(args,"BUS OUTPUT: output transition busy");
+                        pendingPhysicalBusPatch_.emplace(PendingPhysicalBusPatch{args,
+                            engine_.dryRoutingLabEpoch(),engine_.outputArmRevision(),
+                            static_cast<std::uint64_t>(monotonicMilliseconds())+2000,std::move(lease)});
+                        return;
+                    }
+                    error=patch(false);
+                    if(afterFade)engine_.finishPhysicalBusPatchFade(engine_.isMonitorEnabled(),true);
+                    return emitPhysicalBusOutputAck(args,error);
+                }
                 if(active&&!afterFade) {
                     auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::busOutputPatch);
                     if(lease&&engine_.beginPhysicalBusPatchFade()) {
@@ -7139,7 +7164,7 @@ private:
                 engine_.disarmSecondaryOutput();
                 error=engine_.patchPhysicalBusOutput(
                     armix::console::nativeSessionTokenValue(ep),armix::console::nativeSessionTokenValue(rv),
-                    bus=="MONITOR",{static_cast<int>(oldL),static_cast<int>(oldR)},
+                    false,{static_cast<int>(oldL),static_cast<int>(oldR)},
                     {static_cast<int>(left),static_cast<int>(right)},leftName.toString(),rightName.toString());
                 // Rejection before publication leaves the old verified route.
                 // Never turn that transaction failure into an operator STOP.
@@ -7159,7 +7184,7 @@ private:
                     diagnostics_.record("MAIN_RECOVERY_PENDING","Bus remap authority changed; awaiting verified binding");
                 }
             }
-            if(afterFade&&!attempted)engine_.finishPhysicalBusPatchFade(true);
+            if(afterFade&&!attempted)engine_.finishPhysicalBusPatchFade(true,bus=="MONITOR");
             emitPhysicalBusOutputAck(args,error);
     }
     // No new recovery owner: park the existing endpoint intent until the
@@ -9825,7 +9850,7 @@ private:
     using RackFileCompletion=std::function<void(const juce::String&)>;
     struct PendingRackTransition {
         std::uint64_t epoch,revision,deadline;
-        bool replaceGraph,committed=false,executing=false;
+        bool replaceGraph,committed=false,executing=false,local=false;
         std::function<juce::String()> operation;
         RackFileCompletion complete;
         armix::device::NativeDeviceApplyCoordinator::Lease lease;
@@ -9834,10 +9859,11 @@ private:
 
     void finishRackTransition(const juce::String& error) {
         auto complete=std::move(pendingRackTransition_->complete);
+        const bool local=pendingRackTransition_->local;
         pendingRackTransition_.reset();
         // This only releases the envelope. An output stopped by the operator
         // or the device retains its existing disarmed state.
-        engine_.finishPhysicalBusPatchFade(!engine_.allOutputsDisarmed());
+        if(!local)engine_.finishPhysicalBusPatchFade(!engine_.allOutputsDisarmed());
         complete(error);
     }
     void cancelPendingFxRackTransition(const juce::String& reason) {
@@ -9847,6 +9873,14 @@ private:
     void serviceRackTransition() {
         if(!pendingRackTransition_||pendingRackTransition_->executing)return;
         auto& job=*pendingRackTransition_;
+        if(job.local){
+            if(engine_.rackOutputRevisionObserved(job.epoch,job.revision))
+                return finishRackTransition({});
+            if(!engine_.nativeTopologyMatches(job.epoch,job.revision)||
+               static_cast<std::uint64_t>(monotonicMilliseconds())>=job.deadline)
+                return finishRackTransition("Rack accepted, but callback readback unavailable. Check current rack.");
+            return;
+        }
         if(!engine_.nativeTopologyMatches(job.epoch,job.revision)||
            static_cast<std::uint64_t>(monotonicMilliseconds())>=job.deadline||
            (!job.committed&&engine_.hasRuntimeFxFault())){
@@ -9907,7 +9941,22 @@ private:
         job.deadline=static_cast<std::uint64_t>(monotonicMilliseconds())+2000;
     }
     void runRackFileOperation(std::uint64_t ep,std::uint64_t rev,bool quietRequired,bool replaceGraph,
-                              std::function<juce::String()> operation,RackFileCompletion complete) {
+                              std::function<juce::String()> operation,RackFileCompletion complete,
+                              bool local=false) {
+        if(local&&!engine_.allOutputsDisarmed()){
+            auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::fxRackFile);
+            if(!lease||directCallbackStalled_||!engine_.secondaryResumeReady()||
+               !engine_.nativeTopologyMatches(ep,rev))
+                return complete("Audio is busy; current rack retained.");
+            juce::String error;
+            try {error=operation();}
+            catch(...) {error="FX rack operation failed";}
+            if(error.isNotEmpty())return complete(error);
+            pendingRackTransition_.emplace(PendingRackTransition{ep,rev+1,
+                static_cast<std::uint64_t>(monotonicMilliseconds())+2000,true,true,false,true,
+                {},std::move(complete),std::move(lease)});
+            return;
+        }
         if(!quietRequired||engine_.allOutputsDisarmed()){
             juce::String error;
             try {error=operation();}
@@ -9918,7 +9967,7 @@ private:
         if(!lease||!engine_.beginPhysicalBusPatchFade())
             return complete("Audio is busy. Retry when the current transition finishes.");
         pendingRackTransition_.emplace(PendingRackTransition{ep,rev,
-            static_cast<std::uint64_t>(monotonicMilliseconds())+2000,replaceGraph,false,false,
+            static_cast<std::uint64_t>(monotonicMilliseconds())+2000,replaceGraph,false,false,false,
             std::move(operation),std::move(complete),std::move(lease)});
     }
     void chooseFxRackFile(const juce::var& args) {
@@ -10020,7 +10069,7 @@ private:
                                 finish("COMPLETED","FX rack file: "+
                                     (deactivate?juce::String("Saved and deactivated "):
                                      append?juce::String("Inserted "):juce::String("Opened "))+file.getFileName());
-                            });
+                            },true); // archive change uses channel-local publication, not console fade
                         };
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
                         if(!deactivate&&LiveAudioEngine::runtimeVst3IsolationRequired()&&
@@ -10076,6 +10125,8 @@ private:
                     if(preparation.isNotEmpty())return finish("FAILED","FX rack file: "+preparation);
                     if(!current())return finish("FAILED","FX rack file: Device or rack changed; retry");
                     const bool needsQuiet=!safe->engine_.rackSupportsLiveSnapshot(channel,slot);
+                    if(needsQuiet&&!safe->engine_.allOutputsDisarmed())
+                        return finish("FAILED","FX rack state needs stopped outputs; live audio unchanged.");
                     safe->runRackFileOperation(ep,rev,needsQuiet,false,
                         [safe,ep,rev,roster,channel,slot,token,rack] {
                             if(!safe)return juce::String("Mixer is closing");
