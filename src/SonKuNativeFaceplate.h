@@ -468,7 +468,7 @@ public:
         };
         button(motion_,"ORBIT",[this]{edit("moving",!bool(state_.settings.getProperty("moving",false)),false,true);});
         button(direction_,"CLOCKWISE",[this]{edit("clockwise",!bool(state_.settings.getProperty("clockwise",true)));});
-        button(powerButton_,"ON",[this]{if(state_.valid&&!state_.busy&&!state_.rackOff&&power_)power_(!state_.bypassed);});
+        button(powerButton_,"ON",[this]{if(state_.valid&&!state_.busy&&!state_.rackOff&&power_)power_(state_.bypassed);});
         button(closeButton_,"Close",std::move(close));
         powerButton_.setComponentID("sonku.power");closeButton_.setComponentID("sonku.close");
         powerButton_.setTitle("Effect power");closeButton_.setTitle("Close editor");
