@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 cmake_minimum_required(VERSION 3.22)
-project(RappSonNativeUI LANGUAGES CXX)
+project(RappSonNativeUI LANGUAGES C CXX)
 include(CTest)
 add_executable(rappson_model_test model_test.cpp)
 target_compile_features(rappson_model_test PRIVATE cxx_std_20)
