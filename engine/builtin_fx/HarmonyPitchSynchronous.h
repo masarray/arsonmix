@@ -2,6 +2,7 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -126,7 +127,16 @@ private:
         if(continuous&&state.initialized&&time!=state.lastTime+1){if(trace)++trace->clockResets;state={};}
         state.lastTime=time;
         const double period=static_cast<double>(sourcePeriod);
-        const double spacing=period/static_cast<double>(ratio);
+        // V2 pitch-resampled path: geometry changes only on accepted
+        // period/ratio updates. Leave every legacy calculation unchanged.
+        double spacing;
+        if(resamplePitch){
+            if(state.cachedPeriod!=sourcePeriod||state.cachedRatio!=ratio){
+                state.cachedPeriod=sourcePeriod;state.cachedRatio=ratio;
+                state.cachedSpacing=period/static_cast<double>(ratio);
+            }
+            spacing=state.cachedSpacing;
+        }else spacing=period/static_cast<double>(ratio);
         // Opt-in resampled grains span one target period either side. At a
         // half ratio unity-speed repeated epochs can retain the source F0.
         const double width=resamplePitch?spacing:std::max(period,spacing);
@@ -281,6 +291,8 @@ private:
                 grain={state.nextCenter,epoch,width,true,scale,gain,
                        static_cast<double>(time),fade>0.?1./fade:0.,supportAware&&continuous,
                        !Stereo&&cubic&&supportAware&&continuous&&epoch-width*scale>=1.};
+                if(resamplePitch)grain.inverseWidth=1./width;
+                state.activeMask|=1u<<slot;
                 state.nextSlot=(slot+1)%state.grains.size();
                 recovered|=rescue;
             }else if(trace)++trace->missingPeak;
@@ -290,13 +302,16 @@ private:
             state.nextCenter=static_cast<double>(time)+width;
         float sumL=0.f,sumDifference=0.f,weight=0.f;
         bool remaining=false;
-        for(auto& grain:state.grains) {
-            if(!grain.active)continue;
+        const auto accumulate=[&](std::size_t slot) noexcept {
+            auto& grain=state.grains[slot];
+            if(!grain.active)return;
             const double offset=static_cast<double>(time)-grain.center;
-            const double u=offset/grain.width;
-            if(u>=1.){grain.active=false;continue;}
+            // Test exact sample support before reciprocal multiplication.
+            if(resamplePitch&&offset>=grain.width){grain.active=false;state.activeMask&=~(1u<<slot);return;}
+            const double u=resamplePitch?offset*grain.inverseWidth:offset/grain.width;
+            if(!resamplePitch&&u>=1.){grain.active=false;state.activeMask&=~(1u<<slot);return;}
             remaining=true;
-            if(u<=-1.)continue;
+            if(resamplePitch?offset<=-grain.width:u<=-1.)return;
             // Raised compact zero-slope window, avoiding per-sample trig.
             float w=static_cast<float>((1.-u*u)*(1.-u*u));
             if(grain.admissionInv>0.){
@@ -317,13 +332,21 @@ private:
                 if(!grain.supported&&(continuous||grain.resonanceScale!=1.f)&&
                    (time<2||position<0.||position>static_cast<double>(time-1)||
                     position<static_cast<double>(time>=Capacity-3?time-(Capacity-3):0)))
-                    continue;
+                    return;
                 const float sample=grain.cubic?readAtCubic(left,time,writeIndex,position):
                     grain.supported?readAtKnown(left,time,writeIndex,position):
                     readAt(left,time,writeIndex,position);
                 sumL+=sample*(w*grain.resonanceGain);
             }
             weight+=w;
+        };
+        if(resamplePitch){
+            // Only admitted grains, chronological slot order identical to
+            // the full scan; no inspection of the six typically empty slots.
+            for(unsigned mask=state.activeMask;mask;mask&=mask-1)
+                accumulate(std::countr_zero(mask));
+        }else{
+            for(std::size_t slot=0;slot<state.grains.size();++slot)accumulate(slot);
         }
         // Once all validated grains finish, discard the stale epoch clock.
         // The next safe sample starts a fresh phase search; no hidden tail.
@@ -343,6 +366,7 @@ private:
         float resonanceScale=1.f,resonanceGain=1.f;
         double admitted=0.,admissionInv=0.;
         bool supported=false,cubic=false;
+        double inverseWidth=1.;
     };
     struct State {
         std::array<Grain,8> grains{};
@@ -352,6 +376,9 @@ private:
         bool initialized=false,haveEpoch=false;
         std::uint64_t lastTime=0;
         double lastEpoch=0.;
+        float cachedPeriod=0.f,cachedRatio=0.f;
+        double cachedSpacing=0.;
+        unsigned activeMask=0;
     };
     // A fixed +3mV positive-peak threshold rejects quiet voiced periods and
     // asymmetric vowels, leaving holes in the high backing shifter. Select
