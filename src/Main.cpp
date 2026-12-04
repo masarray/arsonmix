@@ -1068,7 +1068,10 @@ public:
 #endif
         setIcon (approvedAppIcon());
         setResizable (true, false);
-        setResizeLimits (1100, 650, 3840, 2160);
+        // Outer logical width leaves room for three bank strips + pinned MAIN
+        // after the native grip. The approved GUI owns all compact layout.
+        constexpr int minimumOperatorWidth = 584;
+        setResizeLimits (minimumOperatorWidth, 650, 3840, 2160);
         setWantsKeyboardFocus(true);
         setContentNonOwned (&browser_, false);
         // A fixed 1650x930 initial HWND exceeds the *logical* Windows work
@@ -1078,7 +1081,7 @@ public:
         const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
         const auto available = display != nullptr
             ? display->userArea : juce::Rectangle<int> (0, 0, 1650, 930);
-        centreWithSize (juce::jlimit (1100, 1650, available.getWidth() - 24),
+        centreWithSize (juce::jlimit (minimumOperatorWidth, 1650, available.getWidth() - 24),
                         juce::jlimit (650, 930, available.getHeight() - 24));
         // Keep native main window hidden during its expensive initial WebView2
         // construction. The opaque always-on-top splash owns first paint.
