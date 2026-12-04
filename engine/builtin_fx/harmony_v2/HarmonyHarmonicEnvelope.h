@@ -108,8 +108,8 @@ public:
     }
     // Always exactly once per audio sample before processRole(). Absolute
     // clock is independent of callback partition and role activation.
-    void pushSource(float input,bool trusted,float f0) noexcept{
-        ticked_=false;
+    void pushSource(float input,bool trusted,float f0,bool liveCalibration=false) noexcept{
+        liveCalibration_=liveCalibration;ticked_=false;
         if(ar_<=0)return;
         trusted=trusted&&std::isfinite(f0)&&f0>=65&&f0<=1200;
         // F0 is a control snapshot, not audio-rate modulation. Only
@@ -132,7 +132,7 @@ public:
         source_.warm=std::min(ringSize,source_.warm+1);
         if(++hopCounter_>=hop_){
             hopCounter_=0;
-            if(source_.warm>=warm_&&source_.work==Work::idle)begin(source_,f0,tick_);
+            if(source_.warm>=requiredHistory(f0)&&source_.work==Work::idle)begin(source_,f0,tick_);
         }
         if(source_.work!=Work::idle&&advanceSpectrum(source_,true)){
             published_=source_.spectrum;
@@ -166,7 +166,7 @@ public:
             if(trusted&&tick_%Roles==i){
                 if(c.work==Work::idle&&published_.generation&&r.generation!=published_.generation&&
                     tick_-published_.tick<std::uint64_t(hop_)&&
-                    c.warm>=warm_+int(tick_-published_.tick)){
+                    c.warm>=requiredHistory(targetF0)+int(tick_-published_.tick)){
                     begin(c,targetF0,published_.tick);r.sourceF0=published_.f0;
                     r.generation=published_.generation;r.quality=quality;r.warp=warp;
                 }
@@ -202,6 +202,11 @@ public:
     float maxDb(std::size_t i)const noexcept{return roles_[i].maxDb;}
     WorkStats workStats()const noexcept{return stats_;}
 private:
+    int requiredHistory(float f0) const noexcept {
+        // Two complete periods plus anti-alias filter settling. The old
+        // fixed 40 ms warm-up discarded usable short voiced fragments.
+        return liveCalibration_?std::min(warm_,int(std::ceil(ar_*(2.f/f0+.006f)))+2):warm_;
+    }
     static int index(std::uint64_t t) noexcept{return int(t&(ringSize-1));}
     static void neutral(Role& r) noexcept{for(auto& e:r.eq)e.target=0;}
     void begin(Channel& c,float f0,std::uint64_t tick) noexcept{
@@ -303,9 +308,13 @@ private:
             for(int j=0;j<bands;++j)r.gram[b][j]=r.gram[b][j]*inv-r.means[b]*r.means[j]*inv*inv;
             r.gram[b][b]+=.04f;
         }
+        // The neutral preservation bound remains +/-3.2 dB. Explicit
+        // formant edits may use up to +/-6 dB of spectral correction;
+        // fit still requires measured harmonic support and regularization.
+        const float correctionLimit=liveCalibration_?limit+(.6907755f-limit)*std::min(1.f,3.f*std::abs(std::log2(r.warp))):limit;
         for(int sweep=0;sweep<10;++sweep)for(int b=0;b<bands;++b){
             float v=r.rhs[b];for(int j=0;j<bands;++j)if(j!=b)v-=r.gram[b][j]*z[j];
-            z[b]=std::clamp(v/r.gram[b][b],-limit,limit);
+            z[b]=std::clamp(v/r.gram[b][b],-correctionLimit,correctionLimit);
         }
         const float q=std::min(r.quality,std::clamp(quality,0.f,1.f))*std::min(1.f,r.rows/12.f);
         for(int b=0;b<bands;++b){
@@ -327,7 +336,7 @@ private:
     std::uint64_t tick_=0,generation_=0;
     int decimation_=1,decCounter_=0,warm_=0,hop_=0,hopCounter_=0;
     unsigned tickButterflies_=0;
-    bool sourceTrusted_=false,ticked_=false;
+    bool sourceTrusted_=false,ticked_=false,liveCalibration_=false;
 };
 // Single-role compatibility facade for independent acoustic oracle.
 class HarmonicEnvelope final {

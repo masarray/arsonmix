@@ -34,6 +34,7 @@ public:
     int activeBackingLookbackSamples() const noexcept {return core_.activeBackingLookbackSamples();}
     int musicalAnchor() const noexcept {return gesture_.anchor();}
     auto acousticWorkStats() const noexcept {return core_.acousticWorkStats();}
+    std::uint64_t acceptedEnvelopeFits(std::size_t role) const noexcept {return core_.acceptedEnvelopeFits(role);}
     HarmonyMeter::Frame meterFrame() const noexcept { return core_.meterFrame(); }
     std::array<float,3> voiceRatios() const noexcept { return core_.renderedRatios(); }
 

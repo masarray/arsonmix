@@ -125,6 +125,7 @@ public:
 
     HarmonyMeter::Frame meterFrame() const noexcept { return meter_.frame(); }
     auto acousticWorkStats() const noexcept {return envelope_.workStats();}
+    std::uint64_t acceptedEnvelopeFits(std::size_t role) const noexcept {return envelope_.accepted(role);}
     std::array<float,3> renderedRatios() const noexcept {return activeVoicing_.ratios;}
 
     bool prepareControls(Controls c, PreparedControls& out) const noexcept
@@ -247,7 +248,7 @@ public:
                 delayedF0>=65.f&&std::abs(delayedF0-sourceF0)<=.15f*sourceF0;
             // Invalidate the old spectral epoch on a source-timeline jump.
             // Keep accepted EQ gains releasing smoothly, never reset dry.
-            envelope_.pushSource(mono_[wetSourceIndex],sourceTrusted&&!retier,natural?sourceF0:delayedF0);
+            envelope_.pushSource(mono_[wetSourceIndex],sourceTrusted&&!retier,natural?sourceF0:delayedF0,natural);
             for (std::size_t role = 0; role < pan.size(); ++role) {
                 const float ratio = current.ratios[role];
                 const bool active = !neutralShift && (!shift || role == 0) && ratio >= .5f && ratio <= 2.f &&

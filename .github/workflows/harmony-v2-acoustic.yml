@@ -12,6 +12,7 @@ on:
       - 'scripts/harmony_v2_m3_benchmark.py'
       - 'scripts/harmony_v2_m33_quality.py'
       - 'scripts/harmony_v2_m34_quality.py'
+      - 'scripts/harmony_v2_m35_quality.py'
       - 'scripts/harmony_vocalset_qualification.py'
       - '.github/workflows/harmony-v2-acoustic.yml'
 permissions:
@@ -38,6 +39,17 @@ jobs:
         run: |
           g++ -std=c++20 -O2 -Wall -Wextra tools/harmony-v2/verify_acoustic_m2.cpp -o /tmp/harmony-m2
           python3 scripts/harmony_v2_m2_qualification.py /tmp/harmony-m2 "$RUNNER_TEMP/harmony-m2" "$(git rev-parse HEAD)"
+      - name: Check out pinned M3.4 baseline for final acoustic calibration
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: c8777278507166e4550af36508c9904e5ba70486
+          path: m34-baseline
+          persist-credentials: false
+      - name: M3.5 cold acquisition, false-lock and measured formant calibration
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -DM35_BASELINE -Im34-baseline/engine/builtin_fx/harmony_v2 tools/harmony-v2/verify_final_m35.cpp -o /tmp/m34-final
+          g++ -std=c++20 -O2 -Wall -Wextra -Werror -Iengine/builtin_fx/harmony_v2 tools/harmony-v2/verify_final_m35.cpp -o /tmp/m35-final
+          python3 scripts/harmony_v2_m35_quality.py /tmp/m34-final /tmp/m35-final "$RUNNER_TEMP/harmony-m2/evidence"
       - name: Check out pinned M2.1 baseline for paired timing
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -89,6 +101,10 @@ jobs:
         run: |
           g++ -std=c++20 -O2 -Wall -Wextra -Im33-baseline/engine/builtin_fx/harmony_v2 tools/harmony-v2/benchmark_realtime_m22.cpp -o /tmp/m33-rt
           python3 scripts/harmony_v2_m3_benchmark.py /tmp/m33-rt /tmp/m22-rt "$RUNNER_TEMP/harmony-m2/evidence/m34-vs-m33" m33 m34
+      - name: Direct M3.4 vs M3.5 renderer timing
+        run: |
+          g++ -std=c++20 -O2 -Wall -Wextra -Im34-baseline/engine/builtin_fx/harmony_v2 tools/harmony-v2/benchmark_realtime_m22.cpp -o /tmp/m34-rt
+          python3 scripts/harmony_v2_m3_benchmark.py /tmp/m34-rt /tmp/m22-rt "$RUNNER_TEMP/harmony-m2/evidence/m35-vs-m34" m34 m35
       - name: Publish acoustic evidence including failed oracle results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
