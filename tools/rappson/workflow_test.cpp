@@ -27,6 +27,14 @@ int main(){
         s[index(Param::humanize)]=101;check(!p.restore(s)&&p.capture()==unchanged);
     }
     {EditorViewModel vm(p);auto before=p.capture();vm.begin(Param::fxX0);vm.begin(Param::fxY0);vm.edit(Param::fxX0,-12);vm.edit(Param::fxY0,149);vm.end(Param::fxX0);vm.end(Param::fxY0);check(vm.canUndo()&&vm.undo()&&p.capture()==before);check(vm.replace(factoryPreset(1))&&p.capture()==factoryPreset(1));check(vm.undo()&&p.capture()==before);}
+    {EditorViewModel vm(p);const auto before=p.capture();
+        check(vm.audition(factoryPreset(1))&&vm.auditioning());
+        check(vm.audition(factoryPreset(3))&&p.capture()==factoryPreset(3));
+        vm.edit(Param::humanize,67);check(vm.cancelAudition()&&p.capture()==before&&!vm.canUndo());
+        check(vm.audition(factoryPreset(2))&&vm.commitAudition()&&vm.canUndo());
+        check(vm.undo()&&p.capture()==before);
+    }
+    {const auto before=p.capture();{EditorViewModel vm(p);vm.audition(factoryPreset(1));}check(p.capture()==before);}
     auto s=p.capture();for(unsigned i=0;i<12;++i)s[index(offset(Param::note0,i))]=0;
     check(!p.restore(s));
     std::cout<<"RappSon workflow checks: "<<checks<<", failures: "<<failures<<'\n';return failures?1:0;

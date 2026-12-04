@@ -11,7 +11,7 @@ public:
     static constexpr auto count=index(Param::count);
     using Mask=std::bitset<count>;
     explicit EditorViewModel(ParameterPort& p):port(p) { refresh(); }
-    ~EditorViewModel(){ finishAll(); }
+    ~EditorViewModel(){ finishAll();if(auditionOpen)cancelAudition(); }
     EditorViewModel(const EditorViewModel&)=delete;
     EditorViewModel& operator=(const EditorViewModel&)=delete;
     float value(Param p) const noexcept { return displayed[index(p)]; }
@@ -49,27 +49,49 @@ public:
         }
     }
     bool canRestore() const noexcept {return port.canRestore();}
+    bool auditioning() const noexcept {return auditionOpen;}
+    bool audition(const Snapshot& s) {
+        finishAll();if(!port.canRestore()||!validSnapshot(s))return false;
+        const auto prior=port.capture();
+        if(!port.restore(s))return false;
+        if(!auditionOpen)auditionBefore=prior;
+        auditionOpen=true;refresh();return true;
+    }
+    bool commitAudition(){
+        if(!auditionOpen)return false;
+        finishAll();auditionOpen=false;
+        if(auditionBefore!=port.capture())pushHistory(auditionBefore);
+        refresh();return true;
+    }
+    bool cancelAudition(){
+        if(!auditionOpen)return false;
+        finishAll();if(!port.restore(auditionBefore))return false;
+        auditionOpen=false;refresh();return true;
+    }
     Snapshot capture() const noexcept {return port.capture();}
     bool replace(const Snapshot& s) {
         finishAll();if(!port.canRestore()||!validSnapshot(s))return false;
         startHistory();if(!port.restore(s)){historyOpen=false;return false;}
         commitHistory();refresh();return true;
     }
-    bool canUndo() const noexcept {return historyCount>0;}
+    bool canUndo() const noexcept {return historyCount>0&&!auditionOpen;}
     bool undo(){
-        finishAll();if(!historyCount||!port.canRestore())return false;
+        finishAll();if(auditionOpen||!historyCount||!port.canRestore())return false;
         const auto previous=(historyNext+history.size()-1)%history.size();
         if(!port.restore(history[previous]))return false;
         historyNext=previous;--historyCount;refresh();return true;
     }
     Mask takeChanges() noexcept {const auto result=dirty;dirty.reset();return result;}
 private:
-    void startHistory(){if(port.canRestore()){before=port.capture();historyOpen=true;}}
+    void startHistory(){if(port.canRestore()&&!auditionOpen){before=port.capture();historyOpen=true;}}
     void commitHistory(){
         if(!historyOpen)return;
         historyOpen=false;
         if(before==port.capture())return;
-        history[historyNext]=before;historyNext=(historyNext+1)%history.size();
+        pushHistory(before);
+    }
+    void pushHistory(const Snapshot& s){
+        history[historyNext]=s;historyNext=(historyNext+1)%history.size();
         historyCount=std::min(historyCount+1,history.size());
     }
     void publish(Param p,float v) noexcept {
@@ -80,8 +102,8 @@ private:
     std::array<float,count> displayed{};
     Mask active,dirty,initialized;
     std::array<Snapshot,32> history{};
-    Snapshot before{};
+    Snapshot before{},auditionBefore{};
     std::size_t historyNext=0,historyCount=0;
-    bool historyOpen=false;
+    bool historyOpen=false,auditionOpen=false;
 };
 }

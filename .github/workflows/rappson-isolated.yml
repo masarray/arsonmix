@@ -48,8 +48,8 @@ jobs:
           $base = 'https://raw.githubusercontent.com/google/fonts/e860dd8502bff9c68f345ed29e82fe929038f4d6/ofl/digitalnumbers'
           Invoke-WebRequest "$base/DigitalNumbers-Regular.ttf" -OutFile (Join-Path $root 'DigitalNumbers-Regular.ttf')
           Invoke-WebRequest "$base/OFL.txt" -OutFile (Join-Path $root 'OFL.txt')
-          if ((git hash-object (Join-Path $root 'DigitalNumbers-Regular.ttf')).Trim() -ne 'd6017caef77c8df2a3e05473c7e4f1bade486f06') { throw 'FONT_HASH_MISMATCH' }
-          if ((git hash-object (Join-Path $root 'OFL.txt')).Trim() -ne '52cd964d95dd073917bf6f5f48be770310550fb0') { throw 'FONT_LICENSE_HASH_MISMATCH' }
+          if ((git hash-object --no-filters (Join-Path $root 'DigitalNumbers-Regular.ttf')).Trim() -ne 'd6017caef77c8df2a3e05473c7e4f1bade486f06') { throw 'FONT_HASH_MISMATCH' }
+          if ((git hash-object --no-filters (Join-Path $root 'OFL.txt')).Trim() -ne '52cd964d95dd073917bf6f5f48be770310550fb0') { throw 'FONT_LICENSE_HASH_MISMATCH' }
       - name: Isolated native compile and component smoke
         shell: pwsh
         run: |

@@ -144,7 +144,7 @@ public:
             if(auto* b=dynamic_cast<Button*>(c.get()))b->onClick=nullptr;
             if(auto* box=dynamic_cast<ComboBox*>(c.get()))box->onChange=nullptr;
         }
-        vm.finishAll();
+        vm.finishAll();if(vm.auditioning())vm.cancelAudition();
         bindings.clear();placements.clear();efx.clear();motion.clear();
         for(auto& c:owned)c->setLookAndFeel(nullptr);
         owned.clear();setLookAndFeel(nullptr);
@@ -215,14 +215,17 @@ private:
         auto& next=action("›",{585,9,31,24},[this]{relativePreset(1);});next.setEnabled(vm.canRestore());
         compareButton=&action("A/B",{620,9,37,24},[this]{swapBank();});compareButton->setEnabled(vm.canRestore());
         compareButton->setComponentID("preset.compare");
-        auto& save=action("SAVE",{661,9,37,24},[this]{saveMenu();});save.setEnabled(vm.canRestore()&&storage);save.setComponentID("preset.save");
+        auto& save=action("SAVE",{661,9,37,24},[this]{saveMenu();});saveButton=&save;save.setEnabled(vm.canRestore()&&storage);save.setComponentID("preset.save");
+        applyButton=&action("KEEP",{151,9,42,24},[this]{if(pad)pad->endDrag();vm.commitAudition();refresh();});applyButton->setComponentID("preset.keep");
+        cancelButton=&action("CANCEL",{195,9,46,24},[this]{if(pad)pad->endDrag();vm.cancelAudition();refresh();});cancelButton->setComponentID("preset.cancel");
+        applyButton->setVisible(false);cancelButton->setVisible(false);
         undoButton=&action("UNDO",{702,9,40,24},[this]{if(pad)pad->endDrag();vm.undo();refresh();});undoButton->setComponentID("preset.undo");
         syncPreset();
     }
     void selectPreset(int id){
         if(pad)pad->endDrag();
-        if(id>=1&&id<=5)vm.replace(factoryBank[static_cast<unsigned>(id-1)]);
-        else if(id>=6&&id<=9&&userValid[static_cast<unsigned>(id-6)])vm.replace(userBank[static_cast<unsigned>(id-6)]);
+        if(id>=1&&id<=5)vm.audition(factoryBank[static_cast<unsigned>(id-1)]);
+        else if(id>=6&&id<=9&&userValid[static_cast<unsigned>(id-6)])vm.audition(userBank[static_cast<unsigned>(id-6)]);
         refresh();syncPreset();
     }
     void relativePreset(int dir){
@@ -237,19 +240,20 @@ private:
         preset->setSelectedId(selected,dontSendNotification);
     }
     void swapBank(){
+        if(vm.auditioning())return;
         if(pad)pad->endDrag();
         vm.finishAll();const auto current=vm.capture();
         if(vm.replace(otherBank)){otherBank=current;bankB=!bankB;compareButton->setButtonText(bankB?"B":"A");refresh();}
     }
     void saveMenu(){
-        if(!storage)return;
+        if(!storage||vm.auditioning())return;
         PopupMenu menu;
         for(unsigned i=0;i<userBank.size();++i)menu.addItem(static_cast<int>(i+1),"Save to User "+String(i+1)+(userValid[i]?" (replace)":""));
         auto safe=Component::SafePointer<Editor>(this);
         menu.showMenuAsync(PopupMenu::Options().withTargetComponent(control("preset.save")),[safe](int id){if(safe&&id>=1&&id<=4)safe->saveUser(static_cast<unsigned>(id-1));});
     }
     void saveUser(unsigned i){
-        if(!storage||i>=userBank.size())return;
+        if(!storage||vm.auditioning()||i>=userBank.size())return;
         if(pad)pad->endDrag();
         vm.finishAll();auto s=soundSnapshot(vm.capture());
         if(storage->saveUser(i,s)){
@@ -335,6 +339,11 @@ private:
             syncPreset();
         }
         if(undoButton)undoButton->setEnabled(vm.canUndo());
+        const auto audition=vm.auditioning();
+        if(applyButton)applyButton->setVisible(audition);
+        if(cancelButton)cancelButton->setVisible(audition);
+        if(saveButton)saveButton->setEnabled(vm.canRestore()&&storage&&!audition);
+        if(compareButton)compareButton->setEnabled(vm.canRestore()&&!audition);
     }
     void timerCallback() override { refresh(); }
     void showMotion(bool m){if(pad)pad->endDrag();showInsertion(-1);vm.finishAll();chassis.setMotion(m);for(auto* c:efx)c->setVisible(!m);for(auto* c:motion)c->setVisible(m);efxTab.setToggleState(!m,dontSendNotification);motionTab.setToggleState(m,dontSendNotification);refresh();}
@@ -348,6 +357,7 @@ private:
     ComboBox* preset=nullptr;
     TextButton* undoButton=nullptr;
     TextButton* compareButton=nullptr;
+    TextButton *applyButton=nullptr,*cancelButton=nullptr,*saveButton=nullptr;
     FxPad* pad=nullptr;
     Label *fxTitle=nullptr,*fxXName=nullptr,*fxYName=nullptr,*fxXValue=nullptr,*fxYValue=nullptr;
     Component* insertion=nullptr;

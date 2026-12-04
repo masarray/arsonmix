@@ -74,7 +74,9 @@ int main() {
         auto* efx=dynamic_cast<juce::TextButton*>(editor.control("workspace.efx"));
         auto* undo=dynamic_cast<juce::TextButton*>(editor.control("preset.undo"));
         auto* compare=dynamic_cast<juce::TextButton*>(editor.control("preset.compare"));
-        if(!select||!power||!xy||!handle||!presets||!motion||!efx||!undo||!compare)return 10;
+        auto* keep=dynamic_cast<juce::TextButton*>(editor.control("preset.keep"));
+        auto* cancel=dynamic_cast<juce::TextButton*>(editor.control("preset.cancel"));
+        if(!select||!power||!xy||!handle||!presets||!motion||!efx||!undo||!compare||!keep||!cancel)return 10;
         select->onClick();
         if(p.read(rappson::Param::fxSelected)!=3||!power->getToggleState())return 11;
         xy->beginDrag();xy->dragTo(.72f,.33f);xy->endDrag();
@@ -86,7 +88,10 @@ int main() {
         motion->onClick();if(xy->isVisible()||!motion->getToggleState())return 15;
         efx->onClick();if(!xy->isVisible()||p.capture()!=before)return 16;
         presets->setSelectedId(2,juce::sendNotificationSync);
-        if(p.read(rappson::Param::retune)!=0||p.read(rappson::Param::humanize)!=0)return 17;
+        if(p.read(rappson::Param::retune)!=0||p.read(rappson::Param::humanize)!=0||!keep->isVisible())return 17;
+        cancel->onClick();if(p.capture()!=before||keep->isVisible())return 25;
+        presets->setSelectedId(2,juce::sendNotificationSync);keep->onClick();
+        if(p.read(rappson::Param::retune)!=0||keep->isVisible())return 26;
         compare->onClick();const auto bank=p.capture();
         compare->onClick();if(p.read(rappson::Param::retune)!=0||p.capture()==bank)return 18;
         if(!files.saveUser(0,p.capture())||!files.saveSession(p.capture()))return 19;
