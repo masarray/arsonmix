@@ -9,7 +9,18 @@ inline bool sonkuFlagshipV2Enabled() {
 struct SonKuFlagshipV2Geometry {
     static constexpr int width=900,height=537;
     static constexpr int shadowPadding(int faceHeight) noexcept {return (faceHeight*24+131)/132;}
+    // DISTANCE master 24:118 / 28:3: row width 280, rail [2,35,276,5],
+    // active [3,36,274,2], PAN [center-9,21,18,40].
+    static constexpr int faderRowX=590,faderRowWidth=280;
+    static constexpr int thumbWidth=18,thumbHeight=40,thumbRadius=thumbWidth/2;
+    static constexpr int thumbTop=21,railLeft=2,railTop=35,railWidth=276,railHeight=5;
+    static constexpr int activeLeft=3,activeTop=36,activeWidth=274,activeHeight=2;
     static constexpr int faderY(int row) noexcept {return 212+60*row;}
+    static juce::Rectangle<int> faderBounds(int rowY) noexcept {
+        // JUCE's horizontal layout insets by thumbRadius on both sides.
+        // Pad the component instead of shortening the design travel.
+        return {faderRowX+activeLeft-thumbRadius,rowY+thumbTop,activeWidth+thumbWidth,thumbHeight};
+    }
     static constexpr int rotaryX(int index) noexcept {return 85+135*index;}
 };
 class SonKuFlagshipV2Skin final {
@@ -112,16 +123,22 @@ public:
         g.setColour(sonkuColour(0x2c2520));g.fillEllipse(px-1.7f,py-1.7f,3.4f,3.4f);
     }
     void drawFader(juce::Graphics& g,int x,int y,int w,int h,float pos,juce::Slider& slider) const {
-        const float cy=y+h*.5f;
-        const auto track=juce::Rectangle<float>(float(x),cy-2.5f,float(w),5.f);
-        g.setColour(sonkuColour(0x101719));g.fillRoundedRectangle(track,2.f);
+        using G=SonKuFlagshipV2Geometry;
+        // The photographic PAN includes bottom shadow: its optical contact
+        // line sits ABOVE the image midpoint. Match owner DISTANCE, not bbox centre.
+        const float railY=y+float(G::railTop-G::thumbTop);
+        const float activeY=y+float(G::activeTop-G::thumbTop);
+        const auto track=juce::Rectangle<float>(float(x-1),railY,float(w+2),float(G::railHeight));
+        g.setColour(sonkuColour(0x0a1012));g.fillRoundedRectangle(track,2.5f);
         const float p=juce::jlimit(float(x),float(x+w),pos);
+        // Preserve native bipolar zero reference rather than changing DSP semantics
+        // to the static mockup's left-to-value sample.
         const float origin=slider.getMinimum()<0&&slider.getMaximum()>0?slider.getPositionOfValue(0):float(x);
-        g.setColour(sonkuColour(slider.isEnabled()?0x93d4d7:0x526467));
-        g.fillRoundedRectangle(juce::Rectangle<float>(juce::jmin(p,origin),cy-1.f,std::abs(p-origin),2.f),1.f);
+        g.setColour(sonkuColour(0x709b9d).withAlpha(slider.isEnabled()?.35f:.16f));
+        g.fillRoundedRectangle(juce::Rectangle<float>(juce::jmin(p,origin),activeY,std::abs(p-origin),float(G::activeHeight)),1.f);
+        const juce::Graphics::ScopedSaveState restore(g);
         g.setOpacity(slider.isEnabled()?1.f:.45f);
-        g.drawImage(thumb_,{p-9.f,cy-20.f,18.f,40.f},juce::RectanglePlacement::stretchToFit);
-        g.setOpacity(1.f);
+        g.drawImage(thumb_,{p-G::thumbRadius,y+float(h-G::thumbHeight)*.5f,float(G::thumbWidth),float(G::thumbHeight)},juce::RectanglePlacement::stretchToFit);
     }
     void drawDisplay(juce::Graphics& g,juce::Label& label) const {
         const int w=label.getWidth(),h=label.getHeight();

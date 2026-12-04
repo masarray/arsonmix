@@ -1,6 +1,6 @@
 {
-  "version": "SonKu Flagship V2",
-  "status": "design candidate; not production renderer",
+  "version": "SonKu Flagship V2.2",
+  "status": "owner DISTANCE master synchronized for all five faders; runtime qualification required",
   "authority": {
     "approvedWebviewMerge": "1d9ab9422a38e0c15b2853dde554426f99a7026c",
     "inspectedCanonical": "128dc54a5f6be7f8aa4ed67b113309c853163ca2",
@@ -46,7 +46,7 @@
       "gitBlob": "4ccc4211e22c57732a3892dc3edc2923c623ada1",
       "width": 180,
       "height": 414,
-      "role": "independent raster asset"
+      "role": "historical design reference only; superseded by owner PAN thumb"
     },
     {
       "file": "preview-large.png",
@@ -72,6 +72,14 @@
     "speaker": {
       "file": "../sonku_v12_speaker_approved.png",
       "gitBlob": "9311055a21e2fc48cb4dcc734e569337842661e6"
+    },
+    "panThumb": {
+      "file": "../sonku_v12_pan_slider.png",
+      "gitBlob": "f9f9699de7fb312b282553d138701017546775bf",
+      "width": 18,
+      "height": 40,
+      "figmaImageHash": "b210ffc209e374c62ace5ff16194ddd0a004af37",
+      "figmaMaster": "28:3"
     }
   },
   "palette": {
@@ -304,8 +312,21 @@
           5
         ],
         "thumb": [
-          13,
-          30
+          18,
+          40
+        ],
+        "thumbTop": 233,
+        "nativeComponentBounds": [
+          584,
+          233,
+          292,
+          40
+        ],
+        "activeTrack": [
+          593,
+          248,
+          274,
+          2
         ]
       },
       {
@@ -331,8 +352,21 @@
           5
         ],
         "thumb": [
-          13,
-          30
+          18,
+          40
+        ],
+        "thumbTop": 293,
+        "nativeComponentBounds": [
+          584,
+          293,
+          292,
+          40
+        ],
+        "activeTrack": [
+          593,
+          308,
+          274,
+          2
         ]
       },
       {
@@ -358,8 +392,21 @@
           5
         ],
         "thumb": [
-          13,
-          30
+          18,
+          40
+        ],
+        "thumbTop": 353,
+        "nativeComponentBounds": [
+          584,
+          353,
+          292,
+          40
+        ],
+        "activeTrack": [
+          593,
+          368,
+          274,
+          2
         ]
       },
       {
@@ -385,8 +432,21 @@
           5
         ],
         "thumb": [
-          13,
-          30
+          18,
+          40
+        ],
+        "thumbTop": 413,
+        "nativeComponentBounds": [
+          584,
+          413,
+          292,
+          40
+        ],
+        "activeTrack": [
+          593,
+          428,
+          274,
+          2
         ]
       },
       {
@@ -412,11 +472,54 @@
           5
         ],
         "thumb": [
-          13,
-          30
+          18,
+          40
+        ],
+        "thumbTop": 473,
+        "nativeComponentBounds": [
+          584,
+          473,
+          292,
+          40
+        ],
+        "activeTrack": [
+          593,
+          488,
+          274,
+          2
         ]
       }
-    ]
+    ],
+    "faderMaster": {
+      "source": "24:118 / 28:3",
+      "rowWidth": 280,
+      "rowPitch": 60,
+      "rail": [
+        2,
+        35,
+        276,
+        5
+      ],
+      "active": [
+        3,
+        36,
+        274,
+        2
+      ],
+      "activeColor": "#709b9d",
+      "activeOpacity": 0.35,
+      "thumb": [
+        18,
+        40
+      ],
+      "thumbTop": 21,
+      "travel": [
+        3,
+        277
+      ],
+      "smallScale": 0.8,
+      "nativeBipolarOrigin": "zero"
+    }
   },
   "sample": {
     "preset": "orbitStage",

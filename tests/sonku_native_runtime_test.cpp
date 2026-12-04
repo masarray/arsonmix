@@ -83,8 +83,19 @@ int main(int argc,char** argv){
             for(int i=0;i<face->getNumChildComponents();++i){
                 const auto* child=face->getChildComponent(i);
                 if(child->getComponentID()=="sonku.lcd")++lcdCount;
-                if(const auto* slider=dynamic_cast<const juce::Slider*>(child);slider&&slider->getSliderStyle()==juce::Slider::LinearHorizontal)
-                    require(slider->getHeight()==40,"PAN thumb containment");
+                if(const auto* slider=dynamic_cast<const juce::Slider*>(child);slider&&slider->getSliderStyle()==juce::Slider::LinearHorizontal){
+                    using G=SonKuFlagshipV2Geometry;
+                    require(slider->getWidth()==292&&slider->getHeight()==40,"PAN thumb containment");
+                    require(slider->getX()==584,"PAN component aligned to Figma");
+                    auto& interactive=*const_cast<juce::Slider*>(slider);
+                    const float minX=interactive.getPositionOfValue(interactive.getMinimum());
+                    const float maxX=interactive.getPositionOfValue(interactive.getMaximum());
+                    require(std::abs(minX-9.f)<.01f&&std::abs(maxX-283.f)<.01f,"PAN exact 274px travel");
+                    require(std::abs(slider->getX()+minX-593.f)<.01f&&std::abs(slider->getX()+maxX-867.f)<.01f,"PAN absolute endpoint registration");
+                    require(minX-G::thumbRadius>=0&&maxX+G::thumbRadius<=slider->getWidth(),"PAN full thumb at both endpoints");
+                    const auto mid=(interactive.getMinimum()+interactive.getMaximum())*.5;
+                    require(std::abs(interactive.getPositionOfValue(mid)-146.f)<.02f,"PAN midpoint registration");
+                }
             }
             require(lcdCount==10,"V2 native LCD routing");
         }

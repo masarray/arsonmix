@@ -232,8 +232,12 @@ print("Flagship V2 artwork, geometry and skin selection source contract PASS (no
 
 # V2.1 visual refinement: same owner-supplied PAN bytes, full thumb containment,
 # native Doto font and cached recesses. No animated blur or new timer.
-assert 'sonku_v12_pan_slider_png' in skin and '18.f,40.f' in skin
-assert 'sliders_[i].setBounds(590,y+20,280,40)' in h
+assert 'sonku_v12_pan_slider_png' in skin and 'thumbWidth=18,thumbHeight=40' in skin
+assert 'sliders_[i].setBounds(SonKuFlagshipV2Geometry::faderBounds(y))' in h
+assert 'thumbTop=21,railLeft=2,railTop=35,railWidth=276,railHeight=5' in skin
+assert 'activeLeft=3,activeTop=36,activeWidth=274,activeHeight=2' in skin
+assert 'activeWidth+thumbWidth,thumbHeight' in skin
+assert 'railTop-G::thumbTop' in skin and 'activeTop-G::thumbTop' in skin
 assert 'sonku.lcd' in h and 'Doto_ttf' in skin
 assert 'source.rescaled(132,132,juce::Graphics::highResamplingQuality)' in skin
 assert 'makeWell(82,24)' in skin and 'makeWell(70,20)' in skin

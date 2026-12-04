@@ -378,7 +378,7 @@ public:
         if(thumb_.isValid())g.drawImage(thumb_,{pos-9,cy-20,18,40},juce::RectanglePlacement::stretchToFit);
     }
     int getSliderThumbRadius(juce::Slider& slider) override {
-        return flagship_&&slider.getSliderStyle()==juce::Slider::LinearHorizontal?9:juce::LookAndFeel_V4::getSliderThumbRadius(slider);
+        return flagship_&&slider.getSliderStyle()==juce::Slider::LinearHorizontal?SonKuFlagshipV2Geometry::thumbRadius:juce::LookAndFeel_V4::getSliderThumbRadius(slider);
     }
 private:
     std::unique_ptr<SonKuFlagshipV2Skin> flagship_;
@@ -564,7 +564,7 @@ private:
             if(!visible){if(drag_==i)drag_=-1;visualActive_[i]=false;sliders_[i].getProperties().remove("sonkuVisualPosition");continue;}
             const int y=SonKuFlagshipV2Geometry::faderY(row++);
             labels_[i].setBounds(590,y,208,20);values_[i].setBounds(800,y,70,20);
-            sliders_[i].setBounds(590,y+20,280,40);
+            sliders_[i].setBounds(SonKuFlagshipV2Geometry::faderBounds(y));
         }
     }
     void buildFlagshipChassis(){
