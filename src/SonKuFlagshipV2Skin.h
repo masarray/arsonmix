@@ -15,8 +15,9 @@ struct SonKuFlagshipV2Geometry {
     static constexpr int thumbWidth=18,thumbHeight=40,thumbRadius=thumbWidth/2;
     static constexpr int thumbTop=23,railLeft=2,railTop=33,railWidth=276,railHeight=9;
     static constexpr int activeLeft=3,activeWidth=274,activeHeight=2;
-    static constexpr float activeTop=36.5f,baselineTop=37.f,baselineHeight=1.f;
+    static constexpr float activeTop=36.5f;
     static constexpr int transportFaceHeight=40,roomFaceHeight=35;
+    static constexpr int headerIconButtonSize=26;
     static constexpr int faderY(int row) noexcept {return 212+60*row;}
     static juce::Rectangle<int> faderBounds(int rowY) noexcept {
         // JUCE's horizontal layout insets by thumbRadius on both sides.
@@ -122,10 +123,16 @@ public:
         const auto cx=r.getCentreX(),cy=r.getCentreY();
         const auto ink=sonkuColour(!enabled?0x697981:close&&(hover||down)?0xffb0aa:power&&selected?0x9af5ed:0xbdcbd2);
         g.setColour(ink);
-        if(power){juce::Path ring;ring.addCentredArc(cx,cy+.5f,5.5f,5.5f,0.f,.63f,juce::MathConstants<float>::twoPi-.63f,true);
-            g.strokePath(ring,juce::PathStrokeType(1.7f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
-            g.drawLine(cx,cy-7.5f,cx,cy-1.f,1.7f);
-        }else{g.drawLine(cx-4.5f,cy-4.5f,cx+4.5f,cy+4.5f,1.6f);g.drawLine(cx+4.5f,cy-4.5f,cx-4.5f,cy+4.5f,1.6f);}
+        // Shared 16px optical icon box; real paths, identical round 1.7px stroke.
+        juce::Path icon;
+        if(power){
+            icon.addCentredArc(cx,cy+.5f,5.5f,5.5f,0.f,.63f,juce::MathConstants<float>::twoPi-.63f,true);
+            icon.startNewSubPath(cx,cy-7.5f);icon.lineTo(cx,cy-1.f);
+        }else{
+            icon.startNewSubPath(cx-5.5f,cy-5.5f);icon.lineTo(cx+5.5f,cy+5.5f);
+            icon.startNewSubPath(cx+5.5f,cy-5.5f);icon.lineTo(cx-5.5f,cy+5.5f);
+        }
+        g.strokePath(icon,juce::PathStrokeType(1.7f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
     }
     static void drawHeaderButtonText(juce::Graphics& g,juce::TextButton& b) {
         if(b.getComponentID()!="sonku.size")return;
@@ -154,10 +161,10 @@ public:
             juce::Path arc;arc.addCentredArc(cx,cy,radius,radius,0.f,juce::jmin(origin,angle),juce::jmax(origin,angle),true);
             if(s.isEnabled()){
                 // Bounded layered strokes, no realtime blur, shadow allocation or animation timer.
-                g.setColour(sonkuColour(0x63d5ee).withAlpha(.16f));g.strokePath(arc,stroke(8.f));
-                g.setColour(sonkuColour(0x54bfda).withAlpha(.44f));g.strokePath(arc,stroke(5.5f));
+                g.setColour(sonkuColour(0x63d5ee).withAlpha(.28f));g.strokePath(arc,stroke(8.f));
+                g.setColour(sonkuColour(0x54bfda).withAlpha(.62f));g.strokePath(arc,stroke(5.5f));
                 g.setColour(sonkuColour(0x9fe9f1));g.strokePath(arc,stroke(3.2f));
-                g.setColour(sonkuColour(0xe0fbff).withAlpha(.65f));g.strokePath(arc,stroke(1.1f));
+                g.setColour(sonkuColour(0xe0fbff).withAlpha(.85f));g.strokePath(arc,stroke(1.1f));
             }else{g.setColour(sonkuColour(0x4b6569));g.strokePath(arc,stroke(3.2f));}
         }
         const float diameter=juce::jmin(66.f,radius*1.80f);
@@ -188,9 +195,8 @@ public:
             sonkuColour(0x151a1b),0.f,cavity.getBottom(),false);
         hole.addColour(.55,sonkuColour(0x090c0e));
         g.setGradientFill(hole);g.fillRoundedRectangle(cavity,2.f);
-        // All rails have the same slim guide even at zero/minimum.
-        g.setColour(sonkuColour(0x78bfce).withAlpha(slider.isEnabled()?.46f:.16f));
-        g.fillRoundedRectangle(float(x),y+G::baselineTop-G::thumbTop,float(w),G::baselineHeight,.5f);
+        // Owner's updated mockup: keep the inactive slot genuinely black.
+        // Only the value-bearing segment emits light; preserve bipolar zero semantics.
         const float p=juce::jlimit(float(x),float(x+w),pos);
         // Preserve native bipolar zero reference rather than changing DSP semantics
         // to the static mockup's left-to-value sample.

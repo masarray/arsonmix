@@ -583,7 +583,8 @@ private:
         stage_.setBounds(20,76,540,304);
         preset_.setBounds(242,8,228,26);status_.setBounds(474,8,132,26);channel_.setBounds(608,8,94,26);
         small_.setBounds(704,6,54,30);large_.setBounds(760,6,54,30);
-        powerButton_.setBounds(823,8,26,26);closeButton_.setBounds(856,8,27,26);
+        constexpr int iconSize=SonKuFlagshipV2Geometry::headerIconButtonSize;
+        powerButton_.setBounds(823,8,iconSize,iconSize);closeButton_.setBounds(856,8,iconSize,iconSize);
         az_.setBounds(367,48,69,22);screenState_.setBounds(455,48,105,22);
         key(motion_,577,74,151,SonKuFlagshipV2Geometry::transportFaceHeight);key(direction_,731,74,151,SonKuFlagshipV2Geometry::transportFaceHeight);
         space_.setBounds(590,128,120,26);roomSize_.setBounds(766,130,104,24);
@@ -608,7 +609,7 @@ private:
         g.setGradientFill(juce::ColourGradient(sonkuColour(0x20282e),0,0,sonkuColour(0x141a20),0,43,false));g.fillRect(0,0,900,43);
         g.setColour(sonkuColour(0x42555c));g.fillRect(0,42,900,1);
         g.setColour(sonkuColour(0x535b5c));g.drawRect(0,0,900,537,1);
-        g.setColour(sonkuColour(0xcbd8df));g.setFont(SonKuFlagshipV2Skin::headerFont(13.f));
+        g.setColour(sonkuColour(0xcbd8df));g.setFont(SonKuFlagshipV2Skin::headerFont(13.f).italicised());
         g.drawText("ArSonMix",14,7,76,27,juce::Justification::centredLeft);
         g.setColour(sonkuColour(0x50616b));g.fillRect(93,12,1,18);
         g.setColour(sonkuColour(0xe7eef0));g.setFont(SonKuFlagshipV2Skin::headerFont(17.f));

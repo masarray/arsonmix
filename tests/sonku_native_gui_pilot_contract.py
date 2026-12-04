@@ -252,7 +252,7 @@ assert 'doto_->getName()!="Doto Black"' in skin
 
 # V2.3 owner visual refinements; keep the approved Doto and knob paint unchanged.
 assert 'getSliderLayout(juce::Slider& slider)' in h and 's.setLookAndFeel(&look_)' in h
-assert '0x78bfce' in skin and '0xa5e8f4' in skin
+assert '0xa5e8f4' in skin
 assert 'cy=h*.5f;' in skin and 'left)+10,0,textW,h' in skin
 assert 'drawHeaderSurface' in skin and 'drawHeaderCombo' in skin
 assert 'ARMixReverbInter::InterRegular_ttf' in skin
@@ -265,8 +265,18 @@ assert 'transportFaceHeight=40,roomFaceHeight=35' in skin
 assert 'key(motion_,577,74,151,SonKuFlagshipV2Geometry::transportFaceHeight)' in h
 assert 'key(rooms_[i],587+72*i,159,70,SonKuFlagshipV2Geometry::roomFaceHeight)' in h
 assert 'track.reduced(1.f)' in skin and '0x030506' in skin and '0xa2aaa7' in skin
-assert 'activeTop=36.5f,baselineTop=37.f,baselineHeight=1.f' in skin
+assert 'activeTop=36.5f' in skin
 assert 74+40+math.ceil(40*24/132)<=123
 assert 159+35+math.ceil(35*24/132)<212
 assert 23<=33 and 33+9<=23+40
 print("V2.4 machined slot and photographic face geometry source guard PASS")
+
+# V2.5 owner refinement: four existing arc passes, no new blur, same icon footprint.
+assert '0x63d5ee).withAlpha(.28f)' in skin and '0x54bfda).withAlpha(.62f)' in skin
+assert '0xe0fbff).withAlpha(.85f)' in skin
+assert 'icon.startNewSubPath(cx-5.5f,cy-5.5f)' in skin
+assert 'g.strokePath(icon,juce::PathStrokeType(1.7f' in skin
+assert 'headerIconButtonSize=26' in skin and 'closeButton_.setBounds(856,8,iconSize,iconSize)' in h
+assert 'baselineTop' not in skin and '0x78bfce' not in skin
+assert 'headerFont(13.f).italicised()' in h
+print("V2.5 bounded LED arc and vector header icon source guard PASS")

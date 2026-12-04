@@ -1,6 +1,6 @@
 {
-  "version": "SonKu Flagship V2.4",
-  "status": "machined slots, larger photographic key faces, bright binaural caption; runtime qualification pending",
+  "version": "SonKu Flagship V2.5",
+  "status": "owner edits reconciled; bounded LED arc and matching vector header icons; runtime qualification pending",
   "authority": {
     "approvedWebviewMerge": "1d9ab9422a38e0c15b2853dde554426f99a7026c",
     "inspectedCanonical": "128dc54a5f6be7f8aa4ed67b113309c853163ca2",
@@ -108,7 +108,8 @@
       13,
       18
     ],
-    "header": "Inter Regular (shared embedded native font)"
+    "header": "Inter Regular (shared embedded native font)",
+    "brand": "Inter italic"
   },
   "geometry": {
     "header": [
@@ -144,7 +145,7 @@
     "close": [
       856,
       8,
-      27,
+      26,
       26
     ],
     "stage": [
@@ -528,24 +529,52 @@
       ],
       "smallScale": 0.8,
       "nativeBipolarOrigin": "zero",
-      "baseline": {
-        "color": "#78bfce",
-        "opacity": 0.46,
-        "top": 37,
-        "height": 1
-      },
       "slot": {
         "cavityTop": "#030506",
         "cavityBottom": "#151a1b",
         "lipTop": "#151a1b",
         "lipBottom": "#a2aaa7",
         "inset": 1
-      }
+      },
+      "inactive": "black cavity; active segment only"
     },
     "keyShadow": {
       "transport": 8,
       "room": 7
-    }
+    },
+    "headerIcon": {
+      "viewBox": [
+        0,
+        0,
+        16,
+        16
+      ],
+      "stroke": 1.7,
+      "cap": "round",
+      "closePath": "M2.5 2.5 L13.5 13.5 M13.5 2.5 L2.5 13.5"
+    },
+    "arcGlow": [
+      {
+        "width": 8,
+        "color": "#63d5ee",
+        "opacity": 0.28
+      },
+      {
+        "width": 5.5,
+        "color": "#54bfda",
+        "opacity": 0.62
+      },
+      {
+        "width": 3.2,
+        "color": "#9fe9f1",
+        "opacity": 1
+      },
+      {
+        "width": 1.1,
+        "color": "#e0fbff",
+        "opacity": 0.85
+      }
+    ]
   },
   "sample": {
     "preset": "orbitStage",

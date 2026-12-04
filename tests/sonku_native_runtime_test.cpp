@@ -114,6 +114,10 @@ int main(int argc,char** argv){
             require(transportCount==2&&roomCount==4,"all six photographic keys sized");
             require(SonKuFlagshipV2Skin::headerFont(11.f).getTypefaceName().startsWithIgnoreCase("Inter"),"embedded Inter header font");
             require(button(*face,"SMALL").getHeight()==30&&button(*face,"LARGE").getHeight()==30,"header face geometry");
+            const auto& powerKey=button(*face,"ON");
+            const auto& closeKey=button(*face,"Close");
+            require(powerKey.getWidth()==26&&powerKey.getHeight()==26&&closeKey.getWidth()==26&&closeKey.getHeight()==26,"equal vector icon button bounds");
+            require(powerKey.getY()==closeKey.getY()&&powerKey.getX()==823&&closeKey.getX()==856,"vector icon header alignment");
         }
         snapshot(*face,dir,"large");
         // All nine real JUCE controls use accepted readback and their actual callback.
