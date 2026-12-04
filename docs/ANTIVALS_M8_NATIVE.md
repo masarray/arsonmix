@@ -1,0 +1,6 @@
+# M8 AntiVals native opt-in integration
+- Source pin 57d9301662b1b6a92826b2443d97381df7ea7dcb (canonical DSP derived unchanged from ddbeb52; shared Win32 editor backend extraction).
+- Native catalog identity armix.builtin.antivals.v1; direct AudioProcessor, no VST3 loading. Existing native factory / lease / restore contract.
+- Build switch ARMIX_NATIVE_ANTIVALS_CANDIDATE defaults OFF. Provide exact ANTIVALS_ROOT git checkout and ANTIVALS_UI_DIR generated with original AntiVals tools. Windows x64. No embedded source duplication, no new license grant or public packaging.
+- Manual scale, native GUI, A/B, preset files, reference audition, real telemetry, fixed 8ms latency. Canonical VST3 parameters and engine are retained. Music ChannelId routing, MIDI, instance-link service and complete operator/physical qualification are still separate gates; not falsely exposed as available. Internal AntiVals bypass and rack bypass independent, with existing host alignment.
+- Build root with existing JUCE/WebView2 prerequisites plus -DARMIX_NATIVE_ANTIVALS_CANDIDATE=ON -DANTIVALS_ROOT=<exact checkout> -DANTIVALS_UI_DIR=<generated atlas directory>. Standalone probe tests actual core PCM parity, HWND lifecycle, state validation and actual native FxInstance bypass PDC. No merge or release.

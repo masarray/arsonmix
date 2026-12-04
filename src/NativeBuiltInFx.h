@@ -10,6 +10,9 @@
 #include "../engine/builtin_fx/AntiNoizProcessor.h"
 #include "../engine/builtin_fx/GraphicEq31Processor.h"
 #include "../engine/builtin_fx/ChannelHarmonyProcessor.h"
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+#include "../engine/builtin_fx/AntiValsProcessor.h"
+#endif
 #include "../engine/builtin_fx/VocalThrowProcessor.h"
 #include "../engine/builtin_fx/vocal_delay/JuceVocalDelayProcessor.h"
 #include "../engine/builtin_fx/VocalReverbProcessor.h"
@@ -157,6 +160,13 @@ inline constexpr std::array nativeBuiltInFx{
         "NATIVE_AN_UNSUPPORTED_AUDIO_FORMAT","NATIVE_AN_PREPARE_OR_PDC_REJECTED",
         "NATIVE_AN_PREPARE_EXCEPTION","Saved Anti Noiz state rejected; graph unchanged",
         prepareNativeBuiltInFx<AntiNoizProcessor>},
+#if defined(ARMIX_NATIVE_ANTIVALS_CANDIDATE)
+    NativeBuiltInFx{AntiValsProcessor::catalogIdentity,"AntiVals","Utility",true,44100.,96000.,
+        "NATIVE_AV_HOST_UNAVAILABLE","NATIVE_AV_DEVICE_CHANGED",
+        "NATIVE_AV_UNSUPPORTED_AUDIO_FORMAT","NATIVE_AV_PREPARE_REJECTED",
+        "NATIVE_AV_PREPARE_EXCEPTION","Saved AntiVals state rejected; graph unchanged",
+        prepareNativeBuiltInFx<AntiValsProcessor>},
+#endif
     NativeBuiltInFx{ChannelHarmonyProcessor::catalogIdentity,"Harmonice","Utility",true,32000.,192000.,
         "NATIVE_HARMONY_HOST_UNAVAILABLE","NATIVE_HARMONY_DEVICE_CHANGED",
         "NATIVE_HARMONY_UNSUPPORTED_AUDIO_FORMAT","NATIVE_HARMONY_PREPARE_OR_PDC_REJECTED",

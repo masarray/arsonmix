@@ -1,0 +1,52 @@
+name: M8 AntiVals direct native integration
+on:
+  push:
+    branches: ['dev/m8-antivals-native']
+permissions:
+  contents: read
+jobs:
+  native-probe:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: masarray/antivals
+          ref: 57d9301662b1b6a92826b2443d97381df7ea7dcb
+          path: av-source
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: juce-source
+          persist-credentials: false
+      - name: Generate original AntiVals native UI atlas
+        shell: pwsh
+        run: |
+          npm install --prefix av-assets --no-save --ignore-scripts @resvg/resvg-js@2.6.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python av-source/tools/build_ui_assets.py av-source/assets/ui/AntiVals-ui.svg av-ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node av-source/tools/rasterize_ui.cjs av-ui av-assets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure isolated native JUCE probe, no VST3 SDK
+        run: cmake -S tests/antivals_native -B build-av-native -A x64 "-DJUCE_ROOT=$PWD/juce-source" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+      - run: cmake --build build-av-native --config Release --target ARMixAntiValsNativeProbe --parallel 2
+      - name: Actual core parity, canonical editor, state, native lease PDC
+        shell: pwsh
+        run: |
+          $exe = @(Get-ChildItem build-av-native -Recurse -Filter ARMixAntiValsNativeProbe.exe)
+          if ($exe.Count -ne 1) { throw 'native probe missing' }
+          & $exe[0].FullName | Tee-Object -FilePath native-evidence.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (@(Select-String -Path native-evidence.txt -Pattern 'M8_NATIVE PASS').Count -ne 3) { throw 'qualification incomplete' }
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: M8-AntiVals-Native-Evidence
+          path: native-evidence.txt
+          if-no-files-found: error
+          retention-days: 14
