@@ -180,6 +180,12 @@ public:
         return ready()&&!faulted()?admission_.capture():0;
     }
     bool armed() const noexcept {return captureProducerTicket()!=0;}
+    bool playbackObserved(Ticket ticket) const noexcept {
+        if(!ticketValid(ticket))return false;
+        const auto s=bridge_.status();
+        return secondaryOutputRenderedPcm(s.pushedFrames,s.renderedFrames,
+            s.primingFrames,s.underflowFrames)&&ticketValid(ticket);
+    }
     void publish(Ticket ticket,const float* left,const float* right,int frames) noexcept {
         if(!ticket||frames<=0)return;
         publishers_.fetch_add(1);

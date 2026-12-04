@@ -138,8 +138,12 @@ test('cold MON resumes saved playback intent only after verified restored MAIN',
  assert.match(s,/!engine_\.hasBoundMixerRoute\(\)/);
  assert.match(s,/current.selection.id!=wanted.id/);
  assert.match(s,/engine_\.connectSecondaryOutput\(wanted.name,wanted.id\)/);
- assert.match(s,/resume=wanted\.autoResume&&!operatorOutputMuted_/);
- assert.match(s,/if\(resume&&!engine_\.isMonitorEnabled\(\)\)return/);
+ assert.match(s,/coldMonitorAction\(wanted\.autoResume,operatorOutputMuted_,\s*engine_\.isMonitorEnabled\(\),engine_\.verifiedMainPlaybackObserved\(\)\)/);
+ assert.match(s,/if\(action==ColdMonitorAction::wait\)return/);
+ assert.match(s,/attempt\.poll\(engine_\.secondaryPlaybackTicket\(\),engine_\.dryRoutingLabEpoch\(\),/);
+ assert.match(s,/engine_\.secondaryPlaybackObserved\(attempt.ticket\)/);
+ assert.match(s,/receipt==ColdMonitorReceipt::playing[\s\S]*?SECONDARY_STARTUP_RESUMED/);
+ assert.match(s,/startupSecondaryAttempt_=armix::device::ColdMonitorAttempt/);
  assert.match(s,/resume\?engine_\.enableSecondaryOutput\(wanted.name,wanted.id\)/);
  assert.doesNotMatch(s,/setMonitorEnabled/);
  assert.match(s,/generation!=startupSecondaryRetry_\.generation\(\)/);

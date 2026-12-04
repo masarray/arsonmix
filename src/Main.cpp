@@ -4514,7 +4514,7 @@ private:
                 !bool(live.getProperty("secondaryOutputFault",false));
             obj->setProperty("secondaryOutputFault",live.getProperty("secondaryOutputFault",false));
             obj->setProperty("secondaryOutputName",live.getProperty("secondaryOutputName",""));
-            obj->setProperty("secondaryOutputRecovering",secondaryRecoveryPending());
+            obj->setProperty("secondaryOutputRecovering",secondaryRecoveryPending()||startupMonitorRetryVisible());
             obj->setProperty("secondaryOutputRecoveryName",secondaryRecoveryName());
             obj->setProperty("secondaryMainReady",streamReady);
             obj->setProperty("secondaryMainEndpoint",streamReady?
@@ -6958,6 +6958,7 @@ private:
     std::uint64_t secondaryPreferenceRetryAt_=0;
     bool startupSecondaryPending_=true;
     armix::device::AudioContinuityRetry startupSecondaryRetry_;
+    std::optional<armix::device::ColdMonitorAttempt> startupSecondaryAttempt_;
     juce::File secondaryPreferenceFile() const {
         return machineSettingsDirectory().getChildFile("secondary-output.json");
     }
@@ -7028,6 +7029,7 @@ private:
     }
     void cancelStartupSecondaryPreparation() noexcept {
         startupSecondaryPending_=false;
+        startupSecondaryAttempt_.reset();
         startupSecondaryRetry_.cancel();
     }
     // One bounded discovery flight for both output surfaces. Worker owns
@@ -7112,14 +7114,51 @@ private:
            pendingRetainedFxCapture_||retainedOfflineFxActive_||directCallbackStalled_||
            automaticDriverLifecycleBlocked()||pendingSecondaryStop_||engine_.hasPendingDirectRestore()||!engine_.secondaryResumeReady()||
            !engine_.hasBoundMixerRoute())return;
-        if(engine_.secondaryArmed()) {cancelStartupSecondaryPreparation();return;}
         const auto wanted=*secondaryPreference_;
-        const bool resume=wanted.autoResume&&!operatorOutputMuted_;
-        if(resume&&!engine_.isMonitorEnabled())return;
-        if(engine_.secondarySelectedEndpointId()==wanted.id&&!resume) {
+        using armix::device::ColdMonitorAction;
+        using armix::device::ColdMonitorReceipt;
+        const auto action=armix::device::coldMonitorAction(wanted.autoResume,operatorOutputMuted_,
+            engine_.isMonitorEnabled(),engine_.verifiedMainPlaybackObserved());
+        if(action==ColdMonitorAction::wait)return; // preserve saved playback intent
+        const bool resume=action==ColdMonitorAction::resume;
+        const auto now=monotonicMilliseconds();
+        if(startupSecondaryAttempt_) {
+            const auto& attempt=*startupSecondaryAttempt_;
+            const auto receipt=attempt.poll(engine_.secondaryPlaybackTicket(),engine_.dryRoutingLabEpoch(),
+                now,engine_.secondaryPlaybackObserved(attempt.ticket));
+            if(receipt==ColdMonitorReceipt::waiting)return;
+            if(receipt==ColdMonitorReceipt::playing) {
+                // Hand off while this ticket still exists, not on a later
+                // timer tick after a cold WASAPI fault may have revoked it.
+                if(engine_.devices().getCurrentAudioDeviceType()=="ASIO") {
+                    const auto intent=engine_.captureSecondaryResumeIntent();
+                    if(!intent)return;
+                    secondaryContinuity_=SecondaryContinuity{*intent,attempt.epoch,engine_.outputArmRevision()};
+                }
+                if(engine_.secondaryPlaybackTicket()!=attempt.ticket)return;
+                diagnostics_.record("SECONDARY_STARTUP_RESUMED","Verified saved MON delivered PCM");
+                cancelStartupSecondaryPreparation();
+                return;
+            }
+            if(receipt==ColdMonitorReceipt::superseded) {
+                cancelStartupSecondaryPreparation();
+                return;
+            }
+            // A failed cold attempt owns only the independent MON endpoint.
+            // Do not stop/reset MAIN, reopen a replacement endpoint, or erase
+            // saved intent. Retry the same exact identity with existing backoff.
+            auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::secondaryOutput);
+            if(!lease)return;
+            startupSecondaryAttempt_.reset();
+            engine_.disconnectSecondaryOutput();
+            startupSecondaryRetry_.failed(now);
+            if(startupSecondaryRetry_.attempts()==1)
+                diagnostics_.record("SECONDARY_STARTUP_WAITING","MON did not receive PCM; retrying saved endpoint");
+            return;
+        }
+        if(engine_.secondaryArmed()||(engine_.secondarySelectedEndpointId()==wanted.id&&!resume)) {
             cancelStartupSecondaryPreparation();return;
         }
-        const auto now=monotonicMilliseconds();
         startupSecondaryRetry_.fault(now);
         if(!startupSecondaryRetry_.due(now))return;
         auto lease=deviceApply_.tryBegin(armix::device::NativeDeviceApplyCoordinator::Purpose::secondaryOutput);
@@ -7135,18 +7174,29 @@ private:
         if(generation!=startupSecondaryRetry_.generation())return;
         const auto error=current.ok()?(resume?engine_.enableSecondaryOutput(wanted.name,wanted.id):
             engine_.connectSecondaryOutput(wanted.name,wanted.id)):current.error;
-        if(generation!=startupSecondaryRetry_.generation()||pendingSecondaryStop_||
-           epoch!=engine_.dryRoutingLabEpoch()||revision!=engine_.outputArmRevision()||
-           (resume&&(operatorOutputMuted_||!engine_.isMonitorEnabled()))) {
+        if(generation!=startupSecondaryRetry_.generation()||pendingSecondaryStop_) {
             engine_.disconnectSecondaryOutput();
             cancelStartupSecondaryPreparation();
             return;
         }
-        if(error.isEmpty()&&engine_.secondaryArmed()==resume&&engine_.secondarySelectedEndpointId()==wanted.id) {
-            diagnostics_.record(resume?"SECONDARY_STARTUP_RESUMED":"SECONDARY_STARTUP_PREPARED",
-                resume?"Verified saved MON enabled":"Verified MON connected; output remains disarmed");
-            cancelStartupSecondaryPreparation();
+        if(epoch!=engine_.dryRoutingLabEpoch()||revision!=engine_.outputArmRevision()||
+           (resume&&(operatorOutputMuted_||!engine_.isMonitorEnabled()))) {
+            engine_.disconnectSecondaryOutput();
+            startupSecondaryRetry_.failed(now); // same saved intent, new preflight
             return;
+        }
+        if(error.isEmpty()&&engine_.secondarySelectedEndpointId()==wanted.id) {
+            if(resume) {
+                if(const auto ticket=engine_.secondaryPlaybackTicket()) {
+                    startupSecondaryAttempt_=armix::device::ColdMonitorAttempt{
+                        ticket,epoch,static_cast<std::uint64_t>(monotonicMilliseconds()+5000)};
+                    return;
+                }
+            } else if(!engine_.secondaryArmed()) {
+                diagnostics_.record("SECONDARY_STARTUP_PREPARED","Verified MON connected; output remains disarmed");
+                cancelStartupSecondaryPreparation();
+                return;
+            }
         }
         if(error.isEmpty())engine_.disconnectSecondaryOutput();
         startupSecondaryRetry_.failed(now);
@@ -7172,8 +7222,13 @@ private:
     bool secondaryRecoveryPending() const noexcept {
         return pendingVendorStream_.has_value()||secondaryRetry_.pending();
     }
+    bool startupMonitorRetryVisible() const noexcept {
+        return startupSecondaryPending_&&startupSecondaryRetry_.attempts()>0&&
+            secondaryPreference_&&secondaryPreference_->autoResume;
+    }
     juce::String secondaryRecoveryName() const {
         if(pendingVendorStream_)return pendingVendorStream_->intent.name;
+        if(startupMonitorRetryVisible())return secondaryPreference_->name;
         return secondaryRetry_.pending()&&secondaryContinuity_?secondaryContinuity_->intent.name:juce::String{};
     }
     // CONTROL thread: one continuity owner for ordinary native mixer
@@ -7420,7 +7475,8 @@ private:
         return {};
     }
     void serviceSecondaryContinuity() {
-        if(pendingVendorStream_||deviceApply_.busy())return; // existing transaction owns recovery
+        if(pendingVendorStream_||deviceApply_.busy()||startupSecondaryRetry_.pending())
+            return; // cold-start attempt or another transaction owns the endpoint
         const auto epoch=engine_.dryRoutingLabEpoch(),revision=engine_.outputArmRevision();
         if(engine_.secondaryArmed()) {
             if(!secondaryContinuity_||secondaryContinuity_->epoch!=epoch||
@@ -18269,7 +18325,7 @@ private:
         const double statusStart = timing ? juce::Time::getMillisecondCounterHiRes() : 0.0;
         auto state = engine_.status();
         if(auto* streamState=state.getDynamicObject()) {
-            streamState->setProperty("secondaryOutputRecovering",secondaryRecoveryPending());
+            streamState->setProperty("secondaryOutputRecovering",secondaryRecoveryPending()||startupMonitorRetryVisible());
             streamState->setProperty("secondaryOutputRecoveryName",secondaryRecoveryName());
         }
         if (timing)
