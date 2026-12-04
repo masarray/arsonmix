@@ -127,7 +127,7 @@ public:
     {
         publishVisual(0,{},0);
         bypassed_=false;
-        ready_ = renderer_.prepare(rate);
+        ready_ = renderer_.prepare(rate,separateSum_);
         if (ready_) {
             setRateAndBufferSizeDetails(rate,frames);
             controlsApplied_=false;
@@ -160,7 +160,7 @@ public:
     void getStateInformation(juce::MemoryBlock& data) override
     {
         juce::MemoryOutputStream stream(data,false);
-        stream.writeInt(0x32563248); // H2 state, appended mode
+        stream.writeInt(separateSum_?0x33563248:0x34563248); // H3 live, H4 aligned compatibility
         for (const auto* p : parameters_)
             stream.writeFloat(p->get());
     }
@@ -175,10 +175,20 @@ public:
         juce::MemoryInputStream stream(data,static_cast<std::size_t>(bytes),false);
         const auto magic=stream.readInt();
         const bool legacy=magic==0x31563248&&bytes==int(4+4*legacyParameterCount);
-        if(!legacy&&!(magic==0x32563248&&bytes==int(4+4*specs_.size())))return false;
+        const bool full=bytes==int(4+4*specs_.size());
+        const bool h2=magic==0x32563248&&full,h3=magic==0x33563248&&full,h4=magic==0x34563248&&full;
+        if(!legacy&&!h2&&!h3&&!h4)return false;
         ParameterValues state{}; // legacy mode by construction
         for(std::size_t i=0;i<(legacy?legacyParameterCount:state.size());++i)state[i]=stream.readFloat();
-        return applyValues(state);
+        if(!validValues(state))return false;
+        // H2 Harmony migrates to live lead. H1/H2 Legacy and H2 Shift
+        // retain aligned PCM. H3/H4 persist immutable topology even if
+        // the user subsequently changes mode. Restore is CONTROL only.
+        const bool live=h3||(h2&&state[modeIndex]==float(Mode::harmony));
+        const bool changed=live!=separateSum_;separateSum_=live;
+        if(!applyValues(state))return false;
+        if(changed&&ready_)prepareToPlay(getSampleRate(),getBlockSize());
+        return true;
     }
 
 private:
@@ -228,6 +238,7 @@ private:
     std::optional<ParameterValues> comparisonOther_;
     bool comparisonB_=false;
     bool ready_ = false,published_=false,bypassed_=false,controlsApplied_=false;
+    bool separateSum_=true;
 };
 }
 #if defined(ARMIX_HARMONY_V2_NATIVE_EDITOR)

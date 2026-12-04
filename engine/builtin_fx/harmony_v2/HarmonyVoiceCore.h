@@ -85,10 +85,11 @@ class HarmonyVoiceCore {
 public:
     static constexpr std::size_t capacity = 16384;
 
-    bool prepare(double sampleRate) noexcept
+    bool prepare(double sampleRate,bool separateSum=false) noexcept
     {
         rate_ = std::isfinite(sampleRate) && sampleRate >= 32000. && sampleRate <= 192000.
               ? sampleRate : 0.;
+        separateSum_=separateSum;
         delay_ = static_cast<std::size_t>(std::lround(rate_ * .040));
         smoothing_ = rate_ > 0. ? float(-std::expm1(-1. / (rate_ * .008))) : 0.f;
         time_ = 0;
@@ -114,7 +115,8 @@ public:
         return rate_ > 0.;
     }
 
-    int latencySamples() const noexcept { return static_cast<int>(delay_); }
+    int latencySamples() const noexcept {return separateSum_?0:static_cast<int>(delay_);}
+    int backingLookbackSamples() const noexcept {return static_cast<int>(delay_);}
 
     HarmonyMeter::Frame meterFrame() const noexcept { return meter_.frame(); }
     auto acousticWorkStats() const noexcept {return envelope_.workStats();}
@@ -183,7 +185,8 @@ public:
                 if((write&31u)==0u)pitchHistory_[write/32]=detector->hz();
             }
             const auto dry = (write + capacity - delay_) & (capacity - 1);
-            meter_.observe(0,std::max(std::abs(dryLeft_[dry]),std::abs(dryRight_[dry])));
+            const auto lead=separateSum_?write:dry;
+            meter_.observe(0,std::max(std::abs(dryLeft_[lead]),std::abs(dryRight_[lead])));
             if (activeControls_.values.mode != controls.values.mode) {
                 transition_ = std::max(0.f, transition_ - transitionStep_);
                 if (transition_ == 0.f) {
@@ -269,8 +272,8 @@ public:
             // Shift has a single unity-gain wet voice. Missing/unvoiced grain
             // support crossfades to aligned stereo dry instead of silence.
             if (shift) {
-                sum[0] += dryLeft_[dry] * (1.f-shiftCoverage);
-                sum[1] += dryRight_[dry] * (1.f-shiftCoverage);
+                sum[0] += dryLeft_[lead] * (1.f-shiftCoverage);
+                sum[1] += dryRight_[lead] * (1.f-shiftCoverage);
                 meter_.observe(1,std::max(std::abs(sum[0]),std::abs(sum[1])));
             }
             const bool legacy=cfg.values.mode==Mode::legacy;
@@ -284,8 +287,11 @@ public:
             const float targetBlend = harmony&&cfg.values.voices==0?0.f:1.f;
             if(harmony){approach(harmonyBlend_,targetBlend);if(std::abs(harmonyBlend_-targetBlend)<.00001f)harmonyBlend_=targetBlend;}
             const float blend = harmony ? wetAmount*harmonyBlend_ : wetAmount;
-            left[i] = (dryLeft_[dry] * (1.f-blend) + wetLeft * blend) * gain_;
-            right[i] = (dryRight_[dry] * (1.f-blend) + wetRight * blend) * gain_;
+            // Live Harmony Mix is a backing send. Dry stays at unity,
+            // regardless of pitch confidence, grain coverage or wet fade.
+            const float dryGain=separateSum_&&harmony?1.f:1.f-blend;
+            left[i] = (dryLeft_[lead]*dryGain + wetLeft*blend)*gain_;
+            right[i] = (dryRight_[lead]*dryGain + wetRight*blend)*gain_;
             meter_.finishSample();
         }
     }
@@ -324,7 +330,7 @@ private:
     double rate_ = 0.;
     float smoothing_ = 0.f, wet_ = 0.f, drive_ = 0.f, width_ = 0.f;
     float gain_ = 1.f, lower_ = 0.f, upper_ = 1.f;
-    bool primed_ = false;
+    bool primed_ = false,separateSum_=false;
     PreparedControls activeControls_{};
     Voicing activeVoicing_{};
     float transition_=1.f, transitionStep_=1.f, harmonyBlend_=1.f;
