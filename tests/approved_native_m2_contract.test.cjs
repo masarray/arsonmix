@@ -8752,7 +8752,8 @@ test("External OUT steady readback indexes exact ChannelId and avoids unchanged 
  const source=read("web/approved-native-bridge.js");
  const start=source.indexOf("  const paintExternalReadback=(next)=>{"),end=source.indexOf("  const inputChoicesFor=",start);
  assert.ok(start>=0&&end>start);
- const p=profileExternalProjection(source.slice(start,end),deviceVM,stripVM);
+ const mark=source.slice(source.indexOf("  function setFieldAttention("),source.indexOf("  function setFxReadbackData("));
+ const p=profileExternalProjection(mark+source.slice(start,end),deviceVM,stripVM);
  assert.deepEqual(p.steady,{rowIdReads:2880,domWrites:0});
  assert.equal(p.live.nodes[0][1][2].status,"LIVE");
  assert.equal(p.muted.nodes[0][1][2].status,"MUTED");
@@ -9631,4 +9632,27 @@ test("Returned FX faults do not disable verified topology/DMX; stalled callback 
  assert.match(legacy,/slot\.faultDryEligible&&slot\.latency==0/);
  assert.match(legacy,/if\(faultDry\)continue;/);
  assert.match(legacy,/remaining healthy serial FX still run/);
+});
+
+test("Field attention follows verified routing, not empty selectors or a global offline cascade",()=>{
+ const device={backend:"Windows Audio",sampleRate:48000,enabledOutputs:[0,1],outputArmed:false};
+ const fault={fault:true,name:"Saved Stream"};
+ const read=(extra={},secondary=null,hasSaved=false)=>deviceVM.outputFieldAttention({device,...extra},secondary,hasSaved);
+ assert.deepEqual(deviceVM.outputFieldAttention(null),{primary:null,secondary:null});
+ assert.deepEqual(read(),{primary:null,secondary:null},"a normal MUTE is not a fault");
+ assert.deepEqual(read({}, {fault:true,name:""}),{primary:null,secondary:null},
+   "optional MON with no named/retained endpoint is not broken");
+ const retained=read({retained:true},fault,true);
+ assert.equal(retained.primary.level,"review");
+ assert.match(retained.primary.action,/Audio I\/O.*Apply/);
+ assert.equal(retained.secondary,null);
+ const disconnected=read({device:{...device,enabledOutputs:[]}});
+ assert.match(disconnected.primary.summary,/MAIN OUT unavailable/);
+ assert.deepEqual(read({},fault),{primary:null,secondary:{
+   level:"fault",summary:"Secondary output failed",
+   action:"Choose the saved endpoint to retry, or Disconnect this output."
+ }});
+ assert.equal(read({}, {recovering:true,name:"Saved Stream"}).secondary.level,"review");
+ assert.equal(read({}, {split:true,state:"NEEDS_REMAP"}).primary.level,"review");
+ assert.deepEqual(read({}, {ready:true,name:"Saved Stream",armed:true}),{primary:null,secondary:null});
 });

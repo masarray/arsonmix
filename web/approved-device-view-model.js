@@ -287,6 +287,26 @@
   // Project one installed row for the existing DOM. ACK-only and logical
   // assignments never promote output status to LIVE; that still requires
   // matching verified pins AND accepted native graph AND armed output.
+  // Use accepted device/route evidence, never the labels of individual
+  // IN/OUT selectors. An offline project is not a set of broken FX.
+  function outputFieldAttention(snapshot,secondary=null,hasSavedSecondary=false) {
+    const d=snapshot?.device;
+    if(!d)return {primary:null,secondary:null};
+    const split=snapshot.raw?.secondaryMainOnly===true||secondary?.split===true;
+    const usable=Boolean(d.backend&&d.sampleRate>0&&d.enabledOutputs?.length>=2);
+    const primary=snapshot.retained===true?
+      {level:"review",summary:"MAIN OUT disconnected",action:"Open Audio I/O. Reconnect or choose playback, then Apply."}:
+      !usable?{level:"review",summary:"MAIN OUT unavailable",action:"Open Audio I/O. Choose a playback device, then Apply."}:
+      split&&secondary?.state==="NEEDS_REMAP"?
+        {level:"review",summary:"MAIN playback endpoint unavailable",action:"Choose the MAIN playback endpoint in Audio I/O."}:null;
+    // A secondary status emitted while the whole device is offline must not
+    // cascade into warnings on every downstream field.
+    const endpoint=!primary&&secondary?.fault===true&&(secondary.name||hasSavedSecondary)?
+      {level:"fault",summary:"Secondary output failed",action:"Choose the saved endpoint to retry, or Disconnect this output."}:
+      !primary&&secondary?.recovering===true?
+      {level:"review",summary:"Secondary output reconnecting",action:"Wait for the selected output to reconnect."}:null;
+    return {primary,secondary:endpoint};
+  }
   function externalPresentation(snapshot,row,choices=outputChoices(snapshot,true)) {
     const match=row&&choices.find(p=>p.left===row.physicalLeft &&
       p.right===row.physicalRight);
@@ -841,7 +861,7 @@
     }
     return result.filter(p=>ids.get(p.id)===1&&labels.get(p.label)===1);
   }
-  return Object.freeze({activeInputPins,inputChoices,inputLabel,inputLabelResolver,outputChoices,patchMatrix,matrixCrosspointChoice,physicalInputChoice,namedPatchChoices,busOutputChoices,
+  return Object.freeze({activeInputPins,inputChoices,inputLabel,inputLabelResolver,outputFieldAttention,outputChoices,patchMatrix,matrixCrosspointChoice,physicalInputChoice,namedPatchChoices,busOutputChoices,
     externalPresentation,startupAudioSetupDecision,setupDraft,setupPresentation,setupLatencyReadback,setupEditDraft,setupRoutingReady,setupPinsApplied,setupMatrixDeviceMatches,
     pinInventory,setupSelectAllPins,setupBufferPeriod,setupHealthReadback,captureRecoveryDraft,signalPathHint,
     setupInitial,setupBegin,setupProgress,setupAck,setupReadback,

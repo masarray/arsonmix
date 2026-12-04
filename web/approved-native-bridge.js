@@ -1114,6 +1114,12 @@
   function setFxReadbackAttribute(el,key,value){
     if(el.getAttribute(key)!==value)el.setAttribute(key,value);
   }
+  function setFieldAttention(el,note){
+    if(!el?.dataset)return;
+    if(note){
+      if(el.dataset.armixAttention!==note.level)el.dataset.armixAttention=note.level;
+    }else if(el.dataset.armixAttention!==undefined)delete el.dataset.armixAttention;
+  }
   function setFxReadbackData(el,key,value){
     if(el.dataset[key]!==value)el.dataset[key]=value;
   }
@@ -1167,6 +1173,7 @@
       // Preserve the approved healthy palette without adding a CSS owner.
       const caption=row.querySelector('[data-action="openPlugin"]');
       if(caption){
+        setFieldAttention(caption,slot.faulted?{level:"fault"}:null);
         if(slot.faulted){
           if(row.dataset.fxRuntimeFault!=="true"){
             row.dataset.fxRuntimeFault="true";
@@ -1303,6 +1310,7 @@
     if(structure!==lastNativeTopologySignature){
       if(!projection(next))return false;
       paintExternalReadback(next);
+      paintPrimaryOutputAttention(hardware);
       lastNativeTopologySignature=structure;
       return true;
     }
@@ -1555,6 +1563,7 @@
       }
       if(select.value!==value)select.value=value;
       if(select.dataset.status!==state)select.dataset.status=state;
+      setFieldAttention(select,!next?.retained&&next?.admitted&&state==="NEEDS_REMAP"?{level:"review"}:null);
       const marker=select.parentElement?.querySelector(".external-out-state");
       if(marker){
         if(marker.textContent!==projected.marker)marker.textContent=projected.marker;
@@ -4043,6 +4052,30 @@
     if(performanceWindowVisible)backend.emitEvent("arMixPerformanceAssistant",data||{});
   }
 
+  function paintPrimaryOutputAttention(next){
+    const note=deviceVM.outputFieldAttention(next,protocol.secondaryOutputView(next,extraLive),extraHasSaved).primary;
+    const out=document.querySelector?.('.strip.master select[data-field="output"]');
+    const entry=document.querySelector?.('.command-bar [data-native-io]');
+    for(const el of [out,entry]){
+      setFieldAttention(el,note);
+      if(!el)continue;
+      const normal=el===entry?"Select ASIO/WASAPI driver and capture/playback device":"Primary output";
+      const description=note?note.summary+". "+note.action:normal;
+      if(el.ariaDescription!==description)el.ariaDescription=description;
+    }
+    const playback=devicePanel?.querySelector('[data-audio-field="playback"]');
+    const hint=devicePanel?.querySelector('#armix-playback-attention');
+    setFieldAttention(playback,note);
+    if(hint){
+      if(hint.hidden===Boolean(note))hint.hidden=!note;
+      const text=note?note.summary+". "+note.action:"";
+      if(hint.textContent!==text)hint.textContent=text;
+      if(playback){
+        if(note)setFxReadbackAttribute(playback,"aria-describedby",hint.id);
+        else if(playback.hasAttribute("aria-describedby"))playback.removeAttribute("aria-describedby");
+      }
+    }
+  }
   function updateHardwarePanel(next,paintRouting=true) {
     const prev=hardware;
     hardware=next || null;
@@ -4078,6 +4111,7 @@
       scope.master.output=mainOutput;
       if(!next?.admitted && !next?.retained)scope.render?.();
     }
+    paintPrimaryOutputAttention(next);
     paintAudioHealthFooter(next);
     paintSmartPerformance();
     if(!inputSelect)return;
@@ -4311,11 +4345,12 @@
     if(!selects.length)return;
     const v=protocol.secondaryOutputView(hardware,extraLive);
     const active=v.armed||v.recovering;
+    const attention=deviceVM.outputFieldAttention(hardware,v,extraHasSaved).secondary;
     const primary=String(hardware?.device?.playbackDevice||"").toLowerCase();
     const names=extraInventory.filter(n=>n.toLowerCase()!==primary);
     const prepared=v.ready&&!v.fault&&!active&&v.name===extraPreferred;
     const saved=protocol.mainMonitorPreference(names,extraPreferred,extraHasSaved,prepared);
-    const opts=[["","None"+(extraPending?" · applying":v.fault?" · fault":v.ready&&!active?" · muted":"")]];
+    const opts=[["","None"+(extraPending?" · applying":attention?.level==="fault"?" · retry or disconnect":v.ready&&!active?" · muted":"")]];
     if(!active&&!v.split&&saved.value)opts.push([saved.value,saved.label]);
     if(active&&v.name)opts.push([v.name,v.name+(v.recovering?" · reconnecting":"")]);
     else if(!v.split&&mainMonitorAllowed()&&extraInventoryKnown&&!extraInventoryPending)
@@ -4336,7 +4371,8 @@
       if(select.value!==value)select.value=value;
       select.disabled=Boolean(extraPending)||deviceBusy();
       select.dataset.status=extraPending?"PENDING":v.state;
-    const title=extraError||(v.split?"Separate mix · choose MON settings to configure.":
+      setFieldAttention(select,extraPending?null:attention);
+    const title=attention&&!extraPending?attention.summary+". "+attention.action:extraError||(v.split?"Separate mix · choose MON settings to configure.":
       v.fault?"Secondary output fault · select endpoint to retry or Disconnect.":
       active?"Secondary output "+v.state+" · choose None before switching devices.":
       !mainMonitorAllowed()?"Configure the primary audio device and mixer route first.":
@@ -4897,7 +4933,8 @@
           </div>
           <label>Audio driver<select data-audio-field="backend"></select></label>
           <label>Recording / input<select data-audio-field="capture"></select></label>
-          <label>Playback / monitor<select data-audio-field="playback"></select></label>
+          <label>Playback / monitor<select data-audio-field="playback"></select>
+            <small id="armix-playback-attention" class="armix-playback-attention" hidden></small></label>
           <div class="armix-device-note" data-audio-active>Reading current audio device…</div>
           <div class="armix-device-note" data-audio-signal-path role="status"></div>
           <div class="armix-device-actions">
@@ -5114,6 +5151,7 @@
       return;
     }
     selectAudioSetupPage("device");
+    paintPrimaryOutputAttention(hardware);
     for(const item of devicePanel.querySelectorAll('button[data-audio-tab="pins"],button[data-audio-tab="inputs"],button[data-audio-tab="routing"]'))
       item.disabled=true;
     paintPhysicalOutputs(hardware);
@@ -5156,6 +5194,7 @@
     fillAudioSelect("backend",view.backendOptions,deviceChoice.backend);
     fillAudioSelect("capture",view.inputOptions,deviceChoice.capture);
     fillAudioSelect("playback",view.outputOptions,deviceChoice.playback);
+    paintPrimaryOutputAttention(hardware);
     fillAudioSelect("rate",view.rateOptions,String(deviceChoice.rate||0));
     fillAudioSelect("buffer",view.bufferOptions,String(deviceChoice.buffer||0));
     const rateSelect=devicePanel.querySelector('[data-audio-field="rate"]');
@@ -6842,6 +6881,8 @@
       settleAdditionalOutput(live);
       paintAdditionalOutput();
       const current=protocol.secondaryOutputView(hardware,live);
+      if(previous.state!==current.state||previous.split!==current.split)
+        paintPrimaryOutputAttention(hardware);
       // Read saved identity even when audio is offline; discovery has no ARM side effect.
       if(!extraAutoInventoryStarted&&document.querySelector("[data-main-monitor]")){
         extraAutoInventoryStarted=true;

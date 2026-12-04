@@ -1335,6 +1335,62 @@ def verify_custom_recovery_routes(page,out):
     assert dialog.is_visible() and dialog.count()==1
     assert not page.evaluate("()=>window.__actions.some(a=>a.action==='audioDeviceApply')")
 
+def verify_actionable_field_attention(page,out):
+    page.add_init_script(NATIVE_EVENTS + """window.__actions=[];
+      window.__JUCE__={backend:{
+        emitEvent(name,payload){if(name==='arMixAction')window.__actions.push(payload);},
+        ...window.__nativeListenerMethods
+      }};""")
+    page.goto((out/"index.html").as_uri())
+    page.wait_for_function("()=>window.__ARMIX_NATIVE_M2__?.enabled")
+    state=snapshot()
+    state["productionCallbackLive"]=True
+    emit(page,"arMixConsoleSnapshot",state)
+    select_ribbon_workflow(page,"io")
+    out_field=page.locator('.strip.master select[data-field="output"]')
+    io=page.locator('.command-bar [data-native-io]')
+    mon=page.locator('.strip.master [data-main-monitor]')
+    assert out_field.count()==1 and io.count()==1 and mon.count()==1
+    assert out_field.get_attribute("data-armix-attention") is None
+    assert mon.get_attribute("data-armix-attention") is None
+    offline=copy.deepcopy(state)
+    offline["productionCallbackLive"]=False
+    offline["device"]["outputArmed"]=False
+    offline["graph"].update(revision="3",bindingState="NEEDS_REMAP")
+    offline["graph"]["capabilities"].update(callbackOwnsChannelIds=False,supportedOps=[])
+    offline["mixerSession"].update(routeRevision="3",bindingState="NEEDS_REMAP")
+    offline["secondaryOutputFault"]=True
+    emit(page,"arMixConsoleSnapshot",offline)
+    page.wait_for_function("()=>document.querySelector('.strip.master select[data-field=output]')?.dataset.armixAttention==='review'")
+    assert io.get_attribute("data-armix-attention")=="review"
+    assert mon.get_attribute("data-armix-attention") is None
+    assert "Open Audio I/O" in out_field.get_attribute("aria-description")
+    assert page.locator('.strip:not(.master) [data-armix-attention]').count()==0
+    assert out_field.evaluate("e=>getComputedStyle(e).outlineStyle")=="solid"
+    io.click()
+    hint=page.locator("#armix-playback-attention")
+    assert hint.is_visible() and "then Apply" in hint.inner_text()
+    assert page.locator('[data-audio-field="playback"]').get_attribute("aria-describedby")== "armix-playback-attention"
+    assert not page.evaluate("()=>window.__actions.some(a=>a.action==='audioDeviceApply')")
+    page.locator("[data-audio-close]").click()
+    state["graph"]["revision"]="4"
+    state["mixerSession"]["routeRevision"]="4"
+    emit(page,"arMixConsoleSnapshot",state)
+    page.wait_for_function("()=>!document.querySelector('.strip.master select[data-field=output]')?.dataset.armixAttention")
+    assert io.get_attribute("data-armix-attention") is None
+    emit(page,"arMixStatus",{"secondaryOutputReady":False,"secondaryOutputArmed":False,
+      "secondaryOutputFault":True,"secondaryOutputName":"Stream Cable",
+      "dryRoutingLab":{"epoch":state["device"]["epoch"]}})
+    assert mon.get_attribute("data-armix-attention")=="fault"
+    assert "Disconnect" in mon.get_attribute("aria-description")
+    assert out_field.get_attribute("data-armix-attention") is None
+    emit(page,"arMixStatus",{"secondaryOutputReady":True,"secondaryOutputArmed":True,
+      "secondaryOutputFault":False,"secondaryOutputName":"Stream Cable",
+      "dryRoutingLab":{"epoch":state["device"]["epoch"]}})
+    assert mon.get_attribute("data-armix-attention") is None
+    assert not page.evaluate("""()=>window.__actions.some(a=>
+      ["audioDeviceApply","secondaryOutputStop","secondaryOutputArm","monitor"].includes(a.action))""")
+
 def verify_startup_audio_setup(page,out,manual=False):
     page.add_init_script(NATIVE_EVENTS + """window.__events=[];
       window.__JUCE__={backend:{
@@ -1667,6 +1723,9 @@ def main():
             page=browser.new_page(viewport={"width":1024,"height":576})
             verify_startup_audio_setup(page,out,manual)
             page.close()
+        page=browser.new_page(viewport={"width":1650,"height":930})
+        verify_actionable_field_attention(page,out)
+        page.close()
         browser.close()
     print("PASS compiled Audio I/O pin discovery, stereo draft/ACK/readback, external output, muted bus remap, logical disclosure race and defaults")
 
