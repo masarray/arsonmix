@@ -4214,10 +4214,12 @@
     window.clearTimeout(toastTimer);
     toastTimer=window.setTimeout(()=>{element.hidden=true;},3400);
   }
-  // Desktop renderer choice is independent of snapshot admission. Missing
-  // or unknown native bootstrap data is never permission for a browser editor.
-  // Transport-only browser test fixtures lack JUCE initialisationData.
+  // Native SonKu is a live renderer; offline logical workspace editing
+  // retains the existing mixer-hosted state editor, not a live fallback.
+  // Missing/unknown bootstrap data never admits a live browser editor.
   function sonkuNativeRequired(view=activeView()){
+    if(view?.logical===true&&view.admitted===false&&view.retained===false&&
+       typeof view.workspaceToken==="string"&&view.workspaceToken.length>0)return false;
     const data=window.__JUCE__?.initialisationData;
     if(data)return data.arMixSonKuRenderer?.[0]!=="WEBVIEW2_AB";
     return view?.raw?.sonkuNativeGuiPilot===true||hardware?.raw?.sonkuNativeGuiPilot===true;

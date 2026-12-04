@@ -1124,9 +1124,16 @@ const api={
  id:ID,
  insert(target){return Boolean(window.__ARMIX_NATIVE_M2__?.insertPlugin?.(ID,target));},
  open(track,slot){
-  // Native FIELD must never open the legacy DOM via a direct API call.
+  // The state-only editor is preserved for an accepted offline workspace.
+  // No failed live JUCE open may fall back to WebView.
+  const s=snapshot(),id=window.__ARMIX_NATIVE_M2__?.nativeIdFor?.(track);
+  const fx=s?.graph?.channels?.find(x=>x.id===id)?.inserts?.[slot];
+  const offline=s?.logical===true&&s.admitted===false&&s.retained===false&&
+   typeof s.workspaceToken==="string"&&s.workspaceToken.length>0;
+  if(native()&&offline&&(!id||!Number.isInteger(slot)||slot<0||slot>=8||
+     fx?.catalogId!==ID||typeof fx.id!=="string"||!fx.id))return false;
   const data=window.__JUCE__?.initialisationData;
-  if(native()&&(data?data.arMixSonKuRenderer?.[0]!=="WEBVIEW2_AB":
+  if(native()&&!offline&&(data?data.arMixSonKuRenderer?.[0]!=="WEBVIEW2_AB":
      window.__ARMIX_NATIVE_M2__?.sonkuNativeRequired?.()===true))return false;
   stopOrbitCompositor();
   cancelLiveTimer();pending=null;latest=null;readId="";readSentAt=0;dialDrag=null;
@@ -1139,8 +1146,6 @@ const api={
    p89Capable=p90Capable=p91p92Capable=p94Capable=p95Capable=p96Capable=p97Capable=p98Capable=p99Capable=false;
   musicSafeStereo=p8TransparentBass=p82MultibandRoom=false;
   current={track,slot,instanceId:null};
-  const s=snapshot(),id=window.__ARMIX_NATIVE_M2__?.nativeIdFor?.(track);
-  const fx=s?.graph?.channels?.find(x=>x.id===id)?.inserts?.[slot];
   if(native()&&(s?.admitted||s?.logical)&&fx?.catalogId===ID)current.instanceId=fx.id;
   $("skChannel").textContent=String(track.name)+" · FX "+(slot+1);
   root.dataset.fxTrackId=String(track.id);root.dataset.fxSlot=String(slot);
