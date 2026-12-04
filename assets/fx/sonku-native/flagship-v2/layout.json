@@ -1,6 +1,6 @@
 {
-  "version": "SonKu Flagship V2.5",
-  "status": "owner edits reconciled; bounded LED arc and matching vector header icons; runtime qualification pending",
+  "version": "SonKu Flagship V2.6",
+  "status": "final visual polish; integrated field qualification pending",
   "authority": {
     "approvedWebviewMerge": "1d9ab9422a38e0c15b2853dde554426f99a7026c",
     "inspectedCanonical": "128dc54a5f6be7f8aa4ed67b113309c853163ca2",
@@ -95,7 +95,8 @@
     "value": "#eac58f",
     "active": "#93d4d7",
     "well": "#101719",
-    "binaural": "#b3e5ed"
+    "binaural": "#b3e5ed",
+    "headerIconSource": "site/preview-v2/assets/mixer-contextual-buttons.css; native power hover/press derived within accepted state hue"
   },
   "typography": {
     "canonical": "Segoe UI",
@@ -551,18 +552,20 @@
       ],
       "stroke": 1.7,
       "cap": "round",
-      "closePath": "M2.5 2.5 L13.5 13.5 M13.5 2.5 L2.5 13.5"
+      "closePath": "M2.5 2.5 L13.5 13.5 M13.5 2.5 L2.5 13.5",
+      "powerViewport": 20,
+      "closeViewport": 18
     },
     "arcGlow": [
       {
-        "width": 8,
+        "width": 7,
         "color": "#63d5ee",
-        "opacity": 0.28
+        "opacity": 0.18
       },
       {
-        "width": 5.5,
+        "width": 5,
         "color": "#54bfda",
-        "opacity": 0.62
+        "opacity": 0.46
       },
       {
         "width": 3.2,
@@ -572,9 +575,10 @@
       {
         "width": 1.1,
         "color": "#e0fbff",
-        "opacity": 0.85
+        "opacity": 0.72
       }
-    ]
+    ],
+    "panelCornerRadius": 7
   },
   "sample": {
     "preset": "orbitStage",

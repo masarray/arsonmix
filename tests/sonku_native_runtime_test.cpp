@@ -114,10 +114,22 @@ int main(int argc,char** argv){
             require(transportCount==2&&roomCount==4,"all six photographic keys sized");
             require(SonKuFlagshipV2Skin::headerFont(11.f).getTypefaceName().startsWithIgnoreCase("Inter"),"embedded Inter header font");
             require(button(*face,"SMALL").getHeight()==30&&button(*face,"LARGE").getHeight()==30,"header face geometry");
-            const auto& powerKey=button(*face,"ON");
-            const auto& closeKey=button(*face,"Close");
+            auto& powerKey=button(*face,"ON");
+            auto& closeKey=button(*face,"Close");
             require(powerKey.getWidth()==26&&powerKey.getHeight()==26&&closeKey.getWidth()==26&&closeKey.getHeight()==26,"equal vector icon button bounds");
             require(powerKey.getY()==closeKey.getY()&&powerKey.getX()==823&&closeKey.getX()==856,"vector icon header alignment");
+            using Skin=SonKuFlagshipV2Skin;using PS=Skin::PowerVisualState;
+            require(static_cast<int>(powerKey.getProperties()["sonkuPowerVisualState"])==static_cast<int>(PS::on),"power ON accepted palette");
+            const auto sample=[&](juce::Button& key,bool hover,bool down){
+                juce::Image img(juce::Image::ARGB,26,26,true);juce::Graphics g(img);
+                Skin::drawHeaderButton(g,key,hover,down);return img.getPixelAt(4,13);
+            };
+            for(auto* key:{&powerKey,&closeKey}){
+                const auto idle=sample(*key,false,false),hover=sample(*key,true,false),down=sample(*key,true,true);
+                require(idle!=hover&&hover!=down&&idle!=down,"distinct rendered idle hover and pressed colors");
+            }
+            require(Skin::iconPalette(false,PS::rackOff,false,true,true).ink==sonkuColour(0xf0c483),"rack bypass amber");
+            require(Skin::iconPalette(false,PS::unknown,false,true,true).ink==sonkuColour(0x8498a4),"unavailable grey");
         }
         snapshot(*face,dir,"large");
         // All nine real JUCE controls use accepted readback and their actual callback.
@@ -151,7 +163,9 @@ int main(int argc,char** argv){
         require(sonkuNumber(ep.state.settings,"sourceDistanceMeters")<=3.1,"room constraint");
         click(button(*face,"OFF"));ep.finish(true);require(!find<juce::Slider>(*face,"DISTANCE")->isEnabled(),"direct-only distance");
         auto& power=button(*face,"ON");click(power);pump();require(!ep.state.powered&&!power.getToggleState(),"power bypass readback");
+        if(v2)require(static_cast<int>(power.getProperties()["sonkuPowerVisualState"])==static_cast<int>(SonKuFlagshipV2Skin::PowerVisualState::off),"power OFF accepted palette");
         click(power);pump();require(ep.state.powered,"power restore");
+        if(v2)require(static_cast<int>(power.getProperties()["sonkuPowerVisualState"])==static_cast<int>(SonKuFlagshipV2Skin::PowerVisualState::on),"power ON restored palette");
         click(button(*face,"SMALL"));pump(50);snapshot(*window.getContentComponent(),dir,"compact");
         require(window.getContentComponent()->getWidth()<=int(face->getWidth()*.8f),"compact bounds");
         click(button(*face,"LARGE"));pump(50);

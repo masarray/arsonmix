@@ -18,6 +18,7 @@ struct SonKuFlagshipV2Geometry {
     static constexpr float activeTop=36.5f;
     static constexpr int transportFaceHeight=40,roomFaceHeight=35;
     static constexpr int headerIconButtonSize=26;
+    static constexpr float panelCornerRadius=7.f;
     static constexpr int faderY(int row) noexcept {return 212+60*row;}
     static juce::Rectangle<int> faderBounds(int rowY) noexcept {
         // JUCE's horizontal layout insets by thumbRadius on both sides.
@@ -114,23 +115,57 @@ public:
         g.setColour(lit?accent:sonkuColour(enabled?0x50616b:0x39454a));g.drawRoundedRectangle(r,5.f,1.f);
         if(focus){g.setColour(accent.withAlpha(.75f));g.drawRoundedRectangle(r.reduced(2.f),3.f,.7f);}
     }
+    // Semantic palette follows the canonical WebView mixer-contextual-buttons.css.
+    // Power state is projected only from accepted host readback (never from mouse state).
+    enum class PowerVisualState {off,on,rackOff,unknown};
+    struct HeaderInk {juce::Colour top,bottom,border,ink;};
+    static HeaderInk iconPalette(bool close,PowerVisualState state,bool enabled,bool hover,bool down) {
+        const auto palette=[](unsigned top,unsigned bottom,unsigned border,unsigned ink){
+            return HeaderInk{sonkuColour(top),sonkuColour(bottom),sonkuColour(border),sonkuColour(ink)};
+        };
+        if(close){
+            if(enabled&&down)return palette(0xef3e50,0xc52d40,0xee8b93,0xffffff);
+            if(enabled&&hover)return palette(0x633840,0x48292f,0xb27078,0xffffff);
+            if(!enabled)return palette(0x3a4751,0x2b3941,0x4b5d66,0x8498a4);
+            return palette(0x3e5866,0x293e4b,0x607d8c,0xe0edf2);
+        }
+        auto p=state==PowerVisualState::on?palette(0x335c51,0x204539,0x428969,0x76f0b9):
+            state==PowerVisualState::off?palette(0x533b42,0x3a3039,0x83525a,0xe99b9f):
+            state==PowerVisualState::rackOff?palette(0x544737,0x41382d,0x846948,0xf0c483):
+            palette(0x3a4751,0x2b3941,0x4b5d66,0x8498a4);
+        if(enabled&&(down||hover)){
+            // Distinct momentary feedback within the currently accepted state hue.
+            // Do not preview the opposite ON/OFF state before acknowledgement.
+            p.top=down?p.top.darker(.20f):p.top.brighter(.17f);
+            p.bottom=down?p.bottom.darker(.23f):p.bottom.brighter(.17f);
+            p.border=p.border.brighter(down?.35f:.20f);
+            p.ink=p.ink.interpolatedWith(juce::Colours::white,down?.34f:.18f);
+        }
+        return p;
+    }
     static void drawHeaderButton(juce::Graphics& g,juce::Button& b,bool hover,bool down) {
         const auto id=b.getComponentID();const bool power=id=="sonku.power",close=id=="sonku.close";
         const bool selected=b.getToggleState(),enabled=b.isEnabled();
         const auto r=b.getLocalBounds().toFloat();
-        drawHeaderSurface(g,r,enabled,selected,hover,down,b.hasKeyboardFocus(false),close);
-        if(!power&&!close)return;
+        if(!power&&!close){drawHeaderSurface(g,r,enabled,selected,hover,down,b.hasKeyboardFocus(false));return;}
+        const auto state=static_cast<PowerVisualState>(static_cast<int>(b.getProperties().getWithDefault("sonkuPowerVisualState",3)));
+        const auto p=iconPalette(close,state,enabled,hover,down);
+        const auto face=r.reduced(.8f);
+        g.setGradientFill(juce::ColourGradient(p.top,0.f,face.getY(),p.bottom,0.f,face.getBottom(),false));
+        g.fillRoundedRectangle(face,4.f);
+        g.setColour(p.border);g.drawRoundedRectangle(face,4.f,1.f);
+        if(enabled&&down){g.setColour(juce::Colours::black.withAlpha(.20f));g.drawRoundedRectangle(face.reduced(1.1f),3.f,1.f);}
+        if(b.hasKeyboardFocus(false)){g.setColour(sonkuColour(0x9cdbe7));g.drawRoundedRectangle(face.reduced(2.f),2.f,.9f);}
         const auto cx=r.getCentreX(),cy=r.getCentreY();
-        const auto ink=sonkuColour(!enabled?0x697981:close&&(hover||down)?0xffb0aa:power&&selected?0x9af5ed:0xbdcbd2);
-        g.setColour(ink);
-        // Shared 16px optical icon box; real paths, identical round 1.7px stroke.
+        g.setColour(p.ink);
+        // Owner's optical viewports: power 20px, close 18px, identical 1.7px rounded strokes.
         juce::Path icon;
         if(power){
-            icon.addCentredArc(cx,cy+.5f,5.5f,5.5f,0.f,.63f,juce::MathConstants<float>::twoPi-.63f,true);
-            icon.startNewSubPath(cx,cy-7.5f);icon.lineTo(cx,cy-1.f);
+            icon.addCentredArc(cx,cy+.625f,6.875f,6.875f,0.f,.63f,juce::MathConstants<float>::twoPi-.63f,true);
+            icon.startNewSubPath(cx,cy-9.375f);icon.lineTo(cx,cy-1.25f);
         }else{
-            icon.startNewSubPath(cx-5.5f,cy-5.5f);icon.lineTo(cx+5.5f,cy+5.5f);
-            icon.startNewSubPath(cx+5.5f,cy-5.5f);icon.lineTo(cx-5.5f,cy+5.5f);
+            icon.startNewSubPath(cx-6.1875f,cy-6.1875f);icon.lineTo(cx+6.1875f,cy+6.1875f);
+            icon.startNewSubPath(cx+6.1875f,cy-6.1875f);icon.lineTo(cx-6.1875f,cy+6.1875f);
         }
         g.strokePath(icon,juce::PathStrokeType(1.7f,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
     }
@@ -161,10 +196,10 @@ public:
             juce::Path arc;arc.addCentredArc(cx,cy,radius,radius,0.f,juce::jmin(origin,angle),juce::jmax(origin,angle),true);
             if(s.isEnabled()){
                 // Bounded layered strokes, no realtime blur, shadow allocation or animation timer.
-                g.setColour(sonkuColour(0x63d5ee).withAlpha(.28f));g.strokePath(arc,stroke(8.f));
-                g.setColour(sonkuColour(0x54bfda).withAlpha(.62f));g.strokePath(arc,stroke(5.5f));
+                g.setColour(sonkuColour(0x63d5ee).withAlpha(.18f));g.strokePath(arc,stroke(7.f));
+                g.setColour(sonkuColour(0x54bfda).withAlpha(.46f));g.strokePath(arc,stroke(5.f));
                 g.setColour(sonkuColour(0x9fe9f1));g.strokePath(arc,stroke(3.2f));
-                g.setColour(sonkuColour(0xe0fbff).withAlpha(.85f));g.strokePath(arc,stroke(1.1f));
+                g.setColour(sonkuColour(0xe0fbff).withAlpha(.72f));g.strokePath(arc,stroke(1.1f));
             }else{g.setColour(sonkuColour(0x4b6569));g.strokePath(arc,stroke(3.2f));}
         }
         const float diameter=juce::jmin(66.f,radius*1.80f);

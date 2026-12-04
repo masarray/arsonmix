@@ -241,7 +241,7 @@ assert 'railTop-G::thumbTop' in skin and 'activeTop-G::thumbTop' in skin
 assert 'sonku.lcd' in h and 'Doto_ttf' in skin
 assert 'source.rescaled(132,132,juce::Graphics::highResamplingQuality)' in skin
 assert 'makeWell(82,24)' in skin and 'makeWell(70,20)' in skin
-assert 'stroke(8.f)' in skin and 'stroke(3.2f)' in skin
+assert 'stroke(7.f)' in skin and 'stroke(3.2f)' in skin
 assert "flagship-v2/Doto.ttf" in cm
 assert (art/"flagship-v2/Doto.ttf").read_bytes()[:4] == b"\x00\x01\x00\x00"
 print("V2.1 native PAN, rotary and LCD source guard PASS (not render proof)")
@@ -272,11 +272,19 @@ assert 23<=33 and 33+9<=23+40
 print("V2.4 machined slot and photographic face geometry source guard PASS")
 
 # V2.5 owner refinement: four existing arc passes, no new blur, same icon footprint.
-assert '0x63d5ee).withAlpha(.28f)' in skin and '0x54bfda).withAlpha(.62f)' in skin
-assert '0xe0fbff).withAlpha(.85f)' in skin
-assert 'icon.startNewSubPath(cx-5.5f,cy-5.5f)' in skin
+assert '0x63d5ee).withAlpha(.18f)' in skin and '0x54bfda).withAlpha(.46f)' in skin
+assert '0xe0fbff).withAlpha(.72f)' in skin
+assert 'icon.startNewSubPath(cx-6.1875f,cy-6.1875f)' in skin
 assert 'g.strokePath(icon,juce::PathStrokeType(1.7f' in skin
 assert 'headerIconButtonSize=26' in skin and 'closeButton_.setBounds(856,8,iconSize,iconSize)' in h
 assert 'baselineTop' not in skin and '0x78bfce' not in skin
 assert 'headerFont(13.f).italicised()' in h
 print("V2.5 bounded LED arc and vector header icon source guard PASS")
+
+# V2.6 final visual freeze: shared corner radius and WebView semantic chrome.
+assert 'panelCornerRadius=7.f' in skin and 'panel.addRoundedRectangle(578.f,123.f,304.f,400.f,radius)' in h
+assert 'g.reduceClipRegion(panel)' in h
+assert 'PowerVisualState' in skin and 'state_.rackOff?PowerState::rackOff' in h
+assert '0xef3e50,0xc52d40,0xee8b93,0xffffff' in skin and '0x633840,0x48292f,0xb27078,0xffffff' in skin
+assert '0x335c51,0x204539,0x428969,0x76f0b9' in skin
+print("V2.6 restrained LED, shared rounded panel and semantic header source guard PASS")

@@ -619,15 +619,17 @@ private:
         g.setFont(SonKuFlagshipV2Skin::headerFont(11.f));g.setColour(sonkuColour(0xb3e5ed));
         g.drawText("BINAURAL SPATIAL FIELD",20,48,280,22,juce::Justification::centredLeft);
         g.setColour(sonkuColour(0xc8d2d5));g.drawText("MOTION CONTROL",577,48,200,22,juce::Justification::centredLeft);
-        g.setColour(sonkuColour(0x101719));g.fillRoundedRectangle(17.f,73.f,546.f,310.f,5.f);
-        g.setColour(sonkuColour(0x535b5c));g.drawRoundedRectangle(17.f,73.f,546.f,310.f,5.f,1.f);
+        constexpr auto radius=SonKuFlagshipV2Geometry::panelCornerRadius;
+        g.setColour(sonkuColour(0x101719));g.fillRoundedRectangle(17.f,73.f,546.f,310.f,radius);
+        g.setColour(sonkuColour(0x535b5c));g.drawRoundedRectangle(17.f,73.f,546.f,310.f,radius,1.f);
         // Flat brushed alloy insert: existing GEQ31 photo, clipped and composited once.
         // No recessed frame, inset shadow or per-frame texture work.
         const auto brushed=sonkuArtwork("geq31_brushed_metal_jpg");
         chassisArtworkReady_=chassisArtworkReady_&&brushed.isValid();
         if(brushed.isValid()){
             const juce::Graphics::ScopedSaveState restore(g);
-            g.reduceClipRegion(578,123,304,400);
+            juce::Path panel;panel.addRoundedRectangle(578.f,123.f,304.f,400.f,radius);
+            g.reduceClipRegion(panel);
             g.drawImage(brushed,{578.f,123.f,304.f,400.f},juce::RectanglePlacement::fillDestination);
             g.setColour(sonkuColour(0x182024).withAlpha(.60f));g.fillRect(578,123,304,400);
         }
@@ -853,6 +855,15 @@ private:
         motion_.setToggleState(state_.valid&&bool(s.getProperty("moving",false)),juce::dontSendNotification);
         direction_.setToggleState(state_.valid&&bool(s.getProperty("clockwise",true)),juce::dontSendNotification);
         powerButton_.setToggleState(state_.powered,juce::dontSendNotification);
+        if(sonkuFlagshipV2Enabled()){
+            using PowerState=SonKuFlagshipV2Skin::PowerVisualState;
+            const auto visual=!state_.valid?PowerState::unknown:state_.rackOff?PowerState::rackOff:
+                state_.powered?PowerState::on:PowerState::off;
+            const int value=static_cast<int>(visual);
+            if(static_cast<int>(powerButton_.getProperties().getWithDefault("sonkuPowerVisualState",-1))!=value){
+                powerButton_.getProperties().set("sonkuPowerVisualState",value);powerButton_.repaint();
+            }
+        }
         const juce::String screenText=!state_.valid?"UNAVAILABLE":!state_.powered?"BYPASSED":
             bool(state_.settings.getProperty("moving",false))?"ORBIT ACTIVE":"STATIC";
         if(screenState_.getText()!=screenText){screenState_.setText(screenText,juce::dontSendNotification);repaint(sonkuFlagshipV2Enabled()?442:438,52,12,12);}
