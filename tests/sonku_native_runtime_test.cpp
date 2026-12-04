@@ -14,6 +14,11 @@
 using namespace armix::ui;
 static void require(bool ok,const char* msg){if(!ok)throw std::runtime_error(msg);}
 static void pump(int ms=300){juce::MessageManager::getInstance()->runDispatchLoopUntil(ms);}
+template<class Predicate> static void awaitState(Predicate predicate,const char* failure,int timeoutMs=1000){
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(timeoutMs);
+    while(!predicate()&&std::chrono::steady_clock::now()<deadline)pump(15);
+    require(predicate(),failure);
+}
 template<class T> static T* find(juce::Component& root,const juce::String& name={}){
     if(auto* c=dynamic_cast<T*>(&root);c&&(name.isEmpty()||root.getName()==name))return c;
     for(int i=0;i<root.getNumChildComponents();++i)if(auto* c=find<T>(*root.getChildComponent(i),name))return c;
@@ -38,7 +43,10 @@ static juce::var settings(){
 struct Endpoint {
     SonKuNativeViewState state;
     juce::var proposed;
-    int submits=0,reads=0;
+    int submits=0,reads=0,powerRequests=0;
+    bool requestedBypass=false;
+    void requestPower(bool bypass){++powerRequests;requestedBypass=bypass;}
+    void acceptPower(){state.bypassed=requestedBypass;state.powered=!state.rackOff&&!state.bypassed;}
     Endpoint(){state.settings=settings();state.valid=true;state.powered=true;state.busy=false;state.channel="CH 01";}
     bool submit(const juce::String& id,const juce::var& next,const juce::var& before,bool){
         require(!state.busy,"overlapping request");require(sonkuSettingsEqual(before,state.settings),"stale baseline");
@@ -91,7 +99,7 @@ int main(int argc,char** argv){
         Endpoint ep;
         SonKuNativeWindow window(owner,[&]{++ep.reads;return ep.state;},
             [&](const juce::String& id,const juce::var& next,const juce::var& before,bool hold){return ep.submit(id,next,before,hold);},
-            [&](bool bypass){ep.state.bypassed=bypass;ep.state.powered=!bypass;});
+            [&](bool bypass){ep.requestPower(bypass);});
         require(window.ready(),"runtime asset decode");require(window.present(),"actual owned window presentation");pump();
         require(verifyOwnedFloatingPresentation(window,owner),"owned native peer");
         auto* face=find<SonKuNativeFaceplate>(window);require(face!=nullptr,"production faceplate");
@@ -202,10 +210,34 @@ int main(int argc,char** argv){
         click(button(*face,"SQUARE"));ep.finish(true);require(sonkuNumber(ep.state.settings,"spacePreset")==1.,"room selection");
         require(sonkuNumber(ep.state.settings,"sourceDistanceMeters")<=3.1,"room constraint");
         click(button(*face,"OFF"));ep.finish(true);require(!find<juce::Slider>(*face,"DISTANCE")->isEnabled(),"direct-only distance");
-        auto& power=button(*face,"ON");click(power);pump();require(!ep.state.powered&&!power.getToggleState(),"power bypass readback");
+        auto& power=button(*face,"ON");
+        require(ep.state.powered&&!ep.state.bypassed&&power.getToggleState(),"power initial accepted ON");
+        click(power);
+        require(ep.powerRequests==1&&ep.requestedBypass,"power OFF dispatch must request bypass=true");
+        pump(100);
+        require(ep.state.powered&&power.getToggleState(),"power changed before engine acceptance");
+        ep.acceptPower();
+        awaitState([&]{return !power.getToggleState();},"power OFF accepted readback");
+        require(!ep.state.powered&&ep.state.bypassed,"power OFF endpoint state");
         if(v2)require(static_cast<int>(power.getProperties()["sonkuPowerVisualState"])==static_cast<int>(SonKuFlagshipV2Skin::PowerVisualState::off),"power OFF accepted palette");
-        click(power);pump();require(ep.state.powered&&!ep.state.bypassed&&power.getToggleState(),"power restore");
+        click(power);
+        require(ep.powerRequests==2&&!ep.requestedBypass,"power ON dispatch must request bypass=false");
+        pump(100);
+        require(!power.getToggleState(),"optimistic power ON");
+        ep.acceptPower();
+        awaitState([&]{return power.getToggleState();},"power ON accepted readback");
+        require(ep.state.powered&&!ep.state.bypassed,"power restore endpoint state");
         if(v2)require(static_cast<int>(power.getProperties()["sonkuPowerVisualState"])==static_cast<int>(SonKuFlagshipV2Skin::PowerVisualState::on),"power ON restored palette");
+        // No engine acceptance: the bounded readback boost must expire without
+        // changing the accepted visual state or disabling the next click.
+        click(power);require(ep.powerRequests==3&&ep.requestedBypass,"power rejection request");
+        pump(900);
+        require(power.getToggleState()&&ep.state.powered&&power.isEnabled(),"rejected power must remain accepted ON");
+        measureCadence(metrics,ep,"power-rejected-static",1200,6);
+        click(power);require(ep.powerRequests==4&&ep.requestedBypass,"power retry after rejection");
+        ep.acceptPower();awaitState([&]{return !power.getToggleState();},"power retry accepted");
+        click(power);require(ep.powerRequests==5&&!ep.requestedBypass,"power restore after retry");
+        ep.acceptPower();awaitState([&]{return power.getToggleState();},"power final restore accepted");
         click(button(*face,"SMALL"));pump(50);snapshot(*window.getContentComponent(),dir,"compact");
         require(window.getContentComponent()->getWidth()<=int(face->getWidth()*.8f),"compact bounds");
         click(button(*face,"LARGE"));pump(50);

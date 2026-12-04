@@ -290,7 +290,9 @@ assert '0x335c51,0x204539,0x428969,0x76f0b9' in skin
 print("V2.6 restrained LED, shared rounded panel and semantic header source guard PASS")
 
 # Native qualification: approved V2 is the FIELD default on this independent branch.
-assert 'return running_||drag_>=0||visualMoving_?60:pending_.isNotEmpty()?12:4;' in h
+assert 'return running_||drag_>=0||visualMoving_?60:(pending_.isNotEmpty()||powerPollUntil_>0)?12:4;' in h
+assert 'powerExpectedBypass_=!state_.bypassed;' in h
+assert 'power_(powerExpectedBypass_);' in h and 'powerPollUntil_=0;powerExpectedBypass_=false;' in h
 assert 'if(azimuthDegrees!=lastDisplayedAzimuth_)' in h
 assert 'g.clipRegionIntersects(listenerBounds.getSmallestIntegerContainer().expanded(2))' in h
 assert 'if(!verifyOwnedFloatingPresentation(*this,mixer_)){closeButtonPressed();return false;}' in h

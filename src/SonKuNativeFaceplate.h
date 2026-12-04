@@ -468,7 +468,7 @@ public:
         };
         button(motion_,"ORBIT",[this]{edit("moving",!bool(state_.settings.getProperty("moving",false)),false,true);});
         button(direction_,"CLOCKWISE",[this]{edit("clockwise",!bool(state_.settings.getProperty("clockwise",true)));});
-        button(powerButton_,"ON",[this]{if(state_.valid&&!state_.busy&&!state_.rackOff&&power_)power_(state_.bypassed);});
+        button(powerButton_,"ON",[this]{requestPower();});
         button(closeButton_,"Close",std::move(close));
         powerButton_.setComponentID("sonku.power");closeButton_.setComponentID("sonku.close");
         powerButton_.setTitle("Effect power");closeButton_.setTitle("Close editor");
@@ -807,6 +807,18 @@ private:
         else if(i>=7)t+="%";else t+=juce::String::fromUTF8("\xc2\xb0");
         values_[i].setText(t,juce::dontSendNotification);
     }
+    void requestPower(){
+        if(!state_.valid||state_.busy||state_.rackOff||!power_)return;
+        // Callback argument is INSERT BYPASS, not power. Keep the accepted
+        // state visible until a fresh read observes the requested value.
+        powerExpectedBypass_=!state_.bypassed;
+        power_(powerExpectedBypass_);
+        // Bounded readback acceleration, not a lock or speculative toggle.
+        // Passive snapshots and graph publication can lag the command.
+        powerPollUntil_=juce::Time::getMillisecondCounterHiRes()+750.;
+        lastRead_=0;
+        updateTimerCadence();
+    }
     void refresh(){
         auto next=read_?read_():SonKuNativeViewState{};
         const auto now=juce::Time::getMillisecondCounterHiRes();
@@ -832,6 +844,8 @@ private:
             next.applied!=state_.applied||next.inFlight!=state_.inFlight||
             !sonkuSettingsEqual(next.settings,state_.settings);
         observedAt_=now;state_=std::move(next);
+        if(powerPollUntil_>0&&(now>=powerPollUntil_||state_.bypassed==powerExpectedBypass_||state_.rackOff))
+            powerPollUntil_=0;
         const bool finished=pending_.isNotEmpty()&&state_.inFlight!=pending_;
         if(finished){
             const bool applied=state_.applied==pending_;
@@ -849,7 +863,7 @@ private:
     int desiredTimerHz() const noexcept {
         // Rendering is independent of transaction polling: ACK alone does not
         // require 60Hz frames. Drag/orbit/interpolation still run at full rate.
-        return running_||drag_>=0||visualMoving_?60:pending_.isNotEmpty()?12:4;
+        return running_||drag_>=0||visualMoving_?60:(pending_.isNotEmpty()||powerPollUntil_>0)?12:4;
     }
     void updateTimerCadence(){
         const int desiredHz=desiredTimerHz();
@@ -957,7 +971,7 @@ private:
         }
         if(!isShowing()){deactivate();return;}
         const auto now=juce::Time::getMillisecondCounterHiRes();
-        const bool awaiting=pending_.isNotEmpty()||drag_>=0;
+        const bool awaiting=pending_.isNotEmpty()||drag_>=0||powerPollUntil_>0;
         // At the slower dedicated poll cadence, do not miss an entire tick
         // because the platform timer fired just below the nominal interval.
         if(lastRead_==0||(awaiting&&getTimerInterval()>=83)||
@@ -1007,11 +1021,13 @@ private:
     bool projecting_=false,forceProjection_=false,visualInitialized_=false,geometryInitialized_=false,visualMoving_=false;
     int presetCapability_=-1,presetPendingId_=0;
     bool presetWasOpen_=false;
-    double lastMotionAt_=0;
+    double lastMotionAt_=0,powerPollUntil_=0;
+    bool powerExpectedBypass_=false;
     std::array<bool,9> visualActive_{};
     std::array<double,2> geometry_{};
     void resetPresentation(){
         visualInitialized_=geometryInitialized_=visualMoving_=forceProjection_=false;
+        powerPollUntil_=0;powerExpectedBypass_=false;
         presetPendingId_=0;presetWasOpen_=false;lastMotionAt_=0;lastDisplayedAzimuth_=-1;visualActive_.fill(false);
         for(auto& slider:sliders_)slider.getProperties().remove("sonkuVisualPosition");
     }
