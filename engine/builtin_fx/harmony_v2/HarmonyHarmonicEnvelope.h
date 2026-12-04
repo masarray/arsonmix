@@ -56,7 +56,7 @@ class HarmonicEnvelopeBank final {
         int rows=0,fit=1;
         std::uint64_t generation=0,accepted=0;
         float sourceF0=0;
-        bool trusted=false;
+        bool trusted=false,colourActive=false;
     };
 public:
     struct WorkStats{
@@ -99,7 +99,7 @@ public:
         }
     }
     void clearRole(std::size_t i) noexcept{
-        auto& r=roles_[i];r.dst.reset();r.trusted=false;r.generation=0;r.sourceF0=0;
+        auto& r=roles_[i];r.dst.reset();r.trusted=false;r.colourActive=false;r.generation=0;r.sourceF0=0;
         for(auto& e:r.eq)e.z1=e.z2=e.gain=e.target=0;
     }
     void clearDormant() noexcept{
@@ -141,7 +141,7 @@ public:
         }
     }
     float processRole(std::size_t i,float wet,bool trusted,float targetF0,
-                      float quality=1.f,float warp=1.f) noexcept{
+                      float quality=1.f,float warp=1.f,bool sparseNeutral=false) noexcept{
         if(ar_<=0)return wet;
         auto& r=roles_[i];auto& c=r.dst;
         trusted=trusted&&sourceTrusted_&&std::isfinite(targetF0)&&targetF0>=65&&targetF0<=1800&&
@@ -180,6 +180,15 @@ public:
                     if(r.fit>=N/2||r.fit*c.f0>4300)c.work=Work::solve;
                 }else if(c.work==Work::solve){solve(r,quality);c.work=Work::idle;}
             }
+        }
+        // An exactly neutral bank is an identity. In live additive mode
+        // do not run five inaudible recursive filters while waiting for
+        // credible spectral evidence; target gain ramps from zero on wake.
+        if(sparseNeutral&&!r.colourActive)return wet;
+        if(sparseNeutral&&ticked_&&(tick_&31u)==0){
+            bool neutralNow=true;
+            for(const auto& e:r.eq)neutralNow&=e.target==0.f&&std::abs(e.gain)<1.e-5f;
+            if(neutralNow){for(auto& e:r.eq)e.z1=e.z2=e.gain=0.f;r.colourActive=false;return wet;}
         }
         float y=wet;
         for(auto& e:r.eq){
@@ -301,6 +310,7 @@ private:
         const float q=std::min(r.quality,std::clamp(quality,0.f,1.f))*std::min(1.f,r.rows/12.f);
         for(int b=0;b<bands;++b){
             const float gain=z[b]*q;r.eq[b].target=std::expm1(gain);
+            if(r.eq[b].target!=0.f)r.colourActive=true;
             r.maxDb=std::max(r.maxDb,std::abs(gain)*8.685889638f);
         }
         ++r.accepted;

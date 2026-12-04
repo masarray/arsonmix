@@ -193,7 +193,10 @@ public:
                 transition_ = std::max(0.f, transition_ - transitionStep_);
                 if (transition_ == 0.f) {
                     voice_.reset(); roleGain_.fill(0.f); roleRatio_.fill(0.f); rolePeriod_.fill(0.f);
-                    envelope_.clearDormant();envelopeRunning_.fill(false);wetSource_.prepare(rate_);
+                    envelope_.clearDormant();envelopeRunning_.fill(false);wetSource_.reset();
+                    if(separateSum_&&activeControls_.values.mode==Mode::harmony){
+                        lowState_={};highState_={};stereo_.z1=stereo_.z2=stereo_.low=0.f;
+                    }
                     activeControls_ = controls; activeVoicing_ = voicing;
                     harmonyBlend_ = controls.values.mode==Mode::harmony&&controls.values.voices==0?0.f:1.f;
                 }
@@ -247,7 +250,8 @@ public:
                 const auto v = voice_.process(static_cast<int>(role), time_, write, mono_,
                     rolePeriod_[role], roleRatio_[role],
                     static_cast<float>(delay_), cfg.values.mode==Mode::legacy?cfg.resonance:1.f,
-                    true, true, true, admit, natural&&wetSource_.trusted(), true, natural, nullptr, false, false, true,
+                    true, true, true, admit, natural&&wetSource_.trusted()&&quality>.85f, true,
+                    natural&&roleRatio_[role]>=1.5f, nullptr, false, false, true,
                     cfg.values.mode!=Mode::legacy);
                 approach(roleGain_[role], admit && v.ready ? 1.f : 0.f);
                 // Do not amplify nearly empty overlap into an audible
@@ -266,7 +270,7 @@ public:
                     if(trusted||envelopeRunning_[role]){
                         envelopeRunning_[role]=true;
                         sample=envelope_.processRole(role,sample,trusted,
-                            f0*roleRatio_[role],natural?std::min(v.coverage,quality):v.coverage,cfg.formantRatio);
+                            f0*roleRatio_[role],natural?std::min(v.coverage,quality):v.coverage,cfg.formantRatio,natural);
                     }
                 }
                 const float voice = sample * roleGain_[role] * (shift ? coverage : natural?.38f*coverage*quality:.38f);
@@ -288,10 +292,10 @@ public:
                 meter_.observe(1,std::max(std::abs(sum[0]),std::abs(sum[1])));
             }
             const bool legacy=cfg.values.mode==Mode::legacy;
-            auto wetLeft = processWet(sum[0],0,legacy), wetRight = processWet(sum[1],1,legacy);
+            auto wetLeft = processWet(sum[0],0,legacy,natural), wetRight = processWet(sum[1],1,legacy,natural);
             // Keep both filter histories warm across mode transitions. Side
             // decoration is applied after nonlinear processing, preserving mid.
-            const float side=stereo_.side(.5f*(wetLeft+wetRight));
+            const float side=natural?0.f:stereo_.side(.5f*(wetLeft+wetRight));
             if(shift){const float extra=width_*side;wetLeft+=extra;wetRight-=extra;}
             // Zero harmony roles is dry-through, with a sample-continuous
             // crossfade for live voice-count edits. Legacy remains unchanged.
@@ -310,11 +314,13 @@ public:
 private:
     void approach(float& state, float target) const noexcept { state += smoothing_ * (target - state); }
 
-    float processWet(float value, std::size_t side,bool legacy) noexcept
+    float processWet(float value, std::size_t side,bool legacy,bool natural) noexcept
     {
-        lowState_[side] += lower_ * (value - lowState_[side]);
-        const float oldHP=value-lowState_[side];
-        highState_[side] += upper_ * (oldHP - highState_[side]);
+        if(!natural){
+            lowState_[side] += lower_ * (value - lowState_[side]);
+            const float oldHP=value-lowState_[side];
+            highState_[side] += upper_ * (oldHP - highState_[side]);
+        }
         const float highpass=hp_[side].processPrepared(value,hpG_,hpNorm_,true);
         const float high= value+hpBlend_*(highpass-value);
         const float filtered=lp_[side].processPrepared(high,lpG_,lpNorm_,false);

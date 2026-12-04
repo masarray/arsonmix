@@ -7,15 +7,16 @@
 namespace arsonmix::harmony_v2 {
 // Source-domain voicing guard for additive live backing only. Reuses the
 // existing grain ring and lookback; no lead samples, extra buffer or FFT.
-// 24 bounded observations every ~0.67 ms at 48k (rate-normalized cadence).
+// 20 bounded observations per lag at a rate-normalized 1 kHz cadence.
 class HarmonyWetSource final {
 public:
     void prepare(double rate) noexcept {
-        interval_=std::max(1,int(std::lround(rate/1500.)));
+        interval_=std::max(1,int(std::lround(rate/1000.)));
         attack_=rate>0.?float(-std::expm1(-1./(rate*.005))):1.f;
         release_=rate>0.?float(-std::expm1(-1./(rate*.002))):1.f;
-        counter_=0;target_=gain_=0.f;trusted_=admit_=false;
+        reset();
     }
+    void reset() noexcept {counter_=0;target_=gain_=0.f;trusted_=admit_=false;}
     bool trusted() const noexcept{return trusted_;}
     bool admit() const noexcept{return admit_;}
     template<std::size_t N>
@@ -32,9 +33,12 @@ public:
             if(time>=delay+std::uint64_t(std::ceil(2.f*period))+2&&delay>=std::size_t(std::ceil(.5f*period))+2){
                 const auto score=[&](float lag) noexcept {
                     float ab=0,energy=0;
-                    for(int i=0;i<24;++i){
-                        const float offset=(float(i)+.5f-12.f)*period/24.f;
-                        const float a=tap(ring,center,offset),b=tap(ring,center,offset-lag);
+                    const int whole=int(lag);const float frac=lag-whole,step=period*.05f;
+                    for(int i=0;i<20;++i){
+                        const int offset=int((float(i)-9.5f)*step);
+                        const auto at=(center+static_cast<std::size_t>(offset))&(N-1);
+                        const auto prev=(at-static_cast<std::size_t>(whole))&(N-1);
+                        const float a=ring[at],b=ring[prev]+frac*(ring[(prev-1)&(N-1)]-ring[prev]);
                         ab+=a*b;energy+=a*a+b*b;
                     }
                     // Symmetric normalization rejects isolated transients,
@@ -44,7 +48,7 @@ public:
                 float q=score(period);
                 // High harmonics make a small F0 error look aperiodic.
                 // Try the two nearest alternatives only on uncertain input.
-                if(q<.82f)q=std::max({q,score(period*.97f),score(period*1.03f)});
+                if(q>=.25f&&q<.82f)q=std::max({q,score(period*.97f),score(period*1.03f)});
                 target_=std::clamp((q-.30f)/.45f,0.f,1.f);
                 // Hysteresis stops a weak consonant/noise decision from
                 // repeatedly opening and closing grain admission.
@@ -59,12 +63,6 @@ public:
         return gain_;
     }
 private:
-    template<std::size_t N>
-    static float tap(const std::array<float,N>& ring,std::size_t center,float offset) noexcept{
-        const int i=int(std::floor(offset));const float f=offset-i;
-        const auto at=(center+static_cast<std::size_t>(i))&(N-1);
-        return ring[at]+f*(ring[(at+1)&(N-1)]-ring[at]);
-    }
     int interval_=1,counter_=0;
     float attack_=1,release_=1,target_=0,gain_=0;
     bool trusted_=false,admit_=false;
