@@ -260,6 +260,13 @@ public:
         setColour(juce::PopupMenu::textColourId,sonkuColour(0xe3e8e4));
         setColour(juce::PopupMenu::highlightedBackgroundColourId,sonkuColour(0x354349));
         setColour(juce::PopupMenu::highlightedTextColourId,sonkuColour(0xe7d1ae));
+        if(flagship_){
+            setColour(juce::ComboBox::textColourId,sonkuColour(0xe7eef0));
+            setColour(juce::PopupMenu::backgroundColourId,sonkuColour(0x19232b));
+            setColour(juce::PopupMenu::textColourId,sonkuColour(0xc5d2d9));
+            setColour(juce::PopupMenu::highlightedBackgroundColourId,sonkuColour(0x23434b));
+            setColour(juce::PopupMenu::highlightedTextColourId,sonkuColour(0xb9f6ff));
+        }
     }
     bool ready()const noexcept{if(flagship_)return flagship_->ready();return cap_.isValid()&&thumb_.isValid()&&dialBase_.isValid()&&keys_[0][0].isValid()&&keys_[3][3].isValid();}
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,
@@ -430,6 +437,16 @@ private:
     juce::Image cap_,thumb_,dialBase_;
 };
 
+// JUCE ComboBox does not repaint on hover by default. Keep the glow event-driven.
+class SonKuNativePresetCombo final : public juce::ComboBox {
+public:
+    void mouseEnter(const juce::MouseEvent& e) override {
+        juce::ComboBox::mouseEnter(e);if(sonkuFlagshipV2Enabled())repaint();
+    }
+    void mouseExit(const juce::MouseEvent& e) override {
+        juce::ComboBox::mouseExit(e);if(sonkuFlagshipV2Enabled())repaint();
+    }
+};
 class SonKuNativeFaceplate final : public juce::Component, private juce::Timer {
 public:
     using Read=std::function<SonKuNativeViewState()>;
@@ -949,7 +966,7 @@ private:
     std::array<juce::Slider,9> sliders_;std::array<juce::Label,9> labels_,values_;
     std::array<juce::TextButton,4> rooms_;
     juce::TextButton motion_,direction_,powerButton_,closeButton_,small_,large_;
-    juce::ComboBox preset_;juce::Label channel_,status_,az_,space_,roomSize_,screenState_;
+    SonKuNativePresetCombo preset_;juce::Label channel_,status_,az_,space_,roomSize_,screenState_;
     juce::Image chassis_;
     bool chassisArtworkReady_=false,fastenerReady_=false;
     Read read_;Submit submit_;Power power_;SonKuNativeViewState state_;
