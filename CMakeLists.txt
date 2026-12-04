@@ -451,7 +451,7 @@ endforeach()
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/HarmonyArtwork.cmake")
 # Native SonKu visual pilot: always compile on this development branch, but
 # expose its live editor only with the explicit runtime environment opt-in.
-option(ARMIX_SONKU_NATIVE_GUI_PILOT "Compile native SonKu SVG/PNG editor pilot" ON)
+option(ARMIX_SONKU_NATIVE_GUI_PILOT "Compile native SonKu SVG/PNG editor pilot" OFF)
 if(ARMIX_SONKU_NATIVE_GUI_PILOT)
   target_compile_definitions(ARMixConsole PRIVATE ARMIX_SONKU_NATIVE_GUI_PILOT=1)
   set(ARMIX_SONKU_NATIVE_ARTWORK
@@ -536,6 +536,10 @@ string(REPLACE "." "\\." ARMIX_ESCAPED_PROJECT_VERSION "${PROJECT_VERSION}")
 set(ARMIX_RELEASE_TAG_PATTERN "^v${ARMIX_ESCAPED_PROJECT_VERSION}-alpha\\.[0-9]+$")
 set(ARMIX_APP_VERSION "${PROJECT_VERSION}-dev")
 if(ARMIX_RELEASE_TAG)
+  # M9 qualification is not permission to ship new combined binaries.
+  if(ARMIX_NATIVE_ANTIVALS_CANDIDATE OR ARMIX_NATIVE_HARMONY_V2_CANDIDATE OR ARMIX_SONKU_NATIVE_GUI_PILOT)
+    message(FATAL_ERROR "M9 new FX public admission requires reviewed license, exact RC and physical qualification")
+  endif()
   if(NOT ARMIX_RELEASE_TAG MATCHES "${ARMIX_RELEASE_TAG_PATTERN}")
     message(FATAL_ERROR "ARMIX_RELEASE_TAG must match v${PROJECT_VERSION}-alpha.N")
   endif()

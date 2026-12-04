@@ -1,0 +1,597 @@
+name: M9 integrated product qualification
+on:
+  push:
+    branches: ['qualification/m9-antivals-release']
+permissions:
+  contents: read
+jobs:
+  native-probe:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: masarray/antivals
+          ref: b7aacb173cc86cdea12c67db41c26e16a89bf2d5
+          path: av-source
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: juce-source
+          persist-credentials: false
+      - name: Generate original AntiVals native UI atlas
+        shell: pwsh
+        run: |
+          npm install --prefix av-assets --no-save --ignore-scripts @resvg/resvg-js@2.6.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python av-source/tools/build_ui_assets.py av-source/assets/ui/AntiVals-ui.svg av-ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node av-source/tools/rasterize_ui.cjs av-ui av-assets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure isolated native JUCE probe, no VST3 SDK
+        run: cmake -S tests/antivals_native -B build-av-native -A x64 "-DJUCE_ROOT=$PWD/juce-source" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+      - run: cmake --build build-av-native --config Release --target ARMixAntiValsNativeProbe --parallel 2
+      - name: Actual core parity, canonical editor, state, native lease PDC
+        shell: pwsh
+        run: |
+          $exe = @(Get-ChildItem build-av-native -Recurse -Filter ARMixAntiValsNativeProbe.exe)
+          if ($exe.Count -ne 1) { throw 'native probe missing' }
+          & $exe[0].FullName | Tee-Object -FilePath native-evidence.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (@(Select-String -Path native-evidence.txt -Pattern 'M8_NATIVE PASS').Count -ne 3) { throw 'qualification incomplete' }
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: M9-AntiVals-Chain-Evidence
+          path: native-evidence.txt
+          if-no-files-found: error
+          retention-days: 14
+  integrated-console:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      FIELD_PREVIEW: 'true'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: masarray/antivals
+          ref: b7aacb173cc86cdea12c67db41c26e16a89bf2d5
+          path: av-source
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Generate canonical atlas and prepare production WebView2 dependency
+        shell: pwsh
+        run: |
+          npm install --prefix av-assets --no-save --ignore-scripts @resvg/resvg-js@2.6.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python av-source/tools/build_ui_assets.py av-source/assets/ui/AntiVals-ui.svg av-ui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node av-source/tools/rasterize_ui.cjs av-ui av-assets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory .deps -NonInteractive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Configure actual FIELD application with native AntiVals
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" -DBUILD_TESTING=ON -DARMIX_NATIVE_HARMONY_V2_CANDIDATE=ON -DARMIX_SONKU_NATIVE_GUI_PILOT=ON -DARMIX_IMMERSIB_RELEASE_CANDIDATE=ON -DARMIX_SONKU_APPROVED_P99_MAIN=ON -DARMIX_NATIVE_ANTIVALS_CANDIDATE=ON "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build actual ArSonMix executable AND full native regression targets
+        run: cmake --build build --config Release --parallel 2
+      - name: Full realtime CTest (no exclusions)
+        shell: pwsh
+        run: |
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error --output-log m9-ctest.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -Path m9-ctest.txt -Pattern '100% tests passed')) { throw 'Full CTest evidence missing' }
+      - name: Verify exact SonKu source/assets and GUI routing contracts
+        shell: pwsh
+        run: |
+          python -X utf8 tests/sonku_native_gui_pilot_contract.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test tests/approved_native_m2_contract.test.cjs tests/live_routing_ui_contract_test.mjs tests/smart_audio_diagnostic_contract_test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify native executable and source provenance (no public release)
+        shell: pwsh
+        run: |
+          ./scripts/package_antivals_m8_owner.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $manifest = Get-Content dist/BUILD_PROVENANCE.json -Raw | ConvertFrom-Json
+          "M8_CONSOLE_BUILT source=$env:GITHUB_SHA antivals=$($manifest.antiValsCoreCommit) sha256=$($manifest.exeSha256) bytes=$($manifest.guiExeBytes)" | Tee-Object -FilePath console-evidence.txt
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: M9-ArSonMix-Console-Regression-Evidence
+          path: |
+            console-evidence.txt
+            dist/BUILD_PROVENANCE.json
+            m9-ctest.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  sonku-native:
+    # Independent migration PR only; no publication, installer or full mixer build.
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Exact source and asset gate
+        shell: pwsh
+        env:
+          EXPECTED: ${{ github.sha }}
+        run: |
+          $actual = (git rev-parse HEAD).Trim()
+          if ($actual -ne $env:EXPECTED) { throw 'SOURCE_SHA_MISMATCH' }
+          python -X utf8 tests/sonku_native_gui_pilot_contract.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: juce-framework/JUCE
+          ref: 91ad83ae34a81e0833b1a2b0866f54846370ae53
+          path: third_party/JUCE
+          persist-credentials: false
+      - name: Compile actual native renderer (no mixer or WebView)
+        shell: pwsh
+        run: |
+          cmake -S tests/sonku_native_runtime -B build-sonku-runtime -G "Visual Studio 17 2022" -A x64 -DJUCE_ROOT="${{ github.workspace }}/third_party/JUCE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build-sonku-runtime --config Release --parallel 2 --target SonKuRuntimeQualification
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Native V12 and V2 runtime qualification
+        shell: pwsh
+        run: |
+          ctest --test-dir build-sonku-runtime -C Release --output-on-failure -R '^SonKuNativeRuntime(V12|V2)$' --no-tests=error
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload renderer evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: m9-sonku-native-runtime-${{ github.sha }}
+          path: |
+            build-sonku-runtime/evidence
+            build-sonku-runtime/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  full-chromium:
+    name: Full Chromium /preview/ visual and interaction qualification
+    # Draft edits are cheap; ChatGPT milestone comments dispatch this full suite.
+    # Scoped SonKu exact-SHA milestone gets its own shorter visual + pointer FAT.
+    # Do not also run the full generic Chromium suite for the same manual SHA.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Cheap canonical Console v6 puzzle socket gate
+        run: node scripts/check_console_puzzle.mjs
+      - name: Stop incomplete integrated product promotion before browser setup
+        if: ${{ false }}
+        run: node scripts/check_console_puzzle.mjs --release
+      - name: Verify CSS ownership build and offline/WebView2 parity
+        run: python scripts/build_ui_css.py --check
+      - name: Stage C deterministic CSS compiler priority and safety regression
+        run: python -m unittest discover -s tests -p approved_css_stage_c_compiler_test.py -v
+      - name: Prevent any NEW CSS stacking across approved /preview/ owners
+        run: |
+          python scripts/check_preview_css_ownership.py
+          python -m unittest discover -s tests -p approved_preview_css_owner_nonregression_test.py -v
+      - name: Verify immutable approved Brushed Metal CSS and non-destructive preview
+        run: python tests/theme_reference_fixture_test.py
+      - name: Validate JavaScript syntax
+        run: |
+          node --check web/app.js
+          node --check site/preview-v2/assets/gui-perf-probe.js
+          node --check web/plugin-ui.js
+          node --check web/mixer-io.js
+          node --check web/mixer-layout.js
+          node --test tests/workstream_coordination_contract.test.mjs tests/chat_ci_dispatch_contract.test.mjs tests/gui_workflow_contract_test.mjs tests/plugin_ui_contract_test.mjs tests/ci_workflow_efficiency_test.mjs tests/fx_drag_reorder_contract_test.mjs tests/mixer_io_operator_contract_test.mjs tests/mixer_shell_contract_test.mjs tests/approved_native_m2_contract.test.cjs
+          node --test tests/approved_device_pin_identity_contract.test.cjs
+          node --test tests/approved_scalar_view_model_contract.test.cjs
+          node --test tests/approved_scalar_scheduler_contract.test.cjs
+      - name: Validate approved GUI checkpoint and single publisher
+        run: python tests/gui_baseline_lock_test.py
+          python tests/mixer_physical_keys_contract.py
+      - name: CSS V28 zero-regression source-order recovery (every GUI CI run)
+        run: python tests/css_v28_restore.py
+      - name: Verify ONLY approved public GUI /preview/ with PNG hardware keys
+        run: |
+          python scripts/build_pages.py --out dist-pages --sha "${{ github.sha }}" --branch main
+          # Match BOTH public Pages builders: the assembler intentionally does
+          # not copy landing CSS, downloads JS or real mixer screenshots.
+          python scripts/build_landing_assets.py dist-pages
+          python tests/single_preview_publication_contract_test.py dist-pages
+      - name: Validate smart audio architecture handoff contract
+        run: node --test tests/smart_audio_ard_contract_test.mjs
+      - name: WIRE A canonical graph and v8 GUI-to-native handoff contract
+        run: |
+          node tests/wire_graph_canonical_model.test.cjs
+          node tests/wire_main_native_handoff_contract.test.cjs
+      - name: Install Chromium testing dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: V6 Plugin Manager exact assembled Chromium geometry and native actions
+        run: python tests/v6_operator_io_plugin_sof_smoke.py
+      - name: Landing public storefront desktop/mobile Chromium and download journey
+        run: python tests/landing_page_browser_smoke.py
+      # Fail fast: clipped editor is the actual PR feature gate. Testing it
+      # before the full GUI regression avoids 70 unrelated Chromium probes
+      # hiding a small local pointer/geometry failure for 6+ minutes.
+      - name: FUX-1 clipped internal FX viewport (real Chromium, no nested JUCE window)
+        run: python tests/approved_inline_fx_clip_smoke.py
+      - name: Verify Preview V2 V7 physical visual geometry and modeless mixer workflow
+        run: python tests/preview_v2_v7_visual_smoke.py
+      - name: Verify opt-in actual /preview/ GUI profiling, default OFF
+        run: python tests/approved_gui_perf_stage_a_smoke.py
+      - name: Validate Stage B native meter dirty-write / authoritative Pages parity
+        run: python tests/approved_native_meter_dirty_stage_b_smoke.py
+      - name: Verify Stage C shipped CSS versus original-source computed and screenshot parity
+        run: python tests/approved_stage_c_css_visual_parity_smoke.py
+      - name: Preserve exact Stage C mismatch evidence (failure only)
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: stage-c-parity-failure
+          path: stage-c-parity-evidence/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: V29 operator WebView - five geometry sizes, floating controls, and native channel identity
+        run: |
+          python tests/approved_operator_ux_chromium_fat.py
+          python tests/approved_operator_ux_native_identity_smoke.py
+      - name: Check real mobile /preview/ touch toolbar, popup and stray chevrons
+        run: python tests/approved_preview_mobile_navigation_smoke.py
+      - name: FX rack master bypass preserves each insert state (real Chromium)
+        run: python tests/approved_fx_rack_master_power_smoke.py
+      - name: Global FX A/B, PAN extremes and GAIN/WIRE state (real Chromium)
+        run: python tests/pages_global_fx_ab_pan_wire_smoke.py
+      - name: Native FX pointer transfer, delete and editor identity
+        run: python tests/approved_native_fx_edit_smoke.py
+      - name: Native EQ real Chromium SVG gestures, ACK, graph and responsive editor
+        run: python tests/approved_native_peq_smoke.py
+      - name: GEQ31 ONE browser/WebView2 31-band GUI and native PCM ACK/readback parity
+        run: python tests/approved_native_geq31_smoke.py
+      - name: Native Compressor real Chromium FX, transfer curve, ACK and responsive editor
+        run: python tests/approved_native_compressor_smoke.py
+      - name: Native Vocal Delay portable My Presets, audio ACK and responsive editor
+        run: python tests/approved_native_vocal_throw_smoke.py
+      - name: Native Harmony effective-key LCD, Music/Manual ACK, slow readback and geometry
+        run: python tests/approved_native_harmony_smoke.py
+      - name: SonKu V12 actual compositor orbit, native ACK, bypass and editor responsiveness
+        run: python tests/approved_native_sonku_smoke.py
+      - name: Cold start first WIRE and original-channel VST3 picker editor
+        run: python tests/approved_native_cold_start_smoke.py
+      - name: Native VST3 ParamID hotkey Browse, Last Touched and accepted identity
+        run: python tests/approved_native_fx_param_hotkey_smoke.py
+      - name: Offline logical mixer native ACK/readback and SOURCE ONLY (Chromium)
+        run: python tests/approved_native_offline_logical_smoke.py
+      - name: Native desktop titlebar toolbar measured in Chromium at four viewport widths
+        run: python tests/native_header_toolbar_chromium_smoke.py
+      - name: Native WIRE gain and OUT share accepted PCM identity (real Chromium)
+        run: python tests/approved_native_wire_gain_smoke.py
+      - name: Stage D one runtime CSSOM and actual stylesheet network count
+        run: python tests/approved_css_stage_d_single_bundle_smoke.py
+      - name: Contextual GAIN/FX and Sends-on-Faders browser workflow
+        run: python tests/sof_contextual_console_smoke.py
+      - name: V60 real Chromium tactile fader and selected full-span WIRE
+        run: python tests/pages_v60_fader_wire_tactile_smoke.py
+      - name: Stage C rendered CSS parity (original vs compiled, three viewports + hover)
+        run: python tests/approved_css_stage_c_computed_parity_smoke.py
+      - name: WIRE A main edge and safe graph integration in real Chromium DOM
+        run: python tests/pages_wire_first_canonical_main_smoke.py
+      - name: Verify V49 direct WIRE, gain wheel, connected status, replug and scoped undo
+        run: python tests/pages_wire_v49_direct_controls_smoke.py
+      - name: Desktop titlebar WIRE geometry across resize and cancelled pointer capture
+        run: python tests/desktop_wire_resize_chromium_smoke.py
+      - name: Verify V53 handle-free FX row drag, keyboard and rack reorder
+        run: python tests/pages_fx_rail_v53_smoke.py
+      - name: Qualify public /preview/ floating Channel Editor with zero mixer reflow (five real Chromium viewports)
+        run: python tests/approved_operator_ux_chromium_fat.py --public
+      - name: Check public FX rack master bypass preserves individual slot states
+        run: python tests/approved_fx_rack_master_power_smoke.py
+      - name: Verify V54 context-aware WIRE and independent FX chain/slot bypass
+        run: python tests/pages_v54_wire_fx_context_smoke.py
+      - name: Verify V55 accepted WIRE paint and V51 fader rollback
+        run: python tests/pages_v55_context_wire_fader_smoke.py
+      - name: Verify original metallic asset and standalone synchronization
+        run: python tests/fader_asset_test.py
+      - name: Validate recessed Button 180 + embedded Inter font contract
+        run: python tests/button_asset_test.py
+      - name: Verify SVG WIRE knob mask available on all preview routes
+        run: python tests/wire_knob_asset_contract_test.py
+      - name: Verify original PAN slider and CSS buttons
+        run: python tests/pan_button_asset_test.py
+      - name: Validate linked 11-strip geometry and LV1-style rail workspace
+        run: python tests/mixer_shell_geometry_smoke.py
+      - name: Verify V51 portrait LED steps, color-matched hold and quiet fader shadow
+        run: python tests/pages_v51_portrait_led_peak_hold_smoke.py
+      - name: Verify owner-requested pre-V52 fader restoration, gain ruler and immutable V51 meter
+        run: python tests/pages_v52_fader_recess_smoke.py
+      - name: Verify V50 compact console WIRE configuration popouts and dBFS tick insets
+        run: python tests/pages_v50_wire_popout_layout_smoke.py
+      - name: Verify V6 contextual buttons, momentary press and zero pointer scroll
+        run: python tests/pages_contextual_buttons_smoke.py
+      - name: Verify V43 public Pages WIRE CSS, incoming cables and propagating socket impact
+        run: python tests/pages_wire_incoming_v43_smoke.py
+      - name: Verify V15 real pointer OUT-to-IN wire and exclusive Bus routing
+        run: python tests/preview_v15_drag_wire_smoke.py
+      # Archived CSS migrations compare historical bytes, not the current
+      # shipped mixer. Keep them available for explicit CSS maintenance; do
+      # not mount old skins during an ordinary live-audio product milestone.
+      # If requested, restore sources before ALL current product regressions.
+      - name: Mount pinned V24 historical CSS fixture (reversible, no CI rebaseline)
+        if: ${{ false }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=283ce45dc84b86d42f5ce72841239d8a13c0ba4c
+          backup="$RUNNER_TEMP/v50-current-sources"
+          git fetch --no-tags --depth=1 origin "$baseline"
+          for path in site/preview-v2/index.html site/preview-v2/assets/mixer-chrome-material.css site/preview-v2/assets/mixer-wire-dots.css site/preview-v2/assets/mixer-meter-display.css site/preview-v2/assets/mixer-fader-assembly.css site/preview-v2/assets/mixer-fx-rack.css site/preview-v2/assets/mixer-control-keys.css site/preview-v2/assets/mixer-plugin-browser.css site/preview-v2/assets/mixer-pan-controls.css site/preview-v2/assets/mixer-utility-controls.css; do
+            mkdir -p "$backup/$(dirname "$path")"
+            cp "$path" "$backup/$path"
+            git show "$baseline:$path" > "$path"
+          done
+      - name: Verify V8 FX rack and Plugin Manager CSS ownership
+        if: ${{ false }}
+        run: python tests/pages_css_ownership_v8_smoke.py
+      - name: Verify V9 PAN/fader/meter CSS ownership and geometry
+        if: ${{ false }}
+        run: python tests/pages_css_ownership_v9_smoke.py
+      - name: Verify V10 cascade ownership and rendered console geometry
+        if: ${{ false }}
+        run: python tests/pages_css_architecture_v10_smoke.py
+      - name: Validate V11 section ownership, cascade and computed visual styles
+        if: ${{ false }}
+        run: python tests/pages_css_architecture_v11_smoke.py
+      - name: Verify V12 removed shadow declarations and old/new visual + control parity
+        if: ${{ false }}
+        run: python tests/pages_css_architecture_v12_smoke.py
+      - name: Verify V13 owned CSS conflicts and physical control visual parity
+        if: ${{ false }}
+        run: python tests/pages_css_architecture_v13_smoke.py
+      - name: Verify V14 canonical 45 material tokens and V13 browser parity
+        if: ${{ false }}
+        run: python tests/pages_css_architecture_v14_smoke.py
+      - name: Verify V15 clean cross-owner CSS and actual interactive visual parity
+        if: ${{ false }}
+        run: python tests/pages_css_architecture_v15_smoke.py
+      - name: Verify V16 WIRE single CSS owner, 241-rule exact source and visual parity
+        if: ${{ false }}
+        run: python tests/pages_css_architecture_v16_smoke.py
+      - name: Verify V17 Plugin Manager and Fast FX Picker single CSS owner
+        if: ${{ false }}
+        run: python tests/pages_css_architecture_v17_smoke.py
+      - name: Verify V18 physical Chrome ownership and four cascade conflict removals
+        if: ${{ false }}
+        run: python tests/pages_css_architecture_v18_smoke.py
+      - name: Verify V19 shared operator key ownership and six shadowed declarations
+        if: ${{ false }}
+        run: python tests/pages_css_architecture_v19_smoke.py
+      - name: Verify V20 elimination of 53 shadowed declarations and Chromium state parity
+        if: ${{ false }}
+        run: python tests/pages_css_architecture_v20_smoke.py
+      - name: Verify V21 physical console chassis geometry owner and visual parity
+        if: ${{ false }}
+        run: python tests/pages_css_architecture_v21_smoke.py
+      - name: Verify V22 legacy key material migration and M3 visual parity
+        if: ${{ false }}
+        run: python tests/pages_css_architecture_v22_smoke.py
+      - name: Verify V23 exact cascade deletions and browser parity
+        if: ${{ false }}
+        run: python tests/pages_css_architecture_v23_smoke.py
+      - name: Verify V24 Fader/Meter/FX cascade pruning and browser parity
+        if: ${{ false }}
+        run: python tests/pages_css_architecture_v24_smoke.py
+      - name: Restore and verify exact V50 PR assets before current UI smoke
+        if: ${{ false }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          backup="$RUNNER_TEMP/v50-current-sources"
+          for path in site/preview-v2/index.html site/preview-v2/assets/mixer-chrome-material.css site/preview-v2/assets/mixer-wire-dots.css site/preview-v2/assets/mixer-meter-display.css site/preview-v2/assets/mixer-fader-assembly.css site/preview-v2/assets/mixer-fx-rack.css site/preview-v2/assets/mixer-control-keys.css site/preview-v2/assets/mixer-plugin-browser.css site/preview-v2/assets/mixer-pan-controls.css site/preview-v2/assets/mixer-utility-controls.css; do
+            test -s "$backup/$path"
+            cp "$backup/$path" "$path"
+          done
+          git diff --exit-code -- site/preview-v2/index.html site/preview-v2/assets/mixer-chrome-material.css site/preview-v2/assets/mixer-wire-dots.css site/preview-v2/assets/mixer-meter-display.css site/preview-v2/assets/mixer-fader-assembly.css site/preview-v2/assets/mixer-fx-rack.css site/preview-v2/assets/mixer-control-keys.css site/preview-v2/assets/mixer-plugin-browser.css site/preview-v2/assets/mixer-pan-controls.css site/preview-v2/assets/mixer-utility-controls.css
+      # The V25 historical test is an immutable exact-byte migration gate.
+      # Do not rebaseline it after deliberate V26 dead-rule removals.
+      - name: Mount pinned V25 original CSS before historical V25 migration test
+        if: ${{ false }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=2f01022370c589205d738366242d2d2aeb77b10d
+          backup="$RUNNER_TEMP/v26-current-sources"
+          git fetch --no-tags --depth=1 origin "$baseline"
+          for path in site/preview-v2/index.html site/preview-v2/assets/mixer-control-keys.css site/preview-v2/assets/mixer-chrome-material.css site/preview-v2/assets/mixer-plugin-browser.css site/preview-v2/assets/mixer-pan-controls.css site/preview-v2/assets/mixer-fader-assembly.css site/preview-v2/assets/mixer-meter-display.css site/preview-v2/assets/mixer-utility-controls.css; do
+            mkdir -p "$backup/$(dirname "$path")"
+            cp "$path" "$backup/$path"
+            git show "$baseline:$path" > "$path"
+          done
+      - name: Verify V25 exact V51 physical-key owner migration and zero visual regression
+        if: ${{ false }}
+        run: python tests/pages_css_architecture_v25_smoke.py
+      - name: Restore and verify current V26 source before latest GUI tests
+        if: ${{ false }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          backup="$RUNNER_TEMP/v26-current-sources"
+          for path in site/preview-v2/index.html site/preview-v2/assets/mixer-control-keys.css site/preview-v2/assets/mixer-chrome-material.css site/preview-v2/assets/mixer-plugin-browser.css site/preview-v2/assets/mixer-pan-controls.css site/preview-v2/assets/mixer-fader-assembly.css site/preview-v2/assets/mixer-meter-display.css site/preview-v2/assets/mixer-utility-controls.css; do
+            test -s "$backup/$path"
+            cp "$backup/$path" "$path"
+          done
+          git diff --exit-code -- site/preview-v2/index.html site/preview-v2/assets/mixer-control-keys.css site/preview-v2/assets/mixer-chrome-material.css site/preview-v2/assets/mixer-plugin-browser.css site/preview-v2/assets/mixer-pan-controls.css site/preview-v2/assets/mixer-fader-assembly.css site/preview-v2/assets/mixer-meter-display.css site/preview-v2/assets/mixer-utility-controls.css
+      # Byte-exact V26 historical CSS check is pinned, not rebaselined.
+      - name: Mount V26 approved source before historical regression
+        if: ${{ false }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=91a27b035b9665353f75dee5ac5beeaa813f39c9
+          backup="$RUNNER_TEMP/v26-wire-current-sources"
+          git fetch --no-tags --depth=1 origin "$baseline"
+          for path in site/preview-v2/index.html site/preview-v2/assets/mixer-control-keys.css site/preview-v2/assets/mixer-chrome-material.css site/preview-v2/assets/mixer-plugin-browser.css site/preview-v2/assets/mixer-pan-controls.css site/preview-v2/assets/mixer-fader-assembly.css site/preview-v2/assets/mixer-meter-display.css site/preview-v2/assets/mixer-utility-controls.css; do
+            mkdir -p "$backup/$(dirname "$path")"
+            cp "$path" "$backup/$path"
+            git show "$baseline:$path" > "$path"
+          done
+      - name: Verify V26 retired socket dead rules and exact V25 visual/control parity
+        if: ${{ false }}
+        run: python tests/pages_css_architecture_v26_smoke.py
+      - name: Restore P0 current WIRE source after historical V26 regression
+        if: ${{ false }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          backup="$RUNNER_TEMP/v26-wire-current-sources"
+          for path in site/preview-v2/index.html site/preview-v2/assets/mixer-control-keys.css site/preview-v2/assets/mixer-chrome-material.css site/preview-v2/assets/mixer-plugin-browser.css site/preview-v2/assets/mixer-pan-controls.css site/preview-v2/assets/mixer-fader-assembly.css site/preview-v2/assets/mixer-meter-display.css site/preview-v2/assets/mixer-utility-controls.css; do
+            test -s "$backup/$path"
+            cp "$backup/$path" "$path"
+          done
+          git diff --exit-code -- site/preview-v2/index.html site/preview-v2/assets/mixer-control-keys.css site/preview-v2/assets/mixer-chrome-material.css site/preview-v2/assets/mixer-plugin-browser.css site/preview-v2/assets/mixer-pan-controls.css site/preview-v2/assets/mixer-fader-assembly.css site/preview-v2/assets/mixer-meter-display.css site/preview-v2/assets/mixer-utility-controls.css
+      # V27 is a byte-exact historical CSS migration proof; it must run
+      # against its original qualified GUI, never rebaseline a newer FX/rail.
+      - name: Mount pinned V27 GUI and CSS owners for immutable parity
+        if: ${{ false }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=01d84c30c2dd8026b0324045e0f130e84f534f78
+          backup="$RUNNER_TEMP/v53-current-sources"
+          git fetch --no-tags --depth=1 origin "$baseline"
+          for path in site/preview-v2/index.html site/preview-v2/assets/mixer-chrome-material.css site/preview-v2/assets/mixer-plugin-browser.css site/preview-v2/assets/mixer-pan-controls.css site/preview-v2/assets/mixer-fader-assembly.css site/preview-v2/assets/mixer-meter-display.css site/preview-v2/assets/mixer-utility-controls.css; do
+            mkdir -p "$backup/$(dirname "$path")"
+            cp "$path" "$backup/$path"
+            git show "$baseline:$path" > "$path"
+          done
+      - name: Verify V27 scoped material and 37 owned loser declarations with Chromium parity
+        if: ${{ false }}
+        run: python tests/pages_css_architecture_v27_smoke.py
+      - name: Restore and verify exact V53 current sources after historical V27
+        if: ${{ false }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          backup="$RUNNER_TEMP/v53-current-sources"
+          for path in site/preview-v2/index.html site/preview-v2/assets/mixer-chrome-material.css site/preview-v2/assets/mixer-plugin-browser.css site/preview-v2/assets/mixer-pan-controls.css site/preview-v2/assets/mixer-fader-assembly.css site/preview-v2/assets/mixer-meter-display.css site/preview-v2/assets/mixer-utility-controls.css; do
+            test -s "$backup/$path"
+            cp "$backup/$path" "$path"
+          done
+          git diff --exit-code -- site/preview-v2/index.html site/preview-v2/assets/mixer-chrome-material.css site/preview-v2/assets/mixer-plugin-browser.css site/preview-v2/assets/mixer-pan-controls.css site/preview-v2/assets/mixer-fader-assembly.css site/preview-v2/assets/mixer-meter-display.css site/preview-v2/assets/mixer-utility-controls.css
+      - name: Verify V28 exact approved /preview/ source and interactive browser parity
+        if: ${{ false }}
+        run: python tests/pages_css_architecture_v28_smoke.py
+      - name: Verify embedded Inter font and contextual V7 micro-controls
+        run: python tests/pages_inter_utility_v7_smoke.py
+      - name: Validate exact alpha micro hardware sprite states and WIRE coexistence
+        run: python tests/pages_micro_button_assets_v1_smoke.py
+      - name: Verify owned V6 mixer hardware keys and WIRE regression
+        run: python tests/pages_controls_v6_smoke.py
+      - name: Verify CSS-built MUTE reference face and active/inactive interaction
+        run: python tests/pages_mute_css_reference_smoke.py
+      - name: Reconcile PNG button preview with exact latest WIRE source and geometry
+        run: python tests/pages_png_buttons_wire_reconciliation_smoke.py
+      - name: Verify V6 contextual OFF and ON readability, SVG ink and WIRE matrix statuses
+        run: python tests/pages_contextual_contrast_smoke.py
+      - name: Verify V18 square Material icon controls and calibrated fader + VU rulers
+        run: python tests/pages_micro_fader_visual_v18_smoke.py
+      - name: Verify M1 true dBFS signal-to-LED mapping and pixel-calibrated gain/meter ruler
+        run: python tests/pages_m1_meter_gain_calibration_smoke.py
+      - name: Verify M3 meter/clip/menu/FX/receiving multi-wire operator contract
+        run: python tests/pages_m3_operator_visual_interaction_smoke.py
+      - name: FUX-1 six approved native-only built-in FX desktop browser surfaces
+        run: python tests/approved_floating_fx_window_smoke.py
+      - name: Explicit native Limiter and Enhancer editor milestone
+        run: |
+          if [ -f tests/approved_native_limiter_smoke.py ]; then
+            python -m pip install pillow
+            python tests/approved_native_limiter_smoke.py
+          fi
+          if [ -f design-references/enhancer/native_smoke.py ]; then
+            cmake -S tools/enhancer -B build-enhancer -DCMAKE_BUILD_TYPE=Release
+            cmake --build build-enhancer --target enhancer_render --parallel
+            mkdir -p enhancer-preview
+            cp design-references/enhancer/{index.html,enhancer.css,editor.mjs,preview-entry.mjs,EnhancerViewModel.mjs} enhancer-preview/
+            cp site/preview-v2/assets/mixer-gain-knob-brushed-steel.png enhancer-preview/knob.png
+            cp site/preview-v2/assets/geq31-brushed-metal.jpg enhancer-preview/brushed-metal.jpg
+            cp site/preview-v2/assets/{mixer-contextual-buttons.css,mixer-meter-display.css,mixer-fx-rack.css} enhancer-preview/
+            cp site/fonts/InterVariable.woff2 enhancer-preview/
+            cp design-references/enhancer/fonts/{Doto.woff2,Doto-LICENSE.txt} enhancer-preview/
+            cp design-references/enhancer/assets/{kt88-cold.png,kt88-warm.png} enhancer-preview/
+            cp web/assets/fonts/OFL-LICENSE-Inter.txt enhancer-preview/
+            ./build-enhancer/enhancer_render --manifest > enhancer-preview/presets.json
+            python3 design-references/enhancer/gui_smoke.py enhancer-preview
+            python3 design-references/enhancer/native_smoke.py enhancer-preview/presets.json
+          fi
+      - name: Run mixer UI smoke tests
+        run: python tests/ui_smoke.py
+      - name: Verify V40 WIRE proximity, focus release and full-tray channel selection
+        run: python tests/pages_wire_focus_v40_smoke.py
+      - name: Verify V42 original OUT fill and magnetic dot-follow drag
+        run: python tests/pages_wire_dot_v42_smoke.py
+      - name: Verify V44 dock, cable-matched dots, right labels, folded row and broader impact
+        run: python tests/pages_wire_v44_finish_smoke.py
+      - name: Verify V45 destination channel-color socket and collision-free responsive captions
+        run: python tests/pages_wire_v45_socket_layout_smoke.py
+      - name: Verify V46 exact dot endpoint anchors, LVL geometry and socket inner color
+        run: python tests/pages_wire_v46_precision_smoke.py
+      - name: Verify G1/G2 LIVE mixer bank and native I/O transaction
+        run: python tests/mixer_io_smoke.py
+      - name: Verify MIX and FX RACK Auto Orbit workflow
+        run: python tests/native_orbit_ui_smoke.py
+      # Firefox perf is deliberate: main release verification or manual opt-in.
+      # Do not download/run a second browser for every iterative GUI PR.
+      - name: Install Firefox for compositor functional regression
+        run: python -m playwright install firefox
+      - name: Run Firefox opt-in performance diagnostics smoke
+        run: python tests/ui_firefox_perf_smoke.py
+      - name: Attach current WIRE / FX / meter / fader screenshots (small, PR-friendly)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: m9-arsonmix-gui-current-smoke
+          path: |
+            landing-v1-*.png
+            landing-hero-*.png
+            academy-*.png
+            pages-wire-main-*.png
+            pages-v53-fx-rail-*.png
+            pages-v51-portrait-meter-*.png
+            pages-fader-rollback-*.png
+            mixer-shell-*.png
+            arsonmix-native-harmony-editor-*.png
+            pages-v54-*.png
+            pages-v55-*.png
+            pages-v28-physical-console-owner-v59-*.png
+            operator-identity-*.png
+            operator-ux-*.png
+            pages-mobile-*.png
+            native-wire-gain-*.png
+            native-cold-start-*.png
+            native-fx-edit-*.png
+            native-peq-*.png
+          if-no-files-found: ignore
+          retention-days: 3

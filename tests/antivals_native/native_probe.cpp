@@ -2,6 +2,7 @@
 #include "../../engine/builtin_fx/AntiValsProcessor.h"
 #include "../../engine/core/LiveChannelFxGraph.h"
 #include "../../engine/core/DynamicChannelFxLeaseBank.h"
+#include "../../engine/builtin_fx/harmony_v2/HarmonyV2Processor.h"
 #include <cmath>
 #include <numbers>
 #include <tests/music_fixture.hpp>
@@ -110,6 +111,33 @@ int main(){
         }
         const auto lost=antivals::ui::unpackMusic(guideRaw->telemetry().music);
         require(!lost.routed&&!lost.following&&lost.mask==0,"removed guide fallback");
+        // Actual two-insert lease chain: live Harmony is separate+sum and
+        // may not add delay to AntiVals's 8ms corrected lead.
+        using Harmony=arsonmix::harmony_v2::HarmonyV2Processor;
+        auto av=std::make_unique<AntiValsProcessor>();av->prepareToPlay(rate,frames);
+        av->performEdit(unsigned(ParameterId::Bypass),1);
+        auto harmony=std::make_unique<Harmony>();harmony->prepareToPlay(rate,frames);
+        auto values=arsonmix::harmony_v2::defaultValues();values[9]=0;values[10]=0;
+        require(harmony->isReady()&&harmony->hasLiveLead()&&harmony->getLatencySamples()==0&&harmony->applyValues(values),"Harmony V2 zero added dry latency");
+        auto avLease=std::make_shared<Fx>(std::move(av),AntiValsProcessor::catalogIdentity,"AntiVals",frames);
+        auto hLease=std::make_shared<Fx>(std::move(harmony),Harmony::catalogIdentity,"Harmony V2",frames);
+        Bank chain;Bank::Assignment vocal;vocal.id={71};vocal.format=armix::mixer::ProcessingFormat::mono;vocal.inserts={avLease,hLease};
+        const std::array<Bank::Assignment,1> chainAssignments{vocal};
+        require(Bank::prepare(2,1,chainAssignments,chain)==Bank::Fault::none,"actual native chain");
+        require(chain.latencySamples({71})==delay&&chain.latencySamples({72})==0,"combined latency independent");
+        int chainFirst=-1,chainCount=0;
+        for(int b=0;b<100;++b){
+            l.fill(0);r.fill(0);if(b==30){l[0]=.25f;r[0]=-.25f;}
+            ml.fill(.125f);mr.fill(-.125f);chain({72},ml.data(),mr.data(),frames);
+            require(ml.front()==.125f&&mr.front()==-.125f,"unrelated strip untouched");
+            chain({71},l.data(),r.data(),frames);
+            for(int i=0;i<frames;++i)if(std::abs(l[i])+std::abs(r[i])>1e-7f){
+                if(chainFirst<0)chainFirst=(b-30)*frames+i;++chainCount;
+                require(std::abs(l[i]-.25f)<1e-6f&&std::abs(r[i]+.25f)<1e-6f,"chain dry identity");
+            }
+        }
+        require(chainFirst==delay&&chainCount==1&&!avLease->processFaulted()&&!hLease->processFaulted(),"AntiVals+Harmony actual chain impulse");
+        std::cout<<"M9_CHAIN PASS rate="<<rate<<" latency="<<chainFirst<<" harmony_added=0 independent=0"<<'\n';
         std::cout<<"M8_NATIVE PASS rate="<<rate<<" delay="<<delay<<" corrected="<<f<<" editor_cycles=3 parity=exact state="<<captured.getSize()<<" impulse="<<first<<'\n';
     }
 }
