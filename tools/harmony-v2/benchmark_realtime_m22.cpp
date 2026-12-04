@@ -62,8 +62,10 @@ int main(int argc,char** argv){
             std::copy_n(signal.data()+b*block,block,x->r.data());
         }
         const auto start=std::chrono::steady_clock::now();
-        if(dynamic&&b%(std::max(1,int(rate*.12/block)))==0){
-            c.formant=(b%2)?-.55f:.65f;c.mix=(b%3)?.55f:.8f;
+        const int editPeriod=std::max(1,int(rate*.12/block));
+        if(dynamic&&b%editPeriod==0){
+            const int edit=b/editPeriod;
+            c.formant=(edit%2)?-.55f:.65f;c.mix=(edit%3)?.55f:.8f;
             for(auto& x:group)if(!x->engine.setControls(c))return 3;
         }
         for(auto& x:group)x->engine.process(x->l.data(),x->r.data(),block);

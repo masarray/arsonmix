@@ -211,9 +211,12 @@ int main(){
     }
     CHECK(q->restoreUnpublishedState(state.getData(),int(state.getSize()))&&q->getLatencySamples()==0);
     // A published live instance must never request a PDC update when mode changes.
+    q->sealForRealtime();
     for(auto mode:{Mode::legacy,Mode::shift,Mode::harmony}){
         auto v=expected;v[modeIndex]=float(mode);CHECK(q->applyValues(v));
-        CHECK(q->getLatencySamples()==0);
+        juce::AudioBuffer<float> probe(2,256);probe.clear();juce::MidiBuffer events;
+        q->processBlock(probe,events);
+        CHECK(q->getLatencySamples()==0&&q->stateSnapshotQuiescent());
     }
     p->sealForRealtime();
     CHECK(!p->restoreUnpublishedState(state.getData(),int(state.getSize())));

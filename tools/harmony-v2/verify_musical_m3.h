@@ -22,6 +22,20 @@ inline bool verifyMusicalM3(){
         const float cents=1200.f*std::log2(hz(60.4f)*vibrato.ratios[role]/(hz(60.f)*neutral.ratios[role]));
         if(cents<20.f||cents>40.f)return false;
     }
+    // On a C->D lead leap, a ratio slew alone can overshoot F4.
+    // Absolute target motion must stay between E4 and F4.
+    const float e=hz(64.f),f=hz(65.f),newLead=hz(62.f);
+    const float first=stepHarmonyTargetHz(e,f,.5f*newLead,2.f*newLead,.1f);
+    if(first<e||first>f)return false;
+    float motion=first;for(int i=0;i<100;++i){const float next=stepHarmonyTargetHz(motion,f,.5f*newLead,2.f*newLead,.1f);if(next<motion||next>f)return false;motion=next;}
+    if(std::abs(motion-f)>.01f)return false;
+    // A +/-0.35 st vibrato must not flip a transposed role by an octave
+    // when the legal ratio is very near 2.0.
+    auto edge=c;edge.pitchSemitones=8.f;
+    if(!core->prepareControls(edge,p))return false;
+    g.reset();g.observe(hz(60.2f),.99f);
+    if(g.plan(hz(60.2f),p,48000.).ratios[0]<1.95f)return false;
+    for(int i=0;i<80;++i){const float v=hz(60.f+.35f*std::sin(float(i)*.35f));g.observe(v,.99f);const auto q=g.plan(v,p,48000.);if(q.ratios[0]<1.9f||q.ratios[0]>2.f)return false;}
     core.reset();
     for(double rate:{32000.,44100.,48000.,96000.,192000.}){
         LivePitch detector;detector.prepare(rate);detector.setExpressive(true);

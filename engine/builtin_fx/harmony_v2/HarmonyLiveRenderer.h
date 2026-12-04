@@ -9,7 +9,7 @@ public:
     {
         phase_ = 0;
         usedHz_ = -1.f;
-        voicing_=target_={};gesture_.reset();usedSequence_=0;separateSum_=separateSum;
+        voicing_=target_={};targetMotionHz_.fill(0.f);gesture_.reset();usedSequence_=0;separateSum_=separateSum;
         ratioAlpha_=std::isfinite(rate)&&rate>0.?float(-std::expm1(-32./(rate*.010))):1.f;
         ready_ = core_.prepare(rate,separateSum);
         if (!ready_) return false;
@@ -22,7 +22,7 @@ public:
         const auto before=prepared_.values;
         if (!core_.prepareControls(controls,prepared_)) return false;
         detector_.setExpressive(separateSum_&&controls.mode==Mode::harmony);
-        if(before.mode!=controls.mode){gesture_.reset();usedSequence_=0;target_=voicing_={};}
+        if(before.mode!=controls.mode){gesture_.reset();usedSequence_=0;target_=voicing_={};targetMotionHz_.fill(0.f);}
         if(before.key!=controls.key||before.scale!=controls.scale||before.pitchSemitones!=controls.pitchSemitones)gesture_.clearRegisters();
         usedHz_ = -1.f;
         return true;
@@ -54,11 +54,14 @@ public:
                     if(detector_.confidence()<.69f)target_={};
                 }
                 voicing_.sourcePeriod=target_.sourcePeriod;
-                for(std::size_t i=0;i<3;++i){
-                    const float target=target_.ratios[i];auto& current=voicing_.ratios[i];
-                    if(target==0.f||current==0.f)current=target;
-                    else{current+=ratioAlpha_*(target-current);if(std::abs(target-current)<1.e-5f)current=target;}
-                }
+                if(target_.sourcePeriod>0.f&&hz>0.f){
+                    const float inverseHz=1.f/hz,low=.5f*hz,high=2.f*hz;
+                    for(std::size_t i=0;i<3;++i){
+                        auto& motion=targetMotionHz_[i];
+                        motion=stepHarmonyTargetHz(motion,target_.ratios[i]*hz,low,high,ratioAlpha_);
+                        voicing_.ratios[i]=motion>0.f?std::clamp(motion*inverseHz,.5f,2.f):0.f;
+                    }
+                }else{targetMotionHz_.fill(0.f);voicing_.ratios={};}
             }else if(hz!=usedHz_){usedHz_=hz;voicing_=prepareVoicing(hz,prepared_,rate_);}
         }
     }
@@ -69,6 +72,7 @@ private:
     PreparedControls prepared_{};
     Voicing voicing_{},target_{};
     HarmonyMusicalGesture gesture_{};
+    std::array<float,3> targetMotionHz_{};
     unsigned usedSequence_=0;
     float ratioAlpha_=1.f;
     bool separateSum_=true;
