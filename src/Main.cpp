@@ -4172,18 +4172,63 @@ private:
             args.getProperty("graphRevision","").toString()==graph.getProperty("revision","").toString() &&
             args.getProperty("rosterRevision","").toString()==graph.getProperty("rosterRevision","").toString();
     }
+    void rejectLiveNewSession(const juce::String& reason) {
+        nativeShowBusy_=false;
+        emitApprovedNativeSnapshot();
+        emitMixerSessionAck("NEW_LIVE",reason);
+    }
+
+    // New Project consumes two independent fresh FX receipts: one for the
+    // archive and one to prove nothing changed before committing its successor.
+    // A busy worker is polled on CONTROL; no audio or driver wait is introduced.
+    void awaitLiveNewSessionFx(const juce::var& args,std::uint64_t workspace,
+        std::uint64_t deadline,bool disarmed,std::function<void()> ready) {
+        if(sessionLifecycleShuttingDown_)return;
+        if(!nativeShowBusy_||workspaceGeneration_!=workspace||automaticDriverLifecycleBlocked()||
+           deviceApply_.busy()||mixerSessionWorker_.busy()||engine_.isGraphSwitchPending()||
+           (disarmed&&!engine_.allOutputsDisarmed())||!liveNewSessionLeaseMatches(args))
+            return rejectLiveNewSession("Mixer changed; previous project retained");
+        if(monotonicMilliseconds()>=deadline)
+            return rejectLiveNewSession("FX state capture timed out; previous project retained");
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        if(LiveAudioEngine::runtimeVst3IsolationRequired()) {
+            // The ordinary tick parks this service while a Show owns CONTROL.
+            engine_.serviceQualifiedRuntimeProcessors();
+            const auto preparation=engine_.prepareQualifiedRuntimeStateCapture();
+            if(preparation=="RUNTIME_VST3_STATE_PENDING"){
+                auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+                juce::Timer::callAfterDelay(20,[safe,args,workspace,deadline,disarmed,ready=std::move(ready)]()mutable{
+                    if(safe)safe->awaitLiveNewSessionFx(args,workspace,deadline,disarmed,std::move(ready));
+                });
+                return;
+            }
+            if(preparation.isNotEmpty())return rejectLiveNewSession(preparation+" · previous project retained");
+        }
+#endif
+        ready();
+    }
+
     void createLiveSession(const juce::var& args) {
         bool confirmed=false;
         if(!armix::session::strictBool(args.getProperty("confirmed",{}),confirmed)||!confirmed||
            !canCreateLiveSession()||!liveNewSessionLeaseMatches(args))
             return emitMixerSessionAck("NEW_LIVE","Finish current operations and refresh the admitted mixer");
-        // Explicit New Project is an operator-authorized stop, not a temporary
-        // capture mute. Never resume the old output intent on failure.
+        // Leave all outputs and playback alone while the first FX capture
+        // is pending or unavailable. Only a ready capture may proceed to STOP.
+        nativeShowBusy_=true;
+        const auto workspace=workspaceGeneration_;
+        awaitLiveNewSessionFx(args,workspace,monotonicMilliseconds()+4000,false,[this,args,workspace]{
+            archiveLiveNewSession(args,workspace);
+        });
+    }
+
+    void archiveLiveNewSession(const juce::var& args,std::uint64_t workspace) {
+        // Confirmed operator stop; project replacement still requires a
+        // durable archive plus an exact second state readback.
         autoMainEpoch_=0;setOutputHoldReason("NEW_SESSION");
         engine_.setMonitorEnabled(false);
         engine_.cancelAsioResetMonitorIntent();
         engine_.disconnectSecondaryOutput();
-        closeAllPluginEditors();stopOrbit();
         engine_.playerStop();
         playerCurrent_=-1;playerPendingIndex_=-1;playerOutputPendingIndex_=-1;
         playerPendingQueueFile_={};playerLoopCurrent_=false;playerAutoAdvanceGate_.rearm();
@@ -4191,73 +4236,67 @@ private:
         armix::session::MixerSessionDocument previous;
         std::vector<armix::shows::BinaryState> states;
         auto error=engine_.captureNativeMixerSession(previous,states);
-        if(error.isNotEmpty())return emitMixerSessionAck("NEW_LIVE",error+" · mixer retained, output muted");
+        if(error.isNotEmpty())return rejectLiveNewSession(error+" · mixer retained, output muted");
         previous.id=mixerSessionId_.isNotEmpty()?mixerSessionId_:juce::Uuid().toDashedString().toLowerCase();
         previous.resumeMain.reset();
         if(hotkeys_.activeSession()==previous.id)previous.hotkeys=hotkeys_.sessionEntries();
         previous.soundPadBank=soundPad_.captureBank();
         error=resolveMixerSessionCatalog(previous,true);
-        if(error.isNotEmpty())return emitMixerSessionAck("NEW_LIVE",error);
+        if(error.isNotEmpty())return rejectLiveNewSession(error);
         previous.savedMs=1;
         const auto expected=armix::session::Codec::encode(previous);
         const auto archive=armix::session::NativeMixerSessionStore(settingsDirectory()).archiveDirectory()
             .getChildFile(previous.id+"-"+juce::Uuid().toDashedString()+".smix");
         const auto oldId=previous.id;
         auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
-        nativeShowBusy_=true;
         if(!mixerSessionWorker_.save(settingsDirectory(),std::move(previous),std::move(states),
-            [safe,args,expected,oldId](juce::String failure){
+            [safe,args,workspace,expected,oldId](juce::String failure){
                 if(safe==nullptr||safe->sessionLifecycleShuttingDown_)return;
-                auto& self=*safe;
-                auto reject=[&](const juce::String& reason){
-                    self.nativeShowBusy_=false;
-                    self.emitApprovedNativeSnapshot();
-                    self.emitMixerSessionAck("NEW_LIVE",reason);
-                };
-                if(failure.isNotEmpty())return reject(failure+" · previous mixer retained");
-                if(!self.liveNewSessionLeaseMatches(args)||!self.engine_.allOutputsDisarmed()||
-                   self.engine_.isGraphSwitchPending()||self.deviceApply_.busy())
-                    return reject("Mixer changed during archive; retry New Project");
-                // Even scalar edits that leave the graph revision unchanged
-                // must not be discarded. Re-capture and compare exact state.
-                armix::session::MixerSessionDocument current;
-                std::vector<armix::shows::BinaryState> currentStates;
-                auto error=self.engine_.captureNativeMixerSession(current,currentStates);
-                if(error.isNotEmpty())return reject(error);
-                current.id=oldId;current.savedMs=1;current.resumeMain.reset();
-                if(self.hotkeys_.activeSession()==oldId)current.hotkeys=self.hotkeys_.sessionEntries();
-                current.soundPadBank=self.soundPad_.captureBank();
-                error=self.resolveMixerSessionCatalog(current,true);
-                if(error.isNotEmpty())return reject(error);
-                if(armix::session::Codec::encode(current)!=expected)
-                    return reject("Mixer or plugin state changed during archive; retry New Project");
-                armix::session::NativeLogicalMixerWorkspace fresh;
-                auto doc=fresh.document();
-                doc.resumeMain=false;
-                const auto newId=doc.id;
-                error=self.engine_.restoreNativeMixerSession(std::move(doc),{},true);
-                if(error.isNotEmpty())return reject(error+" · previous project archived");
-                ++self.workspaceGeneration_; // graph committed even if checkpoint fails
-                self.mixerSessionId_=newId;
-                self.soundPad_.recallBank({},newId); // retain global pad defaults, stop old voices
-                self.lastMixerFile_=juce::File{};
-                self.lastMixerSessionFingerprint_.clear();
-                self.mixerSessionRecoveryPending_=false;
-                const auto keyError=self.hotkeys_.activateSession(newId);
-                if(keyError.isNotEmpty())self.emitNotice("Hotkey activation: "+keyError,true);
-                self.mixerSessionStatus_="NEW_LIVE_SESSION_MUTED";
-                self.mixerSessionError_.clear();
-                self.nativeShowBusy_=false;
-                self.emitApprovedNativeSnapshot();
-                // Reuse existing checkpoint worker/admission. The prior exact
-                // project remains in SessionArchive even if autosave fails.
-                error=self.saveMixerSession(false);
-                self.emitMixerSessionAck("NEW_LIVE",error.isEmpty()?juce::String{}:
-                    "New mixer active and muted; checkpoint could not start: "+error);
-            },archive,armix::session::NativeMixerSessionStore::ArchiveMode::none,true)){
-            nativeShowBusy_=false;
-            emitMixerSessionAck("NEW_LIVE","Session archive worker unavailable; previous mixer retained");
-        }
+                if(failure.isNotEmpty())return safe->rejectLiveNewSession(failure+" · previous mixer retained");
+                safe->awaitLiveNewSessionFx(args,workspace,safe->monotonicMilliseconds()+4000,true,
+                    [safe,expected,oldId]{
+                        if(!safe)return;
+                        auto& self=*safe;
+                        // A new worker receipt is mandatory; capturing the archive
+                        // already consumed the previous one. Compare exact FX hashes.
+                        armix::session::MixerSessionDocument current;
+                        std::vector<armix::shows::BinaryState> currentStates;
+                        auto error=self.engine_.captureNativeMixerSession(current,currentStates);
+                        if(error.isNotEmpty())return self.rejectLiveNewSession(error);
+                        current.id=oldId;current.savedMs=1;current.resumeMain.reset();
+                        if(self.hotkeys_.activeSession()==oldId)current.hotkeys=self.hotkeys_.sessionEntries();
+                        current.soundPadBank=self.soundPad_.captureBank();
+                        error=self.resolveMixerSessionCatalog(current,true);
+                        if(error.isNotEmpty())return self.rejectLiveNewSession(error);
+                        if(armix::session::Codec::encode(current)!=expected)
+                            return self.rejectLiveNewSession("Mixer or plugin state changed during archive; retry New Project");
+                        armix::session::NativeLogicalMixerWorkspace fresh;
+                        auto doc=fresh.document();
+                        doc.resumeMain=false;
+                        const auto newId=doc.id;
+                        error=self.engine_.restoreNativeMixerSession(std::move(doc),{},true);
+                        if(error.isNotEmpty())return self.rejectLiveNewSession(error+" · previous project archived");
+                        ++self.workspaceGeneration_; // graph committed even if checkpoint fails
+                        self.mixerSessionId_=newId;
+                        self.soundPad_.recallBank({},newId); // retain global pad defaults, stop old voices
+                        self.lastMixerFile_=juce::File{};
+                        self.lastMixerSessionFingerprint_.clear();
+                        self.mixerSessionRecoveryPending_=false;
+                        const auto keyError=self.hotkeys_.activateSession(newId);
+                        if(keyError.isNotEmpty())self.emitNotice("Hotkey activation: "+keyError,true);
+                        self.mixerSessionStatus_="NEW_LIVE_SESSION_MUTED";
+                        self.mixerSessionError_.clear();
+                        self.nativeShowBusy_=false;
+                        self.closeAllPluginEditors();self.stopOrbit();
+                        self.emitApprovedNativeSnapshot();
+                        // Reuse existing checkpoint worker/admission. The prior exact
+                        // project remains in SessionArchive even if autosave fails.
+                        error=self.saveMixerSession(false);
+                        self.emitMixerSessionAck("NEW_LIVE",error.isEmpty()?juce::String{}:
+                            "New mixer active and muted; checkpoint could not start: "+error);
+                    });
+            },archive,armix::session::NativeMixerSessionStore::ArchiveMode::none,true))
+            return rejectLiveNewSession("Session archive worker unavailable; previous mixer retained");
         emitApprovedNativeSnapshot();
     }
 

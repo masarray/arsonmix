@@ -7803,6 +7803,14 @@ test("RTR closes affected inline FX editors before rack mutation",()=>{
 test("RTR live New Project requires verified archive before native replacement",()=>{
  const m=read("src/Main.cpp"),w=read("src/NativeMixerSessionSaveWorker.h"),b=read("web/approved-native-bridge.js");
  const reset=m.slice(m.indexOf("void createLiveSession("),m.indexOf("void createOfflineSession("));
+ const preflight=m.slice(m.indexOf("void awaitLiveNewSessionFx("),m.indexOf("void createLiveSession("));
+ assert.match(preflight,/RUNTIME_VST3_STATE_PENDING[\s\S]*?Timer::callAfterDelay/);
+ assert.match(preflight,/workspaceGeneration_!=workspace/);
+ assert.match(preflight,/monotonicMilliseconds\(\)>=deadline/);
+ assert.doesNotMatch(preflight,/setMonitorEnabled|setOutputHoldReason|disconnectSecondaryOutput|playerStop/);
+ assert.match(reset,/awaitLiveNewSessionFx\(args,workspace,[^;]*false,[\s\S]*?archiveLiveNewSession/);
+ assert.match(reset,/save\([\s\S]*?awaitLiveNewSessionFx\(args,workspace,[^;]*true,[\s\S]*?captureNativeMixerSession\(current,currentStates\)/);
+ assert.ok(reset.indexOf("restoreNativeMixerSession(")<reset.indexOf("closeAllPluginEditors()"));
  assert.match(reset,/liveNewSessionLeaseMatches\(args\)/);
  assert.ok(reset.indexOf("mixerSessionWorker_.save(")<reset.indexOf("restoreNativeMixerSession("));
  assert.match(reset,/Codec::encode\(current\)!=expected/);
