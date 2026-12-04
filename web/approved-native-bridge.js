@@ -1114,18 +1114,24 @@
   function setFxReadbackAttribute(el,key,value){
     if(el.getAttribute(key)!==value)el.setAttribute(key,value);
   }
-  function setFieldAttention(el,note){
-    if(!el?.dataset)return;
-    if(note){
-      if(el.dataset.armixAttention!==note.level)el.dataset.armixAttention=note.level;
-    }else if(el.dataset.armixAttention!==undefined)delete el.dataset.armixAttention;
+  const fieldAttention=deviceVM?.fieldAttentionController?.();
+  const fxAttentionKey=id=>"fx:"+id;
+  function fxAttentionEvidence(insert){
+    // Mixed-version or recovering metadata is inconclusive, not fresh failure.
+    if(insert?.runtimeFaulted===true||insert?.editorFaulted===true)return {level:"fault"};
+    if(insert?.runtimeRecovering===true)return undefined;
+    return insert?.runtimeFaulted===false&&(insert.editorFaulted===false||insert.editorFaulted===undefined)?
+      null:undefined;
   }
   function setFxReadbackData(el,key,value){
     if(el.dataset[key]!==value)el.dataset[key]=value;
   }
   function paintNativeFxPowerReadback(ch,t,globalFxBypassed){
     const readback=fxRackVM.powerReadback(ch,globalFxBypassed,t.name);
-    if(!readback)return true; // no authoritative DSP value to paint
+    if(!readback){
+      for(const insert of ch.inserts||[])fieldAttention.paint(fxAttentionKey(insert.id),undefined);
+      return true; // no authoritative DSP value to paint
+    }
     const strip=document.querySelector('.strip[data-id="'+t.id+'"]');
     // GAIN/SOF can hide the rack without losing its accepted power model.
     const rackArea=strip?.querySelector(".fx-section");
@@ -1146,7 +1152,10 @@
     t.fxOn=readback.enabled;
     if(!Array.isArray(t.slotBypass))t.slotBypass=Array(8).fill(false);
     for(const slot of readback.slots)t.slotBypass[slot.index]=slot.bypassed;
-    if(!rack)return true; // virtual bank: native snapshot still owns model
+    if(!rack){
+      ch.inserts.forEach(insert=>fieldAttention.paint(fxAttentionKey(insert.id),fxAttentionEvidence(insert)));
+      return true; // the accepted incident outlives the virtual bank
+    }
     setFxReadbackData(rack,"fxChainEnabled",String(readback.enabled));
     setFxReadbackData(rack,"globalFxEnabled",String(readback.globalEnabled));
     if(rack.classList.contains("is-chain-bypassed")!==readback.chainBypassed)
@@ -1166,25 +1175,21 @@
       const button=row.querySelector('[data-action="slotPower"]');
       setFxReadbackAttribute(button,"aria-pressed",slot.pressed);
       setFxReadbackAttribute(button,"aria-label",slot.label);
+      const insert=ch.inserts[slot.index];
+      const note=fxAttentionEvidence(insert);
+      const faultHelp=note?slot.faultTitle+
+        (insert.editorFaulted===true&&insert.runtimeFaulted!==true?
+          " · Retry the editor, or reload this insert if needed.":""):"";
       const description=slot.title+(slot.latencyTitle?" · "+slot.latencyTitle:"")+
-        (slot.faultTitle?" · "+slot.faultTitle:"");
+        (faultHelp?" · "+faultHelp:"");
       setFxReadbackAttribute(button,"aria-description",description);
       // Caption belongs to the exact mounted instance, not the rack/channel.
       // Preserve the approved healthy palette without adding a CSS owner.
       const caption=row.querySelector('[data-action="openPlugin"]');
       if(caption){
-        setFieldAttention(caption,slot.faulted?{level:"fault"}:null);
-        if(slot.faulted){
-          if(row.dataset.fxRuntimeFault!=="true"){
-            row.dataset.fxRuntimeFault="true";
-            caption.style.setProperty("color","#ff6262","important");
-          }
-          setFxReadbackAttribute(caption,"aria-description",slot.faultTitle);
-        }else if(row.dataset.fxRuntimeFault==="true"){
-          delete row.dataset.fxRuntimeFault;
-          caption.style.removeProperty("color");
-          caption.removeAttribute("aria-description");
-        }
+        fieldAttention.paint(fxAttentionKey(slot.insertId),note,caption);
+        if(note)setFxReadbackAttribute(caption,"aria-description",faultHelp);
+        else if(caption.hasAttribute("aria-description"))caption.removeAttribute("aria-description");
       }
     }
     return true;
@@ -1308,7 +1313,15 @@
         ch.inserts?.map(fx=>[fx.id,fx.catalogId,fx.name])]),
       next.graph.edges.map(e=>[e.edgeId,e.from,e.to,e.tap,e.enabled,e.primaryOutput])]);
     if(structure!==lastNativeTopologySignature){
+      if(next.admitted||next.logical)
+        fieldAttention.retain("fx:",new Set(next.graph.channels.flatMap(ch=>
+          (ch.inserts||[]).map(insert=>fxAttentionKey(insert.id)))));
       if(!projection(next))return false;
+      for(const ch of next.graph.channels){
+        const id=uiByNativeId.get(ch.id);
+        const t=id===scope?.master?.id?scope?.master:scope?.tracks?.find(x=>x.id===id);
+        if(t&&ch.controls)paintNativeFxPowerReadback(ch,t,next.raw?.globalFxBypassed);
+      }
       paintExternalReadback(next);
       paintPrimaryOutputAttention(hardware);
       lastNativeTopologySignature=structure;
@@ -1522,6 +1535,8 @@
     const named=stripNamedChoices("output").map(p=>p.label);
     const commonLabels=[...availableChoices.map(p=>p.label),...named];
     const commonSignature=commonLabels.join("|");
+    if(next?.admitted&&Array.isArray(next.raw?.externalOutputs))
+      fieldAttention.retain("external:",new Set([...byChannel.keys()].map(id=>"external:"+id)));
     // Settle every accepted ChannelId, including channels not projected
     // into a visible mixer bank. The strip is presentation only.
     for(const [id,pending] of pendingExternal){
@@ -1550,6 +1565,10 @@
       t.externalOutput=value;
       const select=document.querySelector('.strip[data-id="'+t.id+
         '"] select[data-field="external"]');
+      const known=next?.admitted&&!next.retained&&Array.isArray(next.raw?.externalOutputs);
+      const attention=known?(row?.status==="NEEDS_REMAP"?{level:"review"}:
+        state==="NEEDS_REMAP"||state==="PENDING"?undefined:null):undefined;
+      if(id)fieldAttention.paint("external:"+id,attention,select);
       if(!select?.dataset)continue; // headless contract mocks may omit DOM dataset
       const listed=commonLabels.includes(value);
       const signature=listed?commonSignature:[...commonLabels,value].join("|");
@@ -1563,7 +1582,6 @@
       }
       if(select.value!==value)select.value=value;
       if(select.dataset.status!==state)select.dataset.status=state;
-      setFieldAttention(select,!next?.retained&&next?.admitted&&state==="NEEDS_REMAP"?{level:"review"}:null);
       const marker=select.parentElement?.querySelector(".external-out-state");
       if(marker){
         if(marker.textContent!==projected.marker)marker.textContent=projected.marker;
@@ -4064,16 +4082,15 @@
     const note=deviceVM.outputFieldAttention(next,protocol.secondaryOutputView(next,extraLive),extraHasSaved).primary;
     const out=document.querySelector?.('.strip.master select[data-field="output"]');
     const entry=document.querySelector?.('.command-bar [data-native-io]');
+    const playback=devicePanel?.querySelector('[data-audio-field="playback"]');
+    fieldAttention.paint("primary",note,out,entry,playback);
     for(const el of [out,entry]){
-      setFieldAttention(el,note);
       if(!el)continue;
       const normal=el===entry?"Select ASIO/WASAPI driver and capture/playback device":"Primary output";
       const description=note?note.summary+". "+note.action:normal;
       if(el.ariaDescription!==description)el.ariaDescription=description;
     }
-    const playback=devicePanel?.querySelector('[data-audio-field="playback"]');
     const hint=devicePanel?.querySelector('#armix-playback-attention');
-    setFieldAttention(playback,note);
     if(hint){
       if(hint.hidden===Boolean(note))hint.hidden=!note;
       const text=note?note.summary+". "+note.action:"";
@@ -4247,21 +4264,11 @@
       try{dialog.showModal();cancel.focus();}catch{finish(false);}
     });
   }
-  let lastAudioRepairAt=-Infinity;
-  function recommendAudioRepair(context) {
-    // The user explicitly attempted a live input or FX operation. Avoid
-    // repeated repair overlays and silent driver fallback. First-run setup
-    // has its own native request and one-shot presentation receipt.
+  function recommendAudioRepair() {
+    // Deliberate input/FX clicks reuse the same accepted field evidence.
+    // No advice for an unknown state, repeated toast, or unsolicited modal.
     if(deviceBusy()||deviceReady())return false;
-    const now=performance.now();
-    if(now-lastAudioRepairAt<1600)return true;
-    lastAudioRepairAt=now;
-    nativeToast(context+" · Check Audio I/O");
-    status("AUDIO NOT READY · choose and Apply the correct driver and endpoint");
-    if(!logicalView)window.setTimeout(()=>{
-      if(!logicalView&&!deviceReady()&&!deviceBusy()&&(!devicePanel||devicePanel.hidden))
-        openNativeAudioIO(); // explicit repair prompt, no automatic Apply
-    },220);
+    paintPrimaryOutputAttention(hardware);
     return true;
   }
   // Disabled physical inputs cannot emit a change event. Their route field
@@ -4269,7 +4276,7 @@
   document.addEventListener("pointerdown",event=>{
     const field=event.target.closest?.(".route-field");
     if(field?.querySelector('select[data-field="input"]')&&!deviceReady()&&!logicalView)
-      recommendAudioRepair("INPUT requires an audio device");
+      recommendAudioRepair();
   },true);
   let loopbackSerial=0,loopbackId="",loopbackPending=false;
   const loopbackField=name=>devicePanel?.querySelector("[data-audio-loopback-"+name+"]");
@@ -4350,10 +4357,11 @@
   let extraAutoInventoryStarted=false;
   function paintMainMonitor(){
     const selects=document.querySelectorAll?.("[data-main-monitor]")??[document.querySelector?.("[data-main-monitor]")].filter(Boolean);
-    if(!selects.length)return;
     const v=protocol.secondaryOutputView(hardware,extraLive);
     const active=v.armed||v.recovering;
     const attention=deviceVM.outputFieldAttention(hardware,v,extraHasSaved).secondary;
+    fieldAttention.paint("secondary",extraPending?undefined:attention,...selects);
+    if(!selects.length)return;
     const primary=String(hardware?.device?.playbackDevice||"").toLowerCase();
     const names=extraInventory.filter(n=>n.toLowerCase()!==primary);
     const prepared=v.ready&&!v.fault&&!active&&v.name===extraPreferred;
@@ -4379,13 +4387,12 @@
       if(select.value!==value)select.value=value;
       select.disabled=Boolean(extraPending)||deviceBusy();
       select.dataset.status=extraPending?"PENDING":v.state;
-      setFieldAttention(select,extraPending?null:attention);
-    const title=attention&&!extraPending?attention.summary+". "+attention.action:extraError||(v.split?"Separate mix · choose MON settings to configure.":
-      v.fault?"Secondary output fault · select endpoint to retry or Disconnect.":
-      active?"Secondary output "+v.state+" · choose None before switching devices.":
-      !mainMonitorAllowed()?"Configure the primary audio device and mixer route first.":
-      "Choose a compatible Windows playback endpoint to send "+(v.programmeSourceName||"MAIN")+". Primary OUT is unchanged.");
-    if(select.ariaDescription!==title)select.ariaDescription=title;
+      const title=attention&&!extraPending?attention.summary+". "+attention.action:
+        extraError||(v.split?"Separate mix · choose MON settings to configure.":
+        active?"Secondary output "+v.state+" · choose None before switching devices.":
+        !mainMonitorAllowed()?"Configure the primary audio device and mixer route first.":
+        "Choose a compatible Windows playback endpoint to send "+(v.programmeSourceName||"MAIN")+". Primary OUT is unchanged.");
+      if(select.ariaDescription!==title)select.ariaDescription=title;
     }
   }
   document.addEventListener("change",event=>{
@@ -4620,7 +4627,7 @@
     paintAdditionalOutput();
     refreshAdditionalInventory();
   }
-  let audioIoReturnFocus=null,startupAudioSetupPresented=false,lastAudioRecoveryEpisode="0";
+  let audioIoReturnFocus=null,startupAudioSetupPresented=false,passiveRecoveryNeeded=false;
   let performanceView=null,performanceWindowVisible=false;
   function openPerformanceMonitor(channelId="",instanceId=""){
     const current=controller?.state()?.current;
@@ -4655,18 +4662,13 @@
        busy:deviceBusy(),blocked}))
       openNativeAudioIO(null,true);
   }
-  function maybePresentRecoveryAudioSetup(live){
+  function observeAudioRecoveryOffer(live){
     const episode=live?.audioRecoverySetupEpisode;
-    if(typeof episode!=="string"||! /^[1-9][0-9]*$/.test(episode)||
-       episode===lastAudioRecoveryEpisode||deviceBusy()||document.visibilityState==="hidden")return;
-    // An already-open setup satisfies this episode. Never reset its draft
-    // or re-enumerate while the operator is choosing a replacement endpoint.
-    if(devicePanel&&!devicePanel.hidden){lastAudioRecoveryEpisode=episode;return;}
-    const blocked=[...document.querySelectorAll('[aria-modal="true"],dialog[open]')].some(el=>
-      !el.hidden&&el.getClientRects().length>0&&getComputedStyle(el).visibility!=="hidden");
-    if(blocked)return;
-    lastAudioRecoveryEpisode=episode;
-    openNativeAudioIO(null,false,true);
+    // A native recovery offer is informational. Never take focus, reset
+    // a draft, open a dialog or enumerate devices from a status event.
+    if(episode==="0")passiveRecoveryNeeded=false;
+    else if(typeof episode==="string"&&/^[1-9][0-9]*$/.test(episode))
+      passiveRecoveryNeeded=true;
   }
   function closeNativeAudioIO(){
     if(!devicePanel||devicePanel.hidden)return;
@@ -4739,7 +4741,7 @@
 
     if(!deviceBusy())apply.textContent=page==="pins"?"Apply pins":"Apply device";
   }
-  function openNativeAudioIO(trigger=null,startup=false,recovery=false){
+  function openNativeAudioIO(trigger=null,startup=false,recovery=passiveRecoveryNeeded){
     if(!devicePanel){
       const style=document.createElement("style");
       style.textContent=`
@@ -5148,7 +5150,7 @@
     devicePanel.hidden=false;
     if(opening){
       devicePanel.querySelector("[data-audio-startup-guide]").hidden=!startup;
-      devicePanel.querySelector("[data-audio-recovery-guide]").hidden=!recovery;
+      devicePanel.querySelector("[data-audio-recovery-guide]").hidden=startup||!recovery;
       devicePanel.querySelector("[data-audio-close]").focus({preventScroll:true});
     }
     if(!startupAudioSetupPresented){
@@ -6884,13 +6886,13 @@
     });
     backend.addEventListener("arMixStatus", live=>{
       maybePresentStartupAudioSetup(live);
-      maybePresentRecoveryAudioSetup(live);
+      observeAudioRecoveryOffer(live);
       const previous=protocol.secondaryOutputView(hardware,extraLive);
       extraLive=live;++extraStatusSerial;
       settleAdditionalOutput(live);
       paintAdditionalOutput();
       const current=protocol.secondaryOutputView(hardware,live);
-      if(previous.state!==current.state||previous.split!==current.split)
+      if(previous.state!==current.state||previous.split!==current.split||previous.name!==current.name)
         paintPrimaryOutputAttention(hardware);
       // Read saved identity even when audio is offline; discovery has no ARM side effect.
       if(!extraAutoInventoryStarted&&document.querySelector("[data-main-monitor]")){
@@ -7394,11 +7396,11 @@
       const t=scope?.findTrack?.(el) || null;
       if (!t)return true;
       if(field==="input"&&event.type==="change"&&!deviceReady()){
-        recommendAudioRepair("INPUT requires an audio device");el.value=String(t.input);return true;
+        recommendAudioRepair();el.value=String(t.input);return true;
       }
       if(controller?.state()?.current?.retained&&!logicalView){
         if(field==="input"&&event.type==="change")
-          recommendAudioRepair("INPUT audio device disconnected");
+          recommendAudioRepair();
         if(field==="output" && t.kind==="master" && event.type==="change")
           openNativeAudioIO();
         if(field==="level" || field==="pan" || field==="input" || field==="output")
@@ -7411,7 +7413,7 @@
         const raw=Number(el.value);
         if(!accepted||!Number.isFinite(raw)||raw< -24||raw>24){
           el.value=String(Number.isFinite(t.trim)?t.trim:0);
-          if(!logicalView&&!deviceReady())recommendAudioRepair("GAIN unavailable");
+          if(!logicalView&&!deviceReady())recommendAudioRepair();
           status("INPUT GAIN unavailable · native PCM admission required");
           return true;
         }
@@ -7468,7 +7470,7 @@
       if(field==="wireChannelLevel"){
         const db=Number(el.value);
         if(!requestLiveWireSumGain(t,db,event.type==="change")){
-          if(!logicalView&&!deviceReady())recommendAudioRepair("WIRE SUM LVL unavailable");
+          if(!logicalView&&!deviceReady())recommendAudioRepair();
           status("WIRE SUM LVL unavailable · verify receiver and Audio I/O");
           if(Number.isFinite(t.wireSumGainDb)){
             el.value=String(t.wireSumGainDb);scope?.paintWireKnob?.(el,t.wireSumGainDb);
@@ -7504,7 +7506,7 @@
         const id=nativeOwner?nativeIdFor(t):null;
         if((nativeOwner&&(!id||!controller?.state()?.current?.admitted))||
            (!nativeOwner&&(channel<0||channel>=10))||!deviceReady()){
-          if(!deviceReady())recommendAudioRepair("INPUT unavailable");
+          if(!deviceReady())recommendAudioRepair();
           status("INPUT REJECTED · verify native channel and hardware pins");
           el.value=t.input;return true;
         }
