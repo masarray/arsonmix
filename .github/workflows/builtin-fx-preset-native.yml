@@ -58,7 +58,7 @@ jobs:
           # or shallow before object is not evidence that native inputs are unchanged.
           if [[ "$PR_ACTION" != "synchronize" ]] || [[ ! "$PR_BEFORE" =~ ^[0-9a-f]{40}$ ]] || ! git cat-file -e "${PR_BEFORE}^{commit}" 2>/dev/null; then
             echo 'build=true' >> "$GITHUB_OUTPUT"
-          elif git diff --name-only "$PR_BEFORE" HEAD -- \
+          elif git diff --quiet "$PR_BEFORE" HEAD -- \
              CMakeLists.txt cmake/HarmonyArtwork.cmake src/Main.cpp src/NativeBuiltInFx.h src/LiveAudioEngine.h \
              engine/core/RealtimeNativeFxControl.h engine/builtin_fx/HarmonyPitchSynchronous.h engine/builtin_fx/HarmonyCausalEnvelope.h \
              src/BuiltInFxUserPresetStore.h src/AntiNoizPortableSettings.h src/AntiNoizNativeBinding.h site/preview-v2/assets/mixer-builtin-fx-preset-bar.js \
@@ -71,11 +71,12 @@ jobs:
              engine/builtin_fx/ChannelHarmonyProcessor.h \
              engine/builtin_fx/VocalThrowProcessor.h \
              engine/builtin_fx/harmony_v2 tools/harmony-v2 assets/fx/harmony-v2 \
-             .github/workflows/builtin-fx-preset-native.yml | grep -q .; then
-            echo 'build=true' >> "$GITHUB_OUTPUT"
-          else
+             .github/workflows/builtin-fx-preset-native.yml; then
             echo 'build=false' >> "$GITHUB_OUTPUT"
             echo 'No scoped native preset or host inputs changed in this synchronization; no new native qualification claimed'
+          else
+            # A changed path or a diff failure both require qualification.
+            echo 'build=true' >> "$GITHUB_OUTPUT"
           fi
 
   harmony-v2-semantic:
