@@ -16,6 +16,8 @@ namespace rappson {
 using namespace juce;
 static Colour colour(uint32_t rgb) { return Colour(0xff000000u|rgb); }
 static const auto cyan=colour(0xCEF9F3), sub=colour(0xA6B6C0), violet=colour(0xBEB0E6);
+static String glyph(juce_wchar code){return String::charToString(code);}
+static StringArray noteNames(){return {"C","C"+glyph(0x266f),"D","E"+glyph(0x266d),"E","F","F"+glyph(0x266f),"G","A"+glyph(0x266d),"A","B"+glyph(0x266d),"B"};}
 static Font digitalFont() {
 #ifdef RAPPSON_EMBED_DIGITAL_FONT
     static auto face=[] { int size=0;const char* data=RappSonFonts::getNamedResource(RappSonFonts::namedResourceList[0],size);
@@ -37,12 +39,70 @@ public:
         setColour(Slider::textBoxBackgroundColourId,colour(0x17222B));setColour(Slider::textBoxOutlineColourId,Colours::transparentBlack);
     }
     void drawButtonBackground(Graphics& g,Button& b,const Colour& bg,bool over,bool down) override {
-        auto r=b.getLocalBounds().toFloat().reduced(1);
+        auto r=b.getLocalBounds().toFloat().reduced(.5f);
+        const auto kind=b.getProperties().getWithDefault("optical",String()).toString();
+        if(kind=="white"||kind=="black"){
+            const bool black=kind=="black";
+            auto top=colour(black?0x53616c:0xbac8d0),bottom=colour(black?0x202c35:0x788994);
+            if(over){top=top.brighter(.07f);bottom=bottom.brighter(.07f);}
+            if(down){top=top.darker(.16f);bottom=bottom.darker(.16f);}
+            if(black){g.setColour(Colours::black.withAlpha(.24f));g.fillRoundedRectangle(r.translated(0,1.7f),3);}
+            g.setGradientFill(ColourGradient(top,0,r.getY(),bottom,0,r.getBottom(),false));g.fillRoundedRectangle(r,black?3.f:1.5f);
+            if(b.getToggleState()){
+                g.setColour(cyan.withAlpha(.14f));g.fillRect(r.withTop(r.getBottom()-5).reduced(3,0));
+                g.setColour(cyan);g.fillRoundedRectangle(r.withTop(r.getBottom()-2.5f).reduced(4,0),.8f);
+            }
+            if(b.hasKeyboardFocus(true)){g.setColour(cyan);g.drawRoundedRectangle(r,2,1);}
+            return;
+        }
+        if(kind=="led"){
+            const auto c=b.getToggleState()?colour(0x9de4cc):colour(0x63717c);
+            const auto pt=r.getCentre();
+            if(b.getToggleState()){g.setColour(c.withAlpha(.12f));g.fillEllipse(pt.x-5,pt.y-5,10,10);}
+            g.setColour(over?c.brighter(.2f):c);g.fillEllipse(pt.x-3,pt.y-3,6,6);
+            if(b.hasKeyboardFocus(true)){g.setColour(cyan);g.drawRoundedRectangle(r,3,1);}
+            return;
+        }
+        if(kind=="flat"||kind=="fxname"||kind=="fxmenu"){
+            if(b.getToggleState()||over||down){
+                g.setColour((b.getToggleState()?colour(0x93ddd7):Colours::white).withAlpha(down?.06f:b.getToggleState()?.13f:.07f));
+                g.fillRoundedRectangle(r,3);
+            }
+            if(b.hasKeyboardFocus(true)){g.setColour(cyan.withAlpha(.7f));g.drawRoundedRectangle(r,3,1);}
+            return;
+        }
         auto c=bg;if(over)c=c.brighter(.08f);if(down)c=c.darker(.16f);
         g.setGradientFill(ColourGradient(c.brighter(.10f),0,r.getY(),c.darker(.13f),0,r.getBottom(),false));
         g.fillRoundedRectangle(r,4);if(b.hasKeyboardFocus(true)){g.setColour(cyan.withAlpha(.65f));g.drawRoundedRectangle(r,4,1);}
     }
     Font getTextButtonFont(TextButton&,int h) override {return Font(FontOptions(jmin(11.5f,h*.48f)));}
+    void drawButtonText(Graphics& g,TextButton& b,bool over,bool down) override {
+        const auto kind=b.getProperties().getWithDefault("optical",String()).toString();
+        if(kind=="led")return;
+        if(kind=="white"||kind=="black"){
+            const bool black=kind=="black";g.setColour(colour(black?0xb5c6ce:0x293945));
+            g.setFont(Font(FontOptions(9.f)));
+            auto r=b.getLocalBounds();g.drawFittedText(b.getButtonText(),r.removeFromBottom(black?19:13).reduced(2,2),Justification::centred,1);return;
+        }
+        if(kind=="fxname"){
+            g.setFont(Font(FontOptions(10.5f)));g.setColour(b.getToggleState()?cyan:colour(0xd2dee5));
+            g.drawFittedText(b.getButtonText(),b.getLocalBounds().reduced(2,0),Justification::centredLeft,1);return;
+        }
+        LookAndFeel_V4::drawButtonText(g,b,over,down);
+    }
+    void drawLinearSlider(Graphics& g,int x,int y,int w,int h,float pos,float minPos,float maxPos,const Slider::SliderStyle style,Slider& s) override {
+        if(s.getProperties().getWithDefault("optical",String()).toString()!="motion"){
+            LookAndFeel_V4::drawLinearSlider(g,x,y,w,h,pos,minPos,maxPos,style,s);return;
+        }
+        auto b=Rectangle<float>(static_cast<float>(x),static_cast<float>(y),static_cast<float>(w),static_cast<float>(h)).reduced(3,1);
+        g.setGradientFill(ColourGradient(colour(0x293a48),0,b.getY(),colour(0x182732),0,b.getBottom(),false));g.fillRoundedRectangle(b,4);
+        const float baseline=b.getCentreY();
+        const float v=static_cast<float>(s.getValue()/12.0);
+        const float height=std::abs(v)*(b.getHeight()*.43f);
+        auto bar=Rectangle<float>(b.getX()+6,v>=0?baseline-height:baseline,b.getWidth()-12,std::max(3.f,height));
+        g.setGradientFill(ColourGradient(colour(0xc2b4e8),0,bar.getY(),colour(0x8676b7),0,bar.getBottom(),false));g.fillRoundedRectangle(bar,2);
+        if(s.hasKeyboardFocus(true)){g.setColour(violet);g.drawRoundedRectangle(b,4,1);}
+    }
     void drawRotarySlider(Graphics& g,int x,int y,int w,int h,float pos,float start,float end,Slider& slider) override {
         Graphics::ScopedSaveState saved(g);
         const auto scale=std::min(w,h)/168.0f;
@@ -78,12 +138,17 @@ public:
         plate({0,0,860,510},0x525D67,0x101820,12);plate({3,3,854,504},0x414750,0x1A222B,9);
         plate({4,4,852,35},0x505965,0x28313B,7);plate({8,85,844,204},0x353E47,0x202832,9);
         plate({198,90,464,188},0x0B151D,0x35434B,11);plate({202,94,456,180},0x142B35,0x091820,8);
-        plate({16,324,828,50},0x303a43,0x202b34,6);
+        plate({343,294,175,24},0x111a22,0x1c2730,5);
         if(motion){
-            plate({16,380,174,61},0x18232d,0x101a23,6);
+            plate({16,324,174,117},0x18232d,0x101a23,6);
             plate({198,326,462,115},0x142631,0x101b25,7);
             plate({666,326,178,115},0x1d2b35,0x16222c,6);
-        }else plate({16,380,828,61},0x18232d,0x101b24,7);
+        }else{
+            for(int i=0;i<7;++i){
+                plate({16.f+119.f*i,325,110,44},0x44515d,0x27343e,4);
+            }
+            plate({16,376,828,65},0x18232d,0x101b24,7);
+        }
         plate({186,448,488,51},0x0c161e,0x26343d,5);
         // No simulated signal levels in an offline editor.
         plate({675,54,157,5},0x111a22,0x111a22,2);
@@ -91,12 +156,16 @@ public:
         g.setColour(sub);g.setFont(Font(FontOptions(9.f)));
         g.drawText("IN",650,50,22,12,Justification::centredRight);
         g.drawText("OUT",646,68,26,12,Justification::centredRight);
-        g.setColour(sub);g.setFont(Font(FontOptions(16.f)));g.drawText("RappSon",18,9,100,23,Justification::centredLeft);
+        g.setColour(colour(0xe0e8ed));g.setFont(Font(FontOptions(16.f,Font::bold)));g.drawText("RappSon",18,9,100,23,Justification::centredLeft);
+        g.setColour(sub);g.setFont(Font(FontOptions(9.f)));
+        g.drawText("OFFLINE",570,103,75,13,Justification::centredRight);
+        g.drawText("IN -- Hz",216,240,100,15,Justification::centredLeft);
+        g.drawText("CORR -- ct",555,240,90,15,Justification::centredRight);
         g.setFont(Font(FontOptions(10.f)));g.drawText("TARGET NOTE",216,103,100,15,Justification::centredLeft);
-        g.setColour(cyan);g.setFont(Font(FontOptions(36.f)));g.drawText("—",216,136,125,56,Justification::centredLeft);
+        g.setColour(cyan);g.setFont(Font(FontOptions(36.f)));g.drawText(glyph(0x2014),216,136,125,56,Justification::centredLeft);
         g.setFont(Font(FontOptions(11.f)));g.setColour(sub);g.drawText("NO SIGNAL",352,157,288,32,Justification::centred);
-        g.setFont(Font(FontOptions(9.f)));g.drawText("UI PREVIEW  ·  DSP NOT CONNECTED",16,470,166,20,Justification::centredLeft);
-        g.drawText("SCALE  ·  CLICK NOTES",680,470,164,20,Justification::centredRight);
+        g.setFont(Font(FontOptions(9.f)));g.drawText("PREVIEW / NO DSP",16,470,166,20,Justification::centredLeft);
+        g.drawText("GLOW = ENABLED",680,470,164,20,Justification::centredRight);
     }
 private: bool motion=false;
 };
@@ -107,8 +176,8 @@ public:
         setLookAndFeel(&look);setOpaque(true);addAndMakeVisible(canvas);canvas.addAndMakeVisible(chassis);
         buildPresetHeader();
         label("INPUT TYPE",16,43,120);label("KEY",144,43,56);label("SCALE",208,43,87);
-        combo(Param::input,{"Soprano","Alto–Tenor","Low Male","Instrument","Bass Instrument"},{16,55,120,22});
-        combo(Param::key,{"C","C♯","D","E♭","E","F","F♯","G","A♭","A","B♭","B"},{144,55,56,22});
+        combo(Param::input,{"Soprano","Alto-Tenor","Low Male","Instrument","Bass Instrument"},{16,55,120,22});
+        combo(Param::key,noteNames(),{144,55,56,22});
         combo(Param::scale,{"Major","Minor","Chromatic","Pentatonic","Minor Pentatonic"},{208,55,87,22});
         button(Param::learn,"LEARN",{307,55,54,23});button(Param::tune,"TUNE",{367,55,54,23});
         button(Param::formant,"FORMANT",{427,55,73,23});label("TRIGGER",516,43,70);
@@ -121,18 +190,26 @@ public:
         textButton(efxTab,"EFX",{343,296,86,23});textButton(motionTab,"MOTION",{430,296,86,23});efxTab.setComponentID("workspace.efx");motionTab.setComponentID("workspace.motion");
         efxTab.onClick=[this]{showMotion(false);};motionTab.onClick=[this]{showMotion(true);};
         buildFxWorkspace();
-        for(unsigned i=0;i<8;++i)motion.push_back(&slider(offset(Param::step0,i),"Motion Step "+String(i+1),{207+56*static_cast<int>(i),331,45,95},false,true));
+        for(unsigned i=0;i<8;++i){
+            auto& step=slider(offset(Param::step0,i),"Motion Step "+String(i+1),{207+56*static_cast<int>(i),331,50,82},false,true);
+            step.getProperties().set("optical","motion");step.setTextBoxStyle(Slider::TextBoxAbove,false,44,18);
+            motion.push_back(&step);motion.push_back(&label(String(i+1),207+56*static_cast<int>(i),421,50,true));
+        }
         motion.push_back(&combo(Param::rate,{"1/2","1/4","1/8","1/16","1/32"},{674,347,72,24}));
         motion.push_back(&slider(Param::gate,"Gate",{752,347,73,24},false));
         motion.push_back(&slider(Param::motionMix,"Motion Mix",{674,392,72,24},false));
         motion.push_back(&button(Param::sync,"SYNC",{752,392,73,24}));motion.push_back(&button(Param::scaleLock,"SCALE LOCK",{674,420,151,20}));
-        motion.push_back(&button(Param::play,"PLAY",{24,363,140,24}));motion.push_back(&button(Param::motionLoop,"LOOP",{24,391,140,24}));motion.push_back(&label("STEP PITCH",24,332,140,true));
+        motion.push_back(&label("PATTERN",26,332,140));
+        patternLabel=&label("Trap Octave",26,348,146);patternLabel->setColour(Label::textColourId,colour(0xe2eaf0));patternLabel->setFont(Font(FontOptions(13.f)));motion.push_back(patternLabel);
+        motion.push_back(&action("<",{26,373,29,24},[this]{changePattern(-1);}));
+        motion.push_back(&action(">",{59,373,29,24},[this]{changePattern(1);}));
+        motion.push_back(&button(Param::play,"PLAY",{95,373,83,24}));motion.push_back(&button(Param::motionLoop,"LOOP",{26,410,55,20}));
         motion.push_back(&label("RATE",674,332,72,true));motion.push_back(&label("GATE",752,332,73,true));motion.push_back(&label("MIX",674,377,72,true));
-        const StringArray notes{"C","C♯","D","E♭","E","F","F♯","G","A♭","A","B♭","B"};
+        const auto notes=noteNames();
         constexpr int whiteNotes[]{0,2,4,5,7,9,11};
-        for(unsigned i=0;i<7;++i){auto& b=button(offset(Param::note0,static_cast<unsigned>(whiteNotes[i])),notes[whiteNotes[i]],{189+69*static_cast<int>(i),451,68,43});b.setColour(TextButton::buttonColourId,colour(0x697783));b.setColour(TextButton::buttonOnColourId,colour(0xC3D5D7));b.setColour(TextButton::textColourOnId,colour(0x24343D));}
+        for(unsigned i=0;i<7;++i){auto& b=button(offset(Param::note0,static_cast<unsigned>(whiteNotes[i])),notes[whiteNotes[i]],{189+69*static_cast<int>(i),451,69,43});b.getProperties().set("optical","white");}
         constexpr int blackNotes[]{1,3,6,8,10}, slots[]{1,2,4,5,6};
-        for(unsigned i=0;i<5;++i)button(offset(Param::note0,static_cast<unsigned>(blackNotes[i])),notes[blackNotes[i]],{189+69*slots[i]-24,451,48,27});
+        for(unsigned i=0;i<5;++i){auto& b=button(offset(Param::note0,static_cast<unsigned>(blackNotes[i])),notes[blackNotes[i]],{189+69*slots[i]-24,451,48,27});b.getProperties().set("optical","black");}
         showMotion(false);setSize(860,510);refresh();startTimerHz(30);
     }
     ~Editor() override {
@@ -211,8 +288,8 @@ private:
             c.addItem("User "+String(i+1),static_cast<int>(i+6));c.setItemEnabled(static_cast<int>(i+6),userValid[i]);
         }
         c.setEnabled(vm.canRestore());c.onChange=[this]{selectPreset(preset->getSelectedId());};
-        auto& prev=action("‹",{244,9,31,24},[this]{relativePreset(-1);});prev.setEnabled(vm.canRestore());
-        auto& next=action("›",{585,9,31,24},[this]{relativePreset(1);});next.setEnabled(vm.canRestore());
+        auto& prev=action("<",{244,9,31,24},[this]{relativePreset(-1);});prev.setEnabled(vm.canRestore());
+        auto& next=action(">",{585,9,31,24},[this]{relativePreset(1);});next.setEnabled(vm.canRestore());
         compareButton=&action("A/B",{620,9,37,24},[this]{swapBank();});compareButton->setEnabled(vm.canRestore());
         compareButton->setComponentID("preset.compare");
         auto& save=action("SAVE",{661,9,37,24},[this]{saveMenu();});saveButton=&save;save.setEnabled(vm.canRestore()&&storage);save.setComponentID("preset.save");
@@ -265,7 +342,8 @@ private:
             auto& w=fxWidgets[i];
             w.select=&action(uiText(fxSpecs[i].name),{},[this,i]{if(pad)pad->endDrag();vm.edit(Param::fxSelected,static_cast<float>(i));refresh();});
             w.select->setComponentID("fx.select."+String(i));efx.push_back(w.select);
-            w.power=&button(offset(Param::fx0,i),"•",{});w.power->setTooltip("Enable "+uiText(fxSpecs[i].name));efx.push_back(w.power);
+            w.select->getProperties().set("optical","fxname");
+            w.power=&button(offset(Param::fx0,i),"",{});w.power->getProperties().set("optical","led");w.power->setName("Enable "+uiText(fxSpecs[i].name));w.power->setTooltip(w.power->getName());efx.push_back(w.power);
             if(i>=3){
                 w.mix=&slider(offset(Param::mix0,i-3),"FX Mix",{},false);efx.push_back(w.mix);
                 w.handle=&own<FxDragHandle>({});w.handle->setComponentID("fx.drag."+String(i-3));efx.push_back(w.handle);
@@ -276,6 +354,7 @@ private:
                     moveCreative(i-3,std::clamp(from+delta,0,3));
                 };
                 w.handle->preview=[this](int to){showInsertion(to);};
+                w.menu=&action("x",{},[this,i]{openFxMenu(i-3);});w.menu->getProperties().set("optical","fxmenu");w.menu->setComponentID("fx.menu."+String(i-3));w.menu->setTooltip("Remove or replace effect");efx.push_back(w.menu);
             }
         }
         // Label overlay is a narrow optical insertion marker, non-interactive.
@@ -301,7 +380,46 @@ private:
         const auto it=std::find(order.begin(),order.end(),algorithm);
         if(it==order.end())return;
         const auto from=static_cast<unsigned>(it-order.begin());
-        vm.edit(Param::fxOrder,static_cast<float>(encodeOrder(moveFx(order,from,static_cast<unsigned>(to)))));refresh();
+        const auto topology=static_cast<unsigned>(vm.value(Param::fxOrder));
+        vm.edit(Param::fxOrder,static_cast<float>(withFxOrder(topology,moveFx(order,from,static_cast<unsigned>(to)))));refresh();
+    }
+    void openFxMenu(unsigned algorithm){
+        if(pad)pad->endDrag();
+        const auto t=static_cast<unsigned>(vm.value(Param::fxOrder));
+        const auto order=decodeOrder(t);
+        const unsigned slot=static_cast<unsigned>(std::find(order.begin(),order.end(),algorithm)-order.begin());
+        if(slot>=4)return;
+        PopupMenu menu;menu.addItem(1,"Remove",fxPresent(t,algorithm));
+        menu.addSeparator();
+        for(unsigned i=0;i<4;++i)menu.addItem(static_cast<int>(i+2),
+            String(fxPresent(t,i)?"Swap / ":"Install / ")+uiText(fxSpecs[i+3].name),i!=algorithm||!fxPresent(t,i));
+        auto safe=Component::SafePointer<Editor>(this);
+        menu.showMenuAsync(PopupMenu::Options().withTargetComponent(fxWidgets[algorithm+3].menu),[safe,algorithm,slot,t](int id){
+            if(!safe||id==0)return;
+            // Ignore stale menu if topology changed externally while open.
+            if(static_cast<unsigned>(safe->vm.value(Param::fxOrder))!=t)return;
+            if(id==1)safe->applyTopology(removeFx(t,algorithm));
+            else if(id>=2&&id<=5)safe->applyTopology(replaceFx(t,slot,static_cast<unsigned>(id-2)));
+        });
+    }
+    void applyTopology(unsigned t){
+        if(t>=fxTopologyCount)return;
+        if(pad)pad->endDrag();
+        vm.edit(Param::fxOrder,static_cast<float>(t));refresh();
+    }
+    void changePattern(int direction){
+        const auto current=motionPatternIndex(vm.capture());
+        const auto next=static_cast<unsigned>(current<0?0:(current+direction+static_cast<int>(motionPatterns.size()))%static_cast<int>(motionPatterns.size()));
+        // Eight gestures share one bounded undo transaction.
+        vm.finishAll();
+        for(unsigned i=0;i<8;++i)vm.begin(offset(Param::step0,i));
+        for(unsigned i=0;i<8;++i)vm.edit(offset(Param::step0,i),static_cast<float>(motionPatterns[next][i]));
+        vm.finishAll();refresh();
+    }
+    void syncPattern(){
+        if(!patternLabel)return;
+        const int i=motionPatternIndex(vm.capture());
+        patternLabel->setText(i<0?"Custom":uiText(motionPatternNames[static_cast<unsigned>(i)]),dontSendNotification);
     }
     void showInsertion(int to){
         if(!insertion)return;
@@ -313,22 +431,29 @@ private:
         for(unsigned slot=0;slot<7;++slot){
             const unsigned i=slot<3?slot:order[slot-3]+3;auto& w=fxWidgets[i];
             const int x=16+119*static_cast<int>(slot);
-            place(w.select,{x+(slot>=3?14:0),326,slot>=3?75:89,23});
-            place(w.power,{x+91,326,18,23});
-            if(w.mix)place(w.mix,{x,352,110,20});
-            if(w.handle)place(w.handle,{x,326,14,23});
+            const bool present=slot<3||fxPresent(static_cast<unsigned>(vm.value(Param::fxOrder)),i-3);
+            place(w.select,{x+15,326,slot>=3?76:94,21});
+            place(w.power,{x+1,326,15,21});
+            w.select->setButtonText(present?uiText(fxSpecs[i].name):"Empty");
+            w.select->setEnabled(present);w.power->setEnabled(present);
+            w.power->setVisible(!motionShown&&present);
+            if(w.mix){place(w.mix,{x+18,349,87,17});w.mix->setVisible(!motionShown&&present);}
+            if(w.handle){place(w.handle,{x+1,347,14,20});w.handle->setVisible(!motionShown&&present);}
+            if(w.menu){place(w.menu,{x+91,326,17,21});w.menu->setButtonText(present?"x":"+");}
         }
     }
     void updateFxReadout(){
         if(!fxTitle)return;
         const auto i=pad?pad->selectedForDisplay():static_cast<unsigned>(vm.value(Param::fxSelected));
         for(unsigned n=0;n<fxWidgets.size();++n)fxWidgets[n].select->setToggleState(n==i,dontSendNotification);
+        const bool available=i<3||fxPresent(static_cast<unsigned>(vm.value(Param::fxOrder)),i-3);
+        if(pad)pad->setEnabled(available);
         const auto& spec=fxSpecs[i];
-        fxTitle->setText(uiText(spec.name).toUpperCase(),dontSendNotification);
+        fxTitle->setText(available?uiText(spec.name).toUpperCase():"FX REMOVED",dontSendNotification);
         fxXName->setText(uiText(spec.xName).toUpperCase(),dontSendNotification);
         fxYName->setText(uiText(spec.yName).toUpperCase(),dontSendNotification);
-        fxXValue->setText(String(roundToInt(vm.value(offset(Param::fxX0,i))))+" "+uiText(spec.xUnit),dontSendNotification);
-        fxYValue->setText(String(roundToInt(vm.value(offset(Param::fxY0,i))))+" "+uiText(spec.yUnit),dontSendNotification);
+        fxXValue->setText(available?String(roundToInt(vm.value(offset(Param::fxX0,i))))+" "+uiText(spec.xUnit):"--",dontSendNotification);
+        fxYValue->setText(available?String(roundToInt(vm.value(offset(Param::fxY0,i))))+" "+uiText(spec.yUnit):"--",dontSendNotification);
     }
     void refresh(){
         vm.refresh();const auto changed=vm.takeChanges();
@@ -336,7 +461,7 @@ private:
             for(auto& b:bindings)if(changed.test(index(b.id)))b.update(vm.value(b.id));
             if(changed.test(index(Param::fxOrder)))layoutFx();
             if(pad){pad->sync();updateFxReadout();}
-            syncPreset();
+            syncPreset();syncPattern();
         }
         if(undoButton)undoButton->setEnabled(vm.canUndo());
         const auto audition=vm.auditioning();
@@ -346,14 +471,15 @@ private:
         if(compareButton)compareButton->setEnabled(vm.canRestore()&&!audition);
     }
     void timerCallback() override { refresh(); }
-    void showMotion(bool m){if(pad)pad->endDrag();showInsertion(-1);vm.finishAll();chassis.setMotion(m);for(auto* c:efx)c->setVisible(!m);for(auto* c:motion)c->setVisible(m);efxTab.setToggleState(!m,dontSendNotification);motionTab.setToggleState(m,dontSendNotification);refresh();}
+    void showMotion(bool m){if(pad)pad->endDrag();showInsertion(-1);vm.finishAll();motionShown=m;chassis.setMotion(m);for(auto* c:efx)c->setVisible(!m);for(auto* c:motion)c->setVisible(m);efxTab.setToggleState(!m,dontSendNotification);motionTab.setToggleState(m,dontSendNotification);layoutFx();refresh();}
     EditorViewModel vm;OpticalLook look;Component canvas;Chassis chassis;TextButton efxTab,motionTab;TooltipWindow tooltip{this,600};
     PresetFiles* storage=nullptr;
     Snapshot otherBank{};
     std::array<Snapshot,5> factoryBank{};
     std::array<Snapshot,4> userBank{};
     std::array<bool,4> userValid{};
-    bool bankB=false;
+    bool bankB=false,motionShown=false;
+    Label* patternLabel=nullptr;
     ComboBox* preset=nullptr;
     TextButton* undoButton=nullptr;
     TextButton* compareButton=nullptr;
@@ -361,7 +487,7 @@ private:
     FxPad* pad=nullptr;
     Label *fxTitle=nullptr,*fxXName=nullptr,*fxYName=nullptr,*fxXValue=nullptr,*fxYValue=nullptr;
     Component* insertion=nullptr;
-    struct FxWidgets {TextButton* select=nullptr;TextButton* power=nullptr;Slider* mix=nullptr;FxDragHandle* handle=nullptr;};
+    struct FxWidgets {TextButton* select=nullptr;TextButton* power=nullptr;Slider* mix=nullptr;FxDragHandle* handle=nullptr;TextButton* menu=nullptr;};
     std::array<FxWidgets,7> fxWidgets{};
     std::vector<std::unique_ptr<Component>> owned;std::vector<std::pair<Component*,Rectangle<int>>> placements;
     std::vector<Binding> bindings;std::vector<Component*> efx,motion;
