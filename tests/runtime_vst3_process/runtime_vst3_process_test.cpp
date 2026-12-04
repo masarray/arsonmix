@@ -950,6 +950,39 @@ int main(int argc,char** argv){
         controlOwner->requestEditorClose();
         await([&]{controlOwner->serviceRecovery();return !sameWorker->editorOpen.load();});
         std::cout<<"SAME_INSTANCE_TRANSPORT_RESYNC_PRESERVES_EDITOR_AND_HEALTHY_CHANNEL_PASS\n";
+        // One real vendor GUI open stalls longer than the 15s command
+        // budget. Its late success must be closed after NACK, while the
+        // same worker keeps returning wet PCM and the other strip is exact.
+        tick(.78125f);ready(); // arm the next editor call only
+        for(int i=0;i<4;++i){tick(.125f);ready();}
+        assert(controlOwner->beginEditorOpen());
+        await([&]{
+            controlOwner->serviceRecovery();
+            tick(.125f);ready();
+            exact(l,.25f);exact(r,-.25f);
+            assert(controlOwner->activeSharedForControl()==sameWorker&&
+                   controlOwner->fault()==Host::Fault::none&&!controlOwner->pendingSharedForControl());
+            const auto result=controlOwner->pollEditorOpen();
+            if(result==EditorResult::pending)return false;
+            assert(result==EditorResult::rejected&&controlOwner->editorFaultedForControl());
+            return true;
+        },20s);
+        assert(!controlOwner->beginEditorOpen()); // cannot coalesce onto the rejected request
+        // Observe the vendor's late success before giving CONTROL the
+        // opportunity to clean it up; this is not a synthetic shared write.
+        await([&]{
+            tick(.125f);ready();exact(l,.25f);exact(r,-.25f);
+            return sameWorker->editorOpen.load(std::memory_order_acquire)!=0;
+        });
+        await([&]{
+            controlOwner->serviceRecovery();
+            tick(.125f);ready();exact(l,.25f);exact(r,-.25f);
+            return sameWorker->editorOpen.load(std::memory_order_acquire)==0&&
+                   !controlOwner->editorFaultedForControl();
+        });
+        assert(controlOwner->activeSharedForControl()==sameWorker&&
+               controlOwner->fault()==Host::Fault::none&&!controlOwner->pendingSharedForControl());
+        std::cout<<"LATE_VENDOR_EDITOR_NACK_CLEANUP_KEEPS_WET_AND_HEALTHY_CHANNEL_PASS\n";
         // Independently paced PCM: no READY wait in this callback loop.
         // Windows CI scheduler is not an ASIO device; report the actual
         // coverage and require that GUI and healthy channel survive jitter.
