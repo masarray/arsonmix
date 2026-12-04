@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "PresetState.h"
+#include "EditorViewModel.h"
 #include <iostream>
 using namespace rappson;
 int main(){
@@ -25,6 +26,7 @@ int main(){
         check(!decodeSnapshot("RAPPSON_STATE_2\n",decoded)&&decoded==unchanged);
         s[index(Param::humanize)]=101;check(!p.restore(s)&&p.capture()==unchanged);
     }
+    {EditorViewModel vm(p);auto before=p.capture();vm.begin(Param::fxX0);vm.begin(Param::fxY0);vm.edit(Param::fxX0,-12);vm.edit(Param::fxY0,149);vm.end(Param::fxX0);vm.end(Param::fxY0);check(vm.canUndo()&&vm.undo()&&p.capture()==before);check(vm.replace(factoryPreset(1))&&p.capture()==factoryPreset(1));check(vm.undo()&&p.capture()==before);}
     auto s=p.capture();for(unsigned i=0;i<12;++i)s[index(offset(Param::note0,i))]=0;
     check(!p.restore(s));
     std::cout<<"RappSon workflow checks: "<<checks<<", failures: "<<failures<<'\n';return failures?1:0;

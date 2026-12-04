@@ -18,16 +18,19 @@ public:
     bool editing(Param p) const noexcept { return active.test(index(p)); }
     void begin(Param p) {
         const auto i=index(p);
-        if(!active.test(i)){port.begin(p);active.set(i);}
+        if(!active.test(i)){if(active.none())startHistory();port.begin(p);active.set(i);}
     }
     void edit(Param p,float requested) {
         const auto i=index(p);const auto v=sanitize(p,requested);
         // Do not suppress a new user write if host automation changed the core.
         if(sanitize(p,port.read(p))!=v){
             const bool oneShot=!active.test(i);
+            const bool standalone=oneShot&&active.none();
+            if(standalone)startHistory();
             if(oneShot)port.begin(p);
             port.write(p,v);
             if(oneShot)port.end(p);
+            if(standalone)commitHistory();
         }
         // During a gesture, local visual intent wins. After release, core wins.
         publish(p,active.test(i)?v:sanitize(p,port.read(p)));
@@ -36,7 +39,7 @@ public:
     }
     void end(Param p) {
         const auto i=index(p);
-        if(active.test(i)){active.reset(i);port.end(p);}
+        if(active.test(i)){active.reset(i);port.end(p);if(active.none())commitHistory();}
         refresh();dirty.set(i);
     }
     void finishAll(){for(std::size_t i=0;i<count;++i)if(active.test(i))end(static_cast<Param>(i));}
@@ -45,8 +48,30 @@ public:
             const auto p=static_cast<Param>(i);publish(p,sanitize(p,port.read(p)));
         }
     }
+    bool canRestore() const noexcept {return port.canRestore();}
+    Snapshot capture() const noexcept {return port.capture();}
+    bool replace(const Snapshot& s) {
+        finishAll();if(!port.canRestore()||!validSnapshot(s))return false;
+        startHistory();if(!port.restore(s)){historyOpen=false;return false;}
+        commitHistory();refresh();return true;
+    }
+    bool canUndo() const noexcept {return historyCount>0;}
+    bool undo(){
+        finishAll();if(!historyCount||!port.canRestore())return false;
+        const auto previous=(historyNext+history.size()-1)%history.size();
+        if(!port.restore(history[previous]))return false;
+        historyNext=previous;--historyCount;refresh();return true;
+    }
     Mask takeChanges() noexcept {const auto result=dirty;dirty.reset();return result;}
 private:
+    void startHistory(){if(port.canRestore()){before=port.capture();historyOpen=true;}}
+    void commitHistory(){
+        if(!historyOpen)return;
+        historyOpen=false;
+        if(before==port.capture())return;
+        history[historyNext]=before;historyNext=(historyNext+1)%history.size();
+        historyCount=std::min(historyCount+1,history.size());
+    }
     void publish(Param p,float v) noexcept {
         const auto i=index(p);
         if(!initialized.test(i)||displayed[i]!=v){displayed[i]=v;initialized.set(i);dirty.set(i);}
@@ -54,5 +79,9 @@ private:
     ParameterPort& port;
     std::array<float,count> displayed{};
     Mask active,dirty,initialized;
+    std::array<Snapshot,32> history{};
+    Snapshot before{};
+    std::size_t historyNext=0,historyCount=0;
+    bool historyOpen=false;
 };
 }
