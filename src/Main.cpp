@@ -66,6 +66,9 @@
 #endif
 #include "AntiNoizNativeBinding.h"
 #include "SonKuNativeBridgeContract.h"
+#if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
+#include "SonKuNativeFaceplate.h"
+#endif
 #include "DeEzzerNativeBridgeContract.h"
 #include "EnhancerNativeBridgeContract.h"
 #include "../engine/builtin_fx/DeEzzerProcessor.h"
@@ -692,6 +695,14 @@ public:
           onUpdateCenter_ (std::move (onUpdateCenter)),
           browser_ (webViewOptions()
               .withNativeIntegrationEnabled()
+              // Host-owned renderer policy, injected before resource loading.
+              .withInitialisationData("arMixSonKuRenderer",juce::var(juce::String(
+#if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
+                  sonkuNativeGuiEnabled()?"JUCE_SVG_PNG":"WEBVIEW2_AB"
+#else
+                  "WEBVIEW2_AB"
+#endif
+              )))
               .withEventListener ("arMixGuiReady", [this] (juce::var ready)
               {
                   // A Pages-only demo cannot authenticate native session readiness.
@@ -1349,6 +1360,18 @@ private:
     } pendingNativeSonKu_;
     juce::String lastNativeSonKuRequest_,lastNativeSonKuInstance_;
     juce::String lastNativeSonKuEpoch_,lastNativeSonKuRevision_;
+#if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
+    std::unique_ptr<armix::ui::SonKuNativeWindow> sonkuNativeWindow_;
+    juce::String sonkuNativeChannel_,sonkuNativeInstance_,sonkuNativeEpoch_;
+    int sonkuNativeSlot_=-1;
+    juce::var sonkuPassiveSnapshot_;
+    double sonkuPassiveSnapshotAt_=0;
+    static bool sonkuNativeGuiEnabled() {
+        // Independent migration branch: native by default; explicit 0 for A/B.
+        // The canonical WebView release does not carry this pilot.
+        return juce::SystemStats::getEnvironmentVariable("ARSONMIX_SONKU_NATIVE_GUI","1")!="0";
+    }
+#endif
     struct PendingNativeThrow {
         armix::mixer::LiveChannelFxGraph::InstanceLease owner;
         juce::String request,channelId,deviceEpoch,revision,instanceId;
@@ -1403,6 +1426,7 @@ private:
     {
         bool active = false;
         unsigned int ticks = 0, statusReads = 0, snapshotEmits = 0, duplicateSnapshots = 0;
+        unsigned int sonkuPassiveReuse=0,sonkuFullReads=0;
         double prevTickMs = 0.0, maxTickGapMs = 0.0;
         double totalTickMs = 0.0, maxTickMs = 0.0;
         double totalStatusMs = 0.0, maxStatusMs = 0.0;
@@ -1438,6 +1462,8 @@ private:
             object->setProperty("snapshotMeanMs", average(guiPerf_.totalSnapshotMs, guiPerf_.snapshotEmits));
             object->setProperty("snapshotMaxMs", guiPerf_.maxSnapshotMs);
             object->setProperty("duplicateSnapshots", static_cast<int>(guiPerf_.duplicateSnapshots));
+            object->setProperty("sonkuPassiveReuse", static_cast<int>(guiPerf_.sonkuPassiveReuse));
+            object->setProperty("sonkuFullReads", static_cast<int>(guiPerf_.sonkuFullReads));
             const juce::var result(object.release());
             diagnostics_.record("GUI_PERF_NATIVE", juce::JSON::toString(result, false));
             browser_.emitEventIfBrowserIsVisible("arMixPerfNativeResult", result);
@@ -1964,6 +1990,10 @@ private:
 #endif
         closePluginEditor();
         closeImmerSIBEditor();
+#if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
+        sonkuNativeWindow_.reset(); // native SonKu UI before PCM engine cleanup
+        sonkuPassiveSnapshot_=juce::var{};sonkuPassiveSnapshotAt_=0;
+#endif
         floatingBuiltinFx_.clear(); // owned WebViews before PCM engine cleanup
         // DO NOT disable browser_.onNativeEvent here: this is a session-reset
         // helper used throughout the application's lifetime, not a destructor.
@@ -1983,6 +2013,10 @@ private:
         const auto from=command.getProperty("targetChannelId",{}).toString();
         const auto to=payload.getProperty("toChannelId",{}).toString();
         if(token.isEmpty()||from.isEmpty())return;
+#if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
+        if(sonkuNativeWindow_&&(sonkuNativeChannel_==from||
+           (to.isNotEmpty()&&sonkuNativeChannel_==to)))sonkuNativeWindow_.reset();
+#endif
         std::erase_if(floatingBuiltinFx_,[&](const auto& item){
             return item && (item->channelId==from ||
                 (to.isNotEmpty()&&item->channelId==to));
@@ -3653,6 +3687,9 @@ private:
             accepted.getDynamicObject()->setProperty("logicalMixer",logicalMixer_.readback());
         }
         if(auto* obj=accepted.getDynamicObject()) {
+#if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
+            obj->setProperty("sonkuNativeGuiPilot",sonkuNativeGuiEnabled());
+#endif
             // PCM-authoritative global A/B readback; not a mirrored button state.
             obj->setProperty("globalFxBypassed",engine_.globalFxBypassed());
             obj->setProperty("workspaceGeneration",juce::String(std::to_string(workspaceGeneration_)));
@@ -5894,6 +5931,154 @@ private:
         if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixBuiltinDuckerSnapshot",juce::var(reply.release()));
     }
 
+#if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
+    // A read-only projection on CONTROL, at a bounded GUI rate. Exact
+    // instance identity is revalidated against the CURRENT published graph.
+    // Never retain an unverified raw processor pointer in the native editor.
+    armix::ui::SonKuNativeViewState readNativeSonKuPilot(
+            const juce::String& channel,const juce::String& instance,
+            const juce::String& epoch,int slot,bool fresh=true) {
+        armix::ui::SonKuNativeViewState state;
+        if(slot<0||slot>=LiveDryRoutingLab::maxFxPerLane)return state;
+        const auto now=juce::Time::getMillisecondCounterHiRes();
+        const bool reuse=!fresh&&sonkuPassiveSnapshot_.isObject()&&
+            now-sonkuPassiveSnapshotAt_>=0&&now-sonkuPassiveSnapshotAt_<=200.;
+        const auto snap=reuse?sonkuPassiveSnapshot_:approvedNativeSnapshot();
+        if(guiPerf_.active){
+            if(reuse)++guiPerf_.sonkuPassiveReuse;
+            else ++guiPerf_.sonkuFullReads;
+        }
+        const auto graph=snap.getProperty("graph",{});
+        const auto device=snap.getProperty("device",{});
+        const auto revision=graph.getProperty("revision",{});
+        if(snap.getProperty("mixerSession",{}).getProperty("authority","").toString()!="CHANNEL_ID"||
+           graph.getProperty("bindingState","").toString()=="NEEDS_REMAP"||
+           !bool(graph.getProperty("capabilities",{}).getProperty("callbackOwnsChannelIds",false))||
+           device.getProperty("epoch",{}).toString()!=epoch)return state;
+        std::uint64_t ch=0,ep=0,rev=0;
+        if(!armix::console::approvedNativeId(juce::var(channel),ch)||
+           !armix::console::approvedNativeId(juce::var(epoch),ep)||
+           !armix::console::approvedNativeId(revision,rev))return state;
+        const auto rows=graph.getProperty("channels",{});
+        juce::var matchedRow,matchedInsert;
+        if(const auto* list=rows.getArray())for(const auto& row:*list){
+            if(row.getProperty("id",{}).toString()!=channel)continue;
+            const auto inserts=row.getProperty("inserts",{});
+            if(const auto* a=inserts.getArray();a&&slot<a->size()){
+                const auto fx=(*a)[slot];
+                if(fx.getProperty("id",{}).toString()==instance&&
+                   fx.getProperty("catalogId",{}).toString()=="armix.builtin.8d-sonku.v1"){
+                    matchedRow=row;matchedInsert=fx;
+                }
+            }
+            break;
+        }
+        if(!matchedInsert.isObject())return state;
+        auto owner=engine_.leaseNativeVst3Editor(ep,rev,armix::mixer::ChannelId{ch},
+                                                static_cast<std::size_t>(slot),instance);
+        auto* p=owner?dynamic_cast<armix::builtin_fx::SonKuSpatialProcessor*>(owner->processor.get()):nullptr;
+        if(!p){
+            // Revalidate after a graph revision, never retain a raw pointer.
+            if(reuse)return readNativeSonKuPilot(channel,instance,epoch,slot,true);
+            return state;
+        }
+#if defined(ARMIX_IMMERSIB_RELEASE_CANDIDATE) && ARMIX_IMMERSIB_RELEASE_CANDIDATE
+        if(dynamic_cast<armix::builtin_fx::ImerSipP92Processor*>(p))return state;
+#endif
+        state.settings=armix::builtin_fx::sonku_bridge::acceptedSettings(p->acceptedSettings());
+        state.azimuth=p->observedAzimuthDegrees();
+        state.channel=matchedRow.getProperty("name",channel).toString()+" - FX "+juce::String(slot+1);
+        state.valid=true;
+        state.rackOff=bool(matchedRow.getProperty("fxRackBypassed",true))||
+                      bool(snap.getProperty("globalFxBypassed",true));
+        state.bypassed=bool(matchedInsert.getProperty("bypassed",true));
+        state.powered=!state.rackOff&&!state.bypassed;
+        state.busy=bool(pendingNativeSonKu_.owner)||nativeShowBusy_||studioBackupBusy_||
+                   deviceApply_.busy()||engine_.independentClockActive()||
+                   !p->stateSnapshotQuiescent();
+        if(pendingNativeSonKu_.instanceId==instance&&pendingNativeSonKu_.deviceEpoch==epoch)
+            state.inFlight=pendingNativeSonKu_.request;
+        if(lastNativeSonKuInstance_==instance&&lastNativeSonKuEpoch_==epoch&&
+           lastNativeSonKuRevision_==revision.toString())state.applied=lastNativeSonKuRequest_;
+        auto ctx=std::make_unique<juce::DynamicObject>();
+        ctx->setProperty("channelId",channel);ctx->setProperty("deviceEpoch",epoch);
+        ctx->setProperty("graphRevision",revision);ctx->setProperty("instanceId",instance);
+        ctx->setProperty("slot",slot);state.context=juce::var(ctx.release());
+        return state;
+    }
+    void openNativeSonKuPilot(const juce::var& args) {
+        const auto req=armix::builtin_fx::NativeFxControlRequest::parse(args,LiveDryRoutingLab::maxFxPerLane);
+        const auto channel=req.rawChannel.toString(),instance=req.rawInstance.toString(),epoch=req.rawEpoch.toString();
+        const auto receipt=[&](bool ok,const char* reason=""){
+            auto ack=std::make_unique<juce::DynamicObject>();
+            ack->setProperty("requestId",req.request);ack->setProperty("instanceId",instance);
+            ack->setProperty("ok",ok);
+            ack->setProperty("reason",reason);
+            ack->setProperty("renderer","JUCE_SVG_PNG");
+            const auto skin=armix::ui::sonkuFlagshipV2Enabled()?"FLAGSHIP_V2":"V12";
+            ack->setProperty("skin",skin);
+            diagnostics_.record(ok?"SONKU_NATIVE_EDITOR_PRESENTED":"SONKU_NATIVE_EDITOR_REJECTED",
+                juce::String("renderer=JUCE_SVG_PNG skin=")+skin+" instance="+instance+" request="+req.request+" reason="+juce::String(reason));
+            if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSonKuNativeOpen",juce::var(ack.release()));
+        };
+        if(!sonkuNativeGuiEnabled())return receipt(false,"NATIVE_DISABLED");
+        if(!req.valid||req.unbound)return receipt(false,"LIVE_IDENTITY_REQUIRED");
+        auto first=readNativeSonKuPilot(channel,instance,epoch,req.slot);
+        if(!first.valid||first.context.getProperty("graphRevision",{}).toString()!=req.rawRevision.toString())
+            return receipt(false,"STALE_OR_UNAVAILABLE_TARGET");
+        // Preserve the restored DSP mode. Legacy upgrade is an explicit
+        // editor command through the existing validated SET/ACK path.
+        if(sonkuNativeWindow_&&sonkuNativeChannel_==channel&&sonkuNativeInstance_==instance&&
+           sonkuNativeEpoch_==epoch&&sonkuNativeSlot_==req.slot) {
+            const bool ok=sonkuNativeWindow_->present();
+            if(!ok)sonkuNativeWindow_.reset();
+            return receipt(ok,ok?"":"WINDOW_PRESENTATION_FAILED");
+        }
+        sonkuNativeWindow_.reset();sonkuPassiveSnapshot_=juce::var{};sonkuPassiveSnapshotAt_=0;
+        const auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
+        const auto read=[safe,channel,instance,epoch,slot=req.slot]{
+            return safe?safe->readNativeSonKuPilot(channel,instance,epoch,slot,false):armix::ui::SonKuNativeViewState{};
+        };
+        const auto readFresh=[safe,channel,instance,epoch,slot=req.slot]{
+            return safe?safe->readNativeSonKuPilot(channel,instance,epoch,slot,true):armix::ui::SonKuNativeViewState{};
+        };
+        const auto submit=[safe,readFresh](const juce::String& request,const juce::var& settings,const juce::var& expected,bool hold) {
+            if(!safe)return false;
+            auto current=readFresh();
+            if(!current.valid||current.busy||
+               !armix::ui::sonkuSettingsEqual(current.settings,expected))return false;
+            auto* obj=current.context.getDynamicObject();
+            obj->setProperty("action","nativeSonKuSet");obj->setProperty("requestId",request);
+            obj->setProperty("settings",settings);
+            if(hold)obj->setProperty("holdOrbitPhase",true);
+            // SAME validated onAction, same processor queue, same completion
+            // service as WebView. The native GUI never polls the mailbox.
+            safe->onAction(current.context);
+            return safe&&safe->pendingNativeSonKu_.request==request&&bool(safe->pendingNativeSonKu_.owner);
+        };
+        const auto power=[safe,readFresh](bool bypass){
+            if(!safe)return;
+            auto current=readFresh();
+            if(!current.valid||current.busy||current.rackOff)return;
+            auto* obj=current.context.getDynamicObject();
+            obj->setProperty("action","routingNativeFxInsertBypass");
+            obj->setProperty("requestId","sonku-power-"+juce::Uuid().toString());
+            obj->setProperty("revision",current.context.getProperty("graphRevision",{}));
+            obj->setProperty("insertId",current.context.getProperty("instanceId",{}));
+            obj->setProperty("value",bypass);
+            safe->onAction(current.context);
+        };
+        try {
+            sonkuNativeWindow_=std::make_unique<armix::ui::SonKuNativeWindow>(*this,read,submit,power);
+            if(!sonkuNativeWindow_->ready()||!sonkuNativeWindow_->present()){
+                sonkuNativeWindow_.reset();return receipt(false,"ARTWORK_OR_WINDOW_UNAVAILABLE");
+            }
+            sonkuNativeChannel_=channel;sonkuNativeInstance_=instance;sonkuNativeEpoch_=epoch;sonkuNativeSlot_=req.slot;
+            return receipt(true);
+        } catch(...) {sonkuNativeWindow_.reset();return receipt(false,"NATIVE_EDITOR_CONSTRUCTION_FAILED");}
+    }
+#endif
+
     // SonKu Native FX: one editor target = exact ChannelId/slot/instance/epoch.
     // Snapshot reads accepted CONTROL settings only; the single atomically
     // published angle is observation, never another audio motion clock.
@@ -8126,6 +8311,9 @@ private:
     void onAction (const juce::var& args)
     {
         auto action = args.getProperty ("action", {}).toString();
+#if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
+        if(action=="nativeSonKuEditorOpen")return openNativeSonKuPilot(args);
+#endif
 #if defined(ARMIX_NATIVE_LIMITER_CANDIDATE)
         if(action=="nativeLimiterSnapshot"||action=="nativeLimiterCommand"||action=="nativeLimiterClose")return handleLimiterWeb(action,args);
 #endif
@@ -13587,8 +13775,14 @@ private:
         if (consoleSubscribed_)
         {
             const double snapshotStart = timing ? juce::Time::getMillisecondCounterHiRes() : 0.0;
-            browser_.emitEventIfBrowserIsVisible (
-                "arMixConsoleSnapshot", approvedNativeSnapshot(state));
+            const auto snapshot=approvedNativeSnapshot(state);
+#if defined(ARMIX_SONKU_NATIVE_GUI_PILOT)
+            if(sonkuNativeWindow_&&sonkuNativeWindow_->isShowing()){
+                sonkuPassiveSnapshot_=snapshot;
+                sonkuPassiveSnapshotAt_=juce::Time::getMillisecondCounterHiRes();
+            }else{sonkuPassiveSnapshot_=juce::var{};sonkuPassiveSnapshotAt_=0;}
+#endif
+            browser_.emitEventIfBrowserIsVisible ("arMixConsoleSnapshot",snapshot);
             if (timing)
             {
                 const double elapsed = juce::Time::getMillisecondCounterHiRes() - snapshotStart;

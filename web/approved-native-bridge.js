@@ -3998,6 +3998,44 @@
     window.clearTimeout(toastTimer);
     toastTimer=window.setTimeout(()=>{element.hidden=true;},3400);
   }
+  // Desktop renderer choice is independent of snapshot admission. Missing
+  // or unknown native bootstrap data is never permission for a browser editor.
+  // Transport-only browser test fixtures lack JUCE initialisationData.
+  function sonkuNativeRequired(view=activeView()){
+    const data=window.__JUCE__?.initialisationData;
+    if(data)return data.arMixSonKuRenderer?.[0]!=="WEBVIEW2_AB";
+    return view?.raw?.sonkuNativeGuiPilot===true||hardware?.raw?.sonkuNativeGuiPilot===true;
+  }
+  // Pilot dispatch uses the accepted rack lease, not an old DOM editor.
+  let sonkuNativeOpenSerial=0,sonkuNativeOpenPending=null,sonkuNativeOpenTimer=0;
+  function requestSonKuNativeEditor(view,lease){
+    if(!view?.admitted||view.logical||lease.authority!=="CHANNEL_ID"){
+      nativeToast("SonKu JUCE · live ChannelId required (offline editor not migrated)");
+      return;
+    }
+    const requestId="sonku-open-"+Date.now()+"-"+(++sonkuNativeOpenSerial);
+    window.clearTimeout(sonkuNativeOpenTimer);
+    sonkuNativeOpenPending={requestId,instanceId:lease.instanceId};
+    sonkuNativeOpenTimer=window.setTimeout(()=>{
+      if(sonkuNativeOpenPending?.requestId!==requestId)return;
+      sonkuNativeOpenPending=null;
+      nativeToast("SonKu JUCE · native open not confirmed; reopen current FX Rack");
+    },2500);
+    nativeToast("SonKu JUCE · opening native editor");
+    backend.emitEvent("arMixAction",{action:"nativeSonKuEditorOpen",requestId,
+      channelId:lease.channelId,slot:lease.slot,instanceId:lease.instanceId,
+      deviceEpoch:view.device.epoch,graphRevision:view.graph.revision});
+  }
+  if(connected)backend.addEventListener("arMixSonKuNativeOpen",reply=>{
+    const pending=sonkuNativeOpenPending;
+    if(!pending||reply?.requestId!==pending.requestId||reply?.instanceId!==pending.instanceId)return;
+    sonkuNativeOpenPending=null;
+    window.clearTimeout(sonkuNativeOpenTimer);
+    if(reply.ok===true&&reply.renderer==="JUCE_SVG_PNG")
+      nativeToast("SonKu JUCE · native SVG/PNG editor opened");
+    else nativeToast("SonKu JUCE · "+(reply.reason||"native open rejected"));
+    // No implicit legacy fallback; explicit env=0 only.
+  });
   // Async confirmation must not rely on the old synchronous modal freeze.
   // Capture authority and routing state, never continuously changing meters.
   function ioConfirmationLease(){
@@ -7180,6 +7218,12 @@
               const view=activeView();
               const safe=fxRackVM.editorNavigationLeaseMatches(view,editor,{
                 hardwareConfiguration:protocol.nativeHardwareConfiguration(view?.device)});
+              if(surface.windowKey==="ArSonMixNativeSonKu"&&
+                 sonkuNativeRequired(view)){
+                if(!safe)nativeToast("SonKu JUCE · accepted FX identity changed");
+                else requestSonKuNativeEditor(view,editor);
+                return true;
+              }
               const host=window[surface.windowKey];
               if(!safe||!inlineFxClip?.openExact(
                  host,surface.windowKey,t,slot,editor.instanceId,editor))
@@ -7599,6 +7643,7 @@
     },
     applyIdentity:acceptIdentityPresentation,
     fxEditorState:activeView,
+    sonkuNativeRequired:()=>sonkuNativeRequired(),
     state:()=>controller?.state() || null
   });
   window.__ARMIX_NATIVE_M2__ = nativeHooks;
