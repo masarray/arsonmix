@@ -241,3 +241,7 @@ assert 'stroke(8.f)' in skin and 'stroke(3.2f)' in skin
 assert "flagship-v2/Doto.ttf" in cm
 assert (art/"flagship-v2/Doto.ttf").read_bytes()[:4] == b"\x00\x01\x00\x00"
 print("V2.1 native PAN, rotary and LCD source guard PASS (not render proof)")
+
+font=(art/"flagship-v2/Doto.ttf").read_bytes()
+assert hashlib.sha1(b"blob "+str(len(font)).encode()+b"\0"+font).hexdigest()=="cecf379275ab521274d5fb5e63076ca5518370bf"
+assert 'doto_->getName()!="Doto Black"' in skin

@@ -30,7 +30,7 @@ public:
             keys_[row][state]=sonkuArtwork(names[row][state]);
     }
     bool ready() const noexcept {
-        if(!rotary_.isValid()||!thumb_.isValid()||thumb_.getWidth()!=18||thumb_.getHeight()!=40||!doto_||doto_->getName()!="Doto")return false;
+        if(!rotary_.isValid()||!thumb_.isValid()||thumb_.getWidth()!=18||thumb_.getHeight()!=40||!doto_||(doto_->getName()!="Doto"&&doto_->getName()!="Doto Black"))return false;
         for(const auto& well:wells_)if(!well.isValid())return false;
         for(int row=0;row<2;++row)for(const auto& image:keys_[row])
             if(!image.isValid()||image.getWidth()!=(row==0?752:354)||image.getHeight()!=156)return false;
