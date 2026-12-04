@@ -98,21 +98,31 @@ int main()
     edited.mix=.5f;
     const auto mixed=wetTone(edited,150.);
     assert(mixed>.07&&mixed<.14);
-    const auto stereoDifference=[&](float width,float formant){
+    const auto stereoDifference=[&](float width,float formant,bool vowel=false){
         Controls h;h.mode=Mode::harmony;h.voices=1;h.mix=1;h.widener=width;h.formant=formant;
         assert(core.prepare(48000.));PreparedControls p;assert(core.prepareControls(h,p));
         const auto v=prepareVoicing(source,p,48000.);
         std::vector<float> l(48000),r(l.size());
-        for(std::size_t i=0;i<l.size();++i)l[i]=r[i]=float(.25*std::sin(2*pi*source*i/48000.)+.08*std::sin(6*pi*source*i/48000.));
+        for(std::size_t i=0;i<l.size();++i){
+            double sample=.25*std::sin(2*pi*source*i/48000.)+.08*std::sin(6*pi*source*i/48000.);
+            if(vowel)for(int h=2;h*source<4200.;++h){
+                const double f=h*source, f1=(f-700.)/180.,f2=(f-1900.)/300.;
+                const double a=.02+.035/(1+f1*f1)+.025/(1+f2*f2);
+                sample+=a*std::sin(2*pi*f*i/48000.);
+            }
+            l[i]=r[i]=float(sample);
+        }
         core.process(l.data(),r.data(),l.size(),p,v);
         return std::make_pair(std::move(l),std::move(r));
     };
-    const auto mono=stereoDifference(0,0),wide=stereoDifference(1,0),colour=stereoDifference(0,1);
+    const auto mono=stereoDifference(0,0),wide=stereoDifference(1,0);
     assert(mono.first==mono.second);
     const auto target=source*std::exp2(3.f/12.f);
     assert(amplitude(wide.first,48000.,target)>amplitude(wide.second,48000.,target)*2);
-    // Spectral-target changes must affect PCM; no claim of measured formants.
-    double delta=0;for(std::size_t i=24000;i<48000;++i)delta+=std::abs(mono.first[i]-colour.first[i]);
+    // Use a vowel-like multi-harmonic excitation for the independent
+    // spectral control. A two-tone signal cannot define a vocal envelope.
+    const auto vowel=stereoDifference(0,0,true),colour=stereoDifference(0,1,true);
+    double delta=0;for(std::size_t i=24000;i<48000;++i)delta+=std::abs(vowel.first[i]-colour.first[i]);
     assert(delta/24000.>1e-5);
     std::puts("Wet HP/LP, drive, output gain, mix, width and spectral target PCM response PASS.");
     // Verify 2-pole cutoff and approximate 12dB/oct slope far below HP.

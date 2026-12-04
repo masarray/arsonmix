@@ -83,10 +83,55 @@ static void oracle(){
         throw std::runtime_error("M2.1 harmonic envelope objective gate");
 
 }
+static void lifecycle(){
+    // Independent lifecycle and time-varying sample-rate checks. Use
+    // harmonic-rich deterministic input and a known input/target F0.
+    constexpr double pi=3.141592653589793;
+    for(double rate:{32000.,44100.,48000.,96000.,192000.}){
+        HarmonicEnvelope env;env.prepare(rate);
+        const auto sig=[&](double hz,double time){
+            double y=0;
+            for(int k=1;k<=24;++k){
+                const double f=k*hz,z=(f-1100.)/450.;
+                y+=(.006+.014/(1+z*z))*std::sin(2*pi*f*time);
+            }
+            return float(y);
+        };
+        double change=0,peak=0;
+        const int count=int(rate*.45);
+        for(int i=0;i<count;++i){
+            const float src=sig(120.,i/rate),wet=sig(180.,i/rate);
+            const float output=env.process(src,wet,true,120,180,1.f,.8f);
+            if(!std::isfinite(output))throw std::runtime_error("M2.1 finite");
+            if(i>count/2)change+=std::abs(output-wet);
+            peak=std::max(peak,double(std::abs(output)));
+        }
+        if(env.accepted()==0||change/count<1.e-6||peak>1.)
+            throw std::runtime_error("M2.1 active fit across sample rates");
+        const auto fits=env.accepted();
+        for(int i=0;i<int(rate*.4);++i){
+            const float wet=sig(180.,i/rate);
+            const float out=env.process(0,wet,false,0,0,0.f,1.f);
+            if(!std::isfinite(out)||(i>int(rate*.35)&&std::abs(out-wet)>1.e-5f))
+                throw std::runtime_error("M2.1 correction release");
+        }
+        if(env.accepted()!=fits)throw std::runtime_error("stale correction publication");
+        env.clearDormant();
+        if(env.process(.2f,.25f,false,0,0)!=.25f)throw std::runtime_error("dormant identity");
+        // Sparse spectral content must not generate a fictitious formant fit.
+        env.prepare(rate);
+        for(int i=0;i<count;++i){
+            const float src=float(.2*std::sin(2*pi*120*i/rate)),wet=float(.2*std::sin(2*pi*180*i/rate));
+            (void)env.process(src,wet,true,120,180,1.f,1.41421356f);
+        }
+        if(env.accepted()!=0)throw std::runtime_error("sparse content accepted");
+        std::cout<<"m21_lifecycle,"<<rate<<","<<fits<<","<<change/count<<","<<peak<<"\n";
+    }
+}
 int main(int argc,char** argv){
     try{
         std::cout<<std::setprecision(9);
-        if(argc==1){oracle();return 0;}
+        if(argc==1){oracle();lifecycle();return 0;}
         if(argc!=3)return 2;
         const double rate=std::stod(argv[2]);
         std::ifstream f(argv[1],std::ios::binary|std::ios::ate);
