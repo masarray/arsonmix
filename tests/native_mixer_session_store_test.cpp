@@ -732,27 +732,31 @@ static void nativeDeviceRecovery() {
         {WireChange::Kind::remove,{1},{11},101},
         {WireChange::Kind::remove,{1},{2},110}
     }};
-    // Live removal is a CONTROL -> CALLBACK -> CONTROL transaction.
-    // Simulate the callback ticks explicitly; a one-shot edit must not
-    // pretend the audible edges have finished their retirement ramp.
-    using WirePublishFault=DynamicNativeSessionPublisher::Fault;
-    auto wire=mixer.applyNativeWireTransaction(mixer.epoch(),patch.pcmRevision,
+    // SOURCE ONLY removes the primary OUT as well as parallel SENDs.
+    // This is not a topology-preserving retirement: a live rejection must
+    // leave the full previous graph and both physical outputs unchanged.
+    process(false);
+    const auto beforeWireL=outL,beforeWireR=outR;
+    const auto epAfterRemap=mixer.epoch();
+    auto wire=mixer.applyNativeWireTransaction(epAfterRemap,patch.pcmRevision,
         patch.rosterRevision,sourceOnly,false,{},RetirementCommitMode::begin);
-    if(std::string_view(wire.error)!="NATIVE_WIRE_RETIREMENT_PENDING")
-        std::cerr<<"WIRE retirement begin: "<<wire.error<<'\n';
-    assert(!wire.accepted && std::string_view(wire.error)=="NATIVE_WIRE_RETIREMENT_PENDING");
+    assert(!wire.accepted && std::string_view(wire.error)=="NATIVE_WIRE_LIVE_CONTINUITY_UNAVAILABLE");
+    assert(wire.pcmRevision==patch.pcmRevision && wire.rosterRevision==patch.rosterRevision);
     assert(mixer.controlRevision()==patch.pcmRevision);
-    auto receipt=mixer.pollDeferredRetirement();
-    assert(receipt.fault==WirePublishFault::retirementPending);
-    for(int block=0;block<8 && receipt.fault==WirePublishFault::retirementPending;++block) {
-        process(false);
-        receipt=mixer.pollDeferredRetirement();
+    assert(mixer.pollDeferredRetirement().fault==DynamicNativeSessionPublisher::Fault::retirementCancelled);
+    process(false);
+    for(std::size_t f=0;f<outL.size();++f){
+        assert(std::abs(outL[f]-beforeWireL[f])<1.e-6f);
+        assert(std::abs(outR[f]-beforeWireR[f])<1.e-6f);
     }
-    assert(receipt.ok());
-    wire=mixer.applyNativeWireTransaction(mixer.epoch(),patch.pcmRevision,
-        patch.rosterRevision,sourceOnly,false,{},RetirementCommitMode::resume);
-    if(!wire.accepted)std::cerr<<"WIRE retirement resume: "<<wire.error<<'\n';
-    assert(wire.accepted);
+
+    // A deliberate operator stop is a different path. Simulate the disarmed
+    // render and use the stopped edit path, not a fallback from live denial.
+    process(true);
+    assert(outL.back()==0.f && outR.back()==0.f);
+    wire=mixer.applyNativeWireTransaction(epAfterRemap,patch.pcmRevision,
+        patch.rosterRevision,sourceOnly,true);
+    assert(wire.accepted && wire.pcmRevision==patch.pcmRevision+1);
     process(false);
     assert(outL.back()==0.f && outR.back()==0.f);
     graph=mixer.nativeBusStatus();
@@ -761,8 +765,9 @@ static void nativeDeviceRecovery() {
     const std::array<WireChange,1> reconnect{{
         {WireChange::Kind::routeOnly,{1},{16},0,1.f}
     }};
-    wire=mixer.applyNativeWireTransaction(mixer.epoch(),wire.pcmRevision,
-                                         wire.rosterRevision,reconnect);
+    process(true);
+    wire=mixer.applyNativeWireTransaction(epAfterRemap,wire.pcmRevision,
+        wire.rosterRevision,reconnect,true);
     assert(wire.accepted);
     process(false);
     assert(outL.back()>.02f && outR.back()>.02f);

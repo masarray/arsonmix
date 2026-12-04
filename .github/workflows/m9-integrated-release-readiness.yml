@@ -89,6 +89,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/check_approved_native_gui_release.mjs --source-only --bundle build/approved_gui
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # Run the currently blocking production-path fixture early using this
+      # same Release build tree. Success never substitutes for full CTest.
+      - name: Prove durable WIRE and device-remap recovery first
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --target ARMixDurableMixerSessionTests --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release -R '^P0DynamicMixerSessionDocumentAndCrashSafeRecovery$' --output-on-failure --no-tests=error --output-log m9-wire-ctest.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build actual ArSonMix executable AND full native regression targets
         run: cmake --build build --config Release --parallel 2
       - name: Full realtime CTest (no exclusions)
