@@ -253,7 +253,7 @@ public:
                 const bool active = !neutralShift && (!shift || role == 0) && ratio >= .5f && ratio <= 2.f &&
                                     current.sourcePeriod >= 8.f && current.sourcePeriod <= 3200.f;
                 const bool admit=active&&(!natural||(wetSource_.admit()&&
-                    HarmonyWetLookback::required(current.sourcePeriod,ratio)<=float(wetDelay)));
+                    HarmonyWetLookback::supports(current.sourcePeriod,ratio,float(wetDelay))));
                 if (admit) {
                     roleRatio_[role] = ratio;
                     rolePeriod_[role] = current.sourcePeriod;

@@ -23,6 +23,10 @@ public:
     static float required(float period,float ratio) noexcept {
         return std::max(1.2f*period,period/std::min(ratio,1.f)+.56f*period+4.f);
     }
+    // Equivalent nominal support inequality, no audio-rate division.
+    static bool supports(float period,float ratio,float delay) noexcept {
+        return (delay-.56f*period-4.f)*std::min(ratio,1.f)>=period;
+    }
     bool update(float period,const std::array<float,3>& ratios,bool drained) noexcept {
         if(!(period>=8.f&&period<=3200.f)||!std::isfinite(period))return false;
         float minRatio=2.f;bool has=false;
