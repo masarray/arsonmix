@@ -238,17 +238,22 @@ assert 'thumbTop=23,railLeft=2,railTop=33,railWidth=276,railHeight=9' in skin
 assert 'activeLeft=3,activeWidth=274,activeHeight=2' in skin
 assert 'activeWidth+thumbWidth,thumbHeight' in skin
 assert 'railTop-G::thumbTop' in skin and 'activeTop-G::thumbTop' in skin
-assert 'sonku.lcd' in h and 'Doto_ttf' in skin
+assert 'sonku.lcd' in h and 'InterSemiBold_otf' in skin and 'InterItalic_otf' in skin
+assert 'Doto_ttf' not in skin
 assert 'source.rescaled(132,132,juce::Graphics::highResamplingQuality)' in skin
 assert 'makeWell(82,24)' in skin and 'makeWell(70,20)' in skin
 assert 'stroke(7.f)' in skin and 'stroke(3.2f)' in skin
-assert "flagship-v2/Doto.ttf" in cm
+assert "flagship-v2/Doto.ttf" not in cm
+assert "flagship-v2/Inter-SemiBold.otf" in cm and "flagship-v2/Inter-Italic.otf" in cm
 assert (art/"flagship-v2/Doto.ttf").read_bytes()[:4] == b"\x00\x01\x00\x00"
 print("V2.1 native PAN, rotary and LCD source guard PASS (not render proof)")
 
 font=(art/"flagship-v2/Doto.ttf").read_bytes()
 assert hashlib.sha1(b"blob "+str(len(font)).encode()+b"\0"+font).hexdigest()=="cecf379275ab521274d5fb5e63076ca5518370bf"
-assert 'doto_->getName()!="Doto Black"' in skin
+assert 'semiBold_->getName().startsWithIgnoreCase("Inter")' in skin
+for name,sha in (("Inter-SemiBold.otf","52c84550ba03fa5543f14c5cb215b9b2c72946cb"),("Inter-Italic.otf","f78848b9877115dd9512c085aedd5c26e34dc7f6")):
+    data=(art/"flagship-v2"/name).read_bytes()
+    assert hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()==sha
 
 # V2.3 owner visual refinements; keep the approved Doto and knob paint unchanged.
 assert 'getSliderLayout(juce::Slider& slider)' in h and 's.setLookAndFeel(&look_)' in h
@@ -278,7 +283,7 @@ assert 'icon.startNewSubPath(cx-6.1875f,cy-6.1875f)' in skin
 assert 'g.strokePath(icon,juce::PathStrokeType(1.7f' in skin
 assert 'headerIconButtonSize=26' in skin and 'closeButton_.setBounds(856,8,iconSize,iconSize)' in h
 assert 'baselineTop' not in skin and '0x78bfce' not in skin
-assert 'headerFont(13.f).italicised()' in h
+assert 'italicFont(13.f)' in h
 print("V2.5 bounded LED arc and vector header icon source guard PASS")
 
 # V2.6 final visual freeze: shared corner radius and WebView semantic chrome.
@@ -297,3 +302,12 @@ assert 'if(azimuthDegrees!=lastDisplayedAzimuth_)' in h
 assert 'g.clipRegionIntersects(listenerBounds.getSmallestIntegerContainer().expanded(2))' in h
 assert 'if(!verifyOwnedFloatingPresentation(*this,mixer_)){closeButtonPressed();return false;}' in h
 print("SonKu native FX qualification cadence/lifecycle source contracts PASS")
+
+# V2.7: owner WebView-inspired materials and Figma Inter reconciliation.
+assert 'juce::Colour(0x3d282725)' in h and 'juce::Colour(0x9e141616)' in h
+assert 'finish.addColour(.55,juce::Colour(0x29282725))' in h
+assert 'sonkuColour(0x41413f),0,1,sonkuColour(0x181b1c)' in h
+assert 'juce::Colour(0xd1181c18)' in h and 'sonkuColour(0x101412)' in h
+assert 'semiBoldFont(i<4?13.f:12.f)' in h and 'g.setFont(label.getFont())' in skin
+assert 'semiBoldFont(keyRow(b)==0?11.f:9.f)' in skin
+print("V2.7 Figma material and Inter typography source contract PASS (not runtime render)")

@@ -36,7 +36,7 @@ public:
             // Prefilter once at 2x logical resolution; never rotate/resample the large source per gesture.
             rotary_=source.rescaled(132,132,juce::Graphics::highResamplingQuality);
         }
-        doto_=displayTypeface();inter_=headerTypeface();
+        inter_=headerTypeface();semiBold_=semiBoldTypeface();italic_=italicTypeface();
         wells_[0]=makeWell(82,24);wells_[1]=makeWell(70,20);wells_[2]=makeWell(104,24);
         constexpr const char* names[2][5]={
             {"transport_idle_png","transport_hover_png","transport_pressed_png","transport_selected_png","transport_disabled_png"},
@@ -45,8 +45,9 @@ public:
             keys_[row][state]=sonkuArtwork(names[row][state]);
     }
     bool ready() const noexcept {
-        if(!rotary_.isValid()||!thumb_.isValid()||thumb_.getWidth()!=18||thumb_.getHeight()!=40||!doto_||(doto_->getName()!="Doto"&&doto_->getName()!="Doto Black"))return false;
-        if(!inter_||!inter_->getName().startsWithIgnoreCase("Inter"))return false;
+        if(!rotary_.isValid()||!thumb_.isValid()||thumb_.getWidth()!=18||thumb_.getHeight()!=40)return false;
+        if(!inter_||!semiBold_||!italic_||!inter_->getName().startsWithIgnoreCase("Inter")||
+            !semiBold_->getName().startsWithIgnoreCase("Inter")||!italic_->getName().startsWithIgnoreCase("Inter"))return false;
         for(const auto& well:wells_)if(!well.isValid())return false;
         for(int row=0;row<2;++row)for(const auto& image:keys_[row])
             if(!image.isValid()||image.getWidth()!=(row==0?752:354)||image.getHeight()!=156)return false;
@@ -83,7 +84,7 @@ public:
         const int h=faceHeight(b);
         const bool selected=b.getToggleState();
         const auto caption=b.getButtonText();
-        const auto font=juce::Font(juce::FontOptions(keyRow(b)==0?11.f:9.5f,juce::Font::bold));
+        const auto font=semiBoldFont(keyRow(b)==0?11.f:9.f);
         g.setFont(font);
         // Center the LED and caption as ONE group, never pin the LED to the left edge.
         const int textW=juce::jlimit(1,juce::jmax(1,b.getWidth()-20),juce::roundToInt(juce::GlyphArrangement::getStringWidth(font,caption))+2);
@@ -100,6 +101,12 @@ public:
     static juce::Font headerFont(float height) {
         const auto f=headerTypeface();
         return f?juce::Font(juce::FontOptions(f).withHeight(height)):juce::Font(juce::FontOptions(height));
+    }
+    static juce::Font semiBoldFont(float height) {
+        return juce::Font(juce::FontOptions(semiBoldTypeface()).withHeight(height));
+    }
+    static juce::Font italicFont(float height) {
+        return juce::Font(juce::FontOptions(italicTypeface()).withHeight(height));
     }
     static bool headerButton(const juce::Button& b) {
         const auto id=b.getComponentID();return id=="sonku.size"||id=="sonku.power"||id=="sonku.close";
@@ -171,7 +178,7 @@ public:
     }
     static void drawHeaderButtonText(juce::Graphics& g,juce::TextButton& b) {
         if(b.getComponentID()!="sonku.size")return;
-        g.setFont(headerFont(11.f));
+        g.setFont(headerFont(9.f));
         g.setColour(sonkuColour(!b.isEnabled()?0x71828a:b.getToggleState()?0xb9f6ff:0xc5d2d9));
         g.drawFittedText(b.getButtonText(),b.getLocalBounds().reduced(2),juce::Justification::centred,1);
     }
@@ -247,14 +254,10 @@ public:
         const auto& well=w>=100?wells_[2]:w>=80?wells_[0]:wells_[1];
         g.drawImage(well,label.getLocalBounds().toFloat(),juce::RectanglePlacement::stretchToFit);
         const bool active=label.isEnabled()&&label.getText()!="--";
-        const auto font=juce::Font(juce::FontOptions(doto_).withHeight(h>=24?16.5f:14.5f));
-        g.setFont(font);
+        // Figma Inter Semi Bold, single crisp glyph pass; no simulated LCD halo.
+        g.setFont(label.getFont());
         const auto text=label.getText();
         const auto bounds=label.getLocalBounds().reduced(4,2);
-        // Warm phosphor halo, not a realtime image filter.
-        if(active){g.setColour(sonkuColour(0xffae4e).withAlpha(.27f));
-            g.drawFittedText(text,bounds.translated(0,1),juce::Justification::centred,1);
-            g.drawFittedText(text,bounds.translated(1,0),juce::Justification::centred,1);}
         g.setColour(sonkuColour(active?0xffe0a0:0x78817d));
         g.drawFittedText(text,bounds,juce::Justification::centred,1);
     }
@@ -266,11 +269,16 @@ private:
         }();
         return typeface;
     }
-    static juce::Typeface::Ptr displayTypeface(){
-        static const auto typeface=[]{
-            int bytes=0;const auto* data=BinaryData::getNamedResource("Doto_ttf",bytes);
-            return data&&bytes>0?juce::Typeface::createSystemTypefaceFor(data,static_cast<size_t>(bytes)):juce::Typeface::Ptr{};
-        }();
+    static juce::Typeface::Ptr embeddedTypeface(const char* name){
+        int bytes=0;const auto* data=BinaryData::getNamedResource(name,bytes);
+        return data&&bytes>0?juce::Typeface::createSystemTypefaceFor(data,static_cast<size_t>(bytes)):juce::Typeface::Ptr{};
+    }
+    static juce::Typeface::Ptr semiBoldTypeface(){
+        static const auto typeface=embeddedTypeface("InterSemiBold_otf");
+        return typeface;
+    }
+    static juce::Typeface::Ptr italicTypeface(){
+        static const auto typeface=embeddedTypeface("InterItalic_otf");
         return typeface;
     }
     static juce::Image makeWell(int w,int h){
@@ -289,6 +297,6 @@ private:
     std::array<std::array<juce::Image,5>,2> keys_;
     std::array<juce::Image,3> wells_;
     juce::Image rotary_,thumb_;
-    juce::Typeface::Ptr doto_,inter_;
+    juce::Typeface::Ptr inter_,semiBold_,italic_;
 };
 } // namespace armix::ui

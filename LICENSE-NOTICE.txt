@@ -384,7 +384,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 
 ======================================================================
-SONKU FLAGSHIP V2 — DOTO FONT NOTICE (when native pilot enabled)
+SONKU FLAGSHIP V2 — DOTO FONT NOTICE (retained source asset; not in the Inter V2 editor)
 ======================================================================
 Copyright 2024 The Doto Project Authors (https://github.com/oliverlalan/Doto)
 
@@ -481,4 +481,13 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 
-AntiVals is an independently pinned development component. This ArSonMix notice does not grant AntiVals distribution rights or claim its source is licensed under AGPL. No public combined binary until explicit reviewed admission.
+The SonKu native V2 editor embeds Inter SemiBold and Inter Italic, which
+retain the SIL Open Font License 1.1 listed for Inter above. Their upstream
+notice is also retained at assets/fx/sonku-native/flagship-v2/Inter-OFL.txt.
+
+AntiVals — source and license provenance (when the native candidate is enabled)
+Licensed source: https://github.com/masarray/antivals/tree/91fc3db70b5ba1d628a1979965f3864937f241d0
+AntiVals project-authored source and original project-owned GUI artwork at that
+revision are documented under AGPL-3.0-only; see LICENSE and README.md at the
+pinned source. Third-party components retain their own terms and notices.
+This notice does not admit or publish a combined public binary.

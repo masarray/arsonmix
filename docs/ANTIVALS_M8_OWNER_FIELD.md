@@ -1,12 +1,12 @@
 # AntiVals M8 — owner-local Windows FIELD build
 
-This is opt-in development integration, not a public release or licence grant. The independent AntiVals DSP and original GUI are used at exact commit `b7aacb173cc86cdea12c67db41c26e16a89bf2d5`. No VST3 installation or SDK is needed for the built-in. Use a clean ArSonMix M8 checkout on Windows x64 with Visual Studio 2022 C++ desktop tools, Git, CMake, Python, Node/npm and NuGet.
+This is opt-in development integration, not a public release or licence grant. The independent AntiVals DSP and original GUI are used at exact commit `91fc3db70b5ba1d628a1979965f3864937f241d0`. No VST3 installation or SDK is needed for the built-in. Use a clean ArSonMix checkout that documents this source pin; the historical M8 revision used its own original checkout. For M9 use the options in ANTIVALS_M9_RELEASE_READINESS.md. Build on Windows x64 with Visual Studio 2022 C++ desktop tools, Git, CMake, Python, Node/npm and NuGet.
 
 Run from the repository root in PowerShell (stop if any command fails):
 
 ```powershell
 git clone https://github.com/masarray/antivals.git av-source
-git -C av-source checkout --detach b7aacb173cc86cdea12c67db41c26e16a89bf2d5
+git -C av-source checkout --detach 91fc3db70b5ba1d628a1979965f3864937f241d0
 git clone https://github.com/juce-framework/JUCE.git third_party/JUCE
 git -C third_party/JUCE checkout --detach 91ad83ae34a81e0833b1a2b0866f54846370ae53
 npm install --prefix av-assets --no-save --ignore-scripts @resvg/resvg-js@2.6.2

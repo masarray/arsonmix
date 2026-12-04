@@ -1,5 +1,5 @@
-# M8 owner-attended native integration only; no source copy or new licence.
-set(ARMIX_ANTIVALS_PIN "b7aacb173cc86cdea12c67db41c26e16a89bf2d5")
+# Exact licensed source snapshot for native AntiVals; tagged release admission is separate.
+set(ARMIX_ANTIVALS_PIN "91fc3db70b5ba1d628a1979965f3864937f241d0")
 function(armix_enable_native_antivals target)
   if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "AntiVals native audition currently Windows x64 only")
@@ -13,7 +13,7 @@ function(armix_enable_native_antivals target)
   if(NOT rc EQUAL 0 OR NOT actual STREQUAL ARMIX_ANTIVALS_PIN)
     message(FATAL_ERROR "AntiVals source revision mismatch: ${actual}")
   endif()
-  execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${ANTIVALS_ROOT}" diff --quiet HEAD -- core model plugin assets tools
+  execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${ANTIVALS_ROOT}" diff --quiet HEAD -- core model plugin assets tools LICENSE README.md
     RESULT_VARIABLE dirty)
   if(NOT dirty EQUAL 0)
     message(FATAL_ERROR "AntiVals source checkout has modifications")

@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: masarray/antivals
-          ref: b7aacb173cc86cdea12c67db41c26e16a89bf2d5
+          ref: 91fc3db70b5ba1d628a1979965f3864937f241d0
           path: av-source
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -62,7 +62,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: masarray/antivals
-          ref: b7aacb173cc86cdea12c67db41c26e16a89bf2d5
+          ref: 91fc3db70b5ba1d628a1979965f3864937f241d0
           path: av-source
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
