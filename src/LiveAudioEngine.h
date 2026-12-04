@@ -2191,7 +2191,7 @@ public:
     }
 
     // CONTROL-only capability. No processor lock, driver query or PCM gate.
-    bool canCaptureLiveMixerSession() const {
+    bool canCaptureLiveMixerSession(bool explicitPortable=false) const {
         return !driverReadbackBlocked_&&!independent_.active()&&
             directFence_.permitted()&&acceptedMixerBinding_&&
             !dryRoutingLab_.hasRetainedNativeSession()&&
@@ -2199,14 +2199,14 @@ public:
             !routeReconfiguring_.load(std::memory_order_acquire)&&!handoff_.busy()&&
             fxMovePhase_.load(std::memory_order_acquire)==0&&
             diagnosticRoute_.load(std::memory_order_acquire)==armix::diagnostics::Route::normal&&
-            dryRoutingLab_.allAcceptedOwnedFx([](const auto& fx){
-                return fx.supportsLiveStateSnapshot()&&!fx.processFaulted();
+            dryRoutingLab_.allAcceptedOwnedFx([explicitPortable](const auto& fx){
+                return LiveDryRoutingLab::supportsSessionLiveCapture(fx,explicitPortable);
             });
     }
     juce::String captureNativeMixerSession(
             armix::session::MixerSessionDocument& document,
-            std::vector<armix::shows::BinaryState>& states,bool retained=false,bool live=false) {
-        if(live&&(retained||!canCaptureLiveMixerSession()))
+            std::vector<armix::shows::BinaryState>& states,bool retained=false,bool live=false,bool explicitPortable=false) {
+        if(live&&(retained||!canCaptureLiveMixerSession(explicitPortable)))
             return "Live mixer snapshot capability changed";
         auto* device=deviceManager_.getCurrentAudioDevice();
         const bool deviceOpen=device && device->isOpen();
@@ -2227,11 +2227,11 @@ public:
         if(retained && !acceptedMixerBinding_)
             return "Retained mixer device identity unavailable";
         const auto captureEpoch=dryRoutingLabEpoch();
-        auto error=dryRoutingLab_.captureNativeMixerSession(document,states,retained,live);
+        auto error=dryRoutingLab_.captureNativeMixerSession(document,states,retained,live,explicitPortable);
         if(error.isNotEmpty())return error;
         // Vendor state capture may re-enter CONTROL or span a driver STOP.
         // Never dereference the pre-capture device pointer after that call.
-        if(captureEpoch!=dryRoutingLabEpoch()||(live&&!canCaptureLiveMixerSession()))
+        if(captureEpoch!=dryRoutingLabEpoch()||(live&&!canCaptureLiveMixerSession(explicitPortable)))
             return "Audio device changed during session capture";
         if(live){
             // The verified binding belongs to the accepted epoch; no new

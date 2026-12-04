@@ -4093,6 +4093,17 @@ int main(){
         }
         assert(restoredStates.size()==1&&restoredStates[0].bytes==binary.bytes);
         const auto prior=Codec::encode(reopened);
+        const auto beforeFailedOverwrite=juce::SHA256(project);
+        auto corrupt=binary;
+        corrupt.bytes.append("BAD",3); // hash now mismatches the existing blob reference
+        varied.savedMs+=1000;
+        assert(NativeMixerSessionStore::writeFile(project,varied,{corrupt}).isNotEmpty());
+        assert(juce::SHA256(project)==beforeFailedOverwrite);
+        assert(NativeMixerSessionStore::writeFile(project,varied,{binary}).isEmpty());
+        assert(juce::SHA256(project)!=beforeFailedOverwrite);
+        MixerSessionDocument updated;
+        assert(NativeMixerSessionStore::readFile(project,updated,restoredStates).isEmpty());
+        assert(updated.savedMs==varied.savedMs&&restoredStates[0].bytes==binary.bytes);
         assert(project.replaceWithText("{broken"));
         assert(NativeMixerSessionStore::readFile(project,reopened,restoredStates).isNotEmpty());
         assert(Codec::encode(reopened)==prior);
