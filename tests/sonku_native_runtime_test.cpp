@@ -130,6 +130,17 @@ int main(int argc,char** argv){
                 }
             }
             require(lcdCount==10,"V2 native LCD routing");
+            // Check actual typeface selection, not just resource presence.
+            int interLabels=0;
+            for(int i=0;i<face->getNumChildComponents();++i){
+                if(const auto* label=dynamic_cast<const juce::Label*>(face->getChildComponent(i))){
+                    const auto typeface=label->getFont().getTypefacePtr();
+                    require(typeface&&typeface->getName().startsWithIgnoreCase("Inter"),"V2 non-Inter label");
+                    ++interLabels;
+                }
+            }
+            require(interLabels>=24,"V2 Inter label coverage");
+            std::cout<<"V2 Inter runtime labels "<<interLabels<<"\n";
             int transportCount=0,roomCount=0;
             for(int i=0;i<face->getNumChildComponents();++i){
                 const auto* child=face->getChildComponent(i);
@@ -255,12 +266,64 @@ int main(int argc,char** argv){
         require(sonkuNumber(ep.state.settings,"renderMode")==9,"explicit upgrade");
         ep.state.valid=false;pump();require(!motion.isEnabled()&&!power.isEnabled(),"stale identity not disabled");
         ep.state.valid=true;pump();
+        // Isolate retained-window lifecycle from the earlier control edits, DPI
+        // raster captures and font/cache warm-up. Keep endpoint state fixed.
+        require(ep.state.valid&&!ep.state.busy,"lifecycle endpoint not settled");
         const auto cyclesBefore=ep.submits;
-        for(int i=0;i<100;++i){
+        const auto powersBefore=ep.powerRequests;
+        const auto peerHandle=[&]()->void*{
+            if(const auto* peer=window.getPeer())return peer->getNativeHandle();
+            return nullptr;
+        };
+        auto* previousPeer=peerHandle();require(previousPeer!=nullptr,"initial lifecycle peer");
+        int peerChanges=0;
+        auto reopen=[&]{
             window.closeButtonPressed();require(!window.isVisible(),"close failed");
-            require(window.present(),"reopen failed");require(verifyOwnedFloatingPresentation(window,owner),"reopen owner");pump(5);
+            pump(20);
+            require(window.present(),"reopen failed");
+            require(verifyOwnedFloatingPresentation(window,owner),"reopen owner");
+            auto* nextPeer=peerHandle();require(nextPeer!=nullptr,"reopen peer");
+            if(nextPeer!=previousPeer)++peerChanges;
+            previousPeer=nextPeer;
+            pump(20);
+        };
+        for(int i=0;i<20;++i)reopen();
+        window.closeButtonPressed();pump(1000);
+        std::ofstream lifecycle(dir.getChildFile("lifecycle-isolated.csv").getFullPathName().toStdString());
+        require(bool(lifecycle),"isolated lifecycle metrics");
+        lifecycle<<"cycles,phase,privateBytes,workingSetBytes,handles,gdi,user,peerChanges,closedReads\n";
+        auto sampleClosed=[&](int cycles,const char* phase,int settleMs){
+            const int reads=ep.reads;pump(settleMs);
+            const auto s=processSample();
+            const int closedReads=ep.reads-reads;
+            lifecycle<<cycles<<","<<phase<<","<<s.privateBytes<<","<<s.workingSetBytes<<","<<s.handles<<","<<s.gdi<<","<<s.user<<","<<peerChanges<<","<<closedReads<<"\n";lifecycle.flush();
+            std::cout<<"lifecycle "<<cycles<<" "<<phase<<" private="<<s.privateBytes<<" handles="<<s.handles<<" GDI="<<s.gdi<<" USER="<<s.user<<" peerChanges="<<peerChanges<<" closedReads="<<closedReads<<"\n";
+            require(closedReads==0,"isolated closed timer active");
+            return s;
+        };
+        const auto baseline=sampleClosed(0,"settled",1000);
+        auto last=baseline;int handleGrowthBatches=0,privateGrowthBatches=0;
+        peerChanges=0;
+        for(int batch=1;batch<=4;++batch){
+            require(window.present(),"batch reopen");pump(20);
+            for(int i=0;i<25;++i)reopen();
+            window.closeButtonPressed();
+            sampleClosed(batch*25,"early",50);
+            const auto settled=sampleClosed(batch*25,"settled",1000);
+            if(settled.handles>last.handles)++handleGrowthBatches;
+            if(settled.privateBytes>last.privateBytes)++privateGrowthBatches;
+            last=settled;
         }
-        require(ep.submits==cyclesBefore,"lifecycle mutated settings");
+        const auto final=sampleClosed(100,"final-settled",2000);
+        const auto delta=[](auto a,auto b){return static_cast<long long>(a)-static_cast<long long>(b);};
+        // Diagnostic, not an arbitrary memory threshold masquerading as leak proof.
+        std::cout<<"LIFECYCLE_RESOURCE_TREND privateDelta="<<delta(final.privateBytes,baseline.privateBytes)
+                 <<" handleDelta="<<delta(final.handles,baseline.handles)
+                 <<" gdiDelta="<<delta(final.gdi,baseline.gdi)<<" userDelta="<<delta(final.user,baseline.user)
+                 <<" handleGrowthBatches="<<handleGrowthBatches<<" privateGrowthBatches="<<privateGrowthBatches
+                 <<" peerChanges="<<peerChanges<<"\n";
+        require(ep.submits==cyclesBefore&&ep.powerRequests==powersBefore,"lifecycle mutated settings");
+        require(window.present(),"final evidence reopen");pump(50);
         snapshot(*face,dir,"after-100-reopens");window.closeButtonPressed();
         measureCadence(metrics,ep,"closed-after-100-reopens",750,0);
         std::cout<<"PASS: actual JUCE peer and raster, nine slider callbacks, six presets, room, ACK/reject/coalescing, keyboard stage, power, sizes, legacy, stale target, 100 reopens; synthetic endpoint, no PCM or desktop DPI claim\n";
