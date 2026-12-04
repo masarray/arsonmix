@@ -39,6 +39,18 @@ endif()
 if(ARMIX_NATIVE_KEYCONTROL_CANDIDATE)
   add_compile_definitions(ARMIX_NATIVE_KEYCONTROL_CANDIDATE=1)
 endif()
+# Harmony V2 is a private candidate until physical acceptance and public guide admission.
+if("$ENV{FIELD_PREVIEW}" STREQUAL "true")
+  option(ARMIX_NATIVE_HARMONY_V2_CANDIDATE "Enable Harmony V2 in private FIELD" ON)
+  if(NOT ARMIX_NATIVE_HARMONY_V2_CANDIDATE)
+    message(FATAL_ERROR "FIELD requires Harmony V2 candidate; reconfigure with ARMIX_NATIVE_HARMONY_V2_CANDIDATE=ON")
+  endif()
+else()
+  option(ARMIX_NATIVE_HARMONY_V2_CANDIDATE "Enable unaccepted Harmony V2 candidate" OFF)
+endif()
+if(ARMIX_NATIVE_HARMONY_V2_CANDIDATE)
+  add_compile_definitions(ARMIX_NATIVE_HARMONY_V2_CANDIDATE=1)
+endif()
 # ImmerSIB is owner-listening-approved and shipped in Windows public alpha.26.
 # Official Windows releases explicitly enable this per-product flag; ordinary
 # local/research builds default OFF, preserving approved SonKu P9.9 behavior.
@@ -435,6 +447,7 @@ foreach(ARMIX_LEGAL_RESOURCE IN LISTS ARMIX_LEGAL_RESOURCE_FILES)
     message(FATAL_ERROR "Missing legal BinaryData source: ${ARMIX_LEGAL_RESOURCE}")
   endif()
 endforeach()
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/HarmonyArtwork.cmake")
 juce_add_binary_data(ARMixAssets SOURCES
     "${ARMIX_APPROVED_GUI_DIR}/index.html"
     "${ARMIX_APPROVED_GUI_DIR}/fx-window.html"
@@ -446,11 +459,16 @@ juce_add_binary_data(ARMixAssets SOURCES
     ${ARMIX_LEGAL_RESOURCE_FILES}
     "${ARMIX_BRAND_DIR}/arsonmix-256.png"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/startup/arsonmix-splash-background.jpg"
-    ${ARMIX_IMERSIB_SCENE_PNG_SOURCES})
+    ${ARMIX_IMERSIB_SCENE_PNG_SOURCES}
+    "${ARMIX_HARMONY_CHASSIS_RESOURCE}"
+    "${ARMIX_HARMONY_FOREGROUND_RESOURCE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_pitch.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv2_knob_small.png"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/harmony-v2/hv4_machined_cap.png")
 target_include_directories(ARMixConsole PRIVATE "${ARMIX_APPROVED_GUI_DIR}")
 # Only the production GUI embeds the owner's complete grouped EQ31 SVG; isolated native
 # FX tests use the procedural fallback without depending on BinaryData.
-target_compile_definitions(ARMixConsole PRIVATE ARMIX_GEQ31_VECTOR_ASSET=1)
+target_compile_definitions(ARMixConsole PRIVATE ARMIX_GEQ31_VECTOR_ASSET=1 ARMIX_HARMONY_V2_NATIVE_EDITOR=1)
 
 target_link_libraries(ARMixConsole PRIVATE ARMixArVerbCore)
 target_link_libraries(ARMixConsole PRIVATE ARMixReverbInterFont)
@@ -632,6 +650,12 @@ if(BUILD_TESTING)
   if(WIN32)
     include("${CMAKE_CURRENT_SOURCE_DIR}/tests/runtime_vst3_process/targets.cmake")
   endif()
+  juce_add_console_app(ARMixHarmonyV2NativeTests PRODUCT_NAME "Harmony V2 Native Adapter and Editor")
+  target_sources(ARMixHarmonyV2NativeTests PRIVATE tools/harmony-v2/verify_native.cpp)
+  target_compile_features(ARMixHarmonyV2NativeTests PRIVATE cxx_std_20)
+  target_compile_definitions(ARMixHarmonyV2NativeTests PRIVATE ARMIX_HARMONY_V2_NATIVE_EDITOR=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+  target_link_libraries(ARMixHarmonyV2NativeTests PRIVATE ARMixAssets juce::juce_audio_processors juce::juce_recommended_config_flags)
+  add_test(NAME HarmonyV2NativeAdapterAndEditor COMMAND ARMixHarmonyV2NativeTests)
   add_executable(ARMixAutoDuckerCoreTests tests/auto_ducker_core_test.cpp)
   target_compile_features(ARMixAutoDuckerCoreTests PRIVATE cxx_std_20)
   add_test(NAME NativeAutoDuckerCoreTimingStereoAndKeyLoss COMMAND ARMixAutoDuckerCoreTests)

@@ -77,9 +77,9 @@ public:
                    const std::array<float,Capacity>& input,
                    float sourcePeriod,float ratio,float fixedDelay,
                    float resonanceScale=1.f,bool continuous=true,bool supportAware=true,
-                   bool phaseAware=true,bool admitNew=true,bool recoverEpoch=false,bool reuseFailedSearch=true,bool cubic=false,AdmissionTrace* trace=nullptr,bool adaptiveRecovery=false,bool localRecovery=false,bool reuseFreeSlot=true) noexcept {
+                   bool phaseAware=true,bool admitNew=true,bool recoverEpoch=false,bool reuseFailedSearch=true,bool cubic=false,AdmissionTrace* trace=nullptr,bool adaptiveRecovery=false,bool localRecovery=false,bool reuseFreeSlot=true,bool resamplePitch=false) noexcept {
         const auto out=render<false>(v,time,writeIndex,input,input,input,
-                                     sourcePeriod,ratio,fixedDelay,resonanceScale,continuous,supportAware,phaseAware,admitNew,recoverEpoch,reuseFailedSearch,cubic,trace,adaptiveRecovery,localRecovery,reuseFreeSlot);
+                                     sourcePeriod,ratio,fixedDelay,resonanceScale,continuous,supportAware,phaseAware,admitNew,recoverEpoch,reuseFailedSearch,cubic,trace,adaptiveRecovery,localRecovery,reuseFreeSlot,resamplePitch);
         return {out.left,out.ready,out.coverage,out.recovered,out.recoverySites};
     }
 
@@ -91,16 +91,25 @@ public:
                    const std::array<float,Capacity>& right,
                    float sourcePeriod,float ratio,float fixedDelay) noexcept {
         return render<true>(v,time,writeIndex,epochs,left,right,
-                            sourcePeriod,ratio,fixedDelay,1.f,false,false,false,true,false,true,false,nullptr,false,false,false);
+                            sourcePeriod,ratio,fixedDelay,1.f,false,false,false,true,false,true,false,nullptr,false,false,false,false);
     }
 private:
+    // Generalized causal bound for the opt-in pitch-resampled grain only.
+    // Preserve the stricter legacy resonance contract and interpolation margin.
+    static bool resampledGrainSupported(double center,double epoch,double width,float scale) noexcept {
+        if(!std::isfinite(center)||!std::isfinite(epoch)||!std::isfinite(width)||
+           !std::isfinite(scale)||width<=0.||scale<.45f||scale>2.18f)return false;
+        const double spread=std::abs(1.-static_cast<double>(scale))*width;
+        const double age=center-epoch;
+        return epoch-width*scale>=0.&&age-spread>=2.&&age+spread<=static_cast<double>(Capacity-4);
+    }
     template <bool Stereo>
     StereoOutput render(int v,std::uint64_t time,std::size_t writeIndex,
                    const std::array<float,Capacity>& epochs,
                    const std::array<float,Capacity>& left,
                    const std::array<float,Capacity>& right,
                    float sourcePeriod,float ratio,float fixedDelay,
-                   float resonanceScale,bool continuous,bool supportAware,bool phaseAware,bool admitNew,bool recoverEpoch,bool reuseFailedSearch,bool cubic,AdmissionTrace* trace,bool adaptiveRecovery,bool localRecovery,bool reuseFreeSlot) noexcept {
+                   float resonanceScale,bool continuous,bool supportAware,bool phaseAware,bool admitNew,bool recoverEpoch,bool reuseFailedSearch,bool cubic,AdmissionTrace* trace,bool adaptiveRecovery,bool localRecovery,bool reuseFreeSlot,bool resamplePitch) noexcept {
         if(v<0||v>=Voices||!std::isfinite(sourcePeriod)||
            !std::isfinite(ratio)||!std::isfinite(fixedDelay)||
            sourcePeriod<8.f||sourcePeriod>3200.f||
@@ -118,7 +127,9 @@ private:
         state.lastTime=time;
         const double period=static_cast<double>(sourcePeriod);
         const double spacing=period/static_cast<double>(ratio);
-        const double width=std::max(period,spacing);
+        // Opt-in resampled grains span one target period either side. At a
+        // half ratio unity-speed repeated epochs can retain the source F0.
+        const double width=resamplePitch?spacing:std::max(period,spacing);
         if(!state.initialized) {
             if(!admitNew)return {};
             state.initialized=true;
@@ -246,10 +257,16 @@ private:
                     // Slow local read reduces HIGH coherent overlap
                     // amplitude. Bounded static compensation, frozen per
                     // grain and weighted by its smooth overlap window.
-                    gain=1.f+1.5f*std::max(0.f,1.f-scale);
+                    if(resamplePitch) {
+                        // Freeze local resampling rate per grain. Center spacing
+                        // and tap progression now agree, including octave-down.
+                        // Independent spectral formant correction is a later gate.
+                        scale=ratio*scale;
+                    } else gain=1.f+1.5f*std::max(0.f,1.f-scale);
                 }
-                if(supportAware&&continuous&&
-                   !fullGrainSupported(state.nextCenter,epoch,width,scale)){
+                const bool supported=resamplePitch?resampledGrainSupported(state.nextCenter,epoch,width,scale):
+                    fullGrainSupported(state.nextCenter,epoch,width,scale);
+                if(supportAware&&continuous&&!supported){
                     if(trace)++trace->supportRejected;
                     state.nextCenter+=spacing;
                     continue;

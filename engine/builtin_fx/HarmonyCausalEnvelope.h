@@ -15,7 +15,7 @@ public:
     void prepare(double rate,bool adaptive=false) noexcept {
         *this=CausalEnvelope{};adaptive_=adaptive;
         decimation_=std::max(1,int(std::lround(rate/12000.)));
-        const double ar=rate/decimation_;
+        const double ar=rate/decimation_;analysisRate_=float(ar);
         lowAlpha_=float(1.-std::exp(-2.*pi*std::min(4400.,.36*ar)/rate));
         corrAlpha_=float(1.-std::exp(-1./(ar*.035)));
         smooth_=float(1.-std::exp(-1./(rate*.025)));
@@ -36,12 +36,25 @@ public:
             }
         }
     }
+    // Retire a silent role without recomputing prepared trigonometry.
+    // Called only after its audio fade or at a mode boundary.
+    void clearDormant() noexcept {
+        src_={};dst_={};blend_=0.f;trusted_=false;
+        decCounter_=hopCounter_=work_=warmCount_=0;
+        supportF0_=quality_=frameF0_=frameQuality_=0.f;
+        warp_=frameWarp_=1.f;logRatio_={};
+        neutral();
+        for(auto& e:eq_){e.c={1,0,0,0,0};e.z1=e.z2=e.gain=0.f;}
+    }
     static float harmonicSupport(float hz,float f0) noexcept {
         if(!std::isfinite(f0)||f0<=0.f)return 0.f;
         return std::clamp((hz/f0-1.5f)/2.5f,0.f,1.f);
     }
     float process(float source,float wet,bool trusted,float sourceF0=0.f,
-                  float targetF0=0.f,float quality=1.f) noexcept {
+                  float targetF0=0.f,float quality=1.f,float formantRatio=1.f) noexcept {
+        // Optional independent target-envelope warp for V2. Existing callers
+        // default to the original, bit-identical unity target.
+        warp_=std::isfinite(formantRatio)?std::clamp(formantRatio,.70710678f,1.41421356f):1.f;
         if(adaptive_){
             // An LPC peak at high F0 may be a harmonic, not a formant.
             // Do not extrapolate from missing/invalid pitch evidence.
@@ -69,7 +82,7 @@ public:
             if(work_>0&&work_<=order){step(src_,work_);step(dst_,work_);++work_;}
             else if(work_>order&&work_<=order+bands){
                 const int b=work_-order-1;
-                const float p=power(src_,b),q=power(dst_,b);
+                const float p=frameWarp_==1.f?power(src_,b):warpedSourcePower(b),q=power(dst_,b);
                 logRatio_[b]=.5f*std::log(std::clamp(q/p,.01f,100.f));++work_;
             }else if(work_==order+bands+1){finish();work_=0;}
         }
@@ -119,7 +132,7 @@ private:
     void begin() noexcept {
         if(!trusted_||warmCount_<warm_||src_.r[0]<1.e-8f||dst_.r[0]<1.e-8f){neutral();work_=0;return;}
         for(auto* s:{&src_,&dst_}){s->snapshot=s->r;s->snapshot[0]*=1.01f;s->a.fill(0.f);s->a[0]=1.f;s->error=s->snapshot[0];}
-        frameF0_=supportF0_;frameQuality_=quality_;work_=1;
+        frameF0_=supportF0_;frameQuality_=quality_;frameWarp_=warp_;work_=1;
     }
     static void step(Analysis& s,int k) noexcept {
         float acc=s.snapshot[k];for(int j=1;j<k;++j)acc+=s.a[j]*s.snapshot[k-j];
@@ -130,6 +143,23 @@ private:
     float power(const Analysis& s,int b)const noexcept {
         float re=1.f,im=0.f;for(int k=1;k<=order;++k){re+=s.a[k]*cosine_[b][k];im+=s.a[k]*sine_[b][k];}
         return std::max(1.e-5f,re*re+im*im);
+    }
+    float warpedSourcePower(int b) const noexcept {
+        constexpr std::array<float,bands> hz{{550.f,1000.f,1700.f,2800.f,4300.f}};
+        const float f=hz[b]/frameWarp_;
+        // No extrapolation above the analysis band. Blend back to the
+        // measured source shape near Nyquist rather than inventing peaks.
+        const float support=std::clamp((.46f*analysisRate_-f)/(.08f*analysisRate_),0.f,1.f);
+        if(support==0.f)return power(src_,b);
+        const double angle=2.*pi*f/analysisRate_;
+        const float c=float(std::cos(angle)),s=float(std::sin(angle));
+        float re=1.f,im=0.f,ck=1.f,sk=0.f;
+        for(int k=1;k<=order;++k){
+            const float nc=ck*c-sk*s;sk=sk*c+ck*s;ck=nc;
+            re+=src_.a[k]*ck;im+=src_.a[k]*sk;
+        }
+        const float shifted=std::max(1.e-5f,re*re+im*im);
+        return support*shifted+(1.f-support)*power(src_,b);
     }
     void neutral() noexcept {for(auto& e:eq_){e.target={1,0,0,0,0};e.gainTarget=0.f;}}
     void finish() noexcept {
@@ -163,5 +193,6 @@ private:
     int decimation_=4,decCounter_=0,hop_=120,hopCounter_=0,work_=0,warm_=480,warmCount_=0;
     bool trusted_=false,adaptive_=false;std::uint64_t accepted_=0,releases_=0;
     float supportF0_=0,quality_=0,frameF0_=0,frameQuality_=0,lastSupport_=0;
+    float analysisRate_=12000.f,warp_=1.f,frameWarp_=1.f;
 };
 } // namespace armix::harmony
