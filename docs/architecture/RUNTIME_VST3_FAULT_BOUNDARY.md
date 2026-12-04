@@ -1,4 +1,22 @@
-# Runtime VST3 fault boundary — transport milestone (NOT product integration)
+# Runtime VST3 fault boundary
+
+## Windows mixer admission
+
+The mixer now requires an isolated worker for third-party VST3 on Windows.
+The production host has no environment switch back to in-process DSP. Current
+ChannelId, M4 compatibility and CH1 catalog insert commands share the existing
+asynchronous worker admission and canonical graph. Session, rack and legacy
+preset paths must supply a prepared worker before vendor publication. A failed
+admission preserves the current graph.
+
+A worker hang can affect its insert, but cannot wait on or seize the mixer
+callback. Serial inserts on input, group and MAIN continue on a time-aligned
+dry path. Wet-only returns emit local silence to avoid introducing a second dry
+path. The proxy reports the transport and vendor delay on the affected rack.
+Dry history is allocated before publication and sized to the negotiated period. Native FX remain in-process.
+This boundary does not handle an ASIO driver that hangs independently of a VST3.
+
+The following entries record earlier milestones and their status at the time.
 
 The production mixer still calls third-party VST3 in its primary callback. A permanently blocked vendor call cannot be safely interrupted by a thread watchdog. This draft adds a real two-slot, fixed-capacity shared PCM transport with an independent host-side dry history and sequence-exact receipts. The host never waits on a worker, and no worker writes the host's callback buffers.
 
@@ -51,3 +69,13 @@ Disk HEAD/previous checkpoint recovery uses the same isolated session staging fa
 Validate all external identities and binary hashes before launching vendors. Deduplicated shared state blobs are hashed once during external staging. Up to four concurrent cold worker starts per batch, on the same IO thread and aggregate 12-second budget; atomically transfer staged ownership only after every worker is ready. Failed batches release staged processes and expose no consumable owner. No new host thread, callback allocation or latency. Fixture covers identical saved blob across separate worker identities and duplicate-identity rejection before publication. The concurrency limit is a conservative engineering choice, not a benchmark-derived CPU claim.
 
 The canonical native lease factory also verifies each unique referenced binary hash before constructing any processor. Cloned slots still receive independent owners. Corrupt later blobs reject before the first factory call, preserving the old bank. This removes repeated hashing on CONTROL without relying on the earlier IO preflight as a trust shortcut. The durable session CTest contains a shared-state/corrupt-later-blob regression; the fast source contract additionally verifies the validation order.
+
+
+## Bounded restart circuit and shared PCM fault boundary
+The qualification host permits at most three replacement launches without an actual valid wet receipt from a replacement generation. A successful child launch, startup handshake, mailbox adoption or detached state capture alone does not reopen the circuit. The exclusive PCM owner publishes one generation-tagged proof; CONTROL consumes it only for the currently adopted generation. A permanently broken worker stays visibly faulted with its existing fallback; explicit remove/replace establishes a fresh owner. This is an owner-local policy, not a new global output gate. It does not guarantee protection from a worker that repeatedly produces valid wet PCM before failing, nor from in-process vendor or driver hard hangs. Ordinary latency-change preparation retains its separate policy. The cap of three is an engineering policy, not a measured vendor compatibility threshold. Exact native and borrowed CH1 nonfinite PCM boundaries and worker mailbox receipts use the same bit-exact exponent classifier, including under compiler fast-math. No additional PCM allocation, blocking or latency; linear validation overhead remains subject to profiling. Real-process regression deliberately stops three adopted worker generations before a wet receipt can be consumed and proves the independent channel remains unchanged. Qualification mode remains opt-in until actual production parity and hardware FAT are complete.
+
+## Rolling restart-rate containment
+The CONTROL-owned circuit now separately limits automatic crash-recovery launches to 12 in any rolling 60-second window. A valid wet receipt still resets the three-attempt unresolved-episode budget, but cannot erase launch history or reopen a rate-latched circuit. Internal changed-PDC graph replacement carries the budget to the successor and requires its own generation wet proof. A fresh explicit insert replacement starts with a fresh budget. Fixed-size history; no callback clock query, allocation, new thread or additional algorithmic latency. Ordinary healthy latency reprepare remains outside the crash-launch count. The threshold is a conservative engineering choice, not vendor benchmark evidence. This bounds rapid flapping, not every possible intermittent failure. Qualification remains opt-in. Deterministic tests cover wet-per-launch flapping, window expiry, latch persistence, copied budget and explicit new owner.
+
+## Detached workspace after terminal isolated FX failure
+The retained editable workspace alone may consume the affected isolated owner's last verified recovery checkpoint when fresh detached capture rejects. An exhausted circuit returns rejection immediately instead of polling forever. Exact retained owner/epoch/graph checks, bounded binary size, SHA and durable HEAD publication are unchanged; other healthy inserts still take their own fresh receipts. The normal Save/Show and format Apply paths do not receive this opt-in. The workspace reports recovery state, clears automatic MAIN resume and pending STREAM continuity, and requires explicit Audio I/O Apply instead of automatic worker relaunch. This is recovery of editable session data, not a claim of latest vendor edits or physical PCM continuity. In-process hard hangs and never-checkpointed/missing state remain outside this recovery mechanism. Tests cover terminal isolated process rejection, distinct checkpoint API and control admission contracts.

@@ -892,8 +892,9 @@ int main(int argc,char** argv){
         assert(process->start(workerExecutable,desc,48000.,64,captured));
         await([&]{return process->serviceStartup();},15s);
         auto proxy=RuntimeVst3GraphProcessor::create(workerExecutable,desc,48000.,64,
-                                                      captured,std::move(process),Host::Fallback::alignedDry,RuntimeVst3GraphProcessor::QuantumMode::fixed);
+                                                      captured,std::move(process),Host::Fallback::silence,RuntimeVst3GraphProcessor::QuantumMode::fixed);
         assert(proxy&&proxy->getLatencySamples()==64);
+        proxy->prepareSerialFaultFallback();
         auto* controlOwner=proxy.get();
         auto lease=std::make_shared<Bank::FxGraph::FxInstance>(
             std::move(proxy),"fixture.runtime","Runtime fixture",64);
@@ -931,12 +932,89 @@ int main(int argc,char** argv){
         tick(.125f);ready();
         tick(.125f);ready();
         tick(.125f);ready();
+        // A real slow DSP call must NOT destroy the healthy vendor GUI.
+        using EditorResult=RuntimeVst3GraphProcessor::EditorResult;
+        const auto* sameWorker=controlOwner->activeSharedForControl();
+        assert(controlOwner->beginEditorOpen());
+        await([&]{controlOwner->serviceRecovery();return controlOwner->pollEditorOpen()==EditorResult::accepted;});
+        tick(.8125f);
+        await([&]{return slotState(sameWorker->pcm,Box::processing);});
+        tick(.125f);tick(.125f);
+        assert(controlOwner->fault()==Host::Fault::missedDeadline);
+        await([&]{controlOwner->serviceRecovery();return sameWorker->pcm.resyncPhase()==Box::parked;});
+        tick(.125f);ready();
+        for(int i=0;i<8;++i){controlOwner->serviceRecovery();tick(.125f);ready();}
+        assert(controlOwner->fault()==Host::Fault::none&&controlOwner->activeSharedForControl()==sameWorker);
+        assert(sameWorker->editorOpen.load()&&!controlOwner->pendingSharedForControl());
+        exact(l,.25f);exact(r,-.25f);
+        controlOwner->requestEditorClose();
+        await([&]{controlOwner->serviceRecovery();return !sameWorker->editorOpen.load();});
+        std::cout<<"SAME_INSTANCE_TRANSPORT_RESYNC_PRESERVES_EDITOR_AND_HEALTHY_CHANNEL_PASS\n";
+        // Independently paced PCM: no READY wait in this callback loop.
+        // Windows CI scheduler is not an ASIO device; report the actual
+        // coverage and require that GUI and healthy channel survive jitter.
+        {
+            std::atomic<unsigned> callbacks{0},wetCallbacks{0};
+            std::jthread audio([&](std::stop_token stop){
+                using Clock=std::chrono::steady_clock;
+                const auto period=std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(64./48000.));
+                auto next=Clock::now();
+                std::array<float,64> al{},ar{},hl{},hr{};
+                while(!stop.stop_requested()){
+                    al.fill(.125f);ar.fill(-.125f);hl.fill(.25f);hr.fill(-.5f);
+                    bank(affected.id,al.data(),ar.data(),64);
+                    bank(healthy.id,hl.data(),hr.data(),64);
+                    exact(hl,.25f);exact(hr,-.5f);
+                    for(std::size_t i=0;i<al.size();++i)assert(std::isfinite(al[i])&&std::isfinite(ar[i]));
+                    if(al.back()==.25f&&ar.back()==-.25f)wetCallbacks.fetch_add(1,std::memory_order_relaxed);
+                    callbacks.fetch_add(1,std::memory_order_release);
+                    next+=period;
+                    // Never manufacture a burst of callbacks to catch up a
+                    // scheduler delay. Actual elapsed cadence is independent.
+                    const auto now=Clock::now();if(next<now)next=now+period;
+                    std::this_thread::sleep_until(next);
+                }
+            });
+            assert(controlOwner->beginEditorOpen());
+            await([&]{controlOwner->serviceRecovery();return controlOwner->pollEditorOpen()==EditorResult::accepted;});
+            assert(sameWorker->editorOpen.load());
+            await([&]{controlOwner->serviceRecovery();return callbacks.load(std::memory_order_acquire)>=256;},10s);
+            controlOwner->requestEditorClose();
+            await([&]{controlOwner->serviceRecovery();return !sameWorker->editorOpen.load();});
+            audio.request_stop();audio.join();
+            assert(controlOwner->activeSharedForControl()==sameWorker&&wetCallbacks.load()>0);
+            std::cout<<"INDEPENDENT_PACED_VST3_EDITOR_PASS callbacks="<<callbacks.load()<<" wet="<<wetCallbacks.load()<<"\n";
+            // Settle the last real mailbox input before subsequent exact
+            // fixture assertions. No production cadence guarantee is inferred.
+            for(int i=0;i<8;++i){
+                controlOwner->serviceRecovery();
+                await([&]{const auto& box=sameWorker->pcm;
+                    return controlOwner->fault()==Host::Fault::missedDeadline?box.resyncPhase()==Box::parked:slotState(box,Box::ready);});
+                tick(.125f);
+            }
+            ready();
+        }
+        // A detached caller holds both render permits and receives actual
+        // fresh state from the SAME worker without any synthetic callback.
+        tick(.8125f);
+        await([&]{return slotState(sameWorker->pcm,Box::processing);});
+        tick(.125f);tick(.125f);
+        assert(controlOwner->fault()==Host::Fault::missedDeadline);
+        juce::MemoryBlock detachedResync;
+        using DetachedFresh=RuntimeVst3GraphProcessor::FreshState;
+        await([&]{const auto result=controlOwner->captureDetachedState(detachedResync);
+            assert(result!=DetachedFresh::rejected);return result==DetachedFresh::ready;},10s);
+        assert(!detachedResync.isEmpty()&&controlOwner->fault()==Host::Fault::none&&controlOwner->activeSharedForControl()==sameWorker);
+        for(int i=0;i<8;++i){tick(.125f);ready();}
+        std::cout<<"DETACHED_SAME_INSTANCE_RESYNC_FRESH_STATE_PASS\n";
         tick(.9375f); // actual vendor hard-hang input
         exact(l,.25f);exact(r,-.25f);
         await([&]{return slotState(controlOwner->activeSharedForControl()->pcm,Box::processing);});
         tick(.125f);
-        assert(controlOwner->fault()==Host::Fault::missedDeadline&&!lease->processFaulted());
-        assert(std::abs(l.front()-.25f)<.02f); // bounded transition, no step to .9375
+        assert(controlOwner->fault()==Host::Fault::none&&!lease->processFaulted());
+        assert(std::abs(l.front()-.25f)<.02f);
+        tick(.125f);
+        assert(controlOwner->fault()==Host::Fault::missedDeadline&&!lease->processFaulted()); // bounded transition, no step to .9375
         for(int i=0;i<10000;++i)tick(.125f);
         exact(l,.125f);exact(r,-.125f);
         // State save must reject, not accidentally serialize stale checkpoint.
@@ -968,7 +1046,8 @@ int main(int argc,char** argv){
         shared->parameterRevision.fetch_add(1,std::memory_order_release);
         assert(!lease->tryCaptureState(invalidState));
         assert(controlOwner->requestFreshState()==Fresh::pending);
-        await([&]{controlOwner->serviceRecovery();return controlOwner->requestFreshState()==Fresh::ready;});
+        // Editor click while actual state capture owns the mailbox must
+        // queue, not return unavailable. No duplicate vendor instance.
         assert(controlOwner->beginEditorOpen());
         assert(!lease->tryCaptureState(invalidState)); // editor invalidates receipt
         using Editor=RuntimeVst3GraphProcessor::EditorResult;
@@ -1111,6 +1190,8 @@ int main(int argc,char** argv){
         tick(.9375f);
         await([&]{return slotState(controlOwner->activeSharedForControl()->pcm,Box::processing);});
         tick(.125f);
+        assert(controlOwner->fault()==Host::Fault::none);
+        tick(.125f);
         assert(controlOwner->fault()==Host::Fault::missedDeadline);
         await([&]{controlOwner->serviceRecovery();return controlOwner->replacementOfferedForControl();},20s);
         tick(.125f);controlOwner->serviceRecovery();ready();
@@ -1172,12 +1253,16 @@ int main(int argc,char** argv){
                 slotState(latencyShared->pcm,Box::ready)||slotState(latencyShared->pcm,Box::failed);});
             return latencyShared->pcm.latencyChanged.load(std::memory_order_acquire)!=0;
         });
-        // Device detaches immediately after the real worker notification,
-        // before AUDIO has observed the latency revocation. No new callback
-        // or speculative old-format worker is needed for fresh capture.
-        assert(controlOwner->fault()==Host::Fault::none);
+        // The real notification can race the final acquire within the
+        // submitting AUDIO callback. Both legal linearizations must permit
+        // fresh detached capture without further callbacks or a replacement.
+        const auto observedLatencyFault=controlOwner->fault();
+        std::cout<<"DETACHED_LATENCY_NOTIFICATION_OBSERVED fault="<<static_cast<int>(observedLatencyFault)<<"\n";
+        assert(observedLatencyFault==Host::Fault::none||observedLatencyFault==Host::Fault::latencyChanged);
+        assert(latencyShared->pcm.latencyChanged.load(std::memory_order_acquire));
         juce::MemoryBlock detachedLatency;
         await([&]{return controlOwner->captureDetachedState(detachedLatency)==Fresh::ready;},20s);
+        assert(controlOwner->activeSharedForControl()==latencyShared&&!controlOwner->pendingSharedForControl());
         assert(!detachedLatency.isEmpty()&&!controlOwner->stateSnapshotQuiescent());
         assert(controlOwner->requestFreshState()==Fresh::rejected);
         juce::MemoryBlock liveRejected;
@@ -1397,6 +1482,7 @@ int main(int argc,char** argv){
         await([&]{newProxy->serviceRecovery();return newProxy->pendingSharedForControl()!=nullptr;},20s);
         assert(newProxy->activeSharedForControl()==crashed);
         assert(crashed->pcm.workerRevoked.load(std::memory_order_acquire));
+        assert(newProxy->runtimeUnavailableForControl()); // even before callback
         auto* candidate=const_cast<RuntimeVst3Shared*>(newProxy->pendingSharedForControl());
         await([&]{return candidate->status.load(std::memory_order_acquire)==RuntimeVst3Shared::ready;},15s);
         candidate->pcm.latencyChanged.store(1,std::memory_order_release);
@@ -1423,6 +1509,8 @@ int main(int argc,char** argv){
         for(int i=0;i<12;++i){tickNew(.125f);readyNew();}
         assert(newProxy->fault()==Host::Fault::none&&!newProxy->needsReprepare());
         exact(l,.5f);exact(r,-.5f);
+        newProxy->serviceRecovery(); // consume exact wet proof, not startup
+        assert(!newProxy->runtimeUnavailableForControl()&&!newProxy->recoveryExhaustedForControl());
         std::cout<<"REVOKED_STARTUP_REPLACEMENT_RETRIES_WITHOUT_PERMANENT_REPREPARE_PASS\n";
         std::cout<<"REAL_WORKER_PREWARMS_DURING_CALLBACK_ABSENCE_FIRST_RETURN_ADOPTION_PASS\n";
         std::cout<<"OFFERED_WORKER_SUPERVISION_PINS_MAPPING_UNTIL_AUDIO_REJECTION_PASS\n";
@@ -1466,6 +1554,40 @@ int main(int argc,char** argv){
         for(int i=0;i<12;++i){tickNew(.125f);readyNew();}
         exact(l,.5f);exact(r,-.5f);
         std::cout<<"DETACHED_LATENCY_AND_WORKER_LOSS_FRESH_RECEIPT_RECOVERY_PASS\n";
+        // A DLL that starts successfully but repeatedly dies before its
+        // first wet receipt must not create an infinite recovery storm.
+        // Kill real child generations immediately after mailbox adoption,
+        // with no second callback that could consume their first receipt.
+        newProxy->serviceRecovery(); // previous generation has proven wet
+        const auto stopUnproven=[&]{
+            auto* child=const_cast<RuntimeVst3Shared*>(newProxy->activeSharedForControl());
+            child->stopRequested.store(1,std::memory_order_release);
+            await([&]{return child->status.load(std::memory_order_acquire)==RuntimeVst3Shared::stopped;});
+        };
+        stopUnproven();
+        for(unsigned attempt=0;attempt<RuntimeFxRecoveryBudget::maxAttempts;++attempt){
+            const auto* old=newProxy->activeSharedForControl();
+            await([&]{newProxy->serviceRecovery();return newProxy->replacementOfferedForControl();},20s);
+            assert(newProxy->activeSharedForControl()==old);
+            tickNew(.125f);newProxy->serviceRecovery();
+            assert(newProxy->activeSharedForControl()!=old);
+            assert(!newProxy->replacementOfferedForControl());
+            stopUnproven();
+        }
+        await([&]{newProxy->serviceRecovery();return newProxy->recoveryExhaustedForControl();});
+        for(int i=0;i<1000;++i){
+            newProxy->serviceRecovery();
+            assert(!newProxy->pendingSharedForControl()&&!newProxy->replacementOfferedForControl());
+            l.fill(.25f);r.fill(-.25f);next(healthy.id,l.data(),r.data(),64);
+            exact(l,.25f);exact(r,-.25f);
+        }
+        assert(newProxy->runtimeUnavailableForControl());
+        juce::MemoryBlock recoveryBytes;
+        assert(newProxy->captureDetachedState(recoveryBytes)==Fresh::rejected&&recoveryBytes.isEmpty());
+        assert(newProxy->copyDetachedRecoveryCheckpoint(recoveryBytes)&&!recoveryBytes.isEmpty());
+        assert(newProxy->requestFreshState()==Fresh::rejected&&!newProxy->stateSnapshotQuiescent());
+        std::cout<<"DETACHED_TERMINAL_RECOVERY_CHECKPOINT_NOT_FRESH_STATE_PASS\n";
+        std::cout<<"REAL_WORKER_FIRST_WET_FAILURE_CIRCUIT_AND_HEALTHY_CHANNEL_PASS\n";
         // Changed-PDC candidate: the last verified binary was captured from
         // a real latency change, then the original worker dies. The old
         // 64-sample lease cannot adopt the new 80-sample mailbox. Detached

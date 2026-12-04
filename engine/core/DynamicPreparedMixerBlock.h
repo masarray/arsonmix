@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "DynamicChannelRoster.h"
+#include "FxLifecyclePolicy.h"
 #include "AutoDuckerKeyContext.h"
 #include "RealtimeSlew64.h"
 #include "StereoLatencyDelay.h"
@@ -172,7 +173,7 @@ private:
 // removes only the terminal MONITOR pad, never its own DSP or fan-in PDC.
 // This is an explicit prepared-graph policy, not a realtime control.
 enum class MonitorLatencyPolicy : std::uint8_t { aligned, independent };
-enum class MainLatencyPolicy : std::uint8_t { aligned, liveFirst };
+enum class MainLatencyPolicy : std::uint8_t { aligned, liveFirst, independentChannels };
 // Post-fader dynamics have two explicit timing contracts. Strict is useful
 // for callers requiring sample coincidence; live ducking consumes the actual
 // causal key, including source FX latency, without retiming the audible graph.
@@ -186,6 +187,7 @@ struct DynamicGraphRequest final {
     std::size_t maxScratchBytes=64U*1024U*1024U; // admission, not channel-count cap
     bool mainMonoAfterFx=false; // legacy MAIN mono occurs after MAIN VST+balance
     MonitorLatencyPolicy monitorLatencyPolicy=MonitorLatencyPolicy::aligned;
+    bool alignLiveMonitor=false; // explicitly selected for this hardware session
     std::vector<DynamicSidechainDependency> postFaderSidechains;
 };
 enum class DynamicGraphFault : std::uint8_t {
@@ -248,6 +250,9 @@ class DynamicPreparedMixerBlock final {
         std::uint64_t retireObserved=0; // AUDIO-only request for this block
         float retireGain=1.f,retireGoal=1.f,retireStep=0.f;
         int retireRemaining=0,retireDuration=64,retireDrain=0; // AUDIO only
+        // One post-insert sample per side, not a second FX render or FIFO.
+        float postFxL=0.f,postFxR=0.f,joinL=0.f,joinR=0.f;
+        int joinRemaining=0; // AUDIO only
     };
     // CONTROL only packs already verified callback-ordinal physical pin pairs.
     // 0xFFFF means missing right input for mono, never an active physical pin.
@@ -265,6 +270,7 @@ class DynamicPreparedMixerBlock final {
     struct SourceFade final {
         std::uint32_t current=0,next=0;
         int remaining=0; // AUDIO only; pending CONTROL target is one atomic
+        int returnRemaining=0; // AUDIO only; fade in after missing capture pair
     };
     struct SendTarget final {
         static_assert(std::atomic<float>::is_always_lock_free,
@@ -387,20 +393,42 @@ public:
     // A -> B -> A cannot settle on a receipt from the original A.
     bool setPhysicalSource(ChannelId id,int inputL,int inputR,bool stereo,
                            std::uint64_t* ticket=nullptr) noexcept {
-        if(!canSwitchPhysicalSource(id,inputL,inputR,stereo))return false;
-        const auto i=controlIndex_.find(id.value)->second;
-        const auto previous=sourceTargets_[i].load(std::memory_order_relaxed);
-        // Retrying the exact same target after a lost ACK/timeout must
-        // retain its receipt, not restart or supersede an in-flight ramp.
-        if((previous>>32)!=0&&static_cast<std::uint32_t>(previous)==packPhysical(inputL,inputR)){
-            if(ticket)*ticket=previous>>32;
-            return true;
+        const DynamicSourcePatch patch{id,inputL,inputR,stereo};
+        return setPhysicalSources({&patch,1},ticket);
+    }
+    // CONTROL only. One binding can be shared by several channels. Validate
+    // every target and publish them as a single block-boundary update.
+    bool setPhysicalSources(std::span<const DynamicSourcePatch> patches,
+                            std::uint64_t* ticket=nullptr) noexcept {
+        constexpr std::size_t maxChannels=512;
+        if(patches.empty()||patches.size()>maxChannels||patches.size()>lanes_.size())return false;
+        // A shared remap with different sink timings can change the PDC
+        // feeder groups. Keep it on the prepared-graph path.
+        if(patches.size()>1&&hasSelectiveSinkTimelines())return false;
+        std::array<std::pair<std::size_t,std::uint64_t>,maxChannels> updates;
+        std::size_t count=0;
+        for(const auto& patch:patches){
+            if(patch.kind!=DynamicSourceKind::physical||patch.deckId||
+               !canSwitchPhysicalSource(patch.id,patch.inputL,patch.inputR,patch.stereo))return false;
+            const auto i=controlIndex_.find(patch.id.value)->second;
+            auto target=sourceTargets_[i].load(std::memory_order_relaxed);
+            const auto pair=packPhysical(patch.inputL,patch.inputR);
+            // Preserve a receipt for an exact retry.
+            if(!(target>>32)||static_cast<std::uint32_t>(target)!=pair){
+                const auto sequence=(target>>32)+1;
+                if(sequence>0xffffffffull)return false;
+                target=(sequence<<32)|pair;
+            }
+            for(std::size_t j=0;j<count;++j)if(updates[j].first==i)return false;
+            updates[count++]={i,target};
         }
-        const auto sequence=(previous>>32)+1;
-        if(sequence>0xffffffffull)return false;
-        const auto target=(sequence<<32)|packPhysical(inputL,inputR);
-        sourceTargets_[i].store(target,std::memory_order_release);
-        if(ticket)*ticket=sequence;
+        const auto sequence=sourceSequence_->load(std::memory_order_relaxed);
+        if(sequence>std::numeric_limits<std::uint64_t>::max()-2)return false;
+        sourceSequence_->store(sequence+1,std::memory_order_release);
+        for(std::size_t j=0;j<count;++j)
+            sourceTargets_[updates[j].first].store(updates[j].second,std::memory_order_release);
+        sourceSequence_->store(sequence+2,std::memory_order_release);
+        if(ticket)*ticket=updates[0].second>>32;
         return true;
     }
     std::uint64_t requestedPhysicalSourceTicket(ChannelId id) const noexcept {
@@ -481,20 +509,48 @@ public:
     // CONTROL only: the caller has already verified the ASIO device epoch,
     // sparse physical pins, exclusive MAIN/MONITOR ownership and graph revision.
     // Target is a callback ordinal, NEVER a physical port number.
+    struct ExternalTarget final {ChannelId channel{};int left=-1,right=-1;};
     bool setExternalOutput(ChannelId id,int left,int right,int outputCount) noexcept {
-        const auto it=controlIndex_.find(id.value);
-        if(it==controlIndex_.end() || outputCount<2 || outputCount>256 ||
-           (left<0 ? right!=-1 :
-             (right<0 || left>=outputCount || right>=outputCount ||
-              left==right)))return false;
-        // Dormant strips already own a preallocated target slot, but no PCM
-        // scratch. Saving a destination must not wake DSP or require a source.
-        const auto role=lanes_[it->second].role;
-        if(role!=ChannelRole::input && role!=ChannelRole::group &&
-           role!=ChannelRole::fxReturn)return false;
-        externalTargets_[it->second].store(
-            encodeExternal(left,right),std::memory_order_release);
+        const ExternalTarget target{id,left,right};
+        return setExternalOutputs({&target,1},outputCount);
+    }
+    // One CONTROL writer. Validate the entire batch before the first store.
+    // A callback overlapping publication keeps its last coherent block plan;
+    // it never waits for this writer or sees half of a shared-port remap.
+    bool setExternalOutputs(std::span<const ExternalTarget> targets,int outputCount) noexcept {
+        if(!externalSequence_||targets.empty()||targets.size()>512||
+           targets.size()>lanes_.size()||outputCount<2||outputCount>256)return false;
+        std::array<std::size_t,512> indices;
+        std::size_t count=0;
+        for(const auto& target:targets){
+            const auto it=controlIndex_.find(target.channel.value);
+            const int l=target.left,r=target.right;
+            if(it==controlIndex_.end()||
+               (l==-1?r!=-1:(l<0||r<0||l>=outputCount||r>=outputCount||l==r)))return false;
+            const auto role=lanes_[it->second].role;
+            if(role!=ChannelRole::input&&role!=ChannelRole::group&&role!=ChannelRole::fxReturn)return false;
+            if(std::find(indices.begin(),indices.begin()+count,it->second)!=indices.begin()+count)return false;
+            indices[count++]=it->second;
+        }
+        const auto sequence=externalSequence_->load(std::memory_order_relaxed);
+        if((sequence&1u)||sequence>std::numeric_limits<std::uint64_t>::max()-2)return false;
+        externalSequence_->store(sequence+1,std::memory_order_release);
+        for(std::size_t i=0;i<count;++i)
+            externalTargets_[indices[i]].store(encodeExternal(targets[i].left,targets[i].right),
+                std::memory_order_release);
+        externalSequence_->store(sequence+2,std::memory_order_release);
         return true;
+    }
+    // AUDIO only. Two preallocated snapshots; no allocation, retry loop or
+    // lock. The steady-state path is a single generation read per block.
+    void snapshotExternalTargets() noexcept {
+        const auto first=externalSequence_->load(std::memory_order_acquire);
+        if((first&1u)||first==externalBlockSequence_)return;
+        for(const auto i:renderOrder_)
+            externalStagedTargets_[i]=externalTargets_[i].load(std::memory_order_acquire);
+        if(first!=externalSequence_->load(std::memory_order_acquire))return;
+        externalBlockTargets_.swap(externalStagedTargets_);
+        externalBlockSequence_=first;
     }
     // Independent installed CONTROL readback. No UI draft can claim LIVE.
     std::pair<int,int> externalOutput(ChannelId id) const noexcept {
@@ -521,6 +577,10 @@ public:
     void invalidateAppliedExternalOutputs() noexcept {
         for(const auto i:renderOrder_)
             externalAppliedTargets_[i].store(noExternal,std::memory_order_release);
+    }
+    void invalidateAppliedPhysicalSources() noexcept {
+        for(const auto i:renderOrder_)
+            if(lanes_[i].inputL>=0)sourceAppliedTargets_[i].store(0,std::memory_order_release);
     }
 
     // Immutable, CONTROL-only evidence from the exact accepted PDC plan.
@@ -549,14 +609,22 @@ public:
         return retimePending_&&retimePending_->load(std::memory_order_acquire);
     }
 
-    // CONTROL-only DAG PDC. BUS and aligned sinks retain sample alignment.
-    // LIVE-FIRST terminal sinks align only correlated feeders.
+    // CONTROL-only DAG latency plan. Aligned mode compensates fan-in.
+    // Live-first aligns correlated sink feeders. Independent channels sum
+    // the available PCM as-is and retain only latency on the signal path.
     // A failure discards the unpublished candidate; the old graph stays live.
     template<class Latency>
     bool prepareLatency(Latency&& latency,std::size_t budget,DynamicGraphError& error,
                         SidechainTimingPolicy sidechainTiming=SidechainTimingPolicy::requireCoincidence,
                         MainLatencyPolicy mainTiming=MainLatencyPolicy::aligned) {
+        // An explicitly aligned MAIN/MONITOR pair retains its established
+        // fan-in and terminal alignment. Direct taps remain independent.
+        const bool independentTaps=mainTiming==MainLatencyPolicy::independentChannels;
+        const bool independentChannels=independentTaps&&
+            (monitor_==notScheduled||!alignLiveMonitor_);
+        const auto unreached=std::numeric_limits<int>::max();
         std::vector<int> arrival(lanes_.size(),0),output(lanes_.size(),0);
+        std::vector<int> earliest(independentChannels?lanes_.size():0,unreached);
         std::size_t bytes=scratch_.size()*sizeof(float);
         edgeDelays_.resize(edges_.size());physicalDelays_.resize(lanes_.size());
         sinkDelays_.resize(lanes_.size());externalDelays_.resize(lanes_.size());
@@ -580,8 +648,18 @@ public:
             bytes+=dryBytes; // prepared VST bypass delay is part of PDC budget
             insertLatencies_[i]=own;
             output[i]=arrival[i]+own;
-            for(std::size_t e=lanes_[i].first;e<lanes_[i].last;++e)
-                arrival[edges_[e].destination]=std::max(arrival[edges_[e].destination],output[i]);
+            if(independentChannels) {
+                const auto& lane=lanes_[i];
+                if(earliest[i]==unreached||lane.inputL>=0||lane.playerDeckId!=0)
+                    earliest[i]=0;
+                earliest[i]+=own;
+            }
+            for(std::size_t e=lanes_[i].first;e<lanes_[i].last;++e) {
+                const auto destination=edges_[e].destination;
+                arrival[destination]=std::max(arrival[destination],output[i]);
+                if(independentChannels)
+                    earliest[destination]=std::min(earliest[destination],earliest[i]);
+            }
         }
         // Strict clients retain the original coincidence fence. Native live
         // ducking instead uses actual post-fader PCM from this callback in DAG
@@ -600,22 +678,24 @@ public:
         }
         LatencyPlanSummary summary;
         summary.hasMonitor=monitor_!=notScheduled;
-        summary.monitorPolicy=monitorLatencyPolicy_;
+        summary.monitorPolicy=summary.hasMonitor&&independentChannels?
+            MonitorLatencyPolicy::independent:monitorLatencyPolicy_;
         summary.mainBeforeAlignment=output[main_];
         if(summary.hasMonitor)summary.monitorBeforeAlignment=output[monitor_];
         const bool independentMain=mainTiming==MainLatencyPolicy::liveFirst &&
            (!summary.hasMonitor || monitorLatencyPolicy_==MonitorLatencyPolicy::independent) &&
            lanes_[main_].keyFirst==lanes_[main_].keyLast;
-        const int mainTerminal=independentMain?summary.mainBeforeAlignment:
+        const int mainTerminal=(independentMain||independentChannels)?summary.mainBeforeAlignment:
             std::max(summary.mainBeforeAlignment,summary.monitorBeforeAlignment);
         const bool independentMonitor=summary.hasMonitor &&
             mainTiming==MainLatencyPolicy::liveFirst &&
             monitorLatencyPolicy_==MonitorLatencyPolicy::independent &&
             lanes_[monitor_].keyFirst==lanes_[monitor_].keyLast;
-        summary.mainIndependent=independentMain;summary.monitorIndependent=independentMonitor;
+        summary.mainIndependent=independentMain||independentChannels;
+        summary.monitorIndependent=independentMonitor||(summary.hasMonitor&&independentChannels);
         std::vector<int> liveTargets;
         for(auto& timeline:sourceTimelines_)timeline.clear();
-        summary.mainEarliestSamples=mainTerminal;
+        summary.mainEarliestSamples=independentChannels?earliest[main_]:mainTerminal;
         if(independentMain&&arrival[main_]>0){
             const int earliest=prepareSinkTimelines(main_,arrival[main_],output,liveTargets,sourceTimelines_[0]);
             summary.mainEarliestSamples-=arrival[main_]-earliest;
@@ -637,9 +717,10 @@ public:
         // Keep the MAIN/MONITOR timing policy and a separate common timeline
         // for direct taps, which can share pins and be repatched live.
         summary.monitorOutputSamples=!summary.hasMonitor?0:
-            monitorLatencyPolicy_==MonitorLatencyPolicy::independent?
+            summary.monitorPolicy==MonitorLatencyPolicy::independent?
                 summary.monitorBeforeAlignment:mainTerminal;
-        summary.monitorEarliestSamples=summary.monitorOutputSamples;
+        summary.monitorEarliestSamples=summary.hasMonitor&&independentChannels?
+            earliest[monitor_]:summary.monitorOutputSamples;
         if(independentMonitor&&arrival[monitor_]>0){
             const int earliest=prepareSinkTimelines(monitor_,arrival[monitor_],output,liveTargets,sourceTimelines_[1]);
             summary.monitorEarliestSamples-=arrival[monitor_]-earliest;
@@ -647,23 +728,23 @@ public:
         for(const auto i:renderOrder_) {
             const auto& lane=lanes_[i];
             if((lane.inputL>=0 || lane.playerDeckId!=0) &&
-               !allocate(physicalDelays_[i],arrival[i])) {
+               !independentChannels&&!allocate(physicalDelays_[i],arrival[i])) {
                 error={DynamicGraphFault::scratchBudget,lane.id};return false;
             }
             for(std::size_t e=lane.first;e<lane.last;++e){
                 const auto destination=edges_[e].destination;
                 const int target=!liveTargets.empty()&&liveTargets[e]>=0?liveTargets[e]:arrival[destination];
-                if(!allocate(edgeDelays_[e],target-output[i])) {
+                if(!independentChannels&&!allocate(edgeDelays_[e],target-output[i])) {
                     error={DynamicGraphFault::scratchBudget,lane.id};return false;
                 }
             }
-            if((i==main_||i==monitor_)&&!allocate(sinkDelays_[i],
+            if((i==main_||i==monitor_)&&!independentChannels&&!allocate(sinkDelays_[i],
                    (i==monitor_?summary.monitorOutputSamples:mainTerminal)-output[i])) {
                 error={DynamicGraphFault::scratchBudget,lane.id};return false;
             }
-            // All potential direct taps are prepared on CONTROL so changing
-            // an output never allocates or rebuilds a VST rack on AUDIO.
-            if((lane.role==ChannelRole::input ||
+            // Aligned clients prewarm every eligible tap for live repatching.
+            // Independent taps leave the prepared delay empty.
+            if(!independentTaps&&(lane.role==ChannelRole::input ||
                 lane.role==ChannelRole::group ||
                 lane.role==ChannelRole::fxReturn) &&
                !allocate(externalDelays_[i],summary.potentialDirectMaxSamples-output[i])) {
@@ -751,6 +832,7 @@ public:
         int retimeWarmup=0,retimeFrames=0;
         std::size_t retainedDelayBytes=0;
         bool changedDelay=false;
+        ChannelId rackJoin{}; // exact changed rack; assigned after continuity proof
     };
     // CONTROL: ordinary live edits still require identical surviving PDC.
     // The explicit runtime latency-recovery transaction may retime only the
@@ -773,6 +855,7 @@ public:
         if(capacity_!=old.capacity_||physicalInputs_!=old.physicalInputs_||
            mainMonoAfterFx_!=old.mainMonoAfterFx_||
            monitorLatencyPolicy_!=old.monitorLatencyPolicy_||
+           alignLiveMonitor_!=old.alignLiveMonitor_||
            (!runtimeLatencyRetime&&latencySamples_!=old.latencySamples_)||
            lanes_.size()+(removed.value?1u:0u)!=old.lanes_.size()+(dormantRosterEdit&&!removed.value?1u:0u))return false;
         // A silent descriptor can change Kahn's tie-breaking through its
@@ -954,7 +1037,18 @@ public:
             n.inputApplied=o.inputApplied;n.wireSumApplied=o.wireSumApplied;
             n.retireGain=o.retireGain;n.retireGoal=o.retireGoal;n.retireStep=o.retireStep;
             n.retireRemaining=o.retireRemaining;n.retireDuration=o.retireDuration;
+            n.postFxL=o.postFxL;n.postFxR=o.postFxR;
+            n.joinL=o.joinL;n.joinR=o.joinR;n.joinRemaining=o.joinRemaining;
+            if(plan.rackJoin.value&&lanes_[i].id==plan.rackJoin){
+                n.joinL=o.postFxL;n.joinR=o.postFxR;
+                n.joinRemaining=armix::dsp::RealtimeSlew64::samples;
+            }
             sourceFades_[i]=old.sourceFades_[j];externalFades_[i]=old.externalFades_[j];
+            if(i==monitor_&&j==old.monitor_)monitorReturnRemaining_=old.monitorReturnRemaining_;
+            sourceBlockTargets_[i]=old.sourceBlockTargets_[j];
+            // Retain the last coherent audio plan if the first callback of
+            // this replacement overlaps a new CONTROL batch.
+            externalBlockTargets_[i]=old.externalBlockTargets_[j];
             sourceAppliedTargets_[i].store(old.sourceAppliedTargets_[j].load(std::memory_order_acquire),
                                            std::memory_order_release);
             externalAppliedTargets_[i].store(old.externalAppliedTargets_[j].load(std::memory_order_acquire),
@@ -1028,6 +1122,7 @@ public:
         }
         DynamicPreparedMixerBlock next;
         next.monitorLatencyPolicy_=req.monitorLatencyPolicy;
+        next.alignLiveMonitor_=req.alignLiveMonitor;
         next.capacity_=req.maxFrames;
         next.physicalInputs_=req.physicalInputs;
         const auto& rows=roster.channels();
@@ -1269,11 +1364,14 @@ public:
         next.sourceAppliedTargets_=std::make_unique<std::atomic<std::uint64_t>[]>(rows.size());
         next.sourceFades_=std::make_unique<SourceFade[]>(rows.size());
         next.sourceBlockTargets_.resize(rows.size());
+        next.sourceStagedTargets_.resize(rows.size());
+        next.sourceSequence_=std::make_unique<std::atomic<std::uint64_t>>(0);
         for(std::size_t i=0;i<rows.size();++i){
             const auto& lane=next.lanes_[i];
             if(lane.inputL<0)continue;
             const auto initial=packPhysical(lane.inputL,lane.inputR);
             next.sourceTargets_[i].store(initial,std::memory_order_relaxed);
+            next.sourceBlockTargets_[i]=initial;
             next.sourceFades_[i].current=next.sourceFades_[i].next=initial;
             if(scheduled[i])next.duckerKeys_.push_back({lane.id.value,i,{}});
         }
@@ -1300,6 +1398,8 @@ public:
         next.externalAppliedTargets_=std::make_unique<std::atomic<std::uint32_t>[]>(rows.size());
         next.externalFades_=std::make_unique<ExternalFade[]>(rows.size());
         next.externalBlockTargets_.assign(rows.size(),noExternal);
+        next.externalStagedTargets_.assign(rows.size(),noExternal);
+        next.externalSequence_=std::make_unique<std::atomic<std::uint64_t>>(0);
         for(std::size_t i=0;i<rows.size();++i) {
             next.externalTargets_[i].store(noExternal,std::memory_order_relaxed);
             next.externalAppliedTargets_[i].store(noExternal,std::memory_order_relaxed);
@@ -1396,6 +1496,17 @@ public:
                 (!anySolo||soloAncestors_[i]||soloDescendants_[i]);
             channelTargets_[i].gate.retarget(audible?1.f:0.f);
         }
+        // Keep the previous complete plan when CONTROL is publishing. The
+        // raw sidechain key and program source consume the same snapshot.
+        const auto sourceSequence=sourceSequence_->load(std::memory_order_acquire);
+        if(!(sourceSequence&1u)&&sourceSequence!=sourceBlockSequence_){
+            for(const auto& entry:duckerKeys_)
+                sourceStagedTargets_[entry.laneIndex]=sourceTargets_[entry.laneIndex].load(std::memory_order_acquire);
+            if(sourceSequence==sourceSequence_->load(std::memory_order_acquire)){
+                sourceBlockTargets_.swap(sourceStagedTargets_);
+                sourceBlockSequence_=sourceSequence;
+            }
+        }
         // A raw, pre-trim capture key is independent of strip/render order.
         // Read each physical patch once at the block boundary; use the SAME
         // snapshot for the program source render. A re-patch temporarily
@@ -1403,9 +1514,7 @@ public:
         for(auto& entry:duckerKeys_){
             const auto i=entry.laneIndex;
             const auto& lane=lanes_[i];
-            const auto target=sourceTargets_[i].load(std::memory_order_acquire);
-            const auto pair=static_cast<std::uint32_t>(target);
-            sourceBlockTargets_[i]=target;
+            const auto pair=static_cast<std::uint32_t>(sourceBlockTargets_[i]);
             entry.key={};
             const auto& fade=sourceFades_[i];
             const bool audible=!blockTargets_[i].mute &&
@@ -1438,7 +1547,7 @@ public:
             auto& sum=channelTargets_[i];
             sum.wireSumApplied.retarget(sum.wireSumGain.load(std::memory_order_acquire));
             sum.wireSumApplied.applyStereo(l,r,frames);
-            if(lane.inputL>=0 && (physical||retiming)) {
+            if(lane.inputL>=0) {
                 auto& fade=sourceFades_[i];
                 const auto desired=static_cast<std::uint32_t>(sourceBlockTargets_[i]);
                 if(fade.remaining==0 && desired!=fade.current) {
@@ -1460,17 +1569,26 @@ public:
                 const float* oldR=resolve(fade.current,1);
                 const float* newL=fade.remaining?resolve(fade.next,0):oldL;
                 const float* newR=fade.remaining?resolve(fade.next,1):oldR;
+                if(!oldL&&!newL)fade.returnRemaining=armix::dsp::RealtimeSlew64::samples;
+                // A remap from a missing pair already has its own fade from zero.
+                else if(!oldL&&newL&&fade.remaining)fade.returnRemaining=0;
                 auto* const physicalDelay=!physicalDelays_.empty() && physicalDelays_[i].active()?
                     &physicalDelays_[i]:nullptr;
                 for(int f=0;f<frames;++f) {
-                    float vl=oldL?oldL[f]:0.f,vr=oldR?oldR[f]:0.f;
+                    float vl=oldL?armix::rt::finitePcmOrZero(oldL[f]):0.f,vr=oldR?armix::rt::finitePcmOrZero(oldR[f]):0.f;
                     if(fade.remaining>0) {
                         const float alpha=1.f-static_cast<float>(fade.remaining-1)/
                             static_cast<float>(armix::dsp::RealtimeSlew64::samples);
-                        vl+=((newL?newL[f]:0.f)-vl)*alpha;
-                        vr+=((newR?newR[f]:0.f)-vr)*alpha;
+                        vl+=((newL?armix::rt::finitePcmOrZero(newL[f]):0.f)-vl)*alpha;
+                        vr+=((newR?armix::rt::finitePcmOrZero(newR[f]):0.f)-vr)*alpha;
                         if(--fade.remaining==0){fade.current=fade.next;oldL=newL;oldR=newR;}
                     }
+                    if(fade.returnRemaining>0&&(oldL||newL)) {
+                        const float gain=1.f-static_cast<float>(--fade.returnRemaining)/
+                            armix::dsp::RealtimeSlew64::samples;
+                        vl*=gain;vr*=gain;
+                    }
+                    if(!oldL&&!fade.remaining)fade.returnRemaining=armix::dsp::RealtimeSlew64::samples;
                     if(physicalDelay)physicalDelay->process(vl,vr);
                     l[f]+=vl;r[f]+=vr;
                 }
@@ -1516,6 +1634,18 @@ public:
                 else
                     processFx(lane.id,l,r,frames); // existing portable adapters
             }
+            // Same-PDC rack archive swap: join the last old stereo sample to
+            // the new rack before any tap. The unaffected lanes do not blend.
+            auto& join=channelTargets_[i];
+            for(int f=0;f<frames&&join.joinRemaining>0;++f){
+                constexpr int span=armix::dsp::RealtimeSlew64::samples;
+                const float wet=static_cast<float>(span-join.joinRemaining)/
+                                static_cast<float>(span-1);
+                l[f]=std::lerp(join.joinL,l[f],wet);r[f]=std::lerp(join.joinR,r[f],wet);
+                --join.joinRemaining;
+            }
+            join.postFxL=armix::rt::finitePcmOrZero(l[frames-1]);
+            join.postFxR=armix::rt::finitePcmOrZero(r[frames-1]);
             // PFL listens to the selected strip, including when its own
             // fader or programme gate is closed. For a bus, incoming PCM
             // remains exactly the authored mix; do not bypass upstream gates.
@@ -1637,17 +1767,27 @@ public:
                 outputL[f]=mono;outputR[f]=mono;
             }
         }
-        if(monitorL)copySink(monitor_,monitorL,monitorR);
-        else if(retiming&&monitor_!=notScheduled&&!sinkDelays_.empty()){
-            auto& delay=sinkDelays_[monitor_];
-            if(lanes_[monitor_].enabled&&lanes_[monitor_].slot<renderOrder_.size()){
-                const auto* l=scratch_.data()+lanes_[monitor_].slot*2*block;
-                delay.advanceHistory(l,l+block,frames);
-            }else delay.advanceSilence(frames);
+        if(monitorL){
+            copySink(monitor_,monitorL,monitorR);
+            for(int f=0;f<frames&&monitorReturnRemaining_>0;++f){
+                const auto gain=1.f-static_cast<float>(--monitorReturnRemaining_)/
+                    armix::dsp::RealtimeSlew64::samples;
+                monitorL[f]*=gain;monitorR[f]*=gain;
+            }
+        }else if(monitor_!=notScheduled){
+            monitorReturnRemaining_=armix::dsp::RealtimeSlew64::samples;
+            if(!sinkDelays_.empty()){
+                auto& delay=sinkDelays_[monitor_];
+                if(lanes_[monitor_].enabled&&lanes_[monitor_].slot<renderOrder_.size()){
+                    const auto* l=scratch_.data()+lanes_[monitor_].slot*2*block;
+                    delay.advanceHistory(l,l+block,frames);
+                }else delay.advanceSilence(frames);
+            }
         }
         // External hardware taps consume the SAME post-FX/post-fader scratch.
         // All input reads and native plugin calls are already complete. The
         // host must not clear these dedicated output buffers a second time.
+        snapshotExternalTargets(); // also supplies coherent retirement evidence
         if(hardwareOutputs && hardwareOutputCount) {
             // A JUCE/ASIO callback ordinal must own a unique physical PCM
             // buffer. Two DIFFERENT EXTERNAL pairs can otherwise alias the
@@ -1670,23 +1810,24 @@ public:
                    out!=monitorL && out!=monitorR)
                     std::fill_n(out,frames,0.f);
             }
-            // Validate ALL targets before any sum. A misbehaving callback
-            // exposing aliased hardware pointers fails closed as a whole.
+            const auto physicalOutput=[&](int pin) noexcept -> float* {
+                return pin>=0&&pin<hardwareOutputCount?hardwareOutputs[pin]:nullptr;
+            };
+            const auto reserved=[&](const float* pin) noexcept {
+                return pin&&(pin==outputL||pin==outputR||pin==monitorL||pin==monitorR);
+            };
+            const auto available=[&](std::uint32_t pair) noexcept {
+                return physicalOutput(externalLeft(pair))&&physicalOutput(externalRight(pair));
+            };
+            // Preserve fail-closed behavior for ambiguous output ownership.
+            // A missing backing pin, however, affects only its stereo pair.
             for(const auto i:renderOrder_) {
-                const auto pair=externalTargets_[i].load(std::memory_order_acquire);
-                externalBlockTargets_[i]=pair; // validate exactly this block's immutable choice
                 const auto& fading=externalFades_[i];
-                const std::uint32_t targets[3]={pair,fading.current,fading.next};
+                const std::uint32_t targets[3]={externalBlockTargets_[i],fading.current,fading.next};
                 for(const auto target:targets) {
                     const int l=externalLeft(target),r=externalRight(target);
                     if(l<0)continue;
-                    if(r<0 || l>=hardwareOutputCount || r>=hardwareOutputCount ||
-                       l==r || !hardwareOutputs[l] || !hardwareOutputs[r] ||
-                       hardwareOutputs[l]==hardwareOutputs[r] ||
-                       hardwareOutputs[l]==outputL || hardwareOutputs[l]==outputR ||
-                       hardwareOutputs[r]==outputL || hardwareOutputs[r]==outputR ||
-                       hardwareOutputs[l]==monitorL || hardwareOutputs[l]==monitorR ||
-                       hardwareOutputs[r]==monitorL || hardwareOutputs[r]==monitorR)
+                    if(r<0||l==r||reserved(physicalOutput(l))||reserved(physicalOutput(r)))
                         {if(pfl)pfl->reset();return false;}
                 }
             }
@@ -1698,7 +1839,15 @@ public:
                    lane.role!=ChannelRole::group &&
                    lane.role!=ChannelRole::fxReturn)continue;
                 auto& fade=externalFades_[i];
-                const auto wanted=externalBlockTargets_[i]; // same preflighted target
+                const auto assigned=externalBlockTargets_[i];
+                const auto wanted=available(assigned)?assigned:noExternal;
+                // Drop a missing current pair as a unit. A restored pair
+                // fades back from zero with continuously advanced history.
+                if(fade.current!=noExternal&&!available(fade.current)) {
+                    fade.current=noExternal;fade.next=noExternal;fade.remaining=0;
+                }else if(fade.remaining>0&&!available(fade.next)) {
+                    fade.next=noExternal;
+                }
                 if(fade.remaining==0 && fade.current!=wanted) {
                     fade.next=wanted;
                     fade.remaining=armix::dsp::RealtimeSlew64::samples;
@@ -1713,6 +1862,16 @@ public:
                 if(fade.remaining==0 && fade.current==noExternal){
                     if(externalDelay)externalDelay->advanceHistory(src,srcR,frames);
                     externalAppliedTargets_[i].store(noExternal,std::memory_order_release);
+                    continue;
+                }
+                if(!externalDelay&&fade.remaining==0){
+                    auto* const left=hardwareOutputs[externalLeft(fade.current)];
+                    auto* const right=hardwareOutputs[externalRight(fade.current)];
+                    for(int f=0;f<frames;++f){
+                        left[f]+=src[f];
+                        right[f]+=srcR[f];
+                    }
+                    externalAppliedTargets_[i].store(fade.current,std::memory_order_release);
                     continue;
                 }
                 for(int f=0;f<frames;++f) {
@@ -1740,10 +1899,13 @@ public:
                     std::memory_order_release);
             }
         }
-        if(retiming&&(!hardwareOutputs||!hardwareOutputCount)){
+        if(!hardwareOutputs||!hardwareOutputCount){
             // A disconnected/unmapped hardware tap must not hold a retime
             // receipt hostage or retain stale samples for a later re-arm.
             for(const auto i:renderOrder_){
+                externalFades_[i]={};
+                externalAppliedTargets_[i].store(noExternal,std::memory_order_release);
+                if(externalDelays_.empty())continue;
                 auto& delay=externalDelays_[i];
                 if(!delay.active())continue;
                 const auto* l=scratch_.data()+lanes_[i].slot*2*block;
@@ -1768,13 +1930,15 @@ public:
                 const int a=physicalLeft(pair),b=physicalRight(pair);
                 if(physical&&a>=0&&a<physicalCount&&physical[a]&&
                    (!lane.inputStereo||(b>=0&&b<physicalCount&&physical[b]))&&
-                   !fade.remaining&&fade.current==pair)
+                   !fade.remaining&&!fade.returnRemaining&&fade.current==pair)
                     sourceAppliedTargets_[i].store(target,std::memory_order_release);
+                else
+                    sourceAppliedTargets_[i].store(0,std::memory_order_release);
             }
             auto& t=channelTargets_[i];
             if(t.retireObserved&&t.retireGain==0.f&&
                t.retireRemaining==0&&t.retireDrain==0&&
-               (hardwareOutputs||externalTargets_[i].load(std::memory_order_acquire)==noExternal))
+               (hardwareOutputs||externalBlockTargets_[i]==noExternal))
                 t.retireReceipt.store(t.retireObserved,std::memory_order_release);
         }
         // A dormant descriptor has no scratch slot. Resolve only when
@@ -1935,15 +2099,20 @@ private:
     std::vector<AutoDuckerKeyEntry> postKeys_;
     std::vector<std::vector<std::size_t>> postKeyPublish_;
     std::vector<AutoDuckerKeyEntry> duckerKeys_; // preallocated, callback-local views
-    std::vector<std::uint64_t> sourceBlockTargets_;
+    std::vector<std::uint64_t> sourceBlockTargets_,sourceStagedTargets_; // AUDIO only
+    std::unique_ptr<std::atomic<std::uint64_t>> sourceSequence_; // CONTROL publication stamp
+    std::uint64_t sourceBlockSequence_=std::numeric_limits<std::uint64_t>::max(); // AUDIO only
     std::vector<armix::dsp::StereoRetimeDelay> edgeDelays_,physicalDelays_,sinkDelays_,externalDelays_;
     std::size_t latencyPreparedBytes_=0,latencyBudget_=0; // immutable CONTROL evidence
     std::unique_ptr<std::atomic<bool>> retimePending_; // allocated only on a retime transaction
     int retimeRemaining_=0; // AUDIO only
-    std::vector<std::uint32_t> externalBlockTargets_; // preallocated, AUDIO-only writes
+    std::vector<std::uint32_t> externalBlockTargets_,externalStagedTargets_; // AUDIO-only writes
+    std::unique_ptr<std::atomic<std::uint64_t>> externalSequence_; // CONTROL publication stamp
+    std::uint64_t externalBlockSequence_=std::numeric_limits<std::uint64_t>::max(); // AUDIO only
     int latencySamples_=0;
     LatencyPlanSummary latencyPlan_{};
     MonitorLatencyPolicy monitorLatencyPolicy_=MonitorLatencyPolicy::aligned;
+    bool alignLiveMonitor_=false;
     std::unique_ptr<ChannelTarget[]> channelTargets_;
     static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
     std::unique_ptr<std::atomic<std::uint64_t>[]> sourceTargets_,sourceAppliedTargets_;
@@ -1952,6 +2121,7 @@ private:
     std::unique_ptr<std::atomic<std::uint32_t>[]> externalTargets_;
     std::unique_ptr<std::atomic<std::uint32_t>[]> externalAppliedTargets_;
     std::unique_ptr<ExternalFade[]> externalFades_;
+    int monitorReturnRemaining_=0;
     std::size_t main_=notScheduled,monitor_=notScheduled;
     bool mainMonoAfterFx_=false;
     int capacity_=0,physicalInputs_=0;

@@ -15,8 +15,7 @@ namespace armix::vst {
 // CONTROL creates and services workers; AUDIO alone owns host_, transition
 // and PCM. The generation pointer is published once and acknowledged before
 // the previous mapping can be destroyed. No refcount or OS wait on AUDIO.
-// Do not admit into ordinary user sessions until editor/automation/state
-// transactions are wired to the existing accepted-state authority.
+// Mixer admission and editor/state transactions use the accepted graph.
 class RuntimeVst3GraphProcessor final : public juce::AudioPluginInstance,
                                         public mixer::RealtimeNativeFxControl {
 public:
@@ -56,6 +55,11 @@ public:
     void prepareToPlay(double rate,int frames) override {
         if(rate!=rate_||frames!=frames_)throw std::invalid_argument("Runtime VST3 requires new prepared owner");
     }
+    // CONTROL before attaching this fresh proxy to any render graph.
+    void prepareSerialFaultFallback() {
+        host_.prepareAlignedDry();
+        fallback_=Host::Fallback::alignedDry;
+    }
     void releaseResources() override {
         // FxInstance retires only after the final reader. Worker teardown is
         // the control-side owner destructor, never the audio callback.
@@ -93,7 +97,7 @@ public:
     // as live-safe: the existing capture gate/transaction remains authoritative.
     bool stateSnapshotQuiescent() const noexcept override {
         return freshStateReady_&&!parameterWorkPending()&&!needsReprepare()&&fault()==Host::Fault::none&&
-            !pending_&&!editorCommand_&&!closeRequested_&&active_->ready()&&
+            !pending_&&!editorCommand_&&editorResult_!=EditorResult::pending&&!closeRequested_&&active_->ready()&&
             !active_->shared()->pcm.latencyChanged.load(std::memory_order_acquire)&&
             !active_->shared()->editorOpen.load(std::memory_order_acquire)&&
             (!orbitActive()||(active_->shared()->orbitHeld.load(std::memory_order_acquire)&&
@@ -113,7 +117,7 @@ public:
         if(active_->shared()->editorOpen.load(std::memory_order_acquire))
             return FreshState::rejected;
         if(stateSnapshotQuiescent())return FreshState::ready;
-        if(editorCommand_||closeRequested_||parameterWorkPending())return FreshState::pending;
+        if(editorCommand_||editorResult_==EditorResult::pending||closeRequested_||parameterWorkPending())return FreshState::pending;
         invalidateFreshState();
         if(!active_->beginFreshStateCapture())return FreshState::rejected;
         editorCommand_=4;
@@ -235,7 +239,7 @@ public:
             // a later compatible period may admit a fresh isolated owner.
             if(!quantumMismatch_.exchange(true,std::memory_order_acq_rel)){
                 if(variable_)variable_->reset();
-                if(!host_.interruptSilenceTimeline())
+                if(!host_.interruptTimeline())
                     reprepare_.store(true,std::memory_order_release);
                 previousWet_=false;remaining_=0;lastL_=lastR_=0.f;
             }
@@ -252,12 +256,26 @@ public:
         }else renderQuantum(left,right);
     }
     enum class EditorResult {idle,pending,accepted,rejected};
+    bool editorControlReady() const noexcept {
+        return active_&&active_->ready()&&!offeredToAudio_&&!reprepare_.load(std::memory_order_acquire);
+    }
+    bool editorSupported() const noexcept {
+        return active_&&active_->shared()&&active_->shared()->editorAvailable.load(std::memory_order_acquire);
+    }
+    bool editorFaultedForControl() const noexcept {
+        return editorFaulted_||(active_&&active_->controllerStalled()&&active_->shared()&&
+            active_->shared()->editorOpen.load(std::memory_order_acquire));
+    }
     bool beginEditorOpen() {
-        if(editorCommand_||closeRequested_||!parameterControlReady()||
-           !active_->beginControl(RuntimeVst3Shared::openEditor))
-            return false;
+        if(editorResult_==EditorResult::pending)return true; // coalesce exact-owner focus intent
+        if(!editorControlReady()||!editorSupported())return false;
+        // A user click can grant foreground permission to the worker. Denial
+        // must not make otherwise visible native windows fail admission.
+        (void)AllowSetForegroundWindow(active_->workerPid());
+        // A checkpoint/parameter receipt is not an editor failure. Accept
+        // the exact owner's navigation intent and serialize it on CONTROL.
         invalidateFreshState();
-        editorCommand_=1;editorResult_=EditorResult::pending;
+        editorResult_=EditorResult::pending;
         return true;
     }
     EditorResult pollEditorOpen() noexcept {
@@ -314,6 +332,16 @@ public:
     // with both graph render and processor permits held. A latency fault
     // revokes PCM, not the authoritative worker's current binary state.
     // Never relax the ordinary live Save/Show receipt gate.
+    // Detached workspace recovery only, never a fresh Save/Show receipt.
+    // The accepted checkpoint belongs to this exact logical owner, and is
+    // updated only from verified worker receipts on CONTROL.
+    bool copyDetachedRecoveryCheckpoint(juce::MemoryBlock& out) const {
+        out.reset();
+        if(!runtimeUnavailableForControl()||checkpoint_.isEmpty()||
+           checkpoint_.getSize()>8U*1024U*1024U)return false;
+        out=checkpoint_;
+        return true;
+    }
     FreshState captureDetachedState(juce::MemoryBlock& out) {
         out.reset();
         if(reprepare_.load(std::memory_order_acquire))return FreshState::rejected;
@@ -332,12 +360,16 @@ public:
         if(ordinaryRecovery||latencyFromCheckpoint_||!active_->ready()){
             if(quantumMismatch_.load(std::memory_order_acquire))return FreshState::rejected;
             serviceRecovery();
+            // The caller holds BOTH render permits. A same-instance parked
+            // timeline can be settled without any device callback or new DLL.
+            (void)host_.resumeParkedTimeline();
             if(offeredToAudio_&&(!latencyReprepare_.load(std::memory_order_acquire)||
                                 latencyFromCheckpoint_||!active_->ready())){
                 adoptOfferedAtExclusiveBoundary();
                 serviceRecovery();
             }
-            if(reprepare_.load(std::memory_order_acquire))return FreshState::rejected;
+            if(reprepare_.load(std::memory_order_acquire)||recoveryExhaustedForControl())
+                return FreshState::rejected;
             // A genuinely changed PDC cannot enter the old prepared owner.
             // A verified replacement may nevertheless supply a new binary
             // receipt for detached Apply at a newly negotiated format.
@@ -407,11 +439,30 @@ public:
     bool needsReprepare() const noexcept{return reprepare_.load(std::memory_order_acquire)||
         latencyReprepare_.load(std::memory_order_acquire);}
     Host::Fault fault() const noexcept{return host_.fault();}
+    // CONTROL status includes revocation even before the next PCM block.
+    // Do not latch FxInstance::processFaulted: its callback must continue
+    // advancing the fallback timeline and adopt a valid replacement.
+    bool runtimeUnavailableForControl() const noexcept {
+        return needsReprepare()||fault()!=Host::Fault::none||
+            !active_||!active_->shared()||active_->shared()->pcm.revoked();
+    }
+    bool recoveryExhaustedForControl() const noexcept {
+        return recoveryBudget_.exhausted()&&!pending_&&!offeredToAudio_&&runtimeUnavailableForControl();
+    }
     auto workerPerformance(std::uint64_t token) const noexcept{return workerPerformance_.snapshot(token);}
     std::uint64_t workerPerformanceGeneration() const noexcept{return workerGeneration_.load(std::memory_order_acquire);}
     // CONTROL-only, nonwaiting; use the existing control tick. No per-FX
     // timer/thread. Retry rate is bounded even for permanently broken DLLs.
     void serviceRecovery() {
+        // Adoption alone is not recovery: a broken DLL can start normally
+        // then hang on its very first processBlock. Require a generation-
+        // matched valid wet receipt before reopening the restart budget.
+        const auto proven=wetProofGeneration_.load(std::memory_order_acquire);
+        if(!offeredToAudio_&&proven!=lastProvenGeneration_&&
+           proven==workerGeneration_.load(std::memory_order_acquire)){
+            lastProvenGeneration_=proven;
+            recoveryBudget_.verifiedWet();
+        }
         // AUDIO owns the offered mapping until its exact receipt, including
         // latency recovery. Keep its mapping pinned but continue supervision:
         // a worker can die while the device has no callback to consume it.
@@ -425,6 +476,7 @@ public:
             if(receipt==1){
                 active_->retireWithoutWait();
                 active_=std::move(pending_);
+                editorFaulted_=false;
                 observedStateRevision_=active_->shared()->parameterRevision.load(std::memory_order_acquire);
                 latencyFromCheckpoint_=false;latencyStateReady_=false;latencyCandidateVerified_=false;
                 captureAfterClose_=false;invalidateFreshState();
@@ -486,6 +538,7 @@ public:
                     latencyReprepare_.store(true,std::memory_order_release);return;
                 }
                 offeredToAudio_=true;
+                offeredWake_=pending_->wakeHandle();
                 offered_.store(pending_->shared(),std::memory_order_release);
                 return;
             }
@@ -497,7 +550,11 @@ public:
             }
             return;
         }
-        if(fault()==Host::Fault::none&&active_->serviceMessageHealth()){
+        // A live DSP timeline can remain active even if the controller is
+        // slow. A transport discontinuity parks at a returned DSP boundary;
+        // keep the same vendor instance/GUI if it proves progress.
+        if((fault()==Host::Fault::none||fault()==Host::Fault::missedDeadline)&&
+           active_->serviceMessageHealth(true)&&active_->serviceTimelineRecovery()){
             serviceEditorControl();return;
         }
         // CONTROL liveness is authoritative even with no PCM callbacks
@@ -510,7 +567,7 @@ public:
         // launching workers repeatedly. A matching callback permits the
         // normal checkpoint-based replacement, never a stale wet receipt.
         if(active_->running()||quantumMismatch_.load(std::memory_order_acquire)||
-           Clock::now()<nextAttempt_)return;
+           Clock::now()<nextAttempt_||!recoveryBudget_.tryLaunch())return;
         nextAttempt_=Clock::now()+std::chrono::seconds(2);
         auto candidate=std::make_unique<RuntimeVst3Process>();
         if(candidate->start(executable_,description_,rate_,frames_,checkpoint_,vendorLatency_))
@@ -537,8 +594,17 @@ public:
         candidateState_.reset();
         latencyCandidateVerified_=false;
         nextAttempt_=Clock::now()+std::chrono::seconds(2);
-        return create(executable_,description_,rate_,frames_,checkpoint_,std::move(pending_),fallback_,
+        auto replacement=create(executable_,description_,rate_,frames_,checkpoint_,std::move(pending_),fallback_,
             variable_?QuantumMode::variable:QuantumMode::fixed);
+        if(replacement){
+            // PDC migration is internal to the logical insert, not a manual
+            // replacement. Preserve crash history and require new wet proof.
+            replacement->recoveryBudget_=recoveryBudget_;
+            replacement->wetProofGeneration_.store(0,std::memory_order_relaxed);
+            replacement->lastProvenGeneration_=0;
+            replacement->unprovenGeneration_=1;
+        }
+        return replacement;
     }
     // CONTROL, fresh unpublished replacement only. Continue feeding the
     // worker but hold its output locally while the canonical PDC migrates.
@@ -558,7 +624,10 @@ private:
     void adoptOfferedAtExclusiveBoundary() noexcept {
         if(auto* next=offered_.exchange(nullptr,std::memory_order_acq_rel)){
             const bool replaced=host_.replaceFaultedMailbox(next->pcm,vendorLatency_);
-            if(replaced)workerGeneration_.fetch_add(1,std::memory_order_release);
+            if(replaced){
+                host_.setWakeNotification(&RuntimeVst3Process::signalPcm,offeredWake_);
+                unprovenGeneration_=workerGeneration_.fetch_add(1,std::memory_order_release)+1;
+            }
             // Release receipt only after host has stopped using old mapping.
             receipt_.store(replaced?1:2,std::memory_order_release);
         }
@@ -567,6 +636,10 @@ private:
         adoptOfferedAtExclusiveBoundary();
         const auto token=armix::rt::PerformanceObservation::current();
         const auto rendered=host_.render(left,right,static_cast<std::uint32_t>(frames_),token);
+        if(unprovenGeneration_&&rendered.result==Host::Result::wet){
+            wetProofGeneration_.store(unprovenGeneration_,std::memory_order_release);
+            unprovenGeneration_=0; // at most one atomic publication per generation
+        }
         if(rendered.workerToken&&rate_>0.)
             workerPerformance_.observe(rendered.workerToken,rendered.workerNs,static_cast<std::uint64_t>(1e9*frames_/rate_),static_cast<std::uint64_t>(frames_));
         if(rendered.result==Host::Result::reprepareRequired)
@@ -628,7 +701,7 @@ private:
         latencyStateReady_=false;
     }
     bool latencySourceCurrent() const noexcept {
-        return latencyStateReady_&&active_->ready()&&!editorCommand_&&!closeRequested_&&
+        return latencyStateReady_&&active_->ready()&&!editorCommand_&&editorResult_!=EditorResult::pending&&!closeRequested_&&
             !parameterWorkPending()&&!active_->shared()->editorOpen.load(std::memory_order_acquire)&&
             active_->shared()->parameterRevision.load(std::memory_order_acquire)==latencyStateRevision_;
     }
@@ -672,7 +745,8 @@ private:
     void serviceLatencyCandidate() {
         if(!latencyFromCheckpoint_&&!latencySourceCurrent())return;
         if(!pending_){
-            if((latencyFromCheckpoint_&&active_->running())||Clock::now()<nextAttempt_)return;
+            if((latencyFromCheckpoint_&&active_->running())||Clock::now()<nextAttempt_||
+               (latencyFromCheckpoint_&&!recoveryBudget_.tryLaunch()))return;
             nextAttempt_=Clock::now()+std::chrono::seconds(2);
             auto candidate=std::make_unique<RuntimeVst3Process>();
             if(candidate->start(executable_,description_,rate_,frames_,checkpoint_,vendorLatency_))
@@ -721,7 +795,8 @@ private:
            (fault()!=Host::Fault::none||active_->shared()->pcm.revoked())&&
            !quantumMismatch_.load(std::memory_order_acquire)){
             offeredToAudio_=true;
-            offered_.store(pending_->shared(),std::memory_order_release);
+            offeredWake_=pending_->wakeHandle();
+                offered_.store(pending_->shared(),std::memory_order_release);
         }
     }
     void serviceLatencyStateCapture() {
@@ -750,7 +825,7 @@ private:
             }
             return;
         }
-        if(editorCommand_||closeRequested_||parameterWorkPending()){
+        if(editorCommand_||editorResult_==EditorResult::pending||closeRequested_||parameterWorkPending()){
             serviceEditorControl();return;
         }
         if(active_->shared()->editorOpen.load(std::memory_order_acquire))return; // preserve editor intent
@@ -776,13 +851,20 @@ private:
            active_->shared()->parameterRevision.load(std::memory_order_acquire)!=freshStateRevision_))
             invalidateFreshState();
         if(editorCommand_){
-            auto receipt=active_->pollControl();
-            if(receipt.result==Result::pending)return;
+            auto receipt=active_->pollControl(true);
+            if(receipt.result==Result::pending){
+                if(editorResult_==EditorResult::pending&&active_->controllerStalled()){
+                    editorFaulted_=true;editorResult_=EditorResult::rejected;
+                }
+                return;
+            }
             const int command=std::exchange(editorCommand_,0);
-            if(command==1&&editorResult_==EditorResult::pending)
-                editorResult_=receipt.result==Result::accepted&&!closeRequested_&&
-                    active_->shared()->editorOpen.load(std::memory_order_acquire)?
-                    EditorResult::accepted:EditorResult::rejected;
+            if(command==1){
+                const bool opened=receipt.result==Result::accepted&&active_->shared()->editorOpen.load(std::memory_order_acquire);
+                editorFaulted_=!opened;
+                if(editorResult_==EditorResult::pending)
+                    editorResult_=opened&&!closeRequested_?EditorResult::accepted:EditorResult::rejected;
+            }
             if(command==7){
                 orbitResult_=receipt.result==Result::accepted?OrbitResult::accepted:OrbitResult::rejected;
                 orbitState_=std::move(receipt.orbitState);
@@ -840,7 +922,14 @@ private:
         if(open)invalidateFreshState();
         if(editorWasOpen_&&!open)captureAfterClose_=true;
         editorWasOpen_=open;
-        if(orbitStopRequested_){
+        if(active_->controllerStalled()){
+            if(editorResult_==EditorResult::pending){editorFaulted_=true;editorResult_=EditorResult::rejected;}
+            return; // no new vendor message while the previous owner is stalled
+        }
+        if(editorResult_==EditorResult::pending&&!closeRequested_){
+            if(editorControlReady()&&active_->beginControl(RuntimeVst3Shared::openEditor))editorCommand_=1;
+            else if(!editorControlReady())editorResult_=EditorResult::rejected;
+        }else if(orbitStopRequested_){
             if(!orbitActive())orbitStopRequested_=false;
             else{
                 RuntimeOrbitRequest request;request.action=RuntimeOrbitRequest::stop;request.slot=orbitSlot_;
@@ -890,9 +979,10 @@ private:
           checkpoint_(checkpoint),active_(std::move(prepared)),fallback_(fallback),
           vendorLatency_(active_->shared()->latency.load(std::memory_order_acquire)),
           host_(active_->shared()->pcm,static_cast<std::uint32_t>(frames_),
-                fallback_,vendorLatency_),
+                fallback_,vendorLatency_,Host::LatePolicy::preserveTimeline),
           variable_(mode==QuantumMode::variable?std::make_unique<QuantumAdapter>(static_cast<std::uint32_t>(frames_)):nullptr),
           transitionSamples_(std::clamp(static_cast<int>(rate_*0.0015),16,256)) {
+        host_.setWakeNotification(&RuntimeVst3Process::signalPcm,active_->wakeHandle());
         observedStateRevision_=active_->shared()->parameterRevision.load(std::memory_order_acquire);
         parameters_.reserve(identities.size());
         for(auto& identity:identities)parameters_.push_back({std::move(identity)});
@@ -907,13 +997,16 @@ private:
     const int frames_;
     juce::MemoryBlock checkpoint_; // last verified worker binary, never a fresh save
     std::unique_ptr<RuntimeVst3Process> active_,pending_;
-    const Host::Fallback fallback_;
+    Host::Fallback fallback_; // set only before the first publication
     const std::uint32_t vendorLatency_;
     Host host_;
     armix::rt::PerformanceObservation workerPerformance_;
-    std::atomic<std::uint64_t> workerGeneration_{1};
+    std::atomic<std::uint64_t> workerGeneration_{1},wetProofGeneration_{1};
+    std::uint64_t unprovenGeneration_=0; // exclusive PCM/detached adoption owner
+    std::uint64_t lastProvenGeneration_=1; // CONTROL only
     std::unique_ptr<QuantumAdapter> variable_; // prepared once on CONTROL
     std::atomic<RuntimeVst3Shared*> offered_{nullptr};
+    HANDLE offeredWake_=nullptr; // published with offered_, retained until adoption receipt
     std::atomic<int> receipt_{0};
     std::atomic<bool> reprepare_{false},quantumMismatch_{false},latencyReprepare_{false};
     bool latencyFromCheckpoint_=false,latencyStateReady_=false,latencyCandidateVerified_=false;
@@ -928,6 +1021,7 @@ private:
     bool offeredToAudio_=false;
     int editorCommand_=0;
     EditorResult editorResult_=EditorResult::idle;
+    bool editorFaulted_=false;
     OrbitResult orbitResult_=OrbitResult::idle;
     juce::var orbitState_;
     std::optional<RuntimeOrbitRequest> queuedOrbit_;
@@ -942,6 +1036,7 @@ private:
     std::uint64_t acceptedParameterWrites_=0,rejectedParameterWrites_=0,midiSerial_=0,inflightMidiTicket_=0;
     float inflightMidiValue_=0;
     Clock::time_point nextAttempt_{};
+    RuntimeFxRecoveryBudget recoveryBudget_;
     const int transitionSamples_;
     int remaining_=0,recoveryHoldFrames_=0;
     bool previousWet_=false;

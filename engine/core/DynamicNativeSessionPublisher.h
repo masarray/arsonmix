@@ -45,8 +45,9 @@ public:
         // CONTROL only: derive sidechain topology from exact owned FX state.
         void (*sidechains)(void*,std::vector<DynamicSidechainDependency>&)=nullptr;
         void (*renderForRole)(void*,ChannelId,float*,float*,int,ChannelRole) noexcept=nullptr;
+        ChannelId rackJoin{}; // archive replacement only, verified before publication
         bool valid() const noexcept {
-            return (!owner&&!context&&!render&&!deviceEpoch&&!graphRevision&&!latency&&!sidechains&&!renderForRole) ||
+            return (!owner&&!rackJoin.value&&!context&&!render&&!deviceEpoch&&!graphRevision&&!latency&&!sidechains&&!renderForRole) ||
                    (owner&&context==owner.get()&&(bool(render)!=bool(renderForRole))&&
                     deviceEpoch>0&&graphRevision>0);
         }
@@ -54,7 +55,7 @@ public:
     // CONTROL-only complete external destination set for an unpublished
     // graph. Caller attests physical identity and exclusive MAIN/MONITOR
     // ownership. These values are callback ordinals, never saved pin IDs.
-    struct InitialExternalTarget final {ChannelId channel{};int left=-1,right=-1;};
+    using InitialExternalTarget=DynamicPreparedMixerBlock::ExternalTarget;
     struct InitialExternalPlan final {
         int outputCount=0;
         std::span<const int> reserved; // MAIN/MONITOR callback ordinals
@@ -127,7 +128,7 @@ public:
                         std::uint64_t proposedDeviceEpoch,
                         std::uint64_t activeDeviceEpoch,
                         bool allOutputsDisarmed,
-                        FxPlan fx={nullptr,nullptr,nullptr,0,0,nullptr,nullptr,nullptr},bool verifiedInternalWireOnly=false,
+                        FxPlan fx={nullptr,nullptr,nullptr,0,0,nullptr,nullptr,nullptr,{}},bool verifiedInternalWireOnly=false,
                         bool verifiedInternalFxOnly=false,
                         const armix::device::MultiDeviceInputPlan* qualifiedInputMap=nullptr,
                         const InitialExternalPlan* initialExternal=nullptr,
@@ -139,6 +140,12 @@ public:
                         const std::function<void(int)>& prepareRuntimeRetime={}) {
         CommitResult report;report.revision=publisher_.lastRevision();
         const bool runtimeRetime=static_cast<bool>(prepareRuntimeRetime);
+        if(fx.rackJoin.value&&(allOutputsDisarmed||!fx.owner||!continuousFx||
+            !verifiedInternalFxOnly||verifiedInternalWireOnly||initialExternal||qualifiedInputMap||
+            retiring.value||fadeFrames||dormantRosterEdit||wireAddition||wireRemoval||
+            runtimeRetime||!roster.find(fx.rackJoin))){
+            report.fault=Fault::invalidCandidate;return report;
+        }
         if(runtimeRetime&&(allOutputsDisarmed||!continuousFx||!verifiedInternalFxOnly||
             verifiedInternalWireOnly||retiring.value||fadeFrames||dormantRosterEdit||wireAddition||wireRemoval||
             qualifiedInputMap||initialExternal||beforePublish||retirementMode!=RetirementCommitMode::synchronous||
@@ -213,7 +220,7 @@ public:
         const bool verifiedRetirement=retiring.value!=0&&fadeFrames>0&&
             !continuousFx&&!verifiedInternalWireOnly&&!verifiedInternalFxOnly;
         if(!allOutputsDisarmed && !dormantRosterEdit &&
-           ((!runtimeRetime&&!verifiedRetirement&&!wireAddition&&!wireRemoval&&(independentMonitorPublished_ ||
+           ((!runtimeRetime&&!fx.rackJoin.value&&!verifiedRetirement&&!wireAddition&&!wireRemoval&&(independentMonitorPublished_ ||
              request.monitorLatencyPolicy!=MonitorLatencyPolicy::aligned)) ||
             (!verifiedInternalWireOnly && !verifiedInternalFxOnly && !verifiedRetirement))) {
             report.fault=Fault::outputArmed;return report;
@@ -363,6 +370,7 @@ public:
                !prepared->graph->prepareContinuity(*previous->graph,retiring,prepared->continuity,dormantRosterEdit,wireAddition,wireRemoval,runtimeRetime)){
                 report.fault=Fault::continuityUnavailable;return report;
             }
+            prepared->continuity.rackJoin=prepared->fx.rackJoin;
             if(runtimeRetime)prepareRuntimeRetime(prepared->continuity.retimeFrames);
             prepared->predecessor=previous->graph;
             prepared->adopted.store(false,std::memory_order_relaxed);
@@ -578,6 +586,7 @@ public:
                 // The installed external destinations cannot retain an
                 // APPLIED readback from a previous, now invalid input map.
                 snap->prepared->graph->invalidateAppliedExternalOutputs();
+                snap->prepared->graph->invalidateAppliedPhysicalSources();
                 clearOutputs();return false;
             }
             physical=virtualFrame.pointers.data();
@@ -592,8 +601,10 @@ public:
             // A real, current-epoch callback with a changed input count or
             // unsafe quantum must not retain last block's EXTERNAL LIVE
             // readback after every hardware buffer was silenced.
-            if(snap && snap->prepared)
+            if(snap && snap->prepared){
                 snap->prepared->graph->invalidateAppliedExternalOutputs();
+                snap->prepared->graph->invalidateAppliedPhysicalSources();
+            }
             clearOutputs();return false;
         }
         if(!snap->prepared->adopted.load(std::memory_order_acquire)){
@@ -648,6 +659,7 @@ public:
             // The approved GUI will report PENDING until a later successful
             // PCM callback re-publishes APPLIED on the same ChannelId graph.
             snap->prepared->graph->invalidateAppliedExternalOutputs();
+            snap->prepared->graph->invalidateAppliedPhysicalSources();
             clearOutputs();
         }
         if(ok&&renderedRevision)*renderedRevision=snap->graphRevision;
@@ -698,6 +710,13 @@ public:
                 return active.graph->setExternalOutput(id,left,right,outputCount);
             });
     }
+    // One accepted graph, all target validations before publication.
+    bool setExternalOutputs(std::uint64_t epoch,std::uint64_t revision,
+                            std::span<const InitialExternalTarget> targets,int outputCount) noexcept {
+        return publisher_.updateActiveControl(epoch,revision,[&](Prepared& active) noexcept{
+            return active.graph->setExternalOutputs(targets,outputCount);
+        });
+    }
     std::pair<int,int> externalOutput(std::uint64_t epoch,
                 std::uint64_t revision,ChannelId id) const noexcept {
         const auto* p=publisher_.controlPrepared(epoch,revision);
@@ -739,14 +758,17 @@ public:
     bool setPhysicalSource(std::uint64_t epoch,std::uint64_t revision,
                            ChannelId id,int inputL,int inputR,bool stereo,
                            std::uint64_t* ticket=nullptr) noexcept {
+        const DynamicSourcePatch patch{id,inputL,inputR,stereo};
+        return setPhysicalSources(epoch,revision,{&patch,1},ticket);
+    }
+    bool setPhysicalSources(std::uint64_t epoch,std::uint64_t revision,
+                            std::span<const DynamicSourcePatch> patches,
+                            std::uint64_t* ticket=nullptr) noexcept {
         return publisher_.updateActiveControl(epoch,revision,
             [&](Prepared& active) noexcept {
-                // An installed qualified virtual namespace must never accept
-                // an ordinal-only live switch. That would bypass DeviceKey
-                // and physical pin attestation. Recompile/publish the full
-                // detached map+graph on CONTROL instead.
-                if(active.inputMap)return false;
-                return active.graph->setPhysicalSource(id,inputL,inputR,stereo,ticket);
+                // A qualified virtual namespace needs DeviceKey attestation
+                // through the prepared map, never ordinal-only retargeting.
+                return !active.inputMap&&active.graph->setPhysicalSources(patches,ticket);
             });
     }
     bool setChannelMix(std::uint64_t epoch,std::uint64_t revision,

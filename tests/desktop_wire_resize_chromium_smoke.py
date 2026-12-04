@@ -136,6 +136,19 @@ def main():
             assert_pinned(page, "WIRE re-expanded")
             page.screenshot(path="wire-geometry-reexpanded.png")
 
+            # Changing a row above WIRE can move its jacks without changing
+            # their size. No explicit resize event is sent in this case.
+            route_row = page.locator('#tracks .strip[data-id="5"] .route-section')
+            _, before_row_change = center(src)
+            route_row.evaluate("""el=>{
+              el.style.setProperty('min-height',(el.offsetHeight+20)+'px','important');
+            }""")
+            _, after_row_change = center(src)
+            assert after_row_change > before_row_change + 10
+            assert_pinned(page, "routing row expanded")
+            route_row.evaluate("el=>el.style.removeProperty('min-height')")
+            assert_pinned(page, "routing row restored")
+
             # Exercise a real CSS zoom change without assuming a viewport origin.
             page.locator("html").evaluate("el=>el.style.zoom='1.10'")
             page.evaluate("()=>window.dispatchEvent(new Event('resize'))")

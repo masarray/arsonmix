@@ -3660,14 +3660,15 @@ function scheduleWireGeometryReflow(){
  });
 }
 // WebView2 can resize its child compositor one event AFTER the parent HWND.
-// Observe stable mixer boxes rather than polling or assuming old viewport width.
+// The header, routing row and FX rack can shift WIRE without resizing its
+// sockets or the outer strip. Observe their layout boxes as well.
 const wireGeometryObserver=typeof ResizeObserver==='function'?new ResizeObserver(scheduleWireGeometryReflow):null;
 const observedWireGeometry=new Set();
 function refreshWireGeometryTargets(){
  if(!wireGeometryObserver)return;
  const next=new Set([...['viewport','tracks','master','wireLayer'].map(id=>document.getElementById(id)),
   document.querySelector('.console-body'),
-  ...document.querySelectorAll('.strip .send-section,.strip .wire-pin,.strip .wire-arrow')].filter(Boolean));
+  ...document.querySelectorAll('.strip > .strip-identity-top,.strip > .route-section,.strip > .fx-section,.strip > .send-section,.strip .wire-pin,.strip .wire-arrow')].filter(Boolean));
  for(const el of observedWireGeometry)if(!next.has(el)){wireGeometryObserver.unobserve(el);observedWireGeometry.delete(el);}
  for(const el of next)if(!observedWireGeometry.has(el)){wireGeometryObserver.observe(el);observedWireGeometry.add(el);}
 }

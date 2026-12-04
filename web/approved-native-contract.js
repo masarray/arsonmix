@@ -73,6 +73,13 @@
     // Do not normalize those into a generic success/failure toast.
     if(/^EXTERNAL OUT:|^BUS OUTPUT:|^DMX:|^Secondary output requires|^MUTE hardware OUTPUT/i.test(raw))return raw;
     const failure=/\b(reject(?:ed|ion)?|fail(?:ed|ure)?|error|timed out|not applied|unavailable|invalid)\b|(?:^|[^A-Z0-9])(FAILED|ERROR|REJECTED|STALE|INVALID|TIMEOUT|MISSING|UNSUPPORTED|UNKNOWN|MISMATCH|CONFLICTING)(?:\b|_)/i.test(raw);
+    // Exact isolated-editor receipts are not interchangeable with generic
+    // navigation failures. This text has no audio or bypass authority.
+    if(raw.includes("VST3_EDITOR_FAILED"))return "FX editor failed · Check this insert";
+    if(raw.includes("VST3_NO_CUSTOM_EDITOR"))return "This plug-in has no custom editor";
+    if(raw.includes("VST3_INSERT_UNAVAILABLE"))return "FX instance unavailable · Reload this insert";
+    if(raw.includes("VST3_EDITOR_RECOVERING"))return "FX editor · Recovering this insert";
+    if(raw.includes("VST3_EDITOR_RETIRED_OR_RECOVERING"))return "FX editor request changed · Retry this insert";
     // Editor navigation cannot be reported as a successful FX edit.
     if(/\b(?:FX|VST3|plugin|effect|built-in)\b.*\beditor\b|\beditor\b.*\b(?:FX|VST3|plugin|effect|built-in)\b/i.test(raw)){
       if(failure||/\b(refresh|changed|expired|retry|close|finish|needs|could not|no native|does not|held|disconnected)\b/i.test(raw))
@@ -196,7 +203,9 @@
       typeof fx.catalogId === "string" && fx.catalogId.length > 0 &&
       (fx.name === undefined || typeof fx.name === "string") &&
       (fx.bypassed === undefined || isBool(fx.bypassed)) &&
-      (fx.runtimeFaulted === undefined || isBool(fx.runtimeFaulted));
+      (fx.runtimeFaulted === undefined || isBool(fx.runtimeFaulted)) &&
+      (fx.editorFaulted === undefined || isBool(fx.editorFaulted)) &&
+      (fx.runtimeRecovering === undefined || isBool(fx.runtimeRecovering));
     if (hasAcceptedGraph) {
       const tokens=[];
       for (const ch of g.channels) {
