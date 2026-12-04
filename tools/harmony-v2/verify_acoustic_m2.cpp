@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "../../engine/builtin_fx/harmony_v2/HarmonyLiveRenderer.h"
+#include "../../engine/builtin_fx/HarmonyCausalEnvelope.h"
 #include <iostream>
 #include <fstream>
 #include <vector>
@@ -57,27 +58,30 @@ static void oracle(){
         }
         mean/=delta.size();for(double z:delta)sum+=(z-mean)*(z-mean);return std::sqrt(sum/delta.size());
     };
-    double beforeSum=0,afterSum=0;
+    double beforeSum=0,afterSum=0,baselineSum=0,warpBefore=0,warpAfter=0,warpBaseline=0;
+    int improved=0,warpImproved=0;
     for(double f0:{90.,120.,180.})for(double pitch:{.75,1.5}){
         const auto src=tone(f0,1.),wet=tone(f0*pitch,pitch);
-        armix::harmony::CausalEnvelope env;env.prepare(rate,true);
-        auto out=wet;
-        for(std::size_t i=0;i<out.size();++i)out[i]=env.process(src[i],wet[i],true,float(f0),float(f0*pitch),1.f,1.f);
-        const double before=error(wet,f0*pitch,1.),after=error(out,f0*pitch,1.);
-        if(!std::isfinite(after)||env.accepted()==0||env.maxDb()>3.201f)throw std::runtime_error("oracle validity");
-        beforeSum+=before;afterSum+=after;
-        std::cout<<"oracle,"<<f0<<","<<pitch<<","<<before<<","<<after<<"\n";
-        for(float warp:{.70710678f,1.41421356f}){
-            env.prepare(rate,true);auto shifted=wet;
-            for(std::size_t i=0;i<shifted.size();++i)shifted[i]=env.process(src[i],wet[i],true,float(f0),float(f0*pitch),1.f,warp);
-            const double targetError=error(shifted,f0*pitch,warp),rawError=error(wet,f0*pitch,warp);
-            if(!std::isfinite(targetError)||shifted==out)throw std::runtime_error("formant control inactive");
-            std::cout<<"warp,"<<f0<<","<<pitch<<","<<warp<<","<<rawError<<","<<targetError<<"\n";
+        for(float warp:{1.f,.70710678f,1.41421356f}){
+            armix::harmony::CausalEnvelope baseline;baseline.prepare(rate,true);
+            HarmonicEnvelope env;env.prepare(rate);auto out=wet,old=wet;
+            for(std::size_t i=0;i<out.size();++i){
+                old[i]=baseline.process(src[i],wet[i],true,float(f0),float(f0*pitch),1.f,warp);
+                out[i]=env.process(src[i],wet[i],true,float(f0),float(f0*pitch),1.f,warp);
+            }
+            const double before=error(wet,f0*pitch,warp),previous=error(old,f0*pitch,warp),after=error(out,f0*pitch,warp);
+            if(!std::isfinite(after)||env.accepted()==0||env.maxDb()>3.201f)
+                throw std::runtime_error("harmonic oracle validity");
+            std::cout<<"m21,"<<f0<<","<<pitch<<","<<warp<<","<<before<<","<<previous<<","<<after<<"\n";
+            if(warp==1.f){beforeSum+=before;baselineSum+=previous;afterSum+=after;improved+=after<before;}
+            else {warpBefore+=before;warpBaseline+=previous;warpAfter+=after;warpImproved+=after<before;}
         }
     }
-    std::cout<<"oracle_aggregate,"<<beforeSum/6<<","<<afterSum/6<<"\n";
-    // A failed objective criterion is evidence, not a passing acoustic gate.
-    if(!(afterSum<beforeSum))throw std::runtime_error("neutral envelope did not improve aggregate spectral error");
+    std::cout<<"m21_neutral,"<<beforeSum/6<<","<<baselineSum/6<<","<<afterSum/6<<","<<improved<<"\n";
+    std::cout<<"m21_warp,"<<warpBefore/12<<","<<warpBaseline/12<<","<<warpAfter/12<<","<<warpImproved<<"\n";
+    if(improved!=6||afterSum>baselineSum||warpImproved!=12||warpAfter>=warpBaseline)
+        throw std::runtime_error("M2.1 harmonic envelope objective gate");
+
 }
 int main(int argc,char** argv){
     try{

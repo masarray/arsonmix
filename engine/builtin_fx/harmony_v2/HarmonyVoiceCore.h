@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include "../HarmonyPitchSynchronous.h"
-#include "../HarmonyCausalEnvelope.h"
+#include "HarmonyHarmonicEnvelope.h"
 #include "HarmonyAcousticWet.h"
 #include "HarmonyScalePlan.h"
 #include "HarmonyMode.h"
@@ -102,7 +102,7 @@ public:
         highState_.fill(0.f);
         hp_={};lp_={};envelopeRunning_.fill(false);pitchHistory_.fill(0.f);
         hpG_=lpG_=hpBlend_=0.f;
-        if(rate_>0.){for(auto& env:envelope_)env.prepare(rate_,true);stereo_.prepare(rate_);}
+        if(rate_>0.){for(auto& env:envelope_)env.prepare(rate_);stereo_.prepare(rate_);}
         wet_ = drive_ = width_ = lower_ = 0.f;
         upper_ = gain_ = 1.f;
         voice_.reset();
@@ -295,7 +295,7 @@ private:
 
     armix::harmony::PitchSynchronousVoice<capacity,3> voice_;
     HarmonyMeter meter_;
-    std::array<armix::harmony::CausalEnvelope,3> envelope_{};
+    std::array<HarmonicEnvelope,3> envelope_{};
     std::array<bool,3> envelopeRunning_{};
     std::array<float,capacity/32> pitchHistory_{};
     std::array<AcousticFilter,2> hp_{},lp_{};
