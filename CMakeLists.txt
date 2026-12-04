@@ -435,7 +435,21 @@ if(ARMIX_SONKU_NATIVE_GUI_PILOT)
       "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_button_skin.svg"
       "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_knob_gold_clean.png"
       "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_button_skin_clean.svg"
-      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_v12_knob.png")
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/sonku_v12_knob.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/graphite.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/room.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/rotary.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/flagship-v2/slider.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/transport_idle.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/transport_hover.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/transport_pressed.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/transport_selected.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/transport_disabled.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/compact_idle.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/compact_hover.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/compact_pressed.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/compact_selected.png"
+      "${CMAKE_CURRENT_SOURCE_DIR}/assets/fx/sonku-native/photo-v6/compact_disabled.png")
 endif()
 juce_add_binary_data(ARMixAssets SOURCES
     ${ARMIX_SONKU_NATIVE_ARTWORK}

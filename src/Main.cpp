@@ -6015,8 +6015,10 @@ private:
             ack->setProperty("ok",ok);
             ack->setProperty("reason",reason);
             ack->setProperty("renderer","JUCE_SVG_PNG");
+            const auto skin=armix::ui::sonkuFlagshipV2Enabled()?"FLAGSHIP_V2":"V12";
+            ack->setProperty("skin",skin);
             diagnostics_.record(ok?"SONKU_NATIVE_EDITOR_PRESENTED":"SONKU_NATIVE_EDITOR_REJECTED",
-                juce::String("renderer=JUCE_SVG_PNG instance=")+instance+" request="+req.request+" reason="+juce::String(reason));
+                juce::String("renderer=JUCE_SVG_PNG skin=")+skin+" instance="+instance+" request="+req.request+" reason="+juce::String(reason));
             if(browser_.loaded)browser_.emitEventIfBrowserIsVisible("arMixSonKuNativeOpen",juce::var(ack.release()));
         };
         if(!sonkuNativeGuiEnabled())return receipt(false,"NATIVE_DISABLED");

@@ -196,3 +196,36 @@ for i in range(5):
     assert y+4+40<=518
     if i<4: assert y+4+40<=y+58-14
 print("V12 full thumb containment and asset readiness source guard PASS")
+
+
+# Flagship V2 opt-in: independently embedded raster assets; design preview is never a runtime texture.
+import json
+v2=json.loads((art/"flagship-v2/layout.json").read_text())
+skin=(ROOT/"src/SonKuFlagshipV2Skin.h").read_text()
+cm=(ROOT/"CMakeLists.txt").read_text()
+for asset in v2["assets"]:
+    filename=asset["file"]
+    data=(art/"flagship-v2"/filename).read_bytes()
+    assert hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()==asset["gitBlob"],filename
+    assert struct.unpack(">II",data[16:24])==(asset["width"],asset["height"]),filename
+    if filename.startswith("preview-"):
+        assert "flagship-v2/"+filename not in cm
+    else:
+        assert "flagship-v2/"+filename in cm
+        assert filename.replace(".","_") in skin+h
+for kind,width in (("transport",752),("compact",354)):
+    for state in ("idle","hover","pressed","selected","disabled"):
+        filename=kind+"_"+state+".png"
+        data=(art/"photo-v6"/filename).read_bytes()
+        assert data[:8]==b"\x89PNG\r\n\x1a\n"
+        assert struct.unpack(">IIBB",data[16:26])==(width,156,8,6)
+        assert "photo-v6/"+filename in cm and filename.replace(".","_") in skin
+assert 'ARSONMIX_SONKU_FLAGSHIP_V2","0")=="1"' in skin
+assert "width=900,height=537" in skin
+assert "stage_.setBounds(20,76,540,304)" in h
+assert "shadowPadding(h)" in h and "sourceEnd=64" in skin
+assert 'ack->setProperty("skin",skin)' in main
+assert 'flagship_->drawKey' in h and 'flagship_->drawRotary' in h and 'flagship_->drawFader' in h
+assert "preview-large" not in h+skin and "preview-small" not in h+skin
+assert "queueSettings(" not in skin and "WebBrowserComponent" not in skin
+print("Flagship V2 artwork, geometry and skin selection source contract PASS (not runtime qualification)")

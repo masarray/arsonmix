@@ -31,6 +31,9 @@ inline bool sonkuSettingsEqual(const juce::var& a,const juce::var& b){
     const auto* x=a.getDynamicObject();const auto* y=b.getDynamicObject();
     return x&&y&&x->getProperties()==y->getProperties();
 }
+} // namespace armix::ui
+#include "SonKuFlagshipV2Skin.h"
+namespace armix::ui {
 struct SonKuNativeViewState {
     juce::var settings, context;
     juce::String channel, applied, inFlight;
@@ -40,7 +43,7 @@ struct SonKuNativeViewState {
 
 class SonKuNativeStage final : public juce::Component {
 public:
-    SonKuNativeStage() : room_(sonkuArtwork("sonku_v12_room_3d_png")),
+    SonKuNativeStage() : room_(sonkuArtwork(sonkuFlagshipV2Enabled()?"room_png":"sonku_v12_room_3d_png")),
         speaker_(sonkuArtwork("sonku_v12_speaker_approved_png")),
         listener_(sonkuArtwork("sonku_v12_listener_preview_png")) {
         setOpaque(true);setWantsKeyboardFocus(true);setTitle("Binaural speaker field");
@@ -151,6 +154,8 @@ private:
 class SonKuNativeLook final : public juce::LookAndFeel_V4 {
 public:
     SonKuNativeLook() {
+        if(sonkuFlagshipV2Enabled())flagship_=std::make_unique<SonKuFlagshipV2Skin>();
+        if(!flagship_){
         // The original SonKu WebView V12 artwork is the visual authority.
         // No Guitar FX substitution, screenshot crop or generated gold cap.
         cap_=sonkuArtwork("sonku_v12_knob_png").createCopy();
@@ -244,6 +249,7 @@ public:
             g.setColour(sonkuColour(0x30454e).withAlpha(.88f));
             for(const auto& tick:tickGeometry_)g.drawLine(tick[0]*.75f,tick[1]*.75f,tick[2]*.75f,tick[3]*.75f,2.1f);
         }
+        }
         setColour(juce::TextButton::textColourOffId,sonkuColour(0xc6cdca));
         setColour(juce::TextButton::textColourOnId,sonkuColour(0xe7c49a));
         setColour(juce::ComboBox::backgroundColourId,sonkuColour(0x151b19));
@@ -254,7 +260,7 @@ public:
         setColour(juce::PopupMenu::highlightedBackgroundColourId,sonkuColour(0x354349));
         setColour(juce::PopupMenu::highlightedTextColourId,sonkuColour(0xe7d1ae));
     }
-    bool ready()const noexcept{return cap_.isValid()&&thumb_.isValid()&&dialBase_.isValid()&&keys_[0][0].isValid()&&keys_[3][3].isValid();}
+    bool ready()const noexcept{if(flagship_)return flagship_->ready();return cap_.isValid()&&thumb_.isValid()&&dialBase_.isValid()&&keys_[0][0].isValid()&&keys_[3][3].isValid();}
     void drawButtonBackground(juce::Graphics& g,juce::Button& b,const juce::Colour&,
                               bool hover,bool down) override {
         if(b.getComponentID()=="sonku.power"||b.getComponentID()=="sonku.close"){
@@ -273,6 +279,7 @@ public:
                 g.drawLine(cx+4.5f,cy-4.5f,cx-4.5f,cy+4.5f,1.7f);}
             return;
         }
+        if(flagship_&&SonKuFlagshipV2Skin::keyRow(b)>=0){flagship_->drawKey(g,b,hover,down);return;}
         const int row=metalKeyRow(b);
         if(row>=0){
             const int state=!b.isEnabled()?4:down?2:b.getToggleState()?3:hover?1:0;
@@ -290,6 +297,7 @@ public:
         g.fillRoundedRectangle(r,4);g.setColour(sonkuColour(0x141916));g.drawRoundedRectangle(r,4,1);
     }
     void drawButtonText(juce::Graphics& g,juce::TextButton& b,bool hover,bool down) override {
+        if(flagship_&&SonKuFlagshipV2Skin::keyRow(b)>=0){flagship_->drawKeyText(g,b);return;}
         const int row=metalKeyRow(b);
         if(b.getComponentID()=="sonku.power"||b.getComponentID()=="sonku.close")return;
         if(row<0){juce::LookAndFeel_V4::drawButtonText(g,b,hover,down);return;}
@@ -329,6 +337,7 @@ public:
     }
     void drawRotarySlider(juce::Graphics& g,int x,int y,int w,int h,float pos,
                           float start,float end,juce::Slider& slider) override {
+        if(flagship_){flagship_->drawRotary(g,x,y,w,h,pos,start,end,slider);return;}
         const float cx=x+w*.5f,cy=y+h*.5f;
         const float dial=juce::jmin(float(w),float(h));
         const float size=dial*75.f/70.f,scale=size/100.f;
@@ -359,11 +368,16 @@ public:
                           float,float,juce::Slider::SliderStyle,juce::Slider& slider) override {
         if(slider.getProperties().contains("sonkuVisualPosition"))
             pos=static_cast<float>(static_cast<double>(slider.getProperties()["sonkuVisualPosition"]));
+        if(flagship_){flagship_->drawFader(g,x,y,w,h,pos,slider);return;}
         const auto cy=y+h*.5f;
         g.setColour(sonkuColour(0x0e1511));g.fillRoundedRectangle(static_cast<float>(x),cy-3,static_cast<float>(w),6,2);
         if(thumb_.isValid())g.drawImage(thumb_,{pos-9,cy-20,18,40},juce::RectanglePlacement::stretchToFit);
     }
+    int getSliderThumbRadius(juce::Slider& slider) override {
+        return flagship_&&slider.getSliderStyle()==juce::Slider::LinearHorizontal?7:juce::LookAndFeel_V4::getSliderThumbRadius(slider);
+    }
 private:
+    std::unique_ptr<SonKuFlagshipV2Skin> flagship_;
     static int metalKeyRow(const juce::Button& b) noexcept {
         if(b.getWidth()==151&&b.getHeight()==35)return 0;
         if(b.getWidth()==69&&b.getHeight()==29)return 1;
@@ -405,11 +419,13 @@ public:
     using Submit=std::function<bool(const juce::String&,const juce::var&,const juce::var&,bool)>;
     using Power=std::function<void(bool)>;
     static constexpr int designWidth=898,designHeight=535;
+    static int logicalWidth(){return sonkuFlagshipV2Enabled()?SonKuFlagshipV2Geometry::width:designWidth;}
+    static int logicalHeight(){return sonkuFlagshipV2Enabled()?SonKuFlagshipV2Geometry::height:designHeight;}
     SonKuNativeFaceplate(Read read,Submit submit,Power power,std::function<void()> close,
                         std::function<void(bool)> sizeMode)
         : read_(std::move(read)),submit_(std::move(submit)),power_(std::move(power)) {
         setOpaque(true);setLookAndFeel(&look_);
-        setSize(designWidth,designHeight);
+        setSize(logicalWidth(),logicalHeight());
         addAndMakeVisible(stage_);
         stage_.onAzimuth=[this](double a){edit("startAzimuthDegrees",a,true);};
         auto button=[&](juce::TextButton& b,const char* title,std::function<void()> action) {
@@ -423,9 +439,11 @@ public:
         powerButton_.setTitle("Effect power");closeButton_.setTitle("Close editor");
         button(small_,"SMALL",[sizeMode]{if(sizeMode)sizeMode(true);});
         button(large_,"LARGE",[sizeMode]{if(sizeMode)sizeMode(false);});
+        motion_.setComponentID("sonku.motion");direction_.setComponentID("sonku.direction");
+        small_.setComponentID("sonku.size");large_.setComponentID("sonku.size");
         setSmallMode(false);
         constexpr const char* roomNames[]={"OFF","SQUARE","CHAMBER","LARGE"};
-        for(int i=0;i<4;++i)button(rooms_[i],roomNames[i],[this,i]{edit("spacePreset",i);});
+        for(int i=0;i<4;++i){button(rooms_[i],roomNames[i],[this,i]{edit("spacePreset",i);});rooms_[i].setComponentID("sonku.room");}
         preset_.addItem("CUSTOM - MANUAL",1);
         const char* presets[]={"ORBIT STAGE - DEFAULT","SIGNATURE - IMMERSIVE","LARGE STUDIO - LIVE",
                                "CINEMA - GRAND STAGE","VENUE - MEGA SPACE","LIVE ORBIT - SOUND SYSTEM"};
@@ -468,10 +486,14 @@ public:
         label(screenState_,"UNAVAILABLE",juce::Justification::centredLeft,9,false);
         label(space_,"SPACE",juce::Justification::centredLeft,12,false);
         label(roomSize_,"--",juce::Justification::centred,12,true);
+        if(sonkuFlagshipV2Enabled()){
+            for(auto& value:values_){value.setColour(juce::Label::backgroundColourId,sonkuColour(0x101719));value.setColour(juce::Label::textColourId,sonkuColour(0xeac58f));}
+            roomSize_.setColour(juce::Label::backgroundColourId,sonkuColour(0x101719));
+        }
         buildChassis();resized();
     }
     ~SonKuNativeFaceplate() override {stopTimer();setLookAndFeel(nullptr);}
-    bool ready() const {return look_.ready()&&stage_.ready()&&chassis_.isValid()&&chassisArtworkReady_&&fastenerReady_;}
+    bool ready() const {return look_.ready()&&stage_.ready()&&chassis_.isValid()&&(sonkuFlagshipV2Enabled()?chassisArtworkReady_:chassisArtworkReady_&&fastenerReady_);}
     void setSmallMode(bool compactMode){
         small_.setToggleState(compactMode,juce::dontSendNotification);
         large_.setToggleState(!compactMode,juce::dontSendNotification);
@@ -486,6 +508,7 @@ public:
         running_=false;lastTick_=0;lastRead_=0;observedAt_=0;state_={};resetPresentation();
     }
     void resized() override {
+        if(sonkuFlagshipV2Enabled()){layoutFlagship();return;}
         stage_.setBounds(20,77,534,301);
         preset_.setBounds(172,7,193,24);status_.setBounds(375,7,230,24);
         channel_.setBounds(608,7,113,24);
@@ -509,7 +532,8 @@ public:
     void paint(juce::Graphics& g) override {
         g.drawImageAt(chassis_,0,0);
         g.setColour(state_.valid&&state_.powered?sonkuColour(0x8ad9d3):sonkuColour(0x61686b));
-        g.fillEllipse(440.f,54.f,6.f,6.f);
+        if(sonkuFlagshipV2Enabled())g.fillEllipse(444.f,56.f,6.f,6.f);
+        else g.fillEllipse(440.f,54.f,6.f,6.f);
     }
 private:
     void label(juce::Label& l,const juce::String& text,juce::Justification align,float size,bool gold) {
@@ -517,7 +541,48 @@ private:
         l.setColour(juce::Label::textColourId,sonkuColour(gold?0xe4c298:0xc8cfca));
         l.setInterceptsMouseClicks(false,false);addAndMakeVisible(l);
     }
+    void layoutFlagship(){
+        const auto key=[](juce::Button& b,int x,int y,int w,int h){b.setBounds(x,y,w,h+SonKuFlagshipV2Geometry::shadowPadding(h));};
+        stage_.setBounds(20,76,540,304);
+        preset_.setBounds(242,8,228,26);status_.setBounds(474,8,132,26);channel_.setBounds(608,8,94,26);
+        key(small_,704,6,56,30);key(large_,760,6,56,30);
+        powerButton_.setBounds(823,8,26,26);closeButton_.setBounds(856,8,27,26);
+        az_.setBounds(367,48,69,22);screenState_.setBounds(455,48,105,22);
+        key(motion_,577,75,151,35);key(direction_,731,75,151,35);
+        space_.setBounds(590,128,120,26);roomSize_.setBounds(766,130,104,24);
+        for(int i=0;i<4;++i)key(rooms_[i],587+72*i,162,70,31);
+        for(int i=0;i<4;++i){const int cx=SonKuFlagshipV2Geometry::rotaryX(i);
+            labels_[i].setBounds(cx-65,389,130,18);sliders_[i].setBounds(cx-42,407,84,84);values_[i].setBounds(cx-41,493,82,24);}
+        int row=0;
+        for(int i=4;i<9;++i){
+            const bool visible=!state_.valid||(i!=5&&i!=6)||(has(state_.settings,keys_[i])&&(i!=6||sonkuNumber(state_.settings,"renderMode")>=7));
+            labels_[i].setVisible(visible);values_[i].setVisible(visible);sliders_[i].setVisible(visible);
+            if(!visible)continue;
+            const int y=SonKuFlagshipV2Geometry::faderY(row++);
+            labels_[i].setBounds(590,y,208,20);values_[i].setBounds(800,y,70,20);
+            sliders_[i].setBounds(590,y+20,280,30);
+        }
+    }
+    void buildFlagshipChassis(){
+        chassis_=juce::Image(juce::Image::RGB,900,537,true);juce::Graphics g(chassis_);
+        g.fillAll(sonkuColour(0x25292a));
+        const auto metal=sonkuArtwork("graphite_png");chassisArtworkReady_=metal.isValid();
+        if(metal.isValid())g.drawImage(metal,{0.f,0.f,900.f,537.f},juce::RectanglePlacement::stretchToFit);
+        g.setColour(sonkuColour(0x171b1d).withAlpha(.80f));g.fillRect(0,0,900,43);
+        g.setColour(sonkuColour(0x535b5c));g.drawRect(0,0,900,537,1);
+        g.setColour(sonkuColour(0xe6e3dd));g.setFont(juce::FontOptions(17.f,juce::Font::bold));
+        g.drawText("ArSonMix   8D-SonKu",17,6,220,30,juce::Justification::centredLeft);
+        g.setFont(juce::FontOptions(10.f));g.setColour(sonkuColour(0xa9adb0));
+        g.drawText("BINAURAL SPATIAL FIELD",20,48,280,22,juce::Justification::centredLeft);
+        g.drawText("MOTION CONTROL",577,48,200,22,juce::Justification::centredLeft);
+        g.setColour(sonkuColour(0x101719));g.fillRoundedRectangle(17.f,73.f,546.f,310.f,5.f);
+        g.setColour(sonkuColour(0x535b5c));g.drawRoundedRectangle(17.f,73.f,546.f,310.f,5.f,1.f);
+        g.setColour(sonkuColour(0x101719).withAlpha(.62f));g.fillRoundedRectangle(578.f,123.f,304.f,400.f,5.f);
+        g.setColour(sonkuColour(0x535b5c));g.drawRoundedRectangle(578.f,123.f,304.f,400.f,5.f,1.f);
+        // The V2 artwork has no V12 decorative fasteners; no synthetic metal surfaces.
+    }
     void buildChassis(){
+        if(sonkuFlagshipV2Enabled()){buildFlagshipChassis();return;}
         chassis_=juce::Image(juce::Image::RGB,898,535,true);juce::Graphics g(chassis_);
         g.fillAll(sonkuColour(0x313431));
         auto metal=sonkuArtwork("sonku_v12_brushed_graphite_jpg");
@@ -739,7 +804,7 @@ private:
         powerButton_.setToggleState(state_.powered,juce::dontSendNotification);
         const juce::String screenText=!state_.valid?"UNAVAILABLE":!state_.powered?"BYPASSED":
             bool(state_.settings.getProperty("moving",false))?"ORBIT ACTIVE":"STATIC";
-        if(screenState_.getText()!=screenText){screenState_.setText(screenText,juce::dontSendNotification);repaint(438,52,10,10);}
+        if(screenState_.getText()!=screenText){screenState_.setText(screenText,juce::dontSendNotification);repaint(sonkuFlagshipV2Enabled()?442:438,52,12,12);}
         powerButton_.setEnabled(editable&&!state_.rackOff);
         motion_.setEnabled(editable);direction_.setEnabled(editable);
         const bool factoryAvailable=has(s,"sceneVoicing")&&mode==9;
@@ -781,6 +846,7 @@ private:
                 visualActive_[i]=true;visualMoving_=true;
             }
         }
+        if(sonkuFlagshipV2Enabled())layoutFlagship();
         visualInitialized_=state_.valid;
     }
     void animateReadback(double dt){
@@ -874,13 +940,13 @@ class SonKuNativeWindow final : public juce::DocumentWindow {
 public:
     SonKuNativeWindow(juce::Component& mixer,SonKuNativeFaceplate::Read read,
                       SonKuNativeFaceplate::Submit submit,SonKuNativeFaceplate::Power power)
-        : juce::DocumentWindow("8D-SonKu - JUCE SVG/PNG",sonkuColour(0x292d2a),0),mixer_(mixer) {
+        : juce::DocumentWindow(sonkuFlagshipV2Enabled()?"8D-SonKu - Flagship V2 JUCE":"8D-SonKu - JUCE SVG/PNG",sonkuColour(0x292d2a),0),mixer_(mixer) {
         setUsingNativeTitleBar(false);setTitleBarHeight(0);setResizable(false,false);
         auto content=std::make_unique<ScaledContent>(std::move(read),std::move(submit),std::move(power),
             [this]{closeButtonPressed();},[this](bool compactMode){setSizeMode(compactMode);});
         editor_=&content->editor;
         setContentOwned(content.release(),true);
-        centreWithSize(SonKuNativeFaceplate::designWidth,SonKuNativeFaceplate::designHeight);
+        centreWithSize(SonKuNativeFaceplate::logicalWidth(),SonKuNativeFaceplate::logicalHeight());
         addMouseListener(this,true);
     }
     ~SonKuNativeWindow() override {removeMouseListener(this);if(editor_)editor_->deactivate();clearContentComponent();editor_=nullptr;}
@@ -900,7 +966,7 @@ public:
     }
     void mouseDown(const juce::MouseEvent& e) override {
         const auto p=e.getEventRelativeTo(editor_).position;
-        dragWindow_=p.y>=0&&p.y<37&&p.x>=0&&p.x<172&&e.mods.isLeftButtonDown();
+        dragWindow_=p.y>=0&&p.y<(sonkuFlagshipV2Enabled()?43:37)&&p.x>=0&&p.x<(sonkuFlagshipV2Enabled()?242:172)&&e.mods.isLeftButtonDown();
         if(dragWindow_)dragger_.startDraggingComponent(this,e);
     }
     void mouseDrag(const juce::MouseEvent& e) override {
@@ -917,12 +983,12 @@ private:
                       std::function<void(bool)> sizeMode)
             : editor(std::move(read),std::move(submit),std::move(power),std::move(close),std::move(sizeMode)) {
             setOpaque(true);addAndMakeVisible(editor);
-            setSize(SonKuNativeFaceplate::designWidth,SonKuNativeFaceplate::designHeight);
+            setSize(SonKuNativeFaceplate::logicalWidth(),SonKuNativeFaceplate::logicalHeight());
         }
         void paint(juce::Graphics& g) override {g.fillAll(sonkuColour(0x292d2a));}
         void resized() override {
-            const auto scale=juce::jmin(getWidth()/static_cast<float>(SonKuNativeFaceplate::designWidth),
-                getHeight()/static_cast<float>(SonKuNativeFaceplate::designHeight));
+            const auto scale=juce::jmin(getWidth()/static_cast<float>(SonKuNativeFaceplate::logicalWidth()),
+                getHeight()/static_cast<float>(SonKuNativeFaceplate::logicalHeight()));
             if(scale>0.f)editor.setTransform(juce::AffineTransform::scale(scale));
         }
         SonKuNativeFaceplate editor;
@@ -937,11 +1003,11 @@ private:
         const auto scale=smallMode_?.8f:1.f;
         auto fit=scale;
         if(display){const auto area=display->userArea;
-            fit=juce::jmin(fit,juce::jmin(area.getWidth()/static_cast<float>(SonKuNativeFaceplate::designWidth),
-                area.getHeight()/static_cast<float>(SonKuNativeFaceplate::designHeight)));}
+            fit=juce::jmin(fit,juce::jmin(area.getWidth()/static_cast<float>(SonKuNativeFaceplate::logicalWidth()),
+                area.getHeight()/static_cast<float>(SonKuNativeFaceplate::logicalHeight())));}
         if(fit<=0.f)return;
-        const int w=juce::jmax(1,static_cast<int>(std::floor(SonKuNativeFaceplate::designWidth*fit)));
-        const int h=juce::jmax(1,static_cast<int>(std::floor(SonKuNativeFaceplate::designHeight*fit)));
+        const int w=juce::jmax(1,static_cast<int>(std::floor(SonKuNativeFaceplate::logicalWidth()*fit)));
+        const int h=juce::jmax(1,(sonkuFlagshipV2Enabled()?juce::roundToInt(SonKuNativeFaceplate::logicalHeight()*fit):static_cast<int>(std::floor(SonKuNativeFaceplate::logicalHeight()*fit))));
         if(getContentComponent()->getWidth()!=w||getContentComponent()->getHeight()!=h)
             setContentComponentSize(w,h);
         if(display&&everPresented_){const auto area=display->userArea;
