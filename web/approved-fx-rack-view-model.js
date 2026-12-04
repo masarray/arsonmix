@@ -24,8 +24,10 @@
          typeof insert.bypassed!=="boolean")return null;
       // Runtime health is independent of the user's saved BYPASS preference.
       if(insert.runtimeFaulted!==undefined&&typeof insert.runtimeFaulted!=="boolean")return null;
-      const faulted=insert.runtimeFaulted===true;
-      const effective=enabled&&globalEnabled&&!insert.bypassed&&!faulted;
+      const dspFaulted=insert.runtimeFaulted===true;
+      const editorFaulted=insert.editorFaulted===true;
+      const faulted=dspFaulted||editorFaulted;
+      const effective=enabled&&globalEnabled&&!insert.bypassed&&!dspFaulted;
       const action=insert.bypassed?"Enable":"Bypass";
       const latencyTitle=insert.latencyChanged===true?
         "Plugin delay changed · aligned dry signal retained; reload the plugin before using its new delay":
@@ -33,7 +35,8 @@
           "Plugin delay: "+insert.latencySamples+" samples · compensated":null;
       slots.push({
         index,insertId:insert.id,bypassed:insert.bypassed,effective,faulted,
-        faultTitle:faulted?"FX ERROR · isolated processor unavailable; remove or replace this insert":null,
+        faultTitle:dspFaulted?"FX ERROR · isolated processor unavailable; remove or replace this insert":
+          editorFaulted?"FX EDITOR ERROR · audio processing remains independent":null,
         latencyTitle,
         pressed:String(effective),
         title:action+" only insert "+(index+1)+

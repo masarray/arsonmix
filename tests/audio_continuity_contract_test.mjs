@@ -1399,7 +1399,10 @@ test('isolated worker restart circuit and UI fault evidence stay owner-local',()
  assert.match(recovery,/!recoveryBudget_\.tryLaunch\(\)/);
  assert.match(proxy,/latencyFromCheckpoint_&&!recoveryBudget_\.tryLaunch\(\)/);
  const lab=read('src/LiveDryRoutingLab.h');
- assert.match(lab,/runtimeFaulted\|\|isolated->runtimeUnavailableForControl\(\)/);
+ assert.doesNotMatch(lab,/runtimeFaulted\|\|isolated->runtimeUnavailableForControl\(\)/);
+ assert.match(lab,/runtimeFaulted\|\|fault==Fault::workerFailure\|\|fault==Fault::invalidPcm\|\|exhausted/);
+ assert.match(lab,/"runtimeRecovering",isolated->runtimeUnavailableForControl\(\)&&!runtimeFaulted/);
+ assert.match(lab,/"editorFaulted",isolated->editorFaultedForControl\(\)/);
  assert.match(lab,/workerRecoveryExhausted/);
  assert.doesNotMatch(recovery,/setOutputMuted|setMonitorEnabled|Thread::sleep/);
 });

@@ -4918,6 +4918,7 @@ public:
                     item->setProperty("workerFault",static_cast<int>(fault));
                     item->setProperty("workerRecoveryExhausted",exhausted);
                     item->setProperty("runtimeRecovering",isolated->runtimeUnavailableForControl()&&!runtimeFaulted);
+                    item->setProperty("editorFaulted",isolated->editorFaultedForControl());
                 }
 #endif
                 item->setProperty("runtimeFaulted",runtimeFaulted);

@@ -65,6 +65,11 @@ struct RuntimeFxMailbox final {
     std::array<Slot,2> slots{};
     // Worker-only cursor; bounded chronological dispatch when both slots are queued.
     std::size_t workerCursor=0;
+    // AUDIO requests only after its timeline loses an input. DSP acknowledges
+    // at a block boundary; only then may AUDIO reclaim slots. No vendor
+    // reset, lifecycle call, second instance or shared mutable cursor.
+    enum Resync : std::uint32_t { synchronized, parkRequested, parked, resyncFailed };
+    std::atomic<std::uint32_t> resync{synchronized},resyncEpoch{0};
     // Sticky worker-owned revocation: changed vendor PDC cannot publish wet PCM.
     std::atomic<std::uint32_t> latencyChanged{0};
     // CONTROL supervisor or exiting worker revokes this exact generation
@@ -79,6 +84,15 @@ struct RuntimeFxMailbox final {
     // the parent PCM buffers. No exception crosses this process boundary.
     template<class Process>
     bool tryProcess(Process&& process) noexcept {
+        const auto phase=resync.load(std::memory_order_acquire);
+        if(phase!=synchronized){
+            if(phase==parkRequested){
+                workerCursor=0;
+                auto expected=static_cast<std::uint32_t>(parkRequested);
+                (void)resync.compare_exchange_strong(expected,parked,std::memory_order_release,std::memory_order_relaxed);
+            }
+            return false; // no slot access until AUDIO releases the fence
+        }
         // Producer uses sequence parity for every policy. Never skip the
         // expected slot: the worker could be preempted between two probes.
         {
@@ -168,6 +182,33 @@ public:
         fault_.store(Fault::none,std::memory_order_release);
         return true;
     }
+    // AUDIO or exclusive detached render owner only. A returned DSP block
+    // proves the worker is no longer touching these slots. Failed/nonfinite
+    // vendor output is NOT reclassified as a harmless transport gap.
+    bool resumeParkedTimeline() noexcept {
+        if(invalid_||fault()!=Fault::missedDeadline||mailbox_->revoked()||
+           mailbox_->resync.load(std::memory_order_acquire)!=Mailbox::parked)return false;
+        for(auto& slot:mailbox_->slots){
+            const auto state=slot.state.load(std::memory_order_acquire);
+            Fault failure=Fault::none;
+            if(state==Mailbox::failed||state==Mailbox::processing)failure=Fault::workerFailure;
+            else if(state==Mailbox::ready&&(slot.frames!=frames_||
+                    !armix::rt::finiteStereo(slot.left.data(),slot.right.data(),static_cast<int>(frames_))))
+                failure=Fault::invalidPcm;
+            if(failure!=Fault::none){
+                fault_.store(failure,std::memory_order_release);
+                mailbox_->resync.store(Mailbox::resyncFailed,std::memory_order_release);
+                return false;
+            }
+        }
+        for(auto& slot:mailbox_->slots)slot.state.store(Mailbox::free,std::memory_order_relaxed);
+        sequence_=1;warmupRemaining_=warmupBlocks();
+        // Keep the private dry PDC timeline and plugin state. Missing input
+        // cannot be reconstructed; discard old wet and refill declared delay.
+        fault_.store(Fault::none,std::memory_order_release);
+        mailbox_->resync.store(Mailbox::synchronized,std::memory_order_release);
+        return true;
+    }
     // AUDIO only. Retire the old wet timeline and refill dry history with
     // fresh input after an unsupported callback period. Never expose stale PCM.
     bool interruptTimeline() noexcept {
@@ -183,6 +224,7 @@ public:
             std::fill_n(left,frames,0.f);std::fill_n(right,frames,0.f);
             return {Result::reprepareRequired,false};
         }
+        (void)resumeParkedTimeline();
         auto* currentL=dry_?dry_.get()+2u*historyIndex_*frames_:nullptr;
         auto* previousL=dry_?dry_.get()+2u*(historyIndex_^1u)*frames_:nullptr;
         if(currentL){
@@ -266,8 +308,12 @@ public:
             if(wake_&&wakeContext_)wake_(wakeContext_);
             break;
         }
-        if(preserve&&fault()==Fault::none&&!submitted)
+        if(preserve&&fault()==Fault::none&&!submitted){
             fault_.store(Fault::missedDeadline,std::memory_order_release);
+            mailbox_->resyncEpoch.fetch_add(1,std::memory_order_relaxed);
+            mailbox_->resync.store(Mailbox::parkRequested,std::memory_order_release);
+            if(wake_&&wakeContext_)wake_(wakeContext_);
+        }
         // Submit undelayed input to the worker first. Maintain a separate
         // chronological dry timeline in the parent even while wet is healthy
         // or the worker is dead. Previous block + vendor delay == total PDC.

@@ -33,6 +33,7 @@ public:
             // Deliberately nonreturning/crashing vendor code inside real DLL.
             if(b.getSample(0,0)==.9375f)for(;;)std::this_thread::sleep_for(std::chrono::seconds(1));
             if(b.getSample(0,0)==-.9375f)std::_Exit(79);
+            if(b.getSample(0,0)==.8125f)std::this_thread::sleep_for(std::chrono::milliseconds(80));
         }
         const auto gain=gain_->get();
         // Test-only mode switch using the existing persisted gain parameter.

@@ -1279,7 +1279,7 @@ public:
         sessionLifecycleShuttingDown_=true;
         engine_.cancelDeferredRetirement();pendingRetirementControl_.reset();
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-        pendingRuntimeInsert_.reset();pendingRuntimeEditor_.reset();pendingRuntimeSave_.reset();
+        pendingRuntimeInsert_.reset();pendingRuntimeEditors_.clear();pendingRuntimeSave_.reset();
         pendingRuntimeRackCapture_.reset();
 #endif
         midiPollTimer_.stopTimer();
@@ -1716,7 +1716,7 @@ private:
         std::uint64_t epoch=0;
         armix::mixer::LiveChannelFxGraph::InstanceLease owner;
     };
-    std::optional<PendingRuntimeEditor> pendingRuntimeEditor_;
+    std::vector<PendingRuntimeEditor> pendingRuntimeEditors_; // CONTROL, one request per exact owner
     struct PendingRuntimeSave {
         juce::File file;
         std::uint64_t epoch=0,revision=0,graphRevision=0;
@@ -4839,18 +4839,24 @@ private:
                     receipt->accepted,juce::String(receipt->error?receipt->error:"RUNTIME_VST3_REJECTED"));
             }
         }
-        if(pendingRuntimeEditor_){
-            auto& job=*pendingRuntimeEditor_;
-            auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(job.owner->processor.get());
-            const bool current=!busy&&isolated&&engine_.retainsRoutedFxEditor(job.epoch,job.owner);
+        for(auto i=pendingRuntimeEditors_.begin();i!=pendingRuntimeEditors_.end();){
+            auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(i->owner->processor.get());
+            const bool current=isolated&&engine_.retainsRoutedFxEditor(i->epoch,i->owner);
             using Result=armix::vst::RuntimeVst3GraphProcessor::EditorResult;
+            // Backup/state operations defer presentation, not cancel it.
+            // Only true owner retirement invalidates this exact request.
+            if(current&&busy){++i;continue;}
             const auto result=current?isolated->pollEditorOpen():Result::rejected;
-            if(result==Result::pending)return;
+            if(result==Result::pending){++i;continue;}
             if(!current&&isolated)isolated->requestEditorClose();
-            auto request=job.request;
-            pendingRuntimeEditor_.reset();
-            emitRoutingFxEditorReceipt(request,result==Result::accepted,false,
-                result==Result::accepted?juce::String{}:juce::String("Isolated VST3 editor rejected or retired"));
+            auto request=i->request;
+            i=pendingRuntimeEditors_.erase(i);
+            const bool failed=current&&isolated->editorFaultedForControl();
+            const auto reason=result==Result::accepted?juce::String{}:failed?
+                juce::String("VST3_EDITOR_FAILED"):juce::String("VST3_EDITOR_RETIRED_OR_RECOVERING");
+            diagnostics_.record(result==Result::accepted?"VST3_EDITOR_OPENED":"VST3_EDITOR_RECEIPT",
+                request.getProperty("instanceId",{}).toString()+" "+reason);
+            emitRoutingFxEditorReceipt(request,result==Result::accepted,!failed,reason);
         }
     }
 #endif
@@ -14422,7 +14428,7 @@ private:
                 static_cast<juce::int64>(args.getProperty("revision",juce::var(0))));
             bool opened=false,retryable=true;
             juce::String error="FX editor unavailable: device, revision or instance changed";
-            if(!nativeShowBusy_&&!studioBackupBusy_&&!engine_.isGraphSwitchPending()) {
+            if(!engine_.isGraphSwitchPending()) {
                 armix::mixer::LiveChannelFxGraph::InstanceLease owner;
                 std::uint64_t retainedEpoch=epoch;
                 std::uint64_t retainedRevision=revision,nativeChannel=0;
@@ -14451,14 +14457,25 @@ private:
                     }
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
                     if(auto* isolated=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>(owner->processor.get())){
-                        if(!pendingRuntimeEditor_&&isolated->beginEditorOpen()){
-                            pendingRuntimeEditor_.emplace(PendingRuntimeEditor{args,retainedEpoch,owner});
+                        if(isolated->beginEditorOpen()){
+                            // Same instance: latest focus/correlation wins. Other
+                            // instances are completely independent.
+                            auto existing=std::find_if(pendingRuntimeEditors_.begin(),pendingRuntimeEditors_.end(),
+                                [&](const auto& job){return job.owner==owner&&job.epoch==retainedEpoch;});
+                            if(existing!=pendingRuntimeEditors_.end())existing->request=args;
+                            else pendingRuntimeEditors_.push_back(PendingRuntimeEditor{args,retainedEpoch,owner});
                             return;
                         }
-                        emitRoutingFxEditorReceipt(args,false,false,"Isolated VST3 editor busy or unavailable");
+                        const bool exhausted=isolated->recoveryExhaustedForControl();
+                        const bool supported=isolated->editorSupported();
+                        emitRoutingFxEditorReceipt(args,false,!exhausted&&supported,
+                            !supported?"VST3_NO_CUSTOM_EDITOR":exhausted?"VST3_INSERT_UNAVAILABLE":"VST3_EDITOR_RECOVERING");
                         return;
                     }
 #endif
+                    if(nativeShowBusy_||studioBackupBusy_){
+                        emitRoutingFxEditorReceipt(args,false,true,"FX editor deferred: mixer transaction in progress");return;
+                    }
 #if defined(ARMIX_IMMERSIB_RELEASE_CANDIDATE) && ARMIX_IMMERSIB_RELEASE_CANDIDATE
                     const bool dedicatedImmerSIB=dynamic_cast<
                         armix::builtin_fx::ImerSipP92Processor*>(owner->processor.get())!=nullptr;

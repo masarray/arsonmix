@@ -932,6 +932,24 @@ int main(int argc,char** argv){
         tick(.125f);ready();
         tick(.125f);ready();
         tick(.125f);ready();
+        // A real slow DSP call must NOT destroy the healthy vendor GUI.
+        using EditorResult=RuntimeVst3GraphProcessor::EditorResult;
+        const auto* sameWorker=controlOwner->activeSharedForControl();
+        assert(controlOwner->beginEditorOpen());
+        await([&]{controlOwner->serviceRecovery();return controlOwner->pollEditorOpen()==EditorResult::accepted;});
+        tick(.8125f);
+        await([&]{return slotState(sameWorker->pcm,Box::processing);});
+        tick(.125f);tick(.125f);
+        assert(controlOwner->fault()==Host::Fault::missedDeadline);
+        await([&]{controlOwner->serviceRecovery();return sameWorker->pcm.resync.load()==Box::parked;});
+        tick(.125f);ready();
+        for(int i=0;i<8;++i){controlOwner->serviceRecovery();tick(.125f);ready();}
+        assert(controlOwner->fault()==Host::Fault::none&&controlOwner->activeSharedForControl()==sameWorker);
+        assert(sameWorker->editorOpen.load()&&!controlOwner->pendingSharedForControl());
+        exact(l,.25f);exact(r,-.25f);
+        controlOwner->requestEditorClose();
+        await([&]{controlOwner->serviceRecovery();return !sameWorker->editorOpen.load();});
+        std::cout<<"SAME_INSTANCE_TRANSPORT_RESYNC_PRESERVES_EDITOR_AND_HEALTHY_CHANNEL_PASS\n";
         tick(.9375f); // actual vendor hard-hang input
         exact(l,.25f);exact(r,-.25f);
         await([&]{return slotState(controlOwner->activeSharedForControl()->pcm,Box::processing);});

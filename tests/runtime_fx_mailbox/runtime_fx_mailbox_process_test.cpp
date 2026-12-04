@@ -307,6 +307,14 @@ int main(int argc,char** argv){
         assert(render(.5f).submitted);exact(l,.375f);
         assert(!render(.625f).submitted);exact(l,.5f);
         assert(host.fault()==Host::Fault::missedDeadline);
+        // The exact worker returns, parks before any further vendor entry,
+        // and the same mailbox resumes. Dry history continues throughout.
+        assert(!box.tryProcess(process));
+        assert(box.resync.load()==Box::parked);
+        auto resync=render(.75f);assert(resync.submitted&&host.fault()==Host::Fault::none);
+        exact(l,.625f);assert(box.resync.load()==Box::synchronized);
+        assert(box.tryProcess([](float* a,float* b,std::uint32_t n){for(std::uint32_t i=0;i<n;++i){a[i]*=2;b[i]*=2;}}));
+        assert(render(.125f).result==Host::Result::wet);exact(l,1.5f);
         std::cout<<"TRANSIENT_LATE_RECEIPT_ORDERED_RECOVERY_AND_LOCAL_BACKLOG_PASS\n";
     }
     {

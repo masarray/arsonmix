@@ -233,11 +233,12 @@ def main():
             assert opened['instanceId']=='concert-accepted',opened
             assert str(opened['deviceEpoch'])==str(state['device']['epoch']),opened
             assert str(opened['revision'])==str(state['graph']['revision']),opened
-            emit(page,'arMixRoutingFxEditorAck',{'ok':True,'requestId':opened['requestId'],'instanceId':'concert-accepted'})
+            # Two independent editor clicks before either receives ACK.
             row(2,1).locator('[data-action="openPlugin"]').click()
             vst=page.evaluate('()=>window.__actions.at(-1)')
             assert vst['action']=='routingFxEditor' and vst['instanceId']=='dearvr-accepted',vst
             emit(page,'arMixRoutingFxEditorAck',{'ok':True,'requestId':vst['requestId'],'instanceId':'dearvr-accepted'})
+            emit(page,'arMixRoutingFxEditorAck',{'ok':True,'requestId':opened['requestId'],'instanceId':'concert-accepted'})
             row(2,0).locator('[data-action="openPlugin"]').click()
             reopened=page.evaluate('()=>window.__actions.at(-1)')
             assert reopened['action']=='routingFxEditor' and reopened['instanceId']=='concert-accepted',reopened

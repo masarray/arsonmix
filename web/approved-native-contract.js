@@ -196,7 +196,8 @@
       typeof fx.catalogId === "string" && fx.catalogId.length > 0 &&
       (fx.name === undefined || typeof fx.name === "string") &&
       (fx.bypassed === undefined || isBool(fx.bypassed)) &&
-      (fx.runtimeFaulted === undefined || isBool(fx.runtimeFaulted));
+      (fx.runtimeFaulted === undefined || isBool(fx.runtimeFaulted)) &&
+      (fx.editorFaulted === undefined || isBool(fx.editorFaulted));
     if (hasAcceptedGraph) {
       const tokens=[];
       for (const ch of g.channels) {

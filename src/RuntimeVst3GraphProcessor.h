@@ -256,9 +256,20 @@ public:
         }else renderQuantum(left,right);
     }
     enum class EditorResult {idle,pending,accepted,rejected};
+    bool editorControlReady() const noexcept {
+        return active_&&active_->ready()&&!offeredToAudio_&&!reprepare_.load(std::memory_order_acquire);
+    }
+    bool editorSupported() const noexcept {
+        return active_&&active_->shared()&&active_->shared()->editorAvailable.load(std::memory_order_acquire);
+    }
+    bool editorFaultedForControl() const noexcept {return editorFaulted_||(active_&&active_->controllerStalled());}
     bool beginEditorOpen() {
-        if(editorResult_==EditorResult::pending||closeRequested_||!parameterControlReady()||
-           !active_->shared()->editorAvailable.load(std::memory_order_acquire))return false;
+        if(editorResult_==EditorResult::pending)return true; // coalesce exact-owner focus intent
+        if(!editorControlReady()||!editorSupported())return false;
+        // A user click can grant foreground permission to the worker. Denial
+        // must not make otherwise visible native windows fail admission.
+        (void)AllowSetForegroundWindow(active_->workerPid());
+        editorFaulted_=false;
         // A checkpoint/parameter receipt is not an editor failure. Accept
         // the exact owner's navigation intent and serialize it on CONTROL.
         invalidateFreshState();
@@ -460,6 +471,7 @@ public:
             if(receipt==1){
                 active_->retireWithoutWait();
                 active_=std::move(pending_);
+                editorFaulted_=false;
                 observedStateRevision_=active_->shared()->parameterRevision.load(std::memory_order_acquire);
                 latencyFromCheckpoint_=false;latencyStateReady_=false;latencyCandidateVerified_=false;
                 captureAfterClose_=false;invalidateFreshState();
@@ -533,7 +545,11 @@ public:
             }
             return;
         }
-        if(fault()==Host::Fault::none&&active_->serviceMessageHealth()){
+        // A live DSP timeline can remain active even if the controller is
+        // slow. A transport discontinuity parks at a returned DSP boundary;
+        // keep the same vendor instance/GUI if it proves progress.
+        if((fault()==Host::Fault::none||fault()==Host::Fault::missedDeadline)&&
+           active_->serviceMessageHealth(true)&&active_->serviceTimelineRecovery()){
             serviceEditorControl();return;
         }
         // CONTROL liveness is authoritative even with no PCM callbacks
@@ -601,6 +617,7 @@ private:
     // AUDIO or the detached CONTROL transaction holding both render
     // permits. No synthetic PCM, sequence advance, or history reset.
     void adoptOfferedAtExclusiveBoundary() noexcept {
+        (void)host_.resumeParkedTimeline();
         if(auto* next=offered_.exchange(nullptr,std::memory_order_acq_rel)){
             const bool replaced=host_.replaceFaultedMailbox(next->pcm,vendorLatency_);
             if(replaced){
@@ -680,7 +697,7 @@ private:
         latencyStateReady_=false;
     }
     bool latencySourceCurrent() const noexcept {
-        return latencyStateReady_&&active_->ready()&&!editorCommand_&&!closeRequested_&&
+        return latencyStateReady_&&active_->ready()&&!editorCommand_&&editorResult_!=EditorResult::pending&&!closeRequested_&&
             !parameterWorkPending()&&!active_->shared()->editorOpen.load(std::memory_order_acquire)&&
             active_->shared()->parameterRevision.load(std::memory_order_acquire)==latencyStateRevision_;
     }
@@ -804,7 +821,7 @@ private:
             }
             return;
         }
-        if(editorCommand_||closeRequested_||parameterWorkPending()){
+        if(editorCommand_||editorResult_==EditorResult::pending||closeRequested_||parameterWorkPending()){
             serviceEditorControl();return;
         }
         if(active_->shared()->editorOpen.load(std::memory_order_acquire))return; // preserve editor intent
@@ -830,13 +847,20 @@ private:
            active_->shared()->parameterRevision.load(std::memory_order_acquire)!=freshStateRevision_))
             invalidateFreshState();
         if(editorCommand_){
-            auto receipt=active_->pollControl();
-            if(receipt.result==Result::pending)return;
+            auto receipt=active_->pollControl(true);
+            if(receipt.result==Result::pending){
+                if(editorResult_==EditorResult::pending&&active_->controllerStalled()){
+                    editorFaulted_=true;editorResult_=EditorResult::rejected;
+                }
+                return;
+            }
             const int command=std::exchange(editorCommand_,0);
-            if(command==1&&editorResult_==EditorResult::pending)
-                editorResult_=receipt.result==Result::accepted&&!closeRequested_&&
-                    active_->shared()->editorOpen.load(std::memory_order_acquire)?
-                    EditorResult::accepted:EditorResult::rejected;
+            if(command==1){
+                const bool opened=receipt.result==Result::accepted&&active_->shared()->editorOpen.load(std::memory_order_acquire);
+                editorFaulted_=!opened;
+                if(editorResult_==EditorResult::pending)
+                    editorResult_=opened&&!closeRequested_?EditorResult::accepted:EditorResult::rejected;
+            }
             if(command==7){
                 orbitResult_=receipt.result==Result::accepted?OrbitResult::accepted:OrbitResult::rejected;
                 orbitState_=std::move(receipt.orbitState);
@@ -894,9 +918,13 @@ private:
         if(open)invalidateFreshState();
         if(editorWasOpen_&&!open)captureAfterClose_=true;
         editorWasOpen_=open;
+        if(active_->controllerStalled()){
+            if(editorResult_==EditorResult::pending){editorFaulted_=true;editorResult_=EditorResult::rejected;}
+            return; // no new vendor message while the previous owner is stalled
+        }
         if(editorResult_==EditorResult::pending&&!closeRequested_){
-            if(parameterControlReady()&&active_->beginControl(RuntimeVst3Shared::openEditor))editorCommand_=1;
-            else editorResult_=EditorResult::rejected;
+            if(editorControlReady()&&active_->beginControl(RuntimeVst3Shared::openEditor))editorCommand_=1;
+            else if(!editorControlReady())editorResult_=EditorResult::rejected;
         }else if(orbitStopRequested_){
             if(!orbitActive())orbitStopRequested_=false;
             else{
@@ -989,6 +1017,7 @@ private:
     bool offeredToAudio_=false;
     int editorCommand_=0;
     EditorResult editorResult_=EditorResult::idle;
+    bool editorFaulted_=false;
     OrbitResult orbitResult_=OrbitResult::idle;
     juce::var orbitState_;
     std::optional<RuntimeOrbitRequest> queuedOrbit_;
