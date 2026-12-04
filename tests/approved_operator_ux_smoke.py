@@ -149,8 +149,18 @@ class OperatorConsoleTests(unittest.TestCase):
         self.assertIn("presentNativeOnlyTools()",bridge)
         main=(ROOT/"src/Main.cpp").read_text(encoding="utf-8")
         self.assertIn("browser_.resized(); // first visible HWND",main)
-        self.assertIn("available.getWidth() - 24",main)
+        # Initial window sizing may restore a prior rectangle, but must still
+        # fit the active display before the WebView is first navigated.
+        self.assertLess(main.index("restoreMixerWindowPlacement();"),
+                        main.index("browser_.goToURL (juce::WebBrowserComponent::getResourceProviderRoot());"))
+        placement=main.split("void restoreMixerWindowPlacement()",1)[1].split("void saveMixerWindowPlacement()",1)[0]
+        self.assertIn("display->userArea.intersects(proposed)",placement)
+        self.assertIn("area.getWidth() - 24",placement)
+        self.assertIn("area.getHeight() - 24",placement)
+        self.assertIn("fitWindowPlacement(wanted,",placement)
+        self.assertIn("setBounds(bounds.x, bounds.y, bounds.width, bounds.height);",placement)
         self.assertNotIn("A virtual cable does not automatically play through headphones",bridge)
 
 if __name__=="__main__":
     unittest.main()
+
