@@ -844,14 +844,15 @@ public:
     }
 
     struct ContinuityPlan final {
-        std::vector<std::pair<std::size_t,std::size_t>> lanes,edges; // new, old
+        struct LaneCarry final { std::size_t next,prior; bool freshSourcePath=false; };
+        std::vector<LaneCarry> lanes;
+        std::vector<std::pair<std::size_t,std::size_t>> edges; // new, old
         std::vector<std::size_t> retiringEdges; // old indices, CONTROL only
         int retimeWarmup=0,retimeFrames=0;
         std::size_t retainedDelayBytes=0;
         bool changedDelay=false;
         ChannelId rackJoin{}; // exact lane to de-click after continuity proof
         ChannelId sourceJoin{}; // retain the prepared source of this lane
-        bool wakingSource=false; // the newly connected lane has no audio history
     };
     // CONTROL: ordinary live edits still require identical surviving PDC.
     // The explicit runtime latency-recovery transaction may retime only the
@@ -863,23 +864,31 @@ public:
                            ContinuityPlan& plan,bool dormantRosterEdit=false,bool wireAddition=false,bool wireRemoval=false,
                            bool runtimeLatencyRetime=false,ChannelId sourceEdit={}) {
         const bool wireEdit=wireAddition||wireRemoval;
+        std::vector<unsigned char> sourceActivation; // CONTROL only
         if(sourceEdit.value){
             if(removed.value||dormantRosterEdit||wireEdit||runtimeLatencyRetime||
                !controlIndex_.contains(sourceEdit.value)||!old.controlIndex_.contains(sourceEdit.value))
                 return false;
-            plan.wakingSource=!old.channelScheduled(sourceEdit)&&channelScheduled(sourceEdit);
-            if(renderOrder_.size()!=old.renderOrder_.size()+(plan.wakingSource?1u:0u))return false;
-            // A dormant Input may join one established schedule, but the
-            // pre-existing render order (including FP sums) must stay exact.
+            const auto sourceIndex=controlIndex_.at(sourceEdit.value);
+            const bool wakingSource=!old.channelScheduled(sourceEdit)&&channelScheduled(sourceEdit);
+            sourceActivation.resize(lanes_.size());
+            // The only new scheduled lanes may be the selected Input and
+            // its previously silent downstream audio dependencies. Keep
+            // the complete old order as a subsequence, to preserve sums.
+            if(wakingSource)sourceActivation[sourceIndex]=1;
             std::size_t k=0;
             for(const auto i:renderOrder_){
-                const auto id=lanes_[i].id;
-                if(plan.wakingSource&&id==sourceEdit)continue;
-                if(k>=old.renderOrder_.size()||id!=old.lanes_[old.renderOrder_[k++]].id)return false;
+                if(sourceActivation[i]&&!old.channelScheduled(lanes_[i].id)){
+                    for(auto e=lanes_[i].first;e<lanes_[i].last;++e)
+                        if(lanes_[edges_[e].destination].enabled)
+                            sourceActivation[edges_[e].destination]=1;
+                    continue;
+                }
+                sourceActivation[i]=0; // reached a previously active lane
+                if(k>=old.renderOrder_.size()||lanes_[i].id!=old.lanes_[old.renderOrder_[k++]].id)
+                    return false;
             }
-            if(k!=old.renderOrder_.size())return false;
-            if(sourceTimelines_!=old.sourceTimelines_&&
-               (!plan.wakingSource||hasSelectiveSinkTimelines()||old.hasSelectiveSinkTimelines()))return false;
+            if(k!=old.renderOrder_.size()||sourceTimelines_!=old.sourceTimelines_)return false;
             plan.sourceJoin=sourceEdit;
         }
         const bool localRetime=runtimeLatencyRetime&&latencyPlan_.pathLocal&&old.latencyPlan_.pathLocal;
@@ -956,7 +965,7 @@ public:
                 plan.rackJoin=n.id;
             }
             const bool changingSource=sourceEdit.value&&sourceEdit==n.id;
-            const bool waking=changingSource&&plan.wakingSource;
+            const bool waking=sourceEdit.value&&sourceActivation[i];
             if(changingSource&&(n.role!=ChannelRole::input||n.playerDeckId||o.playerDeckId||
                (!waking&&wasScheduled!=nowScheduled)))return false;
             if(n.role!=o.role||n.format!=o.format||
@@ -964,20 +973,28 @@ public:
                    (n.inputL>=0)!=(o.inputL>=0)))||
                ((wireEdit||runtimeLatencyRetime||sourceEdit.value)&&n.enabled!=o.enabled))return false;
             if(waking){
-                // Only the requested physical input is allowed to wake.
-                // No newly activated sidechain or pre-existing contribution.
-                const auto newMix=Word::decode(channelTargets_[i].state.load());
-                const auto oldMix=Word::decode(old.channelTargets_[j].state.load());
-                if(o.inputL>=0||n.inputL<0||!n.enabled||o.first!=o.last||
+                // A fresh dependency has no prior PCM, insert or independent
+                // source. Do not activate sidechain dependencies here.
+                const auto nextWord=channelTargets_[i].state.load();
+                const auto oldWord=old.channelTargets_[j].state.load();
+                const auto newMix=Word::decode(nextWord),oldMix=Word::decode(oldWord);
+                if(wasScheduled||!nowScheduled||o.inputL>=0||o.playerDeckId||
+                   (changingSource?n.inputL<0:(n.inputL>=0||n.playerDeckId||
+                    (n.role!=ChannelRole::group&&n.role!=ChannelRole::fxReturn)))||
+                   !n.enabled||o.first!=o.last||insertLatencies_[i]||old.insertLatencies_[j]||
                    n.keyFirst!=n.keyLast||o.keyFirst!=o.keyLast||
                    !postKeyPublish_[i].empty()||!old.postKeyPublish_[j].empty()||
                    newMix.mute!=oldMix.mute||newMix.solo!=oldMix.solo||
+                   (!changingSource&&nextWord!=oldWord)||
                    channelTargets_[i].inputGain.load()!=old.channelTargets_[j].inputGain.load()||
                    channelTargets_[i].wireSumGain.load()!=old.channelTargets_[j].wireSumGain.load())return false;
-                plan.lanes.emplace_back(i,j);
+                plan.lanes.push_back({i,j,true});
                 externalTargets_[i].store(old.externalTargets_[j].load(std::memory_order_acquire));
-                continue; // fresh delay and edges belong to the newly audible lane only
+                continue;
             }
+            if(sourceEdit.value&&wasScheduled&&initialAudible_[i]!=old.initialAudible_[j])
+                return false; // a newly reachable SOLO closure must not change a healthy lane
+
             // A fresh zero-latency Compressor may activate an unpatched
             // dormant lane. It has no physical/player input or prior history.
             // A downstream lane which becomes dormant has no physical/player
@@ -1021,7 +1038,7 @@ public:
             if(wireAddition?n.last-n.first<survivingEdges:
                wireRemoval?n.last-n.first>survivingEdges:n.last-n.first!=survivingEdges)return false;
             std::size_t matchedEdges=0;
-            plan.lanes.emplace_back(i,j);
+            plan.lanes.push_back({i,j});
             externalTargets_[i].store(old.externalTargets_[j].load(std::memory_order_acquire));
             for(std::size_t e=n.first;e<n.last;++e){
                 const auto& edge=edges_[e];
@@ -1107,7 +1124,7 @@ public:
     // AUDIO only, once, under the existing render permit. Transfer ring
     // ownership by swap (no sample copies, allocations or destruction).
     void adoptContinuity(DynamicPreparedMixerBlock& old,const ContinuityPlan& plan) noexcept {
-        for(const auto& [i,j]:plan.lanes){
+        for(const auto& [i,j,freshSourcePath]:plan.lanes){
             auto& n=channelTargets_[i];auto& o=old.channelTargets_[j];
             n.appliedL=o.appliedL;n.appliedR=o.appliedR;n.gate=o.gate;
             n.inputApplied=o.inputApplied;n.wireSumApplied=o.wireSumApplied;
@@ -1133,7 +1150,7 @@ public:
             externalBlockTargets_[i]=old.externalBlockTargets_[j];
             externalAppliedTargets_[i].store(old.externalAppliedTargets_[j].load(std::memory_order_acquire),
                                              std::memory_order_release);
-            if(!(changingSource&&plan.wakingSource)){
+            if(!freshSourcePath){
                 physicalDelays_[i].adoptHistory(old.physicalDelays_[j],plan.retimeWarmup);
                 sinkDelays_[i].adoptHistory(old.sinkDelays_[j],plan.retimeWarmup);
                 externalDelays_[i].adoptHistory(old.externalDelays_[j],plan.retimeWarmup);

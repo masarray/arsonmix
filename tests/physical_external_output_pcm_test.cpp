@@ -1087,10 +1087,15 @@ static void verifySafePhysicalInputEditPreservesTheOtherPath() {
     std::puts("LIVE_INPUT_WIDTH_REPATCH_STABLE_OTHER_PCM_PASS");
 }
 
-static void verifyDormantMusicWakesWhileMicKeepsItsLatencyAndOutput() {
+static void verifyDormantMusicWakesWhileMicKeepsItsLatencyAndOutput(int busCount) {
     Harness h(true,false,false,MainLatencyPolicy::independentChannels);
+    const auto added=h.roster.edit(h.roster.revision(),std::array{
+        add(5,ChannelRole::input,"UNRELATED INPUT")});
+    assert(added.ok()&&added.createdIds.size()==1);
+    const auto unrelated=added.createdIds[0];
     assert(h.roster.edit(h.roster.revision(),std::array{
-        out(h.voice,h.main),out(h.music,h.main)}).ok());
+        out(h.voice,h.main),out(h.music,busCount?h.busA:h.main),
+        out(h.busA,busCount==2?h.busB:h.main),out(h.busB,h.main)}).ok());
     h.request.sources={{h.voice,0,1,true}};
     auto owner=std::make_shared<ChannelId>(h.voice);
     const auto plan=[&](std::uint64_t revision){
@@ -1117,14 +1122,16 @@ static void verifyDormantMusicWakesWhileMicKeepsItsLatencyAndOutput() {
     auto repair=h.request;repair.sources.push_back({h.music,2,3,true});
     auto join=plan(3);join.sourceJoin=h.music;
     // Wrong/stale device lease must lose without disturbing the existing MIC.
-    const auto apply=[&](bool current){
-        return h.publisher.commit(h.roster,repair,2,h.epoch,h.epoch,false,join,
+    const auto apply=[&](const DynamicGraphRequest& request,bool current){
+        return h.publisher.commit(h.roster,request,2,h.epoch,h.epoch,false,join,
             false,true,nullptr,nullptr,true,{},0,[&]{return current;},
             false,false,false,RetirementCommitMode::synchronous,{},8);
     };
-    assert(!apply(false).ok());
+    auto bad=repair;bad.sources.push_back({unrelated,0,1,true});
+    assert(!apply(bad,true).ok()); // only the selected source can join
+    assert(!apply(repair,false).ok()); // reject stale hardware lease
     assert(h.render()&&h.output==before);
-    const auto changed=apply(true);
+    const auto changed=apply(repair,true);
     assert(changed.ok()&&changed.revision==3);
     assert(h.render(8,&stream));
     assert(stream.captured()==h.voice&&std::ranges::equal(streamLeft,stream.left())&&
@@ -1134,7 +1141,7 @@ static void verifyDormantMusicWakesWhileMicKeepsItsLatencyAndOutput() {
     assert(near(h.output[0].back(),before[0].back()+h.input[2].back()));
     assert(near(h.output[1].back(),before[1].back()+h.input[3].back()));
     assert(h.publisher.latencySamples(h.epoch,3)==256);
-    std::puts("LIVE_DORMANT_VC12_JOIN_MIX_PCM_MIC_EXTERNAL_AND_PDC_PRESERVED_PASS");
+    std::printf("LIVE_DORMANT_VC12_JOIN_THROUGH_%d_BUSES_MIC_EXTERNAL_AND_PDC_PRESERVED_PASS\n",busCount);
 }
 static void verifyNewWorkspaceCommitsSilenceWithoutDisarmingTheCallback() {
     Harness h;
@@ -1165,7 +1172,7 @@ static void verifyNewWorkspaceCommitsSilenceWithoutDisarmingTheCallback() {
 }
 
 int main() {
-    verifyDormantMusicWakesWhileMicKeepsItsLatencyAndOutput();
+    for(int n=0;n<=2;++n)verifyDormantMusicWakesWhileMicKeepsItsLatencyAndOutput(n);
     verifyNewWorkspaceCommitsSilenceWithoutDisarmingTheCallback();
     verifyMainRemapKeepsTheProgramTap();
     verifySafePhysicalInputEditPreservesTheOtherPath();
