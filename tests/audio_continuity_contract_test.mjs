@@ -1407,16 +1407,49 @@ test('persistent endpoint loss offers existing setup without automatic output or
 
 test('live-safe complete session snapshot does not mute or take a render permit',()=>{
  const save=main.split('juce::String saveMixerSession(bool resumeMain')[1].split('void openMixerFile(')[0];
- assert.match(save,/save\.liveCapture=!shutdownCheckpoint&&!engine_\.allOutputsDisarmed\(\)&&\s*engine_\.canCaptureLiveMixerSession\(\)/);
+ assert.match(save,/save\.liveCapture=!shutdownCheckpoint&&!engine_\.allOutputsDisarmed\(\)&&\s*engine_\.canCaptureLiveMixerSession\(!automatic\)/);
  const live=save.split('if(save.liveCapture){')[1].split('}else{')[0];
- assert.match(live,/captureNativeMixerSession\(doc,states,false,true\)/);
+ assert.match(live,/captureNativeMixerSession\(doc,states,false,true,!automatic\)/);
  assert.doesNotMatch(live,/setOutputMuted|setMonitorEnabled|disarmSecondaryOutput/);
- const cap=read('src/LiveDryRoutingLab.h').split('juce::String captureNativeMixerSession(')[1].split('// O1 CONTROL:')[0];
+ const dry=read('src/LiveDryRoutingLab.h');
+ const cap=dry.split('juce::String captureNativeMixerSession(')[1].split('// O1 CONTROL:')[0];
  assert.match(cap,/if\(!live\)\{[\s\S]*?renderPermit\.emplace\(rendering_\)/);
  assert.match(cap,/live\?\(\*owner\)->captureLiveState\(bytes\):\(\*owner\)->tryCaptureState\(bytes\)/);
- assert.match(cap,/supportsLiveStateSnapshot\(\)&&!fx\.processFaulted\(\)/);
- assert.match(save,/automatic&&!shutdownCheckpoint&&!engine_\.allOutputsDisarmed\(\)&&!save\.liveCapture/);
+ assert.match(cap,/if\(live&&explicitPortable\)[\s\S]*?proxy->stateSnapshotQuiescent\(\)[\s\S]*?proxy->getStateInformation\(bytes\)/);
+ assert.match(dry,/if\(fx\.processFaulted\(\)\)return false;[\s\S]*?if\(fx\.supportsLiveStateSnapshot\(\)\)return true;[\s\S]*?return explicitPortable&&/);
+ assert.match(save,/!shutdownCheckpoint&&!engine_\.allOutputsDisarmed\(\)&&!save\.liveCapture/);
  assert.match(main,/const bool liveFullCheckpoint=checkpointReady&&!engine_\.allOutputsDisarmed\(\)&&\s*engine_\.canCaptureLiveMixerSession\(\)/);
+});
+
+test('portable Save waits for an occupied IO worker but never commits to another workspace',()=>{
+ const manual=main.split('if(pendingRuntimeSave_){')[1].split('if(pendingRuntimeRackCapture_)')[0];
+ assert.match(manual,/job\.workspaceGeneration!=workspaceGeneration_/);
+ assert.match(manual,/now\(\)>=job\.deadline/);
+ assert.match(manual,/else if\(busy\|\|catalog_\.busy\(\)\|\|engine_\.isGraphSwitchPending\(\)\)[\s\S]*?error="RUNTIME_VST3_STATE_PENDING"/);
+ const chooser=main.split('void chooseMixerFile(')[1].split('// Versioned setlist')[0];
+ assert.match(chooser,/emitMixerSessionAck\("SAVE",\{\},file,true\)/);
+ assert.doesNotMatch(chooser,/lastMixerFile_=file/);
+ const finish=main.split('void finishMixerFileSave(')[1].split('juce::String resolveMixerSessionCatalog')[0];
+ assert.match(finish,/if\(error\.isEmpty\(\)\)lastMixerFile_=file/);
+ assert.match(main,/if\(portableMixerSaveTarget_\)\{portableQuitAfterSave_=true;return;\}/);
+ assert.match(finish,/portableMixerSaveTarget_\.reset\(\)/);
+ assert.match(finish,/if\(requestedClose&&error\.isEmpty\(\)&&!sessionLifecycleShuttingDown_\)/);
+ assert.match(main,/checkpointReady=!manualSavePreparing&&/);
+ const store=read('src/NativeMixerSessionStore.h');
+ assert.match(store,/replaceWithData\(payload\.toRawUTF8\(\),bytes\)[\s\S]*?juce::SHA256\(staging\.getFile\(\)\)!=expected[\s\S]*?overwriteTargetFileWithTemporary/);
+});
+
+test('Save uses pending and a filename-qualified terminal notice, never success on request alone',()=>{
+ const source=read('web/approved-native-bridge.js').split('    backend.addEventListener("arMixNativeSessionAck",ack=>{')[1].split('    const newSessionButtons=')[0];
+ const status=[], toasts=[];
+ const handler=new Function('status','nativeToast','controller','return ack=>{'+source.slice(0,source.lastIndexOf('});'))+'};')(s=>status.push(s),s=>toasts.push(s),null);
+ handler({operation:'SAVE',pending:true,ok:false,fileName:'Karaoke.smix'});
+ assert.deepEqual(status,['Saving Karaoke.smix…']);
+ assert.deepEqual(toasts,[]);
+ handler({operation:'SAVE',ok:false,fileName:'Karaoke.smix',error:'prior file preserved'});
+ assert.equal(toasts.pop(),'Not saved (Karaoke.smix): prior file preserved');
+ handler({operation:'SAVE',ok:true,fileName:'Karaoke.smix'});
+ assert.equal(toasts.pop(),'Saved Karaoke.smix');
 });
 
 

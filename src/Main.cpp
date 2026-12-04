@@ -1368,7 +1368,12 @@ public:
         setLookAndFeel (nullptr); // before the owned LookAndFeel is destroyed
     }
 
-    void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
+    void closeButtonPressed() override {
+        // Keep CONTROL running until the exact selected file is committed.
+        // A failed Save leaves the mixer open with the terminal file error.
+        if(portableMixerSaveTarget_){portableQuitAfterSave_=true;return;}
+        juce::JUCEApplication::getInstance()->systemRequestedQuit();
+    }
 
 private:
     armix::ui::MixerCaptionLookAndFeel mixerCaption_;
@@ -1745,7 +1750,7 @@ private:
     std::vector<PendingRuntimeEditor> pendingRuntimeEditors_; // CONTROL, one request per exact owner
     struct PendingRuntimeSave {
         juce::File file;
-        std::uint64_t epoch=0,revision=0,graphRevision=0;
+        std::uint64_t epoch=0,graphRevision=0,workspaceGeneration=0;
         std::chrono::steady_clock::time_point deadline;
     };
     std::optional<PendingRuntimeSave> pendingRuntimeSave_;
@@ -1756,6 +1761,8 @@ private:
     };
     std::optional<PendingRuntimeRackCapture> pendingRuntimeRackCapture_;
 #endif
+    std::optional<juce::File> portableMixerSaveTarget_;
+    bool portableQuitAfterSave_=false;
     juce::StringArray acceptedAppearanceRequests_; // identity request replay fence
     bool webViewPeerWarmed_ = false;
     bool webViewStartupNoticeSent_ = false;
@@ -4971,15 +4978,18 @@ private:
         if(pendingRuntimeSave_){
             const auto job=*pendingRuntimeSave_;
             juce::String error;
-            if(busy||job.epoch!=engine_.dryRoutingLabEpoch()||
-               job.revision!=engine_.outputArmRevision()||
-               job.graphRevision!=engine_.sessionCheckpointStamp().graph||
-               std::chrono::steady_clock::now()>=job.deadline)
-                error="Mixer changed or isolated state capture timed out; prior file preserved";
+            if(job.epoch!=engine_.dryRoutingLabEpoch()||
+               job.workspaceGeneration!=workspaceGeneration_||
+               job.graphRevision!=engine_.sessionCheckpointStamp().graph)
+                error="Mixer changed while preparing Save; prior file preserved";
+            else if(std::chrono::steady_clock::now()>=job.deadline)
+                error="Save timed out while waiting for mixer or FX state; prior file preserved";
+            else if(busy||catalog_.busy()||engine_.isGraphSwitchPending())
+                error="RUNTIME_VST3_STATE_PENDING"; // wait for the current IO job, do not cancel Save
             else error=saveMixerSession(false,job.file);
             if(error!="RUNTIME_VST3_STATE_PENDING"){
                 pendingRuntimeSave_.reset();
-                if(error.isNotEmpty())emitMixerSessionAck("SAVE",error);
+                if(error.isNotEmpty())finishMixerFileSave(job.file,error);
             }
         }
         if(pendingRuntimeRackCapture_){
@@ -8957,16 +8967,35 @@ private:
     // Never confuse durable logical ChannelId state with a physical device
     // authorization. This message-thread report is status only, not PCM.
     void emitMixerSessionAck(const juce::String& operation,
-                             const juce::String& error={}) {
+                             const juce::String& error={},const juce::File& file={},bool pending=false) {
         auto ack=std::make_unique<juce::DynamicObject>();
         ack->setProperty("operation",operation);
-        ack->setProperty("ok",error.isEmpty());
+        ack->setProperty("ok",!pending&&error.isEmpty());
         ack->setProperty("error",error);
+        if(file!=juce::File{}) {
+            ack->setProperty("fileName",file.getFileName());
+            ack->setProperty("filePath",file.getFullPathName());
+        }
+        if(pending)ack->setProperty("pending",true);
         ack->setProperty("state",mixerSessionStatus_);
         ack->setProperty("saved",mixerSessionId_.isNotEmpty());
         if(browser_.loaded)
             browser_.emitEventIfBrowserIsVisible("arMixNativeSessionAck",
                 juce::var(ack.release()));
+    }
+
+    void finishMixerFileSave(const juce::File& file,const juce::String& error) {
+        if(error.isEmpty())lastMixerFile_=file; // only the verified IO completion adopts a filename
+        diagnostics_.record(error.isEmpty()?"MIXER_FILE_SAVED":"MIXER_FILE_SAVE_FAILED",
+            file.getFileName()+(error.isEmpty()?juce::String{}:juce::String(" | ")+error));
+        portableMixerSaveTarget_.reset();
+        emitMixerSessionAck("SAVE",error,file);
+        const bool requestedClose=portableQuitAfterSave_;
+        portableQuitAfterSave_=false;
+        if(requestedClose&&error.isEmpty()&&!sessionLifecycleShuttingDown_)
+            juce::MessageManager::callAsync([safe=juce::Component::SafePointer<ConsoleWindow>(this)]{
+                if(safe&&!safe->sessionLifecycleShuttingDown_)safe->closeButtonPressed();
+            });
     }
 
     juce::String resolveMixerSessionCatalog(armix::session::MixerSessionDocument& doc,
@@ -9443,7 +9472,7 @@ private:
         save.directAuthorized=engine_.directRouteAuthorized();
         save.mainInterrupted=engine_.mainInterruptedByDevice();
         save.liveCapture=!shutdownCheckpoint&&!engine_.allOutputsDisarmed()&&
-            engine_.canCaptureLiveMixerSession();
+            engine_.canCaptureLiveMixerSession(!automatic);
         const auto decision=Recovery::planSave(save);
         if(decision.action==Recovery::SaveAction::reject)
             return juce::String(decision.error);
@@ -9451,8 +9480,8 @@ private:
             return {}; // Offline autosave: prior logical transaction already committed HEAD.
         if(decision.action==Recovery::SaveAction::exportLogical) {
             auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
-            if(!logicalMixer_.exportTo(exportFile,[safe](juce::String error){
-                if(safe!=nullptr)safe->emitMixerSessionAck("SAVE",error);
+            if(!logicalMixer_.exportTo(exportFile,[safe,exportFile](juce::String error){
+                if(safe!=nullptr)safe->finishMixerFileSave(exportFile,error);
             },soundPad_.captureBank()))return "Mixer session IO worker unavailable";
             return {};
         }
@@ -9460,8 +9489,9 @@ private:
         // Reject before temporary output mute; logical/offline export above
         // stays available and the last verified checkpoint is untouched.
         if(engine_.hasRuntimeFxFault())return "Faulted VST3: saved mixer checkpoint preserved";
-        if(automatic&&!shutdownCheckpoint&&!engine_.allOutputsDisarmed()&&!save.liveCapture)
-            return "Live mixer checkpoint deferred: FX state requires offline capture";
+        if(!shutdownCheckpoint&&!engine_.allOutputsDisarmed()&&!save.liveCapture)
+            return automatic?"Live mixer checkpoint deferred: FX state requires offline capture":
+                "Save needs a verified FX snapshot. Audio unchanged; stop output manually before saving this rack";
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
         // The worker captures off the mixer render gate. No transient mute
         // while waiting for vendor state, and no stale recovery checkpoint.
@@ -9486,7 +9516,7 @@ private:
             if(save.liveCapture){
                 // Never downgrade a failed live snapshot into a muted retry.
                 // Pending native edits can settle naturally for the next Save.
-                error=engine_.captureNativeMixerSession(doc,states,false,true);
+                error=engine_.captureNativeMixerSession(doc,states,false,true,!automatic);
             }else{
                 const bool monitoring=engine_.isMonitorEnabled();
                 const auto epoch=engine_.dryRoutingLabEpoch();
@@ -9503,7 +9533,14 @@ private:
                     diagnostics_.record("MAIN_RECOVERY_PENDING","Session capture ended; waiting for verified MAIN continuation");
             }
         }
-        if(error.isNotEmpty())return error;
+        if(error.isNotEmpty()){
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+            if(!automatic&&save.liveCapture&&pendingRuntimeSave_&&
+               error.startsWith("FX state not quiescent:"))
+                return "RUNTIME_VST3_STATE_PENDING"; // lease/deadline owned by the explicit Save
+#endif
+            return error;
+        }
         // The periodic autosave caller passes false because speakers must
         // be gated for snapshot capture. That does NOT mean the operator
         // disabled MAIN. Capture desired intent independently of the gate.
@@ -9528,10 +9565,10 @@ private:
         auto safe=juce::Component::SafePointer<ConsoleWindow>(this);
         if(!mixerSessionWorker_.save(settingsDirectory(),std::move(doc),
                   std::move(states),
-                  [safe,pendingId,fingerprint,automatic,liveCapture=save.liveCapture](juce::String failure){
+                  [safe,pendingId,fingerprint,automatic,exportFile,liveCapture=save.liveCapture](juce::String failure){
             if(safe==nullptr)return;
             if(!automatic) {
-                safe->emitMixerSessionAck("SAVE",failure);
+                safe->finishMixerFileSave(exportFile,failure);
                 return;
             }
             if(failure.isEmpty()) {
@@ -10527,11 +10564,9 @@ private:
         if(logicalVendorEditor_)return emitMixerSessionAck(save?"SAVE":"OPEN",
             "Close the vendor FX editor to save its settings first");
         if(mixerFileDialogOpen_||fxRackFileChooser_)return;
-#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-        if(pendingRuntimeSave_)return emitMixerSessionAck(save?"SAVE":"OPEN","Mixer file operation already in progress");
-#endif
+        if(portableMixerSaveTarget_)return; // the original operation owns the one terminal notice
         const auto operation=archived?"ARCHIVE":save?"SAVE":"OPEN";
-        if(mixerSessionWorker_.busy()||nativeShowBusy_||studioBackupBusy_)
+        if((!save&&mixerSessionWorker_.busy())||nativeShowBusy_||studioBackupBusy_)
             return emitMixerSessionAck(operation,"Mixer file operation already in progress");
         auto start=archived?armix::session::NativeMixerSessionStore(settingsDirectory()).archiveDirectory():lastMixerFile_;
         if(start==juce::File{}) {
@@ -10553,18 +10588,18 @@ private:
                 if(!save)return safe->openMixerFile(file,archived,archiveToken,archiveRevision);
                 if(!file.hasFileExtension(".smix"))
                     return safe->emitMixerSessionAck(operation,"Use the .smix file extension");
-                safe->lastMixerFile_=file;
-                const auto error=safe->saveMixerSession(false,file);
+                safe->portableMixerSaveTarget_=file;
+                safe->emitMixerSessionAck("SAVE",{},file,true);
 #if defined(_WIN32) && JUCE_PLUGINHOST_VST3
-                if(error=="RUNTIME_VST3_STATE_PENDING"){
+                if(LiveAudioEngine::runtimeVst3IsolationRequired()){
                     safe->pendingRuntimeSave_.emplace(PendingRuntimeSave{file,
-                        safe->engine_.dryRoutingLabEpoch(),safe->engine_.outputArmRevision(),
-                        safe->engine_.sessionCheckpointStamp().graph,
-                        std::chrono::steady_clock::now()+std::chrono::seconds(8)});
+                        safe->engine_.dryRoutingLabEpoch(),safe->engine_.sessionCheckpointStamp().graph,
+                        safe->workspaceGeneration_,std::chrono::steady_clock::now()+std::chrono::seconds(12)});
                     return;
                 }
 #endif
-                if(error.isNotEmpty())safe->emitMixerSessionAck(operation,error);
+                const auto error=safe->saveMixerSession(false,file);
+                if(error.isNotEmpty())safe->finishMixerFileSave(file,error);
             });
     }
 
@@ -17911,7 +17946,11 @@ private:
         // instance/catalog/path/uid, or rejects without replacing HEAD.
         // A contained insert fault must not lose unrelated mixer edits.
         // Disk commits stay on the existing serialized IO worker.
-        const bool checkpointReady=audioEngineStarted_&&mixerSessionStartupInspected_&&
+        bool manualSavePreparing=false;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        manualSavePreparing=pendingRuntimeSave_.has_value();
+#endif
+        const bool checkpointReady=!manualSavePreparing&&audioEngineStarted_&&mixerSessionStartupInspected_&&
             !mixerSessionRecoveryPending_&&!startupFxGuard_&&!vendorSafeRecoveryActive()&&
             !retainedOfflineFxActive_&&!pendingRetainedFxCapture_&&
             !directCallbackStalled_&&engine_.directRouteAuthorized()&&engine_.hasBoundMixerRoute()&&

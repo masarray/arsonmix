@@ -4075,10 +4075,26 @@ public:
         return {};
     }
 
+    // Only explicit portable Save can consume an isolated worker's fresh
+    // immutable receipt. This does not make general vendor state live-safe.
+    static bool supportsSessionLiveCapture(
+            const armix::mixer::LiveChannelFxGraph::FxInstance& fx,
+            bool explicitPortable) noexcept {
+        if(fx.processFaulted())return false;
+        if(fx.supportsLiveStateSnapshot())return true;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+        return explicitPortable&&
+            dynamic_cast<const armix::vst::RuntimeVst3GraphProcessor*>(fx.processor.get())!=nullptr;
+#else
+        juce::ignoreUnused(explicitPortable);
+        return false;
+#endif
+    }
+
     juce::String captureNativeMixerSession(
             armix::session::MixerSessionDocument& document,
             std::vector<armix::shows::BinaryState>& blobs,
-            bool retained=false,bool live=false) noexcept {
+            bool retained=false,bool live=false,bool explicitPortable=false) noexcept {
         using namespace armix::mixer;
         const auto observedEpoch=epoch();
         const auto documentEpoch=retained?nativeAccepted_.deviceEpoch:observedEpoch;
@@ -4101,8 +4117,8 @@ public:
             return "External CH1 FX owner cannot yet be serialized independently";
         // Live mode is explicitly opt-in per accepted processor. It must
         // never take the global render permit or the per-FX process gate.
-        if(live&&(retained||!allAcceptedOwnedFx([](const auto& fx){
-            return fx.supportsLiveStateSnapshot()&&!fx.processFaulted();
+        if(live&&(retained||!allAcceptedOwnedFx([explicitPortable](const auto& fx){
+            return supportsSessionLiveCapture(fx,explicitPortable);
         })))return "Mixer contains FX requiring offline state capture";
         std::optional<armix::rt::RealtimeRenderPermit> renderPermit;
         if(!live){
@@ -4140,7 +4156,24 @@ public:
                        (*owner)->catalogId.isEmpty())
                         return "Native FX lease missing during capture";
                     juce::MemoryBlock bytes;
-                    const bool captured=live?(*owner)->captureLiveState(bytes):(*owner)->tryCaptureState(bytes);
+                    bool captured=false;
+#if defined(_WIN32) && JUCE_PLUGINHOST_VST3
+                    if(live&&explicitPortable)
+                        if(auto* proxy=dynamic_cast<armix::vst::RuntimeVst3GraphProcessor*>((*owner)->processor.get())){
+                            // CONTROL copies a single-use receipt, never waits on the
+                            // process, calls a vendor or takes FxInstance::processing.
+                            if(proxy->stateSnapshotQuiescent()){
+                                try{
+                                    proxy->getStateInformation(bytes);
+                                    captured=!bytes.isEmpty()&&bytes.getSize()<=8U*1024U*1024U&&
+                                        !(*owner)->processFaulted();
+                                }catch(...){/* a worker parameter receipt changed; retry explicit Save */}
+                            }
+                            if(!captured)return "FX state not quiescent: "+(*owner)->name;
+                        }
+#endif
+                    if(!captured)
+                        captured=live?(*owner)->captureLiveState(bytes):(*owner)->tryCaptureState(bytes);
                     if(!captured)
                         return "FX state not quiescent: "+(*owner)->catalogId;
                     total+=static_cast<juce::int64>(bytes.getSize());
