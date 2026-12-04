@@ -5,236 +5,306 @@
 #include <cmath>
 #include <cstdint>
 namespace arsonmix::harmony_v2 {
-// M2.1: compare measured harmonics on their own pitch grids, not LPC
-// estimates evaluated between sparse harmonics. Two-period Hann analysis,
-// pitch-normalized 512-point FFT, regularized fit of five fixed-pole EQs.
-// All buffers are owned by the voice; bounded analysis work per tick.
-// No new audio delay. No FFT library, allocation, lock or worker required.
-class HarmonicEnvelope final {
-    static constexpr int N=512, ringSize=2048, bands=5, gridSize=241;
+// M2.2: one source spectrum per processor, independent destination spectra.
+// For the original 512 point two-period window, X[2k] = DFT256(x[n]+x[n+256])[k].
+// Same measured harmonics, half-length FFT, no reduced window or PCM delay.
+// Fixed storage, audio-thread ownership, no allocation/lock/worker.
+template<std::size_t Roles>
+class HarmonicEnvelopeBank final {
+    static_assert(Roles>=1&&Roles<=3);
+    static constexpr int N=256,ringSize=2048,bands=5,gridSize=241;
     static constexpr double pi=3.14159265358979323846;
-    static constexpr float limit=.3684136149f; // 3.2 dB per section
+    static constexpr float limit=.3684136149f;
     static constexpr std::array<float,bands> hz{550,1000,1700,2800,4300};
-    struct Complex {float r=0,i=0;};
-    struct Lowpass {
+    struct Complex{float r=0,i=0;};
+    struct Lowpass{
         float g=0,k=0,a=0,s1=0,s2=0;
-        void prepare(float G,float K) noexcept {g=G;k=K;a=1.f/(1.f+g*(g+k));s1=s2=0;}
-        float process(float x) noexcept {
+        void prepare(float G,float K) noexcept{g=G;k=K;a=1.f/(1.f+g*(g+k));s1=s2=0;}
+        float process(float x) noexcept{
             const float v1=a*(s1+g*(x-s2)),v2=s2+g*v1;
             s1=2*v1-s1;s2=2*v2-s2;return v2;
         }
     };
-    struct Channel {
+    struct Grid{std::array<float,bands> basis{};float compensation=0;};
+    struct Spectrum{
+        std::array<float,N/2> power{},logAmp{};
+        float peak=0,f0=0;
+        std::uint64_t tick=0,generation=0;
+    };
+    enum class Work{idle,sample,fft,peak,fit,solve};
+    struct Channel{
         std::array<float,ringSize> history{};
         std::array<Complex,N> fft{};
         std::array<Lowpass,2> lp{};
-        float peak=0;
+        Spectrum spectrum{};
+        Work work=Work::idle;
+        int sample=0,stage=2,butterfly=0,harmonic=1,warm=0;
+        float f0=0;
+        std::uint64_t snapshot=0;
+        void reset() noexcept{
+            work=Work::idle;warm=0;
+            for(auto& f:lp)f.s1=f.s2=0;
+        }
     };
-    struct Eq {float b0=0,a1=0,a2=0,z1=0,z2=0,gain=0,target=0;};
-    struct Grid {std::array<float,bands> basis{};float compensation=0;};
-    enum class Work {idle,sample,fft,peak,fit,solve};
+    struct Eq{float b0=0,a1=0,a2=0,z1=0,z2=0,gain=0,target=0;};
+    struct Role{
+        Channel dst;
+        std::array<Eq,bands> eq{};
+        std::array<float,bands> means{},rhs{};
+        std::array<std::array<float,bands>,bands> gram{};
+        float weight=0,targetSum=0,quality=0,warp=1,maxDb=0;
+        int rows=0,fit=1;
+        std::uint64_t generation=0,accepted=0;
+        float sourceF0=0;
+        bool trusted=false;
+    };
 public:
-    void prepare(double rate) noexcept {
-        *this=HarmonicEnvelope{};
+    struct WorkStats{
+        std::uint64_t sourceFfts=0,wetFfts=0,butterflies=0,sourceFrames=0;
+        unsigned maxButterfliesPerTick=0;
+    };
+    void prepare(double rate) noexcept{
+        *this=HarmonicEnvelopeBank{};
         if(!std::isfinite(rate)||rate<32000.||rate>192000.)return;
         decimation_=std::max(1,int(rate/24000.));ar_=float(rate/decimation_);
         warm_=int(std::ceil(ar_*.040));hop_=int(std::ceil(ar_*.012));
         smooth_=float(-std::expm1(-1./(rate*.025)));
-        const double cutoff=4800.,g=std::tan(pi*cutoff/rate);
-        for(auto* c:{&src_,&dst_}){
-            c->lp[0].prepare(float(g),1.847759065f);
-            c->lp[1].prepare(float(g),.765366865f);
-        }
+        const double g=std::tan(pi*4800./rate);
+        const auto init=[&](Channel& c){
+            c.lp[0].prepare(float(g),1.847759065f);c.lp[1].prepare(float(g),.765366865f);
+        };
+        init(source_);
+        for(auto& r:roles_){init(r.dst);for(int b=0;b<bands;++b){
+            const double w=2*pi*hz[b]/rate,a=std::sin(w)/2.5;
+            r.eq[b].b0=float(a/(1+a));r.eq[b].a1=float(-2*std::cos(w)/(1+a));
+            r.eq[b].a2=float((1-a)/(1+a));
+        }}
         for(int i=0;i<N;++i){
-            unsigned x=unsigned(i),r=0;for(int j=0;j<9;++j){r=(r<<1)|(x&1u);x>>=1;}
-            reverse_[i]=int(r);window_[i]=float(.5-.5*std::cos(2*pi*i/N));
+            unsigned x=unsigned(i),r=0;for(int j=0;j<8;++j){r=(r<<1)|(x&1u);x>>=1;}
+            reverse_[i]=int(r);window_[i]=float(.5-.5*std::cos(pi*i/N));
+            window_[i+N]=float(.5-.5*std::cos(pi*(i+N)/N));
             if(i<N/2)twiddle_[i]={float(std::cos(2*pi*i/N)),float(-std::sin(2*pi*i/N))};
         }
-        for(int b=0;b<bands;++b){
-            const double w=2*pi*hz[b]/rate,a=std::sin(w)/2.5;
-            eq_[b].b0=float(a/(1+a));eq_[b].a1=float(-2*std::cos(w)/(1+a));
-            eq_[b].a2=float((1-a)/(1+a));
-        }
         for(int i=0;i<gridSize;++i){
-            const double f=20.*i,warped=std::tan(pi*f/rate),x=warped/g;
-            // Remove the known fourth-order analysis lowpass amplitude.
-            // This matters because source and target use different Hz.
-            grid_[i].compensation=float(.5*std::log1p(std::pow(x,8)));
+            const double f=20.*i,warped=std::tan(pi*f/rate),x=warped/g,u=pi*f/ar_;
+            const double sinc=u>1.e-8?std::sin(u)/u:1.;
+            grid_[i].compensation=float(.5*std::log1p(std::pow(x,8))-2.*std::log(sinc));
             for(int b=0;b<bands;++b){
                 const double q=warped/std::tan(pi*hz[b]/rate),k=q/1.25;
                 grid_[i].basis[b]=float(k*k/((1-q*q)*(1-q*q)+k*k));
             }
         }
     }
-    void clearDormant() noexcept {
-        work_=Work::idle;warmCount_=hopCount_=decCounter_=write_=0;trusted_=false;
-        for(auto* c:{&src_,&dst_})for(auto& f:c->lp)f.s1=f.s2=0;
-        for(auto& e:eq_){e.z1=e.z2=e.gain=e.target=0;}
-        // No ring clear: 40 ms contiguous evidence is required before
-        // reading a maximum 30.77 ms history; old samples cannot be read.
+    void clearRole(std::size_t i) noexcept{
+        auto& r=roles_[i];r.dst.reset();r.trusted=false;r.generation=0;r.sourceF0=0;
+        for(auto& e:r.eq)e.z1=e.z2=e.gain=e.target=0;
     }
-    float process(float source,float wet,bool trusted,float sourceF0,float targetF0,
-                  float quality=1.f,float warp=1.f) noexcept {
+    void clearDormant() noexcept{
+        source_.reset();published_.generation=0;sourceTrusted_=false;
+        for(std::size_t i=0;i<Roles;++i)clearRole(i);
+    }
+    // Always exactly once per audio sample before processRole(). Absolute
+    // clock is independent of callback partition and role activation.
+    void pushSource(float input,bool trusted,float f0) noexcept{
+        ticked_=false;
+        if(ar_<=0)return;
+        trusted=trusted&&std::isfinite(f0)&&f0>=65&&f0<=1200;
+        if(!trusted||(sourceTrusted_&&std::abs(f0-currentF0_)>.08f*currentF0_)){
+            if(sourceTrusted_||published_.generation){source_.reset();published_.generation=0;}
+        }
+        if(trusted&&source_.work!=Work::idle&&std::abs(f0-source_.f0)>.08f*source_.f0)
+            source_.work=Work::idle;
+        if(trusted&&published_.generation&&std::abs(f0-published_.f0)>.08f*published_.f0)
+            published_.generation=0;
+        sourceTrusted_=trusted;currentF0_=trusted?f0:0.f;
+        const float filtered=trusted?source_.lp[1].process(source_.lp[0].process(input)):0.f;
+        if(++decCounter_<decimation_)return;
+        decCounter_=0;ticked_=true;++tick_;tickButterflies_=0;
+        if(!trusted)return;
+        source_.history[index(tick_)]=filtered;
+        source_.warm=std::min(ringSize,source_.warm+1);
+        if(tick_%std::uint64_t(hop_)==0&&source_.warm>=warm_&&source_.work==Work::idle)
+            begin(source_,f0,tick_);
+        if(source_.work!=Work::idle&&advanceSpectrum(source_,true)){
+            published_=source_.spectrum;
+            published_.generation=++generation_;++stats_.sourceFrames;
+            source_.work=Work::idle;
+        }
+    }
+    float processRole(std::size_t i,float wet,bool trusted,float targetF0,
+                      float quality=1.f,float warp=1.f) noexcept{
         if(ar_<=0)return wet;
-        trusted=trusted&&std::isfinite(sourceF0)&&std::isfinite(targetF0)&&
-            sourceF0>=65&&sourceF0<=1200&&targetF0>=65&&targetF0<=1800&&
+        auto& r=roles_[i];auto& c=r.dst;
+        trusted=trusted&&sourceTrusted_&&std::isfinite(targetF0)&&targetF0>=65&&targetF0<=1800&&
             std::isfinite(quality)&&quality>=.5f&&std::isfinite(warp);
-        if(trusted_&&!trusted){warmCount_=0;work_=Work::idle;neutral();}
-        trusted_=trusted;
-        source=src_.lp[1].process(src_.lp[0].process(source));
-        const float filtered=dst_.lp[1].process(dst_.lp[0].process(wet));
-        if(++decCounter_>=decimation_){
-            decCounter_=0;write_=(write_+1)&(ringSize-1);
-            src_.history[write_]=source;dst_.history[write_]=filtered;
-            if(trusted_){
-                warmCount_=std::min(warm_,warmCount_+1);
-                // A frame may be completed only while its pitch and target
-                // remain relevant. Do not publish stale fit after a note jump.
-                if(work_!=Work::idle&&(std::abs(sourceF0-sourceF0_)>.08f*sourceF0_||
-                    std::abs(targetF0-targetF0_)>.08f*targetF0_||
-                    std::abs(warp-warp_)>.04f)){work_=Work::idle;neutral();}
-                if(++hopCount_>=hop_){
-                    hopCount_=0;
-                    if(work_==Work::idle&&warmCount_>=warm_)begin(sourceF0,targetF0,quality,warp);
+        warp=std::clamp(warp,.70710678f,1.41421356f);
+        if(!trusted){
+            if(r.trusted){c.warm=0;c.work=Work::idle;r.generation=0;neutral(r);}
+        }else if(r.generation&&(!published_.generation||
+            std::abs(currentF0_-r.sourceF0)>.08f*r.sourceF0||
+            std::abs(targetF0-c.f0)>.08f*c.f0||std::abs(warp-r.warp)>.04f)){
+            c.work=Work::idle;r.generation=0;neutral(r);
+        }
+        r.trusted=trusted;
+        const float filtered=c.lp[1].process(c.lp[0].process(wet));
+        if(ticked_){
+            c.history[index(tick_)]=filtered;
+            if(trusted)c.warm=std::min(ringSize,c.warm+1);
+            // Source publication is immutable until next generation. Abort
+            // an unfinished fit rather than mixing two different epochs.
+            if(c.work!=Work::idle&&r.generation!=published_.generation)c.work=Work::idle;
+            // One destination slot per tick, even when all three are ready.
+            if(trusted&&tick_%Roles==i){
+                if(c.work==Work::idle&&published_.generation&&r.generation!=published_.generation&&
+                    tick_-published_.tick<std::uint64_t(hop_)&&
+                    c.warm>=warm_+int(tick_-published_.tick)){
+                    begin(c,targetF0,published_.tick);r.sourceF0=published_.f0;
+                    r.generation=published_.generation;r.quality=quality;r.warp=warp;
                 }
-                if(work_!=Work::idle)advance(quality);
+                if(c.work==Work::sample||c.work==Work::fft||c.work==Work::peak){
+                    if(advanceSpectrum(c,false)){
+                        r.fit=1;r.rows=0;r.weight=r.targetSum=0;r.means={};r.rhs={};r.gram={};
+                        c.work=Work::fit;
+                    }
+                }else if(c.work==Work::fit){
+                    for(int n=0;n<2&&r.fit<N/2&&r.fit*c.f0<=4300;++n,++r.fit)accumulate(r,r.fit);
+                    if(r.fit>=N/2||r.fit*c.f0>4300)c.work=Work::solve;
+                }else if(c.work==Work::solve){solve(r,quality);c.work=Work::idle;}
             }
         }
         float y=wet;
-        for(auto& e:eq_){
+        for(auto& e:r.eq){
             e.gain+=smooth_*(e.target-e.gain);
             const float bp=e.b0*y+e.z1;
-            e.z1=-e.a1*bp+e.z2;e.z2=-e.b0*y-e.a2*bp;
-            y+=e.gain*bp;
+            e.z1=-e.a1*bp+e.z2;e.z2=-e.b0*y-e.a2*bp;y+=e.gain*bp;
         }
         return y;
     }
-    std::uint64_t accepted()const noexcept{return accepted_;}
-    float maxDb()const noexcept{return maxDb_;}
+    std::uint64_t accepted(std::size_t i)const noexcept{return roles_[i].accepted;}
+    float maxDb(std::size_t i)const noexcept{return roles_[i].maxDb;}
+    WorkStats workStats()const noexcept{return stats_;}
 private:
-    void neutral() noexcept {for(auto& e:eq_)e.target=0;}
-    void begin(float sourceF0,float targetF0,float quality,float warp) noexcept {
-        sourceF0_=sourceF0;targetF0_=targetF0;quality_=std::clamp(quality,0.f,1.f);
-        warp_=std::clamp(warp,.70710678f,1.41421356f);
-        snapshot_=write_;sample_=0;work_=Work::sample;
+    static int index(std::uint64_t t) noexcept{return int(t&(ringSize-1));}
+    static void neutral(Role& r) noexcept{for(auto& e:r.eq)e.target=0;}
+    static void begin(Channel& c,float f0,std::uint64_t tick) noexcept{
+        c.f0=f0;c.snapshot=tick;c.sample=0;c.work=Work::sample;
     }
-    static float history(const Channel& c,int at,float age) noexcept {
+    static float history(const Channel& c,std::uint64_t at,float age) noexcept{
         const int n=int(age);const float f=age-n;
-        const auto i=(at+ringSize-n)&(ringSize-1);
+        const int i=index(at-std::uint64_t(n));
         return c.history[i]+f*(c.history[(i+ringSize-1)&(ringSize-1)]-c.history[i]);
     }
-    static void butterfly(Channel& c,int a,int b,Complex w) noexcept {
+    static void butterfly(Channel& c,int a,int b,Complex w) noexcept{
         const auto u=c.fft[a],v=c.fft[b];
         const Complex p{w.r*v.r-w.i*v.i,w.r*v.i+w.i*v.r};
         c.fft[a]={u.r+p.r,u.i+p.i};c.fft[b]={u.r-p.r,u.i-p.i};
     }
-    static float power(const Channel& c,int k) noexcept {
-        const auto x=c.fft[2*k];return x.r*x.r+x.i*x.i;
-    }
-    Grid response(float f)const noexcept {
+    Grid response(float f)const noexcept{
         const float p=std::clamp(f*.05f,0.f,float(gridSize-1));
         const int i=std::min(int(p),gridSize-2);const float u=p-i;
         Grid r;
         for(int b=0;b<bands;++b)r.basis[b]=grid_[i].basis[b]+u*(grid_[i+1].basis[b]-grid_[i].basis[b]);
-        r.compensation=grid_[i].compensation+u*(grid_[i+1].compensation-grid_[i].compensation);
-        return r;
+        r.compensation=grid_[i].compensation+u*(grid_[i+1].compensation-grid_[i].compensation);return r;
     }
-    float logAmplitude(const Channel& c,int k,float f)const noexcept {
-        // Linear interpolation in the history has approximate sinc^2
-        // amplitude response. Undo its smooth average bias as well.
-        const float u=float(pi)*f/ar_;
-        const float sinc=u>1.e-5f?std::sin(u)/u:1.f;
-        return .5f*std::log(std::max(power(c,k),1.e-20f))+
-            response(f).compensation-2.f*std::log(sinc);
-    }
-    void accumulate(int k) noexcept {
-        const float f=targetF0_*k,sourceFrequency=f/warp_;
-        if(f<350.f||f>4300.f||sourceFrequency<sourceF0_||sourceFrequency>4800.f)return;
-        const float h=sourceFrequency/sourceF0_;const int lo=int(h),hi=lo+1;
-        if(lo<1||hi>=N/4||hi*sourceF0_>4800.f)return;
-        const float sp=std::min(power(src_,lo),power(src_,hi)),dp=power(dst_,k);
-        // Reject harmonics near the noise floor, not merely quiet clips.
-        // Relative floor -36 dB; interpolate only between measured partials.
-        const float support=std::min(sp/std::max(src_.peak,1.e-20f),dp/std::max(dst_.peak,1.e-20f));
-        if(support<.00025f)return;
-        const float w=std::min(1.f,support/.001f);
-        const float l=logAmplitude(src_,lo,lo*sourceF0_),r=logAmplitude(src_,hi,hi*sourceF0_);
-        const float target=std::clamp(l+(h-lo)*(r-l)-logAmplitude(dst_,k,f),-2.f,2.f);
-        const auto basis=response(f).basis;
-        weight_+=w;targetSum_+=w*target;++rows_;
-        for(int b=0;b<bands;++b){
-            means_[b]+=w*basis[b];rhs_[b]+=w*basis[b]*target;
-            for(int j=0;j<bands;++j)gram_[b][j]+=w*basis[b]*basis[j];
-        }
-    }
-    void solve(float quality) noexcept {
-        if(rows_<6||weight_<4.f){neutral();return;}
-        const float inv=1.f/weight_,mean=targetSum_*inv;
-        std::array<float,bands> z{};
-        for(int b=0;b<bands;++b){
-            rhs_[b]=rhs_[b]*inv-means_[b]*inv*mean;
-            for(int j=0;j<bands;++j)gram_[b][j]=gram_[b][j]*inv-means_[b]*means_[j]*inv*inv;
-            gram_[b][b]+=.04f; // regularized log-gain solution, not a boost heuristic
-        }
-        for(int sweep=0;sweep<10;++sweep)for(int b=0;b<bands;++b){
-            float r=rhs_[b];for(int j=0;j<bands;++j)if(j!=b)r-=gram_[b][j]*z[j];
-            z[b]=std::clamp(r/gram_[b][b],-limit,limit);
-        }
-        const float q=std::min(quality_,std::clamp(quality,0.f,1.f))*std::min(1.f,rows_/12.f);
-        for(int b=0;b<bands;++b){
-            const float gain=z[b]*q;
-            eq_[b].target=std::expm1(gain);maxDb_=std::max(maxDb_,std::abs(gain)*8.685889638f);
-        }
-        ++accepted_;
-    }
-    void advance(float quality) noexcept {
-        switch(work_){
+    bool advanceSpectrum(Channel& c,bool source) noexcept{
+        switch(c.work){
         case Work::sample:
-            // 16 samples from each immutable history snapshot per tick.
-            for(int n=0;n<16&&sample_<N;++n,++sample_){
-                const float frac=1.f-float(sample_)/N;
-                const auto ix=reverse_[sample_];
-                src_.fft[ix]={window_[sample_]*history(src_,snapshot_,frac*2.f*ar_/sourceF0_),0};
-                dst_.fft[ix]={window_[sample_]*history(dst_,snapshot_,frac*2.f*ar_/targetF0_),0};
+            for(int n=0;n<16&&c.sample<N;++n,++c.sample){
+                const int j=c.sample;const float frac=1.f-float(j)/(2*N),period=ar_/c.f0;
+                const float a=window_[j]*history(c,c.snapshot,frac*2.f*period);
+                const float b=window_[j+N]*history(c,c.snapshot,(frac-.5f)*2.f*period);
+                c.fft[reverse_[j]]={a+b,0};
             }
-            if(sample_==N){stage_=2;butterfly_=0;work_=Work::fft;}break;
+            if(c.sample==N){c.stage=2;c.butterfly=0;c.work=Work::fft;}break;
         case Work::fft:
-            for(int n=0;n<32&&stage_<=N;++n){
-                const int half=stage_/2,j=butterfly_%half,base=(butterfly_/half)*stage_;
-                const auto w=twiddle_[j*N/stage_];
-                butterfly(src_,base+j,base+j+half,w);butterfly(dst_,base+j,base+j+half,w);
-                if(++butterfly_==N/2){butterfly_=0;stage_*=2;}
+            for(int n=0;n<32&&c.stage<=N;++n){
+                const int half=c.stage/2,j=c.butterfly%half,base=(c.butterfly/half)*c.stage;
+                butterfly(c,base+j,base+j+half,twiddle_[j*N/c.stage]);
+                ++stats_.butterflies;++tickButterflies_;
+                if(++c.butterfly==N/2){c.butterfly=0;c.stage*=2;}
             }
-            if(stage_>N){src_.peak=dst_.peak=0;harmonic_=1;work_=Work::peak;}break;
-        case Work::peak:
-            for(int n=0;n<8&&harmonic_<N/4;++n,++harmonic_){
-                if(harmonic_*sourceF0_<=4800)src_.peak=std::max(src_.peak,power(src_,harmonic_));
-                if(harmonic_*targetF0_<=4800)dst_.peak=std::max(dst_.peak,power(dst_,harmonic_));
-            }
-            if(harmonic_==N/4){
-                harmonic_=1;rows_=0;weight_=targetSum_=0;means_={};rhs_={};gram_={};
-                work_=Work::fit;
+            stats_.maxButterfliesPerTick=std::max(stats_.maxButterfliesPerTick,tickButterflies_);
+            if(c.stage>N){
+                if(source)++stats_.sourceFfts;else ++stats_.wetFfts;
+                c.spectrum={};c.spectrum.f0=c.f0;c.spectrum.tick=c.snapshot;c.harmonic=1;c.work=Work::peak;
             }break;
-        case Work::fit:
-            for(int n=0;n<2&&harmonic_<N/4&&harmonic_*targetF0_<=4300;++n,++harmonic_)accumulate(harmonic_);
-            if(harmonic_>=N/4||harmonic_*targetF0_>4300)work_=Work::solve;
+        case Work::peak:
+            for(int n=0;n<8&&c.harmonic<N/2&&c.harmonic*c.f0<=4800;++n,++c.harmonic){
+                const int k=c.harmonic;const auto z=c.fft[k];const float p=z.r*z.r+z.i*z.i;
+                c.spectrum.power[k]=p;c.spectrum.peak=std::max(c.spectrum.peak,p);
+                c.spectrum.logAmp[k]=.5f*std::log(std::max(p,1.e-20f))+response(k*c.f0).compensation;
+            }
+            if(c.harmonic>=N/2||c.harmonic*c.f0>4800)return true;
             break;
-        case Work::solve:solve(quality);work_=Work::idle;break;
         default:break;
         }
+        return false;
     }
-    Channel src_{},dst_{};
-    std::array<Eq,bands> eq_{};
+    void accumulate(Role& r,int k) noexcept{
+        const auto& src=published_;const auto& dst=r.dst.spectrum;
+        const float f=dst.f0*k,sourceFrequency=f/r.warp;
+        if(f<350||f>4300||sourceFrequency<src.f0||sourceFrequency>4800)return;
+        const float h=sourceFrequency/src.f0;const int lo=int(h),hi=lo+1;
+        if(lo<1||hi>=N/2||hi*src.f0>4800)return;
+        const float sp=std::min(src.power[lo],src.power[hi]),dp=dst.power[k];
+        const float support=std::min(sp/std::max(src.peak,1.e-20f),dp/std::max(dst.peak,1.e-20f));
+        if(support<.00025f)return;
+        const float w=std::min(1.f,support/.001f);
+        const float target=std::clamp(src.logAmp[lo]+(h-lo)*(src.logAmp[hi]-src.logAmp[lo])-dst.logAmp[k],-2.f,2.f);
+        const auto basis=response(f).basis;
+        r.weight+=w;r.targetSum+=w*target;++r.rows;
+        for(int b=0;b<bands;++b){
+            r.means[b]+=w*basis[b];r.rhs[b]+=w*basis[b]*target;
+            for(int j=0;j<bands;++j)r.gram[b][j]+=w*basis[b]*basis[j];
+        }
+    }
+    void solve(Role& r,float quality) noexcept{
+        if(r.rows<6||r.weight<4.f){neutral(r);return;}
+        const float inv=1.f/r.weight,mean=r.targetSum*inv;
+        std::array<float,bands> z{};
+        for(int b=0;b<bands;++b){
+            r.rhs[b]=r.rhs[b]*inv-r.means[b]*inv*mean;
+            for(int j=0;j<bands;++j)r.gram[b][j]=r.gram[b][j]*inv-r.means[b]*r.means[j]*inv*inv;
+            r.gram[b][b]+=.04f;
+        }
+        for(int sweep=0;sweep<10;++sweep)for(int b=0;b<bands;++b){
+            float v=r.rhs[b];for(int j=0;j<bands;++j)if(j!=b)v-=r.gram[b][j]*z[j];
+            z[b]=std::clamp(v/r.gram[b][b],-limit,limit);
+        }
+        const float q=std::min(r.quality,std::clamp(quality,0.f,1.f))*std::min(1.f,r.rows/12.f);
+        for(int b=0;b<bands;++b){
+            const float gain=z[b]*q;r.eq[b].target=std::expm1(gain);
+            r.maxDb=std::max(r.maxDb,std::abs(gain)*8.685889638f);
+        }
+        ++r.accepted;
+    }
+    Channel source_{};
+    Spectrum published_{};
+    std::array<Role,Roles> roles_{};
     std::array<Grid,gridSize> grid_{};
     std::array<int,N> reverse_{};
-    std::array<float,N> window_{};
+    std::array<float,2*N> window_{};
     std::array<Complex,N/2> twiddle_{};
-    std::array<float,bands> means_{},rhs_{};
-    std::array<std::array<float,bands>,bands> gram_{};
-    float ar_=0,smooth_=0,sourceF0_=0,targetF0_=0,quality_=0,warp_=1;
-    float weight_=0,targetSum_=0,maxDb_=0;
-    int decimation_=1,decCounter_=0,warm_=0,warmCount_=0,hop_=0,hopCount_=0;
-    int write_=0,snapshot_=0,sample_=0,stage_=2,butterfly_=0,harmonic_=1,rows_=0;
-    bool trusted_=false;Work work_=Work::idle;std::uint64_t accepted_=0;
+    WorkStats stats_{};
+    float ar_=0,smooth_=0,currentF0_=0;
+    std::uint64_t tick_=0,generation_=0;
+    int decimation_=1,decCounter_=0,warm_=0,hop_=0;
+    unsigned tickButterflies_=0;
+    bool sourceTrusted_=false,ticked_=false;
+};
+// Single-role compatibility facade for independent acoustic oracle.
+class HarmonicEnvelope final {
+public:
+    void prepare(double rate) noexcept{bank_.prepare(rate);}
+    void clearDormant() noexcept{bank_.clearDormant();}
+    float process(float source,float wet,bool trusted,float sourceF0,float targetF0,
+                  float quality=1.f,float warp=1.f) noexcept{
+        bank_.pushSource(source,trusted,sourceF0);
+        return bank_.processRole(0,wet,trusted,targetF0,quality,warp);
+    }
+    std::uint64_t accepted()const noexcept{return bank_.accepted(0);}
+    float maxDb()const noexcept{return bank_.maxDb(0);}
+private:
+    HarmonicEnvelopeBank<1> bank_;
 };
 }
