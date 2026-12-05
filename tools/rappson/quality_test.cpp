@@ -9,7 +9,8 @@ using namespace rappson::dsp;
 static unsigned checks=0;
 static void req(bool x,const char* what){++checks;if(!x){std::cerr<<"QUALITY_FAIL "<<what<<std::endl;std::exit(1);}}
 static float harmonic(double phase,float fundamental=.05f){
-    return fundamental*std::sin(phase)+.18f*std::sin(2*phase)+.04f*std::sin(3*phase);
+    // Generate in double precision and explicitly round once to the PCM fixture type.
+    return static_cast<float>(fundamental*std::sin(phase)+.18f*std::sin(2*phase)+.04f*std::sin(3*phase));
 }
 static void tracking(){
     for(double rate:{32000.,44100.,48000.,96000.,192000.}){
