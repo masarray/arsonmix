@@ -395,7 +395,7 @@ int main() {
         auto* restoredOwner=dynamic_cast<VocalReverbProcessor*>(restored.get());
         VocalReverbSettings decoded{};
         assert(restoredOwner&&restoredOwner->acceptedSettings(decoded)&&decoded.voicing==5&&decoded.values==custom.values);
-        for(int profile:{0,1,2,3,4,6}) {
+        for(int profile:{0,1,2,3,4,5,6}) {
             auto legacy=custom;legacy.voicing=profile;
             assert(owner->queueSettings(legacy)>0);
             assert(owner->captureDetachedState(albumBytes));
