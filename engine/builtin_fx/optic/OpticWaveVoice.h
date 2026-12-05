@@ -6,8 +6,8 @@
 #include <cstdint>
 #include <memory>
 #include <utility>
-#if defined(OPTIC_OFFLINE_DISABLE_SPECTRAL) && !defined(ARSONMIX_OPTIC_TRACE_SAMPLE)
-#error "Spectral counterfactual is offline trace only"
+#if defined(OPTIC_OFFLINE_BURST_EXPERIMENT) && !defined(ARSONMIX_OPTIC_TRACE_SAMPLE)
+#error "Unqualified burst experiment is offline trace only"
 #endif
 namespace arsonmix::optic {
 // Only called by prepare with bounded sample-rate-derived sizes.
@@ -41,17 +41,9 @@ class WaveVoice final {
  Index eventStart_=0,eventLast_=0,grainStart_=0,grainEnd_=0,grainCenter_=0;
  bool eventActive_=false,grainValid_=false;
  double grainRatio_=1.;
- #ifndef OPTIC_OFFLINE_DISABLE_SPECTRAL
- // Source spectral power history: 128 entries at 2 kHz covers 64 ms.
- // Reuse the existing 1.8 kHz high-band state/history; only the 0.9–1.8
- // kHz complementary residual requires new analysis storage.
- std::array<float,128> midEnvelope_{};
- std::array<float,2> midLo1_{},midLo2_{},resLo1_{},resLo2_{},resHi1_{},resHi2_{};
- float midPole_=0.f,midState_=0.f,resLoA_=0.f,resHiA_=0.f;
- float midGain_=0.f,highGain_=0.f;
- double residualSource_=0.;
- Index protectedUntil_=0;
- int coherentHistory_=0;
+ #ifdef OPTIC_OFFLINE_BURST_EXPERIMENT
+ // Unqualified offline experiment: no production state or runtime path.
+ double burstSource_=0.;bool burstActive_=false;
  #endif
  double ratio_=1,target_=1,alpha_=0,old_=0,next_=0;
  double sourceRate_=48000,period_=0;
@@ -145,7 +137,13 @@ class WaveVoice final {
  // source clock around the outgoing cursor. No output F0 or target hint.
  // First credible local minimum prevents selecting arbitrary subharmonics.
  // Analysis bounds are checked before any circular history access.
+ #ifdef OPTIC_OFFLINE_BURST_EXPERIMENT
+ enum class PeriodState { unavailable, quiet, aperiodic, periodic };
+ double sourcePeriod(double center,bool side,PeriodState* state=nullptr)const noexcept{
+  if(state)*state=PeriodState::unavailable;
+ #else
  double sourcePeriod(double center,bool side)const noexcept{
+ #endif
   constexpr int cap=160;
   const double fs=sourceRate_/stride_;
   const int n=std::min(cap,int(std::lround(fs*.014)));
@@ -160,7 +158,12 @@ class WaveVoice final {
   for(int j=0;j<n+last+1;++j)samples[j]=mono(start+j*stride_,side);
   double energy=0.;
   for(int j=0;j<n;++j){const float z=samples[j];energy+=z*z;}
+ #ifdef OPTIC_OFFLINE_BURST_EXPERIMENT
+  if(energy<n*1.e-8){if(state)*state=PeriodState::quiet;return 0.;}
+  if(state)*state=PeriodState::aperiodic;
+ #else
   if(energy<n*1.e-8)return 0.;
+ #endif
   q[0]=1;double cumulative=0;
   for(int lag=1;lag<=last+1;++lag){
    double d=0;for(int j=0;j<n;++j){const double diff=samples[j]-samples[j+lag];d+=diff*diff;}
@@ -170,110 +173,69 @@ class WaveVoice final {
    const double a=q[lag-1],b=q[lag],c=q[lag+1],curvature=a-2*b+c;
    if(b<.30&&b<=a&&b<c){
     const double fraction=curvature>1.e-10?std::clamp(.5*(a-c)/curvature,-.5,.5):0.;
+    #ifdef OPTIC_OFFLINE_BURST_EXPERIMENT
+    if(state)*state=PeriodState::periodic;
+    #endif
     return (lag+fraction)*stride_;
    }
   }
   return 0.;
  }
- #ifndef OPTIC_OFFLINE_DISABLE_SPECTRAL
- float midAt(double source)const noexcept{
-  if(source<0.)return 0.f;
-  const double at=std::min(source/envelopeStride_,double(clock_/envelopeStride_));const auto i=Index(at);const float f=float(at-i);
-  const float a=midEnvelope_[std::size_t(i)&127],b=i>=clock_/envelopeStride_?a:midEnvelope_[std::size_t(i+1)&127];
-  return a+(b-a)*f;
+ #ifdef OPTIC_OFFLINE_BURST_EXPERIMENT
+ // Independent period evidence at the requested source time. This does
+ // not write period_ (which belongs exclusively to the phase scheduler).
+ PeriodState sourceTimeState(double center)const noexcept{
+  const int n=std::min(128,span_/stride_);
+  const double start=center-.5*n*stride_;
+  if(start<0.||start<double(clock_)-double(historySize_)+2||
+     start+n*stride_+2>double(clock_))return PeriodState::unavailable;
+  double a=0.,b=0.,ma=0.,mb=0.;
+  for(int j=0;j<n;++j){const double at=start+j*stride_;
+   const float x=mono(at),y=mono(at,true);
+   a+=x*x;b+=y*y;ma+=x;mb+=y;}
+  PeriodState state;
+  sourcePeriod(center,b-mb*mb/n>a-ma*ma/n,&state);
+  return state;
  }
- // One causal coherence probe per stable deep hop, not repeated YIN
- // at each cursor. Use the existing 40 ms diagnostic support and .76
- // normalized correlation criterion, but read backward lags so the
- // latest right boundary is clock-1. Preserve the complete observed
- // voiced support before an additive residual is eligible.
- bool sourceCoherence(bool& valid)const noexcept{
-  valid=false;
-  constexpr int cap=640;
-  const double fs=sourceRate_/stride_;
-  const int n=int(std::lround(.04*fs)),first=std::max(2,int(fs/1000.)),last=int(fs/60.);
-  const Index start=clock_-Index(n)*stride_-1,begin=start-Index(last+1)*stride_;
-  if(n<=0||n+last+1>cap||begin<0||begin<=clock_-Index(historySize_)+2)return false;
-  valid=true;
-  double ma=0.,mb=0.,aa=0.,bb=0.;
-  for(int j=0;j<n;++j){const auto at=double(start+Index(j)*stride_);const float x=mono(at),y=mono(at,true);
-   ma+=x;mb+=y;aa+=double(x)*x;bb+=double(y)*y;}
-  const double inv=1./n;
-  aa-=ma*ma*inv;bb-=mb*mb*inv;
-  const bool side=bb>aa;if(side){aa=bb;ma=mb;}
-  if(aa*inv<.000064)return false;
-  std::array<float,cap> x;
-  const int base=last+1;
-  for(int j=0;j<n+base;++j)x[j]=mono(double(begin+Index(j)*stride_),side);
-  double yy=0.,my=0.;
-  for(int j=0;j<n;++j){const double v=x[base-first+j];yy+=v*v;my+=v;}
-  double left=0.,mid=0.;
-  for(int lag=first;lag<=last+1;++lag){
-   double ab=0.;
-   for(int j=0;j<n;++j)ab+=double(x[base+j])*x[base+j-lag];
-   const double q=(ab-ma*my*inv)/std::sqrt(std::max(aa*(yy-my*my*inv),1.e-20));
-   if(lag>=first+2&&mid>=.76&&mid>=left&&mid>q)return true;
-   left=mid;mid=q;
-   if(lag<=last){const double add=x[base-lag-1],remove=x[base-lag+n-1];yy+=add*add-remove*remove;my+=add-remove;}
-  }
-  return false;
+ static float burstWeight(float t)noexcept{
+  const float a=4.f*t*(1.f-t);return a*a;
  }
- static float residualWeight(float t)noexcept{const float a=4.f*t*(1.f-t);return a*a;}
- void residualBands(float l,float r,float& ml,float& mr,float& hl,float& hr)noexcept{
-  const float input[2]={l,r};float mid[2],high[2];
-  for(int c=0;c<2;++c){
-   resLo1_[c]+=resLoA_*(input[c]-resLo1_[c]);const float lo=input[c]-resLo1_[c];
-   resLo2_[c]+=resLoA_*(lo-resLo2_[c]);const float lower=lo-resLo2_[c];
-   resHi1_[c]+=resHiA_*(input[c]-resHi1_[c]);const float hi=input[c]-resHi1_[c];
-   resHi2_[c]+=resHiA_*(hi-resHi2_[c]);high[c]=hi-resHi2_[c];
-   mid[c]=lower-high[c];
-  }
-  ml=mid[0];mr=mid[1];hl=high[0];hr=high[1];
- }
- void scheduleSpectral()noexcept{
-  midGain_=highGain_=0.f;
-  if(!(ratio_<=.65&&target_<=.65&&std::abs(ratio_-target_)<.005)){
-   coherentHistory_=0;protectedUntil_=clock_;return;
-  }
-  bool valid=false;const bool coherent=sourceCoherence(valid);
-  if(!valid){coherentHistory_=0;protectedUntil_=clock_;return;}
-  coherentHistory_=std::min(coherentHistory_+hop_,delay_+hop_);
-  if(coherent)protectedUntil_=clock_;
-  const double nominal=double(clock_-delay_);
-  if(coherentHistory_<delay_+hop_||nominal<protectedUntil_||brightSamples_<2*delay_||
-     (grainValid_&&clock_+hop_>grainStart_&&clock_<=grainEnd_))return;
-  // Disposable source-centered residual. Canonical splice, phase and
-  // correlation stay untouched. Derive each band's gain from the
-  // missing source power, never replace or attenuate canonical PCM.
-  const double center=.5*(hop_-1),anchor=nominal+(1.-ratio_)*center;
-  const int warm=int(std::ceil(sourceRate_*.004));
-  if(anchor-ratio_*warm-R-2<=std::max(0.,double(clock_)-double(historySize_))||
+ // A source-synchronous overlay is disposable at the end of its hop.
+ // It NEVER becomes old_/next_, changes period_, or influences future
+ // splice choices. Select by physical clock lag and predicted envelope
+ // error, not another empirically tuned correlation/voicing threshold.
+ void scheduleBurst()noexcept{
+  burstActive_=false;
+  if(!(ratio_<=.65&&target_<=.65&&std::abs(ratio_-target_)<.005)||
+     period_!=0.||(grainValid_&&clock_+hop_>grainStart_&&clock_<=grainEnd_))return;
+  const double nominal=double(clock_-delay_),mid=.5*(hop_-1);
+  if(nominal<0.||std::max(old_,next_)+ratio_*mid>=nominal+mid)return;
+  const double anchor=nominal+(1.-ratio_)*mid;
+  // Even if a later control change increases ratio to 2 within the hop,
+  // interpolation support remains in the existing causal history.
+  if(anchor-R-2<=double(clock_)-double(historySize_)||
      anchor+2.*hop_+R+2>=double(clock_))return;
+  if(sourceTimeState(nominal+mid)!=PeriodState::aperiodic||
+     sourceTimeState(nominal+hop_)!=PeriodState::aperiodic||
+     sourceTimeState(nominal)!=PeriodState::aperiodic)return;
+  const auto a=sourceTimeState(old_+ratio_*mid),b=sourceTimeState(next_+ratio_*mid);
+  if(a==PeriodState::periodic||a==PeriodState::unavailable||
+     b==PeriodState::periodic||b==PeriodState::unavailable)return;
+  // Compare both predicted overlaps against the same absolute source
+  // envelope. Uncorrelated overlay normalization matches render math.
   constexpr int points=8;
-  double deficit[2]={},available[2]={};
+  double before=0.,after=0.;
   for(int j=0;j<points;++j){
-   const float t=(j+.5f)/points,w=t*t*(3-2*t),v=1-w,g=residualWeight(t);
+   const float t=(j+.5f)/points,w=t*t*(3-2*t),v=1-w,g=burstWeight(t),c=1-g;
    const double at=t*(hop_-1);
-   for(int k=0;k<2;++k){
-    const auto energy=[&](double x){return k==0?midAt(x):brightAt(x);};
-    const float x=energy(old_+ratio_*at),y=energy(next_+ratio_*at),r=rho_;
-    const float base=(v*v*x+w*w*y+2*r*v*w*std::sqrt(std::max(0.f,x*y)))/
-       std::max(.5f,v*v+w*w+2*r*v*w);
-    deficit[k]+=energy(nominal+at)-base;
-    available[k]+=g*g*energy(anchor+ratio_*at);
-   }
+   const float x=energyAt(old_+ratio_*at),y=energyAt(next_+ratio_*at);
+   const float r=rho_,base=(v*v*x+w*w*y+2*r*v*w*std::sqrt(std::max(0.f,x*y)))/
+      std::max(.5f,v*v+w*w+2*r*v*w);
+   const float desired=energyAt(nominal+at),centered=energyAt(anchor+ratio_*at);
+   const float improved=(c*c*base+g*g*centered)/std::max(.5f,c*c+g*g);
+   before+=std::abs(base-desired);after+=std::abs(improved-desired);
   }
-  const auto gain=[](double d,double e){return d>0.&&e>1.e-12?float(std::min(1.,std::sqrt(d/e))):0.f;};
-  midGain_=gain(deficit[0],available[0]);highGain_=gain(deficit[1],available[1]);
-  if(midGain_==0.f&&highGain_==0.f)return;
-  // Warm both nested HP filters from existing history: 4 ms exceeds
-  // seven time constants even at the lowest admitted ratio/cutoff.
-  // Bounded extra work only on active correction hops, no long ring.
-  resLoA_=float(-std::expm1(-2*Pi*900*ratio_/sourceRate_));
-  resHiA_=float(-std::expm1(-2*Pi*1800*ratio_/sourceRate_));
-  resLo1_={};resLo2_={};resHi1_={};resHi2_={};
-  for(int j=warm;j>0;--j){float l,r,ml,mr,hl,hr;read(anchor-ratio_*j,l,r);residualBands(l,r,ml,mr,hl,hr);}
-  residualSource_=anchor;
+  if(after<before){burstSource_=anchor;burstActive_=true;}
  }
  #endif
  void splice()noexcept{
@@ -521,11 +483,8 @@ public:
   eventA_=float(-std::expm1(-1./(rate*.00035)));
   quietMin_=int(std::ceil(rate*.010/envelopeStride_));eventMax_=int(std::ceil(rate*.009/envelopeStride_));tailMin_=int(std::ceil(rate*.003/envelopeStride_));
   eventEnergy_=eventPeak_=0;quiet_=eventLength_=eventTail_=0;eventActive_=grainValid_=false;grainRatio_=1.;
-  #ifndef OPTIC_OFFLINE_DISABLE_SPECTRAL
-  midEnvelope_.fill(0.f);midLo1_={};midLo2_={};midState_=0.f;
-  midPole_=float(-std::expm1(-2*Pi*900/rate));
-  resLo1_={};resLo2_={};resHi1_={};resHi2_={};midGain_=highGain_=0.f;
-  residualSource_=0.;protectedUntil_=0;coherentHistory_=0;
+  #ifdef OPTIC_OFFLINE_BURST_EXPERIMENT
+  burstActive_=false;burstSource_=0.;
   #endif
   for(int c=0;c<C;++c)for(int p=0;p<=P;++p){const double cutoff=.94*(1.-.5*c/(C-1)),frac=double(p)/P;double sum=0;
    float* dst=table_.data()+(c*(P+1)+p)*T;
@@ -552,34 +511,19 @@ public:
    // A new deep mode must refill a valid history before steering.
    if(target_<=.65){
     const float source[2]={l[i],r[i]};float high=0;
-    #ifndef OPTIC_OFFLINE_DISABLE_SPECTRAL
-    float middle=0;
-    #endif
     for(int c=0;c<2;++c){
      brightLo1_[c]+=brightPole_*(source[c]-brightLo1_[c]);const float h=source[c]-brightLo1_[c];
      brightLo2_[c]+=brightPole_*(h-brightLo2_[c]);const float z=h-brightLo2_[c];high+=.5f*z*z;
-     #ifndef OPTIC_OFFLINE_DISABLE_SPECTRAL
-     midLo1_[c]+=midPole_*(source[c]-midLo1_[c]);const float lo=source[c]-midLo1_[c];
-     midLo2_[c]+=midPole_*(lo-midLo2_[c]);const float mid=lo-midLo2_[c]-z;middle+=.5f*mid*mid;
-     #endif
     }
-    #ifndef OPTIC_OFFLINE_DISABLE_SPECTRAL
-    midState_+=envelopeAlpha_*(middle-midState_);
-    if(envelopeClock_==0)midEnvelope_[std::size_t(clock_/envelopeStride_)&127]=midState_;
-    #endif
     brightState_+=envelopeAlpha_*(high-brightState_);
     brightSamples_=std::min(brightSamples_+1,2*delay_);
     if(envelopeClock_==0)brightEnvelope_[std::size_t(clock_/envelopeStride_)&511]=brightState_;
-   }else if(brightSamples_!=0){brightSamples_=0;brightLo1_={};brightLo2_={};brightState_=0;
-    #ifndef OPTIC_OFFLINE_DISABLE_SPECTRAL
-    midLo1_={};midLo2_={};midState_=0;coherentHistory_=0;protectedUntil_=clock_;
-    #endif
-   }
+   }else if(brightSamples_!=0){brightSamples_=0;brightLo1_={};brightLo2_={};brightState_=0;}
    observeEvent(l[i],r[i]);
    if(++envelopeClock_>=envelopeStride_)envelopeClock_=0;
    if(phase_==0){splice();
-    #ifndef OPTIC_OFFLINE_DISABLE_SPECTRAL
-    scheduleSpectral();
+    #ifdef OPTIC_OFFLINE_BURST_EXPERIMENT
+    scheduleBurst();
     #endif
     started_=true;}
    // Complementary smooth crossfade, with correlation-aware energy
@@ -603,15 +547,18 @@ public:
    #ifdef ARSONMIX_OPTIC_TRACE_SAMPLE
    double traceGrainSource=0.,traceBurstSource=0.;float traceGrainWeight=0.f,traceBurstWeight=0.f;
    #endif
-   #ifndef OPTIC_OFFLINE_DISABLE_SPECTRAL
-   if(midGain_>0.f||highGain_>0.f){
-    float bl,br,ml,mr,hl,hr;read(residualSource_,bl,br);residualBands(bl,br,ml,mr,hl,hr);
-    const float g=residualWeight(t);
-    l[i]+=g*(midGain_*ml+highGain_*hl);r[i]+=g*(midGain_*mr+highGain_*hr);
-    #ifdef ARSONMIX_OPTIC_TRACE_SAMPLE
-    traceBurstSource=residualSource_;traceBurstWeight=g*std::max(midGain_,highGain_);
-    #endif
-    residualSource_+=ratio_;
+   #ifdef OPTIC_OFFLINE_BURST_EXPERIMENT
+   if(burstActive_){
+    const float g=burstWeight(t),c=1-g;
+    if(g>0.f){
+     float bl=0,br=0;read(burstSource_,bl,br);
+     const float norm=1.f/std::sqrt(std::max(.5f,c*c+g*g));
+     l[i]=norm*(c*l[i]+g*bl);r[i]=norm*(c*r[i]+g*br);
+     #ifdef ARSONMIX_OPTIC_TRACE_SAMPLE
+     traceBurstSource=burstSource_;traceBurstWeight=g;
+     #endif
+    }
+    burstSource_+=ratio_;
    }
    #endif
    // Existing isolated grain remains the final, higher-priority layer.

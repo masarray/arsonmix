@@ -41,18 +41,15 @@ public:
   std::uint64_t holds,std::uint64_t slips,double grain,float gw,double burst,float bw,float l,float r) noexcept {
   if(clock<std::int64_t(delay_)||clock-std::int64_t(delay_)>=std::int64_t(n_))return;
   const auto i=std::size_t(clock)-delay_;auto& h=hops_[i/hop_];
-  // Additive spectral residual is not a complementary full-band mix.
-  // Keep occupancy and cursor error canonical only; report the residual
-  // weight separately, not as a claim about exact spectral coverage.
-  const double a=(1.-gw)*v,b=(1.-gw)*w,g=gw,bb=(1.-gw)*bw;
-  (void)burst;visit(old,a);visit(next,b);visit(grain,g);
+  const double a=(1.-gw)*(1.-bw)*v,b=(1.-gw)*(1.-bw)*w,g=gw,bb=(1.-gw)*bw;
+  visit(old,a);visit(next,b);visit(grain,g);visit(burst,bb);
   hash(h.canonicalHash,old);hash(h.canonicalHash,next);hash(h.canonicalHash,ratio);hash(h.canonicalHash,rho);hash(h.canonicalHash,period);hash(h.canonicalHash,holds);hash(h.canonicalHash,slips);hash(h.canonicalHash,grain);hash(h.canonicalHash,gw);
   h.burstSamples+=bb>0.;h.burstWeight+=bb;
   ++h.count;h.grainSamples+=gw>0.f;h.grainWeight+=g;
   h.waveEnergy+=.5*(double(l)*l+double(r)*r);
   h.ratio+=ratio;h.rho+=rho;h.period+=period;h.holds=holds;h.slips=slips;
-  h.cursorError+=a*std::abs(old-double(i))+b*std::abs(next-double(i))+g*std::abs(grain-double(i));
-  h.signedError+=a*(old-double(i))+b*(next-double(i))+g*(grain-double(i));
+  h.cursorError+=a*std::abs(old-double(i))+b*std::abs(next-double(i))+g*std::abs(grain-double(i))+bb*std::abs(burst-double(i));
+  h.signedError+=a*(old-double(i))+b*(next-double(i))+g*(grain-double(i))+bb*(burst-double(i));
  }
  void write(const char* path,const std::vector<float>& dry,const std::vector<float>& wet) const {
   std::ofstream out(path);out<<std::setprecision(12);
