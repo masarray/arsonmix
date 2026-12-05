@@ -634,9 +634,9 @@ jobs:
 
   beta-windows-preflight:
     if: github.repository == 'masarray/arsonmix' && github.ref == 'refs/heads/qualification/m9-beta-windows-rc'
-    name: M9 exact Windows GUI and installer (no publish)
+    name: M9 private Windows Beta.0 RC (no publish)
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 90
     concurrency:
       group: m9-beta-windows-preflight
       cancel-in-progress: true
@@ -685,7 +685,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           nuget install Microsoft.Web.WebView2 -Version 1.0.3485.44 -OutputDirectory .deps -NonInteractive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/M9BetaQualificationCache.cmake -DBUILD_TESTING=OFF "-DARMIX_M9_GUI_REFERENCE_SOURCE=$PWD/m9-field-gui-reference" "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -C cmake/M9BetaQualificationCache.cmake -DBUILD_TESTING=ON -DARMIX_M9_PRIVATE_RC=ON "-DARMIX_M9_GUI_REFERENCE_SOURCE=$PWD/m9-field-gui-reference" "-DJUCE_ROOT=$PWD/third_party/JUCE" "-DJUCE_WEBVIEW2_PACKAGE_LOCATION=$PWD/.deps" "-DANTIVALS_ROOT=$PWD/av-source" "-DANTIVALS_UI_DIR=$PWD/av-ui"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Compile the actual application and its M9 native catalog
         run: cmake --build build --config Release --target ARMixConsole --parallel 2
@@ -709,13 +709,26 @@ jobs:
             choco install innosetup --yes --no-progress --limit-output
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          ./scripts/build_verify_windows_installer.ps1 -OutputDir dist -InstallerOutput installer-output -IncludePortableUpdater
+          ./scripts/build_verify_windows_installer.ps1 -OutputDir dist -InstallerOutput installer-output -IncludePortableUpdater -PrivateM9Rc
           $result = @(./scripts/test_two_genuine_inno_releases_windows.ps1 -M9Beta -QualificationOnly -CandidateInstaller installer-output/ArSonMix-Windows-x64-Setup-Preview.exe -CandidateSource $env:GITHUB_SHA 6>&1 | ForEach-Object { [string]$_ })
           $result | Tee-Object -FilePath m9-beta-windows-installation.txt
           if ($result -notcontains 'M9_GENUINE_34_UPGRADE_PASS' -or $result -notcontains 'M9_GENUINE_34_ROLLBACK_PASS') {
             throw 'M9_REAL_ALPHA_34_INSTALLER_TRANSITION_EVIDENCE_MISSING'
           }
-      - name: Record evidence, never publish or upload product binaries
+      - name: Native full CTest on the exact RC (reuse configured application tree)
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error --output-log m9-beta-rc-ctest.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -Path m9-beta-rc-ctest.txt -Pattern '100% tests passed')) {
+            throw 'Full RC CTest evidence missing'
+          }
+      - name: Seal actual installer and Portable to the existing owner recipient
+        shell: pwsh
+        run: ./scripts/seal_m9_owner_rc.ps1
+      - name: Record evidence and owner-encrypted RC (never public release)
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: M9-Beta-Windows-Qualification-${{ github.sha }}
@@ -724,5 +737,8 @@ jobs:
             dist/BUILD_PROVENANCE.json
             installer-output/INSTALLER_PROVENANCE.json
             m9-beta-windows-installation.txt
+            m9-beta-rc-ctest.txt
+            M9-Owner-RC.cms
+            M9-Owner-RC-RECEIPT.json
           if-no-files-found: error
           retention-days: 14

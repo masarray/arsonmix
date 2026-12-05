@@ -861,3 +861,22 @@ test('M9 installer FAT pins the authentic Alpha .34 bridge before either install
   assert.match(real, /M9_GENUINE_34_UPGRADE_PASS/);
   assert.match(real, /M9_GENUINE_34_ROLLBACK_PASS/);
 });
+
+test('owner RC uses Beta.0 privately, without enabling publishing or weakening gates', () => {
+  const cmake = read('CMakeLists.txt');
+  const installer = read('scripts/build_verify_windows_installer.ps1');
+  const workflow = read('.github/workflows/m9-integrated-release-readiness.yml');
+  const job = workflow.split('  beta-windows-preflight:')[1];
+  const sealer = read('scripts/seal_m9_owner_rc.ps1');
+  assert.match(cmake, /if\(ARMIX_M9_PRIVATE_RC\)\s*if\(NOT ARMIX_M9_BETA_QUALIFICATION OR ARMIX_RELEASE_TAG/);
+  assert.match(cmake, /set\(ARMIX_APP_VERSION "\${PROJECT_VERSION}-beta\.0"\)/);
+  assert.match(installer, /ARMIX_M9_RC_APP_VERSION:INTERNAL=\(0\\\.5\\\.0-beta\\\.0\)/);
+  assert.match(installer, /\$env:GITHUB_SHA -cne \$sha -or \$env:ARMIX_RELEASE_TAG/);
+  assert.match(job, /-DBUILD_TESTING=ON -DARMIX_M9_PRIVATE_RC=ON/);
+  assert.match(job, /ctest --test-dir build -C Release --output-on-failure --no-tests=error/);
+  assert.match(job, /M9-Owner-RC\.cms/);
+  assert.doesNotMatch(job.split('actions/upload-artifact')[1], /(?:\.exe|\.zip|dist\/\*)/);
+  assert.doesNotMatch(job, /(?:gh release|contents: write|attestations: write)/);
+  assert.match(sealer, /m9-owner-field-recipient\.cer\.b64/);
+  assert.match(sealer, /\$sealed\.Encrypt/);
+});
